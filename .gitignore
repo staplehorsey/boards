@@ -1,0 +1,13 @@
+node_modules/
+public/generated/
+restoration/requests.ndjson
+restoration/browser-*.json
+restoration/*.png
+.local-data/
+restoration/e2e-*.html
+dist/
+
+# Editor and OS scratch files
+*.swp
+*.swo
+.DS_Store

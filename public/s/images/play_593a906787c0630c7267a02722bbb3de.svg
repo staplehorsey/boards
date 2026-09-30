@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="50px" height="50px" viewBox="0 0 50 50" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <!-- Generator: Sketch 43.2 (39069) - http://www.bohemiancoding.com/sketch -->
+    <title>play</title>
+    <desc>Created with Sketch.</desc>
+    <defs></defs>
+    <g id="ui-icons" stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">
+        <g id="play">
+            <g id="clipboard">
+                <circle id="Oval" fill-opacity="0.5" fill="#000000" cx="25" cy="25" r="25"></circle>
+                <path d="M33.524,25.852 L20.524,33.852 C20.363,33.95 20.182,34 20,34 C19.832,34 19.664,33.958 19.512,33.873 C19.196,33.696 19,33.362 19,33 L19,17 C19,16.638 19.196,16.304 19.512,16.127 C19.829,15.949 20.215,15.958 20.525,16.148 L33.525,24.148 C33.82,24.33 34,24.652 34,25 C34,25.348 33.82,25.67 33.524,25.852 Z" id="Path" fill="#FFFFFF"></path>
+            </g>
+        </g>
+    </g>
+</svg>

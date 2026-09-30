@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="50px" height="50px" viewBox="0 0 50 50" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <!-- Generator: Sketch 48.2 (47327) - http://www.bohemiancoding.com/sketch -->
+    <title>loading</title>
+    <desc>Created with Sketch.</desc>
+    <defs></defs>
+    <g id="ui-icons" stroke="none" stroke-width="1" fill="none" fill-rule="evenodd" stroke-linecap="round" stroke-linejoin="round">
+        <g id="loading" stroke="#444444" stroke-width="4">
+            <g id="clipboard" transform="translate(3.000000, 3.000000)">
+                <path d="M22,0 L22,8" id="Shape"></path>
+                <path d="M37.556,6.444 L31.899,12.101" id="Shape" opacity="0.9"></path>
+                <path d="M44,22 L36,22" id="Shape" opacity="0.8"></path>
+                <path d="M37.556,37.556 L31.899,31.899" id="Shape" opacity="0.7"></path>
+                <path d="M22,44 L22,36" id="Shape" opacity="0.6"></path>
+                <path d="M6.444,37.556 L12.101,31.899" id="Shape" opacity="0.5"></path>
+                <path d="M0,22 L8,22" id="Shape" opacity="0.4"></path>
+                <path d="M6.444,6.444 L12.101,12.101" id="Shape" opacity="0.3"></path>
+            </g>
+        </g>
+    </g>
+</svg>

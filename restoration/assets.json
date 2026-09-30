@@ -1,0 +1,1146 @@
+[
+  {
+    "path": "/fonts/Dinsical-Italic[wght]-1025.woff2",
+    "bytes": 94392,
+    "sha256": "f492a3f583ab9f0c5b59e08cb51c12db62c8d8a7849b922ede9e4792de900906"
+  },
+  {
+    "path": "/fonts/Dinsical[wght]-1025.woff2",
+    "bytes": 88876,
+    "sha256": "2e6c924b1eab56db2f3dccfaffda7bf257d417c8dd31aa2c28d86b8117e657de"
+  },
+  {
+    "path": "/fonts/Monsical-Bold-1002.woff2",
+    "bytes": 38896,
+    "sha256": "3aee1aec1b06302e5d93e3946fee73d63d99ecc65e00ce3b5afd5f05d87632c3"
+  },
+  {
+    "path": "/fonts/Monsical-BoldItalic-1002.woff2",
+    "bytes": 44152,
+    "sha256": "b5088b235696544b954e46d26f5080c462afd895b41d180e8db0c97f20d44d02"
+  },
+  {
+    "path": "/fonts/Monsical-Italic-1002.woff2",
+    "bytes": 44308,
+    "sha256": "986336d22c283840ef27848b99be81a7f598f84e559e11a130e659ac5887564c"
+  },
+  {
+    "path": "/fonts/Monsical-Regular-1002.woff2",
+    "bytes": 39256,
+    "sha256": "6584bb17586804a5b8ff2543f59ef08f90d54c1fd62b68c00d203daba34ee26f"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-Black.woff2",
+    "bytes": 27312,
+    "sha256": "69013670860f0da45cc49d99c93b2177e7da5f34c917c22e16231d2ce7eb22ac"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-BlackItalic.woff2",
+    "bytes": 28404,
+    "sha256": "cec8c280ed513a29d514083f347a64cec5fd9d892f01103268cd260a36923e2d"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-Bold.woff2",
+    "bytes": 28792,
+    "sha256": "ca1d8a3599cdbf046819454a3fef83d67e0888cd98bbdf1453d30a0d6ca16b8c"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-BoldItalic.woff2",
+    "bytes": 29512,
+    "sha256": "249fdad20bff62d89f8333764d14c098419cd8695cf2887fd71c3150c4cb3854"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-Heavy.woff2",
+    "bytes": 28352,
+    "sha256": "d1a375cfc428c9ab2e5dc008cb308dfd919e47bb5ad349b27b52d776cc37bebf"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-HeavyItalic.woff2",
+    "bytes": 29720,
+    "sha256": "ae1c4ad2aff715f69862ccec1d7a16a349f12d0f6363d468c9cd83877687b94e"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-Italic.woff2",
+    "bytes": 29024,
+    "sha256": "4199d9b2a32816c8035a5aab39d4082918e99381d23d9b8a0d8ba0d7951e4de4"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-Medium.woff2",
+    "bytes": 28204,
+    "sha256": "cc2b29f0c775f8b4bec2a2b4462866a4b8070cf5bc99b6020d9eb02a020392ab"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-MediumItalic.woff2",
+    "bytes": 29528,
+    "sha256": "af688d53482b713421aaa4eb60952e4e9c101c481972ad123167b27e5b86b3f6"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-Regular.woff2",
+    "bytes": 27836,
+    "sha256": "b668de5b809b0bc5b5250684717208b7a0194f6bd792cf0278464862b8289d55"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-Thin.woff2",
+    "bytes": 27280,
+    "sha256": "a4d37ae0f231d08f4869b0a26b15df0f28d46338c10f3e38131852078669e6cb"
+  },
+  {
+    "path": "/fonts/agrandir/PPAgrandir-ThinItalic.woff2",
+    "bytes": 28548,
+    "sha256": "b323b52c89d6622b9b07d2d14a961e3fe9a66bc4376a648c67e956db243b62d5"
+  },
+  {
+    "path": "/fonts/manrope/Manrope-VariableFont_wght.ttf",
+    "bytes": 164936,
+    "sha256": "42814a407491bfe54e4bfbc51ff6500d39445e49cc3feedea984cb5a768b04aa"
+  },
+  {
+    "path": "/s/app/component-library.FFEBCF6481FA17EB40149570C9C9F04E.js",
+    "bytes": 1150322,
+    "sha256": "cb823012b7caf31d8ca9f593ef5afacb94adbdda485933ab83305c0ba154e713"
+  },
+  {
+    "path": "/s/app/hunspell.236B65496B6456C46CDBD1882087A695.js",
+    "bytes": 677354,
+    "sha256": "95f8fb3e86097bfdbcdfff681ae3fc17ff37f86f1dbb11899a8d6e2c30a69cbc"
+  },
+  {
+    "path": "/s/app/inspector.1CE9F50EA0F648FB29E25B8A1836A854.js",
+    "error": "Not included in local capture"
+  },
+  {
+    "path": "/s/app/main.46CA542C4A9D85BA00107A1EBC1590C7.js",
+    "bytes": 18646631,
+    "sha256": "ea3549d7348c42e360cf82c6ae65cbc3cca81c6da45bc89c0294cb3a47488a1d"
+  },
+  {
+    "path": "/s/app/polyfill.8ED3B86C3245D54C3201A4D9E9C79A61.js",
+    "bytes": 246481,
+    "sha256": "7e9153633b9be88fc309503a90b32949567e16b481a10e218f9ea58f53964d19"
+  },
+  {
+    "path": "/s/app/shiki.6E4037EC92924C358A92FBDCCF87C519.js",
+    "bytes": 3770064,
+    "sha256": "0bafaa3ad4860620304ecefc78906c4ff9a70129d24f51e456024a9fb65a8020"
+  },
+  {
+    "path": "/s/data/emoji/emoji_51a60f2eb79a31b4b0c35bdfa598fca0.json",
+    "bytes": 472885,
+    "sha256": "ccdbed3373fd2dfccc97d437f804d928e2e02ae4800e6fda5738dfba5c824b3f"
+  },
+  {
+    "path": "/s/dictionaries/bg/index_3a8bff5debb001b5f2624964b03ce658.dic",
+    "bytes": 1566342,
+    "sha256": "2aa570997cefb988ed865c795969ab7ddf9e0f37b35f87c0ad8ef8f5dc698a78"
+  },
+  {
+    "path": "/s/dictionaries/bg/index_ce55341d8bc5fdddf3590ad785ae07ae.aff",
+    "bytes": 58290,
+    "sha256": "0cf27c0b6bd6233f8eecb4b59522e5878b45277588249b1ca8ec318f9be85c37"
+  },
+  {
+    "path": "/s/dictionaries/cs/index_2a622502442a9cd572352f1250b28484.aff",
+    "bytes": 112815,
+    "sha256": "aa3333acb5188de544cdab32ef4f9e4e33b659080001a5e609342a53d9cd7aab"
+  },
+  {
+    "path": "/s/dictionaries/cs/index_55ab88a3e057fc73d2d2284405a047e9.dic",
+    "bytes": 3648234,
+    "sha256": "774222718628ff0d8d0accb431ffd26696b875c96f6508a3db912aaad65170b7"
+  },
+  {
+    "path": "/s/dictionaries/da/index_8ab740c33f68d94847ae7f0e9590fd84.dic",
+    "bytes": 3719400,
+    "sha256": "fb08a329b563ba2ab0e13ab8d320d97bafddf707833520336e930786c7251cb9"
+  },
+  {
+    "path": "/s/dictionaries/da/index_e056a2072dcb424364bb54f373230fa9.aff",
+    "bytes": 81685,
+    "sha256": "f81e9bcff1ac51a959fef24ee4fe476d78c442467bb6aff842bebc899ed4715a"
+  },
+  {
+    "path": "/s/dictionaries/de-AT/index_1ce2e9bad4e54efe903deecb01272272.aff",
+    "bytes": 19303,
+    "sha256": "8537b5020e32e6e170596c1736cfd8656f63d1b78ddf7e0b521c0c2cc3e6698d"
+  },
+  {
+    "path": "/s/dictionaries/de-AT/index_6c66ee7ad0cd38f91e2b78a51b1272d1.dic",
+    "bytes": 1121925,
+    "sha256": "e00f9d51148b039ae4b3247c412a776563b257e918b5db29e055b5d77ad2aa15"
+  },
+  {
+    "path": "/s/dictionaries/de-CH/index_942f5a12bf7e60a6c26e6e38290761d7.dic",
+    "bytes": 1119813,
+    "sha256": "9294d017070b788b9cd2617cd02531d4295407813273364933c87e2e27c3335c"
+  },
+  {
+    "path": "/s/dictionaries/de-CH/index_e4a9672f6c40a202159bc3533f938dcd.aff",
+    "bytes": 19303,
+    "sha256": "ae8462702e6fbafd736e57503b3164c9e211470fb2e6763fcac0547f75c079c6"
+  },
+  {
+    "path": "/s/dictionaries/de/index_671138c802b93ca2abdb5e802105d9ff.dic",
+    "bytes": 1118294,
+    "sha256": "95a9bfef503d3c4e75d58248f82ab81173497228c2cb25947d47ba32d15622e9"
+  },
+  {
+    "path": "/s/dictionaries/de/index_b1d51c32e62ed4a0bfce8f8f3561326d.aff",
+    "bytes": 19300,
+    "sha256": "d13fc339ed3c36d5fb616ba97e260ccf9bd25255695b40060643fe097bbcd728"
+  },
+  {
+    "path": "/s/dictionaries/el/index_79b1748714d3ba0e5bee11990d379cc8.dic",
+    "bytes": 19422067,
+    "sha256": "eee1e1eeadd5dbd9b9b27f695b8f0f2bbe27497fa2f9c24f8ee54e853eeb3a72"
+  },
+  {
+    "path": "/s/dictionaries/el/index_f5d4b3cedf374c98ce3c0ef938b359d7.aff",
+    "bytes": 20159,
+    "sha256": "4fe0020e548871488d94308ebf8de14f3c1c2349befc03f982c6a12bbe5ffbb5"
+  },
+  {
+    "path": "/s/dictionaries/en-AU/index_1543207e5ac309651acd74229377971d.aff",
+    "bytes": 3190,
+    "sha256": "2c3fe4c4acc7dfacfb9f4d0051ec7293bdd2bd17419c2f536b90966a01f73fc5"
+  },
+  {
+    "path": "/s/dictionaries/en-AU/index_78cab2048e2e995a13be26c5cffeda3d.dic",
+    "bytes": 554433,
+    "sha256": "57833d0fb73cecc400201e8c8354062108ac220702d20c94e337a06e0a410950"
+  },
+  {
+    "path": "/s/dictionaries/en-CA/index_2e4fb9a2c2deffac6461f1892dfc34d1.aff",
+    "bytes": 3190,
+    "sha256": "55952d164d3c7278d57f7ec0394427cd341833c2e1e71b9e3940fef608dde671"
+  },
+  {
+    "path": "/s/dictionaries/en-CA/index_a10568b20f12ab7e36f27f9d8175569c.dic",
+    "bytes": 551680,
+    "sha256": "70ec0fc853b70614d7afe6b134799e71dc41efcfb3b3cbc497267777e1ebde17"
+  },
+  {
+    "path": "/s/dictionaries/en-GB/index_568c5652b731d28031f138cd1bae1293.dic",
+    "bytes": 552203,
+    "sha256": "8bbebb30e5ec0865909acdff5d3b5c82c06fe0491844940e321f7080822beb80"
+  },
+  {
+    "path": "/s/dictionaries/en-GB/index_810c958afc1de69dde269fdeea5bd6d8.aff",
+    "bytes": 3190,
+    "sha256": "b5404dff6f37bbb8e189f601746e0495adacf34f570aeb7ef438dfff42d0d9bc"
+  },
+  {
+    "path": "/s/dictionaries/en-ZA/index_106d28e439cdb5626ff7bbd43fb8964e.aff",
+    "bytes": 35909,
+    "sha256": "7cdd2c822611b3c0b7239f40303db7e1e8fa678ec8c9b390a10ccd0016f760a4"
+  },
+  {
+    "path": "/s/dictionaries/en-ZA/index_3eac02b22290ce17ddcb6f82a9777f2b.dic",
+    "bytes": 596541,
+    "sha256": "4f1fe28198311ea14580713b71f102625e70dfe28df23eb681f3b94f75d93e99"
+  },
+  {
+    "path": "/s/dictionaries/en/index_00d56677c7b5b5afcdefcbb2867b21cc.dic",
+    "bytes": 551856,
+    "sha256": "49e798fed6233b4a5031069e0455cd537cfab17702ebdde6daa16fd717f0d281"
+  },
+  {
+    "path": "/s/dictionaries/en/index_f987898b4badcde74480cf193ca662f0.aff",
+    "bytes": 3187,
+    "sha256": "ae4e65cc5cf5466b0e2cffa251c0be91cd8fa8fe02698cf812f720c603dd882d"
+  },
+  {
+    "path": "/s/dictionaries/es-AR/index_d42e36da71341c52128499236c31add1.dic",
+    "bytes": 698138,
+    "sha256": "93ceee156a953379ac5caddd92345be6a5be458d7d134903cfe7c1faf0df900a"
+  },
+  {
+    "path": "/s/dictionaries/es-AR/index_e413288f991f538894ee9370e25c54c7.aff",
+    "bytes": 169564,
+    "sha256": "ec1f1a2aa42ac1d830e36c04751ed6c9aac6debb1aa7008a86e2d0fde4a61d48"
+  },
+  {
+    "path": "/s/dictionaries/es-BO/index_4fdb09eec0270de6878aac383afe5660.dic",
+    "bytes": 693192,
+    "sha256": "393dc1fb536595b4c733c132e931d8aa14112f5ff5168c092b0d911eab3af2ba"
+  },
+  {
+    "path": "/s/dictionaries/es-BO/index_78bf2a936e29263dee919091642c3e4d.aff",
+    "bytes": 160432,
+    "sha256": "f64797b350796e41c7053e18a3a890aecb3cd3d97bfe66706c9a57fe60ac20b9"
+  },
+  {
+    "path": "/s/dictionaries/es-CL/index_3b3993e915aff402726733991389e400.aff",
+    "bytes": 160432,
+    "sha256": "49f43be74b3672491ba3b694acad0be3cf4793142c498854191fac69dd873d41"
+  },
+  {
+    "path": "/s/dictionaries/es-CL/index_d5c6105c791ca8bb731c18684cb2291a.dic",
+    "bytes": 695817,
+    "sha256": "bf3786028829b44b18a182b5947e6d867a35c6003b7f08a5e642aa56c7115c98"
+  },
+  {
+    "path": "/s/dictionaries/es-CO/index_3048c358c79ff4e68ec23e6a2493f489.aff",
+    "bytes": 158118,
+    "sha256": "e010910d265d71e78956b1171a8eaecabc1a31dcb709ff821665b339d3ad50ca"
+  },
+  {
+    "path": "/s/dictionaries/es-CO/index_b07fc84c7680e52e270bf973e25c7e9b.dic",
+    "bytes": 742407,
+    "sha256": "9e6000608aba3cc1f81d1fa87d317c17a5f5c2c804ae7f54755bce241341b174"
+  },
+  {
+    "path": "/s/dictionaries/es-CR/index_aec79800dba64ce12d2aecd6cbe22de0.dic",
+    "bytes": 691242,
+    "sha256": "91778fa42d7edf74dbbd19e256a5ae6a7c21c52631c076b8341d87542277ccc2"
+  },
+  {
+    "path": "/s/dictionaries/es-CR/index_d681b88d365f737d1fd638633845a472.aff",
+    "bytes": 160432,
+    "sha256": "ae7aff0fd1ba13e12c8ae028f34e841896c1359f2fb53335d690f51cf1d6ea7b"
+  },
+  {
+    "path": "/s/dictionaries/es-DO/index_0a6da3d6f9bbd5455f4799e0e25909ef.aff",
+    "bytes": 160432,
+    "sha256": "5556d3a8e776ec6c731a89f5e5dfc481d86d1382b24fd2102760ca0626c39c35"
+  },
+  {
+    "path": "/s/dictionaries/es-DO/index_9bfe66493fbf3162399d1414735dc33a.dic",
+    "bytes": 689946,
+    "sha256": "e578e34edded093bdb0cd078066ba2847cbd1957566a583abe1ea8cf8db69faf"
+  },
+  {
+    "path": "/s/dictionaries/es-EC/index_28817d6a0b0243ad66c5ec63166ca23a.aff",
+    "bytes": 160432,
+    "sha256": "a8d76670980bc9b0d269aad8de02fa2d6ad8e6a3da494f2ae7c490b237a94bca"
+  },
+  {
+    "path": "/s/dictionaries/es-EC/index_a101eb8b949e0ac2e82ef12c20868427.dic",
+    "bytes": 691833,
+    "sha256": "441c0532256f787a13bca641f9a47e7bd56de7cfc3dd30c46ad9c12b849764ea"
+  },
+  {
+    "path": "/s/dictionaries/es-GT/index_11b07f361149b570b4a625a84bb79e13.aff",
+    "bytes": 160432,
+    "sha256": "f59bd557d80926e5cc70782b6354ffa20339a1129c746883a569b65c261b13cc"
+  },
+  {
+    "path": "/s/dictionaries/es-GT/index_b6baf1c5e820611da055b381d1b07c9c.dic",
+    "bytes": 690871,
+    "sha256": "67f50eb787c790b0d406fd2cd991b1e542fe232713b55a24a50902bbbcd6b027"
+  },
+  {
+    "path": "/s/dictionaries/es-HN/index_5d17c80f5be007caa7dfd0eff2f7a6e7.aff",
+    "bytes": 160432,
+    "sha256": "be046335dea353364d3ab6a78f6900daa5f79430b049c746d064027669c7b10f"
+  },
+  {
+    "path": "/s/dictionaries/es-HN/index_f4c826d4046aa117e0f1f38bcdf43353.dic",
+    "bytes": 692877,
+    "sha256": "60b144432b51307cad9de0d0e90bbe58c310c9a3bc48cf0d4625477850878aa5"
+  },
+  {
+    "path": "/s/dictionaries/es-MX/index_725ffe48a5f5cdaa133976bed162b5f5.aff",
+    "bytes": 158118,
+    "sha256": "252682fbe55d0aeb1e7a32e01031055999dcab9689ab806891ffc3c5475bc2dc"
+  },
+  {
+    "path": "/s/dictionaries/es-MX/index_a9e4e1f0fe83a457e0c050c174b84ab2.dic",
+    "bytes": 714147,
+    "sha256": "39345a845f6c09456c2c6a5d7fa240473466be00bb5800cd0d97925ed9118aaf"
+  },
+  {
+    "path": "/s/dictionaries/es-PA/index_40d05effb5550b4d8efd75e543863bd6.dic",
+    "bytes": 690529,
+    "sha256": "cdc10f1d29a8378d284bcd46b8e3996d7660255fed7f54f30ace03ebf7feb850"
+  },
+  {
+    "path": "/s/dictionaries/es-PA/index_c792fd5ddbc8b285af62d477d710a301.aff",
+    "bytes": 160432,
+    "sha256": "79f0b762bdb54cac673ba59f58d4b21eecb75d4157618483eca5d7fa1239b77a"
+  },
+  {
+    "path": "/s/dictionaries/es-PE/index_14317747d069f7e2e95c89d1c955b2d7.aff",
+    "bytes": 158118,
+    "sha256": "f67c0d6ecf2d085a6bb564c97e0cca0f44615f6d8103d1866fa8b6f4c462d515"
+  },
+  {
+    "path": "/s/dictionaries/es-PE/index_5a2b4df2e5c44f327fe0be6d417cb575.dic",
+    "bytes": 705869,
+    "sha256": "ab736e0f878b730555ef33ea4b816817710457b13c02eb19f4128f603e84f71e"
+  },
+  {
+    "path": "/s/dictionaries/es-PR/index_3f4cb2cad5eb53747688c7a01aee0db8.aff",
+    "bytes": 160432,
+    "sha256": "b29a2477230de9d60e51c04456920930d99943fac3d87c9ab1ad70143b0c038a"
+  },
+  {
+    "path": "/s/dictionaries/es-PR/index_42ccc5e3c00b45dcf73c2a2396e153d0.dic",
+    "bytes": 690068,
+    "sha256": "5b9f45e570bca93841e5b18ec896a838b96d228308b81f132892fb8030cd8f31"
+  },
+  {
+    "path": "/s/dictionaries/es-SV/index_678d089cf1719afbd782e4274bcc0306.aff",
+    "bytes": 160432,
+    "sha256": "67c7f4157767f86ad493062049c9d78f6c5d57cd54ac29ab6771f4f02fb6606c"
+  },
+  {
+    "path": "/s/dictionaries/es-SV/index_be13c9e6acb265f4ba86954dc93da22d.dic",
+    "bytes": 691233,
+    "sha256": "8fe50f4078243601633f2e7ca6d6b10dbd093393948f273a73a686813d069cd1"
+  },
+  {
+    "path": "/s/dictionaries/es-UY/index_35ac06bd5667399d5c9f025628286570.dic",
+    "bytes": 692785,
+    "sha256": "3280667ebcee72dab0d0baaa05b62679269c7de5c28a542d6db0a6b227df1626"
+  },
+  {
+    "path": "/s/dictionaries/es-UY/index_54778f89b9599fb940e90d375f555e95.aff",
+    "bytes": 160432,
+    "sha256": "ed0d9189ef81e6a51684796da57ae2cb1cd1eb7ea3ccdc9e589bcfd6418f43a3"
+  },
+  {
+    "path": "/s/dictionaries/es/index_1f75cf17f2373eba57e67d8f19e35590.dic",
+    "bytes": 706302,
+    "sha256": "271fea6c27dfd773b713c60507ffb504804f2d1a0cd796e795841556b384d351"
+  },
+  {
+    "path": "/s/dictionaries/es/index_7d0f01091cadf5cf99f3468e49b2a5c6.aff",
+    "bytes": 167236,
+    "sha256": "384d9063cf1863b52b4f2e911f047882b6137dc9a2a8cac2c95ffe82dc13f260"
+  },
+  {
+    "path": "/s/dictionaries/extra/en-commonwealth_accac09cbc276652f6b762e81de115a0.dic",
+    "bytes": 78,
+    "sha256": "4cc5db10002b84473fbd5af067c634467d0b969f5278a10042274193a887ba58"
+  },
+  {
+    "path": "/s/dictionaries/extra/en-global_518c2d7921596738c86ddc5fbbd9dc4a.dic",
+    "bytes": 3301,
+    "sha256": "fb3de00c3063b5d7f435148e28fd58c7f4f0cf77a56d953479d8d065b54f8138"
+  },
+  {
+    "path": "/s/dictionaries/extra/en-north-america_f96f989e1fb0acc2bebe2bc6dc48c6cd.dic",
+    "bytes": 78,
+    "sha256": "abc5e37eec629d9e02abdd53659b2456441115930ce7d26e0b006ca4bc1f47ca"
+  },
+  {
+    "path": "/s/dictionaries/fr/index_4fe4862b4c510ffd2a9bb3c66482129e.dic",
+    "bytes": 1229233,
+    "sha256": "655c82f48d692c4188e36f214ba00adaa81d01f8e965294d68f7374bea7a210f"
+  },
+  {
+    "path": "/s/dictionaries/fr/index_63e536bb9e5dbaf12a24ae1b134dea04.aff",
+    "bytes": 199971,
+    "sha256": "cb5e9f9eeb52acaf618a5451780383ae17646d03b1873dae28e60fc06fc84bc5"
+  },
+  {
+    "path": "/s/dictionaries/ga/index_4c76748014e35e62a2a5d5847fd331a1.dic",
+    "bytes": 1582429,
+    "sha256": "dd3a80d024548d42d1add3d0256c92b031f95e4c316a2d7858b412ed285d0eeb"
+  },
+  {
+    "path": "/s/dictionaries/ga/index_a20a5dbd8c7b90afcc1d7c4f35359e90.aff",
+    "bytes": 20638,
+    "sha256": "6c3186a17e465f048fe586f48bbf46b0992fd3ea4f60f55c20059e5935fdb2e5"
+  },
+  {
+    "path": "/s/dictionaries/gd/index_1cdcd5b1fee842a43a56ee512176e0f4.aff",
+    "bytes": 11120,
+    "sha256": "ba14630794c22de53723ec96c421ddf82a4454e9f457a96668fc06f5dbb8e8c0"
+  },
+  {
+    "path": "/s/dictionaries/gd/index_e720f6fb8d6dd3e1cd63fd1e4b360d11.dic",
+    "bytes": 2361738,
+    "sha256": "5ce177c8ea6789ea9cc0db8744de85ad59951ff882efa5df924d167dcac82b83"
+  },
+  {
+    "path": "/s/dictionaries/he/index_5c134f1b574e03f3bafa45c11dd3282d.aff",
+    "bytes": 78984,
+    "sha256": "1401c9030282f918012b07fde7c62df0e3a2aa4f32b75d72ac5dc45b3f78bec5"
+  },
+  {
+    "path": "/s/dictionaries/he/index_a0df69678b802fe2120bcbbd0a5d7973.dic",
+    "bytes": 5688211,
+    "sha256": "77ed90057b3113ca218d9678a5a7a3acc5f8e298fe94b7280ffc83d3afd160c8"
+  },
+  {
+    "path": "/s/dictionaries/hr/index_b2a08edd14dcd8d14f97d89d4bb647ef.aff",
+    "bytes": 96200,
+    "sha256": "f3be7d893cc8edfa60c753f38ce7e8a27a82a478cb85c5e1656a308e924ae52b"
+  },
+  {
+    "path": "/s/dictionaries/hr/index_dd086998ee592cab1a448e32064432b1.dic",
+    "bytes": 732689,
+    "sha256": "238e7b8998d40266afdf919aa3d8d575453b72640cd7e27e29a9566e03f6dff0"
+  },
+  {
+    "path": "/s/dictionaries/hu/index_6a2aefe416686c0c30a18fe88307e9e8.aff",
+    "bytes": 807989,
+    "sha256": "82cd1f9668bf4dc73440ac35f28f6071f7b9723f5d8995a210d3df982bf3b07c"
+  },
+  {
+    "path": "/s/dictionaries/hu/index_e2bdae060e1f689f5628f788c07ab032.dic",
+    "bytes": 3153899,
+    "sha256": "d9384d43906a40f6d533473acf52b791ef2c8c5a18b7ed179465f24bca4130a1"
+  },
+  {
+    "path": "/s/dictionaries/is/index_0ee55a34d9ec22022afae9570ad7af5d.dic",
+    "bytes": 2454238,
+    "sha256": "d8303dc3dcfbbaa47b4f3bf8d817fb6c3425d3c2f562ebaa12b57fa2f98e1458"
+  },
+  {
+    "path": "/s/dictionaries/is/index_6f4f89aca7af6230b92f1c1993cb1bd6.aff",
+    "bytes": 309835,
+    "sha256": "74c46fe83fc144489f71e8b8b9501f5816c58b9a60f06deb1df96d080dc83947"
+  },
+  {
+    "path": "/s/dictionaries/it/index_1dc135d15dd28f6ecefc88dc2f7ffa32.aff",
+    "bytes": 70121,
+    "sha256": "0a05d3bcc7ce6dead7e6f69422e52a4a241ffdffa92a76ff49d6f7bbdf81fb1a"
+  },
+  {
+    "path": "/s/dictionaries/it/index_613080c01c75ceb003658d89b5e74eac.dic",
+    "bytes": 1295854,
+    "sha256": "612ae717cea6276e633fe915673ef127cd93e82490964200253ce3d95c342193"
+  },
+  {
+    "path": "/s/dictionaries/ko/index_71446b915dfbff364af8d423aafe6f65.aff",
+    "bytes": 11094519,
+    "sha256": "228747215cb721b08e3730843a695366d0049b2ba0c3a5b6211b390bfa8756b0"
+  },
+  {
+    "path": "/s/dictionaries/ko/index_e7a5c82a8a98b8cbec98e3e83eefdb34.dic",
+    "bytes": 2864625,
+    "sha256": "621adcd089a9e34bec2aaf6993862ccc1908fc2fcaeeb60d9ef3cb389a7d5d05"
+  },
+  {
+    "path": "/s/dictionaries/lb/index_a45a6f460330f60e97409671e13ced04.aff",
+    "bytes": 79167,
+    "sha256": "fdeca659a1cc1b094c49eb547024105591431cf05ad5f8aef208930adb04eb79"
+  },
+  {
+    "path": "/s/dictionaries/lb/index_a802a400d911a07645fa49a8e7f3832d.dic",
+    "bytes": 3704191,
+    "sha256": "7ddb71682a25695812baf2173ad4a8df6c521f7d3228d0cd7ad5fe50cd567e7c"
+  },
+  {
+    "path": "/s/dictionaries/lt/index_6ab37a796d7b7b972a97b9713a03fe13.dic",
+    "bytes": 1181284,
+    "sha256": "c7eebc65176ba482b494769f5f2b03e81f258515857921d040da1c4f4313815f"
+  },
+  {
+    "path": "/s/dictionaries/lt/index_6e5342ed8dcabba1a7d02f1ef41c876b.aff",
+    "bytes": 99815,
+    "sha256": "50fa0d16bc8c9ec47de37d0a223619ea50b20c280159c8bcd09544a7daf5b93b"
+  },
+  {
+    "path": "/s/dictionaries/lv/index_311e47a708b4fb8587bf04e280498f94.dic",
+    "bytes": 1844931,
+    "sha256": "0f96e908be47414a22751f821654af3e382249cec70f1a4a341c93ad58461912"
+  },
+  {
+    "path": "/s/dictionaries/lv/index_e80b474cf912021a24b38b23f22d8d53.aff",
+    "bytes": 130576,
+    "sha256": "5f343ec8d7abfec3eebee617bd46afa6cf86c5a14d5f07705f6061c76930e071"
+  },
+  {
+    "path": "/s/dictionaries/nb/index_7d7eb1ad53addf546e404b7769ecde04.aff",
+    "bytes": 17482,
+    "sha256": "e2c29bfee818c729be06b14a2465e0bee07d2a8c45e9a61e450343f197b51a6f"
+  },
+  {
+    "path": "/s/dictionaries/nb/index_c9b4c5cd2af8ddf9f05fb0ca4d125d52.dic",
+    "bytes": 5349824,
+    "sha256": "75acd815c3461cb58f443257197de77652bcf187f33544d337b99de4db6b54e9"
+  },
+  {
+    "path": "/s/dictionaries/nl/index_8b1ed3cca056b13dddd25ca1a2f01919.dic",
+    "bytes": 2489266,
+    "sha256": "984552cf629596d1b4b3db36c13ee32c3ecd76ea6e5493701e6e83ecedc9c7a6"
+  },
+  {
+    "path": "/s/dictionaries/nl/index_ce57e908cd5dfb9ed2edfc5cb94c7999.aff",
+    "bytes": 46833,
+    "sha256": "0a55888cd25d9532696623efafdc8f21e467e53310eba521fbab0b31d74939dc"
+  },
+  {
+    "path": "/s/dictionaries/nn/index_5f5f8eaa33b95b8616780d74cc88494e.dic",
+    "bytes": 3338735,
+    "sha256": "cd92b6158ab19dbbbdf76e083a948faed4f8c6f8fd460b5640194f26b70f7a42"
+  },
+  {
+    "path": "/s/dictionaries/nn/index_aad7a5a5ae3a473a7111c2fe44855b9c.aff",
+    "bytes": 13716,
+    "sha256": "f948cc80718421e352e06d1c7ce8db0b9b0dcd9850794e21d5cf583e566a86cc"
+  },
+  {
+    "path": "/s/dictionaries/pl/index_bfb01fb4414f2e4aab994ee2f89daea0.dic",
+    "bytes": 4683679,
+    "sha256": "be13dc7494b63e264d6d923f54df3a25736fea672b7c3990b08d17a189ac9a0d"
+  },
+  {
+    "path": "/s/dictionaries/pl/index_c9c354e4c36a89626469b112e7799ced.aff",
+    "bytes": 268925,
+    "sha256": "b347602072a300bbbb8d0289d962d14bba7c9155463b0a7bc14bda81c94d340b"
+  },
+  {
+    "path": "/s/dictionaries/pt-PT/index_9b8ca88757ffd3edeae1129b39685148.aff",
+    "bytes": 95193,
+    "sha256": "2f98987b86416e60b51cca168a2498fae8d6ae9e295ca6d3e646c7f55e3fd164"
+  },
+  {
+    "path": "/s/dictionaries/pt-PT/index_e89860f478824810f31ce26ff8555c6e.dic",
+    "bytes": 1475431,
+    "sha256": "135b716223ca07bcf9d1efc26b05eabdd1039da49eeadd01d10ebd453e08983b"
+  },
+  {
+    "path": "/s/dictionaries/pt/index_3a5708d88a50db1b67715bbff6d97354.dic",
+    "bytes": 4477792,
+    "sha256": "d508c5d2c3c6a4a9e1abbdf3be8844806574ee9d284fb041f629eaf21ef73e87"
+  },
+  {
+    "path": "/s/dictionaries/pt/index_a9ca297026cff411d6323ab559e55c92.aff",
+    "bytes": 979890,
+    "sha256": "c991e7c3d70fa0c896e201a3e3c1436c2f6ac88e813b0cfbab3157899e3830ae"
+  },
+  {
+    "path": "/s/dictionaries/ro/index_a0f3d15efcd9b4772605e8b627308a9f.dic",
+    "bytes": 2202494,
+    "sha256": "a69e4a6870e519cd32ff6ad22fed29d20132bbe2db7e655e3f3d5a955e26bb35"
+  },
+  {
+    "path": "/s/dictionaries/ro/index_a379ba8544119d15b10133e2e8a65a1a.aff",
+    "bytes": 55141,
+    "sha256": "3afcd203200fecc01b3c24dbb5418f79bb0621ae9f98509dd705027c0ede4a13"
+  },
+  {
+    "path": "/s/dictionaries/ru/index_8f3a4814928074cf3711abe2267d46a4.aff",
+    "bytes": 71337,
+    "sha256": "35e9f36d0817c5ba96433f334fd3d15c486df30f41b91054429a08237f393d17"
+  },
+  {
+    "path": "/s/dictionaries/ru/index_f9c070027d61cd8ec408909f6489c0dd.dic",
+    "bytes": 3473291,
+    "sha256": "01fde541d5dac959e23b36af7d2869b774371a470f1c15d33678266cc9718bc1"
+  },
+  {
+    "path": "/s/dictionaries/sk/index_2de98255701f0607cc704b7ae7e19a03.dic",
+    "bytes": 3502247,
+    "sha256": "9834b72ebd0fb83a39b14e257d101a0fcfe929774b97bb9fb2cac482d98706ae"
+  },
+  {
+    "path": "/s/dictionaries/sk/index_ec278219d190760df93b5f5406698310.aff",
+    "bytes": 99399,
+    "sha256": "a6b1df6c5a16a927883c5add39ec85001705e7168275d6056189d264bbae3ece"
+  },
+  {
+    "path": "/s/dictionaries/sl/index_aec81e85345a14a325865799751b7c95.aff",
+    "bytes": 15155,
+    "sha256": "bc3397f89c72a476c3e984d2a0a5dd85a74bfd781fd32783955513ed95a23e3b"
+  },
+  {
+    "path": "/s/dictionaries/sl/index_e419864200b74f124e9447b6b525ed7f.dic",
+    "bytes": 3084548,
+    "sha256": "0f56a2e9f1d7b19f9529454d9d6a8a9fd83dfb19a67a73997d69fce6a9efb0ef"
+  },
+  {
+    "path": "/s/dictionaries/sr-Latn/index_2ac05892d6733bdaf724fef795fc0667.dic",
+    "bytes": 2489932,
+    "sha256": "6800971be06e3e2709096c985b265bb317c56d4b98f76a0609c89b4a79f0e38a"
+  },
+  {
+    "path": "/s/dictionaries/sr-Latn/index_6702de76a81226eb2164bbdfbf3e982b.aff",
+    "bytes": 810,
+    "sha256": "591497623755ddf359fac595811174eaae2d8b37209c21f3aa4133e081195004"
+  },
+  {
+    "path": "/s/dictionaries/sr/index_29c8e5b1f4a6c27bdacd2705ba877f83.dic",
+    "bytes": 4448070,
+    "sha256": "31177880d6204529169c7d77eb5f12fa81bf1e62949e89627e7f7c391e68e7dd"
+  },
+  {
+    "path": "/s/dictionaries/sr/index_c7d636d6303c6163d3656f67f397ea18.aff",
+    "bytes": 1397,
+    "sha256": "f37f3737c3f4405be955eda8fe305655a908feb3db27f56f00b65cbb1ae6c6d2"
+  },
+  {
+    "path": "/s/dictionaries/sv-FI/index_342256a9fbc89ff76d8b757ce40b9d2a.dic",
+    "bytes": 2339467,
+    "sha256": "b7122a3bc23ae0ac35b2b657240516df7d79f0b2d42150c92ac3016b804180a0"
+  },
+  {
+    "path": "/s/dictionaries/sv-FI/index_e5c5fb27dcd7b4cef258d543e8cca962.aff",
+    "bytes": 18685,
+    "sha256": "b692e85f326755d1612df6e794436ade38dad40517a908f6cabe60a7227edf71"
+  },
+  {
+    "path": "/s/dictionaries/sv/index_740b72d87b0fb6d6c1baa0da5fd35157.aff",
+    "bytes": 18682,
+    "sha256": "96357b22e53f5353f71e7d6cd61b9b59afc93284be24433b7e39ffc87e3c45f9"
+  },
+  {
+    "path": "/s/dictionaries/sv/index_fbc5dfe3afe747d719ab3a622628aff5.dic",
+    "bytes": 2344299,
+    "sha256": "5f94d63f6b0c82a6b6e95e09583dda0e0370212342bfa73614e22e7821db58eb"
+  },
+  {
+    "path": "/s/dictionaries/tr/index_5c12345b8560c9bda438bb59ff90360b.dic",
+    "bytes": 9117292,
+    "sha256": "9e5dda77544683f536da6780a0573ed6e651883a237beb6f567200cb901b940d"
+  },
+  {
+    "path": "/s/dictionaries/tr/index_b6902073ebd6e651c9423ba26e7656f4.aff",
+    "bytes": 240915,
+    "sha256": "a14b44535257159315efeed88b84e0e0babef817e98b16256ec36c8646bccd72"
+  },
+  {
+    "path": "/s/dictionaries/uk/index_cb8048b395f95fd6551b9e876311f5e1.aff",
+    "bytes": 203393,
+    "sha256": "2c480c53c4899e245244f7821c8639f8a1404c265953024d936d80f54cef4cff"
+  },
+  {
+    "path": "/s/dictionaries/uk/index_fb4577ac15edfc94c5d46be512ab02d6.dic",
+    "bytes": 8493195,
+    "sha256": "1c1f562997f418fb5ac02f05f35b5f1ed13e5f5d42af318ccd45d8e2544ad10b"
+  },
+  {
+    "path": "/s/dictionaries/vi/index_4e9b22cad01a90d37da58fd216b70f7e.dic",
+    "bytes": 39958,
+    "sha256": "f479df47c7f22489041c4c2bc6828b2feaaf89d7f9ee25be2ec80d691fe031cf"
+  },
+  {
+    "path": "/s/dictionaries/vi/index_ba832464c42a9d8fa3c39c0852a97ff0.aff",
+    "bytes": 1182,
+    "sha256": "626b2c18b4db00ff23fba07debf6436867fe08365988feee78839b72a2193f7b"
+  },
+  {
+    "path": "/s/icons/icons_e0c0d67a12886a624156a058d4b1be93.json",
+    "bytes": 1180493,
+    "sha256": "3c4f41864e8901dcbefe8aeb3ed767bfe0eb763cd781c51641ecbd3cc2c9ff2c"
+  },
+  {
+    "path": "/s/images/activity-icons-24x24_df700461692c5771e9176598325c1312.svg",
+    "bytes": 2125,
+    "sha256": "80b9e94f1735fef80cc3be732f92844055e03ccfb3e674256b80c1c75755192b"
+  },
+  {
+    "path": "/s/images/auth/grain/5percent@1x.png",
+    "bytes": 32053,
+    "sha256": "e082dc48b33c6cd76dc73fb68f87a6416a76d2297ffae9474b98aedcdf3f48fe"
+  },
+  {
+    "path": "/s/images/auth/logo-v2-dark_92cd70a4c7f6ea658de49d0e3046afda.svg",
+    "bytes": 235,
+    "sha256": "d72afb37ed7c69b4b0a6e2e7dc436c51a41ade8c50a3714943fdc38d24571560"
+  },
+  {
+    "path": "/s/images/auth/logo-v2.svg",
+    "bytes": 235,
+    "sha256": "d72afb37ed7c69b4b0a6e2e7dc436c51a41ade8c50a3714943fdc38d24571560"
+  },
+  {
+    "path": "/s/images/create-workspace/home-24x24_27f12bec70b5d6fe876e0f8ab9df5154.svg",
+    "bytes": 1194,
+    "sha256": "08aba2108609c2d0ce615d23ee48879c36e8f31a7021d153ce4563a8281843d8"
+  },
+  {
+    "path": "/s/images/cursor-comment_51d19d4d793b02f69350b82630a46e60.svg",
+    "bytes": 1202,
+    "sha256": "35117a430ed6715323a0c95f86f0217bfd02ebe49eadf95d44bccecbe66709ae"
+  },
+  {
+    "path": "/s/images/cursor-connector_a06d0d05acc77b3282d3df1c9962129b.svg",
+    "bytes": 3051,
+    "sha256": "1f118aa52b9861f7416bc1eb70376db52f4e9a6c3dc1700fc5db2599179c8434"
+  },
+  {
+    "path": "/s/images/cursor-crosshair_70cfe40f3b55d3f86ace156022a37b70.svg",
+    "bytes": 2687,
+    "sha256": "1c0d41114604d97d8eade3cb551c4d0c3f3a316d656841fec0298ca8cb3dc1c5"
+  },
+  {
+    "path": "/s/images/cursor-freehand-eraser_c2ef31d43dd5a14812463e587a530a00.svg",
+    "bytes": 1022,
+    "sha256": "3894c843800e7b635e0f0b0b9b7a416f9bbd9c608302471bdd7462e95719fd85"
+  },
+  {
+    "path": "/s/images/cursor-freehand-lasso_e3ee50c8771b250b2dcb1a10b9c4c982.svg",
+    "bytes": 7566,
+    "sha256": "abc2556303fe9a19d5f3d6fdd84b31fda6911671922eead0a2860d192571f1f4"
+  },
+  {
+    "path": "/s/images/cursor-freehand-marker_3607715948f248f2bbc119efb08cfaf1.svg",
+    "bytes": 1405,
+    "sha256": "707efcb863677ad64eb042e6dc3ed3da4ef06e1459b5d61aa3f2405d92d2a209"
+  },
+  {
+    "path": "/s/images/cursor-freehand-pen_f9521a8218c7b0cf81781c109ca52763.svg",
+    "bytes": 1400,
+    "sha256": "74cda2b53bd19ad0a4f9a25f6c5e5563c4562f696ebaffadf09d913f469ed83c"
+  },
+  {
+    "path": "/s/images/cursor-select_5b0c3f3851e1004a3c00e538665934a3.svg",
+    "bytes": 2656,
+    "sha256": "c2b2596066ad078e808fcd6da4e3c15cfd0a201e1630cabbe8ab6d7495f5fad0"
+  },
+  {
+    "path": "/s/images/discover-desktop-app_f7a4accb0e9df10164a7c09662b30cb7.webp",
+    "bytes": 14764,
+    "sha256": "fa02e0a6363af605179e0ef9e9a9bb32cc240d581a226fe0f4aae4cf5e06762a"
+  },
+  {
+    "path": "/s/images/docs-embeds-logos-dark_d57b3df1ab115496f1e0e6f9f32696e6.svg",
+    "bytes": 20945,
+    "sha256": "9ceec2f045c9d8074ba3783d9fe267c0f1c9df2f03497462e401f487dd6680b7"
+  },
+  {
+    "path": "/s/images/docs-embeds-logos_9d3c7c88da39368bc1b7ae0b01cd967f.svg",
+    "bytes": 20947,
+    "sha256": "d287273ba840e606d5457008b303e3108e62702e00eadc6396e8e7725774c140"
+  },
+  {
+    "path": "/s/images/document-with-checkmark_8e5092fe91864eebc0c0aeb8d49e1722.svg",
+    "bytes": 1639,
+    "sha256": "1e4af413000220bb1800d7770be863adccb452b8c91072ad20c4178d6e63da7b"
+  },
+  {
+    "path": "/s/images/domain-match-joinable-workspace-modal_7dd7586c7c70e398961811a3a05eca90.svg",
+    "bytes": 33958,
+    "sha256": "dff3647f6906afb5b085b9d2322ec1b78737fdb1a39f12e48c622684a4e6a549"
+  },
+  {
+    "path": "/s/images/boards-favicon.svg",
+    "bytes": 217,
+    "sha256": "8f796239af79ecd0bb82c97b05bc69b73b306ac8d507dcfe55da720db05801b6"
+  },
+  {
+    "path": "/s/images/folder-empty-2x-dark_b2d637277fd4c3ba0495d1fb22daa05d.png",
+    "bytes": 20388,
+    "sha256": "ad4ca56a2515615439a3b7ec8fac67a26758b4d421e9eef41e12f53c88e4eae4"
+  },
+  {
+    "path": "/s/images/folder-empty-2x_9a4f8b8498f18ee231ad9e4b9b89292d.png",
+    "bytes": 8156,
+    "sha256": "2e1356e18114209b6c698e2e10af407f184841d7329d4f9a31604a31967b9bdc"
+  },
+  {
+    "path": "/s/images/folder-empty-team-2x-dark_066c199daca13cb9a7f64100d3fe0ade.png",
+    "bytes": 23733,
+    "sha256": "79723e43fdb9c27243f934a65f6b229cf9e3aa8355e1ee2190ff26163dccd6f9"
+  },
+  {
+    "path": "/s/images/folder-empty-team-2x_8a80c26b7c9c3a6d4d660984e00471b7.png",
+    "bytes": 10383,
+    "sha256": "1343accdb9ffdfa2c035b5e046f39551d659504d04b3b9aa4793e3a2322ed42b"
+  },
+  {
+    "path": "/s/images/forbidden_d6e4552fc0be50a455f632811ce25cb5.svg",
+    "bytes": 552,
+    "sha256": "8752352ed4171145dc3f396cce23ad7961d8232d30c0a9aacf75a85cd0a1e7de"
+  },
+  {
+    "path": "/s/images/grainy-waves_8bc5f146157ad2fa57a54f4b451a6b5e.svg",
+    "bytes": 3282,
+    "sha256": "97f2ec1bbcba68c3d0c2529609bd0fa5b2b25c7b29fd0110f5ba25698fd56e9d"
+  },
+  {
+    "path": "/s/images/inbox-empty-1@2x-dark_8a198fdbc5023ead6ad770d40aa0fb74.png",
+    "bytes": 36993,
+    "sha256": "11c140dc040d0cfc809a7bed7b5723f7eb3266b79424048e88d8682e6f96bb5b"
+  },
+  {
+    "path": "/s/images/inbox-empty-1@2x_50aedba101c430597e511d64921f7b89.png",
+    "bytes": 25401,
+    "sha256": "a597654272096bc315a8047dab0b414bea8ebd8688bd31c155cd6116aa9b04ce"
+  },
+  {
+    "path": "/s/images/inbox-empty-2@2x-dark_dc9386a86c499a462cdecb1c31febd56.png",
+    "bytes": 49146,
+    "sha256": "bbaf76604fad6383fd71805eac70263fcd2f5a16a6fd9b0c01e11c8b85f32606"
+  },
+  {
+    "path": "/s/images/inbox-empty-2@2x_0ad3ff9c1617c3341608cdd3df265fbe.png",
+    "bytes": 39524,
+    "sha256": "cddb7b01a17d55d01f36793003b2201bd652ebc430618801666cb93972f8b14b"
+  },
+  {
+    "path": "/s/images/inbox-empty-3@2x-dark_243f74550f2634a78c5121b0a565088c.png",
+    "bytes": 44083,
+    "sha256": "ecaa97437621662007b705493186f135a2a6daafd58e97e723a23d8e70b4cb8e"
+  },
+  {
+    "path": "/s/images/inbox-empty-3@2x_eab87bb8d986fad05edbb6744568a37b.png",
+    "bytes": 35533,
+    "sha256": "4da8ee9eee57b6be09521f2fb8882979432a849bc57ad7149aad0aebb85625ee"
+  },
+  {
+    "path": "/s/images/inbox-empty-4@2x-dark_5cc4f5ab64859318c53d6f2a4a1bc3ea.png",
+    "bytes": 25487,
+    "sha256": "562e9223c024886e0b838a5e0d9d43f559137e69b75d5a31072d8830e95d90ec"
+  },
+  {
+    "path": "/s/images/inbox-empty-4@2x_8d5c85ffca225aafbeb10017c1ebb3bf.png",
+    "bytes": 20019,
+    "sha256": "1c39e75657e2cec779274d5a3545c8e96bf12266dc3615f096e0c88d10837717"
+  },
+  {
+    "path": "/s/images/inbox-empty-5@2x-dark_c49be5703d01c8ccde09374a3bfeaf7e.png",
+    "bytes": 52968,
+    "sha256": "7be63980fa41df1a58897819a16a80af453c0e1f9c4f2fa968686971bfa7a43a"
+  },
+  {
+    "path": "/s/images/inbox-empty-5@2x_3511af5a2ee9a3e4b44c2bff8c057217.png",
+    "bytes": 62224,
+    "sha256": "ae2e43f2402efc232d044d8bb4a7dac6580331fc17234f1a7b77bf04c1f28f87"
+  },
+  {
+    "path": "/s/images/inbox-empty-6@2x-dark_3c43a2e61fe660fb1e7d88c68b21198e.png",
+    "bytes": 45841,
+    "sha256": "55363b9a73b6df539ebb5150d65ec3b9de4fe01d4ca82f1ff08a5ab2d7e1c90e"
+  },
+  {
+    "path": "/s/images/inbox-empty-6@2x_0b0612d1f95a831d98b5106f7112c6a7.png",
+    "bytes": 39603,
+    "sha256": "1faa3f40b858a2099a48827bc097fa62da7d9931b945ff7c3fa227127b376ef5"
+  },
+  {
+    "path": "/s/images/inbox-unread@2x-dark_5602296131fe3d69be9c403ce56e9100.png",
+    "bytes": 24321,
+    "sha256": "5e30078c988d094dce476042c68c5023a3599781af417f410ddf2f6591f45ee5"
+  },
+  {
+    "path": "/s/images/inbox-unread@2x_46976460ace28ff75d423ff58e1ce81c.png",
+    "bytes": 19705,
+    "sha256": "c5cb39ffa49aa7d9ef7b4aca4a07feb5bcc32c975a24ffe247e4605213dab1a6"
+  },
+  {
+    "path": "/s/images/integration-icon-sprite-40_af3f2f1d52dd0aaef8dab7fe4783b657.svg",
+    "bytes": 69977,
+    "sha256": "c1f51ba55dd02e036f13496abb49e18c0c11ae4efb150545465b5378c551a319"
+  },
+  {
+    "path": "/s/images/loading_d94119fe9817281381c493bdc97d3693.svg",
+    "bytes": 1285,
+    "sha256": "01999e94bed814dbbfebd9cd32808070890e75fc3067e70d303a51ca8bbb7d04"
+  },
+  {
+    "path": "/s/images/missing-emoji_e30910d1cd0a504aa42860fc7eac594e.svg",
+    "bytes": 1421,
+    "sha256": "74da108fb9870c4bed6d0d1d0e0f208feec64fac3e5870b02197a6daac079b80"
+  },
+  {
+    "path": "/s/images/modal-bg_a2cd369a200fc2362627385ee3b85441.svg",
+    "bytes": 2250,
+    "sha256": "0b78c2a7dab75ed88cc0bd6d6a56c0b5eb48a9a340de440bed90d6a0731785e4"
+  },
+  {
+    "path": "/s/images/no-template-results_46436b0e78366362c8dfbc09e94b18a2.svg",
+    "bytes": 6094,
+    "sha256": "522005ad06217afcf922e70ab3e30bdfb3195f364d1882ff651303b57ca4b0fc"
+  },
+  {
+    "path": "/s/images/no-workspace-template-results_77aa37ec3f2a54d5059183b490614d0f.svg",
+    "bytes": 1424,
+    "sha256": "6624ea915ed188e5362f8a2df41899ef0e7ac35b7d5da03e550cbe876703d012"
+  },
+  {
+    "path": "/s/images/notice-icons/open-in-desktop@32x32@2x_e95ccef143beaccaefe4874cd8db1317.png",
+    "bytes": 4557,
+    "sha256": "63386ba07636c762ec98519f50f281ec42b97e753b2988da368321a81f7763ac"
+  },
+  {
+    "path": "/s/images/notice-icons/refresh@32x32@2x_ab6bb194533a9a9514fbdda4a60c7ef0.png",
+    "bytes": 4001,
+    "sha256": "5010da64b056526a6e60d05a62ff022716a3c3a6174e1b6f369e5fd955e768a1"
+  },
+  {
+    "path": "/s/images/notice-icons/session-expired@32x32@2x_6cbc1b82f5588fa3fbeb84bf431fe0ba.png",
+    "bytes": 4868,
+    "sha256": "1d8aca6e8bc183159a4a38994d6fc7f77e3dc4d459e1ab97c3fbc533355804c8"
+  },
+  {
+    "path": "/s/images/notice-icons/session-expiring@32x32@2x_132ab05f93851975131f1f1abcb6ba11.png",
+    "bytes": 6356,
+    "sha256": "22ec78c2f1096e47c0dd1bd0dc8ac0f99c1c86bbd0bb8ff0a8407040163c5a93"
+  },
+  {
+    "path": "/s/images/onboarding/people-24x24_6dc51f8fb336ffaa1a33dde893ec3b04.svg",
+    "bytes": 1848,
+    "sha256": "4eebb9f2eec4a2fe16c4aa64b4e9f0377fab2824402f30f74987dc779e23ddff"
+  },
+  {
+    "path": "/s/images/owl_59303a0767cc0b8ddce48f81b3daf07c.svg",
+    "bytes": 11534,
+    "sha256": "6863273119113f531dcfccab40e5dab9a0d00ebab9ce8da505aa1e322a59a3dc"
+  },
+  {
+    "path": "/s/images/placeholder-error-desert-dark_ed5c5863384a78d0f4a96e5ed1493df3.png",
+    "bytes": 153329,
+    "sha256": "1da861fcc01024b65d47dab63fcc677092cb5728b515d92297f8eafd52e148f0"
+  },
+  {
+    "path": "/s/images/placeholder-error-desert_8353dc66544a8f0de7c31568895e8cf6.png",
+    "bytes": 133935,
+    "sha256": "0c187eede516961eb759c7dd12329efd8eace2f5d34a47334243e9f5b6d17a95"
+  },
+  {
+    "path": "/s/images/placeholder-present-floatyframes-dark_aaf9acb984c55664030f812bc05a1d2a.png",
+    "bytes": 123296,
+    "sha256": "c85866dfcecc5b08a0345ff21fae8f4a8e623c57a9ac95c2976031890832ad82"
+  },
+  {
+    "path": "/s/images/placeholder-present-floatyframes_606b457aa49640d5089334777c4bb50f.png",
+    "bytes": 84423,
+    "sha256": "d227d956e61004f62fb01c1af7c3ef7fabf9eaabc237c254c926cea06155b03c"
+  },
+  {
+    "path": "/s/images/play_593a906787c0630c7267a02722bbb3de.svg",
+    "bytes": 992,
+    "sha256": "b19e0b8e06a9ff4b87e2d7dc4d8dbe95fb9ea94c0147e42bf9be70aab03225a5"
+  },
+  {
+    "path": "/s/images/request-access-dark_6362bf90d94eb6cd5ce6cf42c87ed318.svg",
+    "bytes": 7482,
+    "sha256": "8d6a81bd250a9affcdad73922d00ec66208564afd52de3fc8f68e1e6b2cb803f"
+  },
+  {
+    "path": "/s/images/request-access_f67506abfa30e3069947ffb017142cb4.svg",
+    "bytes": 7472,
+    "sha256": "5cda53b5b212c862988e15e77248e2108e6e755b8c3caac41709b1b600c87084"
+  },
+  {
+    "path": "/s/images/search-icons-20x20-inverted_56f23a0a834891399f9419af5fff3bc7.svg",
+    "bytes": 51416,
+    "sha256": "e9926b51cdb9f93edfbe31b2e613306200ca4515d8f1f45577a870a305dbb18a"
+  },
+  {
+    "path": "/s/images/search-icons-20x20_154f5c1d56df57e8ec58f4a9198b1b30.svg",
+    "bytes": 51510,
+    "sha256": "0dd21c245f57e6776557a2b6e4aa21521b4696edc8a5f5f8e1cded14875a2e25"
+  },
+  {
+    "path": "/s/images/select-triangles-dark_5c97616c0b30f381a8ff9488dae753f0.svg",
+    "bytes": 788,
+    "sha256": "818cbe16c0cd24b33e1b106bd25fbde08a265f26ccd4cadc675be71a43bbbe2b"
+  },
+  {
+    "path": "/s/images/select-triangles_14740f39dcf5c7f70969a680c1a07278.svg",
+    "bytes": 788,
+    "sha256": "e4c2aea666beeff21def0913aa48a672560e36691819f49656eb644def903286"
+  },
+  {
+    "path": "/s/images/sparkle_be82e996b49c5e84a15deb128304a20a.svg",
+    "bytes": 4677,
+    "sha256": "eacaaf773edcafee2234672a0558eace449b947055e8e65a09a949bb2def2ac5"
+  },
+  {
+    "path": "/s/images/sprites/icon-sprite-12_5be90c420c8be39b5f2c58e783a706f3.svg",
+    "bytes": 13905,
+    "sha256": "aa408776e28c3bdbc06cd3b28a4baad0dcfd6a3cad7489d3194717a04c8b3d92"
+  },
+  {
+    "path": "/s/images/sprites/icon-sprite-16_a938049c496daebaee16c3316a921c22.svg",
+    "bytes": 77623,
+    "sha256": "3762c8620baf474bafc76b3595f2d80d307d23d78c7f5a7df557932a5ca8d89e"
+  },
+  {
+    "path": "/s/images/sprites/icon-sprite-20_690226191c81d69ca5705bc03553b30e.svg",
+    "bytes": 391376,
+    "sha256": "0d166564ff54bd07a9f54a66e6d226ab5c6408d882c4fa519fa709d010097f28"
+  },
+  {
+    "path": "/s/images/sprites/icon-sprite-24_8eb84d8529fd1a3e2a5a05e2cf4ce2e7.svg",
+    "bytes": 31058,
+    "sha256": "a72a573cd82f7efcfcd4eac2a033b5469a2672bf92a5f85ca85e0b664020a5bf"
+  },
+  {
+    "path": "/s/images/sprites/icon-sprite-40_a52e38ba1ab68b6cb785e2cd1713574b.svg",
+    "bytes": 44297,
+    "sha256": "c0835e7f5b2ec9ce7ad107de2de0dfd4b1ea55234b8353b3d1186b3de1a47e37"
+  },
+  {
+    "path": "/s/images/sprites/illustrations_a25700ffeaf2cef5a4e7766537c35dc5.svg",
+    "bytes": 57522,
+    "sha256": "47cefa7fdfd04afcdfee9e2de61e4af726a7baab3365d6f38e7478c3e4ab7152"
+  },
+  {
+    "path": "/s/images/team-home-board-thumbnail_8dfd5e25425209b48d55c2b0cf0e1907.png",
+    "bytes": 104006,
+    "sha256": "21f113d5ee4fdc7007c5139bf91e3abf06df88f8b0584f53f049532e70d0d984"
+  },
+  {
+    "path": "/s/images/team-home-doc-thumbnail_e57a2ff01c1bfebbdf2419ff0c33c20b.png",
+    "bytes": 30158,
+    "sha256": "ae025ee53c19851348983887e9c13dfd82518a7f8abe05a7b33c1b43bfd1dbb1"
+  },
+  {
+    "path": "/s/images/template-browser-tooltip-2x_feaa05b9935b8e5f82fa1d4c793377a5.png",
+    "bytes": 75772,
+    "sha256": "98e4f583ece590527665e0235b8d586281012b1cb479026a7070b7ef68cfe15f"
+  },
+  {
+    "path": "/s/images/template-promo-bg_92c4a6ec55b43b5e0fe47527e5beaef4.svg",
+    "bytes": 2412,
+    "sha256": "8e977149c38d2d678ab28b5b23104c96d4a528302ee3cf09ca3ac7eb0026de63"
+  },
+  {
+    "path": "/s/images/tour/invite-to-file/comment_a5f2172ee4e861c148d87c3f6e6930a5.png",
+    "bytes": 5879,
+    "sha256": "3244bda86564b255ec7b40e39cd4abbc8a2546c0f44261450c5496fd15ba1c8b"
+  },
+  {
+    "path": "/s/images/tour/invite-to-file/intro_f5dc6e3b4a2d02e2258cf3c586b95fc9.png",
+    "bytes": 12531,
+    "sha256": "4c6ff797700dcf02f69490d2f3020ed06bee0460358c8bf274bb2357ce04d34e"
+  },
+  {
+    "path": "/s/images/tour/invite-to-file/toolbar_a07628828b7a801b26abef9c082bf693.png",
+    "bytes": 11400,
+    "sha256": "e69f7a18ebda13c8e1bd767a144f343f7e6cf8b7570e8c0f6ab299189beca1e0"
+  },
+  {
+    "path": "/s/images/upgrade/business-background_03a25f6f45c2379075e795ee2b1730cd.jpg",
+    "bytes": 23868,
+    "sha256": "bce101efba1fbe88de0c8a4e0108414c1104b4ea6492737d73b51bfa5da5ac10"
+  },
+  {
+    "path": "/s/images/verify-email/check-24x24_4d500e32ba628362987ab28927a4cdf9.svg",
+    "bytes": 1150,
+    "sha256": "ce051fbb0f8a46a8f1c7f87c665e657f5b48ae86c1523a82cd904086491eaa7c"
+  },
+  {
+    "path": "/s/images/verify-email/gmail-25x25_e4dc6c165d74aee48b02fee87b089ff8.svg",
+    "bytes": 1523,
+    "sha256": "2ea911d3163178579e9ca945e17e272b6f2249e491c5e36eacf3d43ea10bc7a6"
+  },
+  {
+    "path": "/s/images/verify-email/outlook-25x25_70df3eecd81a88ae3adbf23c76e8a2ab.svg",
+    "bytes": 3082,
+    "sha256": "99f436fa43884a05f425af377a574ea4bf7808901fab0868a36e11ac5c996070"
+  },
+  {
+    "path": "/s/images/boards-export-mark.svg",
+    "bytes": 87,
+    "sha256": "67faeb6ebe847b77a65f36770eabab4625709f1d3240505b694380a1b286bc54"
+  },
+  {
+    "path": "/s/images/waves_15e24e4b0abde2eb6e50e249caa1d3dc.svg",
+    "bytes": 3731,
+    "sha256": "b249b56cfa9dd685d94a566d6a9360ab9523398efb84c80af46ad7671f2152b1"
+  },
+  {
+    "path": "/s/images/boards-icon-on-white-bg_5b65388586881583b5384d5fafdf3f69.svg",
+    "bytes": 197,
+    "sha256": "f0cbb08553264f9e67aa4bada09d29823b43e7c90d8faa5872a7ffce4ec702de"
+  },
+  {
+    "path": "/s/images/boards-logo-on-dark-bg_403552f1b0815e02146c45f0456b1c08.svg",
+    "bytes": 197,
+    "sha256": "f0cbb08553264f9e67aa4bada09d29823b43e7c90d8faa5872a7ffce4ec702de"
+  },
+  {
+    "path": "/s/images/boards-logo-on-white-bg_878132175ea58682d8c616d8a20b35fe.svg",
+    "bytes": 197,
+    "sha256": "f0cbb08553264f9e67aa4bada09d29823b43e7c90d8faa5872a7ffce4ec702de"
+  }
+]
