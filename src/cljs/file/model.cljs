@@ -54,3 +54,7 @@
 
 ;; Original: the :file method of items.model/item-type-name ($W.pVa).
 (defmethod items.model/item-type-name :file [item] (some-> (file-type item) name))
+
+(defmulti set-title "Original: file.model/set-title." (fn [item _title] (file-type item)))
+(defmethod set-title :default [item title] (assoc-in item [:data :title] title))
+(defmethod items.model/rename-item :file [item title] (set-title item title))

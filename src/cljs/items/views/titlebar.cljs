@@ -312,6 +312,43 @@
                            (css :white-space :pre :width "100%"))}
          (or (not-empty (model/item-label item)) "untitled")]]])))
 
+(defn- rename-input
+  "Original: RBg (with NBg, OBg, zBg)."
+  [{:keys [id item compact? style]}]
+  (r/with-let [focused-el (atom nil)
+               restore-focus-to (.-activeElement js/document)
+               finished-by-key? (atom false)]
+    [:input {:placeholder "untitled"
+             :ref (fn [^js el]
+                    (when (and el (not= @focused-el el))
+                      (.focus el) (.select el) (reset! focused-el el)))
+             :on-blur #(flow/dispatch :items.state.rename/finish-rename-item)
+             :type :text
+             :data-wc "item-name-input"
+             :on-paste #(.stopPropagation %)
+             :on-cut #(.stopPropagation %)
+             :on-copy #(.stopPropagation %)
+             :style (merge (title-style item) style)
+             :id id
+             :class (cx (title-class {:item item :compact? compact? :editing? true})
+                        (css :position :absolute :inset-inline 0 :top 0 :outline-style :none :width "100%")
+                        (css :appearance :none :background-image :none :background-color "#0000")
+                        [(css "&:focus" {:outline-style :none})]
+                        (css :text-indent "2px"))
+             :spell-check false
+             :default-value (model/item-label item)
+             :on-input #(flow/dispatch-sync :items.state.rename/rename-item (:item-id item) (.. % -target -value) :quiet)
+             ;; Keys stay in the input (board shortcuts don't see them); Enter and
+             ;; Escape finish by blurring.
+             ;; TODO(port): YAg lets some shortcuts through; IME composition (y_a).
+             :on-key-down (fn [^js e]
+                            (.stopPropagation e)
+                            (when (contains? #{"Escape" "Enter"} (.-key e))
+                              (reset! finished-by-key? true)
+                              (.blur (.-target e))))}]
+    (finally
+      (when (and @finished-by-key? restore-focus-to) (.focus restore-focus-to)))))
+
 (defn title
   "Original: UBg."
   [{:keys [container-style disabled? container-class item shrink?] :as props}]
@@ -326,8 +363,9 @@
            :on-drag-start (when renaming? #(.preventDefault %))}
      [:div {:class (css :display :flex :position :relative :min-width 0 :width :fit-content :max-width "100%")}
       [title-button (assoc props :renaming? renaming?)]
-      ;; TODO(port): the title editor (pBg) or rename input (RBg) while renaming.
-      nil]]))
+      ;; TODO(port): items whose titles hold rich text nodes use the title
+      ;; editor (pBg); the plain input covers the others.
+      (when renaming? [rename-input props])]]))
 
 ;; ---------------------------------------------------------------------------
 ;; Item actions menu

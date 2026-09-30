@@ -17,6 +17,11 @@
   :item-type)
 (defmethod item-type-name :default [item] (some-> (:item-type item) name))
 
+(defmulti rename-item
+  "`item` renamed to `title`, by item type. Original: items.model/rename-item."
+  (fn [item _title] (:item-type item)))
+(defmethod rename-item :default [item title] (assoc-in item [:data :title] title))
+
 (def ^:private base58-alphabet "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
 
 (defn base58
