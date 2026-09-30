@@ -3,7 +3,7 @@
 ;; Library choices mirror what the original compiled client bundled (see
 ;; docs/REIMPLEMENTATION.md, "Library inventory"). Add a library here only when
 ;; a ported namespace needs it, and pin the version.
-{:source-paths ["src/cljs" "src/test"]
+{:source-paths ["src/cljs" "src/js" "src/test"]
 
  :dependencies [[reagent/reagent "2.0.1"]
                 [re-frame/re-frame "1.4.7"]

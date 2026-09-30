@@ -27,6 +27,8 @@
     "transit-js": "0.8.874"
   },
   "dependencies": {
+    "bezier-easing": "2.1.0",
+    "gifuct-js": "2.1.2",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   }
