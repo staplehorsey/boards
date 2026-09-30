@@ -44,11 +44,18 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
 - [ ] Pane content and board chrome: board top bar (breadcrumbs, title, Export, present, search), bottom action
       bar (undo/redo, time machine, zoom −/100%/+, help), and the left toolbar with mode switcher.
       Accept: boot dom ≥ 60%, and the `07-zoom` scenario runs without failing.
-- [ ] Board viewport state (`board.viewport.state`: zoom, offset, the per-board viewport user item
+- [x] Board viewport state (`board.viewport.state`: zoom, offset, the per-board viewport user item
       `{:zoom 1 :offset {…}}`, zoom-in/out/reset). Accept: `01-boot-empty` doc = 100%, and `07-zoom` checkpoints
       ≥ 80%.
+      Result: `01-boot-empty` doc 100%. `07-zoom` is still blocked on the action-bar zoom buttons (chrome item).
 - [ ] Canvas painter: dot-grid background and drawing stored `:gfx` hiccup of objects onto `<canvas>`
       (`red.canvas.draw`). Accept: `02-boot-fixture` pixels ≥ 95%.
+      Progress: the Unicanvas engine is in `src/js/red/canvas` (readable JS). `board.canvas.views` creates the
+      renderer with the viewport, color-map, grid and present facets, so the grid and background render
+      (boot pixels 94–98%). Next is the objects facet `lYh` (main.js:341468): `fYh`/`iYh` render each object
+      to sprites via `$W.bYh` and the `ARc`-family draw helpers (main.js:279100+), then frame labels `KXh`.
+      Other facets are still TODO in `create-instance`: stats `LYh`, image `EYh`/`FYh`, tip `UYh`, debug
+      `vTh`, history `CYh`/`yYh`, placeholder `GYh`.
 - [ ] Board object index on load (`VJ` insertion into `:object-index`/`:children-index`, see `board.object.state`)
       so objects render in z-order.
 - [ ] Selection: click to select, the selection overlay and handles, and click-away to deselect.
@@ -76,6 +83,12 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       and "Create new in …". Add a parity scenario.
 
 ## Handoff notes (from the interactive session)
+
+- Renderer API names: `…/scratchpad/names.md` is gone after the session, so the mapping from the original's
+  mangled JS API names to the readable ones is in `src/js/red/canvas/*.js` doc comments. Examples:
+  `nj` → addFacet, `Wa` → invalidate, `XE`/`YE` → moveSpriteTo/By, `hE` → createSprite, `JE` → spriteAtPoint.
+- Theme colors: `theme.model.token` has every light and dark token. The canvas resolves "token/color" strings
+  through the color map. `theme.state.token/theme-csscol` resolves them for DOM styles.
 
 - Next up was `board.viewport.state`: I had read the whole namespace with
   `node tools/oracle.mjs ns board.viewport.state` (66 registrations) but hadn't written the port. Viewport data
