@@ -30,6 +30,10 @@ const plain = v => {
   return v;
 };
 const texts = c => JSON.stringify(c ?? '').match(/"text":"[^"]*"/g)?.join(' ') ?? '';
+async function objects() {
+  const doc = await page.evaluate(() => window.__parity.document());
+  return plain(reader.read(doc.data)).filter(i => i['item-type'] === ':object');
+}
 async function dump(label) {
   const doc = await page.evaluate(() => window.__parity.document());
   const items = plain(reader.read(doc.data));
@@ -41,5 +45,5 @@ async function dump(label) {
   }
 }
 const script = (await import(path.resolve(process.argv[2]))).default;
-await script({page, dump, tool: name => tool(page, name), drag: (a, b) => drag(page, a, b)});
+await script({page, dump, objects, tool: name => tool(page, name), drag: (a, b) => drag(page, a, b)});
 await browser.close(); srv.close(); process.exit(0);

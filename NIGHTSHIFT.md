@@ -80,18 +80,33 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       48px) and the sticky author chip. Still TODO in `create-instance`: stats `LYh`, image `EYh`/`FYh`, tip
       `UYh`, debug `vTh`, history `CYh`/`yYh`, placeholder `GYh`; in the objects facet: movement sprites `iYh`,
       frame labels `KXh`, overlay sprites, child clip shapes `RXh`, shadows, icons and author names.
-- [ ] Board object index on load (`VJ` insertion into `:object-index`/`:children-index`, see `board.object.state`)
-      so objects render in z-order.
-- [ ] Selection: click to select, the selection overlay and handles, and click-away to deselect.
-      Accept: `05-select-move:selected` ≥ 80%.
-- [ ] Move by drag, delete key, and the undo/redo stack (`undo`, `board.undo.*`, `board.editor.state.undo`).
-      Accept: `05-select-move:moved` and `06-undo-redo` ≥ 80%.
-- [ ] Title rename control. Accept: `08-rename-board` ≥ 80%.
-- [ ] Folder page (My boards grid: create buttons, sort bar, board cards with thumbnails). Accept: `03-library-page`
-      ≥ 70%.
-- [ ] Sticky-note tool and placement (`board.simple-note.state`, `board.movable.views.add`), before text editing.
-      Accept: `04-sticky-add:placed` ≥ 70%.
-
+- [x] Boot lifecycle events (router, offline, app.api, account, workspace members/stats/teams/integrations via
+      `app.api/request`, keyboard modes, board mount events, file sidebar container, objects-in-view recalc).
+      Result: boot events 43% → 90%; total 70.3% → 77.7% (8 scenarios).
+- [x] Coverage inventory (`docs/COVERAGE.md`), `parity/explore.mjs`, and scenarios 09–18 (diagram drawing,
+      enclosing shapes, section capture, text, mind map, freehand, nudge/z-order, delete cascade + undo, select
+      all, keyboard tools). Total 75.0% across 18 scenarios.
+- [x] Keyboard shortcuts: `red.keyboard`, keyboard modes and predicates (`app.keyboard.state`), the binder
+      (`app.keyboard.views/mode-bindings`), and `board.keyboard` (modes, tools, esc). 75.4%.
+- [x] Board rename from the titlebar (rename events, `update-item`, rename input `RBg`). 08: 76% → 92%.
+- [ ] Canvas interaction layer (next). The overlay `Ieh` (main.js:319733) with its layers (`ceh`/`beh`/`aeh`:
+      selection `EMg`, connectors `ech`, resize `RMg`, text input `Ydh`, guides `vLg`…), the mouse handlers
+      `feh`/`oeh`/`keh`, hover hit testing (`:board.hover.state/active-top-hover-object`), and the surface
+      interaction machine: a pure transition function `yje` (main.js:238700-238960; phases :ready, :pending,
+      :drag-selecting, :panning, :delegating; effects take-press, auto-pan, suppress-click, dispose, trace) run
+      by `qre`/`pre` (main.js:240310). Clicking an object delegates to `eeh`/`neh` (board.canvas.events
+      on-mouse-down/up, default `$Of`/`aPf`), which selects on release without movement
+      (`board.selection.views.multiselect/move-finish`) or moves (`move-objects`). Accept: 05 ≥ 80%.
+- [ ] Selection outline, handles and context bar (`EMg`, board.contextbar.*). Accept: 05:selected ≥ 90%.
+- [ ] Object store operations on existing objects: delete (with attached connectors), z-order (`gN`), select all,
+      nudge (`rTg`), the undo/redo stack (board.undo.*). Note: the reference renders into the transient copy
+      only; saved `:gfx` stays stale after moves. Accept: 15, 16, 17, 06 ≥ 80%.
+- [ ] Object rendering (`BMc`, per-type `render-object`) and creation (placeholder `sN`, `add-finish`,
+      `board.object.state.upd/update-object` with `sync-parent`): shapes first (path library `iv` in main.js,
+      paper-compatible JSON), then the text engine (`editor.*`) for stickies, text and labels.
+      Accept: 09, 10, 11 doc ≥ 90%; 04 ≥ 80%.
+- [ ] Folder page (`Kqi`, main.js:355094: header, sort bar, grid/list, cards with thumbnails). The section link
+      now navigates, so 03 shows an empty section view until this lands. Accept: 03 ≥ 90%.
 - [ ] Tooltip popup (`Ird`, main.js:221830-221860, positioned with arrow) and shortcut chips (`$W.QP`,
       main.js:450431) in `common.tooltip` / `common.shortcut`. Add a parity scenario that hovers the sidebar
       toggle and checkpoints after 600ms. Accept: that scenario ≥ 90%.
