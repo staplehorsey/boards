@@ -44,4 +44,11 @@
             (recur (rest order) emitted out)
             (recur (rest order) (conj emitted k) (conj out k)))
           (recur (rest order) emitted (conj out k)))
-        (.join (to-array out) " ")))))
+        ;; Register the result like a css result, so a cx of this cx still
+        ;; merges per property (the original returns a class-list object).
+        (let [keys-of (reduce-kv (fn [m k cls] (if cls (update m cls (fnil conj []) k) m)) {} entries)]
+          (styled (.join (to-array out) " ")
+                  (into [] (mapcat (fn [c] (if (contains? generated c)
+                                             (mapcat (fn [k] [k c]) (keys-of c))
+                                             [(str "class|" c) c])))
+                        out)))))))

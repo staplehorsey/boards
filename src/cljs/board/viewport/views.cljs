@@ -1,7 +1,8 @@
 (ns board.viewport.views
   "The board viewport: the canvas plus everything layered over it (overlays,
   toolbars, action bar, context bar). Original: C6h (main.js:344880)."
-  (:require [board.canvas.views :as canvas]
+  (:require [board.actionbar.views :as actionbar]
+            [board.canvas.views :as canvas]
             [board.contextbar.api]
             [board.toolbar.api]
             [board.viewport.state :as viewport]
@@ -27,7 +28,8 @@
            "data-editor-scroll-mode" "board"}
      ;; TODO(port): d1h (stats), BVg (keyboard), R1f (input).
      ^{:key "cn"} [canvas/canvas-container vk]
+     ^{:key "ab"} [actionbar/actionbar vk]
      ;; TODO(port): x6h (objects), beh overlay (fch, Z_h) once the canvas is ready,
-     ;; yff (zoom), oAh, jTh (action bar), Jbh, gch, f0h (context bar), X_h,
+     ;; yff (zoom), oAh, Jbh, gch, f0h (context bar), X_h,
      ;; vRh, F2h, mOg/RRg/yRg (toolbar), j6h (tour), $ch (presenting), Q0h.
      (when (<sub ::viewport/canvas-ready? vk) nil)]))

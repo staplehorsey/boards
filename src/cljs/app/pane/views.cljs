@@ -54,3 +54,10 @@
   ([pane-record {:keys [active?] :or {active? true}}]
    (when pane-record
      ^{:key (:pane-id pane-record)} [:f> pane-impl pane-record active?])))
+
+(defn narrower-than?
+  "Hook: whether the current pane is narrower than `width` (nil until measured).
+  Original: bde."
+  [width]
+  (when-let [size (react/use-context pane-size-context)]
+    (< (:width size) width)))

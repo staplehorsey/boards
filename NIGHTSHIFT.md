@@ -41,9 +41,18 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       Result: boot 49% → 78% (dom 94%). All rendered navbar nodes match exactly. Remaining navbar TODOs are
       marked `TODO(port)` in `navbar/views*.cljs`: drag and drop, context menus, unpinned hover, favorites,
       and templates.
-- [ ] Pane content and board chrome: board top bar (breadcrumbs, title, Export, present, search), bottom action
-      bar (undo/redo, time machine, zoom −/100%/+, help), and the left toolbar with mode switcher.
-      Accept: boot dom ≥ 60%, and the `07-zoom` scenario runs without failing.
+- [ ] Pane content and board chrome, split:
+  - [x] Bottom action bar (`jTh`/`iTh`: undo/redo, time machine, zoom −/100%/+, command menu, help) in
+        `board.actionbar.views`, with the shared styled button (`$W.TV`/`Nue`) in `common.button`.
+        Result: total 37.2% → 47.3% (linux); `07-zoom` 0% → 71%/90%; all action bar nodes match the reference
+        classes. `cx` now registers its result so a nested `cx` still merges per property, as the original's
+        class-list objects do. TODO: zoom menu (`$W.AQ`), help menu (`fhe`), command menu, history mode (`PSh`),
+        template tips (`wVf`). After a click the rewrite's tooltip can turn active 500ms later while the
+        reference's doesn't (`aria-describedby` in `07-zoom:zoomed-out`); left for the tooltip item.
+  - [ ] Board top bar: breadcrumbs, title, Export, present, search. It shifts the canvas down 48px, so it's
+        the largest remaining pixel diff in `02-boot-fixture`. Accept: `08-rename-board` runs.
+  - [ ] Left toolbar with mode switcher (`mOg`/`RRg`/`yRg`). Accept: boot dom ≥ 60%, and `04-sticky-add` can
+        select the Sticky note tool.
 - [x] Board viewport state (`board.viewport.state`: zoom, offset, the per-board viewport user item
       `{:zoom 1 :offset {…}}`, zoom-in/out/reset). Accept: `01-boot-empty` doc = 100%, and `07-zoom` checkpoints
       ≥ 80%.
