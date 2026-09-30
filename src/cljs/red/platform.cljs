@@ -13,3 +13,7 @@
 
 (def mobile? (matches-device? "mobile"))
 (def tablet? (matches-device? "tablet"))
+
+(def touch?
+  "A touch-capable device (touch events follow with emulated mouse events)."
+  (or (exists? js/window.ontouchstart) (pos? (.-maxTouchPoints js/navigator))))

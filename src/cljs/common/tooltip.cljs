@@ -1,0 +1,156 @@
+(ns common.tooltip
+  "Hover tooltips. `tooltip` wraps a single hiccup child, adding
+  data-tooltip-id (and aria-description for plain-text tips) to it, plus hover
+  and focus handlers. Only one tooltip shows at a time: `current` holds it and
+  the tooltip layer (tooltip-layer, mounted once near the root) renders it.
+
+      [tooltip {:tooltip \"Close sidebar\" :shortcut \"defmod-e\" :alignment :bottom}
+       [:div {:class …} [:button …]]]
+
+  Original: the tooltip functions around main.js:221626-221880 (no namespace
+  keywords survive, so the namespace name is ours)."
+  (:require [common.elevated :refer [elevated]]
+            [common.shortcut :refer [shortcut]]
+            [reagent.core :as r]
+            [red.dom :as dom]
+            [uni.core :refer [css cx]]))
+
+;; The shown tooltip: props plus :id, :rect (anchor), :mouse-pos, :container-rect.
+(defonce current (r/atom nil))
+;; A tooltip waiting for its show delay: {:id :timer}.
+(defonce ^:private pending (atom nil))
+(defonce ^:private hide-timer (atom nil))
+;; Once a tooltip has shown, neighbours show immediately for a while ("primed").
+(defonce ^:private primed? (atom false))
+(defonce ^:private prime-timer (atom nil))
+
+(defn- clear-pending! [& {:keys [if-id]}]
+  (when (or (nil? if-id) (= if-id (:id @pending)))
+    (some-> @pending :timer js/clearTimeout)))
+
+(defn- set-pending! [p] (clear-pending!) (reset! pending p))
+(defn- clear-hide-timer! [] (some-> @hide-timer js/clearTimeout))
+
+(defn- prime! []
+  (reset! primed? true)
+  (some-> @prime-timer js/clearTimeout)
+  (reset! prime-timer (js/setTimeout #(reset! primed? false) 500)))
+
+(defn- show! [{:keys [anchor-el- container-el-] :as props} anchor mouse-pos]
+  (let [anchor (or (some-> anchor-el- deref) anchor)
+        container-rect (some-> container-el- deref dom/bounding-rect (dom/inset-rect {:x 8 :y 8}))]
+    (reset! current (assoc props :mouse-pos mouse-pos :rect (dom/bounding-rect anchor) :container-rect container-rect))))
+
+(defn- activate!
+  "Shows the tooltip anchored at the event target's tooltip element."
+  [{:keys [arrow-ref- data-tooltip-id id no-priming?] :as props} ^js e]
+  (let [anchor (or (some-> arrow-ref- deref)
+                   (dom/closest (.-target e) (str "[data-tooltip-id=\"" (or data-tooltip-id id) "\"]")))]
+    (when anchor
+      (when-not no-priming? (prime!))
+      (show! props anchor (dom/event-pos e)))))
+
+(defn- activate-after-delay! [{:keys [id delay] :as props} e]
+  (clear-hide-timer!)
+  (let [delay (if @primed? 0 delay)]
+    (if (and (some? delay) (pos? delay))
+      (let [target (.-target e) pos (dom/event-pos e)
+            e' #js {:target target :clientX (:x pos) :clientY (:y pos)}]
+        (set-pending! {:id id :timer (js/setTimeout #(activate! props e') delay)}))
+      (activate! props e))))
+
+(defn- hide-later! [{:keys [id hide-delay] :or {hide-delay 400}}]
+  (clear-hide-timer!)
+  (reset! hide-timer (js/setTimeout #(when (= id (:id @current)) (reset! current nil)) hide-delay)))
+
+(defn- deactivate! [{:keys [id interactive-content? no-priming?] :as props} & {:keys [immediate?]}]
+  (clear-pending! :if-id id)
+  (when-not no-priming? (prime!))
+  (when (= id (:id @current))
+    (if (and interactive-content? (not immediate?))
+      (hide-later! props)
+      (reset! current nil))))
+
+(defn- split-hiccup
+  "[tag attrs & children] with attrs defaulted to {}."
+  [el]
+  (let [[tag maybe-attrs & more] el]
+    (with-meta (if (map? maybe-attrs) (into [tag maybe-attrs] more) (into [tag {}] (cons maybe-attrs more)))
+      (meta el))))
+
+(defn- chain-handlers
+  "Adds `handlers` to `attrs`, calling any existing handler of the same name after ours."
+  [attrs handlers]
+  (reduce-kv (fn [attrs k ours] (let [theirs (get attrs k)] (assoc attrs k (fn [e] (ours e) (when theirs (theirs e))))))
+             attrs handlers))
+
+(defn- trigger
+  [{:keys [touched- tooltip active? content data-tooltip-id id only-show-on-hover?] :as props} child]
+  (let [[tag attrs & children] (split-hiccup child)
+        pressed? (atom false)]
+    (clear-pending! :if-id id)
+    (when active?
+      (if content (swap! current assoc :content content) (reset! current nil)))
+    (let [attrs (cond-> attrs
+                  (not data-tooltip-id) (assoc :data-tooltip-id id)
+                  active? (assoc :aria-describedby (or data-tooltip-id id))
+                  (and (not active?) (string? tooltip)) (assoc :aria-description tooltip))
+          attrs (if content
+                  (chain-handlers attrs
+                                  {:on-mouse-enter (fn [e] (when-not @touched- (activate-after-delay! props e)))
+                                   :on-focus (fn [e] (when (and (not @pressed?) (not only-show-on-hover?) (not (dom/pointer-down?)))
+                                                       (activate! props e)))
+                                   :on-blur (fn [_] (deactivate! props))
+                                   :on-mouse-down (fn [_] (reset! pressed? true))
+                                   :on-mouse-up (fn [_] (reset! pressed? false) (reset! touched- false))
+                                   :on-mouse-leave (fn [_] (deactivate! props))
+                                   :on-touch-start (fn [e] (activate-after-delay! props e) (reset! touched- true))
+                                   :on-key-down (fn [e] (when (and (dom/escape-key? e) active?)
+                                                          (deactivate! props :immediate? true)
+                                                          (.stopPropagation e)))
+                                   :on-touch-end (fn [_] (deactivate! props))})
+                  attrs)]
+      (into [tag attrs] children))))
+
+(defn- tooltip* [props child]
+  (r/with-let [id (str (gensym "G__"))
+               touched- (atom false)
+               active? (r/reaction (= id (:id @current)))]
+    [trigger (assoc props :id id :touched- touched- :active? @active?) child]
+    (finally
+      (clear-pending! :if-id id)
+      (when @active? (reset! current nil)))))
+
+(defn- normalize
+  "Builds the tooltip content (text plus keyboard shortcut) and defaults."
+  [{:keys [tooltip shortcut delay disabled?] :as props}]
+  (if (and (not disabled?) (or (not-empty tooltip) (not-empty shortcut)))
+    (assoc props
+           :content [elevated {}
+                     (if (not-empty shortcut)
+                       [:span {:class (css :display :inline-flex :align-items :center)}
+                        tooltip [shortcut shortcut :margin? (some? (not-empty tooltip))]]
+                       [:span tooltip])]
+           :arrow-size (get props :arrow-size 5)
+           :class (cx (css :color (v :fg-base-elevated) :--shortcut-color "currentColor" :text-align :center
+                           :white-space :nowrap :background-color (v :bg-menu-elevated)
+                           :--shortcut-bg-color (v :bg-shortcut-elevated) :filter (v :shadow-filter-subtler-elevated)
+                           :border-radius "2px" :padding-block "4px" :padding-inline "8px" :font-size "13px"
+                           :font-weight 500 :line-height "18px")
+                      (:class props))
+           :delay (case delay :long 1000 (or delay 500)))
+    props))
+
+(defn tooltip [props child]
+  [tooltip* (normalize props) child])
+
+;; TODO(port): the tooltip popup (Ird, main.js:221830-221860): positioned box with
+;; arrow, floating placement from :alignment/:distance, fade-in.
+(defn- popup [_] nil)
+
+(defn tooltip-layer [{:keys [class style]}]
+  [:div {:id "tooltip-layer"
+         :class (cx (css :position :fixed :top 0 :left 0 :overflow :visible) class)
+         :style style}
+   (when-let [current @current]
+     ^{:key (:id current)} [popup {:tooltip current}])])

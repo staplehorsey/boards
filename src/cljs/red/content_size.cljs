@@ -21,3 +21,9 @@
     (assoc db :viewport-size {:width (.-clientWidth el) :height (.-clientHeight el)})))
 
 (flow/reg-event ::update-viewport-size update-viewport-size)
+
+(defn watch-viewport-size!
+  "Records the viewport size now and on every window resize."
+  []
+  (flow/dispatch-sync ::update-viewport-size)
+  (.addEventListener js/window "resize" #(flow/dispatch ::update-viewport-size :quiet)))

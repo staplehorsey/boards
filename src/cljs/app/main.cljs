@@ -2,10 +2,11 @@
   "Entry point. `boot` loads the saved library and starts the app."
   (:require [app.boot :as boot]
             [app.modules]
-            [app.root :as root]
+            [app.root.views :as root]
             [local.library :as library]
             [parity.probe :as probe]
             [reagent.dom.client :as rdc]
+            [red.content-size :as content-size]
             [uni.flow :as flow]))
 
 (defonce ^:private react-root (atom nil))
@@ -16,6 +17,7 @@
 
 (defn start! [saved]
   (flow/dispatch-sync ::boot/boot saved)
+  (content-size/watch-viewport-size!)
   (library/mark-ready! saved)
   (library/watch-persistence!)
   (library/persist! @flow/app-db)

@@ -1,0 +1,81 @@
+(ns app.pane.layout.views
+  "The pane layout root view: the frame with the navbar and the panes.
+  Original: DCg, Wzh, ACg, HAg (main.js:305143, 488155, 305087, 304140)."
+  (:require [ai.chat.state]
+            [app.pane.layout.state :as layout]
+            [app.pane.views :as pane]
+            [app.root.frame :as frame]
+            [app.root.state]
+            [app.root.views :as root]
+            [clojure.string]
+            [debug.sidebar.state]
+            [items.sync.state]
+            [navbar.state]
+            [navbar.views :as navbar]
+            [red.platform :as platform]
+            [red.props :as props]
+            [red.react :as react]
+            [uni.core :refer [css cx]]
+            [uni.flow :as flow]))
+
+(defonce layout-context (react/create-context "pane-layout" nil))
+
+(defn- padding-transition []
+  (->> [(when (flow/<sub :navbar.state/animate-navbar?) "padding-left 200ms")
+        (when-not (flow/<sub :ai.chat.state/resizing?) "padding-right 200ms")]
+       (remove nil?)
+       (clojure.string/join ", ")
+       not-empty))
+
+(defn- sync-status
+  "A hidden field end-to-end tests read to wait for saves."
+  []
+  [:input {:id "sync-status" :class (css :display :none) :read-only true
+           :value (if (flow/<sub :items.sync.state/any-sync-out-in-progress?) "syncing" "idle")}])
+
+(defn layout-frame
+  "The frame with the navbar on the left; content is padded to make room."
+  [& args]
+  (let [[{:keys [style]} children] (props/split-props args)]
+    [frame/frame {:class (css :overflow :hidden)
+                  :style (merge {:padding-left (when (flow/<sub :navbar.state/pad-content?) (flow/<sub :navbar.state/navbar-offset-x))
+                                 :padding-right (+ (flow/<sub :ai.chat.state/current-sidebar-width)
+                                                   (flow/<sub :debug.sidebar.state/current-sidebar-width))
+                                 :transition (padding-transition)}
+                                style)}
+     [navbar/navbar-and-toggle]
+     [navbar/toggle-shortcut]
+     [navbar/toggle-command]
+     ;; TODO(port): Dyh (search/combined menu, Fue) and AAg (image lightbox).
+     [sync-status]
+     [:div {:class (css :display :flex :flex-direction :column :flex 1 :position :relative :background-color (v :bg-canvas))}
+      (into [:<>] children)]]))
+
+(defn- panes []
+  (let [layout-active? (= (flow/<sub :app.root.state/root-view-id) ::layout/pane-layout)
+        active (flow/<sub ::layout/active-pane)]
+    [:div {:class (css :display :flex :flex 1)}
+     (doall
+      (for [p (remove nil? (vals (flow/<sub ::layout/panes-by-slot)))
+            :let [active? (and layout-active? (= (:pane-id p) (:pane-id active)))]]
+        ^{:key (:pane-id p)}
+        [:div {:class (cx (if active? (css :display :flex) (css :display :none)) (css :flex 1))
+               :inert (when-not active? "")
+               :data-pane-inactive (when-not active? "")}
+         [pane/pane p {:active? active?}]]))]))
+
+;; TODO(port): HAg keeps the URL slug in sync with the active item's title.
+(defn- url-slug-updater [] nil)
+
+(defn- locked-or-content [& children]
+  ;; Original CCg: shows a lock screen for locked workspaces (never locally).
+  (into [:span {:class (css :display :contents)}] children))
+
+(defn pane-layout []
+  (let [active? (= (flow/<sub :app.root.state/root-view-id) ::layout/pane-layout)
+        context (react/use-memo (fn [] {:active? active?}) #js [active?])]
+    [react/provider {:context layout-context :value context}
+     [layout-frame {}
+      [locked-or-content [url-slug-updater] [panes]]]]))
+
+(defmethod root/root-view ::layout/pane-layout [_ & _] [:f> pane-layout])

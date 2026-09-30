@@ -25,13 +25,17 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
 
 ## Checklist
 
-- [ ] Shared UI primitives: tooltip trigger (`$W.UP` → `wrd` → `urd`, `$W.Vqd`) as `common.tooltip` (or the
+- [x] Shared UI primitives: tooltip trigger (`$W.UP` → `wrd` → `urd`, `$W.Vqd`) as `common.tooltip` (or the
       original ns name found via oracle `uses`), hover tracker `$W.GP`, icon component (`$W.PP`) and the icon
       sprite (`icon.state/load-icons`, `/s/icons/icons_*.json`, `<use href="#…-svg-symbolN">`).
       Accept: unit or visual checks render the same DOM as the reference for the sidebar toggle button.
-- [ ] App frame: the mount wrapper div, `Vre`/`Qre` (the parts active locally), `Mqe`, `DCg`, `Wzh`, `nyh`, and
+      Result: `common.tooltip` (trigger), `common.hover`, `common.elevated`, `common.resize`, `red.react`,
+      `red.dom`. The toggle button DOM matches. Icons are not done yet (see the navbar item).
+- [x] App frame: the mount wrapper div, `Vre`/`Qre` (the parts active locally), `Mqe`, `DCg`, `Wzh`, `nyh`, and
       `KZe`, with the navbar padding style. Accept: `01-boot-empty` and `02-boot-fixture` dom score improves and
       there are no page errors.
+      Result: boot 45% → 49%. Every node rendered so far matches the reference exactly (no `+` lines in
+      `boot.dom.diff`).
 - [ ] Navbar body `uZe` (sidebar with My boards tree item, Trash link, + create button) and its item rows.
       Accept: boot scenarios dom ≥ 30%, and sidebar pixels match visually in `boot.diff.png`.
 - [ ] Pane content and board chrome: board top bar (breadcrumbs, title, Export, present, search), bottom action
@@ -53,5 +57,13 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       ≥ 70%.
 - [ ] Sticky-note tool and placement (`board.simple-note.state`, `board.movable.views.add`), before text editing.
       Accept: `04-sticky-add:placed` ≥ 70%.
+
+- [ ] Tooltip popup (`Ird`, main.js:221830-221860, positioned with arrow) and shortcut chips (`$W.QP`,
+      main.js:450431) in `common.tooltip` / `common.shortcut`. Add a parity scenario that hovers the sidebar
+      toggle and checkpoints after 600ms. Accept: that scenario ≥ 90%.
+- [ ] Keyboard shortcut and command registration (`IW`/`f1` bindings, `DV` → `command.registry/register`,
+      `Qie` global shortcuts, `Jce` keyboard modes). Accept: the boot event trace includes the
+      `command.registry/register` events the reference dispatches (events score up).
+- [ ] Snackbar (`Iie`) and context menu (`KEd`) contents, and the loading view (`oRd`).
 
 ## Night report

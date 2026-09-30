@@ -45,7 +45,8 @@ const CORE = {
   '$W.Cn': 'item-type', '$W.vp': 'use-effect', '$W.Ap': 'use-state-atom', '$W.B_a': 'js/setTimeout', '$W.qr': 'js/clearTimeout',
   '$W.Or': 'storage/set-item', '$W.Ov': 'storage/get-item', '$W.yv': 'storage/remove-item', '$W.hl': 'short-id',
   'es': 'apply-hooks', 'Zr': 'dispatch-delayed', '$r': 'dispatch-debounced', 'Hf': 'now-ms', 'wk': 'js/Math.round',
-  'In': ':parent-id', '$W.x': 'list'
+  'In': ':parent-id', '$W.x': 'list', '$W.Te': 'doall', '$W.Bf': 'nil?', '$W.jb': 'rest', '$W.gd': 'zipmap',
+  '$W.je': 'max', '$W.Eb': 'empty?', '$W.yg': 'str/blank?', '$W.vd': 'name', '$W.Zb': 'identity', '$W.nd': '#{}'
 };
 
 const kw = id => `:${id}`;
@@ -190,8 +191,46 @@ function args(node) {
     a.type === 'CallExpression' && ident(a.callee) === '$W.x' && a.arguments[0]?.type === 'ArrayExpression' ? a.arguments[0].elements : [a]);
 }
 
+// (function k(g){ return new $W.qc(null, function(){ for(;;){ … var y = $W.p(q), …; return $W.kc(BODY, k(…)) … } }) })(COLL)
+// is how `for` compiles; recover (for [y COLL] BODY) from the unchunked branch.
+function forComprehension(node, d) {
+  const f = node.callee;
+  if (f.type !== 'FunctionExpression' || !f.id || f.params.length !== 1 || node.arguments.length !== 1) return null;
+  const ret = f.body.body.find(s => s.type === 'ReturnStatement');
+  if (!ret || ret.argument?.type !== 'NewExpression' || ident(ret.argument.callee) !== '$W.qc') return null;
+  let found = null;
+  const visit = (n, block) => {
+    if (!n || typeof n !== 'object' || found) return;
+    if (n.type === 'BlockStatement') block = n;
+    if (n.type === 'ReturnStatement' && n.argument?.type === 'CallExpression' && ident(n.argument.callee) === '$W.kc') { found = {ret: n, block}; return; }
+    for (const k of Object.keys(n)) if (k !== 'type' && typeof n[k] === 'object') {
+      if (Array.isArray(n[k])) n[k].forEach(c => visit(c, block)); else visit(n[k], block);
+    }
+  };
+  visit(ret.argument, null);
+  if (!found) return null;
+  const stmts = found.block.body.slice(0, found.block.body.indexOf(found.ret));
+  let binding = null;
+  const lets = [];
+  for (const st of stmts) {
+    if (st.type !== 'VariableDeclaration') continue;
+    for (const v of st.declarations) {
+      if (!binding && v.init?.type === 'CallExpression' && ident(v.init.callee) === '$W.p') binding = v.id.name;
+      else lets.push(`${v.id.name} ${expr(v.init, d + 3)}`);
+    }
+  }
+  const bodyExpr = expr(found.ret.argument.arguments[0], d + 2);
+  const inner = lets.length ? `(let [${lets.join(`\n${ind(d + 3)}`)}]\n${ind(d + 2)}${bodyExpr})` : bodyExpr;
+  return `(for [${binding ?? '_'} ${expr(node.arguments[0], d)}]\n${ind(d + 1)}${inner})`;
+}
+
 function call(node, d) {
   if (isKw(node)) return `:${node.arguments[0].value}`;
+  const comprehension = forComprehension(node, d);
+  if (comprehension) return comprehension;
+  // Immediately-invoked zero-arg fn: just its body.
+  if (node.callee.type === 'FunctionExpression' && !node.callee.params.length && !node.arguments.length && !node.callee.id)
+    return body(node.callee.body, d);
   // f.B ? f.B(x) : f.call(null, x)  -- arity dispatch; print once.
   const target = callee(node.callee);
   let id = ident(target);
@@ -203,14 +242,20 @@ function call(node, d) {
   if (id === '$W.Z') return classes(as[0].value);
   if (id === '$W.dK') {
     // Unconditional class groups fold into one (css …); conditional ones stay separate.
-    const static_ = [], dynamic = [];
+    // Adjacent unconditional class groups fold into one (css …); order is preserved.
+    const parts = [];
+    let run = [];
+    const flush = () => { if (run.length) parts.push(classes(run.join(' '))); run = []; };
     for (const a of as) {
       const isStatic = (a.type === 'Literal' && typeof a.value === 'string' && a.value.startsWith('us-'))
         || (a.type === 'CallExpression' && ident(callee(a.callee)) === '$W.Z');
-      if (isStatic) static_.push(a.type === 'Literal' ? a.value : a.arguments[0].value); else dynamic.push(expr(a, d));
+      const value = isStatic ? (a.type === 'Literal' ? a.value : a.arguments[0].value) : null;
+      // A named style group (one class, several declarations) stays its own (css …).
+      const named = isStatic && value.split(' ').some(c => (table.byClass.get(c)?.[0]?.decls.length ?? 0) > 1);
+      if (isStatic && !named) run.push(value); else { flush(); parts.push(isStatic ? classes(value) : expr(a, d)); }
     }
-    const merged = static_.length ? [classes(static_.join(' '))] : [];
-    return dynamic.length ? `(cx ${[...merged, ...dynamic].join(' ')})` : merged[0];
+    flush();
+    return parts.length === 1 && !parts[0].startsWith('(if') ? parts[0] : `(cx ${parts.join(' ')})`;
   }
   if (id === '$W.X' || id === '$W.W') {
     const [s, ...rest] = id === '$W.W' ? as.slice(1) : as;

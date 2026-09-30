@@ -11,9 +11,12 @@
   [db cursor]
   (if cursor (assoc db ::cursor cursor) (dissoc db ::cursor)))
 
+(flow/reg-sub ::cursor ::cursor)
+
 ;; Open modals, as a stack.
 (flow/reg-sub ::modal-root (fn [db] (get-in db [::modals])))
 (flow/reg-sub ::current-modal peek [::modal-root])
+(flow/reg-sub ::modal-view-id :id [::current-modal])
 
 (defn set-root-view-id
   "Switches the root view. Modules react through the ::root-view-change hook

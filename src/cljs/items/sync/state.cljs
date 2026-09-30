@@ -17,3 +17,12 @@
 ;; persists snapshots instead (local.library), so syncing is a no-op.
 (defn sync-items [db & _] db)
 (uni.flow/reg-event ::sync-items sync-items)
+
+(defn sync-out-in-progress?
+  "A parent's sync record is busy writing, or has unsaved (dirty) items."
+  [{:keys [lock write? dirty-item-ids]}]
+  (or (and lock write?) (boolean (seq dirty-item-ids))))
+
+(uni.flow/reg-sub ::sync-out-in-progress? sync-out-in-progress?)
+(uni.flow/reg-sub ::any-sync-out-in-progress?
+                  (fn [db] (boolean (some (fn [[_ root]] (sync-out-in-progress? (:sync root))) (:items db)))))
