@@ -1,0 +1,57 @@
+# Nightshift: Boards ClojureScript reimplementation
+
+We are rewriting the Boards client (a sunset whiteboard app) as readable ClojureScript in `src/cljs/`. It uses
+the original libraries (React 19.2.8, Reagent, re-frame, transit, malli, data.avl) and the original namespace,
+event, and CSS class names. The recovered compiled original (`src/recovered/main.js`, built to `dist/`) is the
+spec. A differential harness scores how closely the rewrite matches it.
+
+**Read `docs/REIMPLEMENTATION.md` first.** It has the conventions, tools, porting rules, status, and the view
+tree to port. Work on the `reimplementation` branch. Never push, never force anything, and never modify
+`src/recovered/`. The only exception is `src/bridge.js`, where probe changes are allowed.
+
+## How to work each item
+
+1. `npm run next:build` (or `npx shadow-cljs compile app`). There must be zero warnings.
+2. Read the original with `node tools/oracle.mjs ns <namespace>`, `node tools/decompile.mjs <ident>`, and
+   `node tools/decompile.mjs --tree <component> 3`. Decompiled drafts are for reading; write clean idiomatic code
+   in the namespace named after the original.
+3. Verify with `node parity/run.mjs --only <scenario>`, and read `parity/out/<scenario>/*.dom.diff`, `*.doc.diff`,
+   and `*.diff.png`.
+4. Before each commit, run `npm run lint:requires`, `npm run next:test`, and `npm run parity:record`. A commit
+   must not lower TOTAL PARITY (see `parity/history.ndjson`) unless the item says why.
+5. Check the item off here, add a one-line result (score before → after), and commit with a descriptive message
+   ending in `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+6. If an item is too large, split it into sub-items here, finish what you can, commit, and continue.
+
+## Checklist
+
+- [ ] Shared UI primitives: tooltip trigger (`$W.UP` → `wrd` → `urd`, `$W.Vqd`) as `common.tooltip` (or the
+      original ns name found via oracle `uses`), hover tracker `$W.GP`, icon component (`$W.PP`) and the icon
+      sprite (`icon.state/load-icons`, `/s/icons/icons_*.json`, `<use href="#…-svg-symbolN">`).
+      Accept: unit or visual checks render the same DOM as the reference for the sidebar toggle button.
+- [ ] App frame: the mount wrapper div, `Vre`/`Qre` (the parts active locally), `Mqe`, `DCg`, `Wzh`, `nyh`, and
+      `KZe`, with the navbar padding style. Accept: `01-boot-empty` and `02-boot-fixture` dom score improves and
+      there are no page errors.
+- [ ] Navbar body `uZe` (sidebar with My boards tree item, Trash link, + create button) and its item rows.
+      Accept: boot scenarios dom ≥ 30%, and sidebar pixels match visually in `boot.diff.png`.
+- [ ] Pane content and board chrome: board top bar (breadcrumbs, title, Export, present, search), bottom action
+      bar (undo/redo, time machine, zoom −/100%/+, help), and the left toolbar with mode switcher.
+      Accept: boot dom ≥ 60%, and the `07-zoom` scenario runs without failing.
+- [ ] Board viewport state (`board.viewport.state`: zoom, offset, the per-board viewport user item
+      `{:zoom 1 :offset {…}}`, zoom-in/out/reset). Accept: `01-boot-empty` doc = 100%, and `07-zoom` checkpoints
+      ≥ 80%.
+- [ ] Canvas painter: dot-grid background and drawing stored `:gfx` hiccup of objects onto `<canvas>`
+      (`red.canvas.draw`). Accept: `02-boot-fixture` pixels ≥ 95%.
+- [ ] Board object index on load (`VJ` insertion into `:object-index`/`:children-index`, see `board.object.state`)
+      so objects render in z-order.
+- [ ] Selection: click to select, the selection overlay and handles, and click-away to deselect.
+      Accept: `05-select-move:selected` ≥ 80%.
+- [ ] Move by drag, delete key, and the undo/redo stack (`undo`, `board.undo.*`, `board.editor.state.undo`).
+      Accept: `05-select-move:moved` and `06-undo-redo` ≥ 80%.
+- [ ] Title rename control. Accept: `08-rename-board` ≥ 80%.
+- [ ] Folder page (My boards grid: create buttons, sort bar, board cards with thumbnails). Accept: `03-library-page`
+      ≥ 70%.
+- [ ] Sticky-note tool and placement (`board.simple-note.state`, `board.movable.views.add`), before text editing.
+      Accept: `04-sticky-add:placed` ≥ 70%.
+
+## Night report

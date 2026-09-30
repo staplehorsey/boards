@@ -15,3 +15,4 @@ restoration/browser-*.json
 restoration/e2e-*.html
 restoration/requests.ndjson
 target/
+.nightshift/

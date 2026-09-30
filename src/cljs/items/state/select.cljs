@@ -6,6 +6,7 @@
   Selecting dispatches on item type (`select-item`); each type then calls
   `select` for the shared bookkeeping, which fires ::did-select-item-hook."
   (:require [items.state]
+            [items.state.default :as default]
             [red.hooks :as hooks]
             [uni.flow :as flow]))
 
@@ -24,13 +25,6 @@
   (fn [_db item _next] (:item-type item)))
 (defmethod will-unselect-item :default [db _ _] db)
 
-(defn- remember-selected-file!
-  "Remembers the last opened file per workspace across sessions."
-  [workspace-id item-id]
-  (when workspace-id
-    (try (js/localStorage.setItem (str "whFID-" workspace-id) (str item-id))
-         (catch :default _))))
-
 (defn select
   "Records `item` as selected (unless it already is) and runs ::did-select-item-hook."
   [db {:keys [item-id] :as item} opts]
@@ -40,8 +34,8 @@
                    (assoc ::selected-item-id item-id
                           ::selected-item-time (js/Date.now)
                           ::no-item-selected? false))]
-        (remember-selected-file! (flow/sub db :items.state/item-head-workspace-id item) item-id)
-        (-> (dissoc db :items.state.default/clear-default-item?)
+        (default/remember-default-item! (flow/sub db :items.state/item-head-workspace-id item) item-id)
+        (-> (dissoc db ::default/clear-default-item?)
             (hooks/apply-hooks ::did-select-item-hook previous item opts)))
       db)))
 
