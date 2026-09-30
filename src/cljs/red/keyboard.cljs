@@ -1,0 +1,101 @@
+(ns red.keyboard
+  "Key bindings. A binding maps a keystring (\"defmod-shift-z\", or a sequence
+  \"g t\") to handlers under a context key; one window keydown listener walks
+  the bound key sequences. A handler (fn [event keys]) that returns truthy
+  consumes the key (preventDefault). Original: red.keyboard
+  (main.js:213500-213670, 445538-445560)."
+  (:require [clojure.string :as str]
+            [red.platform :as platform]))
+
+(def ^:private modifier-names
+  {"option" :alt "super" :meta "win" :meta "shift" :shift "alt" :alt "control" :ctrl "cmd" :meta "meta" :meta
+   "ctrl" :ctrl "defmod" (if platform/mac? :meta :ctrl)})
+
+(def ^:private no-modifiers {:shift false :ctrl false :alt false :meta false})
+
+(def ^:private code-names
+  {"BracketLeft" "[" "BracketRight" "]" "Period" "." "Equal" "=" "Slash" "/" "Semicolon" ";" "Backquote" "`"
+   "Minus" "-" "Comma" "," "Escape" "esc" "CapsLock" "caps" "NumpadAdd" "+" "NumpadSubtract" "-" "Backslash" "\\"
+   "NumpadMultiply" "*" "NumpadDecimal" "." "NumpadDivide" "/" "Quote" "'"})
+
+(def ^:private navigation-keys #{"PageDown" "ArrowUp" "ArrowDown" "End" "ArrowRight" "ArrowLeft" "PageUp" "Home"})
+
+(defn key-name
+  "The keystring name of the key of a keyboard event (\"a\", \"up\", \"esc\", \"[\")."
+  [^js e]
+  (let [k (.-key e) which (.-which e) code (.-code e)]
+    (cond
+      (= "Meta" k) "cmd"
+      (= "Control" k) "ctrl"
+      (contains? #{"Alt" "AltGraph"} k) "alt"
+      (= "Shift" k) "shift"
+      (= "Backspace" k) "backspace"
+      (= "Delete" k) "delete"
+      (contains? navigation-keys k) (str/lower-case (str/replace k #"^Arrow" ""))
+      (<= 65 which 90) (str/lower-case (js/String.fromCharCode which))
+      (contains? #{"]" "["} k) k
+      (contains? code-names code) (code-names code)
+      :else (or (some-> code (str/replace #"^(Arrow|Intl|Numpad|Digit|Key)" "") str/lower-case not-empty)
+                "Unidentified"))))
+
+(defn parse-keystring
+  "\"defmod-shift-z\" -> {:key \"z\" :shift true :ctrl true …} (\"-\" alone is a key)."
+  [s]
+  (let [parts (str/split s #"-(?!$)")]
+    (reduce (fn [desc m]
+              (if-let [modifier (modifier-names m)]
+                (assoc desc modifier true)
+                (throw (ex-info (str "Unknown modifier '" m "' in keystring '" s "'") {}))))
+            (assoc no-modifiers :key (peek parts))
+            (pop parts))))
+
+(defn event-keys
+  "The key descriptor of a keyboard event."
+  [^js e]
+  {:shift (.-shiftKey e) :ctrl (.-ctrlKey e) :alt (.-altKey e) :meta (.-metaKey e) :key (key-name e)})
+
+;; {[desc …] [handler …], :contexts {context {[desc …] [handler …]}}}
+(defonce ^:private bindings (atom {}))
+(defonce ^:private pending (atom []))
+
+(defn- bind [state context keystring handler]
+  (let [path (mapv parse-keystring (str/split keystring #" "))]
+    (-> state
+        (update path (fnil conj []) handler)
+        (update-in [:contexts context path] (fnil conj []) handler))))
+
+(defn- unbind [state context]
+  (reduce-kv (fn [state path handlers]
+               (let [remove? (set handlers)]
+                 (update state path #(vec (remove remove? %)))))
+             (update state :contexts dissoc context)
+             (get-in state [:contexts context])))
+
+(defn bind!
+  "Binds `handler` to `keystring` under `context` (unbound together later)."
+  [context keystring handler]
+  (swap! bindings bind context keystring handler)
+  nil)
+
+(defn unbind! [context] (swap! bindings unbind context) nil)
+
+(defn- prefix? [state path] (some (fn [k] (and (vector? k) (> (count k) (count path)) (= path (subvec k 0 (count path))))) (keys state)))
+
+(defn handle-keydown!
+  "Runs the handlers bound to the key sequence ending with `e`."
+  [^js e]
+  (let [state @bindings
+        path (conj @pending (event-keys e))
+        handlers (get state path)]
+    (cond
+      (seq handlers)
+      (do (reset! pending [])
+          (when (some (fn [h] (h e path)) handlers)
+            (.preventDefault e)
+            true))
+
+      (prefix? state path) (reset! pending path)
+      :else (reset! pending []))))
+
+(defonce ^:private listener
+  (.addEventListener js/window "keydown" (fn [^js e] (when (.-key e) (handle-keydown! e))) false))

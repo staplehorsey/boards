@@ -61,8 +61,8 @@ Observed in the reference with `parity/explore.mjs`:
 | alt-arrows on a sticky add a sticky in that direction | kb-mode/simple-note | — | not started |
 | Mind map keyboard: add child / sibling, collapse, move | kb-mode/mindmap, board.mindmap.* | 13 | not started |
 | shift-alt-v / shift-alt-h reorient a mind map (top-down / left-right) | kb-mode/board | — | not started |
-| Mode shortcuts q / w / shift-c switch the toolbar mode | kb-mode/board | 18 | partial (buttons ported) |
-| Tool shortcuts (n, t, c, m, h, ., /, s) select tools | kb-mode/board, kb-mode/flowchart-tool | 18 | not started |
+| Mode shortcuts q / w / shift-c switch the toolbar mode | kb-mode/board | 18 | partial (other modes' toolbars not ported) |
+| Tool shortcuts (n, t, c, m, h, ., /, s, r, x) select tools | kb-mode/board, kb-mode/flowchart-tool | 18 | partial (red.keyboard, board.keyboard) |
 | Context bar on selection: text, shape type, color, fill style, border, opacity, links, rotate, duplicate, comment, more | board.contextbar.* | 19 | not started |
 | Copy / paste / duplicate, including images and between boards | board.clipboard.* | — | not started |
 | Drag a tool from the toolbar onto the board | board.movable.views.add | — | not started |

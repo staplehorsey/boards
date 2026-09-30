@@ -17,3 +17,6 @@
 (def touch?
   "A touch-capable device (touch events follow with emulated mouse events)."
   (or (exists? js/window.ontouchstart) (pos? (.-maxTouchPoints js/navigator))))
+
+;; Apple platforms use Command for defmod shortcuts. Original: $W.nr.
+(def mac? (boolean (re-find #"Mac|iPhone|iPad" (.-platform js/navigator))))

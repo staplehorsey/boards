@@ -1,7 +1,8 @@
 (ns app.root.views
   "The application root. Original: VXa mount, Vre (error boundary), Qre (shell),
   Mqe (root view switch) — main.js:488016, 244039, 244035, 243877."
-  (:require [app.root.state :as root]
+  (:require [app.keyboard.views :as keyboard]
+            [app.root.state :as root]
             [reagent.core :as r]
             [uni.core :refer [css]]
             [uni.flow :as flow]))
@@ -38,11 +39,12 @@
            :class (css :position :absolute :top "-100px" :left "-100px" :width 0 :height 0)}])
 
 ;; TODO(port): shell pieces that render no DOM at boot but register behavior:
-;; ine (color-mode cookie), Ike/Hke (account), page title, Jce (keyboard modes),
+;; ine (color-mode cookie), Ike/Hke (account), page title,
 ;; Nre (command menu), Rqe (modals), Fce, ghe, RDe, lGe, eRd (window blur).
 (defn- shell []
   [:<>
    [main-view]
+   [keyboard/mode-bindings]
    [prefocus]])
 
 (def ^:private app-error-boundary

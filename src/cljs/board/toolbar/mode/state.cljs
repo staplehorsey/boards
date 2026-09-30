@@ -91,3 +91,11 @@
       (pan/end-quick-pan-mode db))))
 
 (flow/reg-event ::select-default-tool-for-mode select-default-tool-for-mode)
+
+(defn switch-mode
+  "Switches the focused pane's board mode. Original: jL."
+  ([db mode] (switch-mode db mode nil))
+  ([db mode opts]
+   (switch-mode-for db (flow/sub db ::viewport/focused-pane-viewport-key) mode opts)))
+
+(flow/reg-event ::switch-mode switch-mode)
