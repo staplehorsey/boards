@@ -11,6 +11,12 @@
 ;; The local library has a single section, shown as My boards.
 (defmethod item-label :section [_] "My boards")
 
+(defmulti item-type-name
+  "A lowercase name for the item's kind (\"board\", \"folder\"…).
+  Original: items.model/item-type-name ($W.bY)."
+  :item-type)
+(defmethod item-type-name :default [item] (some-> (:item-type item) name))
+
 (def ^:private base58-alphabet "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
 
 (defn base58

@@ -141,7 +141,11 @@ export async function conflictTable() {
     for (let i = 0; i < items.length; i += 2) conflicts.set(items[i + 1], {key: items[i], cleared: []});
   }
   for (const m of src.matchAll(re)) {
-    const items = [...m[2].matchAll(/"([^"]*)"|null/g)].map(x => x[1] ?? null);
+    // Keys of selector blocks are single-quoted with embedded double quotes:
+    // '["\x26:hover"]|background-color'.
+    const unescape = t => t.replace(/\\x([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, '$1');
+    const items = [...m[2].matchAll(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|null/g)]
+      .map(x => (x[1] ?? x[2]) != null ? unescape(x[1] ?? x[2]) : null);
     let cleared = [];
     for (let i = 0; i < items.length; i += 2) {
       const [key, cls] = [items[i], items[i + 1]];

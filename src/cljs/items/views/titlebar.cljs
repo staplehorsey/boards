@@ -1,0 +1,406 @@
+(ns items.views.titlebar
+  "The titlebar above an item: breadcrumbs, item icon, title and the item
+  actions on the left, and per-type actions on the right.
+  Original: items.views.titlebar (main.js:304471-305045, 488291-488350) and
+  the titlebar button groups (Zdi/e7, main.js:458827-458880)."
+  (:require [app.api]
+            [clojure.string :as str]
+            [common.button :as button]
+            [common.elevated :as elevated]
+            [common.hover :refer [hoverable]]
+            [common.icon :refer [icon]]
+            [common.link :refer [link]]
+            [common.tooltip :refer [tooltip]]
+            [app.pane.views :as pane-views]
+            [items.model :as model]
+            [items.state :as items]
+            [items.state.access]
+            [items.state.rename]
+            [items.state.tree]
+            [items.trash.state]
+            [items.url]
+            [items.views.titlebar.state :as state]
+            [navbar.state]
+            [navbar.views :as navbar-views]
+            [red.content-size]
+            [reagent.core :as r]
+            [uni.core :refer [css cx]]
+            [uni.flow :as flow :refer [<sub]]))
+
+;; ---------------------------------------------------------------------------
+;; The bar
+
+(defn- reveal-button
+  "Shows the sidebar icon while the sidebar is hidden; the navbar's own toggle
+  button sits on top of it. Original: IPe."
+  [{:keys [show?]}]
+  [:div {:class (cx (css :display :flex :position :relative :overflow :hidden :align-self :center :flex-shrink 0
+                         :margin-left "12px" :margin-right "-12px")
+                    (when (<sub :navbar.state/animate-navbar?) (css :transition "width .2s"))
+                    (if show? (css :width "36px") (css :width 0))
+                    (css :height "32px"))}
+   [:div {:class (css :display :flex :position :absolute :top 0 :bottom 0 :right "4px")}
+    [:f> navbar-views/sidebar-icon {}]]])
+
+(defn bar
+  "[bar props & children]. Original: $W.s5."
+  [{:keys [class style]} & children]
+  [:div {:class (cx (css :user-select :none :touch-action :none :background-color (v :bg-titlebar) :color (v :fg-base)
+                         :height "48px" :width "100%" :display :flex)
+                    (when-not (contains? style :box-shadow) (css :box-shadow (v :titlebar-shadow)))
+                    (css :position :relative :flex-shrink 0)
+                    class)
+         :style (merge {:transition (when (<sub :navbar.state/animate-navbar?) "padding-left 200ms")
+                        ;; TODO(port): the desktop app rounds the top-left corner (sWm).
+                        :border-radius nil}
+                       style)
+         :role :banner}
+   [:<>
+    ;; The original also requires a non-desktop build (cu).
+    (when (<sub :app.api/logged-in?)
+      [reveal-button {:show? (<sub ::state/show-reveal-btn?)}])
+    (into [:div {:class (css :display :flex :align-items :center :flex 1 :min-width 0 :margin-left "12px"
+                             :margin-right "8px")}]
+          children)]])
+
+(defn right-side
+  "The actions on the right of the bar. Original: Mgi."
+  [& children]
+  (into [:div {:class (css :display :flex :justify-content :flex-end :align-items :center :height "100%" :flex-shrink 0)}]
+        children))
+
+(defn- group-separator
+  "Original: tWm."
+  [{:keys [class style]}]
+  [:div {:aria-hidden true
+         :class (cx (css :align-self :center :background-color (v :border-base) :height "16px" :width "1px" "us-c72b2fa2")
+                    class)
+         :style style}])
+
+(defn group
+  "A slot in the right side, followed by a separator unless it is empty or
+  last. Original: Zdi."
+  [& children]
+  [:div {:class (cx (css :display :contents) [(css "&:last-child>:last-child" {:display :none})])}
+   (into [:div {:class (css :display :contents "us-9750bd04")}] children)
+   [group-separator {:class [(css ".us-9750bd04:empty~&" {:display :none})]}]])
+
+(defn group-button
+  "A borderless button in its own slot. Original: e7."
+  [{:keys [disabled? selected? tooltip ref data-wc shortcut on-click style aria class tooltip-delay]} & children]
+  [group
+   [common.tooltip/tooltip {:tooltip (when-not selected? tooltip)
+                            :shortcut (when-not selected? shortcut)
+                            :delay tooltip-delay
+                            :alignment :bottom
+                            :distance 13}
+    (into [button/styled-button {:variant :borderless
+                                 :tint :purple
+                                 :size :s
+                                 :ref ref
+                                 :on-click on-click
+                                 :data-wc data-wc
+                                 :style style
+                                 :aria aria
+                                 :class (cx (css :padding-inline "10px" :height "38px" :position :relative
+                                                 :--fancy-focus-ring-offset -2)
+                                            class)
+                                 :disabled? disabled?
+                                 :selected? selected?}]
+          children)]])
+
+;; ---------------------------------------------------------------------------
+;; Breadcrumbs
+
+(defn separator
+  "Original: ZBg."
+  [{:keys [class separator style]}]
+  [:span {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "18px" :font-weight 400 :line-height 1
+                          "us-b8feaae0")
+                     (css :color (v :border-base) :margin-inline "2px" :flex-shrink 0)
+                     class)
+          :style style
+          :aria-hidden :true}
+   (or separator "/")])
+
+(defn- crumb-parent?
+  "Whether an ancestor gets a breadcrumb. Original: YBg."
+  [item]
+  ;; TODO(port): pinlists (BOb) and tG ancestors.
+  (contains? #{:section :task :file :trash} (:item-type item)))
+
+(defn- all-caps? [item] (= :section (:item-type item)))
+
+(def ^:private crumb-link-class (css :cursor :pointer :padding-inline "4px"))
+(def ^:private crumb-hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})])
+
+(defn- crumb
+  "An ancestor's icon and title. Original: aCg."
+  [{:keys [title icon class style all-caps? container* container-props]}]
+  [(or container* :div)
+   (merge container-props
+          {:class (cx (if all-caps?
+                        (css :text-transform :uppercase :letter-spacing "1.12px" :font-family "Dinsical,system-ui,sans-serif"
+                             :font-size "14px" :font-weight 700 :line-height 1 "us-ef4b0ed8")
+                        (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500 :line-height 1
+                             "us-86e79ae0"))
+                      (css :align-items :center :border-radius "4px" :color :inherit :display :flex :gap "6px" :height "28px"
+                           :white-space :nowrap :line-height "20px")
+                      class)
+           :style style
+           :data-wc "item-crumb"})
+   (when (and icon (not all-caps?)) icon)
+   [:span {:class (css :overflow :hidden :text-overflow :ellipsis)} title]])
+
+(defn- parent-crumb
+  "A link to `parent`. Original: iCg."
+  [{:keys [parent class style hover-class tooltip-options]}]
+  (let [caps? (all-caps? parent)
+        route (<sub :items.url/labeled-route parent)]
+    ;; TODO(port): the item icon (bCg) for non-section parents, the title color
+    ;; (nCe), pinlists, Trash and the template library titles.
+    [common.tooltip/tooltip tooltip-options
+     [crumb {:title (model/item-label parent)
+             :container* link
+             :container-props {:route route}
+             :all-caps? caps?
+             :class (cx crumb-link-class (css :transition "background-color .1s")
+                        (when caps? (css :color (v :fg-subtler)))
+                        (or hover-class crumb-hover-class)
+                        class)
+             :style style}]]))
+
+(defn- parent-crumb-and-separator
+  "Original: lCg."
+  [{:keys [item style] sep :separator}]
+  (when (crumb-parent? item)
+    ;; TODO(port): logged-out visitors of a template see a Templates crumb (kCg).
+    [:div {:class (css :align-items :center :display :flex :white-space :nowrap)}
+     [parent-crumb {:style style
+                    :parent item
+                    :tooltip-options {:tooltip "Go to parent"
+                                      :shortcut "defmod-escape"
+                                      :distance 21
+                                      :alignment :bottom
+                                      :delay :long}}]
+     [separator {:separator sep}]]))
+
+(defn- ancestors-menu
+  "A button listing further ancestors. Original: qCg."
+  [{:keys [items]}]
+  (when (seq items)
+    ;; TODO(port): the ancestors button and its hover menu (und, oCg).
+    nil))
+
+(defn breadcrumbs
+  "Original: wCg/uCg (vCg is the narrow layout)."
+  [{:keys [item]}]
+  ;; TODO(port): embed navigation parents (tCg/Jmd), the narrow layout (vCg)
+  ;; and fetching a missing parent (sCg).
+  (let [[parent & more] (filter crumb-parent? (rest (<sub :items.state.tree/item-hierarchy (:item-id item))))
+        wide? (not (pane-views/narrower-than? 1000))]
+    [:<>
+     (if (and (= 1 (count more)) wide?)
+       [parent-crumb-and-separator {:item (first more)}]
+       [ancestors-menu {:items more}])
+     (when parent [parent-crumb-and-separator {:item parent}])]))
+
+;; ---------------------------------------------------------------------------
+;; Item icon
+
+(defn- icon-box
+  "Original: WBe."
+  [{:keys [class style]} & children]
+  [:div {:class (cx (css :display :flex :flex-grow 0 :flex-shrink 0 :flex-basis 0 :position :relative :border-radius "4px")
+                    class)
+         :style style}
+   (into [:<>] children)])
+
+(defn- item-icon-glyph
+  "Original: $W.hU."
+  [{:keys [icon-name size padding class style] :or {size 16 padding 2}}]
+  [:span {:class (cx (css :display :flex :flex-shrink 0) class)
+          :style (merge {:width (+ size padding padding) :height (+ size padding padding) :padding padding} style)}
+   ;; TODO(port): the chosen item icon (hXd) when the item has one.
+   (when icon-name nil)])
+
+(defn- changeable-icon
+  "The item icon; opens the icon picker. Original: VBe."
+  [{:keys [hover-class class style]} glyph]
+  (r/with-let [open? (r/atom false)]
+    [hoverable {}
+     [icon-box {:class (cx hover-class class) :style style}
+      [tooltip {:tooltip (when-not @open? "Change icon") :alignment :bottom :distance 19}
+       [:button {:class (css :cursor :pointer)
+                 :aria-expanded @open?
+                 :aria-haspopup :menu
+                 :data-wc "changeable-item-icon"
+                 ;; TODO(port): the icon picker popup (TBe) and its command (HWm).
+                 :on-click (fn [] nil)}
+        glyph]]]]))
+
+(defn item-icon
+  "Original: $Be/XBe."
+  [{:keys [item enabled?] :or {enabled? true} :as props}]
+  (let [enabled? (and enabled? (<sub :items.state.access/can-edit-icon? (:item-id item)))
+        glyph [item-icon-glyph (cond-> {:icon-name (get-in item [:data :icon]) :padding 6}
+                                 (:size props) (assoc :size (:size props)))]]
+    (if enabled?
+      [changeable-icon {:hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})]} glyph]
+      [icon-box {:class (:class props) :style (:style props)} glyph])))
+
+;; ---------------------------------------------------------------------------
+;; Title
+
+(defn- border-class
+  "Original: vBg."
+  [compact? border-state]
+  (if compact?
+    (case border-state
+      :hover (css :border-color (v :border-base) :border-width "1.5px" :border-style :solid)
+      :renaming (css :border-color (v :fg-accent-purple) :border-width "1.5px" :border-style :solid)
+      (css :border-color "#0000" :border-width "1.5px" :border-style :solid))
+    (case border-state
+      :hover (css :border-color (v :border-base) :border-width "2px" :border-style :solid)
+      :renaming (css :border-color (v :fg-accent-purple) :border-width "2px" :border-style :solid)
+      (css :border-color "#0000" :border-width "2px" :border-style :solid))))
+
+(defn- untitled? [item] (empty? (model/item-label item)))
+
+(defn- title-class
+  "Original: yBg."
+  [{:keys [item compact? border-state editing?]}]
+  (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500 :line-height 1 "us-86e79ae0")
+      (border-class compact? border-state)
+      (css :border-radius "6px" :display :block)
+      (if compact? (css :line-height "22px") (css :line-height "24px"))
+      (if editing? (css :padding-inline 0) (css :padding-inline "2px"))
+      (css :text-align :left)
+      (when (untitled? item) (css :color (v :fg-subtlest)))
+      [(css "&::placeholder" {:color (v :fg-subtlest)}) (css "&::placeholder" {:opacity 1})]))
+
+(defn- title-style
+  "Original: uBg."
+  [item]
+  ;; TODO(port): the item's title color (nCe).
+  (when-not (untitled? item) {:color "var(--us-fg-base-3a2db074)"}))
+
+(defn- title-button
+  "The title; click to rename. Original: MBg."
+  [{:keys [disabled? hover-style renaming? item style compact? id]}]
+  (r/with-let [hover? (r/atom false)]
+    (let [can-rename? (and (not disabled?) (<sub :items.state.access/can-rename? (:item-id item)))]
+      [tooltip {:tooltip (when can-rename? "Click to rename") :distance 19 :alignment :bottom :delay 1000}
+       [(if can-rename? :button :div)
+        {:id id
+         :style (merge (title-style item) style (when (and can-rename? @hover?) hover-style))
+         :class (cx (title-class {:item item :compact? compact?
+                                  :border-state (cond renaming? :renaming (and can-rename? @hover?) :hover)})
+                    (css :width :fit-content :max-width "100%")
+                    (if can-rename? (css :cursor :text) (css :user-select :text)))
+         :data-wc "item-name"
+         :aria-current :location
+         :on-click (when can-rename?
+                     (fn [e]
+                       (.stopPropagation e)
+                       (flow/dispatch :items.state.rename/begin-rename-item item :titlebar)))
+         :on-mouse-enter #(reset! hover? true)
+         :on-mouse-leave #(reset! hover? false)}
+        ;; TODO(port): the :compact contexts truncate with KBg.
+        [:span {:class (cx (css :display :block :overflow :hidden :text-overflow :ellipsis :user-select :none)
+                           (when renaming? (css :visibility :hidden))
+                           (css :white-space :pre :width "100%"))}
+         (or (not-empty (model/item-label item)) "untitled")]]])))
+
+(defn title
+  "Original: UBg."
+  [{:keys [container-style disabled? container-class item shrink?] :as props}]
+  (let [can-rename? (and (not disabled?) (<sub :items.state.access/can-rename? (:item-id item)))
+        renaming? (and can-rename? (<sub :items.state.rename/renaming-item? (:item-id item) :titlebar))]
+    ;; TODO(port): the rename command (TBg).
+    [:div {:class (cx (css :display :flex :position :relative :min-width 0 :margin-left "-2px")
+                      (if shrink? (css :flex-shrink 1) (css :flex 1 :width 0))
+                      container-class)
+           :style container-style
+           :draggable renaming?
+           :on-drag-start (when renaming? #(.preventDefault %))}
+     [:div {:class (css :display :flex :position :relative :min-width 0 :width :fit-content :max-width "100%")}
+      [title-button (assoc props :renaming? renaming?)]
+      ;; TODO(port): the title editor (pBg) or rename input (RBg) while renaming.
+      nil]]))
+
+;; ---------------------------------------------------------------------------
+;; Item actions menu
+
+(defn- more-button
+  "Original: R3h."
+  [{:keys [item hover- open- info-open? ref]}]
+  (let [active? (or @hover- @open-)]
+    [tooltip {:tooltip (when-not (or @open- info-open?) (str (str/capitalize (model/item-type-name item)) " actions"))
+              :alignment :bottom
+              :distance 19}
+     [hoverable {:hover- hover-}
+      [:button {:class (css :user-select :none :cursor :pointer :width "28px" :height "28px" :display :flex
+                            :justify-content :center :align-items :center :border-radius "4px" :outline-offset "-1px"
+                            "us-f8e0cc40 us-0b5f42c2")
+                :aria-label "More"
+                :data-wc "titlebar-overflow"
+                :ref ref
+                :aria-expanded @open-
+                ;; TODO(port): the item actions menu (O3h) and info panel (A3h).
+                :on-click (fn [] nil)}
+       [:span {:class (cx (if active?
+                            (css :background-color (v :bg-button-tertiary-hover))
+                            (css :background-color (v :bg-titlebar)))
+                          (if active?
+                            (css :box-shadow (v :shadow-subtler))
+                            (css :box-shadow (v :shadow-subtlest)))
+                          (css :border-color (v :border-base) :border-width "1px" :border-style :solid :border-radius "4px")
+                          (if active? (css :color (v :fg-accent-purple)) (css :color (v :fg-base)))
+                          (css :padding "1px"))}
+        [icon {:icon :chevron-down-12 :width 12 :height 12}]]]]]))
+
+(defn- more-menu
+  "Original: U3h."
+  [props]
+  (r/with-let [hover- (r/atom false)
+               open- (r/atom false)
+               info-open- (r/atom false)]
+    [:div {:class (css :position :relative :display :flex :margin-left "2px")}
+     [more-button (assoc props :hover- hover- :open- open- :info-open? @info-open-)]
+     ;; TODO(port): keyboard binding and command for the info panel (B3h, T3h).
+     ]))
+
+(defn more
+  "Original: V3h."
+  [{:keys [item] :as props}]
+  (when (and (<sub :app.api/logged-in?)
+             (or (not (:item-id item)) (not (<sub :items.trash.state/item-or-parent-removed? (:item-id item)))))
+    [more-menu props]))
+
+;; ---------------------------------------------------------------------------
+;; Titlebar by item type
+
+(defmulti item-type-actions*
+  "Actions on the right for an item type. Original: Ngi."
+  (fn [{:keys [item]}] (:item-type item)))
+(defmethod item-type-actions* :default [_] nil)
+
+(defn- empty-titlebar
+  "Original: VBg."
+  []
+  [bar {}
+   ;; TODO(port): the log in / sign up buttons (hte) for visitors.
+   [:div {:class (css :display :flex :flex-grow 1 :align-items :center :justify-content :flex-end)}]])
+
+(defmulti titlebar*
+  "The titlebar for an item, by item type. Original: WBg."
+  (fn [{:keys [item]}] (:item-type item)))
+(defmethod titlebar* :default [_] [empty-titlebar])
+
+(defn titlebar
+  "Original: XBg."
+  [item-id]
+  (if-let [item (<sub ::items/item item-id)]
+    [titlebar* {:item item}]
+    [empty-titlebar]))

@@ -19,3 +19,10 @@
               (fn [item-id] {:readwrite? [::readwrite? item-id] :comment? [::comment? item-id]}))
 (flow/reg-sub ::readwrite? readwrite? (fn [item-id] [:items.state/item item-id]))
 (flow/reg-sub ::comment? (fn [item] (= :comment (:access item))) (fn [item-id] [:items.state/item item-id]))
+
+;; TODO(port): the original also allows renames for guests who may create files
+;; and for tasks, and requires a read-write parent (yhc, main.js:206824).
+(flow/reg-sub ::can-rename? identity (fn [item-id] [::can-write-content? item-id]))
+
+;; TODO(port): :can-change-icon? depends on the item type (Phc, main.js:206857).
+(flow/reg-sub ::can-edit-icon? identity (fn [item-id] [::can-rename? item-id]))

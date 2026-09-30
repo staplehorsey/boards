@@ -65,3 +65,17 @@
          (tree/moved? item) (update-in db path vindex/dissoc-id (get-in item [:data :item-id]))
          :else (update-in db path vindex/assoc-id id (tree/order item))))
      db)))
+
+(defn item-hierarchy
+  "`item-id`'s item followed by its ancestors, nearest first. (A workspace is
+  its own parent, which ends the walk.)"
+  [db item-id]
+  (loop [id item-id seen #{} out []]
+    (let [item (items/get-item db id)]
+      (if (or (nil? item) (contains? seen id))
+        out
+        (recur (:parent-id item) (conj seen id) (conj out item))))))
+
+;; TODO(port): the original builds this from the item-path sub (N9b/DA) so it
+;; updates only when an ancestor changes.
+(flow/reg-sub ::item-hierarchy item-hierarchy)

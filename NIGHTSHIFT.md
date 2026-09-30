@@ -49,8 +49,16 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
         class-list objects do. TODO: zoom menu (`$W.AQ`), help menu (`fhe`), command menu, history mode (`PSh`),
         template tips (`wVf`). After a click the rewrite's tooltip can turn active 500ms later while the
         reference's doesn't (`aria-describedby` in `07-zoom:zoomed-out`); left for the tooltip item.
-  - [ ] Board top bar: breadcrumbs, title, Export, present, search. It shifts the canvas down 48px, so it's
-        the largest remaining pixel diff in `02-boot-fixture`. Accept: `08-rename-board` runs.
+  - [x] Board top bar: breadcrumbs, item icon, title, More, Export, Present, Search (`items.views.titlebar`,
+        `file.titlebar.views`, `board.present.primary.views`), rendered under the pane content like the original.
+        Result: total 47.3% → 56.3% (linux); fixture pixels 96.1% → 98.2%; `08-rename-board` 0% → 71%/68% (it
+        runs, but renaming isn't ported). Every banner node matches the reference classes. Export follows the local
+        host adapter's patch (`src/bridge.js` over `ngi`). Also fixed `tools/css-table.mjs`: conflict keys of
+        selector blocks (`'["&:hover"]|background-color'`) were truncated to the selector, so two `&::placeholder`
+        classes knocked each other out in `cx`. After regenerating `classes.edn`, clean-build
+        (`rm -rf .shadow-cljs/builds`), because shadow-cljs doesn't track the edn file the macro reads.
+        TODO: rename editing (`pBg`/`RBg`, needs the title editor), the More menu (`O3h`/`A3h`), the icon picker
+        (`TBe`), the ancestors menu (`qCg`), the share/export menu, presenting, search, favorites (`xgi`).
   - [ ] Left toolbar with mode switcher (`mOg`/`RRg`/`yRg`). Accept: boot dom ≥ 60%, and `04-sticky-add` can
         select the Sticky note tool.
 - [x] Board viewport state (`board.viewport.state`: zoom, offset, the per-board viewport user item

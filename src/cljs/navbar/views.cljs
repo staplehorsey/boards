@@ -81,7 +81,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Header
 
-(defn- sidebar-icon
+(defn sidebar-icon
   "The sidebar open/closed icon under the toggle button (original wPe)."
   [{:keys [class style]}]
   (let [elevated? (elevated/elevated?)]

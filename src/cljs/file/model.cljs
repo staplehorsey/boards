@@ -51,3 +51,6 @@
   "The initial working copy for a file's children, by file type."
   file-type)
 (defmethod init-file-woc :default [_] nil)
+
+;; Original: the :file method of items.model/item-type-name ($W.pVa).
+(defmethod items.model/item-type-name :file [item] (some-> (file-type item) name))
