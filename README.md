@@ -4,6 +4,18 @@ A local browser application restored from the supplied cached client (build `202
 
 This is a working restoration, **not a verified claim of complete feature parity**. The browser cache did not contain server implementation or original source maps. See [restoration/STATUS.md](restoration/STATUS.md) for verified behavior and remaining gaps.
 
+## Reimplementation in progress
+
+A human-editable ClojureScript rewrite lives in `src/cljs/`. It uses the original libraries (React 19.2.8, Reagent,
+re-frame, transit, malli) and the original namespace, event, and CSS class names. Its behavior is measured against
+this restored build by a differential parity harness (`npm run parity`). See
+[docs/REIMPLEMENTATION.md](docs/REIMPLEMENTATION.md) for the plan, tools, and status.
+
+```sh
+npm run next:watch        # dev build at http://localhost:4180
+npm run parity            # score the rewrite against the reference build
+```
+
 ## Run
 
 ```sh

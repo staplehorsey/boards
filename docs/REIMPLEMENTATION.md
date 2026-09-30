@@ -112,17 +112,71 @@ Each phase ends when its scenarios reach the stated score and the earlier scenar
 Out of scope, as in the restoration: accounts, teams, billing, sharing, comments, multiplayer, AI, admin
 (`inspect.*`), desktop app, and hosted templates. They stay out unless the local product regains them.
 
-## 6. Working loop
+## 6. Working loop and tools
 
 1. Pick the lowest-scoring checkpoint in `parity/out/report.json`, or the next phase item.
-2. Find the original: look up event ids from the trace (`notes.events`), and grep keyword names in
-   `src/recovered/main.js`.
-3. Port it readably into the namespace with the same name.
-4. `npx shadow-cljs watch app`, then `node parity/run.mjs --only <scenario>`. Iterate until it matches.
-5. Run the full suite and `--record` it. Commit with the score delta.
+2. Read the original with the tools below.
+3. Port it readably into the namespace with the same name. Keep the draft's structure and naming intent,
+   give locals real names, and delete dead branches (cloud, desktop, mobile) only with a note.
+4. `npm run next:watch`, then `node parity/run.mjs --only <scenario>`. Iterate until it matches.
+5. Run `npm run lint:requires`, `npm run next:test`, and `npm run parity:record`. Commit with the score delta.
 
-## 7. Deliberate differences
+| Tool | Use |
+|---|---|
+| `node tools/oracle.mjs ns <namespace>` | Every event, sub, and hook registered by an original namespace, with handler and helper source. The unit of porting for state code. |
+| `node tools/oracle.mjs event\|sub <id>`, `def <ident>`, `tree <ident>`, `uses <keyword>`, `name <ident>` | Point lookups in the annotated bundle (`.cache/annotated/main.js`, with keyword names inlined as `«:ns/name»` and core functions aliased with `ʹ`). |
+| `node tools/decompile.mjs <ident\|id>` | Draft ClojureScript for a compiled function: hiccup, subs, dispatches, and classes as readable `(css …)`. It is a reading draft, not code to paste. |
+| `node tools/decompile.mjs --tree <component> [depth]` | Outline of the view tree below a component, for planning ports. |
+| `node tools/css-table.mjs "us-… us-…"` | Readable `(css …)` for a class list. `--edn` regenerates `src/cljs/uni/classes.edn`, which the macro reads. |
+| `npm run lint:requires` | Flags keyword references to namespaces the file doesn't require. |
+
+### Porting rules learned so far
+
+- **Require what you reference.** A sub or event referenced only by keyword may not be registered yet when
+  it's used. `lint:requires` enforces this.
+- **Side-effect registrations go in `app.modules`.** Namespaces that only add `defmethod`s or hooks (for
+  example `file.state.select`) must be listed there, or they never load.
+- **Subs can have side effects.** Some original subs dispatch or read localStorage (for example
+  `navbar.state/pin-navbar?`). Keep that behavior, because the event trace and the stored keys depend on it.
+- **`css` takes ordered pairs** (`(css :display :flex …)`), because map literals with more than 8 entries
+  lose order and class order is part of the DOM. `cx` merges like the original: later classes win per
+  property.
+- **Timestamps are `goog.date.UtcDateTime`** (transit `DateTime`), created with `app.transit/now`.
+
+## 7. Status
+
+Last run: `parity/history.ndjson`. Baseline 15.5% (boot scenarios about 45%; others need UI).
+
+| Phase | State |
+|---|---|
+| 0 Harness | ✅ Self-parity 99.9%. Oracle, decompiler, CSS table, and require lint are done. |
+| 1 Runtime and data | ✅ `uni.flow` (events, dispatch-next, timed dispatch, subs with deps DSL, multi-subs), `red.hooks`, transit tags, `uni.core.vindex`, item store and subs, selection, panes, root view, navbar state, user items, local persistence, and boot. Fixture boot has 100% document parity. Empty boot is missing only the per-board viewport user item (Phase 3). |
+| 2 Shell | ⏳ Started: `uni.core/css` and `cx` are done and tested against the original classes. Next is the view tree below. |
+| 3–10 | Not started. |
+
+### Next: the view tree to port (from `node tools/decompile.mjs --tree Qre`)
+
+```
+app mount (init-mode :default): [:div (css :display :flex :flex-direction :column :flex-grow 1 "& > *" …) [Vre]]
+Vre  app-error-boundary        -> Qre  app shell
+Qre  ine (color mode cookie), Ike, Ore(fragment) [E0a title, Jce, Nre, Sce, Mqe, Rqe, Fce, ghe, RDe, lGe, Yme, eRd]
+Mqe  root view switch: $W.CX multimethod on root-view-id (:app.pane.layout.state/pane-layout -> DCg)
+DCg  pane layout: RV context provider -> Wzh frame [CCg [HAg] [ACg]]
+Wzh  frame (navbar padding) [nyh sidebar toggle+navbar, tyh, zyh, Dyh, AAg, Eyh, content]
+nyh  KZe close-sidebar button (needs common tooltip $W.UP -> wrd/urd, hover $W.GP), uZe navbar body
+```
+
+Shared UI primitives to port first, because everything uses them: tooltip (`$W.UP`, `wrd`, `urd`,
+`$W.Vqd`), hover tracker (`$W.GP`), icons (`$W.PP`, `use` sprite symbols, `icon.state/load-icons`),
+buttons (`$W.TV`), and menus.
+
+## 8. Deliberate differences
 
 Record every intentional divergence here, with its reason. Probe-only additions (`?parity=1`) don't count.
 
-- None yet.
+- **Files are never discarded after being unselected** (`file.state.select`). The original keeps three
+  recent files loaded and reloads others from the server on demand. The local library has no server, so
+  discarding would lose data.
+- **Import completion** (`items.state.imp/backend-import`) only clears the pending import marker, because
+  there is no import service.
+

@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+// The atomic class table of the original stylesheet: every `us-<hash>` class
+// with its declarations, selector variant and media condition.
+//
+//   node tools/css-table.mjs "us-095ad1d2 us-4c8942f4"   readable form of a class list
+//   node tools/css-table.mjs --edn                        regenerate src/cljs/uni/classes.edn (for the css macro)
+import {readFile, writeFile} from 'node:fs/promises';
+import path from 'node:path';
+
+const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
+const CSS = path.join(ROOT, 'public/s/css/bundle.min_606de02d69b065c57278f77c2b243cf7.css');
+const CLASS = /\.(us-[0-9a-f]{8})(?![\w-])/g;
+
+// Splits a (minified) stylesheet into rules, tracking enclosing @media/@supports.
+function* rules(css, context = []) {
+  let i = 0;
+  while (i < css.length) {
+    const open = css.indexOf('{', i);
+    if (open < 0) return;
+    const prelude = css.slice(i, open).trim();
+    let depth = 1, j = open + 1;
+    while (depth && j < css.length) { if (css[j] === '{') depth++; else if (css[j] === '}') depth--; j++; }
+    const inner = css.slice(open + 1, j - 1);
+    if (prelude.startsWith('@layer') || prelude.startsWith('@media') || prelude.startsWith('@supports') || prelude.startsWith('@container')) {
+      yield* rules(inner, prelude.startsWith('@layer') ? context : [...context, prelude]);
+    } else if (!prelude.startsWith('@')) {
+      yield {selector: prelude, body: inner, at: context};
+    }
+    i = j;
+  }
+}
+
+function declarations(body) {
+  const out = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i <= body.length; i++) {
+    const c = body[i];
+    if (c === '(') depth++; else if (c === ')') depth--;
+    if ((c === ';' || i === body.length) && depth === 0) {
+      const decl = body.slice(start, i).trim();
+      if (decl) { const k = decl.indexOf(':'); out.push([decl.slice(0, k).trim(), decl.slice(k + 1).trim()]); }
+      start = i + 1;
+    }
+  }
+  return out;
+}
+
+let cached;
+export async function cssTable() {
+  if (cached) return cached;
+  const css = await readFile(CSS, 'utf8');
+  const byClass = new Map(), tokens = new Map();
+  for (const {selector, body, at} of rules(css)) {
+    for (const [prop, value] of declarations(body)) {
+      const m = prop.match(/^--us-(.+)-([0-9a-f]{8})$/);
+      if (m) tokens.set(m[1], prop);
+    }
+    for (const sel of selector.split(/,(?![^(]*\))/)) {
+      const classes = [...sel.matchAll(CLASS)].map(m => m[1]);
+      if (!classes.length) continue;
+      const subject = classes.at(-1);
+      // Only atomic rules: the subject class ends the compound selector (possibly with pseudo/attribute suffix).
+      const variant = sel.replace(`.${subject}`, '&');
+      if (!byClass.has(subject)) byClass.set(subject, []);
+      byClass.get(subject).push({variant: variant === '&' ? null : variant, media: at.length ? at.join(' ') : null, decls: declarations(body)});
+    }
+  }
+  return (cached = {byClass, tokens});
+}
+
+const TOKEN = /var\(--us-([\w-]+)-([0-9a-f]{8})\)/g;
+function readableValue(value) {
+  if (/^[a-z-]+$/.test(value)) return `:${value}`;
+  if (/^-?\d+(\.\d+)?$/.test(value)) return value;
+  const tokenOnly = value.match(/^var\(--us-([\w-]+)-[0-9a-f]{8}\)$/);
+  if (tokenOnly) return `(v :${tokenOnly[1]})`;
+  return JSON.stringify(value.replace(TOKEN, (_, name) => `var(--${name})`));
+}
+
+// A class list as (css {...}); variants/media nest under their selector.
+export function describeClasses(table, classList) {
+  const groups = new Map();
+  const unknown = [];
+  for (const cls of classList.trim().split(/\s+/)) {
+    const entries = table.byClass.get(cls);
+    if (!entries) { unknown.push(cls); continue; }
+    for (const {variant, media, decls} of entries) {
+      const key = [media ? `@media ${media.replace(/^@media\s*/, '')}` : null, variant].filter(Boolean).join(' ');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(...decls.map(([p, v]) => `:${p} ${readableValue(v)}`));
+    }
+  }
+  if (!groups.size) return null;
+  // Flat pairs keep declaration (and so class) order; variant groups nest as a map,
+  // or a vector when they are too long for an ordered map literal.
+  const parts = [];
+  for (const [key, decls] of groups) {
+    const body = decls.join(' ');
+    parts.push(key ? `${JSON.stringify(key)} ${decls.length > 8 ? `[${body}]` : `{${body}}`}` : body);
+  }
+  return `(css ${parts.join(' ')}${unknown.length ? ` ${JSON.stringify(unknown.join(' '))}` : ''})`;
+}
+
+// Conflict keys the original registered for each class ($W.Z calls): which
+// property key a class sets, and which longhand keys it clears.
+export async function conflictTable() {
+  const src = await readFile(path.join(ROOT, 'src/recovered/main.js'), 'utf8');
+  const conflicts = new Map();
+  const re = /\$W\.Z\("([^"]+)", -?\d+, function \(\) \{\s*return new \$W\.G\(null, \d+, 5, \$W\.H, \[([\s\S]*?)\], null\);/g;
+  for (const m of src.matchAll(re)) {
+    const items = [...m[2].matchAll(/"([^"]*)"|null/g)].map(x => x[1] ?? null);
+    let cleared = [];
+    for (let i = 0; i < items.length; i += 2) {
+      const [key, cls] = [items[i], items[i + 1]];
+      if (cls === null) { cleared.push(key); continue; }
+      conflicts.set(cls, {key, cleared});
+      cleared = [];
+    }
+  }
+  return conflicts;
+}
+
+// EDN for the ClojureScript css macro: {:classes {"us-…" [[variant media [[prop value] …]] …]} :tokens {"name" "--us-name-hash"}}
+async function writeEdn() {
+  const table = await cssTable();
+  const str = s => (s == null ? 'nil' : JSON.stringify(s));
+  const classes = [...table.byClass].map(([cls, entries]) =>
+    ` ${str(cls)} [${entries.map(e => `[${str(e.variant)} ${str(e.media)} [${e.decls.map(([p, v]) => `[${str(p)} ${str(v)}]`).join(' ')}]]`).join(' ')}]`);
+  const tokens = [...table.tokens].map(([name, prop]) => ` ${str(name)} ${str(prop)}`);
+  const conflicts = [...await conflictTable()].map(([cls, {key, cleared}]) => ` ${str(cls)} [${str(key)} [${cleared.map(str).join(' ')}]]`);
+  const out = `;; Generated by tools/css-table.mjs from the original stylesheet and bundle. Do not edit.\n{:classes\n{${classes.join('\n')}}\n:tokens\n{${tokens.join('\n')}}\n:conflicts\n{${conflicts.join('\n')}}}\n`;
+  const file = path.join(ROOT, 'src/cljs/uni/classes.edn');
+  await writeFile(file, out);
+  console.log('wrote', path.relative(ROOT, file), table.byClass.size, 'classes', table.tokens.size, 'tokens', conflicts.length, 'conflict entries');
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.argv[2] === '--edn') await writeEdn();
+  else console.log(describeClasses(await cssTable(), process.argv.slice(2).join(' ')));
+}

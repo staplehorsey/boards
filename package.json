@@ -11,7 +11,14 @@
     "test:e2e": "npm run build && node scripts/e2e.mjs",
     "build:static": "npm run build && node scripts/build-static.mjs",
     "test:browser": "npm run build:static && node scripts/browser-e2e.mjs",
-    "test:library": "npm run build:static && node scripts/library-e2e.mjs"
+    "test:library": "npm run build:static && node scripts/library-e2e.mjs",
+    "next:watch": "shadow-cljs watch app",
+    "next:build": "shadow-cljs compile app",
+    "next:test": "shadow-cljs compile test",
+    "parity": "node parity/run.mjs",
+    "parity:record": "node parity/run.mjs --record",
+    "parity:self": "PARITY_SELF=1 node parity/run.mjs",
+    "lint:requires": "node tools/lint-requires.mjs"
   },
   "devDependencies": {
     "acorn": "8.18.0",
