@@ -42,10 +42,10 @@ On the first visit through the included development server, existing `.local-dat
 - `src/bootstrap.js`, `src/browser-db.js`, `src/local-navigation.js`, `public/sw.js`: local boot, save transport, save status, and backups.
 - `src/local.css`: one targeted pointer-input correction for the original toolbar's invisible drag preview.
 - `scripts/server.mjs`, `storage.mjs`, `assets.mjs`: development HTTP server and legacy disk migration support.
-- Cache inputs and editable source have both been rebranded; the project root inputs are the current rebranded baseline. `restoration/inputs.json` records checksums; `restoration/assets.json` inventories recovered assets and missing resources.
-- `restoration/keywords.json`: recovered namespace/keyword names with compiled symbol names and original bundle line numbers.
+- `src/modules.json`: the runtime URL mapping for the six editable JavaScript modules.
+- `public/s/css/`, `public/fonts/`, and the other `public/s/` directories: runtime styles, fonts, dictionaries, icons, and artwork.
 
-`npm run build` combines the recovered source with the adapter. `npm run recover` reconstructs missing recovered files without overwriting existing edits; `-- --overwrite` intentionally regenerates all of them. `npm run assets` retries fetching the exact referenced static assets. No CDN dependency is needed at runtime for tested workflows.
+`npm run build` combines the recovered source with the adapter. `npm run build:static` packages it with local assets. Duplicate capture bundles, recovery-only scripts, and generated recovery indexes are archived outside this repository. The spelling binary is embedded in its JavaScript module; no separate WASM file is needed.
 
 ## Validation
 
@@ -56,7 +56,7 @@ npm run test:browser
 npm run test:library
 ```
 
-Unit checks compare parsed source syntax against all six original modules and verify document/asset persistence. The browser suite uses Chrome, an isolated temporary data directory, real mouse/keyboard input, and IndexedDB restoration with the localStorage recovery copy cleared. Set `CHROME_PATH` if Chrome is installed elsewhere. The default path is the macOS Chrome application.
+Unit checks validate all six runtime modules, the embedded spelling binary, and document/asset persistence. The browser suite uses Chrome, an isolated temporary data directory, real mouse/keyboard input, and IndexedDB restoration with the localStorage recovery copy cleared. Set `CHROME_PATH` if Chrome is installed elsewhere. The default path is the macOS Chrome application.
 
 The static-browser suite also runs with no API endpoints, disables the network, verifies image dimensions and actual PNG clipboard bytes, and exercises individual/full backups and offline restore.
 

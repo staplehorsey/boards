@@ -1,4 +1,0 @@
-import {readFile} from 'node:fs/promises';import {parse} from 'acorn';import {generate} from 'astring';
-const ast=parse(await readFile('main.46CA542C4A9D85BA00107A1EBC1590C7.js','utf8'),{ecmaVersion:'latest'});
-const needles=process.argv.slice(2);const found=new Set();
-function walk(n,owner){if(!n||typeof n!=='object')return;if(n.type==='AssignmentExpression'&&(n.right.type==='FunctionExpression'||n.right.type==='ArrowFunctionExpression'))owner=generate(n.left);if(n.type==='VariableDeclarator'&&n.init?.type==='FunctionExpression')owner=generate(n.id);if(n.type==='Literal'&&typeof n.value==='string'&&needles.some(x=>n.value.includes(x))){const line=owner+' : '+n.value;if(!found.has(line)){found.add(line);console.log(line)}}for(const v of Object.values(n)){if(Array.isArray(v))v.forEach(x=>walk(x,owner));else if(v&&typeof v==='object')walk(v,owner)}}walk(ast,'');

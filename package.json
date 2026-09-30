@@ -4,20 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "recover": "node scripts/recover.mjs",
     "start": "node scripts/server.mjs",
     "test": "node --test tests/*.test.mjs",
     "build": "node scripts/build.mjs",
     "prestart": "npm run build",
     "test:e2e": "npm run build && node scripts/e2e.mjs",
-    "assets": "node scripts/fetch-assets.mjs",
     "build:static": "npm run build && node scripts/build-static.mjs",
     "test:browser": "npm run build:static && node scripts/browser-e2e.mjs",
     "test:library": "npm run build:static && node scripts/library-e2e.mjs"
   },
   "devDependencies": {
     "acorn": "8.18.0",
-    "astring": "1.9.0",
     "playwright": "1.58.2"
   }
 }

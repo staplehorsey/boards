@@ -4,6 +4,8 @@ import path from 'node:path';
 import {createStorage,validateDocument} from './storage.mjs';
 import {createAssets} from './assets.mjs';
 const root=process.cwd();
+const modules=JSON.parse(await readFile('src/modules.json','utf8'));
+const moduleFiles=new Map(Object.entries(modules).map(([name,filename])=>['/s/app/'+filename,name==='main'?'public/generated/main.js':'src/recovered/'+name+'.js']));
 const storage=createStorage(process.env.DATA_DIR||path.join(root,'.local-data'));
 const assets=createAssets(process.env.DATA_DIR||path.join(root,'.local-data'));
 const port=Number(process.env.PORT||4173);
@@ -57,12 +59,9 @@ http.createServer(async(req,res)=>{
    res.writeHead(501,{'Content-Type':'application/transit+json'}).end('["^ ","~:error","Local adapter not implemented"]');return;
   }
   let file;
-  if(pathname==='/s/app/main.46CA542C4A9D85BA00107A1EBC1590C7.js')file='public/generated/main.js';
-  else if(pathname.startsWith('/s/app/')){const name=path.basename(pathname);file=/^(shared|hunspell|shiki|component-library|polyfill)\./.test(name)?'src/recovered/'+name.split('.')[0]+'.js':'public'+pathname;}
-  else if(pathname.startsWith('/s/css/'))file=path.basename(pathname);
+  if(moduleFiles.has(pathname))file=moduleFiles.get(pathname);
   else if(pathname.startsWith('/fonts/')||pathname.startsWith('/s/'))file='public'+pathname;
   else if(pathname.startsWith('/src/'))file=pathname.slice(1);
-  else if(pathname==='/001bfa32')file='001bfa32';
   else if(!path.extname(pathname))file='public/index.html';
   else file='public'+pathname;
   const resolved=path.resolve(root,file);
