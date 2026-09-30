@@ -244,24 +244,29 @@
     (compute-sub db id args)
     (js/console.error "Subscription is not registered:" id)))
 
+(defn- reg-sub* [id f deps]
+  (tag-fn f id)
+  (swap! sub-handlers assoc id f)
+  (if deps (swap! sub-deps assoc id deps) (swap! sub-deps dissoc id))
+  (rf.subs/clear-subscription-cache!)
+  (rf.registrar/register-handler
+   :sub id
+   (fn [db-atom [_ & args]]
+     (ratom/make-reaction
+      (fn []
+        (let [input (if deps
+                      (resolve-deps (fn [dep-id dep-args] @(rf.subs/subscribe (into [dep-id] dep-args)))
+                                    (deps-spec deps args))
+                      @db-atom)]
+          (apply f input args))))))
+  f)
+
 (defn reg-sub
   ([id f] (reg-sub id f nil))
   ([id f deps]
-   (tag-fn f id)
-   (swap! sub-handlers assoc id f)
-   (if deps (swap! sub-deps assoc id deps) (swap! sub-deps dissoc id))
-   (rf.subs/clear-subscription-cache!)
-   (rf.registrar/register-handler
-    :sub id
-    (fn [db-atom [_ & args]]
-      (ratom/make-reaction
-       (fn []
-         (let [input (if deps
-                       (resolve-deps (fn [dep-id dep-args] @(rf.subs/subscribe (into [dep-id] dep-args)))
-                                     (deps-spec deps args))
-                       @db-atom)]
-           (apply f input args))))))
-   f))
+   ;; A keyword handler reads its input: (:k input), never (:k input arg),
+   ;; where the extra arg would become get's not-found value.
+   (reg-sub* id (if (keyword? f) (fn [input & _] (f input)) f) deps)))
 
 (defn subscribe
   "Reactive subscription (a reaction), cached by re-frame."

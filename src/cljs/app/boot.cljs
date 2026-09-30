@@ -5,6 +5,7 @@
   (:require [app.pane.layout.state :as layout]
             [app.root.state :as root]
             [board.file]
+            [board.state.sync :as board-sync]
             [color-mode.state :as color-mode]
             [file.model :as file]
             [file.state]
@@ -106,6 +107,7 @@
                (rebuild-order-indexes))
         db (reduce (fn [db item] (user-items/upsert-user-item db item)) db (:user-data data))
         db (reduce ensure-task-container db (boards db))
+        db (reduce (fn [db board] (board-sync/sync-board! db (:item-id board))) db (boards db))
         selected (or (linked-item db)
                      (when-let [id (:selected data)] (items/get-item db (uuid id))))]
     (cond

@@ -7,6 +7,7 @@
             [board.canvas.facet :as facet]
             [board.canvas.facets.color-map :as color-map]
             [board.canvas.facets.grid :as grid]
+            [board.canvas.facets.objects :as objects]
             [board.canvas.facets.present :as present]
             [board.canvas.facets.viewport :as viewport-facet]
             [board.viewport.state :as viewport]
@@ -39,10 +40,8 @@
                      instance (assoc instance
                                      :sprite-layer (unicanvas/createSpriteLayer uc #js {})
                                      :frame-label-layer (unicanvas/createLabelLayer uc))]
-                 ;; TODO(port): the debug, history, objects and placeholder facets. The
-                 ;; objects facet renders every object, then predraws and calls on-ready.
-                 (-> (.predraw uc) (.then (fn [] (when on-ready (on-ready)))))
-                 instance)))))
+                 ;; TODO(port): the debug (vTh), history (CYh/yYh) and placeholder (GYh) facets.
+                 (objects/add instance on-ready))))))
 
 (defn- canvas
   "Original: mZh."

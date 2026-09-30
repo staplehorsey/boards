@@ -4,7 +4,7 @@ to their first argument, collections indent 1. Usage: reindent.py FILE..."""
 import sys
 
 BLOCK = {'if', 'if-not', 'if-let', 'if-some', 'when', 'when-not', 'when-let', 'when-some', 'let', 'loop',
-         'fn', 'defn', 'defn-', 'def', 'defmethod', 'defmulti', 'case', 'cond', 'condp', 'do', 'doseq',
+         'fn', 'defn', 'defn-', 'def', 'defmethod', 'defmulti', 'case', 'cond', 'condp', 'doseq',
          'for', 'binding', 'try', 'catch', 'finally', 'ns', 'comment', 'letfn', 'reify', 'deftype',
          'defrecord', 'defprotocol', 'extend-type', 'dotimes', 'with-let', 'defonce', 'cond->', 'cond->>',
          '->', '->>', 'some->', 'some->>', 'as->', 'doto'}
@@ -18,7 +18,9 @@ def reindent(src):
             col, head, arg_col, kind = stack[-1]
             if kind != '(':
                 ind = col + 1
-            elif head in BLOCK or (head or '').startswith('def') or head is None:
+            elif head is None:
+                ind = col + 1
+            elif head in BLOCK or head.startswith('def'):
                 ind = col + 2
             elif arg_col is not None:
                 ind = arg_col

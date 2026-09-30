@@ -1,0 +1,152 @@
+Jenny Bauer - Head of P1 (30 min PST)
+Leathan Teal - Architecture (45 min PST)
+Emmett McCann - Prop swap (45 min PST)
+------
+Noj Vekaria - Architecture (45 min EST)
+Nikhil Arora - Prop swap (45 min Mornings EST)
+
+
+This is now a coherent minimal system. I’d keep the architecture and stop adding scope. You’ve made useful cuts: procurement is external, operation is per nest, and sufficient labor means you don’t need a maintenance scheduler.
+Under your exercise’s approved three-serviceable-propeller rule, the remaining work is mostly making the state transitions precise—not adding more infrastructure.
+1. Launch authorization is the right addition—but it must change state
+This is your most important improvement:
+get_launch_authority → record_launch → record_landing
+
+However, authorization cannot just read the counters and return a sequence number. It needs to establish a durable flight attempt.
+Consider:
+Aircraft has propeller counts: [49, 49, 49, 50]
+
+Request A: asks for authorization → approved
+Request B: asks for authorization → approved
+
+Both requests see three eligible propellers. But those three have only one flight remaining each.
+Your design needs to state:
+An aircraft can have at most one outstanding flight authorization or unresolved flight.
+
+Checking eligibility and creating that outstanding attempt belong in one transaction. SQLite’s BEGIN IMMEDIATE starts a write transaction before the check-and-update sequence; concurrent attempts must wait or handle a busy response, rather than independently authorize against unchanged state. SQLite
+An explicit lifecycle would make your API much easier to defend:
+AUTHORIZED → LAUNCHED → LANDED
+     └────→ CANCELLED, after confirming no launch occurred
+
+An uncertain outcome remains unresolved; it doesn’t automatically become cancelled.
+Your last_flight_sequence can work as a stale-request check, but explain its semantics. A retry must identify the existing attempt rather than allocate a second authorization. The launch system must also honor an authorization as single-use; a unique database sequence alone cannot prevent reuse of permission in the physical workflow.
+You can enforce “one outstanding attempt per aircraft” with a database constraint—for example, SQLite supports unique partial indexes over a selected subset of rows. SQLite
+Keeping usage updates at landing is defensible
+You don’t necessarily have to move the increment to launch. Your current approach can work provided another authorization is blocked until the previous flight is accounted for.
+But cover this case:
+The aircraft flew and returned, but the landing message never arrived.
+
+It must remain unresolved until the flight is reconciled. A missing message cannot be interpreted as zero usage.
+Similarly, a timed-out authorization might already have been used. Don’t release it automatically without coordination with the launch system.
+2. A sequence number doesn’t, by itself, prevent double counting
+Your comment says:
+zip_launch_sequence // prevents double counting
+
+It gives you an identity with which to prevent double counting. You still need the processing rule.
+For example:
+Landing for flight 18 arrives.
+Counters are incremented.
+Response is lost.
+Landing for flight 18 arrives again.
+
+A unique flight row doesn’t stop your handler from updating that row and incrementing the counters again.
+The behavior I’d want you to describe is:
+“The first landing transaction records completion and updates the associated propellers together. A repeated landing for that flight returns the recorded result without incrementing anything.”
+
+This is the same retry-safe API principle used by idempotency-key systems: recognize the same operation rather than execute its side effects again. Stripe Docs
+You’re also missing which propellers flew
+Your flight record contains an aircraft ID but no component association. After a replacement, querying the aircraft’s current propellers no longer tells you what flew previously.
+Add a durable association such as:
+FlightProps
+  zip_id
+  flight_sequence
+  prop_id
+
+Alternatively, storing the small component set directly with the flight is defensible for this exercise. The important thing is retaining the actual component set, not choosing a particular normalization style.
+Bind that set when authorizing the flight, and don’t allow maintenance to change it while the authorization remains usable.
+3. You still need “broken” and “under maintenance” states
+Your latest schema has flight counts and replacement reasons, but it has lost the ability to represent a component that is broken now and not yet replaced.
+A propeller with seven flights is not necessarily serviceable.
+For your hypothetical rule, the eligibility test should conceptually be:
+At least three installed propellers:
+  - are in acceptable condition
+  - have enough remaining life for the proposed flight
+
+AND:
+  - maintenance is not in progress
+  - no previous flight or authorization remains unresolved
+
+The maintenance condition matters particularly with your three-propeller allowance. An aircraft could still have three valid components while a technician is working on the fourth; satisfying the component-count rule should not authorize a launch during that work.
+You don’t need a sophisticated maintenance-management system. You need an explicit boundary between replacement started and replacement completed.
+Choose one source of truth for installation
+You currently store zip_id on Props and also maintain Installed Props.
+That’s redundant unless they have deliberately different meanings. Either keep the current installation on the component record, or make the installation relationship authoritative and include install_position there.
+Also, your questions mention component transfers, but your assumptions never resolve them. Explicitly excluding reuse and transfers would simplify this temporary system. Supporting them requires preserving identity and usage when a component leaves its current aircraft.
+4. Bulk inventory is now appropriate; make its mutations retry-safe
+Your shipment-level stock model preserves the lightweight intake you wanted. Keep it.
+The remaining issue is that receiving, losing, and installing stock can all be retried, just like flight messages.
+Your replacement endpoint is especially vulnerable:
+PATCH /zip/Z12/props/replace/TOP_LEFT
+
+A retry after a successful replacement could replace the newly installed propeller again and consume another unit of stock.
+I’d add an operation identifier and an expectation about the outgoing installation:
+replacement_operation_id
+expected_old_prop_id
+shipment_id
+replace_reason
+
+The operation identifier recognizes retries; the expected old component protects against a stale screen or a conflicting technician action. The stock decrement, outgoing-component update, incoming-component creation, and installation change should form one database transaction.
+For damaged bulk stock, I’d express the operation as an adjustment rather than an anonymous deletion:
+POST /v1/shipments/<shipment_id>/adjustments
+{
+  operation_id,
+  quantity_lost,
+  reason
+}
+
+You still avoid individual identification at receipt. You just preserve the meaning of each quantity change.
+One missing integration: you promise to report inventory to the ordering system, but you haven’t specified an inventory query or equivalent reliable interface. A stock metric is useful for monitoring; define what procurement actually reads, including when the information was last updated.
+5. Your three-propeller rule changes the interpretation of “40 swaps/day”
+These calculations are fine as a baseline:
+500 flights/day × 4 installed props = 2,000 usage increments/day
+2,000 / 50 = 40 replacements/day
+
+But 40 replacements/day assumes you keep consuming and replacing four propellers’ worth of usable life, generally replacing them at the limit.
+Once you allow an expired fourth propeller to remain installed, some of those 2,000 increments can occur on components whose allowed life is already exhausted. Dividing every increment by 50 no longer necessarily gives the actual replacement rate.
+You don’t need to optimize this during the interview. Just separate the policy from the minimum requirement:
+“I’ll budget inventory to keep all four propellers serviceable. The three-propeller rule provides operational flexibility, but I’m not assuming it reduces our procurement target.”
+
+That preserves your 40/day estimate without pretending it follows automatically from the minimum-three rule.
+At that rate, a 30-day replenishment interval implies roughly 1,200 replacement propellers, before damage or any chosen buffer. That is more consequential than the byte size of a shipment record.
+Storage is still not a meaningful constraint
+Your record sizes omit most of the fields you list. A flight record containing identifiers, sequence, and two timestamps isn’t realistically represented by the eight-byte allowance you gave it.
+I wouldn’t refine that byte by byte. Use a deliberately generous planning allowance:
+500 flights/day × 365 = 182,500 flights/year
+
+At 1 KB per flight, including associated component data
+and an allowance for overhead:
+≈183 MB/year per nest
+
+That’s an assumption, not a measured row size—and it already establishes your conclusion: storage capacity doesn’t drive this design.
+6. “Replicate writes to a backup copy” needs a concrete recovery promise
+I’d distinguish these situations:
+Failure	Proposed behavior
+Internet connection is down	Local maintenance and launch checks continue; central reporting becomes stale.
+Local service or local network is unavailable	No new authorization can be obtained; operations use the agreed stop/recovery procedure.
+Database host or disk is lost	Restore, reconcile potentially missing activity, then resume authorization.
+
+
+Nest-local deployment addresses internet outages, not every network or host failure. Make that boundary explicit.
+For a minimal implementation, a concrete proposal could be consistent SQLite backups copied to separate storage, rather than an unspecified replication mechanism. SQLite’s online backup API creates a consistent snapshot while allowing the source database to remain in use. SQLite
+But a consistent snapshot can still be old. After restoration, you must not treat lower restored counters as current truth. Define how missing flight and maintenance activity will be recovered or reconciled.
+
+One implementation detail worth knowing: SQLite in WAL mode with synchronous=NORMAL can lose committed transactions after a power failure. For this workload I’d choose durability over that performance trade-off, using synchronous=FULL with appropriate underlying storage. Backups address a different failure mode. SQLite
+You don’t need automatic failover unless an availability requirement justifies it. A single-host design with an explicit downtime and recovery policy is more credible than vaguely promising replication.
+
+7. Tighten the alarms and history policy
+“Any denied launch authority” is an event to record, not necessarily an incident to page someone about. Denying an aircraft that needs maintenance is the system working correctly. Alert on actionable conditions: too little eligible fleet capacity for too long, unresolved flights, service failure blocking launches, or stock insufficient for the replenishment horizon.
+Your stock-horizon alert is a clear improvement. The missing input is the expected next shipment, which is different from your records of shipments already received. Identify whether that comes from the external ordering system.
+
+“History only for live operations” is a reasonable scope limit, but translate it into a retention rule. Don’t delete data still needed to reconcile unresolved flights, recognize delayed retries, or recover from a backup. And never reset a component’s cumulative usage when pruning its detailed flight history.
+My assessment: the architecture is settled enough. The interview discussion should now concentrate on three atomic operations: authorizing a flight, accounting for its usage, and completing a replacement. Those demonstrate correctness much more effectively than another page of endpoints or metrics.
+For your next walkthrough, take this case: authorization commits, its response is lost, and the client retries while a technician tries to start maintenance on the same aircraft. What does each request observe, and which transaction wins?
