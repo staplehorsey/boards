@@ -46,6 +46,22 @@ function declarations(body) {
 }
 
 let cached;
+// The class the css macro picks for a single declaration: among purely atomic
+// classes (one rule, one declaration), the one the original bundle uses most.
+// Keep in sync with :single in src/cljs/uni/core.clj.
+function defaults(byClass, usage) {
+  const best = new Map();
+  for (const [cls, entries] of byClass) {
+    if (entries.length !== 1 || entries[0].decls.length !== 1) continue;
+    const {variant, media, decls: [[p, v]]} = entries[0];
+    const key = JSON.stringify([variant, media, p, v.replace(/(^|[\s(,])(-?)0\.(\d)/g, '$1$2.$3')]);
+    const cur = best.get(key);
+    const [n, m] = [usage.get(cls) || 0, usage.get(cur) || 0];
+    if (!cur || n > m || (n === m && cls < cur)) best.set(key, cls);
+  }
+  return best;
+}
+
 export async function cssTable() {
   if (cached) return cached;
   const css = await readFile(CSS, 'utf8');
@@ -65,7 +81,10 @@ export async function cssTable() {
       byClass.get(subject).push({variant: variant === '&' ? null : variant, media: at.length ? at.join(' ') : null, decls: declarations(body)});
     }
   }
-  return (cached = {byClass, tokens});
+  const bundle = await readFile(path.join(ROOT, 'src/recovered/main.js'), 'utf8');
+  const usage = new Map();
+  for (const m of bundle.matchAll(/us-[0-9a-f]{8}/g)) usage.set(m[0], (usage.get(m[0]) || 0) + 1);
+  return (cached = {byClass, tokens, usage, defaults: defaults(byClass, usage)});
 }
 
 const TOKEN = /var\(--us-([\w-]+)-([0-9a-f]{8})\)/g;
@@ -84,8 +103,16 @@ export function describeClasses(table, classList) {
   for (const cls of classList.trim().split(/\s+/)) {
     const entries = table.byClass.get(cls);
     if (!entries) { unknown.push(cls); continue; }
+    // Anything the macro would not pick by default is pinned by name: named
+    // style groups and duplicates of an atomic declaration.
+    if (entries.length > 1 || entries[0].decls.length > 1) unknown.push(cls);
+    else {
+      const {variant, media, decls: [[p, v]]} = entries[0];
+      const key = JSON.stringify([variant, media, p, v.replace(/(^|[\s(,])(-?)0\.(\d)/g, '$1$2.$3')]);
+      if (table.defaults && table.defaults.get(key) !== cls) unknown.push(cls);
+    }
     for (const {variant, media, decls} of entries) {
-      const key = [media ? `@media ${media.replace(/^@media\s*/, '')}` : null, variant].filter(Boolean).join(' ');
+      const key = [media, variant].filter(Boolean).join(' ');
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(...decls.map(([p, v]) => `:${p} ${readableValue(v)}`));
     }
@@ -107,6 +134,12 @@ export async function conflictTable() {
   const src = await readFile(path.join(ROOT, 'src/recovered/main.js'), 'utf8');
   const conflicts = new Map();
   const re = /\$W\.Z\("([^"]+)", -?\d+, function \(\) \{\s*return new \$W\.G\(null, \d+, 5, \$W\.H, \[([\s\S]*?)\], null\);/g;
+  // Also the compact form: new $W.G(null, n, 5, $W.H, ("[]|a us-x []|b us-y").split(" "), null)
+  const splitRe = /\$W\.Z\("([^"]+)", -?\d+, function \(\) \{\s*return new \$W\.G\(null, \d+, 5, \$W\.H, \("([^"]*)"\)\.split\(" "\), null\);/g;
+  for (const m of src.matchAll(splitRe)) {
+    const items = m[2].split(' ');
+    for (let i = 0; i < items.length; i += 2) conflicts.set(items[i + 1], {key: items[i], cleared: []});
+  }
   for (const m of src.matchAll(re)) {
     const items = [...m[2].matchAll(/"([^"]*)"|null/g)].map(x => x[1] ?? null);
     let cleared = [];

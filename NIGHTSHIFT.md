@@ -36,8 +36,11 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       there are no page errors.
       Result: boot 45% → 49%. Every node rendered so far matches the reference exactly (no `+` lines in
       `boot.dom.diff`).
-- [ ] Navbar body `uZe` (sidebar with My boards tree item, Trash link, + create button) and its item rows.
+- [x] Navbar body `uZe` (sidebar with My boards tree item, Trash link, + create button) and its item rows.
       Accept: boot scenarios dom ≥ 30%, and sidebar pixels match visually in `boot.diff.png`.
+      Result: boot 49% → 78% (dom 94%). All rendered navbar nodes match exactly. Remaining navbar TODOs are
+      marked `TODO(port)` in `navbar/views*.cljs`: drag and drop, context menus, unpinned hover, favorites,
+      and templates.
 - [ ] Pane content and board chrome: board top bar (breadcrumbs, title, Export, present, search), bottom action
       bar (undo/redo, time machine, zoom −/100%/+, help), and the left toolbar with mode switcher.
       Accept: boot dom ≥ 60%, and the `07-zoom` scenario runs without failing.
@@ -65,5 +68,11 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       `Qie` global shortcuts, `Jce` keyboard modes). Accept: the boot event trace includes the
       `command.registry/register` events the reference dispatches (events score up).
 - [ ] Snackbar (`Iie`) and context menu (`KEd`) contents, and the loading view (`oRd`).
+
+- [ ] Replace the minimal `red.router` with the original reitit route table (main.js:453221) and URL→route
+      matching on load and popstate. Include `history.pushState` on open, as `localOpen` did in
+      src/bridge.js.
+- [ ] Create-new modal (`items.new.modal.*`, `:simple-create-new`): board/doc/folder creation from the + button
+      and "Create new in …". Add a parity scenario.
 
 ## Night report

@@ -1,9 +1,16 @@
 (ns file.model
   "Rules for file items (boards, docs), dispatching on :file-type."
   (:require [app.transit :as transit]
+            [clojure.string]
+            [items.model]
             [items.model.tree :as tree]))
 
 (defn file-type [item] (get-in item [:data :file-type]))
+
+(defmulti title "A file's title, by file type." file-type)
+(defmethod title :default [item]
+  (some-> (get-in item [:data :title]) (clojure.string/replace #"\s*[\r\n]\s*" " ")))
+(defmethod items.model/item-label :file [item] (title item))
 
 (defmulti orderable-tree-file? file-type)
 (defmethod orderable-tree-file? :default [_] true)
@@ -15,6 +22,7 @@
 
 (defmulti can-parent? file-type)
 (defmethod can-parent? :default [_] false)
+(defmethod tree/can-parent? :file [item] (can-parent? item))
 
 (defn task-container-id [item] (get-in item [:data :task-container-id]))
 

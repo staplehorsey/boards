@@ -12,6 +12,37 @@
               (fn [woc _] (or (::index woc) (vindex/empty-index)))
               (fn [parent-id] [:items.state/parent-woc parent-id]))
 
+;; Children in display order: by the parent's order index when it keeps one,
+;; otherwise sorted by type rules (file.model/sort-file-children).
+(flow/reg-sub ::ordered-indexed-child-ids
+              (fn [{:keys [index precat-ids]}]
+                (let [ids (vindex/ordered-ids index)] (if (seq precat-ids) (concat precat-ids ids) ids)))
+              (fn [parent-id] {:index [::children-index parent-id]}))
+
+(defmulti sort-children
+  "Order of children for parents without an order index, by parent type."
+  (fn [parent _children] (:item-type parent)))
+(defmethod sort-children :default [_ children] children)
+
+(flow/reg-sub ::ordered-dynamic-child-ids
+              (fn [children parent]
+                (->> (vals children)
+                     (filter #(and (tree/orderable-tree-item? %) (not (items/deleted? %)) (not (items/removed? %))))
+                     (sort-children parent)
+                     (map :item-id)))
+              (fn [parent] [:items.state/parent-children (:item-id parent)]))
+
+(flow/reg-sub ::ordered-child-ids'
+              (fn [ids _] ids)
+              (fn [parent]
+                (if (tree/index-children? parent)
+                  [::ordered-indexed-child-ids (:item-id parent)]
+                  [::ordered-dynamic-child-ids parent])))
+
+(flow/reg-sub ::ordered-child-ids (fn [ids _] ids) (fn [parent-id] [::ordered-child-ids' [:items.state/item parent-id]]))
+(flow/reg-sub ::ordered-child-ids-with-limit (fn [ids _ limit] (take limit ids)) (fn [parent-id _] [::ordered-child-ids parent-id]))
+(flow/reg-sub ::child-ids-count (fn [ids _] (count ids)) (fn [parent-id] [::ordered-child-ids parent-id]))
+
 (defn with-default-order
   "Gives `item` an order key at the end of its siblings (or the start, for
   parents that add children on top)."

@@ -43,7 +43,10 @@
       {:single (->> entries
                     (filter :atomic?)
                     (group-by (fn [{:keys [ctx decls]}] (into ctx (first decls))))
-                    (reduce-kv (fn [m k es] (assoc m k (:cls (apply max-key #(get usage (:cls %) 0) (reverse es))))) {}))
+                    (reduce-kv (fn [m k es]
+                                 ;; most used; ties go to the smallest class name (tools/css-table.mjs agrees)
+                                 (assoc m k (:cls (first (sort-by (juxt #(- (get usage (:cls %) 0)) :cls) es)))))
+                               {}))
        :multi (->> entries
                    (filter #(and (= 1 (count (by-class (:cls %)))) (> (count (:decls %)) 1)))
                    (reduce (fn [m {:keys [cls ctx decls]}] (update m ctx (fnil conj []) [(set decls) cls])) {}))
@@ -81,9 +84,22 @@
     (and (seq? v) (= 'v (first v))) (token-var (second v))
     :else (throw (ex-info (str "css values must be literals, got " (pr-str v)) {:value v}))))
 
-(defn- variant-context [k]
-  (if-let [[_ media variant] (re-matches #"(@media [^&]+?)(?:\s+(.+))?" k)]
-    [variant media]
+(defn- variant-context
+  "Splits a variant key into [variant media]: at-rules come first, and the
+  variant starts at the first & or . outside parentheses, e.g.
+  \"@media (resolution<2x) &:focus-visible:not([disabled])\"."
+  [k]
+  (if (str/starts-with? k "@")
+    (loop [i 0 depth 0]
+      (cond
+        (>= i (count k)) [nil k]
+        :else (let [c (nth k i)]
+                (cond
+                  (= c \() (recur (inc i) (inc depth))
+                  (= c \)) (recur (inc i) (dec depth))
+                  (and (zero? depth) (= c \space) (< (inc i) (count k)) (#{\& \.} (nth k (inc i))))
+                  [(subs k (inc i)) (subs k 0 i)]
+                  :else (recur (inc i) depth)))))
     [k nil]))
 
 (defn- add-decl
@@ -99,7 +115,7 @@
   (loop [args args ctx [nil nil] groups [] extra []]
     (cond
       (empty? args) [groups extra]
-      (and (string? (first args)) (or (empty? (rest args)) (string? (second args)) (not (re-find #"&|^@media" (first args)))))
+      (and (string? (first args)) (or (empty? (rest args)) (string? (second args)) (not (re-find #"&|^@" (first args)))))
       (recur (rest args) ctx groups (conj extra (first args)))
       (map? (first args)) (recur (concat (mapcat identity (first args)) (rest args)) ctx groups extra)
       :else
@@ -111,41 +127,43 @@
           (recur more ctx (add-decl groups ctx [(name k) (normalize-value (value-str v))]) extra))))))
 
 (defn- resolve-group
-  "Classes for one variant group, in declaration order. If the group's
-  declarations are exactly those of an original named style group (a class
-  with several declarations), that class is used; otherwise each declaration
-  maps to its atomic class, falling back to a named group that covers it."
-  [[[variant media :as ctx] decls]]
-  (let [{:keys [single multi]} @index
-        whole (set decls)
-        exact (some (fn [[ds cls]] (when (= ds whole) cls)) (get multi ctx))]
-    (if (and exact (> (count decls) 1))
-      [exact]
-      (loop [decls decls out []]
-        (if-let [[p v :as decl] (first decls)]
-          (if-let [compound (when (= ctx [nil nil])
-                              (let [remaining (set decls)]
-                                (some (fn [[ds cs]] (when (and (contains? ds decl) (every? remaining ds)) [ds cs]))
-                                      (:compounds @index))))]
-            (recur (remove (first compound) decls) (into out (second compound)))
-          (if-let [cls (get single [variant media p v])]
-            (recur (rest decls) (conj out cls))
-            (let [remaining (set decls)
-                  group (some (fn [[ds cls]] (when (and (contains? ds decl) (every? remaining ds)) [ds cls])) (get multi ctx))]
-              (if group
-                (recur (remove (first group) decls) (conj out (second group)))
-                (throw (ex-info (str "No atomic class for " p ": " v
-                                     (when variant (str " in " variant)) (when media (str " under " media))
-                                     ". Known values for " p ": "
-                                     (->> single (keep (fn [[[vv mm pp val] _]] (when (and (= pp p) (= vv variant) (= mm media)) val))) (take 12) (str/join ", ")))
-                                {:declaration decl :variant variant :media media}))))))
-          out)))))
+  "Classes for one variant group, in declaration order: the pinned class
+  covering a declaration if any, otherwise its default atomic class."
+  [[[variant media] decls] pins]
+  (let [{:keys [single]} @index]
+    (loop [decls decls out []]
+      (if-let [[p v] (first decls)]
+        (if-let [cls (let [k [variant media p v] pinned (get @pins k)]
+                       ;; Each pin covers one occurrence; a repeated declaration falls back to the default.
+                       (if pinned (do (vswap! pins dissoc k) pinned) (get single k)))]
+          (recur (rest decls) (conj out cls))
+          (throw (ex-info (str "No atomic class for " p ": " v
+                               (when variant (str " in " variant)) (when media (str " under " media))
+                               ". Known values for " p ": "
+                               (->> single (keep (fn [[[vv mm pp val] _]] (when (and (= pp p) (= vv variant) (= mm media)) val))) (take 12) (str/join ", "))
+                               ". Pin a named style group by adding its class, e.g. \"us-…\".")
+                          {:declaration [p v] :variant variant :media media})))
+        out))))
+
+(defn- apply-pins
+  "Trailing \"us-…\" strings pin classes: every declaration a pinned class
+  declares uses that class instead of the default atomic one. This is how
+  duplicate atomic classes and the original's named style groups (one class,
+  several declarations or rules) are selected. Returns [extra pins-by-decl]."
+  [extra]
+  (let [extra (mapcat #(str/split % #"\s+") extra)
+        classes (:classes @table)
+        pins (into {} (for [cls extra
+                            [variant media decls] (get classes cls)
+                            [p v] decls]
+                        [[variant media p (normalize-value v)] cls]))]
+    [(remove (set (vals pins)) extra) pins]))
 
 (defmacro css [& args]
   (let [[groups extra] (pairs->groups args)
-        all-decls (set (for [[ctx decls] groups d decls] (into ctx d)))
-        whole (get (:whole @index) all-decls)
-        classes (distinct (concat (if whole [whole] (mapcat resolve-group groups)) extra))
+        [extra pins] (apply-pins extra)
+        pins (volatile! pins)
+        classes (distinct (concat (vec (mapcat #(resolve-group % pins) groups)) extra))
         conflicts (:conflicts @table)
         ;; [key class …]: conflict-bearing classes set their key and clear longhands;
         ;; other classes get a key of their own so they always survive merging.

@@ -32,7 +32,7 @@ const CORE = [
   ['$W.M.F(', 'strʹ('], ['$W.ld(', 'valsʹ('], ['$W.W.I(', 'subʹ('], ['$W.W(', 'subʹ('], ['$W.Qr(', 'reg-eventʹ('],
   ['$W.as(', 'reg-subʹ('], ['$W.V.B(', 'dispatchʹ('], ['$W.V.G(', 'dispatchʹ('], ['$W.V.O(', 'dispatchʹ('], ['$W.V(', 'dispatchʹ('],
   ['$W.Wr(', 'dispatch-syncʹ('], ['$W.fu.I(', 'dispatch-nextʹ('], ['$W.fu(', 'dispatch-nextʹ('], ['$W.X(', '<subʹ('],
-  ['$W.D,', '{},'], ['$W.Vc,', '[],'], ['$W.l(', 'derefʹ(']
+  ['$W.D,', 'EMPTY_MAP,'], ['$W.Vc,', 'EMPTY_VEC,'], ['$W.D)', 'EMPTY_MAP)'], ['$W.Vc)', 'EMPTY_VEC)'], ['$W.l(', 'derefʹ(']
 ];
 
 async function build() {

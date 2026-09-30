@@ -45,7 +45,7 @@ const CORE = {
   '$W.Cn': 'item-type', '$W.vp': 'use-effect', '$W.Ap': 'use-state-atom', '$W.B_a': 'js/setTimeout', '$W.qr': 'js/clearTimeout',
   '$W.Or': 'storage/set-item', '$W.Ov': 'storage/get-item', '$W.yv': 'storage/remove-item', '$W.hl': 'short-id',
   'es': 'apply-hooks', 'Zr': 'dispatch-delayed', '$r': 'dispatch-debounced', 'Hf': 'now-ms', 'wk': 'js/Math.round',
-  'In': ':parent-id', '$W.x': 'list', '$W.Te': 'doall', '$W.Bf': 'nil?', '$W.jb': 'rest', '$W.gd': 'zipmap',
+  'EMPTY_MAP': '{}', 'EMPTY_VEC': '[]', 'In': ':parent-id', '$W.x': 'list', '$W.Te': 'doall', '$W.Bf': 'nil?', '$W.jb': 'rest', '$W.gd': 'zipmap',
   '$W.je': 'max', '$W.Eb': 'empty?', '$W.yg': 'str/blank?', '$W.vd': 'name', '$W.Zb': 'identity', '$W.nd': '#{}'
 };
 
@@ -244,15 +244,19 @@ function call(node, d) {
     // Unconditional class groups fold into one (css …); conditional ones stay separate.
     // Adjacent unconditional class groups fold into one (css …); order is preserved.
     const parts = [];
-    let run = [];
-    const flush = () => { if (run.length) parts.push(classes(run.join(' '))); run = []; };
+    let run = [], runProps = new Set();
+    const flush = () => { if (run.length) parts.push(classes(run.join(' '))); run = []; runProps = new Set(); };
+    const propsOf = v => v.split(' ').flatMap(c => (table.byClass.get(c) ?? []).flatMap(e => e.decls.map(([p]) => `${e.media}|${e.variant}|${p}`)));
     for (const a of as) {
       const isStatic = (a.type === 'Literal' && typeof a.value === 'string' && a.value.startsWith('us-'))
         || (a.type === 'CallExpression' && ident(callee(a.callee)) === '$W.Z');
       const value = isStatic ? (a.type === 'Literal' ? a.value : a.arguments[0].value) : null;
       // A named style group (one class, several declarations) stays its own (css …).
-      const named = isStatic && value.split(' ').some(c => (table.byClass.get(c)?.[0]?.decls.length ?? 0) > 1);
-      if (isStatic && !named) run.push(value); else { flush(); parts.push(isStatic ? classes(value) : expr(a, d)); }
+      const named = isStatic && value.split(' ').some(c => { const e = table.byClass.get(c); return e && (e.length > 1 || e[0].decls.length > 1); });
+      // A property set twice would be resolved by cx at runtime, so it starts a new (css …).
+      if (isStatic && propsOf(value).some(p => runProps.has(p))) flush();
+      if (isStatic && !named) { run.push(value); propsOf(value).forEach(p => runProps.add(p)); }
+      else { flush(); parts.push(isStatic ? classes(value) : expr(a, d)); }
     }
     flush();
     return parts.length === 1 && !parts[0].startsWith('(if') ? parts[0] : `(cx ${parts.join(' ')})`;
@@ -277,22 +281,40 @@ function fn(node, d) {
   return `(fn [${params}]\n${ind(d + 1)}${body(node.body, d + 1)})`;
 }
 
-// Straight-line bodies become a let; control flow falls back to nested forms.
-function body(node, d) {
-  if (node.type !== 'BlockStatement') return expr(node, d);
+// Straight-line bodies become a let; an `if` that returns splits the body into
+// (if test consequent rest-of-body).
+const returns = st => st && (st.type === 'ReturnStatement'
+  || (st.type === 'BlockStatement' && st.body.some(returns))
+  || (st.type === 'IfStatement' && (returns(st.consequent) || returns(st.alternate))));
+
+function statements(list, d) {
   const bindings = [];
   let result = 'nil';
-  for (const st of node.body) {
+  for (let i = 0; i < list.length; i++) {
+    const st = list[i];
     if (st.type === 'VariableDeclaration') for (const v of st.declarations) bindings.push(`${v.id.name} ${expr(v.init, d + 3)}`);
     else if (st.type === 'ExpressionStatement' && st.expression.type === 'AssignmentExpression' && st.expression.left.type === 'Identifier')
       bindings.push(`${st.expression.left.name} ${expr(st.expression.right, d + 3)}`);
     else if (st.type === 'ExpressionStatement') bindings.push(`_ ${expr(st.expression, d + 3)}`);
     else if (st.type === 'ReturnStatement') { result = expr(st.argument, d + 1); break; }
-    else if (st.type === 'IfStatement') bindings.push(`_ (when ${expr(unwrapTruthy(st.test), d + 3)} ${body(st.consequent.type === 'BlockStatement' ? st.consequent : {type: 'BlockStatement', body: [st.consequent]}, d + 3)})`);
+    else if (st.type === 'IfStatement' && returns(st)) {
+      const branch = b => b ? statements(b.type === 'BlockStatement' ? b.body : [b], d + 2) : null;
+      const rest = list.slice(i + 1);
+      const els = st.alternate ? branch(st.alternate) : statements(rest, d + 2);
+      result = `(if ${expr(unwrapTruthy(st.test), d + 1)}\n${ind(d + 2)}${branch(st.consequent)}\n${ind(d + 2)}${els})`;
+      break;
+    }
+    else if (st.type === 'IfStatement') bindings.push(`_ (when ${expr(unwrapTruthy(st.test), d + 3)} ${statements(st.consequent.type === 'BlockStatement' ? st.consequent.body : [st.consequent], d + 3)})`);
+    else if (st.type === 'TryStatement') bindings.push(`_ (try ${statements(st.block.body, d + 3)} (catch :default ${st.handler?.param?.name ?? '_'} ${st.handler ? statements(st.handler.body.body, d + 3) : 'nil'}))`);
     else bindings.push(`_ #_js ${JSON.stringify(src.slice(st.start, st.end).slice(0, 300))}`);
   }
   if (!bindings.length) return result;
   return `(let [${bindings.join(`\n${ind(d + 3)}`)}]\n${ind(d + 1)}${result})`;
+}
+
+function body(node, d) {
+  if (node.type !== 'BlockStatement') return expr(node, d);
+  return statements(node.body, d);
 }
 
 let src = "";
@@ -310,6 +332,22 @@ function decompile(target) {
 // Components rendered by a draft: symbols heading hiccup vectors.
 const childComponents = text => [...new Set([...text.matchAll(/\[(\$W\.[\w$]+|[A-Za-z$][\w$]*)(?=[\s\]])/g)].map(m => m[1]))]
   .filter(n => !/^(fn|let|if|do|when|and|or|not|str|cx|css|js|_)$/.test(n) && findDef(n));
+
+if (process.argv[2] === '--method') {
+  // A multimethod implementation: X.J(null, «:dispatch», function …)
+  const [multi, dispatch] = [process.argv[3], process.argv[4].replace(/^:/, '')];
+  const esc = multi.replace(/[$.]/g, c => '\\' + c);
+  const re = new RegExp(`^  ${esc}\\.J\\(null, «:${dispatch.replace(/[.?*+]/g, c => '\\' + c)}»,`);
+  const i = lines.findIndex(l => re.test(l));
+  if (i < 0) { console.log(`no ${multi} method for :${dispatch}`); process.exit(1); }
+  const out = [lines[i]];
+  for (let j = i + 1; j < lines.length && !/^  \}\)\);?|^  \}\);/.test(lines[j - 1]); j++) out.push(lines[j]);
+  src = `(function(){${toJs(out.join('\n'))}\n})`;
+  const call = acorn.parse(src, {ecmaVersion: 2022}).body[0].expression.body.body[0].expression;
+  const fnNode = call.arguments[2];
+  console.log(`;; ${multi} :${dispatch} (main.js:${i + 1})\n(defmethod ${multi} :${dispatch} [${(fnNode.params ?? []).map(p => p.name).join(' ')}]\n  ${fnNode.body ? body(fnNode.body, 1) : expr(fnNode, 1)})`);
+  process.exit(0);
+}
 
 if (process.argv[2] === '--tree') {
   // Outline of the component tree below a component (names only), to plan ports.

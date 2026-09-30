@@ -1,19 +1,42 @@
 (ns navbar.views
-  "The sidebar (navbar) and its toggle button. Original: nyh, KZe, OZe, uZe,
-  tyh, zyh (main.js:304339, 249046, 249097)."
-  (:require [app.api]
+  "The sidebar (navbar): its toggle button, header (sidebar icon, create
+  button), the item tree, Trash, and the resize handle.
+  Original: nyh, KZe, OZe, uZe, UPe, wPe, zKe, $Ye, UYe, KXe, GXe, BXe, eEe, gQe
+  (main.js:244588-249110)."
+  (:require [account.state.user]
+            [app.api]
             [app.root.state]
+            [common.elevated :refer [elevated] :as elevated]
             [common.hover :refer [hoverable]]
+            [common.icon :refer [icon]]
+            [common.resize :as resize]
             [common.tooltip :refer [tooltip]]
+            [items.model]
+            [items.new.modal.state]
+            [items.new.state]
+            [items.state]
+            [items.state.access]
+            [items.trash.state]
+            [items.url]
             [navbar.state :as navbar]
+            [navbar.views.items :as items]
             [red.content-size]
+            [red.dom :as dom]
+            [red.platform :as platform]
             [red.react :as react]
+            [red.router :as router]
+            [reagent.core :as r]
             [uni.core :refer [css cx]]
-            [uni.flow :as flow]))
+            [uni.flow :as flow]
+            [workspace.state.get]
+            [workspace.state.section]))
 
-(defn- toggle-button
-  "Desktop sidebar toggle: pins the sidebar open or closed."
-  []
+(def navbar-dom-id (str (gensym "navbar")))
+
+;; ---------------------------------------------------------------------------
+;; Toggle button
+
+(defn- toggle-button []
   (let [pressed (react/use-ref false)
         [recently-toggled? set-recently-toggled!] (react/use-state false)
         visible? (flow/<sub ::navbar/navbar-visible?)
@@ -28,13 +51,15 @@
     [tooltip {:alignment :bottom :tooltip tip :shortcut (when tip "defmod-e") :distance 12}
      [:div {:class (css :display :flex :position :absolute :top "8px" :left "12px" :z-index 996)}
       [hoverable {:hover- navbar/navbar-toggle-hover}
-       [:button {:class (cx (css :user-select :none :display :flex :width "32px" :height "32px" :border-radius "4px" :cursor :pointer)
+       [:button {:class (cx (css :user-select :none :display :flex :width "32px" :height "32px" :border-radius "4px" :cursor :pointer
+                                 "us-a5cd1dfa us-1dfa5a25")
                             (if recently-toggled?
                               (css :outline-style :none)
                               (css "&:focus-visible" {:outline-width "4px" :outline-style :solid
                                                       :outline-color "var(--fancy-focus-ring-color,var(--border-focus))"
                                                       :outline-offset "var(--fancy-focus-ring-offset,-.5px)"}
-                                   "@media (resolution<2x) &:focus-visible" {:outline-offset "var(--fancy-focus-ring-offset,-1px)"})))
+                                   "@media (resolution<2x) &:focus-visible" {:outline-offset "var(--fancy-focus-ring-offset,-1px)"}
+                                   "us-67864eea")))
                  :aria-label (when (nil? (flow/<sub :app.root.state/modal-view-id))
                                (if visible? "Close sidebar" "Open sidebar"))
                  :on-mouse-down #(.preventDefault %)
@@ -53,15 +78,244 @@
                :aria-label (if visible? "Close sidebar" "Open sidebar")
                :on-click #(flow/dispatch (if visible? ::navbar/hide-navbar ::navbar/show-navbar))}]]))
 
-;; TODO(port): the navbar body (uZe): workspace header, create button, item
-;; tree, trash link, resize handle.
-(defn- navbar [] nil)
+;; ---------------------------------------------------------------------------
+;; Header
+
+(defn- sidebar-icon
+  "The sidebar open/closed icon under the toggle button (original wPe)."
+  [{:keys [class style]}]
+  (let [elevated? (elevated/elevated?)]
+    [:div {:class (cx (css :display :flex :align-items :center :justify-content :center :flex-shrink 0 :border-radius "4px"
+                           :width "32px" :height "32px")
+                      (if elevated? (css :color (v :fg-base-elevated)) (css :color (v :fg-base)))
+                      (when (flow/<sub ::navbar/navbar-toggle-hover?)
+                        (if elevated? (css :background-color (v :bg-navbar-hover)) (css :background-color (v :bg-button-secondary-hover))))
+                      class)
+           :style style}
+     [icon {:icon (if (flow/<sub ::navbar/pinned-navbar-visible?) :sidebar-open-20 :sidebar-closed-20)}]]))
+
+(defn- create-button
+  "The round + button that opens the create-new modal (original zKe)."
+  []
+  (r/with-let [hover (r/atom false)]
+    (let [editor? (flow/<sub :workspace.state.get/editor?)
+          viewer? (flow/<sub :workspace.state.get/viewer?)
+          can-request? (flow/<sub :workspace.state.get/can-request-editor-access?)
+          modal-open? (flow/<sub :items.new.modal.state/modal-open?)]
+      (when (or editor? (and viewer? can-request?))
+        [:<>
+         ;; TODO(port): qKe (create-new keyboard shortcuts/commands) and Mse (viewer upgrade menu).
+         [:div {:class (css :position :relative :flex-shrink 0 :margin-left "8px" :z-index 1)}
+          [tooltip (when (and editor? (not modal-open?))
+                     {:tooltip "Create new…" :shortcut "alt-defmod-n" :alignment :bottom :distance 12 :delay :long})
+           [hoverable {:hover- hover}
+            [(if platform/desktop-app? :button :a)
+             {:tab-index (when-not editor? -1)
+              :disabled (and (not editor?) (not can-request?))
+              :on-click (fn [e]
+                          (when-not (or (.-metaKey e) (.-ctrlKey e))
+                            (.preventDefault e)
+                            (when editor? (flow/dispatch :items.new.state/show-new-item-modal {:context :create-new-button}))))
+              :data-wc "create-new"
+              :class (cx (css "&:focus-visible:not([disabled])" {:outline-width "4px" :outline-style :solid
+                                                                 :outline-color "var(--fancy-focus-ring-color,var(--border-focus))"
+                                                                 :outline-offset "var(--fancy-focus-ring-offset,-.5px)"}
+                              "@media (resolution<2x) &:focus-visible:not([disabled])" {:outline-offset "var(--fancy-focus-ring-offset,-1px)"}
+                              "us-081963ef")
+                         (css :width "32px" :height "32px" :display :flex :align-items :center :justify-content :center
+                              :border-radius "16px" :background-color (v :bg-create-new-neutral) :box-shadow (v :shadow-create-new)
+                              :color (v :fg-base-elevated) "us-a5cd1dfa us-1dfa5a25")
+                         [(css "&[aria-disabled=true]" {:opacity ".6"})]
+                         [(css "&:hover:not([aria-disabled=true])" {:background-color (v :bg-create-new-neutral-hover)})]
+                         [(css "&:disabled" {:pointer-events :none})])
+              :aria-disabled (when-not editor? "true")
+              :aria-label "Create new..."
+              :href (when-not platform/desktop-app? (router/path [:items.routes/->new-item]))}
+             [:div {:class (css :display :flex :justify-content :center :align-items :center)}
+              [icon {:icon :add-16}]]]]]]]))))
+
+(defn- header []
+  [:div {:class (css :display :flex :justify-content :flex-start :align-items :center :flex-shrink 0 :height "48px" :margin-inline "12px")}
+   (when-not platform/desktop-app? [:f> sidebar-icon {:class (css :margin-right "2px")}])
+   ;; The workspace/account switcher (Gze) is hidden in the local library.
+   ;; TODO(port): Hue (search button, mini layout only).
+   (when-not platform/mobile? [create-button])])
+
+;; ---------------------------------------------------------------------------
+;; Tree
+
+(defn- my-boards-section
+  "The private section header, labelled My boards locally (original GXe as
+  patched by the local host adapter)."
+  [{:keys [section-id scrollbar-visible?]}]
+  (let [editor? (and (flow/<sub :workspace.state.get/editor?) (flow/<sub :items.state.access/can-write-content? section-id))
+        route (flow/<sub :items.url/best-route section-id)
+        item (flow/<sub :items.state/item section-id)]
+    [items/dnd-item {:context :navbar :could-accept-drop? editor? :draggable? false :item item
+                     :class (css :padding-block 0) :track-hover? true}
+     [items/section-header {:section-id section-id :scrollbar-visible? scrollbar-visible? :editor? editor?
+                            ;; TODO(port): the section context menu.
+                            :on-context-menu nil
+                            :route route
+                            :title "My boards"
+                            :action [items/create-child-button
+                                     {:data-wc "create-new-child"
+                                      :tooltip (str "Create new in " (items.model/item-label item) " …")
+                                      :scrollbar-visible? scrollbar-visible?
+                                      :on-click #(flow/dispatch :items.new.state/show-new-item-modal {:context :navbar-section-title :location item})}]
+                            :top-level? true :expandable? true
+                            :tooltip "Boards and folders saved in this browser"}]]))
+
+(defn- section [{:keys [workspace style] :as props}]
+  (let [section-id (:private-section-id workspace)
+        expanded? (flow/<sub :workspace.state.section/section-expanded? section-id)]
+    [:div {:class (css :display :flex :flex-direction :column :gap "2px") :style style}
+     [my-boards-section (assoc props :section-id section-id)]
+     (when expanded?
+       ;; TODO(port): JY (section home item) is hidden locally.
+       [items/child-rows section-id {:policy {:owner {:user-id (flow/<sub :account.state.user/user-id)}}
+                                     :scrollbar-visible? (:scrollbar-visible? props)}])]))
+
+(defn- trash-row []
+  (when-let [trash (flow/<sub :items.trash.state/trash)]
+    ;; TODO(port): dropping onto Trash deletes (bEe/aEe/dEe).
+    [items/link-row {:folder trash :title "Trash" :icon :delete-outline-20 :editor? true}]))
+
+(defn- tree-content [workspace]
+  [:<>
+   ;; Inbox, recents and shared-with-me are hosted features, empty locally.
+   [:div {:class (css :display :flex :flex-direction :column :gap "2px")}]
+   ;; TODO(port): PUe (favorites pinlist).
+   (when-not (:guest workspace) [section {:workspace workspace}])
+   (when (:guest workspace) [:div {:class (css :flex 1)}])
+   [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
+    ;; TODO(port): FSe (templates & color themes library folder).
+    [trash-row]]])
+
+(defonce ^:private scroll-positions (atom {}))
+
+(defn- scroll-shadow
+  "Fading edge shown when the tree scrolls past the top or bottom (original TYe)."
+  [{:keys [top? show? style]}]
+  [:div {:class (cx (css :position :absolute :pointer-events :none :left 0 :right 0 :height "16px"
+                         :transition-property :opacity :transition-duration ".15s" :transition-timing-function "cubic-bezier(.4,0,.2,1)"
+                         "us-c72b2fa2 us-87fd4856 us-220a9ef5")
+                    (css :transition-duration ".2s")
+                    (if top?
+                      (css :top 0 :background-image "linear-gradient(to bottom, var(--bg-navbar) 0, transparent 100%)")
+                      (css :bottom 0 :background-image "linear-gradient(to top, var(--bg-navbar) 0, transparent 100%)"))
+                    (when-not show? (css :opacity 0)))
+         :style style}])
+
+(defn- tree [workspace]
+  (r/with-let [at-top? (r/atom true)
+               at-bottom? (r/atom true)]
+    (let [section-id (:private-section-id workspace)
+          track! (fn [^js el]
+                   (swap! scroll-positions assoc section-id (.-scrollTop el))
+                   (reset! at-bottom? (>= (+ (.-scrollTop el) (.-clientHeight el)) (.-scrollHeight el)))
+                   (reset! at-top? (<= (.-scrollTop el) 0)))]
+      [:div {:class (cx (css :display :flex :flex-direction :column :flex-grow 1 :flex-shrink 1 :flex-basis 0)
+                        (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 500 :line-height 1 "us-9b995e01"))}
+       [:div {:class (css :display :flex :flex-direction :column :flex-grow 1 :flex-shrink 1 :flex-basis 0 :position :relative)}
+        [resize/observer {:on-resize (fn [entries] (some-> (first entries) .-target track!))}
+         [:div {:class (cx (css :flex-grow 1 :flex-shrink 1 :flex-basis 0 :min-height 0 :height "1px" :overflow-y :auto :overflow-x :hidden
+                                :display :flex :flex-direction :column :padding "12px" :gap "8px" :touch-action :pan-x :touch-action :pan-y
+                                :--us-scrollbar-thumb (v :bg-strong-elevated) :scrollbar-color "var(--us-scrollbar-thumb) var(--us-scrollbar-track)"
+                                :--us-scrollbar-track :transparent :scrollbar-color "var(--us-scrollbar-thumb) var(--us-scrollbar-track)"
+                                :scrollbar-width :thin "us-3fb229c7")
+                           [(css "@supports selector(::-webkit-scrollbar) &::-webkit-scrollbar" {:background-color "#0000"})
+                            (css "@supports selector(::-webkit-scrollbar) &::-webkit-scrollbar" {:width "6px"})
+                            (css "@supports selector(::-webkit-scrollbar) &::-webkit-scrollbar-track" {:background-color "#0000"})
+                            (css "@supports selector(::-webkit-scrollbar) &::-webkit-scrollbar-thumb" {:background-color (v :bg-strong-elevated)})
+                            (css "@supports selector(::-webkit-scrollbar) &::-webkit-scrollbar-thumb" {:background-clip :border-box})
+                            (css "@supports selector(::-webkit-scrollbar) &::-webkit-scrollbar-thumb" {:border-style :none})
+                            (css "@supports selector(::-webkit-scrollbar) &::-webkit-scrollbar-thumb" {:border-radius "3px"})])
+                :ref (fn [el] (when el (set! (.-scrollTop el) (get @scroll-positions section-id 0)) (track! el)))
+                :on-scroll #(track! (.-target %))}
+          [tree-content workspace]]]
+        [scroll-shadow {:top? true :show? (not @at-top?)}]
+        [scroll-shadow {:top? false :show? (not @at-bottom?)}]]
+       ;; Promotional notices (QVe) are hidden locally.
+       ])))
+
+;; ---------------------------------------------------------------------------
+;; Resize handle
+
+(defn- start-resize! [^js e]
+  (let [start-width (flow/<sub ::navbar/navbar-width)
+        start-x (:x (dom/event-pos e))
+        on-move (fn [^js move]
+                  (let [width (+ start-width (- (:x (dom/event-pos move)) start-x))]
+                    (flow/dispatch-sync ::navbar/set-navbar-width (max 200 width) :quiet)
+                    (when-not (flow/sub @flow/app-db ::navbar/did-resize?)
+                      (flow/dispatch ::navbar/set-did-resize true :quiet))))
+        on-up (fn on-up []
+                (.removeEventListener js/window "mousemove" on-move)
+                (.removeEventListener js/window "mouseup" on-up)
+                (flow/dispatch ::navbar/set-resizing false))]
+    (.addEventListener js/window "mousemove" on-move)
+    (.addEventListener js/window "mouseup" on-up)
+    (flow/dispatch ::navbar/set-resizing true)
+    (flow/dispatch ::navbar/set-did-resize false)
+    (.preventDefault e)))
+
+(defn- resize-handle [{:keys [right]}]
+  [:div {:class (css :position :absolute :top 0 :width "5px" :height "100%" :cursor :ew-resize :z-index 1)
+         :style {:right right}
+         :on-mouse-down start-resize!
+         :on-double-click #(flow/dispatch ::navbar/reset-navbar-width)}])
+
+;; ---------------------------------------------------------------------------
+;; Navbar
+
+(defn- navbar-body []
+  (let [workspace (flow/<sub :workspace.state.get/active-workspace)]
+    [:div {:class (cx (css :display :flex :flex-direction :column :flex 1) (when (flow/<sub ::navbar/resizing?) (css :pointer-events :none)))}
+     (when workspace [tree workspace])]))
+
+;; TODO(port): mZe (auto-show/hide of an unpinned navbar on hover).
+(defn- unpinned-hover [_] nil)
+
+(defn- navbar [{:keys [class style]}]
+  (r/with-let [hover (r/atom false)]
+    (let [visible? (flow/<sub ::navbar/navbar-visible?)
+          pinned? (flow/<sub ::navbar/pin-navbar?)
+          mini? (flow/<sub :red.content-size/mini?)
+          gutter (if (and visible? (not pinned?) (not mini?)) 8 0)
+          width (+ (flow/<sub ::navbar/navbar-width) gutter)
+          animate? (flow/<sub ::navbar/animate-navbar?)]
+      [hoverable {:hover- hover}
+       [:div {:class (cx (css :user-select :none :position :absolute :top 0 :bottom 0 :display :flex :flex-direction :column
+                              :align-items :stretch :z-index 995 :overflow :visible)
+                         (when mini? (css :width "100%"))
+                         (when (pos? gutter) (css :padding-right "8px"))
+                         (if visible? (css :visibility :visible) (css :visibility :hidden))
+                         (when animate? (if visible? (css :transition "left .2s,visibility") (css :transition "left .2s,visibility 0s .2s")))
+                         class)
+              :id navbar-dom-id
+              :style (merge {:left (if visible? 0 (- width)) :width (when-not mini? width)} style)
+              :role :navigation}
+        [:div {:class (cx (css :display :flex :flex-direction :column :flex-grow 1 :background-color (v :bg-navbar))
+                          (when-not platform/desktop-app?
+                            (css :border-right-color (v :border-subtle-elevated) :border-right-width "1px" :border-right-style :solid))
+                          (when (flow/<sub ::navbar/shadow-visible?) (css :box-shadow (v :shadow-navbar)))
+                          (when animate? (css :transition "box-shadow .2s" "us-24ee7338")))}
+         [:div {:class (cx (css :display :flex :flex-direction :column :flex-grow 1)
+                           (when (and platform/desktop-app? animate?)
+                             (cx (if visible? (css :opacity 1) (css :opacity 0))
+                                 (if visible? (css :transition "opacity .12s 80ms") (css :transition "opacity .1s" "us-73c47e4b")))))}
+          [elevated {}
+           [header]
+           [navbar-body]
+           (when (and (not pinned?) (not mini?)) [unpinned-hover {:navbar-hover- hover}])
+           [resize-handle {:right gutter}]]]]]])))
 
 (defn navbar-and-toggle []
-  (when (flow/<sub :app.api/logged-in?)
+  (when (and (flow/<sub :app.api/logged-in?) (not platform/desktop-app?))
     [:<>
      (if (flow/<sub :red.content-size/mini?) [mobile-toggle-button] [:f> toggle-button])
-     [navbar]]))
+     [navbar {}]]))
 
 ;; TODO(port): the defmod-e keyboard binding (tyh → f1) and the toggle-navbar
 ;; command registration (zyh → DV). Neither renders DOM.

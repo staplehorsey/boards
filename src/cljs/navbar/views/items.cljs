@@ -1,0 +1,286 @@
+(ns navbar.views.items
+  "Rows in the navbar tree: section headers, items (boards, folders…) with
+  their nested children, and link rows such as Trash.
+  Original: navbar.views.items (main.js:247323-247950, 463622-464025)."
+  (:require [items.new.state]
+            [app.context-menu.state]
+            [app.pane.layout.state]
+            [common.button :as button]
+            [common.elevated :as elevated]
+            [common.hover :refer [hoverable]]
+            [common.icon :refer [icon]]
+            [common.link :refer [link]]
+            [common.masked-text :refer [masked-text]]
+            [common.tooltip :refer [tooltip]]
+            [items.dnd.navitem.state]
+            [items.model :as model]
+            [items.model.tree :as tree]
+            [items.state]
+            [items.state.access]
+            [items.state.rename]
+            [items.state.select]
+            [items.state.tree]
+            [items.trash.state]
+            [items.url]
+            [items.views.meta :as meta]
+            [navbar.state]
+            [red.platform :as platform]
+            [red.react :as react]
+            [red.router]
+            [reagent.core :as r]
+            [uni.core :refer [css cx]]
+            [uni.flow :as flow]
+            [workspace.state.get]
+            [workspace.state.section]))
+
+(def ^:private title-colors
+  {:base "var(--us-fg-base-3a2db074)" :base-elevated "var(--us-fg-base-elevated-88b39708)"
+   :subtler "var(--us-fg-subtler-5522f09d)" :subtler-elevated "var(--us-fg-subtler-elevated-3c229205)"})
+
+(defn- title-color [item elevated?]
+  (let [dimmed? (get-in item [:data :removed])]
+    (title-colors (cond (and dimmed? elevated?) :subtler-elevated dimmed? :subtler elevated? :base-elevated :else :base))))
+
+;; ---------------------------------------------------------------------------
+;; Drag-and-drop wrapper (original CCe)
+
+;; TODO(port): dragging items between folders and dropping onto rows
+;; (items.dnd.navitem.state: drag start/over/leave/drop, drop highlight).
+(defn- dnd-item* [{:keys [item class style track-hover? draggable?]} children]
+  (let [touching (react/use-ref false)]
+    [:div {:class (cx (css :position :relative :padding-block "1px") class) :style style}
+     (into [:div {:class (css :position :relative)
+                  :draggable (when draggable? true)
+                  :on-mouse-enter #(when (and track-hover? (not (.-current touching)))
+                                     (flow/dispatch-sync :items.dnd.navitem.state/set-hover-item-id (:item-id item) :quiet))
+                  :on-mouse-leave #(when track-hover?
+                                     (flow/dispatch-sync :items.dnd.navitem.state/set-hover-item-id nil :quiet))
+                  :on-mouse-up #(set! (.-current touching) false)
+                  :on-touch-start #(set! (.-current touching) true)}]
+           children)]))
+
+(defn dnd-item [props & children] [:f> dnd-item* props children])
+
+(defn- row-wrapper
+  "Rows with an item take part in drag and drop; plain rows just get padding."
+  [{:keys [class item style] :as props} & children]
+  (if (some? item)
+    (into [dnd-item props] children)
+    (into [:div {:class (cx (css :padding-block "3px") class) :style style}] children)))
+
+(defn- hover-link [props & children]
+  [hoverable props (into [link (apply dissoc props [:hover- :focused- :pressed- :hover-class :hover-style])] children)])
+
+;; ---------------------------------------------------------------------------
+;; Expand/collapse toggle (original jTe)
+
+(defn expander [{:keys [top-level? empty? expanded? active? on-click]}]
+  [:div {:data-wc :navbar-expand-collapse
+         :class (css :display :flex :flex-shrink 0 :align-items :center :justify-content :center :padding-left "4px" :width "28px")}
+   [button/expand-button {:class (if (and top-level? active?) (css :color (v :fg-base-elevated)) (css :color (v :fg-subtler-elevated)))
+                          :disabled? empty? :empty? empty? :expanded? expanded? :on-click on-click}]])
+
+;; ---------------------------------------------------------------------------
+;; Section header (original wUe)
+
+(defn- top-level-class
+  "Top-level headers use the small-caps heading style (original oUe)."
+  [top-level? active?]
+  (cx (when top-level?
+        (css :text-transform :uppercase :letter-spacing "1.04px" :font-family "Dinsical,system-ui,sans-serif"
+             :font-size "13px" :font-weight 700 :line-height 1 "us-db9f0e74"))
+      (if active? (css :color (v :fg-base-elevated)) (css :color (v :fg-subtle-elevated)))))
+
+(defn section-header
+  [{:keys [top-level? expandable? tooltip active? section-id empty? editor? on-context-menu route icon section-key
+           title on-click style action]
+    :or {top-level? true expandable? true}}]
+  (r/with-let [hover (r/atom false)]
+    (let [expanded? (flow/<sub :workspace.state.section/section-expanded? (or section-key section-id))
+          active? (if (some? active?)
+                    active?
+                    (or (flow/<sub :items.state.select/selected-item-id? section-id)
+                        (= route (flow/<sub :red.router/current-route))))
+          show-action? (and editor? @hover)]
+      [hoverable {:hover- hover}
+       [:div {:class (css :display :flex :position :relative)}
+        [common.tooltip/tooltip {:tooltip tooltip :alignment :top-align-left :distance 10 :delay 500}
+         [link {:route route :on-click on-click :on-context-menu on-context-menu
+                :class (cx (css :display :flex :border-radius "4px" :height "32px" :align-items :center :position :relative :flex 1)
+                           (when show-action? (css :padding-right "34px"))
+                           (css :cursor :pointer :overflow :hidden)
+                           (cond active? (css :background-color (v :bg-navbar-selected))
+                                 @hover (css :background-color (v :bg-navbar-hover)))
+                           (top-level-class top-level? active?))
+                :style style}
+          [expander {:expanded? expanded? :active? active? :empty? (or empty? (not expandable?)) :top-level? top-level?
+                     :on-click (fn [e]
+                                 (.stopPropagation e) (.preventDefault e)
+                                 (flow/dispatch :workspace.state.section/set-section-expanded (or section-key section-id) (not expanded?)))}]
+          (when icon [:div {:class (css :padding "2px" :margin-right "8px")} icon])
+          [masked-text {:mask-left 0 :mask-right 10 :class (css :flex 1)} title]]]
+        (when show-action? action)]])))
+
+;; ---------------------------------------------------------------------------
+;; "Create new in …" button shown on hover (original EJe)
+
+(defn create-child-button [{:keys [class data-wc tooltip shortcut on-click style]}]
+  [common.tooltip/tooltip {:tooltip tooltip :shortcut shortcut :alignment :right :distance 14}
+   [:div {:class (cx (css :position :absolute :top "7px" :right "7px" :width "18px" :height "18px" :display :flex
+                          :align-items :center :justify-content :center :background-color (v :bg-navbar-selected) "us-3fae25e1")
+                     [(css "@media (hover:hover) &:hover" {:background-color (v :bg-navbar-child-hover)})]
+                     (css :border-radius "3px" :cursor :pointer :flex-shrink 0 :z-index 1)
+                     [(css "&:active" {:box-shadow :none})]
+                     class)
+          :style style :data-wc data-wc
+          :on-click (fn [e] (.stopPropagation e) (when on-click (on-click)))}
+    [icon {:icon :add-12 :width 12 :height 12 :class (css :color (v :fg-subtle-elevated))}]]])
+
+(defn- create-in-item [item scrollbar-visible?]
+  (when (flow/<sub :workspace.state.get/editor?)
+    [create-child-button {:data-wc "create-new-child"
+                          :tooltip (str "Create new in " (model/item-label item))
+                          :scrollbar-visible? scrollbar-visible?
+                          :on-click #(flow/dispatch :items.new.state/show-new-item-modal {:context :navbar-item-title :location item})}]))
+
+;; ---------------------------------------------------------------------------
+;; Item rows (original LTe and item-content*)
+
+(defmulti item-content* "The icon and title of an item row, by item type." (comp :item-type :item))
+(defmethod item-content* :default [_] nil)
+
+(defn- item-title [item]
+  [:div {:class (css :flex 1 :line-height 1 :padding-top "8px" :padding-right "6px" :padding-bottom "8px"
+                     :color (v :fg-base-elevated) :overflow :hidden :white-space :nowrap :text-overflow :ellipsis)
+         :style {:color (title-color item (elevated/elevated?))}}
+   (model/item-label item)])
+
+(defmethod item-content* :file [{:keys [item rename-context]}]
+  ;; TODO(port): team home files show "Home"; renaming shows an inline input (mTe).
+  [:<>
+   [meta/item-icon item {:class (css :display :flex :flex-shrink 0 :margin-right "8px")}]
+   [:f> item-title item]])
+
+(defn- item-content [props] (item-content* props))
+
+(defmulti selected-navbar-item? (fn [_pane-id item] (:item-type item)))
+(defmethod selected-navbar-item? :default [_ item]
+  @(flow/subscribe :items.state.select/selected-item-id? (:item-id item)))
+
+(defmulti item-children "Nested rows under an expanded item, by item type." (fn [item _opts] (:item-type item)))
+
+(declare child-rows)
+
+(defmethod item-children :default [item opts]
+  (when (flow/<sub :navbar.state/item-expanded? item)
+    (let [ids (flow/<sub :items.state.tree/ordered-child-ids-with-limit (:item-id item) 50)]
+      (when (seq ids)
+        [:div {:class (css :display :flex :flex-direction :column :margin-left "16px")}
+         [child-rows (:item-id item) opts]]))))
+
+(defn- item-expander [item]
+  (let [expanded? (flow/<sub :navbar.state/item-expanded? item)]
+    [expander {:expanded? expanded? :empty? (not (tree/can-parent? item))
+               :on-click (fn [e]
+                           (flow/dispatch :navbar.state/set-item-expanded item (not expanded?))
+                           (.preventDefault e) (.stopPropagation e))}]))
+
+(defn- item-row* [{:keys [could-accept-drop? selected? in-favorites? dnd-context rename-context scrollbar-visible? item
+                          on-drop draggable? can-accept-drop-f policy on-click dnd-context-only? route]}]
+  (let [menu-uuid (react/use-memo random-uuid #js [])
+        [hovered? _] (react/use-state false)
+        hover (react/use-memo #(r/atom false) #js [])
+        pane-id (flow/<sub :app.pane.layout.state/active-pane-id)
+        item-id (:item-id item)
+        route (or route (flow/<sub :items.url/labeled-route item))
+        selected? (if (some? selected?) selected? (selected-navbar-item? pane-id item))
+        highlighted? (or (and (flow/<sub :items.dnd.navitem.state/hover-item-id? item-id) @hover)
+                         (and selected? platform/touch?))
+        writable? (= :readwrite (:access item))
+        draggable? (if (some? draggable?) draggable? (and writable? (tree/orderable-tree-item? item)))
+        can-parent? (tree/can-parent? item)
+        rename-context (or rename-context (if in-favorites? :navbar-favorites :navbar-section))
+        renaming? (flow/<sub :items.state.rename/renaming-item? item-id rename-context)
+        menu-or-hover? (or highlighted? (flow/<sub :app.context-menu.state/menu-open? :uuid menu-uuid))
+        show-create? (and writable? (or highlighted? hovered?) (not (flow/<sub :items.trash.state/item-or-parent-removed? item-id))
+                          can-parent? (not renaming?) (not platform/mobile?))]
+    [hoverable {:hover- hover}
+     [:div {:class (css :display :flex :flex-direction :column :position :relative :user-select :none)}
+      [dnd-item {:item item :on-drop on-drop :draggable? draggable? :can-accept-drop-f can-accept-drop-f
+                 :class (css :display :flex :flex-direction :column) :track-hover? true
+                 :context (or dnd-context :navbar) :context-only? dnd-context-only? :could-accept-drop? could-accept-drop?}
+       [link {:class (cx (css :display :flex :align-items :center :height "32px" :transition :background-color
+                              :transition-duration ".1s" :border-radius "4px" :position :relative :cursor :pointer :overflow :hidden)
+                         (cond (and (not renaming?) selected?) (css :background-color (v :bg-navbar-selected))
+                               menu-or-hover? (css :background-color (v :bg-navbar-hover)))
+                         (when-not can-parent? (css :margin-left "18px" :padding-left "10px"))
+                         (if show-create? (css :padding-right "24px") (css :padding-right "4px")))
+              :data-wc "item"
+              :draggable draggable?
+              :route route
+              :on-click on-click
+              ;; TODO(port): the navbar item context menu (YR, [:navbar item-type]).
+              :on-context-menu nil}
+        (when can-parent? [item-expander item])
+        [item-content {:item item :rename-context rename-context :selected? selected?}]]
+       (when show-create? [create-in-item item scrollbar-visible?])
+       ;; TODO(port): vTe (rename overlay).
+       ]
+      (when can-parent? [item-children item {:policy policy :scrollbar-visible? scrollbar-visible? :rename-context rename-context}])]]))
+
+(defn item-row [props] [:f> item-row* props])
+
+(defn- more-row
+  "+N More, linking to the parent when it isn't open (original NTe)."
+  [parent-id more]
+  (let [selected? (flow/<sub :items.state.select/selected-item-id? parent-id)]
+    [(if selected? :div link)
+     {:class (cx (css :display :flex :align-items :center :transition :background-color :transition-duration ".1s"
+                      :border-radius "4px" :position :relative :height "32px")
+                 (when-not selected? (cx (css :cursor :pointer) [(css "&:hover" {:background-color (v :bg-navbar-hover)})]))
+                 (css :overflow :hidden :z-index 1 :color (v :fg-subtler-elevated) :padding-inline "10px" :line-height 1 :margin-left "18px"))
+      :route (when-not selected? (flow/<sub :items.url/best-route parent-id))}
+     (str "+" more " More" (if selected? " →" "…"))]))
+
+(defn- child-row [parent-id child-id opts]
+  (when-let [item (flow/<sub :items.state/item parent-id child-id)]
+    [item-row (update (assoc opts :item item) :policy merge (get-in item [:data :policy]))]))
+
+(defn child-rows
+  "Up to 50 ordered children of `parent-id`, then a +N More row (original $Te)."
+  [parent-id {:keys [hidden-child-ids] :as opts}]
+  (let [hidden (set hidden-child-ids)
+        ids (remove hidden (flow/<sub :items.state.tree/ordered-child-ids-with-limit parent-id 50))
+        more (- (flow/<sub :items.state.tree/child-ids-count parent-id) (count hidden) (count ids))]
+    [:<>
+     (for [id ids] ^{:key id} [child-row parent-id id (dissoc opts :hidden-child-ids)])
+     (when (pos? more) [more-row parent-id more])]))
+
+;; ---------------------------------------------------------------------------
+;; Link rows such as Trash (original CSe)
+
+(defn link-row [{:keys [selected? href folder on-drop route icon can-accept-drop-f title on-click highlight* icon* action]}]
+  (r/with-let [hover (r/atom false)]
+    (let [show-action? (and action @hover)
+          route (or route (when folder (flow/<sub :items.url/labeled-route folder)))
+          selected? (or selected?
+                        (if folder
+                          (= (:item-id folder) (flow/<sub :items.state.select/item-id))
+                          (= route (flow/<sub :red.router/current-route))))]
+      [row-wrapper {:item folder :on-drop on-drop :draggable? false :can-accept-drop-f can-accept-drop-f
+                    :highlight* highlight* :class (css :padding-block 0) :track-hover? true :context :navbar
+                    :could-accept-drop? true}
+       [hover-link {:hover- hover
+                    :class (cx (css :color (v :fg-base-elevated) :border-radius "4px" :height "32px" :padding-inline "6px" :display :flex
+                                    :align-items :center :position :relative :text-decoration-line :none)
+                               (if selected?
+                                 (cx (css :background-color (v :bg-navbar-selected)) [(css "&:hover" {:background-color (v :bg-navbar-selected)})])
+                                 [(css "&:hover" {:background-color (v :bg-navbar-hover)})]))
+                    ;; TODO(port): the folder-like context menu.
+                    :route route :href href :on-click on-click}
+        (or icon* (when icon [common.icon/icon {:icon icon :width 20 :height 20
+                                                :class (cx (css :color (v :fg-subtler))
+                                                           (css :margin-right "7px" :flex-shrink 0 :color (v :fg-subtle-elevated)))}]))
+        [:div {:class (css :user-select :none :line-height 1 :white-space :nowrap :text-overflow :ellipsis :overflow :hidden :width "100%")}
+         title]
+        (when show-action? action)]])))

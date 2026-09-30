@@ -3,6 +3,7 @@
   (:require [app.boot :as boot]
             [app.modules]
             [app.root.views :as root]
+            [local.backups :as backups]
             [local.library :as library]
             [parity.probe :as probe]
             [reagent.dom.client :as rdc]
@@ -22,6 +23,7 @@
   (library/watch-persistence!)
   (library/persist! @flow/app-db)
   (render!)
+  (backups/install!)
   (probe/mark-ready!))
 
 (defn boot []

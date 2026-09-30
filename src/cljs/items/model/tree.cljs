@@ -35,3 +35,13 @@
   (if key (assoc-in item [:data :order] key) (update item :data dissoc :order)))
 
 (defn moved? [item] (contains? #{:moved :moved-file} (:item-type item)))
+
+(defmulti can-parent?
+  "Whether an item of this type can contain items shown in the tree."
+  :item-type)
+(defmethod can-parent? :default [_] false)
+(defmethod can-parent? :section [_] true)
+(defmethod can-parent? :task-container [_] true)
+(defmethod can-parent? :task [_] true)
+(defmethod can-parent? :folder [_] true)
+(defmethod can-parent? :trash [_] true)

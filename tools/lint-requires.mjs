@@ -20,7 +20,7 @@ for await (const file of walk(ROOT)) {
   files.set(ns, {file, text});
 }
 // Keyword namespaces that are data, not code (plain map keys and library keywords).
-const DATA = /^(uni\.flow|cljs\.|goog\.)/;
+const DATA = /^(uni\.flow|cljs\.|goog\.)|\.routes$/; // route names are data
 let problems = 0;
 for (const [ns, {file, text}] of files) {
   const head = text.slice(0, text.indexOf(')\n\n') + 1);

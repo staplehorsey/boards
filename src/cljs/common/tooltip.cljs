@@ -136,7 +136,7 @@
                            :white-space :nowrap :background-color (v :bg-menu-elevated)
                            :--shortcut-bg-color (v :bg-shortcut-elevated) :filter (v :shadow-filter-subtler-elevated)
                            :border-radius "2px" :padding-block "4px" :padding-inline "8px" :font-size "13px"
-                           :font-weight 500 :line-height "18px")
+                           :font-weight 500 :line-height "18px" "us-92b29593")
                       (:class props))
            :delay (case delay :long 1000 (or delay 500)))
     props))

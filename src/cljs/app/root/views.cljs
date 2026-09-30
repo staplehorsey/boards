@@ -10,7 +10,7 @@
   "Pins <html> and <body> to the window (the app scrolls inside panes)."
   [on?]
   (doseq [el [js/document.documentElement js/document.body]]
-    (.toggle (.-classList el) (css :width "100%" :height "100%" :position :fixed :top 0 :left 0) on?)))
+    (.toggle (.-classList el) (css :width "100%" :height "100%" :position :fixed :top 0 :left 0 "us-a02f7c26") on?)))
 
 (defonce ^:private _full-window (set-full-window! true))
 

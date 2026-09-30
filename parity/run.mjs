@@ -58,7 +58,7 @@ for (const scenario of scenarios) {
       if (refPoint.dom) {
         const a = normalizeDom(refPoint.dom), b = normalizeDom(nextPoint?.dom ?? []);
         scores.dom = sequenceSimilarity(a, b);
-        if (scores.dom < 1) await writeFile(path.join(dir, `${refPoint.name}.dom.diff`), firstDifferences(a, b, 200).join('\n'));
+        if (scores.dom < 1) await writeFile(path.join(dir, `${refPoint.name}.dom.diff`), firstDifferences(a, b, 5000).join('\n'));
       }
       if (refPoint.doc !== undefined) {
         const a = normalizeDocument(refPoint.doc), b = normalizeDocument(nextPoint?.doc);
