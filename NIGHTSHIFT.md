@@ -107,9 +107,10 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
   fetch-completion order (as in the original), and the rewrite doesn't yet request the same sheets as the
   reference (the chrome's 26-symbol sheet is missing), so the LCS alignment varies. It should settle when the
   chrome lands.
-- If shadow-cljs dependency resolution fails with a checksum like `expected Your but is …`, Maven Central
-  rate-limited (429) a download and the error body was cached. Delete `*.part`, `*.lastUpdated` and any
-  `~/.m2` file whose content starts with "Your request", then retry.
+- Cloud sessions run `.claude/hooks/session-start.sh`. It points Maven Central at Google's mirror in
+  `~/.shadow-cljs/config.edn` (repo1.maven.org rate-limits the cloud environment with 429s, which the resolver
+  cached as corrupt checksums), then installs npm deps, builds `dist/` and warms the shadow-cljs cache (about 75s
+  cold). The project's `shadow-cljs.edn` is unchanged, so local Mac builds behave as before.
 
 ## Handoff notes (from the interactive session)
 
