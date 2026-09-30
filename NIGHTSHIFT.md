@@ -41,7 +41,7 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       Result: boot 49% → 78% (dom 94%). All rendered navbar nodes match exactly. Remaining navbar TODOs are
       marked `TODO(port)` in `navbar/views*.cljs`: drag and drop, context menus, unpinned hover, favorites,
       and templates.
-- [ ] Pane content and board chrome, split:
+- [x] Pane content and board chrome, split:
   - [x] Bottom action bar (`jTh`/`iTh`: undo/redo, time machine, zoom −/100%/+, command menu, help) in
         `board.actionbar.views`, with the shared styled button (`$W.TV`/`Nue`) in `common.button`.
         Result: total 37.2% → 47.3% (linux); `07-zoom` 0% → 71%/90%; all action bar nodes match the reference
@@ -59,8 +59,15 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
         (`rm -rf .shadow-cljs/builds`), because shadow-cljs doesn't track the edn file the macro reads.
         TODO: rename editing (`pBg`/`RBg`, needs the title editor), the More menu (`O3h`/`A3h`), the icon picker
         (`TBe`), the ancestors menu (`qCg`), the share/export menu, presenting, search, favorites (`xgi`).
-  - [ ] Left toolbar with mode switcher (`mOg`/`RRg`/`yRg`). Accept: boot dom ≥ 60%, and `04-sticky-add` can
-        select the Sticky note tool.
+  - [x] Left toolbar with mode switcher (`board.toolbar.views`: mOg/iOg, toolbar-content* for [:mode :flowchart],
+        the mode switcher, Select/Pan, the shapes/sticky/mind map spotlight tools and the tool buttons), with tool
+        state (`board.tool.state`, `board.viewport.pan.state`, `board.toolbar.state`, one small ns per tool).
+        Result: total 58.2% → 70.3% (linux); fixture pixels 100%; `04-sticky-add` now runs (83% tool-selected).
+        Also ported the local service worker (`src/html/sw.js`, registered by `local.service-worker` before
+        the library loads, like `src/bootstrap.js`). Its network-first caching makes the icon sheets arrive in
+        size order, as in the reference, which removed the run-to-run DOM noise: boot dom 75% → 99.3%, stable.
+        TODO: the other modes and per-tool toolbars, dragging tools onto the board, the placement preview
+        objects (`sN`), the hidden upload inputs (`RRg`/`yRg`), and `/local/assets/` in the service worker.
 - [x] Board viewport state (`board.viewport.state`: zoom, offset, the per-board viewport user item
       `{:zoom 1 :offset {…}}`, zoom-in/out/reset). Accept: `01-boot-empty` doc = 100%, and `07-zoom` checkpoints
       ≥ 80%.
@@ -103,10 +110,9 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
 
 - Parity runs on Linux (cloud sessions) use `/opt/pw-browsers/chromium` automatically, and history entries carry
   `platform`. Compare totals only within one platform: the same commit scores about 2 points lower on linux.
-- `02-boot-fixture` dom swings between about 75% and 94% run to run. The icon sprite sheets are appended in
-  fetch-completion order (as in the original), and the rewrite doesn't yet request the same sheets as the
-  reference (the chrome's 26-symbol sheet is missing), so the LCS alignment varies. It should settle when the
-  chrome lands.
+- Icon sprite sheets are appended in fetch-completion order. Both apps fetch them through their service worker,
+  which finishes them in size order (12, 16, 20px). Without the rewrite's service worker the order flips and
+  dom scores drop about 20 points, so check `navigator.serviceWorker.controller` if dom suddenly falls.
 - Cloud sessions run `.claude/hooks/session-start.sh`. It points Maven Central at Google's mirror in
   `~/.shadow-cljs/config.edn` (repo1.maven.org rate-limits the cloud environment with 429s, which the resolver
   cached as corrupt checksums), then installs npm deps, builds `dist/` and warms the shadow-cljs cache (about 75s

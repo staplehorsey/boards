@@ -5,6 +5,7 @@
             [app.root.views :as root]
             [local.backups :as backups]
             [local.library :as library]
+            [local.service-worker :as service-worker]
             [parity.probe :as probe]
             [reagent.dom.client :as rdc]
             [red.content-size :as content-size]
@@ -28,7 +29,8 @@
 
 (defn boot []
   (probe/install!)
-  (-> (library/load-initial-snapshot)
+  (-> (service-worker/install!)
+      (.then (fn [_] (library/load-initial-snapshot)))
       (.then start!)
       (.catch (fn [error]
                 (set! (.-textContent (js/document.getElementById "root"))

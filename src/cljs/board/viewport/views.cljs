@@ -4,7 +4,8 @@
   (:require [board.actionbar.views :as actionbar]
             [board.canvas.views :as canvas]
             [board.contextbar.api]
-            [board.toolbar.api]
+            [board.toolbar.api :as toolbar-api]
+            [board.toolbar.views :as toolbar]
             [board.viewport.state :as viewport]
             [red.react :as react]
             [theme.state.token :as token]
@@ -29,7 +30,10 @@
      ;; TODO(port): d1h (stats), BVg (keyboard), R1f (input).
      ^{:key "cn"} [canvas/canvas-container vk]
      ^{:key "ab"} [actionbar/actionbar vk]
+     ;; TODO(port): the hidden image input (RRg) and upload forms (yRg) after the toolbar.
+     (when (<sub ::toolbar-api/show-toolbar? vk)
+       ^{:key "tb"} [toolbar/toolbar vk])
      ;; TODO(port): x6h (objects), beh overlay (fch, Z_h) once the canvas is ready,
      ;; yff (zoom), oAh, Jbh, gch, f0h (context bar), X_h,
-     ;; vRh, F2h, mOg/RRg/yRg (toolbar), j6h (tour), $ch (presenting), Q0h.
+     ;; vRh, F2h, RRg/yRg (toolbar inputs), j6h (tour), $ch (presenting), Q0h.
      (when (<sub ::viewport/canvas-ready? vk) nil)]))

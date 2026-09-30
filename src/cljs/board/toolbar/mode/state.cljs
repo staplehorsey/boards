@@ -1,8 +1,10 @@
 (ns board.toolbar.mode.state
   "Board modes (:flowchart, :notes, :tasks, :wireframe, or read-only :view /
   :comment), stored per viewport; the file's user item remembers the last one."
-  (:require [board.viewport-data.state :as viewport-data]
+  (:require [board.tool.state :as tool]
+            [board.viewport-data.state :as viewport-data]
             [board.viewport.state :as viewport]
+            [items.state]
             [items.state.access :as access]
             [items.state.user-items :as user-items]
             [task.features :as task]
@@ -46,3 +48,34 @@
                  :notes-in-boards? [::task/notes-in-boards?]}))
 
 (flow/reg-sub ::toolbar-mode identity [::toolbar-mode-for [::viewport/focused-pane-viewport-key]])
+
+(defmulti toolbar-mode-name "Original: $Oc." identity)
+(defmethod toolbar-mode-name :default [_] "Diagram")
+(defmethod toolbar-mode-name :wireframe [_] "Wireframe")
+(defmethod toolbar-mode-name :notes [_] "Card")
+(defmethod toolbar-mode-name :tasks [_] "Card")
+(defmethod toolbar-mode-name :comment [_] "Comment")
+(defmethod toolbar-mode-name :view [_] "View")
+
+(defmulti toolbar-mode-shortcut "Original: MVg." identity)
+(defmethod toolbar-mode-shortcut :default [_] nil)
+(defmethod toolbar-mode-shortcut :flowchart [_] "Q")
+(defmethod toolbar-mode-shortcut :wireframe [_] "W")
+(defmethod toolbar-mode-shortcut :notes [_] "shift-C")
+(defmethod toolbar-mode-shortcut :tasks [_] "shift-C")
+
+;; Tools that stay selected across a mode switch.
+(def ^:private mode-independent-tools #{:connector :frame :freehand :icon :link :add-template :text})
+
+(defn switch-mode-for
+  "Switches the viewport's mode and remembers it on the file. Original: OVg."
+  ([db vk mode] (switch-mode-for db vk mode nil))
+  ([db {:keys [file-id] :as vk} mode _opts]
+   (let [item (flow/sub db :items.state/item file-id)
+         keep-tool? (contains? mode-independent-tools (:type (flow/sub db ::tool/active-pri-tool)))
+         db (-> (set-viewport-mode db vk mode)
+                (user-items/assoc-in-user-item-data item [:mode] mode))]
+     ;; TODO(port): the :toolbar-switch-mode tracking.
+     (if keep-tool? db (tool/unset-pri-tool db)))))
+
+(flow/reg-event ::switch-mode-for switch-mode-for)
