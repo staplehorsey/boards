@@ -75,4 +75,17 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
 - [ ] Create-new modal (`items.new.modal.*`, `:simple-create-new`): board/doc/folder creation from the + button
       and "Create new in …". Add a parity scenario.
 
+## Handoff notes (from the interactive session)
+
+- Next up was `board.viewport.state`: I had read the whole namespace with
+  `node tools/oracle.mjs ns board.viewport.state` (66 registrations) but hadn't written the port. Viewport data
+  lives at `[:items file-id :woc :viewports viewport-id]` (helper `tK`). The viewport key is a map
+  `{:pane-id :file-id :viewport-id :primary? :store-viewport? …}` (`FJc`/`CJc`). `store-viewport?` writes
+  `{:zoom :offset}` into the file user item (`anc`), which is the missing doc diff in `01-boot-empty`.
+- The board view tree starts at `c8h` → `b8h` → `U7h` (main.js:345121). Outline it with
+  `node tools/decompile.mjs --tree c8h 4`.
+- css workflow: copy `(css …)` forms from `node tools/decompile.mjs` output verbatim, including trailing
+  `"us-…"` pins. Then check `node tools/dom-classes.mjs parity/out/<scenario>/<checkpoint>.dom.diff`, which
+  should show no `+` lines.
+
 ## Night report
