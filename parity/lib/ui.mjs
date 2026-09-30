@@ -17,3 +17,17 @@ export async function drag(page, [x1, y1], [x2, y2], steps = 12) {
   await page.mouse.move(x2, y2, {steps});
   await page.mouse.up();
 }
+
+// Picks a drawing tool by its accessible name and drags out an object.
+export async function drawWith(page, settle, toolName, from, to) {
+  await tool(page, toolName);
+  await drag(page, from, to);
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Escape');
+  await settle();
+  await page.waitForTimeout(300);
+}
+
+// Waits out delayed UI (the context bar and selection handles appear after
+// short animations and debounced recalculations) before a checkpoint.
+export const rest = page => page.waitForTimeout(800);
