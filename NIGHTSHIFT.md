@@ -48,14 +48,14 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       `{:zoom 1 :offset {…}}`, zoom-in/out/reset). Accept: `01-boot-empty` doc = 100%, and `07-zoom` checkpoints
       ≥ 80%.
       Result: `01-boot-empty` doc 100%. `07-zoom` is still blocked on the action-bar zoom buttons (chrome item).
-- [ ] Canvas painter: dot-grid background and drawing stored `:gfx` hiccup of objects onto `<canvas>`
+- [x] Canvas painter: dot-grid background and drawing stored `:gfx` hiccup of objects onto `<canvas>`
       (`red.canvas.draw`). Accept: `02-boot-fixture` pixels ≥ 95%.
-      Progress: the Unicanvas engine is in `src/js/red/canvas` (readable JS). `board.canvas.views` creates the
-      renderer with the viewport, color-map, grid and present facets, so the grid and background render
-      (boot pixels 94–98%). Next is the objects facet `lYh` (main.js:341468): `fYh`/`iYh` render each object
-      to sprites via `$W.bYh` and the `ARc`-family draw helpers (main.js:279100+), then frame labels `KXh`.
-      Other facets are still TODO in `create-instance`: stats `LYh`, image `EYh`/`FYh`, tip `UYh`, debug
-      `vTh`, history `CYh`/`yYh`, placeholder `GYh`.
+      Result: fixture pixels 93.8% → 96.0% (linux). The objects facet (`board.canvas.facets.objects`, original
+      `lYh`/`fYh`/`$W.bYh`) draws every object from the render copy (`board.object.state.transient`, filled by
+      `board.state.sync` at boot). The remaining pixel diff is the missing board chrome (top bar shifts the canvas
+      48px) and the sticky author chip. Still TODO in `create-instance`: stats `LYh`, image `EYh`/`FYh`, tip
+      `UYh`, debug `vTh`, history `CYh`/`yYh`, placeholder `GYh`; in the objects facet: movement sprites `iYh`,
+      frame labels `KXh`, overlay sprites, child clip shapes `RXh`, shadows, icons and author names.
 - [ ] Board object index on load (`VJ` insertion into `:object-index`/`:children-index`, see `board.object.state`)
       so objects render in z-order.
 - [ ] Selection: click to select, the selection overlay and handles, and click-away to deselect.
@@ -81,6 +81,18 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       src/bridge.js.
 - [ ] Create-new modal (`items.new.modal.*`, `:simple-create-new`): board/doc/folder creation from the + button
       and "Create new in …". Add a parity scenario.
+
+## Environment notes
+
+- Parity runs on Linux (cloud sessions) use `/opt/pw-browsers/chromium` automatically, and history entries carry
+  `platform`. Compare totals only within one platform: the same commit scores about 2 points lower on linux.
+- `02-boot-fixture` dom swings between about 75% and 94% run to run. The icon sprite sheets are appended in
+  fetch-completion order (as in the original), and the rewrite doesn't yet request the same sheets as the
+  reference (the chrome's 26-symbol sheet is missing), so the LCS alignment varies. It should settle when the
+  chrome lands.
+- If shadow-cljs dependency resolution fails with a checksum like `expected Your but is …`, Maven Central
+  rate-limited (429) a download and the error body was cached. Delete `*.part`, `*.lastUpdated` and any
+  `~/.m2` file whose content starts with "Your request", then retry.
 
 ## Handoff notes (from the interactive session)
 

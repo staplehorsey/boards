@@ -106,5 +106,5 @@ if (targets.includes('next')) console.log(`\nTOTAL PARITY ${pct(total)} across $
 
 if (args.includes('--record') && targets.includes('next')) {
   const commit = execSync('git rev-parse --short HEAD', {cwd: ROOT}).toString().trim();
-  await appendFile(path.join(ROOT, 'parity/history.ndjson'), JSON.stringify({date: report.date, commit, total, scenarios: Object.fromEntries(scored.map(r => [r.name, +r.score.toFixed(4)]))}) + '\n');
+  await appendFile(path.join(ROOT, 'parity/history.ndjson'), JSON.stringify({date: report.date, commit, platform: process.platform, total, scenarios: Object.fromEntries(scored.map(r => [r.name, +r.score.toFixed(4)]))}) + '\n');
 }

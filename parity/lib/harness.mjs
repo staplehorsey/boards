@@ -3,6 +3,7 @@
 //   ready()     -> boolean, app finished booting
 //   events      -> array of dispatched event ids (take() drains it)
 //   document()  -> persisted library snapshot {format, selected, preferences, data, userData}
+import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {chromium} from 'playwright';
@@ -24,9 +25,12 @@ export async function startTargets(names) {
   return servers;
 }
 
+// Local Chrome on macOS; in cloud sessions the preinstalled Chromium.
+const CHROMES = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/opt/pw-browsers/chromium'];
+
 export async function launchBrowser() {
   return chromium.launch({
-    executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    executablePath: process.env.CHROME_PATH || CHROMES.find(p => existsSync(p)),
     headless: true,
     args: ['--font-render-hinting=none', '--disable-lcd-text', '--force-color-profile=srgb']
   });
