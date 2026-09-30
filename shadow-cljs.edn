@@ -1,0 +1,30 @@
+;; Boards: human-editable ClojureScript reimplementation.
+;;
+;; Library choices mirror what the original compiled client bundled (see
+;; docs/REIMPLEMENTATION.md, "Library inventory"). Add a library here only when
+;; a ported namespace needs it, and pin the version.
+{:source-paths ["src/cljs" "src/test"]
+
+ :dependencies [[reagent/reagent "2.0.1"]
+                [re-frame/re-frame "1.4.7"]
+                [com.cognitect/transit-cljs "0.8.280"]
+                [metosin/malli "0.20.2"]]
+
+ :dev-http {4180 {:roots ["target/next" "src/html" "public"]
+                  :push-state/index "index.html"}}
+
+ :builds
+ {:app
+  {:target :browser
+   :output-dir "target/next/js"
+   :asset-path "/js"
+   :modules {:main {:init-fn app.main/boot}}
+   :compiler-options {:output-feature-set :es2020}
+   :release {:compiler-options {:optimizations :advanced}}
+   :dev {:closure-defines {parity.probe/enabled true}}}
+
+  :test
+  {:target :node-test
+   :output-to "target/test/node-tests.js"
+   :ns-regexp "-test$"
+   :autorun true}}}

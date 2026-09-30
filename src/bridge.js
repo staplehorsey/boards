@@ -145,6 +145,26 @@ window.localApp={
  objects(){return localArray($W.ld($W.W.I($W.l(Vr),GA,$W.x([$W.W($W.l(Vr),JE)])))).filter(x=>$W.u.B($W.Bn.F(x),$W.rt)&&!$W.Fn(x)&&!$W.Gn(x)).map(x=>({id:String($W.zn.F(x)),type:String($W.Pw.F($W.qf.F(x))),rect:$W.Pg($W.fx.F($W.qf.F(x)))}));}
 };
 // Local-only diagnostic access; never exposed by a production service.
+// Parity probe for the differential harness (parity/): records dispatched event ids
+// and exposes the app state. The reimplementation provides the same window.__parity API.
+if(new URLSearchParams(location.search).has('parity')){
+ const eventName=e=>{
+  if(e instanceof $W.A)return $W.M.F(e).slice(1);
+  const meta=typeof e?.ia==='function'?e.ia():null,key=meta?$W.z.B(meta,H3a):null;
+  return key?$W.M.F(key).slice(1):'<anonymous>';
+ };
+ const originalDispatch=$W.V.I;
+ window.__parity={
+  impl:'reference',
+  events:[],
+  take(){const taken=this.events;this.events=[];return taken;},
+  ready(){return localReady&&!!document.querySelector('#root > *');},
+  document(){return localSnapshot($W.l(Vr));},
+  stateKeys(){return localArray($W.l(Vr)).map(entry=>$W.M.F($W.p(entry)));},
+  get(path){return $W.Ue.I($W.x([$W.He.B($W.l(Vr),localVector(path.map(p=>$W.Id.F(p))))]));}
+ };
+ $W.V.I=function(event,args){window.__parity.events.push(eventName(event));return originalDispatch.call(this,event,args);};
+}
 if(new URLSearchParams(location.search).has('debug'))window.recovery={evaluate(expression){return eval(expression);},print(value){return $W.Ue.I($W.x([value]));},state(){return this.print($W.l(Vr));},js(value){return $W.Pg(value);}};
 // Local persistence replaces the cloud sync scheduler, not object operations.
 edc=function(state){return state;};

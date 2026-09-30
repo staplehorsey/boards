@@ -11,3 +11,7 @@ dist/
 *.swp
 *.swo
 .DS_Store
+.cache/
+target/
+.shadow-cljs/
+parity/out/

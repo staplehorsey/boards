@@ -15,6 +15,12 @@
   },
   "devDependencies": {
     "acorn": "8.18.0",
-    "playwright": "1.58.2"
+    "playwright": "1.58.2",
+    "shadow-cljs": "3.5.3",
+    "transit-js": "0.8.874"
+  },
+  "dependencies": {
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
   }
 }

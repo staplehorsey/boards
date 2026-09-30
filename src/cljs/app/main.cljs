@@ -1,0 +1,33 @@
+(ns app.main
+  "Entry point. `boot` loads the saved library and starts the app."
+  (:require [app.boot :as boot]
+            [app.root :as root]
+            [local.library :as library]
+            [parity.probe :as probe]
+            [reagent.dom.client :as rdc]
+            [uni.flow :as flow]))
+
+(defonce ^:private react-root (atom nil))
+
+(defn- render! []
+  (let [r (or @react-root (reset! react-root (rdc/create-root (js/document.getElementById "root"))))]
+    (rdc/render r [root/root])))
+
+(defn start! [saved]
+  (flow/dispatch-sync ::boot/boot saved)
+  (library/mark-ready! saved)
+  (library/watch-persistence!)
+  (library/persist! @flow/app-db)
+  (render!)
+  (probe/mark-ready!))
+
+(defn boot []
+  (probe/install!)
+  (-> (library/load-initial-snapshot)
+      (.then start!)
+      (.catch (fn [error]
+                (set! (.-textContent (js/document.getElementById "root"))
+                      (str "Could not open your local boards: " (.-message error)))
+                (js/console.error error)))))
+
+(defn ^:dev/after-load reload! [] (render!))
