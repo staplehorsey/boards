@@ -1,0 +1,117 @@
+(ns board.object.state.move
+  "Moving objects with the pointer: will-move-objects snapshots the objects,
+  move-to places them at a pointer position (snapped), finish-move-objects
+  saves them, rollback restores them. While moving, only the render copy
+  changes. Original: board.object.state.move (C9e, a5c, B9e; main.js:215640,
+  446795-446900)."
+  (:require [board.grid.state :as grid]
+            [board.guides.model :as guides]
+            [board.object.model.move :as model]
+            [board.object.state.transient :as transient]
+            [board.viewport.state :as viewport]
+            [geom.rect :as rect]
+            [items.state.ops :as ops]
+            [red.hooks :as hooks]
+            [uni.flow :as flow]))
+
+(defn- moving [db] (::moving db))
+
+(flow/reg-sub ::moving ::moving)
+(flow/reg-sub ::moving-objects? (fn [m _] (boolean (seq (:all-ids m)))) [::moving])
+(flow/reg-sub ::moving-object-ids (fn [m _] (:all-ids m)) [::moving])
+
+(defn- render-object [db file-id id]
+  (or (get-in db [::transient/objects file-id id])
+      (get-in db [:items file-id :woc :items id])))
+
+(defn- locked? [object] (boolean (get-in object [:data :locked])))
+
+(defn will-move-objects
+  "Starts moving objects `ids` of the viewport's board, grabbed at board
+  point `start-pos` (the bounds' corner when nil).
+  TODO(port): connectors attached to moving objects (c5c), children of moving
+  parents, fast/slow movement sprites (f5c), broadcasting."
+  [db {:keys [file-id]} ids & {:keys [start-pos]}]
+  (let [objects (into {} (for [id ids
+                               :let [o (render-object db file-id id)]
+                               :when (and o (not (locked? o)))]
+                           [id o]))]
+    (if (empty? objects)
+      db
+      (let [bounds (rect/bounding-rect (map #(get-in % [:data :rect]) (vals objects)))
+            start-pos (or start-pos (select-keys bounds [:x :y]))]
+        (assoc db ::moving {:file-id file-id
+                            :all-ids (set (keys objects))
+                            :start-objects objects
+                            :start-bounds bounds
+                            :start-pos start-pos
+                            :pos-offset {:x (- (:x bounds) (:x start-pos)) :y (- (:y bounds) (:y start-pos))}
+                            :delta {:x 0 :y 0}})))))
+
+(flow/reg-event ::will-move-objects will-move-objects)
+
+(defn- snap-points
+  "Edges and centers of the other objects in view. Original: j3c."
+  [db {:keys [file-id] :as vk} exclude]
+  (let [visible (flow/sub db ::viewport/visible-canvas-rect vk)]
+    (for [[id o] (get-in db [::transient/objects file-id])
+          :let [r (get-in o [:data :rect])]
+          :when (and (not (exclude id)) (not (:deleted o)) (rect/rect? r)
+                     (or (nil? visible) (rect/intersects? r visible)))
+          p (guides/object-snap-points r)]
+      p)))
+
+(defn- place [db {:keys [start-objects]} delta]
+  (reduce-kv (fn [db _ o] (transient/upsert db (model/translate-object o delta)))
+             db start-objects))
+
+(defn move-to
+  "Moves the objects so the grab point follows board point `pos`.
+  Original: a5c."
+  [db vk & {:keys [pos snap? axis-lock]}]
+  (if-let [{:keys [start-bounds pos-offset all-ids] :as m} (moving db)]
+    (let [moved (merge start-bounds {:x (+ (:x pos) (:x pos-offset)) :y (+ (:y pos) (:y pos-offset))})
+          zoom (flow/sub db ::viewport/zoom vk)
+          grid-size (flow/sub db ::grid/grid-size vk)
+          snapped (if snap?
+                    (guides/snap-rect moved (max (* guides/snap-distance zoom) (/ grid-size 2))
+                                      (snap-points db vk all-ids) grid-size)
+                    moved)
+          snapped (case axis-lock
+                    :x (assoc snapped :x (:x moved))
+                    :y (assoc snapped :y (:y moved))
+                    snapped)
+          delta {:x (- (:x snapped) (:x start-bounds)) :y (- (:y snapped) (:y start-bounds))}]
+      (-> (place db m delta)
+          (assoc-in [::moving :delta] delta)))
+    db))
+
+(flow/reg-event ::move-to move-to)
+
+(defn finish-move-objects
+  "Saves the moved objects.
+  TODO(port): re-render per type (TJ), reparenting (sync-parent, hHc),
+  connector re-routing, the on-object-moved hooks and broadcasting."
+  [db vk & _]
+  (if-let [{:keys [start-objects delta]} (moving db)]
+    (let [db (dissoc db ::moving)]
+      (if (= delta {:x 0 :y 0})
+        db
+        (reduce-kv (fn [db id o]
+                     (let [moved (model/translate-object o delta)]
+                       (-> (transient/upsert db moved)
+                           (ops/update-item id (constantly moved))
+                           (hooks/apply-hooks ::on-object-moved-hook moved delta vk))))
+                   db start-objects)))
+    db))
+
+(flow/reg-event ::finish-move-objects finish-move-objects)
+
+(defn rollback
+  "Puts the objects back where they started."
+  [db]
+  (if-let [m (moving db)]
+    (-> (place db m {:x 0 :y 0}) (dissoc ::moving))
+    db))
+
+(flow/reg-event ::rollback rollback)

@@ -40,3 +40,17 @@
   (<-data (js->clj (js/JSON.parse s))))
 
 (defn path [segments closed?] (Path. "Path" (vec segments) closed? nil))
+
+(defn- translate-segment [seg dx dy]
+  (if (number? (first seg))
+    [(+ (first seg) dx) (+ (second seg) dy)]
+    (assoc seg 0 (let [[x y] (first seg)] [(+ x dx) (+ y dy)]))))
+
+(defn translate
+  "Moves path `p` by (dx, dy). Handles are relative to their points."
+  [^Path p dx dy]
+  (if (= "CompoundPath" (.-kind p))
+    (Path. (.-kind p) nil false (mapv #(translate % dx dy) (.-children p)))
+    (Path. (.-kind p) (mapv #(translate-segment % dx dy) (.-segments p)) (.-closed? p) nil)))
+
+(defn path? [x] (instance? Path x))

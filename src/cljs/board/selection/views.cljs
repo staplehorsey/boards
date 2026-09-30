@@ -1,0 +1,114 @@
+(ns board.selection.views
+  "The selection layer of the canvas overlay: one selected object's chrome, or
+  an outline around several, and the drag-selection rect. Original:
+  board.selection.views (vLg, uLg, BMg, zMg, AMg; main.js:308437-308950) and
+  EOf/OOf (main.js:238560-238600)."
+  (:require [board.input.state]
+            [board.movable.views.selection :as sel]
+            [board.object.state.moving]
+            [board.selection.state :as selection]
+            [board.selection.views.multiselect :as multiselect]
+            [board.state.access]
+            [geom.rect :as rect]
+            [uni.core :refer [css cx]]
+            [uni.flow :refer [<sub]]))
+
+(defn- locked? [object] (boolean (get-in object [:data :locked])))
+
+(defn- editable-selection
+  "Original: zMg.
+  TODO(port): measuring (guides), the object limit and pointer-busy checks."
+  [object vk]
+  (let [id (:item-id object)
+        moving? (<sub :board.object.state.moving/moving-objects?)
+        input? (<sub :board.input.state/is-input-object-id? id vk)
+        ;; A text object being edited shows only its handles.
+        text-input? (and (= :text (get-in object [:data :object-type])) input?)]
+    [:<>
+     (when (and (not moving?) (not text-input?))
+       ^{:key "select-rect"} [sel/selection-outline object vk])
+     (when (and (not moving?) (not input?))
+       ^{:key "object-handles"} [sel/object-handles object vk :no-edges? text-input?])
+     ^{:key "quickadd"} [sel/quickadd* object vk]]))
+
+(defn- object-selection
+  "Original: BMg."
+  [object vk]
+  (if (and (<sub :board.state.access/readwrite? vk) (not (locked? object)))
+    [editable-selection object vk]
+    [sel/selection-outline object vk]))
+
+(defmulti object-selection*
+  "The chrome of a single selected object. Original: uLg."
+  (fn [_vk object] (get-in object [:data :object-type])))
+
+(defmethod object-selection* :default [vk object] [object-selection object vk])
+
+(defn- member-outline
+  "Original: BOf.
+  TODO(port): the object's outline shape (ADc/dL) instead of its rect."
+  [object]
+  [:rect (merge (get-in object [:data :rect])
+                {:fill :none
+                 :class (css :stroke (v :selection-rect))
+                 :stroke-width 1.5
+                 :stroke-linecap :round
+                 :stroke-linejoin :round
+                 :vector-effect :non-scaling-stroke
+                 :pointer-events :none})])
+
+(defn multi-selection
+  "Outlines of several selected objects and a rect around them. Original: EOf.
+  TODO(port): outlines only for hover-selected ids (y0c), visibility (vx)."
+  [objects vk on-mouse-down]
+  (when-not (<sub :board.object.state.moving/moving-objects?)
+    (let [bounds (rect/bounding-rect (map #(get-in % [:data :rect]) objects))]
+      [:g
+       (for [o objects] ^{:key (:item-id o)} [member-outline o])
+       (when bounds
+         [:<>
+          ^{:key "outline"}
+          [:rect (assoc bounds
+                        :data-wc "board-multiselection"
+                        :fill-opacity 0
+                        :class (css :stroke (v :selection-rect))
+                        :stroke-width 1.5
+                        :vector-effect :non-scaling-stroke
+                        :stroke-linecap :round
+                        :stroke-linejoin :round
+                        :pointer-events :auto
+                        :on-mouse-down on-mouse-down)]
+          (when (and (<sub :board.state.access/readwrite? vk)
+                     (not (<sub ::selection/selection-rect-active? vk))
+                     (not-any? locked? objects))
+            ^{:key "handles"}
+            [sel/handles {:objects objects :viewport-key vk :sel-rect bounds
+                          :width? (pos? (:width bounds)) :height? (pos? (:height bounds))}])])])))
+
+(defn- drag-rect
+  "The drag-selection rect. Original: OOf."
+  [vk]
+  (when-let [r (<sub ::selection/selection-rect vk)]
+    [:rect (assoc r
+                  :data-wc "board-selection-rect"
+                  :class (cx (css :stroke (v :selection-mouse-rect-border)) (css :fill (v :selection-mouse-rect-bg)))
+                  :stroke-width 0.5
+                  :vector-effect :non-scaling-stroke
+                  :on-mouse-down (fn [e] (multiselect/start-move! vk e)))]))
+
+(defn selection-layer
+  "Original: vLg.
+  TODO(port): the active group rect (sLg); the input object's rendered
+  version while editing."
+  [vk]
+  (let [objects (<sub ::selection/selected-objects vk)
+        n (count objects)]
+    [:<>
+     (cond
+       (or (>= n 2) (<sub ::selection/selection-rect-active? vk))
+       [multi-selection objects vk (fn [e] (multiselect/start-move! vk e))]
+
+       (= 1 n)
+       (let [object (first objects)]
+         ^{:key (:item-id object)} [object-selection* vk object]))
+     ^{:key "mouse-selection-bg"} [drag-rect vk]]))

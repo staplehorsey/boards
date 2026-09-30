@@ -19,3 +19,4 @@
 (flow/reg-event ::upsert upsert)
 (flow/reg-event ::remove-object remove-object)
 (flow/reg-event ::clear clear)
+(flow/reg-sub ::board-objects (fn [objects parent-id] (get objects parent-id)) [::objects])

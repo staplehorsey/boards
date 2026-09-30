@@ -1,0 +1,51 @@
+(ns board.hover.state
+  "The object under the pointer. Original: board.hover.state
+  (main.js:214789-214820, 446425-446580)."
+  (:require [board.object.state.transient :as transient]
+            [board.viewport.state :as viewport]
+            [geom.rect :as rect]
+            [uni.core.vindex :as vindex]
+            [uni.flow :as flow]))
+
+(defn group? [object] (= :group (get-in object [:data :object-type])))
+
+(defn- hit? [object pos]
+  (let [r (get-in object [:data :rect])]
+    (and (not (:deleted object)) (rect/rect? r) (rect/contains-point? r pos))))
+
+(defn objects-at
+  "The objects of board `file-id` under board point `pos`, topmost first.
+  TODO(port): the original hit-tests sprites (spriteAtPoint) and per-type
+  hitboxes, skips hidden children and moving objects, and grows small objects
+  by a zoom-dependent margin."
+  [db file-id pos]
+  (let [objects (get-in db [::transient/objects file-id])
+        index (get-in db [:items file-id :woc :object-index])
+        order (if index
+                (let [ids (vindex/ordered-ids index)]
+                  (concat ids (remove (set ids) (keys objects))))
+                (keys objects))]
+    (->> (reverse order)
+         (keep #(get objects %))
+         (filter #(hit? % pos)))))
+
+(defn top-object-at
+  "The topmost object at `pos` passing `pred` (default: any)."
+  ([db file-id pos] (top-object-at db file-id pos nil))
+  ([db file-id pos pred] (first (cond->> (objects-at db file-id pos) pred (filter pred)))))
+
+(defn not-group? [object] (not (group? object)))
+
+(flow/reg-sub ::top-hover-object
+              (fn [db vk & [pred]]
+                (when-let [p @viewport/pointer-window-pos]
+                  (when (flow/sub db ::viewport/pointer-over-canvas? vk)
+                    (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk p) pred)))))
+
+(flow/reg-sub ::top-hover-object-id (fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
+
+(defn active-top-hover-object
+  "The object a press at window point `window-pos` lands on (groups aside).
+  Original: :board.hover.state/active-top-hover-object (deh)."
+  [db vk window-pos]
+  (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk window-pos) not-group?))

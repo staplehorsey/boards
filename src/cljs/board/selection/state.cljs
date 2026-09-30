@@ -1,0 +1,142 @@
+(ns board.selection.state
+  "The selected objects of each viewport, and the drag-selection rect. Kept in
+  the viewport data under ::root: {:selected-object-ids #{..}
+  :multiselect-rect r :multiselect-origin p :multiselect-object-ids-before #{..}}.
+  Original: board.selection.state (main.js:213306-213440, 445161-445510)."
+  (:require [board.object.state.transient :as transient]
+            [board.viewport-data.state :as data]
+            [geom.rect :as rect]
+            [items.state]
+            [red.hooks :as hooks]
+            [uni.flow :as flow]))
+
+(defn- update-root
+  "Original: J_c."
+  [db vk f & args]
+  (data/update-viewport db vk (fn [d] (apply update d ::root f args))))
+
+(flow/reg-sub ::root (fn [d _] (::root d)) (fn [vk] [:board.viewport-data.state/viewport-data vk]))
+(flow/reg-sub ::selected-object-ids (fn [root _] (or (:selected-object-ids root) #{})) (fn [vk] [::root vk]))
+(flow/reg-sub ::selected-object-count (fn [ids _] (count ids)) (fn [vk] [::selected-object-ids vk]))
+(flow/reg-sub ::anything-selected? (fn [ids _] (boolean (seq ids))) (fn [vk] [::selected-object-ids vk]))
+(flow/reg-sub ::selected-object-id? (fn [ids _ id] (contains? ids id)) (fn [vk _] [::selected-object-ids vk]))
+(flow/reg-sub ::selected-only-object-id? (fn [ids _ id] (= ids #{id})) (fn [vk _] [::selected-object-ids vk]))
+
+(flow/reg-sub ::selected-objects
+              (fn [{:keys [ids objects items]} _]
+                ;; The object as drawn (the render copy), or its stored item.
+                (into [] (keep #(or (get objects %) (get items %))) ids))
+              (fn [{:keys [file-id] :as vk}]
+                {:ids [::selected-object-ids vk]
+                 :objects [::transient/board-objects file-id]
+                 :items [:items.state/parent-children file-id]}))
+(flow/reg-sub ::single-selected-object
+              (fn [objects _] (when (= 1 (count objects)) (first objects)))
+              (fn [vk] [::selected-objects vk]))
+(flow/reg-sub ::single-selected-object-id
+              (fn [ids _] (when (= 1 (count ids)) (first ids)))
+              (fn [vk] [::selected-object-ids vk]))
+(flow/reg-sub ::selected-objects-bounds
+              (fn [objects _] (rect/bounding-rect (map #(get-in % [:data :rect]) objects)))
+              (fn [vk] [::selected-objects vk]))
+
+(defn selected-object-ids [db vk] (flow/sub db ::selected-object-ids vk))
+
+(defn set-selected-object-ids
+  "Original: dN."
+  [db vk ids & _]
+  (let [ids (set ids)
+        before (selected-object-ids db vk)]
+    (if (= ids before)
+      db
+      (-> (update-root db vk assoc :selected-object-ids ids)
+          (hooks/apply-hooks ::on-selection-changed-hook vk ids before)))))
+
+(flow/reg-event ::set-selected-object-ids set-selected-object-ids)
+
+(defn unselect-objects
+  "Original: eN."
+  [db vk]
+  (set-selected-object-ids db vk #{}))
+
+(flow/reg-event ::unselect-objects unselect-objects)
+
+(defn unselect-object-ids
+  "Original: V_c."
+  [db vk ids]
+  (set-selected-object-ids db vk (reduce disj (selected-object-ids db vk) ids)))
+
+(flow/reg-event ::unselect-object-ids unselect-object-ids)
+
+(defn select-object
+  "Selects `object`; with :multiselect? toggles it in the selection.
+  TODO(port): indirect selection (t0c: the object's group unless :direct?),
+  leaving text input of another object, entering groups (mVc), the route."
+  [db vk object & {:keys [multiselect?]}]
+  (if-let [id (:item-id object)]
+    (let [before (selected-object-ids db vk)
+          ids (if (and multiselect? (not= before #{id}))
+                (if (contains? before id) (disj before id) (conj before id))
+                #{id})]
+      (set-selected-object-ids db vk ids))
+    (unselect-objects db vk)))
+
+(flow/reg-event ::select-object select-object)
+
+(defn- selectable? [object]
+  (and (= :object (:item-type object)) (not (:deleted object))
+       (not (get-in object [:data :locked]))))
+
+(defn select-all
+  "Original: w0c.
+  TODO(port): only top-level objects of the active group or the board."
+  [db {:keys [file-id] :as vk}]
+  (set-selected-object-ids db vk (for [[id o] (get-in db [::transient/objects file-id]) :when (selectable? o)] id)))
+
+(flow/reg-event ::select-all select-all)
+
+;; ---------------------------------------------------------------------------
+;; Drag selection
+
+(flow/reg-sub ::selection-rect (fn [root _] (:multiselect-rect root)) (fn [vk] [::root vk]))
+(flow/reg-sub ::selection-rect-active? (fn [r _] (some? r)) (fn [vk] [::selection-rect vk]))
+(flow/reg-sub ::multiselect-ids-before (fn [root _] (:multiselect-object-ids-before root)) (fn [vk] [::root vk]))
+(flow/reg-sub ::multiselect-origin (fn [root _] (:multiselect-origin root)) (fn [vk] [::root vk]))
+
+(defn start-selection-rect [db vk origin baseline]
+  (update-root db vk assoc :multiselect-origin origin :multiselect-object-ids-before (set baseline)))
+
+(defn- objects-in-rect
+  "The objects the drag rect fully contains.
+  TODO(port): the original filters with the spatial index (BK), the active
+  group (f0c), children of selected frames (h0c-l0c) and locks (e0c)."
+  [db file-id r]
+  (for [[id o] (get-in db [::transient/objects file-id])
+        :let [or (get-in o [:data :rect])]
+        :when (and (selectable? o) (rect/rect? or) (rect/contains-rect? or r)
+                   (nil? (get-in o [:data :parent-object-id])))]
+    id))
+
+(defn set-selection-rect
+  "Original: HOf."
+  [db vk r & {:keys [xor?]}]
+  (let [db (assoc db ::selecting? true)
+        db (update-root db vk assoc :multiselect-rect r)
+        db (if (and xor? (nil? (flow/sub db ::multiselect-ids-before vk)))
+             (update-root db vk assoc :multiselect-object-ids-before (selected-object-ids db vk))
+             db)
+        ids (set (objects-in-rect db (:file-id vk) r))]
+    (if xor?
+      (let [before (or (flow/sub db ::multiselect-ids-before vk) #{})]
+        (set-selected-object-ids db vk (into (reduce disj before ids) (remove before ids))))
+      (set-selected-object-ids db vk ids))))
+
+(flow/reg-event ::set-selection-rect set-selection-rect)
+
+(defn clear-selection-rect
+  "Original: n0c."
+  [db vk]
+  (-> (dissoc db ::selecting?)
+      (update-root vk dissoc :multiselect-rect :multiselect-origin :multiselect-object-ids-before)))
+
+(flow/reg-event ::clear-selection-rect clear-selection-rect)

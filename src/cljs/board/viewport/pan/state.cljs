@@ -22,6 +22,12 @@
                         (not persistent?) (assoc :transient-pan? true))))
     (end-quick-pan-mode db)))
 
+(defn end-transient-pan
+  "Leaves quick pan mode unless it is the persistent (Pan tool) one. Original: PMc."
+  [db]
+  (let [db (update-root db dissoc :transient-pan?)]
+    (if (get-in db [::root :persistent-quick-pan?]) db (end-quick-pan-mode db))))
+
 (flow/reg-event ::end-quick-pan-mode end-quick-pan-mode)
 (flow/reg-event ::set-quick-pan-mode set-quick-pan-mode)
 (flow/reg-sub ::quick-pan-mode? :quick-pan-mode? [::root])

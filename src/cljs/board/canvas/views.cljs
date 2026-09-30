@@ -11,6 +11,7 @@
             [board.canvas.facets.objects :as objects]
             [board.canvas.facets.present :as present]
             [board.canvas.facets.viewport :as viewport-facet]
+            [board.canvas.views.overlay :as overlay]
             [board.viewport.state :as viewport]
             [reagent.core :as r]
             [red.react :as react]
@@ -81,9 +82,6 @@
 ;; TODO(port): the loading view (aT).
 (defn- loading [] nil)
 
-;; TODO(port): the canvas overlay (Ieh): pointer handling, selection, cursors.
-(defn- overlay [_vk] nil)
-
 (defn- canvas-container*
   [vk {:keys [container-class loading* on-ready] :as opts}]
   (let [active? (not (false? (:active? (react/use-context pane-views/pane-context))))
@@ -130,7 +128,7 @@
        (if (<sub ::viewport/viewport-rect-ready? vk)
          [:<>
           ^{:key "canvas"} [:f> canvas vk opts]
-          (if ready? ^{:key :overlay} [overlay vk] loading*)]
+          (if ready? ^{:key :overlay} [:f> overlay/overlay vk active?] loading*)]
          ;; Renders before the rect is ready request init once per mount.
          (do (when-not (.-current init-requested)
                (set! (.-current init-requested) true)

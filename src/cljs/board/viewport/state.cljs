@@ -129,7 +129,8 @@
 (flow/reg-sub ::pointer-pos (fn [pos _] pos) (fn [vk] [::window->board-pos vk [::pointer-window-pos]]))
 (flow/reg-sub ::pointer-in-rect? (fn [pos _ r] (rect/contains-point? r pos)) (fn [vk _] [::pointer-pos vk]))
 
-(flow/reg-event ::set-pointer-over-canvas (fn [db vk over?] (update-data db vk assoc :pointer-over-canvas? over?)))
+(defn set-pointer-over-canvas [db vk over?] (update-data db vk assoc :pointer-over-canvas? over?))
+(flow/reg-event ::set-pointer-over-canvas set-pointer-over-canvas)
 
 ;; ---------------------------------------------------------------------------
 ;; Remembering the viewport per board

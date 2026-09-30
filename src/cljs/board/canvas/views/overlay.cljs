@@ -1,0 +1,150 @@
+(ns board.canvas.views.overlay
+  "The layer above the board canvas that takes the pointer: presses on
+  objects go to their handlers (board.canvas.events), presses on the empty
+  board to the surface gesture machine; it draws the selection chrome in an
+  SVG in board coordinates. Original: Ieh (main.js:319733), ceh/beh/aeh
+  (main.js:319596-319620, 493651) and the mouse handlers feh/oeh/keh/qeh."
+  (:require [board.canvas.events :as events]
+            [board.canvas.pointer.views :as pointer]
+            [board.canvas.state.overlay :as overlay]
+            [board.history.state]
+            [board.hover.state :as hover]
+            [board.object.state.moving]
+            [board.selection.views :as selection-views]
+            [board.state.access]
+            [board.tool.views :as tool]
+            [board.viewport.pan.state]
+            [board.viewport.state :as viewport]
+            [red.react :as react]
+            [uni.core :refer [css cx]]
+            [uni.flow :as flow :refer [<sub]]))
+
+(def ^:private overlay-class (str (gensym "canvas-overlay")))
+(def ^:private drop-zone-class (str (gensym "drop-zone")))
+
+(defn- page-pos [^js e] {:x (.-pageX e) :y (.-pageY e)})
+
+(defn- board-pos [vk ^js e]
+  (flow/sub @flow/app-db ::viewport/window->board-pos vk (page-pos e)))
+
+(defn- event-info
+  "Original: ONf."
+  [^js e]
+  {:page-xy (page-pos e) :target (.-target e) :shift? (.-shiftKey e) :ctrl? (.-ctrlKey e) :alt? (.-altKey e)
+   :defmod? (or (.-metaKey e) (.-ctrlKey e)) :buttons (.-buttons e)})
+
+(defn on-mouse-move'
+  "Original: jeh.
+  TODO(port): hover state (save-mouse-enter-context, ieh) for hover outlines."
+  [db vk info]
+  (if (= (:viewport-id vk) (get-in db [:board.viewport.pan.state/root :start-pan :viewport-id]))
+    db
+    (tool/tool-mouse-move db (tool/active-tool db) vk info)))
+
+(flow/reg-event ::on-mouse-move' on-mouse-move')
+
+(defn on-mouse-leave'
+  "Original: peh."
+  [db vk info]
+  (let [db (viewport/set-pointer-over-canvas db vk false)]
+    (if (get-in db [:board.viewport.pan.state/root :start-pan])
+      db
+      (tool/tool-mouse-leave db (tool/active-tool db) vk info))))
+
+(flow/reg-event ::on-mouse-leave' on-mouse-leave')
+(defn- on-mouse-down
+  "Original: feh."
+  [controller vk ^js e]
+  (flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)
+  (flow/dispatch :board.object.state.moving/reset-fast-move)
+  (let [db @flow/app-db]
+    (if (flow/sub db :board.viewport.pan.state/pan-mode? vk)
+      (pointer/surface-press! controller e :pan-mode? true)
+      (let [object (hover/active-top-hover-object db vk (page-pos e))]
+        (when object (events/on-mouse-down vk object e (board-pos vk e)))
+        (when (and (not (.isPropagationStopped e))
+                   (= :default (tool/tool-mouse-down (tool/active-tool @flow/app-db) vk e)))
+          (pointer/surface-press! controller e))))))
+
+(defn- on-mouse-up
+  "Original: oeh."
+  [vk ^js e]
+  (tool/tool-mouse-up (tool/active-tool @flow/app-db) vk e)
+  (when-not (.isPropagationStopped e)
+    (when-let [object (hover/active-top-hover-object @flow/app-db vk (page-pos e))]
+      (events/on-mouse-up vk object e (board-pos vk e)))))
+
+(defn- on-window-mouse-move
+  "Original: keh."
+  [vk ^js e]
+  (reset! viewport/pointer-window-pos (page-pos e))
+  (flow/dispatch ::on-mouse-move' vk (event-info e) :quiet))
+
+(defn- svg-layer
+  "An SVG in board coordinates over the canvas. Original: beh."
+  [vk {:keys [class style]} & children]
+  (let [zoom (<sub ::viewport/zoom vk)
+        {:keys [x y]} (<sub ::viewport/stage-offset vk)]
+    [:svg {:class (cx (css :position :absolute :top 0 :left 0 :width "100%" :height "100%" "us-4f9e728c us-4275dd15") class)
+           :style style}
+     (into [:g {:transform (str "scale(" (/ 1 zoom) " " (/ 1 zoom) ") translate(" (- x) " " (- y) ")")}]
+           children)]))
+
+(defn- layers
+  "Original: aeh.
+  TODO(port): placeholder chrome (EMg), connector overlays (ech), movement
+  overlays (WOf), hover outlines (RMg), videos (Ydh), guides (gbh, ibh),
+  image cropping (Hbh), the debug overlay (Iah), presentation highlights
+  (Ach), deleted attachments (p$g) and the eraser (Vah)."
+  [vk]
+  (let [history? (<sub :board.history.state/history-mode? (:pane-id vk))]
+    [:<>
+     ;; Stands in for the hover and connector layers.
+     ^{:key "hover"} [:g]
+     (when-not history?
+       ^{:key "selection"}
+       [:g {:class (when (<sub :board.viewport.pan.state/pan-mode? vk) [(css "& *" {:pointer-events :none})])}
+        [selection-views/selection-layer vk]])
+     ;; Stands in for the debug overlay (Iah → Hah → Eah).
+     ^{:key "debug"} [:g [:g]]]))
+
+(defn- svg-layers
+  "Original: ceh."
+  [vk]
+  [svg-layer vk {:class (when (<sub :board.viewport.pan.state/pan-mode? vk) (css :pointer-events :none))}
+   [layers vk]])
+
+(defmulti overlay-component*
+  "Components a tool can mount over the canvas. Original: Deh."
+  (fn [component-id _props] component-id))
+(defmethod overlay-component* :default [_ _] nil)
+
+(defn- overlay-component
+  "Original: Eeh."
+  [vk]
+  (when-let [{:keys [component-id component-props]} (<sub ::overlay/overlay-component vk)]
+    [overlay-component* component-id component-props]))
+
+(defn overlay
+  "Original: Ieh.
+  TODO(port): touch handling, drag and drop, paste, context menu (veh),
+  double click (teh), clicks on objects (heh/geh), hidden in restricted history."
+  [vk active?]
+  (let [controller (pointer/use-controller vk active?)]
+    (react/use-effect
+     (fn []
+       (when active?
+         (let [h #(on-window-mouse-move vk %)]
+           (.addEventListener js/window "mousemove" h false)
+           #(.removeEventListener js/window "mousemove" h false))))
+     #js [active? (:viewport-id vk)])
+    (react/use-effect (fn [] #(flow/dispatch ::overlay/clear-overlay-component vk)) #js [(:viewport-id vk)])
+    [:div {:on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)
+           :on-mouse-down #(on-mouse-down controller vk %)
+           :on-mouse-up #(on-mouse-up vk %)
+           :on-mouse-leave #(flow/dispatch ::on-mouse-leave' vk (event-info %))
+           :data-wc "canvas-overlay"
+           :style {:cursor (<sub ::overlay/mouse-cursor vk)}
+           :class (cx overlay-class drop-zone-class
+                      (css :position :absolute :inset 0 :width "100%" :height "100%" :user-select :none))}
+     [:<> [svg-layers vk] [overlay-component vk]]]))
