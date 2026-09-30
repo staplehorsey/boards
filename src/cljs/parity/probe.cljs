@@ -18,4 +18,6 @@
                :events events
                :take (fn [] (let [taken (.slice events)] (set! (.-length events) 0) taken))
                :ready (fn [] (and @ready (some? (js/document.querySelector "#root > *"))))
-               :document (fn [] (clj->js (library/snapshot @flow/app-db 0)))})))
+               :document (fn [] (clj->js (library/snapshot @flow/app-db 0)))
+               :stateKeys (fn [] (clj->js (map str (keys @flow/app-db))))
+               :get (fn [path] (pr-str (get-in @flow/app-db (map keyword path))))})))

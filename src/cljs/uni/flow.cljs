@@ -38,10 +38,13 @@
 (defn handler-id [event]
   (if (keyword? event) event (::id (meta event))))
 
-(defn reg-event [id f]
+(defn reg-event
+  "Registers `f` (fn [db & args] db) as event `id`. Returns `f`, so a
+  handler can be defined and registered in one form and called directly."
+  [id f]
   (tag-fn f id)
   (swap! event-handlers assoc id f)
-  id)
+  f)
 
 (defn- resolve-handler [event]
   (if (keyword? event)
@@ -173,17 +176,23 @@
 ;; Subscriptions
 ;;
 ;; (reg-sub id f)              f is (fn [db & args])
-;; (reg-sub id f deps)         deps is (fn [& args] spec); f is (fn [resolved & args])
+;; (reg-sub id f deps)         f is (fn [resolved & args]); deps is a spec, or
+;;                             (fn [& args] spec) when it depends on the args
 ;;
-;; A deps spec is resolved recursively:
-;;   [sub-id & args]                     value of that subscription
+;; A spec is resolved recursively against the db:
+;;   [sub & args]                        value of that subscription; args are specs too,
+;;                                       so [::item [::active-item-id]] chains subs
 ;;   [::when-sub test then]              then, only if test is truthy
 ;;   [::when-not-sub test then]
 ;;   [::and-sub & specs] [::or-sub & specs]
 ;;   [::lift f spec]                     (f resolved)
 ;;   other vectors / maps                resolved element-wise
+;; A sub is named by its id or by its handler function.
 
-(declare resolve-deps)
+(defn- sub-id [sub]
+  (cond
+    (keyword? sub) (when (contains? @sub-handlers sub) sub)
+    (fn? sub) (let [id (::id (meta sub))] (when (contains? @sub-handlers id) id))))
 
 (defn- sub-op [value-of op args]
   (case op
@@ -191,37 +200,47 @@
     ::when-not-sub (let [[test then] args] (when-not (value-of test) (value-of then)))
     ::and-sub (reduce (fn [_ spec] (let [v (value-of spec)] (if v v (reduced v)))) nil args)
     ::or-sub (reduce (fn [_ spec] (let [v (value-of spec)] (if v (reduced v) v))) nil args)
-    ::lift (let [[f spec] args] (f (value-of spec)))
-    nil))
+    ::lift (let [[f spec] args] (f (value-of spec)))))
 
 (def ^:private sub-ops #{::when-sub ::when-not-sub ::and-sub ::or-sub ::lift})
 
-(defn- resolve-deps [compute spec]
+(defn- resolve-deps
+  "Resolves `spec`, computing subscriptions with `compute` (fn [id args])."
+  [compute spec]
   (let [value-of (partial resolve-deps compute)]
     (cond
-      (and (vector? spec) (keyword? (first spec)) (contains? @sub-handlers (first spec)))
-      (compute (first spec) (rest spec))
+      (and (vector? spec) (sub-id (first spec)))
+      (compute (sub-id (first spec)) (mapv value-of (rest spec)))
 
       (and (vector? spec) (contains? sub-ops (first spec)))
       (sub-op value-of (first spec) (rest spec))
+
+      ;; A namespaced keyword at the head of a spec is meant to be a subscription;
+      ;; flag unported ones instead of silently treating the spec as data.
+      (and ^boolean goog.DEBUG (vector? spec) (qualified-keyword? (first spec)))
+      (do (js/console.warn "Subscription is not registered:" (first spec)) nil)
 
       (vector? spec) (mapv value-of spec)
       (map? spec) (update-vals spec value-of)
       (satisfies? IDeref spec) @spec
       :else spec)))
 
+(defn- deps-spec [deps args]
+  (if (fn? deps) (apply deps args) deps))
+
 (defn- compute-sub
   "Computes subscription `id` against a plain db value."
   [db id args]
   (let [f (get @sub-handlers id)
         deps (get @sub-deps id)
-        input (if deps (resolve-deps #(compute-sub db %1 %2) (apply deps args)) db)]
+        input (if deps (resolve-deps #(compute-sub db %1 %2) (deps-spec deps args)) db)]
     (apply f input args)))
 
 (defn sub
-  "Value of subscription `id` computed from `db` (non-reactive; for handlers)."
+  "Value of subscription `id` (or its handler fn) computed from `db`.
+  Non-reactive; this is what event handlers use."
   [db id & args]
-  (if (contains? @sub-handlers id)
+  (if-let [id (sub-id id)]
     (compute-sub db id args)
     (js/console.error "Subscription is not registered:" id)))
 
@@ -239,20 +258,47 @@
        (fn []
          (let [input (if deps
                        (resolve-deps (fn [dep-id dep-args] @(rf.subs/subscribe (into [dep-id] dep-args)))
-                                     (apply deps args))
+                                     (deps-spec deps args))
                        @db-atom)]
            (apply f input args))))))
-   id))
+   f))
 
 (defn subscribe
   "Reactive subscription (a reaction), cached by re-frame."
   [id & args]
-  (rf.subs/subscribe (into [id] args)))
+  (when-let [id (sub-id id)]
+    (rf.subs/subscribe (into [id] args))))
 
 (defn <sub
   "Dereferenced reactive subscription, for use inside components."
   [id & args]
   (some-> (apply subscribe id args) deref))
+
+;; Multi-subscriptions: a subscription whose inputs other modules contribute.
+;;
+;;   (reg-multi-sub ::force-hide-navbar? (fn [inputs] (some boolean (vals inputs))))
+;;   (reg-multi-sub-input ::force-hide-navbar? ::presenting? [::presenting?])
+;;
+;; The handler receives a map of input key -> resolved value, merged over the
+;; optional base deps.
+
+(defonce ^:private multi-sub-inputs (atom {}))
+
+(defn reg-multi-sub
+  ([id f] (reg-multi-sub id f nil))
+  ([id f base-deps]
+   (swap! multi-sub-inputs assoc id {})
+   (reg-sub id f
+            (fn [& args]
+              (merge (when base-deps (deps-spec base-deps args))
+                     (update-vals (get @multi-sub-inputs id) #(deps-spec % args)))))))
+
+(defn reg-multi-sub-input [sub key spec]
+  (when-let [id (sub-id sub)]
+    (if (contains? @multi-sub-inputs id)
+      (swap! multi-sub-inputs assoc-in [id key] spec)
+      (js/console.error "Cannot register input" key "for subscription" id
+                        ". The subscription must be registered using reg-multi-sub first."))))
 
 ;; Base subscriptions used as dependencies throughout the app.
 (reg-sub ::app-db identity)

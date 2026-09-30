@@ -1,0 +1,37 @@
+(ns items.model.tree
+  "Which items keep a user-defined order among their siblings, and where.
+
+  A parent that indexes its children keeps a vindex of their :order keys in
+  its working copy under :items.state.tree/index."
+  (:require [uni.core.vindex :as vindex]))
+
+(defmulti index-children?
+  "Whether items of this type keep an order index of their children."
+  :item-type)
+(defmethod index-children? :default [_] false)
+(defmethod index-children? :section [_] true)
+(defmethod index-children? :task-container [_] true)
+(defmethod index-children? :task [_] true)
+(defmethod index-children? :folder [_] true)
+(defmethod index-children? :multipage [_] true)
+
+(defmulti orderable-tree-item?
+  "Whether an item of this type takes part in its parent's order."
+  :item-type)
+(defmethod orderable-tree-item? :default [_] false)
+(defmethod orderable-tree-item? :task [_] true)
+(defmethod orderable-tree-item? :trash [_] false)
+(defmethod orderable-tree-item? :folder [item]
+  (not= :library (get-in item [:data :folder-type])))
+
+(defmulti add-child-by-default-on-top?
+  "Whether new children of an item of this type go first rather than last."
+  :item-type)
+(defmethod add-child-by-default-on-top? :default [_] false)
+
+(defn order [item] (get-in item [:data :order]))
+
+(defn with-order [item key]
+  (if key (assoc-in item [:data :order] key) (update item :data dissoc :order)))
+
+(defn moved? [item] (contains? #{:moved :moved-file} (:item-type item)))

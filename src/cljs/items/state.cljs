@@ -54,12 +54,13 @@
 (defmethod init-items-parent-type :default [db _] db)
 
 (defn init-items-parent
-  "Prepares the container for `item`'s children: an empty working copy, an
-  unlocked sync record, and the loaded flag."
+  "Resets the container for `item`'s children: an empty working copy, an
+  unlocked sync record with no dirty items, and the loaded flag. Containers
+  are initialized before their children are added."
   [db {:keys [item-id] :as item}]
   (-> db
-      (update-in [:items item-id :woc :items] #(or % {}))
-      (update-in [:items item-id :sync] #(merge {:lock false} %))
+      (assoc-in [:items item-id :woc :items] {})
+      (assoc-in [:items item-id :sync] {:lock false})
       (sync/reset-dirty :items item-id)
       (assoc-in [:items item-id :loaded?] true)
       (init-items-parent-type item)))
@@ -70,6 +71,48 @@
   (-> (upsert-item db item)
       (sync/mark-dirty :items item)))
 
-(flow/reg-sub ::item (fn [db item-id] (get-item db item-id)))
-(flow/reg-sub ::children (fn [db parent-id] (children db parent-id)))
+;; ---------------------------------------------------------------------------
+;; Subscriptions
+
+(flow/reg-sub ::item-heads :item-ids)
+(flow/reg-sub ::item-head (fn [heads item-id] (get heads item-id)) [::item-heads])
+(flow/reg-sub ::item-parent-id (fn [head _] (:parent-id head)) (fn [item-id] [::item-head item-id]))
+(flow/reg-sub ::synced-item?
+              (fn [{:keys [item-type stag]} _] (or (some? stag) (= :workspace item-type) (= :section item-type)))
+              (fn [item-id] [::item-head item-id]))
+(flow/reg-sub ::parent-roots :items)
+(flow/reg-sub ::parent-root (fn [roots parent-id] (get roots parent-id)) [::parent-roots])
+(flow/reg-sub ::parent-woc (fn [root _] (:woc root)) (fn [parent-id] [::parent-root parent-id]))
+(flow/reg-sub ::parent-children (fn [woc _] (:items woc)) (fn [parent-id] [::parent-woc parent-id]))
+(flow/reg-sub ::parent-children-ids (fn [children _] (keys children)) (fn [parent-id] [::parent-children parent-id]))
+(flow/reg-sub ::children-loaded?
+              (fn ([db parent-id] (get-in db [:items parent-id :loaded?]))
+                ([db store parent-id] (get-in db [store parent-id :loaded?]))))
+
+(flow/reg-sub ::item
+              (fn ([children item-id] (get children item-id))
+                ([children _parent-id item-id] (get children item-id)))
+              (fn ([item-id] [::parent-children [::item-parent-id item-id]])
+                ([parent-id _item-id] [::parent-children parent-id])))
+
+(flow/reg-sub ::parent-id (fn [head _] (:parent-id head))
+              (fn [item-or-id] [::item-head (if (map? item-or-id) (:item-id item-or-id) item-or-id)]))
+(flow/reg-sub ::parent-item (fn [item _] item) (fn [item-or-id] [::item [::parent-id item-or-id]]))
+(flow/reg-sub ::grandparent-item (fn [item _] item) (fn [item-or-id] [::parent-item [::parent-id item-or-id]]))
+
+;; Walks up the heads to the workspace. `seen` guards against cycles.
+(flow/reg-sub ::item-head-workspace-id'
+              (fn [workspace-id _ _] workspace-id)
+              (fn [{:keys [item-id item-type parent-id]} seen]
+                (when (contains? seen item-id)
+                  (throw (js/Error. "Item cycle detected in item-head-workspace-id")))
+                (cond
+                  (= :workspace item-type) item-id
+                  parent-id [::item-head-workspace-id' [::item-head parent-id] (conj seen item-id)]
+                  :else nil)))
+(flow/reg-sub ::item-head-workspace-id (fn [workspace-id _] workspace-id)
+              (fn [head] [::item-head-workspace-id' head #{}]))
+(flow/reg-sub ::item-workspace-id (fn [workspace-id _] workspace-id)
+              (fn [item-id] [::item-head-workspace-id [::item-head item-id]]))
+
 (flow/reg-event ::register-head register-head)

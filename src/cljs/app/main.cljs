@@ -1,6 +1,7 @@
 (ns app.main
   "Entry point. `boot` loads the saved library and starts the app."
   (:require [app.boot :as boot]
+            [app.modules]
             [app.root :as root]
             [local.library :as library]
             [parity.probe :as probe]

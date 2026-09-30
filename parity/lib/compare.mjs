@@ -65,9 +65,15 @@ export function normalizeDocument(snapshot) {
 // ---- DOM ----------------------------------------------------------------
 
 // Serialized in the page (see harness.mjs) as indented lines; ids renamed here.
+// Gensym counters (pane-134, navbar62, G__138, …symbol188) differ between
+// builds, so a numeric suffix is masked. Atomic class hashes (us-095ad1d2) are kept.
+const GENSYM = /([A-Za-z_]-?)(\d+)(?=$|[\s"#]|-<id|-[0-9a-f]{8}-)/g;
+const maskGensyms = line => line.replace(/[^\s"=]+/g, token =>
+  /^(--)?us-[\w-]*[0-9a-f]{8}$/.test(token) ? token : token.replace(GENSYM, '$1#'));
+
 export function normalizeDom(lines) {
   const rename = uuidNormalizer();
-  return lines.map(line => rename(line).replace(/«r[0-9a-z]+»|:r[0-9a-z]+:/g, '<rid>'));
+  return lines.map(line => maskGensyms(rename(line).replace(/«r[0-9a-z]+»|:r[0-9a-z]+:/g, '<rid>')));
 }
 
 // ---- Similarity ---------------------------------------------------------

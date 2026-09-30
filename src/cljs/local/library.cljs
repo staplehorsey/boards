@@ -11,6 +11,7 @@
   is written to IndexedDB (debounced) with a localStorage recovery copy."
   (:require [app.transit :as transit]
             [items.state :as items]
+            [items.state.select]
             [local.browser-db :as browser-db]
             [uni.flow :as flow]))
 
@@ -33,13 +34,13 @@
    :item-limit unlimited :attachment-size-limit 64 :admin-only-default-theme-edit true :domain-lockdown true
    :disable-public-file-access-setting true :private-teams true})
 
-(defn- workspace [preferences]
+(defn- workspace []
   {:workspace-id workspace-id :name "My boards" :editor true :private-section-id folder-id
    :trash-id trash-id :added (js/Date.) :guest false :plan-features plan-features :data {}})
 
 (defn- local-user [preferences]
   {:user-id user-id :name "Local user" :email "local@localhost"
-   :workspaces [(workspace preferences)] :data (or preferences {})})
+   :workspaces [(workspace)] :data (or preferences {})})
 
 (def workspace-item
   {:item-id workspace-id :workspace-id workspace-id :item-type :workspace :stag 0
@@ -53,8 +54,6 @@
 (def trash-item
   {:item-id trash-id :parent-id workspace-id :workspace-id workspace-id :item-type :trash :stag 0
    :access :readwrite :data {}})
-
-(defn container? [item] (#{:file :folder} (:item-type item)))
 
 ;; ---------------------------------------------------------------------------
 ;; Snapshot
@@ -131,34 +130,26 @@
                      (-> (browser-db/save-document newest) (.then (constantly newest)))
                      nil)))))))
 
-(defn- load-items
-  "Adds saved items to db: containers first so children have somewhere to go."
-  [db items]
-  (let [containers (filter container? items)
-        others (remove #(or (container? %) (= folder-id (:item-id %))) items)]
-    (as-> db db
-      (reduce items/init-items-parent db containers)
-      (reduce items/upsert-item db containers)
-      (reduce (fn [db item]
-                (if (= :object (:item-type item))
-                  (items/upsert-item db item)
-                  (items/upsert-item-and-sync db item)))
-              db others))))
+(defn read-snapshot
+  "Decodes a saved snapshot into {:items :user-data :preferences :selected}."
+  [^js saved]
+  {:items (transit/read (.-data saved))
+   :user-data (some-> (.-userData saved) transit/read)
+   :preferences (some-> (.-preferences saved) transit/read)
+   :selected (not-empty (.-selected saved))})
 
 (defn initial-db
-  "Builds the library portion of the app-db from `saved` (a snapshot, or nil)."
-  [db saved]
-  (let [preferences (when saved (transit/read (.-preferences ^js saved)))]
-    (cond-> (-> db
-                (assoc :logged-in? true
-                       :user (local-user preferences)
-                       :active-workspace-id workspace-id)
-                (items/upsert-item workspace-item)
-                (items/upsert-item section-item)
-                (items/init-items-parent section-item)
-                (items/upsert-item trash-item)
-                (items/init-items-parent trash-item))
-      saved (load-items (transit/read (.-data saved))))))
+  "The fixed library structure: the local user, workspace, My boards section and trash."
+  [db preferences]
+  (-> db
+      (assoc :logged-in? true
+             :user (local-user preferences)
+             :active-workspace-id workspace-id)
+      (items/upsert-item workspace-item)
+      (items/upsert-item section-item)
+      (items/init-items-parent section-item)
+      (items/upsert-item trash-item)
+      (items/init-items-parent trash-item)))
 
 (defn mark-ready! [saved]
   (reset! revision (revision-of saved))

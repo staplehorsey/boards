@@ -4,6 +4,8 @@
 //   node tools/oracle.mjs annotate          write .cache/annotated/main.js (keyword refs shown as «:ns/name»)
 //   node tools/oracle.mjs event <id>        registration + handler source for an event, e.g. board.viewport.state/zoom-in
 //   node tools/oracle.mjs sub <id>          registration + source for a subscription
+//   node tools/oracle.mjs ns <namespace>     all registrations in a namespace, with handler and helper source
+//   node tools/oracle.mjs tree <ident> [n]   a definition plus the app functions it references (n defs, default 30)
 //   node tools/oracle.mjs def <ident>       source of a minified top-level definition, e.g. $W.Fn or gHa
 //   node tools/oracle.mjs kw <ident>        keyword bound to a minified identifier
 //   node tools/oracle.mjs name <ident>      event/sub id registered for a minified function
@@ -24,7 +26,7 @@ async function fresh(target) {
 // cljs.core functions as they appear minified in this build (confirmed from use
 // in src/bridge.js and context). Shown with a ʹ suffix to mark them as aliases.
 const CORE = [
-  ['$W.He.B(', 'get-inʹ('], ['$W.Ie(', 'assoc-inʹ('], ['$W.E(', 'destructureʹ('], ['$W.z.B(', 'getʹ('], ['$W.z.G(', 'getʹ('], ['$W.O.G(', 'assocʹ('], ['$W.O.I(', 'assocʹ('],
+  ['$W.He.B(', 'get-inʹ('], ['$W.Ie(', 'assoc-inʹ('], ['$W.Hk.G(', 'update-inʹ('], ['$W.Hk.O(', 'update-inʹ('], ['$W.Hk.W(', 'update-inʹ('], ['$W.Je.G(', 'updateʹ('], ['$W.Je.O(', 'updateʹ('], ['$W.ce.B(', 'dissocʹ('], ['$W.E(', 'destructureʹ('], ['$W.z.B(', 'getʹ('], ['$W.z.G(', 'getʹ('], ['$W.O.G(', 'assocʹ('], ['$W.O.I(', 'assocʹ('],
   ['$W.u.B(', '=ʹ('], ['$W.Td.B(', 'swap!ʹ('], ['$W.Td.G(', 'swap!ʹ('], ['$W.Td.O(', 'swap!ʹ('], ['$W.Kc(', 'reset!ʹ('],
   ['$W.Ue.I(', 'pr-strʹ('], ['$W.Pg(', 'clj->jsʹ('], ['$W.Id.F(', 'keywordʹ('], ['$W.Xd(', 'uuidʹ('],
   ['$W.M.F(', 'strʹ('], ['$W.ld(', 'valsʹ('], ['$W.W.I(', 'subʹ('], ['$W.W(', 'subʹ('], ['$W.Qr(', 'reg-eventʹ('],
@@ -108,6 +110,58 @@ function legend(text) {
 if (cmd === 'annotate') console.log('wrote', path.relative(ROOT, ANNOTATED));
 else if (cmd === 'kw') console.log(keywords[arg] ?? keywords['$W.' + arg] ?? 'not a keyword');
 else if (cmd === 'def') console.log(legend(findDef(lines, arg)));
+else if (cmd === 'ns') {
+  // Every registration (event, sub, hook) in namespace `arg`, then the source of each
+  // registered function and of the unregistered helpers they call directly.
+  const APP_START = 166000, topDefs = new Map();
+  lines.forEach((l, i) => {
+    if (i < APP_START) return;
+    const m = l.match(/^  (?:var )?([$\w.]+) = (?:function|\(function)/) || l.match(/^  function ([$\w]+)\(/);
+    if (m && !topDefs.has(m[1])) topDefs.set(m[1], i);
+  });
+  const prefix = `«:${arg}/`;
+  const regs = [];
+  lines.forEach((l, i) => {
+    if (l.includes(prefix) && /^  (reg-eventʹ|reg-subʹ|ds\(|[$\w]+\.J\(null)/.test(l)) regs.push(i);
+  });
+  const shown = new Set(), out = [];
+  const show = (id, note) => {
+    if (shown.has(id) || !topDefs.has(id)) return;
+    shown.add(id);
+    const text = block(lines, topDefs.get(id), id, 120);
+    out.push((note ? `// ${note}\n` : '') + text);
+    return text;
+  };
+  const ownRegs = new Set(Object.entries(registered).filter(([, v]) => v.includes(':' + arg + '/')).map(([k]) => k));
+  console.log(`== ${regs.length} registrations in ${arg}\n` + regs.map(i => `${i + 1}: ${lines[i].trim().slice(0, 300)}`).join('\n'));
+  for (const id of ownRegs) {
+    const text = show(id, `${id} = ${registered[id]}`);
+    for (const ref of new Set(text?.match(/(?<![«\w$])(?:\$W\.)?[$A-Za-z_][$\w]*(?![\w$»ʹ])/g) || []))
+      if (!registered[ref]) show(ref, 'helper');
+  }
+  console.log('\n' + legend(out.join('\n\n')));
+}
+else if (cmd === 'tree') {
+  // The definition of `arg` plus every application function it references,
+  // transitively (breadth-first), skipping cljs.core (shared.js) and large bodies.
+  const limit = Number(process.argv[4] || 30), APP_START = 166000;
+  const topDefs = new Map();
+  lines.forEach((l, i) => {
+    if (i < APP_START) return;
+    const m = l.match(/^  (?:var )?([$\w.]+) = (?:function|\(function)/) || l.match(/^  function ([$\w]+)\(/);
+    if (m && !topDefs.has(m[1])) topDefs.set(m[1], i);
+  });
+  const queue = [arg], seen = new Set(), out = [];
+  while (queue.length && out.length < limit) {
+    const id = queue.shift();
+    if (seen.has(id) || !topDefs.has(id)) continue;
+    seen.add(id);
+    const text = block(lines, topDefs.get(id), id, 150);
+    out.push((registered[id] ? `// ${id} = ${registered[id]}\n` : '') + text);
+    for (const ref of new Set(text.match(/(?<![«\w$])(?:\$W\.)?[$A-Za-z_][$\w]*(?![\w$»ʹ])/g) || [])) if (!seen.has(ref) && topDefs.has(ref)) queue.push(ref);
+  }
+  console.log(out.join('\n\n'));
+}
 else if (cmd === 'name') console.log(registered[arg] ?? registered['$W.' + arg] ?? keywords[arg] ?? 'unregistered');
 else if (cmd === 'uses') {
   const needle = `«${arg.startsWith(':') ? arg : ':' + arg}»`;

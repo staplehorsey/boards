@@ -8,7 +8,8 @@
  :dependencies [[reagent/reagent "2.0.1"]
                 [re-frame/re-frame "1.4.7"]
                 [com.cognitect/transit-cljs "0.8.280"]
-                [metosin/malli "0.20.2"]]
+                [metosin/malli "0.20.2"]
+                [org.clojure/data.avl "0.2.1"]]
 
  :dev-http {4180 {:roots ["target/next" "src/html" "public"]
                   :push-state/index "index.html"}}
@@ -25,6 +26,6 @@
 
   :test
   {:target :node-test
-   :output-to "target/test/node-tests.js"
+   :output-to "target/test/node-tests.cjs"
    :ns-regexp "-test$"
    :autorun true}}}

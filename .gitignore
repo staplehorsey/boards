@@ -1,17 +1,17 @@
-node_modules/
-public/generated/
-restoration/requests.ndjson
-restoration/browser-*.json
-restoration/*.png
-.local-data/
-restoration/e2e-*.html
-dist/
 
 # Editor and OS scratch files
-*.swp
 *.swo
+*.swp
 .DS_Store
 .cache/
-target/
+.local-data/
 .shadow-cljs/
+dist/
+node_modules/
 parity/out/
+public/generated/
+restoration/*.png
+restoration/browser-*.json
+restoration/e2e-*.html
+restoration/requests.ndjson
+target/
