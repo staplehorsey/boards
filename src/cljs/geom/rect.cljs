@@ -37,6 +37,11 @@
   (and (<= (left outer) (left inner)) (<= (right inner) (right outer))
        (<= (top outer) (top inner)) (<= (bottom inner) (bottom outer))))
 
+(defn intersects?
+  "Whether two rects overlap or touch."
+  [a b]
+  (and (<= (left a) (right b)) (<= (left b) (right a)) (<= (top a) (bottom b)) (<= (top b) (bottom a))))
+
 (defn bounding-rect
   "The rect enclosing all `rects` (nil when empty)."
   [rects]

@@ -1,7 +1,13 @@
 (ns board.views.board
   "A board in a pane: resolves its viewport key, then renders the viewport
   and board chrome. Original: c8h/b8h/V7h/U7h (main.js:345121-345160)."
-  (:require [app.pane.views :as pane-views]
+  (:require [app.keyboard.state :as keyboard]
+            [app.pane.views :as pane-views]
+            [board.history.state :as history]
+            [items.state.access]
+            [board.object.state.default-style :as default-style]
+            [board.sidebar.templates.state :as templates]
+            [board.toolbar.mode.state :as mode]
             [board.object.state]
             [board.viewport.state :as viewport]
             [board.viewport.views :as viewport-views]
@@ -9,7 +15,11 @@
             [reagent.core :as r]
             [red.react :as react]
             [uni.core :refer [css cx]]
-            [uni.flow :refer [<sub]]))
+            [uni.flow :as flow :refer [<sub]]))
+
+;; TODO(port): focuses the selected comment (:board.comment.state/focus-comment)
+;; once comments are ported; there is none to focus yet.
+(flow/reg-event ::focus-selected-item (fn [db _vk] db))
 
 (defn- zoom-to-initial-object
   "Zooms to the object a link pointed at once the canvas is ready. Original: V7h."
@@ -27,13 +37,11 @@
   "Original: U7h."
   [{:keys [file-id pane-id] :as vk}]
   (r/with-let [_ (do
-                   ;; TODO(port): the mount-time events of the original:
-                   ;; :board.toolbar.mode.state/select-default-tool-for-mode,
-                   ;; :board.history.state/exit-history-mode (pane-id),
-                   ;; :board.views.board/focus-selected-item,
-                   ;; :board.sidebar.templates.state/show-sidebar-if-necessary,
-                   ;; :board.object.state.default-style/copy-default-style-to-woc.
-                   pane-id)]
+                   (flow/dispatch ::mode/select-default-tool-for-mode vk)
+                   (flow/dispatch ::history/exit-history-mode pane-id)
+                   (flow/dispatch ::focus-selected-item vk)
+                   (flow/dispatch ::templates/show-sidebar-if-necessary vk)
+                   (flow/dispatch ::default-style/copy-default-style-to-woc vk))]
     [react/provider {:context viewport-views/viewport-key-context :value vk}
      [:div {:class (cx (css :display :flex :height "100%" :width "100%") (css :flex-direction :column))}
       ;; TODO(port): on-scroll (y6h) keeps the viewport in place when the page scrolls.
@@ -47,9 +55,13 @@
 (defn- board-in-pane
   "Original: b8h."
   [vk]
-  ;; TODO(port): enters the board keyboard modes (:app.keyboard.state/enter-mode,
-  ;; :kb-mode/board …) while mounted.
-  [:<> [:f> zoom-to-initial-object vk] [board-view vk]])
+  (r/with-let [;; TODO(port): :rebind-sub re-enters the modes when write access changes.
+               modes (into {} (for [m [:kb-mode/board :kb-mode/mindmap :kb-mode/flowchart :kb-mode/note
+                                       :kb-mode/simple-note :kb-mode/task]]
+                                [m {:viewport-key vk :rebind-sub [:items.state.access/can-write-content? (:file-id vk)]}]))
+               _ (flow/dispatch ::keyboard/enter-mode modes)]
+    [:<> [:f> zoom-to-initial-object vk] [board-view vk]]
+    (finally (flow/dispatch ::keyboard/leave-mode modes))))
 
 (defn- board-content
   "Original: c8h."

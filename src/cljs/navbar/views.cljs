@@ -23,6 +23,7 @@
             [red.content-size]
             [red.dom :as dom]
             [red.platform :as platform]
+            [team.state.workspace-teams]
             [red.react :as react]
             [red.router :as router]
             [reagent.core :as r]
@@ -211,6 +212,8 @@
   (r/with-let [at-top? (r/atom true)
                at-bottom? (r/atom true)]
     (let [section-id (:private-section-id workspace)
+          ;; TODO(port): team sections of the tree; reading them loads the teams.
+          _teams (flow/<sub :team.state.workspace-teams/active-workspace-teams)
           track! (fn [^js el]
                    (swap! scroll-positions assoc section-id (.-scrollTop el))
                    (reset! at-bottom? (>= (+ (.-scrollTop el) (.-clientHeight el)) (.-scrollHeight el)))

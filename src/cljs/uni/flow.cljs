@@ -111,6 +111,13 @@
 
       :else (run))))
 
+(defn debounce-dispatch!
+  "Dispatches `event` after `ms` without further calls, from outside event
+  handlers (e.g. a subscription that schedules a recalculation)."
+  [ms event & args]
+  (when-let [handler (resolve-handler event)]
+    (start-timer! [handler args {:debounced ms}])))
+
 (defn- take-next-events
   "Moves events queued via `dispatch-next` out of the db. Immediate ones are
   appended to the queue; timed ones start their timers."

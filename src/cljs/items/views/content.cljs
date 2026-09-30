@@ -3,7 +3,8 @@
   content* by item type. Original: nBi/iBi/hBi/$fh (main.js:361418, 494114)."
   (:require [app.pane.views :as pane-views]
             [items.state :as items]
-            [items.state.select]
+            [items.state.select :as select]
+            [file.sidebar.views :as sidebar]
             [items.views.titlebar :as titlebar]
             [uni.core :refer [css cx]]
             [uni.flow :refer [<sub]]))
@@ -63,11 +64,13 @@
   (let [parent-id (<sub ::items/item-f item-id :parent-id)
         wrap? (wrap-in-parent-content? {:item-id item-id :parent-id parent-id})
         opts (assoc opts :wrap-content? wrap?)]
-    ;; TODO(port): selected-item extras (jBh, CBh), the modal (FBe), keyboard
-    ;; shortcuts (cBg), password prompt (nzi), favicon (OBe) and commands (O2h).
+    ;; TODO(port): the pane overlay (CBh), the modal (FBe), keyboard shortcuts
+    ;; (cBg), password prompt (nzi), favicon (OBe) and commands (O2h).
     ;; The titlebar also hides on an unidentified condition (Zzd).
     [:<>
-     ^{:key "content"} [content-wrapper [item-content item-id opts]]
+     ^{:key "content"} [content-wrapper
+                        [item-content item-id opts]
+                        (when (<sub ::select/selected-item-id? item-id) [sidebar/sidebar])]
      (when-not wrap? ^{:key "titlebar"} [titlebar/titlebar item-id])]))
 
 (defn pane-item

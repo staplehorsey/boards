@@ -544,3 +544,24 @@
                                  (assoc :pane-id pane-id :store-viewport? true :primary? true :initial-rect viewport-rect))]
                       (pane/update-pane-state db pane-id assoc ::viewport vk))
                     db)))
+
+;; ---------------------------------------------------------------------------
+;; Objects in view
+
+(defn recalc-no-objects-in-view
+  "Records whether any object touches the visible rect. Original: dLc."
+  [db {:keys [file-id] :as vk}]
+  (let [r (flow/sub db ::visible-canvas-rect vk)]
+    (if (rect/rect? r)
+      (data/update-viewport db vk assoc :no-objects-in-view?
+                                     (empty? (flow/sub db :board.object.state.bounds/objects-touching-rect file-id r)))
+      (do (js/console.warn "recalc-no-objects-in-view: invalid visible rect" (clj->js r)) db))))
+
+(flow/reg-event ::recalc-no-objects-in-view recalc-no-objects-in-view)
+
+;; Reading it schedules a recalculation. Original: fLc.
+(flow/reg-sub ::no-objects-in-view?
+              (fn [data vk]
+                (flow/debounce-dispatch! 500 ::recalc-no-objects-in-view vk)
+                (:no-objects-in-view? data))
+              (fn [vk] [:board.viewport-data.state/viewport-data vk]))

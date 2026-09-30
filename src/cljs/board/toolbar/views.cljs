@@ -4,7 +4,8 @@
   iOg, toolbar-content*, toolbar-views*, main.js:309675-309730, 490246-490275)
   and the tool buttons it is built from (P2f, K2f, T5, FMg, d3f, O3,
   main.js:286145-286400, 479627-479800)."
-  (:require [board.connector.state]
+  (:require [app.keyboard.state]
+            [board.connector.state]
             [board.flowchart.tools.state]
             [board.frame.section.state]
             [board.freehand.state]
@@ -370,9 +371,11 @@
 (defn- flowchart-toolbar
   "Original: JZg."
   [vk]
-  ;; TODO(port): the :kb-mode/flowchart-tool keyboard mode while mounted.
-  [tools-column vk {:spotlight-tools [[shapes-tool vk] [sticky-note-tool vk] [mindmap-tool vk]]
-                    :show-top-fade? true}])
+  (r/with-let [modes {:kb-mode/flowchart-tool {:viewport-key vk}}
+               _ (flow/dispatch :app.keyboard.state/enter-mode modes)]
+    [tools-column vk {:spotlight-tools [[shapes-tool vk] [sticky-note-tool vk] [mindmap-tool vk]]
+                      :show-top-fade? true}]
+    (finally (flow/dispatch :app.keyboard.state/leave-mode modes))))
 
 (defmethod toolbar-content* [:mode :flowchart] [vk _ _] [flowchart-toolbar vk])
 

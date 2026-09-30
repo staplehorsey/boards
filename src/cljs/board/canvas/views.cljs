@@ -3,6 +3,7 @@
   <canvas> with its Unicanvas renderer and facets. Original: pZh, mZh, kZh
   (main.js:341745-341900)."
   (:require ["/red/canvas/index.js" :as unicanvas]
+            [workspace.state.integrations]
             [app.pane.views :as pane-views]
             [board.canvas.facet :as facet]
             [board.canvas.facets.color-map :as color-map]
@@ -89,11 +90,15 @@
         refresh! (react/use-callback #(flow/dispatch ::viewport/refresh-viewport-rect vk :quiet) #js [vk])
         [ready? set-ready!] (react/use-state false)
         el (react/use-ref nil)
+        init-requested (react/use-ref false)
         on-ready (react/use-callback (fn []
                                        (set-ready! true)
                                        (flow/dispatch ::viewport/set-canvas-ready vk true)
                                        (when on-ready (on-ready)))
                                      #js [vk on-ready])]
+    ;; The original loads integrations from the backlinks panel (B$h), which
+    ;; mounts at this point of the board; loaded here until backlinks are ported.
+    (react/use-effect (fn [] (flow/dispatch :workspace.state.integrations/ensure-integrations) js/undefined) #js [])
     (use-register-viewport vk)
     (react/use-layout-effect #(when active? (flow/dispatch-sync ::viewport/refresh-viewport-rect vk :quiet)) #js [active? vk])
     (react/use-effect (fn []
@@ -126,7 +131,10 @@
          [:<>
           ^{:key "canvas"} [:f> canvas vk opts]
           (if ready? ^{:key :overlay} [overlay vk] loading*)]
-         (do (r/after-render #(flow/dispatch ::viewport/init-viewport vk))
+         ;; Renders before the rect is ready request init once per mount.
+         (do (when-not (.-current init-requested)
+               (set! (.-current init-requested) true)
+               (r/after-render #(flow/dispatch ::viewport/init-viewport vk)))
              loading*))])))
 
 (defn canvas-container

@@ -25,6 +25,17 @@
 
 (flow/reg-sub ::current-route ::current-route)
 
+(defn set-router
+  "Installs the router (here, the route templates). Original: $db."
+  [db router routes]
+  (assoc db ::router router ::routes-internal routes ::router-started? false))
+(flow/reg-event ::set-router set-router)
+
+(defn install!
+  "Original: the router setup before boot (main.js:186279)."
+  []
+  (flow/dispatch ::set-router {:templates templates} (vec (keys templates))))
+
 (defn set-current-route [db route] (assoc db ::current-route route))
 (flow/reg-event ::set-current-route set-current-route)
 

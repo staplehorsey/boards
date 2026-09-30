@@ -3,6 +3,7 @@
   :comment), stored per viewport; the file's user item remembers the last one."
   (:require [board.tool.state :as tool]
             [board.viewport-data.state :as viewport-data]
+            [board.viewport.pan.state :as pan]
             [board.viewport.state :as viewport]
             [items.state]
             [items.state.access :as access]
@@ -79,3 +80,14 @@
      (if keep-tool? db (tool/unset-pri-tool db)))))
 
 (flow/reg-event ::switch-mode-for switch-mode-for)
+
+(defn select-default-tool-for-mode
+  "Read-only modes start with the pan tool, others with selection. Original: YOc."
+  [db vk]
+  (let [mode (flow/sub db ::toolbar-mode-for vk)
+        db (tool/unset-pri-tool db)]
+    (if (contains? read-only-modes mode)
+      (pan/set-quick-pan-mode db {:on? true :persistent? true})
+      (pan/end-quick-pan-mode db))))
+
+(flow/reg-event ::select-default-tool-for-mode select-default-tool-for-mode)

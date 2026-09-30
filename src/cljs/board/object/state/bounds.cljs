@@ -23,3 +23,12 @@
     (when-not no-garbage-rect? {:x 0 :y 0 :width 42 :height 42})))
 
 (flow/reg-sub ::get-content-bounding-rect content-bounding-rect (fn [file-id & _] [::content-rect file-id]))
+
+;; TODO(port): the original queries the spatial index (BK).
+(flow/reg-sub ::objects-touching-rect
+              (fn [children _ r]
+                (for [o (vals children)
+                      :let [or (get-in o [:data :rect])]
+                      :when (and (= :object (:item-type o)) (not (:deleted o)) (rect/rect? or) (rect/intersects? or r))]
+                  (:item-id o)))
+              (fn [file-id _] [:items.state/parent-children file-id]))

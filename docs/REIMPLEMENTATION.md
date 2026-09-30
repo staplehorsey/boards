@@ -177,6 +177,9 @@ Record every intentional divergence here, with its reason. Probe-only additions 
 - **Files are never discarded after being unselected** (`file.state.select`). The original keeps three
   recent files loaded and reloads others from the server on demand. The local library has no server, so
   discarding would lose data.
+- **Workspace data loads up front.** The original loads members, member stats and integrations from the
+  subscriptions and panels that read them (members lists, the backlinks panel). The local app loads them at
+  startup and board mount, in the reference's trace order, from the local service answers (`app.api/request`).
 - **Import completion** (`items.state.imp/backend-import`) only clears the pending import marker, because
   there is no import service.
 
