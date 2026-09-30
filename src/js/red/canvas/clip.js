@@ -62,7 +62,7 @@ export function shapesEqual(a, b) {
 // those compared lexicographically. Children sort as [parent's zIndex, Bottom,
 // child's zIndex], so they draw right after their parent.
 
-class Extreme {
+const Extreme = class Extreme {
   constructor(name) { this.name = name; }
   toString() { return this.name; }
 }

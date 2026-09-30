@@ -1,7 +1,7 @@
 // Path2D stand-in that records geometry as a path string, so paths can be
 // serialized into ops and rebuilt (the built-in Path2D can't be inspected).
 // Arc and ellipse use A/E commands with canvas-style arguments.
-export class Path {
+export const Path = class Path {
   constructor(from) {
     this.d = '';
     this.x = 0;

@@ -15,6 +15,7 @@
 
 (defn use-state [initial] (react/useState initial))
 (defn use-memo [f deps] (react/useMemo f deps))
+(defn use-callback [f deps] (react/useCallback f deps))
 (defn use-effect
   "Runs `f` after render; `f` may return a cleanup fn (nil otherwise)."
   [f deps]

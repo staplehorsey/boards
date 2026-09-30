@@ -37,7 +37,7 @@ export const mapColor = (color, drawCtx) => drawCtx.mapColor?.(color) ?? color;
 const GradientKind = {Linear: 0, Radial: 1, Conic: 2};
 
 /** A gradient recorded for later creation on a real context. */
-export class Gradient {
+export const Gradient = class Gradient {
   constructor(kind, ...args) {
     this.kind = kind;
     this.args = args;
@@ -46,7 +46,7 @@ export class Gradient {
   addColorStop(offset, color) { this.stops.push([offset, color]); }
 }
 
-export class Pattern {
+export const Pattern = class Pattern {
   constructor(image, repetition) {
     this.image = image;
     this.repetition = repetition;
@@ -282,7 +282,7 @@ function isBuiltInPath2D(path) {
  * recorded state (for code that reads back, e.g. measureText with the current
  * font). `baseTransform` is the transform the ops will be replayed under.
  */
-export class RecordingContext {
+export const RecordingContext = class RecordingContext {
   constructor(opts = {}) {
     this.recorded = [];
     this.state = {};

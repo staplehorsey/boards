@@ -95,6 +95,10 @@
               (fn ([item-id] [::parent-children [::item-parent-id item-id]])
                 ([parent-id _item-id] [::parent-children parent-id])))
 
+(flow/reg-sub ::item-f
+              (fn [item _item-id f & args] (apply f item args))
+              (fn [item-id & _] [::item item-id]))
+
 (flow/reg-sub ::parent-id (fn [head _] (:parent-id head))
               (fn [item-or-id] [::item-head (if (map? item-or-id) (:item-id item-or-id) item-or-id)]))
 (flow/reg-sub ::parent-item (fn [item _] item) (fn [item-or-id] [::item [::parent-id item-or-id]]))

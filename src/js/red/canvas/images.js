@@ -9,7 +9,7 @@ import {createCanvas, now} from './util.js';
 export const isAnimatedImage = x => x != null && typeof x === 'object' && typeof x.onFrame === 'function';
 
 /** A GIF decoded to patches with gifuct-js, composited frame by frame. */
-export class GifImage {
+export const GifImage = class GifImage {
   constructor(frames, width, height) {
     this.frames = frames;
     this.width = width;
@@ -79,7 +79,7 @@ export class GifImage {
 const recreateDecoderOnLoop = typeof navigator !== 'undefined' && /\bFirefox\//.test(navigator.userAgent);
 
 /** An animated image decoded with WebCodecs' ImageDecoder. */
-export class DecodedAnimatedImage {
+export const DecodedAnimatedImage = class DecodedAnimatedImage {
   constructor(decoder, frameCount, width, height, createDecoder) {
     this.decoder = decoder;
     this.createDecoder = createDecoder;

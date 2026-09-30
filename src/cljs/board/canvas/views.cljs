@@ -1,0 +1,136 @@
+(ns board.canvas.views
+  "The board canvas: its container (sizing, viewport registration) and the
+  <canvas> with its Unicanvas renderer and facets. Original: pZh, mZh, kZh
+  (main.js:341745-341900)."
+  (:require ["/red/canvas/index.js" :as unicanvas]
+            [app.pane.views :as pane-views]
+            [board.canvas.facet :as facet]
+            [board.canvas.facets.color-map :as color-map]
+            [board.canvas.facets.grid :as grid]
+            [board.canvas.facets.present :as present]
+            [board.canvas.facets.viewport :as viewport-facet]
+            [board.viewport.state :as viewport]
+            [reagent.core :as r]
+            [red.react :as react]
+            [theme.model.token :as token]
+            [uni.core :refer [css cx]]
+            [uni.flow :as flow :refer [<sub]]))
+
+(defn surface-attrs [{:keys [viewport-id]}]
+  {"data-canvas-surface" (str "canvas-surface-" viewport-id)})
+
+(defn- create-instance
+  "Promise of a renderer instance on `canvas` with the board facets. Original: kZh."
+  [canvas vk {:keys [background-color on-ready]}]
+  (-> (facet/create-renderer canvas {:backgroundColor background-color
+                                     :imagePlaceholderBackgroundColor "rgba(0, 0, 0, 0.05)"})
+      (.then (fn [^js uc]
+               (let [instance (-> {:viewport-key vk :uc uc :facets [] :ready? false}
+                                  viewport-facet/add
+                                  color-map/add
+                                  ;; TODO(port): the stats facet (LYh) unless embed?.
+                                  ;; TODO(port): the image facet (load/release via
+                                  ;; :board.canvas.facets.image/load and /release).
+                                  grid/add
+                                  present/add)
+                     ;; TODO(port): the tip facet (UYh) draws highlight rects on this layer.
+                     _ (.setHidden (unicanvas/createRectLayer uc))
+                     ;; TODO(port): iOS uses smaller tiles (tileSize 512 …).
+                     instance (assoc instance
+                                     :sprite-layer (unicanvas/createSpriteLayer uc #js {})
+                                     :frame-label-layer (unicanvas/createLabelLayer uc))]
+                 ;; TODO(port): the debug, history, objects and placeholder facets. The
+                 ;; objects facet renders every object, then predraws and calls on-ready.
+                 (-> (.predraw uc) (.then (fn [] (when on-ready (on-ready)))))
+                 instance)))))
+
+(defn- canvas
+  "Original: mZh."
+  [vk {:keys [canvas-style] :as opts}]
+  (let [canvas-ref (react/use-ref nil)
+        instance (react/use-ref nil)
+        generation (react/use-ref 0)]
+    (react/use-effect
+     (fn []
+       (when-let [el (.-current canvas-ref)]
+         (if-let [current (.-current instance)]
+           (.setOnscreenCanvas ^js (facet/uc current) el)
+           (let [gen (set! (.-current generation) (inc (.-current generation)))]
+             (.then (create-instance el vk opts)
+                    (fn [created]
+                      (if (= gen (.-current generation))
+                        (do (facet/register-instance! created)
+                            (set! (.-current instance) created))
+                        (facet/dispose-instance! created)))))))
+       (fn []
+         (set! (.-current instance) (facet/dispose-instance! (.-current instance)))))
+     #js [])
+    [:canvas {:ref #(set! (.-current canvas-ref) %)
+              :data-wc "board-canvas"
+              :class (css :position :absolute :inset 0 :width "100%" :height "100%")
+              :style canvas-style}]))
+
+(defn- use-register-viewport
+  "Registers the viewport while mounted. Original: pff."
+  [vk]
+  (react/use-effect (fn []
+                      (flow/dispatch ::viewport/register-viewport vk)
+                      #(flow/dispatch ::viewport/unregister-viewport vk))
+                    #js [vk]))
+
+;; TODO(port): the loading view (aT).
+(defn- loading [] nil)
+
+;; TODO(port): the canvas overlay (Ieh): pointer handling, selection, cursors.
+(defn- overlay [_vk] nil)
+
+(defn- canvas-container*
+  [vk {:keys [container-class loading* on-ready] :as opts}]
+  (let [active? (not (false? (:active? (react/use-context pane-views/pane-context))))
+        refresh! (react/use-callback #(flow/dispatch ::viewport/refresh-viewport-rect vk :quiet) #js [vk])
+        [ready? set-ready!] (react/use-state false)
+        el (react/use-ref nil)
+        on-ready (react/use-callback (fn []
+                                       (set-ready! true)
+                                       (flow/dispatch ::viewport/set-canvas-ready vk true)
+                                       (when on-ready (on-ready)))
+                                     #js [vk on-ready])]
+    (use-register-viewport vk)
+    (react/use-layout-effect #(when active? (flow/dispatch-sync ::viewport/refresh-viewport-rect vk :quiet)) #js [active? vk])
+    (react/use-effect (fn []
+                        (let [observer (js/ResizeObserver. refresh!)
+                              node (.-current el)]
+                          (when node
+                            (.observe observer node)
+                            (when-let [container (when container-class (.closest node (str "." container-class)))]
+                              (.observe observer container)))
+                          #(.disconnect observer)))
+                      #js [refresh! container-class])
+    (react/use-effect (fn []
+                        (when active?
+                          (js/window.addEventListener "scroll" refresh!)
+                          #(js/window.removeEventListener "scroll" refresh!)))
+                      #js [active? refresh!])
+    (react/use-effect (fn [] #(flow/dispatch ::viewport/set-canvas-ready vk false)) #js [vk])
+    ;; TODO(port): blur while viewing a restricted change in history mode.
+    (let [loading* (or loading* [loading])
+          opts (assoc opts
+                      :loading* loading*
+                      :on-ready on-ready
+                      :background-color (token/token-str :canvas :canvas)
+                      :canvas-style {:display (when-not ready? :none)})]
+      [:div (merge {:id (str "canvas-container-" (:viewport-id vk))
+                    :class (cx (css :position :absolute :inset 0 :width "100%" :height "100%"))
+                    :ref #(set! (.-current el) %)}
+                   (surface-attrs vk))
+       (if (<sub ::viewport/viewport-rect-ready? vk)
+         [:<>
+          ^{:key "canvas"} [:f> canvas vk opts]
+          (if ready? ^{:key :overlay} [overlay vk] loading*)]
+         (do (r/after-render #(flow/dispatch ::viewport/init-viewport vk))
+             loading*))])))
+
+(defn canvas-container
+  "Original: pZh."
+  ([vk] (canvas-container vk nil))
+  ([vk opts] [:f> canvas-container* vk opts]))

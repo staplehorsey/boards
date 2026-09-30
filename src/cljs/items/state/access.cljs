@@ -12,3 +12,10 @@
               (fn [{:keys [item mini?]}]
                 (boolean (and (readwrite? item) (not mini?) (not (get-in item [:data :removed])))))
               (fn [item-id] {:item [:items.state/item item-id] :mini? [:red.content-size/mini?]}))
+
+;; TODO(port): :comment? comes from the item's sharing (Rhc, main.js:206863).
+(flow/reg-sub ::can-comment?
+              (fn [{:keys [readwrite? comment?]}] (or readwrite? comment?))
+              (fn [item-id] {:readwrite? [::readwrite? item-id] :comment? [::comment? item-id]}))
+(flow/reg-sub ::readwrite? readwrite? (fn [item-id] [:items.state/item item-id]))
+(flow/reg-sub ::comment? (fn [item] (= :comment (:access item))) (fn [item-id] [:items.state/item item-id]))

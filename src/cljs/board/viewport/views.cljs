@@ -1,0 +1,33 @@
+(ns board.viewport.views
+  "The board viewport: the canvas plus everything layered over it (overlays,
+  toolbars, action bar, context bar). Original: C6h (main.js:344880)."
+  (:require [board.canvas.views :as canvas]
+            [board.contextbar.api]
+            [board.toolbar.api]
+            [board.viewport.state :as viewport]
+            [red.react :as react]
+            [theme.state.token :as token]
+            [uni.core :refer [css cx]]
+            [uni.flow :refer [<sub]]))
+
+(defonce viewport-key-context (react/create-context ":viewport-key" nil))
+
+(def viewport-class (str (gensym "viewport")))
+
+(defn viewport
+  [{:keys [file-id] :as vk}]
+  ;; TODO(port): history mode (:board.history.state/history-mode? pane-id),
+  ;; presenting (:board.present.api/presenting?) and image cropping
+  ;; (:board.image.crop.state/editing-image?) hide parts of the chrome.
+  (let [bg (token/theme-csscol file-id :canvas)]
+    ;; TODO(port): touch, wheel and gesture handlers (ZP: I$g, N$g, O$g, z$g, P$g).
+    ^{:key vk}
+    [:div {:class (cx viewport-class (css :position :relative :flex-grow 1))
+           :style {:background-color bg}
+           "data-editor-scroll-mode" "board"}
+     ;; TODO(port): d1h (stats), BVg (keyboard), R1f (input).
+     ^{:key "cn"} [canvas/canvas-container vk]
+     ;; TODO(port): x6h (objects), beh overlay (fch, Z_h) once the canvas is ready,
+     ;; yff (zoom), oAh, jTh (action bar), Jbh, gch, f0h (context bar), X_h,
+     ;; vRh, F2h, mOg/RRg/yRg (toolbar), j6h (tour), $ch (presenting), Q0h.
+     (when (<sub ::viewport/canvas-ready? vk) nil)]))

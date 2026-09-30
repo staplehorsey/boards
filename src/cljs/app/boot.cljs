@@ -5,6 +5,7 @@
   (:require [app.pane.layout.state :as layout]
             [app.root.state :as root]
             [board.file]
+            [color-mode.state :as color-mode]
             [file.model :as file]
             [file.state]
             [items.model :as model]
@@ -99,6 +100,7 @@
   [db ^js saved]
   (let [data (when saved (library/read-snapshot saved))
         db (-> (library/initial-db db (:preferences data))
+               (color-mode/init-root)
                (cond-> (not (:user-data data)) (section/set-section-expanded library/folder-id true))
                (load-saved-items (:items data))
                (rebuild-order-indexes))
