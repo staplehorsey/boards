@@ -7,7 +7,8 @@
   editor view ($W.lkg).
   TODO(port): the original editor's DOM (block metrics, synthetic cursor,
   the scale ruler), rich text, the editor keyboard mode."
-  (:require [board.editor.state :as editor]
+  (:require [board.contextbar.state]
+            [board.editor.state :as editor]
             [board.input.state]
             [board.text.layout :as layout]
             [board.text.state :as text-state]
@@ -274,6 +275,15 @@
   [object]
   (not (#{:text :mindmap} (object-type object))))
 
+(defonce ^{:private true
+           :doc "Objects an editor has been opened for since the page loaded.
+  The original builds each object's editor config (the n3 sub, whose emoji
+  plugin asks for the emojis) in a cached subscription, so an object edited
+  again doesn't ask again. The first editor of the page has its spelling
+  plugin check once before marking its blocks (and again after the
+  dictionary loads)."}
+  configured (atom #{}))
+
 (defn- editor*
   "Original: VQg."
   [vk object]
@@ -288,9 +298,14 @@
     ;; The emoji search and reactions plugins ask for the emojis as they
     ;; first render (two of them in the original).
     (when-not (.-current mounted)
-      (set! (.-current mounted) true)
-      (flow/dispatch :common.reactions.state.emoji/load-emojis)
-      (flow/dispatch :common.reactions.state.emoji/load-emojis))
+      (set! (.-current mounted) (if (empty? @configured) :first true))
+      (when-not (contains? @configured editor-id)
+        (swap! configured conj editor-id)
+        (flow/dispatch :common.reactions.state.emoji/load-emojis)
+        ;; An object just added with a tool asks a second time (its
+        ;; placeholder's config).
+        (when (flow/sub @flow/app-db :board.contextbar.state/first-edit?)
+          (flow/dispatch :common.reactions.state.emoji/load-emojis))))
     (react/use-effect
      (fn []
        (flow/dispatch-sync ::editor/initialize props)
@@ -308,8 +323,11 @@
              (doto (js/window.getSelection) (.selectAllChildren el))
              (when-let [pos (last-position object)] (place-caret! el pos)))
            (flow/dispatch :editor.core.state.focus/request-focus editor-id)
-           (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)
-           (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id)
+           (if (= :first (.-current mounted))
+             (do (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)
+                 (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id))
+             (do (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id)
+                 (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)))
            (flow/dispatch :editor.core.state.focus/set-dom-focus editor-id true)
            (flow/dispatch :editor.selection.dom/sync-selection! editor-id)
            (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false)
@@ -322,15 +340,19 @@
              (reset! remark-frame
                      (js/requestAnimationFrame
                       (fn []
-                        (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id)
+                        (when (= :first (.-current mounted))
+                          (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id))
                         (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id))))))
          (fn []
            (some-> @remark-frame js/cancelAnimationFrame)
-           ;; The emoji plugin asks again when the text changed.
-           (when (not= (get-in object [:data :content])
-                       (get-in @flow/app-db [:items (:file-id vk) :woc :items editor-id :data :content]))
-             (flow/dispatch :common.reactions.state.emoji/load-emojis))
-           (flow/dispatch-sync ::editor/teardown props))))
+           ;; The spelling plugin's pending check goes with the editor.
+           (flow/cancel-debounced! :editor.spelling.state/spellcheck-dirty-blocks)
+           (let [changed? (not= (get-in object [:data :content])
+                                (get-in @flow/app-db [:items (:file-id vk) :woc :items editor-id :data :content]))]
+             (flow/dispatch-sync ::editor/teardown props)
+             ;; The emoji plugin asks again when the text changed.
+             (when changed?
+               (flow/dispatch :common.reactions.state.emoji/load-emojis))))))
      #js [(str (:item-id object))])
     ;; The synthetic caret follows the DOM selection.
     (react/use-effect

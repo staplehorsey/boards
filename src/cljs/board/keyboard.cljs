@@ -20,7 +20,7 @@
             [board.freehand.state]
             [board.icon.state]
             [board.mindmap.state]
-            [board.simple-note.state]
+            [board.simple-note.state :as simple-note]
             [board.state.access]
             [board.text.object.state]
             [board.tool.state]
@@ -227,7 +227,8 @@
   (for-single :simple-note
               (fn [note vk]
                 (when-not (input-active?)
-                  (flow/dispatch :board.simple-note.state/add-note-in-direction vk note dir)
+                  (flow/dispatch :board.simple-note.state/add-new-note vk
+                                 (simple-note/note-in-direction @flow/app-db vk note dir))
                   true))))
 
 (defmethod keyboard/mode-shortcuts :kb-mode/simple-note [_ _context]

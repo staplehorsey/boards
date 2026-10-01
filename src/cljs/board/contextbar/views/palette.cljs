@@ -109,7 +109,10 @@
                ;; start with the last width.
                placed? (r/atom (some? (flow/sub @flow/app-db ::frame/width)))
                observer (js/ResizeObserver.
-                         (fn [entries] (flow/dispatch ::frame/set-width (.. (aget entries 0) -contentRect -width))))]
+                         (fn [entries] (flow/dispatch ::frame/set-width (.. (aget entries 0) -contentRect -width))))
+               ;; One ref function, so a re-render doesn't observe the element anew
+               ;; (which reports its width again).
+               observe! (fn [el] (when el (.observe observer el)))]
     (let [pos (<sub ::frame/contextbar-pos viewport-key)
           _ (when (and pos (not @placed?)) (js/setTimeout #(reset! placed? true) 0))
           width (when @placed? (<sub ::frame/width))]
@@ -121,7 +124,7 @@
                      :style {:left (when width (- (:x pos) (js/Math.floor (/ width 2)))) :top (:y pos) :width width}}
                     (when-let [{:keys [role label]} aria] {:role role :aria-label (some-> label name)}))
         (into [:div {:class "us-f24a24a4 us-095ad1d2"
-                     :ref (fn [el] (when el (.observe observer el)))}]
+                     :ref observe!}]
               children)]])
     (finally
       (r/dispose! tracker)

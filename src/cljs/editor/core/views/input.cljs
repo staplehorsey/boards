@@ -6,6 +6,7 @@
   TODO(port): selections spanning text, marks, lists, IME composition, paste,
   word deletion, undo inside the editor (editor.core.state.undo)."
   (:require [account.state.user]
+            [editor.spelling.state]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
@@ -27,7 +28,10 @@
   (let [user-id (flow/sub db :account.state.user/user-id)
         o (cond-> (assoc-in object [:data :content block-id :content] (if (empty? text) [] [text]))
             (seq text) (first-edit user-id))]
-    (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))))
+    (-> (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
+        ;; The spelling plugin's change hook checks the changed blocks once
+        ;; typing pauses. Original: WQm :spelling.
+        (flow/dispatch-debounced 100 :editor.spelling.state/spellcheck-dirty-blocks (:item-id object)))))
 
 (defn insert-replacement-text!
   "Inserts `text` at `offset` in block `block-id` of the edited object. With

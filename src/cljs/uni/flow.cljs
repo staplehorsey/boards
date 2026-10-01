@@ -118,6 +118,12 @@
   (when-let [handler (resolve-handler event)]
     (start-timer! [handler args {:debounced ms}])))
 
+(defn cancel-debounced!
+  "Drops `event`'s pending debounced dispatch, if any."
+  [event]
+  (when-let [handler (resolve-handler event)]
+    (swap! timers update (handler-id handler) (fn [t] (some-> t js/clearTimeout) nil))))
+
 (defn- take-next-events
   "Moves events queued via `dispatch-next` out of the db. Immediate ones are
   appended to the queue; timed ones start their timers."

@@ -112,9 +112,9 @@
         :when (and (not (skip id)) (not (:deleted o)) (rect/rect? or) (rect/intersects? or r))]
     id))
 
-(defn add-note-in-direction
-  "Adds a sticky beside `note` in `dir`, skipping past objects in the way.
-  Original: FVg with :find-free-position?.
+(defn note-in-direction
+  "The data of a sticky beside `note` in `dir`, past objects in the way, for
+  add-new-note. Original: FVg with :find-free-position?.
   TODO(port): growing the section the sticky is in (try-to-expand-section)."
   [db vk note dir]
   (let [board-id (:file-id vk)
@@ -123,7 +123,5 @@
             (let [blocked (seq (overlapping db board-id (next-to r r dir 24) skip))
                   r (next-to r r dir 24)]
               (if (or (> n 44) (not blocked)) r (recur r (inc n)))))]
-    (add-new-note db vk {:autosize (get-in note [:data :autosize]) :rect r
-                         :style (select-keys (get-in note [:data :style]) [:color :show-author?])})))
-
-(flow/reg-event ::add-note-in-direction add-note-in-direction)
+    {:autosize (get-in note [:data :autosize]) :rect r
+     :style (select-keys (get-in note [:data :style]) [:color :show-author?])}))

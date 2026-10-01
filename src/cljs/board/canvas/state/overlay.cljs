@@ -1,8 +1,7 @@
 (ns board.canvas.state.overlay
   "The canvas overlay's cursor and its optional overlay component. Original:
   board.canvas.state.overlay (main.js:317611-317660, 493222-493270)."
-  (:require [board.input.state]
-            [board.tool.state]
+  (:require [board.tool.state]
             [board.viewport-data.state :as data]
             [board.viewport.pan.state]
             [board.viewport.state]
@@ -37,10 +36,9 @@
                         :can-pan? [:board.viewport.state/can-pan? vk]}))
 
 (flow/reg-sub ::mouse-cursor
-              ;; TODO(port): the moving-anchor :move cursor and per-object hover cursors (j$g).
-              ;; The text cursor shows over the object being edited (the original's
-              ;; per-object cursor, j$g); approximated as whenever text is edited.
-              (fn [{:keys [pan-mouse-cursor tool-mouse-cursor input-active?]}]
-                (or pan-mouse-cursor tool-mouse-cursor (when input-active? "text") select-cursor))
-              (fn [vk] {:pan-mouse-cursor [::pan-mouse-cursor vk] :tool-mouse-cursor [::tool-mouse-cursor]
-                        :input-active? [:board.input.state/input-active?]}))
+              ;; TODO(port): the moving-anchor :move cursor and the per-object hover
+              ;; cursor (j$g: :pointer over an rtf object's link and checkbox
+              ;; hitboxes, dPf/iPf), which need the text gfx hitboxes.
+              (fn [{:keys [pan-mouse-cursor tool-mouse-cursor]}]
+                (or pan-mouse-cursor tool-mouse-cursor select-cursor))
+              (fn [vk] {:pan-mouse-cursor [::pan-mouse-cursor vk] :tool-mouse-cursor [::tool-mouse-cursor]}))
