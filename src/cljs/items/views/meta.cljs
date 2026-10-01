@@ -26,3 +26,14 @@
   ([item] (item-icon item nil))
   ([item props]
    [icon-frame (assoc props :color (or (:color props) (icon-color item)) :icon-name (icon-name item))]))
+
+(defmulti default-icon-name
+  "The icon an item shows when it has none of its own. Original: YSa
+  (items.model), read through $W.Ao."
+  :item-type)
+(defmethod default-icon-name :default [item] (get-in item [:data :icon-name]))
+(defmethod default-icon-name :section [item] (or (get-in item [:data :icon-name]) "lock"))
+(defmethod default-icon-name :trash [item] (or (get-in item [:data :icon-name]) "wx-trash"))
+(defmethod default-icon-name :folder [item] (or (get-in item [:data :icon-name]) "wx-boards-folder"))
+;; Original: the file meta's :icon-name, else "file-text".
+(defmethod default-icon-name :file [item] (or (get-in item [:data :icon-name]) "file-text"))

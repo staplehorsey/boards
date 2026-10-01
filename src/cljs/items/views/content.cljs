@@ -5,7 +5,10 @@
             [items.state :as items]
             [items.state.select :as select]
             [file.sidebar.views :as sidebar]
+            [items.views.meta :as meta]
             [items.views.titlebar :as titlebar]
+            [icon.state]
+            [red.react :as react]
             [uni.core :refer [css cx]]
             [uni.flow :refer [<sub]]))
 
@@ -58,6 +61,19 @@
       [parent-content* {:item-id (:item-id item) :parent-id (:parent-id item)} [content* item opts]]
       [content* item opts])))
 
+(defn- favicon
+  "Shows the item's icon as the page icon while its pane is active.
+  Original: OBe/NBe (items.views.meta/favicon and favicon-color).
+  TODO(port): the icon index (match-icon) and rendering the icon into the
+  favicon link; without the index the icon has no partition, so this only
+  asks the icon library for it, as the original does."
+  [item-id]
+  (when (not (false? (:active? (react/use-context pane-views/pane-context))))
+    (when-let [item (<sub ::items/item item-id)]
+      (when (meta/default-icon-name item)
+        (<sub :icon.state/icon-svg nil (meta/default-icon-name item))
+        nil))))
+
 (defn- pane-item-content
   "Original: iBi."
   [{:keys [item-id opts]}]
@@ -65,13 +81,14 @@
         wrap? (wrap-in-parent-content? {:item-id item-id :parent-id parent-id})
         opts (assoc opts :wrap-content? wrap?)]
     ;; TODO(port): the pane overlay (CBh), the modal (FBe), keyboard shortcuts
-    ;; (cBg), password prompt (nzi), favicon (OBe) and commands (O2h).
+    ;; (cBg), password prompt (nzi) and commands (O2h).
     ;; The titlebar also hides on an unidentified condition (Zzd).
     [:<>
      ^{:key "content"} [content-wrapper
                         [item-content item-id opts]
                         (when (<sub ::select/selected-item-id? item-id) [sidebar/sidebar])]
-     (when-not wrap? ^{:key "titlebar"} [titlebar/titlebar item-id])]))
+     (when-not wrap? ^{:key "titlebar"} [titlebar/titlebar item-id])
+     ^{:key "favicon"} [:f> favicon item-id]]))
 
 (defn pane-item
   "Original: nBi."

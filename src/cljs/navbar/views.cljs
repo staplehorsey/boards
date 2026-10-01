@@ -167,15 +167,23 @@
                             :top-level? true :expandable? true
                             :tooltip "Boards and folders saved in this browser"}]]))
 
+(defn- section-children
+  "Original: BXe. The section's team home item is left out of the rows."
+  [section-id props]
+  ;; TODO(port): JY (section home item); a private section has no team, so
+  ;; the lookup only (re)loads the teams as in the original.
+  (let [home-item-id (:home-item-id (flow/<sub :team.state.workspace-teams/team section-id))]
+    [items/child-rows section-id {:hidden-child-ids (if home-item-id #{home-item-id} #{})
+                                  :policy {:owner {:user-id (flow/<sub :account.state.user/user-id)}}
+                                  :scrollbar-visible? (:scrollbar-visible? props)}]))
+
 (defn- section [{:keys [workspace style] :as props}]
   (let [section-id (:private-section-id workspace)
         expanded? (flow/<sub :workspace.state.section/section-expanded? section-id)]
     [:div {:class (css :display :flex :flex-direction :column :gap "2px") :style style}
      [my-boards-section (assoc props :section-id section-id)]
      (when expanded?
-       ;; TODO(port): JY (section home item) is hidden locally.
-       [items/child-rows section-id {:policy {:owner {:user-id (flow/<sub :account.state.user/user-id)}}
-                                     :scrollbar-visible? (:scrollbar-visible? props)}])]))
+       [section-children section-id props])]))
 
 (defn- trash-row []
   (when-let [trash (flow/<sub :items.trash.state/trash)]

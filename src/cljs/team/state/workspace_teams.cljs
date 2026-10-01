@@ -35,3 +35,17 @@
                       {:keys [state teams]} (get-in db [::teams workspace-id])]
                   (when (and workspace-id (nil? state)) (flow/dispatch ::load-all-teams))
                   teams)))
+
+(flow/reg-sub ::ready?
+              ;; Original: Qgc over last-update-at (Ngc).
+              (fn [db]
+                (some? (get-in db [::teams (flow/sub db :workspace.state.get/active-workspace-id) :last-update-at]))))
+
+(flow/reg-sub ::team
+              ;; Original: BG. Asking for a team that isn't among the loaded
+              ;; ones reloads the teams (it may be new).
+              (fn [{:keys [teams ready?]} team-id]
+                (let [team (get teams team-id)]
+                  (when (and ready? (nil? team)) (flow/dispatch ::load-all-teams))
+                  team))
+              (fn [_team-id] {:teams [::active-workspace-teams] :ready? [::ready?]}))
