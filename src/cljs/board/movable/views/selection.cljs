@@ -5,6 +5,7 @@
   (main.js:238120-238400)."
   (:require [board.canvas.draw :as draw]
             [board.object.state.bounds]
+            [board.quickadd.state :as quickadd]
             [board.selection.views.multiselect :as multiselect]
             [board.toolbar.mode.state]
             [board.viewport.state :as viewport]
@@ -277,10 +278,10 @@
 (defmethod quickadd* :default [_ _] nil)
 
 (defn- connector-quickadd-button
-  "Original: eMg.
-  TODO(port): the connected-object preview on hover (NLg), adding a
-  connected object on click (OLg) and dragging out a connector (aMg); the
-  branch icons when the object already has a connection that way."
+  "Original: eMg. A press and release adds a connected object (OLg).
+  TODO(port): the connected-object preview on hover (NLg), dragging out a
+  connector instead (aMg, past 5px), and the branch icons when the object
+  already has a connection that way."
   [object vk dir]
   [:g {:on-mouse-out (fn [] nil)}
    [overlay-button {:viewport-key vk
@@ -289,7 +290,13 @@
                     :pos dir
                     :mini-pos dir
                     :data-wc (str "quickadd-connector-" (name dir))
-                    :on-mouse-down (fn [^js e] (.preventDefault e) (.stopPropagation e))}]])
+                    :on-mouse-down (fn [^js e]
+                                     (.preventDefault e)
+                                     (.stopPropagation e)
+                                     (letfn [(up [^js _e]
+                                               (.removeEventListener js/window "mouseup" up true)
+                                               (quickadd/add-in-direction! vk (quickadd/plan @flow/app-db vk object dir)))]
+                                       (.addEventListener js/window "mouseup" up true)))}]])
 
 (defn connector-quickadd
   "Quick-add arrows on each side of a shape, in the diagram mode.
