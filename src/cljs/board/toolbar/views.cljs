@@ -12,6 +12,11 @@
             [board.icon.state]
             [board.link.state]
             [board.mindmap.state]
+            [board.plan.stack.state]
+            [board.plan.task.state]
+            [board.wireframe.element.state]
+            [board.wireframe.frame.state]
+            [board.wireframe.icon.state]
             [board.sidebar.templates.state]
             [board.simple-note.state]
             [board.template.state]
@@ -416,6 +421,11 @@
 (defmethod toolbar-content* :default [vk toolbar-mode active-tool]
   (when active-tool (toolbar-content* vk toolbar-mode nil)))
 
+;; The original's toolbars leave their keyboard mode from a passive effect
+;; cleanup, after the children's layout cleanups (e.g. the template tip's).
+(defn- leave-mode-later! [modes]
+  (js/queueMicrotask #(flow/dispatch :app.keyboard.state/leave-mode modes)))
+
 (defn- flowchart-toolbar
   "Original: JZg."
   [vk]
@@ -423,9 +433,50 @@
                _ (flow/dispatch :app.keyboard.state/enter-mode modes)]
     [tools-column vk {:spotlight-tools [[shapes-tool vk] [sticky-note-tool vk] [mindmap-tool vk]]
                       :show-top-fade? true}]
-    (finally (flow/dispatch :app.keyboard.state/leave-mode modes))))
+    (finally (leave-mode-later! modes))))
 
 (defmethod toolbar-content* [:mode :flowchart] [vk _ _] [flowchart-toolbar vk])
+
+(defn- wireframe-toolbar
+  "Original: Vki (with bii, Hki, Tki)."
+  [vk]
+  (r/with-let [modes {:kb-mode/wireframe-tool {:viewport-key vk}}
+               _ (flow/dispatch :app.keyboard.state/enter-mode modes)]
+    [tools-column vk {:spotlight-tools [^{:key :element}
+                                        [spotlight-button {:tool (tool/pri-tool :element) :class (css :cursor :pointer) :vk vk
+                                                           :on-click #(flow/dispatch :board.wireframe.element.state/select-element-tool)}
+                                         [icon {:icon :obj-wireframe-objects-20}]]
+                                        ^{:key :frame}
+                                        [spotlight-button {:tool (tool/pri-tool :frame) :class (css :cursor :pointer) :vk vk
+                                                           :on-click #(flow/dispatch :board.wireframe.frame.state/select-frame-tool)}
+                                         [icon {:icon :obj-wireframe-frames-20}]]]
+                      :icon-tool [pri-tool-button vk :w-icon :hide-tips? (= :w-icon (active-tool-key))
+                                  :on-click #(flow/dispatch :board.wireframe.icon.state/select-icon-tool)]}]
+    (finally (leave-mode-later! modes))))
+
+(defmethod toolbar-content* [:mode :wireframe] [vk _ _] [wireframe-toolbar vk])
+
+(defn- draggable-spotlight-tool
+  "A spotlight tool that can be dragged onto the board. Original: Bmh / ymh."
+  [vk tool-key icon-key on-select]
+  [spotlight-button {:tool (tool/pri-tool tool-key) :hide-tips? (<sub ::toolbar/tool-dragging? tool-key) :vk vk}
+   [draggable-tool {:tool-key tool-key :on-select-tool on-select}
+    [icon {:icon icon-key}]]])
+
+(defn- card-toolbar
+  "The card (tasks) mode's tools. Original: OBh."
+  [vk]
+  (r/with-let [modes {:kb-mode/task-tool {:viewport-key vk}}
+               _ (flow/dispatch :app.keyboard.state/enter-mode modes)]
+    [tools-column vk {:spotlight-tools [^{:key :task}
+                                        [draggable-spotlight-tool vk :task :obj-card-outline-20
+                                         #(flow/dispatch-sync :board.plan.task.state/select-task-tool)]
+                                        ^{:key :stack}
+                                        [draggable-spotlight-tool vk :stack :obj-stack-20
+                                         #(flow/dispatch-sync :board.plan.stack.state/select-stack-tool)]]}]
+    (finally (leave-mode-later! modes))))
+
+(defmethod toolbar-content* [:mode :tasks] [vk _ _] [card-toolbar vk])
 
 (defn- unselect-tool-button
   "Original: LVg."

@@ -132,6 +132,9 @@
   "A press with a placement tool. Original: x3."
   [vk ^js e]
   (when (zero? (.-button e))
+    ;; A pointer move queued just before the press still has to place the
+    ;; placeholder (a quick move-and-click would otherwise use a stale spot).
+    (flow/flush!)
     (when-let [object (placeholder/placeholder-object @flow/app-db)]
       (when-not (number? (get-in object [:data :rect :x]))
         (flow/dispatch-sync ::update-placeholder-pos vk {:page-xy (page-pos e) :target (.-target e)}))
