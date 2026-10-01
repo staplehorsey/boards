@@ -12,6 +12,7 @@
             [board.icon.state]
             [board.link.state]
             [board.mindmap.state]
+            [board.sidebar.templates.state]
             [board.simple-note.state]
             [board.template.state]
             [board.text.object.state]
@@ -28,6 +29,9 @@
             [common.tooltip :refer [tooltip]]
             [red.content-size]
             [reagent.core :as r]
+            [red.color]
+            [theme.model]
+            [theme.state]
             [task.features]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]
@@ -290,6 +294,16 @@
 
 (defn- active-tool-key [] (:key (<sub ::tool/active-pri-tool)))
 
+(defn- template-tip
+  "The \"Find templates here\" tip by the template button; leaving it
+  resets the first-close flag of the templates sidebar. Original: RYg.
+  TODO(port): the tip itself (p3f), shown after the user first closes the
+  templates sidebar."
+  []
+  (r/with-let [_ nil]
+    nil
+    (finally (flow/dispatch :board.sidebar.templates.state/set-user-closed-sidebar-first-time false))))
+
 (defn- more-tools
   "Original: AZg (with DOg, wXg, JXg, zWg, oWg, TYg, VYg)."
   [vk {:keys [icon-tool]}]
@@ -306,9 +320,10 @@
    [pri-tool-button vk :freehand :on-click #(flow/dispatch :board.freehand.state/select-freehand-tool)]
    [pri-tool-button vk :section :on-click #(flow/dispatch :board.frame.section.state/select-section-tool)]
    (when (<sub :board.template.state/show-pri-tool?)
-     ;; TODO(port): the "Find templates here" tip (RYg).
-     [pri-tool-button vk :add-template :id "template-browser-tool"
-      :on-click #(flow/dispatch :board.template.state/open-template-dialog)])
+     [:<>
+      [template-tip]
+      [pri-tool-button vk :add-template :id "template-browser-tool"
+       :on-click #(flow/dispatch :board.template.state/open-template-dialog)]])
    [pri-tool-button vk :add-menu :on-click #(flow/dispatch :board.toolbar.add-menu.s/open-add-menu)]])
 
 (defn- tools-column
@@ -386,8 +401,83 @@
 
 (defmethod toolbar-content* [:mode :flowchart] [vk _ _] [flowchart-toolbar vk])
 
+(defn- unselect-tool-button
+  "Original: LVg."
+  []
+  [common.tooltip/tooltip {:tooltip "Unselect tool" :shortcut [["Esc"]] :alignment :right :distance 10}
+   [:button {:type :button
+             ;; The original's css (mode colors, a rounded :before backdrop on hover/active).
+             :class (str "us-dffb9b10 us-01721d62 us-0e0f8739 us-4b87eabf us-c1150a6e us-31c70bdf us-ca36272f "
+                         "us-2902eba8 us-21ff63e8 us-1609f732 us-acdfbe15 us-56cf43da us-74e35bf9 us-4c18133e "
+                         "us-089367ae us-5693fab4 us-886c9cf8 us-095ad1d2 us-18c54492 us-53606eab us-f24a24a4 "
+                         "us-4bff2973 us-601513f5 us-6fe5832b us-fd271fe4 us-8f74960b us-07e0d72f us-652633f5 "
+                         "us-a0500790 us-bb9e554e us-eeb66875 us-1ba541ce us-84ff43e2 us-f77c2efa us-232d9567")
+             :on-click #(flow/dispatch :board.tool.state/unselect-tool)}
+    [icon {:icon :close-16}]]])
+
+(defn- swatch-button
+  "Original: kWg."
+  [{:keys [class style on-click tooltip shortcut active? active-style]} & children]
+  [common.tooltip/tooltip {:tooltip tooltip :shortcut shortcut :alignment :right :distance 25}
+   (into [:div {:class (cx (css :width "32px" :height "32px" :border-radius "6px" :box-sizing :border-box
+                                :border-color "#0000" :border-width "1px" :border-style :solid :cursor :pointer
+                                :display :flex :align-items :center :justify-content :center :margin-bottom "4px"
+                                :position :relative :overflow :hidden :user-select :none "us-a5cd1dfa us-1dfa5a25")
+                           (when-not active? [(css "&:hover" {:background-color (v :bg-menu-hover-elevated)})])
+                           (when active? (css :background-color (v :bg-toolbar-selection)))
+                           class)
+                :style (merge style (when active? active-style))
+                :on-click on-click}]
+         children)])
+
+(defn- sticky-icon
+  "A sticky note in `color`. Original: jWg."
+  [{:keys [color size theme class] :or {size 40}}]
+  (let [base (theme.model/csscol theme color)
+        fill (if (theme.model/custom-color? theme color) base (red.color/tint base 0.6))
+        lines (red.color/shade base 0.7)]
+    [:svg {:width size :height size :view-box "0 0 40 40"
+           :class (cx (css :filter "drop-shadow(0 4px 4px #00000040)") class)}
+     [:path {:d "M1 0a1 1 0 0 0-1 1v38a1 1 0 0 0 1 1h38-9l10-10V1a1 1 0 0 0-1-1H1Z" :fill fill}]
+     [:path {:d "M40 30 30 40v-9a1 1 0 0 1 1-1h9Z" :fill (red.color/tint base 0.3) :opacity 0.8}]
+     [:g {:opacity 0.4}
+      [:rect {:x 6 :y 6 :width 9 :height 4 :rx 1 :fill lines}]
+      [:rect {:x 17 :y 6 :width 10 :height 4 :rx 1 :fill lines}]
+      [:rect {:x 29 :y 6 :width 5 :height 4 :rx 1 :fill lines}]
+      [:rect {:x 6 :y 14 :width 15 :height 4 :rx 1 :fill lines}]]]))
+
+(defn- sticky-color-swatch
+  "Original: lWg."
+  [{:keys [on-click color active? theme]}]
+  [swatch-button {:tooltip (:name (theme.model/theme-color theme color)) :active? active? :on-click on-click
+                  :class (css :width "36px" :height "36px")}
+   [draggable-tool {:on-select-tool on-click :tool-key (keyword "simple-note" (name color))}
+    [sticky-icon {:color color :theme theme :size 26 :class (css :cursor :pointer :filter :none)}]]])
+
+(defmethod toolbar-content* [:tool :simple-note] [vk toolbar-mode _]
+  (if (<sub ::toolbar/tool-dragging? :simple-note)
+    (toolbar-content* vk toolbar-mode nil)
+    (let [theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
+          active (<sub :board.simple-note.state/active-color)]
+      [:<>
+       [unselect-tool-button]
+       [scroll-column {:class (css :padding-bottom "12px")}
+        (for [color board.simple-note.state/colors]
+          ^{:key color}
+          [sticky-color-swatch {:color color :theme theme :active? (= active color)
+                                :on-click (fn []
+                                            (flow/dispatch :board.simple-note.state/set-last-color-choice color)
+                                            (flow/dispatch-sync :board.simple-note.state/select-simple-note-tool :visible? false))}])]])))
+
+;; Tools with their own toolbar replace the mode's toolbar while active.
+;; TODO(port): their content: the shape picker (shapes by category), the
+;; freehand toolbar (pen, marker, lasso, eraser, colors) and section frames.
+(doseq [t [:shape :freehand :frame]]
+  (defmethod toolbar-content* [:tool t] [_ _ _]
+    [:<> [unselect-tool-button] [scroll-column {}]]))
+
 ;; TODO(port): the other modes (wireframe, tasks, notes, view, comment) and
-;; per-tool toolbars (shapes, freehand, icon, add menu…).
+;; the icon and add-menu toolbars.
 
 (defmulti toolbar-overflow "Original: hOg." (fn [toolbar-mode active-tool] (toolbar/toolbar-key {:toolbar-mode toolbar-mode :active-tool active-tool})))
 (defmethod toolbar-overflow :default [_ _] :hidden)

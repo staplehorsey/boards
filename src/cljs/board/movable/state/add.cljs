@@ -24,19 +24,6 @@
 
 (defmethod new-object-data :default [_ _] nil)
 
-(defmethod new-object-data :simple-note [_ db]
-  ;; Original: A3d and C3d (the saved default style).
-  {:object-type :simple-note
-   :content (block)
-   :rect {:width 240 :height 240}
-   :style {:color :dark-purple :autosize-text? true :show-author? true :font-size :l1}
-   :autosize true
-   :v 91
-   :ideal-size {:width 240 :height 240}
-   :follower-ids (set (keep identity [(flow/sub db :account.state.user/user-id)]))
-   :hitboxes nil
-   :ref-item-deps nil})
-
 (defmethod new-object-data :shape [tool _]
   ;; TODO(port): the per-shape defaults (v2f), the saved default style.
   {:object-type :shape
