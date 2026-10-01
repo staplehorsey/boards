@@ -63,16 +63,26 @@
 ;; The frame
 
 (defn- track-rects!
-  "Keeps the frame's rects current with the objects' rects. Original: lGg."
-  [ids vk]
-  (let [last-rects (atom nil)]
+  "Keeps the frame's rects current with the objects' rects. With :lock-x?
+  (the default) the bar keeps the x and width it first got, so it doesn't
+  slide sideways while a text grows. Original: lGg.
+  The original re-runs when the stored items change; there typing goes to
+  the editor's own state first, here straight into the object, so unchanged
+  rects are skipped unless editing started or ended."
+  [ids vk & {:keys [lock-x?] :or {lock-x? true}}]
+  (let [first-rect (atom nil)
+        last-sent (atom nil)]
     (r/track! (fn []
-                (let [objects (<sub ::objects ids vk)
-                      rects {:rect (geom.rect/bounding-rect
-                                    (map #(<sub ::frame/get-contextbar-alignment-rect % vk) objects))
-                             :collision-rects (mapv frame/contextbar-collision-rects objects)}]
-                  (when (not= rects @last-rects)
-                    (reset! last-rects rects)
+                (let [editing? (when (= 1 (count ids))
+                                 (<sub :board.input.state/is-input-object-id? (first ids) vk))
+                      objects (<sub ::objects ids vk)
+                      r (geom.rect/bounding-rect
+                         (map #(<sub ::frame/get-contextbar-alignment-rect % vk) objects))
+                      r (if (and lock-x? @first-rect) (merge r (select-keys @first-rect [:x :width])) r)
+                      rects {:rect r :collision-rects (mapv frame/contextbar-collision-rects objects)}]
+                  (reset! first-rect r)
+                  (when (not= [rects editing?] @last-sent)
+                    (reset! last-sent [rects editing?])
                     (flow/dispatch ::frame/set-rects rects)))))))
 
 (defn frame
