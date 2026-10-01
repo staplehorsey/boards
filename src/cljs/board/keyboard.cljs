@@ -9,6 +9,7 @@
             [board.input.state]
             [board.object.model :as object-model]
             [board.object.state.create]
+            [board.quickadd.state :as quickadd]
             [board.object.state.move]
             [board.object.state.moving]
             [board.selection.state]
@@ -236,3 +237,20 @@
     {:shortcut "alt-down" :title "" :handler (add-note-in-direction :down)}
     {:shortcut "alt-left" :title "" :handler (add-note-in-direction :left)}
     {:shortcut "alt-right" :title "" :handler (add-note-in-direction :right)}]})
+
+(defn- add-shape-in-direction
+  "Original: MZg."
+  [dir]
+  (for-single :shape
+              (fn [shape vk]
+                (when-not (input-active?)
+                  (quickadd/add-in-direction! vk (quickadd/plan @flow/app-db vk shape dir))
+                  true))))
+
+(defmethod keyboard/mode-shortcuts :kb-mode/flowchart [_ _context]
+  {:props {:when :kb-pred/readwrite :data {:object-type :shape}}
+   :shortcuts
+   [{:shortcut "alt-up" :title "New shape above" :handler (add-shape-in-direction :up)}
+    {:shortcut "alt-down" :title "New shape below" :handler (add-shape-in-direction :down)}
+    {:shortcut "alt-left" :title "New shape to the left" :handler (add-shape-in-direction :left)}
+    {:shortcut "alt-right" :title "New shape to the right" :handler (add-shape-in-direction :right)}]})

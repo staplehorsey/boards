@@ -42,7 +42,7 @@
         r (guides/snap-rect (assoc pos :width 0 :height 0) dist points grid-size)]
     (select-keys r [:x :y])))
 
-(defn- end
+(defn end
   "An end at `pos`, attached to `object` if any."
   [pos object]
   (if object
@@ -50,8 +50,8 @@
       {:pos pos :object object :rel {:rx (/ (- (:x pos) x) width) :ry (/ (- (:y pos) y) height)}})
     {:pos pos}))
 
-(defn- preview
-  "The connector being drawn."
+(defn preview
+  "The connector being drawn, or one between two ends (`end`'s result)."
   [db {:keys [file-id]} {:keys [id from to]}]
   (let [data (cond-> {:object-type :connector
                       :connector-type :elbow

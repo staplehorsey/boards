@@ -24,14 +24,16 @@
 (defn baseline
   "The elbow through `from` and `to`: straight when aligned, else
   horizontal-vertical-horizontal (or vertical-horizontal-vertical when the
-  ends are further apart vertically), bending halfway."
-  [{fx :x fy :y :as from} {tx :x ty :y :as to}]
-  (cond
-    (or (= fy ty) (= fx tx)) [from to]
-    (>= (js/Math.abs (- tx fx)) (js/Math.abs (- ty fy)))
-    (let [mx (/ (+ fx tx) 2)] [from {:x mx :y fy} {:x mx :y ty} to])
-    :else
-    (let [my (/ (+ fy ty) 2)] [from {:x fx :y my} {:x tx :y my} to])))
+  ends are further apart vertically), bending halfway. `axis` (the from end's
+  :a, :x or :y) fixes which way the path leaves."
+  ([from to] (baseline from to nil))
+  ([{fx :x fy :y :as from} {tx :x ty :y :as to} axis]
+   (cond
+     (or (= fy ty) (= fx tx)) [from to]
+     (if axis (= :x axis) (>= (js/Math.abs (- tx fx)) (js/Math.abs (- ty fy))))
+     (let [mx (/ (+ fx tx) 2)] [from {:x mx :y fy} {:x mx :y ty} to])
+     :else
+     (let [my (/ (+ fy ty) 2)] [from {:x fx :y my} {:x tx :y my} to]))))
 
 (defn- dir [a b] {:x (sign (- (:x b) (:x a))) :y (sign (- (:y b) (:y a)))})
 (defn- seg-length [a b] (+ (js/Math.abs (- (:x b) (:x a))) (js/Math.abs (- (:y b) (:y a)))))
@@ -149,8 +151,8 @@
   "`connector` with its paths, rect and gfx computed from :from-pos/:to-pos
   and the attached objects' rects."
   [connector from-rect to-rect theme]
-  (let [{:keys [from-pos to-pos style]} (:data connector)
-        base (baseline from-pos to-pos)
+  (let [{:keys [from-pos to-pos style from-rel]} (:data connector)
+        base (baseline from-pos to-pos (:a from-rel))
         trimmed (trim base from-rect to-rect)
         color (:color style :silver)
         tok (token/token-str :bg color)

@@ -57,7 +57,7 @@ Observed in the reference with `parity/explore.mjs`:
 | defmod-shift-g ungroups; grouping from the context bar | board.group.state.upd | — | not started |
 | defmod-shift-d saves the selection's style as the default for new objects; new objects take it | board.object.state.create, board.object.model.default-style | 20 | ported (marks aren't applied to new text yet) |
 | defmod-shift-arrows resize the selection | kb-mode/board | — | not started |
-| alt-arrows on a shape add a connected shape in that direction | kb-mode/flowchart | — | not started |
+| alt-arrows on a shape add a copy in that direction joined by an elbow connector (or join a shape already there; step aside past one already joined) | kb-mode/flowchart (MZg, t1d/k1d, OLg) | 22 | ported (not growing the section; the quick-add buttons still don't act) |
 | alt-arrows on a sticky add a sticky in that direction (skipping past objects in the way) and edit it | kb-mode/simple-note (KVg/FVg, add-new-note) | 21 | ported (not growing the section it's in) |
 | Mind map keyboard: add child / sibling, collapse, move | kb-mode/mindmap, board.mindmap.* | 13 | not started |
 | shift-alt-v / shift-alt-h reorient a mind map (top-down / left-right) | kb-mode/board | — | not started |
