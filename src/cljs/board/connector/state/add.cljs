@@ -1,0 +1,150 @@
+(ns board.connector.state.add
+  "Drawing a connector: press on (or near) an object, drag to another and
+  release. The ends attach to the objects under them. Original:
+  board.connector.state.add (BEd, nOg, W7e; main.js:220353-220400,
+  449066-449131) and the connector tool's mouse handler (main.js:490287).
+  TODO(port): snapping ends to object edges (rel positions other than the
+  center), blocks inside objects, straight mode, cancelling with escape,
+  the preview arrow before the press (preadd-connector-move)."
+  (:require [app.transit :as transit]
+            [board.connector.model :as model]
+            [board.grid.state :as grid]
+            [board.guides.model :as guides]
+            [board.hover.state :as hover]
+            [board.input.state :as input]
+            [board.object.state.transient :as transient]
+            [board.object.state.upd :as upd]
+            [board.selection.state :as selection]
+            [board.tool.state :as tool]
+            [board.tool.views :as tool-views]
+            [board.undo.state :as undo]
+            [board.viewport.state :as viewport]
+            [theme.state]
+            [uni.core.vindex :as vindex]
+            [uni.flow :as flow]))
+
+(flow/reg-sub ::root ::new-connector)
+(flow/reg-sub ::connector-id (fn [root _] (:id root)) [::root])
+
+(defn- connectable? [object]
+  (not= :connector (get-in object [:data :object-type])))
+
+(defn- snap-end
+  "Snaps `pos` to the object's center lines or edges, else to the grid.
+  Original: L3c with the object's snap points."
+  [db vk pos object]
+  (let [grid-size (flow/sub db ::grid/grid-size vk)
+        zoom (flow/sub db ::viewport/zoom vk)
+        dist (max (* guides/snap-distance zoom) (/ grid-size 2))
+        points (when object (guides/object-snap-points (get-in object [:data :rect])))
+        r (guides/snap-rect (assoc pos :width 0 :height 0) dist points grid-size)]
+    (select-keys r [:x :y])))
+
+(defn- end
+  "An end at `pos`, attached to `object` if any."
+  [pos object]
+  (if object
+    (let [{:keys [x y width height]} (get-in object [:data :rect])]
+      {:pos pos :object object :rel {:rx (/ (- (:x pos) x) width) :ry (/ (- (:y pos) y) height)}})
+    {:pos pos}))
+
+(defn- preview
+  "The connector being drawn."
+  [db {:keys [file-id]} {:keys [id from to]}]
+  (let [data (cond-> {:object-type :connector
+                      :connector-type :elbow
+                      :to-endpoint :arrow
+                      :style {:color :silver}
+                      :points []
+                      :text-rect nil
+                      :content {(random-uuid) {:tag :p :idx "12" :content []}}
+                      :v 91
+                      :hitboxes nil
+                      :ref-item-deps nil
+                      :from-pos (:pos from)
+                      :to-pos (:pos to)}
+               (:object from) (assoc :from-id (:item-id (:object from)) :from-rel (:rel from)
+                                     :from-object-type (get-in from [:object :data :object-type]))
+               (:object to) (assoc :to-id (:item-id (:object to)) :to-rel (:rel to)
+                                   :to-object-type (get-in to [:object :data :object-type])))]
+    (model/route {:item-id id :parent-id file-id :item-type :object :data data}
+                 (get-in from [:object :data :rect]) (get-in to [:object :data :rect])
+                 (flow/sub db :theme.state/theme file-id))))
+
+(defn add-connector-start
+  "Original: BEd."
+  [db vk {:keys [start-pos from-object]}]
+  (let [from (end (snap-end db vk start-pos from-object) from-object)]
+    (assoc db ::new-connector {:id (random-uuid) :from from :to from :viewport-key vk :moved? false})))
+
+(flow/reg-event ::add-connector-start add-connector-start)
+
+(defn add-connector-move
+  "Original: nOg.
+  TODO(port): the preview isn't drawn yet (the objects facet draws saved items)."
+  [db vk page-xy]
+  (if-let [{:keys [from id] :as nc} (::new-connector db)]
+    (let [pos (flow/sub db ::viewport/window->board-pos vk page-xy)
+          object (hover/top-object-at db (:file-id vk) pos
+                                      #(and (connectable? %) (not= id (:item-id %)) (hover/not-group? %)))
+          to (end (snap-end db vk pos object) object)
+          nc (assoc nc :to to :moved? (or (:moved? nc) (not= (:pos to) (:pos from))))
+          c (preview db vk nc)]
+      (-> (assoc db ::new-connector nc)
+          (transient/upsert c)))
+    db))
+
+(flow/reg-event ::add-connector-move add-connector-move)
+
+(defn add-connector-cancel
+  "Original: CEd."
+  [db vk]
+  (if-let [{:keys [id]} (::new-connector db)]
+    (-> (dissoc db ::new-connector)
+        (transient/remove-object {:parent-id (:file-id vk) :item-id id}))
+    db))
+
+(flow/reg-event ::add-connector-cancel add-connector-cancel)
+
+(defn add-connector-finish
+  "Adds the connector, selects it and opens its label. Original: W7e."
+  [db vk]
+  (if-let [{:keys [moved?] :as nc} (::new-connector db)]
+    (if-not moved?
+      (add-connector-cancel db vk)
+      (let [board-id (:file-id vk)
+            index (get-in db [:items board-id :woc :object-index])
+            c (-> (preview db vk nc)
+                  (assoc :created (transit/now))
+                  (assoc-in [:data :order] (vindex/key-at-end (or index (vindex/empty-index)))))
+            db (-> (dissoc db ::new-connector)
+                   (upd/update-object c))]
+        (-> (selection/select-object db vk c)
+            (undo/reg-checkpoint :operation :undo/add)
+            (input/set-input-object-id (:item-id c) vk :force? true :first-edit? true)
+            (tool/unset-pri-tool))))
+    db))
+
+(flow/reg-event ::add-connector-finish add-connector-finish)
+
+(defn start!
+  "A press with the connector tool. Original: the :connector tool-mouse-down."
+  [vk ^js e]
+  (when (zero? (.-button e))
+    (let [db @flow/app-db
+          page-xy {:x (.-pageX e) :y (.-pageY e)}
+          pos (flow/sub db ::viewport/window->board-pos vk page-xy)
+          from-object (hover/top-object-at db (:file-id vk) pos #(and (connectable? %) (hover/not-group? %)))
+          listeners (atom nil)]
+      (flow/dispatch-sync ::add-connector-start vk {:start-pos pos :from-object from-object})
+      (reset! listeners
+              {"mousemove" (fn [^js e] (flow/dispatch-sync ::add-connector-move vk {:x (.-pageX e) :y (.-pageY e)} :quiet))
+               "mouseup" (fn [^js e]
+                           (when (zero? (.-button e))
+                             (doseq [[t h] @listeners] (.removeEventListener js/window t h))
+                             (flow/dispatch-sync ::add-connector-finish vk)))})
+      (doseq [[t h] @listeners] (.addEventListener js/window t h))
+      (.stopPropagation e)
+      nil)))
+
+(defmethod tool-views/tool-mouse-down :connector [_ vk e] (start! vk e))

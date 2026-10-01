@@ -2,6 +2,7 @@
   "The object under the pointer. Original: board.hover.state
   (main.js:214789-214820, 446425-446580)."
   (:require [board.object.state.transient :as transient]
+            [board.tool.state]
             [board.viewport.state :as viewport]
             [geom.rect :as rect]
             [uni.core.vindex :as vindex]
@@ -45,7 +46,9 @@
 (flow/reg-sub ::top-hover-object-id (fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
 
 (defn active-top-hover-object
-  "The object a press at window point `window-pos` lands on (groups aside).
-  Original: :board.hover.state/active-top-hover-object (deh)."
+  "The object a press at window point `window-pos` lands on (groups aside),
+  unless the active tool works on the board rather than on objects
+  (:no-object-select?). Original: :board.hover.state/active-top-hover-object (deh)."
   [db vk window-pos]
-  (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk window-pos) not-group?))
+  (when-not (:no-object-select? (flow/sub db :board.tool.state/active-pri-tool))
+    (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk window-pos) not-group?)))

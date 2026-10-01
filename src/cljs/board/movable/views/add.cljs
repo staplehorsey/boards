@@ -91,6 +91,7 @@
 (defmethod edit-on-add? :simple-note [_] true)
 (defmethod edit-on-add? :shape [_] true)
 (defmethod edit-on-add? :text [_] true)
+(defmethod edit-on-add? :connector [_] true)
 
 (defmulti on-tool-used
   "Original: E1f (board.tool.state/on-tool-used)."

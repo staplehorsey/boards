@@ -4,7 +4,8 @@
   saves them, rollback restores them. While moving, only the render copy
   changes. Original: board.object.state.move (C9e, a5c, B9e; main.js:215640,
   446795-446900)."
-  (:require [board.grid.state :as grid]
+  (:require [board.connector.model :as connector]
+            [board.grid.state :as grid]
             [board.guides.model :as guides]
             [board.object.model.move :as model]
             [board.object.state.transient :as transient]
@@ -12,6 +13,7 @@
             [board.viewport.state :as viewport]
             [geom.rect :as rect]
             [red.hooks :as hooks]
+            [theme.state]
             [uni.flow :as flow]))
 
 (defn- moving [db] (::moving db))
@@ -61,9 +63,27 @@
           p (guides/object-snap-points r)]
       p)))
 
-(defn- place [db {:keys [start-objects]} delta]
-  (reduce-kv (fn [db _ o] (transient/upsert db (model/translate-object o delta)))
-             db start-objects))
+(defn- attached-connectors
+  "Connectors attached to any of `ids` (and not moving themselves)."
+  [db file-id ids]
+  (for [[_ o] (get-in db [::transient/objects file-id])
+        :when (and (= :connector (get-in o [:data :object-type])) (not (:deleted o))
+                   (not (contains? ids (:item-id o)))
+                   (some #(connector/attached? o %) ids))]
+    o))
+
+(defn- reroute-connectors
+  "Re-routes the connectors attached to moved objects; `save` stores each."
+  [db file-id ids save]
+  (let [theme (flow/sub db :theme.state/theme file-id)
+        lookup #(get-in db [::transient/objects file-id %])]
+    (reduce (fn [db c] (save db (connector/reroute c lookup theme)))
+            db (attached-connectors db file-id ids))))
+
+(defn- place [db {:keys [file-id start-objects all-ids]} delta]
+  (-> (reduce-kv (fn [db _ o] (transient/upsert db (model/translate-object o delta)))
+                 db start-objects)
+      (reroute-connectors file-id all-ids transient/upsert)))
 
 (defn move-moving-objects
   "Moves the objects so the grab point follows board point `pos`, or by
@@ -95,15 +115,16 @@
   TODO(port): re-render per type (TJ), reparenting (sync-parent, hHc),
   connector re-routing, the on-object-moved hooks and broadcasting."
   [db vk & _]
-  (if-let [{:keys [start-objects delta]} (moving db)]
+  (if-let [{:keys [file-id start-objects delta all-ids]} (moving db)]
     (let [db (dissoc db ::moving)]
       (if (= delta {:x 0 :y 0})
         db
-        (reduce-kv (fn [db _ o]
-                     (let [moved (model/translate-object o delta)]
-                       (-> (upd/update-object db moved)
-                           (hooks/apply-hooks ::on-object-moved-hook moved delta vk))))
-                   db start-objects)))
+        (-> (reduce-kv (fn [db _ o]
+                         (let [moved (model/translate-object o delta)]
+                           (-> (upd/update-object db moved)
+                               (hooks/apply-hooks ::on-object-moved-hook moved delta vk))))
+                       db start-objects)
+            (reroute-connectors file-id all-ids upd/update-object))))
     db))
 
 (flow/reg-event ::finish-move-objects finish-move-objects)

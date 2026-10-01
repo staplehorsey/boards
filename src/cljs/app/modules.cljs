@@ -7,6 +7,7 @@
             [app.pane.layout.views]
             [board.canvas.facet]
             [board.file]
+            [board.connector.state.add]
             [board.keyboard]
             [board.movable.views.add]
             [board.object.state.bounds]

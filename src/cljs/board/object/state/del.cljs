@@ -14,9 +14,8 @@
   "Connectors whose ends are attached to object `id`. Original: rJ."
   [db board-id id]
   (for [o (live-objects db board-id)
-        :let [{:keys [from-id to-id]} (get-in o [:data :connector])]
-        :when (or (= id from-id) (= id to-id)
-                  (= id (get-in o [:data :from :object-id])) (= id (get-in o [:data :to :object-id])))]
+        :let [{:keys [from-id to-id]} (:data o)]
+        :when (or (= id from-id) (= id to-id))]
     (:item-id o)))
 
 (defn- children-ids [db board-id id]
