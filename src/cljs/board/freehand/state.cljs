@@ -2,8 +2,8 @@
   "The freehand drawing tool: each press-drag-release draws a stroke; the
   tool stays active until escape. Original: a6 and board.freehand.state
   (draw-start, draw-move, draw-finish; main.js:490290-490400).
-  TODO(port): the freehand toolbar (pen, marker, lasso, eraser, colors and
-  init-used-colors), the stroke preview while drawing, pressure."
+  TODO(port): the freehand toolbar (pen, marker, lasso, eraser, colors),
+  the stroke preview while drawing, pressure."
   (:require [app.transit :as transit]
             [board.freehand.model :as model]
             [board.object.state.default-style :as default-style]
@@ -12,6 +12,8 @@
             [board.tool.views :as tool-views]
             [board.undo.state :as undo]
             [board.viewport.state :as viewport]
+            [items.state]
+            [items.state.select]
             [theme.state]
             [uni.core.vindex :as vindex]
             [uni.flow :as flow]))
@@ -54,6 +56,26 @@
               (undo/reg-checkpoint :operation :undo/add)
               (default-style/save-default-style [stroke])))))
     db))
+
+(defn init-used-colors
+  "Remembers the colors the board's pen and marker strokes use, for the
+  toolbar's color row. Original: DPg."
+  [db]
+  (let [board-id (flow/sub db :items.state.select/item-id)
+        by-type (group-by #(get-in % [:data :style :type])
+                          (filter #(= :freehand (get-in % [:data :object-type]))
+                                  (vals (flow/sub db :items.state/parent-children board-id))))
+        colors #(set (map (fn [o] (or (get-in o [:data :style :color]) :default)) (by-type %)))]
+    (update-in db [:items board-id :woc]
+               #(-> % (assoc-in [:freehand/pen :used-colors] (colors :pen))
+                    (assoc-in [:freehand/marker :used-colors] (colors :marker))))))
+
+(flow/reg-event ::init-used-colors init-used-colors)
+
+(flow/reg-sub ::used-colors
+              ;; TODO(port): the active color (picker colors, active-color).
+              (fn [woc freehand-type] (get-in woc [freehand-type :used-colors]))
+              (fn [_] [:items.state/parent-woc [:items.state.select/item-id]]))
 
 (flow/reg-event ::draw-start draw-start)
 (flow/reg-event ::draw-move draw-move)

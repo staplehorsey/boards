@@ -549,9 +549,14 @@
 ;; Tools with their own toolbar replace the mode's toolbar while active.
 ;; TODO(port): their content: the shape picker (shapes by category), the
 ;; freehand toolbar (pen, marker, lasso, eraser, colors) and section frames.
-(doseq [t [:shape :freehand]]
-  (defmethod toolbar-content* [:tool t] [_ _ _]
-    [:<> [unselect-tool-button] [scroll-column {}]]))
+(defmethod toolbar-content* [:tool :shape] [_ _ _]
+  [:<> [unselect-tool-button] [scroll-column {}]])
+
+(defmethod toolbar-content* [:tool :freehand] [_ _ active-tool]
+  ;; Original: vWg (its color row reads the used colors, gathered once).
+  (when (nil? (<sub :board.freehand.state/used-colors (:freehand-type active-tool :freehand/pen)))
+    (flow/dispatch :board.freehand.state/init-used-colors))
+  [:<> [unselect-tool-button] [scroll-column {}]])
 
 ;; A frame tool with its frame chosen (the section tool comes with one) shows
 ;; the mode's toolbar; the original reads :board.frame.state/selected-frame
