@@ -11,6 +11,7 @@
             [board.object.state.move :as move]
             [board.selection.state :as selection]
             [board.state.access]
+            [board.undo.state :as undo]
             [board.viewport.auto-pan.views :as auto-pan]
             [board.viewport.state :as viewport]
             [uni.flow :as flow]))
@@ -57,10 +58,11 @@
       (if (or @move-registered?- (>= (:x moved) 4) (>= (:y moved) 4))
         (let [db (if @move-registered?- db (register-move db ctx))
               db (if (seq @moving-object-ids-)
-                   (-> (move/move-to db viewport-key :pos pos
-                                     ;; TODO(port): no-snap (pN) and the >100 objects limit (rOf).
-                                     :snap? true
-                                     :axis-lock (when shift? (axis-lock start-pos pos)))
+                   (-> (move/move-moving-objects db {:viewport-key viewport-key
+                                                     :pos pos
+                                                     ;; TODO(port): no-snap (pN) and the >100 objects limit (rOf).
+                                                     :snap? true
+                                                     :axis-lock (when shift? (axis-lock start-pos pos))})
                        (flow/dispatch-next ::input/unset-input-object-id :quiet))
                    db)]
           (if update-during-move (update-during-move db info) db))
@@ -71,8 +73,7 @@
 (def ^:private finish-reasons #{:touch-pan :release :lost-release :blur :missed-release :dispose :press})
 
 (defn move-finish
-  "Original: AOf.
-  TODO(port): the undo checkpoint (SVd, :undo/move or :undo/duplicate)."
+  "Original: AOf."
   [db {:keys [viewport-key moving-object-ids- move-registered?- did-not-move finish-extra]} info reason]
   (let [db (cond
              (and @move-registered?- (seq @moving-object-ids-))
@@ -81,7 +82,8 @@
                                                       (flow/sub db ::viewport/window->board-pos viewport-key (:page-xy info))))
              (and (= :release reason) did-not-move) (did-not-move db)
              :else db)]
-    (if finish-extra (finish-extra db) db)))
+    (-> (if finish-extra (finish-extra db) db)
+        (undo/reg-checkpoint :operation :undo/move))))
 
 (flow/reg-event ::move-finish move-finish)
 

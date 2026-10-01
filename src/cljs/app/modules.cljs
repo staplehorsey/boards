@@ -8,6 +8,7 @@
             [board.canvas.facet]
             [board.file]
             [board.keyboard]
+            [board.movable.views.add]
             [board.object.state.bounds]
             [board.object.state]
             [board.present.primary.views]

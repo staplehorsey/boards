@@ -1,0 +1,60 @@
+(ns board.object.state.del
+  "Deleting board objects: an object is kept with :deleted set to the time of
+  deletion. Connectors attached to it go with it. Original:
+  board.object.state.del (VM, t2; main.js:444931-444990)."
+  (:require [app.transit :as transit]
+            [board.object.state.upd :as upd]
+            [red.hooks :as hooks]
+            [uni.flow :as flow]))
+
+(defn- live-objects [db board-id]
+  (remove :deleted (vals (get-in db [:items board-id :woc :items]))))
+
+(defn attached-object-ids
+  "Connectors whose ends are attached to object `id`. Original: rJ."
+  [db board-id id]
+  (for [o (live-objects db board-id)
+        :let [{:keys [from-id to-id]} (get-in o [:data :connector])]
+        :when (or (= id from-id) (= id to-id)
+                  (= id (get-in o [:data :from :object-id])) (= id (get-in o [:data :to :object-id])))]
+    (:item-id o)))
+
+(defn- children-ids [db board-id id]
+  (for [o (live-objects db board-id) :when (= id (get-in o [:data :parent-object-id]))] (:item-id o)))
+
+(defn delete-object
+  "Original: VM.
+  TODO(port): group membership (f_c), the children index, frames' children,
+  and syncing connectors' stale ends."
+  [db {:keys [parent-id item-id]} & {:keys [exclude-ids cascade-delete-children?]}]
+  (let [object (get-in db [:items parent-id :woc :items item-id])]
+    (if (or (nil? object) (:deleted object))
+      db
+      (let [deleted (assoc object :deleted (transit/now))
+            exclude (conj (or exclude-ids #{}) item-id)
+            cascade (cond-> (vec (attached-object-ids db parent-id item-id))
+                      cascade-delete-children? (into (children-ids db parent-id item-id)))
+            db (upd/update-object db deleted)
+            db (reduce (fn [db id]
+                         (if (contains? exclude id)
+                           db
+                           (delete-object db {:parent-id parent-id :item-id id} :exclude-ids exclude
+                                          :cascade-delete-children? true)))
+                       db cascade)
+            ;; Children of a deleted object move up to its parent.
+            db (if cascade-delete-children?
+                 db
+                 (reduce (fn [db id]
+                           (upd/update-object-f db id assoc-in [:data :parent-object-id]
+                                                (get-in object [:data :parent-object-id])))
+                         db (children-ids db parent-id item-id)))]
+        (hooks/apply-hooks db ::on-object-deleted deleted :local? true)))))
+
+(flow/reg-event ::delete-object delete-object)
+
+(defn delete-objects
+  "Original: t2."
+  [db objects & opts]
+  (reduce (fn [db o] (apply delete-object db o opts)) db objects))
+
+(flow/reg-event ::delete-objects delete-objects)

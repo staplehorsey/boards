@@ -1,0 +1,150 @@
+(ns board.movable.views.add
+  "Placing new objects: the placeholder follows the pointer; a press starts
+  the placement, dragging sizes it, and the release adds it, selects it and
+  starts editing its text. Original: board.movable.views.add (x3, w3, J1f,
+  I1f; main.js:263615-263680, 469801-469816)."
+  (:require [board.canvas.state]
+            [board.input.state :as input]
+            [board.movable.state.add :as add]
+            [board.placeholder.state :as placeholder]
+            [board.selection.state :as selection]
+            [board.tool.state :as tool]
+            [board.tool.views :as tool-views]
+            [board.undo.state :as undo]
+            [board.viewport.state :as viewport]
+            [uni.flow :as flow]))
+
+(defn- page-pos [^js e] {:x (.-pageX e) :y (.-pageY e)})
+
+(defonce ^{:private true :doc "Whether a placement press is in progress."} pressed? (atom false))
+
+(defn update-placeholder-pos
+  "Original: w3."
+  [db vk {:keys [page-xy target]}]
+  (if @pressed?
+    db
+    (let [pos (flow/sub db ::viewport/window->board-pos vk page-xy)
+          over-canvas? (boolean (and target (instance? js/Element target) (.closest target "[data-wc=canvas-overlay]")))]
+      (add/update-placeholder-pos db vk pos over-canvas?))))
+
+(flow/reg-event ::update-placeholder-pos update-placeholder-pos)
+
+(defn preadd-leave-canvas
+  "Original: y3."
+  [db & _]
+  (placeholder/set-placeholder-visible db false))
+
+(flow/reg-event ::preadd-leave-canvas preadd-leave-canvas)
+
+(defmulti resizable-width?
+  "Original: px (board.object.model)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod resizable-width? :default [_] true)
+(defmethod resizable-width? :text [_] false)
+
+(defmulti resizable-height?
+  "Original: qx (board.object.model)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod resizable-height? :default [_] true)
+(defmethod resizable-height? :text [_] false)
+
+(defmulti lock-aspect?
+  "Original: k7b."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod lock-aspect? :default [_] false)
+(defmethod lock-aspect? :simple-note [_] true)
+
+(defmulti min-size
+  "Original: ux (board.object.model/min-size)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod min-size :default [_] {:width 12 :height 12})
+
+(defn add-move
+  "Sizes the placeholder while dragging from where the press was. Original: J1f."
+  [db vk start-page-pos start-rect {:keys [page-xy shift?]}]
+  (let [moved? (or (>= (js/Math.abs (- (:x page-xy) (:x start-page-pos))) 4)
+                   (>= (js/Math.abs (- (:y page-xy) (:y start-page-pos))) 4))
+        object (placeholder/placeholder-object db)]
+    (if (and moved? object)
+      (let [pos (add/snap-point db vk (flow/sub db ::viewport/window->board-pos vk page-xy) (:item-id object))
+            dx (- (:x pos) (:x start-rect))
+            dy (- (:y pos) (:y start-rect))
+            r (get-in object [:data :rect])
+            {min-w :width min-h :height} (min-size object)
+            width (if (resizable-width? object) (max dx min-w) (:width r))
+            height (cond
+                     (not (resizable-height? object)) (:height r)
+                     (lock-aspect? object) (* width (/ (:height r) (:width r)))
+                     shift? width
+                     :else (max dy min-h))]
+        (-> (placeholder/set-placeholder-dragging db true)
+            (placeholder/update-placeholder-object (assoc-in object [:data :rect] (assoc r :width width :height height))
+                                                   :visible? true)))
+      db)))
+
+(flow/reg-event ::add-move' add-move)
+
+(defmulti edit-on-add?
+  "Whether a new object opens for text editing. Original: v3."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod edit-on-add? :default [_] false)
+(defmethod edit-on-add? :simple-note [_] true)
+(defmethod edit-on-add? :shape [_] true)
+(defmethod edit-on-add? :text [_] true)
+
+(defmulti on-tool-used
+  "Original: E1f (board.tool.state/on-tool-used)."
+  (fn [_db tool] (:type tool)))
+(defmethod on-tool-used :default [db _] db)
+
+(defn add-finish
+  "Adds the placeholder, selects it and starts editing it. Original: I1f.
+  TODO(port): the resizing-object state (R9e), keeping the tool for
+  repeated placement."
+  [db vk]
+  (if-let [object (placeholder/placeholder-object db)]
+    (let [active (tool/active-pri-tool db)
+          db (placeholder/add-placeholder-object db)
+          id (:item-id object)
+          added (get-in db [:items (:parent-id object) :woc :items id])
+          db (-> (selection/select-object db vk added)
+                 (undo/reg-checkpoint :operation :undo/add))
+          db (if (edit-on-add? added)
+               (input/set-input-object-id db id vk :force? true :first-edit? true)
+               db)]
+      (-> (on-tool-used db active)
+          (tool/unset-pri-tool)
+          (assoc :board.canvas.state/mouse-down-context nil)
+          (placeholder/set-placeholder-dragging false)))
+    (tool/unset-pri-tool db)))
+
+(flow/reg-event ::add-finish add-finish)
+
+(defn start-placement!
+  "A press with a placement tool. Original: x3."
+  [vk ^js e]
+  (when (zero? (.-button e))
+    (when-let [object (placeholder/placeholder-object @flow/app-db)]
+      (when-not (number? (get-in object [:data :rect :x]))
+        (flow/dispatch-sync ::update-placeholder-pos vk {:page-xy (page-pos e) :target (.-target e)}))
+      (reset! pressed? true)
+      (let [start (page-pos e)
+            start-rect (get-in (placeholder/placeholder-object @flow/app-db) [:data :rect])
+            listeners (atom nil)
+            on-move (fn [^js e]
+                      (flow/dispatch-sync ::add-move' vk start start-rect
+                                          {:page-xy (page-pos e) :shift? (.-shiftKey e)} :quiet))
+            on-up (fn [^js e]
+                    (when (zero? (.-button e))
+                      (reset! pressed? false)
+                      (flow/dispatch-sync ::add-finish vk)
+                      (doseq [[t h] @listeners] (.removeEventListener js/window t h))))]
+        (reset! listeners {"mousemove" on-move "mouseup" on-up})
+        (doseq [[t h] @listeners] (.addEventListener js/window t h))
+        (.stopPropagation e)
+        nil))))
+
+(doseq [t [:simple-note :shape :text]]
+  (defmethod tool-views/tool-mouse-move t [db _ vk info] (update-placeholder-pos db vk info))
+  (defmethod tool-views/tool-mouse-leave t [db _ _ _] (preadd-leave-canvas db))
+  (defmethod tool-views/tool-mouse-down t [_ vk e] (start-placement! vk e)))

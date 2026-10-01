@@ -9,6 +9,7 @@
             [board.object.state]
             [board.state.access :as access]
             [board.undo.checkpoint.state :as checkpoint]
+            [board.undo.state]
             [board.viewport.state :as viewport]
             [common.button :as button]
             [items.state.access]
@@ -132,16 +133,14 @@
                      :tracking-name :undo
                      :left? true
                      :disabled? (not (<sub ::checkpoint/undoable-changes?))
-                     ;; TODO(port): dispatch board.undo.state/undo.
-                     :on-click (fn [] nil)}]
+                     :on-click #(flow/dispatch :board.undo.state/undo)}]
      [action-button {:tooltip "Redo"
                      :shortcut "shift-defmod-z"
                      :sprite-icon :redo-20
                      :tracking-name :redo
                      :right? true
                      :disabled? (not (<sub ::checkpoint/redoable-changes?))
-                     ;; TODO(port): dispatch board.undo.state/redo.
-                     :on-click (fn [] nil)}]]))
+                     :on-click #(flow/dispatch :board.undo.state/redo)}]]))
 
 (defn- time-machine
   "Original: eTh."

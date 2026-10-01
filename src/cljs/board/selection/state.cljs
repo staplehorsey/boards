@@ -3,11 +3,14 @@
   the viewport data under ::root: {:selected-object-ids #{..}
   :multiselect-rect r :multiselect-origin p :multiselect-object-ids-before #{..}}.
   Original: board.selection.state (main.js:213306-213440, 445161-445510)."
-  (:require [board.object.state.transient :as transient]
+  (:require [board.object.state.del :as del]
+            [board.object.state.transient :as transient]
+            [board.object.state.upd :as upd]
             [board.viewport-data.state :as data]
             [geom.rect :as rect]
             [items.state]
             [red.hooks :as hooks]
+            [uni.core.vindex :as vindex]
             [uni.flow :as flow]))
 
 (defn- update-root
@@ -140,3 +143,36 @@
       (update-root vk dissoc :multiselect-rect :multiselect-origin :multiselect-object-ids-before)))
 
 (flow/reg-event ::clear-selection-rect clear-selection-rect)
+
+(defn unselect-ids-in-all-viewports
+  "Original: W_c."
+  [db board-id ids]
+  (reduce (fn [db viewport-id]
+            (unselect-object-ids db {:file-id board-id :viewport-id viewport-id} ids))
+          db (keys (get-in db [:items board-id :woc :viewports]))))
+
+;; A deleted object leaves the selection. Original: GQm.
+(hooks/add-hook :board.object.state.del/on-object-deleted ::on-object-deleted
+                (fn [db object & _] (unselect-ids-in-all-viewports db (:parent-id object) [(:item-id object)])))
+
+(defn delete-selected-objects
+  "Original: vGg.
+  TODO(port): K0c (what stays selected, e.g. a table after deleting cells)."
+  [db vk & {:keys [cascade-delete-children?]}]
+  (let [ids (selected-object-ids db vk)
+        objects (keep #(get-in db [:items (:file-id vk) :woc :items %]) ids)]
+    (-> (set-selected-object-ids db vk #{})
+        (del/delete-objects objects :cascade-delete-children? cascade-delete-children?))))
+
+(flow/reg-event ::delete-selected-objects delete-selected-objects)
+
+(defn reorder-selected-objects
+  "Original: gN."
+  [db vk direction]
+  (let [index (get-in db [:items (:file-id vk) :woc :object-index])
+        ids (selected-object-ids db vk)
+        ordered (filter ids (when index (vindex/ordered-ids index)))
+        ordered (if (#{:top :up} direction) ordered (reverse ordered))]
+    (reduce #(upd/reorder-object %1 %2 direction) db ordered)))
+
+(flow/reg-event ::reorder-selected-objects reorder-selected-objects)

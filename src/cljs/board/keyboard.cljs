@@ -5,6 +5,13 @@
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
             [board.connector.state]
+            [board.grid.state]
+            [board.input.state]
+            [board.object.state.move]
+            [board.object.state.moving]
+            [board.selection.state]
+            [board.undo.state]
+            [board.viewport.state]
             [board.flowchart.tools.state]
             [board.frame.section.state]
             [board.freehand.state]
@@ -27,6 +34,8 @@
 (defmethod keyboard/kb-pred :kb-pred/comment? [_ {:keys [viewport-key]}]
   (flow/<sub :items.state.access/can-comment? (:file-id viewport-key)))
 
+(defn- input-active? [] (flow/sub @flow/app-db :board.input.state/input-active?))
+
 (defn- exit-current-context
   "Leaves whatever is active, innermost first. Original: uVg."
   [{:keys [viewport-key]} _e]
@@ -40,6 +49,12 @@
     (flow/sub @flow/app-db :board.viewport.pan.state/persistent-quick-pan?)
     (do (flow/dispatch :board.viewport.pan.state/end-quick-pan-mode) true)
 
+    (input-active?)
+    (do (flow/dispatch :board.input.state/unset-input-object-id) true)
+
+    (flow/sub @flow/app-db :board.selection.state/anything-selected? viewport-key)
+    (do (flow/dispatch :board.selection.state/unselect-objects viewport-key) true)
+
     :else (do viewport-key false)))
 
 (defn- card-mode
@@ -51,14 +66,60 @@
     true))
 
 ;; TODO(port): shortcuts whose handlers aren't ported yet: shift-/ (shortcut
-;; help), arrows and shift/defmod-arrows (nudge or pan, rTg), i (import image),
-;; defmod-z / defmod-shift-z / defmod-y (undo, redo), defmod-alt-m (comment),
-;; defmod-shift-g (ungroup), defmod-shift-d (default style), alt-] alt-[
-;; defmod-alt-] defmod-alt-[ (z-order, gN), backspace/delete (oVg), enter and
-;; defmod-r (edit object), defmod-shift-arrows (resize, sTg), defmod-a (select
-;; all), defmod-p (print), shift-ctrl-c (capture frame children), shift-alt-v /
-;; shift-alt-h (auto-layout), shift-alt-c (comment badges), c with comment
-;; access (comment tool), and the clipboard window events (ASg).
+;; help), i (import image), defmod-alt-m (comment), defmod-shift-g (ungroup),
+;; defmod-shift-d (default style), enter and defmod-r (edit object),
+;; defmod-shift-arrows (resize, sTg), defmod-p (print), shift-ctrl-c (capture
+;; frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c
+;; (comment badges), c with comment access (comment tool), and the clipboard
+;; window events (ASg).
+
+(defn- nudge
+  "Moves the selection one step, or pans when nothing movable is selected.
+  Original: rTg/pTg.
+  TODO(port): moving a selected connector anchor (p0c)."
+  [dir step-kind]
+  (fn [{:keys [viewport-key]} _e]
+    (when-not (input-active?)
+      (let [db @flow/app-db
+            vk viewport-key
+            step (case step-kind
+                   :grid (flow/sub db :board.grid.state/grid-size vk)
+                   :large (flow/sub db :board.grid.state/large-nudge-size vk)
+                   :pixel 1)
+            [axis sign] (case dir :up [:y -1] :down [:y 1] :left [:x -1] :right [:x 1])
+            objects (flow/sub db :board.selection.state/selected-objects vk)
+            ids (map :item-id (remove #(get-in % [:data :locked]) objects))]
+        (if (and (flow/sub db :board.state.access/readwrite? vk) (seq ids))
+          (do (flow/dispatch-sync :board.object.state.moving/set-moving-object-ids ids)
+              (flow/dispatch-sync :board.object.state.move/will-move-objects vk ids)
+              (flow/dispatch-sync :board.object.state.move/move-moving-objects
+                                  {:viewport-key vk :delta {axis (* sign step)}} :quiet)
+              (flow/dispatch :board.object.state.move/finish-move-objects vk)
+              (flow/dispatch :board.undo.state/reg-checkpoint :operation :undo/move :quiet)
+              (js/setTimeout #(flow/dispatch :board.object.state.moving/unset-moving-object-ids ids) 200))
+          (flow/dispatch-sync :board.viewport.state/update-offset vk {axis (* sign 10 step) (if (= :x axis) :y :x) 0} :quiet))
+        true))))
+
+(defn- delete-selection
+  "Original: oVg.
+  TODO(port): deleting a selected connector anchor (S0d)."
+  [{:keys [viewport-key]} _e]
+  (let [ids (flow/sub @flow/app-db :board.selection.state/selected-object-ids viewport-key)]
+    (when (seq ids)
+      (flow/dispatch :board.selection.state/delete-selected-objects viewport-key)
+      (flow/dispatch :board.undo.state/reg-checkpoint :selected-object-ids ids :operation :undo/delete)
+      true)))
+
+(defn- select-all [{:keys [viewport-key]} _e]
+  (when-not (input-active?)
+    (flow/dispatch :board.selection.state/select-all viewport-key)
+    true))
+
+(defn- reorder [direction]
+  (fn [{:keys [viewport-key]} _e]
+    (flow/dispatch :board.selection.state/reorder-selected-objects viewport-key direction)
+    true))
+
 (defmethod keyboard/mode-shortcuts :kb-mode/board [_ _context]
   {:shortcuts
    [{:shortcut "w" :title "Wireframe mode" :when :kb-pred/readwrite
@@ -80,6 +141,28 @@
      :handler [:board.frame.section.state/select-section-tool :shortcut "."]}
     {:shortcut "/" :title "Open add menu" :when :kb-pred/readwrite
      :handler [:board.toolbar.add-menu.s/open-add-menu :shortcut "/"]}
+    {:shortcut "defmod-z" :title "Undo" :when :kb-pred/readwrite :handler [:board.undo.state/undo]}
+    {:shortcut "defmod-shift-z" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
+    {:shortcut "defmod-y" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
+    {:shortcut "alt-]" :title "Bring to front" :when :kb-pred/readwrite :handler (reorder :top)}
+    {:shortcut "alt-[" :title "Send to back" :when :kb-pred/readwrite :handler (reorder :bottom)}
+    {:shortcut "defmod-alt-]" :title "Bring forward" :when :kb-pred/readwrite :handler (reorder :up)}
+    {:shortcut "defmod-alt-[" :title "Send backward" :when :kb-pred/readwrite :handler (reorder :down)}
+    {:shortcut "backspace" :title "Delete object" :when :kb-pred/readwrite :handler delete-selection}
+    {:shortcut "delete" :title "Delete object" :when :kb-pred/readwrite :handler delete-selection}
+    {:shortcut "up" :title "Move up / pan canvas" :handler (nudge :up :grid)}
+    {:shortcut "down" :title "Move down / pan canvas" :handler (nudge :down :grid)}
+    {:shortcut "left" :title "Move left / pan canvas" :handler (nudge :left :grid)}
+    {:shortcut "right" :title "Move right / pan canvas" :handler (nudge :right :grid)}
+    {:shortcut "shift-up" :title "Move up (large)" :handler (nudge :up :large)}
+    {:shortcut "shift-down" :title "Move down (large)" :handler (nudge :down :large)}
+    {:shortcut "shift-left" :title "Move left (large)" :handler (nudge :left :large)}
+    {:shortcut "shift-right" :title "Move right (large)" :handler (nudge :right :large)}
+    {:shortcut "defmod-up" :title "Move up (1px)" :handler (nudge :up :pixel)}
+    {:shortcut "defmod-down" :title "Move down (1px)" :handler (nudge :down :pixel)}
+    {:shortcut "defmod-left" :title "Move left (1px)" :handler (nudge :left :pixel)}
+    {:shortcut "defmod-right" :title "Move right (1px)" :handler (nudge :right :pixel)}
+    {:shortcut "defmod-a" :title "Select all objects" :when :kb-pred/readwrite :handler select-all}
     {:shortcut "esc" :title "Exit current context" :handler exit-current-context}]})
 
 ;; TODO(port): the other shape types (u pill, o ellipse, d diamond, l divider,

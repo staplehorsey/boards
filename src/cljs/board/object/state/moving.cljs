@@ -17,3 +17,16 @@
   db)
 
 (flow/reg-event ::reset-fast-move reset-fast-move)
+
+(defn set-moving-object-ids
+  "Original: EXc."
+  [db ids]
+  (assoc db ::moving-object-ids-set (set ids)))
+
+(defn unset-moving-object-ids
+  "Original: FXc."
+  [db & _]
+  (dissoc db ::moving-object-ids-set))
+
+(flow/reg-event ::set-moving-object-ids set-moving-object-ids)
+(flow/reg-event ::unset-moving-object-ids unset-moving-object-ids)

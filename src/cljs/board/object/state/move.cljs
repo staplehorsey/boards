@@ -1,6 +1,6 @@
 (ns board.object.state.move
   "Moving objects with the pointer: will-move-objects snapshots the objects,
-  move-to places them at a pointer position (snapped), finish-move-objects
+  move-moving-objects places them at a pointer position (snapped), finish-move-objects
   saves them, rollback restores them. While moving, only the render copy
   changes. Original: board.object.state.move (C9e, a5c, B9e; main.js:215640,
   446795-446900)."
@@ -8,9 +8,9 @@
             [board.guides.model :as guides]
             [board.object.model.move :as model]
             [board.object.state.transient :as transient]
+            [board.object.state.upd :as upd]
             [board.viewport.state :as viewport]
             [geom.rect :as rect]
-            [items.state.ops :as ops]
             [red.hooks :as hooks]
             [uni.flow :as flow]))
 
@@ -65,12 +65,14 @@
   (reduce-kv (fn [db _ o] (transient/upsert db (model/translate-object o delta)))
              db start-objects))
 
-(defn move-to
-  "Moves the objects so the grab point follows board point `pos`.
-  Original: a5c."
-  [db vk & {:keys [pos snap? axis-lock]}]
+(defn move-moving-objects
+  "Moves the objects so the grab point follows board point `pos`, or by
+  `delta` from where they started. Original: a5c."
+  [db {vk :viewport-key :keys [pos delta snap? axis-lock]}]
   (if-let [{:keys [start-bounds pos-offset all-ids] :as m} (moving db)]
-    (let [moved (merge start-bounds {:x (+ (:x pos) (:x pos-offset)) :y (+ (:y pos) (:y pos-offset))})
+    (let [moved (if delta
+                  (merge start-bounds {:x (+ (:x start-bounds) (:x delta 0)) :y (+ (:y start-bounds) (:y delta 0))})
+                  (merge start-bounds {:x (+ (:x pos) (:x pos-offset)) :y (+ (:y pos) (:y pos-offset))}))
           zoom (flow/sub db ::viewport/zoom vk)
           grid-size (flow/sub db ::grid/grid-size vk)
           snapped (if snap?
@@ -86,7 +88,7 @@
           (assoc-in [::moving :delta] delta)))
     db))
 
-(flow/reg-event ::move-to move-to)
+(flow/reg-event ::move-moving-objects move-moving-objects)
 
 (defn finish-move-objects
   "Saves the moved objects.
@@ -97,10 +99,9 @@
     (let [db (dissoc db ::moving)]
       (if (= delta {:x 0 :y 0})
         db
-        (reduce-kv (fn [db id o]
+        (reduce-kv (fn [db _ o]
                      (let [moved (model/translate-object o delta)]
-                       (-> (transient/upsert db moved)
-                           (ops/update-item id (constantly moved))
+                       (-> (upd/update-object db moved)
                            (hooks/apply-hooks ::on-object-moved-hook moved delta vk))))
                    db start-objects)))
     db))

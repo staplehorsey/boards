@@ -1,0 +1,126 @@
+(ns board.movable.state.add
+  "New objects for the placement tools, and positioning the placeholder at
+  the pointer. Original: board.movable.state.add (C1f, main.js:263615) and
+  board.placeholder.state.pos (X1d, main.js:461355)."
+  (:require [account.state.user]
+            [board.grid.state :as grid]
+            [board.guides.model :as guides]
+            [board.object.state.transient :as transient]
+            [board.placeholder.state :as placeholder]
+            [board.tool.state :as tool]
+            [board.viewport.state :as viewport]
+            [items.state.select :as select]
+            [uni.flow :as flow]))
+
+(def crosshair-cursor
+  "Original: s_."
+  "url('/s/images/cursor-crosshair_70cfe40f3b55d3f86ace156022a37b70.svg') 11 11, crosshair")
+
+(defn- block [] {(random-uuid) {:tag :p :idx "12" :content []}})
+
+(defmulti new-object-data
+  "The data of a new object for a placement tool."
+  (fn [tool _db] (:type tool)))
+
+(defmethod new-object-data :default [_ _] nil)
+
+(defmethod new-object-data :simple-note [_ db]
+  ;; Original: A3d and C3d (the saved default style).
+  {:object-type :simple-note
+   :content (block)
+   :rect {:width 240 :height 240}
+   :style {:color :dark-purple :autosize-text? true :show-author? true :font-size :l1}
+   :autosize true
+   :v 91
+   :ideal-size {:width 240 :height 240}
+   :follower-ids (set (keep identity [(flow/sub db :account.state.user/user-id)]))
+   :hitboxes nil
+   :ref-item-deps nil})
+
+(defmethod new-object-data :shape [tool _]
+  ;; TODO(port): the per-shape defaults (v2f), the saved default style.
+  {:object-type :shape
+   :shape-type (or (:shape-type tool) :rect)
+   :content (block)
+   :rect {:width 192 :height 96}
+   :style {:color :white :deco :outline}
+   :v 91
+   :ideal-size {:width 192 :height 96}
+   :hitboxes nil
+   :ref-item-deps nil})
+
+(defmethod new-object-data :text [_ _]
+  {:object-type :text
+   :autosize true
+   :content (block)
+   :rect {:width 0 :height 24}
+   :style {:color :default :text-align :left}
+   :v 91
+   :hitboxes nil
+   :ref-item-deps nil})
+
+(defn new-object
+  "Original: Y1d/VU."
+  [db tool board-id]
+  (when-let [data (new-object-data tool db)]
+    {:item-id (random-uuid) :parent-id board-id :item-type :object :data data}))
+
+(defn select-placement-tool
+  "Makes `tool-key` the active tool, with a placeholder of its new object.
+  Original: the tools' select events ($5, A3, zZg) with sN."
+  [db tool-key & {:keys [visible?] :as opts}]
+  (let [db (apply tool/select-pri-tool db tool-key (mapcat identity (dissoc opts :visible? :shortcut)))
+        object (new-object db (tool/active-pri-tool db) (select/item-id db))]
+    (placeholder/update-placeholder-object db object :visible? (boolean visible?))))
+
+(defmulti position-placeholder
+  "The placeholder's rect with the pointer at board point `pos`. Original: X1d."
+  (fn [object _pos] (get-in object [:data :object-type])))
+
+(defmethod position-placeholder :default [object pos]
+  (merge (get-in object [:data :rect]) pos))
+
+(defmethod position-placeholder :text [object pos]
+  (let [r (get-in object [:data :rect])]
+    (merge r {:x (:x pos) :y (- (:y pos) (/ (:height r) 2))})))
+
+(defn- snap-points [db {:keys [file-id] :as vk} exclude-id]
+  (let [visible (flow/sub db ::viewport/visible-canvas-rect vk)]
+    (for [[id o] (get-in db [::transient/objects file-id])
+          :let [r (get-in o [:data :rect])]
+          :when (and (not= id exclude-id) (not (:deleted o)) r
+                     (or (nil? visible) (and (< (:x r) (+ (:x visible) (:width visible)))
+                                             (< (:x visible) (+ (:x r) (:width r)))
+                                             (< (:y r) (+ (:y visible) (:height visible)))
+                                             (< (:y visible) (+ (:y r) (:height r))))))
+          p (guides/object-snap-points r)]
+      p)))
+
+(defn snap-rect
+  "Original: v4c (snap-rect-in-focused-pane)."
+  [db vk r exclude-id]
+  (let [zoom (flow/sub db ::viewport/zoom vk)
+        grid-size (flow/sub db ::grid/grid-size vk)]
+    (guides/snap-rect r (max (* guides/snap-distance zoom) (/ grid-size 2)) (snap-points db vk exclude-id) grid-size)))
+
+(defn snap-point
+  "Snaps a board point to snap lines, else to the grid. Original: M3c."
+  [db vk p exclude-id]
+  (let [r (snap-rect db vk (assoc p :width 0 :height 0) exclude-id)]
+    (select-keys r [:x :y])))
+
+(defn update-placeholder-pos
+  "Moves the placeholder to board point `pos`; it shows while the pointer is
+  over the canvas overlay. Original: C1f.
+  TODO(port): no-snap (pN)."
+  [db vk pos over-canvas?]
+  (if-let [object (placeholder/placeholder-object db)]
+    (let [r (snap-rect db vk (position-placeholder object pos) (:item-id object))]
+      (placeholder/update-placeholder-object db (assoc-in object [:data :rect] r) :visible? over-canvas?))
+    db))
+
+(flow/reg-event ::update-placeholder-pos update-placeholder-pos)
+
+;; A drawn shape remembers the size it was drawn at.
+(defmethod placeholder/on-add-placeholder :shape [object _]
+  (assoc-in object [:data :ideal-size] (select-keys (get-in object [:data :rect]) [:width :height])))

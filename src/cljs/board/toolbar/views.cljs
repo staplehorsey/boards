@@ -141,21 +141,28 @@
   [{:keys [on-select-tool tool-key disabled?]} child]
   (r/with-let [pressed? (r/atom false)]
     (let [dragging? (<sub ::toolbar/tool-dragging? tool-key)
+          on-toolbar? (<sub ::toolbar/cursor-on-toolbar?)
           [tag props more] (split-hiccup child)
+          ;; The copy waits off to the left while the pointer is on the toolbar.
+          press-handlers (when-not disabled?
+                           ;; TODO(port): dragging the tool onto the board (d3f's move/leave/touch
+                           ;; handlers, :board.movable.views.add/add-finish).
+                           {:on-mouse-down (fn [e] (.preventDefault e) (reset! pressed? true))
+                            :on-mouse-up (fn [] (when @pressed? (on-select-tool false)) (reset! pressed? false))})
+          ;; The copy waits off to the left while the pointer is on the toolbar.
+          ;; Until the first render after the pointer arrives it still covers
+          ;; the icon, so it takes the press as well.
           ghost (-> props
                     (update :class cx (css :transition "left .1s ease-in") (css :position :absolute)
                             (if dragging? (css :opacity 1) (css :opacity 0)))
-                    (update :style merge {:left :auto}))
+                    (update :style merge {:left (if on-toolbar? -60 :auto)})
+                    (merge press-handlers))
           handle (merge props
                         {:class (cx (:class props) (css :touch-action :none)
                                     (cond disabled? (css :cursor :default) @pressed? (css :cursor :grabbing) :else (css :cursor :grab)))
                          :style (:style props)
                          :on-click #(.stopPropagation %)}
-                        (when-not disabled?
-                          ;; TODO(port): dragging the tool onto the board (d3f's move/leave/touch
-                          ;; handlers, :board.movable.views.add/add-finish).
-                          {:on-mouse-down (fn [e] (.preventDefault e) (reset! pressed? true))
-                           :on-mouse-up (fn [] (when @pressed? (on-select-tool false)) (reset! pressed? false))}))]
+                        press-handlers)]
       [:<>
        (into [tag ghost] more)
        (into [tag handle] more)])))
