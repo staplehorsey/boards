@@ -109,11 +109,15 @@
   (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id :data :rect]))
 
 (defn- remeasure!
-  "The editor re-measures when an edit resized the object (a growing text)."
+  "The editor re-measures, once the edit has rendered, when it resized the
+  object. A text object's editor is as wide as its text (trailing spaces
+  too), so every edit resizes it."
   [vk object-id rect-before]
-  (let [r (object-rect vk object-id)]
-    (when (not= r rect-before)
-      (flow/dispatch :editor.core.state.dimensions/update-dims object-id {:editor-rect r}))))
+  (let [r (object-rect vk object-id)
+        object (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])]
+    (when (or (not= r rect-before) (= :text (object-type object)))
+      (js/requestAnimationFrame
+       #(flow/dispatch :editor.core.state.dimensions/update-dims object-id {:editor-rect r})))))
 
 (defn- first-position [object]
   (when-let [[id _] (first (sort-by (comp str :idx val) (get-in object [:data :content])))]
@@ -160,10 +164,11 @@
 
         nil))))
 
-(defn- on-key-down [^js e]
+(defn- on-key-down [object ^js e]
   (if (= "Escape" (.-key e))
     (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
-        (flow/dispatch :editor.core.state.focus/clear-focus))
+        (when (editor/full-plugins? (object-type object))
+          (flow/dispatch :editor.core.state.focus/clear-focus)))
     ;; Keys belong to the editor, not the board's shortcuts.
     (.stopPropagation e)))
 
@@ -268,8 +273,10 @@
            :top (js/Math.floor (+ (* ratio (- (.-top r) (.-top b))) (/ (- (* ratio (.-height r)) font-size) 2)))
            :height font-size})))))
 
-(defn- remark-on-mount?
-  "See the mount effect in editor*."
+(defn- checks-first?
+  "Whether the page's first editor for `object` checks spelling before
+  marking its blocks (not text objects and mind map nodes). See the mount
+  effect in editor*."
   [object]
   (not (#{:text :mindmap} (object-type object))))
 
@@ -291,7 +298,8 @@
         [cursor set-cursor!] (react/use-state nil)
         font-size (:font-size (text-style object))]
     (when-not (.-current mounted)
-      (set! (.-current mounted) (if @opened? true :first))
+      ;; (Text objects and mind map nodes check after marking even then.)
+      (set! (.-current mounted) (if (or @opened? (not (checks-first? object))) true :first))
       (reset! opened? true))
     (<sub ::editor/editor-context editor-id vk)
     (react/use-effect
@@ -320,17 +328,15 @@
            (flow/dispatch :editor.selection.dom/sync-selection! editor-id)
            (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false)
            ;; Once the editor has rendered again (after the context bar measures),
-           ;; its blocks are marked again and checked. In the original this is the
-           ;; spellcheck sub (G_d) re-running before the plugin's dictionary version
-           ;; catches up, which the parity runs show for stickies, shapes and
-           ;; sections but not for text objects and mind map nodes.
-           (when (remark-on-mount? object)
-             (reset! remark-frame
-                     (js/requestAnimationFrame
-                      (fn []
-                        (when (= :first (.-current mounted))
-                          (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id))
-                        (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id))))))
+           ;; its blocks are checked again (and, in the page's first editor, marked
+           ;; again first). In the original this is the spellcheck sub (G_d)
+           ;; re-running before the plugin's dictionary version catches up.
+           (reset! remark-frame
+                   (js/requestAnimationFrame
+                    (fn []
+                      (when (= :first (.-current mounted))
+                        (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id))
+                      (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)))))
          (fn []
            (some-> @remark-frame js/cancelAnimationFrame)
            ;; The spelling plugin's pending check goes with the editor.
@@ -375,7 +381,7 @@
                       :font-weight :normal :line-height (px lh) :text-align align}]
       [:<>
        [:div {:data-wc "fresh-editor"
-              :on-key-down on-key-down
+              :on-key-down (partial on-key-down object)
               :class (css :position :absolute :top 0 :left 0 :cursor :text :transform-origin "0 0" :backface-visibility :hidden)
               :style {:transform (str "matrix3d(" scale ", 0, 0, 0, 0, " scale ", 0, 0, 0, 0, 1, 0, " x ", " y ", 0, 1)")}}
         [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class "   us-44a0e978")

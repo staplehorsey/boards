@@ -549,8 +549,16 @@
 ;; Tools with their own toolbar replace the mode's toolbar while active.
 ;; TODO(port): their content: the shape picker (shapes by category), the
 ;; freehand toolbar (pen, marker, lasso, eraser, colors) and section frames.
-(doseq [t [:shape :freehand :frame]]
+(doseq [t [:shape :freehand]]
   (defmethod toolbar-content* [:tool t] [_ _ _]
+    [:<> [unselect-tool-button] [scroll-column {}]]))
+
+;; A frame tool with its frame chosen (the section tool comes with one) shows
+;; the mode's toolbar; the original reads :board.frame.state/selected-frame
+;; (Imf) off the tool, which the section tool's select event sets.
+(defmethod toolbar-content* [:tool :frame] [vk toolbar-mode active-tool]
+  (if (= :section (:key active-tool))
+    (toolbar-content* vk toolbar-mode nil)
     [:<> [unselect-tool-button] [scroll-column {}]]))
 
 ;; TODO(port): the notes, view and comment mode toolbars, and the icon and

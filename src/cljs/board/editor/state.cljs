@@ -22,16 +22,29 @@
               (fn [items id _vk] (some-> (get items id) (get-in [:data :object-type])))
               (fn [_id vk] [:items.state/parent-children (:file-id vk)]))
 
+(defmulti plugins
+  "Which editor plugins an object type gets: :full (KU: with the emoji
+  plugin, which asks for the emojis as it's made, and the keyboard plugin,
+  which clears the focus on escape) or :basic. Original: plugins (NU).
+  TODO(port): the plugins themselves."
+  identity)
+(defmethod plugins :default [_] :basic)
+(doseq [t [:simple-note :connector :shape :attachment :w-annotation :text :icon :mindmap :stack :sd-actor :image
+           :w-button :w-group :w-tabs :w-tag :w-icon :w-tooltip]]
+  (defmethod plugins t [_] :full))
+
+(defn full-plugins? [object-type] (= :full (plugins object-type)))
+
 (flow/reg-sub ::editor-context
-              ;; Building the editor's plugins (NU/KU) creates the emoji plugin (dJd),
-              ;; which asks for the emojis; the subscription is rebuilt only when it's
-              ;; subscribed afresh or the object's type changes, while event handlers
-              ;; (undo checkpoints) build it anew each time.
+              ;; Building the context builds its plugins; the subscription is rebuilt
+              ;; only when it's subscribed afresh or the object's type changes, while
+              ;; event handlers (undo checkpoints) build it anew each time.
               ;; TODO(port): the context itself (pO, editor-context-args: the editor's
               ;; config, plugins and text style); only its item and viewport are kept.
               (fn [object-type id vk]
                 (when (and object-type (model/supports-text? {:data {:object-type object-type}}))
-                  (flow/dispatch :common.reactions.state.emoji/load-emojis)
+                  (when (full-plugins? object-type)
+                    (flow/dispatch :common.reactions.state.emoji/load-emojis))
                   {:item-id id :viewport-key vk}))
               (fn [id vk] [::object-type id vk]))
 

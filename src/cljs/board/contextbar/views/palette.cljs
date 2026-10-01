@@ -89,14 +89,15 @@
                 (let [editing? (when (= 1 (count ids))
                                  (<sub :board.input.state/is-input-object-id? (first ids) vk))
                       objects (<sub ::objects ids vk)
-                      r (geom.rect/bounding-rect
-                         (map #(<sub ::frame/get-contextbar-alignment-rect % vk) objects))
-                      r (if (and lock-x? @first-rect) (merge r (select-keys @first-rect [:x :width])) r)
-                      rects {:rect r :collision-rects (mapv frame/contextbar-collision-rects objects)}]
+                      raw (geom.rect/bounding-rect
+                           (map #(<sub ::frame/get-contextbar-alignment-rect % vk) objects))
+                      r (if (and lock-x? @first-rect) (merge raw (select-keys @first-rect [:x :width])) raw)
+                      collision-rects (mapv frame/contextbar-collision-rects objects)]
                   (reset! first-rect r)
-                  (when (not= [rects editing?] @last-sent)
-                    (reset! last-sent [rects editing?])
-                    (flow/dispatch ::frame/set-rects rects)))))))
+                  ;; A growing text object still re-sends its (x-locked) rect.
+                  (when (not= [raw collision-rects editing?] @last-sent)
+                    (reset! last-sent [raw collision-rects editing?])
+                    (flow/dispatch ::frame/set-rects {:rect r :collision-rects collision-rects})))))))
 
 (defn frame
   "The positioned bar holding `children`. Original: A6 / mGg."
