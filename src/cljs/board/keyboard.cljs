@@ -22,6 +22,7 @@
             [board.mindmap.state]
             [board.simple-note.state :as simple-note]
             [board.clipboard.state]
+            [board.resize.state]
             [board.state.access]
             [board.text.object.state]
             [board.tool.state]
@@ -71,7 +72,7 @@
 
 ;; TODO(port): shortcuts whose handlers aren't ported yet: shift-/ (shortcut
 ;; help), i (import image), defmod-alt-m (comment), defmod-shift-g (ungroup),
-;; defmod-shift-arrows (resize, sTg), defmod-p (print), shift-ctrl-c (capture
+;; defmod-p (print), shift-ctrl-c (capture
 ;; frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
 ;; window events (ASg).
@@ -137,6 +138,19 @@
   (when-let [object (flow/sub @flow/app-db :board.selection.state/single-selected-object viewport-key)]
     (on-enter-object object viewport-key)))
 
+(defn- resize
+  "Grows or shrinks the selection by a grid step; the objects travel with
+  the event, so presses before it runs resize from the same size.
+  Original: sTg."
+  [axis sign]
+  (fn [{:keys [viewport-key]} _e]
+    (let [db @flow/app-db
+          objects (seq (flow/sub db :board.selection.state/selected-objects viewport-key))]
+      (when (and objects (not (input-active?)))
+        (flow/dispatch :board.resize.state/resize-objects-inplace
+                       {:axis axis :delta (* sign (flow/sub db :board.grid.state/grid-size viewport-key))
+                        :objects (vec objects)})))))
+
 (defn- duplicate
   "Original: the defmod-d binding (ymf)."
   [{:keys [viewport-key]} _e]
@@ -201,6 +215,10 @@
     {:shortcut "defmod-down" :title "Move down (1px)" :handler (nudge :down :pixel)}
     {:shortcut "defmod-left" :title "Move left (1px)" :handler (nudge :left :pixel)}
     {:shortcut "defmod-right" :title "Move right (1px)" :handler (nudge :right :pixel)}
+    {:shortcut "defmod-shift-up" :title "Resize height (shrink)" :when :kb-pred/readwrite :handler (resize :height -1)}
+    {:shortcut "defmod-shift-down" :title "Resize height (grow)" :when :kb-pred/readwrite :handler (resize :height 1)}
+    {:shortcut "defmod-shift-left" :title "Resize width (shrink)" :when :kb-pred/readwrite :handler (resize :width -1)}
+    {:shortcut "defmod-shift-right" :title "Resize width (grow)" :when :kb-pred/readwrite :handler (resize :width 1)}
     {:shortcut "defmod-a" :title "Select all objects" :when :kb-pred/readwrite :handler select-all}
     {:shortcut "esc" :title "Exit current context" :handler exit-current-context}]})
 

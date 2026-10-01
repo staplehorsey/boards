@@ -94,9 +94,12 @@
                       r (if (and lock-x? @first-rect) (merge raw (select-keys @first-rect [:x :width])) raw)
                       collision-rects (mapv frame/contextbar-collision-rects objects)]
                   (reset! first-rect r)
-                  ;; A growing text object still re-sends its (x-locked) rect.
-                  (when (not= [raw collision-rects editing?] @last-sent)
-                    (reset! last-sent [raw collision-rects editing?])
+                  ;; The original re-sends when the zoom or mode, the collision rects or
+                  ;; (while editing) the edited object change, not when an object
+                  ;; moves or resizes otherwise. A growing text object still re-sends
+                  ;; its (x-locked) rect.
+                  (when (not= [(when editing? raw) collision-rects editing?] @last-sent)
+                    (reset! last-sent [(when editing? raw) collision-rects editing?])
                     (flow/dispatch ::frame/set-rects {:rect r :collision-rects collision-rects})))))))
 
 (defn frame
