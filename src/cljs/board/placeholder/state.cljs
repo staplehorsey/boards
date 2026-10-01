@@ -17,6 +17,10 @@
 (flow/reg-sub ::placeholder-object (fn [root _] (:placeholder-object root)) [::root])
 (flow/reg-sub ::placeholder-visible? (fn [root _] (boolean (:placeholder-visible? root))) [::root])
 (flow/reg-sub ::placeholder-dragging? (fn [root _] (boolean (:placeholder-dragging? root))) [::root])
+(flow/reg-sub ::visible-placeholder-object-in
+              ;; TODO(port): which viewport shows it (S2c); there's one per board here.
+              (fn [{:keys [object visible?]} _vk] (when visible? object))
+              (fn [_vk] {:object [::placeholder-object] :visible? [::placeholder-visible?]}))
 (flow/reg-sub ::placeholder-object-id? (fn [o id] (= id (:item-id o))) [::placeholder-object])
 
 (defn placeholder-object [db] (get-in db [::root :placeholder-object]))

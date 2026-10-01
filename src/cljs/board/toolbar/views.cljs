@@ -509,11 +509,11 @@
 
 (defn- sticky-icon
   "A sticky note in `color`. Original: jWg."
-  [{:keys [color size theme class] :or {size 40}}]
+  [{:keys [color size theme class style] :or {size 40}}]
   (let [base (theme.model/csscol theme color)
         fill (if (theme.model/custom-color? theme color) base (red.color/tint base 0.6))
         lines (red.color/shade base 0.7)]
-    [:svg {:width size :height size :view-box "0 0 40 40"
+    [:svg {:width size :height size :view-box "0 0 40 40" :style style
            :class (cx (css :filter "drop-shadow(0 4px 4px #00000040)") class)}
      [:path {:d "M1 0a1 1 0 0 0-1 1v38a1 1 0 0 0 1 1h38-9l10-10V1a1 1 0 0 0-1-1H1Z" :fill fill}]
      [:path {:d "M40 30 30 40v-9a1 1 0 0 1 1-1h9Z" :fill (red.color/tint base 0.3) :opacity 0.8}]
@@ -538,7 +538,7 @@
           active (<sub :board.simple-note.state/active-color)]
       [:<>
        [unselect-tool-button]
-       [scroll-column {:class (css :padding-bottom "12px")}
+       [scroll-column {:class (css :padding-bottom "2px")}
         (for [color board.simple-note.state/colors]
           ^{:key color}
           [sticky-color-swatch {:color color :theme theme :active? (= active color)

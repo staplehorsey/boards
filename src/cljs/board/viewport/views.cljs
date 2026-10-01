@@ -10,6 +10,7 @@
             [board.contextbar.views :as contextbar]
             [board.editor.views :as editor-views]
             [board.history.state]
+            [board.tool.state]
             [board.toolbar.api :as toolbar-api]
             [board.toolbar.views :as toolbar]
             [board.viewport.state :as viewport]
@@ -123,6 +124,17 @@
   (when-not (false? (:active? (react/use-context pane-views/pane-context)))
     [:f> keyboard* vk]))
 
+(def interactive-class
+  "Marks objects that take the pointer (embeds, comments). Original: Q1f."
+  (str (gensym "int")))
+
+(defn- interactive-objects-style
+  "Turns interactive objects off while a placement tool is active.
+  Original: R1f."
+  []
+  (when-not (<sub :board.tool.state/interactive-objects-enabled?)
+    [:style (str "." interactive-class " {\n  pointer-events: none;\n}")]))
+
 (defn viewport
   [{:keys [file-id] :as vk}]
   ;; TODO(port): history mode (:board.history.state/history-mode? pane-id),
@@ -134,8 +146,9 @@
     [:div {:class (cx viewport-class (css :position :relative :flex-grow 1))
            :style {:background-color bg}
            "data-editor-scroll-mode" "board"}
-     ;; TODO(port): d1h (stats), BVg (keyboard), R1f (input).
+     ;; TODO(port): d1h (stats).
      ^{:key "kb"} [:f> keyboard vk]
+     ^{:key "in"} [interactive-objects-style]
      ^{:key "cn"} [canvas/canvas-container vk]
      (when-not (<sub :board.history.state/history-mode? (:pane-id vk))
        ^{:key "ob"} [object-layer vk])

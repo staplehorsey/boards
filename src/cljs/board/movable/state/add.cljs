@@ -98,13 +98,21 @@
   (when-let [data (new-object-data tool db)]
     (default-style/with-default-style db {:item-id (random-uuid) :parent-id board-id :item-type :object :data data})))
 
+(declare update-placeholder-pos)
+
 (defn select-placement-tool
   "Makes `tool-key` the active tool, with a placeholder of its new object.
   Original: the tools' select events ($5, A3, zZg) with sN."
   [db tool-key & {:keys [visible?] :as opts}]
   (let [db (apply tool/select-pri-tool db tool-key (mapcat identity (dissoc opts :visible? :shortcut)))
         object (new-object db (tool/active-pri-tool db) (select/item-id db))]
-    (placeholder/update-placeholder-object db object :visible? (boolean visible?))))
+    (let [db (placeholder/update-placeholder-object db object :visible? (boolean visible?))
+          vk (when visible? (flow/sub db ::viewport/focused-pane-viewport-key))
+          pos (when vk (flow/sub db ::viewport/pointer-pos vk))]
+      ;; Shown straight away, it starts under the pointer (placeholder-pointer-pos).
+      (if (and pos (number? (:x pos)))
+        (update-placeholder-pos db vk pos true)
+        db))))
 
 (defmulti position-placeholder
   "The placeholder's rect with the pointer at board point `pos`. Original: X1d."

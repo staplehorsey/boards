@@ -160,7 +160,7 @@
     {:shortcut "t" :title "Select text tool" :when :kb-pred/readwrite
      :handler [:board.text.object.state/select-text-tool :shortcut "t"]}
     {:shortcut "n" :title "Select sticky note tool" :when :kb-pred/readwrite
-     :handler [:board.simple-note.state/select-simple-note-tool :shortcut "n"]}
+     :handler [:board.simple-note.state/select-simple-note-tool :visible? true :shortcut "n"]}
     {:shortcut "h" :title "Freehand pen" :when :kb-pred/readwrite
      :handler [:board.freehand.state/select-freehand-tool :freehand/pen {:shortcut "h"}]}
     {:shortcut "shift-h" :title "Freehand marker" :when :kb-pred/readwrite

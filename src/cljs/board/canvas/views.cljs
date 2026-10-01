@@ -9,6 +9,7 @@
             [board.canvas.facets.color-map :as color-map]
             [board.canvas.facets.grid :as grid]
             [board.canvas.facets.objects :as objects]
+            [board.canvas.facets.placeholder :as placeholder]
             [board.canvas.facets.present :as present]
             [board.canvas.facets.viewport :as viewport-facet]
             [board.canvas.views.overlay :as overlay]
@@ -42,8 +43,9 @@
                      instance (assoc instance
                                      :sprite-layer (unicanvas/createSpriteLayer uc #js {})
                                      :frame-label-layer (unicanvas/createLabelLayer uc))]
-                 ;; TODO(port): the debug (vTh), history (CYh/yYh) and placeholder (GYh) facets.
-                 (objects/add instance on-ready))))))
+                 ;; TODO(port): the debug (vTh) and history (CYh/yYh) facets.
+                 (-> (objects/add instance on-ready)
+                     placeholder/add))))))
 
 (defn- canvas
   "Original: mZh."

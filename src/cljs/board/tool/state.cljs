@@ -21,6 +21,10 @@
 
 (flow/reg-sub ::active-sec-tool :active-sec-tool)
 (flow/reg-sub ::active-sec-tool-type :type [::active-sec-tool])
+(flow/reg-sub ::interactive-objects-enabled?
+              ;; Original: AMc.
+              (fn [tool _] (or (nil? tool) (not (:no-object-select? tool))))
+              [::active-pri-tool])
 (flow/reg-sub ::active-sec-tool-type? (fn [t type] (= t type)) [::active-sec-tool-type])
 
 (defn select-sec-tool [db tool] (assoc db :active-sec-tool tool))
