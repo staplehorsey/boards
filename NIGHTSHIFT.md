@@ -114,12 +114,11 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       Result: docs 97–99%; 04 93%. Rect shapes, stickies, text, sections, connectors, freehand (paper.js
       PathFitter port in `geom.fit`) and mind map roots; a minimal contenteditable editor. Other shape types,
       rich text and mind map children remain (see the night report).
-- [ ] Folder page (`Kqi`, main.js:355094: header, sort bar, grid/list, cards with thumbnails). The section link
-      now navigates, so 03 shows an empty section view until this lands. Accept: 03 ≥ 90%.
-      Notes: content* :folder → `Mqi` → `loaded-folder-content*` (`Lqi`) → `Kqi` (`Eqi` drop zone, `api` create
-      buttons, `sqi` explorer grid), plus `Rme` (help). The folder header with its titlebar (`xyi`) sits inside
-      the content and the pane-level titlebar is not drawn; trace which component renders the
-      `header.us-6310e355` wrapper before porting (it isn't `XBg`, `Eqi` or `ryi`).
+- [x] Folder page. Done: 03 at 96-97%. The My boards section renders `IRi` → `HRi`: the team header
+      (`kQi`/`cQi`/`$Pi`/`ZPi`/`bQi`, `team.views.content`), then `JPi`/`IPi` (`folder.views.content`) with the
+      create buttons (`ioi`/`hoi`, `items.explorer.create.views`) and the explorer grid (`sqi`/`mci`/`ici`,
+      `folder.views.grid`), and `Rme`. Sorting, list view, multiselect, the create actions and board thumbnails
+      (`Tbi`, which renders the board to an image) don't act or render yet.
 - [ ] Tooltip popup (`Ird`, main.js:221830-221860, positioned with arrow) and shortcut chips (`$W.QP`,
       main.js:450431) in `common.tooltip` / `common.shortcut`. Add a parity scenario that hovers the sidebar
       toggle and checkpoints after 600ms. Accept: that scenario ≥ 90%.
@@ -183,23 +182,49 @@ Linux totals: 93.7% → 95.5%.
 - Tooltips hide on window mousedown (fixed `07-zoom`); placement presses flush queued pointer moves; picking a
   tool unselects; author avatars are requested when stickies draw.
 
+### Second session (folder page onward)
+
+Linux totals: 95.5% → 97.2%.
+
+- Folder page (above), `items.explorer.state`, and the `:section` select-item method.
+- Undo and redo restore the selection like `tO`/`ydd`: clear it, record the empty selection in the inverse
+  checkpoint, then select the checkpoint's objects that aren't deleted. Undone creations are removed in the
+  original and marked deleted here, so they count as missing (06 "redone" 90% → 100%).
+- The canvas listens for window scroll in the capture phase (`h_a`), so scrolling the title input refreshes the
+  viewport rect; the viewport key listeners (`BVg`: space arms panning, z/alt-z zoom mode, the modifier's keyup
+  clears it) are ported (08 "renamed" 90.8% → 96%).
+- The minimal editor emits the original editor's lifecycle events (emoji loading, first measure, spellcheck
+  marking, DOM focus, selection sync, re-measuring on resize); the handlers keep small per-editor state.
+- The pane favicon (`OBe`) asks a minimal `icon.state` for the item's icon, and the navbar section reads its
+  team (`BG`), which reloads the teams; boot events now match the reference exactly in 01 and 02.
+- A canvas press flushes queued events first, so a tool picked just before the press is active (a placement
+  flake under load).
+
+Noise that remains: the reference itself reorders sprite sheets under load (they append when their fetch
+finishes), which drops one checkpoint's dom score to about 80% now and then; `recalc-no-objects-in-view`
+(500ms debounce) can land one checkpoint early or late; navbar link clicks trace `red.router/replace` in the
+reference (its local adapter routes them) where we trace `go`.
+
 ### Remaining TODO(port) markers (triaged)
 
-About 250 `TODO(port)` comments remain. They mark scope that isn't ported, not known bugs. By area:
+About 280 `TODO(port)` comments remain (the second session added about 30, mostly the folder page's
+unported actions). They mark scope that isn't ported, not known bugs. By area:
 
 - Editor and text: the rich text engine (`editor.*`: marks, lists, IME, paste, block metrics, synthetic
-  cursor, spellcheck), text marks and block tags from the context bar, word breaking and hard line breaks in
+  cursor, spellcheck, plugins, emoji data; the lifecycle events are emitted), text marks and block tags from the context bar, word breaking and hard line breaks in
   `board.text.layout`, rich text rendering in `board.object.render`.
 - Object types and rendering: shape types other than `:rect`, connector straight/curved/waypoints/labels,
   mind map children, frame labels and frame types, wireframe elements, task cards and stacks, icons, emoji,
-  ref icons, vote bubbles, shadows, the icon library (`icon.state/load-icons`), avatar images.
+  ref icons, vote bubbles, shadows, the icon index and partitions (`icon.state`; requests are ported), avatar
+  images.
 - Interaction: resize and rotate handles, alt-drag duplicate, drag-and-drop (toolbar tools, navbar items, files),
   the board context menu, hover outlines, hitboxes, the spatial index (R-tree), groups and indirect selection.
 - Context bar actions not wired: link editor, mention search, comments, shape/icon/endpoint pickers, custom
   colors, rotate, AI ideas, filter-selection menu, `obn` align/distribute buttons.
 - Chrome: tooltip popup and shortcut chips, zoom/help/command menus, the More/share/export menus, history
   (time machine), presenting, search, favorites, templates, notifications, snackbar and context menu contents,
-  loading and error views, the create-new modal, the folder page, the reitit route table.
+  loading and error views, the create-new modal, the reitit route table; on the folder page: sorting, list
+  view, multiselect, the create actions, drag and drop, board thumbnails and section tabs.
 - Account/workspace: server sync, teams per workspace, member search index, plan limits (none locally).
 
 Resolved in the scan: `:kb-pred/input-active` now reads `:board.input.state/input-active?`; the navbar toggle
