@@ -11,8 +11,13 @@
             [board.input.state]
             [board.text.layout :as layout]
             [board.viewport.state :as viewport]
+            [common.reactions.state.emoji]
+            [editor.core.state.dimensions]
             [editor.core.state.focus]
             [editor.core.state.hover]
+            [editor.plugin.hooks]
+            [editor.selection.dom]
+            [editor.spelling.state]
             [editor.core.views.input :as input]
             [editor.selection.state]
             [items.state]
@@ -90,8 +95,19 @@
   [object]
   (get-in object [:data :text-rect]))
 
+(defn- object-rect [vk object-id]
+  (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id :data :rect]))
+
+(defn- remeasure!
+  "The editor re-measures when an edit resized the object (a growing text)."
+  [vk object-id rect-before]
+  (let [r (object-rect vk object-id)]
+    (when (not= r rect-before)
+      (flow/dispatch :editor.core.state.dimensions/update-dims object-id {:editor-rect r}))))
+
 (defn- on-before-input [vk object-id content-ref pending-caret ^js e]
-  (let [content (.-current content-ref)
+  (let [rect-before (object-rect vk object-id)
+        content (.-current content-ref)
         ;; Until the last edit is rendered, the DOM caret lags behind it.
         [block-id offset :as pos] (or @pending-caret (caret-position content))
         input-type (.-inputType e)]
@@ -104,13 +120,15 @@
           (flow/dispatch-sync ::input/insert-replacement-text! vk object-id block-id offset text)
           (reset! pending-caret [block-id (+ offset (count text))])
           (flow/dispatch :editor.selection.state/scroll-to-cursor vk
-                         (caret-rect (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id]))))
+                         (caret-rect (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])))
+          (remeasure! vk object-id rect-before))
 
         "deleteContentBackward"
         (let [o (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])
               blocks (vec (sort-by (comp str :idx val) (get-in o [:data :content])))
               i (first (keep-indexed (fn [i [id _]] (when (= id block-id) i)) blocks))]
           (flow/dispatch-sync ::input/delete-backward! vk object-id block-id offset)
+          (remeasure! vk object-id rect-before)
           (reset! pending-caret (cond
                                   (pos? offset) [block-id (dec offset)]
                                   (and i (pos? i)) (let [[prev-id prev] (nth blocks (dec i))]
@@ -126,7 +144,8 @@
 
 (defn- on-key-down [^js e]
   (if (= "Escape" (.-key e))
-    (flow/dispatch :editor.core.state.focus/clear-focus)
+    (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
+        (flow/dispatch :editor.core.state.focus/clear-focus))
     ;; Keys belong to the editor, not the board's shortcuts.
     (.stopPropagation e)))
 
@@ -141,16 +160,43 @@
   "Original: VQg."
   [vk object]
   (let [props {:item-id (:item-id object) :viewport-key vk}
+        editor-id (:item-id object)
         content-ref (react/use-ref nil)
-        pending-caret (react/use-ref (atom nil))]
+        pending-caret (react/use-ref (atom nil))
+        mounted (react/use-ref false)]
+    ;; The emoji search and reactions plugins ask for the emojis as they
+    ;; first render (two of them in the original).
+    (when-not (.-current mounted)
+      (set! (.-current mounted) true)
+      (flow/dispatch :common.reactions.state.emoji/load-emojis)
+      (flow/dispatch :common.reactions.state.emoji/load-emojis))
     (react/use-effect
      (fn []
        (flow/dispatch-sync ::editor/initialize props)
-       (when-let [el (.-current content-ref)]
-         (.focus el)
-         (when-let [pos (last-position object)] (place-caret! el pos))
-         (flow/dispatch :editor.core.state.focus/request-focus (:item-id object)))
-       #(flow/dispatch-sync ::editor/teardown props))
+       (let [el (.-current content-ref)
+             spellcheck-timer (atom nil)]
+         ;; The original editor's mount sequence: measure, focus, spellcheck.
+         (flow/dispatch :editor.selection.state/set-first-click-has-happened editor-id false)
+         (flow/dispatch :editor.core.state.dimensions/update-dims editor-id
+                        {:editor-rect (some-> el .getBoundingClientRect (as-> r {:x (.-x r) :y (.-y r) :width (.-width r)
+                                                                                 :height (.-height r)}))})
+         (flow/dispatch :editor.plugin.hooks/on-first-measure editor-id)
+         (when el
+           (.focus el)
+           (when-let [pos (last-position object)] (place-caret! el pos))
+           (flow/dispatch :editor.core.state.focus/request-focus editor-id)
+           (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)
+           (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id)
+           (flow/dispatch :editor.core.state.focus/set-dom-focus editor-id true)
+           (flow/dispatch :editor.selection.dom/sync-selection! editor-id)
+           (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false)
+           (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id)
+           (reset! spellcheck-timer
+                   (js/setTimeout #(flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id) 50)))
+         (fn []
+           (some-> @spellcheck-timer js/clearTimeout)
+           (flow/dispatch :common.reactions.state.emoji/load-emojis)
+           (flow/dispatch-sync ::editor/teardown props))))
      #js [(str (:item-id object))])
     ;; Native beforeinput: React's onBeforeInput carries no inputType.
     (react/use-effect

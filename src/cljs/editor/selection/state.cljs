@@ -15,3 +15,10 @@
       db)))
 
 (flow/reg-event ::scroll-to-cursor scroll-to-cursor)
+
+(defn set-first-click-has-happened
+  "Original: v9c."
+  [db editor-id v]
+  (assoc-in db [::editors editor-id :first-click?] v))
+
+(flow/reg-event ::set-first-click-has-happened set-first-click-has-happened)
