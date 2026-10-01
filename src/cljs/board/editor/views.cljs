@@ -156,6 +156,11 @@
     [:p {:class (cx block-class p-class) :data-block-id (str id) :style {:padding-left 0}}
      (if (empty? text) [:br] [:span {:data-nidx (:idx block)} text])]))
 
+(defn- remark-on-mount?
+  "See the mount effect in editor*."
+  [object]
+  (not (#{:text :mindmap} (object-type object))))
+
 (defn- editor*
   "Original: VQg."
   [vk object]
@@ -174,7 +179,7 @@
      (fn []
        (flow/dispatch-sync ::editor/initialize props)
        (let [el (.-current content-ref)
-             spellcheck-timer (atom nil)]
+             remark-frame (atom nil)]
          ;; The original editor's mount sequence: measure, focus, spellcheck.
          (flow/dispatch :editor.selection.state/set-first-click-has-happened editor-id false)
          (flow/dispatch :editor.core.state.dimensions/update-dims editor-id
@@ -190,12 +195,23 @@
            (flow/dispatch :editor.core.state.focus/set-dom-focus editor-id true)
            (flow/dispatch :editor.selection.dom/sync-selection! editor-id)
            (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false)
-           (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id)
-           (reset! spellcheck-timer
-                   (js/setTimeout #(flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id) 50)))
+           ;; Once the editor has rendered again (after the context bar measures),
+           ;; its blocks are marked again and checked. In the original this is the
+           ;; spellcheck sub (G_d) re-running before the plugin's dictionary version
+           ;; catches up, which the parity runs show for stickies, shapes and
+           ;; sections but not for text objects and mind map nodes.
+           (when (remark-on-mount? object)
+             (reset! remark-frame
+                     (js/requestAnimationFrame
+                      (fn []
+                        (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id)
+                        (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id))))))
          (fn []
-           (some-> @spellcheck-timer js/clearTimeout)
-           (flow/dispatch :common.reactions.state.emoji/load-emojis)
+           (some-> @remark-frame js/cancelAnimationFrame)
+           ;; The emoji plugin asks again when the text changed.
+           (when (not= (get-in object [:data :content])
+                       (get-in @flow/app-db [:items (:file-id vk) :woc :items editor-id :data :content]))
+             (flow/dispatch :common.reactions.state.emoji/load-emojis))
            (flow/dispatch-sync ::editor/teardown props))))
      #js [(str (:item-id object))])
     ;; Native beforeinput: React's onBeforeInput carries no inputType.

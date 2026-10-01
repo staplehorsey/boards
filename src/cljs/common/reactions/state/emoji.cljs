@@ -3,7 +3,8 @@
   Original: common.reactions.state.emoji (main.js:223833-223905).
   The original loads the emoji data from a lazily loaded module (and adds
   the workspace's custom emojis); the local app has no emoji data yet, so the
-  load resolves to an empty set, keeping the original's event sequence.
+  load resolves (after a module-load-like delay) to an empty set, keeping the
+  original's event sequence.
   TODO(port): the emoji data module and custom emojis."
   (:require [lazy.state]
             [uni.flow :as flow]))
@@ -30,7 +31,7 @@
   [db]
   (if (get-in db [::root :load-state])
     db
-    (do (-> (js/Promise.resolve #js [])
+    (do (-> (js/Promise. (fn [resolve] (js/setTimeout #(resolve #js []) 30)))
             (.then (fn [emojis]
                      (flow/dispatch :lazy.state/set-loaded-modules ["emoji"])
                      (flow/dispatch ::set-emojis (js->clj emojis :keywordize-keys true))
