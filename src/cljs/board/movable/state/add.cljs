@@ -59,6 +59,33 @@
    :hitboxes nil
    :ref-item-deps nil})
 
+(defmethod new-object-data :frame [_ _]
+  ;; Original: Lki with Fof (a plain section).
+  ;; TODO(port): the default size of a clicked (not dragged) section.
+  {:object-type :frame
+   :section true
+   :frame-type :plain
+   :clip-content false
+   :style {:color :light-gray :deco :outline}
+   :content (block)
+   :rect {:width 480 :height 320}
+   :v 91})
+
+(defmethod new-object-data :mindmap [_ _]
+  ;; A mind map root. TODO(port): the saved default style and layouts.
+  {:object-type :mindmap
+   :autosize true
+   :content (block)
+   :hitboxes nil
+   :inherited-style {:deco :outline :layout :horizontal :lines :curvy}
+   :is-root? true
+   :level 0
+   :ref-item-deps nil
+   :style nil
+   :url nil
+   :v 91
+   :rect {:width 40 :height 72}})
+
 (defn new-object
   "Original: Y1d/VU."
   [db tool board-id]

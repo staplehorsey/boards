@@ -39,6 +39,10 @@
         text-h (get-in object [:data :text-rect :height] 36)]
     {:font-size 27 :align :left :padding {:top 15 :right 15 :left 15 :bottom (- height 15 text-h)}}))
 
+(defmethod text-style :mindmap [object]
+  (let [{:keys [height]} (get-in object [:data :rect])]
+    {:font-size 27 :align :left :padding {:top 18 :right 20 :left 20 :bottom (- height 18 36)}}))
+
 (defmethod text-style :shape [object]
   (let [{:keys [y height]} (get-in object [:data :rect])
         {ty :y th :height} (get-in object [:data :text-rect])]

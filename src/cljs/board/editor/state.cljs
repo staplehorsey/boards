@@ -6,6 +6,7 @@
   marks, spellcheck, the editor undo stack) — the minimal editor keeps the
   text in the object and the caret in the DOM."
   (:require [board.object.state.del :as del]
+            [board.object.state.upd :as upd]
             [board.text.layout :as layout]
             [board.undo.state :as undo]
             [uni.flow :as flow]))
@@ -29,14 +30,25 @@
 (defmethod delete-when-empty? :default [_] false)
 (defmethod delete-when-empty? :text [_] true)
 
+(defmulti on-finish-editing
+  "The object as editing ends."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod on-finish-editing :default [object] object)
+;; An unnamed section keeps no label content.
+(defmethod on-finish-editing :frame [object]
+  (if (empty-text? object) (update object :data dissoc :content) object))
+
 (defn teardown
   "Finishes editing: an empty text object goes away, and the edit becomes an
   undo checkpoint. Original: teardown."
   [db {:keys [item-id viewport-key]}]
   (let [object (get-in db [:items (:file-id viewport-key) :woc :items item-id])
         db (dissoc db ::root)]
-    (if (and object (not (:deleted object)) (delete-when-empty? object) (empty-text? object))
-      (del/delete-object db object)
-      (undo/reg-checkpoint db :operation :undo/edit-text))))
+    (cond
+      (or (nil? object) (:deleted object)) db
+      (and (delete-when-empty? object) (empty-text? object)) (del/delete-object db object)
+      :else (let [finished (on-finish-editing object)
+                  db (if (= finished object) db (upd/update-object db finished))]
+              (undo/reg-checkpoint db :operation :undo/edit-text)))))
 
 (flow/reg-event ::teardown teardown)

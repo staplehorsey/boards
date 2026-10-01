@@ -184,3 +184,62 @@
         (assoc-in [:data :gfx] (text-gfx laid-out y text-font-size (constantly x) text-col)))))
 
 (defn text-of [object] (str/join "\n" (map (comp layout/block-text val) (blocks object))))
+
+;; ---------------------------------------------------------------------------
+;; Sections
+
+(defmethod render-object :frame [object {:keys [theme]}]
+  ;; TODO(port): the label text (frames' :content), other frame types.
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
+        color (get-in object [:data :style :color] :light-gray)
+        [border-tok border] (color-of theme :frame-border color)
+        [label-tok label] (color-of theme :bg :silver)
+        text (some (comp not-empty layout/block-text val) (get-in object [:data :content]))]
+    (update object :data merge
+            {:gfx [:rect.border {:x x :y y :width width :height height :rx 3 :fill :none :stroke-width 2
+                                 :data-stroke border-tok :stroke border}]
+             :overlay-gfx [:g
+                           [:g.content
+                            [:g [:g [:g [:g nil nil
+                                         [:text {:hover-props {} :data-fill label-tok :fill label}
+                                          [:tspan {:x x :y (+ y 12.5) :font-family layout/font-family :font-size 13
+                                                   :font-style :normal :font-weight :normal}
+                                           (or text "")]]]]]]]
+                           nil]
+             :text-anchor {:x x :y (- y 16)}
+             :text-rect {:x x :y (- y 16) :width 16 :height 16}})))
+
+;; ---------------------------------------------------------------------------
+;; Mind maps
+
+(def ^:private mindmap-padding {:x 20 :y 18})
+
+(defmethod render-object :mindmap [object {:keys [theme]}]
+  ;; TODO(port): child nodes, their lines and layouts; node colors and styles.
+  (let [{:keys [x y]} (get-in object [:data :rect])
+        font-size 27
+        lh (layout/line-height font-size)
+        laid-out (lay-out object font-size nil)
+        lines (mapcat second laid-out)
+        tw (layout/text-width lines)
+        th (* lh (max 1 (count lines)))
+        {px :x py :y} mindmap-padding
+        w (+ tw (* 2 px))
+        h (+ th (* 2 py))
+        r {:x x :y y :width w :height h}
+        [bg-tok bg] (color-of theme :bg :white)
+        text-col (color-of theme :text :white)
+        local {:x px :y py :width tw :height th}]
+    (-> object
+        (update-in [:data :content]
+                   (fn [content]
+                     (reduce (fn [content [id _]] (update content id assoc :rect local :text-rect local))
+                             content (filter (comp seq second) laid-out))))
+        (update :data merge
+                {:rect r
+                 :container-rect r
+                 :text-rect {:x (+ x px) :y (+ y py) :width tw :height th}
+                 :rgfx [:g nil
+                        [:rect {:x 0 :y 0 :width w :height h :rx 6 :ry 6 :data-fill bg-tok :fill bg}]
+                        nil nil
+                        (text-gfx laid-out py font-size (constantly px) text-col)]}))))
