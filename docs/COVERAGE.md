@@ -52,7 +52,7 @@ Observed in the reference with `parity/explore.mjs`:
 | Arrow keys nudge the selection 12px (shift: large step, defmod: 1px); with nothing selected they pan | kb-mode/board | 15 | ported |
 | alt-] / alt-[ bring to front / send to back; defmod-alt-] / [ one step | kb-mode/board | 15 | ported |
 | Undo restores deletes and z-order changes together (one checkpoint) | board.undo.* | 16 | ported |
-| Enter / defmod-r edits the selected object's text | kb-mode/board | — | not started |
+| Enter / defmod-r edits the selected object's text, all of it selected; typing replaces it | kb-mode/board (rVg/pVg) | 19 | ported (not groups, stacks or tables) |
 | defmod-a selects all objects | kb-mode/board | 17 | ported |
 | defmod-shift-g ungroups; grouping from the context bar | board.group.state.upd | — | not started |
 | defmod-shift-d saves the selection's style as the default for new objects | board.object.state.default-style | — | not started |

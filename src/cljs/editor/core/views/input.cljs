@@ -30,13 +30,20 @@
     (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))))
 
 (defn insert-replacement-text!
-  "Inserts `text` at `offset` in block `block-id` of the edited object.
-  Original: insert-replacement-text!."
-  [db vk object-id block-id offset text]
+  "Inserts `text` at `offset` in block `block-id` of the edited object. With
+  :replace-rest? the text replaces everything after the insertion point (a
+  selection to the end, such as all of the text). Original:
+  insert-replacement-text!.
+  TODO(port): replacing selections that end before the end of the text."
+  [db vk object-id block-id offset text & {:keys [replace-rest?]}]
   (if-let [o (object db vk object-id)]
     (let [current (layout/block-text (get-in o [:data :content block-id]))
-          offset (min offset (count current))]
-      (save-content db vk o block-id (str (subs current 0 offset) text (subs current offset))))
+          offset (min offset (count current))
+          o (if replace-rest?
+              (let [idx (get-in o [:data :content block-id :idx])]
+                (update-in o [:data :content] #(into {} (remove (fn [[_ b]] (pos? (compare (:idx b) idx)))) %)))
+              o)]
+      (save-content db vk o block-id (str (subs current 0 offset) text (if replace-rest? "" (subs current offset)))))
     db))
 
 (flow/reg-event ::insert-replacement-text! insert-replacement-text!)

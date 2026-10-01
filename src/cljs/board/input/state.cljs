@@ -38,12 +38,16 @@
 (flow/reg-event ::unset-input-object-id unset-input-object-id)
 
 (defn set-input-object-id
-  "Starts editing object `id` if a press marked it (or :force?). Original: fV.
-  TODO(port): the text editor itself (editor.*), click position, autoselect."
-  [db id vk & {:keys [force? first-edit?]}]
+  "Starts editing object `id` if a press marked it (or :force?). With
+  :autoselect :all the editor starts with all of the text selected.
+  Original: fV.
+  TODO(port): the click position."
+  [db id vk & {:keys [force? first-edit? autoselect]}]
   (if (or force? (flow/sub db ::will-set-input-object-id? id vk))
-    (-> (assoc db ::root {:input-object-id id :viewport-key vk})
+    (-> (assoc db ::root (cond-> {:input-object-id id :viewport-key vk} autoselect (assoc :autoselect autoselect)))
         (contextbar/set-first-edit? first-edit?))
     db))
 
 (flow/reg-event ::set-input-object-id set-input-object-id)
+
+(flow/reg-sub ::autoselect (fn [db _] (get-in db [::root :autoselect])))

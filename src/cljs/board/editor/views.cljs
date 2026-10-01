@@ -105,11 +105,19 @@
     (when (not= r rect-before)
       (flow/dispatch :editor.core.state.dimensions/update-dims object-id {:editor-rect r}))))
 
+(defn- first-position [object]
+  (when-let [[id _] (first (sort-by (comp str :idx val) (get-in object [:data :content])))]
+    [id 0]))
+
 (defn- on-before-input [vk object-id content-ref pending-caret ^js e]
   (let [rect-before (object-rect vk object-id)
         content (.-current content-ref)
+        ;; A selection (all of the text, as Enter selects it) is replaced.
+        ranged? (and (nil? @pending-caret) (not (.-isCollapsed (js/window.getSelection))))
         ;; Until the last edit is rendered, the DOM caret lags behind it.
-        [block-id offset :as pos] (or @pending-caret (caret-position content))
+        [block-id offset :as pos] (cond @pending-caret @pending-caret
+                                        ranged? (first-position (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id]))
+                                        :else (caret-position content))
         input-type (.-inputType e)]
     (.preventDefault e)
     (when pos
@@ -117,7 +125,7 @@
         "insertText"
         (let [text (.-data e)]
           (flow/dispatch-sync :editor.core.state.hover/set-hover-block-id block-id)
-          (flow/dispatch-sync ::input/insert-replacement-text! vk object-id block-id offset text)
+          (flow/dispatch-sync ::input/insert-replacement-text! vk object-id block-id offset text :replace-rest? ranged?)
           (reset! pending-caret [block-id (+ offset (count text))])
           (flow/dispatch :editor.selection.state/scroll-to-cursor vk
                          (caret-rect (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])))
@@ -188,7 +196,9 @@
          (flow/dispatch :editor.plugin.hooks/on-first-measure editor-id)
          (when el
            (.focus el)
-           (when-let [pos (last-position object)] (place-caret! el pos))
+           (if (= :all (flow/sub @flow/app-db :board.input.state/autoselect))
+             (doto (js/window.getSelection) (.selectAllChildren el))
+             (when-let [pos (last-position object)] (place-caret! el pos)))
            (flow/dispatch :editor.core.state.focus/request-focus editor-id)
            (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)
            (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id)

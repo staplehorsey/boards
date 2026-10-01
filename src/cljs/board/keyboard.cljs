@@ -7,6 +7,7 @@
             [board.connector.state]
             [board.grid.state]
             [board.input.state]
+            [board.object.model :as object-model]
             [board.object.state.move]
             [board.object.state.moving]
             [board.selection.state]
@@ -115,6 +116,25 @@
     (flow/dispatch :board.selection.state/select-all viewport-key)
     true))
 
+(defmulti on-enter-object
+  "Enter on the single selected object. Original: qVg
+  (board.views.keyboard/on-enter-object).
+  TODO(port): entering groups (:group), stacks and tables."
+  (fn [object _vk] (get-in object [:data :object-type])))
+
+(defmethod on-enter-object :default [object vk]
+  ;; Original: pVg.
+  (when (object-model/supports-text? object)
+    (flow/dispatch :board.viewport.state/scroll-object-into-view vk object :text-rect? true)
+    (flow/dispatch-sync :board.input.state/set-input-object-id (:item-id object) vk :autoselect :all :force? true)
+    true))
+
+(defn- edit-object
+  "Original: rVg."
+  [{:keys [viewport-key]} _e]
+  (when-let [object (flow/sub @flow/app-db :board.selection.state/single-selected-object viewport-key)]
+    (on-enter-object object viewport-key)))
+
 (defn- reorder [direction]
   (fn [{:keys [viewport-key]} _e]
     (flow/dispatch :board.selection.state/reorder-selected-objects viewport-key direction)
@@ -150,6 +170,8 @@
     {:shortcut "defmod-alt-[" :title "Send backward" :when :kb-pred/readwrite :handler (reorder :down)}
     {:shortcut "backspace" :title "Delete object" :when :kb-pred/readwrite :handler delete-selection}
     {:shortcut "delete" :title "Delete object" :when :kb-pred/readwrite :handler delete-selection}
+    {:shortcut "enter" :title "Edit object" :when :kb-pred/readwrite :handler edit-object}
+    {:shortcut "defmod-r" :title "Edit object" :when :kb-pred/readwrite :handler edit-object}
     {:shortcut "up" :title "Move up / pan canvas" :handler (nudge :up :grid)}
     {:shortcut "down" :title "Move down / pan canvas" :handler (nudge :down :grid)}
     {:shortcut "left" :title "Move left / pan canvas" :handler (nudge :left :grid)}
