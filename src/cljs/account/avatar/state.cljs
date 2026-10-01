@@ -29,3 +29,13 @@
 (flow/reg-event ::load-avatar load-avatar)
 (flow/reg-event ::load-avatar-success load-avatar-success)
 (flow/reg-event ::load-avatar-fail (fn [db path _ _] (assoc-in db path {:error? true})))
+
+(defn- avatar-or-load
+  "The loaded avatar for `opts`, starting its load when unknown. Original: mic."
+  [db opts]
+  (let [a (get-in db [::avatars (avatar-key opts)])]
+    (when-not a (flow/dispatch ::load-avatar opts))
+    (when (and a (not (:loading? a)) (not (:error? a))) a)))
+
+;; TODO(port): the workspace member fallback (:workspace-member) of B1.
+(flow/reg-sub ::user-avatar (fn [db user-id] (when user-id (avatar-or-load db {:user-id user-id}))))

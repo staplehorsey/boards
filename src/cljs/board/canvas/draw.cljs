@@ -2,7 +2,9 @@
   "How each object type draws onto the canvas: by default its stored :gfx
   hiccup (red.canvas.draw) with per-type tag functions. Original:
   board.canvas.draw (main.js:477600-477720, 279741-279801)."
-  (:require [red.canvas.draw :as draw]))
+  (:require [account.avatar.state]
+            [red.canvas.draw :as draw]
+            [uni.flow :as flow]))
 
 (defn object-type [object] (get-in object [:data :object-type]))
 (defn gfx [object] (get-in object [:data :gfx]))
@@ -70,13 +72,20 @@
   (fn [defs ctx _tag attrs children]
     (when draw-content? (draw/draw-children defs ctx attrs children))))
 
+(defn- avatar-tag
+  "An author avatar: its image clipped to a circle. Original: VMf.
+  TODO(port): drawing the avatar image (FMf); this only requests it."
+  [defs _ctx _tag attrs _children]
+  (flow/sub @flow/app-db :account.avatar.state/user-avatar (:user-id attrs))
+  defs)
+
 (defn default-tag-fns [object {:keys [draw-editor-canvas-content?]} _on-load]
   (let [fns (if draw-editor-canvas-content? editor-tag-fns static-tag-fns)]
     (if (supports-rtf? object)
-      ;; TODO(port): :ref-icon (RPf), :avatar (VMf, needs account avatars), :emoji (yPf).
+      ;; TODO(port): :ref-icon (RPf), :emoji (yPf).
       (assoc fns
              :g.content (content-tag draw-editor-canvas-content?)
-             :avatar (fn [defs _ _ _ _] defs))
+             :avatar avatar-tag)
       fns)))
 
 (defmulti object-tag-fns (fn [object & _] (object-type object)))
