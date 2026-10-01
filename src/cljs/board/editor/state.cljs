@@ -5,14 +5,44 @@
   TODO(port): the editor's own state (editor.core.*: blocks, selection,
   marks, spellcheck, the editor undo stack) — the minimal editor keeps the
   text in the object and the caret in the DOM."
-  (:require [board.object.state.del :as del]
+  (:require [board.object.model :as model]
+            [board.object.state.del :as del]
             [board.object.state.upd :as upd]
+            [board.selection.state]
             [board.text.layout :as layout]
             [board.undo.state :as undo]
+            [common.reactions.state.emoji]
+            [items.state]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::root ::root)
 (flow/reg-sub ::editing (fn [root _] root) [::root])
+
+(flow/reg-sub ::object-type
+              (fn [items id _vk] (some-> (get items id) (get-in [:data :object-type])))
+              (fn [_id vk] [:items.state/parent-children (:file-id vk)]))
+
+(flow/reg-sub ::editor-context
+              ;; Building the editor's plugins (NU/KU) creates the emoji plugin (dJd),
+              ;; which asks for the emojis; the subscription is rebuilt only when it's
+              ;; subscribed afresh or the object's type changes, while event handlers
+              ;; (undo checkpoints) build it anew each time.
+              ;; TODO(port): the context itself (pO, editor-context-args: the editor's
+              ;; config, plugins and text style); only its item and viewport are kept.
+              (fn [object-type id vk]
+                (when (and object-type (model/supports-text? {:data {:object-type object-type}}))
+                  (flow/dispatch :common.reactions.state.emoji/load-emojis)
+                  {:item-id id :viewport-key vk}))
+              (fn [id vk] [::object-type id vk]))
+
+(defn- build-selected-context
+  "Builds the single selected object's editor context as changes are
+  committed. Original: hdd in qR."
+  [db vk]
+  (when-let [id (when vk (flow/sub db :board.selection.state/single-selected-object-id vk))]
+    (flow/sub db ::editor-context id vk)))
+
+(swap! undo/commit-hooks assoc ::editor-context build-selected-context)
 
 (defn initialize
   "Original: initialize."

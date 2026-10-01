@@ -20,6 +20,12 @@
   [db]
   (flow/sub db :board.viewport.state/focused-pane-viewport-key))
 
+(defonce ^{:doc "Functions (fn [db vk]) run when changes are committed, keyed by
+  who registered them. The original's qR also builds the single selected
+  object's editor context (board.editor.state, which requires this
+  namespace, registers it here)."}
+  commit-hooks (atom {}))
+
 (defn reg-checkpoint
   "Closes the pending changes of the selected board into a checkpoint.
   Original: qR.
@@ -29,6 +35,7 @@
         [changes db] (track/take-changes db board-id)]
     (if (seq changes)
       (let [vk (focused-vk db)
+            _ (doseq [f (vals @commit-hooks)] (f db vk))
             checkpoint {:operation operation
                         :changes changes
                         :selected-object-ids (or selected-object-ids (when vk (selection/selected-object-ids db vk)))}]

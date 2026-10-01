@@ -3,7 +3,10 @@
   and board chrome. Original: c8h/b8h/V7h/U7h (main.js:345121-345160)."
   (:require [app.keyboard.state :as keyboard]
             [app.pane.views :as pane-views]
+            [board.editor.state]
             [board.history.state :as history]
+            [board.input.state]
+            [board.selection.state]
             [items.state.access]
             [board.object.state.default-style :as default-style]
             [board.sidebar.templates.state :as templates]
@@ -11,6 +14,7 @@
             [board.object.state]
             [board.viewport.state :as viewport]
             [board.viewport.views :as viewport-views]
+            [file.views.cmd :as cmd]
             [file.views.content :as content]
             [reagent.core :as r]
             [red.react :as react]
@@ -73,4 +77,27 @@
     [board-in-pane vk]))
 
 (defmethod content/content* :board [item _opts] [:f> board-content item])
+
+(defn- text-commands
+  "The text formatting commands (bold, italic, strikethrough, code,
+  highlight, …) for the selected objects, or for the object being edited,
+  which read each one's editor context. Original: k7h.
+  TODO(port): the commands; only the editor contexts are subscribed."
+  [vk]
+  (let [ids (<sub :board.selection.state/selected-object-ids vk)
+        single (when (= 1 (count ids)) (first ids))]
+    (if (and single (<sub :board.input.state/is-input-object-id? single vk))
+      (<sub :board.editor.state/editor-context single vk)
+      (doseq [id ids] (<sub :board.editor.state/editor-context id vk)))
+    nil))
+
+(defn- commands
+  "A board's commands. Original: S7h.
+  TODO(port): the board commands (c6h, g6h, p7h, h7h, C7h, G7h, K7h)."
+  [_item]
+  (let [pane (:pane (react/use-context pane-views/pane-context))
+        vk (when pane (<sub ::viewport/viewport-key-for-pane-id (:pane-id pane)))]
+    (when vk [text-commands vk])))
+
+(defmethod cmd/file-commands* :board [item] [:f> commands item])
 

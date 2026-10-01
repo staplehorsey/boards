@@ -7,13 +7,11 @@
   editor view ($W.lkg).
   TODO(port): the original editor's DOM (block metrics, synthetic cursor,
   the scale ruler), rich text, the editor keyboard mode."
-  (:require [board.contextbar.state]
-            [board.editor.state :as editor]
+  (:require [board.editor.state :as editor]
             [board.input.state]
             [board.text.layout :as layout]
             [board.text.state :as text-state]
             [board.viewport.state :as viewport]
-            [common.reactions.state.emoji]
             [editor.core.state.dimensions]
             [editor.core.state.focus]
             [editor.core.state.hover]
@@ -276,13 +274,10 @@
   (not (#{:text :mindmap} (object-type object))))
 
 (defonce ^{:private true
-           :doc "Objects an editor has been opened for since the page loaded.
-  The original builds each object's editor config (the n3 sub, whose emoji
-  plugin asks for the emojis) in a cached subscription, so an object edited
-  again doesn't ask again. The first editor of the page has its spelling
-  plugin check once before marking its blocks (and again after the
-  dictionary loads)."}
-  configured (atom #{}))
+           :doc "Whether an editor has opened since the page loaded: the first
+  one's spelling plugin checks once before marking its blocks (and again
+  after the dictionary loads)."}
+  opened? (atom false))
 
 (defn- editor*
   "Original: VQg."
@@ -295,17 +290,10 @@
         interactive-ref (react/use-ref nil)
         [cursor set-cursor!] (react/use-state nil)
         font-size (:font-size (text-style object))]
-    ;; The emoji search and reactions plugins ask for the emojis as they
-    ;; first render (two of them in the original).
     (when-not (.-current mounted)
-      (set! (.-current mounted) (if (empty? @configured) :first true))
-      (when-not (contains? @configured editor-id)
-        (swap! configured conj editor-id)
-        (flow/dispatch :common.reactions.state.emoji/load-emojis)
-        ;; An object just added with a tool asks a second time (its
-        ;; placeholder's config).
-        (when (flow/sub @flow/app-db :board.contextbar.state/first-edit?)
-          (flow/dispatch :common.reactions.state.emoji/load-emojis))))
+      (set! (.-current mounted) (if @opened? true :first))
+      (reset! opened? true))
+    (<sub ::editor/editor-context editor-id vk)
     (react/use-effect
      (fn []
        (flow/dispatch-sync ::editor/initialize props)
@@ -347,12 +335,7 @@
            (some-> @remark-frame js/cancelAnimationFrame)
            ;; The spelling plugin's pending check goes with the editor.
            (flow/cancel-debounced! :editor.spelling.state/spellcheck-dirty-blocks)
-           (let [changed? (not= (get-in object [:data :content])
-                                (get-in @flow/app-db [:items (:file-id vk) :woc :items editor-id :data :content]))]
-             (flow/dispatch-sync ::editor/teardown props)
-             ;; The emoji plugin asks again when the text changed.
-             (when changed?
-               (flow/dispatch :common.reactions.state.emoji/load-emojis))))))
+           (flow/dispatch-sync ::editor/teardown props))))
      #js [(str (:item-id object))])
     ;; The synthetic caret follows the DOM selection.
     (react/use-effect
