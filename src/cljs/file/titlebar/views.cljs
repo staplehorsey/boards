@@ -70,7 +70,7 @@
   (when (<sub :app.api/logged-in?)
     [file-type-actions* props]))
 
-(defn- search-button
+(defn search-button
   "Original: Kgi."
   []
   (when (and (<sub :app.api/logged-in?) (not (<sub :red.content-size/mini?)))

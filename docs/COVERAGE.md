@@ -80,6 +80,6 @@ Observed in the reference with `parity/explore.mjs`:
 | Action bar (undo/redo, time machine, zoom, command menu, help) | 07 | ported (menus not started) |
 | Toolbar and mode switcher | 02, 04, 18 | ported (diagram, wireframe and card modes) |
 | Rename a board from the title | 08 | ported |
-| Folder page (My boards grid) | 03 | not started (the pane shows only its titlebar) |
+| Folder page (My boards grid) | 03 | ported (header, create buttons, sort header, date groups, cards; the buttons, sorting, list view, multiselect and board thumbnails don't act or render yet) |
 | Create-new modal, move/copy, trash and restore | — | not started |
 | Export and backups | — | backups ported (no scenario) |

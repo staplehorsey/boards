@@ -134,7 +134,7 @@
 (def ^:private crumb-link-class (css :cursor :pointer :padding-inline "4px"))
 (def ^:private crumb-hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})])
 
-(defn- crumb
+(defn crumb
   "An ancestor's icon and title. Original: aCg."
   [{:keys [title icon class style all-caps? container* container-props]}]
   [(or container* :div)

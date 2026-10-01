@@ -25,4 +25,5 @@
             [items.views.content]
             [navbar.state]
             [red.color]
+            [team.views.content]
             [theme.state.token]))

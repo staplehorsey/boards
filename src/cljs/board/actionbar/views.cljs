@@ -44,7 +44,7 @@
                      :style style)]
         children))
 
-(defn- action-bar
+(defn action-bar
   "The notices and the bar. Original: Qme."
   [{:keys [viewport-key] :as props} & children]
   (let [pane (:pane (react/use-context pane-views/pane-context))]
@@ -209,7 +209,7 @@
                   :right? right?
                   :on-click (fn [] nil)}])
 
-(defn- help
+(defn help
   "Original: Lme."
   []
   [group [command-menu-button {:left? true :right? false}] [help-button {:left? false :right? true}]])

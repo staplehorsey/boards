@@ -16,6 +16,8 @@
   Original: items.model/item-type-name ($W.bY)."
   :item-type)
 (defmethod item-type-name :default [item] (some-> (:item-type item) name))
+;; The local library's only section is the private one.
+(defmethod item-type-name :section [_] "private")
 
 (defmulti rename-item
   "`item` renamed to `title`, by item type. Original: items.model/rename-item."

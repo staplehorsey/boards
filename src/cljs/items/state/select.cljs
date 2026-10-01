@@ -47,6 +47,8 @@
   (js/console.warn (str "No select-item implementation for item type " (:item-type item)) item)
   db)
 
+(defmethod select-item :section [db item opts] (select db item opts))
+
 (flow/reg-event ::select-item select-item)
 
 (defn clear-selection
