@@ -3,7 +3,8 @@
   the controls they share: text size, formatting, block type, link, mention,
   color, author and the duplicate/comment/more buttons.
   Original: options* (f7, main.js:489258) and the components around it."
-  (:require [board.contextbar.state]
+  (:require [clojure.set :as set]
+            [board.contextbar.state]
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
@@ -594,10 +595,22 @@
 ;; ---------------------------------------------------------------------------
 ;; Text controls
 
+(defmulti default-text-align
+  "An object's horizontal text alignment when its style has none. Original: oL."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod default-text-align :default [_] :left)
+(defmethod default-text-align :shape [_] :center)
+
+(defmulti default-vertical-align
+  "An object's vertical text alignment when its style has none. Original: pL."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod default-vertical-align :default [_] :top)
+(defmethod default-vertical-align :shape [_] :center)
+
 (defn alignment-controls
   "Left / center / right text alignment. Original: znh / xnh."
   [ids vk]
-  (let [align (selection-value ids vk #(get-in % [:data :style :text-align]))
+  (let [align (selection-value ids vk #(get-in % [:data :style :text-align] (default-text-align %)))
         set-align! (fn [a] (update-objects! ids :undo/set-alignment assoc-in [:data :style :text-align] a))]
     [group
      [button {:icon :text-align-left-20 :tooltip "Align to left" :active? (= align :left) :first? true :data-wc "ctx-bar-align-left"
@@ -724,3 +737,55 @@
      [add-icon-button ids]
      (when id [:<> [wide-divider] [generate-ideas-button ids]])
      [more-buttons ids vk]]))
+
+;; ---------------------------------------------------------------------------
+;; The bar while editing text
+
+(defn- finish-editing-button
+  "Original: Enh."
+  []
+  [button {:on-click (fn []
+                       (flow/dispatch :board.contextbar.state/set-force-suboptions? false)
+                       (flow/dispatch :board.input.state/unset-input-object-id))
+           :tooltip (if (<sub :board.input.state/input-active?) "Finish editing" "Back")
+           :shortcut ["Esc"]
+           :icon :chevron-left-20}])
+
+(defn- vertical-alignment-controls
+  "Top / middle / bottom text alignment. Original: Dnh."
+  [ids vk]
+  (let [align (selection-value ids vk #(get-in % [:data :style :vertical-align] (default-vertical-align %)))
+        set-align! (fn [a] (update-objects! ids :undo/set-alignment assoc-in [:data :style :vertical-align] a))]
+    [group
+     [button {:icon :text-align-top-20 :tooltip "Align to top" :active? (= align :top) :in-group? true :first? true
+              :on-click #(set-align! :top)}]
+     [button {:icon :text-align-middle-20 :tooltip "Center vertically" :active? (= align :center) :in-group? true
+              :on-click #(set-align! :center)}]
+     [button {:icon :text-align-bottom-20 :tooltip "Align to bottom" :active? (= align :bottom) :in-group? true
+              :last? true :on-click #(set-align! :bottom)}]]))
+
+(defmulti text-features
+  "What the text editor of an object supports, which decides the editing
+  bar's controls. Original: the N5 editor feature checks (eEm text size,
+  qEm alignment, SJg block types, wEm text color, kEm vertical alignment)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod text-features :default [_] #{:text-size :block-types :align})
+(defmethod text-features :shape [_] #{:text-size :block-types :align :vertical-align})
+
+(defmethod options* :subopt-text [_ ids vk]
+  ;; Original: f7 :subopt-text.
+  ;; TODO(port): code blocks (cOg), the text color for objects that allow it
+  ;; (q$ :text-color?), and the per-type extras (kdn).
+  (let [id (when (= 1 (count ids)) (first ids))
+        features (reduce set/intersection (map text-features (<sub ::objects ids vk)))]
+    [frame {:ids ids :viewport-key vk}
+     [finish-editing-button]
+     (when (:text-size features) [:<> [divider] [text-size ids vk {}]])
+     [divider]
+     [format-controls ids vk]
+     (when (:block-types features)
+       [:<>
+        [block-type ids vk]
+        (when id [:<> [divider] [link-button id vk] [divider] [mention-button id vk]])])
+     (when (:align features) [:<> [divider] [alignment-controls ids vk]])
+     (when (:vertical-align features) [:<> [divider] [vertical-alignment-controls ids vk]])]))

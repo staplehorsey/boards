@@ -22,7 +22,9 @@
                     (if hidden? (css :opacity 0) (css :opacity 1))
                     (if hidden? (css :visibility :hidden) (css :visibility :visible))
                     (css :z-index 799))}
-   (palette/options* (<sub ::state/contextbar-context ids vk) ids vk)])
+   ;; A different context is a new bar.
+   (let [context (<sub ::state/contextbar-context ids vk)]
+     (with-meta (palette/options* context ids vk) {:key (str context)}))])
 
 ;; TODO(port): :board.pointer.state.busy/pointer-busy? covers every pointer
 ;; operation; moving objects is the one ported. The text editor's own bar
