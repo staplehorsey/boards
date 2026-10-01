@@ -4,6 +4,7 @@
   (:require [board.actionbar.views :as actionbar]
             [board.canvas.views :as canvas]
             [board.canvas.views.overlay :as overlay]
+            [board.canvas.pointer.views :as pointer]
             [board.comment.views :as comment-views]
             [board.contextbar.api]
             [board.contextbar.views :as contextbar]
@@ -12,11 +13,15 @@
             [board.toolbar.api :as toolbar-api]
             [board.toolbar.views :as toolbar]
             [board.viewport.state :as viewport]
+            [app.keyboard.state]
+            [app.pane.views :as pane-views]
             [items.model]
+            [red.keyboard :as keyboard]
+            [red.platform :as platform]
             [red.react :as react]
             [theme.state.token :as token]
             [uni.core :refer [css cx]]
-            [uni.flow :refer [<sub]]))
+            [uni.flow :as flow :refer [<sub]]))
 
 (defonce viewport-key-context (react/create-context ":viewport-key" nil))
 
@@ -58,6 +63,66 @@
             :accept (when (= kind :image) ".jpg, .jpeg, .png, .gif, .svg, .webp, .avif")
             :on-change #(.reset (.. % -target -form))}]])
 
+(defn- modified? [^js e] (or (.-altKey e) (.-metaKey e) (.-ctrlKey e) (.-shiftKey e)))
+
+(defn- typing-target?
+  "Whether a key event belongs to a text field or a button. Part of kVg."
+  [^js e]
+  (let [t (.-target e)]
+    (and (instance? js/Element t)
+         (or (.-isContentEditable t) (#{"INPUT" "TEXTAREA"} (.-tagName t))
+             (some? (.closest t "button, input, textarea, select, [role=button]"))))))
+
+(defn- on-key-down
+  "Space arms panning; z (alt-z) sets the zoom-in (out) mode. Original: kVg."
+  [vk ^js e]
+  (let [k (keyboard/key-name e)]
+    (cond
+      (and (= "space" k) (not (typing-target? e)))
+      (do (pointer/space-down! vk e)
+          (when-not (modified? e) (.preventDefault e)))
+
+      (= "z" k)
+      (cond (not (modified? e)) (do (flow/dispatch ::viewport/set-zoom-mode :in :quiet) (.preventDefault e))
+            (.-altKey e) (do (flow/dispatch ::viewport/set-zoom-mode :out :quiet) (.preventDefault e))))))
+
+(defn- on-key-up
+  "Original: mVg."
+  [vk ^js e]
+  (let [k (keyboard/key-name e)]
+    (cond
+      (= k (if platform/mac? "cmd" "ctrl")) (do (flow/dispatch ::viewport/set-zoom-mode nil :quiet)
+                                                (when platform/mac? (pointer/space-up! vk)))
+      (= "space" k) (pointer/space-up! vk)
+      (= "z" k) (flow/dispatch ::viewport/set-zoom-mode nil :quiet))))
+
+(defn- board-mode-active?
+  "Original: the guard in yVg (the board keyboard mode is active)."
+  []
+  (contains? (flow/sub @flow/app-db :app.keyboard.state/mode->context) :kb-mode/board))
+
+(defn- keyboard*
+  "Window key listeners while the viewport is active. Original: AVg/NLh."
+  [vk]
+  (react/use-effect
+   (fn []
+     (let [down #(when (board-mode-active?) (on-key-down vk %))
+           up #(when (board-mode-active?) (on-key-up vk %))]
+       (.addEventListener js/window "keydown" down false)
+       (.addEventListener js/window "keyup" up false)
+       ;; TODO(port): the non-passive touchmove listener (nVg) that blocks pinch zoom.
+       (fn []
+         (.removeEventListener js/window "keydown" down false)
+         (.removeEventListener js/window "keyup" up false))))
+   #js [vk])
+  nil)
+
+(defn- keyboard
+  "Original: BVg."
+  [vk]
+  (when-not (false? (:active? (react/use-context pane-views/pane-context)))
+    [:f> keyboard* vk]))
+
 (defn viewport
   [{:keys [file-id] :as vk}]
   ;; TODO(port): history mode (:board.history.state/history-mode? pane-id),
@@ -70,6 +135,7 @@
            :style {:background-color bg}
            "data-editor-scroll-mode" "board"}
      ;; TODO(port): d1h (stats), BVg (keyboard), R1f (input).
+     ^{:key "kb"} [:f> keyboard vk]
      ^{:key "cn"} [canvas/canvas-container vk]
      (when-not (<sub :board.history.state/history-mode? (:pane-id vk))
        ^{:key "ob"} [object-layer vk])

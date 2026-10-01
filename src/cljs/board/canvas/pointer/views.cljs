@@ -253,6 +253,21 @@
           (swap! controller assoc :delegate (assoc op :family family))
           after)))))
 
+(defn space-down!
+  "The space key went down over viewport `vk`: arms panning. Original: the
+  space branch of kVg."
+  [vk ^js e]
+  (when-let [controller (get @controllers (:viewport-id vk))]
+    (send! controller {:type :space-down :repeat? (boolean (.-repeat e)) :modified? (boolean (or (.-altKey e) (.-metaKey e) (.-ctrlKey e) (.-shiftKey e)))
+                       :foreign-owner? (boolean (other-controller-busy? controller))}
+           e)))
+
+(defn space-up!
+  "Original: Wre."
+  [vk]
+  (when-let [controller (get @controllers (:viewport-id vk))]
+    (send! controller {:type :space-up})))
+
 (defn cancel-operation!
   "Cancels the operation owning the pointer in viewport `vk`. Original: rge."
   [vk]

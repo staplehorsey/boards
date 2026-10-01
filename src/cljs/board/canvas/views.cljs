@@ -110,8 +110,10 @@
                       #js [refresh! container-class])
     (react/use-effect (fn []
                         (when active?
-                          (js/window.addEventListener "scroll" refresh!)
-                          #(js/window.removeEventListener "scroll" refresh!)))
+                          ;; Capture phase (h_a): scrolling any element, such as a
+                          ;; text input, refreshes the rect.
+                          (js/window.addEventListener "scroll" refresh! true)
+                          #(js/window.removeEventListener "scroll" refresh! true)))
                       #js [active? refresh!])
     (react/use-effect (fn [] #(flow/dispatch ::viewport/set-canvas-ready vk false)) #js [vk])
     ;; TODO(port): blur while viewing a restricted change in history mode.
