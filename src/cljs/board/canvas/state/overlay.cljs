@@ -1,7 +1,8 @@
 (ns board.canvas.state.overlay
   "The canvas overlay's cursor and its optional overlay component. Original:
   board.canvas.state.overlay (main.js:317611-317660, 493222-493270)."
-  (:require [board.tool.state]
+  (:require [board.input.state]
+            [board.tool.state]
             [board.viewport-data.state :as data]
             [board.viewport.pan.state]
             [board.viewport.state]
@@ -37,6 +38,9 @@
 
 (flow/reg-sub ::mouse-cursor
               ;; TODO(port): the moving-anchor :move cursor and per-object hover cursors (j$g).
-              (fn [{:keys [pan-mouse-cursor tool-mouse-cursor]}]
-                (or pan-mouse-cursor tool-mouse-cursor select-cursor))
-              (fn [vk] {:pan-mouse-cursor [::pan-mouse-cursor vk] :tool-mouse-cursor [::tool-mouse-cursor]}))
+              ;; The text cursor shows over the object being edited (the original's
+              ;; per-object cursor, j$g); approximated as whenever text is edited.
+              (fn [{:keys [pan-mouse-cursor tool-mouse-cursor input-active?]}]
+                (or pan-mouse-cursor tool-mouse-cursor (when input-active? "text") select-cursor))
+              (fn [vk] {:pan-mouse-cursor [::pan-mouse-cursor vk] :tool-mouse-cursor [::tool-mouse-cursor]
+                        :input-active? [:board.input.state/input-active?]}))

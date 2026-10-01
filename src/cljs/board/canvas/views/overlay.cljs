@@ -8,6 +8,7 @@
             [board.canvas.pointer.views :as pointer]
             [board.canvas.state.overlay :as overlay]
             [board.history.state]
+            [board.input.state]
             [board.hover.state :as hover]
             [board.object.state.moving]
             [board.selection.views :as selection-views]
@@ -60,7 +61,11 @@
   (let [db @flow/app-db]
     (if (flow/sub db :board.viewport.pan.state/pan-mode? vk)
       (pointer/surface-press! controller e :pan-mode? true)
-      (let [object (hover/active-top-hover-object db vk (page-pos e))]
+      (let [object (hover/active-top-hover-object db vk (page-pos e))
+            input-id (flow/sub db :board.input.state/input-object-id)]
+        ;; A press anywhere but on the object being edited ends the editing.
+        (when (and input-id (not= input-id (:item-id object)))
+          (flow/dispatch-sync :board.input.state/unset-input-object-id))
         (when object (events/on-mouse-down vk object e (board-pos vk e)))
         (when (and (not (.isPropagationStopped e))
                    (= :default (tool/tool-mouse-down (tool/active-tool @flow/app-db) vk e)))
@@ -80,7 +85,7 @@
   (reset! viewport/pointer-window-pos (page-pos e))
   (flow/dispatch ::on-mouse-move' vk (event-info e) :quiet))
 
-(defn- svg-layer
+(defn svg-layer
   "An SVG in board coordinates over the canvas. Original: beh."
   [vk {:keys [class style]} & children]
   (let [zoom (<sub ::viewport/zoom vk)

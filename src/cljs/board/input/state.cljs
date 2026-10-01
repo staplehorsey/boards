@@ -9,12 +9,12 @@
 (flow/reg-sub ::input-object-id (fn [root _] (:input-object-id root)) [::root])
 (flow/reg-sub ::input-active? (fn [id _] (some? id)) [::input-object-id])
 (flow/reg-sub ::is-input-object-id?
-              (fn [root _ id vk]
+              (fn [root id vk]
                 (and (some? id) (= id (:input-object-id root))
                      (or (nil? vk) (= (:viewport-id vk) (:viewport-id (:viewport-key root))))))
               [::root])
 (flow/reg-sub ::will-set-input-object-id?
-              (fn [{:keys [will-set-input-object-id will-set-viewport-id]} _ id vk]
+              (fn [{:keys [will-set-input-object-id will-set-viewport-id]} id vk]
                 (and (some? id) (= id will-set-input-object-id) (= will-set-viewport-id (:viewport-id vk))))
               [::root])
 

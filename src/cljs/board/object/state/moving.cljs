@@ -7,7 +7,7 @@
 (flow/reg-sub ::moving-object-ids (fn [ids _] ids) [::move/moving-object-ids])
 (flow/reg-sub ::moving-objects? (fn [m _] m) [::move/moving-objects?])
 (flow/reg-sub ::moving-locally? (fn [m _] m) [::move/moving-objects?])
-(flow/reg-sub ::moving-object-id? (fn [ids _ id] (contains? ids id)) [::move/moving-object-ids])
+(flow/reg-sub ::moving-object-id? (fn [ids id] (contains? ids id)) [::move/moving-object-ids])
 
 (defn reset-fast-move
   "Original: wYc.

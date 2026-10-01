@@ -17,7 +17,7 @@
 (flow/reg-sub ::placeholder-object (fn [root _] (:placeholder-object root)) [::root])
 (flow/reg-sub ::placeholder-visible? (fn [root _] (boolean (:placeholder-visible? root))) [::root])
 (flow/reg-sub ::placeholder-dragging? (fn [root _] (boolean (:placeholder-dragging? root))) [::root])
-(flow/reg-sub ::placeholder-object-id? (fn [o _ id] (= id (:item-id o))) [::placeholder-object])
+(flow/reg-sub ::placeholder-object-id? (fn [o id] (= id (:item-id o))) [::placeholder-object])
 
 (defn placeholder-object [db] (get-in db [::root :placeholder-object]))
 

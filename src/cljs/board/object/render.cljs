@@ -86,10 +86,12 @@
         (assoc-in [:data :text-rect] text-rect)
         (update-in [:data :content]
                    (fn [content]
-                     (reduce (fn [content [id lines]]
-                               (let [r {:x tx :y ty :width (layout/text-width lines) :height (* lh (count lines))}]
-                                 (update content id assoc :rect r :text-rect r)))
-                             content laid-out)))
+                     (first
+                      (reduce (fn [[content y] [id lines]]
+                                (let [h (* lh (count lines))
+                                      r {:x tx :y y :width (layout/text-width lines) :height h}]
+                                  [(update content id assoc :rect r :text-rect r) (+ y h)]))
+                              [content ty] laid-out))))
         (assoc-in [:data :gfx]
                   [:g
                    [:rect {:x x :y y :width width :height height :rx 2 :data-fill fill-tok :fill fill}]

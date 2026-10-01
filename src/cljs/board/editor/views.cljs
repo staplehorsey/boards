@@ -1,0 +1,204 @@
+(ns board.editor.views
+  "The text editor over the object being edited: a contenteditable laid over
+  the object's text, in the object layer of the viewport. Typing goes through
+  the editor input events (editor.core.views.input), which save the object;
+  the canvas draws the text, so the editor's own text is transparent and only
+  its caret shows. Original: the fresh editor (VQg, main.js:310348) and the
+  editor view ($W.lkg).
+  TODO(port): the original editor's DOM (block metrics, synthetic cursor,
+  the scale ruler), rich text, the editor keyboard mode."
+  (:require [board.editor.state :as editor]
+            [board.input.state]
+            [board.text.layout :as layout]
+            [board.viewport.state :as viewport]
+            [editor.core.state.focus]
+            [editor.core.state.hover]
+            [editor.core.views.input :as input]
+            [editor.selection.state]
+            [items.state]
+            [red.react :as react]
+            [uni.core :refer [css cx]]
+            [uni.flow :as flow :refer [<sub]]))
+
+(def ^:private interactive-class (str (gensym "interactive")))
+(def ^:private interactive-dom-class (str (gensym "interactive-dom")))
+(def ^:private content-class (str (gensym "content")))
+(def ^:private block-class (str (gensym "block")))
+(def ^:private p-class (str (gensym "p")))
+
+(defn- object-type [object] (get-in object [:data :object-type]))
+
+(defmulti text-style
+  "Font and padding of an object's text box."
+  object-type)
+
+(defmethod text-style :default [_] {:font-size 18 :padding {:top 0 :right 0 :bottom 0 :left 0} :align :left})
+
+(defmethod text-style :simple-note [object]
+  (let [{:keys [height]} (get-in object [:data :rect])
+        text-h (get-in object [:data :text-rect :height] 36)]
+    {:font-size 27 :align :left :padding {:top 15 :right 15 :left 15 :bottom (- height 15 text-h)}}))
+
+(defmethod text-style :shape [object]
+  (let [{:keys [y height]} (get-in object [:data :rect])
+        {ty :y th :height} (get-in object [:data :text-rect])]
+    {:font-size 18 :align :center :padding {:top (- ty y) :right 8 :left 8 :bottom (- (+ y height) ty th)}}))
+
+(defn- px [n] (str n "px"))
+
+(defn- caret-position
+  "[block-id offset] of the DOM caret inside `content`."
+  [^js content]
+  (let [sel (js/window.getSelection)]
+    (when (and sel (pos? (.-rangeCount sel)))
+      (let [node (.-anchorNode sel)
+            el (if (= 3 (.-nodeType node)) (.-parentElement node) node)
+            block (some-> el (.closest "[data-block-id]"))]
+        (when (and block (.contains content block))
+          (let [range (js/document.createRange)]
+            (.selectNodeContents range block)
+            (.setEnd range node (.-anchorOffset sel))
+            [(uuid (.getAttribute block "data-block-id")) (count (.toString range))]))))))
+
+(defn- place-caret!
+  "Puts the DOM caret at `offset` in block `block-id`."
+  [^js content [block-id offset]]
+  (when-let [block (.querySelector content (str "[data-block-id=\"" block-id "\"]"))]
+    (let [walker (js/document.createTreeWalker block js/NodeFilter.SHOW_TEXT)
+          sel (js/window.getSelection)
+          range (js/document.createRange)]
+      (loop [remaining offset]
+        (if-let [node (.nextNode walker)]
+          (let [len (.-length (.-data node))]
+            (if (<= remaining len)
+              (do (.setStart range node remaining) (.collapse range true))
+              (recur (- remaining len))))
+          (do (.selectNodeContents range block) (.collapse range false))))
+      (.removeAllRanges sel)
+      (.addRange sel range))))
+
+(defn- last-position [object]
+  (when-let [[id block] (last (sort-by (comp str :idx val) (get-in object [:data :content])))]
+    [id (count (layout/block-text block))]))
+
+(defn- caret-rect
+  "The board rect of the edited text (scrolled into view while typing)."
+  [object]
+  (get-in object [:data :text-rect]))
+
+(defn- on-before-input [vk object-id content-ref pending-caret ^js e]
+  (let [content (.-current content-ref)
+        ;; Until the last edit is rendered, the DOM caret lags behind it.
+        [block-id offset :as pos] (or @pending-caret (caret-position content))
+        input-type (.-inputType e)]
+    (.preventDefault e)
+    (when pos
+      (case input-type
+        "insertText"
+        (let [text (.-data e)]
+          (flow/dispatch-sync :editor.core.state.hover/set-hover-block-id block-id)
+          (flow/dispatch-sync ::input/insert-replacement-text! vk object-id block-id offset text)
+          (reset! pending-caret [block-id (+ offset (count text))])
+          (flow/dispatch :editor.selection.state/scroll-to-cursor vk
+                         (caret-rect (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id]))))
+
+        "deleteContentBackward"
+        (let [o (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])
+              blocks (vec (sort-by (comp str :idx val) (get-in o [:data :content])))
+              i (first (keep-indexed (fn [i [id _]] (when (= id block-id) i)) blocks))]
+          (flow/dispatch-sync ::input/delete-backward! vk object-id block-id offset)
+          (reset! pending-caret (cond
+                                  (pos? offset) [block-id (dec offset)]
+                                  (and i (pos? i)) (let [[prev-id prev] (nth blocks (dec i))]
+                                                     [prev-id (count (layout/block-text prev))])
+                                  :else pos)))
+
+        ("insertParagraph" "insertLineBreak")
+        (let [new-id (random-uuid)]
+          (flow/dispatch-sync ::input/insert-paragraph! vk object-id block-id offset new-id)
+          (reset! pending-caret [new-id 0]))
+
+        nil))))
+
+(defn- on-key-down [^js e]
+  (if (= "Escape" (.-key e))
+    (flow/dispatch :editor.core.state.focus/clear-focus)
+    ;; Keys belong to the editor, not the board's shortcuts.
+    (.stopPropagation e)))
+
+(defn- blocks-view [object]
+  (for [[id block] (sort-by (comp str :idx val) (get-in object [:data :content]))
+        :let [text (layout/block-text block)]]
+    ^{:key (str id)}
+    [:p {:class (cx block-class p-class) :data-block-id (str id) :style {:padding-left 0}}
+     (if (empty? text) [:br] [:span {:data-nidx (:idx block)} text])]))
+
+(defn- editor*
+  "Original: VQg."
+  [vk object]
+  (let [props {:item-id (:item-id object) :viewport-key vk}
+        content-ref (react/use-ref nil)
+        pending-caret (react/use-ref (atom nil))]
+    (react/use-effect
+     (fn []
+       (flow/dispatch-sync ::editor/initialize props)
+       (when-let [el (.-current content-ref)]
+         (.focus el)
+         (when-let [pos (last-position object)] (place-caret! el pos))
+         (flow/dispatch :editor.core.state.focus/request-focus (:item-id object)))
+       #(flow/dispatch-sync ::editor/teardown props))
+     #js [(str (:item-id object))])
+    ;; Native beforeinput: React's onBeforeInput carries no inputType.
+    (react/use-effect
+     (fn []
+       (when-let [el (.-current content-ref)]
+         (let [h #(on-before-input vk (:item-id object) content-ref (.-current pending-caret) %)]
+           (.addEventListener el "beforeinput" h)
+           #(.removeEventListener el "beforeinput" h))))
+     #js [(str (:item-id object))])
+    (react/use-layout-effect
+     (fn []
+       (when-let [pos @(.-current pending-caret)]
+         (reset! (.-current pending-caret) nil)
+         (some-> (.-current content-ref) (place-caret! pos)))
+       js/undefined)
+     ;; After every render.
+     js/undefined)
+    (let [r (get-in object [:data :rect])
+          {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
+          scale (/ 1 (<sub ::viewport/zoom vk))
+          {:keys [font-size padding align]} (text-style object)
+          lh (layout/line-height font-size)]
+      [:div {:data-wc "fresh-editor"
+             :on-key-down on-key-down
+             :class (css :position :absolute :top 0 :left 0 :cursor :text :transform-origin "0 0" :backface-visibility :hidden)
+             :style {:transform (str "matrix3d(" scale ", 0, 0, 0, 0, " scale ", 0, 0, 0, 0, 1, 0, " x ", " y ", 0, 1)")}}
+       [:div {:class (cx interactive-class (css :position :relative :height "100%"))
+              :data-wc "editor-interactive-content"}
+        [:div {:class (cx interactive-dom-class (css :height "100%"))
+               :data-wc "editor-interactive-content-wrapper"
+               :id (str "interactive-board-" (:item-id object) "-" (:viewport-id vk))
+               :style {:line-height (px lh) :font-style :normal :text-align align :font-size (px font-size)
+                       :font-weight :normal :width (px (:width r)) :font-family layout/font-family
+                       :height (px (:height r))}}
+         [:div {:class (css :height "100%")}
+          [:div {:class (cx content-class (css :outline-style :none :height "100%"))
+                 :ref #(set! (.-current content-ref) %)
+                 :content-editable true
+                 :suppress-content-editable-warning true
+                 :data-slate-editor true
+                 :id (str "content-board-" (:item-id object) "-" (:viewport-id vk))
+                 :spell-check false
+                 :style {:caret-color "oklch(33% 0.029558 248)" :color :transparent :white-space :pre-wrap
+                         :overflow-wrap :break-word
+                         :padding (str (px (:top padding)) " " (px (:right padding)) " " (px (:bottom padding)) " " (px (:left padding)))}}
+           (blocks-view object)]]]]])))
+
+(defn editor
+  "The editor of the object being edited in viewport `vk`, if any."
+  [vk]
+  (when-let [id (<sub :board.input.state/input-object-id)]
+    (when (<sub :board.input.state/is-input-object-id? id vk)
+      (when-let [object (<sub :items.state/item id)]
+        (when-not (:deleted object)
+          ^{:key (str id)} [:f> editor* vk object])))))
