@@ -54,3 +54,40 @@
     (Path. (.-kind p) (mapv #(translate-segment % dx dy) (.-segments p)) (.-closed? p) nil)))
 
 (defn path? [x] (instance? Path x))
+
+(defn- segment-parts
+  "[point handle-in handle-out] of a segment (a bare point has no handles)."
+  [seg]
+  (if (number? (first seg)) [seg [0 0] [0 0]] [(nth seg 0) (nth seg 1 [0 0]) (nth seg 2 [0 0])]))
+
+(defn path-data
+  "SVG path data of `p` with numbers rounded to `precision` decimals, as
+  paper.js's getPathData writes it (relative commands)."
+  [^Path p precision]
+  (if (= "CompoundPath" (.-kind p))
+    (apply str (map #(path-data % precision) (.-children p)))
+    (let [m (js/Math.pow 10 precision)
+          num #(str (/ (js/Math.round (* % m)) m))
+          pair #(str (num %1) "," (num %2))
+          parts (array)
+          state (volatile! nil)
+          add! (fn [seg skip-line?]
+                 (let [[[x y] [ix iy] [ox oy]] (segment-parts seg)]
+                   (if-let [{:keys [px py hx hy]} @state]
+                     (let [inx (+ x ix) iny (+ y iy)]
+                       (if (and (= inx x) (= iny y) (= hx px) (= hy py))
+                         (when-not skip-line?
+                           (let [dx (- x px) dy (- y py)]
+                             (.push parts (cond (zero? dx) (str "v" (num dy))
+                                                (zero? dy) (str "h" (num dx))
+                                                :else (str "l" (pair dx dy))))))
+                         (.push parts (str "c" (pair (- hx px) (- hy py)) " " (pair (- inx px) (- iny py))
+                                           " " (pair (- x px) (- y py))))))
+                     (.push parts (str "M" (pair x y))))
+                   (vreset! state {:px x :py y :hx (+ x ox) :hy (+ y oy)})))
+          segs (.-segments p)]
+      (doseq [s segs] (add! s false))
+      (when (and (.-closed? p) (seq segs))
+        (add! (first segs) true)
+        (.push parts "z"))
+      (.join parts ""))))

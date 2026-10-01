@@ -17,7 +17,7 @@ Status: **ported** (scenario passes ≥ 90%), **partial**, **not started**.
 |---|---|---|---|
 | Select / Pan | esc / space | 04, 05 | ported (selection, marquee, space/middle-button pan) |
 | Diagram shapes (rect, ellipse, diamond… via `v2f`) | s | 09, 10, 15 | partial (rect only; the shape picker isn't ported) |
-| Sticky note | n | 04 | ported (colors, placement, text) |
+| Sticky note | n | 04, 18 | ported (colors, placement with its size label, text) |
 | Mind map | m | 13 | partial (roots; no child nodes) |
 | Connector (elbow / straight) | c | 09, 16 | partial (elbow; no straight, waypoints or labels) |
 | Text | t | 12 | ported (single-line typing; no rich text) |
@@ -64,10 +64,12 @@ Observed in the reference with `parity/explore.mjs`:
 | Mode shortcuts q / w / shift-c switch the toolbar mode | kb-mode/board | 18 | ported (diagram, wireframe and card toolbars; their tools don't place objects yet) |
 | Tool shortcuts (n, t, c, m, h, ., /, s, r, x) select tools | kb-mode/board, kb-mode/flowchart-tool | 18 | ported |
 | Context bar on selection: text, shape type, color, fill style, border, opacity, links, rotate, duplicate, comment, more | board.contextbar.* | 05, 09–16, 19–21 | partial (bars for text being edited (`:subopt-text`: finish editing, text size, format, block types, link/mention, alignment), for sticky, shape, text, connector, section and mind map; text size, color, fill/outline/dash, transparent, alignment, author, endpoints, elbow, clip and layout change objects; marks, block types, links, mentions, comments, menus and pickers don't act yet) |
-| Copy / paste / duplicate, including images and between boards | board.clipboard.* | — | not started |
+| defmod-d duplicates the selection 24px down and right and selects the copies | board.clipboard.state/duplicate-selected-objects | 24 | ported (no connector re-attaching, repeated-step memory or frames/groups taking the copies) |
+| Copy / paste, including images and between boards | board.clipboard.* | — | not started |
 | Drag a tool from the toolbar onto the board | board.movable.views.add | — | not started |
 | Resize and rotate handles; aspect-locked shapes | board.resize.state | — | not started |
 | Multi-select (shift-click, drag marquee) and the selection outline | board.selection.* | 05, 17 | ported (no resize handles) |
+| The object under the pointer gets a hover outline (not when selected, edited, or with the freehand tool) | board.hover.views (RMg, OMg) | 09, 14, 16, 23 | ported (not inside groups) |
 | Hover highlights of a would-be parent while moving objects | board.object.state.moving/move-highlight-parent-ids | — | not started |
 | Presentation mode, time machine, comments, reactions, voting, timer | board.present.*, board.history.*, common.comment.* | — | out of scope for now (see §5 of REIMPLEMENTATION.md) |
 

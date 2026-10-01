@@ -1,8 +1,12 @@
 (ns board.hover.state
   "The object under the pointer. Original: board.hover.state
   (main.js:214789-214820, 446425-446580)."
-  (:require [board.object.state.transient :as transient]
+  (:require [board.input.state]
+            [board.object.state.transient :as transient]
+            [board.selection.state]
+            [board.state.access]
             [board.tool.state]
+            [items.state]
             [board.viewport.state :as viewport]
             [geom.rect :as rect]
             [uni.core.vindex :as vindex]
@@ -52,3 +56,17 @@
   [db vk window-pos]
   (when-not (:no-object-select? (flow/sub db :board.tool.state/active-pri-tool))
     (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk window-pos) not-group?)))
+
+(flow/reg-sub ::hover-outline-visible?
+              ;; Original: m2c.
+              ;; TODO(port): presenting, resizing, and objects outside the active group.
+              (fn [{:keys [readwrite? selected? text-editing? selection-rect-active? tool object]} _vk _id]
+                (boolean (and readwrite? object (not (:deleted object)) (not selection-rect-active?)
+                              (not selected?) (not text-editing?) (not= :freehand (:type tool)))))
+              (fn [vk id]
+                {:readwrite? [:board.state.access/readwrite? vk]
+                 :selected? [:board.selection.state/selected-object-id? vk id]
+                 :text-editing? [:board.input.state/is-input-object-id? id vk]
+                 :selection-rect-active? [:board.selection.state/selection-rect-active? vk]
+                 :tool [:board.tool.state/active-pri-tool]
+                 :object [:items.state/item id]}))

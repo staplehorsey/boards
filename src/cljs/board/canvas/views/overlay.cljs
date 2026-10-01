@@ -8,6 +8,7 @@
             [board.canvas.pointer.views :as pointer]
             [board.canvas.state.overlay :as overlay]
             [board.history.state]
+            [board.hover.views :as hover-views]
             [board.placeholder.state]
             [board.placeholder.views :as placeholder-views]
             [board.input.state]
@@ -103,15 +104,16 @@
 (defn- layers
   "Original: aeh.
   TODO(port): connector overlays (ech), movement
-  overlays (WOf), hover outlines (RMg), videos (Ydh), guides (gbh, ibh),
+  overlays (WOf), videos (Ydh), guides (gbh, ibh),
   image cropping (Hbh), the debug overlay (Iah), presentation highlights
   (Ach), deleted attachments (p$g) and the eraser (Vah)."
   [vk]
   (let [history? (<sub :board.history.state/history-mode? (:pane-id vk))]
     [:<>
      ^{:key "placeholder"} [placeholder-views/placeholder-chrome vk]
-     ;; Stands in for the hover and connector layers.
-     ^{:key "hover"} [:g]
+     ;; Stands in for the connector layers (ech).
+     ^{:key "connectors"} [:g]
+     ^{:key "hover"} [hover-views/hover-layer vk]
      (when-not history?
        ^{:key "selection"}
        [:g {:class (when (<sub :board.viewport.pan.state/pan-mode? vk) [(css "& *" {:pointer-events :none})])}

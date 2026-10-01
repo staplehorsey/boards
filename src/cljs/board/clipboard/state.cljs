@@ -1,0 +1,51 @@
+(ns board.clipboard.state
+  "Copying objects within a board. Original: board.clipboard.state
+  (duplicate-selected-objects ymf, paste-objects Vlf/Slf; main.js:270458-270850).
+  TODO(port): the system clipboard (copy, cut, paste, paste-as), pasting
+  between boards and from outside, theme color remapping, attachment
+  limits, frames and groups taking the copies (target-parent-id), placing
+  copies that would land out of view (g6f), the duplication step of a
+  repeated duplicate (duplication-prev-bounds), connectors re-attaching to
+  copied objects."
+  (:require [board.object.state.add :as object-add]
+            [board.selection.state :as selection]
+            [board.undo.state :as undo]
+            [uni.flow :as flow]))
+
+(def ^:private duplicate-step
+  "How far a copy lands from its object. Original: Rlf."
+  {:x 24 :y 24})
+
+(defn- copy-object
+  "`object` with a new id, its blocks with new ids, moved by `delta`."
+  [object ids delta]
+  (-> object
+      (assoc :item-id (ids (:item-id object)))
+      (dissoc :created :deleted)
+      (update-in [:data :rect] #(-> % (update :x + (:x delta)) (update :y + (:y delta))))
+      (cond-> (get-in object [:data :parent-object-id])
+        (update-in [:data :parent-object-id] #(get ids % %)))
+      (update-in [:data :content] #(some->> % (into {} (map (fn [[_ b]] [(random-uuid) b])))))))
+
+(defn- copyable-objects
+  "The selected objects that can be copied. Original: copyable-objects (wlf)."
+  [db vk]
+  (filter #(and % (not (:deleted %)) (get-in % [:data :rect]))
+          (flow/sub db ::selection/selected-objects vk)))
+
+(defn duplicate-selected-objects
+  "Copies the selected objects a step down and right, and selects the
+  copies. Original: ymf."
+  [db vk]
+  (let [objects (copyable-objects db vk)]
+    (if (seq objects)
+      (let [ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
+            copies (map #(copy-object % ids duplicate-step) objects)
+            db (reduce object-add/add-object (selection/unselect-objects db vk) copies)]
+        ;; Undo goes back to the objects selected before.
+        ;; TODO(port): scrolling the copies into view (E0c).
+        (-> (selection/set-selected-object-ids db vk (set (vals ids)))
+            (undo/reg-checkpoint :operation :undo/duplicate :selected-object-ids (set (keys ids)))))
+      db)))
+
+(flow/reg-event ::duplicate-selected-objects duplicate-selected-objects)

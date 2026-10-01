@@ -21,6 +21,7 @@
             [board.icon.state]
             [board.mindmap.state]
             [board.simple-note.state :as simple-note]
+            [board.clipboard.state]
             [board.state.access]
             [board.text.object.state]
             [board.tool.state]
@@ -70,7 +71,6 @@
 
 ;; TODO(port): shortcuts whose handlers aren't ported yet: shift-/ (shortcut
 ;; help), i (import image), defmod-alt-m (comment), defmod-shift-g (ungroup),
-;; defmod-shift-d (default style), enter and defmod-r (edit object),
 ;; defmod-shift-arrows (resize, sTg), defmod-p (print), shift-ctrl-c (capture
 ;; frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
@@ -137,6 +137,12 @@
   (when-let [object (flow/sub @flow/app-db :board.selection.state/single-selected-object viewport-key)]
     (on-enter-object object viewport-key)))
 
+(defn- duplicate
+  "Original: the defmod-d binding (ymf)."
+  [{:keys [viewport-key]} _e]
+  (flow/dispatch :board.clipboard.state/duplicate-selected-objects viewport-key)
+  true)
+
 (defn- save-default-style
   "Original: the defmod-shift-d binding (Q0d)."
   [{:keys [viewport-key]} _e]
@@ -172,6 +178,7 @@
     {:shortcut "defmod-z" :title "Undo" :when :kb-pred/readwrite :handler [:board.undo.state/undo]}
     {:shortcut "defmod-shift-z" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
     {:shortcut "defmod-y" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
+    {:shortcut "defmod-d" :title "Duplicate object" :when :kb-pred/readwrite :handler duplicate}
     {:shortcut "defmod-shift-d" :title "Save default style" :when :kb-pred/readwrite
      :handler save-default-style}
     {:shortcut "alt-]" :title "Bring to front" :when :kb-pred/readwrite :handler (reorder :top)}
