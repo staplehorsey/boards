@@ -6,11 +6,13 @@
             [board.canvas.views.overlay :as overlay]
             [board.comment.views :as comment-views]
             [board.contextbar.api]
+            [board.contextbar.views :as contextbar]
             [board.editor.views :as editor-views]
             [board.history.state]
             [board.toolbar.api :as toolbar-api]
             [board.toolbar.views :as toolbar]
             [board.viewport.state :as viewport]
+            [items.model]
             [red.react :as react]
             [theme.state.token :as token]
             [uni.core :refer [css cx]]
@@ -34,6 +36,28 @@
                (canvas/surface-attrs vk))
    [editor-views/editor vk]])
 
+(defonce ^{:doc "The hidden image input, for tools that pick an image. Original: ORg."} image-input (atom nil))
+
+;; TODO(port): adding the picked images and files (QRg,
+;; :board.attachment.state/add-file and add-files).
+(defn- image-input-el
+  "Original: RRg."
+  []
+  [:input {:type "file" :accept ".jpg, .jpeg, .png, .gif, .svg, .webp, .avif"
+           :ref #(reset! image-input %)
+           :class (css :display :none)}])
+
+(defn- upload-form
+  "A hidden file input, opened by id. Original: yRg / EKh."
+  [vk kind]
+  [:form {:enc-type "multipart/form-data"
+          :class (css :position :absolute :clip "rect(0, 0, 0, 0)")
+          :on-submit #(.preventDefault %)}
+   [:input {:id (str "upload-" (name kind) "-" (items.model/short-id (:file-id vk)))
+            :type "file" :multiple true
+            :accept (when (= kind :image) ".jpg, .jpeg, .png, .gif, .svg, .webp, .avif")
+            :on-change #(.reset (.. % -target -form))}]])
+
 (defn viewport
   [{:keys [file-id] :as vk}]
   ;; TODO(port): history mode (:board.history.state/history-mode? pane-id),
@@ -56,9 +80,13 @@
         (when-not (<sub :board.history.state/history-mode? (:pane-id vk))
           [comment-views/comments-overlay vk])])
      ^{:key "ab"} [actionbar/actionbar vk]
-     ;; TODO(port): the hidden image input (RRg) and upload forms (yRg) after the toolbar.
+     (when (<sub :board.contextbar.api/show-contextbar? vk)
+       ^{:key "cb"} [contextbar/contextbar vk])
      (when (<sub ::toolbar-api/show-toolbar? vk)
        ^{:key "tb"} [toolbar/toolbar vk])
-     ;; TODO(port): yff (zoom), oAh, Jbh, gch, f0h (context bar), X_h,
-     ;; vRh, F2h, RRg/yRg (toolbar inputs), j6h (tour), $ch (presenting), Q0h.
+     ^{:key "ii"} [image-input-el]
+     ^{:key "uf"} [upload-form vk :file]
+     ^{:key "ui"} [upload-form vk :image]
+     ;; TODO(port): yff (zoom), oAh, Jbh, gch, X_h,
+     ;; vRh, F2h, j6h (tour), $ch (presenting), Q0h.
      ]))

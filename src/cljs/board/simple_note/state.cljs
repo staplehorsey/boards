@@ -1,6 +1,7 @@
 (ns board.simple-note.state
   "The sticky note tool. Original: $5 (main.js:461599-461621)."
   (:require [account.state.user]
+            [board.contextbar.state.frame :as frame]
             [board.movable.state.add :as add]
             [board.tool.state :as tool]
             [uni.flow :as flow]))
@@ -44,3 +45,7 @@
    :hitboxes nil
    :ref-item-deps nil})
 
+
+;; Original: YUm :simple-note via :board.simple-note.state/show-quickadd?.
+;; TODO(port): hidden while voting is in progress (:board.voting.*).
+(defmethod frame/quickadd-visible? :simple-note [_ _] true)

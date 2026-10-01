@@ -25,6 +25,11 @@
 (defonce symbols (r/atom {}))
 ;; {document #{url}}: sheets injected per document.
 (defonce ^:private injected (r/atom {}))
+;; {document {url {:at ms :text text-or-nil}}}: sheets requested but not yet
+;; injected, with their text once fetched.
+(defonce ^:private pending (atom {}))
+
+(def ^:private url-sizes (into {} (map (fn [[size url]] [url size])) sprite-urls))
 
 (defn- dom-id [doc symbol url]
   (str (name symbol) "-" (get-in @requested [doc url])))
@@ -45,22 +50,41 @@
     (.appendChild (.-body doc) sheet)
     (swap! injected update doc (fnil conj #{}) url)))
 
+(defn- next-sheet
+  "The pending sheet to inject next: among those requested within 100ms of
+  the earliest one, the smallest."
+  [waiting]
+  (when (seq waiting)
+    (let [t0 (apply min (map (comp :at val) waiting))]
+      (->> waiting (filter #(< (- (:at (val %)) t0) 100)) (sort-by (comp url-sizes key)) first))))
+
+(defn- flush-pending!
+  "Injects fetched sheets in request order. The original appends each sheet
+  when its fetch finishes; sheets requested together finish smallest first,
+  so this keeps the DOM order deterministic and the same as the original's."
+  [doc]
+  (loop []
+    (let [[url {:keys [text]}] (next-sheet (get @pending doc))]
+      (when (some? text)
+        (swap! pending update doc dissoc url)
+        (try (inject! url doc text)
+             (catch :default e (js/console.error "Failed to parse symbol SVG" e)))
+        (recur)))))
+
 (defn- load-sheet!
-  "Requests `url` for `doc` once (retrying parse failures a few times)."
+  "Requests `url` for `doc` once."
   [url doc]
   (when-not (get-in @requested [doc url])
     (swap! requested assoc-in [doc url] (str (gensym "svg-symbol")))
-    (letfn [(attempt [retries]
-              (-> (js/fetch url)
-                  (.then (fn [^js res] (if (.-ok res) (.text res) (throw (ex-info "Unable to load svg symbol spritesheet" {:url url :status (.-status res)})))))
-                  (.then (fn [text]
-                           (try (inject! url doc text)
-                                (catch :default e
-                                  (if (pos? retries)
-                                    (do (js/console.info "Spritesheet injection failed, retrying:" url) (attempt (dec retries)))
-                                    (js/console.error "Failed to parse symbol SVG" e))))))
-                  (.catch (fn [e] (swap! requested update doc dissoc url) (js/console.error e)))))]
-      (attempt 3))))
+    (swap! pending assoc-in [doc url] {:at (js/Date.now)})
+    (-> (js/fetch url)
+        (.then (fn [^js res] (if (.-ok res) (.text res) (throw (ex-info "Unable to load svg symbol spritesheet" {:url url :status (.-status res)})))))
+        (.then (fn [text] (swap! pending assoc-in [doc url :text] text) (flush-pending! doc)))
+        (.catch (fn [e]
+                  (swap! requested update doc dissoc url)
+                  (swap! pending update doc dissoc url)
+                  (flush-pending! doc)
+                  (js/console.error e))))))
 
 (defn- size-of [symbol] (get-in @symbols [(:url symbol) (:symbol symbol)]))
 
