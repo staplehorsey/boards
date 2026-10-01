@@ -56,6 +56,9 @@
 (defn- on-mouse-down
   "Original: feh."
   [controller vk ^js e]
+  ;; Events queued before the press (e.g. picking a tool on the toolbar) have
+  ;; run in the original by now; our queue may lag behind under load.
+  (flow/flush!)
   (flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)
   (flow/dispatch :board.object.state.moving/reset-fast-move)
   (let [db @flow/app-db]

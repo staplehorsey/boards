@@ -50,22 +50,29 @@
 
 (defn undo
   "Reverts the last checkpoint (with :redo? the last undone one) and keeps it
-  for the other direction. Original: tO/zdd."
+  for the other direction. Original: tO/zdd.
+  The selection is cleared, the inverse checkpoint records that (empty)
+  selection, and then the checkpoint's own selection is restored (ydd)
+  without objects that are still deleted. The original removes an object
+  whose creation is undone, where this port marks it deleted; such ids count
+  as missing rather than deleted, so they stay selected as in the original.
+  TODO(port): :input-undo? (text editor undo) keeps the selection."
   [db & {:keys [redo?]}]
   (let [board-id (select/item-id db)
         stack (get-in db (path board-id redo?))]
     (if-let [{:keys [changes selected-object-ids] :as checkpoint} (peek stack)]
-      (let [before-selection (when-let [vk (focused-vk db)] (selection/selected-object-ids db vk))
-            db (binding [track/*tracking?* false]
+      (let [db (binding [track/*tracking?* false]
                  (reduce (fn [db c] (restore db c (:revert c))) db (rseq changes)))
+            vk (focused-vk db)
+            db (cond-> db vk (selection/unselect-objects vk))
             inverse (assoc checkpoint
                            :changes (mapv (fn [c] (assoc c :apply (:revert c) :revert (:apply c))) changes)
-                           :selected-object-ids before-selection)
-            vk (focused-vk db)]
+                           :selected-object-ids (when vk (selection/selected-object-ids db vk)))
+            removed (set (keep #(when (nil? (:revert %)) (:item-id %)) changes))
+            deleted? #(and (not (removed %)) (get-in db [:items board-id :woc :items % :deleted]))]
         (cond-> (-> (assoc-in db (path board-id redo?) (pop stack))
                     (update-in (path board-id (not redo?)) (fnil conj []) inverse))
-          vk (selection/set-selected-object-ids vk (filter #(not (get-in db [:items board-id :woc :items % :deleted]))
-                                                          selected-object-ids))))
+          vk (selection/set-selected-object-ids vk (remove deleted? selected-object-ids))))
       db)))
 
 (flow/reg-event ::undo undo)

@@ -28,7 +28,9 @@
 (flow/reg-sub ::selected-objects
               (fn [{:keys [ids objects items]} _]
                 ;; The object as drawn (the render copy), or its stored item.
-                (into [] (keep #(or (get objects %) (get items %))) ids))
+                ;; An undone creation stays selected (see board.undo.state/undo)
+                ;; but is not drawn.
+                (into [] (comp (keep #(or (get objects %) (get items %))) (remove :deleted)) ids))
               (fn [{:keys [file-id] :as vk}]
                 {:ids [::selected-object-ids vk]
                  :objects [::transient/board-objects file-id]
