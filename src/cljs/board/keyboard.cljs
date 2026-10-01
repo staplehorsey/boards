@@ -8,6 +8,7 @@
             [board.grid.state]
             [board.input.state]
             [board.object.model :as object-model]
+            [board.object.state.create]
             [board.object.state.move]
             [board.object.state.moving]
             [board.selection.state]
@@ -135,6 +136,12 @@
   (when-let [object (flow/sub @flow/app-db :board.selection.state/single-selected-object viewport-key)]
     (on-enter-object object viewport-key)))
 
+(defn- save-default-style
+  "Original: the defmod-shift-d binding (Q0d)."
+  [{:keys [viewport-key]} _e]
+  (flow/dispatch :board.object.state.create/save-default-style-for-selected-objects viewport-key)
+  true)
+
 (defn- reorder [direction]
   (fn [{:keys [viewport-key]} _e]
     (flow/dispatch :board.selection.state/reorder-selected-objects viewport-key direction)
@@ -164,6 +171,8 @@
     {:shortcut "defmod-z" :title "Undo" :when :kb-pred/readwrite :handler [:board.undo.state/undo]}
     {:shortcut "defmod-shift-z" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
     {:shortcut "defmod-y" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
+    {:shortcut "defmod-shift-d" :title "Save default style" :when :kb-pred/readwrite
+     :handler save-default-style}
     {:shortcut "alt-]" :title "Bring to front" :when :kb-pred/readwrite :handler (reorder :top)}
     {:shortcut "alt-[" :title "Send to back" :when :kb-pred/readwrite :handler (reorder :bottom)}
     {:shortcut "defmod-alt-]" :title "Bring forward" :when :kb-pred/readwrite :handler (reorder :up)}

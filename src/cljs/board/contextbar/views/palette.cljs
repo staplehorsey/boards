@@ -8,7 +8,9 @@
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.input.state]
+            [board.object.render :as render]
             [board.object.state.upd :as upd]
+            [board.placeholder.state :as placeholder]
             [board.selection.views.multiselect :as multiselect]
             [board.undo.state :as undo]
             [board.simple-note.state]
@@ -30,11 +32,21 @@
 ;; ---------------------------------------------------------------------------
 ;; Object updates
 
+(defn- rendered
+  "(f object & args), re-rendered so its graphics follow the change (the
+  original's update-object re-renders, BMc)."
+  [f ctx]
+  (fn [object & args] (render/render-object (apply f object args) ctx)))
+
 (defn update-objects!
   "Applies (f object & args) to each of `ids`, then adds an undo checkpoint.
   Original: A5."
   [ids operation f & args]
-  (doseq [id ids] (apply flow/dispatch ::upd/update-object-f id f args))
+  (let [db @flow/app-db]
+    (doseq [id ids
+            :let [board-id (:parent-id (items.state/get-item db id))
+                  ctx (placeholder/render-context db board-id)]]
+      (apply flow/dispatch ::upd/update-object-f id (rendered f ctx) args)))
   (flow/dispatch ::undo/reg-checkpoint :operation operation))
 
 (defn- set-autosize-text [o autosize?] (assoc-in o [:data :style :autosize-text?] autosize?))

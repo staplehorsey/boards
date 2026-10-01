@@ -55,7 +55,7 @@ Observed in the reference with `parity/explore.mjs`:
 | Enter / defmod-r edits the selected object's text, all of it selected; typing replaces it | kb-mode/board (rVg/pVg) | 19 | ported (not groups, stacks or tables) |
 | defmod-a selects all objects | kb-mode/board | 17 | ported |
 | defmod-shift-g ungroups; grouping from the context bar | board.group.state.upd | — | not started |
-| defmod-shift-d saves the selection's style as the default for new objects | board.object.state.default-style | — | not started |
+| defmod-shift-d saves the selection's style as the default for new objects; new objects take it | board.object.state.create, board.object.model.default-style | 20 | ported (marks aren't applied to new text yet) |
 | defmod-shift-arrows resize the selection | kb-mode/board | — | not started |
 | alt-arrows on a shape add a connected shape in that direction | kb-mode/flowchart | — | not started |
 | alt-arrows on a sticky add a sticky in that direction | kb-mode/simple-note | — | not started |
@@ -63,7 +63,7 @@ Observed in the reference with `parity/explore.mjs`:
 | shift-alt-v / shift-alt-h reorient a mind map (top-down / left-right) | kb-mode/board | — | not started |
 | Mode shortcuts q / w / shift-c switch the toolbar mode | kb-mode/board | 18 | ported (diagram, wireframe and card toolbars; their tools don't place objects yet) |
 | Tool shortcuts (n, t, c, m, h, ., /, s, r, x) select tools | kb-mode/board, kb-mode/flowchart-tool | 18 | ported |
-| Context bar on selection: text, shape type, color, fill style, border, opacity, links, rotate, duplicate, comment, more | board.contextbar.* | 05, 09–16 | partial (bars for sticky, shape, text, connector, section and mind map; text size, color, fill/outline/dash, transparent, alignment, author, endpoints, elbow, clip and layout change objects; marks, block types, links, mentions, comments, menus and pickers don't act yet) |
+| Context bar on selection: text, shape type, color, fill style, border, opacity, links, rotate, duplicate, comment, more | board.contextbar.* | 05, 09–16, 20 | partial (the bar shown while editing text, `:subopt-text`, isn't ported; bars for sticky, shape, text, connector, section and mind map; text size, color, fill/outline/dash, transparent, alignment, author, endpoints, elbow, clip and layout change objects; marks, block types, links, mentions, comments, menus and pickers don't act yet) |
 | Copy / paste / duplicate, including images and between boards | board.clipboard.* | — | not started |
 | Drag a tool from the toolbar onto the board | board.movable.views.add | — | not started |
 | Resize and rotate handles; aspect-locked shapes | board.resize.state | — | not started |

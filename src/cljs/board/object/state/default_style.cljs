@@ -1,6 +1,7 @@
 (ns board.object.state.default-style
   "Default object styles of a board. Original: L0d/M0d (main.js:232252-232260)."
-  (:require [items.state]
+  (:require [board.object.model.default-style :as model]
+            [items.state]
             [items.state.ops :as ops]
             [uni.flow :as flow]))
 
@@ -12,11 +13,7 @@
 
 (flow/reg-event ::copy-default-style-to-woc copy-default-style-to-woc)
 
-(defmulti style-key
-  "Which saved default style an object's style updates. Original: PU."
-  (fn [object] (get-in object [:data :object-type])))
-(defmethod style-key :default [object] (get-in object [:data :object-type]))
-(defmethod style-key :freehand [object] [:freehand (get-in object [:data :style :type])])
+(def style-key "Original: PU." model/style-key)
 
 (defn save-default-style
   "Saves the style of `objects` as the board's default for their kind.
@@ -26,7 +23,19 @@
   (let [board-id (:parent-id (first objects))]
     (if (and board-id (flow/sub db :items.state/item board-id))
       (-> (ops/update-item db board-id update-in [:data :default-style] merge
-                           (into {} (for [o objects]
-                                      [(style-key o) {:rect (get-in o [:data :rect]) :style (get-in o [:data :style])}])))
+                           (into {} (for [o objects] [(model/style-key o) (model/default-style-data o)])))
           (copy-default-style-to-woc {:file-id board-id}))
       db)))
+
+(flow/reg-sub ::get-saved-default-style
+              ;; Original: N0d.
+              (fn [db object file-id]
+                (model/saved-style (get-in db [:items file-id :woc :default-style]) object)))
+
+(defn with-default-style
+  "`object` styled like its kind's saved default, if any. Original: R0d
+  (without :skip-styling?)."
+  [db object]
+  (if-let [saved (flow/sub db ::get-saved-default-style object (:parent-id object))]
+    (model/apply-default-style object saved)
+    object))

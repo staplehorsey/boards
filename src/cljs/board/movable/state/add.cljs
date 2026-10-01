@@ -5,6 +5,7 @@
   (:require [account.state.user]
             [board.grid.state :as grid]
             [board.guides.model :as guides]
+            [board.object.state.default-style :as default-style]
             [board.object.state.transient :as transient]
             [board.placeholder.state :as placeholder]
             [board.tool.state :as tool]
@@ -90,7 +91,7 @@
   "Original: Y1d/VU."
   [db tool board-id]
   (when-let [data (new-object-data tool db)]
-    {:item-id (random-uuid) :parent-id board-id :item-type :object :data data}))
+    (default-style/with-default-style db {:item-id (random-uuid) :parent-id board-id :item-type :object :data data})))
 
 (defn select-placement-tool
   "Makes `tool-key` the active tool, with a placeholder of its new object.

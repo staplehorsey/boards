@@ -12,6 +12,7 @@
             [board.guides.model :as guides]
             [board.hover.state :as hover]
             [board.input.state :as input]
+            [board.object.state.default-style :as default-style]
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
             [board.selection.state :as selection]
@@ -68,7 +69,7 @@
                                      :from-object-type (get-in from [:object :data :object-type]))
                (:object to) (assoc :to-id (:item-id (:object to)) :to-rel (:rel to)
                                    :to-object-type (get-in to [:object :data :object-type])))]
-    (model/route {:item-id id :parent-id file-id :item-type :object :data data}
+    (model/route (default-style/with-default-style db {:item-id id :parent-id file-id :item-type :object :data data})
                  (get-in from [:object :data :rect]) (get-in to [:object :data :rect])
                  (flow/sub db :theme.state/theme file-id))))
 
