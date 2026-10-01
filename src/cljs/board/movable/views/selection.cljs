@@ -120,7 +120,8 @@
 
 (defn handles
   "Edge strips and corner handles around `sel-rect`. Original: eOf.
-  TODO(port): the size label on hover or while resizing (XNf), double-click
+  TODO(port): the size label on hover or while resizing (XNf, ported as
+  board.placeholder.views/size-info but not shown here yet), double-click
   on a handle to autosize text (da), hidden handles."
   [{:keys [viewport-key sel-rect width? height? no-edges? lock-aspect? offset-handles?]}]
   (let [zoom (<sub ::viewport/zoom viewport-key)

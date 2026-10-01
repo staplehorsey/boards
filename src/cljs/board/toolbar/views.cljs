@@ -548,7 +548,8 @@
 
 ;; Tools with their own toolbar replace the mode's toolbar while active.
 ;; TODO(port): their content: the shape picker (shapes by category), the
-;; freehand toolbar (pen, marker, lasso, eraser, colors) and section frames.
+;; freehand toolbar (pen, marker, lasso, eraser, colors) and the wireframe
+;; frame picker (Nki).
 (defmethod toolbar-content* [:tool :shape] [_ _ _]
   [:<> [unselect-tool-button] [scroll-column {}]])
 

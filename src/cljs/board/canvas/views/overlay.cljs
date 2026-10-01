@@ -39,7 +39,8 @@
 
 (defn on-mouse-move'
   "Original: jeh.
-  TODO(port): hover state (save-mouse-enter-context, ieh) for hover outlines."
+  TODO(port): the mouse-enter context (save-mouse-enter-context, ieh); hover
+  outlines read the pointer position instead."
   [db vk info]
   (if (= (:viewport-id vk) (get-in db [:board.viewport.pan.state/root :start-pan :viewport-id]))
     db

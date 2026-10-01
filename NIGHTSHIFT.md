@@ -215,10 +215,33 @@ finishes), which drops one checkpoint's dom score to about 80% now and then; `re
 (500ms debounce) can land one checkpoint early or late; navbar link clicks trace `red.router/replace` in the
 reference (its local adapter routes them) where we trace `go`.
 
+### Third session (editing bar onward)
+
+Linux totals: 98.0-98.1% across the 23 earlier scenarios (run-to-run noise is about ±0.2); 97.7% across 27
+with four new scenarios (24 duplicate, 25 keyboard resize, 27 resize handles, and 26, which records the
+unported mind map child nodes at about 92%).
+
+- The context bar while editing text (`:subopt-text`), keyed by context so it remounts as the original's does.
+- Editor events follow their sources in the original: emoji requests come from building an object's editor
+  context (`board.editor.state/editor-context`, read by the board's text commands `k7h` through
+  `items.views.cmd` → `file.views.cmd` → the board's commands, and by undo checkpoints `qR` through
+  `board.undo.state/commit-hooks`); only object types with the full plugin list (`plugins`, NU) request them
+  and clear focus on escape; spellcheck is debounced after edits and dropped at teardown; the page's first
+  editor checks before marking.
+- The canvas keeps the select cursor while editing; the section tool keeps the mode toolbar; text objects
+  re-send the bar's rects and re-measure as they grow; the bar's tracker re-sends only when the original's
+  does (zoom/mode, collision rects, the edited object).
+- Placement: the sticky shortcut shows the placeholder under the pointer, the placeholder canvas facet
+  (`GYh`) draws it, its size label (`XNf`/`WNf`) shows, and placement tools turn interactive objects off
+  (`R1f`).
+- Hover outlines (`RMg`/`OMg`/`R5`, with `geom.paper/path-data` writing paths as paper.js does), duplicate
+  (defmod-d), keyboard resize (defmod-shift-arrows) and resizing by dragging the selection handles.
+- Freehand used colors (`init-used-colors`), alt-arrow stickies dispatch `add-new-note`.
+
 ### Remaining TODO(port) markers (triaged)
 
-About 290 `TODO(port)` comments remain (the second session added about 40, mostly the folder page's
-unported actions and the parts of the new behaviors noted below). They mark scope that isn't ported, not known bugs. By area:
+About 300 `TODO(port)` comments remain (the second session added about 40, mostly the folder page's
+unported actions; the third about 15, for the parts of the new behaviors noted below). They mark scope that isn't ported, not known bugs. By area:
 
 - Editor and text: the rich text engine (`editor.*`: marks, lists, IME, paste, block metrics, synthetic
   cursor, spellcheck, plugins, emoji data; the lifecycle events are emitted), text marks and block tags from the context bar, word breaking and hard line breaks in
@@ -227,10 +250,11 @@ unported actions and the parts of the new behaviors noted below). They mark scop
   mind map children, frame labels and frame types, wireframe elements, task cards and stacks, icons, emoji,
   ref icons, vote bubbles, shadows, the icon index and partitions (`icon.state`; requests are ported), avatar
   images.
-- Interaction: resize and rotate handles, alt-drag duplicate, drag-and-drop (toolbar tools, navbar items, files),
-  the board context menu, hover outlines, hitboxes, the spatial index (R-tree), groups and indirect selection.
-- Not yet: the context bar shown while editing text (`:subopt-text`), resize (handles and defmod-shift-arrows,
-  `board.resize.*`), dragging a connector out of a quick-add arrow, growing a section on quick-add, groups.
+- Interaction: rotation, aspect-locked and modifier resizing, alt-drag duplicate, copy and paste, drag-and-drop (toolbar tools, navbar items, files),
+  the board context menu, hover outlines inside groups and for connectors, hitboxes, the spatial index (R-tree), groups and indirect selection.
+- Not yet: dragging a connector out of a quick-add arrow, growing a section on quick-add, groups, mind map
+  child nodes (Tab and the map layout; scenario 26), the connector selection view (edge handles, untrimmed
+  ends), the command palette (only the editor contexts of `k7h` are subscribed).
 - Context bar actions not wired: link editor, mention search, comments, shape/icon/endpoint pickers, custom
   colors, rotate, AI ideas, filter-selection menu, `obn` align/distribute buttons.
 - Chrome: tooltip popup and shortcut chips, zoom/help/command menus, the More/share/export menus, history

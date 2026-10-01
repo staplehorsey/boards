@@ -1,14 +1,13 @@
 (ns board.resize.state
   "Resizing objects. Original: board.resize.state (resize-objects-inplace
   c$e, Y9e; main.js:232855-232898).
-  TODO(port): the resize handles (dragging any edge or corner, aspect
-  locking, minimum sizes, text objects' font scaling, children of frames
-  and groups following), per-type resize rules (M9e, W9e) and connectors
-  re-routing to resized objects (O9e)."
+  TODO(port): aspect locking, the original's minimum sizes, text objects'
+  font scaling, children of frames and groups following, per-type resize
+  rules (M9e, W9e) and connectors re-routing to resized objects (O9e)."
   (:require [board.object.render :as render]
-            [board.undo.state :as undo]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
+            [board.undo.state :as undo]
             [uni.flow :as flow]))
 
 (defmulti on-resize
