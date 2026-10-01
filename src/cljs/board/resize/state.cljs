@@ -6,6 +6,7 @@
   and groups following), per-type resize rules (M9e, W9e) and connectors
   re-routing to resized objects (O9e)."
   (:require [board.object.render :as render]
+            [board.undo.state :as undo]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [uni.flow :as flow]))
@@ -39,3 +40,73 @@
           db objects))
 
 (flow/reg-event ::resize-objects-inplace resize-objects-inplace)
+
+;; ---------------------------------------------------------------------------
+;; Dragging a handle
+
+(defn- resized-sel-rect
+  "`sel-rect` with the edges `horiz`/`vert` names moved by `delta`, the moved
+  edges snapped to the grid, at least one grid step wide and tall."
+  [{:keys [x y width height]} horiz vert {dx :x dy :y} grid]
+  (let [snap #(* grid (js/Math.round (/ % grid)))
+        right (+ x width) bottom (+ y height)
+        [l r] (case horiz
+                :left [(min (snap (+ x dx)) (- right grid)) right]
+                :right [x (max (snap (+ right dx)) (+ x grid))]
+                [x right])
+        [t b] (case vert
+                :top [(min (snap (+ y dy)) (- bottom grid)) bottom]
+                :bottom [y (max (snap (+ bottom dy)) (+ y grid))]
+                [y bottom])]
+    {:x l :y t :width (- r l) :height (- b t)}))
+
+(defn- scale-rect
+  "`r` (inside `from`) placed the same way inside `to`."
+  [r from to]
+  (let [sx (/ (:width to) (:width from)) sy (/ (:height to) (:height from))]
+    {:x (+ (:x to) (* sx (- (:x r) (:x from)))) :y (+ (:y to) (* sy (- (:y r) (:y from))))
+     :width (* sx (:width r)) :height (* sy (:height r))}))
+
+(flow/reg-sub ::resizing?
+              ;; Original: part of :board.pointer.state.busy/pointer-busy?.
+              (fn [db vk] (some? (get-in db [::root (:viewport-id vk)]))))
+
+(defn resize-start
+  "Original: j$e.
+  TODO(port): alignment and spacing snap points (guides), shift locking the
+  aspect, alt resizing symmetrically (resize-objects)."
+  [db {:keys [viewport-key] :as ctx}]
+  (assoc-in db [::root (:viewport-id viewport-key)] ctx))
+
+(flow/reg-event ::resize-start resize-start)
+
+(defn resize-to
+  "Resizes the objects of the resize in viewport `vk` for board point `pos`."
+  [db vk pos grid]
+  (if-let [{:keys [objects sel-rect horiz vert start-pos]} (get-in db [::root (:viewport-id vk)])]
+    (let [delta {:x (- (:x pos) (:x start-pos)) :y (- (:y pos) (:y start-pos))}
+          new-sel (resized-sel-rect sel-rect horiz vert delta grid)]
+      (reduce (fn [db object]
+                (resize-object db object (scale-rect (get-in object [:data :rect]) sel-rect new-sel)))
+              db objects))
+    db))
+
+(defn resize-finish
+  "Original: g$e."
+  [db vk]
+  (if (get-in db [::root (:viewport-id vk)])
+    (-> (update db ::root dissoc (:viewport-id vk))
+        (undo/reg-checkpoint :operation :undo/resize))
+    db))
+
+(flow/reg-event ::resize-finish resize-finish)
+
+(defn resize-cancel
+  "Puts the objects back. Original: $Vd."
+  [db vk]
+  (if-let [{:keys [objects]} (get-in db [::root (:viewport-id vk)])]
+    (-> (reduce (fn [db o] (resize-object db o (get-in o [:data :rect]))) db objects)
+        (update ::root dissoc (:viewport-id vk)))
+    db))
+
+(flow/reg-event ::resize-cancel resize-cancel)

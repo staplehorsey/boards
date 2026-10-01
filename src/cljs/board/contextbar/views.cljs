@@ -5,6 +5,7 @@
   (:require [board.contextbar.state :as state]
             [board.contextbar.views.palette :as palette]
             [board.object.state.moving]
+            [board.resize.state]
             [board.selection.state]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
@@ -27,7 +28,7 @@
      (with-meta (palette/options* context ids vk) {:key (str context)}))])
 
 ;; TODO(port): :board.pointer.state.busy/pointer-busy? covers every pointer
-;; operation; moving objects is the one ported. The text editor's own bar
+;; operation; moving and resizing objects are the ones ported. The text editor's own bar
 ;; (:editor.contextbar.state/contextbar?, a bar for the editor's text
 ;; selection) does not exist yet.
 (defn- delayed-contextbar
@@ -37,7 +38,7 @@
   (r/with-let [shown-ids (r/atom nil)
                timer (atom nil)
                hidden? (r/atom true)]
-    (when-not (<sub :board.object.state.moving/moving-objects?)
+    (when-not (or (<sub :board.object.state.moving/moving-objects?) (<sub :board.resize.state/resizing? vk))
       (if (not= ids @shown-ids)
         (do (some-> @timer js/clearTimeout)
             (reset! hidden? true)

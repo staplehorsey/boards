@@ -6,6 +6,7 @@
   (:require [board.canvas.draw :as draw]
             [board.object.state.bounds]
             [board.quickadd.state :as quickadd]
+            [board.resize.views :as resize-views]
             [board.selection.views.multiselect :as multiselect]
             [board.toolbar.mode.state]
             [board.viewport.state :as viewport]
@@ -86,11 +87,10 @@
     :else "nwse-resize"))
 
 (defn- interaction-props
-  ;; TODO(port): resizing (SNf, board.resize.state) on press.
-  [{:keys [horiz vert]}]
+  [{:keys [horiz vert] :as props}]
   {:cursor (resize-cursor horiz vert)
    :pointer-events :auto
-   :on-mouse-down (fn [^js e] (.stopPropagation e) (.preventDefault e))})
+   :on-mouse-down #(resize-views/start-resize! props %)})
 
 (defn- edge-handle
   "An invisible strip along an edge. Original: VNf."

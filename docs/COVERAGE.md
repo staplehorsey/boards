@@ -18,7 +18,7 @@ Status: **ported** (scenario passes ≥ 90%), **partial**, **not started**.
 | Select / Pan | esc / space | 04, 05 | ported (selection, marquee, space/middle-button pan) |
 | Diagram shapes (rect, ellipse, diamond… via `v2f`) | s | 09, 10, 15 | partial (rect only; the shape picker isn't ported) |
 | Sticky note | n | 04, 18 | ported (colors, placement with its size label, text) |
-| Mind map | m | 13 | partial (roots; no child nodes) |
+| Mind map | m | 13, 26 | partial (roots; child nodes (Tab) and their layout aren't ported; 26 records the gap) |
 | Connector (elbow / straight) | c | 09, 16 | partial (elbow; no straight, waypoints or labels) |
 | Text | t | 12 | ported (single-line typing; no rich text) |
 | Icon (icon picker) | x | — | not started |
@@ -67,7 +67,7 @@ Observed in the reference with `parity/explore.mjs`:
 | defmod-d duplicates the selection 24px down and right and selects the copies | board.clipboard.state/duplicate-selected-objects | 24 | ported (no connector re-attaching, repeated-step memory or frames/groups taking the copies) |
 | Copy / paste, including images and between boards | board.clipboard.* | — | not started |
 | Drag a tool from the toolbar onto the board | board.movable.views.add | — | not started |
-| Resize and rotate handles; aspect-locked shapes | board.resize.state | — | not started |
+| Dragging a selection handle resizes the selection (the dragged edges snap to the grid; the bar hides meanwhile) | board.resize.views (SNf), board.resize.state (resize-start/-finish/-cancel) | 27 | ported (no aspect locking, shift/alt modifiers, alignment guides or rotation) |
 | Multi-select (shift-click, drag marquee) and the selection outline | board.selection.* | 05, 17 | ported (no resize handles) |
 | The object under the pointer gets a hover outline (not when selected, edited, or with the freehand tool) | board.hover.views (RMg, OMg) | 09, 14, 16, 23 | ported (not inside groups) |
 | Hover highlights of a would-be parent while moving objects | board.object.state.moving/move-highlight-parent-ids | — | not started |
