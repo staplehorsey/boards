@@ -79,7 +79,7 @@ export function normalizeDocument(snapshot) {
 // Serialized in the page (see harness.mjs) as indented lines; ids renamed here.
 // Gensym counters (pane-134, navbar62, G__138, …symbol188) differ between
 // builds, so a numeric suffix is masked. Atomic class hashes (us-095ad1d2) are kept.
-const GENSYM = /([A-Za-z_]-?)(\d+)(?=$|[\s"#]|-<id|-[0-9a-f]{8}-)/g;
+const GENSYM = /([A-Za-z_]-?)(\d+)(?=$|[\s"#]|-<id|-[0-9a-f]{8}-|-content\b)/g;
 const maskGensyms = line => line.replace(/[^\s"=]+/g, token =>
   /^(--)?us-[\w-]*[0-9a-f]{8}$/.test(token) ? token : token.replace(GENSYM, '$1#'));
 

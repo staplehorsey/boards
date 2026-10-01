@@ -103,10 +103,14 @@
   (r/with-let [tracker (track-rects! ids viewport-key)
                visible? (r/atom false)
                _ (js/setTimeout #(reset! visible? true) 0)
+               ;; The original renders the bar's top before its width is measured,
+               ;; so the style gets top first and then left and width.
+               placed? (r/atom false)
                observer (js/ResizeObserver.
                          (fn [entries] (flow/dispatch ::frame/set-width (.. (aget entries 0) -contentRect -width))))]
-    (let [width (<sub ::frame/width)
-          pos (<sub ::frame/contextbar-pos viewport-key)]
+    (let [pos (<sub ::frame/contextbar-pos viewport-key)
+          _ (when (and pos (not @placed?)) (js/setTimeout #(reset! placed? true) 0))
+          width (when @placed? (<sub ::frame/width))]
       [react/provider {:context c/context :value {:context-bar-pos pos}}
        [:div (merge {:data-wc "contextbar"
                      :class (cx "us-29a0b051 us-af8a5e27 us-6dcb5fee us-3a0e0a1b us-faac27e1 us-702cc24b us-095ad1d2 us-53606eab"

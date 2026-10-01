@@ -10,6 +10,7 @@
   (:require [board.editor.state :as editor]
             [board.input.state]
             [board.text.layout :as layout]
+            [board.text.state :as text-state]
             [board.viewport.state :as viewport]
             [common.reactions.state.emoji]
             [editor.core.state.dimensions]
@@ -21,6 +22,8 @@
             [editor.core.views.input :as input]
             [editor.selection.state]
             [items.state]
+            [theme.model]
+            [theme.state]
             [red.react :as react]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -30,6 +33,14 @@
 (def ^:private content-class (str (gensym "content")))
 (def ^:private block-class (str (gensym "block")))
 (def ^:private p-class (str (gensym "p")))
+(def ^:private drop-zone-class (str (gensym "drop-zone")))
+(def ^:private placeholder-class (str (gensym "placeholder")))
+(def ^:private ph-cursor-start-class (str (gensym "ph-cursor-start")))
+(def ^:private cursor-class (str (gensym "cursor")))
+(def ^:private display-cursor-class (str (gensym "display-cursor")))
+(def ^:private metrics-classes
+  "Original: the block type classes measured by the metrics list (main.js:228500)."
+  (into {} (for [k [:ul :ol :checklist :h1 :h2 :h3 :code-block]] [k (str (gensym (name k)))])))
 
 (defn- object-type [object] (get-in object [:data :object-type]))
 
@@ -157,12 +168,106 @@
     ;; Keys belong to the editor, not the board's shortcuts.
     (.stopPropagation e)))
 
-(defn- blocks-view [object]
+(defn- editor-dom-id
+  "Original: JD (the editor's id within its viewport)."
+  [object vk]
+  (str "board-" (:item-id object) "-" (:viewport-id vk)))
+
+(defn- blocks-view
+  "The paragraphs: text in a node span, an empty one as the placeholder.
+  Original: the block and node renderers (pig/kig placeholder, main.js:485861)."
+  [object eid]
   (for [[id block] (sort-by (comp str :idx val) (get-in object [:data :content]))
-        :let [text (layout/block-text block)]]
+        :let [text (layout/block-text block)
+              nidx (js/encodeURIComponent (str (:idx block)))]]
     ^{:key (str id)}
-    [:p {:class (cx block-class p-class) :data-block-id (str id) :style {:padding-left 0}}
-     (if (empty? text) [:br] [:span {:data-nidx (:idx block)} text])]))
+    [:p {:class (cx block-class p-class) :data-block-id (str id) :id (str "block-" eid "-" id) :style {:padding-left 0}}
+     (if (empty? text)
+       ;; TODO(port): the placeholder text per object type and the text after it.
+       ^{:key "placeholder"}
+       [:span {:class (str placeholder-class " node-" eid " " ph-cursor-start-class " us-9cf0b126 us-a7164f45")
+               :data-nidx nidx
+               :style {"--placeholder-content" "\"Add text\""}}
+        "\u2060"
+        [:span {:class "us-6065b53b us-e2682575 us-a0802395"}]]
+       ^{:key "text"} [:span {:class (str "node-" eid) :data-nidx nidx} text])]))
+
+(def ^:private theme-classes (atom {}))
+
+(defn- theme-class
+  "The class of the editor's text theme, `[:boards [variant :board-text/size
+  :font/family]]` printed without punctuation. Original: D7c (memoized gensym)."
+  [variant size font]
+  (let [k [variant size font]]
+    (or (get @theme-classes k)
+        (let [c (str (gensym (str "theme-boards-boards-" variant "board-text" size "font" font)))]
+          (swap! theme-classes assoc k c)
+          c))))
+
+(defmulti theme-variant
+  "The editor theme of an object's text. Original: iM (yL for most types)."
+  (fn [object _theme] (object-type object)))
+
+(defmethod theme-variant :default [object theme]
+  ;; Original: yL.
+  (let [{:keys [color deco]} (get-in object [:data :style])]
+    (cond (= :white color) "default"
+          (= :light-gray color) (if (= :fill deco) "outline" "default")
+          (= :fill deco) (if (theme.model/dark-text? theme color) "monochrome-dark" "monochrome-light")
+          :else "outline")))
+(defmethod theme-variant :simple-note [_ _] "monochrome-dark")
+(doseq [t [:text :mindmap :icon :image :attachment :task]]
+  (defmethod theme-variant t [_ _] "default"))
+
+(def ^:private editor-board-style
+  "The editor's CSS variables (the boards themes share these values)."
+  {"--color-code-line-number" "oklch(0% 0 248 / 30%)" "--color-code-border" "oklch(0% 0 248 / 10%)"
+   "--color-text" "oklch(33% 0.03 248)" "--color-code-line-divider" "oklch(0% 0 248 / 10%)"
+   "--color-code-bg" "oklch(90% 0.01 248 / 50%)" :cursor :text "--ideal-text-width" "100%"
+   "--color-placeholder" "rgba(41,55,68,0.3)" "--color-code-block-bg" "oklch(90% 0.01 248 / 50%)"
+   "--white-space-placeholder" :nowrap})
+
+(defn- metrics
+  "Hidden samples of each block type the editor measures. Original: the
+  metrics list (main.js:228500-228540)."
+  [content-class]
+  [:div {:aria-hidden true
+         :class (str content-class " us-2f32db7d us-e2682575 us-dfd8773e us-3afb1f02 us-14d2eb58 us-29a0b051"
+                     " us-a85f9c94 us-a80102e3 us-a8ebea43 us-55dfc0f6 us-beeaed4e")}
+   (for [[tag k] [[:li :ul] [:li :ol] [:li :checklist] [:h1 :h1] [:h2 :h2] [:h3 :h3] [:p :p] [:code :code-block]]]
+     ^{:key k} [tag {:class (if (= :p k) p-class (metrics-classes k))} [:span (str k " metrics")]])])
+
+(defn- scale-ruler [eid]
+  [:div {:aria-hidden true
+         :class "us-2f32db7d us-e2682575 us-dfd8773e us-3afb1f02 us-14d2eb58 us-29a0b051 us-a85f9c94 us-a80102e3 us-a8ebea43 us-55dfc0f6"}
+   [:div {:id (str "scale-ruler-" eid) :class "us-fcab89d6 us-617ef366"}]])
+
+(defn- synthetic-cursor
+  "The drawn caret (the editor hides the native one). Original: Oig and the
+  display cursor (main.js:297485)."
+  [{:keys [left top height]}]
+  [:div {:class (str cursor-class " synthetic-cursor")}
+   (when height
+     [:div {:class (str display-cursor-class " us-794afdcb us-830c48f3 us-29a0b051 us-8f265496 us-3fd75c9d us-dac1988d"
+                        " us-e2682575 us-a05c0148 us-1ab12886")
+            :role "presentation"
+            :style {:border-radius "1px" :left (str left "px") :top (str top "px") :width "2px" :height (str height "px")
+                    :transform "rotate(0deg) scale(1, 1)"}}])])
+
+(defn- dom-caret-rect
+  "Where the caret is, in the editor's own coordinates (`base`, the
+  interactive box), for a font of `font-size`."
+  [^js base font-size]
+  (let [sel (js/window.getSelection)]
+    (when (and base sel (pos? (.-rangeCount sel)))
+      (let [range (.getRangeAt sel 0)
+            r (let [rects (.getClientRects range)] (if (pos? (.-length rects)) (aget rects 0) (.getBoundingClientRect range)))
+            b (.getBoundingClientRect base)
+            ratio (if (pos? (.-width b)) (/ (.-offsetWidth base) (.-width b)) 1)]
+        (when (and r (pos? (.-height r)))
+          {:left (/ (js/Math.round (* 100 (- (* ratio (- (.-left r) (.-left b))) 1))) 100)
+           :top (js/Math.floor (+ (* ratio (- (.-top r) (.-top b))) (/ (- (* ratio (.-height r)) font-size) 2)))
+           :height font-size})))))
 
 (defn- remark-on-mount?
   "See the mount effect in editor*."
@@ -176,7 +281,10 @@
         editor-id (:item-id object)
         content-ref (react/use-ref nil)
         pending-caret (react/use-ref (atom nil))
-        mounted (react/use-ref false)]
+        mounted (react/use-ref false)
+        interactive-ref (react/use-ref nil)
+        [cursor set-cursor!] (react/use-state nil)
+        font-size (:font-size (text-style object))]
     ;; The emoji search and reactions plugins ask for the emojis as they
     ;; first render (two of them in the original).
     (when-not (.-current mounted)
@@ -224,6 +332,15 @@
              (flow/dispatch :common.reactions.state.emoji/load-emojis))
            (flow/dispatch-sync ::editor/teardown props))))
      #js [(str (:item-id object))])
+    ;; The synthetic caret follows the DOM selection.
+    (react/use-effect
+     (fn []
+       (let [update! #(let [c (dom-caret-rect (.-current interactive-ref) font-size)]
+                        (set-cursor! (fn [old] (if (= old c) old c))))]
+         (update!)
+         (js/document.addEventListener "selectionchange" update!)
+         #(js/document.removeEventListener "selectionchange" update!)))
+     #js [(str (:item-id object)) font-size])
     ;; Native beforeinput: React's onBeforeInput carries no inputType.
     (react/use-effect
      (fn []
@@ -244,31 +361,50 @@
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
           scale (/ 1 (<sub ::viewport/zoom vk))
           {:keys [font-size padding align]} (text-style object)
-          lh (layout/line-height font-size)]
-      [:div {:data-wc "fresh-editor"
-             :on-key-down on-key-down
-             :class (css :position :absolute :top 0 :left 0 :cursor :text :transform-origin "0 0" :backface-visibility :hidden)
-             :style {:transform (str "matrix3d(" scale ", 0, 0, 0, 0, " scale ", 0, 0, 0, 0, 1, 0, " x ", " y ", 0, 1)")}}
-       [:div {:class (cx interactive-class (css :position :relative :height "100%"))
-              :data-wc "editor-interactive-content"}
-        [:div {:class (cx interactive-dom-class (css :height "100%"))
-               :data-wc "editor-interactive-content-wrapper"
-               :id (str "interactive-board-" (:item-id object) "-" (:viewport-id vk))
-               :style {:line-height (px lh) :font-style :normal :text-align align :font-size (px font-size)
-                       :font-weight :normal :width (px (:width r)) :font-family layout/font-family
-                       :height (px (:height r))}}
-         [:div {:class (css :height "100%")}
-          [:div {:class (cx content-class (css :outline-style :none :height "100%"))
-                 :ref #(set! (.-current content-ref) %)
-                 :content-editable true
-                 :suppress-content-editable-warning true
-                 :data-slate-editor true
-                 :id (str "content-board-" (:item-id object) "-" (:viewport-id vk))
-                 :spell-check false
-                 :style {:caret-color "oklch(33% 0.029558 248)" :color :transparent :white-space :pre-wrap
-                         :overflow-wrap :break-word
-                         :padding (str (px (:top padding)) " " (px (:right padding)) " " (px (:bottom padding)) " " (px (:left padding)))}}
-           (blocks-view object)]]]]])))
+          lh (layout/line-height font-size)
+          eid (editor-dom-id object vk)
+          theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
+          theme-cls (theme-class (theme-variant object theme) (name (text-state/font-size object)) "Dinsical")
+          content-cls (str theme-cls "-content")
+          layer-style {:font-size (px font-size) :font-family layout/font-family :font-style :normal
+                      :font-weight :normal :line-height (px lh) :text-align align}]
+      [:<>
+       [:div {:data-wc "fresh-editor"
+              :on-key-down on-key-down
+              :class (css :position :absolute :top 0 :left 0 :cursor :text :transform-origin "0 0" :backface-visibility :hidden)
+              :style {:transform (str "matrix3d(" scale ", 0, 0, 0, 0, " scale ", 0, 0, 0, 0, 1, 0, " x ", " y ", 0, 1)")}}
+        [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class "   us-44a0e978")
+               :data-wc "editor-board"
+               :id (str "editor-" eid)
+               :style editor-board-style}
+         ;; The theme's text rules. The canvas draws the text, so the DOM text
+         ;; is transparent and the caret is the synthetic one.
+         [:style (str "." content-cls "{color:transparent;white-space:pre-wrap;overflow-wrap:break-word}")]
+         [:div {:class (cx interactive-class (css :position :relative :height "100%"))
+                :data-wc "editor-interactive-content"}
+          [:div {:class (cx interactive-dom-class (css :height "100%"))
+                 :data-wc "editor-interactive-content-wrapper"
+                 :id (str "interactive-" eid)
+                 :ref #(set! (.-current interactive-ref) %)
+                 :style {:line-height (px lh) :font-style :normal :text-align align :font-size (px font-size)
+                         :font-weight :normal :width (px (:width r)) :font-family layout/font-family
+                         :height (px (:height r))}}
+           [:div {:class (css :height "100%")}
+            [:div {:class (str content-class " " (css :outline-style :none :height "100%") " " content-cls)
+                   :ref #(set! (.-current content-ref) %)
+                   :content-editable true
+                   :suppress-content-editable-warning true
+                   :data-slate-editor true
+                   :id (str "content-" eid)
+                   :spell-check false
+                   :style {:caret-color :transparent
+                           :padding (str (px (:top padding)) " " (px (:right padding)) " " (px (:bottom padding)) " " (px (:left padding)))}}
+             (blocks-view object eid)]]
+           [scale-ruler eid]
+           [metrics content-cls]
+           [synthetic-cursor cursor]]]
+         [:div {:class (str content-cls " us-e2682575 us-29a0b051 us-4f9e728c us-4275dd15 us-2f32db7d")   :style layer-style}]]]
+       [:div {:class (str "utility-" eid " contextbar-theme-dark us-29a0b051") :style {:top (str y "px") :left (str x "px")}}]])))
 
 (defn editor
   "The editor of the object being edited in viewport `vk`, if any."
