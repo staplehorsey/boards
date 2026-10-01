@@ -2,8 +2,17 @@
   "The sticky note tool. Original: $5 (main.js:461599-461621)."
   (:require [account.state.user]
             [board.contextbar.state.frame :as frame]
+            [board.input.state :as input]
             [board.movable.state.add :as add]
+            [board.object.model.default-style :as default-style]
+            [board.object.state.add :as object-add]
+            [board.object.state.transient :as transient]
+            [board.placeholder.state :as placeholder]
+            [board.selection.state :as selection]
             [board.tool.state :as tool]
+            [board.viewport.state :as viewport]
+            [geom.rect :as rect]
+            [theme.state]
             [uni.flow :as flow]))
 
 (defmethod tool/pri-tool :simple-note [k]
@@ -35,13 +44,13 @@
 (defmethod add/new-object-data :simple-note [_ db]
   ;; Original: A3d and C3d (the saved default style).
   {:object-type :simple-note
-   :content {(random-uuid) {:tag :p :idx "12" :content []}}
+   ;; The sticky template's paragraph has a plain index (A3d).
+   :content (add/template-block :simple-note #(hash-map (random-uuid) {:tag :p :idx "12" :content []}))
    :rect {:width 240 :height 240}
    :style {:color (or (::last-color-choice db) :dark-purple)
            :autosize-text? true :show-author? true :font-size :l1}
    :autosize true
    :v 91
-   :ideal-size {:width 240 :height 240}
    :follower-ids (set (keep identity [(flow/sub db :account.state.user/user-id)]))
    :hitboxes nil
    :ref-item-deps nil})
@@ -50,3 +59,71 @@
 ;; Original: YUm :simple-note via :board.simple-note.state/show-quickadd?.
 ;; TODO(port): hidden while voting is in progress (:board.voting.*).
 (defmethod frame/quickadd-visible? :simple-note [_ _] true)
+
+
+;; A placed sticky remembers the size it was placed at.
+(defmethod placeholder/on-add-placeholder :simple-note [object _]
+  (assoc-in object [:data :ideal-size] (select-keys (get-in object [:data :rect]) [:width :height])))
+
+;; ---------------------------------------------------------------------------
+;; Adding a sticky next to another (alt-arrows)
+
+(defn- deep-merge [a b]
+  (merge-with (fn [x y] (if (and (map? x) (map? y)) (deep-merge x y) y)) a b))
+
+(defn new-note
+  "A new sticky with `data` merged over the tool's template. Original: C3d."
+  [db board-id data]
+  (let [template (add/new-object db {:type :simple-note} board-id)
+        color (or (get-in data [:style :color]) (::last-color-choice db) (get-in template [:data :style :color]))
+        user-id (flow/sub db :account.state.user/user-id)
+        data (cond-> (assoc-in (merge (default-style/default-style-data template) data) [:style :color] color)
+               user-id (assoc :follower-ids #{user-id}))]
+    (update template :data deep-merge data)))
+
+(defn add-new-note
+  "Adds a sticky, selects it and starts editing it. Original: D3d.
+  TODO(port): adding into the section under it (fHc)."
+  [db vk data]
+  (let [note (new-note db (:file-id vk) data)]
+    (-> (object-add/add-object db note)
+        (viewport/scroll-object-into-view vk note)
+        (selection/select-object vk note)
+        (set-last-color-choice (get-in note [:data :style :color]))
+        (input/set-input-object-id (:item-id note) vk :autoselect :all :force? true))))
+
+(flow/reg-event ::add-new-note add-new-note)
+
+(defn- next-to
+  "`r` moved past `from` in direction `dir`, `dist` apart. Original: f1d."
+  [from r dir dist]
+  (case dir
+    :up (assoc r :y (- (:y from) dist (:height r)))
+    :down (assoc r :y (+ (:y from) (:height from) dist))
+    :left (assoc r :x (- (:x from) dist (:width r)))
+    :right (assoc r :x (+ (:x from) (:width from) dist))))
+
+(defn- overlapping
+  "Objects other than `skip` that overlap `r`. Original: CVg (over the
+  spatial index, BK)."
+  [db board-id r skip]
+  (for [[id o] (get-in db [::transient/objects board-id])
+        :let [or (get-in o [:data :rect])]
+        :when (and (not (skip id)) (not (:deleted o)) (rect/rect? or) (rect/intersects? or r))]
+    id))
+
+(defn add-note-in-direction
+  "Adds a sticky beside `note` in `dir`, skipping past objects in the way.
+  Original: FVg with :find-free-position?.
+  TODO(port): growing the section the sticky is in (try-to-expand-section)."
+  [db vk note dir]
+  (let [board-id (:file-id vk)
+        skip #{(:item-id note)}
+        r (loop [r (get-in note [:data :rect]) n 0]
+            (let [blocked (seq (overlapping db board-id (next-to r r dir 24) skip))
+                  r (next-to r r dir 24)]
+              (if (or (> n 44) (not blocked)) r (recur r (inc n)))))]
+    (add-new-note db vk {:autosize (get-in note [:data :autosize]) :rect r
+                         :style (select-keys (get-in note [:data :style]) [:color :show-author?])})))
+
+(flow/reg-event ::add-note-in-direction add-note-in-direction)

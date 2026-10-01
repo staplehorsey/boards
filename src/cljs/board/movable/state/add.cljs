@@ -30,14 +30,19 @@
 (defmethod new-object-data :default [_ _] nil)
 
 (defonce ^{:private true
-           :doc "shape-type -> the content of that shape tool's template. The original builds
-  each shape tool's object once (v2f) and places copies of it, so every shape
-  placed with a tool starts with the same block id."}
-  shape-template-content (atom {}))
+           :doc "Template key -> the content of that tool's template. The original builds each
+  tool's object once (the A3d/v2f templates) and places copies of it, so
+  every object placed with a tool starts with the same block id."}
+  template-content (atom {}))
 
-(defn- shape-content [shape-type]
-  (or (get @shape-template-content shape-type)
-      (get (swap! shape-template-content assoc shape-type (block)) shape-type)))
+(defn template-block
+  "The content block of the template `k` (made once, by `make`)."
+  ([k] (template-block k block))
+  ([k make]
+   (or (get @template-content k)
+       (get (swap! template-content assoc k (make)) k))))
+
+(defn- shape-content [shape-type] (template-block [:shape shape-type]))
 
 (defmethod new-object-data :shape [tool _]
   ;; TODO(port): the per-shape defaults (v2f), the saved default style.

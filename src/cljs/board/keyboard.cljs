@@ -209,3 +209,30 @@
     {:shortcut "m" :title "New mindmap"
      :handler [:board.mindmap.state/select-mindmap-tool :shortcut "m"]}
     {:shortcut "x" :title "Icon tool" :handler [:board.icon.state/select-icon-tool :shortcut "x"]}]})
+
+(defn- for-single
+  "A handler that runs (f object vk) when the selection is a single object of
+  `object-type`. Original: Z5."
+  [object-type f]
+  (fn [{:keys [viewport-key]} _e]
+    (let [objects (flow/sub @flow/app-db :board.selection.state/selected-objects viewport-key)
+          object (when (= 1 (count objects)) (first objects))]
+      (when (= object-type (get-in object [:data :object-type]))
+        (f object viewport-key)))))
+
+(defn- add-note-in-direction
+  "Original: KVg."
+  [dir]
+  (for-single :simple-note
+              (fn [note vk]
+                (when-not (input-active?)
+                  (flow/dispatch :board.simple-note.state/add-note-in-direction vk note dir)
+                  true))))
+
+(defmethod keyboard/mode-shortcuts :kb-mode/simple-note [_ _context]
+  {:props {:when :kb-pred/readwrite :data {:object-type :simple-note}}
+   :shortcuts
+   [{:shortcut "alt-up" :title "" :handler (add-note-in-direction :up)}
+    {:shortcut "alt-down" :title "" :handler (add-note-in-direction :down)}
+    {:shortcut "alt-left" :title "" :handler (add-note-in-direction :left)}
+    {:shortcut "alt-right" :title "" :handler (add-note-in-direction :right)}]})
