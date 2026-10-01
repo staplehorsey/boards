@@ -103,9 +103,10 @@
   (r/with-let [tracker (track-rects! ids viewport-key)
                visible? (r/atom false)
                _ (js/setTimeout #(reset! visible? true) 0)
-               ;; The original renders the bar's top before its width is measured,
-               ;; so the style gets top first and then left and width.
-               placed? (r/atom false)
+               ;; The first bar renders its top before its width is measured, so
+               ;; the style gets top first and then left and width; later bars
+               ;; start with the last width.
+               placed? (r/atom (some? (flow/sub @flow/app-db ::frame/width)))
                observer (js/ResizeObserver.
                          (fn [entries] (flow/dispatch ::frame/set-width (.. (aget entries 0) -contentRect -width))))]
     (let [pos (<sub ::frame/contextbar-pos viewport-key)
