@@ -11,7 +11,8 @@
 
 (def ^:private gap 8)
 (def ^:private corner-radius 15)
-(def ^:private kappa 0.5522847498)
+;; The original rounds corners with this truncated kappa (main.js:426801).
+(def ^:private kappa 0.552284)
 (def ^:private stroke-width 4)
 (def ^:private arrow-length 7.0921)
 (def ^:private arrow-half-width 5.54095)
