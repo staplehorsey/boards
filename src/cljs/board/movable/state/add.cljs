@@ -62,14 +62,13 @@
 
 (defmethod new-object-data :frame [_ _]
   ;; Original: Lki with Fof (a plain section).
-  ;; TODO(port): the default size of a clicked (not dragged) section.
   {:object-type :frame
    :section true
    :frame-type :plain
    :clip-content false
    :style {:color :light-gray :deco :outline}
    :content (block)
-   :rect {:width 480 :height 320}
+   :rect {:width 1344 :height 756}
    :v 91})
 
 (defmethod new-object-data :mindmap [_ _]
