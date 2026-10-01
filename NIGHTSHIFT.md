@@ -184,7 +184,8 @@ Linux totals: 93.7% → 95.5%.
 
 ### Second session (folder page onward)
 
-Linux totals: 95.5% → 97.2%.
+Linux totals: 95.5% → 98.1% on the original 18 scenarios; 97.7% across 23 after adding five scenarios for
+newly ported behaviors (19-23).
 
 - Folder page (above), `items.explorer.state`, and the `:section` select-item method.
 - Undo and redo restore the selection like `tO`/`ydd`: clear it, record the empty selection in the inverse
@@ -200,6 +201,15 @@ Linux totals: 95.5% → 97.2%.
 - A canvas press flushes queued events first, so a tool picked just before the press is active (a placement
   flake under load).
 
+- Context bar: the rect tracker follows lGg (locks x/width, re-measures when editing starts or ends), and
+  context bar edits re-render the object's graphics.
+- Documents: content blocks get the original's site-suffixed sort keys (`uni.core.str-index`, the parity
+  normalizer masks the random site id), tool templates build their block once, sections start at 1344×756,
+  connector corners use the original's truncated kappa. Doc scores of 09-16 reach 100%.
+- New behaviors with scenarios: Enter / defmod-r edit the selected object with its text selected (19);
+  defmod-shift-d saves default styles and new objects take them (20); alt-arrows on a sticky add a sticky
+  beside it (21); alt-arrows on a shape add a connected copy (22) and so do the diagram quick-add arrows (23).
+
 Noise that remains: the reference itself reorders sprite sheets under load (they append when their fetch
 finishes), which drops one checkpoint's dom score to about 80% now and then; `recalc-no-objects-in-view`
 (500ms debounce) can land one checkpoint early or late; navbar link clicks trace `red.router/replace` in the
@@ -207,8 +217,8 @@ reference (its local adapter routes them) where we trace `go`.
 
 ### Remaining TODO(port) markers (triaged)
 
-About 280 `TODO(port)` comments remain (the second session added about 30, mostly the folder page's
-unported actions). They mark scope that isn't ported, not known bugs. By area:
+About 290 `TODO(port)` comments remain (the second session added about 40, mostly the folder page's
+unported actions and the parts of the new behaviors noted below). They mark scope that isn't ported, not known bugs. By area:
 
 - Editor and text: the rich text engine (`editor.*`: marks, lists, IME, paste, block metrics, synthetic
   cursor, spellcheck, plugins, emoji data; the lifecycle events are emitted), text marks and block tags from the context bar, word breaking and hard line breaks in
@@ -219,6 +229,8 @@ unported actions). They mark scope that isn't ported, not known bugs. By area:
   images.
 - Interaction: resize and rotate handles, alt-drag duplicate, drag-and-drop (toolbar tools, navbar items, files),
   the board context menu, hover outlines, hitboxes, the spatial index (R-tree), groups and indirect selection.
+- Not yet: the context bar shown while editing text (`:subopt-text`), resize (handles and defmod-shift-arrows,
+  `board.resize.*`), dragging a connector out of a quick-add arrow, growing a section on quick-add, groups.
 - Context bar actions not wired: link editor, mention search, comments, shape/icon/endpoint pickers, custom
   colors, rotate, AI ideas, filter-selection menu, `obn` align/distribute buttons.
 - Chrome: tooltip popup and shortcut chips, zoom/help/command menus, the More/share/export menus, history
