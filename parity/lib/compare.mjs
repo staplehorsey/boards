@@ -45,11 +45,23 @@ const reader = transit.reader('json', {
   defaultHandler: (tag, rep) => ({['#' + tag]: rep})
 });
 
+// Sort keys (:idx) made in a browser end with its random site id ("12/P3l=/";
+// the original draws it from crypto.getRandomValues, which the harness can't
+// seed), so the site id is masked.
+const SITE_SUFFIX = /\/[^/]{1,8}\/$/;
+function maskSiteIds(value) {
+  if (Array.isArray(value)) return value.map(maskSiteIds);
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) value[k] = k.replace(/"/g, '') === ':idx' && typeof v === 'string' ? v.replace(SITE_SUFFIX, '/<site>/') : maskSiteIds(v);
+  }
+  return value;
+}
+
 // Items are sorted by a content key so that insertion order differences do not
 // matter, then identifiers are numbered in that stable order.
 export function normalizeDocument(snapshot) {
   if (!snapshot) return null;
-  const items = toPlain(reader.read(snapshot.data));
+  const items = maskSiteIds(toPlain(reader.read(snapshot.data)));
   const sortKey = item => JSON.stringify([item[':item-type'], item[':data']?.[':title'] ?? item[':data']?.[':name'] ?? '', item[':data']?.[':rect'] ?? null, item[':data']?.[':object-type'] ?? null]).replace(UUID, '');
   items.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
   // Ids are numbered by item order first, so a differing `selected` does not shift them.

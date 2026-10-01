@@ -20,6 +20,7 @@
             [board.undo.state :as undo]
             [board.viewport.state :as viewport]
             [theme.state]
+            [uni.core.str-index :as str-index]
             [uni.core.vindex :as vindex]
             [uni.flow :as flow]))
 
@@ -57,7 +58,7 @@
                       :style {:color :silver}
                       :points []
                       :text-rect nil
-                      :content {(random-uuid) {:tag :p :idx "12" :content []}}
+                      :content {(random-uuid) {:tag :p :idx (str-index/key-between nil nil) :content []}}
                       :v 91
                       :hitboxes nil
                       :ref-item-deps nil

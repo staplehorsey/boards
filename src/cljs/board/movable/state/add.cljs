@@ -10,13 +10,17 @@
             [board.tool.state :as tool]
             [board.viewport.state :as viewport]
             [items.state.select :as select]
+            [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
 (def crosshair-cursor
   "Original: s_."
   "url('/s/images/cursor-crosshair_70cfe40f3b55d3f86ace156022a37b70.svg') 11 11, crosshair")
 
-(defn- block [] {(random-uuid) {:tag :p :idx "12" :content []}})
+(defn- block
+  "An empty paragraph. Original: the content made by Zxc (main.js:208889)."
+  []
+  {(random-uuid) {:tag :p :idx (str-index/key-between nil nil) :content []}})
 
 (defmulti new-object-data
   "The data of a new object for a placement tool."
@@ -24,11 +28,21 @@
 
 (defmethod new-object-data :default [_ _] nil)
 
+(defonce ^{:private true
+           :doc "shape-type -> the content of that shape tool's template. The original builds
+  each shape tool's object once (v2f) and places copies of it, so every shape
+  placed with a tool starts with the same block id."}
+  shape-template-content (atom {}))
+
+(defn- shape-content [shape-type]
+  (or (get @shape-template-content shape-type)
+      (get (swap! shape-template-content assoc shape-type (block)) shape-type)))
+
 (defmethod new-object-data :shape [tool _]
   ;; TODO(port): the per-shape defaults (v2f), the saved default style.
   {:object-type :shape
    :shape-type (or (:shape-type tool) :rect)
-   :content (block)
+   :content (shape-content (or (:shape-type tool) :rect))
    :rect {:width 192 :height 96}
    :style {:color :white :deco :outline}
    :v 91
