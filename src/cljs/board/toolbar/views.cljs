@@ -160,7 +160,7 @@
                     (update :class cx (css :transition "left .1s ease-in") (css :position :absolute)
                             (if dragging? (css :opacity 1) (css :opacity 0)))
                     (update :style merge {:left (if on-toolbar? -60 :auto)})
-                    (merge press-handlers))
+                    (merge press-handlers {:on-click #(.stopPropagation %)}))
           handle (merge props
                         {:class (cx (:class props) (css :touch-action :none)
                                     (cond disabled? (css :cursor :default) @pressed? (css :cursor :grabbing) :else (css :cursor :grab)))
@@ -337,14 +337,36 @@
     (into [spotlight-group] spotlight-tools)
     [more-tools vk {:icon-tool icon-tool}]]])
 
+(defn- shape-preview-path
+  "A :rect shape's outline fitted to a 20px icon: the rect drawn with icon
+  rounding (radius 1.5)."
+  []
+  (let [x 2 y 4.5 w 16 h 11 r 1.5 k 0.82843]
+    (str "M" (+ x r) "," y "h" (- w (* 2 r)) "c" k ",0 " r "," (- r k) " " r "," r
+         "v" (- h (* 2 r)) "c0," k " " (- (- r k)) "," r " " (- r) "," r
+         "h-" (- w (* 2 r)) "c" (- k) ",0 " (- r) "," (- (- r k)) " " (- r) "," (- r)
+         "v-" (- h (* 2 r)) "c0," (- k) " " (- r k) "," (- r) " " r "," (- r) "z")))
+
+(defn- shape-preview
+  "The picked shape drawn as the shape tool's icon. Original: PKg (the shape
+  rendered with :icon? :no-fill? and a 1.5 outline).
+  TODO(port): shape types other than :rect."
+  [color]
+  [:svg {:width 20 :height 20 :view-box "0 0 20 20"}
+   [:g
+    [:path {:d (shape-preview-path) :data-stroke (str "stroke-outline-no-fill/" color) :fill "none"
+            :stroke-width 1.5 :stroke color}]
+    [:g {:class "content"}
+     [:g [:g [:g [:g [:text {:data-fill (str "text/" color) :fill "oklch(33% 0.03 248)"}
+                      [:tspan {:font-family "Dinsical, system-ui, sans-serif" :font-style :normal :font-weight :normal
+                               :x 10 :y 15}]]]]]]]]])
+
 (defn- shapes-tool
   "Original: DZg."
   [vk]
   (let [user-selected (<sub :board.flowchart.tools.state/user-selected-shape-type)
         shape-type (<sub :board.flowchart.tools.state/selected-shape-type)
         t (tool/pri-tool [:shape shape-type])]
-    ;; TODO(port): the chosen shape's icon or preview (PKg) once one was picked
-    ;; (user-selected).
     ^{:key :shape}
     [spotlight-button {:tool t
                        :hide-tips? (<sub ::toolbar/tool-dragging? :shape)
@@ -357,7 +379,11 @@
                       :on-select-tool (fn [dragging?]
                                         (flow/dispatch-sync :board.flowchart.tools.state/select-shape-tool nil
                                                             :generic? true :dragging? dragging?))}
-      [icon {:icon :obj-shapes-20}]]]))
+      (if (= :rect user-selected)
+        (shape-preview (if (<sub :board.tool.state/active-pri-tool? t)
+                         "var(--us-fg-on-color-31249f46)"
+                         "var(--us-fg-base-elevated-88b39708)"))
+        [icon {:icon :obj-shapes-20}])]]))
 
 (defn- sticky-note-tool
   "Original: iWg."

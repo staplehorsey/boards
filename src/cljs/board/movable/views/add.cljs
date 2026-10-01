@@ -4,6 +4,7 @@
   starts editing its text. Original: board.movable.views.add (x3, w3, J1f,
   I1f; main.js:263615-263680, 469801-469816)."
   (:require [board.canvas.state]
+            [board.flowchart.tools.state]
             [board.input.state :as input]
             [board.movable.state.add :as add]
             [board.placeholder.state :as placeholder]
@@ -99,6 +100,10 @@
   "Original: E1f (board.tool.state/on-tool-used)."
   (fn [_db tool] (:type tool)))
 (defmethod on-tool-used :default [db _] db)
+
+;; Original: E1f :shape. The toolbar then shows this shape for the shape tool.
+(defmethod on-tool-used :shape [db {:keys [shape-type]}]
+  (assoc db :board.flowchart.tools.state/selected-shape-type shape-type))
 
 (defn add-finish
   "Adds the placeholder, selects it and starts editing it. Original: I1f.

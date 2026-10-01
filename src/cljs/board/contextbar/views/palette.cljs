@@ -101,11 +101,32 @@
 ;; ---------------------------------------------------------------------------
 ;; Controls
 
+(flow/reg-sub ::selected-object-with-children-count
+              ;; The selected objects plus everything nested in them.
+              ;; Original: M_c (:board.selection.state/selected-object-with-children-count).
+              (fn [items ids _vk]
+                (let [children (group-by #(get-in % [:data :parent-object-id]) (remove :deleted (vals items)))]
+                  (loop [todo (vec ids) seen #{}]
+                    (if-let [id (peek todo)]
+                      (recur (into (pop todo) (remove seen) (map :item-id (children id))) (conj seen id))
+                      (count seen)))))
+              (fn [_ vk] [:items.state/parent-children (:file-id vk)]))
+
+;; TODO(port): the filter menu (:board.contextbar.views.filter-selection/filter-selection).
 (defn filter-selection
-  "Narrows a multi-object selection by type. Original: P3.
-  TODO(port): the filter menu (w4f, :board.contextbar.views.filter-selection)."
-  [_ids _vk]
-  nil)
+  "The selected-object count, opening a menu that narrows the selection by
+  type. Original: P3 / w4f."
+  [ids vk]
+  (let [n (<sub ::selected-object-with-children-count ids vk)]
+    (when (< 1 n)
+      [:<>
+       [:div {:class "us-4bff2973 us-095ad1d2" :aria-label "overflow"}
+        [button {:with-subopts? true :raw-contents? true :force-tooltip? true}
+         [common.tooltip/tooltip {:tooltip "Filter selection" :alignment :top :distance 15}
+          [:div {:class "us-029cf73e us-095ad1d2 us-18c54492 us-44a0e978"}
+           [icon {:icon :filter-2-20 :class (cx (css :color (v :fg-base-elevated)) (css :margin-left "-2px")) :width 20 :height 20}]
+           [:div {:class "us-1c68eee1 us-845d93e7 us-3cab86ec us-6615aacd us-bf33847e us-2f32db7d"} n]]]]]
+       [wide-divider]])))
 
 (def ^:private text-size-icons
   {:xs :text-xs-20 :s :text-small-20 :m :text-medium-20 :l0 :text-large-20 :l1 :text-xl-20 :l2 :text-xxl-20
@@ -334,7 +355,10 @@
      [button {:on-click #(c/toggle-on-click % open?) :icon :shapes-outlined-20 :with-subopts? true
               :tooltip (when-not @open? "Change shape")}]]))
 
-(defn- deco [o] (get-in o [:data :style :deco]))
+(defn- deco
+  "Original: gx (default deco :outline, Cwb)."
+  [o]
+  (get-in o [:data :style :deco] :outline))
 (defn- no-fill? [o] (boolean (get-in o [:data :style :no-fill?])))
 
 (defn deco-controls
@@ -359,6 +383,112 @@
                           (when on-change (on-change :no-fill? (not no-fill)))
                           (update-objects! ids :undo/toggle-fill assoc-in [:data :style :no-fill?] (not no-fill)))}]]))
 
+;; ---------------------------------------------------------------------------
+;; Connector controls
+
+(defn- connector-stroke-controls
+  "Thin / dashed / thick. Original: boh (dGg, fGg, cGg with line icons)."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)
+        all-deco? (fn [d] (and (seq objects) (every? #(= d (deco %)) objects)))
+        set-deco! (fn [d] (update-objects! ids :undo/set-deco assoc-in [:data :style :deco] d))]
+    [group
+     [button {:icon :line-thin-20 :tooltip "Outline" :active? (all-deco? :outline) :first? true :on-click #(set-deco! :outline)}]
+     [button {:icon :line-dashed-20 :tooltip "Dash" :active? (all-deco? :dashes)
+              :on-click #(set-deco! (when-not (all-deco? :dashes) :dashes))}]
+     [button {:icon :line-thick-20 :tooltip "Fill" :active? (all-deco? :fill) :last? true :on-click #(set-deco! :fill)}]]))
+
+(def ^:private endpoint-icons
+  ;; Original: Nnh.
+  {:circle :line-endcap-circle-20 :diamond :line-endcap-diamond-20 :fork :line-endcap-fork-20
+   :one-many :connector-endcap-one-many-20 :one-one :connector-endcap-one-20 :arrow :line-endcap-arrow-20})
+
+;; TODO(port): the endpoint style menu (Snh).
+(defn- endpoint-control
+  "Toggles an end's arrowhead. Original: Wnh."
+  [ids vk to?]
+  (r/with-let [open? (r/atom false) last-style (atom :arrow)]
+    (let [k (if to? :to-endpoint :from-endpoint)
+          styles (map #(get-in % [:data k]) (<sub ::objects ids vk))
+          style (single-value styles)
+          _ (when style (reset! last-style style))
+          active? (boolean (some some? styles))]
+      [:div {:class "us-4bff2973"}
+       [group
+        [button {:on-click #(update-objects! ids :undo/toggle-endpoint assoc-in [:data k] (when-not active? @last-style))
+                 :icon (get endpoint-icons (or style @last-style) :line-endcap-arrow-20)
+                 :icon-style (when-not to? {:transform "rotate(180deg)"})
+                 :active? active? :first? true
+                 :tooltip (if to? "To endpoint" "From endpoint")}]
+        [c/subopts-toggle {:on-click #(do (c/toggle-on-click % open?) (c/prevent-default %))}]]])))
+
+(defn- swap-endpoints!
+  "Original: PEg with r6b."
+  [ids]
+  (update-objects! ids :undo/swap-endpoints
+                   (fn [o] (update o :data (fn [d] (assoc d :from-endpoint (:to-endpoint d) :to-endpoint (:from-endpoint d)))))))
+
+(defn- swap-endpoints-button
+  "Original: doh."
+  [ids]
+  [button {:tooltip "Swap endpoints" :on-click #(swap-endpoints! ids) :raw-contents? true
+           :class (css :margin-left "-2px" :margin-right "-2px" :padding-inline "2px" :color (v :fg-subtler-elevated))}
+   [:svg {:width "11" :height "28" :view-box "0 0 11 28" :fill "none" :xmlns "http://www.w3.org/2000/svg"}
+    [:path {:fill-rule "evenodd" :clip-rule "evenodd" :fill "currentColor"
+            :d "M10.6989 14.3345L7.37161 18.0315C7.06507 18.3721 6.49997 18.1553 6.49997 17.697V10.303C6.49997 9.84473 7.06507 9.62788 7.37161 9.96849L10.6989 13.6655C10.8701 13.8557 10.8701 14.1443 10.6989 14.3345ZM0.301021 13.6656L3.62832 9.96853C3.93487 9.62792 4.49997 9.84476 4.49997 10.303V17.697C4.49997 18.1553 3.93487 18.3721 3.62833 18.0315L0.301023 14.3345C0.129885 14.1444 0.129884 13.8557 0.301021 13.6656Z"}]]])
+
+(defn- elbow-button
+  "Original: $nh."
+  [ids vk]
+  (let [elbow? (selection-value ids vk #(= :elbow (get-in % [:data :connector-type])))]
+    [button {:icon :line-elbow-20 :active? elbow? :tooltip "Elbow"
+             :on-click #(update-objects! ids :undo/set-connector-type assoc-in [:data :connector-type] (if elbow? :straight :elbow))}]))
+
+;; TODO(port): adding a connector styled like this one ($0d).
+(defn- add-like-this-button
+  "Original: coh."
+  [_id]
+  [button {:icon :copy-20 :tooltip "Add like this"}])
+
+;; ---------------------------------------------------------------------------
+;; Section controls
+
+;; TODO(port): renaming through the object's title editor (gV :text-rect?).
+(defn rename-button
+  "Original: knh."
+  [id vk]
+  (let [editing? (<sub :board.input.state/is-input-object-id? id vk)]
+    [button {:on-click (fn []
+                         (if editing?
+                           (flow/dispatch :board.input.state/unset-input-object-id)
+                           (flow/dispatch :board.input.state/set-input-object-id id vk :force? true :autoselect :all)))
+             :active? editing? :icon :rename-20 :tooltip (if editing? "Finish renaming" "Rename")
+             :shortcut (if editing? ["Esc"] ["Enter"])}]))
+
+(defn- frame-deco [o] (get-in o [:data :style :deco] :fill))
+
+(defn frame-deco-controls
+  "Fill / outline for sections. Original: vch."
+  [ids vk]
+  (let [d (selection-value ids vk frame-deco)
+        set-deco! (fn [deco swap-from swap-to]
+                    (update-objects! ids :undo/set-deco
+                                     (fn [o] (cond-> (assoc-in o [:data :style :deco] deco)
+                                               (= swap-from (get-in o [:data :style :color]))
+                                               (assoc-in [:data :style :color] swap-to)))))]
+    [group
+     [button {:icon :obj-square-fill-20 :tooltip "Fill" :first? true :active? (= d :fill)
+              :on-click #(set-deco! :fill :light-gray :white)}]
+     [button {:icon :obj-square-outline-20 :tooltip "Outline" :last? true :active? (= d :outline)
+              :on-click #(set-deco! :outline :white :light-gray)}]]))
+
+(defn clip-button
+  "Original: ych."
+  [ids vk]
+  (let [clip? (selection-value ids vk #(boolean (get-in % [:data :clip-content])))]
+    [button {:icon :frame-clip-20 :tooltip "Clip content" :active? clip?
+             :on-click #(update-objects! ids :undo/toggle-clip assoc-in [:data :clip-content] (not clip?))}]))
+
 ;; TODO(port): the icon picker (EJg) and adding icons to shapes.
 (defn add-icon-button
   "Original: S0g / EJg."
@@ -371,6 +501,22 @@
   "Original: bGg."
   [_ids]
   [button {:icon :rotate-right-20 :tooltip "Rotate"}])
+
+;; ---------------------------------------------------------------------------
+;; Text controls
+
+(defn alignment-controls
+  "Left / center / right text alignment. Original: znh / xnh."
+  [ids vk]
+  (let [align (selection-value ids vk #(get-in % [:data :style :text-align]))
+        set-align! (fn [a] (update-objects! ids :undo/set-alignment assoc-in [:data :style :text-align] a))]
+    [group
+     [button {:icon :text-align-left-20 :tooltip "Align to left" :active? (= align :left) :first? true :data-wc "ctx-bar-align-left"
+              :on-click #(set-align! :left)}]
+     [button {:icon :text-align-center-20 :tooltip "Center horizontally" :active? (= align :center) :data-wc "ctx-bar-align-center"
+              :on-click #(set-align! :center)}]
+     [button {:icon :text-align-right-20 :tooltip "Align to right" :active? (= align :right) :last? true :data-wc "ctx-bar-align-right"
+              :on-click #(set-align! :right)}]]))
 
 ;; ---------------------------------------------------------------------------
 ;; Per-type contents
@@ -420,3 +566,57 @@
    [divider]
    [rotate-button ids]
    [more-buttons ids vk]])
+
+;; TODO(port): the code block variant (no alignment or color) and the
+;; editor's link-preview controls (cOg).
+(defmethod options* :text [_ ids vk]
+  (let [id (when (= 1 (count ids)) (first ids))]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     [text-size ids vk {}]
+     [divider]
+     [format-controls ids vk]
+     [block-type ids vk]
+     (when id [:<> [divider] [link-button id vk] [divider] [mention-button id vk]])
+     [divider]
+     [alignment-controls ids vk]
+     [divider]
+     [color-picker ids vk {:colors board.simple-note.state/colors}]
+     [more-buttons ids vk]]))
+
+(defmethod options* :connector [_ ids vk]
+  (let [id (when (= 1 (count ids)) (first ids))]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     [text-button ids vk]
+     [divider]
+     [color-picker ids vk {:colors board.simple-note.state/colors}]
+     [divider]
+     [connector-stroke-controls ids vk]
+     [divider]
+     [endpoint-control ids vk false]
+     [swap-endpoints-button ids]
+     [endpoint-control ids vk true]
+     [divider]
+     [elbow-button ids vk]
+     (if id
+       [:<>
+        [wide-divider]
+        [add-like-this-button id]
+        [comment-buttons id vk]
+        [wide-divider]
+        [overflow-menu vk]]
+       [more-buttons ids vk])]))
+
+;; TODO(port): the frame-type controls (sch: kanban, grid, … layouts).
+(defmethod options* :frame [_ ids vk]
+  (let [id (when (= 1 (count ids)) (first ids))]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     (when id [:<> [rename-button id vk] [wide-divider]])
+     [color-picker ids vk {:colors board.simple-note.state/colors}]
+     [divider]
+     [frame-deco-controls ids vk]
+     [divider]
+     [clip-button ids vk]
+     [more-buttons ids vk]]))

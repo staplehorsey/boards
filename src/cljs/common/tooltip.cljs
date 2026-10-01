@@ -41,6 +41,25 @@
         container-rect (some-> container-el- deref dom/bounding-rect (dom/inset-rect {:x 8 :y 8}))]
     (reset! current (assoc props :mouse-pos mouse-pos :rect (dom/bounding-rect anchor) :container-rect container-rect))))
 
+(defn- unprime! []
+  (reset! primed? false)
+  (some-> @prime-timer js/clearTimeout))
+
+;; A press anywhere outside the tooltip layer hides the shown tooltip and
+;; cancels pending ones. Original: the window mousedown listener at
+;; main.js:450647.
+(defonce ^:private window-press-listener
+  (js/window.addEventListener
+   "mousedown"
+   (fn [^js e]
+     (when-let [cur @current]
+       (when-not (or (:no-hide-on-window-click? cur)
+                     (some-> (js/document.getElementById "tooltip-layer") (.contains (.-target e))))
+         (reset! current nil)
+         (clear-pending!)
+         (clear-hide-timer!)
+         (unprime!))))))
+
 (defn- activate!
   "Shows the tooltip anchored at the event target's tooltip element."
   [{:keys [arrow-ref- data-tooltip-id id no-priming?] :as props} ^js e]

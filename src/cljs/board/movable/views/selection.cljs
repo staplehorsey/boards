@@ -6,6 +6,7 @@
   (:require [board.canvas.draw :as draw]
             [board.object.state.bounds]
             [board.selection.views.multiselect :as multiselect]
+            [board.toolbar.mode.state]
             [board.viewport.state :as viewport]
             [common.icon :as icon]
             [geom.rect :as rect]
@@ -273,9 +274,33 @@
   "Quick-add buttons of a selected object. Original: yMg."
   (fn [object _vk] (object-type object)))
 
-(defmethod quickadd* :default [_ _]
-  ;; TODO(port): the flowchart quick-add (fMg, w1d) for shapes.
-  nil)
+(defmethod quickadd* :default [_ _] nil)
+
+(defn- connector-quickadd-button
+  "Original: eMg.
+  TODO(port): the connected-object preview on hover (NLg), adding a
+  connected object on click (OLg) and dragging out a connector (aMg); the
+  branch icons when the object already has a connection that way."
+  [object vk dir]
+  [:g {:on-mouse-out (fn [] nil)}
+   [overlay-button {:viewport-key vk
+                    :center (edge-center (object-rect object) dir)
+                    :icon :quickadd-first-20
+                    :pos dir
+                    :mini-pos dir
+                    :data-wc (str "quickadd-connector-" (name dir))
+                    :on-mouse-down (fn [^js e] (.preventDefault e) (.stopPropagation e))}]])
+
+(defn connector-quickadd
+  "Quick-add arrows on each side of a shape, in the diagram mode.
+  Original: fMg (shown per :board.quickadd.state/show-connector-quickadd?, w1d)."
+  [object vk]
+  (when (= :flowchart (<sub :board.toolbar.mode.state/toolbar-mode-for vk))
+    [:<>
+     (for [dir [:up :left :down :right]]
+       ^{:key dir} [connector-quickadd-button object vk dir])]))
+
+(defmethod quickadd* :shape [object vk] [connector-quickadd object vk])
 
 (defn- related-ids
   "The object's parents and children: they don't block quick add. Original: DVg."
