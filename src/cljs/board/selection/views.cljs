@@ -9,7 +9,9 @@
             [board.selection.state :as selection]
             [board.selection.views.multiselect :as multiselect]
             [board.state.access]
+            [board.tool.state]
             [geom.rect :as rect]
+            [red.hooks :as hooks]
             [uni.core :refer [css cx]]
             [uni.flow :refer [<sub]]))
 
@@ -112,3 +114,9 @@
        (let [object (first objects)]
          ^{:key (:item-id object)} [object-selection* vk object]))
      ^{:key "mouse-selection-bg"} [drag-rect vk]]))
+
+;; Picking a tool clears the selection. Original: the
+;; :board.selection.state/on-will-set-tool hook (main.js:445505); registered
+;; here because board.selection.state can't require board.tool.state (cycle).
+(hooks/add-hook :board.tool.state/on-will-set-tool :board.selection.state/on-will-set-tool
+                (fn [db vk tool] (if (and tool vk) (selection/unselect-objects db vk) db)))

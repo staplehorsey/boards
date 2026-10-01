@@ -4,6 +4,7 @@
   color, author and the duplicate/comment/more buttons.
   Original: options* (f7, main.js:489258) and the components around it."
   (:require [board.contextbar.state]
+            [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.input.state]
@@ -489,6 +490,67 @@
     [button {:icon :frame-clip-20 :tooltip "Clip content" :active? clip?
              :on-click #(update-objects! ids :undo/toggle-clip assoc-in [:data :clip-content] (not clip?))}]))
 
+;; ---------------------------------------------------------------------------
+;; Mind map controls
+
+(defn- mindmap-style
+  "A style key, or the inherited one. Original: iFc."
+  [o k]
+  (or (get-in o [:data :style k]) (get-in o [:data :inherited-style k])))
+
+(defn- option-group
+  "One button per option, the current one active. Original: G0g."
+  [ids vk k options button-props]
+  (let [current (selection-value ids vk #(mindmap-style % k))]
+    (into [group]
+          (for [o options]
+            ^{:key o} [button (merge {:first? (= o (first options)) :last? (= o (last options)) :active? (= o current)}
+                                     (button-props o))]))))
+
+;; TODO(port): re-laying out the map's children (dof).
+(defn- mindmap-layout-controls
+  "Horizontal / vertical. Original: N0g."
+  [ids vk]
+  (let [lines (selection-value ids vk #(mindmap-style % :lines))]
+    [option-group ids vk :layout [:horizontal :vertical]
+     (fn [layout]
+       {:tooltip (str/capitalize (name layout))
+        :icon (case [layout (if (= lines :angular) :angular :curvy)]
+                [:horizontal :angular] :obj-mind-map-horz-elbow-20
+                [:horizontal :curvy] :obj-mind-map-horz-curvy-20
+                [:vertical :angular] :obj-mind-map-vert-elbow-20
+                [:vertical :curvy] :obj-mind-map-vert-curvy-20)
+        :on-click #(update-objects! ids :undo/set-layout assoc-in [:data :style :layout] layout)})]))
+
+(defn- mindmap-lines-controls
+  "Curvy / angular branches. Original: Q0g."
+  [ids vk]
+  [option-group ids vk :lines [:curvy :angular]
+   (fn [lines]
+     {:tooltip (str/capitalize (name lines))
+      :icon (case lines :curvy :obj-mind-map-connector-curvy-20 :angular :obj-mind-map-connector-elbow-20)
+      :on-click #(update-objects! ids :undo/set-lines assoc-in [:data :style :lines] lines)})])
+
+(def ^:private sparkle-path
+  "M0 6C-0.265216 6 -0.51957 5.89464 -0.707107 5.70711C-0.894643 5.51957 -1 5.26522 -1 5C-1 3.93913 -1.42143 2.92172 -2.17157 2.17157C-2.92172 1.42143 -3.93913 1 -5 1C-5.26522 1 -5.51957 0.894643 -5.70711 0.707107C-5.89464 0.51957 -6 0.265216 -6 0C-6 -0.265216 -5.89464 -0.51957 -5.70711 -0.707107C-5.51957 -0.894643 -5.26522 -1 -5 -1C-3.93913 -1 -2.92172 -1.42143 -2.17157 -2.17157C-1.42143 -2.92172 -1 -3.93913 -1 -5C-1 -5.26522 -0.894643 -5.51957 -0.707107 -5.70711C-0.51957 -5.89464 -0.265216 -6 0 -6C0.265216 -6 0.51957 -5.89464 0.707107 -5.70711C0.894643 -5.51957 1 -5.26522 1 -5C1 -3.93913 1.42143 -2.92172 2.17157 -2.17157C2.92172 -1.42143 3.93913 -1 5 -1C5.26522 -1 5.51957 -0.894643 5.70711 -0.707107C5.89464 -0.51957 6 -0.265216 6 0C6 0.265216 5.89464 0.51957 5.70711 0.707107C5.51957 0.894643 5.26522 1 5 1C3.93913 1 2.92172 1.42143 2.17157 2.17157C1.42143 2.92172 1 3.93913 1 5C1 5.26522 0.894643 5.51957 0.707107 5.70711C0.51957 5.89464 0.265216 6 0 6Z")
+
+(defn- sparkles
+  "Original: W_g / V_g."
+  []
+  [:svg {:width 28 :height 28 :fill "currentColor" :class (css :position :relative :z-index 1)}
+   [:g {:transform "translate(19 9)"} [:path {:d sparkle-path :class "us-47517336"}]]
+   [:g {:transform "translate(12 16)"} [:path {:d sparkle-path}]]])
+
+;; TODO(port): generating ideas with AI (a0g); the local build has no AI
+;; credits, so the button shows disabled as in the original without them.
+(defn- generate-ideas-button
+  "Original: c0g."
+  [_ids]
+  [:div {:class "us-4bff2973"}
+   [button {:tooltip "You’ve used all of your AI credits." :force-tooltip? true :disabled? true :raw-contents? true
+            :class (cx (css :overflow :hidden) (css :color (v :fg-base-elevated)))}
+    [sparkles]]])
+
 ;; TODO(port): the icon picker (EJg) and adding icons to shapes.
 (defn add-icon-button
   "Original: S0g / EJg."
@@ -619,4 +681,19 @@
      [frame-deco-controls ids vk]
      [divider]
      [clip-button ids vk]
+     [more-buttons ids vk]]))
+
+;; TODO(port): the non-root controls (R0g: branch color) and J0g.
+(defmethod options* :mindmap [_ ids vk]
+  (let [id (when (= 1 (count ids)) (first ids))
+        objects (<sub ::objects ids vk)
+        roots? (some #(get-in % [:data :is-root?]) objects)]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     [format-controls ids vk]
+     (when id [:<> [block-type ids vk] [divider] [link-button id vk] [divider] [mention-button id vk]])
+     [wide-divider]
+     (when roots? [:<> [mindmap-layout-controls ids vk] [divider] [mindmap-lines-controls ids vk] [divider]])
+     [add-icon-button ids]
+     (when id [:<> [wide-divider] [generate-ideas-button ids]])
      [more-buttons ids vk]]))
