@@ -11,7 +11,8 @@
 (defmethod tool/pri-tool :shape [[_ shape-type :as k]]
   {:key k :type :shape :shape-type shape-type :tooltip "Diagram shapes" :shortcut ["S"] :no-object-select? true})
 
-;; TODO(port): the :toolbar-item-select tracking.
+;; The original also records a :toolbar-item-select usage event (AC); the
+;; local app sends usage events nowhere.
 (flow/reg-event ::select-shape-tool
                 (fn [db shape-type & {:as opts}]
                   (let [db (cond-> db shape-type (assoc ::selected-shape-type shape-type))]

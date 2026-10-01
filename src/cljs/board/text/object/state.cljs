@@ -7,5 +7,6 @@
 (defmethod tool/pri-tool :text [k]
   {:key k :type :text :icon :obj-text-20 :cursor "text" :tooltip "Text" :shortcut ["T"] :no-object-select? true})
 
-;; TODO(port): the :toolbar-item-select tracking.
+;; The original also records a :toolbar-item-select usage event (AC); the
+;; local app sends usage events nowhere.
 (flow/reg-event ::select-text-tool (fn [db & {:as opts}] (add/select-placement-tool db :text opts)))

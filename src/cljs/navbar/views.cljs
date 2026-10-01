@@ -67,7 +67,7 @@
                  :on-mouse-up (fn [] (set! (.-current pressed) true)
                                 (js/setTimeout #(set! (.-current pressed) false) 100))
                  :on-click (fn []
-                             ;; TODO(port): jrd (tooltip dismissal on click).
+                             (common.tooltip/hide!)
                              (if (and (.-current pressed) (not visible?))
                                (flow/dispatch ::navbar/show-navbar)
                                (flow/dispatch ::navbar/toggle-pinned)))}]]]]))

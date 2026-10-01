@@ -8,5 +8,6 @@
   {:key k :type :frame :icon :section-20 :tooltip "Section" :cursor add/crosshair-cursor :no-object-select? true
    :shortcut ["."]})
 
-;; TODO(port): the :toolbar-item-select tracking.
+;; The original also records a :toolbar-item-select usage event (AC); the
+;; local app sends usage events nowhere.
 (flow/reg-event ::select-section-tool (fn [db & {:as opts}] (add/select-placement-tool db :section opts)))

@@ -76,7 +76,7 @@
          keep-tool? (contains? mode-independent-tools (:type (flow/sub db ::tool/active-pri-tool)))
          db (-> (set-viewport-mode db vk mode)
                 (user-items/assoc-in-user-item-data item [:mode] mode))]
-     ;; TODO(port): the :toolbar-switch-mode tracking.
+     ;; (The original also records a :toolbar-switch-mode usage event.)
      (if keep-tool? db (tool/unset-pri-tool db)))))
 
 (flow/reg-event ::switch-mode-for switch-mode-for)

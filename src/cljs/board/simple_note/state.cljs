@@ -10,7 +10,8 @@
   {:key k :type :simple-note :icon :obj-sticky-20 :cursor add/crosshair-cursor :tooltip "Sticky note"
    :no-object-select? true :shortcut ["N"]})
 
-;; TODO(port): the :toolbar-item-select tracking.
+;; The original also records a :toolbar-item-select usage event (AC); the
+;; local app sends usage events nowhere.
 (flow/reg-event ::select-simple-note-tool (fn [db & {:as opts}] (add/select-placement-tool db :simple-note opts)))
 
 (flow/reg-sub ::last-color-choice ::last-color-choice)

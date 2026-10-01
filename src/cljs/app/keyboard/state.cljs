@@ -4,6 +4,7 @@
   enter the same mode. Original: vV/wV (main.js:234485-234499)."
   (:require [app.api]
             [app.pane.layout.state]
+            [board.input.state]
             [red.keyboard :as keyboard]
             [uni.flow :as flow]))
 
@@ -54,8 +55,7 @@
   false)
 (defmethod kb-pred :kb-pred/logged-in [_ _] (flow/<sub :app.api/logged-in?))
 (defmethod kb-pred :kb-pred/ipad [_ _] false)
-;; TODO(port): :kb-pred/input-active (yM) once object text inputs are ported.
-(defmethod kb-pred :kb-pred/input-active [_ _] false)
+(defmethod kb-pred :kb-pred/input-active [_ _] (flow/<sub :board.input.state/input-active?))
 
 (defn- holds? [pred context]
   (cond

@@ -553,8 +553,8 @@
   (defmethod toolbar-content* [:tool t] [_ _ _]
     [:<> [unselect-tool-button] [scroll-column {}]]))
 
-;; TODO(port): the other modes (wireframe, tasks, notes, view, comment) and
-;; the icon and add-menu toolbars.
+;; TODO(port): the notes, view and comment mode toolbars, and the icon and
+;; add-menu tool toolbars.
 
 (defmulti toolbar-overflow "Original: hOg." (fn [toolbar-mode active-tool] (toolbar/toolbar-key {:toolbar-mode toolbar-mode :active-tool active-tool})))
 (defmethod toolbar-overflow :default [_ _] :hidden)

@@ -90,6 +90,11 @@
       (hide-later! props)
       (reset! current nil))))
 
+(defn hide!
+  "Hides the shown tooltip. Original: jrd."
+  []
+  (when @current (deactivate! @current)))
+
 (defn- split-hiccup
   "[tag attrs & children] with attrs defaulted to {}."
   [el]

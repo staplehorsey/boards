@@ -89,7 +89,7 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
 - [x] Keyboard shortcuts: `red.keyboard`, keyboard modes and predicates (`app.keyboard.state`), the binder
       (`app.keyboard.views/mode-bindings`), and `board.keyboard` (modes, tools, esc). 75.4%.
 - [x] Board rename from the titlebar (rename events, `update-item`, rename input `RBg`). 08: 76% → 92%.
-- [ ] Canvas interaction layer (next). The overlay `Ieh` (main.js:319733) with its layers (`ceh`/`beh`/`aeh`:
+- [x] Canvas interaction layer. The overlay `Ieh` (main.js:319733) with its layers (`ceh`/`beh`/`aeh`:
       selection `EMg`, connectors `ech`, resize `RMg`, text input `Ydh`, guides `vLg`…), the mouse handlers
       `feh`/`oeh`/`keh`, hover hit testing (`:board.hover.state/active-top-hover-object`), and the surface
       interaction machine: a pure transition function `yje` (main.js:238700-238960; phases :ready, :pending,
@@ -97,16 +97,29 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
       by `qre`/`pre` (main.js:240310). Clicking an object delegates to `eeh`/`neh` (board.canvas.events
       on-mouse-down/up, default `$Of`/`aPf`), which selects on release without movement
       (`board.selection.views.multiselect/move-finish`) or moves (`move-objects`). Accept: 05 ≥ 80%.
-- [ ] Selection outline, handles and context bar (`EMg`, board.contextbar.*). Accept: 05:selected ≥ 90%.
-- [ ] Object store operations on existing objects: delete (with attached connectors), z-order (`gN`), select all,
+      Result: `board.canvas.pointer.machine` (pure transition, 7 tests) run by `board.canvas.pointer.views`;
+      overlay, hit testing, snapping, moving and auto-pan. Total 74.1% → 87.1% with the next item.
+- [x] Selection outline, handles and context bar (`EMg`, board.contextbar.*). Accept: 05:selected ≥ 90%.
+      Result: 05:selected 96.3% (dom 100%). Context bars for sticky, shape, text, connector, section and mind
+      map (`board.contextbar.*`), the frame position maths, first-edit tracking, shape quick-add arrows.
+      Total 93.7% → 95.4%.
+- [x] Object store operations on existing objects: delete (with attached connectors), z-order (`gN`), select all,
       nudge (`rTg`), the undo/redo stack (board.undo.*). Note: the reference renders into the transient copy
       only; saved `:gfx` stays stale after moves. Accept: 15, 16, 17, 06 ≥ 80%.
-- [ ] Object rendering (`BMc`, per-type `render-object`) and creation (placeholder `sN`, `add-finish`,
+      Result: 15 97.7%, 16 92.8%, 17 97.7%, 06 93.0%.
+- [x] Object rendering (`BMc`, per-type `render-object`) and creation (placeholder `sN`, `add-finish`,
       `board.object.state.upd/update-object` with `sync-parent`): shapes first (path library `iv` in main.js,
       paper-compatible JSON), then the text engine (`editor.*`) for stickies, text and labels.
       Accept: 09, 10, 11 doc ≥ 90%; 04 ≥ 80%.
+      Result: docs 97–99%; 04 93%. Rect shapes, stickies, text, sections, connectors, freehand (paper.js
+      PathFitter port in `geom.fit`) and mind map roots; a minimal contenteditable editor. Other shape types,
+      rich text and mind map children remain (see the night report).
 - [ ] Folder page (`Kqi`, main.js:355094: header, sort bar, grid/list, cards with thumbnails). The section link
       now navigates, so 03 shows an empty section view until this lands. Accept: 03 ≥ 90%.
+      Notes: content* :folder → `Mqi` → `loaded-folder-content*` (`Lqi`) → `Kqi` (`Eqi` drop zone, `api` create
+      buttons, `sqi` explorer grid), plus `Rme` (help). The folder header with its titlebar (`xyi`) sits inside
+      the content and the pane-level titlebar is not drawn; trace which component renders the
+      `header.us-6310e355` wrapper before porting (it isn't `XBg`, `Eqi` or `ryi`).
 - [ ] Tooltip popup (`Ird`, main.js:221830-221860, positioned with arrow) and shortcut chips (`$W.QP`,
       main.js:450431) in `common.tooltip` / `common.shortcut`. Add a parity scenario that hovers the sidebar
       toggle and checkpoints after 600ms. Accept: that scenario ≥ 90%.
@@ -125,9 +138,10 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
 
 - Parity runs on Linux (cloud sessions) use `/opt/pw-browsers/chromium` automatically, and history entries carry
   `platform`. Compare totals only within one platform: the same commit scores about 2 points lower on linux.
-- Icon sprite sheets are appended in fetch-completion order. Both apps fetch them through their service worker,
-  which finishes them in size order (12, 16, 20px). Without the rewrite's service worker the order flips and
-  dom scores drop about 20 points, so check `navigator.serviceWorker.controller` if dom suddenly falls.
+- Icon sprite sheets: the original appends each sheet when its fetch finishes, so the reference's order varies
+  with timing. The rewrite injects deterministically (`common.icon/flush-pending!`): sheets requested within
+  100ms of each other land smallest first, later ones in request order, which matches the reference's usual
+  order. If dom scores suddenly drop ~20 points, compare the `data-total-symbols` order in the diff first.
 - Cloud sessions run `.claude/hooks/session-start.sh`. It points Maven Central at Google's mirror in
   `~/.shadow-cljs/config.edn` (repo1.maven.org rate-limits the cloud environment with 429s, which the resolver
   cached as corrupt checksums), then installs npm deps, builds `dist/` and warms the shadow-cljs cache (about 75s
@@ -153,3 +167,41 @@ tree to port. Work on the `reimplementation` branch. Never push, never force any
   should show no `+` lines.
 
 ## Night report
+
+### This session (context bar onward)
+
+Linux totals: 93.7% → 95.5%.
+
+- Context bar (`board.contextbar.*`): frame, positioning (`contextbar-object-rect`, `contextbar-pos`, the
+  quick-add allowance), the 100ms show delay, and per-type bars for sticky, shape, text, connector, section
+  and mind map built from `board.contextbar.views.controls` (UQ/e1/wtd/OQ/PQ/M5/i3/lKg/kgf ports).
+- Text sizes (`board.text.state`), first-edit tracking (`board.contextbar.state.root`), "Filter selection".
+- Toolbars for the wireframe and card modes; shape tool preview; tools leave keyboard modes after their
+  children's cleanups (passive-effect order).
+- Sprite sheets inject deterministically: requests within 100ms land smallest first, later ones in request
+  order (`common.icon/flush-pending!`). This replaced the fetch-completion order that made dom scores flaky.
+- Tooltips hide on window mousedown (fixed `07-zoom`); placement presses flush queued pointer moves; picking a
+  tool unselects; author avatars are requested when stickies draw.
+
+### Remaining TODO(port) markers (triaged)
+
+About 250 `TODO(port)` comments remain. They mark scope that isn't ported, not known bugs. By area:
+
+- Editor and text: the rich text engine (`editor.*`: marks, lists, IME, paste, block metrics, synthetic
+  cursor, spellcheck), text marks and block tags from the context bar, word breaking and hard line breaks in
+  `board.text.layout`, rich text rendering in `board.object.render`.
+- Object types and rendering: shape types other than `:rect`, connector straight/curved/waypoints/labels,
+  mind map children, frame labels and frame types, wireframe elements, task cards and stacks, icons, emoji,
+  ref icons, vote bubbles, shadows, the icon library (`icon.state/load-icons`), avatar images.
+- Interaction: resize and rotate handles, alt-drag duplicate, drag-and-drop (toolbar tools, navbar items, files),
+  the board context menu, hover outlines, hitboxes, the spatial index (R-tree), groups and indirect selection.
+- Context bar actions not wired: link editor, mention search, comments, shape/icon/endpoint pickers, custom
+  colors, rotate, AI ideas, filter-selection menu, `obn` align/distribute buttons.
+- Chrome: tooltip popup and shortcut chips, zoom/help/command menus, the More/share/export menus, history
+  (time machine), presenting, search, favorites, templates, notifications, snackbar and context menu contents,
+  loading and error views, the create-new modal, the folder page, the reitit route table.
+- Account/workspace: server sync, teams per workspace, member search index, plan limits (none locally).
+
+Resolved in the scan: `:kb-pred/input-active` now reads `:board.input.state/input-active?`; the navbar toggle
+dismisses tooltips (`common.tooltip/hide!`, original `jrd`); the usage-tracking TODOs became notes (the local
+app sends usage events nowhere); stale mode-toolbar notes updated.
