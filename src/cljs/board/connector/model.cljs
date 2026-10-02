@@ -203,7 +203,16 @@
 (defn- route-elbow
   [connector from-rect to-rect theme]
   (let [{:keys [from-pos to-pos style from-rel]} (:data connector)
-        base (baseline from-pos to-pos (:a from-rel))
+        ;; The bend sits halfway between where the line leaves each object.
+        rough (baseline from-pos to-pos (:a from-rel))
+        start (exit-point from-pos (second rough) from-rect)
+        end (exit-point to-pos (nth rough (- (count rough) 2)) to-rect)
+        base (if (= 4 (count rough))
+               (let [[a b c d] rough]
+                 (if (= (:y a) (:y b))
+                   (let [mx (/ (+ (:x start) (:x end)) 2)] [a (assoc b :x mx) (assoc c :x mx) d])
+                   (let [my (/ (+ (:y start) (:y end)) 2)] [a (assoc b :y my) (assoc c :y my) d])))
+               rough)
         trimmed (trim base from-rect to-rect)
         color (:color style :silver)
         tok (token/token-str :bg color)
@@ -215,7 +224,7 @@
              :path (->paper trimmed base)
              :cont-path (->paper trimmed base)
              :edges (edges base)
-             :text-anchor (midpoint base)
+             :text-anchor (midpoint trimmed)
              :rect (rect-of trimmed)
              :gfx [:g {} nil
                    [:path {:d (line-data trimmed base 4) :fill :none :clip-path nil :stroke-linecap :round

@@ -47,7 +47,7 @@ Observed in the reference with `parity/explore.mjs`:
 | New objects snap to the 12px grid (a drag from y=400 gives y=348 on screen offset 48) | board.movable.views.add, grid | 09 | ported |
 | A shape drawn around existing shapes adopts them: they get its id as `:parent-object-id` and draw above it | board.object.state.upd/sync-parent, board.parent.state.index | 10 | ported (simple containment) |
 | A section drawn around objects adopts them the same way (including connectors) | board.frame.*, sync-parent | 11 | ported |
-| A connector dragged from one shape to another attaches to both; moving a shape moves the endpoint | board.connector.state.* | 09, 15 | ported |
+| A connector dragged from one shape to another attaches to both; moving or resizing a shape re-routes it (the elbow bends halfway between where it leaves each shape, the label anchor halfway along the drawn line) | board.connector.state.*, board.resize.state (O9e) | 09, 15, 32 | ported |
 | Deleting a shape deletes the connectors attached to it | board.object.state.del/on-object-deleted hooks | 16 | ported |
 | Arrow keys nudge the selection 12px (shift: large step, defmod: 1px); with nothing selected they pan | kb-mode/board | 15 | ported |
 | alt-] / alt-[ bring to front / send to back; defmod-alt-] / [ one step | kb-mode/board | 15 | ported |

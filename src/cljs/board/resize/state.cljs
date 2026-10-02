@@ -3,11 +3,13 @@
   c$e, Y9e; main.js:232855-232898).
   TODO(port): aspect locking, the original's minimum sizes, text objects'
   font scaling, children of frames and groups following, per-type resize
-  rules (M9e, W9e) and connectors re-routing to resized objects (O9e)."
-  (:require [board.object.render :as render]
+  rules (M9e, W9e)."
+  (:require [board.connector.model :as connector]
+            [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.undo.state :as undo]
+            [theme.state]
             [uni.flow :as flow]))
 
 (defmulti on-resize
@@ -18,6 +20,19 @@
 (defmethod on-resize :shape [object]
   (assoc-in object [:data :ideal-size] (select-keys (get-in object [:data :rect]) [:width :height])))
 
+(defn- reroute-connectors
+  "Re-routes the connectors attached to resized `object`. Original: O9e."
+  [db {:keys [parent-id item-id]}]
+  (let [items (get-in db [:items parent-id :woc :items])
+        theme (flow/sub db :theme.state/theme parent-id)]
+    (reduce (fn [db [_ c]]
+              (if (and (= :connector (get-in c [:data :object-type])) (not (:deleted c))
+                       (connector/attached? c item-id))
+                (let [routed (connector/reroute c #(get-in db [:items parent-id :woc :items %]) theme)]
+                  (if (= routed c) db (upd/update-object db routed)))
+                db))
+            db items)))
+
 (defn- resize-object
   "Original: Y9e."
   [db object new-rect]
@@ -26,7 +41,7 @@
                       (assoc-in [:data :rect] new-rect)
                       on-resize
                       (render/render-object (placeholder/render-context db (:parent-id object))))]
-      (if (= resized current) db (upd/update-object db resized)))
+      (if (= resized current) db (reroute-connectors (upd/update-object db resized) resized)))
     db))
 
 (defn resize-objects-inplace

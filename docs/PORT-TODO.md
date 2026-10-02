@@ -11,10 +11,10 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Rich text editor engine](#rich-text) | P1 | 18 |
 | [Text layout and rendering](#text-layout) | P1 | 2 |
 | [Shape types and the shape picker](#shapes) | P1 | 3 |
-| [Connectors](#connectors) | P1 | 17 |
+| [Connectors](#connectors) | P1 | 16 |
 | [Mind maps](#mindmap) | P1 | 2 |
 | [Sections and frames](#frames) | P1 | 13 |
-| [Groups and indirect selection](#groups) | P1 | 10 |
+| [Groups and indirect selection](#groups) | P1 | 11 |
 | [Copy, paste and duplicate](#clipboard) | P1 | 3 |
 | [Resizing and rotation](#resize-rotate) | P1 | 9 |
 | [Moving objects](#move) | P1 | 10 |
@@ -78,7 +78,7 @@ Every shape type besides :rect: paths, rendering, keyboard shortcuts, tool info 
 - [ ] `board/movable/state/add.cljs:59` the rest of the per-shape defaults (v2f), the saved default style.
 
 <a id="connectors"></a>
-## Connectors (P1, 17)
+## Connectors (P1, 16)
 
 Straight and curved connectors, waypoints, routing, endpoints, labels, edge snapping, anchors, the selection view and preview.
 
@@ -98,7 +98,6 @@ Straight and curved connectors, waypoints, routing, endpoints, labels, edge snap
 - [ ] `board/object/state/move.cljs:34` connectors attached to moving objects (c5c), children of moving parents, fast/slow movement sprites (f5c), broadcasting.
 - [ ] `board/object/state/move.cljs:115` re-render per type (TJ), reparenting (sync-parent, hHc), connector re-routing, the on-object-moved hooks and broadcasting.
 - [ ] `board/placeholder/state.cljs:81` the original's exact containment rules (frames, groups, connectors whose ends are inside).
-- [ ] `board/resize/state.cljs:4` aspect locking, the original's minimum sizes, text objects' font scaling, children of frames and groups following, per-type resize rules (M9e, W9e) and connectors re-routing to resized objects (O9e).
 
 <a id="mindmap"></a>
 ## Mind maps (P1, 2)
@@ -128,7 +127,7 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 - [ ] `items/state/access.cljs:23` the original also allows renames for guests who may create files and for tasks, and requires a read-write parent (yhc, main.js:206824).
 
 <a id="groups"></a>
-## Groups and indirect selection (P1, 10)
+## Groups and indirect selection (P1, 11)
 
 Grouping, ungrouping, entering groups, active groups, clipping children.
 
@@ -138,6 +137,7 @@ Grouping, ungrouping, entering groups, active groups, clipping children.
 - [ ] `board/hover/state.cljs:62` presenting, resizing, and objects outside the active group.
 - [ ] `board/keyboard.cljs:74` shortcuts whose handlers aren't ported yet: shift-/ (shortcut help), i (import image), defmod-alt-m (comment), defmod-shift-g (ungroup), defmod-p (print), shift-ctrl-c (capture frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c (comment badges), c with comment access (comment tool), and the clipboard window events (ASg).
 - [ ] `board/keyboard.cljs:133` entering groups (:group), stacks and tables.
+- [ ] `board/resize/state.cljs:4` aspect locking, the original's minimum sizes, text objects' font scaling, children of frames and groups following, per-type resize rules (M9e, W9e).
 - [ ] `board/selection/state.cljs:78` indirect selection (t0c: the object's group unless :direct?), leaving text input of another object, entering groups (mVc), the route.
 - [ ] `board/selection/state.cljs:97` only top-level objects of the active group or the board.
 - [ ] `board/selection/state.cljs:116` the original filters with the spatial index (BK), the active group (f0c), children of selected frames (h0c-l0c) and locks (e0c).
@@ -164,7 +164,7 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 - [ ] `board/movable/views/add.cljs:110` the resizing-object state (R9e), keeping the tool for repeated placement.
 - [ ] `board/movable/views/selection.cljs:127` double-click on a handle to autosize text (da), hidden handles.
 - [ ] `board/object/render.cljs:279` the filled body path (:outline-path) and rotation.
-- [ ] `board/resize/state.cljs:75` alignment and spacing snap points (guides), shift locking the aspect, alt resizing symmetrically (resize-objects).
+- [ ] `board/resize/state.cljs:90` alignment and spacing snap points (guides), shift locking the aspect, alt resizing symmetrically (resize-objects).
 - [ ] `board/toolbar/views.cljs:570` the rotate badge on the active rotatable shape (EZg).
 
 <a id="move"></a>
