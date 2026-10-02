@@ -18,7 +18,8 @@
     "parity": "node parity/run.mjs",
     "parity:record": "node parity/run.mjs --record",
     "parity:self": "PARITY_SELF=1 node parity/run.mjs",
-    "lint:requires": "node tools/lint-requires.mjs"
+    "lint:requires": "node tools/lint-requires.mjs",
+    "todo:index": "node tools/port-todo.mjs"
   },
   "devDependencies": {
     "acorn": "8.18.0",
