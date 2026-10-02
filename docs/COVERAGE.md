@@ -65,7 +65,7 @@ Observed in the reference with `parity/explore.mjs`:
 | Tool shortcuts (n, t, c, m, h, ., /, s, r, x) select tools | kb-mode/board, kb-mode/flowchart-tool | 18 | ported |
 | Context bar on selection: text, shape type, color, fill style, border, opacity, links, rotate, duplicate, comment, more | board.contextbar.* | 05, 09–16, 19–21 | partial (bars for text being edited (`:subopt-text`: finish editing, text size, format, block types, link/mention, alignment), for sticky, shape, text, connector, section and mind map; text size, color, fill/outline/dash, transparent, alignment, author, endpoints, elbow, clip and layout change objects; marks, block types, links, mentions, comments, menus and pickers don't act yet) |
 | defmod-d duplicates the selection 24px down and right and selects the copies | board.clipboard.state/duplicate-selected-objects | 24 | ported (no connector re-attaching, repeated-step memory or frames/groups taking the copies) |
-| Copy / paste, including images and between boards | board.clipboard.* | — | not started |
+| Copy / paste, including images and between boards | board.clipboard.* | — | not started (the reference pastes nothing under headless Chromium: its paste event carries no clipboard data, so parity can't check it) |
 | Drag a tool from the toolbar onto the board | board.movable.views.add | — | not started |
 | Dragging a selection handle resizes the selection (the dragged edges snap to the grid; the bar hides meanwhile) | board.resize.views (SNf), board.resize.state (resize-start/-finish/-cancel) | 27 | ported (no aspect locking, shift/alt modifiers, alignment guides or rotation) |
 | Multi-select (shift-click, drag marquee) and the selection outline | board.selection.* | 05, 17 | ported (no resize handles) |
