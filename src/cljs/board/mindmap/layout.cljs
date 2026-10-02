@@ -92,8 +92,12 @@
   [theme c cr parent pr]
   (let [root? (zero? (level parent))
         ey (cy cr)
-        spread (if root? (* 12 (js/Math.sign (- ey (cy pr)))) 0)
-        sx (if root? (- (right pr) root-inset (if (zero? spread) 0 2.6)) (right pr))
+        ;; Lines from the root fan out: they start up to 12px towards their
+        ;; child (a quarter of the way), and a little further in. Fitted to
+        ;; the original's numbers for children 36 and 72px off centre.
+        dy0 (- ey (cy pr))
+        spread (if root? (* (js/Math.sign dy0) (min 12 (/ (js/Math.abs dy0) 4))) 0)
+        sx (if root? (- (right pr) root-inset (* (js/Math.abs spread) (/ 13 60))) (right pr))
         sy (+ (cy pr) spread)
         ex (:x cr)
         dx (r5 (- ex sx)) dy (r5 (- ey sy))

@@ -1,6 +1,7 @@
 import {tool, rest} from '../lib/ui.mjs';
 // Tab on a mind map node adds a child node and edits it; defmod-enter adds a
-// sibling. Root → One, Two, Three; Three → Deep.
+// sibling; deleting a node deletes its subtree. Root → Child, Two, Three;
+// Three → Deep.
 export default {
   async run({page, checkpoint, settle}) {
     await page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
@@ -31,5 +32,12 @@ export default {
     await settle();
     await rest(page);
     await checkpoint('tree');
+    // Three (on top, with Deep under it) goes with its subtree.
+    await page.mouse.click(728, 420);
+    await settle();
+    await page.keyboard.press('Delete');
+    await settle();
+    await rest(page);
+    await checkpoint('deleted');
   }
 };

@@ -20,6 +20,7 @@
             [board.freehand.state]
             [board.icon.state]
             [board.mindmap.state]
+            [board.mindmap.views.interactions]
             [board.simple-note.state :as simple-note]
             [board.clipboard.state]
             [board.resize.state]
@@ -108,11 +109,18 @@
   "Original: oVg.
   TODO(port): deleting a selected connector anchor (S0d)."
   [{:keys [viewport-key]} _e]
-  (let [ids (flow/sub @flow/app-db :board.selection.state/selected-object-ids viewport-key)]
-    (when (seq ids)
+  (let [ids (flow/sub @flow/app-db :board.selection.state/selected-object-ids viewport-key)
+        objects (flow/sub @flow/app-db :board.selection.state/selected-objects viewport-key)]
+    (cond
+      ;; A single mind map node: kb-mode/mindmap's delete (Y0g).
+      (and (= 1 (count objects)) (= :mindmap (get-in (first objects) [:data :object-type])))
+      (do (flow/dispatch :board.mindmap.views.interactions/delete-node viewport-key (:item-id (first objects)))
+          true)
+      (seq ids)
+      (do
       (flow/dispatch :board.selection.state/delete-selected-objects viewport-key)
       (flow/dispatch :board.undo.state/reg-checkpoint :selected-object-ids ids :operation :undo/delete)
-      true)))
+      true))))
 
 (defn- select-all [{:keys [viewport-key]} _e]
   (when-not (input-active?)
@@ -267,6 +275,20 @@
                   (flow/dispatch :board.simple-note.state/add-new-note vk
                                  (simple-note/note-in-direction @flow/app-db vk note dir))
                   true))))
+
+(defn- mindmap-action
+  "Runs (f node vk) on the single selected mind map node unless its text is
+  being edited (the editor handles these keys then)."
+  [f]
+  (for-single :mindmap (fn [node vk] (when-not (input-active?) (f node vk) true))))
+
+(defmethod keyboard/mode-shortcuts :kb-mode/mindmap [_ _context]
+  {:props {:when :kb-pred/readwrite :data {:object-type :mindmap}}
+   :shortcuts
+   [{:shortcut "tab" :title "Add mindmap child node"
+     :handler (mindmap-action #(flow/dispatch :board.mindmap.state/add-child-node %2 (:item-id %1)))}
+    {:shortcut "defmod-enter" :title "Add sibling node"
+     :handler (mindmap-action #(flow/dispatch :board.mindmap.state/add-sibling %2 (:item-id %1) :before))}]})
 
 (defmethod keyboard/mode-shortcuts :kb-mode/simple-note [_ _context]
   {:props {:when :kb-pred/readwrite :data {:object-type :simple-note}}

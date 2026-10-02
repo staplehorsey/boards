@@ -30,6 +30,9 @@
     (if (or (nil? object) (:deleted object))
       db
       (let [deleted (assoc object :deleted (transit/now))
+            ;; A mind map node takes its subtree with it.
+            cascade-delete-children? (or cascade-delete-children?
+                                         (= :mindmap (get-in object [:data :object-type])))
             exclude (conj (or exclude-ids #{}) item-id)
             cascade (cond-> (vec (attached-object-ids db parent-id item-id))
                       cascade-delete-children? (into (children-ids db parent-id item-id)))

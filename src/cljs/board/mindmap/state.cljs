@@ -99,3 +99,26 @@
     db))
 
 (flow/reg-event ::add-sibling add-sibling)
+
+(defn- siblings [db board-id object]
+  (->> (vals (get-in db [:items board-id :woc :items]))
+       (filter #(and (not (:deleted %)) (= :mindmap (get-in % [:data :object-type]))
+                     (= (get-in object [:data :parent-object-id]) (get-in % [:data :parent-object-id]))))
+       (sort-by #(get-in % [:data :order]) vindex/compare-keys)))
+
+(defn select-closest-node
+  "Selects the node before `object` among its siblings, else the one after,
+  else its parent (none for a root). Original: kof (main.js:271057)."
+  [db vk object]
+  (if (zero? (get-in object [:data :level] 0))
+    db
+    (let [k (get-in object [:data :order])
+          sibs (siblings db (:file-id vk) object)
+          before (last (filter #(neg? (vindex/compare-keys (get-in % [:data :order]) k)) sibs))
+          after (first (filter #(pos? (vindex/compare-keys (get-in % [:data :order]) k)) sibs))
+          parent (get-in db [:items (:file-id vk) :woc :items (get-in object [:data :parent-object-id])])]
+      (if-let [target (or before after (when-not (:deleted parent) parent))]
+        (selection/select-object db vk target)
+        db))))
+
+(flow/reg-event ::select-closest-node select-closest-node)
