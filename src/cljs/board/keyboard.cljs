@@ -5,6 +5,7 @@
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
             [board.connector.state]
+            [board.group.state.upd]
             [board.grid.state]
             [board.input.state]
             [board.object.model :as object-model]
@@ -72,7 +73,7 @@
     true))
 
 ;; TODO(port): shortcuts whose handlers aren't ported yet: shift-/ (shortcut
-;; help), i (import image), defmod-alt-m (comment), defmod-shift-g (ungroup),
+;; help), i (import image), defmod-alt-m (comment),
 ;; defmod-p (print), shift-ctrl-c (capture
 ;; frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
@@ -228,6 +229,11 @@
     {:shortcut "defmod-shift-left" :title "Resize width (shrink)" :when :kb-pred/readwrite :handler (resize :width -1)}
     {:shortcut "defmod-shift-right" :title "Resize width (grow)" :when :kb-pred/readwrite :handler (resize :width 1)}
     {:shortcut "defmod-a" :title "Select all objects" :when :kb-pred/readwrite :handler select-all}
+    ;; The original binds these through its Group and Ungroup command items (oSg).
+    {:shortcut "defmod-g" :title "Group" :when :kb-pred/readwrite
+     :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.group.state.upd/group-selected-objects viewport-key))}
+    {:shortcut "defmod-shift-g" :title "Ungroup" :when :kb-pred/readwrite
+     :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.group.state.upd/ungroup-selected-objects viewport-key))}
     {:shortcut "esc" :title "Exit current context" :handler exit-current-context}]})
 
 ;; TODO(port): the other shape types (l divider, b brace, y cylinder, e table,

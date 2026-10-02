@@ -11,7 +11,7 @@
             [uni.core :refer [css]]
             [uni.flow :refer [<sub]]))
 
-(defn- outline-path
+(defn outline-path
   "The object's outline as SVG path data. Original: ADc/yDc."
   [object]
   (let [{:keys [outline-path path rect]} (:data object)]

@@ -3,7 +3,8 @@
   an outline around several, and the drag-selection rect. Original:
   board.selection.views (vLg, uLg, BMg, zMg, AMg; main.js:308437-308950) and
   EOf/OOf (main.js:238560-238600)."
-  (:require [board.input.state]
+  (:require [board.hover.views :as hover-views]
+            [board.input.state]
             [board.movable.views.selection :as sel]
             [board.object.state.moving]
             [board.selection.state :as selection]
@@ -47,17 +48,16 @@
 (defmethod object-selection* :default [vk object] [object-selection object vk])
 
 (defn- member-outline
-  "Original: BOf.
-  TODO(port): the object's outline shape (ADc/dL) instead of its rect."
+  "The outline of one of several selected objects. Original: BOf."
   [object]
-  [:rect (merge (get-in object [:data :rect])
-                {:fill :none
-                 :class (css :stroke (v :selection-rect))
-                 :stroke-width 1.5
-                 :stroke-linecap :round
-                 :stroke-linejoin :round
-                 :vector-effect :non-scaling-stroke
-                 :pointer-events :none})])
+  [:path {:d (hover-views/outline-path object)
+          :fill :none
+          :class (css :stroke (v :selection-rect))
+          :stroke-width 1.5
+          :stroke-linecap :round
+          :stroke-linejoin :round
+          :vector-effect :non-scaling-stroke
+          :pointer-events :none}])
 
 (defn multi-selection
   "Outlines of several selected objects and a rect around them. Original: EOf.

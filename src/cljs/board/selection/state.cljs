@@ -93,10 +93,13 @@
        (not (get-in object [:data :locked]))))
 
 (defn select-all
-  "Original: w0c.
-  TODO(port): only top-level objects of the active group or the board."
+  "Selects the board's top-level objects (children go with their parents).
+  Original: w0c.
+  TODO(port): the active group's objects while a group is entered."
   [db {:keys [file-id] :as vk}]
-  (set-selected-object-ids db vk (for [[id o] (get-in db [::transient/objects file-id]) :when (selectable? o)] id)))
+  (let [objects (get-in db [::transient/objects file-id])
+        child? #(when-let [p (get objects (get-in % [:data :parent-object-id]))] (not (:deleted p)))]
+    (set-selected-object-ids db vk (for [[id o] objects :when (and (selectable? o) (not (child? o)))] id))))
 
 (flow/reg-event ::select-all select-all)
 

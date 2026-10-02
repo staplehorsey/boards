@@ -5,6 +5,7 @@
   changes. Original: board.object.state.move (C9e, a5c, B9e; main.js:215640,
   446795-446900)."
   (:require [board.connector.model :as connector]
+            [board.group.state :as group]
             [board.grid.state :as grid]
             [board.guides.model :as guides]
             [board.object.model.move :as model]
@@ -28,19 +29,41 @@
 
 (defn- locked? [object] (boolean (get-in object [:data :locked])))
 
+(defn descendant-ids
+  "Ids of the live objects nested (at any depth) in objects `ids`, not
+  counting `ids` themselves."
+  [db file-id ids]
+  (let [by-parent (group-by #(get-in % [:data :parent-object-id])
+                            (remove :deleted (vals (get-in db [:items file-id :woc :items]))))]
+    (loop [todo (vec ids) seen (set ids) out []]
+      (if-let [id (peek todo)]
+        (let [kids (remove (comp seen :item-id) (get by-parent id))]
+          (recur (into (pop todo) (map :item-id kids)) (into seen (map :item-id kids)) (into out (map :item-id kids))))
+        out))))
+
+(defn sync-parents
+  "Puts each of objects `ids` in the object it now lies in. Original: hHc."
+  [db file-id ids & opts]
+  (reduce upd/update-object db (apply group/reparented (get-in db [:items file-id :woc :items]) ids opts)))
+
 (defn will-move-objects
   "Starts moving objects `ids` of the viewport's board, grabbed at board
   point `start-pos` (the bounds' corner when nil).
-  TODO(port): connectors attached to moving objects (c5c), children of moving
-  parents, fast/slow movement sprites (f5c), broadcasting."
+  Children of moving objects (a group's) move with them.
+  TODO(port): connectors attached to moving objects (c5c), fast/slow
+  movement sprites (f5c), broadcasting."
   [db {:keys [file-id]} ids & {:keys [start-pos]}]
-  (let [objects (into {} (for [id ids
-                               :let [o (render-object db file-id id)]
-                               :when (and o (not (locked? o)))]
-                           [id o]))]
+  (let [top (into {} (for [id ids
+                           :let [o (render-object db file-id id)]
+                           :when (and o (not (locked? o)))]
+                       [id o]))
+        objects (into top (for [id (descendant-ids db file-id (keys top))
+                                :let [o (render-object db file-id id)]
+                                :when o]
+                            [id o]))]
     (if (empty? objects)
       db
-      (let [bounds (rect/bounding-rect (map #(get-in % [:data :rect]) (vals objects)))
+      (let [bounds (rect/bounding-rect (map #(get-in % [:data :rect]) (vals top)))
             start-pos (or start-pos (select-keys bounds [:x :y]))]
         (assoc db ::moving {:file-id file-id
                             :all-ids (set (keys objects))
@@ -112,8 +135,7 @@
 
 (defn finish-move-objects
   "Saves the moved objects.
-  TODO(port): re-render per type (TJ), reparenting (sync-parent, hHc),
-  connector re-routing, the on-object-moved hooks and broadcasting."
+  TODO(port): re-render per type (TJ) and broadcasting."
   [db vk & _]
   (if-let [{:keys [file-id start-objects delta all-ids]} (moving db)]
     (let [db (dissoc db ::moving)]
@@ -124,10 +146,34 @@
                            (-> (upd/update-object db moved)
                                (hooks/apply-hooks ::on-object-moved-hook moved delta vk))))
                        db start-objects)
+            (sync-parents file-id all-ids)
             (reroute-connectors file-id all-ids upd/update-object))))
     db))
 
 (flow/reg-event ::finish-move-objects finish-move-objects)
+
+(defn translate-objects
+  "Moves each object of `deltas` ({id {:x dx :y dy}}) with its descendants,
+  saving them, and re-routes the connectors attached. Original: FN for each."
+  [db file-id deltas]
+  (let [moves (into {} (mapcat (fn [[id d]] (map vector (cons id (descendant-ids db file-id [id])) (repeat d)))
+                               deltas))
+        db (reduce-kv (fn [db id d]
+                        (if-let [o (get-in db [:items file-id :woc :items id])]
+                          (upd/update-object db (model/translate-object o d))
+                          db))
+                      db moves)
+        theme (flow/sub db :theme.state/theme file-id)
+        lookup #(get-in db [:items file-id :woc :items %])
+        ids (set (keys moves))
+        db (sync-parents db file-id ids :adopt-only? true)]
+    (reduce (fn [db [_ c]]
+              (if (and (= :connector (get-in c [:data :object-type])) (not (:deleted c))
+                       (not (contains? ids (:item-id c)))
+                       (some #(connector/attached? c %) ids))
+                (upd/update-object db (connector/reroute c lookup theme))
+                db))
+            db (get-in db [:items file-id :woc :items]))))
 
 (defn rollback
   "Puts the objects back where they started."

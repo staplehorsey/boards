@@ -8,8 +8,12 @@
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
+            [board.group.state.upd]
+            [board.object.state.align]
             [board.input.state]
             [board.object.render :as render]
+            [board.selection.state]
+            [board.toolbar.mode.state]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.selection.views.multiselect :as multiselect]
@@ -344,6 +348,58 @@
   [button {:on-click #(multiselect/start-move! vk % :duplicate? true)
            :aria-label "Duplicate" :icon :copy-20 :tooltip "Duplicate" :shortcut [c/shift-key "Drag"]}])
 
+(def ^:private align-rows
+  "Original: jJg."
+  [[{:align :align-left :icon :obj-align-left-20 :label "Align left" :shortcut [c/alt-key "A"]}
+    {:align :align-center :icon :obj-align-center-20 :label "Center horizontally" :shortcut [c/alt-key "H"]}
+    {:align :align-right :icon :obj-align-right-20 :label "Align right" :shortcut [c/alt-key "D"]}]
+   [{:align :align-v-top :icon :obj-align-top-20 :label "Align top" :shortcut [c/alt-key "W"]}
+    {:align :align-v-center :icon :obj-align-vertical-center-20 :label "Center vertically" :shortcut [c/alt-key "V"]}
+    {:align :align-v-bottom :icon :obj-align-bottom-20 :label "Align bottom" :shortcut [c/alt-key "S"]}]
+   [{:align :distribute-horiz :icon :obj-distribute-horz-20 :label "Distribute horizontally" :distribute? true}
+    {:align :distribute-vert :icon :obj-distribute-vert-20 :label "Distribute vertically" :distribute? true}
+    {:align :distribute-grid :icon :obj-distribute-grid-20 :label "Distribute grid" :distribute? true}]])
+
+;; TODO(port): laying out a diagram (b6e, :board.layout.*) and when the
+;; buttons are disabled (the cJg / dJg types check).
+(defn- layout-buttons
+  "Original: fJg (diagram mode only)."
+  [vk ids]
+  (when (= :flowchart (<sub :board.toolbar.mode.state/toolbar-mode-for vk))
+    (let [disabled? false]
+      [group
+       [button {:icon :layout-diagram-auto-20 :icon-style {:transform "rotate(90deg)"} :tooltip "Lay out vertically"
+                :shortcut [c/shift-key c/alt-key "V"] :disabled? disabled? :first? true}]
+       [button {:icon :layout-diagram-auto-20 :tooltip "Lay out horizontally"
+                :shortcut [c/shift-key c/alt-key "H"] :disabled? disabled? :last? true}]])))
+
+;; TODO(port): combining as a sequence diagram (hJg) and the per-type allowed
+;; alignments (tHg); the grid distribution needs vHg.
+(defn- arrange-buttons
+  "Group, layout and the align rows for several objects. Original: lJg."
+  [vk ids]
+  (let [n (count ids)
+        rows (keep (fn [row]
+                     (seq (filter #(and (not= :distribute-grid (:align %)) (if (:distribute? %) (<= 3 n) (<= 2 n))) row)))
+                   align-rows)]
+    [:<>
+     (when (<sub :board.group.state.upd/groupable-selected-objects vk)
+       [:<>
+        [button {:on-click #(flow/dispatch :board.group.state.upd/group-selected-objects vk)
+                 :tooltip "Group" :shortcut [c/mod-key "G"] :icon :obj-group-20}]
+        [wide-divider]])
+     (when (seq rows)
+       [:<>
+        [layout-buttons vk ids]
+        (for [[i row] (map-indexed vector rows)]
+          ^{:key i}
+          (into [group]
+                (map-indexed (fn [j {:keys [align icon label shortcut]}]
+                               [button {:on-click #(flow/dispatch :board.object.state.align/align-selected-objects vk align)
+                                        :tooltip label :shortcut shortcut :icon icon
+                                        :first? (zero? j) :last? (= j (dec (count row)))}])
+                             row)))])]))
+
 (defn more-buttons
   "Duplicate, comment and the overflow menu. Original: B6 / pbn (one object)
   and obn (several)."
@@ -355,9 +411,10 @@
      [comment-buttons (first ids) vk]
      [wide-divider]
      [overflow-menu vk]]
-    ;; TODO(port): obn's group, sequence-diagram, layout and align buttons (lJg).
     [:<>
      (when separator? [wide-divider])
+     [arrange-buttons vk ids]
+     [wide-divider]
      [overflow-menu vk]]))
 
 ;; ---------------------------------------------------------------------------
@@ -728,6 +785,27 @@
      [frame-deco-controls ids vk]
      [divider]
      [clip-button ids vk]
+     [more-buttons ids vk]]))
+
+;; TODO(port): entering the group (mVc, :board.group.object.state/set-active-group-id).
+(defn- enter-group-button
+  "Original: lAh."
+  [vk _id]
+  [button {:on-click #(flow/dispatch :board.selection.state/unselect-objects vk)
+           :tooltip "Enter Group" :shortcut ["Enter" :or "Double-click"] :icon :enter-20}])
+
+(defn- ungroup-button
+  "Original: mAh."
+  [vk ids]
+  [button {:on-click #(flow/dispatch :board.group.state.upd/ungroup-groups vk ids)
+           :tooltip "Ungroup" :shortcut [c/mod-key c/shift-key "G"] :icon :obj-ungroup-20}])
+
+(defmethod options* :group [_ ids vk]
+  (let [id (when (= 1 (count ids)) (first ids))]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     (when id [:<> [enter-group-button vk id] [divider]])
+     [ungroup-button vk ids]
      [more-buttons ids vk]]))
 
 ;; TODO(port): the non-root controls (R0g: branch color) and J0g.
