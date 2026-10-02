@@ -73,12 +73,26 @@
 
 (flow/reg-event ::unselect-object-ids unselect-object-ids)
 
+(defn- outermost-group
+  "The outermost group `object` is in, or `object`. Original: t0c (without
+  an active group).
+  TODO(port): the active group (selecting within an entered group) and
+  :enter-group?."
+  [db {:keys [file-id]} object]
+  (let [items (get-in db [:items file-id :woc :items])
+        groups (->> (iterate #(get items (get-in % [:data :parent-object-id])) object)
+                    rest
+                    (take-while some?)
+                    (filter #(= :group (get-in % [:data :object-type]))))]
+    (or (last groups) object)))
+
 (defn select-object
-  "Selects `object`; with :multiselect? toggles it in the selection.
-  TODO(port): indirect selection (t0c: the object's group unless :direct?),
-  leaving text input of another object, entering groups (mVc), the route."
-  [db vk object & {:keys [multiselect?]}]
-  (if-let [id (:item-id object)]
+  "Selects `object` (its group, unless :direct?); with :multiselect? toggles
+  it in the selection.
+  TODO(port): leaving text input of another object, entering groups (mVc),
+  the route."
+  [db vk object & {:keys [multiselect? direct?]}]
+  (if-let [id (:item-id (if (or direct? (nil? object)) object (outermost-group db vk object)))]
     (let [before (selected-object-ids db vk)
           ids (if (and multiselect? (not= before #{id}))
                 (if (contains? before id) (disj before id) (conj before id))
