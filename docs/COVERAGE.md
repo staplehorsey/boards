@@ -19,7 +19,7 @@ Status: **ported** (scenario passes ≥ 90%), **partial**, **not started**.
 | Diagram shapes (rect, ellipse, diamond… via `v2f`) | s, r, o, d, u, p, g, f | 09, 10, 15, 28, 29 | partial (rect, ellipse, diamond, pill, parallelogram, triangle and hexagon, with their sizes, paths and text boxes; cylinder, star, cloud, braces, trapezoids, divider, annotation and table, the shape picker and the toolbar's shape icon aren't ported) |
 | Sticky note | n | 04, 18 | ported (colors, placement with its size label, text) |
 | Mind map | m | 13, 26 | partial (roots, child nodes (Tab) and siblings (defmod-enter) with the horizontal layout, branch colors and curvy lines; parents, navigation, deleting subtrees, vertical layouts and collapsing aren't ported) |
-| Connector (elbow / straight) | c | 09, 16 | partial (elbow; no straight, waypoints or labels) |
+| Connector (elbow / straight) | c (again: toggle straight) | 09, 16, 30 | partial (elbow and straight between object centres, the mode saved in the user settings item; no waypoints, labels, curves, edge anchors or the toolbar icon following the mode) |
 | Text | t | 12 | ported (single-line typing; no rich text) |
 | Icon (icon picker) | x | — | not started |
 | Link | k | — | not started |

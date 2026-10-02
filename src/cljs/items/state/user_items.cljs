@@ -6,7 +6,8 @@
 
   A user item has the id of the item it annotates and :item-type :user-item.
   Workspace-wide data lives in the user item whose id is the workspace id."
-  (:require [app.api]
+  (:require [account.state.user]
+            [app.api]
             [items.state]
             [items.sync.state :as sync]
             [uni.flow :as flow]
@@ -68,3 +69,14 @@
 (flow/reg-sub ::active-workspace-item identity
               [::user-item {:parent-id [:workspace.state.get/active-workspace-id]
                             :item-id [:workspace.state.get/active-workspace-id]}])
+
+(flow/reg-sub ::settings-item-data :data
+              [::user-item {:parent-id [:account.state.user/user-id] :item-id [:account.state.user/user-id]}])
+
+(defn update-settings-item
+  "Applies (f settings & args) to the user's settings item. Original: VR."
+  [db f & args]
+  (let [uid (flow/sub db :account.state.user/user-id)]
+    (update-user-item-data db {:parent-id uid :item-id uid} #(apply f % args))))
+
+(flow/reg-event ::update-settings-item update-settings-item)

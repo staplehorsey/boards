@@ -3,7 +3,7 @@
   points, trimming it at the attached objects, and rendering it with an arrow
   head. Original: board.connector.* (routing, trimming, the :connector
   renderer at main.js:447157).
-  TODO(port): straight connectors, waypoints (:points), routing around
+  TODO(port): waypoints (:points), routing around
   obstacles, endpoints other than :arrow, labels, curved connectors."
   (:require [board.object.render :as render]
             [geom.paper :as paper]
@@ -14,8 +14,9 @@
 ;; The original rounds corners with this truncated kappa (main.js:426801).
 (def ^:private kappa 0.552284)
 (def ^:private stroke-width 4)
-(def ^:private arrow-length 7.0921)
-(def ^:private arrow-half-width 5.54095)
+;; Arrow heads: two 9px sides at 38° to the line.
+(def ^:private arrow-length (* 9 (js/Math.cos (/ (* 38 js/Math.PI) 180))))
+(def ^:private arrow-half-width (* 9 (js/Math.sin (/ (* 38 js/Math.PI) 180))))
 
 (defn- fmt [n] (str (/ (js/Math.round (* n 100000)) 100000)))
 
@@ -145,11 +146,61 @@
   (let [xs (map :x points) ys (map :y points)
         x0 (apply min xs) y0 (apply min ys)
         half stroke-width]
-    {:x (- x0 half) :y (- y0 half) :width (+ (- (apply max xs) x0) (* 2 half)) :height (+ (- (apply max ys) y0) (* 2 half))}))
+    {:x (js/Math.floor (- x0 half)) :y (js/Math.floor (- y0 half))
+     :width (js/Math.ceil (+ (- (apply max xs) x0) (* 2 half))) :height (js/Math.ceil (+ (- (apply max ys) y0) (* 2 half)))}))
 
-(defn route
-  "`connector` with its paths, rect and gfx computed from :from-pos/:to-pos
-  and the attached objects' rects."
+(defn- unit [a b]
+  (let [dx (- (:x b) (:x a)) dy (- (:y b) (:y a)) l (js/Math.hypot dx dy)]
+    (if (zero? l) {:x 0 :y 0} {:x (/ dx l) :y (/ dy l)})))
+
+(defn- straight-exit
+  "Where the line from `p` (inside `rect`) toward `toward` crosses the rect's
+  edge, `gap` further along."
+  [p toward rect]
+  (if-not rect
+    p
+    (let [{ux :x uy :y :as u} (unit p toward)
+          {:keys [x y width height]} rect
+          t (fn [v lo hi d] (cond (pos? d) (/ (- hi v) d) (neg? d) (/ (- lo v) d) :else js/Infinity))
+          s (min (t (:x p) x (+ x width) ux) (t (:y p) y (+ y height) uy))]
+      (if (or (and (zero? ux) (zero? uy)) (= s js/Infinity)) p (move-by p u (+ (max s 0) gap))))))
+
+(defn- straight-line-data [[a b]]
+  (let [u (unit a b) s (move-by a u 1) e (move-by b u -4)]
+    (str "M" (fmt (:x s)) "," (fmt (:y s)) "l" (fmt (- (:x e) (:x s))) "," (fmt (- (:y e) (:y s))))))
+
+(defn- straight-arrow-data [[a tip]]
+  (let [u (unit a tip)
+        nrm {:x (:y u) :y (- (:x u))}
+        base (move-by tip u (- arrow-length))
+        p (move-by base nrm arrow-half-width)
+        q (move-by base nrm (- arrow-half-width))]
+    (str "M" (fmt (:x p)) "," (fmt (:y p)) "l" (fmt (- (:x tip) (:x p))) "," (fmt (- (:y tip) (:y p)))
+         "l" (fmt (- (:x q) (:x tip))) "," (fmt (- (:y q) (:y tip))) "z")))
+
+(defn- route-straight [connector from-rect to-rect theme]
+  (let [{:keys [from-pos to-pos style]} (:data connector)
+        base [from-pos to-pos]
+        trimmed [(straight-exit from-pos to-pos from-rect) (straight-exit to-pos from-pos to-rect)]
+        color (:color style :silver)
+        tok (token/token-str :bg color)
+        col (token/token->csscol :bg color theme :light)
+        pts (fn [ps] (paper/path (map (fn [{:keys [x y]}] [(js/parseFloat (fmt x)) (js/parseFloat (fmt y))]) ps) false))]
+    (update connector :data #(-> (merge % {:baseline-path (pts base)
+                                           :untrimmed-path (pts base)
+                                           :path (pts trimmed)
+                                           :cont-path (pts trimmed)
+                                           :text-anchor {:x (/ (+ (:x from-pos) (:x to-pos)) 2) :y (/ (+ (:y from-pos) (:y to-pos)) 2)}
+                                           :rect (rect-of trimmed)
+                                           :gfx [:g {} nil
+                                                 [:path {:d (straight-line-data trimmed) :fill :none :clip-path nil :stroke-linecap :round
+                                                         :stroke-linejoin :round :stroke-width stroke-width :data-stroke tok :stroke col}]
+                                                 nil
+                                                 [:path {:stroke col :fill col :stroke-linejoin :round :clip-path nil :data-fill tok
+                                                         :stroke-linecap :round :stroke-width 2 :d (straight-arrow-data trimmed) :data-stroke tok}]]})
+                                 (dissoc :edges)))))
+
+(defn- route-elbow
   [connector from-rect to-rect theme]
   (let [{:keys [from-pos to-pos style from-rel]} (:data connector)
         base (baseline from-pos to-pos (:a from-rel))
@@ -172,6 +223,14 @@
                    nil
                    [:path {:stroke col :fill col :stroke-linejoin :round :clip-path nil :data-fill tok
                            :stroke-linecap :round :stroke-width 2 :d (arrow-data trimmed) :data-stroke tok}]]})))
+
+(defn route
+  "`connector` with its paths, rect and gfx computed from :from-pos/:to-pos
+  and the attached objects' rects."
+  [connector from-rect to-rect theme]
+  (if (= :straight (get-in connector [:data :connector-type]))
+    (route-straight connector from-rect to-rect theme)
+    (route-elbow connector from-rect to-rect theme)))
 
 (defn attached?
   "Whether `connector` is attached to object `id`."

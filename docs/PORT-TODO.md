@@ -87,10 +87,10 @@ Straight and curved connectors, waypoints, routing, endpoints, labels, edge snap
 
 - [ ] `board/canvas/views/overlay.cljs:107` connector overlays (ech), movement overlays (WOf), videos (Ydh), guides (gbh, ibh), image cropping (Hbh), the debug overlay (Iah), presentation highlights
 - [ ] `board/clipboard/state.cljs:4` the system clipboard (copy, cut, paste, paste-as), pasting between boards and from outside, theme color remapping, attachment limits, frames and groups taking the copies (target-parent-id), placing copies that would land out of view (g6f), the duplication step of a repeated duplicate (duplication-prev-bounds), connectors re-attaching to copied objects.
-- [ ] `board/connector/model.cljs:6` straight connectors, waypoints (:points), routing around obstacles, endpoints other than :arrow, labels, curved connectors.
-- [ ] `board/connector/state/add.cljs:6` snapping ends to object edges (rel positions other than the center), blocks inside objects, straight mode, cancelling with escape, the preview arrow before the press (preadd-connector-move).
-- [ ] `board/connector/state.cljs:6` the icon follows the saved connector style (pEd): straight or elbow.
-- [ ] `board/connector/state.cljs:11` pressing again toggles straight/elbow; tracking.
+- [ ] `board/connector/model.cljs:6` waypoints (:points), routing around obstacles, endpoints other than :arrow, labels, curved connectors.
+- [ ] `board/connector/state/add.cljs:6` snapping ends to object edges (rel positions other than the center), blocks inside objects, cancelling with escape, the preview arrow before the press (preadd-connector-move).
+- [ ] `board/connector/state.cljs:7` the icon follows the saved connector style (pEd): straight or elbow.
+- [ ] `board/connector/state.cljs:12` the original sets a connector placeholder (V0d) when selecting, and toggles only while that placeholder is visible (R2c).
 - [ ] `board/contextbar/views/palette.cljs:483` adding a connector styled like this one ($0d).
 - [ ] `board/hover/views.cljs:6` the connector tool's attach highlights (IMg), comment highlights (JMg), the placeholder's would-be parent (LMg), moving objects' would-be parent (MMg), and hovering inside groups (NMg).
 - [ ] `board/keyboard.cljs:48` object state machines (Rre), the context menu, connector and wireframe secondary tools, text inputs, moving objects, the selection, active groups, comments and the sidebar come first in the original.
@@ -201,7 +201,7 @@ Theme binding while drawing, overlay sprites, shadows, vote bubbles, avatars, ic
 - [ ] `board/canvas/views.cljs:40` the tip facet (UYh) draws highlight rects on this layer.
 - [ ] `board/canvas/views.cljs:42` iOS uses smaller tiles (tileSize 512 …).
 - [ ] `board/canvas/views.cljs:46` the debug (vTh) and history (CYh/yYh) facets.
-- [ ] `board/connector/state/add.cljs:86` the preview isn't drawn yet (the objects facet draws saved items).
+- [ ] `board/connector/state/add.cljs:98` the preview isn't drawn yet (the objects facet draws saved items).
 
 <a id="hit-testing"></a>
 ## Hit testing and hover (P2, 7)

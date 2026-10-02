@@ -4,7 +4,7 @@
   board.connector.state.add (BEd, nOg, W7e; main.js:220353-220400,
   449066-449131) and the connector tool's mouse handler (main.js:490287).
   TODO(port): snapping ends to object edges (rel positions other than the
-  center), blocks inside objects, straight mode, cancelling with escape,
+  center), blocks inside objects, cancelling with escape,
   the preview arrow before the press (preadd-connector-move)."
   (:require [app.transit :as transit]
             [board.connector.model :as model]
@@ -20,12 +20,24 @@
             [board.tool.views :as tool-views]
             [board.undo.state :as undo]
             [board.viewport.state :as viewport]
+            [items.state.user-items :as user-items]
             [theme.state]
             [uni.core.str-index :as str-index]
             [uni.core.vindex :as vindex]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::root ::new-connector)
+
+(flow/reg-sub ::user-connector-mode
+              (fn [settings] (if (= :straight (:connector-mode settings)) :straight :elbow))
+              [:items.state.user-items/settings-item-data])
+
+(defn set-user-connector-mode
+  "Original: qEd."
+  [db mode]
+  (user-items/update-settings-item db assoc :connector-mode mode))
+
+(flow/reg-event ::set-user-connector-mode set-user-connector-mode)
 (flow/reg-sub ::connector-id (fn [root _] (:id root)) [::root])
 
 (defn- connectable? [object]
@@ -54,7 +66,7 @@
   "The connector being drawn, or one between two ends (`end`'s result)."
   [db {:keys [file-id]} {:keys [id from to]}]
   (let [data (cond-> {:object-type :connector
-                      :connector-type :elbow
+                      :connector-type (flow/sub db ::user-connector-mode)
                       :to-endpoint :arrow
                       :style {:color :silver}
                       :points []
