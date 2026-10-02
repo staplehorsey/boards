@@ -169,8 +169,13 @@
     (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
         (when (editor/full-plugins? (object-type object))
           (flow/dispatch :editor.core.state.focus/clear-focus)))
-    ;; Keys belong to the editor, not the board's shortcuts.
-    (.stopPropagation e)))
+    (do
+      ;; Tab stays in the editor (the original's editor takes it).
+      ;; TODO(port): Tab and shift-tab on a mind map node (add-child-node,
+      ;; select parent), list indenting.
+      (when (= "Tab" (.-key e)) (.preventDefault e))
+      ;; Keys belong to the editor, not the board's shortcuts.
+      (.stopPropagation e))))
 
 (defn- editor-dom-id
   "Original: JD (the editor's id within its viewport)."

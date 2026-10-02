@@ -42,17 +42,29 @@
    (or (get @template-content k)
        (get (swap! template-content assoc k (make)) k))))
 
-(defn- shape-content [shape-type] (template-block [:shape shape-type]))
+(defn- shape-content
+  "One template block serves every shape type."
+  [_shape-type]
+  (template-block :shape))
+
+(def ^:private shape-sizes
+  "New shapes' sizes by type. Original: the shape tool info (v2f)."
+  {:ellipse {:width 144 :height 144}
+   :diamond {:width 192 :height 144}
+   :parallelogram {:width 240 :height 96}
+   :triangle {:width 192 :height 144}
+   :hexagon {:width 192 :height 168}})
 
 (defmethod new-object-data :shape [tool _]
-  ;; TODO(port): the per-shape defaults (v2f), the saved default style.
+  ;; TODO(port): the rest of the per-shape defaults (v2f), the saved default style.
   {:object-type :shape
    :shape-type (or (:shape-type tool) :rect)
    :content (shape-content (or (:shape-type tool) :rect))
-   :rect {:width 192 :height 96}
-   :style {:color :white :deco :outline}
+   :rect (get shape-sizes (:shape-type tool) {:width 192 :height 96})
+   :style (cond-> {:color :white :deco :outline}
+            (= :triangle (:shape-type tool)) (assoc :vertical-align :bottom))
    :v 91
-   :ideal-size {:width 192 :height 96}
+   :ideal-size (get shape-sizes (:shape-type tool) {:width 192 :height 96})
    :hitboxes nil
    :ref-item-deps nil})
 

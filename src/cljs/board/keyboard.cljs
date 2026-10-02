@@ -222,9 +222,9 @@
     {:shortcut "defmod-a" :title "Select all objects" :when :kb-pred/readwrite :handler select-all}
     {:shortcut "esc" :title "Exit current context" :handler exit-current-context}]})
 
-;; TODO(port): the other shape types (u pill, o ellipse, d diamond, l divider,
-;; b brace, p parallelogram, g triangle, f hexagon, y cylinder, e table, j cloud,
-;; v star, a annotation) need their shape tool info (v2f), and x the icon picker.
+;; TODO(port): the other shape types (l divider, b brace, y cylinder, e table,
+;; j cloud, v star, a annotation) need their shape tool info (v2f) and paths,
+;; and x the icon picker.
 (defmethod keyboard/mode-shortcuts :kb-mode/flowchart-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
@@ -232,6 +232,18 @@
      :handler [:board.flowchart.tools.state/select-shape-tool nil :visible? true :generic? true :shortcut "s"]}
     {:shortcut "r" :title "New rectangle"
      :handler [:board.flowchart.tools.state/select-shape-tool :rect :visible? true :shortcut "r"]}
+    {:shortcut "u" :title "New pill"
+     :handler [:board.flowchart.tools.state/select-shape-tool :pill :visible? true :shortcut "u"]}
+    {:shortcut "o" :title "New ellipse"
+     :handler [:board.flowchart.tools.state/select-shape-tool :ellipse :visible? true :shortcut "o"]}
+    {:shortcut "d" :title "New diamond"
+     :handler [:board.flowchart.tools.state/select-shape-tool :diamond :visible? true :shortcut "d"]}
+    {:shortcut "p" :title "New parallelogram"
+     :handler [:board.flowchart.tools.state/select-shape-tool :parallelogram :visible? true :shortcut "p"]}
+    {:shortcut "g" :title "New triangle"
+     :handler [:board.flowchart.tools.state/select-shape-tool :triangle :visible? true :shortcut "g"]}
+    {:shortcut "f" :title "New hexagon"
+     :handler [:board.flowchart.tools.state/select-shape-tool :hexagon :visible? true :shortcut "f"]}
     {:shortcut "m" :title "New mindmap"
      :handler [:board.mindmap.state/select-mindmap-tool :shortcut "m"]}
     {:shortcut "x" :title "Icon tool" :handler [:board.icon.state/select-icon-tool :shortcut "x"]}]})

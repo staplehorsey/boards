@@ -109,13 +109,18 @@
 ;; ---------------------------------------------------------------------------
 ;; Shapes
 
-(def ^:private corner 3)
-(def ^:private handle 1.65685)
+;; Shape outlines are paper.js paths, stored with 5-decimal numbers.
 
-(defn rect-path
-  "The rounded rect outline of a :rect shape."
-  [{:keys [x y width height]}]
-  (let [r corner h handle]
+(def ^:private kappa 0.5522847498)
+(defn- r5 [v] (/ (js/Math.round (* v 100000)) 100000))
+
+(defn- small? "Original: PTe." [{:keys [width height]}] (and (< width 40) (< height 40)))
+
+(defn- rounded-rect-path
+  "A rect with corners of radius `r`, as paper.js builds it (Path.Rectangle
+  with a radius)."
+  [{:keys [x y width height]} r]
+  (let [h (r5 (* r kappa))]
     (paper/path [[[(+ x r) y] [(- h) 0] [0 0]]
                  [[(+ x width (- r)) y] [0 0] [h 0]]
                  [[(+ x width) (+ y r)] [0 (- h)] [0 0]]
@@ -126,34 +131,153 @@
                  [[x (+ y r)] [0 0] [0 (- h)]]]
                 true)))
 
-(defn- rect-path-data
-  "SVG path data of rect-path, as paper.js writes it."
+(defn- ellipse-path
+  "An ellipse filling `rect`, from its right point clockwise (paper.js
+  Path.Ellipse)."
   [{:keys [x y width height]}]
-  (let [w (- width 6) hh (- height 6)]
-    (str "M" (+ x 3) "," y "h" w "c1.65685,0 3,1.34315 3,3v" hh "c0,1.65685 -1.34315,3 -3,3h-" w
-         "c-1.65685,0 -3,-1.34315 -3,-3v-" hh "c0,-1.65685 1.34315,-3 3,-3z")))
+  (let [rx (/ width 2) ry (/ height 2) cx (+ x rx) cy (+ y ry)
+        hx (r5 (* rx kappa)) hy (r5 (* ry kappa))]
+    (paper/path [[[(+ cx rx) cy] [0 (- hy)] [0 hy]]
+                 [[cx (+ cy ry)] [hx 0] [(- hx) 0]]
+                 [[(- cx rx) cy] [0 hy] [0 (- hy)]]
+                 [[cx (- cy ry)] [(- hx) 0] [hx 0]]]
+                true)))
+
+(defn- rounded-polygon-path
+  "The closed polygon through `points` with each corner rounded by `r`: the
+  corner starts and ends `r` along its edges, its handles point at the
+  corner. Original: roundCorners (krb)."
+  [points r]
+  (let [n (count points)
+        unit (fn [[ax ay] [bx by]] (let [dx (- bx ax) dy (- by ay) l (js/Math.hypot dx dy)] [(/ dx l) (/ dy l)]))
+        ;; The handle length is rounded first, as roundCorners stores it.
+        h (r5 (* r kappa))]
+    (paper/path
+     (mapcat (fn [i]
+               (let [[vx vy :as v] (nth points i)
+                     [px py] (unit v (nth points (mod (dec (+ i n)) n)))
+                     [qx qy] (unit v (nth points (mod (inc i) n)))]
+                 [[[(r5 (+ vx (* r px))) (r5 (+ vy (* r py)))] [0 0] [(r5 (- (* h px))) (r5 (- (* h py)))]]
+                  [[(r5 (+ vx (* r qx))) (r5 (+ vy (* r qy)))] [(r5 (- (* h qx))) (r5 (- (* h qy)))] [0 0]]]))
+             (range n))
+     true)))
+
+(defmulti shape-path
+  "The outline of a shape. Original: render-shape (VZ) per :shape-type."
+  (fn [object] (get-in object [:data :shape-type])))
+
+(defmethod shape-path :default [object]
+  (let [r (get-in object [:data :rect])] (rounded-rect-path r (if (small? r) 1.5 3))))
+
+(defmethod shape-path :pill [object]
+  (let [{:keys [width height] :as r} (get-in object [:data :rect])] (rounded-rect-path r (/ (min width height) 2))))
+
+(defmethod shape-path :ellipse [object] (ellipse-path (get-in object [:data :rect])))
+
+(defmethod shape-path :diamond [object]
+  (let [{:keys [x y width height] :as r} (get-in object [:data :rect])
+        cx (+ x (/ width 2)) cy (+ y (/ height 2))]
+    (rounded-polygon-path [[cx (+ y height)] [x cy] [cx y] [(+ x width) cy]] (if (small? r) 1.5 3))))
+
+(defn- round-to-grid
+  "`v` to the nearest multiple of `grid` (halfway goes up). Original: lK."
+  [v grid]
+  (let [lo (- v (mod v grid)) hi (+ lo grid)]
+    (if (< (- v lo) (- hi v)) lo hi)))
+
+(def ^:private shape-grid 12)
+
+(defn- slant
+  "How far a parallelogram's sides lean: the height over tan(`angle`),
+  rounded to the grid unless the shape is small. Original: eUe."
+  [{:keys [height] :as r} angle]
+  (let [c (/ height (js/Math.tan (* angle (/ js/Math.PI 180))))]
+    (if (small? r) c (round-to-grid c shape-grid))))
+
+(defn- parallelogram-points
+  "Original: gUe."
+  [{:keys [x y width height] :as r} angle]
+  (let [c (slant r angle) right (+ x width) bottom (+ y height)]
+    (if (pos? c)
+      [[(+ x c) y] [right y] [(- right c) bottom] [x bottom]]
+      [[x y] [(+ right c) y] [right bottom] [(- x c) bottom]])))
+
+(defmethod shape-path :parallelogram [object]
+  (let [r (get-in object [:data :rect])]
+    (rounded-polygon-path (parallelogram-points r 71.565) (if (small? r) 1.5 3))))
+
+(defmethod shape-path :flipped-parallelogram [object]
+  (let [r (get-in object [:data :rect])]
+    (rounded-polygon-path (parallelogram-points r 108.435) (if (small? r) 1.5 3))))
+
+(defmethod shape-path :triangle [object]
+  (let [{:keys [x y width height] :as r} (get-in object [:data :rect])]
+    (rounded-polygon-path [[x (+ y height)] [(+ x (/ width 2)) y] [(+ x width) (+ y height)]]
+                          (if (small? r) 1.5 3))))
+
+(defmethod shape-path :hexagon [object]
+  (let [{:keys [x y width height] :as r} (get-in object [:data :rect])
+        k (min (/ width (js/Math.tan (* 75.964 (/ js/Math.PI 180)))) (/ height 3))
+        g (if (small? r) k (round-to-grid k shape-grid))
+        cx (+ x (/ width 2)) right (+ x width) bottom (+ y height)]
+    (rounded-polygon-path [[right (- bottom g)] [cx bottom] [x (- bottom g)] [x (+ y g)] [cx y] [right (+ y g)]]
+                          (if (small? r) 1.5 3))))
 
 (def ^:private shape-font-size 18)
 (def ^:private shape-padding 8)
 
+(defmulti shape-text-box
+  "The x and width text gets inside a shape."
+  (fn [object] (get-in object [:data :shape-type])))
+
+(defmethod shape-text-box :default [object]
+  (let [{:keys [x width]} (get-in object [:data :rect])]
+    {:x (+ x shape-padding) :width (- width (* 2 shape-padding))}))
+
+(defmethod shape-text-box :diamond [object]
+  (let [{:keys [x width]} (get-in object [:data :rect])]
+    {:x (+ x (/ width 4)) :width (/ width 2)}))
+
+(defn- parallelogram-text-box [object angle]
+  (let [{:keys [x width] :as r} (get-in object [:data :rect])
+        c (js/Math.abs (slant r angle))]
+    {:x (+ x c) :width (- width (* 2 c))}))
+
+(defmethod shape-text-box :parallelogram [object] (parallelogram-text-box object 71.565))
+(defmethod shape-text-box :flipped-parallelogram [object] (parallelogram-text-box object 108.435))
+
+(defn- shape-text-top
+  "Where text `text-h` tall starts in a shape, by its vertical alignment.
+  TODO(port): the original's insets for :top and :bottom per shape type (only
+  the triangle's bottom inset is checked)."
+  [object text-h]
+  (let [{:keys [y height]} (get-in object [:data :rect])]
+    (case (get-in object [:data :style :vertical-align])
+      :top (+ y 4)
+      :bottom (- (+ y height) text-h 4)
+      (- (+ y (/ height 2)) (/ text-h 2)))))
+
 (defmethod render-object :shape [object {:keys [theme]}]
-  ;; TODO(port): shape types other than :rect (tUe draws each from its path).
-  (let [{:keys [x y width height] :as r} (get-in object [:data :rect])
+  ;; TODO(port): the cylinder, star, cloud, braces, trapezoids, divider,
+  ;; annotation and table shapes (their render-shape methods).
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :white)
         [fill-tok fill] (color-of theme :fill-outline color)
         [stroke-tok stroke] (color-of theme :stroke-outline color)
         text-col (color-of theme :text color)
-        laid-out (lay-out object shape-font-size (- width (* 2 shape-padding)))
+        box (shape-text-box object)
+        laid-out (lay-out object shape-font-size (:width box))
         lines (mapcat second laid-out)
         lh (layout/line-height shape-font-size)
         text-h (* lh (count lines))
         cx (+ x (/ width 2))
-        top (- (+ y (/ height 2)) (/ text-h 2))
-        d (rect-path-data r)
+        top (shape-text-top object text-h)
+        path (shape-path object)
+        d (paper/path-data path 5)
         widest (reduce max 0 (map :width lines))]
     (-> object
-        (assoc-in [:data :path] (rect-path r))
-        (assoc-in [:data :text-rect] {:x (+ x shape-padding) :y top :width (- width (* 2 shape-padding)) :height text-h})
+        (assoc-in [:data :path] path)
+        (assoc-in [:data :text-rect] (assoc box :y top :height text-h))
         (as-> o (if (has-text? o)
                   (assoc-in o [:data :text-content-rect] {:x (js/Math.floor (- cx (/ widest 2))) :y top
                                                           :width (js/Math.ceil widest) :height text-h})

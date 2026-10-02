@@ -16,7 +16,7 @@ Status: **ported** (scenario passes ≥ 90%), **partial**, **not started**.
 | Tool | Shortcut | Scenario | Status |
 |---|---|---|---|
 | Select / Pan | esc / space | 04, 05 | ported (selection, marquee, space/middle-button pan) |
-| Diagram shapes (rect, ellipse, diamond… via `v2f`) | s | 09, 10, 15 | partial (rect only; the shape picker isn't ported) |
+| Diagram shapes (rect, ellipse, diamond… via `v2f`) | s, r, o, d, u, p, g, f | 09, 10, 15, 28, 29 | partial (rect, ellipse, diamond, pill, parallelogram, triangle and hexagon, with their sizes, paths and text boxes; cylinder, star, cloud, braces, trapezoids, divider, annotation and table, the shape picker and the toolbar's shape icon aren't ported) |
 | Sticky note | n | 04, 18 | ported (colors, placement with its size label, text) |
 | Mind map | m | 13, 26 | partial (roots; child nodes (Tab) and their layout aren't ported; 26 records the gap) |
 | Connector (elbow / straight) | c | 09, 16 | partial (elbow; no straight, waypoints or labels) |

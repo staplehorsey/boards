@@ -5,7 +5,9 @@
   (main.js:238120-238400)."
   (:require [board.canvas.draw :as draw]
             [board.object.state.bounds]
+            [board.placeholder.views :as placeholder-views]
             [board.quickadd.state :as quickadd]
+            [board.resize.state]
             [board.resize.views :as resize-views]
             [board.selection.views.multiselect :as multiselect]
             [board.toolbar.mode.state]
@@ -120,11 +122,13 @@
 
 (defn handles
   "Edge strips and corner handles around `sel-rect`. Original: eOf.
-  TODO(port): the size label on hover or while resizing (XNf, ported as
-  board.placeholder.views/size-info but not shown here yet), double-click
-  on a handle to autosize text (da), hidden handles."
-  [{:keys [viewport-key sel-rect width? height? no-edges? lock-aspect? offset-handles?]}]
-  (let [zoom (<sub ::viewport/zoom viewport-key)
+  The size label (XNf) shows while the pointer is over the handles or a
+  resize is under way.
+  TODO(port): double-click on a handle to autosize text (da), hidden handles."
+  [opts]
+  (r/with-let [hover? (r/atom false)]
+  (let [{:keys [viewport-key sel-rect width? height? no-edges? lock-aspect? offset-handles? objects]} opts
+        zoom (<sub ::viewport/zoom viewport-key)
         hr (* zoom 4)
         {:keys [width height]} sel-rect
         both? (and width? height?)
@@ -135,7 +139,7 @@
         mid-h? (and width? (or no-edges? (not both?)) (not lock-aspect?) (or (> width (* 2 hr)) offset-handles?))
         props (fn [horiz vert] {:sel-rect sel-rect :zoom zoom :hr hr :horiz horiz :vert vert
                                 :pos (point-at sel-rect horiz vert) :viewport-key viewport-key})]
-    [:g
+    [:g {:on-mouse-enter #(reset! hover? true) :on-mouse-leave #(reset! hover? false)}
      (when edges-v? [:<> [edge-handle (props :center :top)] [edge-handle (props :center :bottom)]])
      (when edges-h? [:<> [edge-handle (props :left :center)] [edge-handle (props :right :center)]])
      (when corners?
@@ -144,7 +148,9 @@
      (when mid-v? [:<> [corner-handle (props :center :top)] [corner-handle (props :center :bottom)]])
      (when mid-h?
        [:<> [corner-handle (cond-> (props :left :center) offset-handles? (update-in [:pos :x] - hr))]
-        [corner-handle (cond-> (props :right :center) offset-handles? (update-in [:pos :x] + hr))]])]))
+        [corner-handle (cond-> (props :right :center) offset-handles? (update-in [:pos :x] + hr))]])
+     (when (or @hover? (<sub :board.resize.state/resizing? viewport-key))
+       [placeholder-views/size-info {:viewport-key viewport-key :rect sel-rect :objects objects}])])))
 
 (defmulti resizable-width?
   "Original: px (board.object.model)."
