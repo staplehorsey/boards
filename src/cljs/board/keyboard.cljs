@@ -5,6 +5,7 @@
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
             [board.connector.state]
+            [board.group.object.state]
             [board.group.state.upd]
             [board.grid.state]
             [board.input.state]
@@ -47,8 +48,8 @@
   "Leaves whatever is active, innermost first. Original: uVg."
   [{:keys [viewport-key]} _e]
   ;; TODO(port): object state machines (Rre), the context menu, connector and
-  ;; wireframe secondary tools, text inputs, moving objects, the selection,
-  ;; active groups, comments and the sidebar come first in the original.
+  ;; wireframe secondary tools, text inputs, moving objects, comments and the
+  ;; sidebar come in the original too.
   (cond
     (flow/sub @flow/app-db :board.tool.state/active-pri-tool)
     (do (flow/dispatch :board.tool.state/unselect-tool {:shortcut "esc"}) true)
@@ -61,6 +62,9 @@
 
     (flow/sub @flow/app-db :board.selection.state/anything-selected? viewport-key)
     (do (flow/dispatch :board.selection.state/unselect-objects viewport-key) true)
+
+    (flow/sub @flow/app-db :board.group.object.state/active-group-id viewport-key)
+    (do (flow/dispatch :board.selection.state/select-active-group viewport-key) true)
 
     :else (do viewport-key false)))
 
@@ -131,8 +135,15 @@
 (defmulti on-enter-object
   "Enter on the single selected object. Original: qVg
   (board.views.keyboard/on-enter-object).
-  TODO(port): entering groups (:group), stacks and tables."
+  TODO(port): stacks and tables."
   (fn [object _vk] (get-in object [:data :object-type])))
+
+;; Enter on a group enters it.
+(defmethod on-enter-object :group [object vk]
+  (when-not (get-in object [:data :locked])
+    (flow/dispatch :board.selection.state/unselect-objects vk)
+    (flow/dispatch :board.group.object.state/set-active-group-id vk (:item-id object))
+    true))
 
 (defmethod on-enter-object :default [object vk]
   ;; Original: pVg.

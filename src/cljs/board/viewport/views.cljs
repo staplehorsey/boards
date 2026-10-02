@@ -9,6 +9,7 @@
             [board.contextbar.api]
             [board.contextbar.views :as contextbar]
             [board.editor.views :as editor-views]
+            [board.group.object.views :as group-views]
             [board.history.state]
             [board.tool.state]
             [board.toolbar.api :as toolbar-api]
@@ -158,6 +159,7 @@
         [:g]
         (when-not (<sub :board.history.state/history-mode? (:pane-id vk))
           [comment-views/comments-overlay vk])])
+     ^{:key "ac"} [group-views/exit-group-button vk]
      ^{:key "ab"} [actionbar/actionbar vk]
      (when (<sub :board.contextbar.api/show-contextbar? vk)
        ^{:key "cb"} [contextbar/contextbar vk])
@@ -166,6 +168,6 @@
      ^{:key "ii"} [image-input-el]
      ^{:key "uf"} [upload-form vk :file]
      ^{:key "ui"} [upload-form vk :image]
-     ;; TODO(port): yff (zoom), oAh, Jbh, gch, X_h,
+     ;; TODO(port): yff (zoom), Jbh, gch, X_h,
      ;; vRh, F2h, j6h (tour), $ch (presenting), Q0h.
      ]))

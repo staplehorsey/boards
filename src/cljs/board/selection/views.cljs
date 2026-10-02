@@ -3,7 +3,8 @@
   an outline around several, and the drag-selection rect. Original:
   board.selection.views (vLg, uLg, BMg, zMg, AMg; main.js:308437-308950) and
   EOf/OOf (main.js:238560-238600)."
-  (:require [board.hover.views :as hover-views]
+  (:require [board.group.object.views :as group-views]
+            [board.hover.views :as hover-views]
             [board.input.state]
             [board.movable.views.selection :as sel]
             [board.object.state.moving]
@@ -100,12 +101,12 @@
 
 (defn selection-layer
   "Original: vLg.
-  TODO(port): the active group rect (sLg); the input object's rendered
-  version while editing."
+  TODO(port): the input object's rendered version while editing."
   [vk]
   (let [objects (<sub ::selection/selected-objects vk)
         n (count objects)]
     [:<>
+     ^{:key "active-group-selection"} [group-views/active-group-rect vk]
      (cond
        (or (>= n 2) (<sub ::selection/selection-rect-active? vk))
        [multi-selection objects vk (fn [e] (multiselect/start-move! vk e))]

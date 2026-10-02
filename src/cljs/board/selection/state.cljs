@@ -6,6 +6,7 @@
   (:require [board.object.state.del :as del]
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
+            [board.group.object.state :as group-object]
             [board.viewport-data.state :as data]
             [geom.rect :as rect]
             [items.state]
@@ -73,34 +74,48 @@
 
 (flow/reg-event ::unselect-object-ids unselect-object-ids)
 
-(defn- outermost-group
-  "The outermost group `object` is in, or `object`. Original: t0c (without
-  an active group).
-  TODO(port): the active group (selecting within an entered group) and
-  :enter-group?."
-  [db {:keys [file-id]} object]
+(defn- indirect
+  "What a click on `object` selects: the outermost group it is in, or within
+  the entered group, the outermost group below it (or the object). Original:
+  t0c.
+  TODO(port): :enter-group?."
+  [db {:keys [file-id] :as vk} object]
   (let [items (get-in db [:items file-id :woc :items])
-        groups (->> (iterate #(get items (get-in % [:data :parent-object-id])) object)
-                    rest
-                    (take-while some?)
-                    (filter #(= :group (get-in % [:data :object-type]))))]
-    (or (last groups) object)))
+        k (group-object/group-ids items object)
+        g (group-object/active-group-id db vk)
+        below (when g (take-while #(not= % g) k))]
+    (cond
+      (empty? k) object
+      (and g (< (count below) (count k))) (if-let [id (last below)] (get items id) object)
+      :else (get items (last k)))))
 
 (defn select-object
-  "Selects `object` (its group, unless :direct?); with :multiselect? toggles
-  it in the selection.
-  TODO(port): leaving text input of another object, entering groups (mVc),
-  the route."
-  [db vk object & {:keys [multiselect? direct?]}]
-  (if-let [id (:item-id (if (or direct? (nil? object)) object (outermost-group db vk object)))]
-    (let [before (selected-object-ids db vk)
-          ids (if (and multiselect? (not= before #{id}))
-                (if (contains? before id) (disj before id) (conj before id))
-                #{id})]
-      (set-selected-object-ids db vk ids))
-    (unselect-objects db vk)))
+  "Selects `object` (with :direct? false, what a click on it selects); with
+  :multiselect? toggles it in the selection. The entered group becomes the
+  selected object's nearest group. Original: fN.
+  TODO(port): leaving text input of another object, the route."
+  [db vk object & {:keys [multiselect? direct?] :or {direct? true}}]
+  (let [object (if (or direct? (nil? object)) object (indirect db vk object))]
+    (if-let [id (:item-id object)]
+      (let [before (selected-object-ids db vk)
+            ids (if (and multiselect? (not= before #{id}))
+                  (if (contains? before id) (disj before id) (conj before id))
+                  #{id})]
+        (-> (set-selected-object-ids db vk ids)
+            (group-object/set-active-group-id
+             vk (first (group-object/group-ids (get-in db [:items (:file-id vk) :woc :items]) object)))))
+      (unselect-objects db vk))))
 
 (flow/reg-event ::select-object select-object)
+
+(defn select-active-group
+  "Selects the entered group, leaving it. Original: v0c."
+  [db vk]
+  (if-let [id (group-object/active-group-id db vk)]
+    (select-object db vk (get-in db [:items (:file-id vk) :woc :items id]) :direct? true)
+    db))
+
+(flow/reg-event ::select-active-group select-active-group)
 
 (defn- selectable? [object]
   (and (= :object (:item-type object)) (not (:deleted object))

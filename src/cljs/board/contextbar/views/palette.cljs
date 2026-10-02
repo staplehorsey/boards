@@ -8,6 +8,7 @@
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
+            [board.group.object.state]
             [board.group.state.upd]
             [board.object.state.align]
             [board.input.state]
@@ -787,11 +788,12 @@
      [clip-button ids vk]
      [more-buttons ids vk]]))
 
-;; TODO(port): entering the group (mVc, :board.group.object.state/set-active-group-id).
 (defn- enter-group-button
   "Original: lAh."
-  [vk _id]
-  [button {:on-click #(flow/dispatch :board.selection.state/unselect-objects vk)
+  [vk id]
+  [button {:on-click (fn []
+                       (flow/dispatch :board.selection.state/unselect-objects vk)
+                       (flow/dispatch :board.group.object.state/set-active-group-id vk id))
            :tooltip "Enter Group" :shortcut ["Enter" :or "Double-click"] :icon :enter-20}])
 
 (defn- ungroup-button
