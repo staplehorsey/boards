@@ -66,7 +66,10 @@ export function normalizeDocument(snapshot) {
   items.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
   // Ids are numbered by item order first, so a differing `selected` does not shift them.
   const rename = uuidNormalizer();
-  const body = rename(JSON.stringify({items, userData: snapshot.userData ? toPlain(reader.read(snapshot.userData)) : null}, null, 1));
+  // Gensym counters in stored ids (mind map clip paths' mm-clip-G__716) differ
+  // between builds, as in the DOM.
+  const body = rename(JSON.stringify({items, userData: snapshot.userData ? toPlain(reader.read(snapshot.userData)) : null}, null, 1))
+    .replace(/\bG__\d+/g, 'G__#');
   const head = rename(JSON.stringify({
     selected: snapshot.selected,
     preferences: snapshot.preferences ? toPlain(reader.read(snapshot.preferences)) : null

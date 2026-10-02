@@ -96,4 +96,3 @@
       (save-content db vk o block-id (subs current 0 (min offset (count current)))))
     db))
 
-(flow/reg-event ::insert-paragraph! insert-paragraph!)

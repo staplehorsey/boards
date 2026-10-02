@@ -234,7 +234,7 @@ What stays selected, filters, locks, outline shapes, multiplayer selection rects
 
 Placeholder parents and outline, repeated placement, dragging tools from the toolbar, per-tool unselect, link and icon tools, add menu.
 
-- [ ] `board/editor/views.cljs:204` the placeholder text per object type and the text after it.
+- [ ] `board/editor/views.cljs:206` the placeholder text per object type and the text after it.
 - [ ] `board/icon/state.cljs:9` resets the board icon picker (:icon.state/reset-tool) first; tracking.
 - [ ] `board/link/state.cljs:9` the add link popup; the original doesn't select the tool here.
 - [ ] `board/placeholder/views.cljs:7` the placeholder's outline (CMg).

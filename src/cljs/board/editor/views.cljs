@@ -15,6 +15,7 @@
             [board.viewport.state :as viewport]
             [editor.core.state.dimensions]
             [editor.core.state.focus]
+            [editor.core.state.input]
             [editor.core.state.hover]
             [editor.plugin.hooks]
             [editor.selection.dom]
@@ -110,15 +111,14 @@
   (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id :data :rect]))
 
 (defn- remeasure!
-  "The editor re-measures, once the edit has rendered, when it resized the
+  "The editor re-measures after the edit when it resized the
   object. A text object's editor is as wide as its text (trailing spaces
   too), so every edit resizes it."
   [vk object-id rect-before]
   (let [r (object-rect vk object-id)
         object (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])]
     (when (or (not= r rect-before) (= :text (object-type object)))
-      (js/requestAnimationFrame
-       #(flow/dispatch :editor.core.state.dimensions/update-dims object-id {:editor-rect r})))))
+      (flow/dispatch :editor.core.state.dimensions/update-dims object-id {:editor-rect r}))))
 
 (defn- first-position [object]
   (when-let [[id _] (first (sort-by (comp str :idx val) (get-in object [:data :content])))]
@@ -160,7 +160,7 @@
 
         ("insertParagraph" "insertLineBreak")
         (let [new-id (random-uuid)]
-          (flow/dispatch-sync ::input/insert-paragraph! vk object-id block-id offset new-id)
+          (flow/dispatch-sync :editor.core.state.input/insert-new-line-at-focus vk object-id block-id offset new-id)
           (reset! pending-caret [new-id 0]))
 
         nil))))
@@ -182,7 +182,9 @@
             (flow/dispatch :board.mindmap.state/add-child-node vk (:item-id object))
             (and (= "Enter" (.-key e)) (or (.-metaKey e) (.-ctrlKey e)))
             (do (.preventDefault e)
-                (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :before))))
+                (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :before)
+                ;; The editor still takes the Enter (Qad), once the input has moved on.
+                (flow/dispatch :editor.core.state.input/insert-new-line-at-focus vk (:item-id object)))))
       ;; Keys belong to the editor, not the board's shortcuts.
       (.stopPropagation e))))
 
