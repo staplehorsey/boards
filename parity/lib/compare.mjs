@@ -148,4 +148,9 @@ export function firstDifferences(a, b, limit = 200, context = 2) {
 // Event traces: noise from registration bookkeeping and pointer telemetry is
 // dropped before comparison.
 const EVENT_NOISE = [/^command\.registry\//, /notify-pointer-pos$/, /^board\.multiplayer\.state\//, /on-mouse-move'?$/, /sync-cursor$/, /record-measurements$/];
-export const significantEvents = events => events.filter(e => !EVENT_NOISE.some(re => re.test(e)));
+// Timer-driven events whose count depends on wall time: a run of them counts
+// once.
+const EVENT_RUNS = [/auto-pan\.views\/tick$/];
+export const significantEvents = events => events
+  .filter(e => !EVENT_NOISE.some(re => re.test(e)))
+  .filter((e, i, all) => !(i > 0 && all[i - 1] === e && EVENT_RUNS.some(re => re.test(e))));
