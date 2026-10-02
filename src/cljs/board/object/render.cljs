@@ -223,6 +223,77 @@
     (rounded-polygon-path [[right (- bottom g)] [cx bottom] [x (- bottom g)] [x (+ y g)] [cx y] [right (+ y g)]]
                           (if (small? r) 1.5 3))))
 
+;; Trapezoids lean like parallelograms, on one side each. Original: hUe.
+(defn- trapezoid-points [{:keys [x y width height] :as r} angle]
+  (let [c (slant r angle) right (+ x width) bottom (+ y height)]
+    (if (pos? c)
+      [[(+ x c) y] [(- right c) y] [right bottom] [x bottom]]
+      [[x y] [right y] [(+ right c) bottom] [(- x c) bottom]])))
+
+(defmethod shape-path :trapezoid [object]
+  (let [r (get-in object [:data :rect])]
+    (rounded-polygon-path (trapezoid-points r 71.565) (if (small? r) 1.5 3))))
+
+(defmethod shape-path :flipped-trapezoid [object]
+  (let [r (get-in object [:data :rect])]
+    (rounded-polygon-path (trapezoid-points r 108.435) (if (small? r) 1.5 3))))
+
+(defn- ellipse-point
+  "A point on the side of the ellipse at `c` with radii `rx` `ry`, with its
+  handles running clockwise. Original: esb."
+  [side [cx cy] rx ry]
+  (let [hx (r5 (* rx kappa)) hy (r5 (* ry kappa))]
+    (case side
+      :right [[(+ cx rx) cy] [0 (- hy)] [0 hy]]
+      :bottom [[cx (+ cy ry)] [hx 0] [(- hx) 0]]
+      :left [[(- cx rx) cy] [0 hy] [0 (- hy)]]
+      :top [[cx (- cy ry)] [(- hx) 0] [hx 0]])))
+
+(defn- cylinder-ry
+  "The cylinder's cap radius: an eighth of its width, at most a sixth of its
+  height, rounded to the grid when larger than it. Original: pUe."
+  [{:keys [width height]}]
+  (let [v (min (/ width 8) (/ height 6))] (if (< shape-grid v) (round-to-grid v shape-grid) v)))
+
+(defn- brace-size "Original: jUe's b." [{:keys [width height]}] (min 20 (/ height 8) (/ width 4)))
+
+(defmulti content-padding
+  "Extra space a shape keeps around its text: {:top :bottom :left :right}.
+  Original: the :content-padding render-shape methods pass to ZTe."
+  (fn [object] (get-in object [:data :shape-type])))
+
+(defmethod content-padding :default [_] nil)
+
+(defmethod content-padding :cylinder [object]
+  (let [g (* 2 (cylinder-ry (get-in object [:data :rect])))]
+    {:top g :bottom (round-to-grid (/ g 4) shape-grid)}))
+
+;; TODO(port): braces turned by the shape's angle pad another side.
+(defmethod content-padding :left-brace [object] {:right (* 2 (brace-size (get-in object [:data :rect])))})
+(defmethod content-padding :right-brace [object] {:left (* 2 (brace-size (get-in object [:data :rect])))})
+
+(defmethod shape-path :cylinder [object]
+  ;; The outline: the whole top ellipse, the right side, the bottom's front
+  ;; half and the left side, left open. Original: the :cylinder render-shape
+  ;; (pUe, mUe, nUe).
+  ;; TODO(port): the filled body path (:outline-path) and rotation.
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
+        rx (/ width 2)
+        ry (cylinder-ry {:width width :height height})
+        cx (+ x rx)
+        top [cx (+ y ry)]
+        bottom [cx (- (+ y height) ry)]]
+    (paper/path [(ellipse-point :right top rx ry)
+                 (ellipse-point :bottom top rx ry)
+                 (ellipse-point :left top rx ry)
+                 (ellipse-point :top top rx ry)
+                 (ellipse-point :right top rx ry)
+                 (ellipse-point :right bottom rx ry)
+                 (ellipse-point :bottom bottom rx ry)
+                 (ellipse-point :left bottom rx ry)
+                 [[x (+ y ry)]]]
+                false)))
+
 (def ^:private shape-font-size 18)
 (def ^:private shape-padding 8)
 
@@ -251,11 +322,12 @@
   TODO(port): the original's insets for :top and :bottom per shape type (only
   the triangle's bottom inset is checked)."
   [object text-h]
-  (let [{:keys [y height]} (get-in object [:data :rect])]
+  (let [{:keys [y height]} (get-in object [:data :rect])
+        {:keys [top bottom] :or {top 0 bottom 0}} (content-padding object)]
     (case (get-in object [:data :style :vertical-align])
-      :top (+ y 4)
-      :bottom (- (+ y height) text-h 4)
-      (- (+ y (/ height 2)) (/ text-h 2)))))
+      :top (+ y 4 top)
+      :bottom (- (+ y height) text-h 4 bottom)
+      (- (+ y (/ (+ height top (- bottom)) 2)) (/ text-h 2)))))
 
 (defmethod render-object :shape [object {:keys [theme]}]
   ;; TODO(port): the cylinder, star, cloud, braces, trapezoids, divider,

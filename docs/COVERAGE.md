@@ -16,7 +16,7 @@ Status: **ported** (scenario passes ≥ 90%), **partial**, **not started**.
 | Tool | Shortcut | Scenario | Status |
 |---|---|---|---|
 | Select / Pan | esc / space | 04, 05 | ported (selection, marquee, space/middle-button pan) |
-| Diagram shapes (rect, ellipse, diamond… via `v2f`) | s, r, o, d, u, p, g, f | 09, 10, 15, 28, 29 | partial (rect, ellipse, diamond, pill, parallelogram, triangle and hexagon, with their sizes, paths and text boxes; cylinder, star, cloud, braces, trapezoids, divider, annotation and table, the shape picker and the toolbar's shape icon aren't ported) |
+| Diagram shapes (rect, ellipse, diamond… via `v2f`) | s, r, o, d, u, p, g, f | 09, 10, 15, 28, 29, 31 | partial (rect, ellipse, diamond, pill, parallelograms, trapezoids, triangle, hexagon and cylinder outlines, with sizes and text boxes for the first seven; the shape tool's picker column with every shape's icon, and the toolbar's icon of the picked shape; cylinder and trapezoid placement sizes, cloud, star, braces, divider, annotation, actor, code, cross and table objects, rotating shape tools and the y/e/l/b/j/v/a shortcuts aren't ported) |
 | Sticky note | n | 04, 18 | ported (colors, placement with its size label, text) |
 | Mind map | m | 13, 26 | partial (roots, child nodes (Tab) and siblings (defmod-enter) with the horizontal layout, branch colors and curvy lines; parents, navigation, deleting subtrees, vertical layouts and collapsing aren't ported) |
 | Connector (elbow / straight) | c (again: toggle straight) | 09, 16, 30 | partial (elbow and straight between object centres, the mode saved in the user settings item; no waypoints, labels, curves, edge anchors or the toolbar icon following the mode) |

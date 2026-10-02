@@ -12,6 +12,7 @@
             [board.icon.state]
             [board.link.state]
             [board.mindmap.state]
+            [board.object.render :as render]
             [board.plan.stack.state]
             [board.plan.task.state]
             [board.wireframe.element.state]
@@ -32,6 +33,7 @@
             [common.icon :refer [icon]]
             [common.resize :as resize]
             [common.tooltip :refer [tooltip]]
+            [geom.paper :as paper]
             [red.content-size]
             [reagent.core :as r]
             [red.color]
@@ -342,29 +344,37 @@
     (into [spotlight-group] spotlight-tools)
     [more-tools vk {:icon-tool icon-tool}]]])
 
-(defn- shape-preview-path
-  "A :rect shape's outline fitted to a 20px icon: the rect drawn with icon
-  rounding (radius 1.5)."
-  []
-  (let [x 2 y 4.5 w 16 h 11 r 1.5 k 0.82843]
-    (str "M" (+ x r) "," y "h" (- w (* 2 r)) "c" k ",0 " r "," (- r k) " " r "," r
-         "v" (- h (* 2 r)) "c0," k " " (- (- r k)) "," r " " (- r) "," r
-         "h-" (- w (* 2 r)) "c" (- k) ",0 " (- r) "," (- (- r k)) " " (- r) "," (- r)
-         "v-" (- h (* 2 r)) "c0," (- k) " " (- r k) "," (- r) " " r "," (- r) "z")))
+(defn- icon-rect
+  "The tool's icon rect scaled to `size`, centred. Original: NKg."
+  [shape-type size]
+  (let [c (* (/ size 24) 0.75)
+        {:keys [width height]} (-> (:icon-rect (tool/pri-tool [:shape shape-type]))
+                                   (update :width #(js/Math.floor (* c %)))
+                                   (update :height #(js/Math.floor (* c %))))]
+    {:x (/ (- size width) 2) :y (/ (- size height) 2) :width width :height height}))
 
-(defn- shape-preview
-  "The picked shape drawn as the shape tool's icon. Original: PKg (the shape
-  rendered with :icon? :no-fill? and a 1.5 outline).
-  TODO(port): shape types other than :rect."
-  [color]
-  [:svg {:width 20 :height 20 :view-box "0 0 20 20"}
-   [:g
-    [:path {:d (shape-preview-path) :data-stroke (str "stroke-outline-no-fill/" color) :fill "none"
-            :stroke-width 1.5 :stroke color}]
-    [:g {:class "content"}
-     [:g [:g [:g [:g [:text {:data-fill (str "text/" color) :fill "oklch(33% 0.03 248)"}
-                      [:tspan {:font-family "Dinsical, system-ui, sans-serif" :font-style :normal :font-weight :normal
-                               :x 10 :y 15}]]]]]]]]])
+;; Cloud, star and bracket outlines aren't ported (cloud and star points are
+;; random in the original); their icons are the original's drawings.
+;; TODO(port): render them (the :cloud, :star and brace render-shape methods).
+(def ^:private fixed-icon-paths
+  {:left-brace "M11.63,3.5c-0.9,0 -1.62,0.73 -1.62,1.63c0,0.9 0,2.35 0,3.25c0,0.9 -0.73,1.63 -1.62,1.63c-0.9,0 0,0 0,0c0,0 -0.9,0 0,0c0.9,0 1.63,0.73 1.63,1.63c0,0.9 0,2.35 0,3.25c0,0.9 0.73,1.63 1.63,1.63"
+   :cloud "M13.49,6.43c1.28,-0.2 2.52,0.51 2.9,1.66c0.38,1.15 -0.23,2.38 -1.42,2.87c0.29,0.84 0.12,1.75 -0.45,2.45c-0.57,0.7 -1.47,1.1 -2.42,1.08c0.07,1.02 -0.75,1.9 -1.85,2c-1.1,0.09 -2.07,-0.64 -2.2,-1.66c-0.98,0.65 -2.32,0.57 -3.19,-0.2c-0.87,-0.77 -1.03,-2.01 -0.37,-2.95c-0.72,-0.61 -1.08,-1.5 -0.96,-2.4c0.12,-0.9 0.7,-1.68 1.56,-2.11c-0.26,-0.94 0.17,-1.92 1.06,-2.43c0.89,-0.51 2.03,-0.42 2.82,0.22c0.45,-1.15 1.81,-1.75 3.05,-1.35c1.24,0.4 1.91,1.65 1.49,2.81z"
+   :star "M13.11,7.23l3.39,0.92l-2.58,2.54l1.51,3.25l-3.34,-0.45l-1.42,3.01l-1.9,-2.68l-3.78,0.87l1.32,-3.92l-2.81,-2.5l3.54,-0.95l-0.09,-3.4l2.67,1.81l2.85,-2.24l0.65,3.73z"})
+
+(defn- shape-icon
+  "A shape outlined in `color`, to put in a `size` svg. Original: PKg (the
+  shape rendered with :icon? :no-fill? and a 1.5 outline)."
+  [{:keys [shape-type color size] :or {size 24}}]
+  (let [shape {:data {:shape-type shape-type :rect (icon-rect shape-type size)}}
+        d (or (fixed-icon-paths shape-type) (paper/path-data (render/shape-path shape) 2))
+        {:keys [top bottom left right] :or {top 0 bottom 0 left 0 right 0}} (render/content-padding shape)
+        r2 #(/ (js/Math.round (* % 100)) 100)]
+    [:g
+     [:path {:d d :data-stroke (str "stroke-outline-no-fill/" color) :fill "none" :stroke-width 1.5 :stroke color}]
+     [:g {:class "content"}
+      [:g [:g [:g [:g [:text {:data-fill (str "text/" color) :fill "oklch(33% 0.03 248)"}
+                       [:tspan {:font-family "Dinsical, system-ui, sans-serif" :font-style :normal :font-weight :normal
+                                :x (r2 (+ (/ size 2) (/ (- left right) 2))) :y (r2 (+ 15 (/ (- top bottom) 2)))}]]]]]]]]))
 
 (defn- shapes-tool
   "Original: DZg."
@@ -384,11 +394,14 @@
                       :on-select-tool (fn [dragging?]
                                         (flow/dispatch-sync :board.flowchart.tools.state/select-shape-tool nil
                                                             :generic? true :dragging? dragging?))}
-      (if (= :rect user-selected)
-        (shape-preview (if (<sub :board.tool.state/active-pri-tool? t)
-                         "var(--us-fg-on-color-31249f46)"
-                         "var(--us-fg-base-elevated-88b39708)"))
-        [icon {:icon :obj-shapes-20}])]]))
+      (let [color (if (<sub :board.tool.state/active-pri-tool? t)
+                    "var(--us-fg-on-color-31249f46)"
+                    "var(--us-fg-base-elevated-88b39708)")]
+        (cond
+          (nil? user-selected) [icon {:icon :obj-shapes-20}]
+          (:special? t) [icon {:icon (:icon t) :style {:color color}}]
+          :else [:svg {:width 20 :height 20 :view-box "0 0 20 20"}
+                 [shape-icon {:shape-type shape-type :color color :size 20}]]))]]))
 
 (defn- sticky-note-tool
   "Original: iWg."
@@ -547,11 +560,44 @@
                                             (flow/dispatch-sync :board.simple-note.state/select-simple-note-tool :visible? false))}])]])))
 
 ;; Tools with their own toolbar replace the mode's toolbar while active.
-;; TODO(port): their content: the shape picker (shapes by category), the
-;; freehand toolbar (pen, marker, lasso, eraser, colors) and the wireframe
-;; frame picker (Nki).
-(defmethod toolbar-content* [:tool :shape] [_ _ _]
-  [:<> [unselect-tool-button] [scroll-column {}]])
+
+(def ^:private mode-active-colors
+  "Original: Kyd (Lyd picks by the toolbar mode)."
+  {:flowchart "oklch(54% 0.2478 301)" :wireframe "oklch(57% 0.220195 280)" :tasks "oklch(60% 0.1061 184)"})
+
+(defn- shape-picker-item
+  "A shape in the shape tool's toolbar. Original: LZg.
+  TODO(port): the rotate badge on the active rotatable shape (EZg)."
+  [vk {:keys [shape-type special? tooltip shortcut] icon-key :icon}]
+  (let [select! (fn [dragging?] (flow/dispatch-sync :board.flowchart.tools.state/select-shape-tool shape-type
+                                                    :dragging? dragging?))
+        active? (= shape-type (:shape-type (<sub ::tool/active-pri-tool)))
+        angle (<sub :board.flowchart.tools.state/shape-angle shape-type)]
+    [swatch-button {:tooltip tooltip :shortcut shortcut :active? active? :on-click #(select! false)
+                    :class (cx (css :margin-bottom "2px")
+                               (when active? (css :border-color (v :border-subtle-elevated) :border-width "1px"
+                                                  :border-style :solid)))
+                    :active-style {:background-color (get mode-active-colors (<sub ::mode/toolbar-mode-for vk)
+                                                          (:flowchart mode-active-colors))}}
+     [draggable-tool {:on-select-tool select! :tool-key (keyword "shape" (name shape-type))}
+      (if special?
+        [icon {:icon icon-key :class (if active? (css :color (v :fg-on-color)) (css :color (v :fg-base-elevated)))}]
+        [:svg {:width 20 :height 20 :view-box "0 0 20 20" :style {:transform (str "rotate(" angle "deg)")}}
+         [shape-icon {:shape-type shape-type :size 20
+                      :color (if active? "var(--us-fg-on-color-31249f46)" "var(--us-fg-base-elevated-88b39708)")}]])]]))
+
+;; Original: the [:tool :shape] toolbar-content* (main.js:491422).
+(defmethod toolbar-content* [:tool :shape] [vk toolbar-mode _]
+  (if (<sub ::toolbar/tool-dragging? :shape)
+    (toolbar-content* vk toolbar-mode nil)
+    [:<>
+     [unselect-tool-button]
+     [scroll-column {:class (css :padding-bottom "4px")}
+      (for [[t info] board.flowchart.tools.state/shape-tools]
+        ^{:key t} [shape-picker-item vk (assoc info :shape-type t)])]]))
+
+;; TODO(port): the freehand toolbar (pen, marker, lasso, eraser, colors) and
+;; the wireframe frame picker (Nki).
 
 (defmethod toolbar-content* [:tool :freehand] [_ _ active-tool]
   ;; Original: vWg (its color row reads the used colors, gathered once).
