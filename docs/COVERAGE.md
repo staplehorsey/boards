@@ -18,7 +18,7 @@ Status: **ported** (scenario passes ≥ 90%), **partial**, **not started**.
 | Select / Pan | esc / space | 04, 05 | ported (selection, marquee, space/middle-button pan) |
 | Diagram shapes (rect, ellipse, diamond… via `v2f`) | s, r, o, d, u, p, g, f | 09, 10, 15, 28, 29 | partial (rect, ellipse, diamond, pill, parallelogram, triangle and hexagon, with their sizes, paths and text boxes; cylinder, star, cloud, braces, trapezoids, divider, annotation and table, the shape picker and the toolbar's shape icon aren't ported) |
 | Sticky note | n | 04, 18 | ported (colors, placement with its size label, text) |
-| Mind map | m | 13, 26 | partial (roots; child nodes (Tab) and their layout aren't ported; 26 records the gap) |
+| Mind map | m | 13, 26 | partial (roots, child nodes (Tab) and siblings (defmod-enter) with the horizontal layout, branch colors and curvy lines; parents, navigation, deleting subtrees, vertical layouts and collapsing aren't ported) |
 | Connector (elbow / straight) | c | 09, 16 | partial (elbow; no straight, waypoints or labels) |
 | Text | t | 12 | ported (single-line typing; no rich text) |
 | Icon (icon picker) | x | — | not started |
@@ -59,7 +59,7 @@ Observed in the reference with `parity/explore.mjs`:
 | defmod-shift-arrows resize the selection by a grid step (right/down grow, left/up shrink, keeping the top left); presses before the event runs resize from the same size | kb-mode/board (sTg), board.resize.state/resize-objects-inplace | 25 | ported (no aspect locking or per-type rules) |
 | alt-arrows on a shape add a copy in that direction joined by an elbow connector (or join a shape already there; step aside past one already joined) | kb-mode/flowchart (MZg, t1d/k1d, OLg) | 22 | ported, also from the diagram quick-add arrows (23) (not growing the section or dragging a connector out of an arrow) |
 | alt-arrows on a sticky add a sticky in that direction (skipping past objects in the way) and edit it | kb-mode/simple-note (KVg/FVg, add-new-note) | 21 | ported (not growing the section it's in) |
-| Mind map keyboard: add child / sibling, collapse, move | kb-mode/mindmap, board.mindmap.* | 13 | not started |
+| Mind map keyboard: Tab adds a child and defmod-enter a sibling above while editing; the map re-lays out on every change | board.mindmap.state (y0g, Bof), board.mindmap.layout | 26 | partial (shift-tab, alt-enter, arrows, delete, duplicate and layouts not started) |
 | shift-alt-v / shift-alt-h reorient a mind map (top-down / left-right) | kb-mode/board | — | not started |
 | Mode shortcuts q / w / shift-c switch the toolbar mode | kb-mode/board | 18 | ported (diagram, wireframe and card toolbars; their tools don't place objects yet) |
 | Tool shortcuts (n, t, c, m, h, ., /, s, r, x) select tools | kb-mode/board, kb-mode/flowchart-tool | 18 | ported |

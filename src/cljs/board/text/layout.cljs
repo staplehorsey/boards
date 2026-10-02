@@ -10,13 +10,15 @@
 (defonce ^:private ctx (delay (.getContext (js/document.createElement "canvas") "2d")))
 
 (defn measure
-  "Width of `text` at `font-size`, in 1/16px steps."
+  "Width of `text` at `font-size`, rounded up to a 1/16px step (rounding to
+  the nearest step makes \"Child\" at 21px one pixel narrower than the
+  original's)."
   [text font-size]
   (if (empty? text)
     0
     (let [^js c @ctx]
       (set! (.-font c) (str font-size "px " font-family))
-      (/ (js/Math.round (* 16 (.-width (.measureText c text)))) 16))))
+      (/ (js/Math.ceil (* 16 (.-width (.measureText c text)))) 16))))
 
 (defn line-height
   "Line height for `font-size` (18 -> 24, 27 -> 36)."

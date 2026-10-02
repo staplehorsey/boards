@@ -9,6 +9,7 @@
   the scale ruler), rich text, the editor keyboard mode."
   (:require [board.editor.state :as editor]
             [board.input.state]
+            [board.mindmap.state]
             [board.text.layout :as layout]
             [board.text.state :as text-state]
             [board.viewport.state :as viewport]
@@ -164,16 +165,24 @@
 
         nil))))
 
-(defn- on-key-down [object ^js e]
+(defn- on-key-down [vk object ^js e]
   (if (= "Escape" (.-key e))
     (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
         (when (editor/full-plugins? (object-type object))
           (flow/dispatch :editor.core.state.focus/clear-focus)))
     (do
-      ;; Tab stays in the editor (the original's editor takes it).
-      ;; TODO(port): Tab and shift-tab on a mind map node (add-child-node,
-      ;; select parent), list indenting.
+      ;; Tab stays in the editor (the original's editor takes it); on a mind
+      ;; map node, Tab adds a child and defmod-enter a sibling above.
+      ;; TODO(port): shift-tab (select parent), alt-enter (add parent), list
+      ;; indenting.
       (when (= "Tab" (.-key e)) (.preventDefault e))
+      (when (= :mindmap (object-type object))
+        (cond
+            (and (= "Tab" (.-key e)) (not (.-shiftKey e)))
+            (flow/dispatch :board.mindmap.state/add-child-node vk (:item-id object))
+            (and (= "Enter" (.-key e)) (or (.-metaKey e) (.-ctrlKey e)))
+            (do (.preventDefault e)
+                (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :before))))
       ;; Keys belong to the editor, not the board's shortcuts.
       (.stopPropagation e))))
 
@@ -386,7 +395,7 @@
                       :font-weight :normal :line-height (px lh) :text-align align}]
       [:<>
        [:div {:data-wc "fresh-editor"
-              :on-key-down (partial on-key-down object)
+              :on-key-down (partial on-key-down vk object)
               :class (css :position :absolute :top 0 :left 0 :cursor :text :transform-origin "0 0" :backface-visibility :hidden)
               :style {:transform (str "matrix3d(" scale ", 0, 0, 0, 0, " scale ", 0, 0, 0, 0, 1, 0, " x ", " y ", 0, 1)")}}
         [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class "   us-44a0e978")

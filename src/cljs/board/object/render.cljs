@@ -336,24 +336,35 @@
 ;; ---------------------------------------------------------------------------
 ;; Mind maps
 
-(def ^:private mindmap-padding {:x 20 :y 18})
+(defn mindmap-level-style
+  "Font size and padding of a mind map node at `level`."
+  [level]
+  (case level
+    0 {:font-size 27 :px 20 :py 18}
+    1 {:font-size 21 :px 9 :py 4}
+    {:font-size 18 :px 9 :py 0}))
 
 (defmethod render-object :mindmap [object {:keys [theme]}]
-  ;; TODO(port): child nodes, their lines and layouts; node colors and styles.
+  ;; The node's size and text. A child's branch line (the second element of
+  ;; its :g.mindmap) and every node's :container-rect come from the map's
+  ;; layout (board.mindmap.layout), which runs after a node changes.
+  ;; TODO(port): node colors and decorations other than the root's box, icons,
+  ;; links, vertical layouts and left sides.
   (let [{:keys [x y]} (get-in object [:data :rect])
-        font-size 27
+        level (get-in object [:data :level] 0)
+        {:keys [font-size px py]} (mindmap-level-style level)
         lh (layout/line-height font-size)
         laid-out (lay-out object font-size nil)
         lines (mapcat second laid-out)
         tw (layout/text-width lines)
         th (* lh (max 1 (count lines)))
-        {px :x py :y} mindmap-padding
         w (+ tw (* 2 px))
         h (+ th (* 2 py))
         r {:x x :y y :width w :height h}
         [bg-tok bg] (color-of theme :bg :white)
         text-col (color-of theme :text :white)
-        local {:x px :y py :width tw :height th}]
+        local {:x px :y py :width tw :height th}
+        content-gfx (text-gfx laid-out py font-size (constantly px) text-col)]
     (-> object
         (update-in [:data :content]
                    (fn [content]
@@ -361,9 +372,11 @@
                              content (filter (comp seq second) laid-out))))
         (update :data merge
                 {:rect r
-                 :container-rect r
-                 :text-rect {:x (+ x px) :y (+ y py) :width tw :height th}
-                 :rgfx [:g nil
-                        [:rect {:x 0 :y 0 :width w :height h :rx 6 :ry 6 :data-fill bg-tok :fill bg}]
-                        nil nil
-                        (text-gfx laid-out py font-size (constantly px) text-col)]}))))
+                 :text-rect {:x (+ x px) :y (+ y py) :width tw :height th}}
+                (if (zero? level)
+                  {:container-rect (or (get-in object [:data :container-rect]) r)
+                   :rgfx [:g nil
+                          [:rect {:x 0 :y 0 :width w :height h :rx 6 :ry 6 :data-fill bg-tok :fill bg}]
+                          nil nil
+                          content-gfx]}
+                  {:rgfx [:g.mindmap (get-in object [:data :rgfx 1]) nil nil nil content-gfx]})))))
