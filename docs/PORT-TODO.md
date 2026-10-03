@@ -82,8 +82,8 @@ Every shape type besides :rect: paths, rendering, keyboard shortcuts, tool info 
 Straight and curved connectors, waypoints, routing, endpoints, labels, edge snapping, anchors, the selection view and preview.
 
 - [ ] `board/canvas/views/overlay.cljs:107` connector overlays (ech), movement overlays (WOf), videos (Ydh), guides (gbh, ibh), image cropping (Hbh), the debug overlay (Iah), presentation highlights
-- [ ] `board/clipboard/state.cljs:4` the system clipboard (copy, cut, paste, paste-as), pasting between boards and from outside, theme color remapping, attachment limits, frames and groups taking the copies (target-parent-id), placing copies that would land out of view (g6f), the duplication step of a repeated duplicate (duplication-prev-bounds), connectors re-attaching to copied objects.
-- [ ] `board/clipboard/state.cljs:59` copying the connectors between the copied objects.
+- [ ] `board/clipboard/state.cljs:4` the system clipboard (copy, cut, paste, paste-as), pasting between boards and from outside, theme color remapping, attachment limits, frames and groups taking the copies (target-parent-id), placing copies that would land out of view (g6f), the duplication step of a repeated duplicate (duplication-prev-bounds), connectors copied with only one end copied.
+- [ ] `board/clipboard/state.cljs:77` copying the connectors between the copied objects.
 - [ ] `board/connector/model.cljs:6` waypoints (:points), routing around obstacles, endpoints other than :arrow, labels, curved connectors.
 - [ ] `board/connector/state/add.cljs:6` snapping ends to object edges (rel positions other than the center), blocks inside objects, cancelling with escape, the preview arrow before the press (preadd-connector-move).
 - [ ] `board/connector/state/add.cljs:85` the original's parent rules for connectors (fHc on :connector).
@@ -146,7 +146,7 @@ Grouping, ungrouping, entering groups, active groups, clipping children.
 System clipboard, paste-as, pasting between boards, alt-drag duplicate, scrolling copies into view.
 
 - [ ] `board/canvas/views/overlay.cljs:147` touch handling, drag and drop, paste, context menu (veh), double click (teh), clicks on objects (heh/geh), hidden in restricted history.
-- [ ] `board/clipboard/state.cljs:48` scrolling the copies into view (E0c).
+- [ ] `board/clipboard/state.cljs:66` scrolling the copies into view (E0c).
 - [ ] `board/keyboard.cljs:79` shortcuts whose handlers aren't ported yet: shift-/ (shortcut help), i (import image), defmod-alt-m (comment), defmod-p (print), shift-ctrl-c (capture frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c (comment badges), c with comment access (comment tool), and the clipboard window events (ASg).
 
 <a id="resize-rotate"></a>

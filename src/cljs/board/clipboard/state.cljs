@@ -5,12 +5,15 @@
   between boards and from outside, theme color remapping, attachment
   limits, frames and groups taking the copies (target-parent-id), placing
   copies that would land out of view (g6f), the duplication step of a
-  repeated duplicate (duplication-prev-bounds), connectors re-attaching to
-  copied objects."
-  (:require [board.object.state.add :as object-add]
+  repeated duplicate (duplication-prev-bounds), connectors copied with only
+  one end copied."
+  (:require [board.connector.model :as connector]
+            [board.object.state.add :as object-add]
+            [board.object.state.upd :as upd]
             [board.object.state.move :as move]
             [board.selection.state :as selection]
             [board.undo.state :as undo]
+            [theme.state]
             [uni.flow :as flow]))
 
 (def ^:private duplicate-step
@@ -27,7 +30,21 @@
       (update :data dissoc :order)
       (update-in [:data :rect] #(-> % (update :x + (:x delta)) (update :y + (:y delta))))
       (cond-> (get-in object [:data :parent-object-id])
-        (update-in [:data :parent-object-id] #(get ids % %)))))
+        (update-in [:data :parent-object-id] #(get ids % %)))
+      ;; A copied connector joins the copies of what it joined (if copied).
+      (cond-> (get-in object [:data :from-id]) (update-in [:data :from-id] #(get ids % %)))
+      (cond-> (get-in object [:data :to-id]) (update-in [:data :to-id] #(get ids % %)))))
+
+(defn- reroute-copies
+  "Routes the copied connectors between the copies."
+  [db file-id copies]
+  (let [theme (flow/sub db :theme.state/theme file-id)
+        lookup #(get-in db [:items file-id :woc :items %])]
+    (reduce (fn [db c]
+              (if (= :connector (get-in c [:data :object-type]))
+                (upd/update-object db (connector/reroute (lookup (:item-id c)) lookup theme))
+                db))
+            db copies)))
 
 (defn- copyable-objects
   "The selected objects that can be copied. Original: copyable-objects (wlf)."
@@ -43,7 +60,8 @@
     (if (seq objects)
       (let [ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
             copies (map #(copy-object % ids duplicate-step) objects)
-            db (reduce object-add/add-object (selection/unselect-objects db vk) copies)]
+            db (-> (reduce object-add/add-object (selection/unselect-objects db vk) copies)
+                   (reroute-copies (:file-id vk) copies))]
         ;; Undo goes back to the objects selected before.
         ;; TODO(port): scrolling the copies into view (E0c).
         (-> (selection/set-selected-object-ids db vk (set (vals ids)))
@@ -66,6 +84,7 @@
     (if (seq top)
       (let [ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
             copies (map #(copy-object % ids {:x 0 :y 0}) objects)
-            db (reduce object-add/add-object db copies)]
+            db (-> (reduce object-add/add-object db copies)
+                   (reroute-copies file-id copies))]
         (selection/set-selected-object-ids db vk (set (map (comp ids :item-id) top))))
       db)))
