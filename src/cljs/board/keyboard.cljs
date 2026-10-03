@@ -190,10 +190,13 @@
                         :objects (vec objects)})))))
 
 (defn- duplicate
-  "Original: the defmod-d binding (ymf)."
+  "Original: the defmod-d binding (ymf). A single mind map node takes it
+  (kb-mode/mindmap's duplicate-selected-node, the more specific binding)."
   [{:keys [viewport-key]} _e]
-  (flow/dispatch :board.clipboard.state/duplicate-selected-objects viewport-key)
-  true)
+  (let [os (flow/sub @flow/app-db :board.selection.state/selected-objects viewport-key)]
+    (when-not (and (= 1 (count os)) (= :mindmap (get-in (first os) [:data :object-type])))
+      (flow/dispatch :board.clipboard.state/duplicate-selected-objects viewport-key)
+      true)))
 
 (defn- save-default-style
   "Original: the defmod-shift-d binding (Q0d)."
@@ -330,12 +333,20 @@
    :shortcuts
    [{:shortcut "tab" :title "Add mindmap child node"
      :handler (mindmap-action #(flow/dispatch :board.mindmap.state/add-child-node %2 (:item-id %1)))}
+    {:shortcut "shift-tab" :title "Select mindmap parent"
+     :handler (mindmap-action #(flow/dispatch :board.mindmap.state/select-parent %2 (:item-id %1)))}
     {:shortcut "defmod-enter" :title "Add sibling node"
      :handler (mindmap-action #(flow/dispatch :board.mindmap.state/add-sibling %2 (:item-id %1) :before))}
-    {:shortcut "left" :title "" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :left))}
-    {:shortcut "right" :title "" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :right))}
-    {:shortcut "up" :title "" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :top))}
-    {:shortcut "down" :title "" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :bottom))}]})
+    {:shortcut "defmod-d" :title "Duplicate node"
+     :handler (mindmap-action #(flow/dispatch :board.mindmap.state/duplicate-selected-node %2 (:item-id %1)))}
+    {:shortcut "alt-enter" :title "Add parent node"
+     :handler (mindmap-action #(flow/dispatch :board.mindmap.state/add-parent-node %2 (:item-id %1)))}
+    {:shortcut "up" :title "Navigate up" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :top))}
+    {:shortcut "down" :title "Navigate down" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :bottom))}
+    {:shortcut "left" :title "Navigate left" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :left))}
+    {:shortcut "right" :title "Navigate right" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :right))}
+    {:shortcut "shift-f12" :title "Layout mindmap"
+     :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/layout-related %2 %1))}]})
 
 (defmethod keyboard/mode-shortcuts :kb-mode/simple-note [_ _context]
   {:props {:when :kb-pred/readwrite :data {:object-type :simple-note}}

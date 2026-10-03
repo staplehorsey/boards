@@ -284,8 +284,12 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
   sticky resize rules (padding, autosize), fixed-width texts.
 - Text: Defmod-b/i and the bar's Bold/Italic on whole objects, bulleted lists from the bar, the editor
   measuring after each edit, the original's Enter event name.
+- Lists: numbered lists and checklists (markers, indents, numbering).
+- Mind maps: arrow navigation, shift-tab to the parent, defmod-d duplicating a node with its subtree,
+  alt-enter adding a parent (or a new root), shift-f12 re-layout, branch colors reaching the subtree,
+  quick-add buttons and branch controls.
 - Parity: gensym counters masked in documents; scenario 32 settles between key presses.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
-marks on the editor's selection; numbered lists and checklists; free rotation; copy/paste (the reference
-doesn't paste headless); mind map navigation; frame types.
+marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
+layouts and collapsing; frame types.

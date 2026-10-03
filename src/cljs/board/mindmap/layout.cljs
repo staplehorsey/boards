@@ -102,7 +102,7 @@
         ex (:x cr)
         dx (r5 (- ex sx)) dy (r5 (- ey sy))
         lx (r5 (- sx ex)) ly (r5 (- sy (:y cr)))
-        color (get-in c [:data :inherited-style :color] :default)
+        color (or (get-in c [:data :style :color]) (get-in c [:data :inherited-style :color]) :default)
         tok (token/token-str :bg color)
         stroke (token/token->csscol :bg color theme :light)
         line {:d (if root?

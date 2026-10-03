@@ -178,13 +178,14 @@
     (do
       ;; Tab stays in the editor (the original's editor takes it); on a mind
       ;; map node, Tab adds a child and defmod-enter a sibling above.
-      ;; TODO(port): shift-tab (select parent), alt-enter (add parent), list
-      ;; indenting.
+      ;; TODO(port): list indenting.
       (when (= "Tab" (.-key e)) (.preventDefault e))
       (when (= :mindmap (object-type object))
         (cond
             (and (= "Tab" (.-key e)) (not (.-shiftKey e)))
             (flow/dispatch :board.mindmap.state/add-child-node vk (:item-id object))
+            (and (= "Tab" (.-key e)) (.-shiftKey e))
+            (flow/dispatch :board.mindmap.state/select-parent vk (:item-id object))
             (and (= "Enter" (.-key e)) (or (.-metaKey e) (.-ctrlKey e)))
             (do (.preventDefault e)
                 (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :before)

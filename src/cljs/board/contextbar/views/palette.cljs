@@ -850,7 +850,6 @@
      (when id [:<> [block-type ids vk] [divider] [link-button id vk] [divider] [mention-button id vk]])
      [wide-divider]
      (when roots? [:<> [mindmap-layout-controls ids vk] [divider] [mindmap-lines-controls ids vk] [divider]])
-     ;; TODO(port): the branch color applying to the branch's line (inherited by its subtree).
      (when branch-ids [:<> [mindmap-branch-controls branch-ids vk] [divider]
                        ;; TODO(port): the branch palette (q$ for mind maps).
                        [color-picker branch-ids vk {:colors board.simple-note.state/colors
