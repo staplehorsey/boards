@@ -385,12 +385,15 @@
 ;; Sections
 
 (defmethod render-object :frame [object {:keys [theme]}]
-  ;; TODO(port): the label text (frames' :content), other frame types.
+  ;; A frame's name is its :text; the canvas draws it as the frame label
+  ;; (KXh), so the label element's text stays empty.
+  ;; TODO(port): drawing the frame label, other frame types.
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :light-gray)
         [border-tok border] (color-of theme :frame-border color)
         [label-tok label] (color-of theme :bg :silver)
-        text (some (comp not-empty layout/block-text val) (get-in object [:data :content]))]
+        name (get-in object [:data :text])
+        label-w (max 16 (if (seq name) (js/Math.ceil (layout/measure name 13)) 0))]
     (update object :data merge
             {:gfx [:rect.border {:x x :y y :width width :height height :rx 3 :fill :none :stroke-width 2
                                  :data-stroke border-tok :stroke border}]
@@ -400,10 +403,10 @@
                                          [:text {:hover-props {} :data-fill label-tok :fill label}
                                           [:tspan {:x x :y (+ y 12.5) :font-family layout/font-family :font-size 13
                                                    :font-style :normal :font-weight :normal}
-                                           (or text "")]]]]]]]
+                                           ""]]]]]]]
                            nil]
              :text-anchor {:x x :y (- y 16)}
-             :text-rect {:x x :y (- y 16) :width 16 :height 16}})))
+             :text-rect {:x x :y (- y 16) :width label-w :height 16}})))
 
 ;; ---------------------------------------------------------------------------
 ;; Mind maps

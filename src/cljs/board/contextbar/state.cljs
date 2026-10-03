@@ -26,6 +26,9 @@
   object-type)
 
 (defmethod input-contextbar :default [_] :subopt-text)
+;; These keep their own bar while their text is edited.
+(doseq [t [:frame :simple-note :mindmap :note :task]]
+  (defmethod input-contextbar t [_] nil))
 
 (defn- objects-context
   "Original: BVc."

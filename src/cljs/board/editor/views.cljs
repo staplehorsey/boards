@@ -56,6 +56,8 @@
         text-h (get-in object [:data :text-rect :height] 36)]
     {:font-size 27 :align :left :padding {:top 15 :right 15 :left 15 :bottom (- height 15 text-h)}}))
 
+(defmethod text-style :frame [_] {:font-size 13 :align :left :padding {:top 2 :right 2 :bottom 2 :left 2}})
+
 (defmethod text-style :mindmap [object]
   (let [{:keys [height]} (get-in object [:data :rect])]
     {:font-size 27 :align :left :padding {:top 18 :right 20 :left 20 :bottom (- height 18 36)}}))
@@ -117,7 +119,8 @@
   [vk object-id rect-before]
   (let [r (object-rect vk object-id)
         object (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])]
-    (when (or (not= r rect-before) (= :text (object-type object)))
+    ;; (A frame's label grows with its name.)
+    (when (or (not= r rect-before) (#{:text :frame} (object-type object)))
       (flow/dispatch :editor.core.state.dimensions/update-dims object-id {:editor-rect r}))))
 
 (defn- first-position [object]
@@ -131,7 +134,7 @@
         ranged? (and (nil? @pending-caret) (not (.-isCollapsed (js/window.getSelection))))
         ;; Until the last edit is rendered, the DOM caret lags behind it.
         [block-id offset :as pos] (cond @pending-caret @pending-caret
-                                        ranged? (first-position (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id]))
+                                        ranged? (first-position (input/editable (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])))
                                         :else (caret-position content))
         input-type (.-inputType e)]
     (.preventDefault e)
@@ -147,7 +150,7 @@
           (remeasure! vk object-id rect-before))
 
         "deleteContentBackward"
-        (let [o (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])
+        (let [o (input/editable (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id]))
               blocks (vec (sort-by (comp str :idx val) (get-in o [:data :content])))
               i (first (keep-indexed (fn [i [id _]] (when (= id block-id) i)) blocks))]
           (flow/dispatch-sync ::input/delete-backward! vk object-id block-id offset)
@@ -217,10 +220,10 @@
 (defn- theme-class
   "The class of the editor's text theme, `[:boards [variant :board-text/size
   :font/family]]` printed without punctuation. Original: D7c (memoized gensym)."
-  [variant size font]
-  (let [k [variant size font]]
+  [variant size-key font]
+  (let [k [variant size-key font]]
     (or (get @theme-classes k)
-        (let [c (str (gensym (str "theme-boards-boards-" variant "board-text" size "font" font)))]
+        (let [c (str (gensym (str "theme-boards-boards-" variant size-key "font" font)))]
           (swap! theme-classes assoc k c)
           c))))
 
@@ -250,11 +253,12 @@
 (defn- metrics
   "Hidden samples of each block type the editor measures. Original: the
   metrics list (main.js:228500-228540)."
-  [content-class]
+  [content-class only]
   [:div {:aria-hidden true
          :class (str content-class " us-2f32db7d us-e2682575 us-dfd8773e us-3afb1f02 us-14d2eb58 us-29a0b051"
                      " us-a85f9c94 us-a80102e3 us-a8ebea43 us-55dfc0f6 us-beeaed4e")}
-   (for [[tag k] [[:li :ul] [:li :ol] [:li :checklist] [:h1 :h1] [:h2 :h2] [:h3 :h3] [:p :p] [:code :code-block]]]
+   (for [[tag k] [[:li :ul] [:li :ol] [:li :checklist] [:h1 :h1] [:h2 :h2] [:h3 :h3] [:p :p] [:code :code-block]]
+         :when (or (nil? only) (some #{k} only))]
      ^{:key k} [tag {:class (if (= :p k) p-class (metrics-classes k))} [:span (str k " metrics")]])])
 
 (defn- scale-ruler [eid]
@@ -391,10 +395,17 @@
           lh (layout/line-height font-size)
           eid (editor-dom-id object vk)
           theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
-          theme-cls (theme-class (theme-variant object theme) (name (text-state/font-size object)) "Dinsical")
+          frame? (= :frame (object-type object))
+          ;; A frame's name is edited in a box over its label. Original: the
+          ;; :frame-label editor theme.
+          {lx :x ly :y lw :width} (when frame? (get-in object [:data :text-rect]))
+          [x y] (if frame? (let [p (<sub ::viewport/board->viewport-rect vk {:x lx :y ly :width 0 :height 0})] [(- (:x p) 2) (- (:y p) 2)]) [x y])
+          theme-cls (theme-class (theme-variant object theme)
+                                 (if frame? "frame-label" (str "board-text" (name (text-state/font-size object))))
+                                 "Dinsical")
           content-cls (str theme-cls "-content")
           layer-style {:font-size (px font-size) :font-family layout/font-family :font-style :normal
-                      :font-weight :normal :line-height (px lh) :text-align align}]
+                      :font-weight :normal :line-height (if frame? "16px" (px lh)) :text-align align}]
       [:<>
        [:div {:data-wc "fresh-editor"
               :on-key-down (partial on-key-down vk object)
@@ -403,19 +414,27 @@
         [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class "   us-44a0e978")
                :data-wc "editor-board"
                :id (str "editor-" eid)
-               :style editor-board-style}
+               :style (cond-> editor-board-style
+                        frame? (assoc "--color-text" "oklch(62% 0.03 248)" "--color-placeholder" "rgba(121,136,151,0.3)"))}
          ;; The theme's text rules. The canvas draws the text, so the DOM text
          ;; is transparent and the caret is the synthetic one.
-         [:style (str "." content-cls "{color:transparent;white-space:pre-wrap;overflow-wrap:break-word}")]
+         ;; (A frame's label isn't drawn while it is edited, so its text shows.)
+         [:style (str "." content-cls "{color:" (if frame? "var(--color-text)" "transparent")
+                      ";white-space:pre-wrap;overflow-wrap:break-word}")]
          [:div {:class (cx interactive-class (css :position :relative :height "100%"))
                 :data-wc "editor-interactive-content"}
           [:div {:class (cx interactive-dom-class (css :height "100%"))
                  :data-wc "editor-interactive-content-wrapper"
                  :id (str "interactive-" eid)
                  :ref #(set! (.-current interactive-ref) %)
-                 :style {:line-height (px lh) :font-style :normal :text-align align :font-size (px font-size)
-                         :font-weight :normal :width (px (:width r)) :font-family layout/font-family
-                         :height (px (:height r))}}
+                 :style (if frame?
+                          {:line-height "16px" :font-style :normal :box-shadow "oklch(0.61 0.15 249) 0px 0px 0px 2px"
+                           :text-align align :font-size (px font-size) :font-weight :normal
+                           :background-color "var(--us-bg-base-4315fdef)" :width (px (+ lw 4))
+                           :font-family layout/font-family :height "20px"}
+                          {:line-height (px lh) :font-style :normal :text-align align :font-size (px font-size)
+                           :font-weight :normal :width (px (:width r)) :font-family layout/font-family
+                           :height (px (:height r))})}
            [:div {:class (css :height "100%")}
             [:div {:class (str content-class " " (css :outline-style :none :height "100%") " " content-cls)
                    :ref #(set! (.-current content-ref) %)
@@ -428,7 +447,7 @@
                            :padding (str (px (:top padding)) " " (px (:right padding)) " " (px (:bottom padding)) " " (px (:left padding)))}}
              (blocks-view object eid)]]
            [scale-ruler eid]
-           [metrics content-cls]
+           [metrics content-cls (when frame? [:p])]
            [synthetic-cursor cursor]]]
          [:div {:class (str content-cls " us-e2682575 us-29a0b051 us-4f9e728c us-4275dd15 us-2f32db7d")   :style layer-style}]]]
        [:div {:class (str "utility-" eid " contextbar-theme-dark us-29a0b051") :style {:top (str y "px") :left (str x "px")}}]])))
@@ -440,4 +459,4 @@
     (when (<sub :board.input.state/is-input-object-id? id vk)
       (when-let [object (<sub :items.state/item id)]
         (when-not (:deleted object)
-          ^{:key (str id)} [:f> editor* vk object])))))
+          ^{:key (str id)} [:f> editor* vk (input/editable object)])))))

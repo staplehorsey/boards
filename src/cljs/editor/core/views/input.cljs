@@ -6,6 +6,7 @@
   TODO(port): selections spanning text, marks, lists, IME composition, paste,
   word deletion, undo inside the editor (editor.core.state.undo)."
   (:require [account.state.user]
+            [clojure.string :as str]
             [editor.spelling.state]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
@@ -13,7 +14,30 @@
             [board.text.layout :as layout]
             [uni.flow :as flow]))
 
-(defn- object [db {:keys [file-id]} id] (get-in db [:items file-id :woc :items id]))
+(def ^:private frame-block-id
+  "The id of the one paragraph a frame's name is edited in."
+  #uuid "f4a3e1b2-7c5d-4e6f-8a9b-0c1d2e3f4a5b")
+
+(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
+
+(defn editable
+  "`o` as the editor sees it: a frame's name (its :text) is edited as one
+  paragraph, which isn't stored. Original: the frame label's editor
+  (frames keep their name in :text)."
+  [o]
+  (if (frame? o)
+    (assoc-in o [:data :content] {frame-block-id {:tag :p :idx "1" :content (if-let [t (not-empty (get-in o [:data :text]))] [t] [])}})
+    o))
+
+(defn- stored
+  "`o` as saved: a frame keeps the text of its paragraphs as :text."
+  [o]
+  (if (frame? o)
+    (let [text (str/join "\n" (map (comp layout/block-text val) (sort-by (comp str :idx val) (get-in o [:data :content]))))]
+      (-> o (update :data dissoc :content) (assoc-in [:data :text] text)))
+    o))
+
+(defn- object [db {:keys [file-id]} id] (editable (get-in db [:items file-id :woc :items id])))
 
 (defn- first-edit
   "What an object gains once it has text."
@@ -27,7 +51,8 @@
   [db vk object block-id text]
   (let [user-id (flow/sub db :account.state.user/user-id)
         o (cond-> (assoc-in object [:data :content block-id :content] (if (empty? text) [] [text]))
-            (seq text) (first-edit user-id))]
+            (and (seq text) (not (frame? object))) (first-edit user-id))
+        o (stored o)]
     (-> (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
         ;; The spelling plugin's change hook checks the changed blocks once
         ;; typing pauses. Original: WQm :spelling.

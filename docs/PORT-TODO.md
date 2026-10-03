@@ -48,14 +48,14 @@ Marks, lists, links, mentions, IME, paste, word deletion, editor undo, block met
 - [ ] `board/editor/state.cljs:29` the plugins themselves.
 - [ ] `board/editor/state.cljs:42` the context itself (pO, editor-context-args: the editor's config, plugins and text style); only its item and viewport are kept.
 - [ ] `board/editor/views.cljs:8` the original editor's DOM (block metrics, synthetic cursor, the scale ruler), rich text, the editor keyboard mode.
-- [ ] `board/editor/views.cljs:176` shift-tab (select parent), alt-enter (add parent), list indenting.
+- [ ] `board/editor/views.cljs:179` shift-tab (select parent), alt-enter (add parent), list indenting.
 - [ ] `board/object/model/default_style.cljs:65` bold/italic style attributes to marks (vGb) and the saved marks applied to the text (tGb).
 - [ ] `board/object/render.cljs:7` marks and rich text, lists, links, mentions, text autosize for stickies, the other shape types, and every other object type.
 - [ ] `board/text/layout.cljs:46` breaking words longer than a line, hard line breaks, marks.
 - [ ] `board/undo/state.cljs:66` :input-undo? (text editor undo) keeps the selection.
 - [ ] `editor/core/state/dimensions.cljs:11` the block, caret and selection rects; the minimal editor measures only its own box.
 - [ ] `editor/core/views/input.cljs:6` selections spanning text, marks, lists, IME composition, paste, word deletion, undo inside the editor (editor.core.state.undo).
-- [ ] `editor/core/views/input.cljs:41` replacing selections that end before the end of the text.
+- [ ] `editor/core/views/input.cljs:66` replacing selections that end before the end of the text.
 - [ ] `editor/plugin/hooks.cljs:4` plugins (o6c runs each plugin's hook); none is ported yet.
 - [ ] `editor/selection/state.cljs:10` the original's margins and animation.
 - [ ] `editor/spelling/state.cljs:4` the dictionary (app.spellcheck) and finding mistakes; blocks are only tracked as dirty and cleaned.
@@ -115,7 +115,7 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 
 - [ ] `board/canvas/facets/objects.cljs:65` frame labels for frames (KXh), and the current theme binding ($W.ZI) while drawing.
 - [ ] `board/movable/views/selection.cljs:322` board.parent.state.index (all parents and children).
-- [ ] `board/object/render.cljs:388` the label text (frames' :content), other frame types.
+- [ ] `board/object/render.cljs:390` drawing the frame label, other frame types.
 - [ ] `board/object/state/add.cljs:27` adding into a parent (frames, groups) and syncing it.
 - [ ] `board/object/state/upd.cljs:30` per-type re-render (the render engine, BMc), the spatial index, syncing the parent (sync-parent, hHc), broadcasting, skip-render and ignore-dep options.
 - [ ] `board/placeholder/state.cljs:53` the placeholder's parent (hover frame, active group), drawing the preview sprite (RI), on-update-placeholder per type.
@@ -133,7 +133,7 @@ Grouping, ungrouping, entering groups, active groups, clipping children.
 - [ ] `board/canvas/facets/objects.cljs:35` clip shapes for children (RXh) and board.group.model/exempt-from-parent-clip?.
 - [ ] `board/group/state/upd.cljs:6` grouping inside an active group, groups left with fewer than two children ungrouping themselves (eEf, dEf), and the can-group? and lock rules per type.
 - [ ] `board/group/state/upd.cljs:121` ungrouping the active group when nothing selected is a group, and keeping the other selected objects selected.
-- [ ] `board/hover/state.cljs:61` presenting, resizing, and objects outside the active group.
+- [ ] `board/hover/state.cljs:65` presenting, resizing, and objects outside the active group.
 - [ ] `board/resize/state.cljs:4` aspect locking, the original's minimum sizes, text objects' font scaling, children of frames and groups following, per-type resize rules (M9e, W9e).
 - [ ] `board/selection/state.cljs:81` :enter-group?.
 - [ ] `board/selection/state.cljs:127` the active group's objects while a group is entered.
@@ -172,7 +172,7 @@ Connectors and children following moves, fast-move sprites, no-snap, guides and 
 
 - [ ] `board/canvas/facets/objects.cljs:70` the input object (being edited) draws without its content; hidden objects (presenting, filters); movement deltas.
 - [ ] `board/canvas/state/overlay.cljs:39` the moving-anchor :move cursor and the per-object hover cursor (j$g: :pointer over an rtf object's link and checkbox hitboxes, dPf/iPf), which need the text gfx hitboxes.
-- [ ] `board/hover/state.cljs:24` the original hit-tests sprites (spriteAtPoint) and per-type hitboxes, skips hidden children and moving objects, and grows small objects by a zoom-dependent margin.
+- [ ] `board/hover/state.cljs:28` the original hit-tests sprites (spriteAtPoint) and per-type hitboxes, skips hidden children and moving objects, and grows small objects by a zoom-dependent margin.
 - [ ] `board/movable/state/add.cljs:168` no-snap (pN).
 - [ ] `board/object/state/moving.cljs:14` the fast-move movement records (sprite-only moves of many objects, :movements) it clears are not ported; moves update the render copy.
 - [ ] `board/selection/views/multiselect.cljs:63` no-snap (pN) and the >100 objects limit (rOf).
@@ -233,7 +233,7 @@ What stays selected, filters, locks, outline shapes, multiplayer selection rects
 
 Placeholder parents and outline, repeated placement, dragging tools from the toolbar, per-tool unselect, link and icon tools, add menu.
 
-- [ ] `board/editor/views.cljs:206` the placeholder text per object type and the text after it.
+- [ ] `board/editor/views.cljs:209` the placeholder text per object type and the text after it.
 - [ ] `board/icon/state.cljs:9` resets the board icon picker (:icon.state/reset-tool) first; tracking.
 - [ ] `board/link/state.cljs:9` the add link popup; the original doesn't select the tool here.
 - [ ] `board/placeholder/views.cljs:7` the placeholder's outline (CMg).
@@ -508,7 +508,7 @@ Unsorted.
 - [ ] `board/object/render.cljs:271` braces turned by the shape's angle pad another side.
 - [ ] `board/object/render.cljs:322` the original's insets for :top and :bottom per shape type (only the triangle's bottom inset is checked).
 - [ ] `board/object/render.cljs:333` the cylinder, star, cloud, braces, trapezoids, divider, annotation and table shapes (their render-shape methods).
-- [ ] `board/object/render.cljs:423` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
+- [ ] `board/object/render.cljs:426` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
 - [ ] `board/object/state/align.cljs:4` the per-type alignment rects and allowed alignments (H5, tHg), aligning a single object inside its parent, and the grid distribution
 - [ ] `board/object/state/default_style.cljs:21` only for users who can write the board (HN).
 - [ ] `board/placeholder/state.cljs:21` which viewport shows it (S2c); there's one per board here.

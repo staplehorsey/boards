@@ -16,8 +16,12 @@
 (defn group? [object] (= :group (get-in object [:data :object-type])))
 
 (defn- hit? [object pos]
-  (let [r (get-in object [:data :rect])]
-    (and (not (:deleted object)) (rect/rect? r) (rect/contains-point? r pos))))
+  (let [r (get-in object [:data :rect])
+        ;; A frame is also picked by its label (and grip) above it.
+        label (when (= :frame (get-in object [:data :object-type])) (get-in object [:data :text-rect]))]
+    (and (not (:deleted object))
+         (or (and (rect/rect? r) (rect/contains-point? r pos))
+             (and (rect/rect? label) (rect/contains-point? label pos))))))
 
 (defn objects-at
   "The objects of board `file-id` under board point `pos`, topmost first.
