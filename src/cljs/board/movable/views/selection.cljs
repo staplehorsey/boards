@@ -4,6 +4,7 @@
   vMg; main.js:308437-308950, 489908-489960) and the handles eOf/tNf/VNf
   (main.js:238120-238400)."
   (:require [board.canvas.draw :as draw]
+            [board.mindmap.state]
             [board.object.state.bounds]
             [board.placeholder.views :as placeholder-views]
             [board.quickadd.state :as quickadd]
@@ -153,15 +154,22 @@
        [placeholder-views/size-info {:viewport-key viewport-key :rect sel-rect :objects objects}])])))
 
 (defmulti resizable-width?
-  "Original: px (board.object.model)."
+  "Original: px (board.object.model).
+  TODO(port): the conditional types (frames by frame type, links, tables,
+  tabs, sliders, tasks)."
   object-type)
-(defmethod resizable-width? :default [_] true)
+(defmethod resizable-width? :default [_] false)
+(doseq [t [:frame :image :attachment :group :text :link :icon :fresh-table :w-annotation :w-icon :stack :simple-note
+           :w-tabs :shape :task :w-group :w-input :w-shape :w-slider :w-tooltip :freehand :code :sd-actor]]
+  (defmethod resizable-width? t [_] true))
 
 (defmulti resizable-height?
   "Original: qx (board.object.model)."
   object-type)
-(defmethod resizable-height? :default [_] true)
-(defmethod resizable-height? :text [_] false)
+(defmethod resizable-height? :default [_] false)
+(doseq [t [:frame :image :attachment :group :link :icon :fresh-table :w-icon :stack :simple-note :shape :w-input
+           :w-shape :freehand]]
+  (defmethod resizable-height? t [_] true))
 
 (defmulti lock-aspect?
   "Original: k7b."
@@ -335,6 +343,47 @@
                                                  (neighbor-rect r dir 24)))]
             :when (empty? blockers)]
         ^{:key dir} [quickadd-button object vk dir]))]))
+
+(defn- mindmap-quickadd-button
+  "Original: z0g."
+  [_object _vk _kind _side]
+  (let [hover? (r/atom false)]
+    (fn [object vk kind side]
+      (let [zoom (<sub ::viewport/zoom vk)
+            r (object-rect object)
+            ;; Around the node, 20px out to the sides and 17 up and down (n0g).
+            g {:x (- (:x r) (* zoom 20)) :y (- (:y r) (* zoom 17))
+               :width (+ (:width r) (* zoom 40)) :height (+ (:height r) (* zoom 34))}
+            center (case side :right (point-at g :right :center) :left (point-at g :left :center)
+                         :top (point-at g :center :top) :bottom (point-at g :center :bottom))
+            [sx sy] (cond-> (case (get-in object [:data :inherited-style :side]) :left [-1 1] :top [1 -1] [1 1])
+                      (= :left side) (assoc 0 -1)
+                      (= :top side) (assoc 1 -1))]
+        [overlay-button {:viewport-key vk
+                         :center center
+                         :icon (if (= :child kind) :quickadd-mindmap-child-horiz-20 :quickadd-mindmap-sibling-horiz-curvy-20)
+                         :button-hover?- hover?
+                         :transform (str "scale(" sx " " sy ") translate(" (if (neg? sx) -20 0) " " (if (neg? sy) -20 0) ")")
+                         :on-mouse-down (fn [^js e] (.preventDefault e) (.stopPropagation e))
+                         :on-click (fn []
+                                     (if (= :child kind)
+                                       (flow/dispatch :board.mindmap.state/add-child-node vk (:item-id object)
+                                                      :data {:inherited-style {:side side}})
+                                       (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :after)))}]))))
+
+(defn- mindmap-quickadd
+  "A node's add-child and add-sibling buttons. Original: A0g / q0g.
+  TODO(port): collapsed nodes, vertical and angular maps, both sides of a root."
+  [object vk]
+  (let [side (get-in object [:data :inherited-style :side])
+        buttons (if (zero? (get-in object [:data :level] 0))
+                  [[:child :right]]
+                  [[:child (or side :right)] [:sibling-after (if (#{:top :bottom} side) :right :bottom)]])]
+    [:g
+     (for [[kind s] buttons]
+       ^{:key s} [mindmap-quickadd-button object vk kind s])]))
+
+(defmethod quickadd* :mindmap [object vk] [mindmap-quickadd object vk])
 
 (defmethod quickadd* :simple-note [object vk]
   ;; TODO(port): only when the notes feature allows (s3d).

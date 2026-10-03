@@ -90,7 +90,12 @@
   TODO(port): moving a selected connector anchor (p0c)."
   [dir step-kind]
   (fn [{:keys [viewport-key]} _e]
-    (when-not (input-active?)
+    ;; A single mind map node takes the plain arrows (kb-mode/mindmap's
+    ;; move-to-side, more specific than this mode's binding).
+    (when-not (or (input-active?)
+                  (and (= :grid step-kind)
+                       (let [os (flow/sub @flow/app-db :board.selection.state/selected-objects viewport-key)]
+                         (and (= 1 (count os)) (= :mindmap (get-in (first os) [:data :object-type]))))))
       (let [db @flow/app-db
             vk viewport-key
             step (case step-kind
@@ -326,7 +331,11 @@
    [{:shortcut "tab" :title "Add mindmap child node"
      :handler (mindmap-action #(flow/dispatch :board.mindmap.state/add-child-node %2 (:item-id %1)))}
     {:shortcut "defmod-enter" :title "Add sibling node"
-     :handler (mindmap-action #(flow/dispatch :board.mindmap.state/add-sibling %2 (:item-id %1) :before))}]})
+     :handler (mindmap-action #(flow/dispatch :board.mindmap.state/add-sibling %2 (:item-id %1) :before))}
+    {:shortcut "left" :title "" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :left))}
+    {:shortcut "right" :title "" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :right))}
+    {:shortcut "up" :title "" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :top))}
+    {:shortcut "down" :title "" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :bottom))}]})
 
 (defmethod keyboard/mode-shortcuts :kb-mode/simple-note [_ _context]
   {:props {:when :kb-pred/readwrite :data {:object-type :simple-note}}

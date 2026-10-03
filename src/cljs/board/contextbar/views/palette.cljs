@@ -304,9 +304,9 @@
 (def ^:private change-color-tooltip-id (str (gensym "change-color")))
 
 (defn- color-picker*
-  [ids vk {:keys [on-change colors fill-fn] :or {fill-fn theme.model/csscol}} open?]
+  [ids vk {:keys [on-change colors fill-fn value-fn] :or {fill-fn theme.model/csscol value-fn #(get-in % [:data :style :color])}} open?]
   (let [theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
-        active (selection-value ids vk #(get-in % [:data :style :color]))
+        active (selection-value ids vk value-fn)
         below? (< (:y (c/bar-pos)) 125)]
     [:div {:class "us-4bff2973"}
      [button {:aria-label :color :tooltip "Color" :raw-contents? true :width 30 :with-subopts? true
@@ -618,6 +618,15 @@
             ^{:key o} [button (merge {:first? (= o (first options)) :last? (= o (last options)) :active? (= o current)}
                                      (button-props o))]))))
 
+(defn- mindmap-branch-controls
+  "A branch's line: solid or dashed. Original: R0g."
+  [ids vk]
+  [option-group ids vk :deco [:outline :dashes]
+   (fn [deco]
+     {:tooltip (case deco :outline "Outline" :dashes "Dash")
+      :icon (case deco :outline :line-thin-20 :dashes :line-dashed-20)
+      :on-click #(update-objects! ids :undo/set-deco assoc-in [:data :style :deco] deco)})])
+
 ;; TODO(port): re-laying out the map's children (dof).
 (defn- mindmap-layout-controls
   "Horizontal / vertical. Original: N0g."
@@ -828,17 +837,24 @@
      [ungroup-button vk ids]
      [more-buttons ids vk]]))
 
-;; TODO(port): the non-root controls (R0g: branch color) and J0g.
+;; TODO(port): J0g.
 (defmethod options* :mindmap [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))
         objects (<sub ::objects ids vk)
-        roots? (some #(get-in % [:data :is-root?]) objects)]
+        roots? (some #(get-in % [:data :is-root?]) objects)
+        ;; Original: branch-ids (f0g).
+        branch-ids (seq (map :item-id (remove #(get-in % [:data :is-root?]) objects)))]
     [frame {:ids ids :viewport-key vk}
      [filter-selection ids vk]
      [format-controls ids vk]
      (when id [:<> [block-type ids vk] [divider] [link-button id vk] [divider] [mention-button id vk]])
      [wide-divider]
      (when roots? [:<> [mindmap-layout-controls ids vk] [divider] [mindmap-lines-controls ids vk] [divider]])
+     ;; TODO(port): the branch color applying to the branch's line (inherited by its subtree).
+     (when branch-ids [:<> [mindmap-branch-controls branch-ids vk] [divider]
+                       ;; TODO(port): the branch palette (q$ for mind maps).
+                       [color-picker branch-ids vk {:colors board.simple-note.state/colors
+                                                    :value-fn #(mindmap-style % :color)}] [divider]])
      [add-icon-button ids]
      (when id [:<> [wide-divider] [generate-ideas-button ids]])
      [more-buttons ids vk]]))

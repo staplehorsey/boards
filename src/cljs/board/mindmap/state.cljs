@@ -12,6 +12,7 @@
             [board.selection.state :as selection]
             [board.tool.state :as tool]
             [board.undo.state :as undo]
+            [board.viewport.state :as viewport]
             [uni.core.str-index :as str-index]
             [uni.core.vindex :as vindex]
             [uni.flow :as flow]))
@@ -122,3 +123,54 @@
         db))))
 
 (flow/reg-event ::select-closest-node select-closest-node)
+
+;; ---------------------------------------------------------------------------
+;; Moving between nodes with the arrows
+
+(defn- style-of [o k] (or (get-in o [:data :style k]) (get-in o [:data :inherited-style k])))
+
+(def ^:private opposite {:top :bottom :bottom :top :left :right :right :left})
+
+(defn- go-to
+  "Selects `target` and scrolls it into view. Original: eof."
+  [db vk target]
+  (-> (selection/set-selected-object-ids db vk [(:item-id target)])
+      (viewport/scroll-object-into-view vk target)))
+
+(defn- sibling
+  "The node before (`dir` :prev) or after `object` on its side. Original: gof."
+  [db board-id object dir]
+  (when (pos? (get-in object [:data :level] 0))
+    (let [k (get-in object [:data :order])
+          side (style-of object :side)
+          sibs (filter #(= side (style-of % :side)) (siblings db board-id object))]
+      (if (= :prev dir)
+        (last (filter #(neg? (vindex/compare-keys (get-in % [:data :order]) k)) sibs))
+        (first (filter #(pos? (vindex/compare-keys (get-in % [:data :order]) k)) sibs))))))
+
+(defn move-to-side
+  "An arrow (`side` :left :right :top :bottom) on node `object`: back to its
+  parent, to the sibling before or after, or to its first child that way.
+  Original: X0g.
+  TODO(port): collapsed nodes (OJ) and the vertical layout's own rules."
+  [db vk object side]
+  (let [board-id (:file-id vk)
+        items (get-in db [:items board-id :woc :items])
+        parent (get items (get-in object [:data :parent-object-id]))
+        layout (or (style-of object :layout) :horizontal)]
+    (cond
+      (and parent (= side (opposite (style-of object :side))))
+      (-> (go-to db vk parent) (input/unset-input-object-id))
+
+      (#{[:horizontal :top] [:vertical :left]} [layout side])
+      (if-let [t (sibling db board-id object :prev)] (go-to db vk t) db)
+
+      (#{[:horizontal :bottom] [:vertical :right]} [layout side])
+      (if-let [t (sibling db board-id object :next)] (go-to db vk t) db)
+
+      :else
+      (if-let [t (first (filter #(and (= (:item-id object) (get-in % [:data :parent-object-id]))
+                                      (not (:deleted %)) (= side (style-of % :side)))
+                                (sort-by #(get-in % [:data :order]) vindex/compare-keys (vals items))))]
+        (go-to db vk t)
+        db))))

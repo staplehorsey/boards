@@ -1,7 +1,8 @@
 (ns board.mindmap.views.interactions
   "Keyboard actions on mind map nodes. Original: board.mindmap.views.interactions
   (delete-node Y0g, main.js:313905).
-  TODO(port): keyboard navigation between nodes (X0g), shift-tab to the parent,
+  Arrows move between nodes (move-to-side X0g).
+  TODO(port): shift-tab to the parent,
   alt-enter (add a parent), duplicating nodes and re-laying out (shift-f12)."
   (:require [board.mindmap.state :as state]
             [board.object.state.del :as del]
@@ -19,3 +20,10 @@
     db))
 
 (flow/reg-event ::delete-node delete-node)
+
+(defn move-to-side
+  "An arrow on the selected node `o`. Original: X0g."
+  [db vk o side]
+  (state/move-to-side db vk o side))
+
+(flow/reg-event ::move-to-side move-to-side)
