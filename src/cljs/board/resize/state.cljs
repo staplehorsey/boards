@@ -1,10 +1,12 @@
 (ns board.resize.state
   "Resizing objects. Original: board.resize.state (resize-objects-inplace
   c$e, Y9e; main.js:232855-232898).
-  TODO(port): aspect locking, the original's minimum sizes, text objects'
-  font scaling, children of frames and groups following, per-type resize
+  Aspect locking (lock-aspect?), minimum sizes (min-size) and nested
+  objects scaling with their parent follow the original.
+  TODO(port): text objects' font scaling and the remaining per-type resize
   rules (M9e, W9e)."
   (:require [board.connector.model :as connector]
+            [board.freehand.model :as freehand]
             [board.object.state.move :as move]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
@@ -21,6 +23,7 @@
 (defmethod on-resize :shape [object]
   (assoc-in object [:data :ideal-size] (select-keys (get-in object [:data :rect]) [:width :height])))
 ;; A resized text keeps its width (no longer autosized).
+(defmethod on-resize :freehand [object] (freehand/fit-to-rect object))
 (defmethod on-resize :text [object] (update object :data dissoc :autosize))
 ;; A resized sticky keeps its size (no longer autosized).
 (defmethod on-resize :simple-note [object]
@@ -32,7 +35,9 @@
   "Whether an object always keeps its aspect ratio. Original: k7b."
   (fn [object] (get-in object [:data :object-type])))
 (defmethod lock-aspect? :default [object] (boolean (get-in object [:data :lock-aspect])))
-(doseq [t [:simple-note :image :attachment :link :freehand]]
+;; Sticky notes and freehand drawings resize freely (shift locks them).
+;; TODO(port): attachments showing an image or video (xF) lock too.
+(doseq [t [:image :icon :w-icon]]
   (defmethod lock-aspect? t [_] true))
 
 (defmulti min-size

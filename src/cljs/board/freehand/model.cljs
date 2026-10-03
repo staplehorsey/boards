@@ -2,13 +2,16 @@
   "Freehand strokes: the fitted path of the drawn points, its bounds and gfx.
   Original: the :freehand renderer (main.js:490304) and the stroke fitting
   (paper.js simplify).
-  TODO(port): pressure, the marker's width and opacity, closed lasso shapes."
+  TODO(port): pressure, the marker's opacity, closed lasso shapes."
   (:require [board.object.render :as render]
             [geom.fit :as fit]
             [geom.paper :as paper]
             [theme.model.token :as token]))
 
-(def stroke-widths {:pen 4 :marker 12})
+(defn stroke-width
+  "A stroke's width by its style. Original: LOg."
+  [{:keys [type deco]}]
+  (cond (= :marker type) 24 (= :fill deco) 8 :else 4))
 
 (defn- r5 [n] (/ (js/Math.round (* n 100000)) 100000))
 (defn- fmt [n] (str (r5 n)))
@@ -65,7 +68,7 @@
   "Data of a new stroke through board `points`."
   [points kind color theme]
   (let [segs (segments points)
-        w (stroke-widths kind 4)
+        w (stroke-width {:type kind :deco :outline})
         {:keys [x y width height]} (bounds segs)
         tok (token/token-str :freehand-stroke color)]
     {:object-type :freehand
@@ -76,4 +79,43 @@
      :v 91
      :path (paper/path segs false)}))
 
-(defmethod render/render-object :freehand [object _] object)
+(defmethod render/render-object :freehand [object {:keys [theme]}]
+  ;; The stroke follows the style (set from the context bar): its color, and
+  ;; its width, which widens the rect around the path.
+  (let [style (get-in object [:data :style])
+        color (:color style)
+        w (stroke-width style)
+        segs (some-> (get-in object [:data :path]) paper/segments-of)]
+    (if (and color theme (= :path (get-in object [:data :gfx 0])))
+      (cond-> (-> object
+                  (assoc-in [:data :gfx 1 :data-stroke] (token/token-str :freehand-stroke color))
+                  (assoc-in [:data :gfx 1 :stroke] (token/token->csscol :freehand-stroke color theme :light)))
+        (and (seq segs) (vector? (ffirst segs)) (not= w (get-in object [:data :gfx 1 :stroke-width])))
+        (-> (assoc-in [:data :gfx 1 :stroke-width] w)
+            (assoc-in [:data :rect] (let [{:keys [x y width height]} (bounds segs)]
+                                      {:x (- x (/ w 2)) :y (- y (/ w 2)) :width (+ width w) :height (+ height w)}))))
+      object)))
+
+(defn- round-segments [segs]
+  (mapv (fn [seg] (mapv #(if (number? %) (r5 %) (mapv r5 %)) seg)) segs))
+
+(defn fit-to-rect
+  "`object` with its stroke scaled into its rect (less half the stroke width
+  on each side). Original: the :freehand resize-object (main.js:490425)."
+  [object]
+  (let [{:keys [path rect gfx]} (:data object)
+        segs (some-> path paper/segments-of)]
+    (if (and (seq segs) (vector? (ffirst segs)))
+      (let [half (/ (get-in gfx [1 :stroke-width] 4) 2)
+            inner {:x (+ (:x rect) half) :y (+ (:y rect) half)
+                   :width (- (:width rect) (* 2 half)) :height (- (:height rect) (* 2 half))}
+            b (bounds segs)
+            scaled (if (and (pos? (:width b)) (pos? (:height b)))
+                     (paper/scale path (/ (:width inner) (:width b)) (/ (:height inner) (:height b)) (:x b) (:y b))
+                     path)
+            moved (paper/translate scaled (- (:x inner) (:x b)) (- (:y inner) (:y b)))
+            segs (round-segments (paper/segments-of moved))]
+        (-> object
+            (assoc-in [:data :path] (paper/path segs false))
+            (assoc-in [:data :gfx 1 :d] (path-data segs))))
+      object)))

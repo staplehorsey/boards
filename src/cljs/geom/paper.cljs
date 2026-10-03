@@ -53,6 +53,25 @@
     (Path. (.-kind p) nil false (mapv #(translate % dx dy) (.-children p)))
     (Path. (.-kind p) (mapv #(translate-segment % dx dy) (.-segments p)) (.-closed? p) nil)))
 
+(defn- scale-segment [seg sx sy ox oy]
+  (let [pt (fn [[x y]] [(+ ox (* (- x ox) sx)) (+ oy (* (- y oy) sy))])
+        h (fn [[x y]] [(* x sx) (* y sy)])]
+    (if (number? (first seg))
+      (pt seg)
+      (cond-> (assoc seg 0 (pt (nth seg 0)))
+        (> (count seg) 1) (update 1 h)
+        (> (count seg) 2) (update 2 h)))))
+
+(defn scale
+  "Scales path `p` by (sx, sy) about (ox, oy). Original: paper.js's
+  Path.scale."
+  [^Path p sx sy ox oy]
+  (if (= "CompoundPath" (.-kind p))
+    (Path. (.-kind p) nil false (mapv #(scale % sx sy ox oy) (.-children p)))
+    (Path. (.-kind p) (mapv #(scale-segment % sx sy ox oy) (.-segments p)) (.-closed? p) nil)))
+
+(defn segments-of [^Path p] (.-segments p))
+
 (defn path? [x] (instance? Path x))
 
 (defn- segment-parts

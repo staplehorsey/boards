@@ -678,9 +678,8 @@
   [:div {:class "us-4bff2973"}
    [button {:icon :icons-20 :tooltip "Add icon" :with-subopts? true :data-wc "add-icon-option"}]])
 
-;; TODO(port): rotating objects (:board.object.state.rotate/rotate).
 (defn rotate-button
-  "Original: bGg."
+  "A quarter turn (board.object.state.rotate). Original: bGg."
   [_ids vk]
   [button {:on-click #(flow/dispatch :board.object.state.rotate/rotate vk) :icon :rotate-right-20 :tooltip "Rotate"}])
 
@@ -759,6 +758,36 @@
    [add-icon-button ids]
    [divider]
    [rotate-button ids vk]
+   [more-buttons ids vk]])
+
+(def ^:private freehand-kinds
+  "The stroke kinds, with their icon's line width. Original: PWg, QWg, jAh."
+  [{:tooltip "Thin marker" :style {:deco :outline :type :pen} :width 3}
+   {:tooltip "Thick marker" :style {:deco :fill :type :pen} :width 7}
+   {:tooltip "Highlighter" :style {:deco :fill :type :marker} :width 12 :faded? true}])
+
+(defn- freehand-kind-controls
+  [ids vk]
+  (let [current (selection-value ids vk #(select-keys (get-in % [:data :style]) [:deco :type]))]
+    (into [group]
+          (for [{:keys [tooltip style width faded?] :as k} freehand-kinds
+                :let [active? (= style current)]]
+            ^{:key tooltip}
+            [button {:tooltip tooltip :raw-contents? true :active? active?
+                     :first? (= k (first freehand-kinds)) :last? (= k (last freehand-kinds))
+                     :on-click #(update-objects! ids :undo/set-deco update-in [:data :style] merge style)}
+             [:div {:class "us-7c5ecf85 us-f24a24a4 us-095ad1d2 us-53606eab us-18c54492 us-ff67b874"}
+              [:svg {:class (when faded? "us-2b68105a") :height 20 :width 20 :stroke-width width
+                     :style {:stroke (if active? "var(--us-fg-on-color-31249f46)" "var(--us-fg-base-elevated-88b39708)")}}
+               [:line {:x1 5 :x2 15 :y1 16 :y2 4}]]]]))))
+
+(defmethod options* :freehand [_ ids vk]
+  ;; Original: the :freehand context bar (the stroke color, its kind, then B6).
+  [frame {:ids ids :viewport-key vk}
+   [filter-selection ids vk]
+   [color-picker ids vk {:colors board.simple-note.state/colors}]
+   [divider]
+   [freehand-kind-controls ids vk]
    [more-buttons ids vk]])
 
 ;; TODO(port): the code block variant (no alignment or color) and the

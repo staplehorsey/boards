@@ -288,6 +288,9 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Mind maps: arrow navigation, shift-tab to the parent, defmod-d duplicating a node with its subtree,
   alt-enter adding a parent (or a new root), shift-f12 re-layout, branch colors reaching the subtree,
   quick-add buttons and branch controls.
+- Duplicating: defmod-d copies nested objects (a mind map root copies the map).
+- Freehand: resizing scales the stroke (and isn't aspect-locked, like stickies); the stroke's context bar
+  (color, thin/thick/highlighter) with the original's widths.
 - Parity: gensym counters masked in documents; scenario 32 settles between key presses.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and

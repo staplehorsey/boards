@@ -23,7 +23,7 @@ Status: **ported** (scenario passes ≥ 90%), **partial**, **not started**.
 | Text | t | 12 | ported (single-line typing; no rich text) |
 | Icon (icon picker) | x | — | not started |
 | Link | k | — | not started |
-| Freehand pen / marker | h / shift-h | 14 | partial (pen and marker strokes; no toolbar, lasso or eraser) |
+| Freehand pen / marker | h / shift-h | 14, 57, 58 | partial (pen and marker strokes; a selected stroke resizes freely, scaling its path, and its bar sets the color and kind (thin, thick, highlighter); no toolbar, lasso, eraser or marker opacity) |
 | Section (frame) | . | 11 | ported (adopts enclosed objects) |
 | Template browser | defmod-alt-t | — | not started (template service) |
 | All tools (add menu) | / | — | not started |
