@@ -204,26 +204,52 @@
       [[(+ x c) y] [right y] [(- right c) bottom] [x bottom]]
       [[x y] [(+ right c) y] [right bottom] [(- x c) bottom]])))
 
+;; Rotatable shapes are drawn in their unturned rect, then turned about its
+;; centre (paper.js rotate on the polygon before rounding its corners).
+(defn- angle-of [object] (get-in object [:data :angle] 0))
+
+(defn- unturned
+  "The rect a shape turned by `angle` (a multiple of 90) is drawn in."
+  [{:keys [x y width height] :as r} angle]
+  (if (#{90 270} (mod angle 360))
+    (assoc r :width height :height width :x (- (+ x (/ width 2)) (/ height 2)) :y (- (+ y (/ height 2)) (/ width 2)))
+    r))
+
+(defn- turn-points [points angle {:keys [x y width height]}]
+  (if (zero? (mod angle 360))
+    points
+    (let [cx (+ x (/ width 2)) cy (+ y (/ height 2))
+          a (* angle (/ js/Math.PI 180)) c (js/Math.cos a) s (js/Math.sin a)
+          ;; Exact quarter turns, as paper.js computes them.
+          [c s] (case (mod angle 360) 90 [0 1] 180 [-1 0] 270 [0 -1] [c s])]
+      (mapv (fn [[px py]] (let [dx (- px cx) dy (- py cy)] [(+ cx (- (* c dx) (* s dy))) (+ cy (* s dx) (* c dy))]))
+            points))))
+
+(defn- turned-polygon
+  "The rounded polygon of `points-fn` (given the unturned rect) turned by the
+  shape's angle."
+  [object points-fn]
+  (let [r (get-in object [:data :rect])
+        angle (angle-of object)
+        u (unturned r angle)]
+    (rounded-polygon-path (turn-points (points-fn u) angle r) (if (small? u) 1.5 3))))
+
 (defmethod shape-path :parallelogram [object]
-  (let [r (get-in object [:data :rect])]
-    (rounded-polygon-path (parallelogram-points r 71.565) (if (small? r) 1.5 3))))
+  (turned-polygon object #(parallelogram-points % 71.565)))
 
 (defmethod shape-path :flipped-parallelogram [object]
-  (let [r (get-in object [:data :rect])]
-    (rounded-polygon-path (parallelogram-points r 108.435) (if (small? r) 1.5 3))))
+  (turned-polygon object #(parallelogram-points % 108.435)))
 
 (defmethod shape-path :triangle [object]
-  (let [{:keys [x y width height] :as r} (get-in object [:data :rect])]
-    (rounded-polygon-path [[x (+ y height)] [(+ x (/ width 2)) y] [(+ x width) (+ y height)]]
-                          (if (small? r) 1.5 3))))
+  (turned-polygon object (fn [{:keys [x y width height]}]
+                           [[x (+ y height)] [(+ x (/ width 2)) y] [(+ x width) (+ y height)]])))
 
 (defmethod shape-path :hexagon [object]
-  (let [{:keys [x y width height] :as r} (get-in object [:data :rect])
-        k (min (/ width (js/Math.tan (* 75.964 (/ js/Math.PI 180)))) (/ height 3))
-        g (if (small? r) k (round-to-grid k shape-grid))
-        cx (+ x (/ width 2)) right (+ x width) bottom (+ y height)]
-    (rounded-polygon-path [[right (- bottom g)] [cx bottom] [x (- bottom g)] [x (+ y g)] [cx y] [right (+ y g)]]
-                          (if (small? r) 1.5 3))))
+  (turned-polygon object (fn [{:keys [x y width height] :as r}]
+                           (let [k (min (/ width (js/Math.tan (* 75.964 (/ js/Math.PI 180)))) (/ height 3))
+                                 g (if (small? r) k (round-to-grid k shape-grid))
+                                 cx (+ x (/ width 2)) right (+ x width) bottom (+ y height)]
+                             [[right (- bottom g)] [cx bottom] [x (- bottom g)] [x (+ y g)] [cx y] [right (+ y g)]]))))
 
 ;; Trapezoids lean like parallelograms, on one side each. Original: hUe.
 (defn- trapezoid-points [{:keys [x y width height] :as r} angle]
@@ -233,12 +259,10 @@
       [[x y] [right y] [(+ right c) bottom] [(- x c) bottom]])))
 
 (defmethod shape-path :trapezoid [object]
-  (let [r (get-in object [:data :rect])]
-    (rounded-polygon-path (trapezoid-points r 71.565) (if (small? r) 1.5 3))))
+  (turned-polygon object #(trapezoid-points % 71.565)))
 
 (defmethod shape-path :flipped-trapezoid [object]
-  (let [r (get-in object [:data :rect])]
-    (rounded-polygon-path (trapezoid-points r 108.435) (if (small? r) 1.5 3))))
+  (turned-polygon object #(trapezoid-points % 108.435)))
 
 (defn- ellipse-point
   "A point on the side of the ellipse at `c` with radii `rx` `ry`, with its

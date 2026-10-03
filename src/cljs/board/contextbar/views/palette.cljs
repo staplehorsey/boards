@@ -11,6 +11,7 @@
             [board.group.object.state]
             [board.group.state.upd]
             [board.object.state.align]
+            [board.object.state.rotate]
             [board.input.state]
             [board.object.render :as render]
             [board.selection.state]
@@ -654,8 +655,8 @@
 ;; TODO(port): rotating objects (:board.object.state.rotate/rotate).
 (defn rotate-button
   "Original: bGg."
-  [_ids]
-  [button {:icon :rotate-right-20 :tooltip "Rotate"}])
+  [_ids vk]
+  [button {:on-click #(flow/dispatch :board.object.state.rotate/rotate vk) :icon :rotate-right-20 :tooltip "Rotate"}])
 
 ;; ---------------------------------------------------------------------------
 ;; Text controls
@@ -731,7 +732,7 @@
    [divider]
    [add-icon-button ids]
    [divider]
-   [rotate-button ids]
+   [rotate-button ids vk]
    [more-buttons ids vk]])
 
 ;; TODO(port): the code block variant (no alignment or color) and the
