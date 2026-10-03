@@ -4,7 +4,7 @@
   (sticky n2d, shape tUe, text …; main.js:461469, 469112, 469571), which lay
   text out with the original's text engine (zO/hicmap). This reproduces their
   output for plain paragraphs.
-  TODO(port): marks and rich text, lists, links, mentions, text autosize for
+  TODO(port): mixed marks, lists, links, mentions, text autosize for
   stickies, the other shape types, and every other object type."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
@@ -24,13 +24,18 @@
   (sort-by (comp str :idx val) (get-in object [:data :content])))
 
 (defn- text-line
-  "Original: the per-line hiccup of the text engine."
-  [{:keys [text]} x y font-size [data-fill fill]]
-  [:g
-   [:g nil nil
-    [:text {:hover-props {} :data-fill data-fill :fill fill}
-     [:tspan {:x x :y y :font-family layout/font-family :font-size font-size :font-style :normal :font-weight :normal}
-      text]]]])
+  "Original: the per-line hiccup of the text engine. A marked run sits in a
+  group with an id from its block's key.
+  TODO(port): several runs with different marks on a line, underline and
+  strike-through decorations."
+  [{:keys [text marks idx]} x y font-size [data-fill fill]]
+  (let [run [:g nil nil
+             [:text {:hover-props {} :data-fill data-fill :fill fill}
+              [:tspan {:x x :y y :font-family layout/font-family :font-size font-size
+                       :font-style (if (contains? marks :i) :italic :normal)
+                       :font-weight (if (contains? marks :b) :bold :normal)}
+               text]]]]
+    [:g (if (seq marks) [:g {:id (str (first (str/split (str idx) #"/")) "-1")} run] run)]))
 
 (defn- text-gfx
   "[:g.content …] for laid-out blocks: [[block-id lines] …]; `line-x` gives a
@@ -51,7 +56,8 @@
 
 (defn- lay-out [object font-size max-width]
   (for [[id block] (blocks object)]
-    [id (layout/break-lines (layout/block-text block) font-size max-width)]))
+    [id (mapv #(assoc % :idx (:idx block))
+              (layout/break-lines (layout/block-text block) font-size max-width (layout/block-marks block)))]))
 
 (defn- has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
 

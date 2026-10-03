@@ -6,6 +6,7 @@
   (:require [app.keyboard.state :as keyboard]
             [board.connector.state]
             [board.group.object.state]
+            [board.text.state]
             [board.group.state.upd]
             [board.grid.state]
             [board.input.state]
@@ -127,6 +128,18 @@
       (flow/dispatch :board.undo.state/reg-checkpoint :selected-object-ids ids :operation :undo/delete)
       true))))
 
+(defn- toggle-mark
+  "Marks (or unmarks) all the text of the selected text objects. Original:
+  the format buttons' keybind (hKg) with set-text-style (UJg)."
+  [mark]
+  (fn [{:keys [viewport-key]} _e]
+    (when-not (input-active?)
+      (let [objects (flow/sub @flow/app-db :board.selection.state/selected-objects viewport-key)]
+        (when (and (seq objects) (every? object-model/supports-text? objects))
+          (flow/dispatch :board.text.state/set-text-style (map :item-id objects) mark
+                         (not (board.text.state/text-style-active? objects mark)))
+          true)))))
+
 (defn- select-all [{:keys [viewport-key]} _e]
   (when-not (input-active?)
     (flow/dispatch :board.selection.state/select-all viewport-key)
@@ -240,6 +253,9 @@
     {:shortcut "defmod-shift-left" :title "Resize width (shrink)" :when :kb-pred/readwrite :handler (resize :width -1)}
     {:shortcut "defmod-shift-right" :title "Resize width (grow)" :when :kb-pred/readwrite :handler (resize :width 1)}
     {:shortcut "defmod-a" :title "Select all objects" :when :kb-pred/readwrite :handler select-all}
+    ;; The original binds these while the bar's Bold and Italic buttons show (hKg).
+    {:shortcut "defmod-b" :title "Bold" :when :kb-pred/readwrite :handler (toggle-mark :b)}
+    {:shortcut "defmod-i" :title "Italic" :when :kb-pred/readwrite :handler (toggle-mark :i)}
     ;; The original binds these through its Group and Ungroup command items (oSg).
     {:shortcut "defmod-g" :title "Group" :when :kb-pred/readwrite
      :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.group.state.upd/group-selected-objects viewport-key))}

@@ -216,18 +216,25 @@
 ;; toggle-wrap-selection); the mark buttons show inactive and do nothing yet.
 (defn format-controls
   "Bold, italic and more marks. Original: xKg."
-  [_ids _vk]
+  [ids vk]
   (r/with-let [open? (r/atom false)]
-    [:div {:class "us-4bff2973"}
-     [group
-      [button {:icon :text-bold-20 :tooltip "Bold" :shortcut [c/mod-key "B"] :first? true}]
-      [button {:icon :text-italic-20 :tooltip "Italic" :shortcut [c/mod-key "I"]}]
+    (let [objects (<sub ::objects ids vk)
+          ;; TODO(port): while editing, toggling the mark on the editor's
+          ;; selection (:editor.core.state.upd/toggle-wrap-selection).
+          mark-button (fn [mark props]
+                        (let [active? (text/text-style-active? objects mark)]
+                          [button (assoc props :active? active?
+                                         :on-click #(flow/dispatch :board.text.state/set-text-style ids mark (not active?)))]))]
+      [:div {:class "us-4bff2973"}
+       [group
+        (mark-button :b {:icon :text-bold-20 :tooltip "Bold" :shortcut [c/mod-key "B"] :first? true})
+        (mark-button :i {:icon :text-italic-20 :tooltip "Italic" :shortcut [c/mod-key "I"]})
       [:<>
        [c/subopts-toggle {:on-click #(c/toggle-on-click % open?)
                           :tooltip (when-not @open? "More formatting options")}]
        [c/menu {:center-on-overflow? true :visible? @open?}
         (for [{:keys [mark] :as f} more-formatting]
-          ^{:key mark} [c/check-item (assoc f :selected? false)])]]]]))
+          ^{:key mark} [c/check-item (assoc f :selected? false)])]]]])))
 
 (def ^:private block-types
   ;; Original: YMg with e3 (icon) / k3 (title).
