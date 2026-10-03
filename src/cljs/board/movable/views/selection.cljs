@@ -6,12 +6,15 @@
   (:require [board.canvas.draw :as draw]
             [board.mindmap.state]
             [board.object.state.bounds]
+            [board.object.state.upd]
+            [board.placeholder.state]
             [board.placeholder.views :as placeholder-views]
             [board.quickadd.state :as quickadd]
             [board.resize.state]
             [board.resize.views :as resize-views]
             [board.selection.views.multiselect :as multiselect]
             [board.toolbar.mode.state]
+            [board.undo.state]
             [board.viewport.state :as viewport]
             [common.icon :as icon]
             [geom.rect :as rect]
@@ -90,10 +93,11 @@
     :else "nwse-resize"))
 
 (defn- interaction-props
-  [{:keys [horiz vert] :as props}]
+  [{:keys [horiz vert on-double-click] :as props}]
   {:cursor (resize-cursor horiz vert)
    :pointer-events :auto
-   :on-mouse-down #(resize-views/start-resize! props %)})
+   :on-mouse-down #(resize-views/start-resize! props %)
+   :on-double-click on-double-click})
 
 (defn- edge-handle
   "An invisible strip along an edge. Original: VNf."
@@ -125,7 +129,9 @@
   "Edge strips and corner handles around `sel-rect`. Original: eOf.
   The size label (XNf) shows while the pointer is over the handles or a
   resize is under way.
-  TODO(port): double-click on a handle to autosize text (da), hidden handles."
+  A double click on them sizes a single text, sticky or node to its content
+  again.
+  TODO(port): hidden handles."
   [opts]
   (r/with-let [hover? (r/atom false)]
   (let [{:keys [viewport-key sel-rect width? height? no-edges? lock-aspect? offset-handles? objects]} opts
@@ -138,8 +144,20 @@
         corners? (and both? (> width (* 2 hr)) (> height (* 2 hr)) (or (> width (* 4 hr)) (> height (* 4 hr))))
         mid-v? (and height? (or no-edges? (not both?)) (not lock-aspect?) (> height (* 2 hr)))
         mid-h? (and width? (or no-edges? (not both?)) (not lock-aspect?) (or (> width (* 2 hr)) offset-handles?))
+        single (when (= 1 (count objects)) (first objects))
+        ;; Original: da.
+        on-double-click (when (and single (board.resize.state/can-autosize? single)
+                                   (not (get-in single [:data :autosize])))
+                          (fn [e]
+                            (let [db @flow/app-db
+                                  ctx (board.placeholder.state/render-context db (:parent-id single))]
+                              (flow/dispatch :board.object.state.upd/update-object-f (:item-id single)
+                                             board.resize.state/autosize ctx)
+                              (flow/dispatch :board.undo.state/reg-checkpoint :operation :undo/set-autosize))
+                            (.stopPropagation e)))
         props (fn [horiz vert] {:sel-rect sel-rect :zoom zoom :hr hr :horiz horiz :vert vert
-                                :pos (point-at sel-rect horiz vert) :viewport-key viewport-key})]
+                                :pos (point-at sel-rect horiz vert) :viewport-key viewport-key
+                                :on-double-click on-double-click})]
     [:g {:on-mouse-enter #(reset! hover? true) :on-mouse-leave #(reset! hover? false)}
      (when edges-v? [:<> [edge-handle (props :center :top)] [edge-handle (props :center :bottom)]])
      (when edges-h? [:<> [edge-handle (props :left :center)] [edge-handle (props :right :center)]])

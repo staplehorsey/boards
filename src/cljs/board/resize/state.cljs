@@ -191,3 +191,15 @@
     db))
 
 (flow/reg-event ::resize-cancel resize-cancel)
+
+(defmulti can-autosize?
+  "Whether an object can size itself to its content again. Original: F2."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod can-autosize? :default [_] false)
+(doseq [t [:text :mindmap :w-annotation :simple-note :w-tabs :task :w-group :w-tooltip :sd-actor]]
+  (defmethod can-autosize? t [_] true))
+
+(defn autosize
+  "`object` sized to its content again. Original: Xwb with true."
+  [object ctx]
+  (render/render-object (assoc-in object [:data :autosize] true) ctx))
