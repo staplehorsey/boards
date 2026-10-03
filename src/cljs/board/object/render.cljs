@@ -36,8 +36,27 @@
                        :font-weight (if (contains? marks :b) :bold :normal)}
                text]]]]
     [:g (cond (seq marks) [:g {:id (str (first (str/split (str idx) #"/")) "-1")} run]
-              (= :ul tag) [:g run]
+              (#{:ul :ol :checklist} tag) [:g run]
               :else run)]))
+
+(defn- list-marker
+  "What goes before a list block's first line: a bullet, its number or a
+  checkbox (at 27px; scaled from it otherwise). Original: the list block
+  renderers of the text engine.
+  TODO(port): checked boxes, nested lists, sizes other than 27px exactly."
+  [{:keys [tag number]} x y lh base font-size [tok col]]
+  (let [k (/ font-size 27)]
+    (case tag
+      :ul [:rect {:x (+ x (* k 18.5)) :y (+ y (/ lh 2) -3.5) :width 6 :height 6 :rx 3
+                  :data-fill tok :fill col :data-stroke tok :stroke col :stroke-width 1}]
+      :ol [:text {:data-fill tok :fill col :font-family layout/font-family :font-size font-size :font-style :normal
+                  :font-weight :normal :text-anchor :end :x (+ x (* k 36)) :y (+ y base)}
+           (str (or number 1) ".")]
+      :checklist [:g
+                  [:rect {:fill "rgba(0,0,0,0)" :width 17 :height 17 :x (+ x (* k 13.5)) :y (+ y (* k 9.5))}]
+                  [:rect {:data-stroke (str "text/" (second (str/split tok #"/"))) :fill :none :height 19.5 :rx 2.75 :ry 2.75
+                          :stroke col :stroke-width 2.5 :width 19.5 :x (+ x (* k 12.25)) :y (+ y (* k 8.25))}]]
+      nil)))
 
 (defn- text-gfx
   "[:g.content …] for laid-out blocks: [[block-id lines] …]; `line-x` gives a
@@ -54,13 +73,8 @@
                                                      (text-line line (+ (line-x line) indent) (+ y (* i lh) base) font-size fill))
                                                    lines)]
                         [(+ y (* lh (count lines)))
-                         (conj out (if (= :ul (:tag (first lines)))
-                                     ;; A bullet before the block's first line.
-                                     (let [[tok col] fill
-                                           bx (+ (line-x (first lines)) (* indent (/ 18.5 44)))]
-                                       [:g [:rect {:x bx :y (+ y (/ lh 2) -3.5) :width 6 :height 6 :rx 3
-                                                   :data-fill tok :fill col :data-stroke tok :stroke col :stroke-width 1}]
-                                        (into [:g] lines-gfx)])
+                         (conj out (if-let [m (list-marker (first lines) (line-x (first lines)) y lh base font-size fill)]
+                                     [:g m (into [:g] lines-gfx)]
                                      (into [:g] lines-gfx)))]))
                     [top []]
                     laid-out)))]))
@@ -69,14 +83,19 @@
   "How far a list block's text is indented (44px at 27px, scaled).
   TODO(port): the original's indent per font size and nesting level."
   [font-size tag]
-  (if (= :ul tag) (js/Math.round (* font-size (/ 44 27))) 0))
+  (if (#{:ul :ol :checklist} tag) (js/Math.round (* font-size (/ 44 27))) 0))
 
 (defn- lay-out [object font-size max-width]
-  (for [[id block] (blocks object)
-        :let [indent (list-indent font-size (:tag block))]]
-    [id (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent)
-              (layout/break-lines (layout/block-text block) font-size (some-> max-width (- indent))
-                                  (layout/block-marks block)))]))
+  (let [bs (blocks object)
+        ;; Numbered blocks count up through each run of them.
+        numbers (second (reduce (fn [[n out] [id b]]
+                                  (if (= :ol (:tag b)) [(inc n) (assoc out id (inc n))] [0 out]))
+                                [0 {}] bs))]
+    (for [[id block] bs
+          :let [indent (list-indent font-size (:tag block))]]
+      [id (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent :number (numbers id))
+                (layout/break-lines (layout/block-text block) font-size (some-> max-width (- indent))
+                                    (layout/block-marks block)))])))
 
 (defn- has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
 
@@ -112,6 +131,18 @@
         show-author? (and (get-in object [:data :style :show-author?]) author (has-text? object))]
     (-> object
         (assoc-in [:data :text-rect] text-rect)
+        ;; A checklist block's box is a hitbox (clicking it checks the item).
+        ;; TODO(port): checking items (the hitbox's click handler).
+        (assoc-in [:data :hitboxes]
+                  (some->> (second (reduce (fn [[y out] [id lines]]
+                                             [(+ y (* lh (count lines)))
+                                              (cond-> out
+                                                (= :checklist (:tag (first lines)))
+                                                (conj {:box {:x (+ tx 11) :y (+ y 7) :width 22 :height 22}
+                                                       :element {:block-id id :id nil :tag :checklist}}))])
+                                           [ty []] laid-out))
+                           seq
+                           (apply list)))
         (update-in [:data :content]
                    (fn [content]
                      (first

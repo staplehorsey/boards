@@ -268,7 +268,8 @@
         (when @open?
           [c/menu {:center-on-overflow? true}
            (for [{:keys [tag icon title]} block-types]
-             ^{:key tag} [c/menu-item {:icon icon :title title}])])]])))
+             ^{:key tag} [c/menu-item {:icon icon :title title :selected? (= tag current)
+                                       :on-click (fn [] (reset! open? false) (reset! last-tag tag) (apply! tag))}])])]])))
 
 ;; TODO(port): the link editor (:editor.link.plugin.insert-link.state/open)
 ;; and mention search (:editor.ref.plugins.search-menu.state/open).
