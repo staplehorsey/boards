@@ -266,3 +266,26 @@ unported actions; the third about 15, for the parts of the new behaviors noted b
 Resolved in the scan: `:kb-pred/input-active` now reads `:board.input.state/input-active?`; the navbar toggle
 dismisses tooltips (`common.tooltip/hide!`, original `jrd`); the usage-tracking TODOs became notes (the local
 app sends usage events nowhere); stale mode-toolbar notes updated.
+
+## Second stretch: working through docs/PORT-TODO.md
+
+Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each record, run-to-run noise about
+±1.5% per scenario). Since the list above, these are ported (see docs/COVERAGE.md for each):
+
+- Connectors: straight mode (the `c` toggle saved in the user's settings item), re-routing on resize, elbow
+  bends between the trimmed ends, connectors joining their ends' parent, copies re-attached to copies.
+- Shapes: the picker column with every shape's icon, trapezoids and cylinders, content padding, quarter-turn
+  rotation with turned outlines.
+- Groups: group/ungroup (defmod-g, the bars), indirect selection, entering groups (outline, Exit group
+  button, Escape), group resize scaling the children.
+- Sections: growing on quick-add (shapes and stickies), hit testing children above parents, renaming via the
+  label editor, names drawn on the canvas, parent syncing on moves and adds.
+- Moving and resizing: align and distribute, alt-drag duplication, aspect-locked resizing (shift, stickies),
+  sticky resize rules (padding, autosize), fixed-width texts.
+- Text: Defmod-b/i and the bar's Bold/Italic on whole objects, bulleted lists from the bar, the editor
+  measuring after each edit, the original's Enter event name.
+- Parity: gensym counters masked in documents; scenario 32 settles between key presses.
+
+Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
+marks on the editor's selection; numbered lists and checklists; free rotation; copy/paste (the reference
+doesn't paste headless); mind map navigation; frame types.
