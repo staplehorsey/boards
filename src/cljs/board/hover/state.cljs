@@ -1,7 +1,8 @@
 (ns board.hover.state
   "The object under the pointer. Original: board.hover.state
   (main.js:214789-214820, 446425-446580)."
-  (:require [board.input.state]
+  (:require [board.group.state :as group]
+            [board.input.state]
             [board.object.state.transient :as transient]
             [board.selection.state]
             [board.state.access]
@@ -25,14 +26,12 @@
   by a zoom-dependent margin."
   [db file-id pos]
   (let [objects (get-in db [::transient/objects file-id])
-        index (get-in db [:items file-id :woc :object-index])
-        order (if index
-                (let [ids (vindex/ordered-ids index)]
-                  (concat ids (remove (set ids) (keys objects))))
-                (keys objects))]
-    (->> (reverse order)
-         (keep #(get objects %))
-         (filter #(hit? % pos)))))
+        items (get-in db [:items file-id :woc :items])
+        ;; Objects without an order yet (being added) are on top.
+        key #(or (some-> (group/absolute-order items (or (get items (:item-id %)) %)) vec) [2147483647])]
+    (->> (vals objects)
+         (filter #(hit? % pos))
+         (sort-by key (comp - vindex/compare-keys)))))
 
 (defn top-object-at
   "The topmost object at `pos` passing `pred` (default: any)."

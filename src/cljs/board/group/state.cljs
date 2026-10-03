@@ -27,7 +27,10 @@
   [items o]
   (:item-id (first (filter group? (ancestors-of items o)))))
 
-(defn- absolute-order [items o]
+(defn absolute-order
+  "An object's order within the whole board: its ancestors' orders first, so
+  children sit just above their parents. Original: I7b."
+  [items o]
   (reduce (fn [key p] (into (conj (vec (get-in p [:data :order])) -2147483648) key))
           (get-in o [:data :order]) (ancestors-of items o)))
 

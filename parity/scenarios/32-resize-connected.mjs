@@ -12,7 +12,7 @@ export default {
     await settle();
     await page.mouse.click(620, 420);
     await settle();
-    for (let i = 0; i < 3; i++) await page.keyboard.press('ControlOrMeta+Shift+ArrowDown');
+    for (let i = 0; i < 3; i++) { await page.keyboard.press('ControlOrMeta+Shift+ArrowDown'); await settle(); }
     await page.keyboard.press('ControlOrMeta+Shift+ArrowRight');
     await settle();
     await rest(page);

@@ -80,7 +80,13 @@
                (:object from) (assoc :from-id (:item-id (:object from)) :from-rel (:rel from)
                                      :from-object-type (get-in from [:object :data :object-type]))
                (:object to) (assoc :to-id (:item-id (:object to)) :to-rel (:rel to)
-                                   :to-object-type (get-in to [:object :data :object-type])))]
+                                   :to-object-type (get-in to [:object :data :object-type]))
+               ;; Between two objects in the same parent, it goes in that parent too.
+               ;; TODO(port): the original's parent rules for connectors (fHc on :connector).
+               (and (:object from) (:object to)
+                    (= (get-in from [:object :data :parent-object-id]) (get-in to [:object :data :parent-object-id])))
+               (cond-> (get-in from [:object :data :parent-object-id])
+                 (assoc :parent-object-id (get-in from [:object :data :parent-object-id]))))]
     (model/route (default-style/with-default-style db {:item-id id :parent-id file-id :item-type :object :data data})
                  (get-in from [:object :data :rect]) (get-in to [:object :data :rect])
                  (flow/sub db :theme.state/theme file-id))))

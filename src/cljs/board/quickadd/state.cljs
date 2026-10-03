@@ -3,14 +3,14 @@
   buttons): a copy of the shape in that direction, or an object already
   there, joined by an elbow connector. Original: t1d/k1d/p1d (main.js:
   232431-232530) and OLg (main.js:308614).
-  TODO(port): growing the section the shape is in (try-to-expand-section),
-  quick-add branches (j1d), clearing text through table cells."
+  TODO(port): quick-add branches (j1d), clearing text through table cells."
   (:require [board.connector.state.add :as connector-add]
             [board.input.state]
             [board.object.model :as object-model]
             [board.object.render :as render]
             [board.object.state.add]
             [board.object.state.transient :as transient]
+            [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.selection.state]
             [board.undo.state]
@@ -109,14 +109,49 @@
         connector (connector-add/preview db vk {:id (random-uuid)
                                                 :from {:pos (rel->pos object from-rel) :object object :rel from-rel}
                                                 :to {:pos (rel->pos to to-rel) :object to :rel to-rel}})]
-    {:connector connector :to-object to :existing-object? (boolean existing)}))
+    {:connector connector :to-object to :existing-object? (boolean existing) :from-object object :dir dir}))
+
+(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
+
+(defn- ids-in
+  "Ids of the live objects inside (or with `touching?`, touching) `r`."
+  [db board-id r touching? exclude]
+  (set (for [[id o] (get-in db [:items board-id :woc :items])
+             :let [orr (get-in o [:data :rect])]
+             :when (and (not= id exclude) (not (:deleted o)) (rect/rect? orr)
+                        (if touching? (rect/intersects? orr r) (rect/contains-rect? r orr)))]
+         id)))
+
+(defn try-to-expand-section
+  "Grows section `frame-id` to take `r` when that takes in no other objects.
+  Original: C1d."
+  [db frame-id r]
+  (let [f (some (fn [[_ items]] (get-in items [:woc :items frame-id])) (:items db))]
+    (if (and f (frame? f) (not (object-model/locked? f)))
+      (let [board-id (:parent-id f)
+            k (get-in f [:data :rect])
+            m (rect/bounding-rect [k r])]
+        (if (and (= (ids-in db board-id k false frame-id) (ids-in db board-id m false frame-id))
+                 (= (ids-in db board-id k true frame-id) (ids-in db board-id m true frame-id)))
+          (upd/update-object db (render/render-object (assoc-in f [:data :rect] m)
+                                                      (placeholder/render-context db board-id)))
+          db))
+      db)))
+
+(flow/reg-event ::try-to-expand-section try-to-expand-section)
 
 (defn add-in-direction!
   "Adds the planned object and connector, selects the object and edits a new
   one, each step its own event. Original: OLg."
-  [vk {:keys [connector to-object existing-object?]}]
+  [vk {:keys [connector to-object existing-object? from-object dir]}]
   (when-not existing-object?
     (flow/dispatch-sync :board.input.state/unset-input-object-id)
+    ;; The section the shape is in grows to take the new one (24px past it).
+    (when-let [parent (get-in from-object [:data :parent-object-id])]
+      (let [axis (if (#{:left :right} dir) :x :y)
+            size (if (= :x axis) :width :height)
+            r (-> (get-in to-object [:data :rect]) (update axis - 24) (update size + 48))]
+        (flow/dispatch ::try-to-expand-section parent r)))
     (flow/dispatch :board.object.state.add/add-object to-object))
   (flow/dispatch :board.object.state.add/add-object connector)
   (flow/dispatch :board.viewport.state/scroll-object-into-view vk to-object)
