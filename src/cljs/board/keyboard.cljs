@@ -289,8 +289,13 @@
   (for-single :simple-note
               (fn [note vk]
                 (when-not (input-active?)
-                  (flow/dispatch :board.simple-note.state/add-new-note vk
-                                 (simple-note/note-in-direction @flow/app-db vk note dir))
+                  (let [data (simple-note/note-in-direction @flow/app-db vk note dir)]
+                    ;; The section the note is in grows to take the new one.
+                    (when-let [parent (get-in note [:data :parent-object-id])]
+                      (let [[axis size] (if (#{:left :right} dir) [:x :width] [:y :height])]
+                        (flow/dispatch :board.quickadd.state/try-to-expand-section parent
+                                       (-> (:rect data) (update axis - 24) (update size + 48)))))
+                    (flow/dispatch :board.simple-note.state/add-new-note vk data))
                   true))))
 
 (defn- mindmap-action

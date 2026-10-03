@@ -1,6 +1,7 @@
 (ns board.simple-note.state
   "The sticky note tool. Original: $5 (main.js:461599-461621)."
   (:require [account.state.user]
+            [board.group.state :as group]
             [board.contextbar.state.frame :as frame]
             [board.input.state :as input]
             [board.movable.state.add :as add]
@@ -82,10 +83,12 @@
     (update template :data deep-merge data)))
 
 (defn add-new-note
-  "Adds a sticky, selects it and starts editing it. Original: D3d.
-  TODO(port): adding into the section under it (fHc)."
+  "Adds a sticky (into the object it lies in), selects it and starts editing
+  it. Original: D3d."
   [db vk data]
-  (let [note (new-note db (:file-id vk) data)]
+  (let [note (new-note db (:file-id vk) data)
+        items (get-in db [:items (:file-id vk) :woc :items])
+        note (if-let [p (group/calc-parent-id items note)] (assoc-in note [:data :parent-object-id] p) note)]
     (-> (object-add/add-object db note)
         (viewport/scroll-object-into-view vk note)
         (selection/select-object vk note)
@@ -113,12 +116,16 @@
     id))
 
 (defn note-in-direction
-  "The data of a sticky beside `note` in `dir`, past objects in the way, for
-  add-new-note. Original: FVg with :find-free-position?.
-  TODO(port): growing the section the sticky is in (try-to-expand-section)."
+  "The data of a sticky beside `note` in `dir`, past objects in the way (not
+  counting the note's own parents and children), for add-new-note; the
+  section the note is in grows to take it. Original: FVg with
+  :find-free-position?, DVg, C1d."
   [db vk note dir]
   (let [board-id (:file-id vk)
-        skip #{(:item-id note)}
+        items (get-in db [:items board-id :woc :items])
+        ancestors (take-while some? (rest (iterate #(get items (get-in % [:data :parent-object-id])) note)))
+        children (for [[id o] items :when (= (:item-id note) (get-in o [:data :parent-object-id]))] id)
+        skip (into #{(:item-id note)} (concat (map :item-id ancestors) children))
         r (loop [r (get-in note [:data :rect]) n 0]
             (let [blocked (seq (overlapping db board-id (next-to r r dir 24) skip))
                   r (next-to r r dir 24)]
