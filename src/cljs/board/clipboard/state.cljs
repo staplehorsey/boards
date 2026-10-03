@@ -52,20 +52,27 @@
   (filter #(and % (not (:deleted %)) (get-in % [:data :rect]))
           (flow/sub db ::selection/selected-objects vk)))
 
+(defn- with-nested
+  "`top` and the objects nested (at any depth) in them."
+  [db file-id top]
+  (concat top (keep #(get-in db [:items file-id :woc :items %])
+                    (move/descendant-ids db file-id (map :item-id top)))))
+
 (defn duplicate-selected-objects
   "Copies the selected objects a step down and right, and selects the
   copies. Original: ymf."
   [db vk]
-  (let [objects (copyable-objects db vk)]
-    (if (seq objects)
+  (let [top (copyable-objects db vk)
+        objects (with-nested db (:file-id vk) top)]
+    (if (seq top)
       (let [ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
             copies (map #(copy-object % ids duplicate-step) objects)
             db (-> (reduce object-add/add-object (selection/unselect-objects db vk) copies)
                    (reroute-copies (:file-id vk) copies))]
         ;; Undo goes back to the objects selected before.
         ;; TODO(port): scrolling the copies into view (E0c).
-        (-> (selection/set-selected-object-ids db vk (set (vals ids)))
-            (undo/reg-checkpoint :operation :undo/duplicate :selected-object-ids (set (keys ids)))))
+        (-> (selection/set-selected-object-ids db vk (set (map (comp ids :item-id) top)))
+            (undo/reg-checkpoint :operation :undo/duplicate :selected-object-ids (set (map :item-id top)))))
       db)))
 
 (flow/reg-event ::duplicate-selected-objects duplicate-selected-objects)
@@ -73,14 +80,12 @@
 (defn duplicate-for-move
   "Copies the selected objects (and what is nested in them) where they are
   and selects the copies, to be dragged away. Original: I9e from an
-  alt-drag or the Duplicate button.
-  TODO(port): copying the connectors between the copied objects."
+  alt-drag or the Duplicate button. Like the original, a connector between
+  copied objects is copied only when it is selected too (scenario 55)."
   [db vk]
   (let [top (copyable-objects db vk)
         file-id (:file-id vk)
-        nested (keep #(get-in db [:items file-id :woc :items %])
-                     (move/descendant-ids db file-id (map :item-id top)))
-        objects (concat top nested)]
+        objects (with-nested db file-id top)]
     (if (seq top)
       (let [ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
             copies (map #(copy-object % ids {:x 0 :y 0}) objects)
