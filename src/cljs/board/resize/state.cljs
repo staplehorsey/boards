@@ -19,6 +19,24 @@
 ;; A resized shape keeps its new size as the size it was drawn at.
 (defmethod on-resize :shape [object]
   (assoc-in object [:data :ideal-size] (select-keys (get-in object [:data :rect]) [:width :height])))
+;; A resized sticky keeps its size (no longer autosized).
+(defmethod on-resize :simple-note [object]
+  (-> object
+      (update :data dissoc :autosize)
+      (assoc-in [:data :ideal-size] (select-keys (get-in object [:data :rect]) [:width :height]))))
+
+(defmulti lock-aspect?
+  "Whether an object always keeps its aspect ratio. Original: k7b."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod lock-aspect? :default [object] (boolean (get-in object [:data :lock-aspect])))
+(doseq [t [:simple-note :image :attachment :link :freehand]]
+  (defmethod lock-aspect? t [_] true))
+
+(defmulti min-size
+  "The smallest an object resizes to. Original: ux."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod min-size :default [_] nil)
+(defmethod min-size :simple-note [_] {:width 48 :height 48})
 
 (defn- reroute-connectors
   "Re-routes the connectors attached to resized `object`. Original: O9e."
@@ -94,12 +112,46 @@
 
 (flow/reg-event ::resize-start resize-start)
 
+(defn- align-to
+  "`r`'s size placed against `orig` on the sides `horiz`/`vert` don't move."
+  [{:keys [width height]} orig horiz vert]
+  {:x (if (= :left horiz) (- (+ (:x orig) (:width orig)) width) (:x orig))
+   :y (if (= :top vert) (- (+ (:y orig) (:height orig)) height) (:y orig))
+   :width width :height height})
+
+(defn- keep-aspect
+  "`r` (resized from `orig`) at `orig`'s aspect ratio: by a corner, the side
+  that changed relatively less decides; by an edge, that edge's side.
+  Original: NZa."
+  [r orig horiz vert {mw :width mh :height :or {mw 0 mh 0}}]
+  (let [q (/ (:height orig) (:width orig))
+        mw (if (pos? q) (max mw (/ mh q)) mw)
+        ;; Whole pixels: the width rounded up, the height following it. Original: mZa.
+        whole (fn [{:keys [x y width]}]
+                (let [w (js/Math.ceil width)] {:x (js/Math.floor x) :y (js/Math.floor y) :width w :height (js/Math.ceil (* w q))}))]
+    (whole
+     (cond
+      (nil? horiz) (let [h (max mh (:height r)) w (max mw (/ h q))]
+                     (assoc r :width w :x (- (+ (:x orig) (/ (:width orig) 2)) (/ w 2)) :height (* w q)))
+      (nil? vert) (let [w (max mw (:width r)) h (* w q)]
+                    (assoc r :width w :height h :y (- (+ (:y orig) (/ (:height orig) 2)) (/ h 2))))
+      :else (let [w (max mw (:width r)) h (max mh (:height r))
+                  by-width? (cond (= h mh) false (= w mw) true
+                                  :else (< (/ (:width r) (:width orig)) (/ (:height r) (:height orig))))]
+              (align-to {:width (if by-width? w (max mw (/ h q))) :height (if by-width? (* w q) h)} orig horiz vert))))))
+
 (defn resize-to
-  "Resizes the objects of the resize in viewport `vk` for board point `pos`."
-  [db vk pos grid]
+  "Resizes the objects of the resize in viewport `vk` for board point `pos`;
+  with :lock-aspect? (shift held), or when every object keeps its aspect,
+  the selection keeps its aspect ratio."
+  [db vk pos grid & {shift? :lock-aspect?}]
   (if-let [{:keys [objects sel-rect horiz vert start-pos]} (get-in db [::root (:viewport-id vk)])]
     (let [delta {:x (- (:x pos) (:x start-pos)) :y (- (:y pos) (:y start-pos))}
-          new-sel (resized-sel-rect sel-rect horiz vert delta grid)]
+          new-sel (resized-sel-rect sel-rect horiz vert delta grid)
+          locked? (or shift? (every? lock-aspect? objects))
+          new-sel (if (and locked? (pos? (:width sel-rect)) (pos? (:height sel-rect)))
+                    (keep-aspect new-sel sel-rect horiz vert (when (= 1 (count objects)) (min-size (first objects))))
+                    new-sel)]
       (reduce (fn [db object]
                 (resize-object db object (scale-rect (get-in object [:data :rect]) sel-rect new-sel)))
               db objects))

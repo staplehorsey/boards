@@ -48,7 +48,7 @@ Marks, lists, links, mentions, IME, paste, word deletion, editor undo, block met
 - [ ] `board/editor/state.cljs:29` the plugins themselves.
 - [ ] `board/editor/state.cljs:42` the context itself (pO, editor-context-args: the editor's config, plugins and text style); only its item and viewport are kept.
 - [ ] `board/editor/views.cljs:8` the original editor's DOM (block metrics, synthetic cursor, the scale ruler), rich text, the editor keyboard mode.
-- [ ] `board/editor/views.cljs:179` shift-tab (select parent), alt-enter (add parent), list indenting.
+- [ ] `board/editor/views.cljs:181` shift-tab (select parent), alt-enter (add parent), list indenting.
 - [ ] `board/object/model/default_style.cljs:65` bold/italic style attributes to marks (vGb) and the saved marks applied to the text (tGb).
 - [ ] `board/object/render.cljs:7` marks and rich text, lists, links, mentions, text autosize for stickies, the other shape types, and every other object type.
 - [ ] `board/text/layout.cljs:46` breaking words longer than a line, hard line breaks, marks.
@@ -66,7 +66,7 @@ Marks, lists, links, mentions, IME, paste, word deletion, editor undo, block met
 Word breaking, hard line breaks, fixed-width text boxes, alignment, font sizes, sticky autosize, hovered text blocks.
 
 - [ ] `board/canvas/draw.cljs:52` the hovered text block (cPf).
-- [ ] `board/object/render.cljs:370` fixed-width text boxes (wrapping), alignment, font sizes.
+- [ ] `board/object/render.cljs:372` fixed-width text boxes (wrapping), alignment, font sizes.
 
 <a id="shapes"></a>
 ## Shape types and the shape picker (P1, 3)
@@ -115,7 +115,7 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 
 - [ ] `board/canvas/facets/objects.cljs:87` frame labels for frames (KXh), and the current theme binding ($W.ZI) while drawing.
 - [ ] `board/movable/views/selection.cljs:322` board.parent.state.index (all parents and children).
-- [ ] `board/object/render.cljs:390` drawing the frame label, other frame types.
+- [ ] `board/object/render.cljs:392` drawing the frame label, other frame types.
 - [ ] `board/object/state/add.cljs:27` adding into a parent (frames, groups) and syncing it.
 - [ ] `board/object/state/upd.cljs:30` per-type re-render (the render engine, BMc), the spatial index, syncing the parent (sync-parent, hHc), broadcasting, skip-render and ignore-dep options.
 - [ ] `board/placeholder/state.cljs:53` the placeholder's parent (hover frame, active group), drawing the preview sprite (RI), on-update-placeholder per type.
@@ -161,8 +161,8 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 - [ ] `board/group/object/views.cljs:15` hidden while resizing too (U9e).
 - [ ] `board/movable/views/add.cljs:110` the resizing-object state (R9e), keeping the tool for repeated placement.
 - [ ] `board/movable/views/selection.cljs:127` double-click on a handle to autosize text (da), hidden handles.
-- [ ] `board/object/render.cljs:279` the filled body path (:outline-path) and rotation.
-- [ ] `board/resize/state.cljs:90` alignment and spacing snap points (guides), shift locking the aspect, alt resizing symmetrically (resize-objects).
+- [ ] `board/object/render.cljs:281` the filled body path (:outline-path) and rotation.
+- [ ] `board/resize/state.cljs:108` alignment and spacing snap points (guides), shift locking the aspect, alt resizing symmetrically (resize-objects).
 - [ ] `board/toolbar/views.cljs:570` the rotate badge on the active rotatable shape (EZg).
 
 <a id="move"></a>
@@ -234,7 +234,7 @@ What stays selected, filters, locks, outline shapes, multiplayer selection rects
 
 Placeholder parents and outline, repeated placement, dragging tools from the toolbar, per-tool unselect, link and icon tools, add menu.
 
-- [ ] `board/editor/views.cljs:209` the placeholder text per object type and the text after it.
+- [ ] `board/editor/views.cljs:211` the placeholder text per object type and the text after it.
 - [ ] `board/icon/state.cljs:9` resets the board icon picker (:icon.state/reset-tool) first; tracking.
 - [ ] `board/link/state.cljs:9` the add link popup; the original doesn't select the tool here.
 - [ ] `board/placeholder/views.cljs:7` the placeholder's outline (CMg).
@@ -506,10 +506,10 @@ Unsorted.
 - [ ] `board/group/state.cljs:72` the original's update-object (TJ) parent syncing, which :adopt-only? stands in for.
 - [ ] `board/mindmap/layout.cljs:7` vertical layouts, left sides and balanced maps, collapsing, straight and elbow lines, the spread of lines from non-root parents with several children (only the root's is known), and dragging nodes.
 - [ ] `board/movable/views/selection.cljs:340` only when the notes feature allows (s3d).
-- [ ] `board/object/render.cljs:271` braces turned by the shape's angle pad another side.
-- [ ] `board/object/render.cljs:322` the original's insets for :top and :bottom per shape type (only the triangle's bottom inset is checked).
-- [ ] `board/object/render.cljs:333` the cylinder, star, cloud, braces, trapezoids, divider, annotation and table shapes (their render-shape methods).
-- [ ] `board/object/render.cljs:426` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
+- [ ] `board/object/render.cljs:273` braces turned by the shape's angle pad another side.
+- [ ] `board/object/render.cljs:324` the original's insets for :top and :bottom per shape type (only the triangle's bottom inset is checked).
+- [ ] `board/object/render.cljs:335` the cylinder, star, cloud, braces, trapezoids, divider, annotation and table shapes (their render-shape methods).
+- [ ] `board/object/render.cljs:428` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
 - [ ] `board/object/state/align.cljs:4` the per-type alignment rects and allowed alignments (H5, tHg), aligning a single object inside its parent, and the grid distribution
 - [ ] `board/object/state/default_style.cljs:21` only for users who can write the board (HN).
 - [ ] `board/placeholder/state.cljs:21` which viewport shows it (S2c); there's one per board here.

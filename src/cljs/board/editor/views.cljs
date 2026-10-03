@@ -52,9 +52,11 @@
 (defmethod text-style :default [_] {:font-size 18 :padding {:top 0 :right 0 :bottom 0 :left 0} :align :left})
 
 (defmethod text-style :simple-note [object]
-  (let [{:keys [height]} (get-in object [:data :rect])
-        text-h (get-in object [:data :text-rect :height] 36)]
-    {:font-size 27 :align :left :padding {:top 15 :right 15 :left 15 :bottom (- height 15 text-h)}}))
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
+        {tx :x ty :y text-h :height :or {text-h 36}} (get-in object [:data :text-rect])
+        pad (if tx (- tx x) 15)]
+    {:font-size 27 :align :left :padding {:top (if ty (- ty y) pad) :right pad :left pad
+                                          :bottom (- height (if ty (- ty y) pad) text-h)}}))
 
 (defmethod text-style :frame [_] {:font-size 13 :align :left :padding {:top 2 :right 2 :bottom 2 :left 2}})
 

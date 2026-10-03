@@ -76,7 +76,7 @@ Observed in the reference with `parity/explore.mjs`:
 | defmod-d duplicates the selection 24px down and right and selects the copies | board.clipboard.state/duplicate-selected-objects | 24 | ported (no connector re-attaching, repeated-step memory or frames/groups taking the copies) |
 | Copy / paste, including images and between boards | board.clipboard.* | — | not started (the reference pastes nothing under headless Chromium: its paste event carries no clipboard data, so parity can't check it) |
 | Drag a tool from the toolbar onto the board | board.movable.views.add | — | not started |
-| Dragging a selection handle resizes the selection (the dragged edges snap to the grid; the bar hides meanwhile) | board.resize.views (SNf), board.resize.state (resize-start/-finish/-cancel) | 27 | ported (no aspect locking, shift/alt modifiers, alignment guides or rotation) |
+| Dragging a selection handle resizes the selection (the dragged edges snap to the grid; the bar hides meanwhile) | board.resize.views (SNf), board.resize.state (resize-start/-finish/-cancel, NZa, mZa) | 27, 41, 42 | ported (shift, and stickies always, keep the aspect ratio; stickies stop autosizing and pad 6% of their width; no alt (symmetric), content minimums, alignment guides or rotation) |
 | Multi-select (shift-click, drag marquee) and the selection outline | board.selection.* | 05, 17 | ported (no resize handles) |
 | The object under the pointer gets a hover outline (not when selected, edited, or with the freehand tool) | board.hover.views (RMg, OMg) | 09, 14, 16, 23 | ported (not inside groups) |
 | Hover highlights of a would-be parent while moving objects | board.object.state.moving/move-highlight-parent-ids | — | not started |

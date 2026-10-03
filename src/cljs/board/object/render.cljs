@@ -64,7 +64,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Sticky notes
 
-(def ^:private sticky-padding 15)
 (def ^:private sticky-font-sizes {:l1 27 :l2 22})
 
 (defmethod render-object :simple-note [object {:keys [theme]}]
@@ -74,10 +73,13 @@
         [fill-tok fill] (color-of theme :sticky-fill color)
         [_ outline :as outline-col] (color-of theme :sticky-outline color)
         text-col (color-of theme :sticky-text color)
-        laid-out (lay-out object font-size (- width (* 2 sticky-padding)))
+        ;; Padding grows with the note (6% of its width, 4 to 20px); an
+        ;; autosized note pads as at 240px. Original: the :simple-note padding (mL).
+        pad (-> (* 0.06 (if (get-in object [:data :autosize]) 240 width)) js/Math.ceil (max 4) (min 20))
+        laid-out (lay-out object font-size (- width (* 2 pad)))
         lh (layout/line-height font-size)
-        tx (+ x sticky-padding)
-        ty (+ y sticky-padding)
+        tx (+ x pad)
+        ty (+ y pad)
         text-rect {:x tx :y ty :width (layout/text-width (mapcat second laid-out))
                    :height (* lh (reduce + (map (comp count second) laid-out)))}
         author (get-in object [:data :author-id])

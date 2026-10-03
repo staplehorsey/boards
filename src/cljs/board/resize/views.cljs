@@ -12,9 +12,10 @@
 
 (defn resize-move
   "Original: PNf."
-  [db vk {:keys [page-xy]}]
+  [db vk {:keys [page-xy shift?]}]
   (state/resize-to db vk (flow/sub db ::viewport/window->board-pos vk page-xy)
-                   (flow/sub db :board.grid.state/grid-size vk)))
+                   (flow/sub db :board.grid.state/grid-size vk)
+                   :lock-aspect? shift?))
 
 (flow/reg-event ::resize-move resize-move)
 
