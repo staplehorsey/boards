@@ -90,3 +90,31 @@
       (undo/reg-checkpoint)))
 
 (flow/reg-event ::set-text-style set-text-style)
+
+;; ---------------------------------------------------------------------------
+;; Block types
+
+(defn block-tag
+  "The tag all of `object`'s blocks have (:p when mixed). Original: xGb."
+  [object]
+  (let [tags (set (map (comp #(or % :p) :tag val) (get-in object [:data :content])))]
+    (if (= 1 (count tags)) (first tags) :p)))
+
+(defn- set-tag
+  "`object` with every block a `tag`. Original: zGb."
+  [object tag]
+  (-> object
+      (update-in [:data :content] #(into {} (map (fn [[id b]] [id (assoc b :tag tag)])) %))
+      (assoc-in [:data :only-block-tag] tag)))
+
+(defn set-block-tag
+  "Makes every block of objects `ids` a `tag` (:p, :ul …). Original: VJg.
+  TODO(port): numbered lists and checklists (their numbers and boxes)."
+  [db ids tag]
+  (-> (reduce (fn [db id]
+                (upd/update-object-f db id (fn [o] (render/render-object (set-tag o tag)
+                                                                         (placeholder/render-context db (:parent-id o))))))
+              db ids)
+      (undo/reg-checkpoint)))
+
+(flow/reg-event ::set-block-tag set-block-tag)

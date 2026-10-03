@@ -28,14 +28,16 @@
   group with an id from its block's key.
   TODO(port): several runs with different marks on a line, underline and
   strike-through decorations."
-  [{:keys [text marks idx]} x y font-size [data-fill fill]]
+  [{:keys [text marks idx tag]} x y font-size [data-fill fill]]
   (let [run [:g nil nil
              [:text {:hover-props {} :data-fill data-fill :fill fill}
               [:tspan {:x x :y y :font-family layout/font-family :font-size font-size
                        :font-style (if (contains? marks :i) :italic :normal)
                        :font-weight (if (contains? marks :b) :bold :normal)}
                text]]]]
-    [:g (if (seq marks) [:g {:id (str (first (str/split (str idx) #"/")) "-1")} run] run)]))
+    [:g (cond (seq marks) [:g {:id (str (first (str/split (str idx) #"/")) "-1")} run]
+              (= :ul tag) [:g run]
+              :else run)]))
 
 (defn- text-gfx
   "[:g.content …] for laid-out blocks: [[block-id lines] …]; `line-x` gives a
@@ -47,17 +49,34 @@
      (into [:g]
            (second
             (reduce (fn [[y out] [_ lines]]
-                      [(+ y (* lh (count lines)))
-                       (conj out (into [:g] (map-indexed (fn [i line]
-                                                           (text-line line (line-x line) (+ y (* i lh) base) font-size fill))
-                                                         lines)))])
+                      (let [indent (:indent (first lines) 0)
+                            lines-gfx (map-indexed (fn [i line]
+                                                     (text-line line (+ (line-x line) indent) (+ y (* i lh) base) font-size fill))
+                                                   lines)]
+                        [(+ y (* lh (count lines)))
+                         (conj out (if (= :ul (:tag (first lines)))
+                                     ;; A bullet before the block's first line.
+                                     (let [[tok col] fill
+                                           bx (+ (line-x (first lines)) (* indent (/ 18.5 44)))]
+                                       [:g [:rect {:x bx :y (+ y (/ lh 2) -3.5) :width 6 :height 6 :rx 3
+                                                   :data-fill tok :fill col :data-stroke tok :stroke col :stroke-width 1}]
+                                        (into [:g] lines-gfx)])
+                                     (into [:g] lines-gfx)))]))
                     [top []]
                     laid-out)))]))
 
+(defn- list-indent
+  "How far a list block's text is indented (44px at 27px, scaled).
+  TODO(port): the original's indent per font size and nesting level."
+  [font-size tag]
+  (if (= :ul tag) (js/Math.round (* font-size (/ 44 27))) 0))
+
 (defn- lay-out [object font-size max-width]
-  (for [[id block] (blocks object)]
-    [id (mapv #(assoc % :idx (:idx block))
-              (layout/break-lines (layout/block-text block) font-size max-width (layout/block-marks block)))]))
+  (for [[id block] (blocks object)
+        :let [indent (list-indent font-size (:tag block))]]
+    [id (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent)
+              (layout/break-lines (layout/block-text block) font-size (some-> max-width (- indent))
+                                  (layout/block-marks block)))]))
 
 (defn- has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
 
@@ -86,7 +105,8 @@
         lh (layout/line-height font-size)
         tx (+ x pad)
         ty (+ y pad)
-        text-rect {:x tx :y ty :width (layout/text-width (mapcat second laid-out))
+        block-w (fn [lines] (+ (:indent (first lines) 0) (layout/text-width lines)))
+        text-rect {:x tx :y ty :width (reduce max 0 (map (comp block-w second) laid-out))
                    :height (* lh (reduce + (map (comp count second) laid-out)))}
         author (get-in object [:data :author-id])
         show-author? (and (get-in object [:data :style :show-author?]) author (has-text? object))]
@@ -97,8 +117,11 @@
                      (first
                       (reduce (fn [[content y] [id lines]]
                                 (let [h (* lh (count lines))
-                                      r {:x tx :y y :width (layout/text-width lines) :height h}]
-                                  [(update content id assoc :rect r :text-rect r) (+ y h)]))
+                                      indent (:indent (first lines) 0)
+                                      r {:x tx :y y :width (block-w lines) :height h}]
+                                  [(update content id assoc :rect r
+                                           :text-rect {:x (+ tx indent) :y y :width (layout/text-width lines) :height h})
+                                   (+ y h)]))
                               [content ty] laid-out))))
         (assoc-in [:data :gfx]
                   [:g

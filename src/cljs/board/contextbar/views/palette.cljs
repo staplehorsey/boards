@@ -242,18 +242,27 @@
    {:tag :ol :icon :text-list-ordered-20 :title "Numbered list"}
    {:tag :checklist :icon :text-list-checkbox-20 :title "Checklist"}])
 
-;; TODO(port): applying block tags (VJg / :editor.block-menu.state); the
-;; buttons do nothing yet.
+;; TODO(port): the block menu's items (:editor.block-menu.state).
 (defn block-type
   "The list type toggle and its menu. Original: ZMg."
-  [_ids _vk]
-  (r/with-let [open? (r/atom false)]
-    (let [{:keys [icon title]} (first block-types)]
+  [ids vk]
+  (r/with-let [open? (r/atom false)
+               last-tag (r/atom :ul)]
+    (let [objects (<sub ::objects ids vk)
+          current (when (seq objects) (let [tags (set (map text/block-tag objects))] (when (= 1 (count tags)) (first tags))))
+          listed? (and current (not= :p current))
+          shown (if listed? current @last-tag)
+          {:keys [icon title]} (or (some #(when (= shown (:tag %)) %) block-types) (first block-types))
+          ;; TODO(port): while editing, the editor's selection (Vhd).
+          apply! (fn [tag]
+                   (when listed? (reset! last-tag current))
+                   (flow/dispatch :board.text.state/set-block-tag ids tag))]
       [:<>
        [divider]
        [:div {:class "us-4bff2973"}
         [group
-         [button {:icon icon :first? true :tooltip title}]
+         [button {:icon icon :first? true :tooltip title :active? listed?
+                  :on-click #(apply! (if listed? :p shown))}]
          [c/subopts-toggle {:on-click #(c/toggle-on-click % open?)
                             :tooltip (when-not @open? "More block types")}]]
         (when @open?
