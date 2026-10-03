@@ -353,7 +353,7 @@
         (assoc-in [:data :path] path)
         (assoc-in [:data :text-rect] (assoc box :y top :height text-h))
         (as-> o (if (has-text? o)
-                  (assoc-in o [:data :text-content-rect] {:x (js/Math.floor (- cx (/ widest 2))) :y top
+                  (assoc-in o [:data :text-content-rect] {:x (- cx (/ (js/Math.ceil widest) 2)) :y top
                                                           :width (js/Math.ceil widest) :height text-h})
                   (update o :data dissoc :text-content-rect)))
         (assoc-in [:data :gfx]
@@ -369,13 +369,17 @@
 (def ^:private text-font-size 18)
 
 (defmethod render-object :text [object {:keys [theme]}]
-  ;; TODO(port): fixed-width text boxes (wrapping), alignment, font sizes.
-  (let [{:keys [x y]} (get-in object [:data :rect])
+  ;; An autosized text is as wide as its text; otherwise (once resized) it
+  ;; keeps its width and wraps in it.
+  ;; TODO(port): alignment and font sizes.
+  (let [{:keys [x y width]} (get-in object [:data :rect])
+        fixed? (and (not (get-in object [:data :autosize])) (number? width))
         color (get-in object [:data :style :color] :default)
         text-col (color-of theme :text-col color)
-        laid-out (lay-out object text-font-size nil)
+        laid-out (lay-out object text-font-size (when fixed? width))
         lines (mapcat second laid-out)
-        r {:x x :y y :width (layout/text-width lines) :height (* (layout/line-height text-font-size) (count lines))}]
+        r {:x x :y y :width (if fixed? width (layout/text-width lines))
+           :height (* (layout/line-height text-font-size) (count lines))}]
     (-> object
         (assoc-in [:data :rect] r)
         (assoc-in [:data :text-rect] r)

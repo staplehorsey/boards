@@ -5,6 +5,7 @@
   font scaling, children of frames and groups following, per-type resize
   rules (M9e, W9e)."
   (:require [board.connector.model :as connector]
+            [board.object.state.move :as move]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
@@ -19,6 +20,8 @@
 ;; A resized shape keeps its new size as the size it was drawn at.
 (defmethod on-resize :shape [object]
   (assoc-in object [:data :ideal-size] (select-keys (get-in object [:data :rect]) [:width :height])))
+;; A resized text keeps its width (no longer autosized).
+(defmethod on-resize :text [object] (update object :data dissoc :autosize))
 ;; A resized sticky keeps its size (no longer autosized).
 (defmethod on-resize :simple-note [object]
   (-> object
@@ -93,11 +96,13 @@
     {:x l :y t :width (- r l) :height (- b t)}))
 
 (defn- scale-rect
-  "`r` (inside `from`) placed the same way inside `to`."
+  "`r` (inside `from`) placed the same way inside `to`, on whole pixels (the
+  corner rounded down, the size up)."
   [r from to]
   (let [sx (/ (:width to) (:width from)) sy (/ (:height to) (:height from))]
-    {:x (+ (:x to) (* sx (- (:x r) (:x from)))) :y (+ (:y to) (* sy (- (:y r) (:y from))))
-     :width (* sx (:width r)) :height (* sy (:height r))}))
+    {:x (js/Math.floor (+ (:x to) (* sx (- (:x r) (:x from)))))
+     :y (js/Math.floor (+ (:y to) (* sy (- (:y r) (:y from)))))
+     :width (js/Math.ceil (- (* sx (:width r)) 1e-9)) :height (js/Math.ceil (- (* sy (:height r)) 1e-9))}))
 
 (flow/reg-sub ::resizing?
               ;; Original: part of :board.pointer.state.busy/pointer-busy?.
@@ -107,8 +112,12 @@
   "Original: j$e.
   TODO(port): alignment and spacing snap points (guides), shift locking the
   aspect, alt resizing symmetrically (resize-objects)."
-  [db {:keys [viewport-key] :as ctx}]
-  (assoc-in db [::root (:viewport-id viewport-key)] ctx))
+  [db {:keys [viewport-key objects] :as ctx}]
+  ;; Objects nested in the resized ones (a group's) scale with them.
+  (let [file-id (:file-id viewport-key)
+        nested (keep #(get-in db [:items file-id :woc :items %])
+                     (move/descendant-ids db file-id (map :item-id objects)))]
+    (assoc-in db [::root (:viewport-id viewport-key)] (assoc ctx :nested (vec nested)))))
 
 (flow/reg-event ::resize-start resize-start)
 
@@ -145,7 +154,7 @@
   with :lock-aspect? (shift held), or when every object keeps its aspect,
   the selection keeps its aspect ratio."
   [db vk pos grid & {shift? :lock-aspect?}]
-  (if-let [{:keys [objects sel-rect horiz vert start-pos]} (get-in db [::root (:viewport-id vk)])]
+  (if-let [{:keys [objects nested sel-rect horiz vert start-pos]} (get-in db [::root (:viewport-id vk)])]
     (let [delta {:x (- (:x pos) (:x start-pos)) :y (- (:y pos) (:y start-pos))}
           new-sel (resized-sel-rect sel-rect horiz vert delta grid)
           locked? (or shift? (every? lock-aspect? objects))
@@ -154,7 +163,8 @@
                     new-sel)]
       (reduce (fn [db object]
                 (resize-object db object (scale-rect (get-in object [:data :rect]) sel-rect new-sel)))
-              db objects))
+              ;; (Children last: a group then fits around them.)
+              db (concat objects nested)))
     db))
 
 (defn resize-finish
@@ -170,8 +180,8 @@
 (defn resize-cancel
   "Puts the objects back. Original: $Vd."
   [db vk]
-  (if-let [{:keys [objects]} (get-in db [::root (:viewport-id vk)])]
-    (-> (reduce (fn [db o] (resize-object db o (get-in o [:data :rect]))) db objects)
+  (if-let [{:keys [objects nested]} (get-in db [::root (:viewport-id vk)])]
+    (-> (reduce (fn [db o] (reroute-connectors (upd/update-object db o) o)) db (concat objects nested))
         (update ::root dissoc (:viewport-id vk)))
     db))
 

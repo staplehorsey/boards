@@ -9,7 +9,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | Work item | Priority | TODOs |
 |---|---|---|
 | [Rich text editor engine](#rich-text) | P1 | 18 |
-| [Text layout and rendering](#text-layout) | P1 | 2 |
+| [Text layout and rendering](#text-layout) | P1 | 1 |
 | [Shape types and the shape picker](#shapes) | P1 | 3 |
 | [Connectors](#connectors) | P1 | 17 |
 | [Mind maps](#mindmap) | P1 | 2 |
@@ -34,7 +34,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Presenting, comments and voting](#present-comments) | P3 | 9 |
 | [Needs a server, accounts or plans](#out-of-scope) | Out | 21 |
 | [Default styles and colors](#styles) | P2 | 4 |
-| [Everything else](#misc) | P3 | 12 |
+| [Everything else](#misc) | P3 | 13 |
 
 <a id="rich-text"></a>
 ## Rich text editor engine (P1, 18)
@@ -61,12 +61,11 @@ Marks, lists, links, mentions, IME, paste, word deletion, editor undo, block met
 - [ ] `editor/spelling/state.cljs:4` the dictionary (app.spellcheck) and finding mistakes; blocks are only tracked as dirty and cleaned.
 
 <a id="text-layout"></a>
-## Text layout and rendering (P1, 2)
+## Text layout and rendering (P1, 1)
 
 Word breaking, hard line breaks, fixed-width text boxes, alignment, font sizes, sticky autosize, hovered text blocks.
 
 - [ ] `board/canvas/draw.cljs:52` the hovered text block (cPf).
-- [ ] `board/object/render.cljs:372` fixed-width text boxes (wrapping), alignment, font sizes.
 
 <a id="shapes"></a>
 ## Shape types and the shape picker (P1, 3)
@@ -115,7 +114,7 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 
 - [ ] `board/canvas/facets/objects.cljs:87` frame labels for frames (KXh), and the current theme binding ($W.ZI) while drawing.
 - [ ] `board/movable/views/selection.cljs:322` board.parent.state.index (all parents and children).
-- [ ] `board/object/render.cljs:392` drawing the frame label, other frame types.
+- [ ] `board/object/render.cljs:396` drawing the frame label, other frame types.
 - [ ] `board/object/state/add.cljs:27` adding into a parent (frames, groups) and syncing it.
 - [ ] `board/object/state/upd.cljs:30` per-type re-render (the render engine, BMc), the spatial index, syncing the parent (sync-parent, hHc), broadcasting, skip-render and ignore-dep options.
 - [ ] `board/placeholder/state.cljs:53` the placeholder's parent (hover frame, active group), drawing the preview sprite (RI), on-update-placeholder per type.
@@ -162,7 +161,7 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 - [ ] `board/movable/views/add.cljs:110` the resizing-object state (R9e), keeping the tool for repeated placement.
 - [ ] `board/movable/views/selection.cljs:127` double-click on a handle to autosize text (da), hidden handles.
 - [ ] `board/object/render.cljs:281` the filled body path (:outline-path) and rotation.
-- [ ] `board/resize/state.cljs:108` alignment and spacing snap points (guides), shift locking the aspect, alt resizing symmetrically (resize-objects).
+- [ ] `board/resize/state.cljs:113` alignment and spacing snap points (guides), shift locking the aspect, alt resizing symmetrically (resize-objects).
 - [ ] `board/toolbar/views.cljs:570` the rotate badge on the active rotatable shape (EZg).
 
 <a id="move"></a>
@@ -499,7 +498,7 @@ Saved default styles and colors per board, custom theme colors, marks in default
 - [ ] `board/simple_note/state.cljs:41` the theme's custom colors (QGb).
 
 <a id="misc"></a>
-## Everything else (P3, 12)
+## Everything else (P3, 13)
 
 Unsorted.
 
@@ -509,7 +508,8 @@ Unsorted.
 - [ ] `board/object/render.cljs:273` braces turned by the shape's angle pad another side.
 - [ ] `board/object/render.cljs:324` the original's insets for :top and :bottom per shape type (only the triangle's bottom inset is checked).
 - [ ] `board/object/render.cljs:335` the cylinder, star, cloud, braces, trapezoids, divider, annotation and table shapes (their render-shape methods).
-- [ ] `board/object/render.cljs:428` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
+- [ ] `board/object/render.cljs:374` alignment and font sizes.
+- [ ] `board/object/render.cljs:432` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
 - [ ] `board/object/state/align.cljs:4` the per-type alignment rects and allowed alignments (H5, tHg), aligning a single object inside its parent, and the grid distribution
 - [ ] `board/object/state/default_style.cljs:21` only for users who can write the board (HN).
 - [ ] `board/placeholder/state.cljs:21` which viewport shows it (S2c); there's one per board here.
