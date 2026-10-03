@@ -243,11 +243,11 @@
 
 (defn grid-item
   "A swatch-sized cell in a grid menu. Original: kgf."
-  [{:keys [selected? on-click size style] :or {size 28} :as props} & children]
+  [{:keys [selected? on-click on-mouse-down size style] :or {size 28} :as props} & children]
   (into [:div (merge (dissoc props :selected? :size :style :on-click)
                      {:class (cx "us-095ad1d2 us-18c54492 us-53606eab"
                                  (if selected? "us-571392bc us-661be846" "us-92cab5c4 us-1e813d71 us-c71d4952 us-661be846")
-                                 (when on-click "us-089367ae") "us-46d770c6")
+                                 (when (or on-click on-mouse-down) "us-089367ae") "us-46d770c6")
                       :style (merge {:width size :height size
                                      "--contextbar-grid-item-hover-bg" "var(--us-bg-swatch-hover-7ebb8533)"
                                      :background-color (if selected? (theme-var :selected) :transparent)}

@@ -6,6 +6,8 @@ export default {
     await drawWith(page, settle, 'Section', [500, 300], [900, 600]);
     await page.keyboard.press('Escape');
     await settle();
+    // The label is drawn a moment after the section; clicking earlier misses it.
+    await page.waitForTimeout(300);
     await page.mouse.click(510, 292);
     await settle();
     await page.keyboard.press('Enter');

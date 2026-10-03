@@ -8,6 +8,7 @@
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
+            [board.flowchart.tools.state]
             [board.group.object.state]
             [board.group.state.upd]
             [board.object.state.align]
@@ -19,6 +20,7 @@
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.selection.views.multiselect :as multiselect]
+            [board.toolbar.views]
             [board.undo.state :as undo]
             [board.simple-note.state]
             [board.text.layout]
@@ -458,14 +460,61 @@
                             :else "Edit text")
              :shortcut (when (and (not editing?) (not multiple?)) ["Enter"])}]))
 
-;; TODO(port): the shape picker menu (TKg) and changing :shape-type.
+;; Original: TEg (board.object.state.upd/update-object-attrs): sets values at
+;; paths of object `id`, saving (and re-rendering) it if any changed.
+(flow/reg-event :board.object.state.upd/update-object-attrs
+                (fn [db id & path-values]
+                  (let [o (items.state/get-item db id)
+                        o' (reduce (fn [o [path value]] (assoc-in o path value)) o (partition 2 path-values))]
+                    (if (and o (not= o o'))
+                      (upd/update-object db (render/render-object o' (placeholder/render-context db (:parent-id o))))
+                      db))))
+
+(defn- set-object-values!
+  "Sets `path` to `value` on each of `ids`, then adds an undo checkpoint.
+  Original: B5."
+  [ids path value]
+  (doseq [id ids] (flow/dispatch :board.object.state.upd/update-object-attrs id path value))
+  (flow/dispatch ::undo/reg-checkpoint))
+
+(def ^:private picker-shapes
+  "The shapes the picker offers: those that aren't special. Original: SKg."
+  (keep (fn [[t info]] (when-not (:special? info) t)) board.flowchart.tools.state/shape-tools))
+
+(defn- shape-picker
+  "The grid of shapes. Original: TKg."
+  [{:keys [selected-shape-type angle on-click bottom-placement?]}]
+  (let [shapes picker-shapes
+        cols (min 4 (count shapes))]
+    [c/popover {:visible? true :arrow-pos (if bottom-placement? :top :bottom)
+                :class (cx (if bottom-placement? "us-bc7feefa" "us-edfd5303") "us-63afd5f5 us-e8150d53")}
+     [:div {:class "us-095ad1d2 us-1599eff6 us-8153fe30 us-2a093bc4" :style {:width (+ 12 (* 30 cols))}}
+      (for [t shapes
+            :let [selected? (= t selected-shape-type)]]
+        ^{:key t}
+        [c/grid-item {:selected? selected? :size 30 :on-mouse-down (when on-click #(on-click t %))}
+         ;; Original: QKg.
+         [:svg {:width 24 :height 24 :class (cx "us-697757cf" (if selected? "us-79b3c251" "us-bf33847e"))
+                :style (when (board.flowchart.tools.state/rotatable? t) {:transform (str "rotate(" angle "deg)")})}
+          [board.toolbar.views/shape-icon {:shape-type t :color "currentColor"}]]])]]))
+
 (defn change-shape-button
-  "Original: wbn."
-  [_ids]
+  "The shape button and its picker. Original: wbn."
+  [ids vk]
   (r/with-let [open? (r/atom false)]
-    [:div {:class "us-4bff2973"}
-     [button {:on-click #(c/toggle-on-click % open?) :icon :shapes-outlined-20 :with-subopts? true
-              :tooltip (when-not @open? "Change shape")}]]))
+    (let [pos (c/bar-pos)
+          objects (<sub ::objects ids vk)
+          common (fn [k] (let [vs (set (map #(get-in % [:data k]) objects))] (when (= 1 (count vs)) (first vs))))]
+      [:div {:class "us-4bff2973"}
+       [button {:on-click #(c/toggle-on-click % open?) :icon :shapes-outlined-20 :with-subopts? true
+                :tooltip (when-not @open? "Change shape")}]
+       (when @open?
+         [shape-picker {:selected-shape-type (common :shape-type)
+                        :angle (or (common :angle) 0)
+                        :on-click (fn [t e]
+                                    (set-object-values! ids [:data :shape-type] t)
+                                    (.preventDefault e))
+                        :bottom-placement? (< (:y pos) 165)}])])))
 
 (defn- deco
   "Original: gx (default deco :outline, Cwb)."
@@ -749,7 +798,7 @@
    [filter-selection ids vk]
    [text-button ids vk]
    [wide-divider]
-   [change-shape-button ids]
+   [:f> change-shape-button ids vk]
    [divider]
    [color-picker ids vk {:colors board.simple-note.state/colors}]
    [divider]

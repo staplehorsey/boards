@@ -356,17 +356,24 @@
 ;; Cloud, star and bracket outlines aren't ported (cloud and star points are
 ;; random in the original); their icons are the original's drawings.
 ;; TODO(port): render them (the :cloud, :star and brace render-shape methods).
+(def ^:private fixed-icon-paths-24
+  "The same at 24px (the bar's shape picker)."
+  {:left-brace "M14,4c-1.1,0 -2,0.9 -2,2c0,1.1 0,2.9 0,4c0,1.1 -0.9,2 -2,2c-1.1,0 0,0 0,0c0,0 -1.1,0 0,0c1.1,0 2,0.9 2,2c0,1.1 0,2.9 0,4c0,1.1 0.9,2 2,2"
+   :cloud "M16.62,7.38c1.52,-0.16 2.91,0.9 3.29,2.48c0.38,1.58 -0.38,3.23 -1.78,3.87c0.89,1.06 0.92,2.66 0.07,3.75c-0.85,1.09 -2.32,1.34 -3.45,0.59c-0.43,1.17 -1.47,1.94 -2.64,1.94c-1.17,0 -2.22,-0.77 -2.65,-1.93c-0.84,0.73 -2.06,0.67 -2.83,-0.15c-0.77,-0.82 -0.84,-2.13 -0.16,-3.03c-1.58,-0.44 -2.62,-2.06 -2.45,-3.8c0.17,-1.74 1.5,-3.09 3.13,-3.17c-0.48,-1.38 0.09,-2.93 1.31,-3.59c1.22,-0.67 2.72,-0.24 3.48,0.98c0.83,-0.65 1.93,-0.79 2.88,-0.37c0.95,0.42 1.63,1.35 1.79,2.45z"
+   :star "M15.43,8.4l4.57,1.13l-3.67,2.85l1.83,3.44l-3.99,-0.5l-2.13,4.67l-2.72,-4.38l-4.03,0.48l1.34,-3.68l-2.65,-1.96l3.05,-1.31l-0.18,-4.14l4,1.56l3.8,-2.58l0.77,4.4z"})
+
 (def ^:private fixed-icon-paths
   {:left-brace "M11.63,3.5c-0.9,0 -1.62,0.73 -1.62,1.63c0,0.9 0,2.35 0,3.25c0,0.9 -0.73,1.63 -1.62,1.63c-0.9,0 0,0 0,0c0,0 -0.9,0 0,0c0.9,0 1.63,0.73 1.63,1.63c0,0.9 0,2.35 0,3.25c0,0.9 0.73,1.63 1.63,1.63"
    :cloud "M13.49,6.43c1.28,-0.2 2.52,0.51 2.9,1.66c0.38,1.15 -0.23,2.38 -1.42,2.87c0.29,0.84 0.12,1.75 -0.45,2.45c-0.57,0.7 -1.47,1.1 -2.42,1.08c0.07,1.02 -0.75,1.9 -1.85,2c-1.1,0.09 -2.07,-0.64 -2.2,-1.66c-0.98,0.65 -2.32,0.57 -3.19,-0.2c-0.87,-0.77 -1.03,-2.01 -0.37,-2.95c-0.72,-0.61 -1.08,-1.5 -0.96,-2.4c0.12,-0.9 0.7,-1.68 1.56,-2.11c-0.26,-0.94 0.17,-1.92 1.06,-2.43c0.89,-0.51 2.03,-0.42 2.82,0.22c0.45,-1.15 1.81,-1.75 3.05,-1.35c1.24,0.4 1.91,1.65 1.49,2.81z"
    :star "M13.11,7.23l3.39,0.92l-2.58,2.54l1.51,3.25l-3.34,-0.45l-1.42,3.01l-1.9,-2.68l-3.78,0.87l1.32,-3.92l-2.81,-2.5l3.54,-0.95l-0.09,-3.4l2.67,1.81l2.85,-2.24l0.65,3.73z"})
 
-(defn- shape-icon
+(defn shape-icon
   "A shape outlined in `color`, to put in a `size` svg. Original: PKg (the
   shape rendered with :icon? :no-fill? and a 1.5 outline)."
   [{:keys [shape-type color size] :or {size 24}}]
   (let [shape {:data {:shape-type shape-type :rect (icon-rect shape-type size)}}
-        d (or (fixed-icon-paths shape-type) (paper/path-data (render/shape-path shape) 2))
+        d (or (get (if (= 24 size) fixed-icon-paths-24 fixed-icon-paths) shape-type)
+              (paper/path-data (render/shape-path shape) 2))
         {:keys [top bottom left right] :or {top 0 bottom 0 left 0 right 0}} (render/content-padding shape)
         r2 #(/ (js/Math.round (* % 100)) 100)]
     [:g
@@ -374,7 +381,7 @@
      [:g {:class "content"}
       [:g [:g [:g [:g [:text {:data-fill (str "text/" color) :fill "oklch(33% 0.03 248)"}
                        [:tspan {:font-family "Dinsical, system-ui, sans-serif" :font-style :normal :font-weight :normal
-                                :x (r2 (+ (/ size 2) (/ (- left right) 2))) :y (r2 (+ 15 (/ (- top bottom) 2)))}]]]]]]]]))
+                                :x (r2 (+ (/ size 2) (/ (- left right) 2))) :y (r2 (+ (/ size 2) 5 (/ (- top bottom) 2)))}]]]]]]]]))
 
 (defn- shapes-tool
   "Original: DZg."
