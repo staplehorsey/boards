@@ -11,11 +11,11 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Rich text editor engine](#rich-text) | P1 | 18 |
 | [Text layout and rendering](#text-layout) | P1 | 1 |
 | [Shape types and the shape picker](#shapes) | P1 | 3 |
-| [Connectors](#connectors) | P1 | 17 |
+| [Connectors](#connectors) | P1 | 18 |
 | [Mind maps](#mindmap) | P1 | 2 |
 | [Sections and frames](#frames) | P1 | 11 |
 | [Groups and indirect selection](#groups) | P1 | 9 |
-| [Copy, paste and duplicate](#clipboard) | P1 | 4 |
+| [Copy, paste and duplicate](#clipboard) | P1 | 3 |
 | [Resizing and rotation](#resize-rotate) | P1 | 10 |
 | [Moving objects](#move) | P1 | 10 |
 | [Canvas rendering details](#canvas) | P2 | 15 |
@@ -77,12 +77,13 @@ Every shape type besides :rect: paths, rendering, keyboard shortcuts, tool info 
 - [ ] `board/movable/state/add.cljs:59` the rest of the per-shape defaults (v2f), the saved default style.
 
 <a id="connectors"></a>
-## Connectors (P1, 17)
+## Connectors (P1, 18)
 
 Straight and curved connectors, waypoints, routing, endpoints, labels, edge snapping, anchors, the selection view and preview.
 
 - [ ] `board/canvas/views/overlay.cljs:107` connector overlays (ech), movement overlays (WOf), videos (Ydh), guides (gbh, ibh), image cropping (Hbh), the debug overlay (Iah), presentation highlights
 - [ ] `board/clipboard/state.cljs:4` the system clipboard (copy, cut, paste, paste-as), pasting between boards and from outside, theme color remapping, attachment limits, frames and groups taking the copies (target-parent-id), placing copies that would land out of view (g6f), the duplication step of a repeated duplicate (duplication-prev-bounds), connectors re-attaching to copied objects.
+- [ ] `board/clipboard/state.cljs:59` copying the connectors between the copied objects.
 - [ ] `board/connector/model.cljs:6` waypoints (:points), routing around obstacles, endpoints other than :arrow, labels, curved connectors.
 - [ ] `board/connector/state/add.cljs:6` snapping ends to object edges (rel positions other than the center), blocks inside objects, cancelling with escape, the preview arrow before the press (preadd-connector-move).
 - [ ] `board/connector/state/add.cljs:85` the original's parent rules for connectors (fHc on :connector).
@@ -140,14 +141,13 @@ Grouping, ungrouping, entering groups, active groups, clipping children.
 - [ ] `board/selection/state.cljs:148` the original filters with the spatial index (BK), the active group (f0c), children of selected frames (h0c-l0c) and locks (e0c).
 
 <a id="clipboard"></a>
-## Copy, paste and duplicate (P1, 4)
+## Copy, paste and duplicate (P1, 3)
 
 System clipboard, paste-as, pasting between boards, alt-drag duplicate, scrolling copies into view.
 
 - [ ] `board/canvas/views/overlay.cljs:147` touch handling, drag and drop, paste, context menu (veh), double click (teh), clicks on objects (heh/geh), hidden in restricted history.
-- [ ] `board/clipboard/state.cljs:46` scrolling the copies into view (E0c).
+- [ ] `board/clipboard/state.cljs:48` scrolling the copies into view (E0c).
 - [ ] `board/keyboard.cljs:79` shortcuts whose handlers aren't ported yet: shift-/ (shortcut help), i (import image), defmod-alt-m (comment), defmod-p (print), shift-ctrl-c (capture frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c (comment badges), c with comment access (comment tool), and the clipboard window events (ASg).
-- [ ] `board/selection/views/multiselect.cljs:39` alt-drag duplicates the selection (I9e) first.
 
 <a id="resize-rotate"></a>
 ## Resizing and rotation (P1, 10)
@@ -175,7 +175,7 @@ Connectors and children following moves, fast-move sprites, no-snap, guides and 
 - [ ] `board/hover/state.cljs:28` the original hit-tests sprites (spriteAtPoint) and per-type hitboxes, skips hidden children and moving objects, and grows small objects by a zoom-dependent margin.
 - [ ] `board/movable/state/add.cljs:168` no-snap (pN).
 - [ ] `board/object/state/moving.cljs:14` the fast-move movement records (sprite-only moves of many objects, :movements) it clears are not ported; moves update the render copy.
-- [ ] `board/selection/views/multiselect.cljs:63` no-snap (pN) and the >100 objects limit (rOf).
+- [ ] `board/selection/views/multiselect.cljs:65` no-snap (pN) and the >100 objects limit (rOf).
 - [ ] `board/selection/views.cljs:24` measuring (guides), the object limit and pointer-busy checks.
 - [ ] `board/toolbar/views.cljs:159` dragging the tool onto the board (d3f's move/leave/touch handlers, :board.movable.views.add/add-finish).
 - [ ] `board/viewport/views.cljs:115` the non-passive touchmove listener (nVg) that blocks pinch zoom.
@@ -226,7 +226,7 @@ What stays selected, filters, locks, outline shapes, multiplayer selection rects
 - [ ] `board/contextbar/views/palette.cljs:157` the filter menu (:board.contextbar.views.filter-selection/filter-selection).
 - [ ] `board/selection/state.cljs:96` leaving text input of another object, the route.
 - [ ] `board/selection/state.cljs:194` K0c (what stays selected, e.g. a table after deleting cells).
-- [ ] `board/selection/views/multiselect.cljs:148` selected ancestors (cEc) also keep the selection.
+- [ ] `board/selection/views/multiselect.cljs:150` selected ancestors (cEc) also keep the selection.
 - [ ] `board/selection/views.cljs:104` the input object's rendered version while editing.
 
 <a id="placement"></a>

@@ -5,7 +5,8 @@
   selects the object when it didn't move. Original:
   board.selection.views.multiselect (NOf, POf, zOf/zge, wOf, AOf, Uge;
   main.js:238440-238620, 459084-459143)."
-  (:require [board.canvas.pointer.views :as pointer]
+  (:require [board.clipboard.state :as clipboard]
+            [board.canvas.pointer.views :as pointer]
             [board.grid.state]
             [board.input.state :as input]
             [board.object.state.move :as move]
@@ -35,10 +36,11 @@
   (if (< (js/Math.abs (- (:x start) (:x pos))) (js/Math.abs (- (:y start) (:y pos)))) :x :y))
 
 (defn- register-move
-  "The first real movement: select, then start moving the selection. Original: wOf.
-  TODO(port): alt-drag duplicates the selection (I9e) first."
-  [db {:keys [viewport-key start-pos moving-object-ids- move-registered?- did-register-move]}]
+  "The first real movement: select, then (with alt, or from the Duplicate
+  button, on copies) start moving the selection. Original: wOf, I9e."
+  [db {:keys [viewport-key start-pos moving-object-ids- move-registered?- did-register-move duplicate?]} alt?]
   (let [db (if did-register-move (did-register-move db) db)
+        db (if (or duplicate? alt?) (clipboard/duplicate-for-move db viewport-key) db)
         ids (selection/selected-object-ids db viewport-key)]
     (reset! move-registered?- true)
     (if (every? #(get-in db [:items (:file-id viewport-key) :woc :items % :data :locked]) ids)
@@ -49,14 +51,14 @@
 (defn move-objects
   "Original: zOf/zge."
   [db {:keys [viewport-key start-pos start-page-xy moving-object-ids- move-registered?- update-during-move] :as ctx}
-   {:keys [shift? page-xy] :as info}]
+   {:keys [shift? alt? page-xy] :as info}]
   (if (and @moving-object-ids- (not= @moving-object-ids- (selection/selected-object-ids db viewport-key)))
     (do (pointer/cancel-operation! viewport-key) db)
     (let [pos (flow/sub db ::viewport/window->board-pos viewport-key page-xy)
           pos (if shift? (axis-lock-pos pos start-pos) pos)
           moved {:x (js/Math.abs (- (:x page-xy) (:x start-page-xy))) :y (js/Math.abs (- (:y page-xy) (:y start-page-xy)))}]
       (if (or @move-registered?- (>= (:x moved) 4) (>= (:y moved) 4))
-        (let [db (if @move-registered?- db (register-move db ctx))
+        (let [db (if @move-registered?- db (register-move db ctx alt?))
               db (if (seq @moving-object-ids-)
                    (-> (move/move-moving-objects db {:viewport-key viewport-key
                                                      :pos pos

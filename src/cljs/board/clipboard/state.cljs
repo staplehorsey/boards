@@ -8,6 +8,7 @@
   repeated duplicate (duplication-prev-bounds), connectors re-attaching to
   copied objects."
   (:require [board.object.state.add :as object-add]
+            [board.object.state.move :as move]
             [board.selection.state :as selection]
             [board.undo.state :as undo]
             [uni.flow :as flow]))
@@ -17,15 +18,16 @@
   {:x 24 :y 24})
 
 (defn- copy-object
-  "`object` with a new id, its blocks with new ids, moved by `delta`."
+  "`object` with a new id (its blocks keep theirs), moved by `delta`, on top."
   [object ids delta]
   (-> object
       (assoc :item-id (ids (:item-id object)))
       (dissoc :created :deleted)
+      ;; Copies go on top.
+      (update :data dissoc :order)
       (update-in [:data :rect] #(-> % (update :x + (:x delta)) (update :y + (:y delta))))
       (cond-> (get-in object [:data :parent-object-id])
-        (update-in [:data :parent-object-id] #(get ids % %)))
-      (update-in [:data :content] #(some->> % (into {} (map (fn [[_ b]] [(random-uuid) b])))))))
+        (update-in [:data :parent-object-id] #(get ids % %)))))
 
 (defn- copyable-objects
   "The selected objects that can be copied. Original: copyable-objects (wlf)."
@@ -49,3 +51,21 @@
       db)))
 
 (flow/reg-event ::duplicate-selected-objects duplicate-selected-objects)
+
+(defn duplicate-for-move
+  "Copies the selected objects (and what is nested in them) where they are
+  and selects the copies, to be dragged away. Original: I9e from an
+  alt-drag or the Duplicate button.
+  TODO(port): copying the connectors between the copied objects."
+  [db vk]
+  (let [top (copyable-objects db vk)
+        file-id (:file-id vk)
+        nested (keep #(get-in db [:items file-id :woc :items %])
+                     (move/descendant-ids db file-id (map :item-id top)))
+        objects (concat top nested)]
+    (if (seq top)
+      (let [ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
+            copies (map #(copy-object % ids {:x 0 :y 0}) objects)
+            db (reduce object-add/add-object db copies)]
+        (selection/set-selected-object-ids db vk (set (map (comp ids :item-id) top))))
+      db)))
