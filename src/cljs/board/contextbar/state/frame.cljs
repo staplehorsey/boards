@@ -4,6 +4,7 @@
   (or, without room, below) the selection. Original: main.js:461297-461355."
   (:require [board.toolbar.mode.state]
             [board.viewport.state]
+            [geom.paper :as paper]
             [geom.rect :as rect]
             [uni.flow :as flow]))
 
@@ -28,6 +29,19 @@
     (if (and r quickadd-visible?)
       (rect/outset r {:left 0 :top (* 20 zoom) :right 0 :bottom (* 20 zoom)})
       r)))
+
+(defmethod contextbar-alignment-rect :connector [object _]
+  ;; A selected connector's bar clears its whole line, anchors included (the
+  ;; untrimmed path's bounds). Original: the :connector F1d.
+  ;; TODO(port): its label's rect (kMg, mMg).
+  (let [r (get-in object [:data :rect])
+        segs (some-> (get-in object [:data :untrimmed-path]) paper/segments-of)
+        pts (map (fn [seg] (if (number? (first seg)) seg (first seg))) segs)
+        u (when (seq pts)
+            (let [xs (map first pts) ys (map second pts)]
+              {:x (apply min xs) :y (apply min ys)
+               :width (- (apply max xs) (apply min xs)) :height (- (apply max ys) (apply min ys))}))]
+    (if u (rect/bounding-rect [r u]) r)))
 
 (defmulti supports-connector-quickadd?
   "Original: v1d (board.object.model)."
