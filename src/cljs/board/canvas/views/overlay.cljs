@@ -4,7 +4,9 @@
   board to the surface gesture machine; it draws the selection chrome in an
   SVG in board coordinates. Original: Ieh (main.js:319733), ceh/beh/aeh
   (main.js:319596-319620, 493651) and the mouse handlers feh/oeh/keh/qeh."
-  (:require [board.canvas.events :as events]
+  (:require [app.context-menu.views :as context-menu]
+            [board.canvas.events :as events]
+            [board.canvas.views.contextmenu :as contextmenu]
             [board.canvas.pointer.views :as pointer]
             [board.canvas.state.overlay :as overlay]
             [board.history.state]
@@ -142,10 +144,22 @@
   (when-let [{:keys [component-id component-props]} (<sub ::overlay/overlay-component vk)]
     [overlay-component* component-id component-props]))
 
+(flow/reg-sub ::can-show-context-menu?
+              ;; Original: ueh.
+              (fn [{:keys [lock-board-ui? panning?]}] (and (not lock-board-ui?) (not panning?)))
+              (fn [vk] {:lock-board-ui? [::viewport/lock-board-ui? vk] :panning? [:board.viewport.pan.state/start-pan]}))
+
+(defn- on-context-menu
+  "Original: veh."
+  [vk ^js e]
+  (.preventDefault e)
+  (when (flow/sub @flow/app-db ::can-show-context-menu? vk)
+    (context-menu/show! e ::contextmenu/board {:viewport-key vk})))
+
 (defn overlay
   "Original: Ieh.
-  TODO(port): touch handling, drag and drop, paste, context menu (veh),
-  double click (teh), clicks on objects (heh/geh), hidden in restricted history."
+  TODO(port): touch handling, drag and drop, paste, double click (teh),
+  clicks on objects (heh/geh), hidden in restricted history."
   [vk active?]
   (let [controller (pointer/use-controller vk active?)]
     (react/use-effect
@@ -159,6 +173,7 @@
     [:div {:on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)
            :on-mouse-down #(on-mouse-down controller vk %)
            :on-mouse-up #(on-mouse-up vk %)
+           :on-context-menu #(on-context-menu vk %)
            :on-mouse-leave #(flow/dispatch ::on-mouse-leave' vk (event-info %))
            :data-wc "canvas-overlay"
            :style {:cursor (<sub ::overlay/mouse-cursor vk)}

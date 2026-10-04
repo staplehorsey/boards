@@ -15,7 +15,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Mind maps](#mindmap) | P1 | 1 |
 | [Sections and frames](#frames) | P1 | 12 |
 | [Groups and indirect selection](#groups) | P1 | 8 |
-| [Copy, paste and duplicate](#clipboard) | P1 | 3 |
+| [Copy, paste and duplicate](#clipboard) | P1 | 4 |
 | [Resizing and rotation](#resize-rotate) | P1 | 9 |
 | [Moving objects](#move) | P1 | 10 |
 | [Canvas rendering details](#canvas) | P2 | 15 |
@@ -30,7 +30,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Folder pages and the explorer](#folder) | P2 | 24 |
 | [Navbar](#navbar) | P2 | 15 |
 | [Titlebar and pane chrome](#titlebar) | P3 | 41 |
-| [Action bar, menus and app shell](#actionbar) | P3 | 24 |
+| [Action bar, menus and app shell](#actionbar) | P3 | 23 |
 | [Presenting, comments and voting](#present-comments) | P3 | 9 |
 | [Needs a server, accounts or plans](#out-of-scope) | Out | 22 |
 | [Default styles and colors](#styles) | P2 | 4 |
@@ -82,7 +82,7 @@ Every shape type besides :rect: paths, rendering, keyboard shortcuts, tool info 
 
 Straight and curved connectors, waypoints, routing, endpoints, labels, edge snapping, anchors, the selection view and preview.
 
-- [ ] `board/canvas/views/overlay.cljs:107` connector overlays (ech), movement overlays (WOf), videos (Ydh), guides (gbh, ibh), image cropping (Hbh), the debug overlay (Iah), presentation highlights
+- [ ] `board/canvas/views/overlay.cljs:109` connector overlays (ech), movement overlays (WOf), videos (Ydh), guides (gbh, ibh), image cropping (Hbh), the debug overlay (Iah), presentation highlights
 - [ ] `board/clipboard/state.cljs:4` the system clipboard (copy, cut, paste, paste-as), pasting between boards and from outside, theme color remapping, attachment limits, frames and groups taking the copies (target-parent-id), placing copies that would land out of view (g6f), the duplication step of a repeated duplicate (duplication-prev-bounds), connectors copied with only one end copied.
 - [ ] `board/connector/model.cljs:6` waypoints (:points), routing around obstacles, labels, curved connectors, the zero-* endpoints' clip masks and filled (:fill deco) endpoints.
 - [ ] `board/connector/state/add.cljs:6` snapping ends to object edges (rel positions other than the center), blocks inside objects, cancelling with escape, the preview arrow before the press (preadd-connector-move).
@@ -140,11 +140,12 @@ Grouping, ungrouping, entering groups, active groups, clipping children.
 - [ ] `board/selection/state.cljs:148` the original filters with the spatial index (BK), the active group (f0c), children of selected frames (h0c-l0c) and locks (e0c).
 
 <a id="clipboard"></a>
-## Copy, paste and duplicate (P1, 3)
+## Copy, paste and duplicate (P1, 4)
 
 System clipboard, paste-as, pasting between boards, alt-drag duplicate, scrolling copies into view.
 
-- [ ] `board/canvas/views/overlay.cljs:147` touch handling, drag and drop, paste, context menu (veh), double click (teh), clicks on objects (heh/geh), hidden in restricted history.
+- [ ] `board/canvas/views/contextmenu.cljs:5` the menus for selected objects (LIg, NIg, MIg, KIg, OIg, HGg), copying as an image or SVG (BGg, DGg), the board position link (UIg), the paste item (TIg) and adding comments (J5).
+- [ ] `board/canvas/views/overlay.cljs:161` touch handling, drag and drop, paste, double click (teh), clicks on objects (heh/geh), hidden in restricted history.
 - [ ] `board/clipboard/state.cljs:73` scrolling the copies into view (E0c).
 - [ ] `board/keyboard.cljs:80` shortcuts whose handlers aren't ported yet: shift-/ (shortcut help), i (import image), defmod-alt-m (comment), defmod-p (print), shift-ctrl-c (capture frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c (comment badges), c with comment access (comment tool), and the clipboard window events (ASg).
 
@@ -208,7 +209,7 @@ Sprite hit-testing, hitboxes, the spatial index, hover cursors and highlights fo
 - [ ] `board/canvas/events.cljs:36` the hit must land in the text area (YOf) for some types.
 - [ ] `board/canvas/events.cljs:73` hitbox handlers (fPf/hPf, dPf) for objects with hitboxes.
 - [ ] `board/canvas/facets/objects.cljs:55` the grip drawn on hover (dAh), highlight and presenting states, the label alpha (CXh).
-- [ ] `board/canvas/views/overlay.cljs:42` the mouse-enter context (save-mouse-enter-context, ieh); hover outlines read the pointer position instead.
+- [ ] `board/canvas/views/overlay.cljs:44` the mouse-enter context (save-mouse-enter-context, ieh); hover outlines read the pointer position instead.
 - [ ] `board/movable/views/selection.cljs:293` the placement preview on hover (GVg) and adding a connected object on press (FVg).
 - [ ] `board/multiplayer/state.cljs:4` the cursors themselves and the rest of multiplayer presence.
 - [ ] `board/object/render.cljs:135` checking items (the hitbox's click handler).
@@ -286,8 +287,8 @@ Filter menu, custom colors, icon picker, AI ideas, code blocks, per-type extras,
 
 Remaining board shortcuts, global shortcuts, window clipboard events, the command palette and board commands.
 
-- [ ] `board/actionbar/views.cljs:108` :keybind registers a keyboard binding (IW) while enabled.
-- [ ] `board/actionbar/views.cljs:262` :command.state/open-cmd-menu.
+- [ ] `board/actionbar/views.cljs:109` :keybind registers a keyboard binding (IW) while enabled.
+- [ ] `board/actionbar/views.cljs:247` :command.state/open-cmd-menu.
 - [ ] `board/views/board.cljs:54` W1h (board overlays) and k6h (sidebar) for file-id.
 - [ ] `board/views/board.cljs:56` q7h.
 - [ ] `board/views/board.cljs:85` the commands; only the editor contexts are subscribed.
@@ -422,11 +423,10 @@ Icon picker and item icons, title colors, rename command, actions menu, info pan
 - [ ] `items/views/titlebar.cljs:431` the log in / sign up buttons (hte) for visitors.
 
 <a id="actionbar"></a>
-## Action bar, menus and app shell (P3, 24)
+## Action bar, menus and app shell (P3, 23)
 
 Zoom and help menus, history mode, tooltips popup, shortcut chips, snackbar, context menu, loading and error views, button links.
 
-- [ ] `app/context_menu/views.cljs:9` the menu itself (KEd, main.js:222446) and closing on click (GEd).
 - [ ] `app/keyboard/state.cljs:101` :window-event shortcuts (copy, cut, paste listeners).
 - [ ] `app/keyboard/views.cljs:8` the original frame binds global shortcuts here (Qie → IW, main.js:236791: command menu, AI chat, go to parent, save, escape…). It renders no DOM.
 - [ ] `app/root/views.cljs:23` the loading view (oRd) shown before a root view is chosen.
@@ -435,11 +435,11 @@ Zoom and help menus, history mode, tooltips popup, shortcut chips, snackbar, con
 - [ ] `app/root/views.cljs:56` Qre's error branch (Wqe "technical issue" page).
 - [ ] `app/snackbar/state.cljs:5` show/hide events (app.snackbar.state in the original).
 - [ ] `app/snackbar/views.cljs:9` the snackbar itself (Iie, main.js:235252) once something shows one.
-- [ ] `board/actionbar/views.cljs:122` and no primary tool active (:board.tool.state/active-pri-tool).
-- [ ] `board/actionbar/views.cljs:161` :board.history.state/enter-history-mode (pane-id).
-- [ ] `board/actionbar/views.cljs:166` the off state's look.
-- [ ] `board/actionbar/views.cljs:300` history mode (:board.history.state/history-mode?) and image cropping hide most buttons; the history panel (PSh) shows for owners.
-- [ ] `board/actionbar/views.cljs:311` the original also requires :file.state.access/can-access-history?.
+- [ ] `board/actionbar/views.cljs:123` and no primary tool active (:board.tool.state/active-pri-tool).
+- [ ] `board/actionbar/views.cljs:162` :board.history.state/enter-history-mode (pane-id).
+- [ ] `board/actionbar/views.cljs:167` the off state's look.
+- [ ] `board/actionbar/views.cljs:285` history mode (:board.history.state/history-mode?) and image cropping hide most buttons; the history panel (PSh) shows for owners.
+- [ ] `board/actionbar/views.cljs:296` the original also requires :file.state.access/can-access-history?.
 - [ ] `board/canvas/views.cljs:84` the loading view (aT).
 - [ ] `board/canvas/views.cljs:121` blur while viewing a restricted change in history mode.
 - [ ] `board/history/state.cljs:8` entering history mode and loading revisions (board.history.state.rev, whose root the original clears here; ::rev-root stands in for it).
@@ -474,8 +474,8 @@ Server sync, account events, plan and object limits, sandboxes, desktop app, AI,
 - [ ] `account/avatar/state.cljs:40` the workspace member fallback (:workspace-member) of B1.
 - [ ] `account/state/events.cljs:5` when logged in the original then watches account events from the server (watch-account-events); the local app has no server.
 - [ ] `account/state/user.cljs:21` server sync (:action "account.update-user-data") once an API exists.
-- [ ] `board/actionbar/views.cljs:35` Lke (open in desktop app), Dme (session expiry), ude (app update), EXd, lme (intro video). None applies to the local app yet.
-- [ ] `board/actionbar/views.cljs:308` wVf (template guidance tips) when objects are in view.
+- [ ] `board/actionbar/views.cljs:36` Lke (open in desktop app), Dme (session expiry), ude (app update), EXd, lme (intro video). None applies to the local app yet.
+- [ ] `board/actionbar/views.cljs:293` wVf (template guidance tips) when objects are in view.
 - [ ] `board/contextbar/views/palette.cljs:742` generating ideas with AI (a0g); the local build has no AI credits, so the button shows disabled as in the original without them.
 - [ ] `board/resize/state.cljs:39` attachments showing an image or video (xF) lock too.
 - [ ] `board/sidebar/templates/state.cljs:5` the template sidebar for new boards (behind the user's :show-template-sidebar setting and several checks); the local app doesn't show it, so the event leaves the db unchanged.

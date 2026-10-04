@@ -305,6 +305,8 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Parity: gensym counters masked in documents; scenario 32 settles between key presses.
 - Freehand toolbar: the pen, highlighter, eraser and selector pictures (secondary tools, as in the
   original), the thin/thick stroke, detect shapes and the used colors; strokes take the active color and deco.
+- Context menus: the menu layer and box (KEd, clamped into the window, closed by a press outside) and
+  the empty board's menu (zoom items, the clipboard access notice).
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
