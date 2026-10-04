@@ -23,7 +23,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Selection details](#selection) | P2 | 9 |
 | [Placement and tools](#placement) | P2 | 6 |
 | [Toolbars and modes](#toolbars) | P2 | 12 |
-| [Context bar actions](#contextbar) | P2 | 11 |
+| [Context bar actions](#contextbar) | P2 | 10 |
 | [Keyboard shortcuts and commands](#keyboard) | P2 | 8 |
 | [Viewport, pan and zoom](#viewport) | P2 | 10 |
 | [Undo and document sync](#undo-sync) | P2 | 6 |
@@ -34,7 +34,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Presenting, comments and voting](#present-comments) | P3 | 9 |
 | [Needs a server, accounts or plans](#out-of-scope) | Out | 22 |
 | [Default styles and colors](#styles) | P2 | 4 |
-| [Everything else](#misc) | P3 | 21 |
+| [Everything else](#misc) | P3 | 22 |
 
 <a id="rich-text"></a>
 ## Rich text editor engine (P1, 20)
@@ -84,12 +84,12 @@ Straight and curved connectors, waypoints, routing, endpoints, labels, edge snap
 
 - [ ] `board/canvas/views/overlay.cljs:107` connector overlays (ech), movement overlays (WOf), videos (Ydh), guides (gbh, ibh), image cropping (Hbh), the debug overlay (Iah), presentation highlights
 - [ ] `board/clipboard/state.cljs:4` the system clipboard (copy, cut, paste, paste-as), pasting between boards and from outside, theme color remapping, attachment limits, frames and groups taking the copies (target-parent-id), placing copies that would land out of view (g6f), the duplication step of a repeated duplicate (duplication-prev-bounds), connectors copied with only one end copied.
-- [ ] `board/connector/model.cljs:6` waypoints (:points), routing around obstacles, endpoints other than :arrow, labels, curved connectors.
+- [ ] `board/connector/model.cljs:6` waypoints (:points), routing around obstacles, labels, curved connectors, the zero-* endpoints' clip masks and filled (:fill deco) endpoints.
 - [ ] `board/connector/state/add.cljs:6` snapping ends to object edges (rel positions other than the center), blocks inside objects, cancelling with escape, the preview arrow before the press (preadd-connector-move).
 - [ ] `board/connector/state/add.cljs:85` the original's parent rules for connectors (fHc on :connector).
 - [ ] `board/connector/state.cljs:7` the icon follows the saved connector style (pEd): straight or elbow.
 - [ ] `board/connector/state.cljs:12` the original sets a connector placeholder (V0d) when selecting, and toggles only while that placeholder is visible (R2c).
-- [ ] `board/contextbar/views/palette.cljs:608` adding a connector styled like this one ($0d).
+- [ ] `board/contextbar/views/palette.cljs:637` adding a connector styled like this one ($0d).
 - [ ] `board/group/state.cljs:6` hit-testing by outline (the original tests the outlines, ADc, not rects), clip rects (pEc), occluding objects (kEc), and the per-type rules for links, mind maps, notes, tasks and connectors.
 - [ ] `board/hover/views.cljs:6` the connector tool's attach highlights (IMg), comment highlights (JMg), the placeholder's would-be parent (LMg), moving objects' would-be parent (MMg), and hovering inside groups (NMg).
 - [ ] `board/keyboard.cljs:51` object state machines (Rre), the context menu, connector and wireframe secondary tools, text inputs, moving objects, comments and the sidebar come in the original too.
@@ -98,15 +98,15 @@ Straight and curved connectors, waypoints, routing, endpoints, labels, edge snap
 - [ ] `board/movable/views/selection.cljs:315` the connected-object preview on hover (NLg), dragging out a connector instead (aMg, past 5px), and the branch icons when the object already has a connection that way.
 - [ ] `board/object/state/del.cljs:26` group membership (f_c), the children index, frames' children, and syncing connectors' stale ends.
 - [ ] `board/object/state/move.cljs:53` connectors attached to moving objects (c5c), fast/slow movement sprites (f5c), broadcasting.
-- [ ] `board/placeholder/state.cljs:81` the original's exact containment rules (frames, groups, connectors whose ends are inside).
+- [ ] `board/placeholder/state.cljs:83` the original's exact containment rules (frames, groups, connectors whose ends are inside).
 
 <a id="mindmap"></a>
 ## Mind maps (P1, 2)
 
 Child nodes (Tab, sibling, parent), the map layout, branch lines and colors, keyboard navigation.
 
-- [ ] `board/contextbar/views/palette.cljs:679` re-laying out the map's children (dof).
-- [ ] `board/contextbar/views/palette.cljs:932` the branch palette (q$ for mind maps).
+- [ ] `board/contextbar/views/palette.cljs:708` re-laying out the map's children (dof).
+- [ ] `board/contextbar/views/palette.cljs:961` the branch palette (q$ for mind maps).
 
 <a id="frames"></a>
 ## Sections and frames (P1, 12)
@@ -116,11 +116,11 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 - [ ] `board/canvas/facets/objects.cljs:87` frame labels for frames (KXh), and the current theme binding ($W.ZI) while drawing.
 - [ ] `board/movable/views/selection.cljs:176` the conditional types (frames by frame type, links, tables, tabs, sliders, tasks).
 - [ ] `board/movable/views/selection.cljs:348` board.parent.state.index (all parents and children).
-- [ ] `board/object/render.cljs:523` drawing the frame label, other frame types.
+- [ ] `board/object/render.cljs:550` drawing the frame label, other frame types.
 - [ ] `board/object/state/add.cljs:27` adding into a parent (frames, groups) and syncing it.
 - [ ] `board/object/state/rotate.cljs:4` keeping a rotated object's position inside its parent (YFg) and fixed-height objects (GHc).
 - [ ] `board/object/state/upd.cljs:30` per-type re-render (the render engine, BMc), the spatial index, syncing the parent (sync-parent, hHc), broadcasting, skip-render and ignore-dep options.
-- [ ] `board/placeholder/state.cljs:53` the placeholder's parent (hover frame, active group), drawing the preview sprite (RI), on-update-placeholder per type.
+- [ ] `board/placeholder/state.cljs:55` the placeholder's parent (hover frame, active group), drawing the preview sprite (RI), on-update-placeholder per type.
 - [ ] `board/state/sync.cljs:20` the original also maintains the children index (aEc), handles deletions, local changes and rollbacks, upgrades, and remote-change hooks.
 - [ ] `board/toolbar/views.cljs:607` the freehand toolbar (pen, marker, lasso, eraser, colors) and the wireframe frame picker (Nki).
 - [ ] `board/wireframe/frame/state.cljs:4` the frame picker toolbar and placing device frames.
@@ -262,7 +262,7 @@ Freehand toolbar, wireframe pickers, task cards and stacks, notes/view/comment m
 - [ ] `board/wireframe/icon/state.cljs:4` the icon picker toolbar ([:tool :w-icon]) and placing icons.
 
 <a id="contextbar"></a>
-## Context bar actions (P2, 11)
+## Context bar actions (P2, 10)
 
 Filter menu, custom colors, icon picker, AI ideas, code blocks, per-type extras, pointer-busy hiding.
 
@@ -270,13 +270,12 @@ Filter menu, custom colors, icon picker, AI ideas, code blocks, per-type extras,
 - [ ] `board/contextbar/views/palette.cljs:359` the board context menu (Fff, :board.canvas.views.contextmenu/board).
 - [ ] `board/contextbar/views/palette.cljs:384` laying out a diagram (b6e, :board.layout.*) and when the buttons are disabled (the cJg / dJg types check).
 - [ ] `board/contextbar/views/palette.cljs:397` combining as a sequence diagram (hJg) and the per-type allowed alignments (tHg); the grid distribution needs vHg.
-- [ ] `board/contextbar/views/palette.cljs:567` the endpoint style menu (Snh).
-- [ ] `board/contextbar/views/palette.cljs:617` renaming through the object's title editor (gV :text-rect?).
-- [ ] `board/contextbar/views/palette.cljs:723` the icon picker (EJg) and adding icons to shapes.
-- [ ] `board/contextbar/views/palette.cljs:842` the code block variant (no alignment or color) and the editor's link-preview controls (cOg).
-- [ ] `board/contextbar/views/palette.cljs:883` the frame-type controls (sch: kanban, grid, … layouts).
-- [ ] `board/contextbar/views/palette.cljs:918` J0g.
-- [ ] `board/contextbar/views/palette.cljs:975` code blocks (cOg), the text color for objects that allow it (q$ :text-color?), and the per-type extras (kdn).
+- [ ] `board/contextbar/views/palette.cljs:646` renaming through the object's title editor (gV :text-rect?).
+- [ ] `board/contextbar/views/palette.cljs:752` the icon picker (EJg) and adding icons to shapes.
+- [ ] `board/contextbar/views/palette.cljs:871` the code block variant (no alignment or color) and the editor's link-preview controls (cOg).
+- [ ] `board/contextbar/views/palette.cljs:912` the frame-type controls (sch: kanban, grid, … layouts).
+- [ ] `board/contextbar/views/palette.cljs:947` J0g.
+- [ ] `board/contextbar/views/palette.cljs:1004` code blocks (cOg), the text color for objects that allow it (q$ :text-color?), and the per-type extras (kdn).
 
 <a id="keyboard"></a>
 ## Keyboard shortcuts and commands (P2, 8)
@@ -473,7 +472,7 @@ Server sync, account events, plan and object limits, sandboxes, desktop app, AI,
 - [ ] `account/state/user.cljs:21` server sync (:action "account.update-user-data") once an API exists.
 - [ ] `board/actionbar/views.cljs:28` Lke (open in desktop app), Dme (session expiry), ude (app update), EXd, lme (intro video). None applies to the local app yet.
 - [ ] `board/actionbar/views.cljs:228` wVf (template guidance tips) when objects are in view.
-- [ ] `board/contextbar/views/palette.cljs:713` generating ideas with AI (a0g); the local build has no AI credits, so the button shows disabled as in the original without them.
+- [ ] `board/contextbar/views/palette.cljs:742` generating ideas with AI (a0g); the local build has no AI credits, so the button shows disabled as in the original without them.
 - [ ] `board/resize/state.cljs:39` attachments showing an image or video (xF) lock too.
 - [ ] `board/sidebar/templates/state.cljs:5` the template sidebar for new boards (behind the user's :show-template-sidebar setting and several checks); the local app doesn't show it, so the event leaves the db unchanged.
 - [ ] `board/state/access.cljs:6` the original also checks :workspace.state.get/object-limit-reached? (plan object limits), which never applies to the local library.
@@ -502,7 +501,7 @@ Saved default styles and colors per board, custom theme colors, marks in default
 - [ ] `board/simple_note/state.cljs:41` the theme's custom colors (QGb).
 
 <a id="misc"></a>
-## Everything else (P3, 21)
+## Everything else (P3, 22)
 
 Unsorted.
 
@@ -517,10 +516,11 @@ Unsorted.
 - [ ] `board/object/render.cljs:84` the original's indent per font size and nesting level.
 - [ ] `board/object/render.cljs:358` braces turned by the shape's angle pad another side.
 - [ ] `board/object/render.cljs:371` turning by the shape's angle (Tqb).
-- [ ] `board/object/render.cljs:440` the original's insets for :top and :bottom per shape type (only the triangle's bottom inset is checked).
-- [ ] `board/object/render.cljs:451` the star, cloud, divider, annotation and table shapes (their render-shape methods), and the hit-test outline paths (:outline-path).
-- [ ] `board/object/render.cljs:501` alignment and font sizes.
-- [ ] `board/object/render.cljs:559` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
+- [ ] `board/object/render.cljs:417` the bracket's (a paper.js union of its band and its text).
+- [ ] `board/object/render.cljs:464` the original's insets for :top and :bottom per shape type (only the triangle's bottom inset is checked).
+- [ ] `board/object/render.cljs:475` the star, cloud, divider, annotation and table shapes (their render-shape methods), and the hit-test outline paths (:outline-path).
+- [ ] `board/object/render.cljs:528` alignment and font sizes.
+- [ ] `board/object/render.cljs:586` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
 - [ ] `board/object/state/align.cljs:4` the per-type alignment rects and allowed alignments (H5, tHg), aligning a single object inside its parent, and the grid distribution
 - [ ] `board/object/state/default_style.cljs:21` only for users who can write the board (HN).
 - [ ] `board/placeholder/state.cljs:21` which viewport shows it (S2c); there's one per board here.

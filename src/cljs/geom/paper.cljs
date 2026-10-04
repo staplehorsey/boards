@@ -72,6 +72,57 @@
 
 (defn segments-of [^Path p] (.-segments p))
 
+(defn compound
+  "A compound path of `children`. Original: paper.js's CompoundPath."
+  [children]
+  (Path. "CompoundPath" nil false (vec children)))
+
+(defn- rotate-segment [seg c s cx cy]
+  ;; Paper's Matrix.rotate then _transformCoordinates, step for step, so the
+  ;; floats come out the same.
+  (let [tx (+ (- cx (* cx c)) (* cy s))
+        ty (- (- cy (* cx s)) (* cy c))
+        pt (fn [[x y]] [(+ (* x c) (* y (- s)) tx) (+ (* x s) (* y c) ty)])
+        h (fn [[x y]] [(+ (* x c) (* y (- s))) (+ (* x s) (* y c))])]
+    (if (number? (first seg))
+      (pt seg)
+      (cond-> (assoc seg 0 (pt (nth seg 0)))
+        (> (count seg) 1) (update 1 h)
+        (> (count seg) 2) (update 2 h)))))
+
+(defn rotate
+  "Path `p` turned `deg` degrees (clockwise on screen) about (cx, cy).
+  Original: paper.js's rotate."
+  [^Path p deg cx cy]
+  (let [r (/ (* deg js/Math.PI) 180) c (js/Math.cos r) s (js/Math.sin r)]
+    (if (= "CompoundPath" (.-kind p))
+      (Path. (.-kind p) nil false (mapv #(rotate % deg cx cy) (.-children p)))
+      (Path. (.-kind p) (mapv #(rotate-segment % c s cx cy) (.-segments p)) (.-closed? p) nil))))
+
+(defn arc-through
+  "The open arc from `a` through `b` to `c` ([x y] each), in parts of at most
+  90°. Original: paper.js's Path.Arc (from, through, to)."
+  [[ax ay] [bx by] [cx cy]]
+  (let [d (* 2 (+ (* ax (- by cy)) (* bx (- cy ay)) (* cx (- ay by))))
+        sq #(+ (* %1 %1) (* %2 %2))
+        ox (/ (+ (* (sq ax ay) (- by cy)) (* (sq bx by) (- cy ay)) (* (sq cx cy) (- ay by))) d)
+        oy (/ (+ (* (sq ax ay) (- cx bx)) (* (sq bx by) (- ax cx)) (* (sq cx cy) (- bx ax))) d)
+        r (js/Math.hypot (- ax ox) (- ay oy))
+        ang #(js/Math.atan2 (- %2 oy) (- %1 ox))
+        a0 (ang ax ay) a1 (ang bx by) a2 (ang cx cy)
+        norm #(let [v (mod % (* 2 js/Math.PI))] v)
+        ;; Go the way that passes through b.
+        cw? (< (norm (- a1 a0)) (norm (- a2 a0)))
+        extent (if cw? (norm (- a2 a0)) (- (norm (- a2 a0)) (* 2 js/Math.PI)))
+        n (js/Math.ceil (/ (js/Math.abs extent) (/ js/Math.PI 2)))
+        step (/ extent n)
+        z (* r (/ 4 3) (js/Math.tan (/ step 4)))
+        seg (fn [t first? last?]
+              (let [x (+ ox (* r (js/Math.cos t))) y (+ oy (* r (js/Math.sin t)))
+                    tx (- (js/Math.sin t)) ty (js/Math.cos t)]
+                [[x y] (if first? [0 0] [(* -1 z tx) (* -1 z ty)]) (if last? [0 0] [(* z tx) (* z ty)])]))]
+    (path (for [i (range (inc n))] (seg (+ a0 (* i step)) (zero? i) (= i n))) false)))
+
 (defn path? [x] (instance? Path x))
 
 (defn- segment-parts

@@ -3,8 +3,9 @@
   points, trimming it at the attached objects, and rendering it with an arrow
   head. Original: board.connector.* (routing, trimming, the :connector
   renderer at main.js:447157).
-  TODO(port): waypoints (:points), routing around
-  obstacles, endpoints other than :arrow, labels, curved connectors."
+  TODO(port): waypoints (:points), routing around obstacles, labels, curved
+  connectors, the zero-* endpoints' clip masks and filled (:fill deco)
+  endpoints."
   (:require [board.object.render :as render]
             [geom.paper :as paper]
             [theme.model.token :as token]))
@@ -14,9 +15,6 @@
 ;; The original rounds corners with this truncated kappa (main.js:426801).
 (def ^:private kappa 0.552284)
 (def ^:private stroke-width 4)
-;; Arrow heads: two 9px sides at 38° to the line.
-(def ^:private arrow-length (* 9 (js/Math.cos (/ (* 38 js/Math.PI) 180))))
-(def ^:private arrow-half-width (* 9 (js/Math.sin (/ (* 38 js/Math.PI) 180))))
 
 (defn- fmt [n] (str (/ (js/Math.round (* n 100000)) 100000)))
 
@@ -89,10 +87,11 @@
 (defn- move-by [p d n] {:x (+ (:x p) (* n (:x d))) :y (+ (:y p) (* n (:y d)))})
 
 (defn- line-data
-  "SVG path data of the drawn line: starts 1px in, ends `end-trim` short."
-  [points base end-trim]
+  "SVG path data of the drawn line: starts `start-trim` in and ends
+  `end-trim` short."
+  [points base start-trim end-trim]
   (let [cs (vec (corners base))
-        start (move-by (first points) (dir (first points) (second points)) 1)
+        start (move-by (first points) (dir (first points) (second points)) start-trim)
         end (let [n (count points)] (move-by (last points) (dir (nth points (- n 2)) (last points)) (- end-trim)))
         straight (fn [from to]
                    (let [dx (- (:x to) (:x from)) dy (- (:y to) (:y from))]
@@ -105,20 +104,6 @@
               e (str (fmt (- (:x p2) (:x p1))) "," (fmt (- (:y p2) (:y p1))))]
           (recur p2 (rest cs) (str out (straight cur p1) "c" c1 " " c2 " " e)))
         (str out (straight cur end))))))
-
-(defn- arrow-data
-  "The arrow head at the end of `points`."
-  [points]
-  (let [n (count points)
-        tip (last points)
-        u (dir (nth points (- n 2)) tip)
-        nrm {:x (:y u) :y (- (:x u))}
-        base (move-by tip u (- arrow-length))
-        a (move-by base nrm arrow-half-width)
-        b (move-by base nrm (- arrow-half-width))]
-    (str "M" (fmt (:x a)) "," (fmt (:y a))
-         "l" (fmt (- (:x tip) (:x a))) "," (fmt (- (:y tip) (:y a)))
-         "l" (fmt (- (:x b) (:x tip))) "," (fmt (- (:y b) (:y tip))) "z")))
 
 (defn- edges
   "Each straight run of the baseline, with the path length at its end."
@@ -165,21 +150,138 @@
           s (min (t (:x p) x (+ x width) ux) (t (:y p) y (+ y height) uy))]
       (if (or (and (zero? ux) (zero? uy)) (= s js/Infinity)) p (move-by p u (+ (max s 0) gap))))))
 
-(defn- straight-line-data [[a b]]
-  (let [u (unit a b) s (move-by a u 1) e (move-by b u -4)]
+(defn- circle-path
+  "A circle as paper.js's Path.Circle draws it (from the right, clockwise,
+  with the full kappa). Original: Rpb."
+  [x y r]
+  (let [k (* r 0.5522847498307936)]
+    (paper/path [[[(+ x r) y] [0 (- k)] [0 k]] [[x (+ y r)] [k 0] [(- k) 0]]
+                 [[(- x r) y] [0 k] [0 (- k)]] [[x (- y r)] [(- k) 0] [k 0]]]
+                true)))
+
+;; ---------------------------------------------------------------------------
+;; Endpoints. Original: dBd and the crow's feet (ZAd, $Ad, aBd, bBd).
+
+(def ^:private crows-feet
+  "Endpoints drawn as open strokes. Original: DAd."
+  #{:one-one :one-many :zero-many :zero-one})
+
+(defn- end-trim
+  "How far the drawn line stops short of an end. Original: mBd."
+  [endpoint]
+  (if (or (nil? endpoint) (crows-feet endpoint)) 1 stroke-width))
+
+(defn- r5 [n] (/ (js/Math.round (* n 100000)) 100000))
+
+(defn- deg [{:keys [x y]}] (/ (* 180 (js/Math.atan2 y x)) js/Math.PI))
+
+(defn- crows-foot
+  "The strokes of a crow's foot at `end`, drawn along +x and turned to
+  `into` (the direction into the line)."
+  [kind {ex :x ey :y} into]
+  (let [g (- ex 1) d ey
+        line (fn [[x0 y0] [x1 y1]] (paper/path [[(+ g x0) (+ d y0)] [(+ g x1) (+ d y1)]] false))
+        arc #(paper/arc-through [(+ g 2) (+ d 6)] [(+ g 7) d] [(+ g 2) (- d 6)])
+        circle (fn [cx r] (circle-path (+ g cx) d r))
+        parts (case kind
+                :zero-one [(line [7 6] [7 -6]) (line [12 0] [2 0]) (circle 20 6)]
+                :zero-many [(arc) (line [12 0] [2 0]) (circle 20 6)]
+                :one-many [(line [14 6] [14 -6]) (arc) (line [12 0] [2 0])]
+                :one-one [(line [14 6] [14 -6]) (line [7 6] [7 -6]) (line [12 0] [2 0])])]
+    (paper/rotate (paper/compound parts) (deg into) ex ey)))
+
+(defn- along [p u n] {:x (+ (:x p) (* n (:x u))) :y (+ (:y p) (* n (:y u)))})
+
+(defn- endpoint-path
+  "The path of endpoint `kind` at `end` (a point of the connector's path),
+  `into` being the unit direction into the line."
+  [kind end into]
+  (case kind
+    (:arrow :fork)
+    (let [rot (fn [{:keys [x y]} a] (let [r (/ (* a js/Math.PI) 180) c (js/Math.cos r) s (js/Math.sin r)]
+                                      {:x (- (* x c) (* y s)) :y (+ (* x s) (* y c))}))
+          v {:x (* 9 (:x into)) :y (* 9 (:y into))}
+          c (merge-with + end (rot v 38))
+          k (merge-with + end (rot v -38))
+          tri (paper/path [[(:x c) (:y c)] [(:x end) (:y end)] [(:x k) (:y k)]] true)]
+      (if (= :arrow kind)
+        tri
+        (let [m {:x (- (/ (+ (:x c) (:x k)) 2) (:x end)) :y (- (/ (+ (:y c) (:y k)) 2) (:y end))}
+              len (inc (js/Math.hypot (:x m) (:y m)))
+              a (along end (unit {:x 0 :y 0} m) (/ len 2))]
+          (paper/rotate tri 180 (:x a) (:y a)))))
+    :circle
+    (let [{:keys [x y]} (along end into 5)]
+      (circle-path x y 5))
+    :diamond
+    (let [{:keys [x y]} (along end into 6)]
+      (paper/rotate (paper/path [[(- x 6) y] [x (- y 6)] [(+ x 6) y] [x (+ y 6)]] true) (deg into) x y))
+    (crows-foot kind end into)))
+
+(defn- endpoint-points
+  "The points of a crow's foot at an end (the connector's rect takes them in;
+  other endpoints stay out of it)."
+  [kind end into]
+  (when (crows-feet kind)
+    (let [p (endpoint-path kind end into)]
+      (for [child (.-children p) seg (paper/segments-of child)
+            :let [[x y] (if (number? (first seg)) seg (first seg))]]
+        {:x x :y y}))))
+
+(def ^:private zero-feet
+  "Crow's feet with a circle, which the line is masked around. Original: EAd."
+  #{:zero-one :zero-many})
+
+(defn- clip-id [connector] (str "conn-clip-" (:item-id connector)))
+
+(defn- clip-defs
+  "The mask cutting the line under the circles of zero-* ends: the rect, with
+  a 4px hole 19px into each such end. Original: the connector renderer's
+  conn-clip defs and VAd."
+  [connector rect ends]
+  (let [{:keys [x y width height]} rect
+        hole (fn [[kind end into]]
+               (when (zero-feet kind)
+                 (let [cx (+ (:x end) (* 19 (:x into))) cy (+ (:y end) (* 19 (:y into)))]
+                   (str "M" cx "," cy " m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0 Z"))))]
+    [:defs [:clipPath {:id (clip-id connector)}
+            [:path {:d (apply str "M" x "," y " H" (+ x width) " V" (+ y height) " H" x " Z " (keep hole ends))
+                    :fill "black" :fill-rule "evenodd"}]]]))
+
+(defn- endpoint-gfx
+  "The drawn endpoint, or nil. Original: eBd."
+  [kind end into tok col clip]
+  (when kind
+    (let [d (paper/path-data (endpoint-path kind end into) 5)]
+      (if (crows-feet kind)
+        [:path {:clip-path (when (zero-feet kind) clip) :d d :data-stroke tok :fill "rgba(0,0,0,0)" :stroke col
+                :stroke-linecap :round :stroke-linejoin :round :stroke-width stroke-width}]
+        [:path {:stroke col :fill col :stroke-linejoin :round :clip-path nil :data-fill tok
+                :stroke-linecap :round :stroke-width 2 :d d :data-stroke tok}]))))
+
+(defn- straight-line-data [[a b] start-trim end-trim]
+  (let [u (unit a b) s (move-by a u start-trim) e (move-by b u (- end-trim))]
     (str "M" (fmt (:x s)) "," (fmt (:y s)) "l" (fmt (- (:x e) (:x s))) "," (fmt (- (:y e) (:y s))))))
 
-(defn- straight-arrow-data [[a tip]]
-  (let [u (unit a tip)
-        nrm {:x (:y u) :y (- (:x u))}
-        base (move-by tip u (- arrow-length))
-        p (move-by base nrm arrow-half-width)
-        q (move-by base nrm (- arrow-half-width))]
-    (str "M" (fmt (:x p)) "," (fmt (:y p)) "l" (fmt (- (:x tip) (:x p))) "," (fmt (- (:y tip) (:y p)))
-         "l" (fmt (- (:x q) (:x tip))) "," (fmt (- (:y q) (:y tip))) "z")))
+(defn- ends-and-gfx
+  "The rect and gfx of `connector` drawn along `trimmed` (line data
+  `line-d`), with its endpoints. `into-from`/`into-to` give each end's
+  direction into the line."
+  [connector trimmed line-d into-from into-to tok col]
+  (let [{:keys [from-endpoint to-endpoint]} (:data connector)
+        from [from-endpoint (first trimmed) into-from]
+        to [to-endpoint (last trimmed) into-to]
+        rect (rect-of (concat trimmed (apply endpoint-points from) (apply endpoint-points to)))
+        clip (when (some (comp zero-feet first) [from to]) (str "url(#" (clip-id connector) ")"))]
+    {:rect rect
+     :gfx [:g {} (when clip (clip-defs connector rect [from to]))
+           [:path {:d line-d :fill :none :clip-path clip :stroke-linecap :round
+                   :stroke-linejoin :round :stroke-width stroke-width :data-stroke tok :stroke col}]
+           (endpoint-gfx from-endpoint (first trimmed) into-from tok col clip)
+           (endpoint-gfx to-endpoint (last trimmed) into-to tok col clip)]}))
 
 (defn- route-straight [connector from-rect to-rect theme]
-  (let [{:keys [from-pos to-pos style]} (:data connector)
+  (let [{:keys [from-pos to-pos style from-endpoint to-endpoint]} (:data connector)
         base [from-pos to-pos]
         trimmed [(straight-exit from-pos to-pos from-rect) (straight-exit to-pos from-pos to-rect)]
         color (:color style :silver)
@@ -190,19 +292,16 @@
                                            :untrimmed-path (pts base)
                                            :path (pts trimmed)
                                            :cont-path (pts trimmed)
-                                           :text-anchor {:x (/ (+ (:x from-pos) (:x to-pos)) 2) :y (/ (+ (:y from-pos) (:y to-pos)) 2)}
-                                           :rect (rect-of trimmed)
-                                           :gfx [:g {} nil
-                                                 [:path {:d (straight-line-data trimmed) :fill :none :clip-path nil :stroke-linecap :round
-                                                         :stroke-linejoin :round :stroke-width stroke-width :data-stroke tok :stroke col}]
-                                                 nil
-                                                 [:path {:stroke col :fill col :stroke-linejoin :round :clip-path nil :data-fill tok
-                                                         :stroke-linecap :round :stroke-width 2 :d (straight-arrow-data trimmed) :data-stroke tok}]]})
+                                           :text-anchor {:x (/ (+ (:x from-pos) (:x to-pos)) 2) :y (/ (+ (:y from-pos) (:y to-pos)) 2)}}
+                                        (ends-and-gfx connector trimmed
+                                                      (straight-line-data trimmed (end-trim from-endpoint) (end-trim to-endpoint))
+                                                      (unit (first trimmed) (second trimmed))
+                                                      (unit (second trimmed) (first trimmed)) tok col))
                                  (dissoc :edges)))))
 
 (defn- route-elbow
   [connector from-rect to-rect theme]
-  (let [{:keys [from-pos to-pos style from-rel]} (:data connector)
+  (let [{:keys [from-pos to-pos style from-rel from-endpoint to-endpoint]} (:data connector)
         ;; The bend sits halfway between where the line leaves each object.
         rough (baseline from-pos to-pos (:a from-rel))
         start (exit-point from-pos (second rough) from-rect)
@@ -214,6 +313,7 @@
                    (let [my (/ (+ (:y start) (:y end)) 2)] [a (assoc b :y my) (assoc c :y my) d])))
                rough)
         trimmed (trim base from-rect to-rect)
+        n (count trimmed)
         color (:color style :silver)
         tok (token/token-str :bg color)
         col (token/token->csscol :bg color theme :light)
@@ -224,14 +324,10 @@
              :path (->paper trimmed base)
              :cont-path (->paper trimmed base)
              :edges (edges base)
-             :text-anchor (midpoint trimmed)
-             :rect (rect-of trimmed)
-             :gfx [:g {} nil
-                   [:path {:d (line-data trimmed base 4) :fill :none :clip-path nil :stroke-linecap :round
-                           :stroke-linejoin :round :stroke-width stroke-width :data-stroke tok :stroke col}]
-                   nil
-                   [:path {:stroke col :fill col :stroke-linejoin :round :clip-path nil :data-fill tok
-                           :stroke-linecap :round :stroke-width 2 :d (arrow-data trimmed) :data-stroke tok}]]})))
+             :text-anchor (midpoint trimmed)}
+            (ends-and-gfx connector trimmed (line-data trimmed base (end-trim from-endpoint) (end-trim to-endpoint))
+                          (dir (first trimmed) (second trimmed))
+                          (dir (last trimmed) (nth trimmed (- n 2))) tok col))))
 
 (defn route
   "`connector` with its paths, rect and gfx computed from :from-pos/:to-pos

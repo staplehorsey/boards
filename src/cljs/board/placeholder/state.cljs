@@ -38,10 +38,12 @@
   (assoc-in db [::root :placeholder-dragging?] dragging?))
 
 (defn render-context
-  "What renderers need: the board's theme and the current user."
+  "What renderers need: the board's theme, the current user and its objects."
   [db board-id]
   {:theme (flow/sub db :theme.state/theme board-id)
-   :user-id (flow/sub db :account.state.user/user-id)})
+   :user-id (flow/sub db :account.state.user/user-id)
+   ;; Connectors re-route against the objects they join.
+   :lookup #(get-in db [:items board-id :woc :items %])})
 
 (defn- positioned? [object]
   (let [{:keys [x y]} (get-in object [:data :rect])]

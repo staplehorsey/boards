@@ -324,7 +324,7 @@
 (defmethod shape-path :flipped-trapezoid [object]
   (turned-polygon object #(trapezoid-points % 108.435)))
 
-(defn- ellipse-point
+(defn ellipse-point
   "A point on the side of the ellipse at `c` with radii `rx` `ry`, with its
   handles running clockwise. Original: esb."
   [side [cx cy] rx ry]
@@ -411,6 +411,30 @@
                  [x (+ y ry)]]
                 false)))
 
+(defmulti outline-path
+  "The closed outline a shape is hit-tested by, when it isn't its path.
+  Original: the render-shape methods' :outline-path.
+  TODO(port): the bracket's (a paper.js union of its band and its text)."
+  (fn [object] (get-in object [:data :shape-type])))
+(defmethod outline-path :default [_] nil)
+
+(defmethod outline-path :cylinder [object]
+  ;; The whole body: the top cap's back half and the bottom cap's front half.
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
+        rx (/ width 2)
+        ry (cylinder-ry {:width width :height height})
+        cx (+ x rx)
+        top [cx (+ y ry)]
+        bottom [cx (- (+ y height) ry)]]
+    (paper/path [(ellipse-point :left top rx ry)
+                 (ellipse-point :top top rx ry)
+                 (ellipse-point :right top rx ry)
+                 (ellipse-point :right bottom rx ry)
+                 (ellipse-point :bottom bottom rx ry)
+                 (ellipse-point :left bottom rx ry)
+                 [x (+ y ry)]]
+                true)))
+
 (def ^:private shape-font-size 18)
 (def ^:private shape-padding 8)
 
@@ -471,6 +495,9 @@
         text-cx (+ (:x box) (/ (:width box) 2))]
     (-> object
         (cond-> brace? (assoc-in [:data :center] {:x cx :y (+ y (/ height 2))}))
+        (as-> o (if-let [outline (outline-path o)]
+                  (assoc-in o [:data :outline-path] outline)
+                  (update o :data dissoc :outline-path)))
         (assoc-in [:data :path] path)
         (assoc-in [:data :text-rect] (assoc box :y top :height text-h))
         (as-> o (if (has-text? o)

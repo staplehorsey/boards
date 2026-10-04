@@ -294,6 +294,8 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Handles: a double click sizes a text, sticky or mind map node to its content again.
 - Shapes: the bar's Change shape picker (the original's 13 plain shapes) changes the shape type; the
   bracket shape and the y/b shortcuts; every shape's placement size; esb's arc constant (0.552284).
+- Connectors: the endpoint menus and every endpoint's geometry (arrows, circles, diamonds, forks, crow's
+  feet with paper.js's arcs and rotation, the zero-* clip masks); bar menus close on the next click.
 - Parity: gensym counters masked in documents; scenario 32 settles between key presses.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and

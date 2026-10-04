@@ -562,18 +562,44 @@
 (def ^:private endpoint-icons
   ;; Original: Nnh.
   {:circle :line-endcap-circle-20 :diamond :line-endcap-diamond-20 :fork :line-endcap-fork-20
-   :one-many :connector-endcap-one-many-20 :one-one :connector-endcap-one-20 :arrow :line-endcap-arrow-20})
+   :one-many :connector-endcap-one-many-20 :one-one :connector-endcap-one-20
+   :zero-many :connector-endcap-zero-many-20 :zero-one :connector-endcap-zero-one-20
+   :arrow :line-endcap-arrow-20})
 
-;; TODO(port): the endpoint style menu (Snh).
+(def ^:private endpoint-names
+  "Original: Rnh."
+  {:one-many "One or many" :one-one "One" :zero-many "Zero or many" :zero-one "Zero or one"
+   :circle "Circle" :diamond "Diamond" :fork "Fork" :arrow "Arrow"})
+
+(defonce ^:private endpoint-tooltip-id (str (gensym "G__")))
+
+(defn- endpoint-menu
+  "The endpoint styles, in the original's order. Original: Snh (in jgf)."
+  [{:keys [active-endpoint bottom-placement? to? change-fn]}]
+  [c/popover {:visible? true :arrow-pos (if bottom-placement? :top :bottom)
+              :class (cx "us-c9dc9209 us-49f0d08a" (if bottom-placement? "us-bc7feefa" "us-edfd5303"))}
+   [:div {:class "us-095ad1d2 us-79e5b02a"}
+    [:div {:class "us-095ad1d2 us-8153fe30 us-2082a8b9" :data-tooltip-id endpoint-tooltip-id}
+     (for [e [:zero-one :one-one :zero-many :one-many :arrow :circle :diamond :fork]
+           :let [selected? (= e active-endpoint)]]
+       ^{:key e}
+       [common.tooltip/tooltip {:tooltip (endpoint-names e) :alignment (if bottom-placement? :bottom :top) :distance 10
+                                :data-tooltip-id endpoint-tooltip-id :arrow-size nil}
+        [c/grid-item {:selected? selected? :size 30 :on-click (fn [ev] (change-fn e) (.stopPropagation ev))}
+         [icon {:icon (endpoint-icons e) :width 24 :height 24
+                :style {:color (if selected? "var(--us-fg-on-color-31249f46)" "var(--us-fg-base-elevated-88b39708)")
+                        :transform (when-not to? "rotate(180deg)")}}]]])]]])
+
 (defn- endpoint-control
-  "Toggles an end's arrowhead. Original: Wnh."
+  "Toggles an end's endpoint; its ⋮ opens the styles. Original: Wnh."
   [ids vk to?]
   (r/with-let [open? (r/atom false) last-style (atom :arrow)]
     (let [k (if to? :to-endpoint :from-endpoint)
           styles (map #(get-in % [:data k]) (<sub ::objects ids vk))
           style (single-value styles)
           _ (when style (reset! last-style style))
-          active? (boolean (some some? styles))]
+          active? (boolean (some some? styles))
+          pos (c/bar-pos)]
       [:div {:class "us-4bff2973"}
        [group
         [button {:on-click #(update-objects! ids :undo/toggle-endpoint assoc-in [:data k] (when-not active? @last-style))
@@ -581,7 +607,10 @@
                  :icon-style (when-not to? {:transform "rotate(180deg)"})
                  :active? active? :first? true
                  :tooltip (if to? "To endpoint" "From endpoint")}]
-        [c/subopts-toggle {:on-click #(do (c/toggle-on-click % open?) (c/prevent-default %))}]]])))
+        [c/subopts-toggle {:on-click #(do (c/toggle-on-click % open?) (c/prevent-default %))}]
+        (when @open?
+          [endpoint-menu {:active-endpoint style :bottom-placement? (< (:y pos) 100) :to? to?
+                          :change-fn #(update-objects! ids :undo/change-endpoint assoc-in [:data k] %)}])]])))
 
 (defn- swap-endpoints!
   "Original: PEg with r6b."
@@ -866,9 +895,9 @@
      [divider]
      [connector-stroke-controls ids vk]
      [divider]
-     [endpoint-control ids vk false]
+     [:f> endpoint-control ids vk false]
      [swap-endpoints-button ids]
-     [endpoint-control ids vk true]
+     [:f> endpoint-control ids vk true]
      [divider]
      [elbow-button ids vk]
      (if id

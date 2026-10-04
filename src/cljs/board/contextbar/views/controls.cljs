@@ -33,17 +33,19 @@
 (defn- stop-all [^js e] (.preventDefault e) (.stopPropagation e))
 
 (defn toggle-on-click
-  "Toggles `open?` on a click, closing it on the next click elsewhere.
-  Original: $W.iQ."
+  "Opens `open?` on a click; the next click anywhere closes it (a click on
+  the toggle itself goes no further, so it doesn't reopen). Original: $W.iQ
+  ($W.hQ)."
   [^js e open?]
   (.stopPropagation e)
-  (if @open?
-    (reset! open? false)
-    (do (reset! open? true)
-        (let [close (fn close [_]
-                      (reset! open? false)
-                      (js/window.removeEventListener "mousedown" close true))]
-          (js/window.addEventListener "mousedown" close true)))))
+  (when-not @open?
+    (let [toggle (.-currentTarget e)
+          close (fn close [^js ev]
+                  (when (and toggle (.contains toggle (.-target ev))) (.stopPropagation ev))
+                  (reset! open? false)
+                  (js/document.removeEventListener "click" close true))]
+      (reset! open? true)
+      (js/setTimeout #(js/document.addEventListener "click" close true)))))
 
 (defn keys-label
   "Keyboard keys as chips. Original: $W.QP (elevated)."
