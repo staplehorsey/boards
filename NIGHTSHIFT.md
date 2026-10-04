@@ -303,7 +303,9 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Mind maps: the vertical layout (fitted exactly: row placement, branch start points, the corner
   rounding's floats), set-layout from the root's bar; text measured in 1/64px steps.
 - Parity: gensym counters masked in documents; scenario 32 settles between key presses.
+- Freehand toolbar: the pen, highlighter, eraser and selector pictures (secondary tools, as in the
+  original), the thin/thick stroke, detect shapes and the used colors; strokes take the active color and deco.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
-left sides and collapsing; frame types; the freehand toolbar.
+left sides and collapsing; frame types; the freehand color picker menu, eraser and lasso.

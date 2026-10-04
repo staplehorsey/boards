@@ -66,13 +66,14 @@
 
 (defn stroke-object-data
   "Data of a new stroke through board `points`."
-  [points kind color theme]
-  (let [segs (segments points)
-        w (stroke-width {:type kind :deco :outline})
+  [points kind color theme & [deco]]
+  (let [deco (or deco :outline)
+        segs (segments points)
+        w (stroke-width {:type kind :deco deco})
         {:keys [x y width height]} (bounds segs)
         tok (token/token-str :freehand-stroke color)]
     {:object-type :freehand
-     :style {:type kind :color color :deco :outline}
+     :style {:type kind :color color :deco deco}
      :rect {:x (- x (/ w 2)) :y (- y (/ w 2)) :width (+ width w) :height (+ height w)}
      :gfx [:path {:d (path-data segs) :fill :none :stroke-linecap :round :stroke-linejoin :round
                   :stroke-width w :data-stroke tok :stroke (token/token->csscol :freehand-stroke color theme :light)}]

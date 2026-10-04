@@ -9,7 +9,9 @@
             [board.connector.state.add]
             [board.flowchart.tools.state]
             [board.frame.section.state]
+            [board.contextbar.views.controls]
             [board.freehand.state]
+            [board.freehand.views.pens]
             [board.icon.state]
             [board.link.state]
             [board.mindmap.state]
@@ -35,11 +37,13 @@
             [common.resize :as resize]
             [common.tooltip :refer [tooltip]]
             [geom.paper :as paper]
+            [items.state.select]
             [red.content-size]
             [reagent.core :as r]
             [red.react]
             [red.color]
             [theme.model]
+            [theme.model.token]
             [theme.state]
             [task.features]
             [uni.core :refer [css cx]]
@@ -606,14 +610,149 @@
       (for [[t info] board.flowchart.tools.state/shape-tools]
         ^{:key t} [shape-picker-item vk (assoc info :shape-type t)])]]))
 
-;; TODO(port): the freehand toolbar (pen, marker, lasso, eraser, colors) and
-;; the wireframe frame picker (Nki).
+;; TODO(port): the wireframe frame picker (Nki).
 
-(defmethod toolbar-content* [:tool :freehand] [_ _ active-tool]
-  ;; Original: vWg (its color row reads the used colors, gathered once).
-  (when (nil? (<sub :board.freehand.state/used-colors (:freehand-type active-tool :freehand/pen)))
-    (flow/dispatch :board.freehand.state/init-used-colors))
-  [:<> [unselect-tool-button] [scroll-column {}]])
+(def ^:private fg-on-color "var(--us-fg-on-color-31249f46)")
+(def ^:private fg-base-elevated "var(--us-fg-base-elevated-88b39708)")
+(def ^:private bg-toolbar-segmented "var(--us-bg-toolbar-segmented-a3d8d296)")
+
+(defn- freehand-tool-card
+  "A freehand tool's picture, which selects it. Original: CWg.
+  TODO(port): the tooltip anchors to the marker beside the picture (RV)."
+  [{:keys [tool class right? shortcut] tip :tooltip} [comp attrs]]
+  (let [active? (<sub :board.tool.state/active-sec-tool-type? tool)]
+    [:div {:class "us-4bff2973 us-095ad1d2 us-1bc3df7c"}
+     [:div {:class (str "us-29a0b051 us-69ddd4de " (if right? "us-99005911" "us-27d1a86b") " us-dfd90de8 us-e2682575")}]
+     [tooltip {:tooltip tip :shortcut shortcut :alignment :right :distance (if active? 10 6)}
+      [comp (merge {:on-click #(flow/dispatch :board.freehand.state/select-freehand-tool tool)
+                    :class (cx (cond active? "us-e875183f us-089367ae us-31dca1a2 us-fc68b5f2 us-011da451"
+                                     right? "us-e875183f us-9bfd8a0a us-089367ae us-27a11077 us-011da451"
+                                     :else (str "us-e875183f us-9bfd8a0a us-089367ae us-99e44686 us-27a11077 "
+                                                "us-048c998c us-011da451"))
+                               class)}
+                   attrs)]]]))
+
+(defn- freehand-tools
+  "The pen, highlighter and eraser. Original: mcn, EWg, GWg, JWg."
+  []
+  [:div {:class (cx (css :width "100%" :margin-left "-5px" :overflow :hidden :display :flex :flex-direction :column
+                         :align-items :flex-end :gap "10px"))}
+   [freehand-tool-card {:tool :freehand/pen :tooltip "Marker" :shortcut [["H"]]} [board.freehand.views.pens/pen]]
+   [freehand-tool-card {:tool :freehand/marker :tooltip "Highlighter" :shortcut [[board.contextbar.views.controls/shift-key "H"]]}
+    [board.freehand.views.pens/marker]]
+   [freehand-tool-card {:tool :freehand/eraser :tooltip "Eraser" :shortcut [["E"]]} [board.freehand.views.pens/eraser]]])
+
+(defn- stroke-icon
+  "A stroke of the pen or marker. Original: yWg."
+  [{:keys [deco type narrow? color]}]
+  [:div {:class (str "us-7c5ecf85 us-f24a24a4 us-095ad1d2 us-53606eab us-18c54492 " (if narrow? "us-e1231642" "us-ff67b874"))}
+   [:svg {:width 20 :height 20 :stroke-width (cond (= type :marker) 12 (= deco :outline) 3 :else 7)
+          :class (when (= type :marker) "us-2b68105a")
+          :style {:stroke (or color fg-on-color)}}
+    [:line {:x1 5 :y1 16 :x2 15 :y2 4}]]])
+
+(defn- stroke-option
+  "Original: OWg (with PWg and QWg)."
+  [{:keys [deco tooltip first? last?]}]
+  (let [active? (= deco (<sub :board.freehand.state/active-deco (<sub :board.tool.state/active-sec-tool-type)))]
+    [board.contextbar.views.controls/button
+     {:tooltip tooltip :raw-contents? true :in-group? true :last? last? :active? active?
+      :omit-group-separator? true
+      :style (merge {:border-top-left-radius (when first? 6) :border-top-right-radius (when first? 6)
+                     :border-bottom-left-radius (when last? 6) :border-bottom-right-radius (when last? 6)}
+                    (when-not active? {:background-color bg-toolbar-segmented}))
+      :tooltip-args {:alignment :right :distance 18}
+      :on-click #(flow/dispatch :board.freehand.state/set-last-deco-choice deco)}
+     [stroke-icon {:deco deco :type :pen :narrow? true :color (if active? fg-on-color fg-base-elevated)}]]))
+
+(defn- stroke-picker
+  "Original: RWg."
+  []
+  [:div {:class "us-095ad1d2 us-18c54492 us-adc3482a us-4c8942f4"}
+   [stroke-option {:deco :outline :tooltip "Thin marker" :first? true}]
+   [stroke-option {:deco :fill :tooltip "Thick marker" :last? true}]])
+
+(defn- detect-shapes-button
+  "Original: SWg."
+  []
+  (let [detect? (<sub :board.freehand.state/detect-shapes?)]
+    [board.contextbar.views.controls/button
+     {:active? detect? :last? true :first? true :in-group? true :omit-group-separator? true
+      :on-click #(flow/dispatch :board.freehand.state/set-detect-shapes (not detect?))
+      :style (cond-> {:margin "5px 0 10px" :width 28} (not detect?) (assoc :background-color bg-toolbar-segmented))
+      :tooltip-args {:alignment :right :distance 18}
+      :tooltip "Detect shapes"}
+     [icon {:icon :shapes-outlined-20 :color (if detect? fg-on-color fg-base-elevated)}]]))
+
+(defn- color-picker-swatches
+  "The palette preview on the color picker button. Original: rWg."
+  []
+  (let [kind (<sub :board.tool.state/active-sec-tool-type)
+        hidden (if (= kind :freehand/marker) #{:white :light-gray :silver} #{})
+        theme (<sub :theme.state/theme (<sub :items.state.select/item-id))]
+    (into [:div {:class "us-e1231642 us-7c5ecf85 us-e2682575 us-095ad1d2 us-8153fe30 us-12a08bb9"}]
+          (for [color board.simple-note.state/colors]
+            [:div {:class "us-61b013f4 us-381f9610 us-92cab5c4 us-5bcc6666"
+                   :style {:background-color (when-not (hidden color)
+                                               (theme.model.token/token->csscol :freehand-stroke color theme :light))}}]))))
+
+(defn- freehand-color-picker
+  "Original: uWg.
+  TODO(port): the color picker menu (:board.freehand.views.color/color-picker)."
+  []
+  [tooltip {:tooltip "Color picker" :alignment :right :distance 12}
+   [:div {:class "us-a1a96f05 us-10d6ac55 us-089367ae us-869514cb us-032998ea us-46d770c6 us-9a3fae09"}
+    [:div {:class "us-4286499f us-44a0e978 us-571392bc us-095ad1d2 us-18c54492 us-53606eab"}
+     [color-picker-swatches]]]])
+
+(defn- freehand-color-swatch
+  "Original: pWg (with M0f)."
+  [{:keys [color theme active-color on-select]}]
+  (let [active? (= color active-color)]
+    [tooltip {:tooltip (:name (theme.model/theme-color (theme.model/resolve-theme theme) color)) :alignment :right :distance 15}
+     [:div {:class "us-095ad1d2 us-089367ae us-53606eab us-46d770c6 us-faac27e1 us-71af4ef3 us-4bff2973 us-bf33847e us-4408b1ee"
+            :on-click #(on-select color)}
+      [:svg {:width 22 :height 22 :class "us-e2682575" :view-box "0 0 22 22"}
+       [:circle {:cx 11 :cy 11 :r 10 :fill (theme.model.token/token->csscol :freehand-stroke color theme :light)
+                 :stroke-width (if active? 2 1)
+                 :style {:stroke (cond active? "currentColor"
+                                       (= color :white) "rgba(0,0,0,.15)"
+                                       :else "var(--us-border-subtle-elevated-93bac843)")}}]]]]))
+
+(defn- freehand-colors
+  "Original: vWg (with qWg)."
+  []
+  (let [kind (<sub :board.tool.state/active-sec-tool-type)
+        used (<sub :board.freehand.state/used-colors kind)
+        theme (<sub :theme.state/theme (<sub :items.state.select/item-id))
+        active (<sub :board.freehand.state/active-color kind)]
+    (when (nil? used) (flow/dispatch :board.freehand.state/init-used-colors))
+    [:<>
+     [freehand-color-picker]
+     (when (seq used)
+       (into [:div {:class "us-4976c5c0 us-5879e383 us-18c54492 us-553c9dd1 us-306df279"}]
+             (for [color used]
+               ^{:key color}
+               [freehand-color-swatch {:color color :theme theme :active-color active
+                                       :on-select #(flow/dispatch :board.freehand.state/set-last-color-choice %)}])))]))
+
+(defmethod toolbar-content* [:tool :freehand] [_ _ _]
+  ;; Original: S5 [:tool :freehand].
+  ;; TODO(port): the toolbar's q, e, s and esc key handlers (f1).
+  (let [kind (<sub :board.tool.state/active-sec-tool-type)
+        drawing? (board.freehand.state/drawing-tools kind)]
+    [:<>
+     [unselect-tool-button]
+     [scroll-column {:class (css :padding "10px 0") :container-style {:width 59}}
+      [freehand-tools]
+      [:div {:class "us-095ad1d2 us-18c54492 us-18434d4a us-4c8942f4"
+             :style {:margin-left -15 :width (toolbar/toolbar-width {})}}
+       [freehand-tool-card {:tool :freehand/lasso :class "us-70256366" :right? true :tooltip "Selector" :shortcut [["S"]]}
+        [icon {:icon :freehand-selection-40 :color fg-base-elevated}]]
+       (when drawing? [divider {:class "us-b9f99021 us-4ccb933c"}])
+       (when drawing? [detect-shapes-button])
+       (when (<sub :board.freehand.state/show-stroke-picker?) [stroke-picker])
+       (when (<sub :board.freehand.state/show-color-picker?) [freehand-colors])]]]))
 
 ;; A frame tool with its frame chosen (the section tool comes with one) shows
 ;; the mode's toolbar; the original reads :board.frame.state/selected-frame
