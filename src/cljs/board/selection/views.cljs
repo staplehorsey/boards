@@ -4,6 +4,7 @@
   board.selection.views (vLg, uLg, BMg, zMg, AMg; main.js:308437-308950) and
   EOf/OOf (main.js:238560-238600)."
   (:require [board.connector.state.move-anchor :as move-anchor]
+            [board.connector.state.move-edge :as move-edge]
             [board.group.object.views :as group-views]
             [board.hover.views :as hover-views]
             [board.input.state]
@@ -85,11 +86,12 @@
   "A handle in the middle of one straight run of an elbow connector.
   Original: zNf.
   TODO(port): dragging it moves the run (hoh), double-click pins it (WGg)."
-  [{:keys [x y]} horizontal? zoom]
+  [{:keys [x y]} horizontal? zoom & [on-mouse-down]]
   (let [w (* zoom (if horizontal? 12 6))
         h (* zoom (if horizontal? 6 12))]
     [:g {:pointer-events :auto :class "us-6fe3ce62 us-bef2df86 us-a8913578 us-e4299483 us-e7fd34f5 us-d4c511e7"
-         :data-wc "connector-edge-handle" :style {:cursor (if horizontal? "ns-resize" "ew-resize")}}
+         :data-wc "connector-edge-handle" :style {:cursor (if horizontal? "ns-resize" "ew-resize")}
+         :on-mouse-down on-mouse-down}
      [:circle {:cx x :cy y :r (* 12 zoom) :class "us-61648c9c us-1b2cd455"}]
      [:rect {:class "edge-handle" :x (- x (/ w 2)) :y (- y (/ h 2)) :width w :height h :rx zoom :ry zoom
              :stroke-width 1.5 :vector-effect :non-scaling-stroke :pointer-events :none}]]))
@@ -98,7 +100,7 @@
   "One handle per straight run of the baseline, when there are several.
   Original: the edge handles of joh (main.js:323760-323830).
   TODO(port): runs under the label get two handles, beside it."
-  [object zoom]
+  [vk object zoom]
   (let [pts (some->> (get-in object [:data :baseline-path]) paper/segments-of
                      (map (fn [seg] (let [[x y] (if (number? (first seg)) seg (first seg))] {:x x :y y}))))
         runs (partition 2 1 pts)]
@@ -106,7 +108,10 @@
       (into [:<>]
             (map-indexed (fn [i [a b]]
                            ^{:key i} [edge-handle {:x (/ (+ (:x a) (:x b)) 2) :y (/ (+ (:y a) (:y b)) 2)}
-                                      (= (:y a) (:y b)) zoom])
+                                      (= (:y a) (:y b)) zoom
+                                      ;; Only the middle of three runs moves yet.
+                                      (when (and (= 3 (count runs)) (= 1 i))
+                                        #(move-edge/start-drag! vk (:item-id object) i %))])
                          runs)))))
 
 (defmethod object-selection* :connector [vk object]
@@ -126,7 +131,7 @@
         [:path {:d d :fill :none :stroke-width 1.5 :stroke "oklch(67% 0.184343 301)"}]
         [:g
          [:path {:d d :fill :none :stroke-width 24 :stroke "rgba(0,0,0,0)"}]
-         (when (= :elbow (get-in object [:data :connector-type])) [edge-handles object zoom])
+         (when (= :elbow (get-in object [:data :connector-type])) [edge-handles vk object zoom])
          [anchor-handle from-pos #(move-anchor/start-drag! vk (:item-id object) :from %) (= :from (:segment anchor))]
          [anchor-handle to-pos #(move-anchor/start-drag! vk (:item-id object) :to %) (= :to (:segment anchor))]]]])))
 

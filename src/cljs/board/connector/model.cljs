@@ -73,7 +73,7 @@
 (defn- ->paper
   "Paper path through `points` with the baseline's corners rounded."
   [points base]
-  (let [cs (corners base)
+  (let [cs (corners points)
         pt (fn [{:keys [x y]}] [x y])]
     (paper/path (concat [(pt (first points))]
                         (mapcat (fn [{:keys [p1 p2 d1 d2 r]}]
@@ -90,7 +90,7 @@
   "SVG path data of the drawn line: starts `start-trim` in and ends
   `end-trim` short."
   [points base start-trim end-trim]
-  (let [cs (vec (corners base))
+  (let [cs (vec (corners points))
         start (move-by (first points) (dir (first points) (second points)) start-trim)
         end (let [n (count points)] (move-by (last points) (dir (nth points (- n 2)) (last points)) (- end-trim)))
         straight (fn [from to]
@@ -306,12 +306,16 @@
         rough (baseline from-pos to-pos (:a from-rel))
         start (exit-point from-pos (second rough) from-rect)
         end (exit-point to-pos (nth rough (- (count rough) 2)) to-rect)
-        base (if (= 4 (count rough))
-               (let [[a b c d] rough]
-                 (if (= (:y a) (:y b))
-                   (let [mx (/ (+ (:x start) (:x end)) 2)] [a (assoc b :x mx) (assoc c :x mx) d])
-                   (let [my (/ (+ (:y start) (:y end)) 2)] [a (assoc b :y my) (assoc c :y my) d])))
-               rough)
+        ;; A middle run dragged into place stays there (a pinned edge, without :c).
+        pin (let [e (second (:edges (:data connector)))] (when (and e (not (:c e))) e))
+        [base pinned?] (if (= 4 (count rough))
+                         (let [[a b c d] rough]
+                           (if (= (:y a) (:y b))
+                             (let [mx (or (:x pin) (/ (+ (:x start) (:x end)) 2))]
+                               [[a (assoc b :x mx) (assoc c :x mx) d] (some? (:x pin))])
+                             (let [my (or (:y pin) (/ (+ (:y start) (:y end)) 2))]
+                               [[a (assoc b :y my) (assoc c :y my) d] (some? (:y pin))])))
+                         [rough false])
         trimmed (trim base from-rect to-rect)
         n (count trimmed)
         color (:color style :silver)
@@ -323,7 +327,7 @@
              :untrimmed-path (->paper base base)
              :path (->paper trimmed base)
              :cont-path (->paper trimmed base)
-             :edges (edges base)
+             :edges (cond-> (edges base) pinned? (update 1 dissoc :c))
              :text-anchor (midpoint trimmed)}
             (ends-and-gfx connector trimmed (line-data trimmed base (end-trim from-endpoint) (end-trim to-endpoint))
                           (dir (first trimmed) (second trimmed))
