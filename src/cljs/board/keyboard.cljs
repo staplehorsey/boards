@@ -10,6 +10,7 @@
             [board.group.state.upd]
             [board.grid.state]
             [board.input.state]
+            [board.object.state.lock]
             [board.object.model :as object-model]
             [board.object.state.create]
             [board.quickadd.state :as quickadd]
@@ -295,6 +296,12 @@
      :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.group.state.upd/group-selected-objects viewport-key))}
     {:shortcut "defmod-shift-g" :title "Ungroup" :when :kb-pred/readwrite
      :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.group.state.upd/ungroup-selected-objects viewport-key))}
+    ;; Original: uSg.
+    {:shortcut "shift-l" :title "Lock" :when :kb-pred/readwrite
+     :handler (fn [{:keys [viewport-key]} _]
+                (when (seq (flow/sub @flow/app-db :board.selection.state/selected-object-ids viewport-key))
+                  (flow/dispatch :board.object.state.lock/lock-unlock-selected-objects viewport-key)
+                  true))}
     {:shortcut "esc" :title "Exit current context" :handler exit-current-context}]
     ;; Original: uTg.
     (zoom-shortcuts))})

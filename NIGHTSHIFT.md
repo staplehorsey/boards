@@ -312,6 +312,9 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Object context menus (one or several selected): copy/cut/delete, Copy as… and Arrange/Align submenus
   (hover-opened, portaled into the menu layer), styles, group/ungroup, lock (a new lock event, and the
   locked object's bar), wrap in section, snap to grid, the board thumbnail.
+- Wrap in section works (a section 24px around the selection, its title edited); shift-L locks and
+  unlocks; picking a toolbar tool renders the toolbar straight away (r/flush), as the original's
+  React state update does, so its mode toolbar unmounts before the pointer moves on.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map

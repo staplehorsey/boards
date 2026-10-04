@@ -169,7 +169,12 @@
                            ;; TODO(port): dragging the tool onto the board (d3f's move/leave/touch
                            ;; handlers, :board.movable.views.add/add-finish).
                            {:on-mouse-down (fn [e] (.preventDefault e) (reset! pressed? true))
-                            :on-mouse-up (fn [] (when @pressed? (on-select-tool false)) (reset! pressed? false))})
+                            ;; The original resets React state here, so the toolbar re-renders
+                            ;; (leaving the mode's toolbar) before the pointer moves on.
+                            :on-mouse-up (fn []
+                                           (when @pressed? (on-select-tool false))
+                                           (reset! pressed? false)
+                                           (r/flush))})
           ;; The copy waits off to the left while the pointer is on the toolbar.
           ;; Until the first render after the pointer arrives it still covers
           ;; the icon, so it takes the press as well.

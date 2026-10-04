@@ -4,6 +4,7 @@
   (:require [board.group.state.upd :as group]
             [board.input.state :as input]
             [board.object.state.upd :as upd]
+            [board.selection.state]
             [board.undo.state :as undo]
             [items.state :as items]
             [uni.flow :as flow]))
@@ -34,3 +35,10 @@
 
 (flow/reg-event ::lock-object-ids lock-object-ids)
 
+(defn lock-unlock-selected-objects
+  "Unlocks the selection if any of it is locked, else locks it. Original: xHg."
+  [db vk]
+  (let [objects (flow/sub db :board.selection.state/selected-objects vk)]
+    (lock-object-ids db vk (map :item-id objects) (not (some #(get-in % [:data :locked]) objects)))))
+
+(flow/reg-event ::lock-unlock-selected-objects lock-unlock-selected-objects)

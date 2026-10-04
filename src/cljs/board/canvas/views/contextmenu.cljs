@@ -5,10 +5,11 @@
   TODO(port): the read-only menus (LIg, NIg), the sequence diagram and
   connector anchor menus (HGg, OIg), copying and cutting (tGg, yGg), copying
   as an image, SVG or link (BGg, AGg, DGg, Amf, UIg), the paste item (TIg),
-  pasting styles (Wlf), opening links and attachments (aIg), wrapping in a
-  section (Gof), snapping to the grid (gHg) and adding comments (J5)."
+  pasting styles (Wlf), opening links and attachments (aIg), snapping to the
+  grid (gHg) and adding comments (J5)."
   (:require [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c]
+            [board.frame.section.state]
             [board.group.state.upd]
             [board.object.state.align]
             [board.object.state.create]
@@ -182,10 +183,11 @@
 
 (defn- section-item
   "Original: HIg."
-  [_vk]
+  [vk]
   [:<>
    [menu-separator]
-   [menu-item {:title "Wrap in section" :icon :section-20 :on-click (fn [] nil)}]])
+   [menu-item {:title "Wrap in section" :icon :section-20
+               :on-click #(flow/dispatch :board.frame.section.state/create-section-from-selection vk)}]])
 
 (defn- snap-item
   "Original: yIg."
