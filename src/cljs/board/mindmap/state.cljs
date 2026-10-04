@@ -2,8 +2,7 @@
   "The mind map tool and adding nodes. Original: GMg (main.js:472718-472750)
   and the node events (add-child-node y0g, add-sibling Bof, the node data
   bof; main.js:270980-271007, 472761-472817).
-  TODO(port): the vertical layout and its orientation keys (shift-alt-v,
-  shift-alt-h), collapsing nodes."
+  TODO(port): collapsing nodes."
   (:require [board.clipboard.state :as clipboard]
             [board.input.state :as input]
             [board.mindmap.layout :as layout]
@@ -15,6 +14,7 @@
             [board.tool.state :as tool]
             [board.undo.state :as undo]
             [board.viewport.state :as viewport]
+            [items.state :as items]
             [red.hooks :as hooks]
             [uni.core.str-index :as str-index]
             [uni.core.vindex :as vindex]
@@ -117,12 +117,16 @@
   children here; the hook below carries it further down)."
   [db board-id node]
   (reduce (fn [db kid]
-            (let [kid' (-> kid
+            (let [root? (zero? (get-in node [:data :level] 0))
+                  layout (:layout (passed-style node))
+                  ;; A branch's side follows the map's layout (e5f).
+                  turn (if (= :vertical layout) {:right :bottom :left :top} {:bottom :right :top :left})
+                  kid' (-> kid
                            (assoc-in [:data :level] (inc (get-in node [:data :level] 0)))
                            ;; A first-level branch keeps its own side and color.
                            (update-in [:data :inherited-style] merge
-                                      (cond-> (passed-style node)
-                                        (zero? (get-in node [:data :level] 0)) (dissoc :side :color))))]
+                                      (cond-> (passed-style node) root? (dissoc :side :color)))
+                           (cond-> root? (update-in [:data :inherited-style :side] #(get turn % %))))]
               (if (= kid kid') db (upd/update-object db kid'))))
           db (children db board-id (:item-id node))))
 
@@ -312,3 +316,14 @@
     db))
 
 (flow/reg-event ::select-parent (fn [db vk id] (select-parent db vk (get-in db [:items (:file-id vk) :woc :items id]))))
+
+(defn set-layout
+  "Sets root `id`'s layout (:horizontal or :vertical); the map lays itself
+  out again as its nodes follow. Original: dof."
+  [db id layout]
+  (if-let [o (items/get-item db id)]
+    (-> (upd/update-object db (assoc-in o [:data :style :layout] layout))
+        (undo/reg-checkpoint))
+    db))
+
+(flow/reg-event ::set-layout set-layout)

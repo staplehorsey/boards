@@ -16,15 +16,14 @@
   (str (if (contains? marks :i) "italic " "") (if (contains? marks :b) "bold " "") font-size "px " font-family))
 
 (defn measure
-  "Width of `text` at `font-size` (with `marks`), rounded up to a 1/16px
-  step (rounding to the nearest step makes \"Child\" at 21px one pixel
-  narrower than the original's)."
+  "Width of `text` at `font-size` (with `marks`) in 1/64px steps, the layout
+  unit of the original's measurements."
   [text font-size & [marks]]
   (if (empty? text)
     0
     (let [^js c @ctx]
       (set! (.-font c) (font-css font-size marks))
-      (/ (js/Math.ceil (* 16 (.-width (.measureText c text)))) 16))))
+      (/ (js/Math.round (* 64 (.-width (.measureText c text)))) 64))))
 
 (defn line-height
   "Line height for `font-size` (18 -> 24, 27 -> 36)."

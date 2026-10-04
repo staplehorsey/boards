@@ -299,8 +299,10 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
   connector tool's icon follows its mode and it shows the Elbow/Straight submenu.
 - Action bar: the zoom menu (show cursors and grid toggles, zoom to content or selection, 50–200% levels),
   and the zoom keys (=, +, -, 0, 1, 2, 3–9).
+- Mind maps: the vertical layout (fitted exactly: row placement, branch start points, the corner
+  rounding's floats), set-layout from the root's bar; text measured in 1/64px steps.
 - Parity: gensym counters masked in documents; scenario 32 settles between key presses.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
-layouts and collapsing; frame types.
+left sides and collapsing; frame types; the freehand toolbar.

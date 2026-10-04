@@ -4,7 +4,9 @@
   from its parent. Runs whenever a node changes. Original: the horizontal
   layout of board.mindmap (Xue/IUc, main.js:240990-241130) and its lines
   and clip paths (dnf, cnf).
-  TODO(port): vertical layouts, left sides and balanced maps, collapsing,
+  The vertical layout turns it, fitted to the original's numbers (place-v,
+  vertical-line).
+  TODO(port): left sides and balanced maps, collapsing,
   straight and elbow lines, the spread of lines from non-root parents with
   several children (only the root's is known), and dragging nodes."
   (:require [account.state.user]
@@ -69,15 +71,71 @@
         extent (reduce max (right r) (map (comp right :container-rect) (vals placed)))]
     (assoc placed id {:rect r :container-rect {:x x :y (- center-y (/ own-h 2)) :width (- extent x) :height own-h}})))
 
+;; ---------------------------------------------------------------------------
+;; The vertical layout: the horizontal one turned, children in a row below
+;; their parent with their tops aligned. Fitted to the original's numbers:
+;; rows start at the floor of their centred position, and a node sits at the
+;; rounded centre of its container.
+
+(defn- bottom [{:keys [y height]}] (+ y height))
+
+(defn- subtree-width [nodes kids id]
+  (let [o (get nodes id)
+        lvl (level o)
+        own (+ (:width (rect o)) (* 2 (vmargin lvl)))
+        ks (get kids id)]
+    (if (seq ks)
+      (max own (+ (reduce + 0 (map #(subtree-width nodes kids %) ks))
+                  (* 2 (max 0 (- (vmargin lvl) (vmargin (inc lvl)))))))
+      own)))
+
+(defn- place-v
+  "Rects and containers for `id`'s subtree, its node at `x`,`y` and its
+  container starting at `cont-x` (nil for the root)."
+  [nodes kids id x y cont-x]
+  (let [o (get nodes id)
+        {:keys [width height]} (rect o)
+        r {:x x :y y :width width :height height}
+        ks (get kids id)
+        ws (map #(subtree-width nodes kids %) ks)
+        total (reduce + 0 ws)
+        start (js/Math.floor (- (+ x (/ width 2)) (/ total 2)))
+        cy' (+ y height gap)
+        placed (second
+                (reduce (fn [[cx acc] [cid cw]]
+                          (let [w (:width (rect (get nodes cid)))
+                                nx (js/Math.round (+ cx (/ (- cw w) 2)))]
+                            [(+ cx cw) (merge acc (place-v nodes kids cid nx cy' cx))]))
+                        [start {}]
+                        (map vector ks ws)))
+        own-w (subtree-width nodes kids id)
+        cx0 (or cont-x (if (seq ks) (min x start) x))
+        cw (if cont-x own-w (- (max (+ x width) (+ start total)) cx0))
+        extent (reduce max (bottom r) (map (comp bottom :container-rect) (vals placed)))]
+    (assoc placed id {:rect r :container-rect {:x cx0 :y y :width cw :height (- extent y)}})))
+
 (defn- rounded-rect-d
-  "The original's rounded rect path string for a clip (QZc)."
+  "The path of `rect` with its corners rounded by `r`, as the original builds
+  it (QZc / DZc): each corner cut back along its edges with cos and sin, so
+  its floats come out the same."
   [{:keys [x y width height]} r]
-  (let [x2 (+ x width) y2 (+ y height) h (/ r 2)]
-    (str "M " (- x2 r) " " y " L " x2 " " (+ y r) " L " x2 " " (- y2 r)
-         " C " x2 " " (- y2 h) "  " (- x2 h) " " y2 "  " (- x2 r) " " y2 " L " (- x2 r) " " y2
-         " L " (+ x r) " " y2 " C " (+ x h) " " y2 "  " x " " (- y2 h) "  " x " " (- y2 r) " L " x " " (- y2 r)
-         " L " x " " (+ y r) " C " x " " (+ y h) "  " (+ x h) " " y "  " (+ x r) " " y " L " (+ x r) " " y
-         " L " (- x2 r) " " y " C " (- x2 h) " " y "  " x2 " " (+ y h) "  " x2 " " (+ y r) " L " x2 " " (+ y r) " z")))
+  (let [pts (cycle [[x y] [(+ x width) y] [(+ x width) (+ y height)] [x (+ y height)]])
+        pt (fn [[px py]] (str px " " py " "))
+        ;; Original: HZa (q moved by d along the direction from o to q).
+        along (fn [[qx qy] [ox oy] d]
+                (let [a (js/Math.atan2 (- qy oy) (- qx ox))]
+                  [(+ qx (* d (js/Math.cos a))) (+ qy (* d (js/Math.sin a)))]))
+        ;; Original: IZa.
+        mid (fn [[ax ay] [bx by]] [(+ bx (* 0.5 (- ax bx))) (+ by (* 0.5 (- ay by)))])]
+    (str (apply str (for [g (range 5)
+                          :let [[m q k] (take 3 (drop g pts))
+                                t (along q m (- r))
+                                k' (along q k (- r))]]
+                      (str (if (zero? g)
+                             (str "M " (pt t))
+                             (str "L " (pt t) "C " (pt (mid t q)) " " (pt (mid q k')) " " (pt k')))
+                           "L " (pt k'))))
+         "z")))
 
 (defn- relative [r {:keys [x y]}] (-> r (update :x - x) (update :y - y)))
 
@@ -86,10 +144,31 @@
     {:x x :y y :width (- (max (right a) (right b)) x)
      :height (- (max (+ (:y a) (:height a)) (+ (:y b) (:height b))) y)}))
 
+(defn- vertical-line
+  "The start, end and path data of a vertical map's branch from parent rect
+  `pr` to child rect `cr`: from the root, from a point on its bottom edge 10px
+  up, mapped from the child's place in the row (`span-w` wide) onto the
+  middle half of the root; from other nodes, from the bottom centre."
+  [root? pr cr span-w]
+  (let [pc (js/Math.floor (+ (:x pr) (/ (:width pr) 2)))
+        ex (js/Math.ceil (+ (:x cr) (/ (:width cr) 2)))
+        ey (:y cr)
+        ;; Relative to the child first, as the original's floats come out.
+        lx' (+ (- pc (:x cr)) (if root? (* (/ (:width pr) 2) (/ (- ex pc) span-w)) 0))
+        ex' (- ex (:x cr))
+        ly' (- (if root? (- (bottom pr) 10) (bottom pr)) (:y cr))
+        dy' (- ey (:y cr) ly')
+        dx (r5 (- ex' lx')) dy (r5 dy')
+        lx (r5 lx') ly (r5 ly')]
+    {:conn {:x (min lx' ex') :y ly' :width (js/Math.abs (- ex' lx')) :height dy'}
+     :d (if root?
+          (str "M" lx "," ly "c0,60 " dx "," (r5 (- dy 60)) " " dx "," dy)
+          (str "M" lx "," ly "v10c0,40 " dx "," (r5 (- dy 60)) " " dx "," (r5 (- dy 20)) "v10"))}))
+
 (defn- branch
   "The connector rect and line element of child `c` (rect `cr`) under parent
-  rect `pr`."
-  [theme c cr parent pr]
+  rect `pr`; `span-w` is the width of the root's row in a vertical map."
+  [theme c cr parent pr vertical? span-w]
   (let [root? (zero? (level parent))
         ey (cy cr)
         ;; Lines from the root fan out: they start up to 12px towards their
@@ -102,15 +181,17 @@
         ex (:x cr)
         dx (r5 (- ex sx)) dy (r5 (- ey sy))
         lx (r5 (- sx ex)) ly (r5 (- sy (:y cr)))
+        v (when vertical? (vertical-line root? pr cr span-w))
         color (or (get-in c [:data :style :color]) (get-in c [:data :inherited-style :color]) :default)
         tok (token/token-str :bg color)
         stroke (token/token->csscol :bg color theme :light)
-        line {:d (if root?
-                   (str "M" lx "," ly "c80,0 " (r5 (- dx 80)) "," dy " " dx "," dy)
-                   (str "M" lx "," ly "h10c40,0 " (r5 (- dx 60)) "," dy " " (r5 (- dx 20)) "," dy "h10"))
+        line {:d (cond
+                   v (:d v)
+                   root? (str "M" lx "," ly "c80,0 " (r5 (- dx 80)) "," dy " " dx "," dy)
+                   :else (str "M" lx "," ly "h10c40,0 " (r5 (- dx 60)) "," dy " " (r5 (- dx 20)) "," dy "h10"))
               :data-stroke tok :fill :none :stroke stroke :stroke-linecap :round :stroke-linejoin :round
               :stroke-width 4}
-        conn {:x lx :y (min ly (r5 (- ey (:y cr)))) :width dx :height (js/Math.abs dy)}]
+        conn (if v (:conn v) {:x lx :y (min ly (r5 (- ey (:y cr)))) :width dx :height (js/Math.abs dy)})]
     {:connector-rect conn
      :line (if root?
              (let [id (or (get-in c [:data :rgfx 1 1 1 1 :id]) (str "mm-clip-" (gensym)))
@@ -139,7 +220,12 @@
           r (rect root)]
       (if-not (and r (number? (:x r)) (contains? nodes (:item-id root)))
         db
-        (let [placed (place nodes kids (:item-id root) (:x r) (cy r))
+        (let [vertical? (= :vertical (or (get-in root [:data :style :layout])
+                                         (get-in root [:data :inherited-style :layout])))
+              placed (if vertical?
+                       (place-v nodes kids (:item-id root) (:x r) (:y r) nil)
+                       (place nodes kids (:item-id root) (:x r) (cy r)))
+              span-w (get-in placed [(:item-id root) :container-rect :width])
               ctx (render-ctx db board-id)
               parent-of #(get nodes (get-in % [:data :parent-object-id]))]
           (reduce
@@ -147,7 +233,7 @@
              (let [o (get nodes id)
                    moved (render/render-object (assoc-in o [:data :rect] pr) ctx)
                    laid (if-let [p (when (pos? (level o)) (parent-of o))]
-                          (let [{:keys [connector-rect line]} (branch (:theme ctx) o pr p (get-in placed [(:item-id p) :rect]))]
+                          (let [{:keys [connector-rect line]} (branch (:theme ctx) o pr p (get-in placed [(:item-id p) :rect]) vertical? span-w)]
                             (-> moved
                                 (assoc-in [:data :connector-rect] connector-rect)
                                 (assoc-in [:data :rgfx 1] line)))

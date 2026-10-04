@@ -599,7 +599,11 @@
         [bg-tok bg] (color-of theme :bg :white)
         text-col (color-of theme :text :white)
         local {:x px :y py :width tw :height th}
-        content-gfx (text-gfx laid-out py font-size (constantly px) text-col)]
+        ;; A vertical map centres its nodes' text.
+        vertical? (= :vertical (or (get-in object [:data :style :layout]) (get-in object [:data :inherited-style :layout])))
+        content-gfx (text-gfx laid-out py font-size
+                              (if vertical? (fn [{:keys [width]}] (/ (- w width) 2)) (constantly px))
+                              text-col)]
     (-> object
         (update-in [:data :content]
                    (fn [content]

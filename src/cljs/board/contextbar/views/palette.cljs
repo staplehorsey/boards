@@ -9,6 +9,7 @@
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.flowchart.tools.state]
+            [board.mindmap.state]
             [board.group.object.state]
             [board.group.state.upd]
             [board.object.state.align]
@@ -705,7 +706,6 @@
       :icon (case deco :outline :line-thin-20 :dashes :line-dashed-20)
       :on-click #(update-objects! ids :undo/set-deco assoc-in [:data :style :deco] deco)})])
 
-;; TODO(port): re-laying out the map's children (dof).
 (defn- mindmap-layout-controls
   "Horizontal / vertical. Original: N0g."
   [ids vk]
@@ -718,7 +718,7 @@
                 [:horizontal :curvy] :obj-mind-map-horz-curvy-20
                 [:vertical :angular] :obj-mind-map-vert-elbow-20
                 [:vertical :curvy] :obj-mind-map-vert-curvy-20)
-        :on-click #(update-objects! ids :undo/set-layout assoc-in [:data :style :layout] layout)})]))
+        :on-click #(doseq [id ids] (flow/dispatch :board.mindmap.state/set-layout id layout))})]))
 
 (defn- mindmap-lines-controls
   "Curvy / angular branches. Original: Q0g."
