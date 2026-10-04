@@ -14,6 +14,7 @@
             [board.group.object.state]
             [board.group.state.upd]
             [board.object.state.align]
+            [board.object.state.lock]
             [board.object.state.rotate]
             [board.input.state]
             [board.object.render :as render]
@@ -336,9 +337,8 @@
   [:div {:class "us-095ad1d2 us-70486abe"}
    [wide-divider]
    [button {:icon :comment-outline-20 :aria-label :comment :tooltip "Add comment"
-            :shortcut [c/mod-key c/shift-key "M"]}]])
+            :shortcut [c/mod-key c/alt-key "M"]}]])
 
-;; TODO(port): the board context menu (Fff, :board.canvas.views.contextmenu/board).
 (defn- overflow-menu
   "Original: aJg / Jff."
   [_vk]
@@ -779,6 +779,23 @@
   (fn [context _ids _vk] context))
 
 (defmethod options* :default [_ _ _] nil)
+
+(defmulti locked-options
+  "Extra controls on a locked object's bar, by type. Original: hdn
+  (board.object.views.lock/locked-options)."
+  (fn [object-type _ids _vk] object-type))
+(defmethod locked-options :default [_ _ _] nil)
+
+(defmethod options* :locked [_ ids vk]
+  ;; Original: f7 :locked (with mmh).
+  (let [types (set (map #(get-in % [:data :object-type]) (<sub :board.selection.state/selected-objects vk)))
+        id (when (= 1 (count ids)) (first ids))]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     [button {:icon :lock-outline-20 :tooltip "Unlock" :active? true :shortcut [c/shift-key "L"]
+              :on-click #(flow/dispatch :board.object.state.lock/lock-object-ids vk ids false)}]
+     (when (= 1 (count types)) [locked-options (first types) ids vk])
+     (when id [comment-buttons id vk])]))
 
 (defmethod options* :multi [_ ids vk]
   [frame {:ids ids :viewport-key vk}

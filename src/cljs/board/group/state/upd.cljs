@@ -48,6 +48,16 @@
 
 (flow/reg-sub ::groupable-selected-objects (fn [db vk] (groupable-selected-objects db vk)))
 
+(flow/reg-sub ::can-group-selected?
+              ;; Original: $Df.
+              (fn [objects _] (boolean (seq objects)))
+              (fn [vk] [::groupable-selected-objects vk]))
+
+(flow/reg-sub ::group-selected?
+              ;; Original: kEf.
+              (fn [objects _] (boolean (some group? objects)))
+              (fn [vk] [:board.selection.state/selected-objects vk]))
+
 (def ^:dynamic ^:private *syncing* false)
 
 (defn- sync-group-rect

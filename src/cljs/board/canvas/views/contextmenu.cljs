@@ -2,17 +2,26 @@
   "The board's context menu. Original: context-menu*
   :board.canvas.views.contextmenu/board (main.js:489067) and its parts (ZIg,
   IIg, SOg, POg, QOg, IOg, zOg; main.js:282345-282420, 307450-307524).
-  TODO(port): the menus for selected objects (LIg, NIg, MIg, KIg, OIg, HGg),
-  copying as an image or SVG (BGg, DGg), the board position link (UIg), the
-  paste item (TIg) and adding comments (J5)."
+  TODO(port): the read-only menus (LIg, NIg), the sequence diagram and
+  connector anchor menus (HGg, OIg), copying and cutting (tGg, yGg), copying
+  as an image, SVG or link (BGg, AGg, DGg, Amf, UIg), the paste item (TIg),
+  pasting styles (Wlf), opening links and attachments (aIg), wrapping in a
+  section (Gof), snapping to the grid (gHg) and adding comments (J5)."
   (:require [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c]
+            [board.group.state.upd]
+            [board.object.state.align]
+            [board.object.state.create]
+            [board.object.state.lock :as lock]
             [board.selection.state]
+            [board.undo.state]
+            [items.state]
+            [items.state.ops]
             [board.state.access]
             [board.viewport.state :as viewport]
             [common.icon :refer [icon]]
             [clojure.string :as str]
-            [common.menu :refer [menu-item menu-separator]]
+            [common.menu :refer [menu-item menu-separator submenu]]
             [items.state.access]
             [red.clipboard :as clipboard]
             [uni.core :refer [css cx]]
@@ -87,7 +96,160 @@
                  :on-click #(flow/dispatch ::viewport/zoom-to-content vk)}]
      [clipboard-notice {:can-paste? can-paste?}]]))
 
+;; ---------------------------------------------------------------------------
+;; Selected objects
+
+(defn- copy-items
+  "Copy, Copy as…, Cut and Delete. Original: ZHg, YHg."
+  [vk]
+  [:<>
+   [menu-item {:title "Copy" :icon :copy-20 :on-click (fn [] nil) :shortcut [c/mod-key "C"]}]
+   [submenu {:title "Copy as…" :icon :copy-as-20 :menu-size :small :menu-layer-id context-menu/layer-id}
+    [menu-item {:title "PNG" :icon :copy-as-image-20 :on-click (fn [] nil) :shortcut [c/mod-key c/shift-key "C"]}]
+    [menu-item {:title "PNG with background" :icon :copy-as-image-20 :on-click (fn [] nil)}]
+    [menu-item {:title "PNG in dark mode" :icon :copy-as-image-20 :on-click (fn [] nil)}]
+    [menu-item {:title "PNG in light mode" :icon :copy-as-image-20 :on-click (fn [] nil)}]
+    [menu-item {:title "SVG" :icon :copy-as-svg-20 :on-click (fn [] nil)}]
+    [menu-item {:title "Link to object" :icon :link-to-object-20 :on-click (fn [] nil)
+                :shortcut [c/mod-key c/alt-key c/shift-key "C"]}]]
+   [menu-item {:title "Cut" :icon :cut-20 :on-click (fn [] nil) :shortcut [c/mod-key "X"]}]
+   [menu-item {:title "Delete" :icon :delete-outline-20 :danger? true :shortcut ["Delete"]
+               :on-click (fn []
+                           (let [ids (<sub :board.selection.state/selected-object-ids vk)]
+                             (flow/dispatch :board.selection.state/delete-selected-objects vk)
+                             (flow/dispatch :board.undo.state/reg-checkpoint :selected-object-ids ids :operation :undo/delete)))}]])
+
+(defn- style-items
+  "Original: dIg."
+  [vk]
+  [:<>
+   [menu-separator]
+   [menu-item {:title "Paste style" :icon :paste-style-20 :disabled? true :on-click (fn [] nil)
+               :shortcut [c/mod-key c/alt-key "V"]}]
+   [menu-item {:title "Save as default style" :icon :bookmark-outline-20
+               :on-click #(flow/dispatch :board.object.state.create/save-default-style-for-selected-objects vk)
+               :shortcut [c/mod-key c/shift-key "D"]}]])
+
+(defn- arrange-menu
+  "Original: iIg."
+  [vk]
+  (let [reorder (fn [direction] #(flow/dispatch :board.selection.state/reorder-selected-objects vk direction))]
+    [submenu {:title "Arrange" :icon :bring-forward-20 :menu-style {:min-width 240} :menu-size :small
+              :menu-layer-id context-menu/layer-id}
+     [menu-item {:title "Bring forward" :icon :bring-forward-20 :on-click (reorder :up) :shortcut [c/mod-key "]"]}]
+     [menu-item {:title "Bring to front" :icon :bring-to-front-two-tone-20 :on-click (reorder :top) :shortcut ["]"]}]
+     [menu-item {:title "Send backward" :icon :send-backward-two-tone-20 :on-click (reorder :down) :shortcut [c/mod-key "["]}]
+     [menu-item {:title "Send to back" :icon :send-to-back-two-tone-20 :on-click (reorder :bottom) :shortcut ["["]}]]))
+
+(def ^:private align-options
+  "Original: tHg :default (ywm)."
+  #{:align-left :align-center :align-right :align-v-top :align-v-center :align-v-bottom :distribute-horiz :distribute-vert})
+
+(defn- align-menu
+  "Aligning an object inside its parent. Original: vIg."
+  [vk object]
+  (let [disabled? #(or (not (align-options %)) (nil? (get-in object [:data :parent-object-id])))
+        item (fn [title icon k shortcut]
+               [menu-item {:title title :icon icon :disabled? (disabled? k) :shortcut [c/alt-key shortcut]
+                           :on-click #(flow/dispatch :board.object.state.align/align-selected-objects vk k)}])]
+    [submenu {:title "Align" :icon :obj-align-left-20 :menu-size :small :menu-layer-id context-menu/layer-id}
+     (item "Align left" :obj-align-left-20 :align-left "A")
+     (item "Center horizontally" :obj-align-center-20 :align-center "H")
+     (item "Align right" :obj-align-right-20 :align-right "D")
+     (item "Align top" :obj-align-top-20 :align-v-top "W")
+     (item "Center vertically" :obj-align-vertical-center-20 :align-v-center "V")
+     (item "Align bottom" :obj-align-bottom-20 :align-v-bottom "S")]))
+
+(defn- group-items
+  "Original: GIg."
+  [vk {:keys [disable-grouping? disable-ungrouping?]}]
+  [:<>
+   [menu-separator]
+   [menu-item {:title "Group" :icon :obj-group-20 :disabled? disable-grouping? :shortcut [c/mod-key "G"]
+               :on-click #(flow/dispatch :board.group.state.upd/group-selected-objects vk)}]
+   [menu-item {:title "Ungroup" :icon :obj-ungroup-20 :disabled? disable-ungrouping? :shortcut [c/shift-key c/mod-key "G"]
+               :on-click #(flow/dispatch :board.group.state.upd/ungroup-selected-objects vk)}]])
+
+(defn- lock-item
+  "Original: wIg."
+  [vk objects]
+  (let [locked? (some #(get-in % [:data :locked]) objects)]
+    [:<>
+     [menu-separator]
+     [menu-item {:title (if locked? "Unlock" "Lock") :icon (if locked? :lock-unlocked-20 :lock-outline-20)
+                 :shortcut [c/shift-key "L"]
+                 :on-click #(flow/dispatch ::lock/lock-object-ids vk (map :item-id objects) (not locked?))}]]))
+
+(defn- section-item
+  "Original: HIg."
+  [_vk]
+  [:<>
+   [menu-separator]
+   [menu-item {:title "Wrap in section" :icon :section-20 :on-click (fn [] nil)}]])
+
+(defn- snap-item
+  "Original: yIg."
+  [_vk]
+  [:<>
+   [menu-separator]
+   [menu-item {:title "Snap to grid" :icon :obj-snap-to-grid-20 :on-click (fn [] nil)}]])
+
+(defn- thumbnail-item
+  "Original: BIg."
+  [vk item-id]
+  (let [board-id (:file-id vk)
+        thumbnail? (= item-id (get-in (<sub :items.state/item board-id) [:data :thumbnail-object-id]))]
+    [:<>
+     [menu-separator]
+     [menu-item {:title (if thumbnail? "Remove from board thumbnail" "Set as board thumbnail")
+                 :icon (if thumbnail? :thumbnail-remove-20 :thumbnail-set-20)
+                 :on-click #(flow/dispatch :items.state.ops/update-item board-id
+                                           (fn [board]
+                                             (-> (if thumbnail?
+                                                   (update board :data dissoc :thumbnail-object-id)
+                                                   (assoc-in board [:data :thumbnail-object-id] item-id))
+                                                 (assoc-in [:data :version-id] (random-uuid)))))}]]))
+
+(defn- object-menu
+  "The menu for one selected object. Original: KIg."
+  [vk {:keys [item-id] :as object} {:keys [left top]}]
+  (let [pos (<sub ::viewport/window->board-pos vk {:x left :y top})]
+    [:<>
+     [copy-items vk]
+     [menu-separator]
+     [menu-item {:title "Add comment" :icon :comment-outline-20 :on-click (fn [] pos nil)
+                 :shortcut [c/mod-key c/alt-key "M"]}]
+     [style-items vk]
+     [menu-separator]
+     [arrange-menu vk]
+     [align-menu vk object]
+     (when (<sub :board.group.state.upd/group-selected? vk)
+       [group-items vk {:disable-grouping? true :disable-ungrouping? false}])
+     (when (lock/lockable? object) [lock-item vk [object]])
+     [section-item vk]
+     [snap-item vk]
+     [thumbnail-item vk item-id]]))
+
+(defn- objects-menu
+  "The menu for several selected objects. Original: MIg.
+  TODO(port): combining as a sequence diagram (JHg)."
+  [vk objects]
+  [:<>
+   [copy-items vk]
+   [style-items vk]
+   [menu-separator]
+   [arrange-menu vk]
+   [group-items vk {:disable-grouping? (not (<sub :board.group.state.upd/can-group-selected? vk))
+                    :disable-ungrouping? (not (<sub :board.group.state.upd/group-selected? vk))}]
+   (when (some lock/lockable? objects) [lock-item vk objects])
+   [section-item vk]
+   [snap-item vk]])
+
 (defmethod context-menu/context-menu* ::board [{:keys [pos props]}]
-  (let [vk (:viewport-key props)]
-    (when (empty? (<sub :board.selection.state/selected-object-ids vk))
-      [board-menu vk pos])))
+  ;; Original: context-menu* ::board (by access and selection size).
+  (let [vk (:viewport-key props)
+        objects (<sub :board.selection.state/selected-objects vk)]
+    (case (count objects)
+      0 [board-menu vk pos]
+      1 [object-menu vk (first objects) pos]
+      [objects-menu vk objects])))

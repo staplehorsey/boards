@@ -309,7 +309,10 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
   the empty board's menu (zoom items, the clipboard access notice).
 - The color palette popover is shared (board.contextbar.views.color); the freehand toolbar's color
   picker opens it as a context menu; popover arrows point any way.
+- Object context menus (one or several selected): copy/cut/delete, Copy as… and Arrange/Align submenus
+  (hover-opened, portaled into the menu layer), styles, group/ungroup, lock (a new lock event, and the
+  locked object's bar), wrap in section, snap to grid, the board thumbnail.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
-left sides and collapsing; frame types; the freehand eraser and lasso; the context menus of selected objects.
+left sides and collapsing; frame types; the freehand eraser and lasso; copy/cut/paste and the other no-op items in the object menus.
