@@ -328,7 +328,8 @@
   "A point on the side of the ellipse at `c` with radii `rx` `ry`, with its
   handles running clockwise. Original: esb."
   [side [cx cy] rx ry]
-  (let [hx (r5 (* rx kappa)) hy (r5 (* ry kappa))]
+  ;; esb's unit circle (Jrb) rounds the constant to six places.
+  (let [hx (r5 (* rx 0.552284)) hy (r5 (* ry 0.552284))]
     (case side
       :right [[(+ cx rx) cy] [0 (- hy)] [0 hy]]
       :bottom [[cx (+ cy ry)] [hx 0] [(- hx) 0]]
@@ -358,6 +359,36 @@
 (defmethod content-padding :left-brace [object] {:right (* 2 (brace-size (get-in object [:data :rect])))})
 (defmethod content-padding :right-brace [object] {:left (* 2 (brace-size (get-in object [:data :rect])))})
 
+(defn- ellipse-point-reversed
+  "`ellipse-point` with its handles running counterclockwise. Original: Prb
+  with :reversed?."
+  [side c rx ry]
+  (let [[p hin hout] (ellipse-point side c rx ry)] [p hout hin]))
+
+(defmethod shape-path :left-brace [object]
+  ;; Down the right edge from the top corner, in to the point at the middle
+  ;; and back out to the bottom corner. Original: jUe.
+  ;; TODO(port): turning by the shape's angle (Tqb).
+  (let [{:keys [x y width height] :as r} (get-in object [:data :rect])
+        b (brace-size r)
+        right (+ x width)
+        t (- right b b)
+        cy (+ y (/ height 2))
+        v [right (+ y b)]
+        r' [right (- (+ y height) b)]
+        yv [t (- cy b)]
+        bv [t (+ cy b)]]
+    (paper/path [(ellipse-point-reversed :top v b b)
+                 (ellipse-point-reversed :left v b b)
+                 (ellipse-point :right yv b b)
+                 (ellipse-point :bottom yv b b)
+                 [t cy]
+                 (ellipse-point :top bv b b)
+                 (ellipse-point :right bv b b)
+                 (ellipse-point-reversed :left r' b b)
+                 (ellipse-point-reversed :bottom r' b b)]
+                false)))
+
 (defmethod shape-path :cylinder [object]
   ;; The outline: the whole top ellipse, the right side, the bottom's front
   ;; half and the left side, left open. Original: the :cylinder render-shape
@@ -377,7 +408,7 @@
                  (ellipse-point :right bottom rx ry)
                  (ellipse-point :bottom bottom rx ry)
                  (ellipse-point :left bottom rx ry)
-                 [[x (+ y ry)]]]
+                 [x (+ y ry)]]
                 false)))
 
 (def ^:private shape-font-size 18)
@@ -388,8 +419,9 @@
   (fn [object] (get-in object [:data :shape-type])))
 
 (defmethod shape-text-box :default [object]
-  (let [{:keys [x width]} (get-in object [:data :rect])]
-    {:x (+ x shape-padding) :width (- width (* 2 shape-padding))}))
+  (let [{:keys [x width]} (get-in object [:data :rect])
+        {:keys [left right] :or {left 0 right 0}} (content-padding object)]
+    {:x (+ x shape-padding left) :width (- width (* 2 shape-padding) left right)}))
 
 (defmethod shape-text-box :diamond [object]
   (let [{:keys [x width]} (get-in object [:data :rect])]
@@ -416,8 +448,8 @@
       (- (+ y (/ (+ height top (- bottom)) 2)) (/ text-h 2)))))
 
 (defmethod render-object :shape [object {:keys [theme]}]
-  ;; TODO(port): the cylinder, star, cloud, braces, trapezoids, divider,
-  ;; annotation and table shapes (their render-shape methods).
+  ;; TODO(port): the star, cloud, divider, annotation and table shapes (their
+  ;; render-shape methods), and the hit-test outline paths (:outline-path).
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :white)
         [fill-tok fill] (color-of theme :fill-outline color)
@@ -432,20 +464,31 @@
         top (shape-text-top object text-h)
         path (shape-path object)
         d (paper/path-data path 5)
-        widest (reduce max 0 (map :width lines))]
+        widest (reduce max 0 (map :width lines))
+        ;; Braces have no fill (jUe's :no-fill?) and keep their center.
+        brace? (#{:left-brace :right-brace} (get-in object [:data :shape-type]))
+        ;; Text centers in its box (off the rect's center when padded).
+        text-cx (+ (:x box) (/ (:width box) 2))]
     (-> object
+        (cond-> brace? (assoc-in [:data :center] {:x cx :y (+ y (/ height 2))}))
         (assoc-in [:data :path] path)
         (assoc-in [:data :text-rect] (assoc box :y top :height text-h))
         (as-> o (if (has-text? o)
-                  (assoc-in o [:data :text-content-rect] {:x (- cx (/ (js/Math.ceil widest) 2)) :y top
+                  (assoc-in o [:data :text-content-rect] {:x (- text-cx (/ (js/Math.ceil widest) 2)) :y top
                                                           :width (js/Math.ceil widest) :height text-h})
                   (update o :data dissoc :text-content-rect)))
         (assoc-in [:data :gfx]
-                  [:g
-                   [:path {:d d :data-fill fill-tok :fill fill}]
-                   [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
-                           :data-stroke stroke-tok :stroke stroke}]
-                   (text-gfx laid-out top shape-font-size (fn [{:keys [width]}] (- cx (/ width 2))) text-col)]))))
+                  (if brace?
+                    (let [[tok col] (color-of theme :bg color)]
+                      [:g
+                       [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
+                               :data-stroke tok :stroke col}]
+                       (text-gfx laid-out top shape-font-size (fn [{:keys [width]}] (- text-cx (/ width 2))) text-col)])
+                    [:g
+                     [:path {:d d :data-fill fill-tok :fill fill}]
+                     [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
+                             :data-stroke stroke-tok :stroke stroke}]
+                     (text-gfx laid-out top shape-font-size (fn [{:keys [width]}] (- cx (/ width 2))) text-col)])))))
 
 ;; ---------------------------------------------------------------------------
 ;; Text

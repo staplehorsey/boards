@@ -271,8 +271,8 @@
      :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.group.state.upd/ungroup-selected-objects viewport-key))}
     {:shortcut "esc" :title "Exit current context" :handler exit-current-context}]})
 
-;; TODO(port): the other shape types (l divider, b brace, y cylinder, e table,
-;; j cloud, v star, a annotation) need their shape tool info (v2f) and paths,
+;; TODO(port): the other shape types (l divider, e table, j cloud, v star,
+;; a annotation) need their shape tool info (v2f) and paths,
 ;; and x the icon picker.
 (defmethod keyboard/mode-shortcuts :kb-mode/flowchart-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
@@ -287,12 +287,16 @@
      :handler [:board.flowchart.tools.state/select-shape-tool :ellipse :visible? true :shortcut "o"]}
     {:shortcut "d" :title "New diamond"
      :handler [:board.flowchart.tools.state/select-shape-tool :diamond :visible? true :shortcut "d"]}
+    {:shortcut "b" :title "New left brace"
+     :handler [:board.flowchart.tools.state/select-shape-tool :left-brace :visible? true :shortcut "b"]}
     {:shortcut "p" :title "New parallelogram"
      :handler [:board.flowchart.tools.state/select-shape-tool :parallelogram :visible? true :shortcut "p"]}
     {:shortcut "g" :title "New triangle"
      :handler [:board.flowchart.tools.state/select-shape-tool :triangle :visible? true :shortcut "g"]}
     {:shortcut "f" :title "New hexagon"
      :handler [:board.flowchart.tools.state/select-shape-tool :hexagon :visible? true :shortcut "f"]}
+    {:shortcut "y" :title "New cylinder"
+     :handler [:board.flowchart.tools.state/select-shape-tool :cylinder :visible? true :shortcut "y"]}
     {:shortcut "m" :title "New mindmap"
      :handler [:board.mindmap.state/select-mindmap-tool :shortcut "m"]}
     {:shortcut "x" :title "Icon tool" :handler [:board.icon.state/select-icon-tool :shortcut "x"]}]})

@@ -353,9 +353,10 @@
                                    (update :height #(js/Math.floor (* c %))))]
     {:x (/ (- size width) 2) :y (/ (- size height) 2) :width width :height height}))
 
-;; Cloud, star and bracket outlines aren't ported (cloud and star points are
-;; random in the original); their icons are the original's drawings.
-;; TODO(port): render them (the :cloud, :star and brace render-shape methods).
+;; Cloud and star outlines aren't ported (their points are random in the
+;; original); their icons, and the bracket's (centred, jUe's :icon?), are the
+;; original's drawings.
+;; TODO(port): render them (the :cloud and :star render-shape methods).
 (def ^:private fixed-icon-paths-24
   "The same at 24px (the bar's shape picker)."
   {:left-brace "M14,4c-1.1,0 -2,0.9 -2,2c0,1.1 0,2.9 0,4c0,1.1 -0.9,2 -2,2c-1.1,0 0,0 0,0c0,0 -1.1,0 0,0c1.1,0 2,0.9 2,2c0,1.1 0,2.9 0,4c0,1.1 0.9,2 2,2"

@@ -48,12 +48,18 @@
   (template-block :shape))
 
 (def ^:private shape-sizes
-  "New shapes' sizes by type. Original: the shape tool info (v2f)."
-  {:ellipse {:width 144 :height 144}
-   :diamond {:width 192 :height 144}
-   :parallelogram {:width 240 :height 96}
+  "New shapes' sizes by type. Original: Tsf (with the shape tool info, v2f)."
+  {:left-brace {:width 240 :height 168}
+   :trapezoid {:width 240 :height 96}
    :triangle {:width 192 :height 144}
-   :hexagon {:width 192 :height 168}})
+   :flipped-parallelogram {:width 240 :height 96}
+   :cloud {:width 240 :height 168}
+   :star {:width 240 :height 168}
+   :parallelogram {:width 240 :height 96}
+   :hexagon {:width 192 :height 168}
+   :diamond {:width 192 :height 144}
+   :cylinder {:width 192 :height 120}
+   :ellipse {:width 144 :height 144}})
 
 (defmethod new-object-data :shape [tool _]
   ;; TODO(port): the rest of the per-shape defaults (v2f), the saved default style.
@@ -62,7 +68,8 @@
    :content (shape-content (or (:shape-type tool) :rect))
    :rect (get shape-sizes (:shape-type tool) {:width 192 :height 96})
    :style (cond-> {:color :white :deco :outline}
-            (= :triangle (:shape-type tool)) (assoc :vertical-align :bottom))
+            (= :triangle (:shape-type tool)) (assoc :vertical-align :bottom)
+            (= :left-brace (:shape-type tool)) (assoc :color :silver))
    :v 91
    :ideal-size (get shape-sizes (:shape-type tool) {:width 192 :height 96})
    :hitboxes nil
