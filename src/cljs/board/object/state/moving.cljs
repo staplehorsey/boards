@@ -29,4 +29,7 @@
   (dissoc db ::moving-object-ids-set))
 
 (flow/reg-event ::set-moving-object-ids set-moving-object-ids)
+;; Objects moved by the keyboard, flagged for a moment after the nudge (the
+;; pointer counts as busy meanwhile).
+(flow/reg-sub ::keyboard-moving? (fn [db _] (boolean (seq (::moving-object-ids-set db)))))
 (flow/reg-event ::unset-moving-object-ids unset-moving-object-ids)

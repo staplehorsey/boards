@@ -74,7 +74,7 @@ Word breaking, hard line breaks, fixed-width text boxes, alignment, font sizes, 
 
 Every shape type besides :rect: paths, rendering, keyboard shortcuts, tool info (v2f) and the picker toolbar and context bar menu.
 
-- [ ] `board/keyboard.cljs:298` the other shape types (l divider, e table, j cloud, v star, a annotation) need their shape tool info (v2f) and paths, and x the icon picker.
+- [ ] `board/keyboard.cljs:302` the other shape types (l divider, e table, j cloud, v star, a annotation) need their shape tool info (v2f) and paths, and x the icon picker.
 - [ ] `board/movable/state/add.cljs:65` the rest of the per-shape defaults (v2f), the saved default style.
 
 <a id="connectors"></a>
@@ -92,8 +92,8 @@ Straight and curved connectors, waypoints, routing, endpoints, labels, edge snap
 - [ ] `board/group/state.cljs:6` hit-testing by outline (the original tests the outlines, ADc, not rects), clip rects (pEc), occluding objects (kEc), and the per-type rules for links, mind maps, notes, tasks and connectors.
 - [ ] `board/hover/views.cljs:6` the connector tool's attach highlights (IMg), comment highlights (JMg), the placeholder's would-be parent (LMg), moving objects' would-be parent (MMg), and hovering inside groups (NMg).
 - [ ] `board/keyboard.cljs:51` object state machines (Rre), the context menu, connector and wireframe secondary tools, text inputs, moving objects, comments and the sidebar come in the original too.
-- [ ] `board/keyboard.cljs:90` moving a selected connector anchor (p0c).
-- [ ] `board/keyboard.cljs:121` deleting a selected connector anchor (S0d).
+- [ ] `board/keyboard.cljs:92` moving a selected connector anchor (p0c).
+- [ ] `board/keyboard.cljs:125` deleting a selected connector anchor (S0d).
 - [ ] `board/movable/views/selection.cljs:315` the connected-object preview on hover (NLg), dragging out a connector instead (aMg, past 5px), and the branch icons when the object already has a connection that way.
 - [ ] `board/object/state/del.cljs:26` group membership (f_c), the children index, frames' children, and syncing connectors' stale ends.
 - [ ] `board/object/state/move.cljs:53` connectors attached to moving objects (c5c), fast/slow movement sprites (f5c), broadcasting.
@@ -153,7 +153,7 @@ System clipboard, paste-as, pasting between boards, alt-drag duplicate, scrollin
 Aspect locking, modifiers, minimum sizes, per-type rules, size label while resizing, autosize on double-click, rotation.
 
 - [ ] `board/canvas/draw.cljs:34` full-rect (board.object.model) grows the rect for rotation/decorations.
-- [ ] `board/contextbar/views.cljs:30` :board.pointer.state.busy/pointer-busy? covers every pointer operation; moving and resizing objects are the ones ported. The text editor's own bar (:editor.contextbar.state/contextbar?, a bar for the editor's text selection) does not exist yet.
+- [ ] `board/contextbar/views.cljs:30` :board.pointer.state.busy/pointer-busy? covers every pointer operation; moving (by pointer or keyboard) and resizing objects are the ones ported. The text editor's own bar (:editor.contextbar.state/contextbar?, a bar for the editor's text selection) does not exist yet.
 - [ ] `board/flowchart/tools/state.cljs:51` the angle a rotatable shape's tool was turned to (C2f reads it for rotatable shapes); tools aren't turned yet.
 - [ ] `board/group/object/views.cljs:15` hidden while resizing too (U9e).
 - [ ] `board/movable/views/add.cljs:110` the resizing-object state (R9e), keeping the tool for repeated placement.
@@ -249,7 +249,7 @@ Freehand toolbar, wireframe pickers, task cards and stacks, notes/view/comment m
 - [ ] `board/freehand/model.cljs:5` pressure, the marker's opacity, closed lasso shapes.
 - [ ] `board/freehand/state.cljs:5` the freehand toolbar (pen, marker, lasso, eraser, colors), the stroke preview while drawing, pressure.
 - [ ] `board/freehand/state.cljs:76` the active color (picker colors, active-color).
-- [ ] `board/keyboard.cljs:156` stacks and tables.
+- [ ] `board/keyboard.cljs:160` stacks and tables.
 - [ ] `board/plan/stack/state.cljs:4` stacks (object type :stack) and placing them.
 - [ ] `board/plan/task/state.cljs:4` task cards (object type :task) and placing them.
 - [ ] `board/toolbar/api.cljs:9` the original also shows the toolbar to commenters and sandbox editors (Zyd, main.js:232350); locally the owner can always edit.

@@ -84,6 +84,8 @@
 ;; (comment badges), c with comment access (comment tool), and the clipboard
 ;; window events (ASg).
 
+(defonce ^:private nudge-timer (atom nil))
+
 (defn- nudge
   "Moves the selection one step, or pans when nothing movable is selected.
   Original: rTg/pTg.
@@ -112,7 +114,9 @@
                                   {:viewport-key vk :delta {axis (* sign step)}} :quiet)
               (flow/dispatch :board.object.state.move/finish-move-objects vk)
               (flow/dispatch :board.undo.state/reg-checkpoint :operation :undo/move :quiet)
-              (js/setTimeout #(flow/dispatch :board.object.state.moving/unset-moving-object-ids ids) 200))
+              ;; One unset for a run of nudges (each restarts the wait).
+              (some-> @nudge-timer js/clearTimeout)
+              (reset! nudge-timer (js/setTimeout #(flow/dispatch :board.object.state.moving/unset-moving-object-ids ids) 200)))
           (flow/dispatch-sync :board.viewport.state/update-offset vk {axis (* sign 10 step) (if (= :x axis) :y :x) 0} :quiet))
         true))))
 
