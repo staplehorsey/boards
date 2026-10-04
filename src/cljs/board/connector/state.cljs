@@ -1,7 +1,10 @@
 (ns board.connector.state
   "The connector tool. Original: COg and the :connector pri-tool (main.js:455964-456000)."
   (:require [board.connector.state.add :as add]
+            [board.object.state.del :as del]
+            [board.object.state.upd :as upd]
             [board.tool.state :as tool]
+            [items.state :as items]
             [reagent.ratom]
             [uni.flow :as flow]))
 
@@ -30,3 +33,25 @@
     (tool/select-pri-tool db :connector)))
 
 (flow/reg-event ::select-connector-tool select-connector-tool)
+
+(defn remove-connector-segment
+  "Removes anchor `segment` (:from, :to or a waypoint's index) of connector
+  `id`; a connector without waypoints goes altogether. Original: S0d."
+  [db id segment]
+  (let [o (items/get-item db id)
+        points (get-in o [:data :points])]
+    (cond
+      (nil? o) db
+      (empty? points) (del/delete-object db o)
+      :else (upd/update-object
+             db (case segment
+                  :from (-> (update o :data dissoc :from-id)
+                            (assoc-in [:data :from-pos] (first points))
+                            (assoc-in [:data :points] (vec (rest points))))
+                  :to (-> (update o :data dissoc :to-id)
+                          (assoc-in [:data :to-pos] (peek (vec points)))
+                          (assoc-in [:data :points] (vec (butlast points))))
+                  (update-in o [:data :points]
+                             (fn [ps] (into (subvec (vec ps) 0 segment) (subvec (vec ps) (inc segment))))))))))
+
+(flow/reg-event ::remove-connector-segment remove-connector-segment)

@@ -122,12 +122,17 @@
         true))))
 
 (defn- delete-selection
-  "Original: oVg.
-  TODO(port): deleting a selected connector anchor (S0d)."
+  "Original: oVg. A selected connector anchor goes on its own (S0d)."
   [{:keys [viewport-key]} _e]
   (let [ids (flow/sub @flow/app-db :board.selection.state/selected-object-ids viewport-key)
-        objects (flow/sub @flow/app-db :board.selection.state/selected-objects viewport-key)]
+        objects (flow/sub @flow/app-db :board.selection.state/selected-objects viewport-key)
+        anchor (flow/sub @flow/app-db :board.selection.state/selected-connector-anchor viewport-key)]
     (cond
+      (and (seq ids) anchor)
+      (do (flow/dispatch :board.selection.state/unselect-connector-anchor viewport-key)
+          (flow/dispatch :board.connector.state/remove-connector-segment (first ids) (:segment anchor))
+          (flow/dispatch :board.undo.state/reg-checkpoint :selected-object-ids ids :operation :undo/delete)
+          true)
       ;; A single mind map node: kb-mode/mindmap's delete (Y0g).
       (and (= 1 (count objects)) (= :mindmap (get-in (first objects) [:data :object-type])))
       (do (flow/dispatch :board.mindmap.views.interactions/delete-node viewport-key (:item-id (first objects)))

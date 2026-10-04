@@ -346,6 +346,9 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Lines from a mind map root now follow the original's mnf: the child's place across the root's whole
   container (clamped to -1..1) sets where curvy lines leave and how far in angular ones start, worked
   out relative to the child so the floats match. Vertical maps take angular lines too.
+- Delete with a connector end selected runs remove-connector-segment (S0d): without waypoints the
+  connector goes. Handle drags end the pointer's auto-pan on release, as the handle machine does.
+  Arrows on a selected end (sliding it along its object) wait on non-centre attach positions.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map

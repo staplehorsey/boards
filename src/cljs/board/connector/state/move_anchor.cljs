@@ -7,6 +7,7 @@
   selecting the anchor (q0c)."
   (:require [app.context-menu.state]
             [board.canvas.pointer.handle]
+            [board.canvas.pointer.views]
             [board.connector.model :as model]
             [board.connector.state.add :as add]
             [board.hover.state :as hover]
@@ -110,5 +111,7 @@
                            (when (zero? (.-button e))
                              (doseq [[t h] @listeners] (.removeEventListener js/window t h))
                              (flow/dispatch-sync :board.canvas.pointer.handle/finish vk handle-id
-                                                 [anchor-finish vk] nil)))})
+                                                 [anchor-finish vk] nil)
+                             ;; The handle machine ends its auto-pan on release (yVc).
+                             (flow/dispatch :board.canvas.pointer.views/stop-auto-pan vk)))})
       (doseq [[t h] @listeners] (.addEventListener js/window t h)))))

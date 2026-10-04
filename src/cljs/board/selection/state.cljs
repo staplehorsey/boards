@@ -208,6 +208,9 @@
       (update-root vk assoc :selected-anchor anchor)))
 
 (flow/reg-event ::select-connector-anchor select-connector-anchor)
+(flow/reg-event ::unselect-connector-anchor
+                ;; Original: r0c.
+                (fn [db vk] (update-root db vk dissoc :selected-anchor)))
 (flow/reg-sub ::selected-connector-anchor (fn [root _] (:selected-anchor root)) (fn [vk] [::root vk]))
 
 (defn reorder-selected-objects

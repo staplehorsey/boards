@@ -5,6 +5,7 @@
   TODO(port): runs other than the middle of a three-run route, auto-pins,
   guides snapping (MGg) beyond the grid, no-snap, the transient render."
   (:require [board.canvas.pointer.handle]
+            [board.canvas.pointer.views]
             [board.connector.model :as model]
             [board.grid.state :as grid]
             [board.input.state]
@@ -68,5 +69,7 @@
                            (when (zero? (.-button e))
                              (doseq [[t h] @listeners] (.removeEventListener js/window t h))
                              (flow/dispatch-sync :board.canvas.pointer.handle/finish vk handle-id
-                                                 [edge-drag-finish vk id] nil)))})
+                                                 [edge-drag-finish vk id] nil)
+                             ;; The handle machine ends its auto-pan on release (yVc).
+                             (flow/dispatch :board.canvas.pointer.views/stop-auto-pan vk)))})
       (doseq [[t h] @listeners] (.addEventListener js/window t h)))))
