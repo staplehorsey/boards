@@ -12,6 +12,8 @@
             [board.selection.views.multiselect :as multiselect]
             [board.state.access]
             [board.tool.state]
+            [board.viewport.state]
+            [geom.paper :as paper]
             [geom.rect :as rect]
             [red.hooks :as hooks]
             [uni.core :refer [css cx]]
@@ -47,6 +49,52 @@
   (fn [_vk object] (get-in object [:data :object-type])))
 
 (defmethod object-selection* :default [vk object] [object-selection object vk])
+
+;; ---------------------------------------------------------------------------
+;; A selected connector: dashed lines from its ends' anchors to where it
+;; leaves their objects, its path, and an anchor handle at each end.
+;; Original: the :connector object-selection* (main.js:495956), ooh/noh/loh.
+;; TODO(port): dragging anchors and segments (xbn), the label's text
+;; selection, locked and read-only connectors (qoh).
+
+(defn- untrimmed
+  "A dashed line from `a` to `b` ({:x :y}). Original: loh."
+  [a b zoom]
+  (let [len (/ (js/Math.hypot (- (:x b) (:x a)) (- (:y b) (:y a))) zoom)]
+    (when (pos? len)
+      (let [n (max 1 (js/Math.round (/ (+ len 5) 9)))
+            dash (/ len (+ n (* 1.25 (- n 1))))]
+        [:g.untrimmed
+         [:path {:d (paper/path-data (paper/path [[(:x a) (:y a)] [(:x b) (:y b)]] false) 5)
+                 :fill :none :stroke-dasharray (str dash "," (* 1.25 dash)) :stroke-width 1.5
+                 :stroke "var(--us-selection-rect-875f4407)"}]]))))
+
+(defn- anchor-handle
+  "Original: the connector's anchor handle (rMg)."
+  [{:keys [x y]}]
+  [:g {:class "us-0133cae6 us-71f2c6f5 us-830c48f3" :style {:transform "scale(1)"}}
+   [:g {:class "us-9750bd04 us-61648c9c us-1b2cd455" :data-wc "connector-anchor-handle"}
+    [:circle {:cx x :cy y :r 12}]]
+   [:circle {:class "us-504e8cd5 us-361ddafe us-8b0761e5 us-41b3b48d" :cx x :cy y :r 4 :stroke-width 1.5}]])
+
+(defmethod object-selection* :connector [vk object]
+  (let [{:keys [from-pos to-pos path]} (:data object)
+        segs (some-> path paper/segments-of)
+        pt (fn [seg] (let [[x y] (if (number? (first seg)) seg (first seg))] {:x x :y y}))
+        start (some-> (first segs) pt)
+        end (some-> (last segs) pt)
+        zoom (<sub :board.viewport.state/zoom vk)
+        d (when path (paper/path-data path 5))]
+    (when (and start end from-pos to-pos)
+      [:<>
+       [untrimmed from-pos start zoom]
+       [untrimmed to-pos end zoom]
+       [:g
+        [:path {:d d :fill :none :stroke-width 1.5 :stroke "oklch(67% 0.184343 301)"}]
+        [:g
+         [:path {:d d :fill :none :stroke-width 24 :stroke "rgba(0,0,0,0)"}]
+         [anchor-handle from-pos]
+         [anchor-handle to-pos]]]])))
 
 (defn- member-outline
   "The outline of one of several selected objects. Original: BOf."
