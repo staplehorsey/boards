@@ -6,6 +6,7 @@
   (eeh/neh, main.js:459168-459200) and their defaults $Of/aPf
   (main.js:238690-238716)."
   (:require [board.canvas.draw :as draw]
+            [board.group.state :as group]
             [board.canvas.state :as canvas]
             [board.input.state :as input]
             [board.selection.state :as selection]
@@ -39,15 +40,22 @@
        (draw/supports-rtf? object)))
 
 (defn default-mouse-down
-  "Original: $Of.
-  TODO(port): right-click selects via groups (hEc/jEc)."
+  "Original: $Of."
   [vk object ^js e pos]
   (when-not (= 1 (.-button e))
     (flow/dispatch ::canvas/save-mouse-down-context {:item-id (:item-id object) :pos pos})
     (when-not (.isPropagationStopped e)
       (let [db @flow/app-db]
         (when (and (= 2 (.-button e)) (not (flow/sub db ::selection/selected-object-id? vk (:item-id object))))
-          (flow/dispatch ::selection/select-object vk object))
+          ;; Inside a selected group or frame the selection stays; else its
+          ;; nearest group is selected, or the object (hEc, jEc).
+          (let [items (get-in db [:items (:file-id vk) :woc :items])
+                selected (flow/sub db ::selection/selected-object-ids vk)
+                ancestors (take-while some? (rest (iterate #(get items (get-in % [:data :parent-object-id])) object)))
+                in-selected? (some #(and (#{:group :frame} (get-in % [:data :object-type])) (selected (:item-id %))) ancestors)]
+            (when-not in-selected?
+              (flow/dispatch ::selection/select-object vk
+                             (or (get items (group/nearest-group-id items object)) object)))))
         (if-not (flow/sub db :board.state.access/readwrite? vk)
           (when (left-button? e)
             (flow/dispatch ::selection/select-object vk object :multiselect? (.-shiftKey e) :direct? false)

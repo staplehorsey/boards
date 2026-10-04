@@ -315,6 +315,8 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Wrap in section works (a section 24px around the selection, its title edited); shift-L locks and
   unlocks; picking a toolbar tool renders the toolbar straight away (r/flush), as the original's
   React state update does, so its mode toolbar unmounts before the pointer moves on.
+- Escape closes an open context menu (ahead of the board's shortcuts); a right click on an object in
+  a group selects the group unless a selected group or frame holds it (hEc, jEc).
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map

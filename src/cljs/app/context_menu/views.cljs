@@ -30,15 +30,24 @@
 (defn- hide! [uuid] (flow/dispatch :app.context-menu.state/hide-menu uuid))
 
 (defn- close-on-outside-press
-  "Calls `on-close` on a press outside the element in `el-` while mounted.
-  Original: JEd."
+  "Calls `on-close` on a press outside the element `el-id` while mounted,
+  and on Escape before other shortcuts see it. Original: JEd, and the esc
+  binding of the global shortcuts (Qie)."
   [{:keys [el-id on-close]} & children]
   (r/with-let [listener (fn [^js e]
                           (when (and on-close (not (some-> (js/document.getElementById el-id) (.contains (.-target e)))))
                             (on-close e)))
-               _ (.addEventListener js/window "mousedown" listener true)]
+               on-key (fn [^js e]
+                        (when (and on-close (= "Escape" (.-key e)))
+                          (.preventDefault e)
+                          (.stopImmediatePropagation e)
+                          (on-close e)))
+               _ (.addEventListener js/window "mousedown" listener true)
+               _ (.addEventListener js/window "keydown" on-key true)]
     (into [:<>] children)
-    (finally (.removeEventListener js/window "mousedown" listener true))))
+    (finally
+      (.removeEventListener js/window "mousedown" listener true)
+      (.removeEventListener js/window "keydown" on-key true))))
 
 (defn- clamp-into
   "`r` moved inside `bounds` (pinned to its far side when wider).
