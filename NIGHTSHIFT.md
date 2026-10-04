@@ -329,6 +329,9 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
   router honours. Corner radii are clamped by the drawn (trimmed) runs, as in the original.
 - Snap to grid (menu): positions round to the grid, resizable sizes grow to it, children follow, attached
   connectors re-route (connectors' own ends and strokes aside).
+- Palettes leave disabled colors as empty slots (white for mind maps, notes and stacks; the marker's
+  palest three). A mind map node with children puts its add-child button past the collapse button;
+  vertical maps get the add-before button and vertical icons.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map

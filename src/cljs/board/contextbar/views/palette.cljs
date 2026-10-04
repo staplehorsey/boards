@@ -312,6 +312,8 @@
                      :class "us-63afd5f5 us-e8150d53"
                      :style (if below? {:top "43px"} {:bottom "43px"})
                      :theme theme :colors colors :active-color active :fill-fn fill-fn :can-add? true
+                     :disabled-colors (let [o (first (<sub ::objects ids vk))]
+                                        (filter #(color/disabled-color? o %) colors))
                      :on-change (fn [color]
                                   (update-objects! ids :undo/set-color set-color color false)
                                   (when on-change (on-change color)))}]]))
@@ -956,7 +958,6 @@
      [wide-divider]
      (when roots? [:<> [mindmap-layout-controls ids vk] [divider] [mindmap-lines-controls ids vk] [divider]])
      (when branch-ids [:<> [mindmap-branch-controls branch-ids vk] [divider]
-                       ;; TODO(port): the branch palette (q$ for mind maps).
                        [color-picker branch-ids vk {:colors board.simple-note.state/colors
                                                     :value-fn #(mindmap-style % :color)}] [divider]])
      [add-icon-button ids]

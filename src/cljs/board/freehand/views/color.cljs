@@ -18,5 +18,7 @@
                     :theme (theme.model/resolve-theme theme)
                     :colors (<sub :board.freehand.state/available-colors kind)
                     :active-color (<sub :board.freehand.state/active-color kind)
+                    ;; Original: sPg (the marker leaves out the palest colors).
+                    :disabled-colors (when (= kind :freehand/marker) #{:white :light-gray :silver})
                     :fill-fn #(token/token->csscol :freehand-stroke %2 theme :light)
                     :on-change #(flow/dispatch :board.freehand.state/set-last-color-choice %)}]))

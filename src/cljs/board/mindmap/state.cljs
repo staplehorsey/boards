@@ -38,6 +38,13 @@
                 (= :mindmap (get-in % [:data :object-type])))
           (vals (get-in db [:items board-id :woc :items]))))
 
+(flow/reg-sub ::has-collapse-button?
+              ;; Original: Hnf (Gnf): a non-root, uncollapsed node with children.
+              (fn [db object]
+                (let [{:keys [is-root? style]} (:data object)]
+                  (boolean (and (not is-root?) (not (:collapsed? style))
+                                (seq (children db (:parent-id object) (:item-id object))))))))
+
 (defn- next-color
   "Original: d5f."
   [siblings]

@@ -369,9 +369,12 @@
     (fn [object vk kind side]
       (let [zoom (<sub ::viewport/zoom vk)
             r (object-rect object)
-            ;; Around the node, 20px out to the sides and 17 up and down (n0g).
-            g {:x (- (:x r) (* zoom 20)) :y (- (:y r) (* zoom 17))
-               :width (+ (:width r) (* zoom 40)) :height (+ (:height r) (* zoom 34))}
+            ;; Around the node, 20px out to the sides and 17 up and down, or past
+            ;; the collapse button for a node with children (n0g).
+            [gx gy] (if (and (= :child kind) (<sub :board.mindmap.state/has-collapse-button? object))
+                      (let [b (+ 40 (* zoom 12))] [b b])
+                      [(* zoom 20) (* zoom 17)])
+            g {:x (- (:x r) gx) :y (- (:y r) gy) :width (+ (:width r) (* 2 gx)) :height (+ (:height r) (* 2 gy))}
             center (case side :right (point-at g :right :center) :left (point-at g :left :center)
                          :top (point-at g :center :top) :bottom (point-at g :center :bottom))
             [sx sy] (cond-> (case (get-in object [:data :inherited-style :side]) :left [-1 1] :top [1 -1] [1 1])
@@ -379,24 +382,33 @@
                       (= :top side) (assoc 1 -1))]
         [overlay-button {:viewport-key vk
                          :center center
-                         :icon (if (= :child kind) :quickadd-mindmap-child-horiz-20 :quickadd-mindmap-sibling-horiz-curvy-20)
+                         :icon (let [{:keys [layout lines]} (get-in object [:data :inherited-style])
+                                     v? (= :vertical layout)]
+                                 (if (= :child kind)
+                                   (if v? :quickadd-mindmap-child-vert-20 :quickadd-mindmap-child-horiz-20)
+                                   (keyword (str "quickadd-mindmap-sibling-" (if v? "vert" "horiz") "-"
+                                                 (if (= :angular lines) "angular" "curvy") "-20"))))
                          :button-hover?- hover?
                          :transform (str "scale(" sx " " sy ") translate(" (if (neg? sx) -20 0) " " (if (neg? sy) -20 0) ")")
                          :on-mouse-down (fn [^js e] (.preventDefault e) (.stopPropagation e))
                          :on-click (fn []
-                                     (if (= :child kind)
-                                       (flow/dispatch :board.mindmap.state/add-child-node vk (:item-id object)
-                                                      :data {:inherited-style {:side side}})
-                                       (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :after)))}]))))
+                                     (case kind
+                                       :child (flow/dispatch :board.mindmap.state/add-child-node vk (:item-id object)
+                                                             :data {:inherited-style {:side side}})
+                                       :sibling-after (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :after)
+                                       :sibling-before (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :before)))}]))))
 
 (defn- mindmap-quickadd
   "A node's add-child and add-sibling buttons. Original: A0g / q0g.
-  TODO(port): collapsed nodes, vertical and angular maps, both sides of a root."
+  TODO(port): collapsed nodes, both sides of a root (left and top)."
   [object vk]
   (let [side (get-in object [:data :inherited-style :side])
-        buttons (if (zero? (get-in object [:data :level] 0))
-                  [[:child :right]]
-                  [[:child (or side :right)] [:sibling-after (if (#{:top :bottom} side) :right :bottom)]])]
+        vertical? (= :vertical (get-in object [:data :inherited-style :layout]))
+        after (if (#{:top :bottom} side) :right :bottom)
+        buttons (cond
+                  (zero? (get-in object [:data :level] 0)) [[:child (if vertical? :bottom :right)]]
+                  vertical? [[:child (or side :bottom)] [:sibling-after after] [:sibling-before ({:right :left :bottom :top} after)]]
+                  :else [[:child (or side :right)] [:sibling-after after]])]
     [:g
      (for [[kind s] buttons]
        ^{:key s} [mindmap-quickadd-button object vk kind s])]))
