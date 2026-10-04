@@ -6,6 +6,7 @@
   main.js:286145-286400, 479627-479800)."
   (:require [app.keyboard.state]
             [board.connector.state]
+            [board.connector.state.add]
             [board.flowchart.tools.state]
             [board.frame.section.state]
             [board.freehand.state]
@@ -36,6 +37,7 @@
             [geom.paper :as paper]
             [red.content-size]
             [reagent.core :as r]
+            [red.react]
             [red.color]
             [theme.model]
             [theme.state]
@@ -632,6 +634,47 @@
   "Extra views next to the toolbar for a tool type. Original: toolbar-views* (lOg)."
   (fn [_vk _toolbar-mode active-tool] (:type active-tool)))
 (defmethod toolbar-views* :default [_ _ _] nil)
+
+(defn- submenu-pos
+  "Beside the connector button. Original: tOg."
+  []
+  (when-let [el (js/document.getElementById "connector-toolbar-button")]
+    (let [r (.getBoundingClientRect el)]
+      {:left (+ (.-x r) (.-width r) (/ (- 44 (.-width r)) 2))
+       :top (- (+ (.-y r) (/ (.-height r) 2)) 29)})))
+
+(defn- connector-submenu-item
+  "Original: xOg."
+  [{:keys [active? tooltip on-click icon-name]}]
+  [common.tooltip/tooltip {:tooltip tooltip :alignment :right :distance 20}
+   [:div {:class "us-e1231642 us-0ac7f555 us-089367ae us-4bff2973 us-571392bc us-032998ea us-f24a24a4 us-095ad1d2 us-18c54492 us-53606eab"
+          :style (cond-> {:color (if active? "var(--us-fg-on-color-31249f46)" "var(--us-fg-base-elevated-88b39708)")
+                          "-webkit-tap-highlight-color" "rgba(0,0,0,0)"
+                          :border (str "1px solid " (if active? "var(--us-border-subtle-elevated-93bac843)" "rgba(0,0,0,0)"))}
+                   active? (assoc :background-color "oklch(0.54 0.25 301)"))
+          :on-click on-click}
+    [icon {:icon icon-name}]]])
+
+(defn- connector-submenu*
+  "Elbow or straight lines, beside the connector button while its tool is
+  active. Original: BOg."
+  []
+  (let [[pos set-pos] (red.react/use-state nil)
+        mode (<sub :board.connector.state.add/user-connector-mode)]
+    (red.react/use-effect (fn [] (set-pos (submenu-pos)) nil) #js [])
+    (let [{:keys [top left] :or {top 0 left 0}} pos]
+      [:div {:id "connector-submenu" :role "menu"
+             :class "us-b714648c us-cb9d2777 us-795f0aa8 us-293fc5de us-af9ddb49 us-6dcb5fee us-cdb74718 us-caf918ee us-1cc00333 us-14d2eb58 us-095ad1d2 us-4c8942f4 us-18c54492 us-c54f19f1"
+             :style {"--shortcut-bg-color" "var(--us-bg-shortcut-elevated-d8f0b109)"
+                     "--shortcut-color" "var(--us-fg-base-elevated-88b39708)"
+                     :top top :left left}}
+       (for [{:keys [k icon-name title]} [{:k :elbow :icon-name :connector-elbow-16 :title "Elbow"}
+                                          {:k :straight :icon-name :connector-straight-16 :title "Straight"}]]
+         ^{:key k}
+         [connector-submenu-item {:active? (= mode k) :tooltip title :icon-name icon-name
+                                  :on-click #(flow/dispatch :board.connector.state.add/set-user-connector-mode k)}])])))
+
+(defmethod toolbar-views* :connector [_ _ _] [:f> connector-submenu*])
 
 (defn- panel
   "Original: iOg."
