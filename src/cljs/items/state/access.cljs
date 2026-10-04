@@ -26,3 +26,5 @@
 
 ;; TODO(port): :can-change-icon? depends on the item type (Phc, main.js:206857).
 (flow/reg-sub ::can-edit-icon? identity (fn [item-id] [::can-rename? item-id]))
+
+(flow/reg-sub ::can-move-from? readwrite? (fn [item-id] [:items.state/item item-id]))
