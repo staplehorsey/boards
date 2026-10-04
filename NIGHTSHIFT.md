@@ -343,7 +343,10 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Vertical maps grow above the root too (its top add-child button): rows line up on their bottoms and
   lines leave the top edge; each side's lines spread over that side's own row. New nodes inherit the
   parent's own style as well (a root's layout set from the bar).
+- Lines from a mind map root now follow the original's mnf: the child's place across the root's whole
+  container (clamped to -1..1) sets where curvy lines leave and how far in angular ones start, worked
+  out relative to the child so the floats match. Vertical maps take angular lines too.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
-angular lines on vertical maps; frame types; the freehand eraser and lasso; copy/cut/paste and the other no-op items in the object menus.
+node dragging; frame types; the freehand eraser and lasso; copy/cut/paste and the other no-op items in the object menus.

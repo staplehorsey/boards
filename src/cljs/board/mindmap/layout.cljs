@@ -4,16 +4,14 @@
   from its parent. Runs whenever a node changes. Original: the horizontal
   layout of board.mindmap (Xue/IUc, main.js:240990-241130) and its lines
   and clip paths (dnf, cnf).
-  The vertical layout turns it, fitted to the original's numbers (place-v,
-  vertical-line).
+  The vertical layout turns it, fitted to the original's numbers (place-v).
   A collapsed node hides its subtree and shows how many nodes it holds in a
   badge beside it (Jnf; the badge from cnf).
-  Angular (elbow) lines are fitted to the original's numbers on horizontal maps.
+  Lines from the root follow the original's mnf; angular (elbow) lines turn once.
   Branches on a root's left side mirror those on its right.
   Vertical maps grow below the root and above it, mirrored.
-  TODO(port): angular lines on vertical maps,
-  the spread of lines from non-root parents with several children (only the
-  root's is known), and dragging nodes."
+  Lines from other nodes all leave the middle of the parent's edge (lnf).
+  TODO(port): dragging nodes."
   (:require [account.state.user]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
@@ -212,85 +210,80 @@
     {:x x :y y :width (- (max (right a) (right b)) x)
      :height (- (max (+ (:y a) (:height a)) (+ (:y b) (:height b))) y)}))
 
-(defn- vertical-line
-  "The start, end and path data of a vertical map's branch from parent rect
-  `pr` to child rect `cr`: from the root, from a point on its bottom (or top)
-  edge 10px in, mapped from the child's place in the row (`span-w` wide) onto
-  the middle half of the root; from other nodes, from the bottom (or top)
-  centre. `s` is -1 for a branch growing upwards."
-  [root? pr cr span-w s]
-  (let [pc (js/Math.floor (+ (:x pr) (/ (:width pr) 2)))
-        ex (js/Math.ceil (+ (:x cr) (/ (:width cr) 2)))
-        ey (if (neg? s) (bottom cr) (:y cr))
-        edge (if (neg? s) (:y pr) (bottom pr))
-        ;; Relative to the child first, as the original's floats come out.
-        lx' (+ (- pc (:x cr)) (if root? (* (/ (:width pr) 2) (/ (- ex pc) span-w)) 0))
-        ex' (- ex (:x cr))
-        ly' (- (if root? (- edge (* s 10)) edge) (:y cr))
-        ey' (- ey (:y cr))
-        dy' (- ey' ly')
-        dx (r5 (- ex' lx')) dy (r5 dy')
-        lx (r5 lx') ly (r5 ly')]
-    {:conn {:x (min lx' ex') :y (min ly' ey') :width (js/Math.abs (- ex' lx')) :height (js/Math.abs dy')}
-     :d (if root?
-          (str "M" lx "," ly "c0," (* s 60) " " dx "," (r5 (- dy (* s 60))) " " dx "," dy)
-          (str "M" lx "," ly "v" (* s 10) "c0," (* s 40) " " dx "," (r5 (- dy (* s 60))) " " dx ","
-               (r5 (- dy (* s 20))) "v" (* s 10)))}))
-
 (defn- branch-color [o]
   (or (get-in o [:data :style :color]) (get-in o [:data :inherited-style :color]) :default))
 
 (defn- branch
   "The connector rect and line element of child `c` (rect `cr`) under parent
-  rect `pr`; `span` is the root's container width (vertical) or height."
-  [theme c cr parent pr vertical? span]
+  rect `pr`; `span` is the root's container width (vertical) or height.
+  Original: mnf for lines from the root, lnf for the others."
+  [theme c cr0 parent pr0 vertical? span]
   (let [root? (zero? (level parent))
-        ey (cy cr)
-        ;; Lines from the root fan out: the child's place in the root's
-        ;; column (`span` tall) maps onto the middle half of the root's
-        ;; height, and they start a little further in the further they are
-        ;; from the middle. Fitted to the original's numbers.
-        ;; Angular lines all leave the root from its middle, further in the
-        ;; further the child is from it.
-        angular? (and (not vertical?)
-                      (= :angular (or (get-in c [:data :style :lines]) (get-in c [:data :inherited-style :lines]))))
-        ;; A branch on the left mirrors one on the right (`s` -1).
-        s (if (and (not vertical?) (left? c)) -1 1)
-        edge (if (neg? s) (:x pr) (right pr))
-        spread (if (and root? (not angular?)) (* (/ (:height pr) 2) (/ (- ey (cy pr)) span)) 0)
-        sx (cond
-             (not root?) edge
-             angular? (- edge (* s (+ 4 (* (js/Math.abs (- ey (cy pr))) (/ 17 60)))))
-             :else (- edge (* s (+ root-inset (* (js/Math.abs spread) (/ 13 60))))))
-        sy (+ (cy pr) spread)
-        ex (if (neg? s) (right cr) (:x cr))
-        dx (r5 (- ex sx)) dy (r5 (- ey sy))
-        lx (r5 (- sx (:x cr))) ly (r5 (- sy (:y cr)))
-        v (when vertical? (vertical-line root? pr cr span (if (top? c) -1 1)))
+        ;; Worked out relative to the child, as the original's floats come out.
+        pr (relative pr0 cr0)
+        cr (assoc cr0 :x 0 :y 0)
+        angular? (= :angular (or (get-in c [:data :style :lines]) (get-in c [:data :inherited-style :lines])))
+        ;; A branch on the left or top mirrors one on the right or bottom.
+        s (if (if vertical? (top? c) (left? c)) -1 1)
+        ;; Where the child sits across the root's container, from -1 to 1.
+        offset (if vertical?
+                 (- (js/Math.ceil (+ (:x cr) (/ (:width cr) 2))) (js/Math.floor (+ (:x pr) (/ (:width pr) 2))))
+                 (- (cy cr) (cy pr)))
+        b (max -1 (min 1 (* 2 (/ offset span))))
+        ;; The start, in the parent's edge: lines from the root leave it from
+        ;; a rect inset 4 (angular) or 40 / 10 (curvy) along the branch's axis,
+        ;; angular ones further in the further the child is from its middle,
+        ;; curvy ones spread across it.
+        inset (if angular? 4 (if vertical? 10 root-inset))
+        [sx sy] (if vertical?
+                  (let [pc (js/Math.floor (+ (:x pr) (/ (:width pr) 2)))
+                        h (- (:height pr) (* 2 inset))
+                        edge (if (neg? s) (+ (:y pr) inset) (+ (+ (:y pr) inset) h))]
+                    (cond
+                      (not root?) [pc (if (neg? s) (:y pr) (bottom pr))]
+                      angular? [pc (- edge (* s (* (* (js/Math.abs b) 0.4) h)))]
+                      :else [(+ pc (* (* b 0.25) (:width pr))) edge]))
+                  (let [w (- (:width pr) (* 2 inset))
+                        edge (if (neg? s) (+ (:x pr) inset) (+ (+ (:x pr) inset) w))]
+                    (cond
+                      (not root?) [(if (neg? s) (:x pr) (right pr)) (cy pr)]
+                      angular? [(- edge (* s (* (* (js/Math.abs b) 0.3) w))) (cy pr)]
+                      :else [(- edge (* s (* (* (js/Math.abs b) 0.3) w))) (+ (cy pr) (* (* b 0.25) (:height pr)))])))
+        ;; The end, on the child's near edge.
+        [ex ey] (if vertical?
+                  [(js/Math.ceil (+ (:x cr) (/ (:width cr) 2))) (if (neg? s) (bottom cr) (:y cr))]
+                  [(if (neg? s) (right cr) (:x cr)) (cy cr)])
+        lx' sx ly' sy
+        ex' ex ey' ey
+        dx (r5 (- ex' lx')) dy (r5 (- ey' ly'))
+        lx (r5 lx') ly (r5 ly')
         color (branch-color c)
         tok (token/token-str :bg color)
         stroke (token/token->csscol :bg color theme :light)
         line {:d (cond
-                   v (:d v)
+                   (and angular? root? vertical?) (str "M" lx "," ly "h" dx "v" dy)
                    (and angular? root?) (str "M" lx "," ly "v" dy "h" dx)
+                   (and angular? vertical?) (str "M" lx "," ly "v" (r5 (/ dy 2)) "h" dx "v" (r5 (/ dy 2)))
                    angular? (str "M" lx "," ly "h" (r5 (/ dx 2)) "v" dy "h" (r5 (/ dx 2)))
+                   (and root? vertical?) (str "M" lx "," ly "c0," (* s 60) " " dx "," (r5 (- dy (* s 60))) " " dx "," dy)
+                   vertical? (str "M" lx "," ly "v" (* s 10) "c0," (* s 40) " " dx "," (r5 (- dy (* s 60))) " " dx ","
+                                  (r5 (- dy (* s 20))) "v" (* s 10))
                    root? (str "M" lx "," ly "c" (* s 80) ",0 " (r5 (- dx (* s 80))) "," dy " " dx "," dy)
                    :else (str "M" lx "," ly "h" (* s 10) "c" (* s 40) ",0 " (r5 (- dx (* s 60))) "," dy " "
                               (r5 (- dx (* s 20))) "," dy "h" (* s 10)))
               :data-stroke tok :fill :none :stroke stroke :stroke-linecap :round :stroke-linejoin :round
               :stroke-width 4}
-        conn (if v (:conn v) {:x (min lx (- ex (:x cr))) :y (min ly (r5 (- ey (:y cr))))
-                              :width (js/Math.abs dx) :height (js/Math.abs dy)})]
+        conn {:x (min lx' ex') :y (min ly' ey') :width (js/Math.abs (- ex' lx')) :height (js/Math.abs (- ey' ly'))}]
     {:connector-rect conn
      :line (if root?
              (let [id (or (get-in c [:data :rgfx 1 1 1 1 :id]) (str "mm-clip-" (gensym)))
-                   outer (relative (union pr cr) cr)
+                   outer (relative (union pr0 cr0) cr0)
                    {:keys [x y width height]} outer]
                [:g
                 [:defs [:clipPath {:fill-rule "evenodd" :id id}
                         [:path {:clip-rule "evenodd"
                                 :d (str "M" x " " y " h" width " v" height " h" (- width) " z "
-                                        (rounded-rect-d (relative pr cr) 6))}]]]
+                                        (rounded-rect-d pr 6))}]]]
                 [:path (assoc line :clip-path (str "url(#" id ")"))]])
              [:path line])}))
 
@@ -344,14 +337,7 @@
               placed (if vertical?
                        (place-v nodes kids (:item-id root) (:x r) (:y r) nil)
                        (place nodes kids (:item-id root) (:x r) (cy r)))
-              ;; The span a root's lines spread over: its children's column (or
-              ;; row) on that side, or the root itself.
-              spans (into {} (for [[side ks] (if vertical?
-                                                (by-side-v nodes kids (:item-id root))
-                                                (by-side nodes kids (:item-id root)))]
-                               [side (max (if vertical? (:width r) (:height r))
-                                          (if vertical? (row-width nodes kids 0 ks) (column-height nodes kids 0 ks)))]))
-              span-of #(get spans (if vertical? (if (top? %) :top :bottom) (if (left? %) :left :right)))
+              span (get-in placed [(:item-id root) :container-rect (if vertical? :width :height)])
               ctx (render-ctx db board-id)
               parent-of #(get nodes (get-in % [:data :parent-object-id]))]
           (reduce
@@ -359,7 +345,7 @@
              (let [o (get nodes id)
                    moved (render/render-object (assoc-in o [:data :rect] pr) ctx)
                    laid (if-let [p (when (pos? (level o)) (parent-of o))]
-                          (let [{:keys [connector-rect line]} (branch (:theme ctx) o pr p (get-in placed [(:item-id p) :rect]) vertical? (span-of o))]
+                          (let [{:keys [connector-rect line]} (branch (:theme ctx) o pr p (get-in placed [(:item-id p) :rect]) vertical? span)]
                             (-> moved
                                 (assoc-in [:data :connector-rect] connector-rect)
                                 (assoc-in [:data :rgfx 1] line)))
