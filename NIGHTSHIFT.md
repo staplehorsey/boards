@@ -349,6 +349,11 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Delete with a connector end selected runs remove-connector-segment (S0d): without waypoints the
   connector goes. Handle drags end the pointer's auto-pan on release, as the handle machine does.
   Arrows on a selected end (sliding it along its object) wait on non-centre attach positions.
+- Copy, cut and paste through the system clipboard (window copy/cut/paste events, now bound by the
+  keyboard modes; the menus' Copy, Cut and Paste). Copied objects travel as transit in the clipboard
+  HTML; pastes follow Slf's placement. The reference's local shell lacked an `imager-url` option, so the
+  original couldn't copy at all locally; src/bootstrap.js now sets it. The parity doc compare's item sort
+  looked up unquoted keys and never sorted objects; it now sorts by type, rect and object type as meant.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map

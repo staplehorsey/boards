@@ -77,7 +77,22 @@
   (swap! bindings bind context keystring handler)
   nil)
 
-(defn unbind! [context] (swap! bindings unbind context) nil)
+;; {context [[type listener] …]}: window events (copy, cut, paste) bound like keys.
+(defonce ^:private window-listeners (atom {}))
+
+(defn bind-window-event!
+  "Calls `handler` (fn [event nil]) on window event `type` under `context`."
+  [context type handler]
+  (let [f (fn [e] (handler e nil))]
+    (.addEventListener js/window type f)
+    (swap! window-listeners update context (fnil conj []) [type f])
+    nil))
+
+(defn unbind! [context]
+  (swap! bindings unbind context)
+  (doseq [[type f] (get @window-listeners context)] (.removeEventListener js/window type f))
+  (swap! window-listeners dissoc context)
+  nil)
 
 (defn- prefix? [state path] (some (fn [k] (and (vector? k) (> (count k) (count path)) (= path (subvec k 0 (count path))))) (keys state)))
 

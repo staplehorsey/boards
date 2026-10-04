@@ -40,7 +40,7 @@ window.addEventListener('load',async()=>{
   }
   window.localInitialSnapshot=(browserCopy?.revision||0)>(stored?.revision||0)?browserCopy:stored;
   if(window.localInitialSnapshot)await browserDB.save(window.localInitialSnapshot);
-  app.main.init({server:{url:location.origin},'api-url':'',environment:'local',stylesheets:{bundle:{href:'/s/css/bundle.min_606de02d69b065c57278f77c2b243cf7.css',id:'bundle-css'},fonts:{href:'/s/css/fonts.min_0e4a678dc96c27a92828a6728183459c.css'}},'report-slow-events-threshold':5000});
+  app.main.init({server:{url:location.origin},'api-url':'','imager-url':location.origin,environment:'local',stylesheets:{bundle:{href:'/s/css/bundle.min_606de02d69b065c57278f77c2b243cf7.css',id:'bundle-css'},fonts:{href:'/s/css/fonts.min_0e4a678dc96c27a92828a6728183459c.css'}},'report-slow-events-threshold':5000});
   window.localApp.save();
   import('/src/local-navigation.js');
  }catch(error){document.getElementById('root').textContent='Could not open your local boards: '+error.message;console.error(error);}

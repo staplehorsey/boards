@@ -12,6 +12,7 @@
             [board.frame.section.state]
             [board.grid.state.snap-objects]
             [board.group.state.upd]
+            [board.input.state]
             [board.object.state.align]
             [board.object.state.create]
             [board.object.state.lock :as lock]
@@ -21,6 +22,7 @@
             [items.state.ops]
             [board.state.access]
             [board.viewport.state :as viewport]
+            [common.clipboard.state]
             [common.icon :refer [icon]]
             [clojure.string :as str]
             [common.menu :refer [menu-item menu-separator submenu]]
@@ -73,6 +75,28 @@
       (or (and can-paste? (= :prompt read)) (= :prompt write)) [grant-access-notice]
       (or (and can-paste? (not= :granted read)) (not= :granted write)) [shortcut-notice])))
 
+(defn- paste-item
+  "Pastes what the clipboard holds at `pos`, with the Paste as submenu.
+  Original: TIg (zGg).
+  TODO(port): the Paste as options (yOg, kOg)."
+  [vk pos]
+  [:<>
+   [menu-item {:title "Paste" :icon :paste-20 :shortcut [c/mod-key "V"]
+              :on-click (fn []
+                          (when-not (<sub :board.input.state/input-active?)
+                            (-> (js/navigator.clipboard.read)
+                                (.then (fn [items]
+                                         (doseq [^js item items]
+                                           (let [text-of #(if (some #{%} (.-types item))
+                                                            (-> (.getType item %) (.then (fn [b] (.text b))))
+                                                            (js/Promise.resolve nil))]
+                                             (-> (js/Promise.all #js [(text-of "text/html") (text-of "text/plain")])
+                                                 (.then (fn [[html text]]
+                                                          (flow/dispatch :common.clipboard.state/handle-paste vk
+                                                                         {:html html :text text :pos pos}))))))))
+                                (.catch (fn [_] nil)))))}]
+   [submenu {:title "Paste as" :icon :paste-as-20 :menu-size :small :menu-layer-id context-menu/layer-id}]])
+
 (defn- board-menu
   "The menu on the empty board. Original: ZIg."
   [vk {:keys [left top]}]
@@ -83,6 +107,7 @@
                  :shortcut [c/mod-key c/shift-key "C"]}]
      [menu-item {:title "Copy as SVG" :icon :copy-as-svg-20 :on-click (fn [] nil)}]
      [menu-item {:title "Copy link to board position" :icon :link-to-object-20 :on-click (fn [] nil)}]
+     (when (and can-paste? (clipboard/can-read?)) [paste-item vk pos])
      [menu-separator]
      (when (and (<sub :items.state.access/can-comment? (:file-id vk)) (not (:embed? vk)))
        [menu-item {:title "Add comment" :icon :comment-outline-20 :on-click (fn [] nil)
@@ -105,7 +130,8 @@
   "Copy, Copy as…, Cut and Delete. Original: ZHg, YHg."
   [vk]
   [:<>
-   [menu-item {:title "Copy" :icon :copy-20 :on-click (fn [] nil) :shortcut [c/mod-key "C"]}]
+   ;; Original: tGg / yGg, through the window's copy and cut events.
+   [menu-item {:title "Copy" :icon :copy-20 :on-click #(js/document.execCommand "copy") :shortcut [c/mod-key "C"]}]
    [submenu {:title "Copy as…" :icon :copy-as-20 :menu-size :small :menu-layer-id context-menu/layer-id}
     [menu-item {:title "PNG" :icon :copy-as-image-20 :on-click (fn [] nil) :shortcut [c/mod-key c/shift-key "C"]}]
     [menu-item {:title "PNG with background" :icon :copy-as-image-20 :on-click (fn [] nil)}]
@@ -114,7 +140,7 @@
     [menu-item {:title "SVG" :icon :copy-as-svg-20 :on-click (fn [] nil)}]
     [menu-item {:title "Link to object" :icon :link-to-object-20 :on-click (fn [] nil)
                 :shortcut [c/mod-key c/alt-key c/shift-key "C"]}]]
-   [menu-item {:title "Cut" :icon :cut-20 :on-click (fn [] nil) :shortcut [c/mod-key "X"]}]
+   [menu-item {:title "Cut" :icon :cut-20 :on-click #(js/document.execCommand "cut") :shortcut [c/mod-key "X"]}]
    [menu-item {:title "Delete" :icon :delete-outline-20 :danger? true :shortcut ["Delete"]
                :on-click (fn []
                            (let [ids (<sub :board.selection.state/selected-object-ids vk)]

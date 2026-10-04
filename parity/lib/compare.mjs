@@ -62,7 +62,12 @@ function maskSiteIds(value) {
 export function normalizeDocument(snapshot) {
   if (!snapshot) return null;
   const items = maskSiteIds(toPlain(reader.read(snapshot.data)));
-  const sortKey = item => JSON.stringify([item[':item-type'], item[':data']?.[':title'] ?? item[':data']?.[':name'] ?? '', item[':data']?.[':rect'] ?? null, item[':data']?.[':object-type'] ?? null]).replace(UUID, '');
+  // Keys come out of toPlain quoted ("\":data\""), so look up both spellings.
+  const get = (m, k) => m?.[k] ?? m?.[`"${k}"`];
+  const sortKey = item => {
+    const data = get(item, ':data');
+    return JSON.stringify([get(item, ':item-type'), get(data, ':title') ?? get(data, ':name') ?? '', get(data, ':rect') ?? null, get(data, ':object-type') ?? null]).replace(UUID, '');
+  };
   items.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
   // Ids are numbered by item order first, so a differing `selected` does not shift them.
   const rename = uuidNormalizer();

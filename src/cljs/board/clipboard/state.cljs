@@ -1,18 +1,30 @@
 (ns board.clipboard.state
   "Copying objects within a board. Original: board.clipboard.state
   (duplicate-selected-objects ymf, paste-objects Vlf/Slf; main.js:270458-270850).
-  TODO(port): the system clipboard (copy, cut, paste, paste-as), pasting
-  between boards and from outside, theme color remapping, attachment
+  Copy, cut and paste go through the system clipboard: the copied objects
+  travel in its HTML as transit (qGg, rGg) and paste back at a step from
+  where they were, a step further on each repeated paste, or in the middle
+  of the view when that would be out of sight (Slf).
+  TODO(port): paste-as, pasting from outside (text, images, other apps), theme color remapping, attachment
   limits, frames and groups taking the copies (target-parent-id), placing
   copies that would land out of view (g6f), the duplication step of a
   repeated duplicate (duplication-prev-bounds), connectors copied with only
   one end copied."
-  (:require [board.connector.model :as connector]
+  (:require [app.transit :as transit]
+            [board.connector.model :as connector]
+            [board.grid.state]
+            [board.input.state]
+            [board.text.layout :as text-layout]
+            [board.viewport.state :as viewport]
+            [geom.rect :as rect]
+            [goog.string :as gstring]
             [board.object.state.add :as object-add]
             [board.object.state.upd :as upd]
             [board.object.state.move :as move]
             [board.selection.state :as selection]
             [board.undo.state :as undo]
+            [common.clipboard.state]
+            [red.hooks :as hooks]
             [theme.state]
             [uni.flow :as flow]))
 
@@ -93,3 +105,98 @@
                    (reroute-copies file-id copies))]
         (selection/set-selected-object-ids db vk (set (map (comp ids :item-id) top))))
       db)))
+
+;; ---------------------------------------------------------------------------
+;; The system clipboard
+
+(flow/reg-event ::save-copied-objects
+                ;; Original: zlf.
+                (fn [db objects] (assoc db ::copied-objects objects)))
+
+(def ^:private payload-attr "data-boards-objects")
+
+(defn- object-text
+  "The plain text of `object`'s blocks. Original: pGg."
+  [object]
+  (->> (vals (get-in object [:data :content]))
+       (sort-by (comp str :idx))
+       (map text-layout/block-text)
+       (remove empty?)
+       (interpose "\n")
+       (apply str)))
+
+(defn copy-payload
+  "What copying the selection puts on the clipboard: {:objects :html :text},
+  nil with nothing to copy or while text is edited. Original: qGg."
+  [db vk]
+  (let [top (copyable-objects db vk)]
+    (when (and (seq top) (not (flow/sub db :board.input.state/input-active?)))
+      (let [objects (vec (with-nested db (:file-id vk) top))
+            data (transit/write {:objects objects :copy-id (str (random-uuid)) :file-id (:file-id vk)})]
+        {:objects objects
+         :html (str "<span " payload-attr "=\"" (gstring/htmlEscape data) "\"></span>")
+         :text (not-empty (apply str (interpose "\n\n" (remove empty? (map object-text top)))))}))))
+
+(defn read-payload
+  "The objects (and copy id) in clipboard `html`, if it came from a board."
+  [html]
+  (when-let [[_ data] (and html (re-find (re-pattern (str payload-attr "=\"([^\"]*)\"")) html))]
+    (try (transit/read (gstring/unescapeEntities data)) (catch :default _ nil))))
+
+(defn- top-level
+  "The objects not nested in another of `objects`."
+  [objects]
+  (let [ids (set (map :item-id objects))]
+    (remove #(ids (get-in % [:data :parent-object-id])) objects)))
+
+(defn- snap [v grid] (* grid (js/Math.round (/ v grid))))
+
+(defn paste-objects
+  "Adds copies of `objects` and selects them: a step down and right of the
+  originals, or of the last paste of the same copy, or in the middle of the
+  view when that would be out of sight. Original: Vlf / Slf."
+  [db vk {:keys [objects copy-id to-pos]}]
+  (let [file-id (:file-id vk)
+        objects (remove :deleted objects)
+        top (top-level objects)
+        bounds (rect/bounding-rect (map #(get-in % [:data :rect]) top))]
+    (if-not bounds
+      db
+      (let [visible (flow/sub db ::viewport/visible-canvas-rect vk)
+            [last-id last-ids] (::last-paste-op db)
+            last-bounds (when (= copy-id last-id)
+                          (rect/bounding-rect (keep #(let [o (get-in db [:items file-id :woc :items %])]
+                                                       (when-not (:deleted o) (get-in o [:data :rect])))
+                                                    last-ids)))
+            step (if last-bounds
+                   {:x (+ (:x duplicate-step) (- (:x last-bounds) (:x bounds)))
+                    :y (+ (:y duplicate-step) (- (:y last-bounds) (:y bounds)))}
+                   duplicate-step)
+            ;; Out of sight: the middle of the view, on the grid (g6f).
+            delta (cond
+                    ;; Pasted at a spot (the board menu's Paste): its top left there.
+                    to-pos {:x (- (:x to-pos) (:x bounds)) :y (- (:y to-pos) (:y bounds))}
+                    (or (nil? visible) (rect/intersects? (rect/translate bounds step) visible))
+                    step
+                    :else
+                    (let [grid (flow/sub db :board.grid.state/grid-size vk)]
+                      {:x (- (snap (+ (:x visible) (/ (- (:width visible) (:width bounds)) 2)) grid) (:x bounds))
+                       :y (- (snap (+ (:y visible) (/ (- (:height visible) (:height bounds)) 2)) grid) (:y bounds))}))
+            ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
+            copies (map #(-> (copy-object % ids delta) (assoc :parent-id file-id)) objects)
+            db (-> (reduce object-add/add-object (selection/unselect-objects db vk) copies)
+                   (reroute-copies file-id copies))
+            new-top (set (map (comp ids :item-id) top))]
+        (-> (selection/set-selected-object-ids db vk new-top)
+            ;; Original: save-paste-op (Mlf).
+            (assoc ::last-paste-op [copy-id new-top])
+            (undo/reg-checkpoint :operation :undo/paste))))))
+
+(flow/reg-event ::paste-objects paste-objects)
+
+;; Board objects on the clipboard paste as objects (through zQ).
+(hooks/add-hook :common.clipboard.state/paste ::paste-objects
+                (fn [db vk {:keys [html pos]}]
+                  (if-let [payload (read-payload html)]
+                    (paste-objects db vk (assoc payload :to-pos pos))
+                    db)))

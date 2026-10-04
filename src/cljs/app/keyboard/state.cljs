@@ -98,7 +98,6 @@
                   run (fn [e _] (f (get mode->context mode) e))]]
       (case type
         :keyboard (keyboard/bind! mode shortcut run)
-        ;; TODO(port): :window-event shortcuts (copy, cut, paste listeners).
-        :window-event nil))))
+        :window-event (keyboard/bind-window-event! mode shortcut run)))))
 
 (defn unbind-shortcuts! [modes] (doseq [m modes] (keyboard/unbind! m)))

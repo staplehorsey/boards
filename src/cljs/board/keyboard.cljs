@@ -27,6 +27,7 @@
             [board.mindmap.views.interactions]
             [board.simple-note.state :as simple-note]
             [board.clipboard.state]
+            [common.clipboard.state]
             [board.resize.state]
             [board.state.access]
             [board.text.object.state]
@@ -208,6 +209,41 @@
       (flow/dispatch :board.clipboard.state/duplicate-selected-objects viewport-key)
       true)))
 
+(defn- copy!
+  "Puts the selection on the clipboard. Original: rGg."
+  [vk ^js e]
+  (when-let [{:keys [objects html text]} (board.clipboard.state/copy-payload @flow/app-db vk)]
+    (flow/dispatch :board.clipboard.state/save-copied-objects objects)
+    (.setData (.-clipboardData e) "text/html" html)
+    (when text (.setData (.-clipboardData e) "text/plain" text))
+    (.preventDefault e)
+    true))
+
+(defn- editable? [^js el]
+  (and el (or (#{"INPUT" "TEXTAREA"} (.-tagName el)) (.-isContentEditable el))))
+
+(defn- paste!
+  "Pastes the board objects on the clipboard. Original: the paste window
+  event (through common.clipboard.state/handle-paste).
+  TODO(port): text, images and other apps' content."
+  [vk ^js e]
+  (when-not (editable? js/document.activeElement)
+    (.preventDefault e)
+    (flow/dispatch :common.clipboard.state/handle-paste vk
+                   {:html (.getData (.-clipboardData e) "text/html") :text (.getData (.-clipboardData e) "text/plain")})
+    true))
+
+(defn- clipboard-shortcuts
+  "Original: ASg."
+  []
+  [{:shortcut "copy" :type :window-event :title "Copy to clipboard"
+    :handler (fn [{:keys [viewport-key]} e] (copy! viewport-key e))}
+   {:shortcut "cut" :type :window-event :title "Cut selection to clipboard" :when :kb-pred/readwrite
+    :handler (fn [{:keys [viewport-key] :as ctx} e]
+               (when (copy! viewport-key e) (delete-selection ctx e)))}
+   {:shortcut "paste" :type :window-event :title "Paste from clipboard" :when :kb-pred/readwrite
+    :handler (fn [{:keys [viewport-key]} e] (paste! viewport-key e))}])
+
 (defn- save-default-style
   "Original: the defmod-shift-d binding (Q0d)."
   [{:keys [viewport-key]} _e]
@@ -309,7 +345,7 @@
                   true))}
     {:shortcut "esc" :title "Exit current context" :handler exit-current-context}]
     ;; Original: uTg.
-    (zoom-shortcuts))})
+    (concat (zoom-shortcuts) (clipboard-shortcuts)))})
 
 ;; TODO(port): the other shape types (l divider, e table, j cloud, v star,
 ;; a annotation) need their shape tool info (v2f) and paths,
