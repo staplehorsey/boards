@@ -81,6 +81,34 @@
    [:circle {:class "us-504e8cd5 us-361ddafe us-8b0761e5 us-41b3b48d" :cx x :cy y :r 4 :stroke-width 1.5
              :pointer-events :none}]])
 
+(defn- edge-handle
+  "A handle in the middle of one straight run of an elbow connector.
+  Original: zNf.
+  TODO(port): dragging it moves the run (hoh), double-click pins it (WGg)."
+  [{:keys [x y]} horizontal? zoom]
+  (let [w (* zoom (if horizontal? 12 6))
+        h (* zoom (if horizontal? 6 12))]
+    [:g {:pointer-events :auto :class "us-6fe3ce62 us-bef2df86 us-a8913578 us-e4299483 us-e7fd34f5 us-d4c511e7"
+         :data-wc "connector-edge-handle" :style {:cursor (if horizontal? "ns-resize" "ew-resize")}}
+     [:circle {:cx x :cy y :r (* 12 zoom) :class "us-61648c9c us-1b2cd455"}]
+     [:rect {:class "edge-handle" :x (- x (/ w 2)) :y (- y (/ h 2)) :width w :height h :rx zoom :ry zoom
+             :stroke-width 1.5 :vector-effect :non-scaling-stroke :pointer-events :none}]]))
+
+(defn- edge-handles
+  "One handle per straight run of the baseline, when there are several.
+  Original: the edge handles of joh (main.js:323760-323830).
+  TODO(port): runs under the label get two handles, beside it."
+  [object zoom]
+  (let [pts (some->> (get-in object [:data :baseline-path]) paper/segments-of
+                     (map (fn [seg] (let [[x y] (if (number? (first seg)) seg (first seg))] {:x x :y y}))))
+        runs (partition 2 1 pts)]
+    (when (< 1 (count runs))
+      (into [:<>]
+            (map-indexed (fn [i [a b]]
+                           ^{:key i} [edge-handle {:x (/ (+ (:x a) (:x b)) 2) :y (/ (+ (:y a) (:y b)) 2)}
+                                      (= (:y a) (:y b)) zoom])
+                         runs)))))
+
 (defmethod object-selection* :connector [vk object]
   (let [{:keys [from-pos to-pos path]} (:data object)
         segs (some-> path paper/segments-of)
@@ -98,6 +126,7 @@
         [:path {:d d :fill :none :stroke-width 1.5 :stroke "oklch(67% 0.184343 301)"}]
         [:g
          [:path {:d d :fill :none :stroke-width 24 :stroke "rgba(0,0,0,0)"}]
+         (when (= :elbow (get-in object [:data :connector-type])) [edge-handles object zoom])
          [anchor-handle from-pos #(move-anchor/start-drag! vk (:item-id object) :from %) (= :from (:segment anchor))]
          [anchor-handle to-pos #(move-anchor/start-drag! vk (:item-id object) :to %) (= :to (:segment anchor))]]]])))
 
