@@ -367,6 +367,10 @@
   [f]
   (for-single :mindmap (fn [node vk] (when-not (input-active?) (f node vk) true))))
 
+(defn- collapse-selected [{:keys [viewport-key]} _e]
+  (board.mindmap.state/toggle-collapse-selected! viewport-key)
+  true)
+
 (defmethod keyboard/mode-shortcuts :kb-mode/mindmap [_ _context]
   {:props {:when :kb-pred/readwrite :data {:object-type :mindmap}}
    :shortcuts
@@ -384,6 +388,9 @@
     {:shortcut "down" :title "Navigate down" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :bottom))}
     {:shortcut "left" :title "Navigate left" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :left))}
     {:shortcut "right" :title "Navigate right" :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/move-to-side %2 %1 :right))}
+    ;; The original binds these while the bar's Collapse button shows (H0g).
+    {:shortcut "defmod-/" :title "Collapse" :handler collapse-selected}
+    {:shortcut "defmod-shift-/" :title "Collapse" :handler collapse-selected}
     {:shortcut "shift-f12" :title "Layout mindmap"
      :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/layout-related %2 %1))}]})
 

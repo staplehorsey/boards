@@ -190,7 +190,15 @@
             (do (.preventDefault e)
                 (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :before)
                 ;; The editor still takes the Enter (Qad), once the input has moved on.
-                (flow/dispatch :editor.core.state.input/insert-new-line-at-focus vk (:item-id object)))))
+                (flow/dispatch :editor.core.state.input/insert-new-line-at-focus vk (:item-id object)))
+            ;; Enter adds a sibling below, alt-enter a parent; shift-enter
+            ;; breaks the line. Original: the mind map editor's enter binding.
+            (and (= "Enter" (.-key e)) (.-altKey e))
+            (do (.preventDefault e)
+                (flow/dispatch :board.mindmap.state/add-parent-node vk (:item-id object)))
+            (and (= "Enter" (.-key e)) (not (.-shiftKey e)))
+            (do (.preventDefault e)
+                (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :after))))
       ;; Keys belong to the editor, not the board's shortcuts.
       (.stopPropagation e))))
 

@@ -332,7 +332,10 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Palettes leave disabled colors as empty slots (white for mind maps, notes and stacks; the marker's
   palest three). A mind map node with children puts its add-child button past the collapse button;
   vertical maps get the add-before button and vertical icons.
+- Mind map nodes collapse (the bar's Collapse button, defmod-/): the subtree stops being drawn or laid
+  out, the node shows a count badge 30px past its side, and expanding brings the subtree back. Enter
+  while editing a node adds a sibling below (alt-enter a parent), as the original's editor binds it.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
-left sides and collapsing; frame types; the freehand eraser and lasso; copy/cut/paste and the other no-op items in the object menus.
+left sides; frame types; the freehand eraser and lasso; copy/cut/paste and the other no-op items in the object menus.

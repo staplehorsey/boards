@@ -2,7 +2,7 @@
   "The mind map tool and adding nodes. Original: GMg (main.js:472718-472750)
   and the node events (add-child-node y0g, add-sibling Bof, the node data
   bof; main.js:270980-271007, 472761-472817).
-  TODO(port): collapsing nodes."
+  Collapsing nodes: board.mindmap.state.collapse (Jnf, qof, J0g)."
   (:require [board.clipboard.state :as clipboard]
             [board.input.state :as input]
             [board.mindmap.layout :as layout]
@@ -117,7 +117,8 @@
 (defn- passed-style
   "The style a node passes to its children. Original: qFc."
   [node]
-  (merge (get-in node [:data :inherited-style]) (get-in node [:data :style])))
+  (let [style (merge (get-in node [:data :inherited-style]) (get-in node [:data :style]))]
+    (cond-> style (not (:collapsed? style)) (dissoc :collapsed?))))
 
 (defn- inherit-down
   "Gives the nodes under `node` their levels and inherited style again (its
@@ -131,8 +132,9 @@
                   kid' (-> kid
                            (assoc-in [:data :level] (inc (get-in node [:data :level] 0)))
                            ;; A first-level branch keeps its own side and color.
-                           (update-in [:data :inherited-style] merge
-                                      (cond-> (passed-style node) root? (dissoc :side :color)))
+                           ;; A collapse only reaches the nodes under it while it lasts.
+                           (update-in [:data :inherited-style] #(merge (dissoc % :collapsed?)
+                                                                       (cond-> (passed-style node) root? (dissoc :side :color))))
                            (cond-> root? (update-in [:data :inherited-style :side] #(get turn % %))))]
               (if (= kid kid') db (upd/update-object db kid'))))
           db (children db board-id (:item-id node))))
@@ -290,7 +292,8 @@
   "An arrow (`side` :left :right :top :bottom) on node `object`: back to its
   parent, to the sibling before or after, or to its first child that way.
   Original: X0g.
-  TODO(port): collapsed nodes (OJ) and the vertical layout's own rules."
+  TODO(port): moving into a collapsed node (OJ) and the vertical layout's own
+  rules."
   [db vk object side]
   (let [board-id (:file-id vk)
         items (get-in db [:items board-id :woc :items])
@@ -334,3 +337,33 @@
     db))
 
 (flow/reg-event ::set-layout set-layout)
+
+(defn- collapsed?
+  "Original: OJ."
+  [o]
+  (boolean (or (get-in o [:data :style :collapsed?]) (get-in o [:data :inherited-style :collapsed?]))))
+
+(flow/reg-sub ::every-selected-collapsed?
+              (fn [db vk] (every? collapsed? (flow/sub db :board.selection.state/selected-objects vk))))
+
+(defn toggle-collapse-selected!
+  "Collapses the selected nodes, or expands them when all of them are
+  collapsed. Original: J0g's toggle (through B5)."
+  [vk]
+  (let [db @flow/app-db
+        os (filter #(= :mindmap (get-in % [:data :object-type]))
+                   (flow/sub db :board.selection.state/selected-objects vk))
+        value (if (every? collapsed? os) nil true)]
+    (doseq [o os]
+      (flow/dispatch :board.object.state.upd/update-object-attrs (:item-id o) [:data :style :collapsed?] value))
+    (flow/dispatch ::undo/reg-checkpoint)))
+
+;; Expanding takes the flag off the node's style (qof through lFc), so a nil
+;; left by the bar's toggle doesn't stay.
+(hooks/add-hook :board.object.state.upd/did-modify-object-hook ::expand
+                (fn [db object _before]
+                  (let [style (get-in object [:data :style])]
+                    (if (and (= :mindmap (get-in object [:data :object-type]))
+                             (contains? style :collapsed?) (not (:collapsed? style)))
+                      (upd/update-object db (update-in object [:data :style] dissoc :collapsed?))
+                      db))))

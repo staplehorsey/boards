@@ -400,8 +400,10 @@
 
 (defn- mindmap-quickadd
   "A node's add-child and add-sibling buttons. Original: A0g / q0g.
-  TODO(port): collapsed nodes, both sides of a root (left and top)."
+  None on a collapsed node.
+  TODO(port): both sides of a root (left and top)."
   [object vk]
+  (when-not (or (get-in object [:data :style :collapsed?]) (get-in object [:data :inherited-style :collapsed?]))
   (let [side (get-in object [:data :inherited-style :side])
         vertical? (= :vertical (get-in object [:data :inherited-style :layout]))
         after (if (#{:top :bottom} side) :right :bottom)
@@ -411,7 +413,7 @@
                   :else [[:child (or side :right)] [:sibling-after after]])]
     [:g
      (for [[kind s] buttons]
-       ^{:key s} [mindmap-quickadd-button object vk kind s])]))
+       ^{:key s} [mindmap-quickadd-button object vk kind s])])))
 
 (defmethod quickadd* :mindmap [object vk] [mindmap-quickadd object vk])
 

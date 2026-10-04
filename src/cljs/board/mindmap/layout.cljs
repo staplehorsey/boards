@@ -6,7 +6,9 @@
   and clip paths (dnf, cnf).
   The vertical layout turns it, fitted to the original's numbers (place-v,
   vertical-line).
-  TODO(port): left sides and balanced maps, collapsing,
+  A collapsed node hides its subtree and shows how many nodes it holds in a
+  badge beside it (Jnf; the badge from cnf).
+  TODO(port): left sides and balanced maps,
   straight and elbow lines, the spread of lines from non-root parents with
   several children (only the root's is known), and dragging nodes."
   (:require [account.state.user]
@@ -29,6 +31,10 @@
 (defn- vmargin "Space above and below a node in its container." [lvl]
   (case lvl 0 0 1 18 12))
 
+(def ^:private badge-room "How far a collapsed node's badge reaches past it." 30)
+
+(defn- collapsed? [o] (boolean (get-in o [:data :style :collapsed?])))
+
 (defn- r5 [v] (/ (js/Math.round (* v 100000)) 100000))
 
 (defn- mindmap-nodes [db board-id]
@@ -49,9 +55,15 @@
       (if (and p (not (seen (:item-id p)))) (recur p (conj seen (:item-id o))) o))))
 
 (defn- subtree-height [nodes kids id]
-  (let [o (get nodes id)]
-    (max (+ (:height (rect o)) (* 2 (vmargin (level o))))
-         (reduce + 0 (map #(subtree-height nodes kids %) (get kids id))))))
+  (let [o (get nodes id)
+        lvl (level o)
+        ks (get kids id)]
+    (max (+ (:height (rect o)) (* 2 (vmargin lvl)))
+         ;; Children keep the room their parent's margin leaves past theirs.
+         (if (seq ks)
+           (+ (reduce + 0 (map #(subtree-height nodes kids %) ks))
+              (* 2 (max 0 (- (vmargin lvl) (vmargin (inc lvl))))))
+           0))))
 
 (defn- place
   "Rects and containers for `id`'s subtree with the node at `x`, centred on
@@ -68,7 +80,8 @@
                         [(- center-y (/ total 2)) {}]
                         (map vector (get kids id) hs)))
         own-h (subtree-height nodes kids id)
-        extent (reduce max (right r) (map (comp right :container-rect) (vals placed)))]
+        extent (reduce max (+ (right r) (if (collapsed? o) badge-room 0))
+                       (map (comp right :container-rect) (vals placed)))]
     (assoc placed id {:rect r :container-rect {:x x :y (- center-y (/ own-h 2)) :width (- extent x) :height own-h}})))
 
 ;; ---------------------------------------------------------------------------
@@ -111,7 +124,8 @@
         own-w (subtree-width nodes kids id)
         cx0 (or cont-x (if (seq ks) (min x start) x))
         cw (if cont-x own-w (- (max (+ x width) (+ start total)) cx0))
-        extent (reduce max (bottom r) (map (comp bottom :container-rect) (vals placed)))]
+        extent (reduce max (+ (bottom r) (if (collapsed? o) badge-room 0))
+                       (map (comp bottom :container-rect) (vals placed)))]
     (assoc placed id {:rect r :container-rect {:x cx0 :y y :width cw :height (- extent y)}})))
 
 (defn- rounded-rect-d
@@ -165,6 +179,9 @@
           (str "M" lx "," ly "c0,60 " dx "," (r5 (- dy 60)) " " dx "," dy)
           (str "M" lx "," ly "v10c0,40 " dx "," (r5 (- dy 60)) " " dx "," (r5 (- dy 20)) "v10"))}))
 
+(defn- branch-color [o]
+  (or (get-in o [:data :style :color]) (get-in o [:data :inherited-style :color]) :default))
+
 (defn- branch
   "The connector rect and line element of child `c` (rect `cr`) under parent
   rect `pr`; `span` is the root's container width (vertical) or height."
@@ -182,7 +199,7 @@
         dx (r5 (- ex sx)) dy (r5 (- ey sy))
         lx (r5 (- sx ex)) ly (r5 (- sy (:y cr)))
         v (when vertical? (vertical-line root? pr cr span))
-        color (or (get-in c [:data :style :color]) (get-in c [:data :inherited-style :color]) :default)
+        color (branch-color c)
         tok (token/token-str :bg color)
         stroke (token/token->csscol :bg color theme :light)
         line {:d (cond
@@ -205,6 +222,33 @@
                 [:path (assoc line :clip-path (str "url(#" id ")"))]])
              [:path line])}))
 
+(defn- badge
+  "The count of nodes under collapsed node `o` (rect `r`), on a line out of
+  its far side. Original: the badge of cnf."
+  [theme o {:keys [width height]} n vertical?]
+  (let [color (branch-color o)
+        tok (token/token-str :bg color)
+        col (token/token->csscol :bg color theme :light)
+        [lx ly] (if vertical? [(/ width 2) height] [width (/ height 2)])
+        [cx cy] (if vertical? [lx (+ ly 20)] [(+ lx 20) ly])]
+    [:g
+     [:line {:data-stroke tok :fill :none :stroke col :stroke-linecap :round :stroke-linejoin :round
+             :stroke-width 4 :x1 lx :x2 cx :y1 ly :y2 cy}]
+     [:rect {:data-fill tok :fill col :height 20 :rx 10 :ry 10 :width 20 :x (- cx 10) :y (- cy 10)}]
+     [:text {:class "always-visible" :data-fill (token/token-str :text-auto color)
+             :fill (token/token->csscol :text-auto color theme :light)
+             :font-family "Dinsical, system-ui, sans-serif" :font-size 13 :text-anchor :middle
+             :x cx :y (+ cy 4)}
+      [:tspan (str n)]]]))
+
+(defn- subtree-ids
+  "The ids under each of `ids` in `kids`."
+  [kids ids]
+  (loop [todo (vec (mapcat kids ids)) seen []]
+    (if-let [id (peek todo)]
+      (recur (into (pop todo) (get kids id)) (conj seen id))
+      seen)))
+
 (defn- render-ctx [db board-id]
   {:theme (flow/sub db :theme.state/theme board-id) :user-id (flow/sub db :account.state.user/user-id)})
 
@@ -216,7 +260,8 @@
   (binding [*laying-out* true]
     (let [nodes (mindmap-nodes db board-id)
           root (root-of nodes (get nodes (:item-id object) object))
-          kids (children-index nodes)
+          all-kids (children-index nodes)
+          kids (into {} (remove (fn [[pid _]] (some-> (get nodes pid) collapsed?))) all-kids)
           r (rect root)]
       (if-not (and r (number? (:x r)) (contains? nodes (:item-id root)))
         db
@@ -238,9 +283,20 @@
                                 (assoc-in [:data :connector-rect] connector-rect)
                                 (assoc-in [:data :rgfx 1] line)))
                           moved)
-                   laid (assoc-in laid [:data :container-rect] cont)]
+                   n (when (collapsed? o) (count (subtree-ids all-kids [id])))
+                   laid (cond-> (assoc-in laid [:data :container-rect] cont)
+                          n (-> (assoc-in [:data :collapsed-count] n)
+                                (assoc-in [:data :rgfx 2] (badge (:theme ctx) o pr n vertical?)))
+                          (not n) (update :data dissoc :collapsed-count)
+                          (and (not n) (pos? (level o))) (assoc-in [:data :rgfx 2] nil))]
                (if (= laid o) db (upd/update-object db laid))))
-           db placed))))))
+           ;; The nodes inside collapsed ones aren't drawn or laid out.
+           (reduce (fn [db id]
+                     (let [o (get nodes id)
+                           o' (update o :data dissoc :rect :connector-rect :container-rect :rgfx)]
+                       (if (= o o') db (upd/update-object db o'))))
+                   db (subtree-ids all-kids (filter #(collapsed? (get nodes %)) (keys placed))))
+           placed))))))
 
 (hooks/add-hook :board.object.state.upd/did-modify-object-hook ::relayout
                 (fn [db object _before]

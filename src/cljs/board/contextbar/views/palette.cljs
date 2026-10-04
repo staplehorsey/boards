@@ -944,7 +944,15 @@
      [ungroup-button vk ids]
      [more-buttons ids vk]]))
 
-;; TODO(port): J0g.
+(defn- collapse-button
+  "Collapses the selected nodes, or expands them. Original: J0g."
+  [vk objects]
+  (let [collapsed? (<sub :board.mindmap.state/every-selected-collapsed? vk)
+        deg (case (mindmap-style (first objects) :side) :bottom 90 :left 180 :top 270 0)]
+    [button {:tooltip "Collapse" :shortcut [c/mod-key "/"] :icon :obj-mind-map-connector-collapse-20
+             :icon-style {:transform (str "rotate(" deg "deg)")} :active? collapsed?
+             :on-click #(board.mindmap.state/toggle-collapse-selected! vk)}]))
+
 (defmethod options* :mindmap [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))
         objects (<sub ::objects ids vk)
@@ -961,6 +969,7 @@
                        [color-picker branch-ids vk {:colors board.simple-note.state/colors
                                                     :value-fn #(mindmap-style % :color)}] [divider]])
      [add-icon-button ids]
+     (when (seq objects) [:<> [divider] [collapse-button vk objects]])
      (when id [:<> [wide-divider] [generate-ideas-button ids]])
      [more-buttons ids vk]]))
 

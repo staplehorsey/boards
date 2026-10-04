@@ -618,4 +618,4 @@
                           [:rect {:x 0 :y 0 :width w :height h :rx 6 :ry 6 :data-fill bg-tok :fill bg}]
                           nil nil
                           content-gfx]}
-                  {:rgfx [:g.mindmap (get-in object [:data :rgfx 1]) nil nil nil content-gfx]})))))
+                  {:rgfx [:g.mindmap (get-in object [:data :rgfx 1]) (get-in object [:data :rgfx 2]) nil nil content-gfx]})))))
