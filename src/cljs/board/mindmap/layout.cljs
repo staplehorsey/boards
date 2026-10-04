@@ -167,21 +167,21 @@
 
 (defn- branch
   "The connector rect and line element of child `c` (rect `cr`) under parent
-  rect `pr`; `span-w` is the width of the root's row in a vertical map."
-  [theme c cr parent pr vertical? span-w]
+  rect `pr`; `span` is the root's container width (vertical) or height."
+  [theme c cr parent pr vertical? span]
   (let [root? (zero? (level parent))
         ey (cy cr)
-        ;; Lines from the root fan out: they start up to 12px towards their
-        ;; child (a quarter of the way), and a little further in. Fitted to
-        ;; the original's numbers for children 36 and 72px off centre.
-        dy0 (- ey (cy pr))
-        spread (if root? (* (js/Math.sign dy0) (min 12 (/ (js/Math.abs dy0) 4))) 0)
+        ;; Lines from the root fan out: the child's place in the root's
+        ;; column (`span` tall) maps onto the middle half of the root's
+        ;; height, and they start a little further in the further they are
+        ;; from the middle. Fitted to the original's numbers.
+        spread (if root? (* (/ (:height pr) 2) (/ (- ey (cy pr)) span)) 0)
         sx (if root? (- (right pr) root-inset (* (js/Math.abs spread) (/ 13 60))) (right pr))
         sy (+ (cy pr) spread)
         ex (:x cr)
         dx (r5 (- ex sx)) dy (r5 (- ey sy))
         lx (r5 (- sx ex)) ly (r5 (- sy (:y cr)))
-        v (when vertical? (vertical-line root? pr cr span-w))
+        v (when vertical? (vertical-line root? pr cr span))
         color (or (get-in c [:data :style :color]) (get-in c [:data :inherited-style :color]) :default)
         tok (token/token-str :bg color)
         stroke (token/token->csscol :bg color theme :light)
@@ -225,7 +225,7 @@
               placed (if vertical?
                        (place-v nodes kids (:item-id root) (:x r) (:y r) nil)
                        (place nodes kids (:item-id root) (:x r) (cy r)))
-              span-w (get-in placed [(:item-id root) :container-rect :width])
+              span (get-in placed [(:item-id root) :container-rect (if vertical? :width :height)])
               ctx (render-ctx db board-id)
               parent-of #(get nodes (get-in % [:data :parent-object-id]))]
           (reduce
@@ -233,7 +233,7 @@
              (let [o (get nodes id)
                    moved (render/render-object (assoc-in o [:data :rect] pr) ctx)
                    laid (if-let [p (when (pos? (level o)) (parent-of o))]
-                          (let [{:keys [connector-rect line]} (branch (:theme ctx) o pr p (get-in placed [(:item-id p) :rect]) vertical? span-w)]
+                          (let [{:keys [connector-rect line]} (branch (:theme ctx) o pr p (get-in placed [(:item-id p) :rect]) vertical? span)]
                             (-> moved
                                 (assoc-in [:data :connector-rect] connector-rect)
                                 (assoc-in [:data :rgfx 1] line)))
