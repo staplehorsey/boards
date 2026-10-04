@@ -17,7 +17,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Groups and indirect selection](#groups) | P1 | 7 |
 | [Copy, paste and duplicate](#clipboard) | P1 | 3 |
 | [Resizing and rotation](#resize-rotate) | P1 | 9 |
-| [Moving objects](#move) | P1 | 10 |
+| [Moving objects](#move) | P1 | 9 |
 | [Canvas rendering details](#canvas) | P2 | 15 |
 | [Hit testing and hover](#hit-testing) | P2 | 10 |
 | [Selection details](#selection) | P2 | 9 |
@@ -25,7 +25,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Toolbars and modes](#toolbars) | P2 | 14 |
 | [Context bar actions](#contextbar) | P2 | 11 |
 | [Keyboard shortcuts and commands](#keyboard) | P2 | 8 |
-| [Viewport, pan and zoom](#viewport) | P2 | 10 |
+| [Viewport, pan and zoom](#viewport) | P2 | 11 |
 | [Undo and document sync](#undo-sync) | P2 | 6 |
 | [Folder pages and the explorer](#folder) | P2 | 24 |
 | [Navbar](#navbar) | P2 | 15 |
@@ -123,7 +123,7 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 - [ ] `board/object/state/upd.cljs:30` per-type re-render (the render engine, BMc), the spatial index, syncing the parent (sync-parent, hHc), broadcasting, skip-render and ignore-dep options.
 - [ ] `board/placeholder/state.cljs:55` the placeholder's parent (hover frame, active group), drawing the preview sprite (RI), on-update-placeholder per type.
 - [ ] `board/state/sync.cljs:20` the original also maintains the children index (aEc), handles deletions, local changes and rollbacks, upgrades, and remote-change hooks.
-- [ ] `board/toolbar/views.cljs:622` the wireframe frame picker (Nki).
+- [ ] `board/toolbar/views.cljs:670` the wireframe frame picker (Nki).
 - [ ] `board/wireframe/frame/state.cljs:4` the frame picker toolbar and placing device frames.
 - [ ] `items/state/access.cljs:23` the original also allows renames for guests who may create files and for tasks, and requires a read-write parent (yhc, main.js:206824).
 
@@ -162,10 +162,10 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 - [ ] `board/object/render.cljs:396` the filled body path (:outline-path) and rotation.
 - [ ] `board/resize/state.cljs:6` text objects' font scaling and the remaining per-type resize rules (M9e, W9e).
 - [ ] `board/resize/state.cljs:118` alignment and spacing snap points (guides), shift locking the aspect, alt resizing symmetrically (resize-objects).
-- [ ] `board/toolbar/views.cljs:593` the rotate badge on the active rotatable shape (EZg).
+- [ ] `board/toolbar/views.cljs:641` the rotate badge on the active rotatable shape (EZg).
 
 <a id="move"></a>
-## Moving objects (P1, 10)
+## Moving objects (P1, 9)
 
 Connectors and children following moves, fast-move sprites, no-snap, guides and snapping, object limits during moves.
 
@@ -176,7 +176,6 @@ Connectors and children following moves, fast-move sprites, no-snap, guides and 
 - [ ] `board/object/state/moving.cljs:14` the fast-move movement records (sprite-only moves of many objects, :movements) it clears are not ported; moves update the render copy.
 - [ ] `board/selection/views/multiselect.cljs:65` no-snap (pN) and the >100 objects limit (rOf).
 - [ ] `board/selection/views.cljs:26` measuring (guides), the object limit and pointer-busy checks.
-- [ ] `board/toolbar/views.cljs:169` dragging the tool onto the board (d3f's move/leave/touch handlers, :board.movable.views.add/add-finish).
 - [ ] `board/viewport/views.cljs:115` the non-passive touchmove listener (nVg) that blocks pinch zoom.
 - [ ] `items/trash/state.cljs:9` the original also checks ancestors (removed parent folders).
 
@@ -256,11 +255,11 @@ Freehand toolbar, wireframe pickers, task cards and stacks, notes/view/comment m
 - [ ] `board/plan/stack/state.cljs:4` stacks (object type :stack) and placing them.
 - [ ] `board/plan/task/state.cljs:4` task cards (object type :task) and placing them.
 - [ ] `board/toolbar/api.cljs:9` the original also shows the toolbar to commenters and sandbox editors (Zyd, main.js:232350); locally the owner can always edit.
-- [ ] `board/toolbar/views.cljs:244` wheel events stay in the toolbar instead of zooming the board (ZP).
-- [ ] `board/toolbar/views.cljs:374` render them (the :cloud and :star render-shape methods).
-- [ ] `board/toolbar/views.cljs:630` the tooltip anchors to the marker beside the picture (RV).
-- [ ] `board/toolbar/views.cljs:754` the toolbar's q, e, s and esc key handlers (f1).
-- [ ] `board/toolbar/views.cljs:778` the notes, view and comment mode toolbars, and the icon and add-menu tool toolbars.
+- [ ] `board/toolbar/views.cljs:292` wheel events stay in the toolbar instead of zooming the board (ZP).
+- [ ] `board/toolbar/views.cljs:422` render them (the :cloud and :star render-shape methods).
+- [ ] `board/toolbar/views.cljs:678` the tooltip anchors to the marker beside the picture (RV).
+- [ ] `board/toolbar/views.cljs:802` the toolbar's q, e, s and esc key handlers (f1).
+- [ ] `board/toolbar/views.cljs:826` the notes, view and comment mode toolbars, and the icon and add-menu tool toolbars.
 - [ ] `board/wireframe/element/state.cljs:4` the components picker toolbar ([:tool :element]) and placing wireframe elements.
 - [ ] `board/wireframe/icon/state.cljs:4` the icon picker toolbar ([:tool :w-icon]) and placing icons.
 
@@ -296,12 +295,13 @@ Remaining board shortcuts, global shortcuts, window clipboard events, the comman
 - [ ] `items/views/cmd.cljs:4` the command palette itself (DV registers each command).
 
 <a id="viewport"></a>
-## Viewport, pan and zoom (P2, 10)
+## Viewport, pan and zoom (P2, 11)
 
 Touch, wheel and gesture handlers, zoom menu, zoom to object, page scroll, middle-button navigation, force-pan, viewport layers.
 
 - [ ] `board/canvas/pointer/views.cljs:107` the middle-button navigation target (vre).
 - [ ] `board/canvas/state/overlay.cljs:32` can-click-through-pan? (a$g).
+- [ ] `board/toolbar/views.cljs:165` touch dragging (b3f, c3f, $2f).
 - [ ] `board/viewport/pan/state.cljs:38` :force-pan-mode? (WMc) for a viewport.
 - [ ] `board/viewport/state.cljs:482` dropping :object-id from the root view args and clearing the initial zoom object once used (TAc, Ieb).
 - [ ] `board/viewport/views.cljs:35` the other object layers (ROh, rRg, TRg, CRg: embeds, videos, link previews, tables).
@@ -461,7 +461,7 @@ Presentation mode, comment badges and threads, voting.
 - [ ] `board/present/primary/views.cljs:9` presentation mode — :board.present.primary.state/sidebar-open?, open-sidebar/close-sidebar, and the :present-mode button-click tracking with the slide count.
 - [ ] `board/present/state.cljs:4` presenting (main.js:214688 B1c): the current slide's fill while presenting.
 - [ ] `board/simple_note/state.cljs:61` hidden while voting is in progress (:board.voting.*).
-- [ ] `board/toolbar/views.cljs:358` the comment tool when the plan's object limit is reached.
+- [ ] `board/toolbar/views.cljs:406` the comment tool when the plan's object limit is reached.
 - [ ] `board/views/board.cljs:24` focuses the selected comment (:board.comment.state/focus-comment) once comments are ported; there is none to focus yet.
 - [ ] `items/state/access.cljs:16` :comment? comes from the item's sharing (Rhc, main.js:206863).
 
@@ -481,10 +481,10 @@ Server sync, account events, plan and object limits, sandboxes, desktop app, AI,
 - [ ] `board/state/access.cljs:6` the original also checks :workspace.state.get/object-limit-reached? (plan object limits), which never applies to the local library.
 - [ ] `board/template/state.cljs:9` hidden for template files and some plans (hYf).
 - [ ] `board/template/state.cljs:12` the template browser dialog.
-- [ ] `board/toolbar/views.cljs:68` the plan-limit tooltip (N2f) when disabled by the object limit.
-- [ ] `board/toolbar/views.cljs:107` :workspace.state.get/object-limit-reached?
-- [ ] `board/toolbar/views.cljs:322` the tip itself (p3f), shown after the user first closes the templates sidebar.
-- [ ] `board/toolbar/views.cljs:339` hidden while editing in a sandbox (:file.state.sandbox/sandbox-edit?).
+- [ ] `board/toolbar/views.cljs:70` the plan-limit tooltip (N2f) when disabled by the object limit.
+- [ ] `board/toolbar/views.cljs:109` :workspace.state.get/object-limit-reached?
+- [ ] `board/toolbar/views.cljs:370` the tip itself (p3f), shown after the user first closes the templates sidebar.
+- [ ] `board/toolbar/views.cljs:387` hidden while editing in a sandbox (:file.state.sandbox/sandbox-edit?).
 - [ ] `board/viewport/views.cljs:48` adding the picked images and files (QRg, :board.attachment.state/add-file and add-files).
 - [ ] `board/views/board.cljs:62` :rebind-sub re-enters the modes when write access changes.
 - [ ] `items/state/access.cljs:9` the original also considers sandbox edits, mobile write permission and private teams (DG, main.js:206818).

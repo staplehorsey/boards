@@ -18,6 +18,7 @@
             [board.icon.state]
             [board.link.state]
             [board.mindmap.state]
+            [board.movable.views.add]
             [board.object.render :as render]
             [board.plan.stack.state]
             [board.plan.task.state]
@@ -33,6 +34,7 @@
             [board.toolbar.mode.state :as mode]
             [board.toolbar.state :as toolbar]
             [board.toolbar.views.shared :as shared]
+            [board.viewport.main.state]
             [board.viewport.pan.state]
             [common.button :as button]
             [common.elevated :refer [elevated]]
@@ -157,41 +159,87 @@
 
 (defn- draggable-tool
   "The icon of a spotlight button: press to pick the tool, or drag it onto
-  the board. A second, hidden copy animates back after a drop.
-  Original: d3f/e3f."
+  the board, where it is added at the drop. While dragging the icon follows
+  the pointer over the toolbar, and a second copy fades in in its place.
+  Original: d3f/e3f.
+  TODO(port): touch dragging (b3f, c3f, $2f)."
   [{:keys [on-select-tool tool-key disabled?]} child]
-  (r/with-let [pressed? (r/atom false)]
-    (let [dragging? (<sub ::toolbar/tool-dragging? tool-key)
+  (r/with-let [pressed? (r/atom false)
+               dragging? (atom false)
+               el (atom nil)
+               start (atom nil)
+               offset (r/atom {:x 0 :y 0})
+               left (r/atom :auto)
+               pointer (r/atom nil)
+               listeners (atom nil)
+               remove-listeners! #(doseq [[t h] @listeners] (.removeEventListener js/window t h))
+               drop! (fn [^js e]
+                       (let [moved (let [s @start] (js/Math.hypot (- (.-pageX e) (:x s)) (- (.-pageY e) (:y s))))
+                             on-toolbar? (flow/sub @flow/app-db ::toolbar/cursor-on-toolbar?)
+                             vk (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key)]
+                         (remove-listeners!)
+                         (reset! pressed? false)
+                         (reset! dragging? false)
+                         (flow/dispatch ::toolbar/set-tool-dragging? tool-key false)
+                         (cond
+                           (and on-toolbar? (> moved 6)) (flow/dispatch ::tool/unset-pri-tool)
+                           (not on-toolbar?) (flow/dispatch :board.movable.views.add/add-finish vk))))
+               start-drag! (fn []
+                             (reset! dragging? true)
+                             (reset! listeners {"mouseup" drop! "mousemove" #(reset! pointer {:x (.-clientX %) :y (.-clientY %)})})
+                             (doseq [[t h] @listeners] (.addEventListener js/window t h))
+                             (flow/dispatch ::toolbar/set-tool-dragging? tool-key true)
+                             (flow/dispatch-sync ::tool/unset-pri-tool)
+                             (on-select-tool true))]
+    (let [dragging (<sub ::toolbar/tool-dragging? tool-key)
           on-toolbar? (<sub ::toolbar/cursor-on-toolbar?)
           [tag props more] (split-hiccup child)
-          ;; The copy waits off to the left while the pointer is on the toolbar.
           press-handlers (when-not disabled?
-                           ;; TODO(port): dragging the tool onto the board (d3f's move/leave/touch
-                           ;; handlers, :board.movable.views.add/add-finish).
-                           {:on-mouse-down (fn [e] (.preventDefault e) (reset! pressed? true))
+                           {:on-mouse-down (fn [^js e]
+                                             (.preventDefault e)
+                                             (reset! pressed? true)
+                                             (reset! offset {:x (.. e -nativeEvent -offsetX) :y (.. e -nativeEvent -offsetY)})
+                                             (reset! start {:x (.-pageX e) :y (.-pageY e)})
+                                             (reset! pointer {:x (.-clientX e) :y (.-clientY e)})
+                                             (when (and @el (= :auto @left))
+                                               (reset! left (- (.-x (.getBoundingClientRect @el))
+                                                               (.-x (.getBoundingClientRect (.-parentElement @el)))))))
                             ;; The original resets React state here, so the toolbar re-renders
                             ;; (leaving the mode's toolbar) before the pointer moves on.
                             :on-mouse-up (fn []
-                                           (when @pressed? (on-select-tool false))
-                                           (reset! pressed? false)
-                                           (r/flush))})
+                                           (when (and @pressed? (not @dragging?))
+                                             (on-select-tool false)
+                                             (reset! pressed? false))
+                                           (r/flush))
+                            :on-mouse-move (fn [^js e]
+                                             (when (and @pressed? (not @dragging?)
+                                                        (let [s @start] (> (js/Math.hypot (- (.-pageX e) (:x s)) (- (.-pageY e) (:y s))) 3)))
+                                               (start-drag!)))
+                            :on-mouse-leave (fn [] (when (and @pressed? (not @dragging?)) (start-drag!)))})
           ;; The copy waits off to the left while the pointer is on the toolbar.
           ;; Until the first render after the pointer arrives it still covers
           ;; the icon, so it takes the press as well.
           ghost (-> props
                     (update :class cx (css :transition "left .1s ease-in") (css :position :absolute)
-                            (if dragging? (css :opacity 1) (css :opacity 0)))
-                    (update :style merge {:left (if on-toolbar? -60 :auto)})
+                            (if dragging (css :opacity 1) (css :opacity 0)))
+                    (update :style merge {:left (if on-toolbar? -60 @left)})
                     (merge press-handlers {:on-click #(.stopPropagation %)}))
           handle (merge props
-                        {:class (cx (:class props) (css :touch-action :none)
-                                    (cond disabled? (css :cursor :default) @pressed? (css :cursor :grabbing) :else (css :cursor :grab)))
-                         :style (:style props)
+                        {:ref #(reset! el %)
+                         :class (cx (:class props) (css :touch-action :none)
+                                    (cond disabled? (css :cursor :default) @pressed? (css :cursor :grabbing) :else (css :cursor :grab))
+                                    (when dragging (cx (css :position :fixed) (css :z-index 1) (css :pointer-events :none)))
+                                    (when (and dragging (not on-toolbar?)) (css :display :none)))
+                         :style (merge (:style props)
+                                       (when dragging
+                                         (let [p @pointer o @offset]
+                                           {:top (- (:y p) (:y o)) :left (- (:x p) (:x o))})))
                          :on-click #(.stopPropagation %)}
                         press-handlers)]
       [:<>
        (into [tag ghost] more)
-       (into [tag handle] more)])))
+       (into [tag handle] more)])
+    (finally (remove-listeners!))))
 
 ;; ---------------------------------------------------------------------------
 ;; Mode switcher

@@ -317,6 +317,9 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
   React state update does, so its mode toolbar unmounts before the pointer moves on.
 - Escape closes an open context menu (ahead of the board's shortcuts); a right click on an object in
   a group selects the group unless a selected group or frame holds it (hEc, jEc).
+- Toolbar tools drag onto the board (d3f): past 3px or off the button the tool is picked with its icon
+  following the pointer over the toolbar; a drop on the board adds the object there (add-finish), a
+  drop back on the toolbar cancels.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
