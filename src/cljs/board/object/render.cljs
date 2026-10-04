@@ -64,8 +64,9 @@
   [laid-out top font-size line-x fill]
   (let [lh (layout/line-height font-size)
         base (layout/baseline font-size)]
-    [:g.content
-     (into [:g]
+    ;; Each block in its own group (one block or several alike).
+    (into [:g.content]
+          (map (fn [block] [:g block]))
            (second
             (reduce (fn [[y out] [_ lines]]
                       (let [indent (:indent (first lines) 0)
@@ -77,7 +78,7 @@
                                      [:g m (into [:g] lines-gfx)]
                                      (into [:g] lines-gfx)))]))
                     [top []]
-                    laid-out)))]))
+                    laid-out)))))
 
 (defn- list-indent
   "How far a list block's text is indented (44px at 27px, scaled).

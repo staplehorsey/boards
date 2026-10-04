@@ -3,6 +3,7 @@
 import transit from 'transit-js';
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const IS_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 // Identifiers are random per run, so they are renamed in order of first appearance.
 // The library's fixed ids (11111111-…, 22222222-…) are kept literally.
@@ -30,7 +31,10 @@ function toPlain(value) {
   if (transit.isMap(value) || value instanceof Map) {
     const entries = [];
     value.forEach((v, k) => entries.push([typeof k === 'string' ? k : JSON.stringify(toPlain(k)), toPlain(v)]));
-    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    // Random ids as keys (a text's blocks) sort by what they hold instead,
+    // so the numbering of ids doesn't depend on them.
+    const key = ([k, v]) => (IS_UUID.test(k) ? '\uffff' + JSON.stringify(v).replace(UUID, '') : k);
+    entries.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     return Object.fromEntries(entries);
   }
   if (transit.isSet(value)) return {'#set': [...value.values()].map(toPlain).map(v => JSON.stringify(v)).sort()};

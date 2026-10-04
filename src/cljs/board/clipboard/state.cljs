@@ -5,15 +5,21 @@
   travel in its HTML as transit (qGg, rGg) and paste back at a step from
   where they were, a step further on each repeated paste, or in the middle
   of the view when that would be out of sight (Slf).
-  TODO(port): paste-as, pasting from outside (text, images, other apps), theme color remapping, attachment
+  Plain text pastes as a text object, a paragraph per line, in the middle
+  of the view (Ylf).
+  TODO(port): paste-as, pasting rich text, markdown, images and other
+  apps' content, pasting into selected objects (wmf), theme color remapping, attachment
   limits, frames and groups taking the copies (target-parent-id), placing
   copies that would land out of view (g6f), the duplication step of a
   repeated duplicate (duplication-prev-bounds), connectors copied with only
   one end copied."
   (:require [app.transit :as transit]
+            [clojure.string]
             [board.connector.model :as connector]
-            [board.grid.state]
             [board.input.state]
+            [board.movable.state.add :as movable-add]
+            [board.object.render :as render]
+            [board.placeholder.state :as placeholder]
             [board.text.layout :as text-layout]
             [board.viewport.state :as viewport]
             [geom.rect :as rect]
@@ -25,6 +31,7 @@
             [board.undo.state :as undo]
             [common.clipboard.state]
             [red.hooks :as hooks]
+            [uni.core.str-index :as str-index]
             [theme.state]
             [uni.flow :as flow]))
 
@@ -149,7 +156,11 @@
   (let [ids (set (map :item-id objects))]
     (remove #(ids (get-in % [:data :parent-object-id])) objects)))
 
-(defn- snap [v grid] (* grid (js/Math.round (/ v grid))))
+(defn- snap
+  "Rounds to whole board units: the original snaps (pPc) with the grid of no
+  viewport, which is 1."
+  [v]
+  (js/Math.round v))
 
 (defn paste-objects
   "Adds copies of `objects` and selects them: a step down and right of the
@@ -179,9 +190,8 @@
                     (or (nil? visible) (rect/intersects? (rect/translate bounds step) visible))
                     step
                     :else
-                    (let [grid (flow/sub db :board.grid.state/grid-size vk)]
-                      {:x (- (snap (+ (:x visible) (/ (- (:width visible) (:width bounds)) 2)) grid) (:x bounds))
-                       :y (- (snap (+ (:y visible) (/ (- (:height visible) (:height bounds)) 2)) grid) (:y bounds))}))
+                    {:x (- (snap (+ (:x visible) (/ (- (:width visible) (:width bounds)) 2))) (:x bounds))
+                     :y (- (snap (+ (:y visible) (/ (- (:height visible) (:height bounds)) 2))) (:y bounds))})
             ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
             copies (map #(-> (copy-object % ids delta) (assoc :parent-id file-id)) objects)
             db (-> (reduce object-add/add-object (selection/unselect-objects db vk) copies)
@@ -194,9 +204,37 @@
 
 (flow/reg-event ::paste-objects paste-objects)
 
-;; Board objects on the clipboard paste as objects (through zQ).
+(defn- text-blocks
+  "A paragraph block per line of `text`."
+  [text]
+  (second (reduce (fn [[prev blocks] line]
+                    (let [k (str-index/key-between prev nil)]
+                      [k (assoc blocks (random-uuid) {:tag :p :idx k :content (if (empty? line) [] [line])})]))
+                  [nil {}] (clojure.string/split-lines text))))
+
+(defn paste-text
+  "Adds `text` as a text object at the middle of the view and selects it.
+  Original: Ylf (with slf, Xlf): the new object isn't measured yet when it
+  is centred there, so its top left lands on the middle."
+  [db vk text]
+  (let [file-id (:file-id vk)
+        ctx (placeholder/render-context db file-id)
+        center (flow/sub db ::viewport/visible-canvas-center vk)
+        o (-> (movable-add/new-object db {:type :text} file-id)
+              (assoc-in [:data :content] (text-blocks text))
+              (assoc-in [:data :rect :x] (snap (:x center)))
+              (assoc-in [:data :rect :y] (snap (:y center)))
+              (render/render-object ctx))
+        db (object-add/add-object db o)]
+    (-> (selection/select-object db vk (get-in db [:items file-id :woc :items (:item-id o)]))
+        (undo/reg-checkpoint))))
+
+;; Board objects on the clipboard paste as objects, other text as a text
+;; object (through zQ).
 (hooks/add-hook :common.clipboard.state/paste ::paste-objects
-                (fn [db vk {:keys [html pos]}]
+                (fn [db vk {:keys [html text pos]}]
                   (if-let [payload (read-payload html)]
                     (paste-objects db vk (assoc payload :to-pos pos))
-                    db)))
+                    (if (and (string? text) (not (clojure.string/blank? text)))
+                      (paste-text db vk text)
+                      db))))

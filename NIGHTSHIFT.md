@@ -354,6 +354,10 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
   HTML; pastes follow Slf's placement. The reference's local shell lacked an `imager-url` option, so the
   original couldn't copy at all locally; src/bootstrap.js now sets it. The parity doc compare's item sort
   looked up unquoted keys and never sorted objects; it now sorts by type, rect and object type as meant.
+- Plain text pastes as a text object (Ylf): a paragraph per line, its top left at the middle of the view
+  (the original centres it before measuring it). A text's paragraphs each get their own group in its
+  gfx, as the original renders several. The doc compare also orders maps keyed by random ids (a text's
+  blocks) by what they hold.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map

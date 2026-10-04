@@ -8,10 +8,10 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 
 | Work item | Priority | TODOs |
 |---|---|---|
-| [Rich text editor engine](#rich-text) | P1 | 20 |
+| [Rich text editor engine](#rich-text) | P1 | 21 |
 | [Text layout and rendering](#text-layout) | P1 | 1 |
 | [Shape types and the shape picker](#shapes) | P1 | 2 |
-| [Connectors](#connectors) | P1 | 19 |
+| [Connectors](#connectors) | P1 | 18 |
 | [Mind maps](#mindmap) | P1 | 1 |
 | [Sections and frames](#frames) | P1 | 12 |
 | [Groups and indirect selection](#groups) | P1 | 7 |
@@ -37,10 +37,11 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Everything else](#misc) | P3 | 21 |
 
 <a id="rich-text"></a>
-## Rich text editor engine (P1, 20)
+## Rich text editor engine (P1, 21)
 
 Marks, lists, links, mentions, IME, paste, word deletion, editor undo, block metrics and the editor plugins (spellcheck dictionary, emoji data).
 
+- [ ] `board/clipboard/state.cljs:10` paste-as, pasting rich text, markdown, images and other apps' content, pasting into selected objects (wmf), theme color remapping, attachment limits, frames and groups taking the copies (target-parent-id), placing copies that would land out of view (g6f), the duplication step of a repeated duplicate (duplication-prev-bounds), connectors copied with only one end copied.
 - [ ] `board/contextbar/views/palette.cljs:219` text marks on whole objects (:board.text.state/text-style-active?, set-text-style) and in the editor (:editor.selection.state/wrapped?, toggle-wrap-selection); the mark buttons show inactive and do nothing yet.
 - [ ] `board/contextbar/views/palette.cljs:279` the link editor (:editor.link.plugin.insert-link.state/open) and mention search (:editor.ref.plugins.search-menu.state/open).
 - [ ] `board/editor/state.cljs:5` the editor's own state (editor.core.*: blocks, selection, marks, spellcheck, the editor undo stack) — the minimal editor keeps the text in the object and the caret in the DOM.
@@ -78,13 +79,12 @@ Every shape type besides :rect: paths, rendering, keyboard shortcuts, tool info 
 - [ ] `board/movable/state/add.cljs:65` the rest of the per-shape defaults (v2f), the saved default style.
 
 <a id="connectors"></a>
-## Connectors (P1, 19)
+## Connectors (P1, 18)
 
 Straight and curved connectors, waypoints, routing, endpoints, labels, edge snapping, anchors, the selection view and preview.
 
 - [ ] `board/canvas/views/contextmenu.cljs:5` the read-only menus (LIg, NIg), the sequence diagram and connector anchor menus (HGg, OIg), copying and cutting (tGg, yGg), copying as an image, SVG or link (BGg, AGg, DGg, Amf, UIg), the paste item (TIg), pasting styles (Wlf), opening links and attachments (aIg), and adding comments (J5).
 - [ ] `board/canvas/views/overlay.cljs:109` connector overlays (ech), movement overlays (WOf), videos (Ydh), guides (gbh, ibh), image cropping (Hbh), the debug overlay (Iah), presentation highlights
-- [ ] `board/clipboard/state.cljs:8` paste-as, pasting from outside (text, images, other apps), theme color remapping, attachment limits, frames and groups taking the copies (target-parent-id), placing copies that would land out of view (g6f), the duplication step of a repeated duplicate (duplication-prev-bounds), connectors copied with only one end copied.
 - [ ] `board/connector/model.cljs:6` waypoints (:points), routing around obstacles, labels, curved connectors, the zero-* endpoints' clip masks and filled (:fill deco) endpoints.
 - [ ] `board/connector/state/add.cljs:6` snapping ends to object edges (rel positions other than the center), blocks inside objects, cancelling with escape, the preview arrow before the press (preadd-connector-move).
 - [ ] `board/connector/state/add.cljs:85` the original's parent rules for connectors (fHc on :connector).
@@ -117,7 +117,7 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 - [ ] `board/canvas/facets/objects.cljs:87` frame labels for frames (KXh), and the current theme binding ($W.ZI) while drawing.
 - [ ] `board/movable/views/selection.cljs:176` the conditional types (frames by frame type, links, tables, tabs, sliders, tasks).
 - [ ] `board/movable/views/selection.cljs:348` board.parent.state.index (all parents and children).
-- [ ] `board/object/render.cljs:550` drawing the frame label, other frame types.
+- [ ] `board/object/render.cljs:551` drawing the frame label, other frame types.
 - [ ] `board/object/state/add.cljs:27` adding into a parent (frames, groups) and syncing it.
 - [ ] `board/object/state/rotate.cljs:4` keeping a rotated object's position inside its parent (YFg) and fixed-height objects (GHc).
 - [ ] `board/object/state/upd.cljs:30` per-type re-render (the render engine, BMc), the spatial index, syncing the parent (sync-parent, hHc), broadcasting, skip-render and ignore-dep options.
@@ -147,7 +147,7 @@ System clipboard, paste-as, pasting between boards, alt-drag duplicate, scrollin
 
 - [ ] `board/canvas/views/contextmenu.cljs:81` the Paste as options (yOg, kOg).
 - [ ] `board/canvas/views/overlay.cljs:161` touch handling, drag and drop, paste, double click (teh), clicks on objects (heh/geh), hidden in restricted history.
-- [ ] `board/clipboard/state.cljs:85` scrolling the copies into view (E0c).
+- [ ] `board/clipboard/state.cljs:92` scrolling the copies into view (E0c).
 - [ ] `board/keyboard.cljs:82` shortcuts whose handlers aren't ported yet: shift-/ (shortcut help), i (import image), defmod-alt-m (comment), defmod-p (print), shift-ctrl-c (capture frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c (comment badges), c with comment access (comment tool), and the clipboard window events (ASg).
 
 <a id="resize-rotate"></a>
@@ -160,7 +160,7 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 - [ ] `board/flowchart/tools/state.cljs:51` the angle a rotatable shape's tool was turned to (C2f reads it for rotatable shapes); tools aren't turned yet.
 - [ ] `board/group/object/views.cljs:15` hidden while resizing too (U9e).
 - [ ] `board/movable/views/add.cljs:110` the resizing-object state (R9e), keeping the tool for repeated placement.
-- [ ] `board/object/render.cljs:396` the filled body path (:outline-path) and rotation.
+- [ ] `board/object/render.cljs:397` the filled body path (:outline-path) and rotation.
 - [ ] `board/resize/state.cljs:6` text objects' font scaling and the remaining per-type resize rules (M9e, W9e).
 - [ ] `board/resize/state.cljs:118` alignment and spacing snap points (guides), shift locking the aspect, alt resizing symmetrically (resize-objects).
 - [ ] `board/toolbar/views.cljs:641` the rotate badge on the active rotatable shape (EZg).
@@ -214,7 +214,7 @@ Sprite hit-testing, hitboxes, the spatial index, hover cursors and highlights fo
 - [ ] `board/canvas/views/overlay.cljs:44` the mouse-enter context (save-mouse-enter-context, ieh); hover outlines read the pointer position instead.
 - [ ] `board/movable/views/selection.cljs:293` the placement preview on hover (GVg) and adding a connected object on press (FVg).
 - [ ] `board/multiplayer/state.cljs:4` the cursors themselves and the rest of multiplayer presence.
-- [ ] `board/object/render.cljs:135` checking items (the hitbox's click handler).
+- [ ] `board/object/render.cljs:136` checking items (the hitbox's click handler).
 - [ ] `board/object/state/bounds.cljs:7` the original keeps an R-tree spatial index per board (board.object.state.spatial) and reads its root box; the union of object rects is the same rect.
 - [ ] `board/object/state/bounds.cljs:27` the original queries the spatial index (BK).
 - [ ] `board/selection/views.cljs:152` outlines only for hover-selected ids (y0c), visibility (vx).
@@ -521,14 +521,14 @@ Unsorted.
 - [ ] `board/movable/views/selection.cljs:405` laying out children on a root's left and top sides.
 - [ ] `board/movable/views/selection.cljs:422` only when the notes feature allows (s3d).
 - [ ] `board/object/render.cljs:46` checked boxes, nested lists, sizes other than 27px exactly.
-- [ ] `board/object/render.cljs:84` the original's indent per font size and nesting level.
-- [ ] `board/object/render.cljs:358` braces turned by the shape's angle pad another side.
-- [ ] `board/object/render.cljs:371` turning by the shape's angle (Tqb).
-- [ ] `board/object/render.cljs:417` the bracket's (a paper.js union of its band and its text).
-- [ ] `board/object/render.cljs:464` the original's insets for :top and :bottom per shape type (only the triangle's bottom inset is checked).
-- [ ] `board/object/render.cljs:475` the star, cloud, divider, annotation and table shapes (their render-shape methods), and the hit-test outline paths (:outline-path).
-- [ ] `board/object/render.cljs:528` alignment and font sizes.
-- [ ] `board/object/render.cljs:586` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
+- [ ] `board/object/render.cljs:85` the original's indent per font size and nesting level.
+- [ ] `board/object/render.cljs:359` braces turned by the shape's angle pad another side.
+- [ ] `board/object/render.cljs:372` turning by the shape's angle (Tqb).
+- [ ] `board/object/render.cljs:418` the bracket's (a paper.js union of its band and its text).
+- [ ] `board/object/render.cljs:465` the original's insets for :top and :bottom per shape type (only the triangle's bottom inset is checked).
+- [ ] `board/object/render.cljs:476` the star, cloud, divider, annotation and table shapes (their render-shape methods), and the hit-test outline paths (:outline-path).
+- [ ] `board/object/render.cljs:529` alignment and font sizes.
+- [ ] `board/object/render.cljs:587` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
 - [ ] `board/object/state/align.cljs:4` the per-type alignment rects and allowed alignments (H5, tHg), aligning a single object inside its parent, and the grid distribution
 - [ ] `board/object/state/default_style.cljs:21` only for users who can write the board (HN).
 - [ ] `board/placeholder/state.cljs:21` which viewport shows it (S2c); there's one per board here.
