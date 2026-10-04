@@ -335,6 +335,9 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Mind map nodes collapse (the bar's Collapse button, defmod-/): the subtree stops being drawn or laid
   out, the node shows a count badge 30px past its side, and expanding brings the subtree back. Enter
   while editing a node adds a sibling below (alt-enter a parent), as the original's editor binds it.
+- Angular mind map lines (the root's Lines control) on horizontal maps: from the root they leave its
+  middle, further in the further the child is from it, and turn once; other branches step halfway.
+  An arrow doesn't go into a collapsed node. A selected root shows add-child buttons on both sides.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map

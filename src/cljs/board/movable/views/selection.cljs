@@ -382,7 +382,8 @@
                       (= :top side) (assoc 1 -1))]
         [overlay-button {:viewport-key vk
                          :center center
-                         :icon (let [{:keys [layout lines]} (get-in object [:data :inherited-style])
+                         :icon (let [{:keys [layout lines]} (merge (get-in object [:data :inherited-style])
+                                                                   (get-in object [:data :style]))
                                      v? (= :vertical layout)]
                                  (if (= :child kind)
                                    (if v? :quickadd-mindmap-child-vert-20 :quickadd-mindmap-child-horiz-20)
@@ -400,15 +401,15 @@
 
 (defn- mindmap-quickadd
   "A node's add-child and add-sibling buttons. Original: A0g / q0g.
-  None on a collapsed node.
-  TODO(port): both sides of a root (left and top)."
+  None on a collapsed node; a root gets one on each side.
+  TODO(port): laying out children on a root's left and top sides."
   [object vk]
   (when-not (or (get-in object [:data :style :collapsed?]) (get-in object [:data :inherited-style :collapsed?]))
   (let [side (get-in object [:data :inherited-style :side])
-        vertical? (= :vertical (get-in object [:data :inherited-style :layout]))
+        vertical? (= :vertical (or (get-in object [:data :style :layout]) (get-in object [:data :inherited-style :layout])))
         after (if (#{:top :bottom} side) :right :bottom)
         buttons (cond
-                  (zero? (get-in object [:data :level] 0)) [[:child (if vertical? :bottom :right)]]
+                  (zero? (get-in object [:data :level] 0)) (if vertical? [[:child :top] [:child :bottom]] [[:child :left] [:child :right]])
                   vertical? [[:child (or side :bottom)] [:sibling-after after] [:sibling-before ({:right :left :bottom :top} after)]]
                   :else [[:child (or side :right)] [:sibling-after after]])]
     [:g

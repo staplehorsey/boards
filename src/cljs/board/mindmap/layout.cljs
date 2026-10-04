@@ -8,9 +8,10 @@
   vertical-line).
   A collapsed node hides its subtree and shows how many nodes it holds in a
   badge beside it (Jnf; the badge from cnf).
-  TODO(port): left sides and balanced maps,
-  straight and elbow lines, the spread of lines from non-root parents with
-  several children (only the root's is known), and dragging nodes."
+  Angular (elbow) lines are fitted to the original's numbers on horizontal maps.
+  TODO(port): left sides and balanced maps, angular lines on vertical maps,
+  the spread of lines from non-root parents with several children (only the
+  root's is known), and dragging nodes."
   (:require [account.state.user]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
@@ -192,8 +193,15 @@
         ;; column (`span` tall) maps onto the middle half of the root's
         ;; height, and they start a little further in the further they are
         ;; from the middle. Fitted to the original's numbers.
-        spread (if root? (* (/ (:height pr) 2) (/ (- ey (cy pr)) span)) 0)
-        sx (if root? (- (right pr) root-inset (* (js/Math.abs spread) (/ 13 60))) (right pr))
+        ;; Angular lines all leave the root from its middle, further in the
+        ;; further the child is from it.
+        angular? (and (not vertical?)
+                      (= :angular (or (get-in c [:data :style :lines]) (get-in c [:data :inherited-style :lines]))))
+        spread (if (and root? (not angular?)) (* (/ (:height pr) 2) (/ (- ey (cy pr)) span)) 0)
+        sx (cond
+             (not root?) (right pr)
+             angular? (- (right pr) 4 (* (js/Math.abs (- ey (cy pr))) (/ 17 60)))
+             :else (- (right pr) root-inset (* (js/Math.abs spread) (/ 13 60))))
         sy (+ (cy pr) spread)
         ex (:x cr)
         dx (r5 (- ex sx)) dy (r5 (- ey sy))
@@ -204,6 +212,8 @@
         stroke (token/token->csscol :bg color theme :light)
         line {:d (cond
                    v (:d v)
+                   (and angular? root?) (str "M" lx "," ly "v" dy "h" dx)
+                   angular? (str "M" lx "," ly "h" (r5 (/ dx 2)) "v" dy "h" (r5 (/ dx 2)))
                    root? (str "M" lx "," ly "c80,0 " (r5 (- dx 80)) "," dy " " dx "," dy)
                    :else (str "M" lx "," ly "h10c40,0 " (r5 (- dx 60)) "," dy " " (r5 (- dx 20)) "," dy "h10"))
               :data-stroke tok :fill :none :stroke stroke :stroke-linecap :round :stroke-linejoin :round

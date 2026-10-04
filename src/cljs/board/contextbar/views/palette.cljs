@@ -687,7 +687,7 @@
    (fn [deco]
      {:tooltip (case deco :outline "Outline" :dashes "Dash")
       :icon (case deco :outline :line-thin-20 :dashes :line-dashed-20)
-      :on-click #(update-objects! ids :undo/set-deco assoc-in [:data :style :deco] deco)})])
+      :on-click #(set-object-values! ids [:data :style :deco] deco)})])
 
 (defn- mindmap-layout-controls
   "Horizontal / vertical. Original: N0g."
@@ -710,7 +710,7 @@
    (fn [lines]
      {:tooltip (str/capitalize (name lines))
       :icon (case lines :curvy :obj-mind-map-connector-curvy-20 :angular :obj-mind-map-connector-elbow-20)
-      :on-click #(update-objects! ids :undo/set-lines assoc-in [:data :style :lines] lines)})])
+      :on-click #(set-object-values! ids [:data :style :lines] lines)})])
 
 (def ^:private sparkle-path
   "M0 6C-0.265216 6 -0.51957 5.89464 -0.707107 5.70711C-0.894643 5.51957 -1 5.26522 -1 5C-1 3.93913 -1.42143 2.92172 -2.17157 2.17157C-2.92172 1.42143 -3.93913 1 -5 1C-5.26522 1 -5.51957 0.894643 -5.70711 0.707107C-5.89464 0.51957 -6 0.265216 -6 0C-6 -0.265216 -5.89464 -0.51957 -5.70711 -0.707107C-5.51957 -0.894643 -5.26522 -1 -5 -1C-3.93913 -1 -2.92172 -1.42143 -2.17157 -2.17157C-1.42143 -2.92172 -1 -3.93913 -1 -5C-1 -5.26522 -0.894643 -5.51957 -0.707107 -5.70711C-0.51957 -5.89464 -0.265216 -6 0 -6C0.265216 -6 0.51957 -5.89464 0.707107 -5.70711C0.894643 -5.51957 1 -5.26522 1 -5C1 -3.93913 1.42143 -2.92172 2.17157 -2.17157C2.92172 -1.42143 3.93913 -1 5 -1C5.26522 -1 5.51957 -0.894643 5.70711 -0.707107C5.89464 -0.51957 6 -0.265216 6 0C6 0.265216 5.89464 0.51957 5.70711 0.707107C5.51957 0.894643 5.26522 1 5 1C3.93913 1 2.92172 1.42143 2.17157 2.17157C1.42143 2.92172 1 3.93913 1 5C1 5.26522 0.894643 5.51957 0.707107 5.70711C0.51957 5.89464 0.265216 6 0 6Z")

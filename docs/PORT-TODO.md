@@ -17,7 +17,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Groups and indirect selection](#groups) | P1 | 7 |
 | [Copy, paste and duplicate](#clipboard) | P1 | 3 |
 | [Resizing and rotation](#resize-rotate) | P1 | 9 |
-| [Moving objects](#move) | P1 | 12 |
+| [Moving objects](#move) | P1 | 11 |
 | [Canvas rendering details](#canvas) | P2 | 15 |
 | [Hit testing and hover](#hit-testing) | P2 | 10 |
 | [Selection details](#selection) | P2 | 11 |
@@ -34,7 +34,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Presenting, comments and voting](#present-comments) | P3 | 9 |
 | [Needs a server, accounts or plans](#out-of-scope) | Out | 22 |
 | [Default styles and colors](#styles) | P2 | 4 |
-| [Everything else](#misc) | P3 | 20 |
+| [Everything else](#misc) | P3 | 21 |
 
 <a id="rich-text"></a>
 ## Rich text editor engine (P1, 20)
@@ -166,7 +166,7 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 - [ ] `board/toolbar/views.cljs:641` the rotate badge on the active rotatable shape (EZg).
 
 <a id="move"></a>
-## Moving objects (P1, 12)
+## Moving objects (P1, 11)
 
 Connectors and children following moves, fast-move sprites, no-snap, guides and snapping, object limits during moves.
 
@@ -174,7 +174,6 @@ Connectors and children following moves, fast-move sprites, no-snap, guides and 
 - [ ] `board/canvas/state/overlay.cljs:39` the moving-anchor :move cursor and the per-object hover cursor (j$g: :pointer over an rtf object's link and checkbox hitboxes, dPf/iPf), which need the text gfx hitboxes.
 - [ ] `board/connector/state/move_edge.cljs:5` runs other than the middle of a three-run route, auto-pins, guides snapping (MGg) beyond the grid, no-snap, the transient render.
 - [ ] `board/hover/state.cljs:28` the original hit-tests sprites (spriteAtPoint) and per-type hitboxes, skips hidden children and moving objects, and grows small objects by a zoom-dependent margin.
-- [ ] `board/mindmap/state.cljs:295` moving into a collapsed node (OJ) and the vertical layout's own rules.
 - [ ] `board/movable/state/add.cljs:175` no-snap (pN).
 - [ ] `board/object/state/moving.cljs:14` the fast-move movement records (sprite-only moves of many objects, :movements) it clears are not ported; moves update the render copy.
 - [ ] `board/selection/views/multiselect.cljs:65` no-snap (pN) and the >100 objects limit (rOf).
@@ -509,16 +508,17 @@ Saved default styles and colors per board, custom theme colors, marks in default
 - [ ] `board/simple_note/state.cljs:41` the theme's custom colors (QGb).
 
 <a id="misc"></a>
-## Everything else (P3, 20)
+## Everything else (P3, 21)
 
 Unsorted.
 
 - [ ] `board/canvas/views/contextmenu.cljs:239` combining as a sequence diagram (JHg).
 - [ ] `board/group/state.cljs:72` the original's update-object (TJ) parent syncing, which :adopt-only? stands in for.
-- [ ] `board/mindmap/layout.cljs:11` left sides and balanced maps, straight and elbow lines, the spread of lines from non-root parents with several children (only the root's is known), and dragging nodes.
+- [ ] `board/mindmap/layout.cljs:12` left sides and balanced maps, angular lines on vertical maps, the spread of lines from non-root parents with several children (only the root's is known), and dragging nodes.
+- [ ] `board/mindmap/state.cljs:300` the vertical layout's own rules.
 - [ ] `board/movable/views/selection.cljs:134` hidden handles.
-- [ ] `board/movable/views/selection.cljs:404` both sides of a root (left and top).
-- [ ] `board/movable/views/selection.cljs:421` only when the notes feature allows (s3d).
+- [ ] `board/movable/views/selection.cljs:405` laying out children on a root's left and top sides.
+- [ ] `board/movable/views/selection.cljs:422` only when the notes feature allows (s3d).
 - [ ] `board/object/render.cljs:46` checked boxes, nested lists, sizes other than 27px exactly.
 - [ ] `board/object/render.cljs:84` the original's indent per font size and nesting level.
 - [ ] `board/object/render.cljs:358` braces turned by the shape's angle pad another side.

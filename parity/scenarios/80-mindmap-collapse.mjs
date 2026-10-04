@@ -29,6 +29,9 @@ export default {
     await page.mouse.move(300, 850);
     await rest(page);
     await checkpoint('collapsed');
+    // An arrow doesn't go into a collapsed node.
+    await page.keyboard.press('ArrowRight');
+    await settle();
     await page.keyboard.press('Control+/');
     await settle();
     await rest(page);

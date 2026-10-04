@@ -45,6 +45,11 @@
                   (boolean (and (not is-root?) (not (:collapsed? style))
                                 (seq (children db (:parent-id object) (:item-id object))))))))
 
+(defn- collapsed?
+  "Original: OJ."
+  [o]
+  (boolean (or (get-in o [:data :style :collapsed?]) (get-in o [:data :inherited-style :collapsed?]))))
+
 (defn- next-color
   "Original: d5f."
   [siblings]
@@ -292,8 +297,7 @@
   "An arrow (`side` :left :right :top :bottom) on node `object`: back to its
   parent, to the sibling before or after, or to its first child that way.
   Original: X0g.
-  TODO(port): moving into a collapsed node (OJ) and the vertical layout's own
-  rules."
+  TODO(port): the vertical layout's own rules."
   [db vk object side]
   (let [board-id (:file-id vk)
         items (get-in db [:items board-id :woc :items])
@@ -308,6 +312,9 @@
 
       (#{[:horizontal :bottom] [:vertical :right]} [layout side])
       (if-let [t (sibling db board-id object :next)] (go-to db vk t) db)
+
+      ;; A collapsed node keeps its children (oof).
+      (collapsed? object) db
 
       :else
       (if-let [t (first (filter #(and (= (:item-id object) (get-in % [:data :parent-object-id]))
@@ -337,11 +344,6 @@
     db))
 
 (flow/reg-event ::set-layout set-layout)
-
-(defn- collapsed?
-  "Original: OJ."
-  [o]
-  (boolean (or (get-in o [:data :style :collapsed?]) (get-in o [:data :inherited-style :collapsed?]))))
 
 (flow/reg-sub ::every-selected-collapsed?
               (fn [db vk] (every? collapsed? (flow/sub db :board.selection.state/selected-objects vk))))
