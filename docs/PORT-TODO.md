@@ -514,7 +514,7 @@ Unsorted.
 
 - [ ] `board/canvas/views/contextmenu.cljs:239` combining as a sequence diagram (JHg).
 - [ ] `board/group/state.cljs:72` the original's update-object (TJ) parent syncing, which :adopt-only? stands in for.
-- [ ] `board/mindmap/layout.cljs:12` left sides and balanced maps, angular lines on vertical maps, the spread of lines from non-root parents with several children (only the root's is known), and dragging nodes.
+- [ ] `board/mindmap/layout.cljs:13` balanced maps, top sides, angular lines on vertical maps, the spread of lines from non-root parents with several children (only the root's is known), and dragging nodes.
 - [ ] `board/mindmap/state.cljs:300` the vertical layout's own rules.
 - [ ] `board/movable/views/selection.cljs:134` hidden handles.
 - [ ] `board/movable/views/selection.cljs:405` laying out children on a root's left and top sides.

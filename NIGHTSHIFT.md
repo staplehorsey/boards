@@ -338,7 +338,9 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Angular mind map lines (the root's Lines control) on horizontal maps: from the root they leave its
   middle, further in the further the child is from it, and turn once; other branches step halfway.
   An arrow doesn't go into a collapsed node. A selected root shows add-child buttons on both sides.
+- Mind map branches on the root's left side (its left add-child button): they stack right-aligned
+  the same gap away and their lines mirror the right side's; the root's container spans both sides.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
-left sides; frame types; the freehand eraser and lasso; copy/cut/paste and the other no-op items in the object menus.
+top sides and balanced maps; frame types; the freehand eraser and lasso; copy/cut/paste and the other no-op items in the object menus.

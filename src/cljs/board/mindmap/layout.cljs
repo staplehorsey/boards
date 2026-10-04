@@ -9,7 +9,8 @@
   A collapsed node hides its subtree and shows how many nodes it holds in a
   badge beside it (Jnf; the badge from cnf).
   Angular (elbow) lines are fitted to the original's numbers on horizontal maps.
-  TODO(port): left sides and balanced maps, angular lines on vertical maps,
+  Branches on a root's left side mirror those on its right.
+  TODO(port): balanced maps, top sides, angular lines on vertical maps,
   the spread of lines from non-root parents with several children (only the
   root's is known), and dragging nodes."
   (:require [account.state.user]
@@ -55,35 +56,63 @@
     (let [p (get nodes (get-in o [:data :parent-object-id]))]
       (if (and p (not (seen (:item-id p)))) (recur p (conj seen (:item-id o))) o))))
 
+(defn- side-of [o]
+  (or (get-in o [:data :style :side]) (get-in o [:data :inherited-style :side]) :right))
+
+(defn- left? [o] (= :left (side-of o)))
+
+(defn- by-side
+  "`id`'s children by the side they grow on: a root's on both, other nodes'
+  on their own."
+  [nodes kids id]
+  (let [o (get nodes id)]
+    (if (zero? (level o))
+      (group-by #(if (left? (get nodes %)) :left :right) (get kids id))
+      {(if (left? o) :left :right) (get kids id)})))
+
+(declare subtree-height)
+
+(defn- column-height
+  "How tall children `ks` of a node at level `lvl` stack."
+  [nodes kids lvl ks]
+  (if (seq ks)
+    ;; Children keep the room their parent's margin leaves past theirs.
+    (+ (reduce + 0 (map #(subtree-height nodes kids %) ks))
+       (* 2 (max 0 (- (vmargin lvl) (vmargin (inc lvl))))))
+    0))
+
 (defn- subtree-height [nodes kids id]
   (let [o (get nodes id)
-        lvl (level o)
-        ks (get kids id)]
-    (max (+ (:height (rect o)) (* 2 (vmargin lvl)))
-         ;; Children keep the room their parent's margin leaves past theirs.
-         (if (seq ks)
-           (+ (reduce + 0 (map #(subtree-height nodes kids %) ks))
-              (* 2 (max 0 (- (vmargin lvl) (vmargin (inc lvl))))))
-           0))))
+        lvl (level o)]
+    (reduce max (+ (:height (rect o)) (* 2 (vmargin lvl)))
+            (map #(column-height nodes kids lvl %) (vals (by-side nodes kids id))))))
 
 (defn- place
   "Rects and containers for `id`'s subtree with the node at `x`, centred on
-  `center-y`: {id {:rect :container-rect}}."
+  `center-y`: {id {:rect :container-rect}}. Children on the left side stack
+  right-aligned the same gap away."
   [nodes kids id x center-y]
   (let [o (get nodes id)
         {:keys [width height]} (rect o)
         r {:x x :y (- center-y (/ height 2)) :width width :height height}
-        hs (map #(subtree-height nodes kids %) (get kids id))
-        total (reduce + 0 hs)
-        placed (second
-                (reduce (fn [[top acc] [cid ch]]
-                          [(+ top ch) (merge acc (place nodes kids cid (+ (right r) gap) (+ top (/ ch 2))))])
-                        [(- center-y (/ total 2)) {}]
-                        (map vector (get kids id) hs)))
+        place-side (fn [side ks]
+                     (let [hs (map #(subtree-height nodes kids %) ks)
+                           total (reduce + 0 hs)]
+                       (second
+                        (reduce (fn [[top acc] [cid ch]]
+                                  (let [cx (if (= :left side)
+                                             (- x gap (:width (rect (get nodes cid))))
+                                             (+ (right r) gap))]
+                                    [(+ top ch) (merge acc (place nodes kids cid cx (+ top (/ ch 2))))]))
+                                [(- center-y (/ total 2)) {}]
+                                (map vector ks hs)))))
+        placed (into {} (map (fn [[side ks]] (place-side side ks))) (by-side nodes kids id))
         own-h (subtree-height nodes kids id)
-        extent (reduce max (+ (right r) (if (collapsed? o) badge-room 0))
-                       (map (comp right :container-rect) (vals placed)))]
-    (assoc placed id {:rect r :container-rect {:x x :y (- center-y (/ own-h 2)) :width (- extent x) :height own-h}})))
+        badge (if (collapsed? o) badge-room 0)
+        conts (map :container-rect (vals placed))
+        from (reduce min (- x (if (left? o) badge 0)) (map :x conts))
+        to (reduce max (+ (right r) (if (left? o) 0 badge)) (map right conts))]
+    (assoc placed id {:rect r :container-rect {:x from :y (- center-y (/ own-h 2)) :width (- to from) :height own-h}})))
 
 ;; ---------------------------------------------------------------------------
 ;; The vertical layout: the horizontal one turned, children in a row below
@@ -197,15 +226,18 @@
         ;; further the child is from it.
         angular? (and (not vertical?)
                       (= :angular (or (get-in c [:data :style :lines]) (get-in c [:data :inherited-style :lines]))))
+        ;; A branch on the left mirrors one on the right (`s` -1).
+        s (if (and (not vertical?) (left? c)) -1 1)
+        edge (if (neg? s) (:x pr) (right pr))
         spread (if (and root? (not angular?)) (* (/ (:height pr) 2) (/ (- ey (cy pr)) span)) 0)
         sx (cond
-             (not root?) (right pr)
-             angular? (- (right pr) 4 (* (js/Math.abs (- ey (cy pr))) (/ 17 60)))
-             :else (- (right pr) root-inset (* (js/Math.abs spread) (/ 13 60))))
+             (not root?) edge
+             angular? (- edge (* s (+ 4 (* (js/Math.abs (- ey (cy pr))) (/ 17 60)))))
+             :else (- edge (* s (+ root-inset (* (js/Math.abs spread) (/ 13 60))))))
         sy (+ (cy pr) spread)
-        ex (:x cr)
+        ex (if (neg? s) (right cr) (:x cr))
         dx (r5 (- ex sx)) dy (r5 (- ey sy))
-        lx (r5 (- sx ex)) ly (r5 (- sy (:y cr)))
+        lx (r5 (- sx (:x cr))) ly (r5 (- sy (:y cr)))
         v (when vertical? (vertical-line root? pr cr span))
         color (branch-color c)
         tok (token/token-str :bg color)
@@ -214,11 +246,13 @@
                    v (:d v)
                    (and angular? root?) (str "M" lx "," ly "v" dy "h" dx)
                    angular? (str "M" lx "," ly "h" (r5 (/ dx 2)) "v" dy "h" (r5 (/ dx 2)))
-                   root? (str "M" lx "," ly "c80,0 " (r5 (- dx 80)) "," dy " " dx "," dy)
-                   :else (str "M" lx "," ly "h10c40,0 " (r5 (- dx 60)) "," dy " " (r5 (- dx 20)) "," dy "h10"))
+                   root? (str "M" lx "," ly "c" (* s 80) ",0 " (r5 (- dx (* s 80))) "," dy " " dx "," dy)
+                   :else (str "M" lx "," ly "h" (* s 10) "c" (* s 40) ",0 " (r5 (- dx (* s 60))) "," dy " "
+                              (r5 (- dx (* s 20))) "," dy "h" (* s 10)))
               :data-stroke tok :fill :none :stroke stroke :stroke-linecap :round :stroke-linejoin :round
               :stroke-width 4}
-        conn (if v (:conn v) {:x lx :y (min ly (r5 (- ey (:y cr)))) :width dx :height (js/Math.abs dy)})]
+        conn (if v (:conn v) {:x (min lx (- ex (:x cr))) :y (min ly (r5 (- ey (:y cr))))
+                              :width (js/Math.abs dx) :height (js/Math.abs dy)})]
     {:connector-rect conn
      :line (if root?
              (let [id (or (get-in c [:data :rgfx 1 1 1 1 :id]) (str "mm-clip-" (gensym)))
@@ -239,8 +273,8 @@
   (let [color (branch-color o)
         tok (token/token-str :bg color)
         col (token/token->csscol :bg color theme :light)
-        [lx ly] (if vertical? [(/ width 2) height] [width (/ height 2)])
-        [cx cy] (if vertical? [lx (+ ly 20)] [(+ lx 20) ly])]
+        [lx ly] (cond vertical? [(/ width 2) height] (left? o) [0 (/ height 2)] :else [width (/ height 2)])
+        [cx cy] (cond vertical? [lx (+ ly 20)] (left? o) [(- lx 20) ly] :else [(+ lx 20) ly])]
     [:g
      [:line {:data-stroke tok :fill :none :stroke col :stroke-linecap :round :stroke-linejoin :round
              :stroke-width 4 :x1 lx :x2 cx :y1 ly :y2 cy}]
