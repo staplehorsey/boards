@@ -7,6 +7,7 @@
             [board.contextbar.state]
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
+            [board.contextbar.views.color :as color]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.flowchart.tools.state]
             [board.mindmap.state]
@@ -293,18 +294,7 @@
   (let [base (theme.model/csscol theme color)]
     (if (theme.model/custom-color? theme color) base (red.color/tint base 0.4))))
 
-(defn- swatch
-  [{:keys [theme color selected? on-click fill-fn]}]
-  (let [name (:name (theme.model/theme-color theme color))]
-    [c/grid-item {:aria-description name :aria-label name :selected? selected? :on-click on-click}
-     [:svg {:class "us-e2682575" :width 22 :height 22 :view-box "0 0 22 22"}
-      [:circle {:cx 11 :cy 11 :r 10 :fill (fill-fn theme color) :stroke-width (if selected? 2 1)
-                :style {:stroke (cond selected? "#fff"
-                                      (= color :white) "rgba(0,0,0,.15)"
-                                      :else "var(--us-border-subtle-elevated-93bac843)")}}]]]))
-
 (def ^:private color-popup-id (str (gensym "color")))
-(def ^:private change-color-tooltip-id (str (gensym "change-color")))
 
 (defn- color-picker*
   [ids vk {:keys [on-change colors fill-fn value-fn] :or {fill-fn theme.model/csscol value-fn #(get-in % [:data :style :color])}} open?]
@@ -317,24 +307,15 @@
       [:svg {:class "us-e2682575" :width 18 :height 18 :view-box "0 0 18 18"}
        [:circle {:cx 9 :cy 9 :r 8 :fill (fill-fn theme active) :stroke-width 1
                  :style {:stroke (if (= active :white) "rgba(0,0,0,.15)" "var(--us-border-subtle-elevated-93bac843)")}}]]]
-     [c/popover {:id color-popup-id :visible? @open? :arrow-pos (if below? :top :bottom)
-                 :class "us-63afd5f5 us-e8150d53 us-6dcb5fee us-bf33847e"
-                 :style (if below? {:top "43px"} {:bottom "43px"})}
-      [:div {:class "us-4bff2973 us-14d2eb58" :data-tooltip-id change-color-tooltip-id}
-       [:div {:class "us-4976c5c0 us-79e5b02a" :style {:grid-template-columns "repeat(4, 0fr)"}}
-        (for [color colors]
-          ^{:key color}
-          [swatch {:theme theme :color color :selected? (= color active) :fill-fn fill-fn
-                   :on-click (fn []
-                               (update-objects! ids :undo/set-color set-color color false)
-                               (when on-change (on-change color)))}])
-        [common.tooltip/tooltip {:tooltip "Add custom color" :alignment :top :distance 15}
-         [:button {:type :button
-                   :class "us-571392bc us-013d0d63 us-089367ae us-095ad1d2 us-18c54492 us-53606eab us-f8e0cc40 us-0b5f42c2 us-776e4857 us-87e7337f"}
-          [icon {:icon :add-12 :class "us-7d0a423a us-638377f9" :width 20 :height 20}]]]]]]]))
+     [color/palette {:id color-popup-id :visible? @open? :arrow-pos (if below? :top :bottom)
+                     :class "us-63afd5f5 us-e8150d53"
+                     :style (if below? {:top "43px"} {:bottom "43px"})
+                     :theme theme :colors colors :active-color active :fill-fn fill-fn :can-add? true
+                     :on-change (fn [color]
+                                  (update-objects! ids :undo/set-color set-color color false)
+                                  (when on-change (on-change color)))}]]))
 
-;; TODO(port): custom colors (the "Add custom color" editor) and the text
-;; color variant (:text-color?).
+;; TODO(port): the text color variant (:text-color?).
 (defn color-picker
   "The color button and palette. Original: q$ / p1f."
   [ids vk opts]

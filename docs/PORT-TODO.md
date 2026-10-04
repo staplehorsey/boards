@@ -22,8 +22,8 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Hit testing and hover](#hit-testing) | P2 | 10 |
 | [Selection details](#selection) | P2 | 9 |
 | [Placement and tools](#placement) | P2 | 6 |
-| [Toolbars and modes](#toolbars) | P2 | 15 |
-| [Context bar actions](#contextbar) | P2 | 11 |
+| [Toolbars and modes](#toolbars) | P2 | 14 |
+| [Context bar actions](#contextbar) | P2 | 12 |
 | [Keyboard shortcuts and commands](#keyboard) | P2 | 8 |
 | [Viewport, pan and zoom](#viewport) | P2 | 10 |
 | [Undo and document sync](#undo-sync) | P2 | 6 |
@@ -41,8 +41,8 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 
 Marks, lists, links, mentions, IME, paste, word deletion, editor undo, block metrics and the editor plugins (spellcheck dictionary, emoji data).
 
-- [ ] `board/contextbar/views/palette.cljs:217` text marks on whole objects (:board.text.state/text-style-active?, set-text-style) and in the editor (:editor.selection.state/wrapped?, toggle-wrap-selection); the mark buttons show inactive and do nothing yet.
-- [ ] `board/contextbar/views/palette.cljs:277` the link editor (:editor.link.plugin.insert-link.state/open) and mention search (:editor.ref.plugins.search-menu.state/open).
+- [ ] `board/contextbar/views/palette.cljs:218` text marks on whole objects (:board.text.state/text-style-active?, set-text-style) and in the editor (:editor.selection.state/wrapped?, toggle-wrap-selection); the mark buttons show inactive and do nothing yet.
+- [ ] `board/contextbar/views/palette.cljs:278` the link editor (:editor.link.plugin.insert-link.state/open) and mention search (:editor.ref.plugins.search-menu.state/open).
 - [ ] `board/editor/state.cljs:5` the editor's own state (editor.core.*: blocks, selection, marks, spellcheck, the editor undo stack) — the minimal editor keeps the text in the object and the caret in the DOM.
 - [ ] `board/editor/state.cljs:29` the plugins themselves.
 - [ ] `board/editor/state.cljs:42` the context itself (pO, editor-context-args: the editor's config, plugins and text style); only its item and viewport are kept.
@@ -88,7 +88,7 @@ Straight and curved connectors, waypoints, routing, endpoints, labels, edge snap
 - [ ] `board/connector/state/add.cljs:6` snapping ends to object edges (rel positions other than the center), blocks inside objects, cancelling with escape, the preview arrow before the press (preadd-connector-move).
 - [ ] `board/connector/state/add.cljs:85` the original's parent rules for connectors (fHc on :connector).
 - [ ] `board/connector/state.cljs:21` the original sets a connector placeholder (V0d) when selecting, and toggles only while that placeholder is visible (R2c).
-- [ ] `board/contextbar/views/palette.cljs:638` adding a connector styled like this one ($0d).
+- [ ] `board/contextbar/views/palette.cljs:619` adding a connector styled like this one ($0d).
 - [ ] `board/group/state.cljs:6` hit-testing by outline (the original tests the outlines, ADc, not rects), clip rects (pEc), occluding objects (kEc), and the per-type rules for links, mind maps, notes, tasks and connectors.
 - [ ] `board/hover/views.cljs:6` the connector tool's attach highlights (IMg), comment highlights (JMg), the placeholder's would-be parent (LMg), moving objects' would-be parent (MMg), and hovering inside groups (NMg).
 - [ ] `board/keyboard.cljs:51` object state machines (Rre), the context menu, connector and wireframe secondary tools, text inputs, moving objects, comments and the sidebar come in the original too.
@@ -105,7 +105,7 @@ Straight and curved connectors, waypoints, routing, endpoints, labels, edge snap
 
 Child nodes (Tab, sibling, parent), the map layout, branch lines and colors, keyboard navigation.
 
-- [ ] `board/contextbar/views/palette.cljs:961` the branch palette (q$ for mind maps).
+- [ ] `board/contextbar/views/palette.cljs:942` the branch palette (q$ for mind maps).
 
 <a id="frames"></a>
 ## Sections and frames (P1, 12)
@@ -121,7 +121,7 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 - [ ] `board/object/state/upd.cljs:30` per-type re-render (the render engine, BMc), the spatial index, syncing the parent (sync-parent, hHc), broadcasting, skip-render and ignore-dep options.
 - [ ] `board/placeholder/state.cljs:55` the placeholder's parent (hover frame, active group), drawing the preview sprite (RI), on-update-placeholder per type.
 - [ ] `board/state/sync.cljs:20` the original also maintains the children index (aEc), handles deletions, local changes and rollbacks, upgrades, and remote-change hooks.
-- [ ] `board/toolbar/views.cljs:613` the wireframe frame picker (Nki).
+- [ ] `board/toolbar/views.cljs:617` the wireframe frame picker (Nki).
 - [ ] `board/wireframe/frame/state.cljs:4` the frame picker toolbar and placing device frames.
 - [ ] `items/state/access.cljs:23` the original also allows renames for guests who may create files and for tasks, and requires a read-write parent (yhc, main.js:206824).
 
@@ -162,7 +162,7 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 - [ ] `board/object/render.cljs:396` the filled body path (:outline-path) and rotation.
 - [ ] `board/resize/state.cljs:6` text objects' font scaling and the remaining per-type resize rules (M9e, W9e).
 - [ ] `board/resize/state.cljs:118` alignment and spacing snap points (guides), shift locking the aspect, alt resizing symmetrically (resize-objects).
-- [ ] `board/toolbar/views.cljs:584` the rotate badge on the active rotatable shape (EZg).
+- [ ] `board/toolbar/views.cljs:588` the rotate badge on the active rotatable shape (EZg).
 
 <a id="move"></a>
 ## Moving objects (P1, 10)
@@ -176,7 +176,7 @@ Connectors and children following moves, fast-move sprites, no-snap, guides and 
 - [ ] `board/object/state/moving.cljs:14` the fast-move movement records (sprite-only moves of many objects, :movements) it clears are not ported; moves update the render copy.
 - [ ] `board/selection/views/multiselect.cljs:65` no-snap (pN) and the >100 objects limit (rOf).
 - [ ] `board/selection/views.cljs:26` measuring (guides), the object limit and pointer-busy checks.
-- [ ] `board/toolbar/views.cljs:165` dragging the tool onto the board (d3f's move/leave/touch handlers, :board.movable.views.add/add-finish).
+- [ ] `board/toolbar/views.cljs:169` dragging the tool onto the board (d3f's move/leave/touch handlers, :board.movable.views.add/add-finish).
 - [ ] `board/viewport/views.cljs:115` the non-passive touchmove listener (nVg) that blocks pinch zoom.
 - [ ] `items/trash/state.cljs:9` the original also checks ancestors (removed parent folders).
 
@@ -223,9 +223,9 @@ Sprite hit-testing, hitboxes, the spatial index, hover cursors and highlights fo
 What stays selected, filters, locks, outline shapes, multiplayer selection rects, comment deselection.
 
 - [ ] `board/canvas/pointer/state.cljs:28` the comment deselection (Ywd) that pan-start, select-start and click-background do first, and the multiplayer selection rect (mNf/nNf).
-- [ ] `board/contextbar/views/palette.cljs:160` the filter menu (:board.contextbar.views.filter-selection/filter-selection).
-- [ ] `board/contextbar/views/palette.cljs:225` while editing, toggling the mark on the editor's selection (:editor.core.state.upd/toggle-wrap-selection).
-- [ ] `board/contextbar/views/palette.cljs:259` while editing, the editor's selection (Vhd).
+- [ ] `board/contextbar/views/palette.cljs:161` the filter menu (:board.contextbar.views.filter-selection/filter-selection).
+- [ ] `board/contextbar/views/palette.cljs:226` while editing, toggling the mark on the editor's selection (:editor.core.state.upd/toggle-wrap-selection).
+- [ ] `board/contextbar/views/palette.cljs:260` while editing, the editor's selection (Vhd).
 - [ ] `board/freehand/state.cljs:214` erasing (o6 :freehand/eraser) and lasso selection (o6 :freehand/lasso).
 - [ ] `board/selection/state.cljs:96` leaving text input of another object, the route.
 - [ ] `board/selection/state.cljs:194` K0c (what stays selected, e.g. a table after deleting cells).
@@ -245,7 +245,7 @@ Placeholder parents and outline, repeated placement, dragging tools from the too
 - [ ] `board/toolbar/add_menu/s.cljs:9` the add menu content ([:tool :add-menu] toolbar) and its search.
 
 <a id="toolbars"></a>
-## Toolbars and modes (P2, 15)
+## Toolbars and modes (P2, 14)
 
 Freehand toolbar, wireframe pickers, task cards and stacks, notes/view/comment modes, toolbar wheel handling, template tip.
 
@@ -256,31 +256,31 @@ Freehand toolbar, wireframe pickers, task cards and stacks, notes/view/comment m
 - [ ] `board/plan/stack/state.cljs:4` stacks (object type :stack) and placing them.
 - [ ] `board/plan/task/state.cljs:4` task cards (object type :task) and placing them.
 - [ ] `board/toolbar/api.cljs:9` the original also shows the toolbar to commenters and sandbox editors (Zyd, main.js:232350); locally the owner can always edit.
-- [ ] `board/toolbar/views.cljs:235` wheel events stay in the toolbar instead of zooming the board (ZP).
-- [ ] `board/toolbar/views.cljs:365` render them (the :cloud and :star render-shape methods).
-- [ ] `board/toolbar/views.cljs:621` the tooltip anchors to the marker beside the picture (RV).
-- [ ] `board/toolbar/views.cljs:701` the color picker menu (:board.freehand.views.color/color-picker).
-- [ ] `board/toolbar/views.cljs:741` the toolbar's q, e, s and esc key handlers (f1).
-- [ ] `board/toolbar/views.cljs:765` the notes, view and comment mode toolbars, and the icon and add-menu tool toolbars.
+- [ ] `board/toolbar/views.cljs:239` wheel events stay in the toolbar instead of zooming the board (ZP).
+- [ ] `board/toolbar/views.cljs:369` render them (the :cloud and :star render-shape methods).
+- [ ] `board/toolbar/views.cljs:625` the tooltip anchors to the marker beside the picture (RV).
+- [ ] `board/toolbar/views.cljs:749` the toolbar's q, e, s and esc key handlers (f1).
+- [ ] `board/toolbar/views.cljs:773` the notes, view and comment mode toolbars, and the icon and add-menu tool toolbars.
 - [ ] `board/wireframe/element/state.cljs:4` the components picker toolbar ([:tool :element]) and placing wireframe elements.
 - [ ] `board/wireframe/icon/state.cljs:4` the icon picker toolbar ([:tool :w-icon]) and placing icons.
 
 <a id="contextbar"></a>
-## Context bar actions (P2, 11)
+## Context bar actions (P2, 12)
 
 Filter menu, custom colors, icon picker, AI ideas, code blocks, per-type extras, pointer-busy hiding.
 
 - [ ] `board/contextbar/state/frame.cljs:36` its label's rect (kMg, mMg).
-- [ ] `board/contextbar/views/palette.cljs:248` the block menu's items (:editor.block-menu.state).
-- [ ] `board/contextbar/views/palette.cljs:360` the board context menu (Fff, :board.canvas.views.contextmenu/board).
-- [ ] `board/contextbar/views/palette.cljs:385` laying out a diagram (b6e, :board.layout.*) and when the buttons are disabled (the cJg / dJg types check).
-- [ ] `board/contextbar/views/palette.cljs:398` combining as a sequence diagram (hJg) and the per-type allowed alignments (tHg); the grid distribution needs vHg.
-- [ ] `board/contextbar/views/palette.cljs:647` renaming through the object's title editor (gV :text-rect?).
-- [ ] `board/contextbar/views/palette.cljs:752` the icon picker (EJg) and adding icons to shapes.
-- [ ] `board/contextbar/views/palette.cljs:871` the code block variant (no alignment or color) and the editor's link-preview controls (cOg).
-- [ ] `board/contextbar/views/palette.cljs:912` the frame-type controls (sch: kanban, grid, … layouts).
-- [ ] `board/contextbar/views/palette.cljs:947` J0g.
-- [ ] `board/contextbar/views/palette.cljs:1004` code blocks (cOg), the text color for objects that allow it (q$ :text-color?), and the per-type extras (kdn).
+- [ ] `board/contextbar/views/palette.cljs:249` the block menu's items (:editor.block-menu.state).
+- [ ] `board/contextbar/views/palette.cljs:318` the text color variant (:text-color?).
+- [ ] `board/contextbar/views/palette.cljs:341` the board context menu (Fff, :board.canvas.views.contextmenu/board).
+- [ ] `board/contextbar/views/palette.cljs:366` laying out a diagram (b6e, :board.layout.*) and when the buttons are disabled (the cJg / dJg types check).
+- [ ] `board/contextbar/views/palette.cljs:379` combining as a sequence diagram (hJg) and the per-type allowed alignments (tHg); the grid distribution needs vHg.
+- [ ] `board/contextbar/views/palette.cljs:628` renaming through the object's title editor (gV :text-rect?).
+- [ ] `board/contextbar/views/palette.cljs:733` the icon picker (EJg) and adding icons to shapes.
+- [ ] `board/contextbar/views/palette.cljs:852` the code block variant (no alignment or color) and the editor's link-preview controls (cOg).
+- [ ] `board/contextbar/views/palette.cljs:893` the frame-type controls (sch: kanban, grid, … layouts).
+- [ ] `board/contextbar/views/palette.cljs:928` J0g.
+- [ ] `board/contextbar/views/palette.cljs:985` code blocks (cOg), the text color for objects that allow it (q$ :text-color?), and the per-type extras (kdn).
 
 <a id="keyboard"></a>
 ## Keyboard shortcuts and commands (P2, 8)
@@ -458,11 +458,11 @@ Presentation mode, comment badges and threads, voting.
 
 - [ ] `board/comment/views.cljs:4` the badges and clusters themselves (Y_h, S_h) and comments.
 - [ ] `board/comment/views.cljs:38` hidden while presenting (:board.present.api/presenting?).
-- [ ] `board/contextbar/views/palette.cljs:350` commenting on an object (eN / J5, :board.comment.*) and the object's existing comment threads.
+- [ ] `board/contextbar/views/palette.cljs:331` commenting on an object (eN / J5, :board.comment.*) and the object's existing comment threads.
 - [ ] `board/present/primary/views.cljs:9` presentation mode — :board.present.primary.state/sidebar-open?, open-sidebar/close-sidebar, and the :present-mode button-click tracking with the slide count.
 - [ ] `board/present/state.cljs:4` presenting (main.js:214688 B1c): the current slide's fill while presenting.
 - [ ] `board/simple_note/state.cljs:61` hidden while voting is in progress (:board.voting.*).
-- [ ] `board/toolbar/views.cljs:349` the comment tool when the plan's object limit is reached.
+- [ ] `board/toolbar/views.cljs:353` the comment tool when the plan's object limit is reached.
 - [ ] `board/views/board.cljs:24` focuses the selected comment (:board.comment.state/focus-comment) once comments are ported; there is none to focus yet.
 - [ ] `items/state/access.cljs:16` :comment? comes from the item's sharing (Rhc, main.js:206863).
 
@@ -476,16 +476,16 @@ Server sync, account events, plan and object limits, sandboxes, desktop app, AI,
 - [ ] `account/state/user.cljs:21` server sync (:action "account.update-user-data") once an API exists.
 - [ ] `board/actionbar/views.cljs:36` Lke (open in desktop app), Dme (session expiry), ude (app update), EXd, lme (intro video). None applies to the local app yet.
 - [ ] `board/actionbar/views.cljs:293` wVf (template guidance tips) when objects are in view.
-- [ ] `board/contextbar/views/palette.cljs:742` generating ideas with AI (a0g); the local build has no AI credits, so the button shows disabled as in the original without them.
+- [ ] `board/contextbar/views/palette.cljs:723` generating ideas with AI (a0g); the local build has no AI credits, so the button shows disabled as in the original without them.
 - [ ] `board/resize/state.cljs:39` attachments showing an image or video (xF) lock too.
 - [ ] `board/sidebar/templates/state.cljs:5` the template sidebar for new boards (behind the user's :show-template-sidebar setting and several checks); the local app doesn't show it, so the event leaves the db unchanged.
 - [ ] `board/state/access.cljs:6` the original also checks :workspace.state.get/object-limit-reached? (plan object limits), which never applies to the local library.
 - [ ] `board/template/state.cljs:9` hidden for template files and some plans (hYf).
 - [ ] `board/template/state.cljs:12` the template browser dialog.
-- [ ] `board/toolbar/views.cljs:64` the plan-limit tooltip (N2f) when disabled by the object limit.
-- [ ] `board/toolbar/views.cljs:103` :workspace.state.get/object-limit-reached?
-- [ ] `board/toolbar/views.cljs:313` the tip itself (p3f), shown after the user first closes the templates sidebar.
-- [ ] `board/toolbar/views.cljs:330` hidden while editing in a sandbox (:file.state.sandbox/sandbox-edit?).
+- [ ] `board/toolbar/views.cljs:68` the plan-limit tooltip (N2f) when disabled by the object limit.
+- [ ] `board/toolbar/views.cljs:107` :workspace.state.get/object-limit-reached?
+- [ ] `board/toolbar/views.cljs:317` the tip itself (p3f), shown after the user first closes the templates sidebar.
+- [ ] `board/toolbar/views.cljs:334` hidden while editing in a sandbox (:file.state.sandbox/sandbox-edit?).
 - [ ] `board/viewport/views.cljs:48` adding the picked images and files (QRg, :board.attachment.state/add-file and add-files).
 - [ ] `board/views/board.cljs:62` :rebind-sub re-enters the modes when write access changes.
 - [ ] `items/state/access.cljs:9` the original also considers sandbox edits, mobile write permission and private teams (DG, main.js:206818).
@@ -499,7 +499,7 @@ Server sync, account events, plan and object limits, sandboxes, desktop app, AI,
 
 Saved default styles and colors per board, custom theme colors, marks in default styles.
 
-- [ ] `board/contextbar/views/palette.cljs:336` custom colors (the "Add custom color" editor) and the text color variant (:text-color?).
+- [ ] `board/contextbar/views/color.cljs:4` custom colors (the \"Add custom color\" editor, V0f) and the disabled colors.
 - [ ] `board/movable/state/add.cljs:100` the saved default style and layouts.
 - [ ] `board/simple_note/state.cljs:36` the saved default color (w3d) of the board.
 - [ ] `board/simple_note/state.cljs:41` the theme's custom colors (QGb).

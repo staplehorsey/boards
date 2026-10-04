@@ -4,13 +4,16 @@
   iOg, toolbar-content*, toolbar-views*, main.js:309675-309730, 490246-490275)
   and the tool buttons it is built from (P2f, K2f, T5, FMg, d3f, O3,
   main.js:286145-286400, 479627-479800)."
-  (:require [app.keyboard.state]
+  (:require [app.context-menu.state]
+            [app.context-menu.views :as context-menu]
+            [app.keyboard.state]
             [board.connector.state]
             [board.connector.state.add]
             [board.flowchart.tools.state]
             [board.frame.section.state]
             [board.contextbar.views.controls]
             [board.freehand.state]
+            [board.freehand.views.color]
             [board.freehand.views.pens]
             [board.icon.state]
             [board.link.state]
@@ -42,6 +45,7 @@
             [reagent.core :as r]
             [red.react]
             [red.color]
+            [red.dom]
             [theme.model]
             [theme.model.token]
             [theme.state]
@@ -697,13 +701,17 @@
                                                (theme.model.token/token->csscol :freehand-stroke color theme :light))}}]))))
 
 (defn- freehand-color-picker
-  "Original: uWg.
-  TODO(port): the color picker menu (:board.freehand.views.color/color-picker)."
+  "Original: uWg."
   []
-  [tooltip {:tooltip "Color picker" :alignment :right :distance 12}
-   [:div {:class "us-a1a96f05 us-10d6ac55 us-089367ae us-869514cb us-032998ea us-46d770c6 us-9a3fae09"}
-    [:div {:class "us-4286499f us-44a0e978 us-571392bc us-095ad1d2 us-18c54492 us-53606eab"}
-     [color-picker-swatches]]]])
+  (let [open? (<sub :app.context-menu.state/menu-open? :menu-id :board.freehand.views.color/color-picker)
+        btn [:div {:class "us-a1a96f05 us-10d6ac55 us-089367ae us-869514cb us-032998ea us-46d770c6 us-9a3fae09"
+                   :on-click (fn [^js e]
+                               (context-menu/show! e :board.freehand.views.color/color-picker
+                                                   {:rect (red.dom/bounding-rect (.-target e))
+                                                    :menu-style {:overflow-y :visible}}))}
+             [:div {:class "us-4286499f us-44a0e978 us-571392bc us-095ad1d2 us-18c54492 us-53606eab"}
+              [color-picker-swatches]]]]
+    [tooltip (when-not open? {:tooltip "Color picker" :alignment :right :distance 12}) btn]))
 
 (defn- freehand-color-swatch
   "Original: pWg (with M0f)."

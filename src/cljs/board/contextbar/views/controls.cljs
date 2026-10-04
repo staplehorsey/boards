@@ -162,15 +162,23 @@
   [:div {:class "us-f24a24a4 us-70afa341 us-aba34e99 us-e1f68ad3 us-5ae4aaf0"}])
 
 (defn arrow
-  "A popover's pointer. Original: tsd."
-  [{:keys [pos color size] :or {size 11}}]
-  [:div {:aria-hidden true :class "us-29a0b051"
-         :style (case pos
-                  :top {:height size :width size :top 0 :left "50%"}
-                  :bottom {:height size :width size :bottom (- size) :left "50%"})}
-   [:div {:class "us-921d9c17 us-82dece87"
-          :style {:background color :height size :width size
-                  :transform (str "translate(-50%, -50%) rotate(45deg) rotate(" (case pos :top 180 :bottom 0) "deg)")}}]])
+  "A popover's pointer: :top, :bottom, :left or :right, or [side offset].
+  Original: tsd."
+  [{:keys [pos color size style] :or {size 11}}]
+  (let [side (if (vector? pos) (first pos) pos)
+        offset (when (vector? pos) (second pos))]
+    [:div {:aria-hidden true :class "us-29a0b051"
+           :style (merge {:height size :width size}
+                         (case side :top {:top 0} :left {:left 0} :bottom {:bottom (- size)} :right {:right (- size)})
+                         (cond (#{:left :right} pos) {:top "50%"}
+                               (#{:top :bottom} pos) {:left "50%"}
+                               (#{:left :right} side) (if (pos? offset) {:top (+ offset size)} {:bottom (- offset)})
+                               :else (if (pos? offset) {:left (+ offset size)} {:right (- offset)}))
+                         style)}
+     [:div {:class "us-921d9c17 us-82dece87"
+            :style {:background color :height size :width size
+                    :transform (str "translate(-50%, -50%) rotate(45deg) rotate("
+                                    (case side :top 180 :left 90 :bottom 0 :right -90) "deg)")}}]]))
 
 (defn popover
   "A small elevated menu box. Original: $W.AQ (size :small)."

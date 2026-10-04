@@ -23,7 +23,7 @@ Status: **ported** (scenario passes ≥ 90%), **partial**, **not started**.
 | Text | t | 12 | ported (single-line typing; no rich text) |
 | Icon (icon picker) | x | — | not started |
 | Link | k | — | not started |
-| Freehand pen / marker | h / shift-h | 14, 57, 58, 69 | partial (pen and marker strokes; the toolbar picks the pen, highlighter, eraser and selector, the pen's thin or thick stroke and a color from the used colors, and toggles shape detection; a selected stroke resizes freely, scaling its path, and its bar sets the color and kind (thin, thick, highlighter); no color picker menu, lasso, eraser, shape detection or marker opacity) |
+| Freehand pen / marker | h / shift-h | 14, 57, 58, 69, 71 | partial (pen and marker strokes; the toolbar picks the pen, highlighter, eraser and selector, the pen's thin or thick stroke and a color (from the used colors or the color picker menu), and toggles shape detection; a selected stroke resizes freely, scaling its path, and its bar sets the color and kind (thin, thick, highlighter); no custom colors, lasso, eraser, shape detection or marker opacity) |
 | Section (frame) | . | 11 | ported (adopts enclosed objects) |
 | Template browser | defmod-alt-t | — | not started (template service) |
 | All tools (add menu) | / | — | not started |

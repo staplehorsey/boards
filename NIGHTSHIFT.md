@@ -307,7 +307,9 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
   original), the thin/thick stroke, detect shapes and the used colors; strokes take the active color and deco.
 - Context menus: the menu layer and box (KEd, clamped into the window, closed by a press outside) and
   the empty board's menu (zoom items, the clipboard access notice).
+- The color palette popover is shared (board.contextbar.views.color); the freehand toolbar's color
+  picker opens it as a context menu; popover arrows point any way.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
-left sides and collapsing; frame types; the freehand color picker menu, eraser and lasso.
+left sides and collapsing; frame types; the freehand eraser and lasso; the context menus of selected objects.
