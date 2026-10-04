@@ -56,6 +56,12 @@
   (let [used (frequencies (map #(get-in % [:data :inherited-style :color]) siblings))]
     (first (sort-by #(get used % 0) branch-colors))))
 
+(defn- passed-style
+  "The style a node passes to its children. Original: qFc."
+  [node]
+  (let [style (merge (get-in node [:data :inherited-style]) (get-in node [:data :style]))]
+    (cond-> style (not (:collapsed? style)) (dissoc :collapsed?))))
+
 (defn- node-data
   "A new node under `parent`. Original: bof."
   [db parent extra]
@@ -70,7 +76,9 @@
             :autosize true
             :level lvl
             :rect {}
-            :inherited-style (merge own (get-in parent [:data :inherited-style]))
+            ;; A branch keeps its own side and color; the rest comes down
+            ;; from the parent's style.
+            :inherited-style (merge own (cond-> (passed-style parent) (= 1 lvl) (dissoc :side :color)))
             :url nil
             :is-root? false
             :parent-object-id (:item-id parent)
@@ -118,12 +126,6 @@
     db))
 
 (flow/reg-event ::add-sibling add-sibling)
-
-(defn- passed-style
-  "The style a node passes to its children. Original: qFc."
-  [node]
-  (let [style (merge (get-in node [:data :inherited-style]) (get-in node [:data :style]))]
-    (cond-> style (not (:collapsed? style)) (dissoc :collapsed?))))
 
 (defn- inherit-down
   "Gives the nodes under `node` their levels and inherited style again (its

@@ -340,7 +340,10 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
   An arrow doesn't go into a collapsed node. A selected root shows add-child buttons on both sides.
 - Mind map branches on the root's left side (its left add-child button): they stack right-aligned
   the same gap away and their lines mirror the right side's; the root's container spans both sides.
+- Vertical maps grow above the root too (its top add-child button): rows line up on their bottoms and
+  lines leave the top edge; each side's lines spread over that side's own row. New nodes inherit the
+  parent's own style as well (a root's layout set from the bar).
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map
-top sides and balanced maps; frame types; the freehand eraser and lasso; copy/cut/paste and the other no-op items in the object menus.
+angular lines on vertical maps; frame types; the freehand eraser and lasso; copy/cut/paste and the other no-op items in the object menus.
