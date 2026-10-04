@@ -67,7 +67,8 @@
 (defmethod text-style :shape [object]
   (let [{:keys [y height]} (get-in object [:data :rect])
         {ty :y th :height} (get-in object [:data :text-rect])]
-    {:font-size 18 :align :center :padding {:top (- ty y) :right 8 :left 8 :bottom (- (+ y height) ty th)}}))
+    {:font-size 18 :align (get-in object [:data :style :text-align] :center)
+     :padding {:top (- ty y) :right 8 :left 8 :bottom (- (+ y height) ty th)}}))
 
 (defn- px [n] (str n "px"))
 

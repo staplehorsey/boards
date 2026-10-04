@@ -122,9 +122,9 @@
 (defn select-placement-tool
   "Makes `tool-key` the active tool, with a placeholder of its new object.
   Original: the tools' select events ($5, A3, zZg) with sN."
-  [db tool-key & {:keys [visible?] :as opts}]
-  (let [db (apply tool/select-pri-tool db tool-key (mapcat identity (dissoc opts :visible? :shortcut)))
-        object (new-object db (tool/active-pri-tool db) (select/item-id db))]
+  [db tool-key & {:keys [visible? edit-object] :or {edit-object identity} :as opts}]
+  (let [db (apply tool/select-pri-tool db tool-key (mapcat identity (dissoc opts :visible? :shortcut :edit-object)))
+        object (some-> (new-object db (tool/active-pri-tool db) (select/item-id db)) edit-object)]
     (let [db (placeholder/update-placeholder-object db object :visible? (boolean visible?))
           vk (when visible? (flow/sub db ::viewport/focused-pane-viewport-key))
           pos (when vk (flow/sub db ::viewport/pointer-pos vk))]

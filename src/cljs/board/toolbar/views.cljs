@@ -636,9 +636,17 @@
   "Original: Kyd (Lyd picks by the toolbar mode)."
   {:flowchart "oklch(54% 0.2478 301)" :wireframe "oklch(57% 0.220195 280)" :tasks "oklch(60% 0.1061 184)"})
 
+(defn- rotate-badge
+  "The corner badge of the active rotatable shape, whose tool turns when
+  picked again. Original: EZg."
+  [{:keys [style]}]
+  [:svg {:class (css :position :absolute :top "1px" :right "1px" :width "10px" :height "10px" "us-dd5bb0a1 us-ca7e1e79")
+         :style style :fill-rule :evenodd :clip-rule :evenodd :fill "#FFFFFF"}
+   [:path {:d "M6.8015 1.85861L4.90485 0.140171C4.54553 -0.185392 4 0.0924154 4 0.60096V4.03785C4 4.54639 4.54553 4.8242 4.90485 4.49864L6.8015 2.78019C7.06617 2.54039 7.06617 2.09842 6.8015 1.85861Z"}]
+   [:path {:d "M3.96588 3.0625C3.02552 3.0625 2.26172 3.82594 2.26172 4.76953C2.26172 5.71313 3.02552 6.47656 3.96588 6.47656C4.6559 6.47656 5.25223 6.06561 5.52028 5.47074C5.69045 5.0931 6.13454 4.9249 6.51219 5.09507C6.88983 5.26524 7.05803 5.70933 6.88786 6.08698C6.38664 7.19929 5.26801 7.97656 3.96588 7.97656C2.19544 7.97656 0.761719 6.5399 0.761719 4.76953C0.761719 2.99916 2.19544 1.5625 3.96588 1.5625C4.38009 1.5625 4.71588 1.89829 4.71588 2.3125C4.71588 2.72671 4.38009 3.0625 3.96588 3.0625Z"}]])
+
 (defn- shape-picker-item
-  "A shape in the shape tool's toolbar. Original: LZg.
-  TODO(port): the rotate badge on the active rotatable shape (EZg)."
+  "A shape in the shape tool's toolbar. Original: LZg."
   [vk {:keys [shape-type special? tooltip shortcut] icon-key :icon}]
   (let [select! (fn [dragging?] (flow/dispatch-sync :board.flowchart.tools.state/select-shape-tool shape-type
                                                     :dragging? dragging?))
@@ -655,7 +663,8 @@
         [icon {:icon icon-key :class (if active? (css :color (v :fg-on-color)) (css :color (v :fg-base-elevated)))}]
         [:svg {:width 20 :height 20 :view-box "0 0 20 20" :style {:transform (str "rotate(" angle "deg)")}}
          [shape-icon {:shape-type shape-type :size 20
-                      :color (if active? "var(--us-fg-on-color-31249f46)" "var(--us-fg-base-elevated-88b39708)")}]])]]))
+                      :color (if active? "var(--us-fg-on-color-31249f46)" "var(--us-fg-base-elevated-88b39708)")}]])]
+     (when (and active? (board.flowchart.tools.state/rotatable? shape-type)) [rotate-badge {}])]))
 
 ;; Original: the [:tool :shape] toolbar-content* (main.js:491422).
 (defmethod toolbar-content* [:tool :shape] [vk toolbar-mode _]
