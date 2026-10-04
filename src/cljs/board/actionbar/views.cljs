@@ -3,7 +3,8 @@
   zoom, and the command menu and help buttons. Original: jTh/iTh
   (main.js:338545-338610), and the shared bar pieces Qme, Fme, yme, jX, gX
   (main.js:237645-237800, 458609-458700)."
-  (:require [account.userevent.state :as userevent]
+  (:require ["react-dom" :as react-dom]
+            [account.userevent.state :as userevent]
             [app.pane.views :as pane-views]
             [board.actionbar.state :as actionbar]
             [board.contextbar.views.controls]
@@ -168,9 +169,10 @@
    [:span {:aria-hidden true :class "us-8cc3897d us-d1f477cf us-add46f1e"}]])
 
 (defn- menu-item
-  "A row of the zoom menu. Original: $W.mQ."
-  [{:keys [icon title shortcut on-click class]}]
-  [:div {:class (cx "us-427a464e us-e2e9a420 us-52002ea7" class) :role "menuitem" :on-click on-click}
+  "A row of a menu. Original: $W.mQ."
+  [{:keys [icon title shortcut on-click class disabled?]}]
+  [:div {:class (cx "us-427a464e" (if disabled? "us-e2682575 us-2b68105a" "us-e2e9a420 us-52002ea7") class)
+         :role "menuitem" :on-click (when-not disabled? on-click)}
    (when icon [common.icon/icon {:icon icon :width 38 :height 38
                                   :class (cx (css :color "var(--us-fg-base-elevated-88b39708)") (css :flex-shrink 0))}])
    (into [:div {:class (cx (if icon "us-8a0df3b3" "us-d20f214e") "us-8a5ccbd4 us-687a0a88")}] title)
@@ -260,17 +262,32 @@
                   ;; TODO(port): :command.state/open-cmd-menu.
                   :on-click (fn [] nil)}])
 
+(defn- body-portal
+  "Renders its children into document.body. Original: YP with document.body."
+  [props]
+  (react-dom/createPortal (r/as-element (into [:<>] (.-children props))) js/document.body))
+
+(defn- help-menu
+  "Original: fhe."
+  []
+  [:> body-portal
+   [menu-item {:title ["Boards"] :disabled? true}]
+   [menu-separator]
+   [menu-item {:title ["Backups: My boards → More"] :disabled? true}]])
+
 (defn- help-button
   "Original: Kme."
   [{:keys [left? right?]}]
-  ;; TODO(port): the help & feedback menu (fhe) in a portal while open.
-  [action-button {:tooltip "Help & feedback"
-                  :sprite-icon :question-mark-20
-                  :tracking-name :help-menu
-                  :active? false
-                  :left? left?
-                  :right? right?
-                  :on-click (fn [] nil)}])
+  (r/with-let [open? (r/atom false)]
+    [:<>
+     [action-button {:tooltip (when-not @open? "Help & feedback")
+                     :sprite-icon :question-mark-20
+                     :tracking-name :help-menu
+                     :active? @open?
+                     :left? left?
+                     :right? right?
+                     :on-click #(board.contextbar.views.controls/toggle-on-click % open? :hide-on-escape? true)}]
+     (when @open? [help-menu])]))
 
 (defn help
   "Original: Lme."

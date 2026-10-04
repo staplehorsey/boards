@@ -34,18 +34,24 @@
 
 (defn toggle-on-click
   "Opens `open?` on a click; the next click anywhere closes it (a click on
-  the toggle itself goes no further, so it doesn't reopen). Original: $W.iQ
-  ($W.hQ)."
-  [^js e open?]
+  the toggle itself goes no further, so it doesn't reopen), and with
+  :hide-on-escape? so does Escape. Original: $W.iQ ($W.hQ)."
+  [^js e open? & {:keys [hide-on-escape?]}]
   (.stopPropagation e)
   (when-not @open?
     (let [toggle (.-currentTarget e)
-          close (fn close [^js ev]
-                  (when (and toggle (.contains toggle (.-target ev))) (.stopPropagation ev))
-                  (reset! open? false)
-                  (js/document.removeEventListener "click" close true))]
+          listeners (atom nil)
+          done (fn []
+                 (reset! open? false)
+                 (doseq [[type f] @listeners] (js/document.removeEventListener type f true)))
+          on-click (fn [^js ev]
+                     (when (and toggle (.contains toggle (.-target ev))) (.stopPropagation ev))
+                     (done))
+          on-key (fn [^js ev]
+                   (when (= "Escape" (.-key ev)) (.stopPropagation ev) (done)))]
       (reset! open? true)
-      (js/setTimeout #(js/document.addEventListener "click" close true)))))
+      (reset! listeners (cond-> [["click" on-click]] hide-on-escape? (conj ["keydown" on-key])))
+      (js/setTimeout #(doseq [[type f] @listeners] (js/document.addEventListener type f true))))))
 
 (defn keys-label
   "Keyboard keys as chips. Original: $W.QP (elevated)."

@@ -93,7 +93,7 @@ Observed in the reference with `parity/explore.mjs`:
 | App frame, navbar tree, Trash, create button, resize handle | 01, 02 | ported |
 | Board titlebar (breadcrumbs, title, More, Export, Present, Search) | 02, 08 | ported (menus not started) |
 | Zoom keys: = + - (and with defmod), 0 (100% around the selection), 1 (content), 2 (selection), 3–9 (fixed levels) | board.keyboard (uTg), board.viewport.state, :board.selection.state/zoom-to-selection and reset-zoom (G0c, I0c) | 65 | ported |
-| Action bar (undo/redo, time machine, zoom, command menu, help) | 07, 64 | ported (the zoom menu: cursors and grid toggles, zoom to content or selection, the fixed levels; the time machine and the other menus not started) |
+| Action bar (undo/redo, time machine, zoom, command menu, help) | 07, 64, 68 | ported (the zoom menu: cursors and grid toggles, zoom to content or selection, the fixed levels; the help menu; the time machine and the command menu not started) |
 | Toolbar and mode switcher | 02, 04, 18 | ported (diagram, wireframe and card modes) |
 | Rename a board from the title | 08 | ported |
 | Folder page (My boards grid) | 03 | ported (header, create buttons, sort header, date groups, cards; the buttons, sorting, list view, multiselect and board thumbnails don't act or render yet) |
