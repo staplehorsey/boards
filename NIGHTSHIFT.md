@@ -297,6 +297,8 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Connectors: the endpoint menus and every endpoint's geometry (arrows, circles, diamonds, forks, crow's
   feet with paper.js's arcs and rotation, the zero-* clip masks); bar menus close on the next click; the
   connector tool's icon follows its mode and it shows the Elbow/Straight submenu.
+- Action bar: the zoom menu (show cursors and grid toggles, zoom to content or selection, 50–200% levels),
+  and the zoom keys (=, +, -, 0, 1, 2, 3–9).
 - Parity: gensym counters masked in documents; scenario 32 settles between key presses.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and

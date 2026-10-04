@@ -18,6 +18,7 @@
             [app.pane.state :as pane]
             [board.object.state]
             [board.object.state.bounds]
+            [board.selection.state]
             [board.viewport-data.state :as data]
             [geom.rect :as rect]
             [items.state]
@@ -319,6 +320,33 @@
     (zoom-to-rect db vk (flow/sub db :board.object.state.bounds/get-content-bounding-rect file-id))))
 
 (flow/reg-event ::zoom-to-content zoom-to-content)
+
+(declare center-rect)
+
+(defn zoom-to-object-ids
+  "Fits objects `ids` in view. Original: F0c (without :animate?)."
+  [db {:keys [file-id] :as vk} ids]
+  (let [rects (keep #(get-in db [:items file-id :woc :items % :data :rect]) ids)]
+    (if (seq rects)
+      (zoom-to-rect db vk (rect/bounding-rect rects))
+      db)))
+
+(flow/reg-event ::zoom-to-object-ids zoom-to-object-ids)
+
+;; Registered here, as the selection doesn't depend on the viewport.
+(flow/reg-event :board.selection.state/reset-zoom
+                ;; Original: I0c: 100%, centred on the selection if any.
+                (fn [db vk]
+                  (let [ids (flow/sub db :board.selection.state/selected-object-ids vk)
+                        r (rect/bounding-rect (keep #(get-in db [:items (:file-id vk) :woc :items % :data :rect]) ids))
+                        db (reset-zoom db vk)]
+                    (if r (center-rect db vk r) db))))
+
+(flow/reg-event :board.selection.state/zoom-to-selection
+                ;; Original: G0c.
+                (fn [db vk]
+                  (let [ids (seq (flow/sub db :board.selection.state/selected-object-ids vk))]
+                    (if ids (zoom-to-object-ids db vk ids) (zoom-to-content db vk)))))
 
 (defn center-rect [db vk r]
   (set-offset db vk (flow/sub db ::center->offset vk (rect/center r))))

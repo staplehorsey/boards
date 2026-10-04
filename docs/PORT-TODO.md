@@ -19,8 +19,8 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Resizing and rotation](#resize-rotate) | P1 | 9 |
 | [Moving objects](#move) | P1 | 10 |
 | [Canvas rendering details](#canvas) | P2 | 15 |
-| [Hit testing and hover](#hit-testing) | P2 | 9 |
-| [Selection details](#selection) | P2 | 9 |
+| [Hit testing and hover](#hit-testing) | P2 | 10 |
+| [Selection details](#selection) | P2 | 8 |
 | [Placement and tools](#placement) | P2 | 6 |
 | [Toolbars and modes](#toolbars) | P2 | 12 |
 | [Context bar actions](#contextbar) | P2 | 10 |
@@ -30,11 +30,11 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Folder pages and the explorer](#folder) | P2 | 24 |
 | [Navbar](#navbar) | P2 | 15 |
 | [Titlebar and pane chrome](#titlebar) | P3 | 41 |
-| [Action bar, menus and app shell](#actionbar) | P3 | 24 |
+| [Action bar, menus and app shell](#actionbar) | P3 | 25 |
 | [Presenting, comments and voting](#present-comments) | P3 | 9 |
 | [Needs a server, accounts or plans](#out-of-scope) | Out | 22 |
 | [Default styles and colors](#styles) | P2 | 4 |
-| [Everything else](#misc) | P3 | 22 |
+| [Everything else](#misc) | P3 | 21 |
 
 <a id="rich-text"></a>
 ## Rich text editor engine (P1, 20)
@@ -74,7 +74,7 @@ Word breaking, hard line breaks, fixed-width text boxes, alignment, font sizes, 
 
 Every shape type besides :rect: paths, rendering, keyboard shortcuts, tool info (v2f) and the picker toolbar and context bar menu.
 
-- [ ] `board/keyboard.cljs:274` the other shape types (l divider, e table, j cloud, v star, a annotation) need their shape tool info (v2f) and paths, and x the icon picker.
+- [ ] `board/keyboard.cljs:298` the other shape types (l divider, e table, j cloud, v star, a annotation) need their shape tool info (v2f) and paths, and x the icon picker.
 - [ ] `board/movable/state/add.cljs:65` the rest of the per-shape defaults (v2f), the saved default style.
 
 <a id="connectors"></a>
@@ -121,7 +121,7 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 - [ ] `board/object/state/upd.cljs:30` per-type re-render (the render engine, BMc), the spatial index, syncing the parent (sync-parent, hHc), broadcasting, skip-render and ignore-dep options.
 - [ ] `board/placeholder/state.cljs:55` the placeholder's parent (hover frame, active group), drawing the preview sprite (RI), on-update-placeholder per type.
 - [ ] `board/state/sync.cljs:20` the original also maintains the children index (aEc), handles deletions, local changes and rollbacks, upgrades, and remote-change hooks.
-- [ ] `board/toolbar/views.cljs:608` the freehand toolbar (pen, marker, lasso, eraser, colors) and the wireframe frame picker (Nki).
+- [ ] `board/toolbar/views.cljs:609` the freehand toolbar (pen, marker, lasso, eraser, colors) and the wireframe frame picker (Nki).
 - [ ] `board/wireframe/frame/state.cljs:4` the frame picker toolbar and placing device frames.
 - [ ] `items/state/access.cljs:23` the original also allows renames for guests who may create files and for tasks, and requires a read-write parent (yhc, main.js:206824).
 
@@ -161,7 +161,7 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 - [ ] `board/object/render.cljs:396` the filled body path (:outline-path) and rotation.
 - [ ] `board/resize/state.cljs:6` text objects' font scaling and the remaining per-type resize rules (M9e, W9e).
 - [ ] `board/resize/state.cljs:118` alignment and spacing snap points (guides), shift locking the aspect, alt resizing symmetrically (resize-objects).
-- [ ] `board/toolbar/views.cljs:579` the rotate badge on the active rotatable shape (EZg).
+- [ ] `board/toolbar/views.cljs:580` the rotate badge on the active rotatable shape (EZg).
 
 <a id="move"></a>
 ## Moving objects (P1, 10)
@@ -175,7 +175,7 @@ Connectors and children following moves, fast-move sprites, no-snap, guides and 
 - [ ] `board/object/state/moving.cljs:14` the fast-move movement records (sprite-only moves of many objects, :movements) it clears are not ported; moves update the render copy.
 - [ ] `board/selection/views/multiselect.cljs:65` no-snap (pN) and the >100 objects limit (rOf).
 - [ ] `board/selection/views.cljs:24` measuring (guides), the object limit and pointer-busy checks.
-- [ ] `board/toolbar/views.cljs:160` dragging the tool onto the board (d3f's move/leave/touch handlers, :board.movable.views.add/add-finish).
+- [ ] `board/toolbar/views.cljs:161` dragging the tool onto the board (d3f's move/leave/touch handlers, :board.movable.views.add/add-finish).
 - [ ] `board/viewport/views.cljs:115` the non-passive touchmove listener (nVg) that blocks pinch zoom.
 - [ ] `items/trash/state.cljs:9` the original also checks ancestors (removed parent folders).
 
@@ -201,7 +201,7 @@ Theme binding while drawing, overlay sprites, shadows, vote bubbles, avatars, ic
 - [ ] `board/connector/state/add.cljs:104` the preview isn't drawn yet (the objects facet draws saved items).
 
 <a id="hit-testing"></a>
-## Hit testing and hover (P2, 9)
+## Hit testing and hover (P2, 10)
 
 Sprite hit-testing, hitboxes, the spatial index, hover cursors and highlights for attach/parent targets.
 
@@ -210,17 +210,17 @@ Sprite hit-testing, hitboxes, the spatial index, hover cursors and highlights fo
 - [ ] `board/canvas/facets/objects.cljs:55` the grip drawn on hover (dAh), highlight and presenting states, the label alpha (CXh).
 - [ ] `board/canvas/views/overlay.cljs:42` the mouse-enter context (save-mouse-enter-context, ieh); hover outlines read the pointer position instead.
 - [ ] `board/movable/views/selection.cljs:293` the placement preview on hover (GVg) and adding a connected object on press (FVg).
+- [ ] `board/multiplayer/state.cljs:4` the cursors themselves and the rest of multiplayer presence.
 - [ ] `board/object/render.cljs:135` checking items (the hitbox's click handler).
 - [ ] `board/object/state/bounds.cljs:7` the original keeps an R-tree spatial index per board (board.object.state.spatial) and reads its root box; the union of object rects is the same rect.
 - [ ] `board/object/state/bounds.cljs:27` the original queries the spatial index (BK).
 - [ ] `board/selection/views.cljs:65` outlines only for hover-selected ids (y0c), visibility (vx).
 
 <a id="selection"></a>
-## Selection details (P2, 9)
+## Selection details (P2, 8)
 
 What stays selected, filters, locks, outline shapes, multiplayer selection rects, comment deselection.
 
-- [ ] `board/actionbar/views.cljs:160` the zoom menu ($W.AQ): zoom to content/selection, snapping, fixed levels.
 - [ ] `board/canvas/pointer/state.cljs:28` the comment deselection (Ywd) that pan-start, select-start and click-background do first, and the multiplayer selection rect (mNf/nNf).
 - [ ] `board/contextbar/views/palette.cljs:159` the filter menu (:board.contextbar.views.filter-selection/filter-selection).
 - [ ] `board/contextbar/views/palette.cljs:224` while editing, toggling the mark on the editor's selection (:editor.core.state.upd/toggle-wrap-selection).
@@ -254,9 +254,9 @@ Freehand toolbar, wireframe pickers, task cards and stacks, notes/view/comment m
 - [ ] `board/plan/stack/state.cljs:4` stacks (object type :stack) and placing them.
 - [ ] `board/plan/task/state.cljs:4` task cards (object type :task) and placing them.
 - [ ] `board/toolbar/api.cljs:9` the original also shows the toolbar to commenters and sandbox editors (Zyd, main.js:232350); locally the owner can always edit.
-- [ ] `board/toolbar/views.cljs:230` wheel events stay in the toolbar instead of zooming the board (ZP).
-- [ ] `board/toolbar/views.cljs:360` render them (the :cloud and :star render-shape methods).
-- [ ] `board/toolbar/views.cljs:625` the notes, view and comment mode toolbars, and the icon and add-menu tool toolbars.
+- [ ] `board/toolbar/views.cljs:231` wheel events stay in the toolbar instead of zooming the board (ZP).
+- [ ] `board/toolbar/views.cljs:361` render them (the :cloud and :star render-shape methods).
+- [ ] `board/toolbar/views.cljs:626` the notes, view and comment mode toolbars, and the icon and add-menu tool toolbars.
 - [ ] `board/wireframe/element/state.cljs:4` the components picker toolbar ([:tool :element]) and placing wireframe elements.
 - [ ] `board/wireframe/icon/state.cljs:4` the icon picker toolbar ([:tool :w-icon]) and placing icons.
 
@@ -281,8 +281,8 @@ Filter menu, custom colors, icon picker, AI ideas, code blocks, per-type extras,
 
 Remaining board shortcuts, global shortcuts, window clipboard events, the command palette and board commands.
 
-- [ ] `board/actionbar/views.cljs:101` :keybind registers a keyboard binding (IW) while enabled.
-- [ ] `board/actionbar/views.cljs:197` :command.state/open-cmd-menu.
+- [ ] `board/actionbar/views.cljs:107` :keybind registers a keyboard binding (IW) while enabled.
+- [ ] `board/actionbar/views.cljs:260` :command.state/open-cmd-menu.
 - [ ] `board/views/board.cljs:54` W1h (board overlays) and k6h (sidebar) for file-id.
 - [ ] `board/views/board.cljs:56` q7h.
 - [ ] `board/views/board.cljs:85` the commands; only the editor contexts are subscribed.
@@ -298,7 +298,7 @@ Touch, wheel and gesture handlers, zoom menu, zoom to object, page scroll, middl
 - [ ] `board/canvas/pointer/views.cljs:107` the middle-button navigation target (vre).
 - [ ] `board/canvas/state/overlay.cljs:32` can-click-through-pan? (a$g).
 - [ ] `board/viewport/pan/state.cljs:38` :force-pan-mode? (WMc) for a viewport.
-- [ ] `board/viewport/state.cljs:454` dropping :object-id from the root view args and clearing the initial zoom object once used (TAc, Ieb).
+- [ ] `board/viewport/state.cljs:482` dropping :object-id from the root view args and clearing the initial zoom object once used (TAc, Ieb).
 - [ ] `board/viewport/views.cljs:35` the other object layers (ROh, rRg, TRg, CRg: embeds, videos, link previews, tables).
 - [ ] `board/viewport/views.cljs:145` touch, wheel and gesture handlers (ZP: I$g, N$g, O$g, z$g, P$g).
 - [ ] `board/viewport/views.cljs:150` d1h (stats).
@@ -417,7 +417,7 @@ Icon picker and item icons, title colors, rename command, actions menu, info pan
 - [ ] `items/views/titlebar.cljs:431` the log in / sign up buttons (hte) for visitors.
 
 <a id="actionbar"></a>
-## Action bar, menus and app shell (P3, 24)
+## Action bar, menus and app shell (P3, 25)
 
 Zoom and help menus, history mode, tooltips popup, shortcut chips, snackbar, context menu, loading and error views, button links.
 
@@ -430,11 +430,12 @@ Zoom and help menus, history mode, tooltips popup, shortcut chips, snackbar, con
 - [ ] `app/root/views.cljs:56` Qre's error branch (Wqe "technical issue" page).
 - [ ] `app/snackbar/state.cljs:5` show/hide events (app.snackbar.state in the original).
 - [ ] `app/snackbar/views.cljs:9` the snackbar itself (Iie, main.js:235252) once something shows one.
-- [ ] `board/actionbar/views.cljs:115` and no primary tool active (:board.tool.state/active-pri-tool).
-- [ ] `board/actionbar/views.cljs:154` :board.history.state/enter-history-mode (pane-id).
-- [ ] `board/actionbar/views.cljs:203` the help & feedback menu (fhe) in a portal while open.
-- [ ] `board/actionbar/views.cljs:220` history mode (:board.history.state/history-mode?) and image cropping hide most buttons; the history panel (PSh) shows for owners.
-- [ ] `board/actionbar/views.cljs:231` the original also requires :file.state.access/can-access-history?.
+- [ ] `board/actionbar/views.cljs:121` and no primary tool active (:board.tool.state/active-pri-tool).
+- [ ] `board/actionbar/views.cljs:160` :board.history.state/enter-history-mode (pane-id).
+- [ ] `board/actionbar/views.cljs:165` the off state's look.
+- [ ] `board/actionbar/views.cljs:266` the help & feedback menu (fhe) in a portal while open.
+- [ ] `board/actionbar/views.cljs:283` history mode (:board.history.state/history-mode?) and image cropping hide most buttons; the history panel (PSh) shows for owners.
+- [ ] `board/actionbar/views.cljs:294` the original also requires :file.state.access/can-access-history?.
 - [ ] `board/canvas/views.cljs:84` the loading view (aT).
 - [ ] `board/canvas/views.cljs:121` blur while viewing a restricted change in history mode.
 - [ ] `board/history/state.cljs:8` entering history mode and loading revisions (board.history.state.rev, whose root the original clears here; ::rev-root stands in for it).
@@ -457,7 +458,7 @@ Presentation mode, comment badges and threads, voting.
 - [ ] `board/present/primary/views.cljs:9` presentation mode — :board.present.primary.state/sidebar-open?, open-sidebar/close-sidebar, and the :present-mode button-click tracking with the slide count.
 - [ ] `board/present/state.cljs:4` presenting (main.js:214688 B1c): the current slide's fill while presenting.
 - [ ] `board/simple_note/state.cljs:61` hidden while voting is in progress (:board.voting.*).
-- [ ] `board/toolbar/views.cljs:344` the comment tool when the plan's object limit is reached.
+- [ ] `board/toolbar/views.cljs:345` the comment tool when the plan's object limit is reached.
 - [ ] `board/views/board.cljs:24` focuses the selected comment (:board.comment.state/focus-comment) once comments are ported; there is none to focus yet.
 - [ ] `items/state/access.cljs:16` :comment? comes from the item's sharing (Rhc, main.js:206863).
 
@@ -469,18 +470,18 @@ Server sync, account events, plan and object limits, sandboxes, desktop app, AI,
 - [ ] `account/avatar/state.cljs:40` the workspace member fallback (:workspace-member) of B1.
 - [ ] `account/state/events.cljs:5` when logged in the original then watches account events from the server (watch-account-events); the local app has no server.
 - [ ] `account/state/user.cljs:21` server sync (:action "account.update-user-data") once an API exists.
-- [ ] `board/actionbar/views.cljs:28` Lke (open in desktop app), Dme (session expiry), ude (app update), EXd, lme (intro video). None applies to the local app yet.
-- [ ] `board/actionbar/views.cljs:228` wVf (template guidance tips) when objects are in view.
+- [ ] `board/actionbar/views.cljs:34` Lke (open in desktop app), Dme (session expiry), ude (app update), EXd, lme (intro video). None applies to the local app yet.
+- [ ] `board/actionbar/views.cljs:291` wVf (template guidance tips) when objects are in view.
 - [ ] `board/contextbar/views/palette.cljs:742` generating ideas with AI (a0g); the local build has no AI credits, so the button shows disabled as in the original without them.
 - [ ] `board/resize/state.cljs:39` attachments showing an image or video (xF) lock too.
 - [ ] `board/sidebar/templates/state.cljs:5` the template sidebar for new boards (behind the user's :show-template-sidebar setting and several checks); the local app doesn't show it, so the event leaves the db unchanged.
 - [ ] `board/state/access.cljs:6` the original also checks :workspace.state.get/object-limit-reached? (plan object limits), which never applies to the local library.
 - [ ] `board/template/state.cljs:9` hidden for template files and some plans (hYf).
 - [ ] `board/template/state.cljs:12` the template browser dialog.
-- [ ] `board/toolbar/views.cljs:59` the plan-limit tooltip (N2f) when disabled by the object limit.
-- [ ] `board/toolbar/views.cljs:98` :workspace.state.get/object-limit-reached?
-- [ ] `board/toolbar/views.cljs:308` the tip itself (p3f), shown after the user first closes the templates sidebar.
-- [ ] `board/toolbar/views.cljs:325` hidden while editing in a sandbox (:file.state.sandbox/sandbox-edit?).
+- [ ] `board/toolbar/views.cljs:60` the plan-limit tooltip (N2f) when disabled by the object limit.
+- [ ] `board/toolbar/views.cljs:99` :workspace.state.get/object-limit-reached?
+- [ ] `board/toolbar/views.cljs:309` the tip itself (p3f), shown after the user first closes the templates sidebar.
+- [ ] `board/toolbar/views.cljs:326` hidden while editing in a sandbox (:file.state.sandbox/sandbox-edit?).
 - [ ] `board/viewport/views.cljs:48` adding the picked images and files (QRg, :board.attachment.state/add-file and add-files).
 - [ ] `board/views/board.cljs:62` :rebind-sub re-enters the modes when write access changes.
 - [ ] `items/state/access.cljs:9` the original also considers sandbox edits, mobile write permission and private teams (DG, main.js:206818).
@@ -500,14 +501,14 @@ Saved default styles and colors per board, custom theme colors, marks in default
 - [ ] `board/simple_note/state.cljs:41` the theme's custom colors (QGb).
 
 <a id="misc"></a>
-## Everything else (P3, 22)
+## Everything else (P3, 21)
 
 Unsorted.
 
 - [ ] `board/group/state.cljs:72` the original's update-object (TJ) parent syncing, which :adopt-only? stands in for.
 - [ ] `board/mindmap/layout.cljs:7` vertical layouts, left sides and balanced maps, collapsing, straight and elbow lines, the spread of lines from non-root parents with several children (only the root's is known), and dragging nodes.
-- [ ] `board/mindmap/state.cljs:5` layouts (shift-f12).
-- [ ] `board/mindmap/state.cljs:281` collapsed nodes (OJ) and the vertical layout's own rules.
+- [ ] `board/mindmap/state.cljs:5` the vertical layout and its orientation keys (shift-alt-v, shift-alt-h), collapsing nodes.
+- [ ] `board/mindmap/state.cljs:282` collapsed nodes (OJ) and the vertical layout's own rules.
 - [ ] `board/movable/views/selection.cljs:134` hidden handles.
 - [ ] `board/movable/views/selection.cljs:394` collapsed nodes, vertical and angular maps, both sides of a root.
 - [ ] `board/movable/views/selection.cljs:407` only when the notes feature allows (s3d).
@@ -524,5 +525,4 @@ Unsorted.
 - [ ] `board/object/state/default_style.cljs:21` only for users who can write the board (HN).
 - [ ] `board/placeholder/state.cljs:21` which viewport shows it (S2c); there's one per board here.
 - [ ] `board/quickadd/state.cljs:6` quick-add branches (j1d), clearing text through table cells.
-- [ ] `board/text/state.cljs:112` numbered lists and checklists (their numbers and boxes).
 - [ ] `items/state/access.cljs:27` :can-change-icon? depends on the item type (Phc, main.js:206857).

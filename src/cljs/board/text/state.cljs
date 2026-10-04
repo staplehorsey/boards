@@ -108,8 +108,8 @@
       (assoc-in [:data :only-block-tag] tag)))
 
 (defn set-block-tag
-  "Makes every block of objects `ids` a `tag` (:p, :ul …). Original: VJg.
-  TODO(port): numbered lists and checklists (their numbers and boxes)."
+  "Makes every block of objects `ids` a `tag` (:p, :ul, :ol, :checklist);
+  the renderer numbers lists and draws checkboxes. Original: VJg."
   [db ids tag]
   (-> (reduce (fn [db id]
                 (upd/update-object-f db id (fn [o] (render/render-object (set-tag o tag)

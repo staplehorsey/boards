@@ -6,16 +6,22 @@
   (:require [account.userevent.state :as userevent]
             [app.pane.views :as pane-views]
             [board.actionbar.state :as actionbar]
+            [board.contextbar.views.controls]
+            [board.grid.state]
+            [board.multiplayer.state]
+            [board.selection.state]
             [board.object.state]
             [board.state.access :as access]
             [board.undo.checkpoint.state :as checkpoint]
             [board.undo.state]
             [board.viewport.state :as viewport]
             [common.button :as button]
+            [common.icon]
             [items.state.access]
             [common.tooltip :as tooltip]
             [red.content-size :as content-size]
             [red.react :as react]
+            [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -154,15 +160,72 @@
                    ;; TODO(port): :board.history.state/enter-history-mode (pane-id).
                    :on-click (fn [] nil)}]])
 
+(defn- menu-switch
+  "Original: $W.fW (:tag :span).
+  TODO(port): the off state's look."
+  []
+  [:span {:aria-hidden true :class "us-22e00d6b us-9d025e6c us-093c43a6 us-142dd59f us-29a0b051 us-81cb602c us-bf38b61f"}
+   [:span {:aria-hidden true :class "us-8cc3897d us-d1f477cf us-add46f1e"}]])
+
+(defn- menu-item
+  "A row of the zoom menu. Original: $W.mQ."
+  [{:keys [icon title shortcut on-click class]}]
+  [:div {:class (cx "us-427a464e us-e2e9a420 us-52002ea7" class) :role "menuitem" :on-click on-click}
+   (when icon [common.icon/icon {:icon icon :width 38 :height 38
+                                  :class (cx (css :color "var(--us-fg-base-elevated-88b39708)") (css :flex-shrink 0))}])
+   (into [:div {:class (cx (if icon "us-8a0df3b3" "us-d20f214e") "us-8a5ccbd4 us-687a0a88")}] title)
+   (when shortcut
+     [:div {:class "shortcut us-095ad1d2"} [board.contextbar.views.controls/keys-label shortcut]])])
+
+(defn- menu-separator
+  "Original: $W.tQ."
+  []
+  [:div {:class "us-77b15b5f us-5ae4aaf0 us-017adda1 us-f24a24a4 us-e2682575 us-95c9b31d" :data-menu-separator true}])
+
+(defn- zoom-menu
+  "Original: the menu in YSh (RSh, TSh, VSh)."
+  [vk]
+  (let [zoom (<sub ::viewport/zoom vk)
+        hide-cursors? (<sub :board.multiplayer.state/hide-multiplayer-setting)
+        hide-grid? (<sub :board.grid.state/hide-grid? vk)
+        level (fn [title z shortcut]
+                ^{:key title}
+                [menu-item {:title [[:div [:div {:class (cx "us-29a0b051 us-329a7c91 us-49cc43dd us-03ead266 us-d7b88adf us-e018e92a us-6dd6b2d7"
+                                                            (if (= z zoom) "us-742ef085" "us-7ab811db"))}]
+                                     title]]
+                            :shortcut (when shortcut [shortcut])
+                            :on-click #(flow/dispatch ::viewport/update-zoom vk z)}])]
+    [board.contextbar.views.controls/popover {:class "us-366ec544 us-63afd5f5 us-9079edff contextbar-theme-dark"}
+     [menu-item {:title [[:div "Show cursors" [:span {:class "us-0667affb"} " (for you)"]] [menu-switch]]
+                 :class "us-423e9a01" :icon :multiplayer-cursor-mix-20
+                 :on-click #(flow/dispatch :board.multiplayer.state/set-hide-multiplayer (not hide-cursors?))}]
+     [menu-separator]
+     [menu-item {:title [[:div "Snap to grid"] [menu-switch]] :icon :obj-snap-to-grid-20
+                 :on-click #(flow/dispatch :board.grid.state/set-hide-grid (not hide-grid?))}]
+     [menu-separator]
+     [menu-item {:title ["Zoom to content"] :shortcut ["1"] :icon :zoom-to-content-20
+                 :on-click #(flow/dispatch ::viewport/zoom-to-content vk)}]
+     (when (<sub ::access/readwrite? vk)
+       [menu-item {:title ["Zoom to selection"] :shortcut ["2"] :icon :zoom-to-selection-two-tone-20
+                   :on-click #(flow/dispatch :board.selection.state/zoom-to-selection vk)}])
+     [menu-separator]
+     (level "50%" 2 "5")
+     (level "70%" 1.43 "7")
+     (level "100%" 1 "0")
+     (level "150%" 0.66 nil)
+     (level "200%" 0.5 nil)]))
+
 (defn- zoom-level
   "The zoom percentage; opens the zoom menu. Original: YSh."
   [vk]
-  ;; TODO(port): the zoom menu ($W.AQ): zoom to content/selection, snapping, fixed levels.
-  [:div {:class (css :position :relative)}
-   [action-button {:class (cx (cx label-font (css :padding-block "9px")) (css :width "56px"))
-                   :tooltip "Zoom"
-                   :shortcut "defmod-scroll"}
-    (str (js/Math.round (/ 100 (<sub ::viewport/zoom vk))) "%")]])
+  (r/with-let [open? (r/atom false)]
+    [:div {:class (css :position :relative)}
+     [action-button {:class (cx (cx label-font (css :padding-block "9px")) (css :width "56px"))
+                     :tooltip (when-not @open? "Zoom")
+                     :shortcut (when-not @open? "defmod-scroll")
+                     :on-click #(board.contextbar.views.controls/toggle-on-click % open?)}
+      (str (js/Math.round (/ 100 (<sub ::viewport/zoom vk))) "%")]
+     (when @open? [zoom-menu vk])]))
 
 (defn- zoom
   "Original: aTh."

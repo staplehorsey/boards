@@ -209,8 +209,30 @@
     (flow/dispatch :board.selection.state/reorder-selected-objects viewport-key direction)
     true))
 
+(defn- zoom-shortcuts
+  "Zooming in, out, to 100%, to the content or selection, and to the levels
+  on 3-9. Original: uTg."
+  []
+  (let [on (fn [event & args]
+             (fn [{:keys [viewport-key]} _] (apply flow/dispatch event viewport-key args) true))
+        level (fn [n] (/ (js/Math.round (* 100 (/ 10 n))) 100))]
+    (into [{:shortcut "=" :title "Zoom in" :handler (on :board.viewport.state/zoom-in)}
+           {:shortcut "+" :title "Zoom in" :handler (on :board.viewport.state/zoom-in)}
+           {:shortcut "-" :title "Zoom out" :handler (on :board.viewport.state/zoom-out)}
+           {:shortcut "0" :title "Reset zoom" :handler (on :board.selection.state/reset-zoom)}
+           {:shortcut "defmod-=" :title "Zoom in" :handler (on :board.viewport.state/zoom-in)}
+           {:shortcut "defmod-+" :title "Zoom in" :handler (on :board.viewport.state/zoom-in)}
+           {:shortcut "defmod--" :title "Zoom out" :handler (on :board.viewport.state/zoom-out)}
+           {:shortcut "defmod-0" :title "Reset zoom" :handler (on :board.selection.state/reset-zoom)}
+           {:shortcut "1" :title "Zoom to content" :handler (on :board.viewport.state/zoom-to-content)}
+           {:shortcut "2" :title "Zoom to selection" :handler (on :board.selection.state/zoom-to-selection)}]
+          (for [n (range 3 10)]
+            {:shortcut (str n) :title (str "Zoom " (int (* 100 (level n))) "%")
+             :handler (on :board.viewport.state/update-zoom (level n))}))))
+
 (defmethod keyboard/mode-shortcuts :kb-mode/board [_ _context]
   {:shortcuts
+   (into
    [{:shortcut "w" :title "Wireframe mode" :when :kb-pred/readwrite
      :handler [:board.toolbar.mode.state/switch-mode :wireframe {:shortcut "w"}]}
     {:shortcut "shift-c" :title "Card mode" :when :kb-pred/readwrite :handler card-mode}
@@ -269,7 +291,9 @@
      :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.group.state.upd/group-selected-objects viewport-key))}
     {:shortcut "defmod-shift-g" :title "Ungroup" :when :kb-pred/readwrite
      :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.group.state.upd/ungroup-selected-objects viewport-key))}
-    {:shortcut "esc" :title "Exit current context" :handler exit-current-context}]})
+    {:shortcut "esc" :title "Exit current context" :handler exit-current-context}]
+    ;; Original: uTg.
+    (zoom-shortcuts))})
 
 ;; TODO(port): the other shape types (l divider, e table, j cloud, v star,
 ;; a annotation) need their shape tool info (v2f) and paths,

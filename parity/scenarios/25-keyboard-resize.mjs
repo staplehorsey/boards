@@ -10,12 +10,15 @@ export default {
     await page.mouse.click(660, 420);
     await settle();
     await page.keyboard.press('ControlOrMeta+Shift+ArrowRight');
+    await settle();
     await page.keyboard.press('ControlOrMeta+Shift+ArrowRight');
+    await settle();
     await page.keyboard.press('ControlOrMeta+Shift+ArrowDown');
     await settle();
     await rest(page);
     await checkpoint('grown');
     await page.keyboard.press('ControlOrMeta+Shift+ArrowUp');
+    await settle();
     await page.keyboard.press('ControlOrMeta+Shift+ArrowLeft');
     await settle();
     await rest(page);

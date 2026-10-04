@@ -2,7 +2,8 @@
   "The mind map tool and adding nodes. Original: GMg (main.js:472718-472750)
   and the node events (add-child-node y0g, add-sibling Bof, the node data
   bof; main.js:270980-271007, 472761-472817).
-  TODO(port): layouts (shift-f12)."
+  TODO(port): the vertical layout and its orientation keys (shift-alt-v,
+  shift-alt-h), collapsing nodes."
   (:require [board.clipboard.state :as clipboard]
             [board.input.state :as input]
             [board.mindmap.layout :as layout]
