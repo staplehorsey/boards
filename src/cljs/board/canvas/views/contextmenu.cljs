@@ -5,11 +5,12 @@
   TODO(port): the read-only menus (LIg, NIg), the sequence diagram and
   connector anchor menus (HGg, OIg), copying and cutting (tGg, yGg), copying
   as an image, SVG or link (BGg, AGg, DGg, Amf, UIg), the paste item (TIg),
-  pasting styles (Wlf), opening links and attachments (aIg), snapping to the
-  grid (gHg) and adding comments (J5)."
+  pasting styles (Wlf), opening links and attachments (aIg), and adding
+  comments (J5)."
   (:require [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c]
             [board.frame.section.state]
+            [board.grid.state.snap-objects]
             [board.group.state.upd]
             [board.object.state.align]
             [board.object.state.create]
@@ -191,10 +192,11 @@
 
 (defn- snap-item
   "Original: yIg."
-  [_vk]
+  [vk ids]
   [:<>
    [menu-separator]
-   [menu-item {:title "Snap to grid" :icon :obj-snap-to-grid-20 :on-click (fn [] nil)}]])
+   [menu-item {:title "Snap to grid" :icon :obj-snap-to-grid-20
+               :on-click #(flow/dispatch :board.grid.state.snap-objects/snap-objects-to-grid vk ids)}]])
 
 (defn- thumbnail-item
   "Original: BIg."
@@ -229,7 +231,7 @@
        [group-items vk {:disable-grouping? true :disable-ungrouping? false}])
      (when (lock/lockable? object) [lock-item vk [object]])
      [section-item vk]
-     [snap-item vk]
+     [snap-item vk [item-id]]
      [thumbnail-item vk item-id]]))
 
 (defn- objects-menu
@@ -245,7 +247,7 @@
                     :disable-ungrouping? (not (<sub :board.group.state.upd/group-selected? vk))}]
    (when (some lock/lockable? objects) [lock-item vk objects])
    [section-item vk]
-   [snap-item vk]])
+   [snap-item vk (map :item-id objects)]])
 
 (defmethod context-menu/context-menu* ::board [{:keys [pos props]}]
   ;; Original: context-menu* ::board (by access and selection size).
