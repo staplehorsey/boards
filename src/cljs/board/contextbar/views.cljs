@@ -2,7 +2,8 @@
   "The context bar: style controls above the selection. It shows 100ms after
   the selection settles and hides while the pointer is busy (dragging).
   Original: f0h / e0h / c0h (main.js:342668-342718)."
-  (:require [board.contextbar.state :as state]
+  (:require [board.connector.state.move-anchor]
+            [board.contextbar.state :as state]
             [board.contextbar.views.palette :as palette]
             [board.object.state.moving]
             [board.resize.state]
@@ -41,7 +42,8 @@
                hidden? (r/atom true)]
     (when-not (or (<sub :board.object.state.moving/moving-objects?)
                   (<sub :board.object.state.moving/keyboard-moving?)
-                  (<sub :board.resize.state/resizing? vk))
+                  (<sub :board.resize.state/resizing? vk)
+                  (<sub :board.connector.state.move-anchor/moving-anchor))
       (if (not= ids @shown-ids)
         (do (some-> @timer js/clearTimeout)
             (reset! hidden? true)

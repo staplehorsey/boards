@@ -320,6 +320,10 @@ Scenarios 30–48 were added (48 in all; total parity 98.0–98.3% at each recor
 - Toolbar tools drag onto the board (d3f): past 3px or off the button the tool is picked with its icon
   following the pointer over the toolbar; a drop on the board adds the object there (add-finish), a
   drop back on the toolbar cancels.
+- A selected connector's end handles drag its ends (board.connector.state.move-anchor, run through
+  board.canvas.pointer.handle actions as in the original): the end attaches to the object under it;
+  the press selects the anchor (shown active) and the bar hides during the drag. The pointer position
+  is now a ratom, so hover outlines follow the pointer even when nothing else changes.
 
 Still open in these areas: connector labels while typing headless, waypoints and curves; mixed marks and
 marks on the editor's selection; free rotation; copy/paste (the reference doesn't paste headless); mind map

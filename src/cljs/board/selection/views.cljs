@@ -3,7 +3,8 @@
   an outline around several, and the drag-selection rect. Original:
   board.selection.views (vLg, uLg, BMg, zMg, AMg; main.js:308437-308950) and
   EOf/OOf (main.js:238560-238600)."
-  (:require [board.group.object.views :as group-views]
+  (:require [board.connector.state.move-anchor :as move-anchor]
+            [board.group.object.views :as group-views]
             [board.hover.views :as hover-views]
             [board.input.state]
             [board.movable.views.selection :as sel]
@@ -54,7 +55,8 @@
 ;; A selected connector: dashed lines from its ends' anchors to where it
 ;; leaves their objects, its path, and an anchor handle at each end.
 ;; Original: the :connector object-selection* (main.js:495956), ooh/noh/loh.
-;; TODO(port): dragging anchors and segments (xbn), the label's text
+;; Dragging an end handle moves that end (board.connector.state.move-anchor).
+;; TODO(port): dragging waypoints and segments (xbn), the label's text
 ;; selection, locked and read-only connectors (qoh).
 
 (defn- untrimmed
@@ -70,12 +72,14 @@
                  :stroke "var(--us-selection-rect-875f4407)"}]]))))
 
 (defn- anchor-handle
-  "Original: the connector's anchor handle (rMg)."
-  [{:keys [x y]}]
-  [:g {:class "us-0133cae6 us-71f2c6f5 us-830c48f3" :style {:transform "scale(1)"}}
-   [:g {:class "us-9750bd04 us-61648c9c us-1b2cd455" :data-wc "connector-anchor-handle"}
+  "Original: the connector's anchor handle (rMg, wNf)."
+  [{:keys [x y]} & [on-mouse-down active?]]
+  [:g {:pointer-events :auto :class "us-0133cae6 us-71f2c6f5 us-830c48f3" :style {:transform "scale(1)"}}
+   [:g {:class (str "us-9750bd04 " (if active? "us-89472e2e" "us-61648c9c") " us-1b2cd455")
+        :data-wc "connector-anchor-handle" :on-mouse-down on-mouse-down}
     [:circle {:cx x :cy y :r 12}]]
-   [:circle {:class "us-504e8cd5 us-361ddafe us-8b0761e5 us-41b3b48d" :cx x :cy y :r 4 :stroke-width 1.5}]])
+   [:circle {:class "us-504e8cd5 us-361ddafe us-8b0761e5 us-41b3b48d" :cx x :cy y :r 4 :stroke-width 1.5
+             :pointer-events :none}]])
 
 (defmethod object-selection* :connector [vk object]
   (let [{:keys [from-pos to-pos path]} (:data object)
@@ -84,6 +88,7 @@
         start (some-> (first segs) pt)
         end (some-> (last segs) pt)
         zoom (<sub :board.viewport.state/zoom vk)
+        anchor (<sub ::selection/selected-connector-anchor vk)
         d (when path (paper/path-data path 5))]
     (when (and start end from-pos to-pos)
       [:<>
@@ -93,8 +98,8 @@
         [:path {:d d :fill :none :stroke-width 1.5 :stroke "oklch(67% 0.184343 301)"}]
         [:g
          [:path {:d d :fill :none :stroke-width 24 :stroke "rgba(0,0,0,0)"}]
-         [anchor-handle from-pos]
-         [anchor-handle to-pos]]]])))
+         [anchor-handle from-pos #(move-anchor/start-drag! vk (:item-id object) :from %) (= :from (:segment anchor))]
+         [anchor-handle to-pos #(move-anchor/start-drag! vk (:item-id object) :to %) (= :to (:segment anchor))]]]])))
 
 (defn- member-outline
   "The outline of one of several selected objects. Original: BOf."

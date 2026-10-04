@@ -25,6 +25,7 @@
             [items.state.user-items :as user-items]
             [red.content-size]
             [red.hooks :as hooks]
+            [reagent.core]
             [uni.flow :as flow]))
 
 (def min-zoom 0.25)
@@ -125,7 +126,9 @@
               (fn [{:keys [offset zoom]} _ r] (rect/scale (rect/subtract-point r offset) (/ 1 zoom)))
               (fn [vk _] {:zoom [::zoom vk] :offset [::stage-offset vk]}))
 
-(defonce ^{:doc "Last pointer position in window coordinates."} pointer-window-pos (atom nil))
+(defonce ^{:doc "Last pointer position in window coordinates; reactive, so hover
+  outlines follow the pointer. Original: wKc (:red.pointer/pointer-pos)."}
+  pointer-window-pos (reagent.core/atom nil))
 (flow/reg-sub ::pointer-window-pos (fn [_] @pointer-window-pos))
 (flow/reg-sub ::pointer-pos (fn [pos _] pos) (fn [vk] [::window->board-pos vk [::pointer-window-pos]]))
 (flow/reg-sub ::pointer-in-rect? (fn [pos _ r] (rect/contains-point? r pos)) (fn [vk _] [::pointer-pos vk]))

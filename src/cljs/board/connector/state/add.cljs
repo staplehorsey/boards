@@ -40,10 +40,10 @@
 (flow/reg-event ::set-user-connector-mode set-user-connector-mode)
 (flow/reg-sub ::connector-id (fn [root _] (:id root)) [::root])
 
-(defn- connectable? [object]
+(defn connectable? [object]
   (not= :connector (get-in object [:data :object-type])))
 
-(defn- snap-end
+(defn snap-end
   "Snaps `pos` to the object's center lines or edges, else to the grid.
   Original: L3c with the object's snap points."
   [db vk pos object]

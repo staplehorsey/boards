@@ -55,7 +55,7 @@
         before (selected-object-ids db vk)]
     (if (= ids before)
       db
-      (-> (update-root db vk assoc :selected-object-ids ids)
+      (-> (update-root db vk #(-> % (assoc :selected-object-ids ids) (dissoc :selected-anchor)))
           (hooks/apply-hooks ::on-selection-changed-hook vk ids before)))))
 
 (flow/reg-event ::set-selected-object-ids set-selected-object-ids)
@@ -199,6 +199,16 @@
         (del/delete-objects objects :cascade-delete-children? cascade-delete-children?))))
 
 (flow/reg-event ::delete-selected-objects delete-selected-objects)
+
+(defn select-connector-anchor
+  "Selects `anchor` ({:segment …}) of connector `object`, selecting the
+  connector too. Original: q0c."
+  [db vk object anchor & _]
+  (-> (set-selected-object-ids db vk #{(:item-id object)})
+      (update-root vk assoc :selected-anchor anchor)))
+
+(flow/reg-event ::select-connector-anchor select-connector-anchor)
+(flow/reg-sub ::selected-connector-anchor (fn [root _] (:selected-anchor root)) (fn [vk] [::root vk]))
 
 (defn reorder-selected-objects
   "Original: gN."
