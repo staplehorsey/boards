@@ -12,6 +12,7 @@
             [board.text.layout :as layout]
             [board.undo.state :as undo]
             [common.reactions.state.emoji]
+            [editor.core.views.input :as input]
             [items.state]
             [uni.flow :as flow]))
 
@@ -86,7 +87,7 @@
   undo checkpoint. Original: teardown."
   [db {:keys [item-id viewport-key]}]
   (let [object (get-in db [:items (:file-id viewport-key) :woc :items item-id])
-        db (dissoc db ::root)]
+        db (-> (dissoc db ::root) (input/clear-history item-id))]
     (cond
       (or (nil? object) (:deleted object)) db
       (and (delete-when-empty? object) (empty-text? object)) (del/delete-object db object)

@@ -23,6 +23,7 @@
             [editor.spelling.state]
             [editor.core.views.input :as input]
             [editor.core.state.indent]
+            [editor.core.state.undo]
             [editor.core.state.upd]
             [editor.selection.move]
             [editor.selection.state]
@@ -240,6 +241,12 @@
           (when (editor/full-plugins? (object-type object))
             (flow/dispatch :editor.core.state.focus/clear-focus)))
       (do
+        ;; The editor's own undo history.
+        (when (and mod? (= "z" (.toLowerCase key)))
+          (.preventDefault e)
+          (flow/dispatch-sync (if (.-shiftKey e) :editor.core.state.undo/redo :editor.core.state.undo/undo)
+                              vk (:item-id object))
+          (caret-after! pending-caret))
         ;; Marks on the selection, or on what is typed next.
         (when-let [mark (and mod? (not (.-altKey e)) (mark-keys [(.toLowerCase key) (.-shiftKey e)]))]
           (.preventDefault e)

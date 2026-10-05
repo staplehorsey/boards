@@ -262,10 +262,11 @@
        [c/subopts-toggle {:on-click #(c/toggle-on-click % open?)
                           :tooltip (when-not @open? "More formatting options")}]
        [c/menu {:center-on-overflow? true :visible? @open?}
-        (for [{:keys [mark] :as f} more-formatting
-              :let [active? (mark-active? objects ids vk mark)]]
-          ^{:key mark} [c/check-item (assoc f :selected? active?
-                                            :on-click #(toggle-mark! ids vk mark active?))])]]]])))
+        (doall
+         (for [{:keys [mark] :as f} more-formatting
+               :let [active? (mark-active? objects ids vk mark)]]
+           ^{:key mark} [c/check-item (assoc f :selected? active?
+                                             :on-click #(toggle-mark! ids vk mark active?))]))]]]])))
 
 (def ^:private block-types
   ;; Original: YMg with e3 (icon) / k3 (title).
