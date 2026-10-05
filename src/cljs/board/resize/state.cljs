@@ -58,6 +58,8 @@
   (fn [object] (get-in object [:data :object-type])))
 (defmethod min-size :default [_] nil)
 (defmethod min-size :simple-note [_] {:width 48 :height 48})
+(defmethod min-size :shape [_] {:width 4 :height 4})
+(defmethod min-size :text [_] {:width 16 :height 16})
 (defmethod min-size :frame [object] (frame/min-size object))
 
 (defn- reroute-connectors
@@ -244,7 +246,8 @@
             (= :left horiz) (update :width - (:x delta))
             (= :bottom vert) (update :height + (:y delta))
             (= :top vert) (update :height - (:y delta)))
-        r (align (-> r (update :width max 0) (update :height max 0)) rect (opposite horiz) (opposite vert))
+        r (align (-> r (update :width max (:width min-size 0)) (update :height max (:height min-size 0)))
+                 rect (opposite horiz) (opposite vert))
         snap (fn [axis v] (guides/snap-coordinate axis v snap-distance alignment-snap-points spacing-snap-points grid-size))
         r (if snap-distance
             (let [right (+ (:x r) (:width r)) bottom (+ (:y r) (:height r))]
@@ -254,6 +257,9 @@
                 (= :top vert) (as-> r (let [y (snap :y (:y r))] (assoc r :y y :height (+ (:height r) (- (:y r) y)))))
                 (= :bottom vert) (assoc :height (- (snap :y bottom) (:y r)))))
             r)
+        ;; (Snapping may have moved an edge back into the other.)
+        r (align (-> r (update :width max (:width min-size 0)) (update :height max (:height min-size 0)))
+                 rect (opposite horiz) (opposite vert))
         r (if symmetric?
             (align (-> r
                        (assoc :width (- (* 2 (:width r)) (:width rect)) :height (- (* 2 (:height r)) (:height rect)))
