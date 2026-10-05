@@ -6,6 +6,7 @@
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.undo.state :as undo]
+            [items.state :as items]
             [uni.flow :as flow]))
 
 (defn- object-type [o] (get-in o [:data :object-type]))
@@ -18,9 +19,11 @@
 (defmethod supported-text-sizes :text [_] [:xs :s :m :l0 :l1 :l2 :l3 :l4 :l5 :l6 :l7 :l8])
 
 (defn font-size
-  "Original: WI (default kxb)."
+  "Original: WI (default kxb); a card's and a stack's is their size."
   [o]
-  (get-in o [:data :style :font-size] :m))
+  (if (#{:task :stack} (object-type o))
+    (get-in o [:data :size] :m)
+    (get-in o [:data :style :font-size] :m)))
 
 (defmulti set-font-size
   "Original: r_ (default lxb)."
@@ -48,6 +51,18 @@
       (undo/reg-checkpoint :operation :undo/set-font-size)))
 
 (flow/reg-event ::change-text-size change-text-size)
+
+(defn set-text-size
+  "Size `size` for each of `ids`. Original: QJg."
+  [db ids size]
+  (-> (reduce (fn [db id]
+                (let [board-id (:parent-id (items/get-item db id))
+                      ctx (placeholder/render-context db board-id)]
+                  (upd/update-object-f db id #(render/render-object (set-font-size % size) ctx))))
+              db ids)
+      (undo/reg-checkpoint :operation :undo/set-font-size)))
+
+(flow/reg-event ::set-text-size set-text-size)
 
 ;; ---------------------------------------------------------------------------
 ;; Marks on whole objects

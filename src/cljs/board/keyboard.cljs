@@ -11,6 +11,9 @@
             [board.connector.state.move-anchor]
             [board.layout.state]
             [board.group.object.state]
+            [board.link.state]
+            [board.plan.stack.state]
+            [board.plan.task.state]
             [board.text.state]
             [board.group.state.upd]
             [board.grid.state]
@@ -335,6 +338,8 @@
      :handler (fn [{:keys [viewport-key]} _] (board.image.state/pick-image! viewport-key))}
     {:shortcut "t" :title "Select text tool" :when :kb-pred/readwrite
      :handler [:board.text.object.state/select-text-tool :shortcut "t"]}
+    {:shortcut "k" :title "Select link tool" :when :kb-pred/readwrite
+     :handler [:board.link.state/show-add-link :shortcut "k"]}
     {:shortcut "n" :title "Select sticky note tool" :when :kb-pred/readwrite
      :handler [:board.simple-note.state/select-simple-note-tool :visible? true :shortcut "n"]}
     {:shortcut "h" :title "Freehand pen" :when :kb-pred/readwrite
@@ -513,6 +518,14 @@
    :shortcuts
    [{:shortcut "f" :title "New frame" :handler [:board.wireframe.frame.state/select-frame-tool :shortcut "f"]}
     {:shortcut "x" :title "Icon tool" :handler [:board.wireframe.icon.state/select-icon-tool :shortcut "x"]}]})
+
+;; Original: the :kb-mode/task-tool shortcuts (main.js:498846).
+;; TODO(port): x (icon).
+(defmethod keyboard/mode-shortcuts :kb-mode/task-tool [_ _context]
+  {:props {:when :kb-pred/readwrite}
+   :shortcuts
+   [{:shortcut "a" :title "Add card" :handler [:board.plan.task.state/select-task-tool :visible? true :shortcut "a"]}
+    {:shortcut "s" :title "Add stack" :handler [:board.plan.stack.state/select-stack-tool :visible? true :shortcut "s"]}]})
 
 ;; While the All tools menu is open, each item's one-key shortcut picks it.
 ;; Original: the :kb-mode/add-menu shortcuts (main.js:491398).

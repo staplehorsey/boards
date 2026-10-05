@@ -16,6 +16,7 @@
             [board.guides.views :as guides-views]
             [board.hover.views :as hover-views]
             [board.placeholder.state]
+            [board.toolbar.mode.state]
             [board.placeholder.views :as placeholder-views]
             [board.present.views :as present-views]
             [board.input.state]
@@ -97,12 +98,24 @@
     (when-let [object (hover/active-top-hover-object @flow/app-db vk (page-pos e))]
       (events/on-mouse-up vk object e (board-pos vk e)))))
 
+(defn- on-click
+  "Original: heh."
+  [vk ^js e]
+  (when-not (.isPropagationStopped e)
+    (when-let [object (hover/active-top-hover-object @flow/app-db vk (page-pos e))]
+      (events/on-click vk object e (board-pos vk e)))))
+
+;; The toolbar modes that add something at a double click on empty canvas (a
+;; card in the cards mode). Returns true when it did. Original: seh.
+(defmulti canvas-double-click
+  (fn [vk _e] (flow/sub @flow/app-db :board.toolbar.mode.state/toolbar-mode-for vk)))
+(defmethod canvas-double-click :default [_ _] nil)
+
 (defn- on-double-click
   "A double click on an object (groups aside) goes to it; otherwise the
   canvas's double click leaves the entered group. Not with a freehand tool,
   in pan mode or read-only. Original: teh, with seh's default.
-  TODO(port): the notes and tasks modes' canvas double click (adding a note
-  or task)."
+  TODO(port): the notes mode's canvas double click (adding a note)."
   [vk ^js e]
   (let [db @flow/app-db]
     (when (and (not (flow/sub db :board.tool.state/active-freehand-tool?))
@@ -111,7 +124,8 @@
       (when-let [object (hover/active-top-hover-object db vk (page-pos e))]
         (events/on-double-click vk object e))
       (when-not (.isPropagationStopped e)
-        (flow/dispatch :board.group.object.state/exit-active-group vk)))))
+        (or (canvas-double-click vk e)
+            (flow/dispatch :board.group.object.state/exit-active-group vk))))))
 
 (defn- on-window-mouse-move
   "Original: keh."
@@ -205,6 +219,7 @@
            :on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)
            :on-mouse-down #(on-mouse-down controller vk %)
            :on-mouse-up #(on-mouse-up vk %)
+           :on-click #(on-click vk %)
            :on-double-click #(on-double-click vk %)
            :on-context-menu #(on-context-menu vk %)
            :on-mouse-leave #(flow/dispatch ::on-mouse-leave' vk (event-info %))

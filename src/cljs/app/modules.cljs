@@ -9,6 +9,7 @@
             [board.file]
             [board.connector.state.add]
             [board.keyboard]
+            [board.link.views]
             [board.movable.views.add]
             [board.object.state.bounds]
             [board.object.state]
@@ -27,5 +28,6 @@
             [items.views.content]
             [navbar.state]
             [red.color]
+            [search.state.link]
             [team.views.content]
             [theme.state.token]))
