@@ -6,12 +6,18 @@
 (flow/reg-sub ::user-hide-toolbar? ::user-hide-toolbar?)
 (flow/reg-multi-sub ::force-hide-toolbar? (fn [inputs] (boolean (some identity (vals inputs)))))
 
-;; TODO(port): the original also shows the toolbar to commenters and sandbox
-;; editors (Zyd, main.js:232350); locally the owner can always edit.
+;; Writers see the full toolbar; commenters and viewers (of boards that aren't
+;; removed) see the comment and view toolbars. Original: Zyd (main.js:232350).
+;; TODO(port): editing in a sandbox (:file.state.sandbox/sandbox-edit?) also
+;; shows it; there are no sandboxes locally.
 (flow/reg-sub ::show-toolbar?
-              (fn [{:keys [writable? user-hide-toolbar? force-hide-toolbar?]} _]
-                (and writable? (not user-hide-toolbar?) (not force-hide-toolbar?)))
+              (fn [{:keys [writable? can-comment? view-only? removed? user-hide-toolbar? force-hide-toolbar?]} _]
+                (and (or writable? (and (or can-comment? view-only?) (not removed?)))
+                     (not user-hide-toolbar?) (not force-hide-toolbar?)))
               (fn [{:keys [file-id] :as vk}]
                 {:writable? [:items.state.access/can-write-content? file-id]
+                 :can-comment? [:items.state.access/can-comment? file-id]
+                 :view-only? [:items.state.access/view? file-id]
+                 :removed? [:items.state.access/removed? file-id]
                  :user-hide-toolbar? [::user-hide-toolbar?]
                  :force-hide-toolbar? [::force-hide-toolbar? vk]}))

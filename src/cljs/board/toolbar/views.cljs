@@ -344,24 +344,34 @@
 ;; ---------------------------------------------------------------------------
 ;; Tools
 
+(defn- select-tool-button
+  "Original: uZg."
+  [vk]
+  [tool-button {:icon :cursor-20
+                :tooltip "Select"
+                :shortcut "esc"
+                :active? (<sub ::shared/selection-tool-active?)
+                :on-click #(flow/dispatch ::shared/select-selection-tool)
+                :class (css :margin-bottom "4px")
+                :vk vk}])
+
+(defn- pan-tool-button
+  "Original: wZg."
+  [vk]
+  [tool-button {:icon :hand-20
+                :tooltip "Pan"
+                :shortcut "space"
+                :active? (<sub ::shared/pan-tool-active?)
+                :on-click #(flow/dispatch ::shared/select-pan-tool)
+                :class (css :margin-bottom 0)
+                :vk vk}])
+
 (defn- select-and-pan
-  "Original: xZg, uZg, wZg."
+  "Original: xZg."
   [vk]
   [:<>
-   [tool-button {:icon :cursor-20
-                 :tooltip "Select"
-                 :shortcut "esc"
-                 :active? (<sub ::shared/selection-tool-active?)
-                 :on-click #(flow/dispatch ::shared/select-selection-tool)
-                 :class (css :margin-bottom "4px")
-                 :vk vk}]
-   [tool-button {:icon :hand-20
-                 :tooltip "Pan"
-                 :shortcut "space"
-                 :active? (<sub ::shared/pan-tool-active?)
-                 :on-click #(flow/dispatch ::shared/select-pan-tool)
-                 :class (css :margin-bottom 0)
-                 :vk vk}]
+   [select-tool-button vk]
+   [pan-tool-button vk]
    [divider {:class (css :margin-block "4px")}]])
 
 (defn- spotlight-group
@@ -1127,8 +1137,21 @@
        (when (<sub :board.freehand.state/show-color-picker?) [freehand-colors])]]
      (when-not drawing? [kb/bindings {"esc" (select-freehand-tool-on-key nil "esc")}])]))
 
-;; TODO(port): the notes, view and comment mode toolbars, and the icon and
-;; add-menu tool toolbars.
+;; What a viewer sees: Select and Pan. Original: S5 [:mode :view].
+(defmethod toolbar-content* [:mode :view] [vk _ _]
+  [scroll-column {:class (css :padding "5px")}
+   [select-tool-button vk]
+   [pan-tool-button vk]])
+
+;; What a commenter sees: Select and Pan, then the comment tool.
+;; Original: S5 [:mode :comment].
+;; TODO(port): the comment tool (T5 :comment, :board.comment.*).
+(defmethod toolbar-content* [:mode :comment] [vk _ _]
+  [scroll-column {:class (css :padding "5px")}
+   [select-and-pan vk]])
+
+;; TODO(port): the notes mode toolbar (card tool and sidebar button, KZm),
+;; which needs note cards (object type :note).
 
 (defmulti toolbar-overflow "Original: hOg." (fn [toolbar-mode active-tool] (toolbar/toolbar-key {:toolbar-mode toolbar-mode :active-tool active-tool})))
 (defmethod toolbar-overflow :default [_ _] :hidden)
