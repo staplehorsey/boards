@@ -11,7 +11,11 @@
             [board.guides.state :as guides-state]
             [board.guides.state.alignment :as alignment]
             [board.guides.state.spacing :as spacing]
+            [board.group.state :as group]
+            [board.object.state.add :as object-add]
             [board.resize.state.info :as info]
+            [board.tool.state]
+            [red.hooks :as hooks]
             [geom.rect :as rect]
             [board.pointer.state.busy]
             [board.freehand.model :as freehand]
@@ -101,9 +105,39 @@
      :y (js/Math.floor (+ (:y to) (* sy (- (:y r) (:y from)))))
      :width (js/Math.ceil (- (* sx (:width r)) 1e-9)) :height (js/Math.ceil (- (* sy (:height r)) 1e-9))}))
 
-;; Original: U9e.
+;; The objects being sized: those a handle drag resizes, or the placeholder
+;; a placement tool sizes (and holds while it follows the pointer).
+(defn set-resizing-object-ids
+  "Original: Q9e."
+  [db ids]
+  (if (seq ids) (assoc db ::resizing-object-ids (set ids)) (dissoc db ::resizing-object-ids)))
+
+(defn set-resizing-object
+  "Original: R9e."
+  [db object]
+  (set-resizing-object-ids db (some-> (:item-id object) vector)))
+
+(flow/reg-event ::set-resizing-object-ids set-resizing-object-ids)
+(flow/reg-event ::set-resizing-object set-resizing-object)
+(flow/reg-sub ::resizing-object-ids (fn [db] (::resizing-object-ids db)))
+
+(flow/reg-sub ::resizing-objects
+              ;; Original: T9e.
+              (fn [db]
+                (let [placeholder (placeholder/placeholder-object db)]
+                  (seq (keep (fn [id]
+                               (if (= id (:item-id placeholder))
+                                 placeholder
+                                 (some #(get-in db [:items % :woc :items id]) (keys (:items db)))))
+                             (::resizing-object-ids db))))))
+
 (flow/reg-sub ::resizing? (fn [db vk] (some? (info/resize-info db vk))))
-(flow/reg-sub ::resizing-object? (fn [db] (info/any-resize? db)))
+;; Original: U9e.
+(flow/reg-sub ::resizing-object? (fn [objects] (boolean (seq objects))) [::resizing-objects])
+
+;; Picking a tool drops them. Original: the :board.resize.state/on-will-set-tool hook.
+(hooks/add-hook :board.tool.state/on-will-set-tool ::on-will-set-tool
+                (fn [db & _] (set-resizing-object-ids db nil)))
 (flow/reg-multi-sub-input :board.pointer.state.busy/busy-operations ::resizing [::resizing-object?])
 
 (defn resize-start
@@ -221,8 +255,9 @@
                                                :alignment-snap-points alignment-snap-points
                                                :spacing-snap-points spacing-snap-points
                                                :grid-size (flow/sub db :board.grid.state/grid-size vk))))
-          db' (info/set-resize-info db vk (assoc resize-info :prev-pos pos :lock-aspect? shift?
-                                                 :symmetric? symmetric? :new-sel-rect new-sel))]
+          db' (-> (info/set-resize-info db vk (assoc resize-info :prev-pos pos :lock-aspect? shift?
+                                                     :symmetric? symmetric? :new-sel-rect new-sel))
+                  (set-resizing-object-ids (map :item-id objects)))]
       (if (= pos start-pos)
         db
         (reduce (fn [db object]
@@ -232,11 +267,23 @@
     db))
 
 (defn resize-finish
-  "Original: g$e."
+  "Ends the resize: each resized object (and its children) joins the object
+  it now lies in. Original: g$e."
   [db vk]
-  (if (info/resize-info db vk)
-    (-> (info/clear-resize-info db vk)
-        (undo/reg-checkpoint :operation :undo/resize))
+  (if-let [{:keys [objects]} (info/resize-info db vk)]
+    (let [file-id (:file-id vk)
+          db (reduce (fn [db o]
+                       (let [items (get-in db [:items file-id :woc :items])
+                             ids (cons (:item-id o)
+                                       (keep (fn [[id c]] (when (and (not (:deleted c))
+                                                                     (= (:item-id o) (get-in c [:data :parent-object-id])))
+                                                            id))
+                                             items))]
+                         (reduce #(object-add/sync-parent %1 file-id [%2]) db ids)))
+                     db (remove group/auto-group-drag-only? objects))]
+      (-> (info/clear-resize-info db vk)
+          (set-resizing-object-ids nil)
+          (undo/reg-checkpoint :operation :undo/resize)))
     db))
 
 (flow/reg-event ::resize-finish resize-finish)
@@ -246,7 +293,8 @@
   [db vk]
   (if-let [{:keys [objects nested]} (info/resize-info db vk)]
     (-> (reduce (fn [db o] (reroute-connectors (upd/update-object db o) o)) db (concat objects nested))
-        (info/clear-resize-info vk))
+        (info/clear-resize-info vk)
+        (set-resizing-object-ids nil))
     db))
 
 (flow/reg-event ::resize-cancel resize-cancel)
