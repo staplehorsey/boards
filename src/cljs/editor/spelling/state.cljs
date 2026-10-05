@@ -35,23 +35,23 @@
   dictionaries
   (atom {}))
 
-(defn- fetch-text [url]
+(defn- fetch-bytes [url]
   (-> (js/fetch url)
       (.then (fn [^js response]
-               (if (.-ok response) (.text response) (throw (js/Error. (.-statusText response))))))))
+               (if (.-ok response) (.arrayBuffer response) (throw (js/Error. (.-statusText response))))))
+      (.then #(js/Uint8Array. %))))
 
 (defn- load-dictionary!
-  "Fetches the pack of language `code` and makes its dictionary; then
-  `on-ready` runs. Original: UZd (the language pack mounted into hunspell)."
+  "Loads the hunspell module and the pack of language `code`, makes its
+  dictionary; then `on-ready` runs. Original: UZd (the language pack mounted
+  into hunspell)."
   [code on-ready]
   (let [{:keys [aff dic extra]} (get packs/packs code)]
     (swap! dictionaries assoc code {:status :loading})
-    (-> (js/Promise.all (clj->js (mapv fetch-text (concat [aff dic] extra))))
-        (.then (fn [texts]
-                 (let [[aff-text & dic-texts] (array-seq texts)
-                       dict (hunspell/make aff-text dic-texts)]
-                   (swap! dictionaries assoc code
-                          (if (hunspell/supported? dict) {:status :ready :dict dict} {:status :unsupported}))
+    (-> (js/Promise.all (clj->js (into [(hunspell/load-module!)] (map fetch-bytes) (concat [aff dic] extra))))
+        (.then (fn [loaded]
+                 (let [[module aff-bytes dic-bytes & extras] (array-seq loaded)]
+                   (swap! dictionaries assoc code {:status :ready :dict (hunspell/make module aff-bytes dic-bytes extras)})
                    (on-ready))))
         (.catch (fn [e]
                   (swap! dictionaries assoc code {:status :failed})
