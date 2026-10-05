@@ -3,7 +3,8 @@
   selected text object marks it (will-set-input-object-id); its release then
   starts editing (set-input-object-id). Original: board.input.state
   (main.js:211630-211700, 443486-443580)."
-  (:require [board.contextbar.state.root :as contextbar]
+  (:require [board.multiplayer.state :as mp]
+            [board.contextbar.state.root :as contextbar]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::root ::root)
@@ -35,11 +36,11 @@
   "Ends editing. Finishing the object (did-finish-editing: removing an empty
   text, the edit's undo checkpoint) happens as its editor unmounts
   (:board.editor.state/teardown). Original: AM.
-  TODO(port): telling collaborators the edit ended
-  (:board.multiplayer.state/notify-input-object, RWc)."
+  Collaborators are told the edit ended (RWc)."
   [db & {:keys [reset-first-edit?]}]
   (if (get-in db [::root :input-object-id])
     (-> (assoc db ::root {})
+        (flow/dispatch-next :board.multiplayer.state/notify-input-object nil)
         (contextbar/set-first-edit? (not reset-first-edit?))
         (contextbar/set-force-suboptions? false))
     (assoc db ::root {})))
@@ -57,6 +58,7 @@
           db (if (and current (not= current id)) (unset-input-object-id db) db)]
       (-> (assoc db ::root {:input-object-id id :viewport-key vk
                             :focus {:click-pos click-pos :autoselect autoselect}})
+          (flow/dispatch-next :board.multiplayer.state/notify-input-object id)
           (contextbar/set-first-edit? first-edit?)))
     db))
 

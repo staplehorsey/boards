@@ -4,14 +4,16 @@
   selection, shared with them. Original: fch (cursor layer), Nbh/Mbh (one
   cursor) and Jbh/Ibh (the pointer broadcaster), main.js:318729-318830."
   (:require [account.state.user]
+            [app.api :as api]
             [board.multiplayer.api :as mp-api]
             [board.multiplayer.state :as mp]
             [board.selection.state]
             [board.viewport.state :as viewport]
             [items.realtime.state :as realtime]
             [items.state]
+            [geom.rect :as rect]
             [reagent.core :as r]
-            [uni.flow :refer [<sub]]))
+            [uni.flow :as flow :refer [<sub]]))
 
 (def ^:private label-font "500 12px Dinsical, system-ui, sans-serif")
 
@@ -78,11 +80,22 @@
   "Shares this client's pointer (while over the canvas) and selection on the
   board. Renders nothing. Original: Jbh/Ibh (notify-pointer-pos)."
   [{:keys [file-id] :as vk}]
-  (let [over? (<sub ::viewport/pointer-over-canvas? vk)
-        pos (when over? (<sub ::viewport/pointer-pos vk))
-        selection (<sub :board.selection.state/selected-object-ids vk)
-        user (<sub :account.state.user/user)]
-    (realtime/send-presence! file-id {:pos pos
-                                      :selection (mapv str selection)
-                                      :name (or (not-empty (:name user)) (:email user))})
-    nil))
+  (r/with-let [_ nil]
+    (let [over? (<sub ::viewport/pointer-over-canvas? vk)
+          pos (when over? (<sub ::viewport/pointer-pos vk))
+          visible (<sub ::viewport/visible-canvas-rect vk)
+          selection (<sub :board.selection.state/selected-object-ids vk)
+          user (<sub :account.state.user/user)
+          local (<sub ::mp/local-presence file-id)]
+      ;; Told on every render, as the original does (Ibh).
+      (flow/dispatch ::mp/notify-pointer-pos file-id (:viewport-id vk)
+                     (when (and pos (rect/contains-point? visible pos)) pos))
+      (when (api/server-mode?)
+       (realtime/send-presence! file-id (cond-> {:pos (:pos local)
+                                                :selection (mapv str selection)
+                                                :name (or (not-empty (:name user)) (:email user))}
+                                         (:input-object local) (assoc :input-object (str (:input-object local)))
+                                         (:moving local) (assoc :moving (:moving local))
+                                         (:selection-rect local) (assoc :selection-rect (:selection-rect local)))))
+      nil)
+    (finally (flow/dispatch ::mp/notify-pointer-pos file-id (:viewport-id vk) nil))))

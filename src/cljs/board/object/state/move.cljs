@@ -4,7 +4,8 @@
   saves them, rollback restores them. While moving, only the render copy
   changes. Original: board.object.state.move (C9e, a5c, B9e; main.js:215640,
   446795-446900)."
-  (:require [board.connector.model :as connector]
+  (:require [board.multiplayer.state :as mp]
+            [board.connector.model :as connector]
             [board.group.state :as group]
             [board.guides.model :as guides]
             [board.guides.state.snap :as snap]
@@ -65,7 +66,8 @@
   point `start-pos` (the bounds' corner when nil).
   Children of moving objects (a group's) move with them, and so do
   connectors between moving objects (c5c).
-  TODO(port): fast/slow movement sprites (f5c), broadcasting."
+  Collaborators are told which objects move (MWc).
+  TODO(port): fast/slow movement sprites (f5c)."
   [db {:keys [file-id]} ids & {:keys [start-pos]}]
   (let [top (into {} (for [id ids
                            :let [o (render-object db file-id id)]
@@ -95,7 +97,8 @@
                                             :pos-offset {:x (- (:x bounds) (:x start-pos)) :y (- (:y bounds) (:y start-pos))}
                                             :delta {:x 0 :y 0}}
                                            db moving/on-movement-started)]
-        (moving/set-fast-move db m)))))
+        (-> (moving/set-fast-move db m)
+            (mp/move-start! (keys top) start-pos))))))
 
 (flow/reg-event ::will-move-objects will-move-objects)
 
@@ -144,7 +147,8 @@
           delta {:x (- (:x snapped) (:x start-bounds)) :y (- (:y snapped) (:y start-bounds))}
           [m db] (moving/apply-to-moving (assoc m :delta delta) db moving/on-movement-updated)]
       (-> (place db m)
-          (moving/set-fast-move m)))
+          (moving/set-fast-move m)
+          (mp/move-update! delta)))
     db))
 
 (flow/reg-event ::move-moving-objects move-moving-objects)
@@ -171,12 +175,9 @@
               db))
           db direct-ids))
 
-(defn finish-move-objects
-  "Saves the moved objects, each as its type moves it (E4c); they join the
-  objects they now lie in (the pointer, at `pointer-pos`, picks the frame);
-  then the directly moved ones' types act on them (QQm).
-  TODO(port): broadcasting."
-  [db vk & {:keys [pointer-pos]}]
+(defn- finish-move-objects*
+  "Saves the moved objects; see finish-move-objects."
+  [db vk pointer-pos]
   (if-let [{:keys [file-id start-objects delta all-ids selected-ids] :as m} (moving db)]
     (let [db (moving/clear-fast-move db)]
       (if (= delta {:x 0 :y 0})
@@ -197,6 +198,14 @@
                                db (keys start-objects))))
             (did-move-objects m))))
     db))
+
+(defn finish-move-objects
+  "Saves the moved objects, each as its type moves it (E4c); they join the
+  objects they now lie in (the pointer, at `pointer-pos`, picks the frame);
+  then the directly moved ones' types act on them (QQm).
+  Collaborators are told the move ended (PWc)."
+  [db vk & {:keys [pointer-pos]}]
+  (mp/move-end! (finish-move-objects* db vk pointer-pos)))
 
 (flow/reg-event ::finish-move-objects finish-move-objects)
 

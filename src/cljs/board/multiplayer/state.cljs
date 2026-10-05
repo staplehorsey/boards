@@ -7,6 +7,7 @@
   a board) arrives through items.realtime.state and is kept here by board
   then connection."
   (:require [account.state.user :as user]
+            [items.state.select]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::hide-multiplayer-setting
@@ -64,3 +65,62 @@
 (flow/reg-sub ::file-user-ids (fn [users _] (keys users)) (fn [file-id] [::file-users file-id]))
 (flow/reg-sub ::file-user (fn [users _ connection] (get users connection)) (fn [file-id _] [::file-users file-id]))
 (flow/reg-sub ::file-user-pos (fn [user _ _] (:pos user)) (fn [file-id connection] [::file-user file-id connection]))
+
+;; ---------------------------------------------------------------------------
+;; What this client tells the others (the original's QG messages, each kept
+;; here as local state that board.multiplayer.views sends as the board's
+;; presence): its pointer (1, 2), the object it edits (26), the objects it
+;; moves (17, 18, 19) and the selection rect it drags (20, 21).
+
+(defn- selected-file [db] (flow/sub db :items.state.select/item-id))
+
+(defn- update-local [db file-id f & args]
+  (if file-id (apply update-in db [::local file-id] f args) db))
+
+(flow/reg-sub ::local-presence (fn [local _ file-id] (get local file-id)) [::local])
+(flow/reg-sub ::local ::local)
+
+(defn notify-pointer-pos
+  "The pointer is at board point `pos` of viewport `viewport-id` (nil when
+  it is off the canvas). Original: notify-pointer-pos (TWc)."
+  [db file-id _viewport-id pos]
+  (update-local db file-id assoc :pos pos))
+
+(flow/reg-event ::notify-pointer-pos notify-pointer-pos)
+
+(defn notify-input-object
+  "The object being edited is `id` (nil once the edit ended). Original: RWc
+  with QWc."
+  [db id]
+  (update-local db (selected-file db) #(if id (assoc % :input-object id) (dissoc % :input-object))))
+
+(flow/reg-event ::notify-input-object notify-input-object)
+
+(defn move-start!
+  "Objects `ids` start moving from `origin`. Original: MWc."
+  [db ids origin]
+  (update-local db (selected-file db) assoc :moving {:ids (mapv str ids) :origin origin}))
+
+(defn move-update!
+  "The moving objects are `delta` from where they started. Original: OWc."
+  [db delta]
+  (update-local db (selected-file db) #(if (:moving %) (assoc-in % [:moving :delta] delta) %)))
+
+(defn move-end!
+  "The move ended. Original: PWc."
+  [db]
+  (update-local db (selected-file db) dissoc :moving))
+
+(flow/reg-event ::move-start! move-start!)
+(flow/reg-event ::move-update! move-update!)
+(flow/reg-event ::move-end! move-end!)
+
+(defn selection-rect-start
+  "A selection rect is dragged from `origin`. Original: mNf."
+  [db origin]
+  (update-local db (selected-file db) assoc :selection-rect {:origin origin}))
+
+(defn selection-rect-end
+  "Original: nNf."
+  [db]
+  (update-local db (selected-file db) dissoc :selection-rect))
