@@ -9,6 +9,7 @@
   (:require ["/geom/unipath.js" :as unipath]
             [board.text.layout :as layout]
             [clojure.string :as str]
+            [red.color :as color]
             [editor.core.model.nodes :as nodes]
             [geom.paper :as paper]
             [theme.model.token :as token]))
@@ -26,11 +27,13 @@
   (sort-by (comp str :idx val) (get-in object [:data :content])))
 
 (defn- strike-through
-  "The line through a struck run, 2px thick across the middle of its line.
+  "The line through a struck run, 2px thick across the middle of its line
+  (in a checked checklist item, without the mark's empty slot).
   Original: NOm (board.editor.gfx.render)."
-  [x width line-top lh [data-fill fill]]
-  [:g nil [:rect {:class :line-through :x x :y (+ line-top (/ lh 2) 1) :width width :height 2
-                  :data-fill data-fill :fill fill :hover-props {}}]])
+  [x width line-top lh [data-fill fill] & [checked?]]
+  (let [line [:rect {:class :line-through :x x :y (+ line-top (/ lh 2) 1) :width width :height 2
+                     :data-fill data-fill :fill fill :hover-props {}}]]
+    (if checked? [:g line] [:g nil line])))
 
 (defn- rounded-rect-d
   "SVG path data of a rect with corners of radius `r`, as the text engine
@@ -76,7 +79,8 @@
   [{:keys [text marks ids width]} block-key x y line-top lh font-size [data-fill fill :as col]]
   (let [ms (set (map nodes/mark-key marks))
         run [:g (run-background ms x width y font-size data-fill)
-             (when (contains? ms :s) (strike-through x width line-top lh col))
+             (cond (contains? ms :s) (strike-through x width line-top lh col)
+                   (contains? ms ::checked) (strike-through x width line-top lh col true))
              [:text {:hover-props {} :data-fill data-fill :fill fill}
               [:tspan (if (contains? ms :code)
                         {:x (+ x (:left layout/code-padding)) :y y :font-family layout/code-font-family :font-size (* font-size 0.85)
@@ -101,13 +105,25 @@
 
 (def ^:private list-tags #{:ul :ol :checklist})
 
+(def ^:private checkmark-d
+  "The tick of a checked checklist box (in an 18x18 view box)."
+  "M7.05246 12.703L4.71542 10.6327C4.32275 10.2848 4.26832 9.69092 4.59149 9.27785C4.94407 8.82589 5.60426 8.76563 6.03313 9.14566L7.64267 10.5715L11.8624 5.36868C12.2043 4.94686 12.8205 4.87688 13.2479 5.21123C13.6867 5.55432 13.7589 6.18998 13.4082 6.62249L8.53443 12.632C8.19279 13.0529 7.57658 13.1229 7.14892 12.7895C7.11442 12.7623 7.08235 12.7331 7.05246 12.703Z")
+
+(defn- checked-item
+  "A checked checklist block: struck through, in the text color at half
+  opacity (the :color-checklist-done-text and -bg colors)."
+  [{:keys [lines] :as b} [tok col]]
+  (let [col' [(str "text/" (color-name tok) "/0.5") (color/with-alpha col 0.5)]]
+    [(assoc b :lines (mapv (fn [line] (update line :runs (fn [runs] (mapv #(update % :marks (fnil conj []) ::checked) runs)))) lines))
+     col']))
+
 (defn- list-marker
   "What goes before a list block's first line, `text-x` being where its
   text starts: a bullet (round, hollow or square by nesting level), its
-  number or a checkbox. Original: Y1b (bullets), f2b (checkboxes) and the
-  ordered list counter of the text engine.
-  TODO(port): checked boxes."
-  [{:keys [tag number level]} text-x y font-size [tok col]]
+  number or a checkbox, filled and ticked once checked. Original: Y1b
+  (bullets), f2b and the :checklist element gfx (checkboxes) and the
+  ordered list counter of the text engine."
+  [{:keys [tag number level checked?]} text-x y font-size [tok col]]
   (let [{:keys [lh spacing checkmark check-border check-radius]} (layout/size-metrics font-size)
         base (layout/baseline font-size)]
     (case tag
@@ -123,7 +139,13 @@
                   :font-weight :normal :text-anchor :end :x (- text-x 8) :y (+ y base)}
            (str (or number 1) ".")]
       :checklist (let [x (- text-x (* 0.5 spacing) (* 0.5 checkmark))
-                       top (+ y (* 0.5 lh) (* -0.5 checkmark))]
+                       top (+ y (* 0.5 lh) (* -0.5 checkmark))
+                       box {:x x :y top :width checkmark :height checkmark}]
+                   (if checked?
+                     [:g
+                      [:rect (assoc box :rx check-radius :data-fill tok :fill col)]
+                      [:svg (assoc box :view-box "0 0 18 18")
+                       [:path {:fill "#FFFFFF" :d checkmark-d}]]]
                    [:g
                     [:rect {:fill "rgba(0,0,0,0)" :width (- checkmark (* 2 check-border)) :height (- checkmark (* 2 check-border))
                             :x (+ x check-border) :y (+ top check-border)}]
@@ -131,7 +153,7 @@
                             :height (- checkmark check-border) :width (- checkmark check-border)
                             :rx (- check-radius (/ check-border 2)) :ry (- check-radius (/ check-border 2))
                             :stroke col :stroke-width check-border
-                            :x (+ x (/ check-border 2)) :y (+ top (/ check-border 2))}]])
+                            :x (+ x (/ check-border 2)) :y (+ top (/ check-border 2))}]]))
       nil)))
 
 (defn- group-items
@@ -154,8 +176,11 @@
   (let [lh (layout/line-height font-size)
         base (layout/baseline font-size)
         items (second
-               (reduce (fn [[y out] {:keys [lines tag indent] :as b}]
-                         (let [lines-gfx (map-indexed (fn [i line]
+               (reduce (fn [[y out] b]
+                         (let [[{:keys [lines tag indent] :as b} fill] (if (and (= :checklist (:tag b)) (:checked? b))
+                                                                         (checked-item b fill)
+                                                                         [b fill])
+                               lines-gfx (map-indexed (fn [i line]
                                                         (text-line line (+ (line-x line) indent) (+ y (* i lh) base) (+ y (* i lh)) font-size fill))
                                                       lines)]
                            [(+ y (* lh (count lines)))
@@ -190,7 +215,7 @@
     (for [[id block] bs
           :let [level (:indent block 0)
                 indent (* spacing (+ level (if (list-tags (:tag block)) 1 0)))]]
-      {:id id :tag (:tag block) :level level :indent indent :number (numbers id)
+      {:id id :tag (:tag block) :level level :indent indent :number (numbers id) :checked? (:checked? block)
        :lines (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent)
                     (layout/lay-out-block (:content block) font-size (some-> max-width (- indent))))})))
 
@@ -259,8 +284,8 @@
         show-author? (and (get-in object [:data :style :show-author?]) author (has-text? object))]
     (-> object
         (assoc-in [:data :text-rect] text-rect)
-        ;; A checklist block's box is a hitbox (clicking it checks the item).
-        ;; TODO(port): checking items (the hitbox's click handler).
+        ;; A checklist block's box is a hitbox (clicking it checks the item,
+        ;; board.canvas.events/hitbox-mouse-up).
         (assoc-in [:data :hitboxes]
                   (some->> (second (reduce (fn [[y out] {:keys [id lines tag indent]}]
                                              [(+ y (* lh (count lines)))

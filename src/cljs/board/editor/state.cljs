@@ -12,7 +12,9 @@
             [board.text.layout :as layout]
             [board.undo.state :as undo]
             [common.reactions.state.emoji]
-            [items.state]
+            [board.object.render :as render]
+            [board.placeholder.state :as placeholder]
+            [items.state :as items]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::root ::root)
@@ -95,3 +97,15 @@
               (undo/reg-checkpoint db :operation :undo/edit-text)))))
 
 (flow/reg-event ::teardown teardown)
+
+(defn update-content-via-editor
+  "Applies (f content & args) to the content blocks of object `item-id` and
+  saves it re-rendered. Original: oRm (update-object-f with pGb)."
+  [db item-id f & args]
+  (if-let [object (items/get-item db item-id)]
+    (let [object (apply update-in object [:data :content] f args)]
+      (upd/update-object db (render/render-object object (placeholder/render-context db (:parent-id object)))))
+    (do (js/console.error "update-object-f: object with id" item-id "not found")
+        db)))
+
+(flow/reg-event ::update-content-via-editor update-content-via-editor)

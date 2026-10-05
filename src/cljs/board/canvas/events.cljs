@@ -6,12 +6,16 @@
   (eeh/neh, main.js:459168-459200) and their defaults $Of/aPf
   (main.js:238690-238716)."
   (:require [board.canvas.draw :as draw]
+            [board.editor.state]
             [board.group.state :as group]
             [board.canvas.state :as canvas]
             [board.input.state :as input]
             [board.selection.state :as selection]
             [board.selection.views.multiselect :as multiselect]
+            [board.pointer.state.busy]
             [board.state.access]
+            [geom.rect :as rect]
+            [items.state.access]
             [uni.flow :as flow]))
 
 (defn- object-type [object] (get-in object [:data :object-type]))
@@ -78,6 +82,68 @@
                  (editable-on-click? db vk object))
         (flow/dispatch ::input/set-input-object-id (:item-id object) vk :click-pos pos)))))
 
-;; TODO(port): hitbox handlers (fPf/hPf, dPf) for objects with hitboxes.
-(defmethod on-mouse-down :default [vk object e pos] (default-mouse-down vk object e pos))
-(defmethod on-mouse-up :default [vk object e pos] (default-mouse-up vk object e pos))
+(defn hitbox-at
+  "The first of the object's hitboxes (a checklist box, a link, …) under
+  `pos`. Original: board.editor.gfx.extra-data/hitbox-collision (dPf)."
+  [object pos]
+  (some #(when (rect/contains-point? (:box %) pos) %) (get-in object [:data :hitboxes])))
+
+(defn- hitbox-under
+  "The hitbox under `pos`, unless another pointer operation is under way."
+  [object pos]
+  (when-not (flow/sub @flow/app-db :board.pointer.state.busy/pointer-busy?)
+    (hitbox-at object pos)))
+
+(defmulti hitbox-mouse-down
+  "A press on a hitbox, by its element's tag. Original:
+  board.editor.canvas/on-mouse-down (ePf)."
+  (fn [hitbox _vk _object _e _pos] (get-in hitbox [:element :tag])))
+(defmethod hitbox-mouse-down :default [_ vk object e pos] (default-mouse-down vk object e pos))
+
+(defmulti hitbox-mouse-up
+  "A release on a hitbox, by its element's tag. Original:
+  board.editor.canvas/on-mouse-up (gPf).
+  TODO(port): links (:a) and references (:ref), which the text renderer
+  doesn't make hitboxes for yet."
+  (fn [hitbox _vk _object _e _pos] (get-in hitbox [:element :tag])))
+(defmethod hitbox-mouse-up :default [_ vk object e pos] (default-mouse-up vk object e pos))
+
+(defn toggle-checklist-item
+  "Checks (or unchecks) checklist block `block-id` and the checklist blocks
+  nested under it. Original: e2b."
+  [content block-id]
+  (let [ordered (sort-by (comp str :idx val) content)
+        block (get content block-id)
+        quote-level #(get % :quote-level 0)
+        indent #(get % :indent 0)
+        nested (take-while (fn [[_ b]] (and (= (quote-level b) (quote-level block)) (> (indent b) (indent block))))
+                           (rest (drop-while #(not= block-id (key %)) ordered)))
+        checked? (not (:checked? block))]
+    (reduce (fn [content [id b]] (if (= :checklist (:tag b)) (assoc-in content [id :checked?] checked?) content))
+            content (cons [block-id block] nested))))
+
+(defmethod hitbox-mouse-up :checklist [hitbox vk object ^js e _pos]
+  ;; Checking an item, for anyone who can edit the board.
+  (when (flow/sub @flow/app-db :items.state.access/can-write-content? (:file-id vk))
+    (.preventDefault e)
+    (flow/debounce-dispatch! 50 :board.editor.state/update-content-via-editor
+                             (:item-id object) toggle-checklist-item (get-in hitbox [:element :block-id]))))
+
+(defn rtf-mouse-down
+  "A press on an object with text: its hitbox's handler, if any. Original: fPf."
+  [vk object e pos]
+  (if-let [hitbox (hitbox-under object pos)]
+    (hitbox-mouse-down hitbox vk object e pos)
+    (default-mouse-down vk object e pos)))
+
+(defn rtf-mouse-up
+  "Original: hPf."
+  [vk object e pos]
+  (if-let [hitbox (hitbox-under object pos)]
+    (hitbox-mouse-up hitbox vk object e pos)
+    (default-mouse-up vk object e pos)))
+
+(defmethod on-mouse-down :default [vk object e pos]
+  (if (draw/supports-rtf? object) (rtf-mouse-down vk object e pos) (default-mouse-down vk object e pos)))
+(defmethod on-mouse-up :default [vk object e pos]
+  (if (draw/supports-rtf? object) (rtf-mouse-up vk object e pos) (default-mouse-up vk object e pos)))
