@@ -13,6 +13,7 @@
             [board.placeholder.state]
             [board.object.state.transient]
             [board.object.state.moving]
+            [board.selection.state]
             [board.group.state :as group]
             [board.group.object.state :as group-object]
             [items.state]
@@ -44,6 +45,27 @@
       [highlight object d])))
 
 (defn- object-hover* [vk object] (object-hover vk object))
+
+(defn- mindmap-hover
+  "A node is outlined only while the pointer is inside it (not by its
+  collapse button), and not right after it is deselected until the
+  pointer moves. Original: the :mindmap OMg."
+  [_vk _object]
+  (let [was-selected? (atom false) suppressed? (atom false) last-pos (atom nil)]
+    (fn [vk object]
+      (let [id (:item-id object)
+            selected? (<sub :board.selection.state/selected-only-object-id? vk id)
+            pos (<sub :board.viewport.state/pointer-pos vk)]
+        (cond (and @was-selected? (not selected?)) (reset! suppressed? true)
+              (not= @last-pos pos) (reset! suppressed? false))
+        (reset! last-pos pos)
+        (reset! was-selected? selected?)
+        (when (and (<sub ::hover/hover-outline-visible? vk id) (not @suppressed?)
+                   (some-> (get-in object [:data :rect]) (rect/contains-point? pos)))
+          (when-let [d (outline-path object)]
+            [highlight object d]))))))
+
+(defmethod object-hover :mindmap [vk object] [mindmap-hover vk object])
 
 (defmethod object-hover :connector [vk object]
   ;; The line, and its label's padded box when it has one. Original: the
