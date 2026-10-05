@@ -18,6 +18,7 @@
             [board.viewport.state :as viewport]
             [common.icon :as icon]
             [geom.rect :as rect]
+            [items.state]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -173,21 +174,30 @@
 
 (defmulti resizable-width?
   "Original: px (board.object.model).
-  TODO(port): the conditional types (frames by frame type, links, tables,
-  tabs, sliders, tasks)."
+  TODO(port): links (XEc: embeds and some link types)."
   object-type)
 (defmethod resizable-width? :default [_] false)
-(doseq [t [:frame :image :attachment :group :text :link :icon :fresh-table :w-annotation :w-icon :stack :simple-note
-           :w-tabs :shape :task :w-group :w-input :w-shape :w-slider :w-tooltip :freehand :code :sd-actor]]
+(doseq [t [:image :attachment :group :text :link :icon :w-annotation :w-icon :stack :simple-note :shape :w-group
+           :w-shape :w-tooltip :freehand :code :sd-actor :w-dropdown :w-divider :w-button :w-cross :w-lorem
+           :w-overlay :w-pattern :w-input]]
   (defmethod resizable-width? t [_] true))
+;; Plain and window frames resize; device frames keep the device's width.
+(defmethod resizable-width? :frame [o] (contains? #{:desktop :plain} (get-in o [:data :frame-type])))
+(defmethod resizable-width? :fresh-table [o] (not (get-in o [:data :adding?])))
+(defmethod resizable-width? :w-tabs [o] (= :horizontal (get-in o [:data :direction] :vertical)))
+(defmethod resizable-width? :task [o] (not= :stack (get-in o [:data :group-type])))
+(defmethod resizable-width? :w-slider [o] (not= :stars (get-in o [:data :slider-type])))
 
 (defmulti resizable-height?
-  "Original: qx (board.object.model)."
+  "Original: qx (board.object.model).
+  TODO(port): links (XEc), image and video attachments (xF)."
   object-type)
 (defmethod resizable-height? :default [_] false)
-(doseq [t [:frame :image :attachment :group :link :icon :fresh-table :w-icon :stack :simple-note :shape :w-input
-           :w-shape :freehand]]
+(doseq [t [:frame :image :group :link :icon :w-icon :stack :simple-note :shape :w-shape :freehand
+           :sequence-diagram :w-divider :w-cross :w-lorem :w-overlay :w-pattern]]
   (defmethod resizable-height? t [_] true))
+(defmethod resizable-height? :fresh-table [o] (not (get-in o [:data :adding?])))
+(defmethod resizable-height? :w-input [o] (boolean (get-in o [:data :multiline])))
 
 (defmulti lock-aspect?
   "Original: k7b."
@@ -343,17 +353,21 @@
 (defmethod quickadd* :shape [object vk] [connector-quickadd object vk])
 
 (defn- related-ids
-  "The object's parents and children: they don't block quick add. Original: DVg."
-  [object]
-  ;; TODO(port): board.parent.state.index (all parents and children).
-  (cond-> #{(:item-id object)}
-    (get-in object [:data :parent-object-id]) (conj (get-in object [:data :parent-object-id]))))
+  "The object, its ancestors and its children: they don't block quick add.
+  Original: DVg (all-parent-object-ids and object-children-ids)."
+  [items object]
+  (let [id (:item-id object)]
+    (into (conj (set (->> (iterate #(get items (get-in % [:data :parent-object-id])) object)
+                          rest (take-while some?) (map :item-id)))
+                id)
+          (keep (fn [[cid o]] (when (and (not (:deleted o)) (= id (get-in o [:data :parent-object-id]))) cid)))
+          items)))
 
 (defn sticky-quickadd
   "Buttons on the free sides of a sticky note. Original: JVg."
   [object vk]
   (let [r (object-rect object)
-        related (related-ids object)]
+        related (related-ids (<sub :items.state/parent-children (:file-id vk)) object)]
     [:g
      (doall
       (for [dir [:up :right :down :left]
