@@ -2,8 +2,8 @@
   "The text editor over the object being edited: a contenteditable laid over
   the object's text, in the object layer of the viewport. Typing goes through
   the editor input events (editor.core.views.input), which save the object;
-  the canvas draws the text, so the editor's own text is transparent and only
-  its caret shows. Original: the fresh editor (VQg, main.js:310348) and the
+  the canvas leaves the text of the object being edited to the editor, which
+  shows it, with its own synthetic caret. Original: the fresh editor (VQg, main.js:310348) and the
   editor view ($W.lkg).
   TODO(port): measuring blocks with the metrics samples (they are rendered,
   not read), the editor's keyboard mode."
@@ -488,10 +488,22 @@
 (def ^:private editor-board-style
   "The editor's CSS variables (the boards themes share these values)."
   {"--color-code-line-number" "oklch(0% 0 248 / 30%)" "--color-code-border" "oklch(0% 0 248 / 10%)"
-   "--color-text" "oklch(33% 0.03 248)" "--color-code-line-divider" "oklch(0% 0 248 / 10%)"
-   "--color-code-bg" "oklch(90% 0.01 248 / 50%)" :cursor :text "--ideal-text-width" "100%"
-   "--color-placeholder" "rgba(41,55,68,0.3)" "--color-code-block-bg" "oklch(90% 0.01 248 / 50%)"
+   "--color-text" "oklch(33% 0.029558 248)" "--color-code-line-divider" "oklch(0% 0 248 / 10%)"
+   "--color-code-bg" "oklch(90% 0.014 248 / 50%)" :cursor :text "--ideal-text-width" "100%"
+   "--color-placeholder" "rgba(41,55,68,0.3)" "--color-code-block-bg" "oklch(90% 0.014 248 / 50%)"
    "--white-space-placeholder" :nowrap})
+
+(defn- text-fill
+  "The color the object's text is drawn in (the :fill of the first :text in
+  its drawing), which the editor's text takes now that the canvas leaves
+  the text of the object being edited to it. Original: the --color-text of
+  the editor's theme."
+  [object]
+  (some (fn walk [x]
+          (when (vector? x)
+            (or (when (and (= :text (first x)) (map? (second x))) (:fill (second x)))
+                (some walk (rest x)))))
+        (get-in object [:data :gfx])))
 
 (defn- metrics
   "Hidden samples of each block type the editor measures. Original: the
@@ -787,12 +799,16 @@
                :data-wc "editor-board"
                :id (str "editor-" eid)
                :style (cond-> editor-board-style
+                        (and (not frame?) (text-fill object)) (assoc "--color-text" (text-fill object))
                         frame? (assoc "--color-text" "oklch(62% 0.03 248)" "--color-placeholder" "rgba(121,136,151,0.3)"))}
-         ;; The theme's text rules. The canvas draws the text, so the DOM text
-         ;; is transparent and the caret is the synthetic one.
-         ;; (A frame's label isn't drawn while it is edited, so its text shows.)
-         [:style (str "." content-cls "{color:" (if frame? "var(--color-text)" "transparent")
-                      ";white-space:pre-wrap;overflow-wrap:break-word}")]
+         ;; The theme's text rules. The canvas leaves the text of the object
+         ;; being edited to the editor (its caret is the synthetic one), and
+         ;; the selection is a translucent wash over the text, not the browser's.
+         [:style (str "." content-cls "{color:var(--color-text)"
+                      ";white-space:pre-wrap;overflow-wrap:break-word"
+                      ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
+                      "." content-cls "::selection{background-color:transparent}"
+                      "." content-cls " ::selection{background:var(--native-selection-background)}")]
          [:div {:class (cx interactive-class (css :position :relative :height "100%"))
                 :data-wc "editor-interactive-content"}
           [:div {:class (cx interactive-dom-class (css :height "100%"))
