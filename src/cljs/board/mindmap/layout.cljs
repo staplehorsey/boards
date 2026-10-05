@@ -287,6 +287,19 @@
                 [:path (assoc line :clip-path (str "url(#" id ")"))]])
              [:path line])}))
 
+(defn drag-branch
+  "The line from `parent` to the node `c` being dragged to it, at the
+  node's own rect: {:line hiccup :connector-rect rect}, both relative to the
+  node. Original: nnf (with trim-root-path?), the branch of lnf / mnf."
+  [theme c parent]
+  (let [pr (rect parent)
+        cr (rect c)
+        layout (or (get-in parent [:data :style :layout]) (get-in parent [:data :inherited-style :layout]))
+        vertical? (= :vertical layout)
+        container (or (get-in parent [:data :container-rect]) pr)]
+    (when (and pr cr)
+      (branch theme c cr parent pr vertical? (if vertical? (:width container) (:height container))))))
+
 (defn- badge
   "The count of nodes under collapsed node `o` (rect `r`), on a line out of
   its far side. Original: the badge of cnf."

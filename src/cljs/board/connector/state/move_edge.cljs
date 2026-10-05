@@ -4,7 +4,8 @@
   moves (auto-pins), and are let go again where the route doesn't need
   them. Original: board.connector.state.move-edge (QGg, RGg, UGg with JGg,
   KBd, LBd, MGg, SGg, EBd) and board.connector.views.elbow (hoh, Mki, Qki).
-  TODO(port): the transient render (RI): the connector is saved as it moves."
+  While the run moves, the connector is only drawn moved, from a copy in the
+  render objects (RI); it is saved when the run is let go (UGg)."
   (:require [board.canvas.pointer.handle]
             [board.canvas.pointer.views]
             [board.connector.model :as model]
@@ -15,6 +16,7 @@
             [board.guides.state.alignment :as alignment]
             [board.guides.state.toggle]
             [board.input.state]
+            [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
             [board.tool.state :as tool]
             [board.undo.state :as undo]
@@ -186,7 +188,7 @@
             (-> (cond-> (update db ::moving assoc :moved? true :edge e)
                   (not (:moved? (::moving db)))
                   (tool/select-sec-tool {:type :move-edge :cursor (if (some? (:x e)) "ew-resize" "ns-resize")}))
-                (upd/update-object (reroute db vk c))))))
+                (transient/upsert (reroute db vk c))))))
       db)))
 
 (defn edge-drag-finish
@@ -201,7 +203,9 @@
             c (assoc-in b [:data :edges] (release-auto-pins (pin-between routed) (:auto-pins snapshot) (router db vk b)))]
         (-> (upd/update-object db (reroute db vk c))
             (undo/reg-checkpoint :selected-object-ids #{id} :operation :undo/move-edge)))
-      db)))
+      ;; Let go without a saved route: the connector is drawn as saved again
+      ;; (HDh).
+      (cond-> db (and moved? connector) (transient/upsert connector)))))
 
 (defn start-drag!
   "A press on an edge handle. Original: hoh."

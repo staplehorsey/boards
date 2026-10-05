@@ -101,6 +101,14 @@
 (defmethod edit-on-add? :frame [_] true)
 (defmethod edit-on-add? :mindmap [_] true)
 
+;; Whether the text of a new object starts out selected, so typing replaces it.
+(defmulti autoselect-on-add?
+  "Original: autoselect-on-add? (H1f)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod autoselect-on-add? :default [_] false)
+(doseq [t [:frame :mindmap :w-annotation :w-group :w-tabs :w-tooltip :w-tag :w-button :sd-actor]]
+  (defmethod autoselect-on-add? t [_] true))
+
 (defmulti on-tool-used
   "Original: E1f (board.tool.state/on-tool-used)."
   (fn [_db tool] (:type tool)))
@@ -123,7 +131,8 @@
           ;; Editing starts with the text in view.
           db (if (edit-on-add? added)
                (-> (viewport/scroll-object-into-view db vk added :text-rect? true)
-                   (input/set-input-object-id id vk :force? true :first-edit? true))
+                   (input/set-input-object-id id vk :force? true :first-edit? true
+                                          :autoselect (when (autoselect-on-add? added) :all)))
                db)]
       (-> (on-tool-used db active)
           (tool/unset-pri-tool)

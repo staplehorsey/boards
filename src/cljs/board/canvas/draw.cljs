@@ -7,6 +7,7 @@
             [board.frame.model :as frame]
             [board.mindmap.canvas :as mindmap-canvas]
             [board.mindmap.gfx :as mindmap-gfx]
+            [board.mindmap.state.move]
             [board.object.model :as object-model]
             [board.object.render :as render]
             [board.connector.state.navigate]
@@ -142,7 +143,8 @@
     {:hover-id (<sub :board.editor.canvas/object-hover-id vk (:item-id object))}))
 (defmethod object-deps :mindmap [vk object & _]
   {:hover-id (<sub :board.editor.canvas/object-hover-id vk (:item-id object))
-   :show-collapse-button? (<sub :board.mindmap.canvas/show-collapse-button? vk object)})
+   :show-collapse-button? (<sub :board.mindmap.canvas/show-collapse-button? vk object)
+   :fade? (<sub :board.mindmap.state.move/fade? (:item-id object))})
 
 (defn- svg-icon
   "An <svg> referring to an icon from the icon library: the icon's own hiccup
@@ -378,6 +380,12 @@
                 :color-mapping (:color-mapping flags))
     ctx))
 
+;; A node dragged, or under the dragged one, stays where it was, faded.
+;; Original: U_g (fRc .3).
+(defmethod draw-object :mindmap [ctx object rect deps flags scale on-load]
+  (when (:fade? deps) (set! (.-globalAlpha ^js ctx) 0.3))
+  ((get-method draw-object :default) ctx object rect deps flags scale on-load))
+
 (defmulti draw-object-overlay
   "Draws an object's overlay into `ctx`. Original: draw-object-overlay (iRf)."
   (fn [_ctx object & _] (object-type object)))
@@ -441,9 +449,9 @@
 
 ;; The collapse button: a white circle ringed in the branch color, as wide
 ;; as the branch line (4). Original: the :mindmap iRf with rnf and qnf.
-;; TODO(port): the overlay fades while the node's subtree is dragged
-;; (:board.mindmap.state.move/fade?).
+;; The overlay fades to .6 while the node's subtree is dragged (fRc in iRf).
 (defmethod draw-object-overlay :mindmap [ctx object rect deps flags scale on-load]
+  (when (:fade? deps) (set! (.-globalAlpha ^js ctx) 0.6))
   (prepare! ctx rect)
   (draw-shadows! ctx object scale)
   (when-let [g (overlay-gfx object)]
@@ -459,3 +467,71 @@
                                 :stroke stroke :data-stroke stroke :stroke-width w}]
                   :color-mapping (:color-mapping flags))))
   ctx)
+
+;; ---------------------------------------------------------------------------
+;; Movement overlays: what a moving object draws above the board.
+;; Original: UOf, drawn by the movement overlays WOf.
+
+(defmulti movement-overlay-rect
+  "The rect (in the board) a movement overlay covers."
+  (fn [overlay] (object-type (:object overlay))))
+
+(defmulti draw-movement-overlay
+  "Draws a movement overlay (see board.object.state.moving/movement-overlay)
+  into `ctx`, a sprite covering `rect`."
+  (fn [_ctx overlay _rect _flags] (object-type (:object overlay))))
+
+(defn- movement-shadow!
+  "A drop shadow under a path, as the original's shadow styles g1g, f1g and
+  h1g draw it: offset down by `y`, blurred by `blur`, black at `opacity`."
+  [ctx path {:keys [y blur opacity]}]
+  (draw-shadow! ctx (assoc path :x 0 :y y :blur blur :fill-color "shadow-fill/white"
+                           :color (str "rgba(0, 0, 0, " opacity ")"))
+                1))
+
+(defn- circle-d [cx cy r]
+  (str "M" (- cx r) " " cy "a" r " " r " 0 1 0 " (* 2 r) " 0a" r " " r " 0 1 0 " (* -2 r) " 0z"))
+
+(def ^:private badge-color "oklch(47% 0.032202 248)")
+
+(defn- card!
+  "A white card with a drop shadow. Original: xnf."
+  [ctx rect radius shadow color-mapping]
+  (movement-shadow! ctx {:path2d (rounded-rect-path ctx rect radius)} shadow)
+  (draw/draw! ctx [:rect (assoc rect :rx radius :ry radius :fill "bg/white" :data-fill "bg/white")]
+              :color-mapping color-mapping))
+
+(defmethod movement-overlay-rect :mindmap [{:keys [object node-count line-rect]}]
+  (let [{:keys [x y width height]} (object-rect object)
+        r (rect/bounding-rect [{:x 0 :y 0 :width width :height height}
+                               line-rect
+                               (when (> node-count 1) {:x (- width 10) :y -10 :width 20 :height 20})])
+        {rx :x ry :y rw :width rh :height} (outset r 10)]
+    {:x (+ x rx) :y (+ y ry) :width rw :height rh}))
+
+;; Original: i1g. The node's own coordinates start at its rect.
+(defmethod draw-movement-overlay :mindmap [^js ctx {:keys [object node-count line]} rect {:keys [color-mapping]}]
+  (let [{:keys [x y width height]} (object-rect object)
+        radius (if (zero? (get-in object [:data :level] 0)) 6 3)
+        card {:x 0 :y 0 :width width :height height}
+        multiple? (> node-count 1)
+        draw! (fn [form] (draw/draw! ctx form :color-mapping color-mapping))]
+    (prepare! ctx rect)
+    (.translate ctx x y)
+    (when line
+      (.save ctx)
+      (set! (.-globalAlpha ctx) 0.3)
+      (draw! line)
+      (.restore ctx))
+    (when multiple?
+      (card! ctx (-> card (update :x + 4) (update :y + 4) (update :width - 8)) radius {:y 6 :blur 10 :opacity 0.1} color-mapping))
+    (card! ctx card radius {:y 2 :blur 2 :opacity 0.08} color-mapping)
+    (when-let [content (nth (rgfx object) 5 nil)] (draw! content))
+    (when multiple?
+      (let [cx width cy 0]
+        (movement-shadow! ctx {:d (circle-d cx cy 10)} {:y 2 :blur 4 :opacity 0.12})
+        (draw! [:circle {:cx cx :cy cy :r 10 :fill badge-color}])
+        (draw! [:text {:x cx :y (+ cy 4) :fill "#FFFFFF" :font-family "Dinsical, system-ui, sans-serif"
+                       :font-size 13 :font-weight 500 :text-anchor :middle}
+                [:tspan (str node-count)]])))
+    ctx))
