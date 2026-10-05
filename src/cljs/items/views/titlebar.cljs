@@ -58,8 +58,8 @@
                     (css :position :relative :flex-shrink 0)
                     class)
          :style (merge {:transition (when (<sub :navbar.state/animate-navbar?) "padding-left 200ms")
-                        ;; TODO(port): the desktop app rounds the top-left corner (sWm).
-                        :border-radius nil}
+                        ;; The desktop app rounds the corners (sWm).
+                        :border-radius (when platform/desktop-app? "6px 6px 0 0")}
                        style)
          :role :banner}
    [:<>
