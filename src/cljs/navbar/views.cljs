@@ -149,7 +149,7 @@
    ;; The workspace/account switcher (Gze), with a server; the local library
    ;; has one workspace and hides it.
    (when (app.api/server-mode?) [workspace-views/workspace-button])
-   ;; TODO(port): Hue (search button, mini layout only).
+   ;; TODO(port): Hue (search button, mini layout only) opens the global search, which is not ported.
    (when-not platform/mobile? [create-button])])
 
 ;; ---------------------------------------------------------------------------
@@ -218,11 +218,11 @@
   [:<>
    ;; Inbox, recents and shared-with-me are hosted features, empty locally.
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}]
-   ;; TODO(port): PUe (favorites pinlist).
+   ;; TODO(port): PUe (favorites pinlist) needs favorites, which are hosted-account only (see xgi).
    (when-not (:guest workspace) [section {:workspace workspace}])
    (when (:guest workspace) [:div {:class (css :flex 1)}])
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
-    ;; TODO(port): FSe (templates & color themes library folder).
+    ;; TODO(port): FSe (templates & color themes library folder) needs the template service.
     [trash-row]]])
 
 (defonce ^:private scroll-positions (atom {}))

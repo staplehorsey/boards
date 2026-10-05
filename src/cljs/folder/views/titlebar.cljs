@@ -22,7 +22,7 @@
     (when (and (= :readwrite (:access item))
                (not (<sub :items.trash.state/item-or-parent-removed? (:item-id item))))
       [titlebar/more {:item item}])
-    ;; TODO(port): the favorites star (xgi), shown with a favorites pinlist.
+    ;; TODO(port): the favorites star (xgi) is shown only with a hosted account (Ev), so never locally.
     ]])
 
 (defn- right-side

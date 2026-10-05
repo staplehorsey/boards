@@ -29,7 +29,8 @@
 (defn- drop-zone
   "Accepts files dropped from the desktop. Original: Eqi."
   [{:keys [data-wc]} & children]
-  ;; TODO(port): the drag handlers (Aid, ppi upload) and the drop highlight (qpi).
+  ;; TODO(port): dropping desktop files (Aid) imports .whi boards and markdown (ppi, rwc/opi), which
+  ;; needs the importers; the drop highlight (qpi) goes with it.
   [:div {:class (cx drop-zone-class (css :position :relative) "us-4f9e728c us-4275dd15")
          :data-wc data-wc}
    (into [:<>] children)])
@@ -102,7 +103,8 @@
 (defn- folder-content
   "Original: IPi."
   [{:keys [item multiselect-top]}]
-  ;; TODO(port): the notices (api).
+  ;; TODO(port): the notices (api) are the template library bar, the mobile notice and Empty trash
+  ;; (done in items.trash.views); none shows on desktop locally.
   (let [item-id (:item-id item)
         pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
         _ (react/use-effect (fn [] (multiselect-views/set-offset! pane-id multiselect-top) js/undefined) #js [pane-id])

@@ -181,7 +181,8 @@
   (when-let [avatar (<sub :account.avatar.state/user-avatar user-id)]
     [tooltip {:tooltip (:name avatar) :distance 8 :delay :long :alignment :top}
      [:div {:class (css :align-items :center :display :flex :max-width "100%" :width :max-content :user-select :text)}
-      ;; TODO(port): the avatar image ($W.KT).
+      ;; TODO(port): the avatar ($W.KT: a circle with the user's color and initials); local items carry no
+      ;; creator, so it never shows and its DOM can't be checked against the reference.
       [:span {:class (when-not selected? (css :opacity ".5"))}]
       (when-not (<sub :red.content-size/mini?)
         [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400 :line-height 1.4
@@ -620,8 +621,9 @@
              [card-label {:text (let [label (model/item-label item)] (if (str/blank? label) "untitled" label))
                           :icon [meta/item-icon item]
                           :class (cx (if (str/blank? (model/item-label item)) "us-41de6933" "us-68b53c54") label-class)}]
-             ;; TODO(port): the board thumbnail (Tbi/Sbi) renders the board to an
-             ;; image (FRf in the local adapter); no image export is ported yet.
+             ;; TODO(port): the board thumbnail (Tbi/Sbi): FRf draws the objects' :gfx (board.canvas.draw/draw-object)
+             ;; onto a canvas sized to the content plus 8, max 512*512 px, shown as a
+             ;; background-size:cover image (padding-bottom 52.3333%); not ported yet.
              [card-thumbnail nil]]]
            after)]))
 
