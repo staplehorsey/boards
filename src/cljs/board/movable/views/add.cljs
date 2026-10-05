@@ -62,7 +62,10 @@
 (defmethod min-size :default [_] {:width 12 :height 12})
 
 (defn add-move
-  "Sizes the placeholder while dragging from where the press was. Original: J1f."
+  "Sizes the placeholder while dragging from where the press was. Original: J1f.
+  TODO(port): text boxes. The original sizes a dragged-out text box's width
+  (px, min 16) and turns off its autosize, and the box also grows leftwards:
+  dragged from x 600 to 800 it ends up spanning 300 to 804."
   [db vk start-page-pos start-rect {:keys [page-xy shift?]}]
   (let [moved? (or (>= (js/Math.abs (- (:x page-xy) (:x start-page-pos))) 4)
                    (>= (js/Math.abs (- (:y page-xy) (:y start-page-pos))) 4))

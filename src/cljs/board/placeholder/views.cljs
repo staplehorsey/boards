@@ -3,8 +3,7 @@
   tool: its size under its bottom right corner. Original:
   board.placeholder.views (EMg, placeholder-resize-info* DMg,
   show-placeholder-resizing-info? Qbn; main.js:308946, 489970-489990) with
-  the size label (XNf/WNf, main.js:238386, 459059).
-  TODO(port): the placeholder's outline (CMg)."
+  the size label (XNf/WNf, main.js:238386, 459059)."
   (:require [board.input.state]
             [board.placeholder.state :as state]
             [board.viewport.state]
@@ -51,8 +50,25 @@
   (when (show-placeholder-resizing-info? object)
     [size-info {:viewport-key vk :rect (get-in object [:data :rect]) :objects [object]}]))
 
+(defmulti show-placeholder-selection-outline?
+  "Whether the placeholder shows a selection outline: text, tables and
+  sequence diagrams do. Original: Kbn."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod show-placeholder-selection-outline? :default [_] false)
+(doseq [t [:text :fresh-table :sequence-diagram]]
+  (defmethod show-placeholder-selection-outline? t [_] true))
+
+(defmulti placeholder-selection-outline*
+  "The placeholder's selection outline, the selection's own (wMg; its
+  methods are added by board.movable.views.selection). Original: CMg."
+  (fn [object _vk] (get-in object [:data :object-type])))
+(defmethod placeholder-selection-outline* :default [_ _] nil)
+
 (defn placeholder-chrome
   "Original: EMg."
   [vk]
   (when-let [object (<sub ::state/visible-placeholder-object-in vk)]
-    [resize-info object vk]))
+    [:<>
+     (when (show-placeholder-selection-outline? object)
+       (placeholder-selection-outline* object vk))
+     [resize-info object vk]]))

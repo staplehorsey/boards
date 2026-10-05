@@ -76,6 +76,10 @@
                               (fn [e] (multiselect/start-object-move! object vk e)))}
          [selection-rect* object vk]]))))
 
+(defmethod placeholder-views/placeholder-selection-outline* :default [object vk]
+  ;; Original: CMg's default, with wMg.
+  [selection-outline object vk])
+
 ;; ---------------------------------------------------------------------------
 ;; Resize handles
 

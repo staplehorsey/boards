@@ -20,7 +20,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Canvas rendering details](#canvas) | P2 | 5 |
 | [Hit testing and hover](#hit-testing) | P2 | 5 |
 | [Selection details](#selection) | P2 | 10 |
-| [Placement and tools](#placement) | P2 | 6 |
+| [Placement and tools](#placement) | P2 | 5 |
 | [Toolbars and modes](#toolbars) | P2 | 16 |
 | [Context bar actions](#contextbar) | P2 | 10 |
 | [Keyboard shortcuts and commands](#keyboard) | P2 | 8 |
@@ -33,7 +33,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Presenting, comments and voting](#present-comments) | P3 | 10 |
 | [Needs a server, accounts or plans](#out-of-scope) | Out | 29 |
 | [Default styles and colors](#styles) | P2 | 4 |
-| [Everything else](#misc) | P3 | 26 |
+| [Everything else](#misc) | P3 | 27 |
 
 <a id="rich-text"></a>
 ## Rich text editor engine (P1, 15)
@@ -154,7 +154,7 @@ Sprite hit-testing, hitboxes, the spatial index, hover cursors and highlights fo
 
 - [ ] `board/canvas/events.cljs:169` links (:a) and references (:ref), which the text renderer doesn't make hitboxes for yet.
 - [ ] `board/canvas/facets/objects.cljs:111` the grip drawn on hover (dAh), presenting.
-- [ ] `board/movable/views/selection.cljs:304` the placement preview on hover (GVg) and adding a connected object on press (FVg).
+- [ ] `board/movable/views/selection.cljs:308` the placement preview on hover (GVg) and adding a connected object on press (FVg).
 - [ ] `board/object/state/bounds.cljs:7` the original keeps an R-tree spatial index per board (board.object.state.spatial) and reads its root box; the union of object rects is the same rect.
 - [ ] `board/object/state/bounds.cljs:27` the original queries the spatial index (BK).
 
@@ -175,14 +175,13 @@ What stays selected, filters, locks, outline shapes, multiplayer selection rects
 - [ ] `board/selection/views.cljs:319` the input object's rendered version while editing.
 
 <a id="placement"></a>
-## Placement and tools (P2, 6)
+## Placement and tools (P2, 5)
 
 Placeholder parents and outline, repeated placement, dragging tools from the toolbar, per-tool unselect, link and icon tools, add menu.
 
 - [ ] `board/icon/state.cljs:9` resets the board icon picker (:icon.state/reset-tool) first; tracking.
 - [ ] `board/link/state.cljs:9` the add link popup; the original doesn't select the tool here.
 - [ ] `board/placeholder/state.cljs:73` drawing the preview sprite (RI), on-update-placeholder per type.
-- [ ] `board/placeholder/views.cljs:7` the placeholder's outline (CMg).
 - [ ] `board/tool/state.cljs:72` the per-tool unselect handling (eNm) before unsetting.
 - [ ] `board/toolbar/add_menu/s.cljs:9` the add menu content ([:tool :add-menu] toolbar) and its search.
 
@@ -397,7 +396,7 @@ Server sync, account events, plan and object limits, sandboxes, desktop app, AI,
 - [ ] `board/connector/model.cljs:322` attachments' and links' own rules.
 - [ ] `board/contextbar/views/palette.cljs:760` generating ideas with AI (a0g); the local build has no AI credits, so the button shows disabled as in the original without them.
 - [ ] `board/keyboard.cljs:244` images and other apps' content.
-- [ ] `board/movable/views/selection.cljs:194` links (XEc), image and video attachments (xF).
+- [ ] `board/movable/views/selection.cljs:198` links (XEc), image and video attachments (xF).
 - [ ] `board/resize/state.cljs:52` attachments showing an image or video (xF) lock too.
 - [ ] `board/selection/views.cljs:36` the object limit (a workspace plan's, VB).
 - [ ] `board/sidebar/templates/state.cljs:5` the template sidebar for new boards (behind the user's :show-template-sidebar setting and several checks); the local app doesn't show it, so the event leaves the db unchanged.
@@ -429,7 +428,7 @@ Saved default styles and colors per board, custom theme colors, marks in default
 - [ ] `board/simple_note/state.cljs:41` the theme's custom colors (QGb).
 
 <a id="misc"></a>
-## Everything else (P3, 26)
+## Everything else (P3, 27)
 
 Unsorted.
 
@@ -442,11 +441,12 @@ Unsorted.
 - [ ] `board/mindmap/canvas.cljs:28` the link button (J_g, Zmf).
 - [ ] `board/mindmap/layout.cljs:14` dragging nodes.
 - [ ] `board/mindmap/state.cljs:302` the vertical layout's own rules.
-- [ ] `board/movable/views/selection.cljs:136` hidden handles.
-- [ ] `board/movable/views/selection.cljs:178` links (XEc: embeds and some link types).
-- [ ] `board/movable/views/selection.cljs:328` the branch icons when the object already has a connection that way.
-- [ ] `board/movable/views/selection.cljs:441` laying out children on a root's left and top sides.
-- [ ] `board/movable/views/selection.cljs:458` only when the notes feature allows (s3d).
+- [ ] `board/movable/views/add.cljs:66` text boxes. The original sizes a dragged-out text box's width
+- [ ] `board/movable/views/selection.cljs:140` hidden handles.
+- [ ] `board/movable/views/selection.cljs:182` links (XEc: embeds and some link types).
+- [ ] `board/movable/views/selection.cljs:332` the branch icons when the object already has a connection that way.
+- [ ] `board/movable/views/selection.cljs:445` laying out children on a root's left and top sides.
+- [ ] `board/movable/views/selection.cljs:462` only when the notes feature allows (s3d).
 - [ ] `board/object/render.cljs:560` braces turned by the shape's angle pad another side.
 - [ ] `board/object/render.cljs:573` turning by the shape's angle (Tqb).
 - [ ] `board/object/render.cljs:769` the bracket's (a paper.js union of its band and its text).
