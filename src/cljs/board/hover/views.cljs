@@ -3,8 +3,7 @@
   (RMg, PMg, object-hover** OMg) with the highlight path (R5) and the
   object's outline path (ADc/yDc); main.js:206628-206641, 309005-309024,
   489997-490038.
-  TODO(port): comment highlights (JMg), moving objects' would-be parent
-  (MMg), and hovering inside groups (NMg)."
+  TODO(port): comment highlights (JMg) and hovering inside groups (NMg)."
   (:require [board.hover.state :as hover]
             [geom.paper :as paper]
             [uni.core :refer [css]]
@@ -12,7 +11,9 @@
             [board.viewport.state]
             [board.placeholder.state]
             [board.object.state.transient]
-            [uni.flow :refer [<sub]]))
+            [board.object.state.moving]
+            [board.group.state :as group]
+            [uni.flow :as flow :refer [<sub]]))
 
 (defn outline-path
   "The object's outline as SVG path data. Original: ADc/yDc."
@@ -78,6 +79,32 @@
         (when-let [d (outline-path parent)]
           ^{:key (str pid)} [highlight parent d])))))
 
+(defn- moving-parent-highlight
+  "While moving objects: the objects they would go into, other than the
+  parents they had (the original reparents them as they move and
+  highlights the new parents, O4c's :highlight-parent-ids). Original: MMg."
+  [vk]
+  (let [{:keys [all-ids selected-ids file-id]} (<sub :board.object.state.moving/fast-move)
+        pointer-pos (<sub :board.viewport.state/pointer-pos vk)
+        objects (<sub :board.object.state.transient/board-objects file-id)
+        items (merge (get-in @flow/app-db [:items file-id :woc :items]) (select-keys objects all-ids))
+        parents (into #{}
+                      (keep (fn [id]
+                              (when-let [o (get items id)]
+                                (when-not (#{:mindmap :group} (get-in o [:data :object-type]))
+                                  (let [p (group/calc-parent-id items o :direct-ids selected-ids :pointer-pos pointer-pos)]
+                                    (when (and p (not (contains? all-ids p))
+                                               (not= p (get-in o [:data :parent-object-id])))
+                                      p))))))
+                      all-ids)]
+    (into [:<>]
+          (for [pid parents
+                :let [parent (get objects pid)]
+                :when (and parent (show-parent-highlight? parent))
+                :let [d (outline-path parent)]
+                :when d]
+            ^{:key (str pid)} [highlight parent d]))))
+
 (defn hover-layer
   "Original: RMg (its default, PMg)."
   [vk]
@@ -88,6 +115,9 @@
 
     (<sub :board.placeholder.state/placeholder-object)
     [placeholder-parent-highlight vk]
+
+    (<sub :board.object.state.moving/moving-objects?)
+    [moving-parent-highlight vk]
 
     :else
     (when-let [object (<sub ::hover/top-hover-object vk hover/not-group?)]
