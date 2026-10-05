@@ -29,6 +29,23 @@
 
 (defn- locked? [object] (boolean (get-in object [:data :locked])))
 
+(defn- connector? [o] (and (= :connector (get-in o [:data :object-type])) (not (:deleted o))))
+
+(defn- ends-moving?
+  "Whether both ends of connector `o` are attached to moving objects `ids`."
+  [o ids]
+  (let [{:keys [from-id to-id]} (:data o)]
+    (and from-id to-id (contains? ids from-id) (contains? ids to-id))))
+
+(defn- carried-connectors
+  "Connectors not moving themselves whose both ends move: they move along.
+  Original: c5c's :extra-moving-ids."
+  [db file-id ids]
+  (for [o (vals (get-in db [:items file-id :woc :items]))
+        :when (and (connector? o) (not (contains? ids (:item-id o))) (ends-moving? o ids))]
+    o))
+
+
 (defn descendant-ids
   "Ids of the live objects nested (at any depth) in objects `ids`, not
   counting `ids` themselves."
@@ -49,9 +66,9 @@
 (defn will-move-objects
   "Starts moving objects `ids` of the viewport's board, grabbed at board
   point `start-pos` (the bounds' corner when nil).
-  Children of moving objects (a group's) move with them.
-  TODO(port): connectors attached to moving objects (c5c), fast/slow
-  movement sprites (f5c), broadcasting."
+  Children of moving objects (a group's) move with them, and so do
+  connectors between moving objects (c5c).
+  TODO(port): fast/slow movement sprites (f5c), broadcasting."
   [db {:keys [file-id]} ids & {:keys [start-pos]}]
   (let [top (into {} (for [id ids
                            :let [o (render-object db file-id id)]
@@ -60,7 +77,9 @@
         objects (into top (for [id (descendant-ids db file-id (keys top))
                                 :let [o (render-object db file-id id)]
                                 :when o]
-                            [id o]))]
+                            [id o]))
+        objects (into objects (for [o (carried-connectors db file-id (set (keys objects)))]
+                                [(:item-id o) (render-object db file-id (:item-id o))]))]
     (if (empty? objects)
       db
       (let [bounds (rect/bounding-rect (map #(get-in % [:data :rect]) (vals top)))
@@ -87,12 +106,16 @@
       p)))
 
 (defn- attached-connectors
-  "Connectors attached to any of `ids` (and not moving themselves)."
+  "The connectors to re-route for moving objects `ids`: those attached to
+  one, unless both their ends move (they move along), and moving ones with
+  an end on an object that stays. Original: c5c's :connected-ids."
   [db file-id ids]
   (for [[_ o] (get-in db [::transient/objects file-id])
-        :when (and (= :connector (get-in o [:data :object-type])) (not (:deleted o))
-                   (not (contains? ids (:item-id o)))
-                   (some #(connector/attached? o %) ids))]
+        :when (connector? o)
+        :let [{:keys [from-id to-id]} (:data o)]
+        :when (if (contains? ids (:item-id o))
+                (or (and from-id (not (contains? ids from-id))) (and to-id (not (contains? ids to-id))))
+                (and (some #(connector/attached? o %) ids) (not (ends-moving? o ids))))]
     o))
 
 (defn- reroute-connectors
@@ -147,7 +170,14 @@
                                (hooks/apply-hooks ::on-object-moved-hook moved delta vk))))
                        db start-objects)
             (sync-parents file-id all-ids)
-            (reroute-connectors file-id all-ids upd/update-object))))
+            (reroute-connectors file-id all-ids upd/update-object)
+            ;; Moved connectors re-route from their moved ends and waypoints.
+            (as-> db (let [theme (flow/sub db :theme.state/theme file-id)
+                           lookup #(get-in db [:items file-id :woc :items %])]
+                       (reduce (fn [db id]
+                                 (let [c (lookup id)]
+                                   (if (connector? c) (upd/update-object db (connector/reroute c lookup theme)) db)))
+                               db (keys start-objects)))))))
     db))
 
 (flow/reg-event ::finish-move-objects finish-move-objects)

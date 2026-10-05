@@ -7,6 +7,7 @@
   connectors, the zero-* endpoints' clip masks and filled (:fill deco)
   endpoints."
   (:require ["/geom/unipath.js" :as unipath]
+            [board.object.model.move :as move-model]
             [board.object.render :as render]
             [geom.paper :as paper]
             [theme.model.token :as token]))
@@ -536,6 +537,23 @@
             (and from-rect from-rel) (assoc-in [:data :from-pos] (end-pos from-rect from-rel))
             (and to-rect to-rel) (assoc-in [:data :to-pos] (end-pos to-rect to-rel)))]
     (route c from to theme)))
+
+(defmethod move-model/translate-object :connector [object {dx :x dy :y :as delta}]
+  ;; Its ends, waypoints and label anchor move too.
+  (let [shift (fn [p] (when p (-> p (update :x + dx) (update :y + dy))))
+        moved ((get-method move-model/translate-object :default) object delta)]
+    (if (and (zero? dx) (zero? dy))
+      moved
+      (update moved :data
+              (fn [{:keys [points] :as data}]
+                (cond-> data
+                  (:from-pos data) (update :from-pos shift)
+                  (:to-pos data) (update :to-pos shift)
+                  (:text-anchor data) (update :text-anchor shift)
+                  (seq points) (update :points #(mapv shift %))
+                  (paper/path? (:baseline-path data)) (update :baseline-path paper/translate dx dy)
+                  (paper/path? (:untrimmed-path data)) (update :untrimmed-path paper/translate dx dy)
+                  (paper/path? (:cont-path data)) (update :cont-path paper/translate dx dy)))))))
 
 (defmethod render/render-object :connector [object {:keys [theme lookup]}]
   (if lookup (reroute object lookup theme) object))
