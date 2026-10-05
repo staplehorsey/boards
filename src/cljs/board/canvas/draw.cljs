@@ -4,6 +4,8 @@
   board.canvas.draw (main.js:477600-477720, 279741-279801)."
   (:require [account.avatar.state]
             [board.frame.model :as frame]
+            [board.object.model :as object-model]
+            [geom.rect :as rect]
             [red.canvas.draw :as draw]
             [uni.flow :as flow]))
 
@@ -25,15 +27,25 @@
            :w-tabs :w-group :w-slider :w-tooltip :sd-actor :sequence-diagram :w-input :w-dropdown :w-button]]
   (defmethod supports-rtf? t [_] true))
 
-(defn- outset [{:keys [x y width height]} d]
-  {:x (- x d) :y (- y d) :width (+ width (* 2 d)) :height (+ height (* 2 d))})
+(defn- outset* [{:keys [x y width height]} dx dy]
+  {:x (- x dx) :y (- y dy) :width (+ width (* 2 dx)) :height (+ height (* 2 dy))})
+(defn- outset [r d] (outset* r d d))
 
 (defmulti draw-rect
   "The rect a sprite covers: the object rect with room for strokes and shadows."
   object-type)
 (defmethod draw-rect :default [object]
-  ;; TODO(port): full-rect (board.object.model) grows the rect for rotation/decorations.
-  (some-> (object-rect object) (outset 10)))
+  (some-> (object-model/full-rect object) (outset 10)))
+;; Original: the :connector draw-rect, room for its label (wider when filled).
+(defmethod draw-rect :connector [object]
+  (let [r (object-rect object)
+        t (get-in object [:data :text-rect])]
+    (some-> (if (and r (rect/rect? t) (pos? (:width t)))
+              (rect/bounding-rect [r (if (= :fill (get-in object [:data :style :deco]))
+                                       (outset* t (/ (:height t) 2) 0)
+                                       t)])
+              r)
+            (outset 10))))
 (defmethod draw-rect :text [object]
   (some-> (object-rect object) (outset 20)))
 
