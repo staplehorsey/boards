@@ -3,9 +3,9 @@
   Original: the render-object multimethod ($W.eL) and its per-type renderers
   (sticky n2d, shape tUe, text …; main.js:461469, 469112, 469571), which lay
   text out with the original's text engine (zO/hicmap). This reproduces their
-  output for paragraphs and lists of marked text.
-  TODO(port): links, mentions, the other shape types, and every other
-  object type."
+  output for paragraphs and lists of marked and linked text.
+  TODO(port): mentions, the divider, annotation and table shapes, and every
+  other object type."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
