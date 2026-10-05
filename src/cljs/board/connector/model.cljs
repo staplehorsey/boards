@@ -17,11 +17,8 @@
 
 (def ^:private gap 8)
 (def ^:private corner-radius 15)
-;; The original rounds corners with this truncated kappa (main.js:426801).
-(def ^:private kappa 0.552284)
 (def ^:private stroke-width 4)
 
-(defn- fmt [n] (str (/ (js/Math.round (* n 100000)) 100000)))
 
 (defn- sign [n] (cond (pos? n) 1 (neg? n) -1 :else 0))
 
@@ -58,61 +55,6 @@
          (neg? dy) (assoc p :y (- y gap))
          :else p)))))
 
-(defn trim
-  "The baseline with its ends moved to just outside the attached objects."
-  [points from-rect to-rect]
-  (let [n (count points)]
-    (-> (vec points)
-        (assoc 0 (exit-point (first points) (second points) from-rect))
-        (assoc (dec n) (exit-point (last points) (nth points (- n 2)) to-rect)))))
-
-(defn- corners
-  "Rounded corners: [[before-corner after-corner d1 d2 r] …] for inner points."
-  [base]
-  (for [i (range 1 (dec (count base)))
-        :let [a (nth base (dec i)) c (nth base i) b (nth base (inc i))
-              r (min corner-radius (/ (seg-length a c) 2) (/ (seg-length c b) 2))
-              d1 (dir a c) d2 (dir c b)]]
-    {:p1 {:x (- (:x c) (* r (:x d1))) :y (- (:y c) (* r (:y d1)))}
-     :p2 {:x (+ (:x c) (* r (:x d2))) :y (+ (:y c) (* r (:y d2)))}
-     :d1 d1 :d2 d2 :r r}))
-
-(defn- ->paper
-  "Paper path through `points` with the baseline's corners rounded."
-  [points base]
-  (let [cs (corners points)
-        pt (fn [{:keys [x y]}] [x y])]
-    (paper/path (concat [(pt (first points))]
-                        (mapcat (fn [{:keys [p1 p2 d1 d2 r]}]
-                                  (let [k (* kappa r)]
-                                    [[(pt p1) [0 0] [(js/parseFloat (fmt (* k (:x d1)))) (js/parseFloat (fmt (* k (:y d1))))]]
-                                     [(pt p2) [(js/parseFloat (fmt (* -1 k (:x d2)))) (js/parseFloat (fmt (* -1 k (:y d2))))] [0 0]]]))
-                                cs)
-                        [(pt (last points))])
-                false)))
-
-(defn- move-by [p d n] {:x (+ (:x p) (* n (:x d))) :y (+ (:y p) (* n (:y d)))})
-
-(defn- line-data
-  "SVG path data of the drawn line: starts `start-trim` in and ends
-  `end-trim` short."
-  [points base start-trim end-trim]
-  (let [cs (vec (corners points))
-        start (move-by (first points) (dir (first points) (second points)) start-trim)
-        end (let [n (count points)] (move-by (last points) (dir (nth points (- n 2)) (last points)) (- end-trim)))
-        straight (fn [from to]
-                   (let [dx (- (:x to) (:x from)) dy (- (:y to) (:y from))]
-                     ;; Trimming drops runs of no length (Bob).
-                     (cond (and (zero? dx) (zero? dy)) "" (zero? dy) (str "h" (fmt dx)) (zero? dx) (str "v" (fmt dy))
-                           :else (str "l" (fmt dx) "," (fmt dy)))))]
-    (loop [cur start cs cs out (str "M" (fmt (:x start)) "," (fmt (:y start)))]
-      (if-let [{:keys [p1 p2 d1 d2 r]} (first cs)]
-        (let [k (* kappa r)
-              c1 (str (fmt (* k (:x d1))) "," (fmt (* k (:y d1))))
-              c2 (str (fmt (+ (* r (:x d1)) (* (- r k) (:x d2)))) "," (fmt (+ (* r (:y d1)) (* (- r k) (:y d2)))))
-              e (str (fmt (- (:x p2) (:x p1))) "," (fmt (- (:y p2) (:y p1))))]
-          (recur p2 (rest cs) (str out (straight cur p1) "c" c1 " " c2 " " e)))
-        (str out (straight cur end))))))
 
 (defn- edges
   "Each straight run of the baseline, with the path length at its end."
@@ -151,7 +93,6 @@
   [endpoint]
   (if (or (nil? endpoint) (crows-feet endpoint)) 1 stroke-width))
 
-(defn- r5 [n] (/ (js/Math.round (* n 100000)) 100000))
 
 (defn- deg [{:keys [x y]}] (/ (* 180 (js/Math.atan2 y x)) js/Math.PI))
 
@@ -169,6 +110,7 @@
                 :one-many [(line [14 6] [14 -6]) (arc) (line [12 0] [2 0])]
                 :one-one [(line [14 6] [14 -6]) (line [7 6] [7 -6]) (line [12 0] [2 0])])]
     (paper/rotate (paper/compound parts) (deg into) ex ey)))
+
 
 (defn- along [p u n] {:x (+ (:x p) (* n (:x u))) :y (+ (:y p) (* n (:y u)))})
 
@@ -273,10 +215,6 @@
       {:x x :y y
        :width (- (max (+ (:x a) (:width a)) (+ (:x b) (:width b))) x)
        :height (- (max (+ (:y a) (:height a)) (+ (:y b) (:height b))) y)})))
-
-(defn- points-bounds [points]
-  (let [xs (map :x points) ys (map :y points) x0 (apply min xs) y0 (apply min ys)]
-    {:x x0 :y y0 :width (- (apply max xs) x0) :height (- (apply max ys) y0)}))
 
 (defn- ends-and-gfx
   "The rect and gfx of `connector` drawn within `line-bounds` (line data
@@ -492,12 +430,6 @@
                                                      (curve-end (some-> last-curve .reversed)) tok col lab))
                                 (dissoc :edges)))))
 
-(defn- elbow-end
-  "An end of a drawn elbow path, `a` toward `b` along its first or last run."
-  [a b]
-  (let [u (dir a b)]
-    {:end a :into u :at #(move-by a u %)}))
-
 (defn- route-elbow
   [connector from-object to-object theme]
   (let [{:keys [from-pos to-pos style from-rel from-endpoint to-endpoint]} (:data connector)
@@ -517,28 +449,27 @@
                              (let [my (or (:y pin) (/ (+ (:y start) (:y end)) 2))]
                                [[a (assoc b :y my) (assoc c :y my) d] (some? (:y pin))])))
                          [rough false])
-        trimmed (trim base from-rect to-rect)
-        n (count trimmed)
         color (:color style :silver)
         tok (token/token-str :bg color)
         col (token/token->csscol :bg color theme :light)
         pts (fn [ps] (paper/path (map (fn [{:keys [x y]}] [x y]) ps) false))
-        cont (->paper trimmed base)
-        anchored (assoc-in connector [:data :text-anchor] (text-anchor connector (paper->up cont)))
-        lab (label anchored (paper->up cont) theme)
-        line-d (if lab
-                 (.toSVGPathData ^js (.trim ^js (.trim ^js (:path lab) (end-trim from-endpoint)) (- (end-trim to-endpoint))))
-                 (line-data trimmed base (end-trim from-endpoint) (end-trim to-endpoint)))]
+        base-up (unipath/Unipath.fromPoints (into-array (map (fn [{:keys [x y]}] #js {:x x :y y}) base)))
+        ;; Trimmed at the objects' outlines, then rounded. Original: yBd.
+        ^js trimmed (.roundCorners ^js (trim-path base-up connector from-object to-object) corner-radius)
+        anchored (assoc-in connector [:data :text-anchor] (text-anchor connector trimmed))
+        lab (label anchored trimmed theme)
+        ^js drawn (or (:path lab) trimmed)
+        line (.trim ^js (.trim drawn (end-trim from-endpoint)) (- (end-trim to-endpoint)))]
     (update anchored :data merge
             {:baseline-path (pts base)
-             :untrimmed-path (->paper base base)
-             :path (if lab (up->paper (:path lab)) cont)
-             :cont-path cont
+             :untrimmed-path (up->paper (.roundCorners ^js base-up corner-radius))
+             :path (up->paper drawn)
+             :cont-path (up->paper trimmed)
              :edges (cond-> (edges base) pinned? (update 1 dissoc :c))
              :text-rect (:text-rect lab)}
-            (ends-and-gfx connector (points-bounds trimmed) line-d
-                          (elbow-end (first trimmed) (second trimmed))
-                          (elbow-end (last trimmed) (nth trimmed (- n 2))) tok col lab))))
+            (ends-and-gfx connector (bounds trimmed) (.toSVGPathData ^js line)
+                          (curve-end (.-firstCurve trimmed))
+                          (curve-end (some-> (.-lastCurve trimmed) .reversed)) tok col lab))))
 
 (defn route
   "`connector` with its paths, rect and gfx computed from :from-pos/:to-pos
