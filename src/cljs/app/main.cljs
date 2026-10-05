@@ -1,11 +1,13 @@
 (ns app.main
   "Entry point. `boot` loads the saved library and starts the app."
   (:require [account.state.events]
-            [app.api]
+            [app.api :as api]
             [app.boot :as boot]
             [app.offline.state :as offline]
             [app.modules]
             [app.root.views :as root]
+            [app.server :as server]
+            [items.realtime.state :as realtime]
             [local.backups :as backups]
             [local.library :as library]
             [local.service-worker :as service-worker]
@@ -53,8 +55,7 @@
   (backups/install!)
   (probe/mark-ready!))
 
-(defn boot []
-  (probe/install!)
+(defn- boot-local []
   (-> (service-worker/install!)
       (.then (fn [_] (library/load-initial-snapshot)))
       (.then start!)
@@ -62,5 +63,35 @@
                 (set! (.-textContent (js/document.getElementById "root"))
                       (str "Could not open your local boards: " (.-message error)))
                 (js/console.error error)))))
+
+(defn start-server!
+  "Starts the app on a server workspace (see app.server): as start!, with
+  the items from the server and live sync in place of the local library."
+  [{:keys [items] :as loaded}]
+  (router/install!)
+  (offline/watch!)
+  (flow/dispatch :app.api/init)
+  (flow/dispatch-sync ::boot/boot-server loaded)
+  (flow/dispatch :account.state.events/init)
+  (content-size/watch-viewport-size!)
+  (load-workspace-data!)
+  (server/watch-client-state!)
+  (realtime/start! @flow/app-db items)
+  (render!)
+  (probe/mark-ready!))
+
+(defn- boot-server []
+  (-> (server/load!)
+      (.then start-server!)
+      (.catch (fn [error]
+                (when-not (= 401 (:status error))
+                  (set! (.-textContent (js/document.getElementById "root"))
+                        (str "Could not open your boards: " (or (some-> error :body :message) (.-message error) error)))
+                  (js/console.error error))))))
+
+(defn boot []
+  (probe/install!)
+  (-> (api/detect-server!)
+      (.then (fn [config] (if config (boot-server) (boot-local))))))
 
 (defn ^:dev/after-load reload! [] (render!))

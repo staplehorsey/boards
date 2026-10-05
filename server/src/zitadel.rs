@@ -59,15 +59,31 @@ pub async fn ensure_app(db: &sqlx::PgPool, http: &reqwest::Client, config: &mut 
     let public = config.public_url.trim_end_matches('/').to_string();
     let dev = public.starts_with("http://");
     let z2 = z.clone();
-    let project = post(http, &z2, &token, "/management/v1/projects", json!({ "name": "Boards" })).await?;
-    let project_id = project["id"].as_str().context("project id")?;
+    // Another deployment (or an earlier database) may have made the project
+    // already: reuse it, and add this deployment's app to it.
+    let project_id = match post(http, &z2, &token, "/management/v1/projects", json!({ "name": "Boards" })).await {
+        Ok(project) => project["id"].as_str().context("project id")?.to_string(),
+        Err(e) if e.to_string().contains("409") => {
+            let found = post(
+                http,
+                &z2,
+                &token,
+                "/management/v1/projects/_search",
+                json!({ "queries": [{ "nameQuery": { "name": "Boards", "method": "TEXT_QUERY_METHOD_EQUALS" } }] }),
+            )
+            .await?;
+            found["result"][0]["id"].as_str().context("existing project id")?.to_string()
+        }
+        Err(e) => return Err(e),
+    };
+    let project_id = project_id.as_str();
     let app = post(
         http,
         &z2,
         &token,
         &format!("/management/v1/projects/{project_id}/apps/oidc"),
         json!({
-            "name": "Boards",
+            "name": format!("Boards {public}"),
             "redirectUris": [format!("{public}/auth/callback")],
             "postLogoutRedirectUris": [public.clone()],
             "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],

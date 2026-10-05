@@ -1,0 +1,285 @@
+(ns items.realtime.state
+  "Live sync with the Boards server (server mode only; docs/SERVER.md,
+  \"Live sync\"). Original: items.realtime.state and the /api/events.sub
+  socket (main.js:197179).
+
+  - Out: every change to the item store (whatever made it) is compared
+    with what the server last had, and changed items are written over the
+    socket in batches (`{\"type\":\"write\",\"items\":[…]}`).
+  - In: other clients' commits (`items` frames) merge into the store;
+    objects without :gfx are rendered first. On `resync`, and whenever the
+    socket (re)connects, `items.sync` fetches what changed since the last
+    stag.
+  - Presence: this client's pointer and selection on the open board go out
+    throttled; others' land in board.multiplayer.state."
+  (:require [app.api :as api]
+            [board.multiplayer.state :as mp]
+            [board.state.sync :as board-sync]
+            [items.state :as items]
+            [items.state.tree :as items.tree]
+            [items.sync.wire :as wire]
+            [uni.core.vindex :as vindex]
+            [uni.flow :as flow]))
+
+(defonce ^:private state
+  (atom {:workspace-id nil
+         :access :readwrite
+         :socket nil
+         :connection nil
+         :stag 0
+         ;; item-id -> the item as the server has it (or will, once sent)
+         :known {}
+         ;; item-id -> item waiting to be written
+         :pending {}
+         :attempt 0}))
+
+(defonce ^:private flush-timer (atom nil))
+
+(defn connection-id [] (:connection @state))
+(defn connected? [] (some-> ^js (:socket @state) .-readyState (= 1)))
+
+;; ---------------------------------------------------------------------------
+;; What the server has
+
+(defn- remember! [items]
+  (swap! state update :known into (map (juxt :item-id identity)) items))
+
+(defn- writable? [{:keys [item-type parent-id]}]
+  (and parent-id (contains? wire/writable-types item-type)))
+
+(defn- changed-items
+  "Items of `new` (an app-db) that differ from what the server has. With
+  `old`, only parents whose children changed since `old` are looked at."
+  [old new known]
+  (let [old-roots (:items old)]
+    (for [[parent-id root] (:items new)
+          :let [children (get-in root [:woc :items])
+                old-children (get-in old-roots [parent-id :woc :items])]
+          :when (or (nil? old) (not (identical? children old-children)))
+          [item-id item] children
+          :when (and (not (identical? item (get old-children item-id)))
+                     (writable? item)
+                     (not (wire/same-content? item (get known item-id))))]
+      item)))
+
+(defn- removed-items
+  "Items the server has that are gone from the store (not just moved)."
+  [old new known]
+  (for [[parent-id root] (:items old)
+        :let [children (get-in root [:woc :items])
+              new-children (get-in new [:items parent-id :woc :items])]
+        :when (not (identical? children new-children))
+        [item-id _] children
+        :when (and (not (contains? new-children item-id))
+                   (nil? (items/get-item new item-id)))
+        :let [known-item (get known item-id)]
+        :when (and known-item (writable? known-item) (not (:deleted known-item)))]
+    (assoc known-item :deleted true)))
+
+(declare flush!)
+
+(defn- schedule-flush! []
+  (when-not @flush-timer
+    (reset! flush-timer (js/setTimeout (fn [] (reset! flush-timer nil) (flush!)) 100))))
+
+(defn- queue! [items]
+  (when (seq items)
+    (swap! state (fn [s]
+                   (-> s
+                       (update :pending into (map (juxt :item-id identity)) items)
+                       (update :known into (map (juxt :item-id identity)) items))))
+    (schedule-flush!)))
+
+(defn- send! [msg]
+  (when (connected?)
+    (.send ^js (:socket @state) (js/JSON.stringify (clj->js msg)))
+    true))
+
+(defn flush!
+  "Writes the pending items, if the socket is open."
+  []
+  (let [{:keys [pending access]} @state]
+    (when (and (seq pending) (= :readwrite access) (connected?))
+      (swap! state assoc :pending {})
+      (.send ^js (:socket @state)
+             (js/JSON.stringify #js {:type "write" :items (into-array (map wire/item->wire (vals pending)))})))))
+
+(defn- watch-store!
+  "Queues every local change to the item store for writing."
+  []
+  (add-watch flow/app-db ::sync-out
+             (fn [_ _ old new]
+               (when-not (identical? (:items old) (:items new))
+                 (let [known (:known @state)]
+                   (queue! (concat (changed-items old new known) (removed-items old new known))))))))
+
+;; ---------------------------------------------------------------------------
+;; Applying others' changes
+
+(def ^:private container-types #{:workspace :section :trash :folder :file})
+
+(defn- move-out
+  "Takes `existing` out of its old parent when `item` moved elsewhere."
+  [db existing item]
+  (if (and existing (not= (:parent-id existing) (:parent-id item)))
+    (-> db
+        (update-in [:items (:parent-id existing) :woc :items] dissoc (:item-id item))
+        (update-in (items.tree/index-path (:parent-id existing)) #(some-> % (vindex/dissoc-id (:item-id item)))))
+    db))
+
+(defn- apply-tree-item [db item]
+  (let [existing (items/get-item db (:item-id item))
+        db (-> (move-out db existing item)
+               (cond-> (and (contains? container-types (:item-type item)) (not= :workspace (:item-type item))
+                            (nil? (get-in db [:items (:item-id item) :woc])))
+                 (items/init-items-parent item))
+               (items/upsert-item item))]
+    (try
+      (-> db
+          (update-in (items.tree/index-path (:parent-id item)) #(some-> % (vindex/dissoc-id (:item-id item))))
+          (items.tree/index-item item))
+      (catch :default e
+        (js/console.warn "Could not place item" (str (:item-id item)) e)
+        db))))
+
+(defn- keep-local
+  "Leaves out items with local changes not yet written: those win."
+  [items]
+  (let [pending (:pending @state)]
+    (remove #(contains? pending (:item-id %)) items)))
+
+(defn apply-remote-items
+  "Merges items changed elsewhere (wire objects) into the store."
+  [db wire-items]
+  (let [{:keys [workspace-id access]} @state
+        items (keep-local (map #(wire/wire->item % workspace-id access) wire-items))
+        {objects true others false} (group-by #(= :object (:item-type %)) items)
+        ;; Containers first, so their children have somewhere to go.
+        others (sort-by #(if (contains? container-types (:item-type %)) 0 1) others)
+        db (reduce apply-tree-item db others)
+        db (reduce-kv (fn [db board-id objects]
+                        (if (get-in db [:items board-id :woc])
+                          (board-sync/apply-remote-objects db board-id objects)
+                          ;; A board this client doesn't have (yet): keep the objects.
+                          (reduce items/upsert-item db objects)))
+                      db (group-by :parent-id objects))]
+    (remember! (keep #(items/get-item db (:item-id %)) items))
+    db))
+
+(flow/reg-event ::apply-remote-items apply-remote-items)
+
+;; ---------------------------------------------------------------------------
+;; The socket
+
+(defn- note-stag! [stag]
+  (when (number? stag) (swap! state update :stag max stag)))
+
+(defn- fetch-sync
+  "items.sync since `since`, as the raw JSON answer."
+  [workspace-id since]
+  (-> (js/fetch "/api/items.sync"
+                #js {:method "POST" :credentials "same-origin"
+                     :headers #js {"content-type" "application/json"}
+                     :body (js/JSON.stringify #js {:params #js {"workspace-id" (str workspace-id) "since" since}})})
+      (.then (fn [^js res]
+               (when (= 401 (.-status res)) (api/go-to-login!))
+               (if (.-ok res) (.json res) (throw (js/Error. (str "items.sync: " (.-status res)))))))))
+
+(defn load-items
+  "All items of `workspace-id` (items.sync from 0), as client items;
+  remembers them as what the server has."
+  [workspace-id access]
+  (swap! state assoc :workspace-id workspace-id :access access :known {} :pending {} :stag 0)
+  (-> (fetch-sync workspace-id 0)
+      (.then (fn [^js body]
+               (note-stag! (aget body "stag"))
+               (let [items (mapv #(wire/wire->item % workspace-id access) (aget body "items"))]
+                 items)))))
+
+(defn remember-loaded!
+  "Records the store's items as what the server has (after boot, which may
+  have added items of its own: those are written)."
+  [db loaded]
+  (remember! loaded)
+  (queue! (changed-items nil db (:known @state))))
+
+(defn- sync-since! []
+  (let [{:keys [workspace-id stag]} @state]
+    (-> (fetch-sync workspace-id stag)
+        (.then (fn [^js body]
+                 (note-stag! (aget body "stag"))
+                 (when (pos? (.-length (aget body "items")))
+                   (flow/dispatch ::apply-remote-items (aget body "items")))))
+        (.catch (fn [e] (js/console.warn "items.sync failed" e))))))
+
+(defn- on-message [^js e]
+  (let [^js msg (js/JSON.parse (.-data e))]
+    (case (.-type msg)
+      "hello" (swap! state assoc :connection (aget msg "connection"))
+      "items" (do (note-stag! (aget msg "stag"))
+                  (when-not (= (aget msg "origin") (:connection @state))
+                    (flow/dispatch ::apply-remote-items (aget msg "items"))))
+      "resync" (sync-since!)
+      "presence" (flow/dispatch ::mp/set-presence (uuid (aget msg "board-id")) (aget msg "connection")
+                                (uuid (aget msg "user-id"))
+                                (js->clj (aget msg "state") :keywordize-keys true))
+      "left" (flow/dispatch ::mp/remove-connection (aget msg "connection"))
+      "error" (js/console.warn "Sync error:" (aget msg "message"))
+      nil)))
+
+(declare connect!)
+
+(defn- reconnect-later! []
+  (let [attempt (:attempt (swap! state update :attempt inc))
+        delay (min 30000 (* 500 (js/Math.pow 2 (min attempt 6))))]
+    (js/setTimeout connect! delay)))
+
+(defn connect!
+  "Opens the live sync socket for the active workspace; reconnects when it
+  closes."
+  []
+  (let [{:keys [workspace-id]} @state
+        proto (if (= "https:" js/location.protocol) "wss:" "ws:")
+        socket (js/WebSocket. (str proto "//" js/location.host "/api/events.sub?workspace-id=" workspace-id))]
+    (swap! state assoc :socket socket)
+    (set! (.-onopen socket)
+          (fn []
+            (swap! state assoc :attempt 0)
+            ;; Catch up on what was missed while connecting, then write.
+            (sync-since!)
+            (flush!)))
+    (set! (.-onmessage socket) on-message)
+    (set! (.-onclose socket)
+          (fn []
+            (when (identical? socket (:socket @state))
+              (swap! state assoc :socket nil :connection nil)
+              (flow/dispatch ::mp/clear-presence)
+              (reconnect-later!))))))
+
+(defn start!
+  "Starts live sync for the store in `db` (just booted from `loaded`)."
+  [db loaded]
+  (remember-loaded! db loaded)
+  (watch-store!)
+  (connect!)
+  (js/setInterval #(send! {:type "ping"}) 30000)
+  (.addEventListener js/window "online" flush!))
+
+;; ---------------------------------------------------------------------------
+;; Presence
+
+(defonce ^:private presence (atom {:latest nil :timer nil :sent nil}))
+
+(defn- send-presence-now! []
+  (let [{:keys [latest sent]} @presence]
+    (swap! presence assoc :timer nil)
+    (when (and latest (not= latest sent) (send! (assoc latest :type "presence")))
+      (swap! presence assoc :sent latest))))
+
+(defn send-presence!
+  "Shares this client's state on `board-id`: {:pos :selection :name}.
+  Throttled to about 20 per second."
+  [board-id state]
+  (swap! presence assoc :latest {:board-id (str board-id) :state state})
+  (when-not (:timer @presence)
+    (swap! presence assoc :timer (js/setTimeout send-presence-now! 50))))

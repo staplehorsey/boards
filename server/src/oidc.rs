@@ -197,9 +197,34 @@ pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult
 pub async fn invite(State(st): State<AppState>, Path(token): Path<String>, user: Option<CurrentUser>) -> ApiResult<Response> {
     match user {
         Some(u) => {
-            workspaces::accept_invitation(&st.db, &token, u.user_id).await?;
-            Ok(redirect("/"))
+            let workspace = workspaces::accept_invitation(&st.db, &token, u.user_id).await?;
+            Ok(redirect(&format!("/?workspace={workspace}")))
         }
         None => Ok(redirect(&format!("/auth/login?next={}", urlencode(&format!("/invite/{token}"))))),
     }
+}
+
+#[derive(Deserialize)]
+pub struct DevLoginQuery {
+    email: String,
+    name: Option<String>,
+    next: Option<String>,
+}
+
+/// `GET /auth/dev-login?email=&name=&next=` (only with `DEV_AUTH=1`): logs in
+/// as `email` without the identity provider, for tests and local
+/// development. The user is the same one `x-dev-user: email` acts as.
+pub async fn dev_login(State(st): State<AppState>, Query(q): Query<DevLoginQuery>) -> ApiResult<Response> {
+    if !st.config.dev_auth {
+        return Err(ApiError::NotFound("dev-login".into()));
+    }
+    let name = q.name.clone().unwrap_or_else(|| q.email.clone());
+    let user = auth::upsert_user(&st.db, &format!("dev:{}", q.email), &q.email, &name).await?;
+    if workspaces::list_for_user(&st.db, user).await?.is_empty() {
+        workspaces::create(&st.db, user, &format!("{name}'s workspace")).await?;
+    }
+    let session = auth::start_session(&st.db, user).await?;
+    let mut res = redirect(&safe_next(q.next));
+    res.headers_mut().append(SET_COOKIE, cookie(SESSION_COOKIE, &session, 30 * 24 * 3600, false));
+    Ok(res)
 }

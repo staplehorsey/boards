@@ -39,6 +39,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", get(oidc::login))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
+        .route("/auth/dev-login", get(oidc::dev_login))
         .route("/invite/{token}", get(oidc::invite));
     if let Some(dir) = state.config.client_dir.clone() {
         let index = format!("{dir}/index.html");
