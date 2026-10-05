@@ -8,7 +8,7 @@
   The original also saves each view on the server (items.update-recent) and
   fetches the list from it (items.list-recents); the local host answers those
   with nothing, so the cache built here in the session is the whole list."
-  (:require [app.api]
+  (:require [app.api :as api]
             [items.state :as items]
             [items.state.ops]
             [items.state.select]
@@ -49,6 +49,27 @@
       db)))
 
 (flow/reg-event ::update-recent update-recent)
+
+(defn fetch-recent-items-success
+  "Original: RBc (wWj)."
+  [db workspace-id {:keys [body]}]
+  (-> (update-cache db workspace-id (map #(select-keys % [:item-id :last-viewed]) body))
+      (update ::fetching disj workspace-id)))
+
+(flow/reg-event ::fetch-recent-items-success fetch-recent-items-success)
+
+(defn fetch-recent-items
+  "Asks for the workspace's recently viewed items, unless that is under way.
+  Original: x4h (items.list-recents)."
+  ([db] (fetch-recent-items db (flow/sub db :workspace.state.get/active-workspace-id)))
+  ([db workspace-id]
+   (if (contains? (::fetching db) workspace-id)
+     db
+     (-> (api/request db {:action "items.list-recents" :params {:workspace-id workspace-id}}
+                      #(flow/dispatch ::fetch-recent-items-success workspace-id %) nil)
+         (update ::fetching (fnil conj #{}) workspace-id)))))
+
+(flow/reg-event ::fetch-recent-items fetch-recent-items)
 
 (defn remove-item
   "Original: WBc."

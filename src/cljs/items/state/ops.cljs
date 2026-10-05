@@ -10,6 +10,7 @@
             [items.url]
             [red.hooks :as hooks]
             [red.router]
+            [team.state.workspace-teams]
             [uni.core.vindex :as vindex]
             [uni.flow :as flow]))
 
@@ -157,7 +158,11 @@
   ([db item parent-id {:keys [after-item-id before-item-id skip-order? item-data-updates]}]
    (let [item (some->> (:item-id item) (items/get-item db))
          item-id (:item-id item)
-         parent (items/get-item db parent-id)]
+         parent (items/get-item db parent-id)
+         ;; The original asks whether the item is a team's home (vsc, vnc)
+         ;; before moving it, which looks up its parent among the teams
+         ;; and reloads them when it isn't one.
+         _ (when item (flow/sub db :team.state.workspace-teams/team (:parent-id item)))]
      (cond
        (nil? item) db
        (or (not (flow/sub db :items.state.access/can-move? item-id))
