@@ -64,10 +64,126 @@ async fn plan_of(st: &AppState, w: Uuid) -> ApiResult<Plan> {
     Ok(Plan { plan, status, customer, comped })
 }
 
+/// Board objects a free workspace may create each month (the original's free
+/// plan: "up to 50 board objects per month").
+pub const FREE_OBJECT_LIMIT: i64 = 50;
+
+/// What a plan restricts, on top of everything the client allows locally
+/// (`plan-features` in the client's local library): with billing off nothing
+/// is restricted; Solo has no teams; the free plan also has smaller uploads.
+pub fn plan_features(billing: bool, plan: &str) -> Value {
+    if !billing {
+        return json!({});
+    }
+    match plan {
+        "teams" => json!({}),
+        "solo" => json!({ "team-limit": 0, "private-teams": false, "attachment-storage-limit": 10 * 1024 }),
+        _ => json!({
+            "team-limit": 0,
+            "private-teams": false,
+            "attachment-size-limit": 10,
+            "attachment-storage-limit": 1024,
+        }),
+    }
+}
+
+/// The largest upload (in bytes) and the storage a workspace may fill.
+fn upload_limits(billing: bool, plan: &str) -> (i64, i64) {
+    let f = plan_features(billing, plan);
+    let mib = |k: &str, default: i64| f[k].as_i64().unwrap_or(default) * 1024 * 1024;
+    (mib("attachment-size-limit", 64), mib("attachment-storage-limit", 1024 * 1024))
+}
+
+/// Whether an upload of `size` bytes fits workspace `w`'s plan: 413
+/// `attachment-size-limit` for a file that is too large, 402
+/// `attachment-storage-limit` when the workspace's storage is full.
+pub async fn check_upload(st: &AppState, w: Uuid, size: i64) -> ApiResult<()> {
+    let p = plan_of(st, w).await?;
+    let (max_file, max_storage) = upload_limits(st.config.billing, &p.plan);
+    if size > max_file {
+        return Err(ApiError::Coded(
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+            "attachment-size-limit",
+            "content-length limit exceeded".into(),
+        ));
+    }
+    let used: i64 = sqlx::query_scalar("SELECT COALESCE(sum(COALESCE(size, declared_size, 0)), 0)::bigint FROM assets WHERE workspace_id = $1")
+        .bind(w)
+        .fetch_one(&st.db)
+        .await?;
+    if used + size > max_storage {
+        return Err(ApiError::Coded(
+            axum::http::StatusCode::PAYMENT_REQUIRED,
+            "attachment-storage-limit",
+            "Storage limit exceeded".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The limits that apply to workspace `w` now, as the client keeps them
+/// under the workspace's `limits`: `{object: {used, limit}}` for a workspace
+/// without a paid plan when billing is on, else `{}`.
+pub async fn limits(st: &AppState, w: Uuid, plan: &str) -> ApiResult<Value> {
+    if !st.config.billing || plan != "free" {
+        return Ok(json!({}));
+    }
+    let used: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM items WHERE workspace_id = $1 AND item_type = 'object' AND created >= date_trunc('month', now())",
+    )
+    .bind(w)
+    .fetch_one(&st.db)
+    .await?;
+    Ok(json!({ "object": { "used": used, "limit": FREE_OBJECT_LIMIT } }))
+}
+
+/// Refuses writes that would create more objects than the plan allows
+/// (402 `object-limit-reached`).
+pub async fn check_object_limit(st: &AppState, w: Uuid, writes: &[crate::items::ItemWrite]) -> ApiResult<()> {
+    let ids: Vec<Uuid> = writes.iter().filter(|i| i.item_type == "object" && !i.deleted).map(|i| i.item_id).collect();
+    check_objects(st, w, &ids).await
+}
+
+/// `check_object_limit` for the ids of the objects about to be written.
+pub async fn check_objects(st: &AppState, w: Uuid, ids: &[Uuid]) -> ApiResult<()> {
+    if !st.config.billing {
+        return Ok(());
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let p = plan_of(st, w).await?;
+    let current = limits(st, w, &p.plan).await?;
+    let Some(limit) = current["object"]["limit"].as_i64() else { return Ok(()) };
+    let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM items WHERE item_id = ANY($1)").bind(ids).fetch_one(&st.db).await?;
+    let new = ids.len() as i64 - existing;
+    if new > 0 && current["object"]["used"].as_i64().unwrap_or(0) + new > limit {
+        return Err(ApiError::Coded(
+            axum::http::StatusCode::PAYMENT_REQUIRED,
+            "object-limit-reached",
+            "Free object limit reached. Upgrade to create unlimited board objects.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// A workspace as `account.get-user` lists it: its row, with the plan's
+/// restrictions and limits.
+pub async fn describe(st: &AppState, info: workspaces::WorkspaceInfo) -> ApiResult<Value> {
+    let limits = limits(st, info.workspace_id, &info.plan).await?;
+    let features = plan_features(st.config.billing, &info.plan);
+    let mut v = serde_json::to_value(&info).map_err(|e| ApiError::Internal(e.into()))?;
+    v["limits"] = limits;
+    v["plan-features"] = features;
+    Ok(v)
+}
+
 pub async fn plan_info(st: &AppState, w: Uuid) -> ApiResult<Value> {
     let p = plan_of(st, w).await?;
     let members = workspaces::member_count(&st.db, w).await?;
     Ok(json!({
+        "limits": limits(st, w, &p.plan).await?,
+        "plan-features": plan_features(st.config.billing, &p.plan),
         "billing": st.config.billing,
         "plan": if st.config.billing { p.plan.clone() } else { "teams".into() },
         "status": p.status,

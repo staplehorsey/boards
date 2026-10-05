@@ -143,11 +143,28 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                                 }
                             }
                             billing::check_writable(&st, workspace).await?;
+                            billing::check_object_limit(&st, workspace, &writes).await?;
                             items::write(&st.db, &st.hub, workspace, user, writes, Some(connection)).await
                         }.await;
                         match result {
-                            Ok(written) => json!({"type": "written", "stag": written.last().map(|i| i.stag)}),
-                            Err(e) => json!({"type": "error", "message": e.to_string()}),
+                            Ok(written) => {
+                                // The plan's limits, now (the objects used so far).
+                                let plan: String = sqlx::query_scalar("SELECT plan FROM workspaces WHERE workspace_id = $1")
+                                    .bind(workspace)
+                                    .fetch_one(&st.db)
+                                    .await
+                                    .unwrap_or_default();
+                                let limits = billing::limits(&st, workspace, &plan).await.unwrap_or_else(|_| json!({}));
+                                json!({"type": "written", "stag": written.last().map(|i| i.stag), "limits": limits})
+                            }
+                            Err(e) => {
+                                // Why, for the cases the client acts on (a plan's limits).
+                                let code = match &e {
+                                    crate::error::ApiError::Coded(_, code, _) => Some(*code),
+                                    _ => None,
+                                };
+                                json!({"type": "error", "message": e.to_string(), "code": code})
+                            }
                         }
                     }
                     Ok(ClientMsg::Presence { board_id, state }) => {

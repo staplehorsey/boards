@@ -28,6 +28,7 @@
             [board.wireframe.frame.state]
             [board.wireframe.icon.state]
             [board.sidebar.templates.state]
+            [workspace.settings.state]
             [board.simple-note.state]
             [board.template.state]
             [board.text.object.state]
@@ -65,14 +66,30 @@
 ;; ---------------------------------------------------------------------------
 ;; Buttons
 
+(defn- limit-tooltip
+  "The tooltip of a tool the object limit disabled: what happened, and a way
+  to upgrade. Original: N2f (with the Upgrade button Mue)."
+  [distance]
+  {:tooltip [:div {:class (css :display :flex :flex-direction :column :align-items :center :gap "8px"
+                               :white-space :normal :width "200px" :text-align :center :padding "4px")}
+             [:div "Free object limit reached. Upgrade to create unlimited board objects."]
+             [button/styled-button {:variant :primary :size :s
+                                    :on-click #(flow/dispatch :workspace.settings.state/open-settings :billing)}
+              "Upgrade plan"]]
+   :delay 0
+   :interactive-content? true
+   :alignment :right
+   :distance distance})
+
 (defn- tool-button
   "A toolbar button. Original: P2f."
   [{:keys [limit-reached? disabled? tooltip active? hide-tips? shortcut on-click style id class vk] icon-name :icon}]
-  ;; TODO(port): the plan-limit tooltip (N2f) when disabled by the object limit.
-  [common.tooltip/tooltip {:tooltip (when-not hide-tips? tooltip)
-                           :shortcut (when-not hide-tips? shortcut)
-                           :alignment :right
-                           :distance 16}
+  [common.tooltip/tooltip (if (and disabled? limit-reached?)
+                            (limit-tooltip 16)
+                            {:tooltip (when-not hide-tips? tooltip)
+                             :shortcut (when-not hide-tips? shortcut)
+                             :alignment :right
+                             :distance 16})
    [:div {:id id
           :class (cx (if active? (css :color (v :fg-on-color)) (css :color (v :fg-base-elevated)))
                      (css :width "32px" :height "32px" "us-a5cd1dfa us-1dfa5a25")
@@ -107,7 +124,7 @@
   [vk tool-key & {:keys [id class style hide-tips? on-click]}]
   (let [t (tool/pri-tool tool-key)
         active? (<sub ::tool/active-pri-tool? t)
-        limit-reached? false ;; TODO(port): :workspace.state.get/object-limit-reached?
+        limit-reached? (<sub :workspace.state.get/object-limit-reached?)
         disabled? (or (:disabled? t) (and limit-reached? (not (:always-available? t))))]
     [tool-button {:active? active?
                   :hide-tips? hide-tips?
@@ -126,13 +143,16 @@
   "A larger tool button that can also be dragged onto the board. Original: FMg."
   [{:keys [id class style tool hide-tips? on-click tooltip shortcut vk]} & children]
   (let [active? (<sub ::tool/active-pri-tool? tool)
-        disabled? (boolean (:disabled? tool))
+        limit-reached? (<sub :workspace.state.get/object-limit-reached?)
+        disabled? (boolean (or (:disabled? tool) limit-reached?))
         label (or (when disabled? (:disabled-tooltip tool)) tooltip (:tooltip tool))]
-    [common.tooltip/tooltip {:tooltip (when-not hide-tips? label)
-                             :shortcut (when (and (not hide-tips?) (not disabled?))
-                                         (or shortcut (:shortcut tool)))
-                             :alignment :right
-                             :distance 16}
+    [common.tooltip/tooltip (if (and disabled? limit-reached?)
+                              (limit-tooltip 16)
+                              {:tooltip (when-not hide-tips? label)
+                               :shortcut (when (and (not hide-tips?) (not disabled?))
+                                           (or shortcut (:shortcut tool)))
+                               :alignment :right
+                               :distance 16})
      (into [:div {:id id
                   :aria-label (or label (:tooltip tool))
                   :class (cx (if active? (css :color (v :fg-on-color)) (css :color (v :fg-base-elevated)))
@@ -192,7 +212,8 @@
                              (flow/dispatch ::toolbar/set-tool-dragging? tool-key true)
                              (flow/dispatch-sync ::tool/unset-pri-tool)
                              (on-select-tool true))]
-    (let [dragging (<sub ::toolbar/tool-dragging? tool-key)
+    (let [disabled? (or disabled? (<sub :workspace.state.get/object-limit-reached?))
+          dragging (<sub ::toolbar/tool-dragging? tool-key)
           on-toolbar? (<sub ::toolbar/cursor-on-toolbar?)
           [tag props more] (split-hiccup child)
           press-handlers (when-not disabled?
@@ -873,8 +894,7 @@
                search-focused- (r/atom false)]
     (let [focused-idx (<sub :board.toolbar.add-menu.s/focused-idx)
           search-query (<sub :board.toolbar.add-menu.s/search-query)
-          ;; TODO(port): :workspace.state.get/object-limit-reached? (plans).
-          limit-reached? false
+          limit-reached? (<sub :workspace.state.get/object-limit-reached?)
           category-query (<sub :board.toolbar.add-menu.s/category-query)
           overlapping (<sub :board.toolbar.add-menu.s/overlapping-results)
           search-focused? @search-focused-]

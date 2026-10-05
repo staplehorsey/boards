@@ -22,6 +22,7 @@
             [board.toolbar.mode.state :as mode]
             [board.toolbar.state :as toolbar]
             [command.state :as command]
+            [common.attachment.features]
             [uni.flow :as flow]))
 
 (defmethod tool/pri-tool :add-menu [k]
@@ -112,17 +113,21 @@
 
 (defn- main-viewport-key [] (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key))
 
-;; TODO(port): File and Video are offered only with attachments enabled
-;; (:common.attachment.features/attachments?), as they always are locally.
+;; File and Video are offered only with attachments enabled
+;; (:common.attachment.features/attachments?, a workspace setting).
+(defn- attachments? [] (flow/sub @flow/app-db :common.attachment.features/attachments?))
+
 (defmethod toolbar/toolbar-item :attachment [k]
-  (toolbar/tool-item k {:title "File" :add-menu {:weight -500}
-                        :tags ["attach" "csv" "doc" "file" "folder" "html" "mp3" "pdf" "ppt" "rtf" "txt" "upload"
-                               "xls" "xml"]
-                        :on-click #(attachment/pick-files! (main-viewport-key))}))
+  (when (attachments?)
+    (toolbar/tool-item k {:title "File" :add-menu {:weight -500}
+                          :tags ["attach" "csv" "doc" "file" "folder" "html" "mp3" "pdf" "ppt" "rtf" "txt" "upload"
+                                 "xls" "xml"]
+                          :on-click #(attachment/pick-files! (main-viewport-key))})))
 
 (defmethod toolbar/toolbar-item :attachment/video [k]
-  (toolbar/tool-item k {:title "Video" :tags ["movie" "mp4" "mpeg" "video"] :add-menu {:weight -500}
-                        :on-click #(attachment/pick-files! (main-viewport-key))}))
+  (when (attachments?)
+    (toolbar/tool-item k {:title "Video" :tags ["movie" "mp4" "mpeg" "video"] :add-menu {:weight -500}
+                          :on-click #(attachment/pick-files! (main-viewport-key))})))
 
 (defmethod toolbar/toolbar-item :image [k]
   (toolbar/tool-item k {:title "Image" :tags ["bmp" "gif" "image" "jpeg" "jpg" "photo" "picture" "png"]
@@ -191,7 +196,16 @@
          (sort-by (juxt (comp not :title-matches?) :weight :title))
          vec)))
 
-(flow/reg-sub ::filtered-items filtered-items {:category-query [::category-query] :search-query [::search-query]})
+;; What the workspace allows, which some items depend on (see toolbar-item):
+;; the items are worked out again when it changes.
+(flow/reg-sub ::allowed
+              (fn [& allowed] (vec allowed))
+              [:common.attachment.features/attachments?])
+
+(flow/reg-sub ::filtered-items
+              (fn [{:keys [category-query search-query]}]
+                (filtered-items {:category-query category-query :search-query search-query}))
+              {:category-query [::category-query] :search-query [::search-query] :allowed [::allowed]})
 (flow/reg-sub ::no-results? empty? [::filtered-items])
 
 (flow/reg-sub ::overlapping-results

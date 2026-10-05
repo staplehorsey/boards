@@ -356,6 +356,7 @@ async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> 
                                         data: transit::encode(&data), title: String::new(), deleted: false });
                 ids.push(id);
             }
+            billing::check_object_limit(st, b.workspace_id, &writes).await?;
             items::write(db, &st.hub, b.workspace_id, me, writes, None).await?;
             json!({ "ids": ids })
         }

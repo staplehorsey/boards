@@ -313,7 +313,7 @@ agents send `Authorization: Bearer <token>`.
 
 | Action | Params | Answer |
 |---|---|---|
-| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended}], has-password, totp-enabled, platform-admin, auth}` |
+| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended, limits, plan-features}], has-password, totp-enabled, platform-admin, auth}` |
 | `account.update-profile` | `name` | `{}` |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
 | `account.create-customer-portal-session` | `workspace-id` | `{url}` |
@@ -322,7 +322,7 @@ agents send `Authorization: Bearer <token>`.
 | `workspace.invite` (`create-invitation`) | `workspace-id, email, role?` | `{invite-url}` |
 | `workspace.get-pending-invitations` / `revoke-invitation` / `accept-invitation` | `workspace-id` / `invitation-id` / `token` | |
 | `workspace.update-member` / `remove-member` | `workspace-id, user-id, role` / `workspace-id, user-id` | `{}` |
-| `workspace.get-plan-info` | `workspace-id` | `{billing, plan, status, comped, members, max-members, plans}` |
+| `workspace.get-plan-info` | `workspace-id` | `{billing, plan, status, comped, members, max-members, plans, limits, plan-features}` |
 | `workspace.checkout` | `workspace-id, plan` (`solo`/`teams`) | `{url}` (Stripe Checkout) |
 | `workspace.create-domain` / `verify-domain` / `delete-domain` / `get-domain-info` | `workspace-id, domain, kind?` / `domain` | TXT record to add / `{verified}` |
 | `workspace.list-domain-joinable` / `join-by-domain` | — / `workspace-id` | |
@@ -333,7 +333,10 @@ agents send `Authorization: Bearer <token>`.
 | `items.list-shares` / `unshare` | `item-id` / `share-id` | |
 | `items.open-share-link` | `token` (from `/share/{token}`) | `{item-id}` |
 | `items.list-shared-with-me` / `items.sync-shared` | — / `item-id` | items shared with a guest / `{role, items}` (the subtree) |
-| `assets.presign` (`imager.presign-object-request`) | `workspace-id, content-type` | `{asset-id, upload-url, url}`: PUT the file to `upload-url` (once), show it from `url` |
+| `assets.presign` (`bucket.presign`, `imager.presign-object-request`) | `workspace-id, content-type` | `{asset-id, upload-url, url}`: PUT the file to `upload-url` (once), show it from `url` |
+| `attachment.initiate-upload` | `workspace-id, attachment-id, content-type, file-name, file-size, num-of-parts` | `{attachment-id, parts: [{part-number, url}]}`: PUT each part (up to 10 MiB) to its `url`; 413 `attachment-size-limit` when the file is over the plan's limit, 402 `attachment-storage-limit` when the workspace's storage is full |
+| `attachment.complete-upload` | `attachment-id` | `{}`: joins the parts into the file (400 when one is missing) |
+| `attachment.download` | `attachment-id` | `{url, file-name}`: the file is at `GET /assets/{attachment-id}` (served sandboxed, never as a page) |
 | `items.get-last-stag` / `items.get` / `items.list` | `workspace-id` / `item-id` / `parent-id` | |
 | `workspace.export` | `item-id` (a board or folder) or `workspace-id` (in the body's params or the query) | the `.boards` file (`application/zip`, with a file name) |
 | `workspace.import` | query `workspace-id` and/or `parent-id` (a folder); the request body is the file | `{title, items, assets, parent-id, roots: [{item-id, item-type, title}]}` |
@@ -366,6 +369,17 @@ transit-JSON for the item's `:data` and `title` is a plain copy of its name
 for search. Writes send `{item-id, parent-id, item-type, data, title?,
 deleted?}`.
 
+### Plans and limits
+
+With `BILLING=off` nothing is limited. With billing on, a workspace without a
+paid plan (`free`) may create 50 board objects a month (`limits: {object:
+{used, limit}}`; a write past it is refused with 402 `object-limit-reached`,
+over the socket as `{"type":"error","code":"object-limit-reached"}`) and
+upload files up to 10 MB / 1 GB in all. `plan-features` lists what the plan
+restricts (the client's local library has everything): Solo and free have no
+teams or private teams, Solo's storage is 10 GB. Teams restricts nothing. The
+`written` frame carries the workspace's current `limits`.
+
 ### Live sync: `GET /api/events.sub?workspace-id=…` (WebSocket)
 
 - Server → client: `{"type":"hello","connection":uuid}`; `{"type":"items",
@@ -375,7 +389,7 @@ deleted?}`.
   "connection"}`; `{"type":"resync"}` (fell behind: call `items.sync` from
   the last stag).
 - Client → server: `{"type":"write","items":[...]}` (answered
-  `{"type":"written","stag"}` or `{"type":"error","message"}`);
+  `{"type":"written","stag","limits"}` or `{"type":"error","message","code"?}`);
   `{"type":"presence","board-id","state":{...}}`; `{"type":"ping"}`.
 
 A guest (shared with, not a member) subscribes with `?item-id=` instead of

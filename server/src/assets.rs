@@ -68,6 +68,7 @@ pub async fn initiate(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
     if size < 0 || size as usize > MAX_BYTES {
         return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "content-length limit exceeded".into()));
     }
+    crate::billing::check_upload(st, w, size).await?;
     let token = new_secret();
     let n = sqlx::query(
         "INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, upload_hash, file_name, num_parts, declared_size)

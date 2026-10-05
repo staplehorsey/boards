@@ -46,7 +46,11 @@ pub async fn call(
         "account.get-user" => {
             let (email, name): (String, String) =
                 sqlx::query_as("SELECT email, name FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
-            let mut out = json!({ "user-id": me, "email": email, "name": name, "workspaces": ws::list_for_user(db, me).await? });
+            let mut workspaces = vec![];
+            for info in ws::list_for_user(db, me).await? {
+                workspaces.push(billing::describe(&st, info).await?);
+            }
+            let mut out = json!({ "user-id": me, "email": email, "name": name, "workspaces": workspaces });
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
             }
@@ -246,6 +250,7 @@ pub async fn call(
             } else {
                 ws::require(db, w, &user, Role::Member).await?;
                 billing::check_writable(&st, w).await?;
+                billing::check_object_limit(&st, w, &writes).await?;
                 items::write(db, &st.hub, w, me, writes, origin).await?;
             }
             let (changed, stag) = items::since(db, w, since).await?;

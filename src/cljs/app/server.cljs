@@ -29,7 +29,7 @@
          :admin (contains? #{"admin" "owner"} role)
          :guest false
          :added (js/Date. index)
-         :plan-features library/plan-features
+         :plan-features (merge library/plan-features (:plan-features ws))
          :data {}))
 
 (defn client-user [{:keys [workspaces] :as user}]
