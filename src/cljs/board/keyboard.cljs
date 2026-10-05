@@ -22,7 +22,10 @@
             [board.undo.state]
             [board.viewport.state]
             [board.flowchart.tools.state]
+            [board.frame.model]
             [board.frame.section.state]
+            [board.frame.state]
+            [board.wireframe.frame.state]
             [board.freehand.state]
             [board.icon.state]
             [board.mindmap.state]
@@ -369,8 +372,8 @@
     ;; Original: uTg.
     (concat (zoom-shortcuts) (clipboard-shortcuts)))})
 
-;; TODO(port): e table and a annotation are objects of their own (their
-;; sec-tools in v2f), and x the icon picker.
+;; TODO(port): e table and a annotation are objects of their own in the original
+;; (their sec-tools in v2f; here they pick the shape tool), and x the icon picker.
 (defmethod keyboard/mode-shortcuts :kb-mode/flowchart-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
@@ -384,6 +387,8 @@
      :handler [:board.flowchart.tools.state/select-shape-tool :ellipse :visible? true :shortcut "o"]}
     {:shortcut "d" :title "New diamond"
      :handler [:board.flowchart.tools.state/select-shape-tool :diamond :visible? true :shortcut "d"]}
+    {:shortcut "l" :title "New divider"
+     :handler [:board.flowchart.tools.state/select-shape-tool :divider :visible? false :shortcut "l"]}
     {:shortcut "b" :title "New left brace"
      :handler [:board.flowchart.tools.state/select-shape-tool :left-brace :visible? true :shortcut "b"]}
     {:shortcut "p" :title "New parallelogram"
@@ -400,6 +405,10 @@
      :handler [:board.flowchart.tools.state/select-shape-tool :cloud :visible? true :shortcut "j"]}
     {:shortcut "v" :title "New star"
      :handler [:board.flowchart.tools.state/select-shape-tool :star :visible? true :shortcut "v"]}
+    {:shortcut "e" :title "New table"
+     :handler [:board.flowchart.tools.state/select-shape-tool :table :visible? true :shortcut "e"]}
+    {:shortcut "a" :title "New annotation"
+     :handler [:board.flowchart.tools.state/select-shape-tool :annotation :visible? true :shortcut "a"]}
     {:shortcut "m" :title "New mindmap"
      :handler [:board.mindmap.state/select-mindmap-tool :shortcut "m"]}
     {:shortcut "x" :title "Icon tool" :handler [:board.icon.state/select-icon-tool :shortcut "x"]}]})
@@ -461,6 +470,25 @@
     {:shortcut "defmod-shift-/" :title "Collapse" :handler collapse-selected}
     {:shortcut "shift-f12" :title "Layout mindmap"
      :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/layout-related %2 %1))}]})
+
+;; Original: the :kb-mode/wireframe-tool shortcuts (main.js:507254).
+;; TODO(port): the element tool (e), dividers (d, l), wireframe rectangles,
+;; ellipses, buttons, inputs, annotations, images and avatars (r o b p a g v)
+;; and the icon tool (x).
+(defmethod keyboard/mode-shortcuts :kb-mode/wireframe-tool [_ _context]
+  {:props {:when :kb-pred/readwrite}
+   :shortcuts
+   [{:shortcut "f" :title "New frame" :handler [:board.wireframe.frame.state/select-frame-tool :shortcut "f"]}]})
+
+;; The frame picker's numbers. Original: the :kb-mode/wireframe-frame
+;; shortcuts (main.js:506936).
+(defmethod keyboard/mode-shortcuts :kb-mode/wireframe-frame [_ _context]
+  {:props {:when :kb-pred/readwrite :z-index 1}
+   :shortcuts
+   (vec (for [[i f] (map-indexed vector board.frame.model/picker-frames)
+              :when (< i 9)]
+          {:shortcut (str (inc i)) :title (:name f)
+           :handler [:board.frame.state/select-frame f :tracking/shortcut (str (inc i))]}))})
 
 (defmethod keyboard/mode-shortcuts :kb-mode/simple-note [_ _context]
   {:props {:when :kb-pred/readwrite :data {:object-type :simple-note}}

@@ -3,7 +3,9 @@
   (main.js:214789-214820, 446425-446580)."
   (:require [board.group.state :as group]
             [board.input.state]
+            [board.group.object.state]
             [board.object.state.moving :as moving]
+            [board.resize.state.info]
             [board.object.state.transient :as transient]
             [board.selection.state]
             [board.state.access]
@@ -26,8 +28,10 @@
 
 (defn objects-at
   "The objects of board `file-id` under board point `pos`, topmost first.
+  (The hover subscription leaves out moving objects.)
+  Parts clipped away by a frame aren't hit (e2c).
   TODO(port): the original hit-tests sprites (spriteAtPoint) and per-type
-  hitboxes, skips hidden children and moving objects, and grows small objects
+  outlines (ADc), skips collapsed children (wEc), and grows small objects
   by a zoom-dependent margin."
   [db file-id pos]
   (let [objects (get-in db [::transient/objects file-id])
@@ -35,7 +39,10 @@
         ;; Objects without an order yet (being added) are on top.
         key #(or (some-> (group/absolute-order items (or (get items (:item-id %)) %)) vec) [2147483647])]
     (->> (vals objects)
-         (filter #(hit? % pos))
+         (filter #(and (hit? % pos)
+                       (if-let [c (group/object-clip-rect items (or (get items (:item-id %)) %))]
+                         (rect/contains-point? c pos)
+                         true)))
          (sort-by key (comp - vindex/compare-keys)))))
 
 (defn top-object-at
@@ -89,14 +96,18 @@
 
 (flow/reg-sub ::hover-outline-visible?
               ;; Original: m2c.
-              ;; TODO(port): presenting, resizing, and objects outside the active group.
-              (fn [{:keys [readwrite? selected? text-editing? selection-rect-active? tool object]} _vk _id]
+              ;; TODO(port): presenting (presenting isn't ported).
+              (fn [{:keys [readwrite? selected? text-editing? selection-rect-active? freehand-tool? resizing?
+                           in-active-group? object]} _vk _id]
                 (boolean (and readwrite? object (not (:deleted object)) (not selection-rect-active?)
-                              (not selected?) (not text-editing?) (not= :freehand (:type tool)))))
+                              (not selected?) (not text-editing?) (not freehand-tool?) (not resizing?)
+                              in-active-group?)))
               (fn [vk id]
                 {:readwrite? [:board.state.access/readwrite? vk]
+                 :resizing? [:board.resize.state.info/resizing? vk]
+                 :freehand-tool? [:board.tool.state/active-freehand-tool?]
+                 :in-active-group? [:board.group.object.state/object-in-active-group? vk id]
                  :selected? [:board.selection.state/selected-object-id? vk id]
                  :text-editing? [:board.input.state/is-input-object-id? id vk]
                  :selection-rect-active? [:board.selection.state/selection-rect-active? vk]
-                 :tool [:board.tool.state/active-pri-tool]
                  :object [:items.state/item id]}))

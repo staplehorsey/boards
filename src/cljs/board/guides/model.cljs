@@ -3,11 +3,18 @@
   centers and to equal spacings, else to the grid, and the guide lines that
   show it. Original: board.guides.model and the pure parts of
   board.guides.state.* (main.js:214900-215500, 430395-430410)."
-  (:require [geom.rect :as rect]))
+  (:require [board.frame.model :as frame]
+            [geom.rect :as rect]))
+
+(defn snap-mode-dist
+  "How far (on screen) objects snap in a toolbar mode. Original: snap-mode-dist
+  (o2c)."
+  [toolbar-mode]
+  (if (= :wireframe toolbar-mode) 4 12))
 
 (def snap-distance
-  "Original: snap-mode-dist (o2c), 12 in every toolbar mode."
-  12)
+  "The snap distance outside the wireframe mode."
+  (snap-mode-dist nil))
 
 (defn- object-type [object] (get-in object [:data :object-type]))
 
@@ -33,34 +40,11 @@
 (defmethod object-snap-points :default [object] (some-> (snapping-rect object) rect-snap-points))
 (defmethod object-snap-points :connector [_] nil)
 
-(def ^:private frame-insets
-  "The screen insets of device frames. Original: SHb."
-  {:iphone-14 {:left 20 :top 20 :right 20 :bottom 20}
-   :iphone-x {:left 24 :top 24 :right 24 :bottom 24}
-   :iphone-8 {:left 24 :top 108 :right 24 :bottom 112}
-   :desktop {:left 0 :top 36 :right 0 :bottom 0}
-   :ipad {:left 56 :top 112 :right 56 :bottom 112}
-   :android-tablet {:left 48 :top 132 :right 48 :bottom 132}
-   :android {:left 20 :top 60 :right 20 :bottom 52}
-   :apple-watch {:left 28 :top 104 :right 28 :bottom 104}})
-
-(defn frame-content-rect
-  "A frame's rect inside its device's insets (turned for landscape).
-  Original: UHb/THb."
-  [object]
-  (let [{:keys [left top right bottom] :or {left 0 top 0 right 0 bottom 0}}
-        (let [i (get frame-insets (get-in object [:data :frame-type]))]
-          (if (= :landscape (get-in object [:data :orientation] :portrait))
-            {:top (:right i) :right (:bottom i) :bottom (:left i) :left (:top i)}
-            i))
-        {:keys [x y width height]} (get-in object [:data :rect])]
-    {:x (+ x left) :y (+ y top) :width (- width left right) :height (- height top bottom)}))
-
 (defmethod object-snap-points :frame [object]
   ;; Its outer edges, the centers of its screen, and the screen's edges where
   ;; they differ from the outer ones.
   (let [b (get-in object [:data :rect])
-        a (frame-content-rect object)
+        a (frame/content-rect object)
         f js/Math.floor]
     (cond-> [{:x (f (rect/left b)) :rect b}
              {:x (f (rect/right b)) :rect b}
@@ -106,7 +90,26 @@
               (cond-> p
                 x? (assoc :x (:x sp) :snapped-x? true)
                 y? (assoc :y (:y sp) :snapped-y? true))))
-          (assoc p :snapped-x? false :snapped-y? false) points))
+          p points))
+
+(defn- snap-point-or-grid
+  "snap-point, then on an axis that didn't snap, the grid. Original: K3c
+  with a grid size."
+  [p dist points grid]
+  (let [{:keys [snapped-x? snapped-y?] :as p} (snap-point p dist points)]
+    (cond-> p
+      (and (:x p) (not snapped-x?)) (update :x round-to-grid grid)
+      (and (:y p) (not snapped-y?)) (update :y round-to-grid grid))))
+
+(defn snap-coordinate
+  "Coordinate `v` on `axis` (:x or :y) snapped to `points`, else the grid,
+  then to `spacing-points`. Original: N3c, O3c."
+  [axis v dist points spacing-points grid]
+  (let [p (snap-point-or-grid {axis v} dist points grid)
+        p (if spacing-points
+            (snap-point-or-grid p dist spacing-points grid)
+            p)]
+    (get p axis)))
 
 (defn snap-pos
   "Snaps point `pos` to `points` within `dist` on each axis; an axis that

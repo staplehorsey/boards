@@ -8,6 +8,7 @@
             [board.hover.state]
             [board.object.state.moving :as moving]
             [board.placeholder.state :as placeholder]
+            [board.resize.state.info :as resize-info]
             [board.selection.state :as selection]
             [board.tool.state]
             [board.viewport.state :as viewport]
@@ -88,20 +89,23 @@
                                         (when connector-edges? (connector-edge-points o))))))))
             items))))
 
-(flow/reg-sub ::active-snap-points (fn [db vk] (active-snap-points db vk)))
+(flow/reg-sub ::active-snap-points
+              (fn [db vk] (active-snap-points db vk :resizing? (flow/sub db ::resize-info/resizing? vk))))
 (flow/reg-sub ::active-resize-snap-points (fn [db vk] (active-snap-points db vk :resizing? true)))
 (flow/reg-sub ::focused-pane-active-snap-points
               (fn [db] (some->> (flow/sub db ::viewport/focused-pane-viewport-key) (active-snap-points db))))
 
 (flow/reg-sub ::all-guides
               ;; Original: B3c.
-              ;; TODO(port): a moving connector anchor's (z3c) and edge's guides,
-              ;; and a resize's edges.
+              ;; TODO(port): a moving connector anchor's (z3c) and edge's guides.
               (fn [db vk]
                 (let [points (flow/sub db ::active-snap-points vk)
                       object (flow/sub db ::placeholder/visible-placeholder-object-in vk)
-                      bounds (flow/sub db ::moving/moving-objects-bounds)]
+                      bounds (flow/sub db ::moving/moving-objects-bounds)
+                      edges (flow/sub db ::resize-info/resize-edges vk)]
                   (cond
+                    edges (model/point-guides points (assoc edges :universal? true))
+
                     (and (flow/sub db :board.tool.state/active-pri-tool) object)
                     (model/rect-guides points (model/snapping-rect object))
 

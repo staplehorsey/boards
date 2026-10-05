@@ -172,11 +172,12 @@
           db direct-ids))
 
 (defn finish-move-objects
-  "Saves the moved objects, each as its type moves it (E4c), then lets the
-  directly moved ones' types act on it (QQm).
+  "Saves the moved objects, each as its type moves it (E4c); they join the
+  objects they now lie in (the pointer, at `pointer-pos`, picks the frame);
+  then the directly moved ones' types act on them (QQm).
   TODO(port): broadcasting."
-  [db vk & _]
-  (if-let [{:keys [file-id start-objects delta all-ids] :as m} (moving db)]
+  [db vk & {:keys [pointer-pos]}]
+  (if-let [{:keys [file-id start-objects delta all-ids selected-ids] :as m} (moving db)]
     (let [db (moving/clear-fast-move db)]
       (if (= delta {:x 0 :y 0})
         db
@@ -185,7 +186,7 @@
                                moved (get-in db [:items file-id :woc :items (:item-id o)])]
                            (hooks/apply-hooks db ::on-object-moved-hook moved delta vk)))
                        db start-objects)
-            (sync-parents file-id all-ids)
+            (sync-parents file-id all-ids :direct-ids selected-ids :pointer-pos pointer-pos)
             (reroute-connectors file-id all-ids upd/update-object)
             ;; Moved connectors re-route from their moved ends and waypoints.
             (as-> db (let [theme (flow/sub db :theme.state/theme file-id)

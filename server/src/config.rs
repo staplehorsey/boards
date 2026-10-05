@@ -1,0 +1,123 @@
+//! Settings from the environment (see `.env.example`).
+
+use anyhow::{Context, Result};
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub bind: String,
+    pub public_url: String,
+    pub database_url: String,
+    /// Where the built client is served from (index.html and assets).
+    pub client_dir: Option<String>,
+    pub billing: bool,
+    pub zitadel: Option<Zitadel>,
+    pub stripe: Option<Stripe>,
+    /// Development only: trust an `x-dev-user` header instead of a session.
+    pub dev_auth: bool,
+    /// How people sign in: built-in accounts, or Zitadel.
+    pub auth: AuthMode,
+    /// `SMTP_URL` (e.g. `smtps://user:pass@smtp.example.com`), to email
+    /// invitations and password resets.
+    pub smtp_url: Option<String>,
+    /// `SMTP_FROM`: the sender of those emails.
+    pub smtp_from: String,
+    /// `PLATFORM_ADMINS`: emails of the people who run this deployment
+    /// (Platform edition): they see and manage every workspace.
+    pub platform_admins: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthMode {
+    /// Accounts with passwords kept by this server (Personal and Team).
+    Builtin,
+    /// Zitadel (Platform, or Team with its identity provider).
+    Zitadel,
+}
+
+impl AuthMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AuthMode::Builtin => "builtin",
+            AuthMode::Zitadel => "zitadel",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Zitadel {
+    pub issuer: String,
+    /// Where the server reaches Zitadel, when not at the issuer (docker).
+    pub internal_url: Option<String>,
+    pub client_id: String,
+    pub client_secret: String,
+    pub service_token: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Stripe {
+    pub secret_key: String,
+    pub webhook_secret: Option<String>,
+    pub price_solo: Option<String>,
+    pub price_teams: Option<String>,
+}
+
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+impl Config {
+    /// Reads the Zitadel service token from `ZITADEL_SERVICE_TOKEN_FILE`
+    /// again, when it wasn't there at start (Zitadel writes it on its first
+    /// start, which may finish after the server's).
+    pub fn reload_service_token(&mut self) {
+        if let Some(z) = self.zitadel.as_mut().filter(|z| z.service_token.is_none()) {
+            z.service_token =
+                var("ZITADEL_SERVICE_TOKEN_FILE").and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        }
+    }
+
+    pub fn from_env() -> Result<Self> {
+        // The service token may come from the PAT file Zitadel writes on
+        // first start.
+        let service_token = var("ZITADEL_SERVICE_TOKEN").or_else(|| {
+            var("ZITADEL_SERVICE_TOKEN_FILE").and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.trim().to_string())
+        });
+        let zitadel = var("ZITADEL_ISSUER").map(|issuer| Zitadel {
+            issuer,
+            internal_url: var("ZITADEL_INTERNAL_URL"),
+            client_id: var("ZITADEL_CLIENT_ID").unwrap_or_default(),
+            client_secret: var("ZITADEL_CLIENT_SECRET").unwrap_or_default(),
+            service_token,
+        });
+        let stripe = var("STRIPE_SECRET_KEY").map(|secret_key| Stripe {
+            secret_key,
+            webhook_secret: var("STRIPE_WEBHOOK_SECRET"),
+            price_solo: var("STRIPE_PRICE_SOLO"),
+            price_teams: var("STRIPE_PRICE_TEAMS"),
+        });
+        let auth = match var("AUTH").as_deref() {
+            Some("builtin") => AuthMode::Builtin,
+            Some("zitadel") if zitadel.is_some() => AuthMode::Zitadel,
+            Some("zitadel") => anyhow::bail!("AUTH=zitadel needs ZITADEL_ISSUER"),
+            Some(other) => anyhow::bail!("AUTH is builtin or zitadel, not {other}"),
+            None if zitadel.is_some() => AuthMode::Zitadel,
+            None => AuthMode::Builtin,
+        };
+        Ok(Config {
+            bind: var("BIND").unwrap_or_else(|| "0.0.0.0:8080".into()),
+            public_url: var("PUBLIC_URL").unwrap_or_else(|| "http://localhost:8080".into()),
+            database_url: var("DATABASE_URL").context("DATABASE_URL is required")?,
+            client_dir: var("CLIENT_DIR"),
+            billing: var("BILLING").map(|v| v != "off").unwrap_or(stripe.is_some()),
+            zitadel,
+            stripe,
+            dev_auth: var("DEV_AUTH").as_deref() == Some("1"),
+            auth,
+            smtp_url: var("SMTP_URL"),
+            smtp_from: var("SMTP_FROM").unwrap_or_else(|| "Boards <boards@localhost>".into()),
+            platform_admins: var("PLATFORM_ADMINS")
+                .map(|v| v.split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).collect())
+                .unwrap_or_default(),
+        })
+    }
+}

@@ -17,9 +17,13 @@
             [items.state.access]
             [items.state.ops]
             [items.state.ops.copy]
+            [items.state.select]
             [items.sync.state]
             [items.url]
             [items.views.copy-move :as copy-move]
+            [local.portability :as portability]
+            [local.sample :as sample]
+            [local.tour :as tour]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -90,6 +94,47 @@
                             (.stopPropagation e)
                             (push-menu {:type :items.views.copy-move/overflow-copy}))}]))
 
+(defn export-item
+  "Saves a board or folder, with everything in it, as a `.boards` file
+  (local.portability)."
+  [item]
+  [menu-item {:title (str "Export " (model/item-type-name item) "…")
+              :icon :download-20
+              :container-props {:data-wc :export-boards-menu-item}
+              :on-click #(portability/export! (:item-id item))}])
+
+(defn import-item
+  "Imports a `.boards` file (or a legacy backup) into folder `item`."
+  [item]
+  (when (<sub :items.state.access/can-write-content? (:item-id item))
+    [menu-item {:title "Import into folder…"
+                :icon :download-20
+                :container-props {:data-wc :import-boards-menu-item}
+                :on-click #(portability/import! (:item-id item))}]))
+
+(defn local-backup-menu
+  "The local library's save status, export and import, in My boards' menus,
+  then the sample board and the tour (local.sample, local.tour).
+  The reference build's localBackupMenu (src/bridge.js, over NRi, H3h
+  :section and context-menu* [:navbar :section]), with `.boards` files."
+  []
+  (let [selected (<sub :items.state/item (<sub :items.state.select/item-id))
+        action (fn [title wc on-click]
+                 [menu-item {:title title :icon :download-20 :container-props {:data-wc wc} :on-click on-click}])]
+    [:<>
+     [menu-item {:title @portability/save-status :disabled? true}]
+     [menu-separator]
+     (when (and (= :file (:item-type selected)) (= :board (file/file-type selected)))
+       [action "Export this board" :export-board-menu-item #(portability/export! (:item-id selected))])
+     [action "Export all boards" :export-all-menu-item #(portability/export!)]
+     [action "Import boards…" :import-boards-menu-item #(portability/import!)]
+     [menu-separator]
+     (when (sample/available?)
+       [menu-item {:title "Open the sample board" :icon :template-20
+                   :container-props {:data-wc :open-sample-menu-item} :on-click #(sample/open!)}])
+     [menu-item {:title "Take the tour" :icon :question-mark-20
+                 :container-props {:data-wc :tour-menu-item} :on-click #(tour/start!)}]]))
+
 (defmulti file-type-menu-content*
   "Extra actions for a file type (a board's color theme…). Original:
   file-type-menu-content* (Sfn)."
@@ -119,6 +164,8 @@
         [move-to props]
         [copy-to props]
         [menu-separator]
+        [export-item item]
+        [menu-separator]
         [file-type-menu-content* props]
         [menu-separator]
         [menu-separator]
@@ -135,9 +182,15 @@
    [move-to props]
    [copy-to props]
    [menu-separator]
+   [export-item item]
+   [import-item item]
    [menu-separator]
    [delete-item item]])
 
+;; The private section (My boards): the local backup menu, as the reference
+;; build's H3h :section. Trashed files (ahi) aren't ported.
+(defmethod item-type-menu-content* :section [_]
+  [local-backup-menu])
 (defmulti menu*
   "A menu of the actions menu stack, by :type. Original: menu* (L3h)."
   (fn [{:keys [menu]}] (:type menu)))

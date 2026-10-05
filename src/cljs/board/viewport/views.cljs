@@ -1,7 +1,8 @@
 (ns board.viewport.views
   "The board viewport: the canvas plus everything layered over it (overlays,
   toolbars, action bar, context bar). Original: C6h (main.js:344880)."
-  (:require [board.actionbar.views :as actionbar]
+  (:require [app.api :as api]
+            [board.actionbar.views :as actionbar]
             [board.canvas.views :as canvas]
             [board.canvas.views.overlay :as overlay]
             [board.canvas.pointer.views :as pointer]
@@ -11,6 +12,7 @@
             [board.editor.views :as editor-views]
             [board.group.object.views :as group-views]
             [board.history.state]
+            [board.multiplayer.views :as mp-views]
             [board.tool.state]
             [board.toolbar.api :as toolbar-api]
             [board.toolbar.views :as toolbar]
@@ -109,13 +111,17 @@
   (react/use-effect
    (fn []
      (let [down #(when (board-mode-active?) (on-key-down vk %))
-           up #(when (board-mode-active?) (on-key-up vk %))]
+           up #(when (board-mode-active?) (on-key-up vk %))
+           ;; Two-finger moves don't pinch-zoom the page. Original: nVg.
+           touch (fn [^js e] (when (and (board-mode-active?) (= 2 (.. e -touches -length))) (.preventDefault e)))
+           touch-opts #js {:passive false}]
        (.addEventListener js/window "keydown" down false)
        (.addEventListener js/window "keyup" up false)
-       ;; TODO(port): the non-passive touchmove listener (nVg) that blocks pinch zoom.
+       (.addEventListener js/window "touchmove" touch touch-opts)
        (fn []
          (.removeEventListener js/window "keydown" down false)
-         (.removeEventListener js/window "keyup" up false))))
+         (.removeEventListener js/window "keyup" up false)
+         (.removeEventListener js/window "touchmove" touch touch-opts))))
    #js [vk])
   nil)
 
@@ -156,7 +162,7 @@
      (when (<sub ::viewport/canvas-ready? vk)
        ^{:key "co"}
        [overlay/svg-layer vk {:class (css :pointer-events :none)}
-        [:g]
+        [mp-views/cursors vk]
         (when-not (<sub :board.history.state/history-mode? (:pane-id vk))
           [comment-views/comments-overlay vk])])
      ^{:key "ac"} [group-views/exit-group-button vk]
@@ -165,6 +171,7 @@
        ^{:key "cb"} [contextbar/contextbar vk])
      (when (<sub ::toolbar-api/show-toolbar? vk)
        ^{:key "tb"} [toolbar/toolbar vk])
+     (when (api/server-mode?) ^{:key "mp"} [mp-views/broadcaster vk])
      ^{:key "ii"} [image-input-el]
      ^{:key "uf"} [upload-form vk :file]
      ^{:key "ui"} [upload-form vk :image]

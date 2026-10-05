@@ -9,6 +9,7 @@
             [board.object.state.default-style :as default-style]
             [board.object.state.transient :as transient]
             [board.placeholder.state :as placeholder]
+            [board.resize.state :as resize]
             [board.tool.state :as tool]
             [board.viewport.state :as viewport]
             [items.state.select :as select]
@@ -175,8 +176,10 @@
   over the canvas overlay. Original: C1f."
   [db vk pos over-canvas?]
   (if-let [object (placeholder/placeholder-object db)]
-    (let [r (snap-rect db vk (position-placeholder object pos) (:item-id object))]
-      (placeholder/update-placeholder-object db (assoc-in object [:data :rect] r) :visible? over-canvas?))
+    (let [r (snap-rect db vk (position-placeholder object pos) (:item-id object))
+          object (assoc-in object [:data :rect] r)]
+      (-> (resize/set-resizing-object db object)
+          (placeholder/update-placeholder-object object :visible? over-canvas?)))
     db))
 
 (flow/reg-event ::update-placeholder-pos update-placeholder-pos)

@@ -7,6 +7,7 @@
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
             [board.group.object.state :as group-object]
+            [board.group.state :as group]
             [board.viewport-data.state :as data]
             [geom.rect :as rect]
             [items.state]
@@ -76,16 +77,16 @@
 
 (defn- indirect
   "What a click on `object` selects: the outermost group it is in, or within
-  the entered group, the outermost group below it (or the object). Original:
-  t0c.
-  TODO(port): :enter-group?."
-  [db {:keys [file-id] :as vk} object]
+  the entered group, the outermost group below it (or the object). With
+  `enter-group?` (a double click), one group further in. Original: t0c."
+  [db {:keys [file-id] :as vk} object enter-group?]
   (let [items (get-in db [:items file-id :woc :items])
         k (group-object/group-ids items object)
         g (group-object/active-group-id db vk)
         below (when g (take-while #(not= % g) k))]
     (cond
       (empty? k) object
+      enter-group? (if-let [id (last (butlast (if g below k)))] (get items id) object)
       (and g (< (count below) (count k))) (if-let [id (last below)] (get items id) object)
       :else (get items (last k)))))
 
@@ -94,8 +95,8 @@
   :multiselect? toggles it in the selection. The entered group becomes the
   selected object's nearest group. Original: fN.
   TODO(port): leaving text input of another object, the route."
-  [db vk object & {:keys [multiselect? direct?] :or {direct? true}}]
-  (let [object (if (or direct? (nil? object)) object (indirect db vk object))]
+  [db vk object & {:keys [multiselect? direct? enter-group?] :or {direct? true}}]
+  (let [object (if (or direct? (nil? object)) object (indirect db vk object enter-group?))]
     (if-let [id (:item-id object)]
       (let [before (selected-object-ids db vk)
             ids (if (and multiselect? (not= before #{id}))
@@ -121,14 +122,35 @@
   (and (= :object (:item-type object)) (not (:deleted object))
        (not (get-in object [:data :locked]))))
 
+(defmulti deselect-children-on-drag?
+  "Whether a drag selection that takes this object leaves its children out.
+  Original: board.group.model/deselect-children-on-drag? (k0c)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod deselect-children-on-drag? :default [_] false)
+(doseq [t [:frame :group :mindmap :stack]]
+  (defmethod deselect-children-on-drag? t [_] true))
+
 (defn select-all
-  "Selects the board's top-level objects (children go with their parents).
-  Original: w0c.
-  TODO(port): the active group's objects while a group is entered."
+  "Selects the board's objects (within the entered group), leaving out the
+  children of frames, groups, mind maps and stacks and locked objects;
+  when those are already selected, the locked ones too. Original: w0c
+  (with f0c and l0c)."
   [db {:keys [file-id] :as vk}]
-  (let [objects (get-in db [::transient/objects file-id])
-        child? #(when-let [p (get objects (get-in % [:data :parent-object-id]))] (not (:deleted p)))]
-    (set-selected-object-ids db vk (for [[id o] objects :when (and (selectable? o) (not (child? o)))] id))))
+  (let [items (get-in db [:items file-id :woc :items])
+        objects (get-in db [::transient/objects file-id])
+        g (group-object/active-group-id db vk)
+        all (filter #(and (= :object (:item-type %)) (not (:deleted %))
+                          (or (nil? g) (some #{g} (group-object/group-ids items %))))
+                    (vals objects))
+        holders (set (map :item-id (filter deselect-children-on-drag? all)))
+        all (remove (fn [o] (some #(holders (:item-id %))
+                                  (->> (iterate #(get items (get-in % [:data :parent-object-id])) o)
+                                       rest (take-while some?))))
+                    all)
+        unlocked (set (map :item-id (remove #(get-in % [:data :locked]) all)))
+        ids (if (= unlocked (selected-object-ids db vk)) (set (map :item-id all)) unlocked)]
+    (-> (set-selected-object-ids db vk ids)
+        (update-root vk dissoc :selected-anchor))))
 
 (flow/reg-event ::select-all select-all)
 
@@ -143,16 +165,45 @@
 (defn start-selection-rect [db vk origin baseline]
   (update-root db vk assoc :multiselect-origin origin :multiselect-object-ids-before (set baseline)))
 
+(defn- group-object? [o] (= :group (get-in o [:data :object-type])))
+
 (defn- objects-in-rect
-  "The objects the drag rect fully contains.
-  TODO(port): the original filters with the spatial index (BK), the active
-  group (f0c), children of selected frames (h0c-l0c) and locks (e0c)."
-  [db file-id r]
-  (for [[id o] (get-in db [::transient/objects file-id])
-        :let [or (get-in o [:data :rect])]
-        :when (and (selectable? o) (rect/rect? or) (rect/contains-rect? or r)
-                   (nil? (get-in o [:data :parent-object-id])))]
-    id))
+  "The objects the drag rect selects: those it touches (an object with
+  children only when wholly inside), within the entered group; a group only
+  when it touches one of the group's children, and then not those children;
+  not the children of a selected frame, group, mind map or stack; nothing
+  locked. Original: HOf's chain BK, f0c, h0c, i0c, j0c, l0c, e0c.
+  TODO(port): touching by outline rather than rect (BK), and the lasso's
+  path (g0c with :path)."
+  [db {:keys [file-id] :as vk} r]
+  (let [items (get-in db [:items file-id :woc :items])
+        objects (get-in db [::transient/objects file-id])
+        parent-of #(get-in % [:data :parent-object-id])
+        ancestors (fn [o] (->> (iterate #(get items (parent-of %)) o) rest (take-while some?)))
+        has-children (set (keep #(when-not (:deleted %) (parent-of %)) (vals items)))
+        touched (for [[_ o] objects
+                      :let [or (get-in o [:data :rect])]
+                      :when (and (= :object (:item-type o)) (not (:deleted o)) (rect/rect? or)
+                                 (rect/intersects? or r)
+                                 ;; Only where it shows (g0c).
+                                 (if-let [c (group/object-clip-rect items o)]
+                                   (rect/intersects? c r)
+                                   true))]
+                  o)
+        g (group-object/active-group-id db vk)
+        touched (if g (filter #(some #{g} (group-object/group-ids items %)) touched) touched)
+        non-group-ids (set (map :item-id (remove group-object? touched)))
+        touched (remove #(and (group-object? %)
+                              (not-any? (fn [c] (= (:item-id %) (parent-of (get items c)))) non-group-ids))
+                        touched)
+        group-ids (set (map :item-id (filter group-object? touched)))
+        touched (remove #(some group-ids (group-object/group-ids items %)) touched)
+        touched (remove #(and (has-children (:item-id %)) (not (group-object? %))
+                              (not (rect/contains-rect? (get-in % [:data :rect]) r)))
+                        touched)
+        holders (set (map :item-id (filter deselect-children-on-drag? touched)))
+        touched (remove #(some (comp holders :item-id) (ancestors %)) touched)]
+    (map :item-id (remove #(get-in % [:data :locked]) touched))))
 
 (defn set-selection-rect
   "Original: HOf."
@@ -162,7 +213,7 @@
         db (if (and xor? (nil? (flow/sub db ::multiselect-ids-before vk)))
              (update-root db vk assoc :multiselect-object-ids-before (selected-object-ids db vk))
              db)
-        ids (set (objects-in-rect db (:file-id vk) r))]
+        ids (set (objects-in-rect db vk r))]
     (if xor?
       (let [before (or (flow/sub db ::multiselect-ids-before vk) #{})]
         (set-selected-object-ids db vk (into (reduce disj before ids) (remove before ids))))

@@ -1,0 +1,32 @@
+{
+  "name": "boards-desktop",
+  "productName": "Boards",
+  "version": "0.1.0",
+  "description": "Boards for your computer: boards saved on disk, .boards export and import, and a way to connect to Boards servers.",
+  "author": {
+    "name": "Boards",
+    "email": "boards@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/staplehorsey/boards",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.cjs",
+  "desktopName": "boards.desktop",
+  "scripts": {
+    "client": "node scripts/copy-client.mjs",
+    "start": "npm run client && electron .",
+    "start:fast": "node scripts/copy-client.mjs --skip-build && electron .",
+    "test": "node --test test/*.test.mjs",
+    "test:e2e": "node test/electron-e2e.mjs",
+    "icons": "node scripts/make-icons.mjs",
+    "pack": "npm run client && electron-builder --dir",
+    "dist": "npm run client && electron-builder",
+    "dist:mac": "npm run client && electron-builder --mac",
+    "dist:win": "npm run client && electron-builder --win",
+    "dist:linux": "npm run client && electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "44.5.1",
+    "electron-builder": "26.15.3"
+  }
+}

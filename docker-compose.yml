@@ -1,0 +1,132 @@
+# Boards with docker compose (docs/EDITIONS.md).
+#
+# Personal and Team: `docker compose up -d` runs one container on port 8080,
+# with Postgres inside and built-in accounts; everything it keeps is in the
+# `boards` volume. Set PUBLIC_URL (in .env) to the address people use, or
+# DOMAIN (and BOARDS_PORT=443:443 plus port 80) for its own certificate.
+#
+# Platform: `cp .env.example .env`, fill in its Platform section, then
+# `docker compose --profile platform up -d`. That adds Postgres, Zitadel (an
+# organization, SSO and MFA per workspace) and Caddy (TLS for both domains
+# and for workspaces' verified custom domains, on demand), and the Stripe
+# keys turn billing on.
+
+services:
+  # Personal and Team: this container alone (Postgres inside, built-in
+  # accounts). With the platform profile, the variables in .env's Platform
+  # section point it at the services below.
+  boards:
+    image: ${BOARDS_IMAGE:-ghcr.io/staplehorsey/boards:latest}
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${BOARDS_PORT:-8080}:8080"
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      DOMAIN: ${DOMAIN:-}
+      DATABASE_URL: ${DATABASE_URL:-}
+      AUTH: ${AUTH:-}
+      ZITADEL_ISSUER: ${ZITADEL_ISSUER:-}
+      ZITADEL_INTERNAL_URL: ${ZITADEL_INTERNAL_URL:-}
+      ZITADEL_SERVICE_TOKEN_FILE: ${ZITADEL_SERVICE_TOKEN_FILE:-}
+      PLATFORM_ADMINS: ${PLATFORM_ADMINS:-}
+      SMTP_URL: ${SMTP_URL:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      BILLING: ${BILLING:-off}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_SOLO: ${STRIPE_PRICE_SOLO:-}
+      STRIPE_PRICE_TEAMS: ${STRIPE_PRICE_TEAMS:-}
+    volumes:
+      - boards:/data
+      - zitadel-secrets:/zitadel-secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
+      zitadel:
+        condition: service_started
+        required: false
+
+  db:
+    profiles: [platform]
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: boards
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: boards
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./deploy/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boards"]
+      interval: 5s
+      retries: 20
+
+  zitadel:
+    profiles: [platform]
+    image: ghcr.io/zitadel/zitadel:v4.19.4
+    restart: unless-stopped
+    command: start-from-init --masterkeyFromEnv --tlsMode external
+    environment:
+      ZITADEL_MASTERKEY: ${ZITADEL_MASTERKEY:-}
+      ZITADEL_EXTERNALDOMAIN: ${AUTH_DOMAIN:-}
+      ZITADEL_EXTERNALPORT: ${PUBLIC_PORT:-443}
+      ZITADEL_EXTERNALSECURE: ${PUBLIC_SECURE:-true}
+      ZITADEL_DATABASE_POSTGRES_HOST: db
+      ZITADEL_DATABASE_POSTGRES_PORT: 5432
+      ZITADEL_DATABASE_POSTGRES_DATABASE: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_USERNAME: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: ${POSTGRES_PASSWORD:-}
+      ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: disable
+      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: boards
+      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: ${POSTGRES_PASSWORD:-}
+      ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: disable
+      # The built-in login pages (no separate login container).
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: "false"
+      ZITADEL_FIRSTINSTANCE_ORG_NAME: Boards
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: ${ADMIN_EMAIL:-}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_ADDRESS: ${ADMIN_EMAIL:-}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_VERIFIED: "true"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "false"
+      # A service user whose token the server uses to set itself up.
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: boards-server
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: Boards server
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
+      ZITADEL_FIRSTINSTANCE_PATPATH: /zitadel-secrets/pat.txt
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: Login client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
+      ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH: /zitadel-secrets/login-client.pat
+    user: "0"
+    volumes:
+      - zitadel-secrets:/zitadel-secrets
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    profiles: [platform]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      BOARDS_DOMAIN: ${BOARDS_DOMAIN:-}
+      AUTH_DOMAIN: ${AUTH_DOMAIN:-}
+      ACME_EMAIL: ${ADMIN_EMAIL:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      - boards
+      - zitadel
+
+volumes:
+  boards:
+  db:
+  zitadel-secrets:
+  caddy:

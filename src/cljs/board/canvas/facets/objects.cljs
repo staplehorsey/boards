@@ -3,6 +3,8 @@
   (or the color mode) changes. Original: lYh/fYh/jYh and $W.bYh
   (main.js:341368-341480)."
   (:require [board.canvas.draw :as draw]
+            [board.frame.model :as frame]
+            [board.group.state :as group]
             [board.canvas.facet :as facet]
             [board.object.state.transient :as transient]
             [color-mode.state :as color-mode]
@@ -18,8 +20,19 @@
 (defn remove-object-sprite! [^js sprite-layer object]
   (let [id (str (:item-id object))]
     (.removeSprite sprite-layer id)
-    ;; TODO(port): only objects supporting an overlay have the "-o" sprite.
     (.removeSprite sprite-layer (str id "-o"))))
+
+(defn- children-clip-shape
+  "The shape (relative to the sprite's rect) an object clips its children to:
+  a frame's clip rect, and an iPhone 14's rounded screen. Original: RXh
+  (board.group.model/children-clip-rect and -path for frames)."
+  [object sprite-rect]
+  (when (= :frame (draw/object-type object))
+    (when-let [{:keys [x y width height]} (frame/clip-rect object)]
+      (let [rect #js {:x (- x (:x sprite-rect)) :y (- y (:y sprite-rect)) :width width :height height}]
+        (if-let [d (frame/children-clip-path object sprite-rect)]
+          #js [rect d]
+          rect)))))
 
 (defn draw-object-sprite!
   "Adds or replaces the sprite(s) of `object`. Original: $W.bYh."
@@ -35,16 +48,24 @@
                            #js {:id id
                                 :rect (clj->js sprite-rect)
                                 :zIndex (clj->js (draw/order object))
-                                ;; TODO(port): clip shapes for children (RXh) and
-                                ;; board.group.model/exempt-from-parent-clip?.
-                                :childrenClipShape nil
-                                :ignoreParentClip false
+                                :childrenClipShape (children-clip-shape object sprite-rect)
+                                :ignoreParentClip (group/exempt-from-parent-clip? object)
                                 :parentId parent
                                 :hidden (boolean hidden)
                                 :animate (clj->js animate)
                                 :draw (fn [ctx] (draw/draw-object ctx object rect deps flags 1 redraw!))})
-      ;; TODO(port): the overlay sprite (draw-object-overlay, iRf) when draw-object-overlay?.
-      (.removeSprite sprite-layer (str id "-o")))
+      ;; The overlay sprite: above the object, below its children.
+      (if (draw/draw-object-overlay? object deps)
+        (.addOrReplaceSprite sprite-layer
+                             #js {:id (str id "-o")
+                                  :rect (clj->js sprite-rect)
+                                  :zIndex (clj->js (conj (vec (draw/order object)) -2147483648))
+                                  :parentId parent
+                                  :ignoreParentClip (group/exempt-from-parent-clip? object)
+                                  :hidden (boolean hidden)
+                                  :animate (clj->js animate)
+                                  :draw (fn [ctx] (draw/draw-object-overlay ctx object rect deps flags 1 redraw!))})
+        (.removeSprite sprite-layer (str id "-o"))))
     (remove-object-sprite! sprite-layer object)))
 
 (defn- group? [object] (= :group (draw/object-type object)))
@@ -84,15 +105,19 @@
                                            (<sub :board.input.state/is-input-object-id? id vk)))
                       (when first-run? (reset! first? false))
                       (when object
-                        ;; TODO(port): frame labels for frames (KXh), and the current
-                        ;; theme binding ($W.ZI) while drawing.
+                        ;; (Frame labels are synced above, KXh.)
+                        ;; TODO(port): the current theme binding ($W.ZI) while drawing.
                         (let [deps (when-not (draw/deleted? object) (assoc (draw/object-deps vk object :unicanvas? true) :viewport-key vk))]
                           (if (or (draw/deleted? object) (not (or (draw/draw-object? object) (group? object))))
                             (remove-object-sprite! sprite-layer object)
-                            ;; TODO(port): the input object (being edited) draws without its
-                            ;; content; hidden objects (presenting, filters); movement deltas.
+                            ;; The object being edited draws without its text.
+                            ;; TODO(port): hidden objects (presenting, filters), movement
+                            ;; deltas (fast moves), the focused render while editing.
                             (draw-object-sprite! sprite-layer object
-                                                 {:deps (assoc deps :input? false :draw-editor-canvas-content? true)
+                                                 {:deps (assoc deps
+                                                               :input? (<sub :board.input.state/is-input-object-id? id vk)
+                                                               :draw-editor-canvas-content?
+                                                               (<sub :board.input.state/draw-editor-canvas-content? id vk))
                                                   :dirty-tracker dirty
                                                   :render-flags {}
                                                   :hidden false}))))

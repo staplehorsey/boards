@@ -1,11 +1,19 @@
 (ns board.wireframe.frame.state
-  "The wireframe frames tool (device frames). Original: main.js:474266 and
-  :board.wireframe.frame.state/select-frame-tool.
-  TODO(port): the frame picker toolbar and placing device frames."
-  (:require [board.tool.state :as tool]
+  "The wireframe frames tool (device frames): picked alone it shows the frame
+  picker; picked with a frame type it places that frame. Original: Xzf and
+  the :frame pri-tool (main.js:474263-474292)."
+  (:require [board.frame.model :as frame]
+            [board.frame.state :as frame-state]
+            [board.tool.state :as tool]
             [uni.flow :as flow]))
 
 (defmethod tool/pri-tool :frame [k]
   {:key k :type :frame :icon :obj-wireframe-frames-20 :tooltip "Frames" :shortcut ["F"] :no-object-select? true})
 
-(flow/reg-event ::select-frame-tool (fn [db] (tool/select-pri-tool db :frame)))
+(defn select-frame-tool
+  "Original: Xzf. (Its :toolbar-submenu-open usage event goes nowhere locally.)"
+  [db & {:keys [frame]}]
+  (-> (tool/select-pri-tool db :frame :no-object-select? (some? frame))
+      (frame-state/select-frame (when frame (assoc (get frame/frame-types frame) :key frame)))))
+
+(flow/reg-event ::select-frame-tool select-frame-tool)

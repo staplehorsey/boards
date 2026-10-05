@@ -25,3 +25,21 @@
        (take-while some?)
        (filter #(= :group (get-in % [:data :object-type])))
        (map :item-id)))
+
+(defn exit-active-group
+  "Leaves the entered group for the group it is in (if any). Original: nVc."
+  [db vk]
+  (if-let [id (active-group-id db vk)]
+    (let [items (get-in db [:items (:file-id vk) :woc :items])]
+      (set-active-group-id db vk (first (group-ids items (get items id)))))
+    db))
+
+(flow/reg-event ::exit-active-group exit-active-group)
+
+(flow/reg-sub ::object-in-active-group?
+              ;; Original: rVc, true when no group is entered.
+              (fn [db vk id]
+                (if-let [g (active-group-id db vk)]
+                  (let [items (get-in db [:items (:file-id vk) :woc :items])]
+                    (boolean (some #{g} (group-ids items (get items id)))))
+                  true)))

@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in to Boards</title>
+<style>
+  :root { --bg: #f6f6f4; --card: #fff; --fg: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6; --accent: #2f5bd3; --accent-fg: #fff; --error: #b3261e; --ok: #1e7a3c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #1f1f1e; --fg: #ececea; --muted: #a0a09a; --line: #3a3a37; --accent: #6f93ff; --accent-fg: #0d1430; --error: #ff8a80; --ok: #7fd49a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+         background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { width: 100%; max-width: 380px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 28px 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 0 0 16px; color: var(--muted); }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+  input { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button, .sso { display: block; width: 100%; margin-top: 18px; padding: 10px; border: 0; border-radius: 8px; font: inherit; font-weight: 600;
+                 background: var(--accent); color: var(--accent-fg); cursor: pointer; text-align: center; text-decoration: none; }
+  button:disabled { opacity: .6; cursor: default; }
+  .sso { background: transparent; color: var(--fg); border: 1px solid var(--line); margin-top: 10px; }
+  .or { text-align: center; color: var(--muted); font-size: 13px; margin: 18px 0 0; }
+  .links { margin-top: 16px; font-size: 13px; text-align: center; }
+  .links a { color: var(--accent); }
+  .error { color: var(--error); margin: 12px 0 0; }
+  .ok { color: var(--ok); margin: 12px 0 0; }
+  code { display: block; font: 15px ui-monospace, monospace; letter-spacing: .08em; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; word-break: break-all; user-select: all; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="app" aria-live="polite"><p>Loading…</p></main>
+<script>
+(() => {
+  const app = document.getElementById('app');
+  const q = new URLSearchParams(location.search);
+  const rawNext = q.get('next') || '/';
+  const next = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '/';
+  let config = {};
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  async function post(path, body) {
+    const r = await fetch(path, {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+    const json = await r.json().catch(() => ({}));
+    return {ok: r.ok, status: r.status, body: json};
+  }
+  const api = (action, params = {}) => post('/api/' + action, {params});
+  const go = url => location.assign(url);
+
+  // A form: `fields` [{name, label, type, value, autocomplete}], `submit`
+  // (values) → a message to show, or nothing.
+  function form({title, intro, fields, button, submit, extra = '', links = ''}) {
+    app.innerHTML = `<h1>${esc(title)}</h1>${intro ? `<p>${intro}</p>` : ''}
+      <form novalidate>
+        ${fields.map(f => `<div ${f.hidden ? 'hidden' : ''} data-field="${f.name}"><label for="f-${f.name}">${esc(f.label)}</label>
+          <input id="f-${f.name}" name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value || '')}"
+            autocomplete="${f.autocomplete || 'off'}" ${f.readonly ? 'readonly' : ''} ${f.inputmode ? `inputmode="${f.inputmode}"` : ''}></div>`).join('')}
+        <div class="error" role="alert" hidden></div>
+        <button type="submit">${esc(button)}</button>
+      </form>${extra}<div class="links">${links}</div>`;
+    const el = app.querySelector('form');
+    const error = app.querySelector('.error');
+    const show = message => { error.hidden = !message; error.textContent = message || ''; };
+    const first = fields.find(f => !f.hidden && !f.value && !f.readonly);
+    if (first) el.elements[first.name].focus();
+    el.addEventListener('submit', async e => {
+      e.preventDefault();
+      const values = Object.fromEntries(new FormData(el));
+      const b = el.querySelector('button');
+      b.disabled = true; show('');
+      try { show(await submit(values, {el, show})); } catch (err) { show(String(err.message || err)); }
+      b.disabled = false;
+    });
+    return el;
+  }
+
+  function after(r) {
+    if (r.body['needs-2fa-setup']) return twoFactorSetup();
+    go(next);
+  }
+
+  function ssoButtons() {
+    const sso = (config['sign-in'] || {}).sso || [];
+    if (!sso.length) return '';
+    return `<p class="or">or</p>` + sso.map(p =>
+      `<a class="sso" href="${esc(p.url)}?next=${encodeURIComponent(next)}">Continue with ${esc(p.name)}</a>`).join('');
+  }
+
+  function signIn(message) {
+    const emailLink = config.email ? `<a href="?forgot=1&next=${encodeURIComponent(next)}">Forgot your password?</a>` : '';
+    form({
+      title: 'Sign in to Boards', intro: message ? esc(message) : '',
+      fields: [{name: 'email', label: 'Email', type: 'email', autocomplete: 'username'},
+               {name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password'},
+               {name: 'code', label: 'Two-factor code', inputmode: 'numeric', autocomplete: 'one-time-code', hidden: true}],
+      button: 'Sign in', extra: ssoButtons(), links: emailLink,
+      submit: async (v, {el}) => {
+        const r = await post('/auth/password', {email: v.email, password: v.password, code: v.code || undefined});
+        if (r.ok) return after(r);
+        if (r.body.error === 'totp-required') {
+          el.querySelector('[data-field=code]').hidden = false;
+          el.elements.code.focus();
+          return 'Enter the 6-digit code from your authenticator app.';
+        }
+        return r.body.message || 'Sign-in failed.';
+      }
+    });
+  }
+
+  function setup() {
+    form({
+      title: 'Welcome to Boards',
+      intro: 'Create the owner account for this server. You can invite everyone else afterwards.',
+      fields: [{name: 'name', label: 'Your name', autocomplete: 'name'},
+               {name: 'email', label: 'Email', type: 'email', autocomplete: 'username'},
+               {name: 'password', label: 'Password (8 characters or more)', type: 'password', autocomplete: 'new-password'},
+               {name: 'workspace-name', label: 'Workspace name (optional)'}],
+      button: 'Create the owner account',
+      submit: async v => {
+        const r = await post('/auth/setup', v);
+        if (r.ok) return after(r);
+        if (r.status === 403) { config['setup-needed'] = false; signIn(r.body.message); return; }
+        return r.body.message || 'Setup failed.';
+      }
+    });
+  }
+
+  async function invite(token) {
+    const r = await post('/auth/invitation', {token});
+    if (!r.ok) return signIn(r.body.message || 'This invitation is no longer valid.');
+    const info = r.body;
+    if (info['account-exists']) {
+      return form({
+        title: `Join ${info['workspace-name']}`, intro: `Sign in as ${esc(info.email)} to join.`,
+        fields: [{name: 'email', label: 'Email', type: 'email', value: info.email, readonly: true, autocomplete: 'username'},
+                 {name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password'},
+                 {name: 'code', label: 'Two-factor code', inputmode: 'numeric', autocomplete: 'one-time-code', hidden: true}],
+        button: 'Sign in and join', extra: ssoButtons(),
+        submit: async (v, {el}) => {
+          const s = await post('/auth/password', {email: v.email, password: v.password, code: v.code || undefined});
+          if (s.ok) return go('/invite/' + encodeURIComponent(token));
+          if (s.body.error === 'totp-required') { el.querySelector('[data-field=code]').hidden = false; return 'Enter the 6-digit code from your authenticator app.'; }
+          return s.body.message || 'Sign-in failed.';
+        }
+      });
+    }
+    form({
+      title: `Join ${info['workspace-name']}`, intro: `You were invited as ${esc(info.email)}. Choose your name and a password.`,
+      fields: [{name: 'email', label: 'Email', type: 'email', value: info.email, readonly: true, autocomplete: 'username'},
+               {name: 'name', label: 'Your name', autocomplete: 'name'},
+               {name: 'password', label: 'Password (8 characters or more)', type: 'password', autocomplete: 'new-password'}],
+      button: 'Join',
+      submit: async v => {
+        const s = await post('/auth/signup', {token, name: v.name, password: v.password});
+        if (!s.ok) return s.body.message || 'Sign-up failed.';
+        if (s.body['needs-2fa-setup']) return twoFactorSetup();
+        go(s.body['workspace-id'] ? '/?workspace=' + s.body['workspace-id'] : next);
+      }
+    });
+  }
+
+  function reset(token) {
+    form({
+      title: 'Choose a new password', fields: [{name: 'password', label: 'New password (8 characters or more)', type: 'password', autocomplete: 'new-password'}],
+      button: 'Save and sign in',
+      submit: async v => {
+        const r = await post('/auth/reset', {token, password: v.password});
+        return r.ok ? after(r) : (r.body.message || 'That reset link no longer works.');
+      }
+    });
+  }
+
+  function forgot() {
+    form({
+      title: 'Forgot your password?', intro: 'We\'ll email you a link to choose a new one.',
+      fields: [{name: 'email', label: 'Email', type: 'email', autocomplete: 'username'}],
+      button: 'Email me a link', links: `<a href="?next=${encodeURIComponent(next)}">Back to sign in</a>`,
+      submit: async (v, {el}) => {
+        const r = await post('/auth/forgot', {email: v.email});
+        if (!r.ok) return r.body.message || 'Something went wrong.';
+        el.insertAdjacentHTML('afterend', `<p class="ok">${esc(r.body.message || 'If there\'s an account for that address, a link is on its way.')}</p>`);
+      }
+    });
+  }
+
+  async function twoFactorSetup() {
+    const r = await api('account.setup-totp');
+    if (!r.ok) {
+      if (r.status === 401) return signIn('Sign in first.');
+      return signIn(r.body.message);
+    }
+    form({
+      title: 'Set up two-factor sign-in',
+      intro: 'Your workspace asks for a second step when you sign in. Add this key to an authenticator app '
+        + `(or <a href="${esc(r.body['otpauth-url'])}">open it in one</a>), then enter the code it shows.`,
+      extra: '', fields: [{name: 'code', label: 'Code from the app', inputmode: 'numeric', autocomplete: 'one-time-code'}],
+      button: 'Turn on and continue',
+      submit: async v => {
+        const s = await api('account.enable-totp', {code: v.code});
+        return s.ok ? go(next) : (s.body.message || 'That code isn\'t right.');
+      }
+    });
+    app.querySelector('form').insertAdjacentHTML('afterbegin', `<label>Key</label><code data-totp-secret>${esc(r.body.secret.replace(/(.{4})/g, '$1 ').trim())}</code>`);
+  }
+
+  (async () => {
+    config = await (await fetch('/app-config')).json().catch(() => ({}));
+    if (config.auth && config.auth !== 'builtin') return go('/auth/login?next=' + encodeURIComponent(next));
+    if (q.get('setup-2fa')) return twoFactorSetup();
+    if (config['setup-needed']) return setup();
+    if (q.get('invite')) return invite(q.get('invite'));
+    if (q.get('reset')) return reset(q.get('reset'));
+    if (q.get('forgot')) return forgot();
+    signIn(q.get('error'));
+  })();
+})();
+</script>
+</body>
+</html>
