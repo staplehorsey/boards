@@ -61,8 +61,8 @@
 (defn- section-content
   "Original: HRi."
   [{:keys [section]}]
-  ;; TODO(port): the empty-state image (Jqi via :color-mode.images/src) and
-  ;; the multiselect banner offset (lQi).
+  ;; TODO(port): the multiselect banner offset (lQi). The empty-state image
+  ;; (Jqi) comes from folder.views.grid/folder-items.
   [:div {:class (css :display :flex :flex-direction :column :height "100%" :width "100%")}
    [header {:section section}]
    [:div {:class (css :flex 1 :position :relative)}

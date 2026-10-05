@@ -1,0 +1,42 @@
+(ns folder.views.titlebar
+  "The titlebar of a folder page: its breadcrumbs, icon, name and actions.
+  Original: xyi/vyi/wyi/hyi (main.js:359219-359400, 511741)."
+  (:require [file.titlebar.views :as file-titlebar]
+            [items.trash.state]
+            [items.views.titlebar :as titlebar]
+            [uni.core :refer [css]]
+            [uni.flow :refer [<sub]]))
+
+(defn- left-side
+  "Original: vyi. The template library folder (:library.state/library-folder-id?)
+  isn't in the local library, so every folder shows its breadcrumbs."
+  [item]
+  [:div {:class (css :display :flex :align-items :center :flex 1 :min-width 0)}
+   [:f> titlebar/breadcrumbs {:item item}]
+   [titlebar/item-icon {:item item}]
+   [:div {:class (css :display :flex :align-items :center :flex 1 :min-width 0 :width 0)}
+    [titlebar/title {:item item :shrink? true}]
+    ;; Original: hyi (only for items the user may change). Leaving pinlists
+    ;; and authed editor workspaces don't apply locally.
+    (when (and (= :readwrite (:access item))
+               (not (<sub :items.trash.state/item-or-parent-removed? (:item-id item))))
+      [titlebar/more {:item item}])
+    ;; TODO(port): the favorites star (xgi), shown with a favorites pinlist.
+    ]])
+
+(defn- right-side
+  "Original: wyi. Templates (ugi), backlinks (Fhj), plan limits (Jgi), the
+  agent (rdi) and the visitor log in buttons (hte) don't apply locally, and
+  sharing (ogi) shows nothing for folders."
+  [item]
+  [:div {:class (css :display :flex :align-items :center :flex-shrink 0)}
+   [titlebar/item-type-actions* {:item item}]
+   [file-titlebar/search-button]])
+
+(defmethod titlebar/titlebar* :folder [{:keys [item]}]
+  ;; Original: xyi. Tabbed folders draw their own bar
+  ;; (:folder.state.tabbed-layout/display-folder-as-tabbed?), not ported.
+  ;; TODO(port): the multiselect banner (fyi).
+  [titlebar/bar {}
+   [left-side item]
+   [right-side item]])

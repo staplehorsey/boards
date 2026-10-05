@@ -127,7 +127,7 @@
   "Whether an ancestor gets a breadcrumb. Original: YBg."
   [item]
   ;; TODO(port): pinlists (BOb) and tG ancestors.
-  (contains? #{:section :task :file :trash} (:item-type item)))
+  (contains? #{:section :folder :task :file :trash} (:item-type item)))
 
 (defn- all-caps? [item] (= :section (:item-type item)))
 

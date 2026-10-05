@@ -5,6 +5,8 @@
 
 (def mac? (boolean (re-find #"Mac|iPhone|iPad" (.-platform js/navigator))))
 
+(declare parse)
+
 (defn- key-label [k]
   (case k
     "defmod" (if mac? "⌘" "Ctrl")
@@ -12,6 +14,11 @@
     "alt" (if mac? "⌥" "Alt")
     "ctrl" (if mac? "⌃" "Ctrl")
     (str/upper-case k)))
+
+(defn key-labels
+  "The labels of a shortcut's keys, in order. Original: $W.CNc."
+  [s]
+  (map key-label (apply concat (parse s))))
 
 (defn parse
   "Shortcut string -> sequence of key groups; `a b` is a sequence, `x||y` alternatives."

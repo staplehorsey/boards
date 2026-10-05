@@ -2,7 +2,8 @@
   "Rows in the navbar tree: section headers, items (boards, folders…) with
   their nested children, and link rows such as Trash.
   Original: navbar.views.items (main.js:247323-247950, 463622-464025)."
-  (:require [items.new.state]
+  (:require [clojure.string]
+            [items.new.state]
             [app.context-menu.state]
             [app.pane.layout.state]
             [common.button :as button]
@@ -37,9 +38,16 @@
   {:base "var(--us-fg-base-3a2db074)" :base-elevated "var(--us-fg-base-elevated-88b39708)"
    :subtler "var(--us-fg-subtler-5522f09d)" :subtler-elevated "var(--us-fg-subtler-elevated-3c229205)"})
 
-(defn- title-color [item elevated?]
-  (let [dimmed? (get-in item [:data :removed])]
+(defn- title-color
+  "Untitled items are dimmed. Original: nCe."
+  [item elevated?]
+  (let [dimmed? (clojure.string/blank? (model/item-label item))]
     (title-colors (cond (and dimmed? elevated?) :subtler-elevated dimmed? :subtler elevated? :base-elevated :else :base))))
+
+(defn- display-label
+  "The label, or \"untitled\". Original: $W.jo."
+  [item]
+  (let [label (model/item-label item)] (if (clojure.string/blank? label) "untitled" label)))
 
 ;; ---------------------------------------------------------------------------
 ;; Drag-and-drop wrapper (original CCe)
@@ -147,19 +155,52 @@
 ;; Item rows (original LTe and item-content*)
 
 (defmulti item-content* "The icon and title of an item row, by item type." (comp :item-type :item))
-(defmethod item-content* :default [_] nil)
 
-(defn- item-title [item]
+(defn- item-title
+  "Original: qTe (pTe)."
+  [item]
   [:div {:class (css :flex 1 :line-height 1 :padding-top "8px" :padding-right "6px" :padding-bottom "8px"
                      :color (v :fg-base-elevated) :overflow :hidden :white-space :nowrap :text-overflow :ellipsis)
          :style {:color (title-color item (elevated/elevated?))}}
-   (model/item-label item)])
+   (display-label item)])
 
-(defmethod item-content* :file [{:keys [item rename-context]}]
-  ;; TODO(port): team home files show "Home"; renaming shows an inline input (mTe).
+(defn- rename-input
+  "Renames the item as it is typed; blur, Enter or Escape end it, and an
+  emptied name goes back to the original. Original: mTe."
+  [item]
+  (r/with-let [original (model/item-label item)
+               placeholder (display-label item)
+               ref (fn [el] (when el (.focus el) (if (.-select el) (.select el) (js/setTimeout #(js/document.execCommand "selectAll")))))]
+    [:input {:placeholder placeholder
+             :ref ref
+             :on-blur (fn []
+                        (when (empty? (model/item-label @(flow/subscribe :items.state/item (:item-id item))))
+                          (flow/dispatch-sync :items.state.rename/rename-item (:item-id item) original :quiet))
+                        (flow/dispatch :items.state.rename/finish-rename-item))
+             :type :text
+             :class (cx (css :appearance :none :background-color "#0000" :background-image :none :outline-style :none
+                             "us-ce76ce58")
+                        [(css "&:focus" {:outline-style :none})]
+                        (css :font-size :inherit :font-weight 500 :height "24px" :margin-block "5px" :border-style :none
+                             :color (v :fg-base-elevated) :outline-style :none :flex-grow 1)
+                        [(css "&::placeholder" {:opacity 1})
+                         (css "&::placeholder" {:color (v :fg-input-placeholder-elevated)})])
+             :spell-check false
+             :default-value original
+             :on-change (fn [e] (flow/dispatch-sync :items.state.rename/rename-item (:item-id item) (.. e -target -value) :quiet))
+             :on-key-down (fn [^js e]
+                            (.stopPropagation e)
+                            (when (and (not (.-isComposing e)) (#{"Escape" "Enter"} (.-key e)))
+                              (.blur (.-target e))))}]))
+
+;; Team home files show "Home" (main.js:512448); the local library has no
+;; team homes, so files use the default.
+(defmethod item-content* :default [{:keys [item rename-context]}]
   [:<>
    [meta/item-icon item {:class (css :display :flex :flex-shrink 0 :margin-right "8px")}]
-   [:f> item-title item]])
+   (if (flow/<sub :items.state.rename/renaming-item? (:item-id item) rename-context)
+     [rename-input item]
+     [:f> item-title item])])
 
 (defn- item-content [props] (item-content* props))
 
@@ -178,9 +219,17 @@
         [:div {:class (css :display :flex :flex-direction :column :margin-left "16px")}
          [child-rows (:item-id item) opts]]))))
 
-(defn- item-expander [item]
+(defn- no-children?
+  "Loaded with no children in the tree. Original: :items.state.tree.sync/no-children? (Psc)."
+  [item-id]
+  (and (flow/<sub :items.state/children-loaded? item-id)
+       (zero? (flow/<sub :items.state.tree/child-ids-count item-id))))
+
+(defn- item-expander
+  "Original: ITe (empty unless expandable?, $kn)."
+  [item]
   (let [expanded? (flow/<sub :navbar.state/item-expanded? item)]
-    [expander {:expanded? expanded? :empty? (not (tree/can-parent? item))
+    [expander {:expanded? expanded? :empty? (or (not (tree/can-parent? item)) (no-children? (:item-id item)))
                :on-click (fn [e]
                            (flow/dispatch :navbar.state/set-item-expanded item (not expanded?))
                            (.preventDefault e) (.stopPropagation e))}]))
