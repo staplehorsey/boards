@@ -182,7 +182,6 @@
              :type :text
              :class (cx (css :appearance :none :background-color "#0000" :background-image :none :outline-style :none
                              "us-ce76ce58")
-                        [(css "&:focus" {:outline-style :none})]
                         (css :font-size :inherit :font-weight 500 :height "24px" :margin-block "5px" :border-style :none
                              :color (v :fg-base-elevated) :outline-style :none :flex-grow 1)
                         [(css "&::placeholder" {:opacity 1})
@@ -236,6 +235,13 @@
                            (flow/dispatch :navbar.state/set-item-expanded item (not expanded?))
                            (.preventDefault e) (.stopPropagation e))}]))
 
+(defn- rename-outline
+  "The focus ring around a row being renamed. Original: vTe."
+  []
+  [:div {:class (css :position :absolute :top 0 :left 0 :width "100%" :height "32px" :z-index 1
+                     :border-color (v :border-focus) :border-width "2px" :border-style :solid :border-radius "4px"
+                     :pointer-events :none)}])
+
 (defn- item-row* [{:keys [could-accept-drop? selected? in-favorites? dnd-context rename-context scrollbar-visible? item
                           on-drop draggable? can-accept-drop-f policy on-click dnd-context-only? route]}]
   (let [menu-uuid (react/use-memo random-uuid #js [])
@@ -279,8 +285,7 @@
         (when can-parent? [item-expander item])
         [item-content {:item item :rename-context rename-context :selected? selected?}]]
        (when show-create? [create-in-item item scrollbar-visible?])
-       ;; TODO(port): vTe (rename overlay).
-       ]
+       (when renaming? [rename-outline])]
       (when can-parent? [item-children item {:policy policy :scrollbar-visible? scrollbar-visible? :rename-context rename-context}])]]))
 
 (defn item-row [props] [:f> item-row* props])
