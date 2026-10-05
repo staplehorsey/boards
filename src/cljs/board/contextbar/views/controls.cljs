@@ -53,6 +53,28 @@
       (reset! listeners (cond-> [["click" on-click]] hide-on-escape? (conj ["keydown" on-key])))
       (js/setTimeout #(doseq [[type f] @listeners] (js/document.addEventListener type f true))))))
 
+(defn show-popup!
+  "Opens `open-` until a click outside the element `id` (a click on the
+  toggle itself also closes it) or Escape. Original: kQ."
+  [^js e open- id & _opts]
+  (when-not @open-
+    (let [toggle (some-> e .-currentTarget)
+          listeners (atom nil)
+          close! (fn []
+                   (reset! open- false)
+                   (doseq [[type f] @listeners] (js/document.removeEventListener type f true)))
+          on-click (fn [^js ev]
+                     (let [target (.-target ev)]
+                       (cond
+                         (and toggle (.contains toggle target)) (do (.stopPropagation ev) (close!))
+                         (some-> (js/document.getElementById id) (.contains target)) nil
+                         :else (close!))))
+          on-key (fn [^js ev] (when (= "Escape" (.-key ev)) (.preventDefault ev) (.stopPropagation ev) (close!)))]
+      (reset! open- true)
+      (add-watch open- ::popup (fn [_ _ _ open?] (when-not open? (remove-watch open- ::popup) (close!))))
+      (reset! listeners [["click" on-click] ["keydown" on-key]])
+      (js/setTimeout #(doseq [[type f] @listeners] (js/document.addEventListener type f true))))))
+
 (defn keys-label
   "Keyboard keys as chips. Original: $W.QP (elevated)."
   [ks & {:keys [class]}]

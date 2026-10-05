@@ -9,12 +9,18 @@
             [common.icon :refer [icon]]
             [common.shortcut :as shortcut]
             [common.tooltip :refer [tooltip]]
+            [file.state.move]
             [folder.multiselect.state :as multiselect]
+            [items.state]
+            [items.state.access]
+            [items.state.copy-move]
             [items.trash.state.multiselect]
+            [items.views.copy-move :as copy-move]
             [reagent.core :as r]
             [red.react :as react]
             [uni.core :refer [css cx]]
-            [uni.flow :as flow :refer [<sub]]))
+            [uni.flow :as flow :refer [<sub]]
+            [workspace.state.get]))
 
 ;; {pane-id top}: where the banner sits below the top of each pane.
 ;; Original: tqi.
@@ -72,13 +78,59 @@
                   :tooltip-args {:shortcut [(if shortcut/mac? "⌫" "Delete")] :alignment :bottom :distance 10}
                   :on-click #(flow/dispatch ::multiselect/delete-selected-items parent-id pane-id)}])
 
+(defn- picker
+  "The destination picker for the selected items. Original: Vxi."
+  [{:keys [parent-id action pane-id] :as props}]
+  (let [parent (<sub :items.state/item parent-id)]
+    [copy-move/picker (assoc props
+                             :class (css :top "65px" :left "50%")
+                             :style {:transform (str "translateX(-" 153 "px)")}
+                             :title (case action :copy "Copy to" :move "Move to")
+                             :show-on-top (when (= action :copy) parent)
+                             :action-f (fn [target workspace]
+                                         (flow/dispatch (case action
+                                                          :copy ::multiselect/copy-multiselected-items
+                                                          :move :file.state.move/move-multiselected-files)
+                                                        workspace (:item-id target) pane-id))
+                             :excluded-ancestor-ids (set (<sub ::multiselect/selected-item-ids pane-id)))]))
+
+(defn- picker-button
+  "Original: Wxi. (Its command, CV, needs the command palette, not ported.)"
+  [{:keys [title icon disabled? open-] :as props}]
+  [:div {:class (css :position :relative)}
+   [banner-button {:icon-name icon :title title :disabled? disabled?
+                   :on-click #(controls/show-popup! % open- items.state.copy-move/picker-id :hide-on-escape? true)}]
+   (when @open- [picker props])])
+
+(defn- move-button
+  "Original: $xi."
+  [parent-id pane-id]
+  (r/with-let [open- (r/atom false)]
+    (let [workspaces (seq (<sub :workspace.state.get/authed-editor-workspaces))
+          disabled? (not (and (or (<sub ::multiselect/selected-items-readwrite? pane-id)
+                                  (<sub :items.state.access/can-move-from? parent-id))
+                              workspaces))]
+      [picker-button {:exclude-parent-ids (<sub ::multiselect/selected-item-ids pane-id) :open- open-
+                      :exclude-library? (<sub ::multiselect/folder-selected? parent-id pane-id)
+                      :icon :move-to-20 :title "Move" :parent-id parent-id :action :move :pane-id pane-id
+                      :disabled? disabled?}])))
+
+(defn- copy-button
+  "Original: Yxi."
+  [parent-id pane-id]
+  (r/with-let [open- (r/atom false)]
+    [picker-button {:exclude-parent-ids (<sub ::multiselect/selected-item-ids pane-id) :open- open-
+                    :exclude-library? (<sub ::multiselect/folder-selected? parent-id pane-id)
+                    :icon :copy-20 :title "Copy" :parent-id parent-id :action :copy :pane-id pane-id
+                    :disabled? (not (seq (<sub :workspace.state.get/authed-editor-workspaces)))}]))
+
 (defn- actions
   "Original: cyi (multiselect-actions* :default)."
   [parent-id pane-id]
   [:div {:class (css :display :flex :align-items :center)}
    [select-all-button parent-id pane-id]
-   ;; TODO(port): Move and Copy ($xi, Yxi) open the destination picker
-   ;; (items.views.copy-move), not ported yet.
+   [move-button parent-id pane-id]
+   [copy-button parent-id pane-id]
    [delete-button parent-id pane-id]])
 
 (defn- confirm-popover

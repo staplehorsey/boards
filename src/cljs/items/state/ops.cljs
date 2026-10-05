@@ -10,6 +10,7 @@
             [items.url]
             [red.hooks :as hooks]
             [red.router]
+            [uni.core.vindex :as vindex]
             [uni.flow :as flow]))
 
 (defn update-item
@@ -116,3 +117,70 @@
     db))
 
 (flow/reg-event ::delete-permanently delete-permanently)
+
+(defn- move-user-item
+  "Moves the user's data for the item to its new parent. Original: bnc."
+  [db {:keys [parent-id item-id new-parent-id]}]
+  (let [old (get-in db [:user-items parent-id :woc :items item-id])]
+    (if old
+      (-> db
+          (assoc-in [:user-items new-parent-id :woc :items item-id] (assoc old :parent-id new-parent-id))
+          (update-in [:user-items parent-id :woc :items] dissoc item-id))
+      db)))
+
+(defn- with-new-order
+  "`item`'s order key among its new siblings: after `after-item-id`, before
+  `before-item-id`, or the parent's default place. Original:
+  update-item-order (L9b) :default, s9b."
+  [db item parent after-item-id before-item-id]
+  (let [index (flow/sub db :items.state.tree/children-index (:parent-id item))
+        key-of #(vindex/key-of index %)]
+    (cond
+      (and after-item-id (key-of after-item-id)) (tree/with-order item (vindex/key-after-key index (key-of after-item-id)))
+      (and before-item-id (key-of before-item-id)) (tree/with-order item (vindex/key-before-key index (key-of before-item-id)))
+      :else (items.tree/with-default-order item parent db))))
+
+(defn- reorder-item
+  "Moves `item` among its siblings. Original: ksc."
+  [db item after-item-id before-item-id]
+  (let [parent (items/get-item db (:parent-id item))
+        item (with-new-order db item parent after-item-id before-item-id)]
+    (-> (items/upsert-item-and-sync db item)
+        (items.tree/index-item item parent))))
+
+(defn move-item
+  "Moves `item` into `parent-id` (or, within its parent, next to
+  :after-item-id or :before-item-id). Original: CS. The confirmation for
+  moving shared items (vsc) and moves across workspaces (msc) don't apply
+  locally."
+  ([db item parent-id] (move-item db item parent-id nil))
+  ([db item parent-id {:keys [after-item-id before-item-id skip-order? item-data-updates]}]
+   (let [item (some->> (:item-id item) (items/get-item db))
+         item-id (:item-id item)
+         parent (items/get-item db parent-id)]
+     (cond
+       (nil? item) db
+       (or (not (flow/sub db :items.state.access/can-move? item-id))
+           (= item-id parent-id)
+           (items.tree/ancestor? db item-id parent))
+       db
+       (not (and parent (tree/can-parent? parent)))
+       (do (js/console.warn "Invalid parent for item. Ignoring move" (str item-id) (:item-type item)) db)
+       (= (:parent-id item) parent-id)
+       (if (or after-item-id before-item-id) (reorder-item db item after-item-id before-item-id) db)
+       :else
+       (let [old-parent-id (:parent-id item)
+             moved (cond-> (assoc item :parent-id parent-id)
+                     item-data-updates (update :data merge item-data-updates))
+             moved (if skip-order? moved (with-new-order db moved parent after-item-id before-item-id))]
+         (-> db
+             (update-in [:items old-parent-id :woc :items] dissoc item-id)
+             (cond-> (get-in db (items.tree/index-path old-parent-id))
+               (update-in (items.tree/index-path old-parent-id) vindex/dissoc-id item-id))
+             (move-user-item {:parent-id old-parent-id :item-id item-id :new-parent-id parent-id})
+             (items/upsert-item-and-sync moved)
+             (items.tree/index-item moved parent)
+             (hooks/apply-hooks ::move-item-hook {:new-parent-id parent-id :old-parent-id old-parent-id
+                                                  :item-id item-id})))))))
+
+(flow/reg-event ::move-item move-item)

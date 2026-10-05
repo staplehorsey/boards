@@ -5,6 +5,7 @@
             [app.pane.state :as pane]
             [items.state :as items]
             [items.state.ops :as ops]
+            [items.state.ops.copy :as copy]
             [items.state.tree]
             [uni.flow :as flow]))
 
@@ -133,3 +134,17 @@
     db))
 
 (flow/reg-event ::delete-selected-items delete-selected-items)
+
+(defn copy-multiselected-items
+  "Copies the selected items into `parent-id`. Original: nAe."
+  [db _workspace parent-id pane-id]
+  (if-let [ids (seq (flow/sub db ::selected-item-ids pane-id))]
+    (clear-selection (reduce (fn [db id]
+                               (if-let [item (items/get-item db id)]
+                                 (copy/copy-item db item parent-id)
+                                 db))
+                             db ids)
+                     pane-id)
+    db))
+
+(flow/reg-event ::copy-multiselected-items copy-multiselected-items)

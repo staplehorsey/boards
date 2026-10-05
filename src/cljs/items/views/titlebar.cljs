@@ -452,8 +452,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Item actions menu
 
-(declare show-popup!)
-
 (defn- more-button
   "Original: R3h."
   [{:keys [item hover- open- info-open? ref]}]
@@ -469,7 +467,7 @@
                 :data-wc "titlebar-overflow"
                 :ref ref
                 :aria-expanded @open-
-                :on-click (fn [e] (show-popup! e open- actions-menu/actions-menu-id))}
+                :on-click (fn [e] (controls/show-popup! e open- actions-menu/actions-menu-id))}
        [:span {:class (cx (if active?
                             (css :background-color (v :bg-button-tertiary-hover))
                             (css :background-color (v :bg-titlebar)))
@@ -481,35 +479,13 @@
                           (css :padding "1px"))}
         [icon {:icon :chevron-down-12 :width 12 :height 12}]]]]]))
 
-(defn- show-popup!
-  "Opens `open-` until a click outside the element `id` (a click on the
-  toggle itself also closes it) or Escape. Original: kQ."
-  [^js e open- id]
-  (when-not @open-
-    (let [toggle (some-> e .-currentTarget)
-          listeners (atom nil)
-          close! (fn []
-                   (reset! open- false)
-                   (doseq [[type f] @listeners] (js/document.removeEventListener type f true)))
-          on-click (fn [^js ev]
-                     (let [target (.-target ev)]
-                       (cond
-                         (and toggle (.contains toggle target)) (do (.stopPropagation ev) (close!))
-                         (some-> (js/document.getElementById id) (.contains target)) nil
-                         :else (close!))))
-          on-key (fn [^js ev] (when (= "Escape" (.-key ev)) (.preventDefault ev) (.stopPropagation ev) (close!)))]
-      (reset! open- true)
-      (add-watch open- ::popup (fn [_ _ _ open?] (when-not open? (remove-watch open- ::popup) (close!))))
-      (reset! listeners [["click" on-click] ["keydown" on-key]])
-      (js/setTimeout #(doseq [[type f] @listeners] (js/document.addEventListener type f true))))))
-
 (defn- toggle-info!
   "Original: C3h."
   [e info-open- open-]
   (reset! open- false)
   (if @info-open-
     (reset! info-open- false)
-    (show-popup! e info-open- actions-menu/info-id)))
+    (controls/show-popup! e info-open- actions-menu/info-id)))
 
 (defn- more-menu
   "Original: U3h."

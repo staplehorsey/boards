@@ -16,8 +16,10 @@
             [items.state]
             [items.state.access]
             [items.state.ops]
+            [items.state.ops.copy]
             [items.sync.state]
             [items.url]
+            [items.views.copy-move :as copy-move]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -70,6 +72,24 @@
                             (flow/dispatch-sync :items.state.ops/remove-item
                                                 @(flow/subscribe :items.state/item (:item-id item))))}]))
 
+(defn- move-to
+  "Opens the destination picker (items.views.copy-move). Original: q5h."
+  [{:keys [item push-menu]}]
+  (when (<sub :items.state.access/can-move? (:item-id item))
+    [menu-item {:title "Move to..." :icon :move-to-20
+                :on-click (fn [^js e]
+                            (.stopPropagation e)
+                            (push-menu {:type :items.views.copy-move/overflow-move}))}]))
+
+(defn- copy-to
+  "Original: n5h."
+  [{:keys [item push-menu]}]
+  (when (<sub :items.state.access/can-copy? (:item-id item))
+    [menu-item {:title "Copy to..." :icon :copy-20
+                :on-click (fn [^js e]
+                            (.stopPropagation e)
+                            (push-menu {:type :items.views.copy-move/overflow-copy}))}]))
+
 (defmulti file-type-menu-content*
   "Extra actions for a file type (a board's color theme…). Original:
   file-type-menu-content* (Sfn)."
@@ -96,8 +116,8 @@
      (when-not (= :defaults (file/file-type item))
        [:<>
         [menu-separator]
-        ;; TODO(port): Move to… and Copy to… (q5h, n5h) open the destination
-        ;; picker (items.views.copy-move, l5h), not ported yet.
+        [move-to props]
+        [copy-to props]
         [menu-separator]
         [file-type-menu-content* props]
         [menu-separator]
@@ -112,7 +132,8 @@
    [copy-link item]
    [get-info props]
    [menu-separator]
-   ;; TODO(port): Move to… and Copy to… (q5h, n5h), as for files.
+   [move-to props]
+   [copy-to props]
    [menu-separator]
    [menu-separator]
    [delete-item item]])
@@ -127,6 +148,31 @@
                      :style style
                      :on-click close-menu}
    [item-type-menu-content* props]])
+
+;; ---------------------------------------------------------------------------
+;; The destination picker in the menu stack. Original: L3h
+;; :items.views.copy-move/overflow-copy and overflow-move (main.js:503818).
+
+(defn- overflow-picker
+  "Original: l5h."
+  [{:keys [item action] :as props}]
+  (let [parent (when (= action :copy) (<sub :items.state/parent-item item))]
+    [copy-move/picker (assoc props
+                   :action-f (fn [target]
+                               (when-let [item @(flow/subscribe :items.state/item (:item-id item))]
+                                 (case action
+                                   :copy (flow/dispatch-sync :items.state.ops.copy/copy-item item (:item-id target)
+                                                             :select? true)
+                                   :move (flow/dispatch-sync :items.state.ops/move-item item (:item-id target)))))
+                   :exclude-parent-ids #{(:item-id item)}
+                   :excluded-ancestor-ids #{(:item-id item)}
+                   :show-on-top (when (copy-move/show-on-top? parent) parent))]))
+
+(defmethod menu* :items.views.copy-move/overflow-copy [{:keys [item close-menu style]}]
+  [overflow-picker {:item item :action :copy :title "Copy to" :style style :on-close close-menu}])
+
+(defmethod menu* :items.views.copy-move/overflow-move [{:keys [item close-menu style]}]
+  [overflow-picker {:item item :action :move :title "Move to" :style style :on-close close-menu}])
 
 (defn actions-menu
   "The menu stack, starting with the item's actions. Original: O3h."
