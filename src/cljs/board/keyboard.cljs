@@ -26,6 +26,7 @@
             [board.freehand.state]
             [board.icon.state]
             [board.mindmap.state]
+            [board.mindmap.state.move]
             [board.mindmap.views.interactions]
             [board.simple-note.state :as simple-note]
             [board.clipboard.state]

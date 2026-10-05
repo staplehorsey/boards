@@ -50,7 +50,7 @@
   [o]
   (boolean (or (get-in o [:data :style :collapsed?]) (get-in o [:data :inherited-style :collapsed?]))))
 
-(defn- next-color
+(defn next-color
   "Original: d5f."
   [siblings]
   (let [used (frequencies (map #(get-in % [:data :inherited-style :color]) siblings))]

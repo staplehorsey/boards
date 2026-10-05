@@ -80,15 +80,22 @@
     (if (empty? objects)
       db
       (let [bounds (rect/bounding-rect (map model/snapping-rect (vals top)))
-            start-pos (or start-pos (select-keys bounds [:x :y]))]
-        (moving/set-fast-move db {:file-id file-id
-                            :all-ids (set (keys objects))
-                            :selected-ids (set (keys top))
-                            :start-objects objects
-                            :start-bounds bounds
-                            :start-pos start-pos
-                            :pos-offset {:x (- (:x bounds) (:x start-pos)) :y (- (:y bounds) (:y start-pos))}
-                            :delta {:x 0 :y 0}})))))
+            with-pointer? (some? start-pos)
+            start-pos (or start-pos (select-keys bounds [:x :y]))
+            ;; Each moving object's type may keep its own state in the move
+            ;; (OXc, through QXc).
+            [m db] (moving/apply-to-moving {:file-id file-id
+                                            :all-ids (set (keys objects))
+                                            :selected-ids (set (keys top))
+                                            :direct-ids (set (keys top))
+                                            :with-pointer? with-pointer?
+                                            :start-objects objects
+                                            :start-bounds bounds
+                                            :start-pos start-pos
+                                            :pos-offset {:x (- (:x bounds) (:x start-pos)) :y (- (:y bounds) (:y start-pos))}
+                                            :delta {:x 0 :y 0}}
+                                           db moving/on-movement-started)]
+        (moving/set-fast-move db m)))))
 
 (flow/reg-event ::will-move-objects will-move-objects)
 
@@ -113,8 +120,11 @@
     (reduce (fn [db c] (save db (connector/reroute c lookup theme)))
             db (attached-connectors db file-id ids))))
 
-(defn- place [db {:keys [file-id start-objects all-ids]} delta]
-  (-> (reduce-kv (fn [db _ o] (transient/upsert db (model/translate-object o delta)))
+(defn- place
+  "Draws the moving objects moved, each by its type's delta (rYc)."
+  [db {:keys [file-id start-objects all-ids] :as m}]
+  (-> (reduce-kv (fn [db _ o]
+                   (transient/upsert db (moving/moving-object o m)))
                  db start-objects)
       (reroute-connectors file-id all-ids transient/upsert)))
 
@@ -131,25 +141,49 @@
                     :x (assoc snapped :x (:x moved))
                     :y (assoc snapped :y (:y moved))
                     snapped)
-          delta {:x (- (:x snapped) (:x start-bounds)) :y (- (:y snapped) (:y start-bounds))}]
-      (-> (place db m delta)
-          (moving/set-fast-move (assoc m :delta delta))))
+          delta {:x (- (:x snapped) (:x start-bounds)) :y (- (:y snapped) (:y start-bounds))}
+          [m db] (moving/apply-to-moving (assoc m :delta delta) db moving/on-movement-updated)]
+      (-> (place db m)
+          (moving/set-fast-move m)))
     db))
 
 (flow/reg-event ::move-moving-objects move-moving-objects)
 
+(defmulti move-object
+  "Saves moving `object` (as it started) moved by `delta` at the end of
+  move `m`. Original: move-object (E4c, C4c)."
+  (fn [_db object _delta _m] (get-in object [:data :object-type])))
+
+(defmethod move-object :default [db object delta _m]
+  (upd/update-object db (model/translate-object object delta)))
+
+(defmulti did-move-object
+  "What a moved object's type does once the move is saved, with the move
+  `m`. Original: did-move-object (QQm)."
+  (fn [_db object _m] (get-in object [:data :object-type])))
+
+(defmethod did-move-object :default [db _ _] db)
+
+(defn- did-move-objects [db {:keys [file-id direct-ids] :as m}]
+  (reduce (fn [db id]
+            (if-let [o (get-in db [:items file-id :woc :items id])]
+              (did-move-object db o m)
+              db))
+          db direct-ids))
+
 (defn finish-move-objects
-  "Saves the moved objects.
-  TODO(port): re-render per type (TJ) and broadcasting."
+  "Saves the moved objects, each as its type moves it (E4c), then lets the
+  directly moved ones' types act on it (QQm).
+  TODO(port): broadcasting."
   [db vk & _]
-  (if-let [{:keys [file-id start-objects delta all-ids]} (moving db)]
+  (if-let [{:keys [file-id start-objects delta all-ids] :as m} (moving db)]
     (let [db (moving/clear-fast-move db)]
       (if (= delta {:x 0 :y 0})
         db
         (-> (reduce-kv (fn [db _ o]
-                         (let [moved (model/translate-object o delta)]
-                           (-> (upd/update-object db moved)
-                               (hooks/apply-hooks ::on-object-moved-hook moved delta vk))))
+                         (let [db (move-object db o delta m)
+                               moved (get-in db [:items file-id :woc :items (:item-id o)])]
+                           (hooks/apply-hooks db ::on-object-moved-hook moved delta vk)))
                        db start-objects)
             (sync-parents file-id all-ids)
             (reroute-connectors file-id all-ids upd/update-object)
@@ -159,7 +193,8 @@
                        (reduce (fn [db id]
                                  (let [c (lookup id)]
                                    (if (connector? c) (upd/update-object db (connector/reroute c lookup theme)) db)))
-                               db (keys start-objects)))))))
+                               db (keys start-objects))))
+            (did-move-objects m))))
     db))
 
 (flow/reg-event ::finish-move-objects finish-move-objects)
@@ -191,7 +226,7 @@
   "Puts the objects back where they started."
   [db]
   (if-let [m (moving db)]
-    (-> (place db m {:x 0 :y 0}) moving/clear-fast-move)
+    (-> (place db (assoc m :delta {:x 0 :y 0})) moving/clear-fast-move)
     db))
 
 (flow/reg-event ::rollback rollback)

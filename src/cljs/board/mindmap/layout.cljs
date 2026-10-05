@@ -11,7 +11,7 @@
   Branches on a root's left side mirror those on its right.
   Vertical maps grow below the root and above it, mirrored.
   Lines from other nodes all leave the middle of the parent's edge (lnf).
-  TODO(port): dragging nodes."
+  Dragging nodes: board.mindmap.state.move."
   (:require [account.state.user]
             [board.object.render :as render]
             [board.object.state.upd :as upd]

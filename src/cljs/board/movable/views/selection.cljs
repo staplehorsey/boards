@@ -315,10 +315,11 @@
   "Original: eMg. A press and release adds a connected object (OLg); a drag
   past 5px draws a connector out of that side (aMg).
   While hovered it previews the connector and object it would add (NLg).
-  TODO(port): the branch icons when the object already has a connection
-  that way."
-  [_object _vk _dir]
-  (let [hover? (r/atom false)]
+  Its icon shows when the new object would branch off beside others there,
+  as planned when it appears (t1d's :branch)."
+  [object vk dir]
+  (let [hover? (r/atom false)
+        branch (:branch (quickadd/plan @flow/app-db vk object dir))]
     (fn [object vk dir]
       [:g {:on-mouse-out (fn [] nil)}
        (when @hover?
@@ -330,7 +331,11 @@
        [overlay-button {:viewport-key vk
                         :button-hover?- hover?
                         :center (edge-center (object-rect object) dir)
-                        :icon :quickadd-first-20
+                        :icon (let [flip? (<sub :board.quickadd.state/flip-quickadd-dir?)]
+                                (case branch
+                                  :left (if flip? :quickadd-branch-right-20 :quickadd-branch-left-20)
+                                  :right (if flip? :quickadd-branch-left-20 :quickadd-branch-right-20)
+                                  :quickadd-first-20))
                         :pos dir
                         :mini-pos dir
                         :data-wc (str "quickadd-connector-" (name dir))

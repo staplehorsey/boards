@@ -2,7 +2,8 @@
   "Which objects are moving: the state of a move, which
   board.object.state.move starts, updates and ends. Original:
   board.object.state.moving (main.js:213005-213100, 444841-444920)."
-  (:require [board.pointer.state.busy]
+  (:require [board.object.model.move :as move-model]
+            [board.pointer.state.busy]
             [uni.flow :as flow]))
 
 (defn fast-move
@@ -53,3 +54,41 @@
 (flow/reg-event ::unset-moving-object-ids unset-moving-object-ids)
 
 (flow/reg-multi-sub-input :board.pointer.state.busy/busy-operations ::moving [::moving-objects?])
+
+(defn- object-type [object] (get-in object [:data :object-type]))
+
+(defmulti on-movement-started
+  "Called for each moving object (as saved) when a move starts, with the
+  move `m`: [m db]. Original: on-movement-started (OXc)."
+  (fn [_m object _db] (object-type object)))
+(defmethod on-movement-started :default [m _ db] [m db])
+
+(defmulti on-movement-updated
+  "Called for each moving object (as saved) whenever the move's :delta
+  changes: [m db]. Original: on-movement-updated (TXc)."
+  (fn [_m object _db] (object-type object)))
+(defmethod on-movement-updated :default [m _ db] [m db])
+
+(defmulti object-delta
+  "How far moving `object` is drawn moved, nil to leave it where it was.
+  Original: get-object-delta (rYc, pYc)."
+  (fn [object _m] (object-type object)))
+(defmethod object-delta :default [_ m] (:delta m))
+
+(defmulti moving-object
+  "How moving `object` (as it started) draws during move `m`: moved by its
+  delta. Original: the moving sprites (get-object-delta rYc; a type may draw
+  something else instead, UOf)."
+  (fn [object _m] (object-type object)))
+(defmethod moving-object :default [object m]
+  (if-let [d (object-delta object m)] (move-model/translate-object object d) object))
+
+(defn apply-to-moving
+  "Runs `f` (one of the multimethods above) for each of the move's objects
+  as saved: [m db]. Original: MXc."
+  [m db f]
+  (reduce (fn [[m db] id]
+            (if-let [o (get-in db [:items (:file-id m) :woc :items id])]
+              (f m o db)
+              [m db]))
+          [m db] (:all-ids m)))
