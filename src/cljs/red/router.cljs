@@ -1,10 +1,9 @@
 (ns red.router
   "Routes as data, [route-name path-params query-params], and navigation.
 
-  TODO(port): the original builds a reitit router from the full route table
-  (main.js:453221, items/team/settings/… routes with path regexes) and matches
-  URLs back to routes on navigation. This port covers the item routes the
-  local app uses; replace with the reitit table when routing is ported."
+  The original builds a reitit router from the full route table (main.js:453221).
+  The local app has no teams, settings or account routes, so this table holds
+  the item routes it uses and `url->route` matches URLs back to them."
   (:require [clojure.string :as str]
             [uni.flow :as flow]))
 
@@ -22,6 +21,28 @@
     (str (str/replace template #":([\w-]+)" (fn [[_ k]] (js/encodeURIComponent (str (get params (keyword k))))))
          (when (seq query)
            (str "?" (str/join "&" (for [[k v] query] (str (js/encodeURIComponent (name k)) "=" (js/encodeURIComponent (str v))))))))))
+
+(defn url->route
+  "The route a URL path (with an optional query string) names, matched against
+  the templates in order of specificity; nil when none matches. The inverse of
+  `path`. Original: heb (main.js:186303 reads the matched route)."
+  [url]
+  (let [[p q] (str/split (or url "") #"\?" 2)
+        segments (vec (remove str/blank? (str/split p #"/")))
+        decode #(js/decodeURIComponent %)
+        query (when-not (str/blank? q)
+                (into {} (for [pair (str/split q #"&")
+                               :let [[k v] (str/split pair #"=" 2)]]
+                           [(keyword (decode k)) (decode (or v ""))])))
+        route (fn [name params] (cond-> [name params] query (conj query)))]
+    (case (count segments)
+      1 (condp = (first segments)
+          "new" (route :items.routes/->new-item {})
+          "recent" (route :items.routes/->recent {})
+          (route :items.routes/->item {:item-slug (decode (first segments))}))
+      2 (route :items.routes/->item-with-workspace-key
+               {:workspace-key (decode (first segments)) :item-slug (decode (second segments))})
+      nil)))
 
 (flow/reg-sub ::current-route ::current-route)
 

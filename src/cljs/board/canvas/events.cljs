@@ -22,6 +22,7 @@
             [clojure.string :as str]
             [geom.rect :as rect]
             [items.state.access]
+            [red.router :as router]
             [uni.flow :as flow]))
 
 (defn- object-type [object] (get-in object [:data :object-type]))
@@ -178,16 +179,26 @@
   (try (js/window.open url "_blank" "noopener,noreferrer")
        (catch :default e (js/console.warn "Cannot open URL" url e))))
 
+(defn- app-route
+  "The route of a link into this app (same origin), if the router has one.
+  Original: zeb."
+  [href]
+  (let [origin (.-origin js/location)]
+    (when (str/starts-with? href origin)
+      (router/url->route (subs href (count origin))))))
+
 (defmethod hitbox-mouse-up :a [hitbox _vk _object ^js e _pos]
   ;; A release on a link opens it (not on a right click), instead of
   ;; editing the text. Original: the :a gPf with HPf and Lr.
-  ;; TODO(port): links into the app itself navigate in place (zeb).
+  ;; Links into the app itself navigate in place; others open a tab (zeb).
   (let [href (get-in hitbox [:element :href])]
     (when (and (string? href) (not (str/blank? href)))
       (.preventDefault e)
       (.stopPropagation e)
       (when-not (= 2 (.-button e))
-        (open-url! href)))))
+        (if-let [route (app-route href)]
+          (flow/dispatch :red.router/go route)
+          (open-url! href))))))
 
 (defn toggle-checklist-item
   "Checks (or unchecks) checklist block `block-id` and the checklist blocks
