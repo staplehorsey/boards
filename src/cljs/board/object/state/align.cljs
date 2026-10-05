@@ -1,15 +1,23 @@
 (ns board.object.state.align
   "Aligning and distributing the selected objects. Original:
   board.object.state.align (I5, sHg, hHg, mHg, lHg; main.js:307053-307167).
-  TODO(port): the per-type alignment rects and allowed alignments (H5, tHg),
-  aligning a single object inside its parent, and the grid distribution
-  (oHg)."
+  TODO(port): the per-type alignment rects and allowed alignments (H5, tHg)
+  and aligning a single object inside its parent."
   (:require [board.object.state.move :as move]
             [board.selection.state :as selection]
             [board.undo.state :as undo]
             [uni.flow :as flow]))
 
 (def distributions #{:distribute-vert :distribute-horiz :distribute-grid})
+
+(defn distribute-grid?
+  "Whether the object takes part in the grid distribution: attachments, sticky
+  notes and tasks outside stacks. Original: distribute-grid? (vHg)."
+  [object]
+  (case (get-in object [:data :object-type])
+    (:attachment :simple-note) true
+    :task (not= :stack (get-in object [:data :group-type]))
+    false))
 
 (defn- bounds [rects]
   {:min-x (apply min (map :x rects)) :min-y (apply min (map :y rects))
@@ -39,15 +47,53 @@
                    [[] {:x min-x :y min-y}]
                    (sort-by k rects)))))
 
+(defn- overlap?
+  "Whether two rects overlap or touch. Original: nZa."
+  [a b]
+  (not (or (< (+ (:x a) (:width a)) (:x b)) (< (+ (:x b) (:width b)) (:x a))
+           (< (+ (:y a) (:height a)) (:y b)) (< (+ (:y b) (:height b)) (:y a)))))
+
+(defn- rows
+  "The rects in rows from the top: a row takes the rects that start no lower
+  than the top-most one's y plus the smallest height, ordered by x.
+  Original: nHg."
+  [rects]
+  (when (seq rects)
+    (let [limit (+ (apply min (map :y rects)) (apply min (map :height rects)))
+          row (sort-by :x (remove #(> (:y %) limit) rects))]
+      (cons row (rows (remove (set row) rects))))))
+
+(defn- distribute-grid
+  "Lays the rects out in a grid of cells 24 larger than the first row's
+  smallest rect, as many columns as fit the bounds' width, each in the first
+  cell it fits in without overlapping a placed one. Original: oHg."
+  [rects {:keys [min-x max-x min-y]}]
+  (let [rows (rows rects)
+        first-row (first rows)
+        w (+ 24 (apply min (map :width first-row)))
+        h (+ 24 (apply min (map :height first-row)))
+        columns (max 1 (js/Math.round (/ (- max-x min-x) w)))]
+    (first (reduce (fn [[out i placed] r]
+                     (let [[i cell] (loop [i i]
+                                      (let [cell (assoc r :x (+ min-x (* w (mod i columns)))
+                                                        :y (+ min-y (* h (js/Math.floor (/ i columns)))))]
+                                        (if (some #(overlap? cell %) placed) (recur (inc i)) [i cell])))]
+                       [(conj out cell) (inc i) (conj placed cell)]))
+                   [[] 0 []]
+                   (apply concat rows)))))
+
 (defn align-selected-objects
   "Aligns (or distributes) the selected objects within their bounds, moving
   each with its children and connectors. Original: I5."
   [db vk align]
-  (let [objects (flow/sub db ::selection/selected-objects vk)
+  (let [objects (cond->> (flow/sub db ::selection/selected-objects vk)
+                  (= :distribute-grid align) (filter distribute-grid?))
         rects (keep #(some-> (get-in % [:data :rect]) (assoc :id (:item-id %))) objects)]
-    (if (and (seq rects) (not= :distribute-grid align))
+    (if (seq rects)
       (let [b (bounds rects)
-            moved (if (distributions align) (distributed rects b align) (map #(aligned % b align) rects))
+            moved (cond (= :distribute-grid align) (distribute-grid rects b)
+                        (distributions align) (distributed rects b align)
+                        :else (map #(aligned % b align) rects))
             before (into {} (map (juxt :id identity) rects))
             deltas (into {} (for [r moved
                                   :let [o (before (:id r)) d {:x (- (:x r) (:x o)) :y (- (:y r) (:y o))}]

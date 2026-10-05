@@ -17,7 +17,7 @@
             [board.mindmap.state]
             [board.group.object.state]
             [board.group.state.upd]
-            [board.object.state.align]
+            [board.object.state.align :as align]
             [board.object.state.lock]
             [board.object.state.rotate]
             [board.input.state]
@@ -432,13 +432,16 @@
                 :shortcut [c/shift-key c/alt-key "H"] :disabled? disabled? :last? true}]])))
 
 ;; TODO(port): combining as a sequence diagram (hJg) and the per-type allowed
-;; alignments (tHg); the grid distribution needs vHg.
+;; alignments (tHg).
 (defn- arrange-buttons
   "Group, layout and the align rows for several objects. Original: lJg."
   [vk ids]
   (let [n (count ids)
+        grid-n (count (filter align/distribute-grid? (<sub :board.selection.state/selected-objects vk)))
         rows (keep (fn [row]
-                     (seq (filter #(and (not= :distribute-grid (:align %)) (if (:distribute? %) (<= 3 n) (<= 2 n))) row)))
+                     (seq (filter #(let [n (if (= :distribute-grid (:align %)) grid-n n)]
+                                     (if (:distribute? %) (<= 3 n) (<= 2 n)))
+                                  row)))
                    align-rows)]
     [:<>
      (when (<sub :board.group.state.upd/groupable-selected-objects vk)
