@@ -13,9 +13,9 @@ export default {
     await rest(page);
     await checkpoint('away');
     // Top of the first to the top of the second.
-    await drawWith(page, settle, 'Connector', [450, 304], [750, 334]);
+    await drawWith(page, settle, 'Connector', [450, 310], [750, 340]);
     // Bottom of the third to the bottom of the fourth.
-    await drawWith(page, settle, 'Connector', [505, 676], [950, 686]);
+    await drawWith(page, settle, 'Connector', [505, 670], [950, 686]);
     await rest(page);
     await checkpoint('same-side');
     // Right of the first down to the top of the third.
