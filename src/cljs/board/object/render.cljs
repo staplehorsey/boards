@@ -894,7 +894,7 @@
                 ctx))
 
 (defn- render-shape [object {:keys [theme]}]
-  ;; TODO(port): the hit-test outline paths (:outline-path) of most types.
+  ;; Only braces and cylinders have an :outline-path; the rest are hit by their path.
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :white)
         [fill-tok fill] (color-of theme :fill-outline color)
