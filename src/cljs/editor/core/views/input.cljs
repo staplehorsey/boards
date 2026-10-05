@@ -3,8 +3,7 @@
   deleting characters, words and selections, and splitting paragraphs, all
   keeping the marks of the text around them. Each edit saves the object
   (re-rendered) so the canvas shows it. Original: editor.core.views.input
-  (the slate-style input handling of the editor).
-  TODO(port): IME composition."
+  (the slate-style input handling of the editor)."
   (:refer-clojure :exclude [split-at])
   (:require [account.state.user]
             [clojure.string :as str]

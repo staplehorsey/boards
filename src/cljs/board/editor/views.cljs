@@ -180,6 +180,7 @@
   (let [rect-before (object-rect vk object-id)
         [anchor focus :as sel] (selection-now (.-current content-ref) pending-caret)
         input-type (.-inputType e)
+        composing? (or (.-isComposing e) (#{"insertCompositionText" "deleteCompositionText"} input-type))
         delete! (fn [direction unit]
                   (flow/dispatch-sync ::input/delete vk object-id anchor focus direction unit)
                   (caret-after! pending-caret)
@@ -190,8 +191,8 @@
                   (caret-after! pending-caret)
                   (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect (edited vk object-id)))
                   (remeasure! vk object-id rect-before))]
-    (.preventDefault e)
-    (when sel
+    (when-not composing? (.preventDefault e))
+    (when (and sel (not composing?))
       (case input-type
         "insertText" (insert! (.-data e))
         ;; Shift-enter: a soft return inside the block.
@@ -520,6 +521,7 @@
         mounted (react/use-ref false)
         interactive-ref (react/use-ref nil)
         [cursor set-cursor!] (react/use-state nil)
+        [ime-version set-ime-version!] (react/use-state 0)
         font-size (:font-size (text-style object))]
     (when-not (.-current mounted)
       ;; (Text objects and mind map nodes check after marking even then.)
@@ -594,9 +596,25 @@
     (react/use-effect
      (fn []
        (when-let [el (.-current content-ref)]
-         (let [h #(on-before-input vk (:item-id object) content-ref (.-current pending-caret) %)]
+         (let [h #(on-before-input vk (:item-id object) content-ref (.-current pending-caret) %)
+               ;; IME composition: the browser composes in the DOM; the
+               ;; composed text then replaces the selection it started on.
+               composing (atom nil)
+               start #(reset! composing (selection-now (.-current content-ref) (.-current pending-caret)))
+               end (fn [^js e]
+                     (let [[a f] @composing
+                           text (.-data e)]
+                       (reset! composing nil)
+                       (set-ime-version! inc)
+                       (when (and a (seq text))
+                         (flow/dispatch-sync ::input/insert-replacement-text! vk (:item-id object) a f text)
+                         (caret-after! (.-current pending-caret)))))]
            (.addEventListener el "beforeinput" h)
-           #(.removeEventListener el "beforeinput" h))))
+           (.addEventListener el "compositionstart" start)
+           (.addEventListener el "compositionend" end)
+           #(do (.removeEventListener el "beforeinput" h)
+                (.removeEventListener el "compositionstart" start)
+                (.removeEventListener el "compositionend" end)))))
      #js [(str (:item-id object))])
     (react/use-layout-effect
      (fn []
@@ -664,7 +682,8 @@
                    :spell-check false
                    :style {:caret-color :transparent
                            :padding (str (px (:top padding)) " " (px (:right padding)) " " (px (:bottom padding)) " " (px (:left padding)))}}
-             (blocks-view object eid font-size)]]
+             ;; Rebuilt after an IME composition, which edits the DOM itself.
+             ^{:key ime-version} [:<> (blocks-view object eid font-size)]]]
            [scale-ruler eid]
            [metrics content-cls (when frame? [:p])]
            [synthetic-cursor cursor]]]
