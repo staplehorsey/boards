@@ -44,6 +44,25 @@
   [connector]
   (= :fill (get-in connector [:data :style :deco])))
 
+(def ^:private label-padding
+  "Room kept clear around the label. Original: O6b."
+  {:left 4 :top 2 :right 4 :bottom 2})
+
+(def ^:private label-background-padding
+  "Room kept clear around a label with a background. Original: N6b."
+  {:left 12 :top 8 :right 12 :bottom 8})
+
+(defn label-background?
+  "Whether the label has a background: set and the connector not filled.
+  Original: L6b."
+  [connector]
+  (boolean (and (not (fill? connector)) (get-in connector [:data :style :bg-deco]))))
+
+(defn label-padding-for
+  "The room kept clear around the label. Original: mL / P6b's padding."
+  [connector]
+  (if (label-background? connector) label-background-padding label-padding))
+
 (defn- end-trim
   "How far the drawn line stops short of an end. Original: mBd."
   [endpoint]
@@ -252,16 +271,19 @@
                                 (= :dashes (:deco style)) (assoc :stroke-dasharray "12, 10" :stroke-dashoffset 0))]
                        (endpoint-gfx from-endpoint from tok col clip false auto)
                        (endpoint-gfx to-endpoint to tok col clip false auto)]))
+            ;; The label's background, behind its text. Original: yBd's white rect (P6b).
+            (and content (label-background? connector))
+            (conj (let [{:keys [left top right bottom]} label-background-padding
+                        {:keys [x y width height]} text-rect]
+                    [:rect {:x (- x left) :y (- y top) :width (+ width left right) :height (+ height top bottom)
+                            :rx 3 :ry 3 :data-fill (token/token-str :bg :white)
+                            :fill (token/token->csscol :bg :white theme :light)}]))
             content (conj content))}))
 
 ;; ---------------------------------------------------------------------------
 ;; The label. Original: tBd.
 
 (def ^:private label-font-size 18)
-
-(def ^:private label-padding
-  "Room kept clear around the label. Original: O6b."
-  {:left 4 :top 2 :right 4 :bottom 2})
 
 (defn- in-rect? [{:keys [x y width height]} {px :x py :y}]
   (and (<= x px (+ x width)) (<= y py (+ y height))))
@@ -298,7 +320,7 @@
           w (layout/text-width lines)
           h (* (layout/line-height label-font-size) (count lines))
           r {:x (- ax (/ w 2)) :y (- ay (/ h 2)) :width w :height h}
-          {:keys [left top right bottom]} label-padding
+          {:keys [left top right bottom]} (label-padding-for connector)
           split (without-rect path {:x (- (:x r) left) :y (- (:y r) top)
                                     :width (+ w left right) :height (+ h top bottom)})
           parts (.subpaths ^js split)

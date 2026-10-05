@@ -19,6 +19,7 @@
             [board.mindmap.state.contextbar]
             [board.group.object.state]
             [board.group.state.upd]
+            [board.connector.model :as connector-model]
             [board.frame.model :as frame-model]
             [board.frame.state]
             [board.layout.state :as layout-state]
@@ -1259,7 +1260,26 @@
   (fn [object] (get-in object [:data :object-type])))
 (defmethod text-features :default [_] #{:text-size :block-types :align})
 (defmethod text-features :shape [_] #{:text-size :block-types :align :vertical-align})
-(defmethod text-features :connector [_] #{:text-size :block-types :text-color})
+(defmethod text-features :connector [_] #{:text-size :block-types :text-color :label-background})
+
+(defn- label-background-controls
+  "No background / White background for connector labels, unless every
+  connector is a thick one. Original: kdn (:connector) with goh, eoh, foh."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)]
+    (when-not (every? connector-model/fill? objects)
+      (let [bgs (set (map #(get-in % [:data :style :bg-deco]) objects))
+            set-bg! (fn [value]
+                      (doseq [id ids]
+                        (flow/dispatch :board.object.state.upd/update-object-attrs id [:data :style :bg-deco] value))
+                      (flow/dispatch ::undo/reg-checkpoint))]
+        [:<>
+         [divider]
+         [group
+          [button {:icon :obj-fill-transparent-20 :tooltip "No background" :active? (= bgs #{nil}) :in-group? true
+                   :first? true :on-click #(set-bg! nil)}]
+          [button {:icon :obj-square-fill-20 :tooltip "White background" :active? (= bgs #{:white}) :in-group? true
+                   :last? true :on-click #(set-bg! :white)}]]]))))
 
 (defmethod options* :subopt-text [_ ids vk]
   ;; Original: f7 :subopt-text.
@@ -1277,4 +1297,5 @@
         (when id [:<> [divider] [link-button id vk] [divider] [mention-button id vk]])])
      (when (:align features) [:<> [divider] [alignment-controls ids vk]])
      (when (:text-color features) [:<> [divider] [color-picker ids vk {:text-color? true}]])
-     (when (:vertical-align features) [:<> [divider] [vertical-alignment-controls ids vk]])]))
+     (when (:vertical-align features) [:<> [divider] [vertical-alignment-controls ids vk]])
+     (when (:label-background features) [label-background-controls ids vk])]))
