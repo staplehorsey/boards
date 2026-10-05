@@ -35,3 +35,11 @@
     db))
 
 (flow/reg-event ::exit-active-group exit-active-group)
+
+(flow/reg-sub ::object-in-active-group?
+              ;; Original: rVc, true when no group is entered.
+              (fn [db vk id]
+                (if-let [g (active-group-id db vk)]
+                  (let [items (get-in db [:items (:file-id vk) :woc :items])]
+                    (boolean (some #{g} (group-ids items (get items id)))))
+                  true)))

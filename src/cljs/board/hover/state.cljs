@@ -3,7 +3,9 @@
   (main.js:214789-214820, 446425-446580)."
   (:require [board.group.state :as group]
             [board.input.state]
+            [board.group.object.state]
             [board.object.state.moving :as moving]
+            [board.resize.state.info]
             [board.object.state.transient :as transient]
             [board.selection.state]
             [board.state.access]
@@ -67,14 +69,18 @@
 
 (flow/reg-sub ::hover-outline-visible?
               ;; Original: m2c.
-              ;; TODO(port): presenting, resizing, and objects outside the active group.
-              (fn [{:keys [readwrite? selected? text-editing? selection-rect-active? tool object]} _vk _id]
+              ;; TODO(port): presenting (presenting isn't ported).
+              (fn [{:keys [readwrite? selected? text-editing? selection-rect-active? freehand-tool? resizing?
+                           in-active-group? object]} _vk _id]
                 (boolean (and readwrite? object (not (:deleted object)) (not selection-rect-active?)
-                              (not selected?) (not text-editing?) (not= :freehand (:type tool)))))
+                              (not selected?) (not text-editing?) (not freehand-tool?) (not resizing?)
+                              in-active-group?)))
               (fn [vk id]
                 {:readwrite? [:board.state.access/readwrite? vk]
+                 :resizing? [:board.resize.state.info/resizing? vk]
+                 :freehand-tool? [:board.tool.state/active-freehand-tool?]
+                 :in-active-group? [:board.group.object.state/object-in-active-group? vk id]
                  :selected? [:board.selection.state/selected-object-id? vk id]
                  :text-editing? [:board.input.state/is-input-object-id? id vk]
                  :selection-rect-active? [:board.selection.state/selection-rect-active? vk]
-                 :tool [:board.tool.state/active-pri-tool]
                  :object [:items.state/item id]}))

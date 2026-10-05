@@ -84,8 +84,8 @@
                                            (<sub :board.input.state/is-input-object-id? id vk)))
                       (when first-run? (reset! first? false))
                       (when object
-                        ;; TODO(port): frame labels for frames (KXh), and the current
-                        ;; theme binding ($W.ZI) while drawing.
+                        ;; (Frame labels are synced above, KXh.)
+                        ;; TODO(port): the current theme binding ($W.ZI) while drawing.
                         (let [deps (when-not (draw/deleted? object) (assoc (draw/object-deps vk object :unicanvas? true) :viewport-key vk))]
                           (if (or (draw/deleted? object) (not (or (draw/draw-object? object) (group? object))))
                             (remove-object-sprite! sprite-layer object)
