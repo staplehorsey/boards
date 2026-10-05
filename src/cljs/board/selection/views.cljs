@@ -73,7 +73,8 @@
 ;; The label's outline drags the label along the line, or edits it on a
 ;; click (zLg).
 ;; A press on the line moves a connector with both ends free (BLg).
-;; TODO(port): locked and read-only connectors (qoh).
+;; A locked connector, or one on a read-only board, has only the label's
+;; outline and the line, which keep presses from reaching the board (qoh).
 
 (defn- untrimmed
   "A dashed line along `u` (a unipath). Original: loh."
@@ -129,10 +130,10 @@
       (doseq [[t h] @listeners] (.addEventListener js/window t h)))))
 
 (defn- label-handle
-  "The outline of a selected connector's label, which drags it. Original:
-  zLg."
+  "The outline of a selected connector's label, which drags it; none on a
+  locked connector. Original: zLg."
   [vk object zoom]
-  (when-let [{:keys [x y width height]} (get-in object [:data :text-rect])]
+  (when-let [{:keys [x y width height]} (when-not (get-in object [:data :locked]) (get-in object [:data :text-rect]))]
     (let [g (* zoom 1.5 0.5)]
       [:rect {:x (- x 4 g) :y (- y 2 g) :width (+ width 8 (* 2 g)) :height (+ height 4 (* 2 g))
               :data-wc "connector-label-handle" :fill "rgba(0,0,0,0)" :stroke "var(--us-selection-rect-875f4407)"
@@ -235,22 +236,27 @@
                                (.stopPropagation e)
                                (flow/dispatch :board.input.state/set-input-object-id (:item-id object) vk :force? true))}
         [:path {:d d :fill :none :stroke-width 1.5 :stroke "oklch(67% 0.184343 301)"}]
-        [:g
-         [label-handle vk object zoom]
-         ;; A press on the line moves a connector with both ends free (BLg).
-         [:path {:d d :fill :none :stroke-width (* 24 zoom) :stroke "rgba(0,0,0,0)"
-                 :on-mouse-down (fn [^js e]
-                                  (if (and (nil? (get-in object [:data :from-id])) (nil? (get-in object [:data :to-id])))
-                                    (multiselect/start-object-move! object vk e)
-                                    (.preventDefault e)))}]
-         (if (= :elbow connector-type)
-           [:<>
-            [edge-handles vk object zoom]
-            [anchor-handle vk object (assoc from-pos :segment :from) zoom selected]
-            [anchor-handle vk object (assoc to-pos :segment :to) zoom selected]]
-           (for [[i anchor] (map-indexed vector (connector/anchors object (* 12 zoom)))]
-             ^{:key (str (if (some? (:segment anchor)) (:segment anchor) (str "mid-" i)))}
-             [anchor-handle vk object anchor zoom selected]))]]])))
+        (if (or (get-in object [:data :locked]) (not (<sub :board.state.access/readwrite? vk)))
+          ;; Original: qoh.
+          [:g {:on-mouse-down #(.stopPropagation %)}
+           [label-handle vk object zoom]
+           [:path {:d d :fill :none :stroke-width (* 24 zoom) :stroke "rgba(0,0,0,0)"}]]
+          [:g
+           [label-handle vk object zoom]
+           ;; A press on the line moves a connector with both ends free (BLg).
+           [:path {:d d :fill :none :stroke-width (* 24 zoom) :stroke "rgba(0,0,0,0)"
+                   :on-mouse-down (fn [^js e]
+                                    (if (and (nil? (get-in object [:data :from-id])) (nil? (get-in object [:data :to-id])))
+                                      (multiselect/start-object-move! object vk e)
+                                      (.preventDefault e)))}]
+           (if (= :elbow connector-type)
+             [:<>
+              [edge-handles vk object zoom]
+              [anchor-handle vk object (assoc from-pos :segment :from) zoom selected]
+              [anchor-handle vk object (assoc to-pos :segment :to) zoom selected]]
+             (for [[i anchor] (map-indexed vector (connector/anchors object (* 12 zoom)))]
+               ^{:key (str (if (some? (:segment anchor)) (:segment anchor) (str "mid-" i)))}
+               [anchor-handle vk object anchor zoom selected]))])]])))
 
 (defn- member-outline
   "The outline of one of several selected objects. Original: BOf."
