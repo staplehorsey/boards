@@ -12,6 +12,8 @@
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
             [editor.spelling.hunspell :as hunspell]
+            [editor.plugin.hooks :as hooks]
+            [editor.spelling.model]
             [editor.spelling.packs :as packs]
             [items.state :as items]
             [uni.flow :as flow]))
@@ -35,23 +37,23 @@
   dictionaries
   (atom {}))
 
-(defn- fetch-text [url]
+(defn- fetch-bytes [url]
   (-> (js/fetch url)
       (.then (fn [^js response]
-               (if (.-ok response) (.text response) (throw (js/Error. (.-statusText response))))))))
+               (if (.-ok response) (.arrayBuffer response) (throw (js/Error. (.-statusText response))))))
+      (.then #(js/Uint8Array. %))))
 
 (defn- load-dictionary!
-  "Fetches the pack of language `code` and makes its dictionary; then
-  `on-ready` runs. Original: UZd (the language pack mounted into hunspell)."
+  "Loads the hunspell module and the pack of language `code`, makes its
+  dictionary; then `on-ready` runs. Original: UZd (the language pack mounted
+  into hunspell)."
   [code on-ready]
   (let [{:keys [aff dic extra]} (get packs/packs code)]
     (swap! dictionaries assoc code {:status :loading})
-    (-> (js/Promise.all (clj->js (mapv fetch-text (concat [aff dic] extra))))
-        (.then (fn [texts]
-                 (let [[aff-text & dic-texts] (array-seq texts)
-                       dict (hunspell/make aff-text dic-texts)]
-                   (swap! dictionaries assoc code
-                          (if (hunspell/supported? dict) {:status :ready :dict dict} {:status :unsupported}))
+    (-> (js/Promise.all (clj->js (into [(hunspell/load-module!)] (map fetch-bytes) (concat [aff dic] extra))))
+        (.then (fn [loaded]
+                 (let [[module aff-bytes dic-bytes & extras] (array-seq loaded)]
+                   (swap! dictionaries assoc code {:status :ready :dict (hunspell/make module aff-bytes dic-bytes extras)})
                    (on-ready))))
         (.catch (fn [e]
                   (swap! dictionaries assoc code {:status :failed})
@@ -169,3 +171,9 @@
   "Forgets editor `editor-id`'s mistakes (editing ends)."
   [db editor-id]
   (update db ::root dissoc editor-id))
+
+(defmethod hooks/on-content-changed-hook :editor.spelling.model/plugin
+  ;; The changed blocks are checked once typing pauses. Original: T6c's
+  ;; method (it marks the changed blocks dirty and checks them).
+  [db _plugin editor-id & _]
+  (flow/dispatch-debounced db 100 ::spellcheck-dirty-blocks editor-id))

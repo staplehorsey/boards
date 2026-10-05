@@ -5,8 +5,10 @@
   the canvas leaves the text of the object being edited to the editor, which
   shows it, with its own synthetic caret. Original: the fresh editor (VQg, main.js:310348) and the
   editor view ($W.lkg).
-  TODO(port): measuring blocks with the metrics samples (they are rendered,
-  not read), the editor's keyboard mode."
+  The blocks and the caret are measured from the DOM into the editor's
+  dimensions after each edit.
+  TODO(port): the metrics samples are rendered but not read (the DOM
+  measures replace them), and the editor's keyboard mode."
   (:require [board.editor.state :as editor]
             [board.input.state]
             [board.mindmap.state]
@@ -22,13 +24,15 @@
             [editor.selection.dom :as selection-dom]
             [editor.spelling.state]
             [editor.core.views.input :as input]
+            [editor.link.search :as search]
             [editor.core.state.indent]
-            [editor.core.state.clipboard]
+            [common.clipboard.state]
+            [editor.core.state.clipboard :as clipboard]
             [editor.core.state.undo]
             [editor.core.state.upd]
             [editor.link.plugin.insert-link.state]
             [common.icon]
-            [editor.selection.move]
+            [editor.selection.move :as move]
             [editor.selection.state]
             [editor.core.model.nodes :as nodes]
             [items.state]
@@ -173,6 +177,28 @@
 (defn- object-rect [vk object-id]
   (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id :data :rect]))
 
+(defonce ^{:private true :doc "Editor id -> its content element, for measuring."} content-els (atom {}))
+
+(defn- local-rect
+  "`r` (a client rect) in the coordinates of `base`."
+  [^js base ^js r]
+  (let [b (.getBoundingClientRect base)]
+    {:x (- (.-left r) (.-left b)) :y (- (.-top r) (.-top b)) :width (.-width r) :height (.-height r)}))
+
+(defn- measure-blocks
+  "The rects of the blocks of the editor's content `el` and of its caret,
+  in the editor's coordinates. Original: the measures update-dims keeps
+  (block rects, cursor rect)."
+  [^js el]
+  (when el
+    (let [sel (js/window.getSelection)
+          caret (when (and sel (pos? (.-rangeCount sel)) (.-isCollapsed sel) (.contains el (.-anchorNode sel)))
+                  (let [rects (.getClientRects (.getRangeAt sel 0))]
+                    (when (pos? (.-length rects)) (local-rect el (aget rects 0)))))]
+      (cond-> {:block-rects (into {} (for [^js b (array-seq (.querySelectorAll el "[data-block-id]"))]
+                                       [(uuid (.getAttribute b "data-block-id")) (local-rect el (.getBoundingClientRect b))]))}
+        caret (assoc :caret-rect caret)))))
+
 (defn- remeasure!
   "The editor re-measures after the edit when it resized the
   object. A text object's editor is as wide as its text (trailing spaces
@@ -182,7 +208,8 @@
         object (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])]
     ;; (A frame's label grows with its name.)
     (when (or (not= r rect-before) (#{:text :frame} (object-type object)))
-      (flow/dispatch :editor.core.state.dimensions/update-dims object-id {:editor-rect r}))))
+      (flow/dispatch :editor.core.state.dimensions/update-dims object-id
+                     (assoc (measure-blocks (get @content-els object-id)) :editor-rect r)))))
 
 (defn- selection-now
   "[anchor focus] of the editor's selection: the one the last edit left
@@ -200,6 +227,14 @@
   [pending-caret]
   (reset! pending-caret (input/caret @flow/app-db))
   (react-dom/flushSync r/flush))
+
+(defn- select-caret!
+  "Puts the DOM selection where the last selection move left the caret
+  (nothing is re-rendered by a move to place it)."
+  [content pending-caret]
+  (when-let [c (input/caret @flow/app-db)]
+    (place-caret! content c))
+  (reset! pending-caret nil))
 
 (defonce ^{:private true
            :doc "Where typing left the caret, until the selection moves: [block-id offset]. The
@@ -241,7 +276,10 @@
               text (not-empty (some-> data (.getData "text/plain")))
               html (not-empty (some-> data (.getData "text/html")))]
           (when (or text html)
-            (flow/dispatch-sync :editor.core.state.clipboard/paste vk object-id anchor focus {:text text :html html})
+            (flow/dispatch-sync :common.clipboard.state/handle-paste
+                                {:id :editor :viewport-key vk :editor-id object-id :anchor anchor :focus focus}
+                                {:text text :html html
+                                 :hiccup (not-empty (some-> data (.getData clipboard/hiccup-type)))})
             (caret-after! pending-caret)
             (remeasure! vk object-id rect-before)))
         "deleteContentBackward" (delete! :backward :char)
@@ -258,6 +296,31 @@
           (remeasure! vk object-id rect-before))
         nil))))
 
+(defn- on-copy
+  "Copy and cut of the selection keep its blocks (hiccup) along with the
+  text, so pasting it back into an editor gives the same blocks. Original:
+  the editor's copy handler (paste-hiccup's data)."
+  [vk object-id content-ref pending-caret cut? ^js e]
+  (let [[anchor focus :as sel] (selection-now (.-current content-ref) pending-caret)]
+    (when (and sel (not= anchor focus))
+      (let [o (input/object @flow/app-db vk object-id)
+            [start end] (input/ordered o anchor focus)
+            blocks (input/selection-blocks o start end)
+            data (.-clipboardData e)
+            native (js/window.getSelection)
+            div (js/document.createElement "div")]
+        (.preventDefault e)
+        (when (pos? (.-rangeCount native))
+          (.appendChild div (.cloneContents (.getRangeAt native 0))))
+        (.setData data "text/plain" (clojure.string/join "\n" (map #(apply str (map :text (:leaves %))) blocks)))
+        (.setData data "text/html" (.-innerHTML div))
+        (.setData data clipboard/hiccup-type (pr-str blocks))
+        (when cut?
+          (let [rect-before (object-rect vk object-id)]
+            (flow/dispatch-sync ::input/delete vk object-id anchor focus :backward :char)
+            (caret-after! pending-caret)
+            (remeasure! vk object-id rect-before)))))))
+
 (def ^:private mark-keys
   "The editor's mark shortcuts. Original: the mark plugins' keybindings
   (kKg: defmod-b, defmod-i, defmod-shift-x, defmod-shift-k, defmod-shift-h)."
@@ -267,18 +330,36 @@
   (let [key (.-key e)
         mod? (or (.-metaKey e) (.-ctrlKey e))
         sel #(selection-now (.-current content-ref) pending-caret)]
-    ;; The caret moves on in the DOM.
+    ;; Original: the editor's arrow key bindings (keyboard-move). Left and
+    ;; right by character or word are the editor's own moves; the rest the
+    ;; DOM selection makes (the caret moves on in the DOM).
     (when (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
-      (reset! pending-caret nil)
-      ;; Original: the editor's arrow key bindings (keyboard-move).
       (when-let [direction ({"ArrowLeft" :backward "ArrowRight" :forward "ArrowUp" :up "ArrowDown" :down} key)]
-        (let [block-id (first (second (sel)))]
-          (flow/dispatch :editor.selection.move/keyboard-move (:item-id object) direction
-                         (cond mod? :line-boundary (.-altKey e) :word (#{:up :down} direction) :line :else :character)
-                         (.-shiftKey e))
+        (let [[anchor focus :as selection] (sel)
+              block-id (first focus)
+              unit (cond (.-metaKey e) :line-boundary (or (.-ctrlKey e) (.-altKey e)) :word
+                         (#{:up :down} direction) :line :else :character)
+              own? (and selection (move/own-move? (input/object @flow/app-db vk (:item-id object)) direction unit anchor focus))]
+          (if own?
+            (do (.preventDefault e)
+                (flow/dispatch-sync :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit (.-shiftKey e))
+                (select-caret! (.-current content-ref) pending-caret))
+            (do (reset! pending-caret nil)
+                (flow/dispatch :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit (.-shiftKey e))))
           (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))
           (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)
-          (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id))))
+          (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)))
+      (when-not (#{"ArrowLeft" "ArrowRight"} key) (reset! pending-caret nil)))
+    ;; Select all grows the selection: the block, then the whole text.
+    (when (and mod? (= "a" (.toLowerCase key)) (not (.-shiftKey e)))
+      (when-let [[anchor focus] (sel)]
+        (.preventDefault e)
+        (flow/dispatch :editor.core.state.hover/set-hover-block-id (first focus))
+        (flow/dispatch :editor.core.state.hover/set-hover-block-id (first focus))
+        (flow/dispatch-sync :editor.core.state.undo/reg-checkpoint vk (:item-id object))
+        (flow/dispatch-sync :editor.selection.move/grow-selection vk (:item-id object) anchor focus)
+        (select-caret! (.-current content-ref) pending-caret)
+        (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))))
     (if (= "Escape" key)
       (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
           (when (editor/full-plugins? (object-type object))
@@ -600,11 +681,18 @@
 
 (defn- link-menu
   "The link menu under the selection: a URL to link it to. Original: the
-  insert-link plugin's menu (editor.link.plugin.insert-link).
-  TODO(port): searching files and boards to link to (the results list
-  only shows it loading)."
-  [vk object-id {:keys [left top]} close!]
-  (identity
+  insert-link plugin's menu (editor.link.plugin.insert-link). What is typed
+  also searches the boards and their texts (editor.link.search) for one to
+  link to; the results list shows it loading until something is found.
+  TODO(server): the server's index (search.state) and link enrichment."
+  [_vk _object-id _box _close!]
+  (let [query (r/atom "")
+        active (r/atom nil)]
+    (fn [vk object-id {:keys [left top]} close!]
+     (let [results (search/search @flow/app-db @query)
+           link! (fn [url]
+                   (flow/dispatch-sync :editor.link.plugin.insert-link.state/confirm vk object-id url)
+                   (close! true))]
     [:div {:class "us-095ad1d2 us-4c8942f4 us-fb929093 us-48e9448f us-29a0b051 us-35a2d29f"
            :style {:left (px left) :height "501px" :top (px top) :width "300px"}}
      [:div {:class "us-1dc007c5 us-5bf337e9 us-702cc24b us-6fad4030 us-095ad1d2 us-4c8942f4 us-4bff2973 us-7a44c297"}
@@ -613,12 +701,18 @@
         [:input {:auto-complete "off" :max-length 512 :auto-capitalize "off" :placeholder "Enter a URL or search files\u2026"
                  :class "us-bfb801ec us-37610ffd us-0f159064 us-085988c6 us-e51e4172 us-22e4953a us-5693fab4 us-886c9cf8"
                  :spell-check false :data-fancy-input true :auto-correct "off" :type "search" :auto-focus true
+                 :on-change (fn [^js e] (reset! query (.. e -target -value)) (reset! active nil))
                  :on-key-down (fn [^js e]
                                 (.stopPropagation e)
                                 (case (.-key e)
+                                  "ArrowDown" (when (seq results)
+                                                (.preventDefault e)
+                                                (swap! active #(if (nil? %) 0 (min (dec (count results)) (inc %)))))
+                                  "ArrowUp" (when (seq results)
+                                              (.preventDefault e)
+                                              (swap! active #(if (and % (pos? %)) (dec %) nil)))
                                   "Enter" (do (.preventDefault e)
-                                              (flow/dispatch-sync :editor.link.plugin.insert-link.state/confirm vk object-id (.. e -target -value))
-                                              (close! true))
+                                              (link! (if-let [i @active] (:url (nth results i)) (.. e -target -value))))
                                   "Escape" (do (.preventDefault e)
                                                (close! false)
                                                (flow/dispatch-sync :editor.link.plugin.insert-link.state/cancel object-id))
@@ -632,13 +726,24 @@
         [:span {:class "us-28e93414"} "Cancel"]
         [common.icon/icon {:icon :close-16 :class "us-013d0d63"}]]]
       [:div {:class "us-24ea800e us-1f455b90 us-cb974c54"}
-       [:div {:class "us-095ad1d2 us-18c54492 us-53606eab us-4c8942f4 us-3440294c"}
-        [:div {:class "us-c81d7389 us-7230931e us-18c54492 us-095ad1d2 us-53606eab us-44a0e978 us-4286499f"
-               :aria-live "polite" :role "status" :aria-label "Loading\u2026" :style {:gap "4px"}}
-         (for [d ["0s" "0.33s" "0.67s"]]
-           ^{:key d} [:svg {:class "us-8c73a160" :fill "currentColor" :height 12 :width 12 :view-box "0 0 18 18"
-                            :preserve-aspect-ratio "xMidYMid" :style {:animation-delay d}}
-                      loading-dot])]]]]]))
+       (if (seq results)
+         [:div {:class "us-095ad1d2 us-4c8942f4" :role "listbox"}
+          (for [[i {:keys [kind label url]}] (map-indexed vector results)]
+            ^{:key i}
+            [:button {:type "button" :role "option" :aria-selected (= i @active) :data-kind (name kind)
+                      :class "us-095ad1d2 us-18c54492 us-29a0b051"
+                      :style {:padding "6px 12px" :text-align "left" :width "100%" :cursor "pointer"
+                              :background (when (= i @active) "rgba(255,255,255,0.12)")}
+                      :on-mouse-down #(.preventDefault %)
+                      :on-click (fn [_] (link! url))}
+             [:span {:class "us-28e93414"} label]])]
+         [:div {:class "us-095ad1d2 us-18c54492 us-53606eab us-4c8942f4 us-3440294c"}
+          [:div {:class "us-c81d7389 us-7230931e us-18c54492 us-095ad1d2 us-53606eab us-44a0e978 us-4286499f"
+                 :aria-live "polite" :role "status" :aria-label "Loading\u2026" :style {:gap "4px"}}
+           (for [d ["0s" "0.33s" "0.67s"]]
+             ^{:key d} [:svg {:class "us-8c73a160" :fill "currentColor" :height 12 :width 12 :view-box "0 0 18 18"
+                              :preserve-aspect-ratio "xMidYMid" :style {:animation-delay d}}
+                        loading-dot])]])]]]))))
 
 (def ^:private unfocused-class (str (gensym "unfocused")))
 
@@ -747,9 +852,11 @@
              remark-frame (atom nil)]
          ;; The original editor's mount sequence: measure, focus, spellcheck.
          (flow/dispatch :editor.selection.state/set-first-click-has-happened editor-id false)
+         (swap! content-els assoc editor-id el)
          (flow/dispatch :editor.core.state.dimensions/update-dims editor-id
-                        {:editor-rect (some-> el .getBoundingClientRect (as-> r {:x (.-x r) :y (.-y r) :width (.-width r)
-                                                                                 :height (.-height r)}))})
+                        (assoc (measure-blocks el)
+                               :editor-rect (some-> el .getBoundingClientRect (as-> r {:x (.-x r) :y (.-y r) :width (.-width r)
+                                                                                       :height (.-height r)}))))
          (flow/dispatch :editor.plugin.hooks/on-first-measure editor-id)
          (when el
            (.focus el)
@@ -779,6 +886,7 @@
            (some-> @remark-frame js/cancelAnimationFrame)
            ;; The spelling plugin's pending check goes with the editor.
            (flow/cancel-debounced! :editor.spelling.state/spellcheck-dirty-blocks)
+           (swap! content-els dissoc editor-id)
            (flow/dispatch-sync ::editor/teardown props))))
      #js [(str (:item-id object))])
     ;; The synthetic caret follows the DOM selection.
@@ -817,6 +925,8 @@
          (let [h #(on-before-input vk (:item-id object) content-ref (.-current pending-caret) %)
                ;; IME composition: the browser composes in the DOM; the
                ;; composed text then replaces the selection it started on.
+               copy #(on-copy vk (:item-id object) content-ref (.-current pending-caret) false %)
+               cut #(on-copy vk (:item-id object) content-ref (.-current pending-caret) true %)
                composing (atom nil)
                start #(reset! composing (selection-now (.-current content-ref) (.-current pending-caret)))
                end (fn [^js e]
@@ -828,9 +938,13 @@
                          (flow/dispatch-sync ::input/insert-replacement-text! vk (:item-id object) a f text)
                          (caret-after! (.-current pending-caret)))))]
            (.addEventListener el "beforeinput" h)
+           (.addEventListener el "copy" copy)
+           (.addEventListener el "cut" cut)
            (.addEventListener el "compositionstart" start)
            (.addEventListener el "compositionend" end)
            #(do (.removeEventListener el "beforeinput" h)
+                (.removeEventListener el "copy" copy)
+                (.removeEventListener el "cut" cut)
                 (.removeEventListener el "compositionstart" start)
                 (.removeEventListener el "compositionend" end)))))
      #js [(str (:item-id object))])

@@ -1,6 +1,6 @@
 (ns editor.link.state
   "Links in the editor's text. Original: editor.link.state.
-  TODO(port): enriching links with their page's title (enrich, the link
+  TODO(server): enriching links with their page's title (enrich, the link
   service); local links are saved as enriched straight away."
   (:require [clojure.string :as str]
             [editor.core.model.nodes :as nodes]

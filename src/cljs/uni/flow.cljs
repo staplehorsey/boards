@@ -100,6 +100,14 @@
     (or (apply handler db args) db)
     db))
 
+(defn call-event
+  "Applies `event` to `db` now, inside the running handler, and traces it
+  as a dispatched event. Original: the V call of an event handler's body."
+  [db event & args]
+  (when-let [handler (resolve-handler event)]
+    (doseq [listen @dispatch-listeners] (listen (handler-id handler))))
+  (apply apply-event db event args))
+
 (defonce ^:private timers (atom {}))
 
 (defn- start-timer! [[handler args opts]]

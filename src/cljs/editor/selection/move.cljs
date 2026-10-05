@@ -1,14 +1,71 @@
 (ns editor.selection.move
-  "Moving the editor's caret with the keyboard. Original:
-  editor.selection.move (keyboard-move, kS).
-  TODO(port): the original moves its own selection (by character, word,
-  line and line boundary); the board editor lets the browser move the DOM
-  selection, and the event only records the move."
-  (:require [uni.flow :as flow]))
+  "Moving and growing the editor's selection with the keyboard. The editor
+  moves its own selection (left and right by character or word, collapsing
+  or extending it) and puts it back in the DOM; the moves that depend on how
+  the text is laid out in lines (up, down, line boundaries) are the
+  browser's. Original: editor.selection.move (keyboard-move kS,
+  grow-selection g$).
+  TODO(port): moves by visual line (up, down, Home, End) and the
+  orientation of right-to-left text, which the original measures."
+  (:require [editor.core.model.nodes :as nodes]
+            [editor.core.views.input :as input]
+            [uni.flow :as flow]))
+
+(def ^:private rtl-re (js/RegExp. "[\\u0590-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFF]"))
+
+(defn own-move?
+  "Whether the editor moves the selection itself for a key: left or right
+  by character or word, in text that reads left to right."
+  [o direction unit anchor focus]
+  (and (#{:backward :forward} direction)
+       (#{:character :word} unit)
+       (not-any? (fn [[id _]] (re-find rtl-re (nodes/text (input/block-content o id)))) [anchor focus])))
 
 (defn keyboard-move
-  "Original: kS. The DOM selection has moved already."
-  [db _editor-id _direction _unit _extend?]
-  db)
+  "Moves the selection (from `anchor` to `focus`) one `unit` (:character or
+  :word) `direction` (:backward or :forward): the focus moves, with the
+  anchor when not `extend?`; a selection that isn't extended collapses to
+  the side it moves to for a character. Original: kS."
+  [db vk object-id anchor focus direction unit extend?]
+  (if-let [o (input/object db vk object-id)]
+    (if-not (own-move? o direction unit anchor focus)
+      db
+      (let [[start end] (input/ordered o anchor focus)
+            step (if (= :backward direction) input/prev-pos input/next-pos)
+            u (if (= :word unit) :word :char)
+            focus' (cond
+                     extend? (step o focus u)
+                     (and (not= start end) (= :char u)) (if (= :backward direction) start end)
+                     :else (step o focus u))]
+        (input/set-caret db (if extend? {:anchor anchor :focus focus'} focus'))))
+    db))
 
 (flow/reg-event ::keyboard-move keyboard-move)
+
+(defn- block-range [o [id _]]
+  [[id 0] [id (count (nodes/text (input/block-content o id)))]])
+
+(defn- document-range [o]
+  (let [blocks (input/sorted-blocks o)
+        [first-id _] (first blocks)]
+    [[first-id 0] (input/end-position o)]))
+
+(defn grow-selection
+  "Selects more: the block the selection is in, if it isn't all of it, else
+  the whole text. Original: g$ (the first of the candidate ranges that
+  contains the selection and is more than it)."
+  [db vk object-id anchor focus]
+  (if-let [o (input/object db vk object-id)]
+    (let [[start end] (input/ordered o anchor focus)
+          contains-more? (fn [[from to]]
+                           (and (= [from to] (input/ordered o from to))
+                                (= from (first (input/ordered o from start)))
+                                (= to (second (input/ordered o to end)))
+                                (not= [from to] [start end])))
+          [from to] (first (filter contains-more?
+                                   [[(first (block-range o start)) (second (block-range o end))]
+                                    (document-range o)]))]
+      (if from (input/set-caret db {:anchor from :focus to}) db))
+    db))
+
+(flow/reg-event ::grow-selection grow-selection)

@@ -5,7 +5,7 @@
   The editor keeps its text in the object and its selection in the DOM;
   its marks to type with and its undo history are in editor.core.views.input.
   TODO(port): the original's own editor state (editor.core.*: its blocks
-  and selection as tokens, spellcheck results)."
+  and selection as tokens)."
   (:require [board.object.model :as model]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
@@ -17,6 +17,9 @@
             [board.placeholder.state :as placeholder]
             [editor.core.views.input :as input]
             [editor.link.plugin.insert-link.state :as insert-link]
+            [editor.plugin.hooks :as hooks]
+            [editor.smart-delimiters.plugin :as smart-delimiters]
+            [editor.spelling.model :as spelling-model]
             [editor.spelling.state :as spelling]
             [items.state :as items]
             [uni.flow :as flow]))
@@ -32,7 +35,7 @@
   "Which editor plugins an object type gets: :full (KU: with the emoji
   plugin, which asks for the emojis as it's made, and the keyboard plugin,
   which clears the focus on escape) or :basic. Original: plugins (NU).
-  TODO(port): the plugins themselves."
+  The plugins themselves are in plugin-list."
   identity)
 (defmethod plugins :default [_] :basic)
 (doseq [t [:simple-note :connector :shape :attachment :w-annotation :text :icon :mindmap :stack :sd-actor :image
@@ -40,6 +43,15 @@
   (defmethod plugins t [_] :full))
 
 (defn full-plugins? [object-type] (= :full (plugins object-type)))
+
+(defn plugin-list
+  "The plugins an editor of `object-type` starts with, in the order their
+  hooks run: the spelling plugin and the smart delimiters. Original: t0d
+  (with KU/x0d adding the keyboard and emoji plugins of the full editor).
+  TODO(port): the boards, transparent, object type, board.editor.plugin,
+  contextbar formatting and hover menu plugins."
+  [_object-type]
+  [spelling-model/plugin smart-delimiters/plugin])
 
 (defn soft-returns?
   "Whether shift-Enter breaks the line inside a block (a soft return) or,
@@ -53,13 +65,13 @@
               ;; Building the context builds its plugins; the subscription is rebuilt
               ;; only when it's subscribed afresh or the object's type changes, while
               ;; event handlers (undo checkpoints) build it anew each time.
-              ;; TODO(port): the context itself (pO, editor-context-args: the editor's
-              ;; config, plugins and text style); only its item and viewport are kept.
+              ;; TODO(port): the rest of the context (pO, editor-context-args: the
+              ;; editor's config and text style); its item, viewport and plugins are kept.
               (fn [object-type id vk]
                 (when (and object-type (model/supports-text? {:data {:object-type object-type}}))
                   (when (full-plugins? object-type)
                     (flow/dispatch :common.reactions.state.emoji/load-emojis))
-                  {:item-id id :viewport-key vk}))
+                  {:item-id id :viewport-key vk :plugins (plugin-list object-type)}))
               (fn [id vk] [::object-type id vk]))
 
 (defn- build-selected-context
@@ -74,6 +86,7 @@
 (defn initialize
   "Original: initialize."
   [db {:keys [item-id viewport-key]}]
+  (hooks/install item-id (plugin-list (get-in db [:items (:file-id viewport-key) :woc :items item-id :data :object-type])))
   (-> (assoc db ::root {:object-id item-id :viewport-key viewport-key :text-before nil})
       (spelling/open item-id)))
 
@@ -100,6 +113,7 @@
   "Finishes editing: an empty text object goes away, and the edit becomes an
   undo checkpoint. Original: teardown."
   [db {:keys [item-id viewport-key]}]
+  (hooks/uninstall item-id)
   (let [object (get-in db [:items (:file-id viewport-key) :woc :items item-id])
         db (-> (dissoc db ::root) (input/clear-history item-id) (insert-link/teardown item-id) (spelling/teardown item-id))]
     (cond
