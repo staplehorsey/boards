@@ -1,7 +1,8 @@
 (ns app.root.views
   "The application root. Original: VXa mount, Vre (error boundary), Qre (shell),
   Mqe (root view switch) — main.js:488016, 244039, 244035, 243877."
-  (:require [app.keyboard.views :as keyboard]
+  (:require [common.loader :as loader]
+            [app.keyboard.views :as keyboard]
             [app.root.state :as root]
             [app.commands :as commands]
             [common.tooltip :as tooltip]
@@ -22,8 +23,10 @@
   (fn [view-id & _] view-id))
 (defmethod root-view :default [_ & _] nil)
 
-;; TODO(port): the loading view (oRd) shown before a root view is chosen.
-(defn- loading [] nil)
+(defn- loading
+  "Shown before a root view is chosen. Original: $W.oRd."
+  []
+  [loader/page {}])
 
 (defn- main-view []
   (let [view-id (flow/<sub ::root/root-view-id)
