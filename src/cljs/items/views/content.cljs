@@ -5,6 +5,7 @@
             [items.state :as items]
             [items.state.select :as select]
             [file.sidebar.views :as sidebar]
+            [file.state.titlebar :as file-titlebar]
             [items.views.cmd :as cmd]
             [items.views.meta :as meta]
             [items.views.titlebar :as titlebar]
@@ -113,12 +114,11 @@
         opts (assoc opts :wrap-content? wrap?)]
     ;; TODO(port): the pane overlay (CBh), the modal (FBe), keyboard shortcuts
     ;; (cBg) and password prompt (nzi).
-    ;; The titlebar also hides on an unidentified condition (Zzd).
     [:<>
      ^{:key "content"} [content-wrapper
                         [item-content item-id opts]
                         (when (<sub ::select/selected-item-id? item-id) [sidebar/sidebar])]
-     (when-not wrap? ^{:key "titlebar"} [titlebar/titlebar item-id])
+     (when-not (or wrap? (<sub ::file-titlebar/hide-titlebar?)) ^{:key "titlebar"} [titlebar/titlebar item-id])
      ^{:key "favicon"} [:f> favicon item-id]
      ^{:key "commands"} [cmd/commands item-id]]))
 

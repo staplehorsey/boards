@@ -13,6 +13,8 @@
             [board.group.object.views :as group-views]
             [board.history.state]
             [board.multiplayer.views :as mp-views]
+            [board.present.api]
+            [board.present.views :as present-views]
             [board.tool.state]
             [board.toolbar.api :as toolbar-api]
             [board.toolbar.views :as toolbar]
@@ -146,9 +148,8 @@
 
 (defn viewport
   [{:keys [file-id] :as vk}]
-  ;; TODO(port): history mode (:board.history.state/history-mode? pane-id),
-  ;; presenting (:board.present.api/presenting?) and image cropping
-  ;; (:board.image.crop.state/editing-image?) hide parts of the chrome.
+  ;; TODO(port): image cropping (:board.image.crop.state/editing-image?)
+  ;; hides parts of the chrome.
   (let [bg (token/theme-csscol file-id :canvas)]
     ;; TODO(port): touch, wheel and gesture handlers (ZP: I$g, N$g, O$g, z$g, P$g).
     ^{:key vk}
@@ -178,5 +179,6 @@
      ^{:key "uf"} [upload-form vk :file]
      ^{:key "ui"} [upload-form vk :image]
      ;; TODO(port): yff (zoom), Jbh, gch, X_h,
-     ;; vRh, F2h, j6h (tour), $ch (presenting), Q0h.
-     ]))
+     ;; vRh, F2h, j6h (tour), Q0h.
+     (when (<sub :board.present.api/presenting? vk)
+       ^{:key "present"} [present-views/presenting vk])]))

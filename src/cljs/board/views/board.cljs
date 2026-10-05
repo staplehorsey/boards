@@ -10,11 +10,14 @@
             [board.selection.state]
             [items.state.access]
             [board.object.state.default-style :as default-style]
+            [board.present.primary.state]
+            [board.present.state]
             [board.sidebar.templates.state :as templates]
             [board.toolbar.mode.state :as mode]
             [board.object.state]
             [board.viewport.state :as viewport]
             [board.viewport.views :as viewport-views]
+            [command.registry :as registry]
             [file.views.cmd :as cmd]
             [file.views.content :as content]
             [reagent.core :as r]
@@ -92,14 +95,29 @@
       (doseq [id ids] (<sub :board.editor.state/editor-context id vk)))
     nil))
 
+(defn- present-commands
+  "Original: K7h."
+  [vk]
+  (let [can-present? (<sub :board.present.state/can-present? vk)
+        open? (<sub :board.present.primary.state/sidebar-open?)]
+    [:<>
+     [registry/command {:id :board-present :title "Start presenting" :category :view :icon :present-3-20
+                        :disabled? (not can-present?)
+                        :on-invoke-event [:board.present.state/start-presenting vk nil]}]
+     [registry/command {:id :board-present-outline :title (if open? "Hide present panel" "Show present panel")
+                        :category :view :icon :present-3-20
+                        :on-invoke-event (if open?
+                                           [:board.present.primary.state/close-sidebar]
+                                           [:board.present.primary.state/open-sidebar])}]]))
+
 (defn- commands
   "A board's commands. Original: S7h.
-  TODO(port): the comment (G7h), presenting (K7h) and debug (N7h) commands."
+  TODO(port): the comment (G7h) and debug (N7h) commands."
   [item]
   (let [pane (:pane (react/use-context pane-views/pane-context))
         vk (when pane (<sub ::viewport/viewport-key-for-pane-id (:pane-id pane)))]
     (when vk
-      [:<> [text-commands vk] [board-cmd/board-commands item vk]])))
+      [:<> [text-commands vk] [board-cmd/board-commands item vk] [present-commands vk]])))
 
 (defmethod cmd/file-commands* :board [item] [:f> commands item])
 

@@ -77,13 +77,14 @@
 (defn action-button
   "A button in a group. :left? / :right? round the matching corners (a button
   that is not :left? has a divider on its left). Original: gX."
-  [{:keys [disabled? tooltip active? tracking-name keybind ref right? shortcut on-click style left? id class sprite-icon]}
+  [{:keys [disabled? tooltip tooltip-alignment active? tracking-name keybind ref right? shortcut on-click style left? id
+           class sprite-icon]}
    & children]
   (let [click (fn [& args]
                 (when tracking-name
                   (flow/dispatch ::userevent/track :button-click {:context :actionbar :name tracking-name}))
                 (when on-click (apply on-click args)))]
-    [tooltip/tooltip {:tooltip tooltip :shortcut shortcut :alignment :top :distance 10}
+    [tooltip/tooltip {:tooltip tooltip :shortcut shortcut :alignment (or tooltip-alignment :top) :distance 10}
      [button/flat-button
       {:class (cx (css :height "36px")
                   (if left? (css :width "36px") (css :width "37px"))

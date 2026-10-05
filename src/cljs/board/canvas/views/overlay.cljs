@@ -15,6 +15,7 @@
             [board.hover.views :as hover-views]
             [board.placeholder.state]
             [board.placeholder.views :as placeholder-views]
+            [board.present.views :as present-views]
             [board.input.state]
             [board.hover.state :as hover]
             [board.object.state.moving]
@@ -127,8 +128,8 @@
   "Original: aeh.
   TODO(port): connector overlays (ech), movement
   overlays (WOf), videos (Ydh),
-  image cropping (Hbh), the debug overlay (Iah), presentation highlights
-  (Ach), deleted attachments (p$g) and the eraser (Vah)."
+  image cropping (Hbh), the debug overlay (Iah), deleted attachments (p$g)
+  and the eraser (Vah)."
   [vk]
   (let [history? (<sub :board.history.state/history-mode? (:pane-id vk))]
     [:<>
@@ -145,7 +146,8 @@
      (when-not history?
        ^{:key "measurement-guides"} [guides-views/measurement-guides vk])
      ;; Stands in for the debug overlay (Iah → Hah → Eah).
-     ^{:key "debug"} [:g [:g]]]))
+     ^{:key "debug"} [:g [:g]]
+     ^{:key "present"} [present-views/highlight]]))
 
 (defn- svg-layers
   "Original: ceh."

@@ -5,6 +5,7 @@
             [board.input.state]
             [board.group.object.state]
             [board.object.state.moving :as moving]
+            [board.present.api]
             [board.resize.state.info]
             [board.object.state.transient :as transient]
             [board.selection.state]
@@ -61,7 +62,23 @@
                       (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk p)
                                      (fn [o] (and (not (moving (:item-id o))) (or (nil? pred) (pred o))))))))))
 
-(flow/reg-sub ::top-hover-object-id (fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
+(flow/reg-sub ::hover-object-ids-set
+              ;; Original: Z1c over Y1c (every object under the pointer).
+              (fn [db vk]
+                (when (and @viewport/pointer-window-pos (flow/sub db ::viewport/pointer-over-canvas? vk))
+                  (into #{} (map :item-id) (objects-at db (:file-id vk) (flow/sub db ::viewport/pointer-pos vk))))))
+
+(flow/reg-sub ::hover-object-id?
+              ;; Original: $1c.
+              (fn [ids _ id] (contains? ids id))
+              (fn [vk _] [::hover-object-ids-set vk]))
+
+(flow/reg-sub ::pointer-pos-when-hover
+              ;; Original: a2c.
+              (fn [{:keys [pos hover?]} _ _] (when hover? pos))
+              (fn [vk id] {:pos [::viewport/pointer-pos vk] :hover? [::hover-object-id? vk id]}))
+
+(flow/reg-sub ::top-hover-object-id(fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
 
 (defn active-top-hover-object
   "The object a press at window point `window-pos` lands on (groups aside),
@@ -73,10 +90,9 @@
 
 (flow/reg-sub ::hover-outline-visible?
               ;; Original: m2c.
-              ;; TODO(port): presenting (presenting isn't ported).
               (fn [{:keys [readwrite? selected? text-editing? selection-rect-active? freehand-tool? resizing?
-                           in-active-group? object]} _vk _id]
-                (boolean (and readwrite? object (not (:deleted object)) (not selection-rect-active?)
+                           in-active-group? object presenting?]} _vk _id]
+                (boolean (and readwrite? object (not (:deleted object)) (not presenting?) (not selection-rect-active?)
                               (not selected?) (not text-editing?) (not freehand-tool?) (not resizing?)
                               in-active-group?)))
               (fn [vk id]
@@ -87,4 +103,5 @@
                  :selected? [:board.selection.state/selected-object-id? vk id]
                  :text-editing? [:board.input.state/is-input-object-id? id vk]
                  :selection-rect-active? [:board.selection.state/selection-rect-active? vk]
+                 :presenting? [:board.present.api/presenting? vk]
                  :object [:items.state/item id]}))

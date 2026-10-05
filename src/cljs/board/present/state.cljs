@@ -7,6 +7,7 @@
   446310-446403)."
   (:require [board.object.state.bounds]
             [board.grid.state]
+            [board.viewport.pan.state]
             [board.present.api :as api]
             [board.selection.state :as selection]
             [board.viewport-data.state :as viewport-data]
@@ -14,6 +15,7 @@
             [color-mode.state]
             [geom.rect :as rect]
             [items.state]
+            [reagent.core :as r]
             [red.hooks :as hooks]
             [red.platform :as platform]
             [theme.model.token :as token]
@@ -251,10 +253,13 @@
 
 (defonce ^:private exit-callback (atom nil))
 
+(defonce ^{:doc "Whether the page is in full screen. Original: D1c."} fullscreen? (r/atom false))
+
 (defonce ^:private _fullscreen-listener
   ;; Leaving full screen otherwise than through exit-fullscreen runs the callback.
   (.addEventListener js/document "fullscreenchange"
                      (fn []
+                       (reset! fullscreen? (some? (.-fullscreenElement js/document)))
                        (when-not (.-fullscreenElement js/document)
                          (when-let [f @exit-callback] (reset! exit-callback nil) (f))))))
 
@@ -284,8 +289,10 @@
 ;; While presenting, the board pans only, without grid, scrollbars or the
 ;; board's UI. Original: the cs registrations (main.js:446391-446402).
 
-(flow/reg-multi-sub-input :board.viewport.state/lock-board-ui? ::presenting (fn [vk] [::api/presenting? vk]))
-(flow/reg-multi-sub-input :board.grid.state/force-hide-grid? ::presenting (fn [vk] [::api/presenting? vk]))
+(flow/reg-multi-sub-input :board.viewport.pan.state/force-pan-mode? ::presenting? (fn [vk] [::api/presenting? vk]))
+(flow/reg-multi-sub-input :board.grid.state/force-hide-grid? ::hide-in-presentation-mode (fn [vk] [::api/presenting? vk]))
+(flow/reg-multi-sub-input :board.viewport.state/lock-board-ui? ::presenting? (fn [vk] [::api/presenting? vk]))
+;; TODO(port): the scrollbars hide too (:board.viewport.scrollbar.api/hide-scrollbars?).
 
 ;; A presentation viewport (an embed) starts presenting. Original:
 ;; :board.present.state/on-init-viewport.

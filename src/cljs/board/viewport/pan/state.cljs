@@ -35,10 +35,17 @@
 (flow/reg-sub ::transient-pan? (fn [root] (boolean (:transient-pan? root))) [::root])
 (flow/reg-sub ::touch-pan-mode? :touch-pan-mode? [::root])
 
-;; TODO(port): :force-pan-mode? (WMc) for a viewport.
+;; An embed, or a viewport some module locks (presenting, cropping an image),
+;; only pans. Original: WMc.
+(flow/reg-multi-sub ::force-pan-mode?
+                    (fn [inputs vk] (boolean (or (:embed? vk) (some identity (vals inputs))))))
+
 (flow/reg-sub ::pan-mode?
-              (fn [{:keys [quick-pan-mode? touch-pan-mode?]}] (or quick-pan-mode? touch-pan-mode?))
-              (fn [_vk] {:quick-pan-mode? [::quick-pan-mode?] :touch-pan-mode? [::touch-pan-mode?]}))
+              ;; Original: YMc.
+              (fn [{:keys [quick-pan-mode? touch-pan-mode? force-pan-mode?]}]
+                (or quick-pan-mode? touch-pan-mode? force-pan-mode?))
+              (fn [vk] {:quick-pan-mode? [::quick-pan-mode?] :touch-pan-mode? [::touch-pan-mode?]
+                        :force-pan-mode? [::force-pan-mode? vk]}))
 
 ;; Choosing a tool leaves quick pan mode.
 (hooks/add-hook :board.tool.state/on-will-set-tool ::on-will-set-tool (fn [db & _] (end-quick-pan-mode db)))

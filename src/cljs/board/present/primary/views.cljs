@@ -3,6 +3,7 @@
   registered as the :board method of file-type-actions* (main.js:505649)."
   (:require [account.userevent.state :as userevent]
             [board.present.primary.state :as primary]
+            [board.present.sidebar.views]
             [board.present.state :as present]
             [board.viewport.main.state :as main]
             [common.icon :refer [icon]]
