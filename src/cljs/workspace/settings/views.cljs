@@ -1,10 +1,13 @@
 (ns workspace.settings.views
-  "The workspace settings dialog (server mode): Members (invite by email,
-  pending invitations, roles, removing people), Teams, Billing (upgrade
-  through Stripe Checkout, the billing portal), Domains (custom domains and
-  joining by email domain, verified with a DNS TXT record) and General
-  (rename, leave or delete the workspace). Also the dialog that creates a
-  workspace.
+  "The workspace settings dialog (server mode), in plain language whatever
+  runs underneath (docs/EDITIONS.md, Workspace settings): General (rename,
+  leave or delete), Members (invite by email or link, pending invitations,
+  roles, removing people), Teams, Sign-in (password, single sign-on, 2FA),
+  Domains (custom domains and joining by email domain, verified with a DNS
+  TXT record), Billing (with billing on: upgrade through Stripe Checkout,
+  the billing portal), Developers (API tokens, the MCP URL and an agent
+  config) and Export & import (.boards files). Also the dialog that creates
+  a workspace.
 
   The original's equivalents live in its account and workspace admin pages
   (workspace.invite and friends, main.js:241926-246067, 462517, 516688);
@@ -280,9 +283,155 @@
           [button {:tint :red :on-click #(settings/leave-workspace! me)} "Leave workspace"]])])))
 
 ;; ---------------------------------------------------------------------------
+;; Sign-in
+
+(defn- toggle [{:keys [label checked? on-change disabled? description]}]
+  [:label {:style {:display :flex :gap "10px" :align-items :flex-start :padding "10px 0"
+                   :border-bottom (str "1px solid " border) :cursor (if disabled? :default :pointer)}}
+   [:input {:type :checkbox :checked (boolean checked?) :disabled disabled? :aria-label label
+            :style {:margin-top "3px"} :on-change #(on-change (.. % -target -checked))}]
+   [:div [:div {:style {:font-weight 500}} label]
+    (when description [:div {:style {:color fg-subtle :font-size "13px"}} description])]])
+
+(def ^:private providers
+  [["google" "Google" "People sign in with their Google account."]
+   ["microsoft" "Microsoft" "People sign in with their Microsoft work or school account."]
+   ["oidc" "Other single sign-on (OpenID Connect)" "Okta, Auth0, Keycloak, …"]
+   ["saml" "SAML" "For identity providers that only speak SAML."]])
+
+(defn- provider-setup
+  "The fields an identity provider needs, and a save button."
+  [provider current]
+  (r/with-let [fields (r/atom (select-keys current [:client-id :client-secret :issuer :metadata-url]))]
+    (let [field (fn [k label placeholder]
+                  [:div {:style {:display :flex :gap "8px" :align-items :center :margin-top "6px"}}
+                   [:span {:style {:width "120px" :font-size "13px" :color fg-subtle}} label]
+                   [text-input {:value (get @fields k) :on-change #(swap! fields assoc k %) :placeholder placeholder
+                                :aria-label label :style (assoc input-style :flex 1)}]])]
+      [:div {:style {:padding "4px 0 10px 26px"}}
+       (if (= "saml" provider)
+         [field :metadata-url "Metadata URL" "https://idp.example.com/metadata"]
+         [:<>
+          (when (= "oidc" provider) [field :issuer "Issuer URL" "https://login.example.com"])
+          [field :client-id "Client ID" ""]
+          [field :client-secret "Client secret" ""]])
+       [:div {:style {:margin-top "8px"}}
+        [primary {:on-click #(settings/update-sign-in! {:providers [(merge {:provider provider :enabled? true} @fields)]})}
+         "Save"]]])))
+
+(defn- sign-in-tab []
+  (r/with-let [_ (settings/load-sign-in!)
+               open (r/atom nil)]
+    (let [{:keys [providers] :as sign-in} (get-value :sign-in)
+          by-provider (into {} (map (juxt :provider identity)) providers)
+          admin? (<sub :workspace.state.get/admin?)]
+      [:div
+       [heading "Sign-in"]
+       [hint "How people sign in to this workspace."]
+       (when-let [notice (get-value :notice)] [hint notice])
+       (if (get-value :sign-in-unsupported?)
+         [hint settings/not-yet " Everyone signs in with the server's sign-in page for now."]
+         [:div
+          [toggle {:label "Email and password" :checked? (:password? sign-in) :disabled? (not admin?)
+                   :description "People can sign in with an email address and a password."
+                   :on-change #(settings/update-sign-in! {:password? %})}]
+          [toggle {:label "Require two-factor authentication" :checked? (:require-2fa? sign-in) :disabled? (not admin?)
+                   :description "Everyone sets up an authenticator app or a security key."
+                   :on-change #(settings/update-sign-in! {:require-2fa? %})}]
+          [:div {:style {:margin-top "20px"}} [heading "Single sign-on"]]
+          (for [[id label description] providers
+                :let [current (get by-provider id)]]
+            ^{:key id}
+            [:div {:style {:border-bottom (str "1px solid " border)}}
+             [:div {:style {:display :flex :align-items :center :gap "8px" :padding "10px 0"}}
+              [:div {:style {:flex 1}} [:div {:style {:font-weight 500}} label]
+               [:div {:style {:color fg-subtle :font-size "13px"}} description]]
+              (if (:enabled? current)
+                [:span {:style {:color "var(--us-fg-accent-green-86c68edc)" :font-weight 500}} "On"]
+                [:span {:style {:color fg-subtle}} "Off"])
+              (when admin?
+                (if (:enabled? current)
+                  [button {:on-click #(settings/update-sign-in! {:providers [{:provider id :enabled? false}]})
+                           :aria-label (str "Turn off " label)} "Turn off"]
+                  [button {:on-click #(swap! open (fn [o] (when-not (= o id) id))) :aria-label (str "Set up " label)}
+                   "Set up"]))]
+             (when (= id @open) [provider-setup id current])])])])))
+
+;; ---------------------------------------------------------------------------
+;; Developers
+
+(defn- copy-field [label value]
+  [:div {:style {:display :flex :gap "8px" :margin "6px 0"}}
+   [:input {:read-only true :value value :aria-label label :style (assoc input-style :flex 1)
+            :on-focus #(.select (.-target %))}]
+   [button {:on-click #(some-> js/navigator .-clipboard (.writeText value))} "Copy"]])
+
+(defn- agent-config [mcp-url token]
+  (js/JSON.stringify
+   (clj->js {:mcpServers {:boards {:type "http" :url mcp-url
+                                   :headers {:Authorization (str "Bearer " (or token "<your API token>"))}}}})
+   nil 2))
+
+(defn- developers-tab []
+  (r/with-let [_ (settings/load-tokens!)
+               name (r/atom "")]
+    (let [mcp-url (str js/location.origin "/mcp")
+          new-token (get-value :new-token)
+          workspace-id (<sub :workspace.state.get/active-workspace-id)]
+      [:div
+       [heading "AI agents and the API"]
+       [hint "Agents such as Claude can read and edit your boards through the MCP endpoint, with an API token."]
+       [:div {:style {:font-size "13px" :font-weight 500}} "MCP URL"]
+       [copy-field "MCP URL" mcp-url]
+       [:div {:style {:margin-top "20px"}} [heading "API tokens"]]
+       [:div {:style {:display :flex :gap "8px" :margin-bottom "8px"}}
+        [text-input {:value @name :on-change #(reset! name %) :placeholder "Token name, e.g. Claude"
+                     :aria-label "Token name" :style (assoc input-style :flex 1)
+                     :on-enter #(do (settings/create-token! @name) (reset! name ""))}]
+        [primary {:on-click #(do (settings/create-token! @name) (reset! name ""))} "Create token"]]
+       (when new-token
+         [:div {:style {:padding "10px" :background bg-subtlest :border-radius "6px" :margin-bottom "10px"}}
+          [:div {:style {:font-size "13px"}} "Copy the token now: it won't be shown again."]
+          [copy-field "New API token" new-token]])
+       (for [{:keys [token-id name] :as t} (get-value :tokens)
+             :when (= workspace-id (:workspace-id t))]
+         ^{:key (str token-id)}
+         [row [:div {:style {:flex 1 :font-weight 500}} name]
+          [:span {:style {:color fg-subtle :font-size "12px"}}
+           (if-let [used (:last-used t)] (str "Last used " (subs used 0 10)) "Never used")]
+          [button {:on-click #(settings/revoke-token! token-id) :aria-label (str "Revoke " name)} "Revoke"]])
+       [:div {:style {:margin-top "20px"}} [heading "Agent configuration"]]
+       [hint "Paste this into your agent's MCP settings (for Claude Code: .mcp.json)."]
+       [:pre {:data-agent-config true
+              :style {:padding "10px" :background bg-subtlest :border-radius "6px" :font-size "12px"
+                      :font-family "ui-monospace,monospace" :white-space :pre-wrap :margin 0}}
+        (agent-config mcp-url new-token)]])))
+
+;; ---------------------------------------------------------------------------
+;; Export & import
+
+(defn- export-tab []
+  (let [admin? (<sub :workspace.state.get/admin?)]
+    [:div
+     [heading "Export"]
+     [hint "Download every board and folder of this workspace as a .boards file. "
+      "It opens in any Boards: another workspace, another server or the desktop app."]
+     [primary {:on-click settings/export!} "Export workspace"]
+     [:div {:style {:margin-top "24px"}} [heading "Import"]]
+     [hint "Add the boards from a .boards file (or an older Boards backup) to this workspace. "
+      "Importing makes copies: nothing here is replaced."]
+     (when-let [notice (get-value :notice)] [hint notice])
+     [:label {:style {:display :inline-block}}
+      [:input {:type :file :accept ".boards,.zip,.json" :aria-label "Import a .boards file" :disabled (not admin?)
+               :on-change #(do (settings/import! (aget (.. % -target -files) 0)) (set! (.. % -target -value) ""))}]]]))
+
+;; ---------------------------------------------------------------------------
 ;; The dialog
 
-(def ^:private tabs [[:members "Members"] [:teams "Teams"] [:billing "Billing"] [:domains "Domains"] [:general "General"]])
+(defn- tabs []
+  (cond-> [[:general "General"] [:members "Members"] [:teams "Teams"] [:sign-in "Sign-in"] [:domains "Domains"]]
+    (<sub :app.api/billing?) (conj [:billing "Billing"])
+    true (conj [:developers "Developers"] [:export "Export & import"])))
 
 (defn- create-workspace []
   (r/with-let [name (r/atom "")]
@@ -321,7 +470,7 @@
                                        :border-right (str "1px solid " border)}}
           [:div {:style {:padding "0 10px 12px" :font-weight 600 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
            (:name workspace)]
-          (for [[id label] tabs]
+          (for [[id label] (tabs)]
             ^{:key id}
             [:button {:type :button :role :tab :aria-selected (= id tab)
                       :on-click #(flow/dispatch ::settings/set-tab id)
@@ -338,6 +487,9 @@
             :billing ^{:key :billing} [billing-tab]
             :domains ^{:key :domains} [domains-tab]
             :general ^{:key :general} [general-tab]
+            :sign-in ^{:key :sign-in} [sign-in-tab]
+            :developers ^{:key :developers} [developers-tab]
+            :export ^{:key :export} [export-tab]
             nil)]])]]))
 
 (defn settings-layer

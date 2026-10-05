@@ -45,7 +45,7 @@
      [menu-separator]
      (when (:admin active)
        [menu-item {:icon :person-add-outline-20 :title "Invite people..." :on-click #(open-settings :members)}])
-     [menu-item {:icon :settings-outline-20 :title "Settings" :on-click #(open-settings :members)}]
+     [menu-item {:icon :settings-outline-20 :title "Settings" :on-click #(open-settings :general)}]
      [menu-item {:icon :add-20 :title "Create new workspace" :on-click #(open-settings :create)}]
      [menu-separator]
      [menu-item {:icon :person-20 :title (or (:email user) (:name user)) :disabled? true}]

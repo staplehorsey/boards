@@ -87,9 +87,43 @@ await run('workspace administration', async browser => {
     await entry.waitFor({state: 'detached'});
   });
 
-  await step('billing shows the plan', async () => {
-    await dialog(page).getByRole('tab', {name: 'Billing'}).click();
-    await dialog(page).getByText(/Billing is off on this server|Current plan/).waitFor();
+  await step('billing shows only when the server bills (see billing.mjs)', async () => {
+    const billing = await page.evaluate(() => fetch('/app-config').then(r => r.json()).then(c => c.billing));
+    assert.equal(await dialog(page).getByRole('tab', {name: 'Billing'}).count(), billing ? 1 : 0);
+  });
+
+  await step('sign-in settings (or a plain note while the server lacks them)', async () => {
+    await dialog(page).getByRole('tab', {name: 'Sign-in'}).click();
+    await dialog(page).getByText(/doesn't offer this yet|Email and password/).first().waitFor();
+  });
+
+  await step('developers: an API token, the MCP URL and an agent config that works', async () => {
+    await dialog(page).getByRole('tab', {name: 'Developers'}).click();
+    assert.equal(await dialog(page).getByLabel('MCP URL').inputValue(), `${BASE}/mcp`);
+    await dialog(page).getByLabel('Token name').fill('Claude');
+    await dialog(page).getByRole('button', {name: 'Create token'}).click();
+    const token = await dialog(page).getByLabel('New API token').inputValue();
+    assert.match(token, /^bds_/);
+    const config = JSON.parse(await dialog(page).locator('[data-agent-config]').textContent());
+    const server = config.mcpServers.boards;
+    assert.equal(server.headers.Authorization, `Bearer ${token}`);
+    const res = await fetch(server.url, {method: 'POST', headers: {'content-type': 'application/json', ...server.headers},
+      body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'list_workspaces', arguments: {}}})});
+    assert.match(JSON.stringify(await res.json()), /Alice's workspace/);
+    await dialog(page).getByRole('button', {name: 'Revoke Claude'}).click();
+    await dialog(page).getByRole('button', {name: 'Revoke Claude'}).waitFor({state: 'detached'});
+  });
+
+  await step('export & import: a .boards download (or a plain note while the server lacks it)', async () => {
+    await dialog(page).getByRole('tab', {name: 'Export & import'}).click();
+    const download = page.waitForEvent('download', {timeout: 15000}).catch(() => null);
+    await dialog(page).getByRole('button', {name: 'Export workspace'}).click();
+    const outcome = await Promise.race([
+      download.then(d => d && `downloaded ${d.suggestedFilename()}`),
+      dialog(page).getByRole('alert').filter({hasText: "doesn't offer this yet"}).waitFor({timeout: 15000}).then(() => 'not yet')
+    ]);
+    console.log(`    (export: ${outcome})`);
+    assert.ok(outcome);
   });
 
   await step('Alice removes Bob from the workspace', async () => {

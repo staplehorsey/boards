@@ -186,3 +186,115 @@
   (-> (call "workspace.delete" {:workspace-id (workspace-id @flow/app-db)})
       (.then (fn [_] (js/location.assign "/")))
       ignore))
+
+;; ---------------------------------------------------------------------------
+;; Unsupported actions
+
+(defn unsupported?
+  "Whether a failed call means the server doesn't have the action (yet)."
+  [reply]
+  (or (= 501 (:status reply)) (= "unknown-action" (some-> reply :body :error))))
+
+(def not-yet "This server doesn't offer this yet.")
+
+;; ---------------------------------------------------------------------------
+;; Sign-in
+;;
+;; TODO(server): workspace.get-sign-in / workspace.update-sign-in are being
+;; added (docs/EDITIONS.md, "Workspace settings"). The shape used here:
+;; {password? bool, require-2fa? bool,
+;;  providers [{provider "google"|"microsoft"|"oidc"|"saml", enabled? bool,
+;;              client-id, client-secret, issuer, metadata-url}]}
+;; The server configures Zitadel (or its built-in accounts) from it.
+
+(defn load-sign-in! []
+  (put! :sign-in-unsupported? false)
+  (-> (api/call! "workspace.get-sign-in" {:workspace-id (workspace-id @flow/app-db)})
+      (.then #(put! :sign-in %))
+      (.catch (fn [reply]
+                (if (unsupported? reply)
+                  (put! :sign-in-unsupported? true)
+                  (put! :error (error-message reply)))))))
+
+(defn update-sign-in! [changes]
+  (-> (call "workspace.update-sign-in" (assoc changes :workspace-id (workspace-id @flow/app-db)))
+      (.then (fn [_] (put! :notice "Sign-in settings saved.") (load-sign-in!)))
+      ignore))
+
+;; ---------------------------------------------------------------------------
+;; Developers: API tokens for agents and scripts, and the MCP endpoint
+
+(defn load-tokens! []
+  (ignore (.then (call "account.list-api-tokens" {}) #(put! :tokens %))))
+
+(defn create-token! [name]
+  (-> (call "account.create-api-token" {:name (if (str/blank? name) "API token" (str/trim name))
+                                        :workspace-id (workspace-id @flow/app-db)})
+      (.then (fn [{:keys [token]}] (put! :new-token token) (load-tokens!)))
+      ignore))
+
+(defn revoke-token! [token-id]
+  (-> (call "account.revoke-api-token" {:token-id token-id}) (.then (fn [_] (load-tokens!))) ignore))
+
+;; ---------------------------------------------------------------------------
+;; Export & import (.boards files, docs/EDITIONS.md "Portability")
+;;
+;; TODO(server): workspace.export / workspace.import are being added. Assumed
+;; here: workspace.export {workspace-id} answers the .boards file itself (or
+;; {url} to download it from); workspace.import takes the file as the request
+;; body (POST /api/workspace.import?workspace-id=…). Imported items then
+;; arrive over live sync like any other change.
+
+(defn- download! [blob filename]
+  (let [url (js/URL.createObjectURL blob)
+        a (js/document.createElement "a")]
+    (set! (.-href a) url)
+    (set! (.-download a) filename)
+    (.appendChild js/document.body a)
+    (.click a)
+    (.remove a)
+    (js/setTimeout #(js/URL.revokeObjectURL url) 10000)))
+
+(defn- failed! [^js res fallback]
+  (put! :notice nil)
+  (if (#{404 405 501} (.-status res))
+    (put! :error not-yet)
+    (-> (.json res)
+        (.then #(put! :error (or (.-message %) fallback)))
+        (.catch #(put! :error fallback)))))
+
+(defn export! []
+  (let [db @flow/app-db
+        w (workspace-id db)
+        name (or (:name (flow/sub db :workspace.state.get/active-workspace)) "workspace")]
+    (put! :error nil)
+    (put! :notice "Preparing the export…")
+    (-> (js/fetch "/api/workspace.export"
+                  #js {:method "POST" :credentials "same-origin"
+                       :headers #js {"content-type" "application/json"}
+                       :body (js/JSON.stringify #js {:params #js {"workspace-id" (str w)}})})
+        (.then (fn [^js res]
+                 (let [json? (some-> (.. res -headers (get "content-type")) (str/includes? "json"))]
+                   (cond
+                     (not (.-ok res)) (failed! res "The export failed.")
+                     json? (.then (.json res) (fn [^js body]
+                                                (put! :notice nil)
+                                                (when-let [url (.-url body)] (js/location.assign url))))
+                     :else (.then (.blob res) (fn [blob]
+                                                (put! :notice "Exported.")
+                                                (download! blob (str name ".boards"))))))))
+        (.catch (fn [e] (put! :notice nil) (put! :error (str e)))))))
+
+(defn import! [^js file]
+  (when file
+    (put! :error nil)
+    (put! :notice (str "Importing " (.-name file) "…"))
+    (-> (js/fetch (str "/api/workspace.import?workspace-id=" (workspace-id @flow/app-db))
+                  #js {:method "POST" :credentials "same-origin"
+                       :headers #js {"content-type" "application/zip"}
+                       :body file})
+        (.then (fn [^js res]
+                 (if (.-ok res)
+                   (put! :notice (str "Imported " (.-name file) "."))
+                   (failed! res "The import failed."))))
+        (.catch (fn [e] (put! :notice nil) (put! :error (str e)))))))
