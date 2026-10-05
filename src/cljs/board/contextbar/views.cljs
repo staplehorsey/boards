@@ -6,6 +6,7 @@
             [board.contextbar.state :as state]
             [board.contextbar.views.palette :as palette]
             [board.object.state.moving]
+            [board.pointer.state.busy]
             [board.resize.state]
             [board.selection.state]
             [editor.link.plugin.insert-link.state]
@@ -29,11 +30,8 @@
    (let [context (<sub ::state/contextbar-context ids vk)]
      (with-meta (palette/options* context ids vk) {:key (str context)}))])
 
-;; TODO(port): :board.pointer.state.busy/pointer-busy? covers every pointer
-;; operation; moving (by pointer or keyboard) and resizing objects are the
-;; ones ported. The text editor's own bar
-;; (:editor.contextbar.state/contextbar?, a bar for the editor's text
-;; selection) does not exist yet.
+;; TODO(port): the text editor's own bar (:editor.contextbar.state/contextbar?,
+;; a bar for the editor's text selection) does not exist yet.
 (defn- delayed-contextbar
   "Shows the bar for `ids` once they have been selected for 100ms.
   Original: e0h."
@@ -41,9 +39,11 @@
   (r/with-let [shown-ids (r/atom nil)
                timer (atom nil)
                hidden? (r/atom true)]
-    (when-not (or (<sub :board.object.state.moving/moving-objects?)
+    (when-not (or (<sub :board.pointer.state.busy/pointer-busy?)
+                  (<sub :board.object.state.moving/moving-objects?)
                   (<sub :board.object.state.moving/keyboard-moving?)
                   (<sub :board.resize.state/resizing? vk)
+                  ;; (Dragging a connector end hides the bar too.)
                   (<sub :board.connector.state.move-anchor/moving-anchor)
                   (<sub :editor.link.plugin.insert-link.state/override-contextbar?))
       (if (not= ids @shown-ids)

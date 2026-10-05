@@ -24,6 +24,18 @@
   "(on-mouse-up vk object event board-pos)"
   (fn [_vk object _e _pos] (object-type object)))
 
+(defmulti on-double-click
+  "(on-double-click vk object event): by default selects what a double click
+  on the object selects, one group further in. Original: reh."
+  (fn [_vk object _e] (object-type object)))
+
+(defmethod on-double-click :default [vk object ^js e]
+  (flow/dispatch ::selection/select-object vk object :enter-group? true :direct? false)
+  (.stopPropagation e))
+
+;; A mind map node handles its own double clicks.
+(defmethod on-double-click :mindmap [_ _ ^js e] (.stopPropagation e))
+
 (defn- locked? [object] (boolean (get-in object [:data :locked])))
 (defn- left-button? [^js e] (zero? (.-button e)))
 (defn- plain-left-button?

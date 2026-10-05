@@ -19,6 +19,11 @@
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
+(flow/reg-sub ::over-zoom-threshold?
+              ;; Original: a1d; quick add hides when zoomed far out.
+              (fn [zoom _vk] (<= zoom 4))
+              (fn [vk] [:board.viewport.state/zoom vk]))
+
 (flow/reg-sub ::flip-quickadd-dir? (fn [db _] (::flip-quickadd-dir? db)))
 
 (def ^:private perpendicular "Original: i1d." {:right :down :down :right :left :down :up :right})

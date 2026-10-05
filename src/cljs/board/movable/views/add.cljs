@@ -8,6 +8,7 @@
             [board.input.state :as input]
             [board.movable.state.add :as add]
             [board.placeholder.state :as placeholder]
+            [board.resize.state :as resize]
             [board.selection.state :as selection]
             [board.tool.state :as tool]
             [board.tool.views :as tool-views]
@@ -106,9 +107,7 @@
   (assoc db :board.flowchart.tools.state/selected-shape-type shape-type))
 
 (defn add-finish
-  "Adds the placeholder, selects it and starts editing it. Original: I1f.
-  TODO(port): the resizing-object state (R9e), keeping the tool for
-  repeated placement."
+  "Adds the placeholder, selects it and starts editing it. Original: I1f."
   [db vk]
   (if-let [object (placeholder/placeholder-object db)]
     (let [active (tool/active-pri-tool db)
@@ -117,13 +116,16 @@
           added (get-in db [:items (:parent-id object) :woc :items id])
           db (-> (selection/select-object db vk added)
                  (undo/reg-checkpoint :operation :undo/add))
+          ;; Editing starts with the text in view.
           db (if (edit-on-add? added)
-               (input/set-input-object-id db id vk :force? true :first-edit? true)
+               (-> (viewport/scroll-object-into-view db vk added :text-rect? true)
+                   (input/set-input-object-id id vk :force? true :first-edit? true))
                db)]
       (-> (on-tool-used db active)
           (tool/unset-pri-tool)
           (assoc :board.canvas.state/mouse-down-context nil)
-          (placeholder/set-placeholder-dragging false)))
+          (placeholder/set-placeholder-dragging false)
+          (resize/set-resizing-object nil)))
     (tool/unset-pri-tool db)))
 
 (flow/reg-event ::add-finish add-finish)

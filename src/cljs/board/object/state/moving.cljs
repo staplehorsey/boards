@@ -52,4 +52,6 @@
 (flow/reg-sub ::keyboard-moving? (fn [db _] (boolean (seq (::moving-object-ids-set db)))))
 (flow/reg-event ::unset-moving-object-ids unset-moving-object-ids)
 
-(flow/reg-multi-sub-input :board.pointer.state.busy/busy-operations ::moving [::moving-objects?])
+;; Moving by pointer or keyboard keeps the pointer busy (CM).
+(flow/reg-multi-sub-input :board.pointer.state.busy/busy-operations ::moving
+                          [:uni.flow/or-sub [::moving-objects?] [::keyboard-moving?]])

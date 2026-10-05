@@ -109,13 +109,17 @@
   (react/use-effect
    (fn []
      (let [down #(when (board-mode-active?) (on-key-down vk %))
-           up #(when (board-mode-active?) (on-key-up vk %))]
+           up #(when (board-mode-active?) (on-key-up vk %))
+           ;; Two-finger moves don't pinch-zoom the page. Original: nVg.
+           touch (fn [^js e] (when (and (board-mode-active?) (= 2 (.. e -touches -length))) (.preventDefault e)))
+           touch-opts #js {:passive false}]
        (.addEventListener js/window "keydown" down false)
        (.addEventListener js/window "keyup" up false)
-       ;; TODO(port): the non-passive touchmove listener (nVg) that blocks pinch zoom.
+       (.addEventListener js/window "touchmove" touch touch-opts)
        (fn []
          (.removeEventListener js/window "keydown" down false)
-         (.removeEventListener js/window "keyup" up false))))
+         (.removeEventListener js/window "keyup" up false)
+         (.removeEventListener js/window "touchmove" touch touch-opts))))
    #js [vk])
   nil)
 
