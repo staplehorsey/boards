@@ -206,22 +206,35 @@
                  [[cx (- cy ry)] [(- hx) 0] [hx 0]]]
                 true)))
 
+(def ^:dynamic ^:private *exact-paths*
+  "While true, rounded polygons keep the original's unrounded numbers (its
+  path data is written from them); stored paths keep 5 decimals."
+  false)
+
 (defn- rounded-polygon-path
-  "The closed polygon through `points` with each corner rounded by `r`: the
-  corner starts and ends `r` along its edges, its handles point at the
-  corner. Original: roundCorners (krb)."
+  "The closed polygon through `points` with each corner rounded by `r` (at
+  most half of each edge): the corner starts and ends that far along its
+  edges, its handles point at the corner. Original: roundCorners (krb)."
   [points r]
   (let [n (count points)
-        unit (fn [[ax ay] [bx by]] (let [dx (- bx ax) dy (- by ay) l (js/Math.hypot dx dy)] [(/ dx l) (/ dy l)]))
-        ;; The handle length is rounded first, as roundCorners stores it.
-        h (r5 (* r kappa))]
+        exact? *exact-paths*
+        q (if exact? identity r5)
+        ;; `d` scaled to length `len`. Original: uob.
+        scaled (fn [[dx dy] len] (let [l (js/Math.hypot dx dy)] (if (zero? l) [0 0] [(* dx (/ len l)) (* dy (/ len l))])))]
     (paper/path
      (mapcat (fn [i]
                (let [[vx vy :as v] (nth points i)
-                     [px py] (unit v (nth points (mod (dec (+ i n)) n)))
-                     [qx qy] (unit v (nth points (mod (inc i) n)))]
-                 [[[(r5 (+ vx (* r px))) (r5 (+ vy (* r py)))] [0 0] [(r5 (- (* h px))) (r5 (- (* h py)))]]
-                  [[(r5 (+ vx (* r qx))) (r5 (+ vy (* r qy)))] [(r5 (- (* h qx))) (r5 (- (* h qy)))] [0 0]]]))
+                     [ax ay] (nth points (mod (dec (+ i n)) n))
+                     [bx by] (nth points (mod (inc i) n))
+                     m [(- vx ax) (- vy ay)]
+                     k [(- vx bx) (- vy by)]
+                     da (min r (/ (js/Math.hypot (m 0) (m 1)) 2) (/ (js/Math.hypot (k 0) (k 1)) 2))
+                     [mx my] (scaled m da)
+                     [kx ky] (scaled k da)
+                     ;; The handle length is rounded first, as stored.
+                     h (if exact? 0.552284 (/ (r5 (* da kappa)) da))]
+                 [[[(q (- vx mx)) (q (- vy my))] [0 0] [(q (* mx h)) (q (* my h))]]
+                  [[(q (- vx kx)) (q (- vy ky))] [(q (* kx h)) (q (* ky h))] [0 0]]]))
              (range n))
      true)))
 
@@ -488,7 +501,7 @@
         cx (+ x (/ width 2))
         top (shape-text-top object text-h)
         path (shape-path object)
-        d (paper/path-data path 5)
+        d (paper/path-data (binding [*exact-paths* true] (shape-path object)) 5)
         widest (reduce max 0 (map :width lines))
         ;; Braces have no fill (jUe's :no-fill?) and keep their center.
         brace? (#{:left-brace :right-brace} (get-in object [:data :shape-type]))
