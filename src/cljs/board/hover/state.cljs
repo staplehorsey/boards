@@ -136,8 +136,8 @@
   "The objects of board `file-id` under board point `pos`, topmost first.
   (The hover subscription leaves out moving objects.)
   Parts clipped away by a frame aren't hit (e2c).
-  TODO(port): the original skips collapsed children (wEc) and grows small
-  objects by a zoom-dependent margin."
+  Nodes inside collapsed mind map nodes have no rect, so aren't hit (wEc).
+  TODO(port): the original grows small objects by a zoom-dependent margin."
   [db file-id pos]
   (let [objects (get-in db [::transient/objects file-id])
         items (get-in db [:items file-id :woc :items])

@@ -128,7 +128,7 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 
 Connectors and children following moves, fast-move sprites, no-snap, guides and snapping, object limits during moves.
 
-- [ ] `board/canvas/facets/objects.cljs:118` hidden objects (presenting, filters), movement deltas (fast moves), the focused render while editing.
+- [ ] `board/canvas/facets/objects.cljs:163` hidden objects (presenting, filters), movement deltas (fast moves), the focused render while editing.
 - [ ] `board/connector/state/move_anchor.cljs:6` the original's edge snapping and no-snap.
 - [ ] `board/connector/state/move_edge.cljs:5` runs other than the middle of a three-run route, auto-pins, guides snapping (MGg) beyond the grid, no-snap, the transient render.
 - [ ] `board/editor/views.cljs:8` measuring blocks with the metrics samples (they are rendered, not read), the editor's keyboard mode.
@@ -143,7 +143,7 @@ Theme binding while drawing, overlay sprites, shadows, vote bubbles, avatars, ic
 
 - [ ] `board/canvas/draw.cljs:208` :ref-icon (RPf), :emoji (yPf).
 - [ ] `board/canvas/draw.cljs:431` vote bubbles (l1g).
-- [ ] `board/canvas/facets/objects.cljs:113` the current theme binding ($W.ZI) while drawing.
+- [ ] `board/canvas/facets/objects.cljs:158` the current theme binding ($W.ZI) while drawing.
 - [ ] `board/canvas/views.cljs:43` the tip facet (UYh) draws highlight rects on this layer.
 - [ ] `board/canvas/views.cljs:53` the history facet (CYh/yYh): the snapshot being viewed in history mode, on its own layers.
 
@@ -153,7 +153,7 @@ Theme binding while drawing, overlay sprites, shadows, vote bubbles, avatars, ic
 Sprite hit-testing, hitboxes, the spatial index, hover cursors and highlights for attach/parent targets.
 
 - [ ] `board/canvas/events.cljs:169` links (:a) and references (:ref), which the text renderer doesn't make hitboxes for yet.
-- [ ] `board/canvas/facets/objects.cljs:80` the grip drawn on hover (dAh), highlight and presenting states, the label alpha (CXh).
+- [ ] `board/canvas/facets/objects.cljs:111` the grip drawn on hover (dAh), presenting.
 - [ ] `board/movable/views/selection.cljs:304` the placement preview on hover (GVg) and adding a connected object on press (FVg).
 - [ ] `board/object/state/bounds.cljs:7` the original keeps an R-tree spatial index per board (board.object.state.spatial) and reads its root box; the union of object rects is the same rect.
 - [ ] `board/object/state/bounds.cljs:27` the original queries the spatial index (BK).
@@ -245,7 +245,7 @@ Touch, wheel and gesture handlers, zoom menu, zoom to object, page scroll, middl
 
 - [ ] `board/canvas/pointer/views.cljs:107` the middle-button navigation target (vre).
 - [ ] `board/canvas/views/wheel.cljs:7` the inverted zoom preference ([:user-prefs :invert-zoom]), presenting (which turns the wheel off, DKc).
-- [ ] `board/hover/state.cljs:139` the original skips collapsed children (wEc) and grows small objects by a zoom-dependent margin.
+- [ ] `board/hover/state.cljs:140` the original grows small objects by a zoom-dependent margin.
 - [ ] `board/toolbar/views.cljs:167` touch dragging (b3f, c3f, $2f).
 - [ ] `board/viewport/state.cljs:495` dropping :object-id from the root view args and clearing the initial zoom object once used (TAc, Ieb).
 - [ ] `board/viewport/views.cljs:38` the other object layers (ROh, rRg, TRg, CRg: embeds, videos, link previews, tables).

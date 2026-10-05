@@ -13,7 +13,11 @@
             [theme.model.token :as token]
             [theme.state]
             [reagent.core :as r]
-            [uni.flow :refer [<sub]]))
+            [red.color]
+            [board.viewport.state :as viewport]
+            [board.hover.state]
+            [geom.rect :as rect]
+            [uni.flow :as flow :refer [<sub]]))
 
 (defn- translate [rect {:keys [x y]}] (assoc rect :x (+ (:x rect) x) :y (+ (:y rect) y)))
 
@@ -74,21 +78,63 @@
 
 (defn- group? [object] (= :group (draw/object-type object)))
 
+(defn label-alpha
+  "Frame labels fade out as the board is zoomed out past 8. Original: CXh."
+  [zoom]
+  (if (<= zoom 8) 1 (- 1 (/ (- zoom 8) 2))))
+
+(flow/reg-sub ::has-children?
+              (fn [items _file-id id]
+                (boolean (some #(and (= id (get-in % [:data :parent-object-id])) (not (:deleted %))) (vals items))))
+              (fn [file-id _] [:items.state/parent-children file-id]))
+
+(defn- label-highlighted?
+  "A frame's label is drawn highlighted while the pointer is over it, or
+  over a frame without children, as long as the frame would show a hover
+  outline. Original: JXh (with Kmf)."
+  [vk object]
+  (let [id (:item-id object)]
+    (boolean
+     (and (<sub :board.hover.state/hover-outline-visible? vk id)
+          (<sub :board.viewport.state/pointer-over-canvas? vk)
+          (when-let [p @viewport/pointer-window-pos]
+            (let [pos (<sub :board.viewport.state/window->board-pos vk p)
+                  {:keys [rect text-rect]} (:data object)]
+              (or (and (rect/rect? text-rect) (rect/contains-point? text-rect pos))
+                  (and (not (<sub ::has-children? (:file-id vk) id))
+                       (rect/rect? rect) (rect/contains-point? rect pos)))))))))
+
 (defn- sync-frame-label!
   "A frame's name drawn above it, at a fixed size whatever the zoom; not
-  while it is being edited. Original: KXh / HXh.
-  TODO(port): the grip drawn on hover (dAh), highlight and presenting
-  states, the label alpha (CXh)."
-  [^js label-layer object theme editing?]
+  while it is being edited; highlighted, and fading when zoomed far out.
+  Original: KXh / HXh.
+  TODO(port): the grip drawn on hover (dAh), presenting."
+  [^js label-layer object theme editing? zoom highlighted?]
   (let [id (str (:item-id object))
-        {:keys [x y width]} (get-in object [:data :rect])]
+        {:keys [x y width]} (get-in object [:data :rect])
+        alpha (label-alpha zoom)
+        color (if highlighted? "oklch(67% 0.184343 301)" (token/token->csscol :bg :silver theme :light))]
     (if (or (draw/deleted? object) editing? (nil? x))
       (.removeScalingLabel label-layer id)
       (.addOrReplaceScalingLabel label-layer
                                  #js {:id id :anchor #js {:x x :y y} :width width :staticHeight 14
                                       :font "normal normal 13px Dinsical, system-ui, sans-serif"
-                                      :color (token/token->csscol :bg :silver theme :light)
+                                      :color (if (< alpha 1) (red.color/with-alpha color (max 0 alpha)) color)
                                       :text (or (get-in object [:data :text]) "")}))))
+
+(defn- track-frame-label!
+  "Keeps a frame's label current, apart from its sprite, as it also follows
+  the zoom and the pointer. Original: KXh (\"<id>-fl\")."
+  [f instance id]
+  (let [vk (facet/viewport-key instance)
+        file-id (:file-id vk)]
+    (facet/track! f (str id "-fl")
+                  (fn []
+                    (when-let [object (<sub ::transient/object file-id id)]
+                      (sync-frame-label! (:frame-label-layer instance) object (<sub :theme.state/theme file-id)
+                                         (<sub :board.input.state/is-input-object-id? id vk)
+                                         (<sub :board.viewport.state/zoom vk)
+                                         (label-highlighted? vk object)))))))
 
 (defn- track-object!
   "Keeps object `id`'s sprite current. Calls `on-first-render` after the first pass."
@@ -104,12 +150,11 @@
                     (let [first-run? @first?
                           object (<sub ::transient/object file-id id)
                           _mode (<sub ::color-mode/effective-color-mode)]
-                      (when (and object (= :frame (draw/object-type object)) (:frame-label-layer instance))
-                        (sync-frame-label! (:frame-label-layer instance) object (<sub :theme.state/theme file-id)
-                                           (<sub :board.input.state/is-input-object-id? id vk)))
+                      (when (and first-run? object (= :frame (draw/object-type object)) (:frame-label-layer instance))
+                        (track-frame-label! f instance id))
                       (when first-run? (reset! first? false))
                       (when object
-                        ;; (Frame labels are synced above, KXh.)
+                        ;; (Frame labels have their own track, KXh.)
                         ;; TODO(port): the current theme binding ($W.ZI) while drawing.
                         (let [deps (when-not (draw/deleted? object) (assoc (draw/object-deps vk object :unicanvas? true) :viewport-key vk))]
                           (if (or (draw/deleted? object) (not (or (draw/draw-object? object) (group? object))))
