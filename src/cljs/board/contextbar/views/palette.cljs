@@ -9,6 +9,7 @@
             [clojure.set :as set]
             [board.connector.state]
             [board.contextbar.state]
+            [board.link.object :as link]
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.color :as color]
@@ -1012,9 +1013,61 @@
      [color-picker ids vk {:colors board.simple-note.state/colors}]
      [more-buttons ids vk]]))
 
+;; Edit link: a field with the link's address above the bar; Enter saves it,
+;; Escape or a click elsewhere closes it. Original: B0g (with qNg).
+;; TODO(port): the Remove link button for a link to an item (nNg).
+(defn- link-edit*
+  [ids vk]
+  (r/with-let [open? (r/atom false)
+               value (atom "")
+               initial (r/atom "")
+               focused (atom nil)
+               root (atom nil)
+               close! (fn [] (reset! open? false))
+               listener (fn [^js e]
+                          (when (and @open? @root (not (.contains @root (.-target e)))) (close!)))
+               _ (js/document.addEventListener "mousedown" listener true)]
+    (let [object (first (<sub ::objects ids vk))
+          url (get-in object [:data :url])
+          below? (< (:y (c/bar-pos)) 125)
+          save! (fn []
+                  (let [v (str/trim @value)]
+                    (when (and (not (str/blank? v)) (not= v url))
+                      (update-objects! ids nil (fn [o] (assoc-in o [:data :url] (link/normalize-url v)))))
+                    (close!)))]
+      [:div {:class "us-4bff2973" :ref #(reset! root %)}
+       [button {:icon :link-20 :tooltip (when-not @open? "Edit link") :active? true :with-subopts? true
+                :on-click (fn [^js e]
+                            (.stopPropagation e)
+                            (if @open? (close!) (do (reset! value (or url "")) (reset! initial (or url "")) (reset! focused nil) (reset! open? true))))}]
+       (when @open?
+         [c/popover {:arrow-pos (if below? :top :bottom)
+                     :class (str (if below? "us-bc7feefa" "us-edfd5303") " us-63afd5f5 us-63a23450 us-ee7f8558 us-e8150d53")}
+          [:div {:class "us-be5e3e02 us-095ad1d2"}
+           [:input {:class "us-ce76ce58 us-28dbf9bd us-59fa7508 us-2bec59a7 us-4286499f us-af8a5e27 us-ea8d8d88 us-5fdb58e1 us-0c22c8ff us-75801d75 us-bf33847e us-0874e10e us-3965c3a6"
+                    :placeholder "Enter link URL…" :spell-check false :default-value @initial
+                    :ref (fn [el] (when (and el (not= el @focused))
+                                    (reset! focused el)
+                                    (js/setTimeout #(do (.focus el) (.select el)))))
+                    :on-change #(reset! value (.. % -target -value))
+                    :on-key-down (fn [^js e]
+                                   (.stopPropagation e)
+                                   (case (.-key e)
+                                     "Enter" (do (.preventDefault e) (save!))
+                                     "Escape" (close!)
+                                     nil))}]
+           [:div {:class "us-29a0b051 us-2c0f3c06 us-21b2f230 us-9f326c17 us-089367ae"
+                  :on-click (fn [] (reset! value "") (some-> @root (.querySelector "input") (set! -value "")))}
+            [icon {:icon :search-clear-20 :color "var(--us-fg-base-elevated-88b39708)"
+                   :bg-shapes [:circle {:cx "50%" :cy "50%" :r 9
+                                        :style {:fill "var(--us-bg-menu-item-elevated-hover-33b16fac)"}}]}]]]])])
+    (finally (js/document.removeEventListener "mousedown" listener true))))
+
+(defn- link-edit [ids vk] [:f> link-edit* ids vk])
+
 ;; A link's bar. Original: f7 :link (main.js:491236-491262).
 ;; TODO(port): the link's text title (Add text), and taking a snapshot of the
-;; page and editing the address (B0g) in a popup; snapshots need the server.
+;; page; snapshots need the server.
 (defmethod options* :link [_ ids vk]
   [frame {:ids ids :viewport-key vk}
    [filter-selection ids vk]
@@ -1025,7 +1078,7 @@
    [wide-divider]
    [:div {:class "us-4bff2973"} [button {:icon :snapshot-20 :tooltip "Take snapshot" :with-subopts? true}]]
    [wide-divider]
-   [:div {:class "us-4bff2973"} [button {:icon :link-20 :tooltip "Edit link" :active? true :with-subopts? true}]]
+   [link-edit ids vk]
    [more-buttons ids vk]])
 
 (defmethod options* :connector [_ ids vk]
