@@ -147,7 +147,7 @@
                :else (into [:span {:class "us-e56d58ed"}] children))
              (when with-subopts? [subopts-mark subopts-color])]]
     (if (or force-tooltip? (not disabled?))
-      [common.tooltip/tooltip (merge {:tooltip tooltip :shortcut (when shortcut [shortcut]) :alignment :top :distance 15}
+      [common.tooltip/tooltip (merge {:tooltip tooltip :shortcut shortcut :alignment :top :distance 15}
                                      tooltip-args)
        btn]
       btn)))
