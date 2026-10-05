@@ -565,7 +565,7 @@
 (defn- unselect-tool-button
   "Original: LVg."
   []
-  [common.tooltip/tooltip {:tooltip "Unselect tool" :shortcut [["Esc"]] :alignment :right :distance 10}
+  [common.tooltip/tooltip {:tooltip "Unselect tool" :shortcut ["Esc"] :alignment :right :distance 10}
    [:button {:type :button
              ;; The original's css (mode colors, a rounded :before backdrop on hover/active).
              :class (str "us-dffb9b10 us-01721d62 us-0e0f8739 us-4b87eabf us-c1150a6e us-31c70bdf us-ca36272f "
@@ -703,10 +703,10 @@
   []
   [:div {:class (cx (css :width "100%" :margin-left "-5px" :overflow :hidden :display :flex :flex-direction :column
                          :align-items :flex-end :gap "10px"))}
-   [freehand-tool-card {:tool :freehand/pen :tooltip "Marker" :shortcut [["H"]]} [board.freehand.views.pens/pen]]
-   [freehand-tool-card {:tool :freehand/marker :tooltip "Highlighter" :shortcut [[board.contextbar.views.controls/shift-key "H"]]}
+   [freehand-tool-card {:tool :freehand/pen :tooltip "Marker" :shortcut ["H"]} [board.freehand.views.pens/pen]]
+   [freehand-tool-card {:tool :freehand/marker :tooltip "Highlighter" :shortcut [board.contextbar.views.controls/shift-key "H"]}
     [board.freehand.views.pens/marker]]
-   [freehand-tool-card {:tool :freehand/eraser :tooltip "Eraser" :shortcut [["E"]]} [board.freehand.views.pens/eraser]]])
+   [freehand-tool-card {:tool :freehand/eraser :tooltip "Eraser" :shortcut ["E"]} [board.freehand.views.pens/eraser]]])
 
 (defn- stroke-icon
   "A stroke of the pen or marker. Original: yWg."
@@ -817,7 +817,7 @@
       [freehand-tools]
       [:div {:class "us-095ad1d2 us-18c54492 us-18434d4a us-4c8942f4"
              :style {:margin-left -15 :width (toolbar/toolbar-width {})}}
-       [freehand-tool-card {:tool :freehand/lasso :class "us-70256366" :right? true :tooltip "Selector" :shortcut [["S"]]}
+       [freehand-tool-card {:tool :freehand/lasso :class "us-70256366" :right? true :tooltip "Selector" :shortcut ["S"]}
         [icon {:icon :freehand-selection-40 :color fg-base-elevated}]]
        (when drawing? [divider {:class "us-b9f99021 us-4ccb933c"}])
        (when drawing? [detect-shapes-button])
