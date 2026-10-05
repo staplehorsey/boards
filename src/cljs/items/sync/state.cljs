@@ -26,3 +26,8 @@
 (uni.flow/reg-sub ::sync-out-in-progress? sync-out-in-progress?)
 (uni.flow/reg-sub ::any-sync-out-in-progress?
                   (fn [db] (boolean (some (fn [[_ root]] (sync-out-in-progress? (:sync root))) (:items db)))))
+
+;; Loads the children of a parent from the server when they are not there.
+;; Original: ekc (ensure-items). Locally the library is loaded whole, so there
+;; is nothing to fetch.
+(uni.flow/reg-event ::ensure-items (fn [db & _] db))

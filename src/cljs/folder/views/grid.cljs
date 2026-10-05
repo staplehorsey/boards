@@ -16,6 +16,7 @@
             [common.link :refer [link]]
             [common.masked-text :refer [masked-text]]
             [color-mode.state]
+            [command.registry :as registry]
             [common.resize :as resize]
             [common.shortcut]
             [common.tooltip :refer [tooltip]]
@@ -24,6 +25,8 @@
             [goog.date :as gdate]
             [goog.i18n.DateTimeFormat]
             [goog.i18n.TimeZone]
+            [items.dnd.accept :as dnd]
+            [items.dnd.navitem.state]
             [items.explorer.state :as explorer]
             [items.model :as model]
             [items.model.tree :as tree]
@@ -178,7 +181,8 @@
   (when-let [avatar (<sub :account.avatar.state/user-avatar user-id)]
     [tooltip {:tooltip (:name avatar) :distance 8 :delay :long :alignment :top}
      [:div {:class (css :align-items :center :display :flex :max-width "100%" :width :max-content :user-select :text)}
-      ;; TODO(port): the avatar image ($W.KT).
+      ;; TODO(port): the avatar ($W.KT: a circle with the user's color and initials); local items carry no
+      ;; creator, so it never shows and its DOM can't be checked against the reference.
       [:span {:class (when-not selected? (css :opacity ".5"))}]
       (when-not (<sub :red.content-size/mini?)
         [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400 :line-height 1.4
@@ -201,6 +205,61 @@
   (if (.-shiftKey e)
     (flow/dispatch ::multiselect/select-through item-id sibling-ids pane-id)
     (flow/dispatch ::multiselect/toggle-item-selection item-id pane-id)))
+
+(defn- can-accept-drop?
+  "Whether dropping before or after an item only works in the manual order
+  (no sort mode). Original: Hbi."
+  [sort-mode {:keys [pos] :as drop}]
+  (when (dnd/can-accept-drop? drop)
+    (if (#{:before :after} pos) (nil? sort-mode) true)))
+
+(defn- vertical-line
+  "A line with a dot at each end, to the left or the right of a card.
+  Original: Ybi."
+  [item-id]
+  (when-let [side (cond (<sub :items.dnd.navitem.state/target-before-item-id? item-id) :left
+                        (<sub :items.dnd.navitem.state/target-after-item-id? item-id) :right)]
+    (let [dot (css :position :absolute :left 0 :width "8px" :height "8px")
+          dot-style (css :border-color (v :fg-accent-blue) :border-width "2px" :border-style :solid
+                         :background-color (v :bg-raised) :border-radius "4px")]
+      [:div {:class (cx (css :position :absolute :top "-3px" :width "8px" :height "calc(100% + 6px)" :z-index 1 :pointer-events :none)
+                        (if (= side :left) (css :left "-4px") (css :right "-4px")))}
+       [:div {:class (css :position :absolute :top 0 :left "3px" :width "2px" :height "100%" :background-color (v :fg-accent-blue))}]
+       [:div {:class (cx dot (css :top 0) dot-style)}]
+       [:div {:class (cx dot (css :bottom 0) dot-style)}]])))
+
+(defn- box-indicator
+  "The box around the card or row that would receive a drop. Original: Xbi/Api."
+  [full-height?]
+  [:div {:class (cx (css :position :absolute :top 0 :left 0 :width "100%" :z-index 1 :border-radius "2px" :pointer-events :none)
+                    (if full-height? (css :height "100%") (css :height "calc(100% - 6px)"))
+                    (css :border-color (v :fg-accent-blue) :border-width "2px" :border-style :solid))}])
+
+(defn- grid-indicator
+  "Where a drop would go, for the cards. Original: Zbi."
+  [item-id]
+  (if (<sub :items.dnd.navitem.state/target-parent-item-id? item-id)
+    [box-indicator true]
+    [vertical-line item-id]))
+
+(defn- horizontal-line
+  "A line with a dot at its start, above or below a row. Original: Bpi."
+  [item-id]
+  (when-let [side (cond (<sub :items.dnd.navitem.state/target-before-item-id? item-id) :before
+                        (<sub :items.dnd.navitem.state/target-after-item-id? item-id) :after)]
+    [:div {:class (cx (css :position :absolute :left 0 :width "100%" :height "8px" :z-index 1 :pointer-events :none)
+                      (if (= side :after) (css :bottom "-1px") (css :top "-7px")))}
+     [:div {:class (css :position :absolute :top "3px" :left 0 :width "100%" :height "2px" :background-color (v :fg-accent-blue))}]
+     [:div {:class (cx (css :position :absolute :top 0 :left "-8px" :width "8px" :height "8px")
+                       (css :border-color (v :fg-accent-blue) :border-width "2px" :border-style :solid
+                            :background-color (v :bg-raised) :border-radius "4px"))}]]))
+
+(defn- list-indicator
+  "Where a drop would go, for the rows. Original: Cpi."
+  [item-id]
+  (if (<sub :items.dnd.navitem.state/target-parent-item-id? item-id)
+    [box-indicator false]
+    [horizontal-line item-id]))
 
 (defn- checkbox
   "Original: $ai."
@@ -562,21 +621,26 @@
              [card-label {:text (let [label (model/item-label item)] (if (str/blank? label) "untitled" label))
                           :icon [meta/item-icon item]
                           :class (cx (if (str/blank? (model/item-label item)) "us-41de6933" "us-68b53c54") label-class)}]
-             ;; TODO(port): the board thumbnail (Tbi/Sbi) renders the board to an
-             ;; image (FRf in the local adapter); no image export is ported yet.
+             ;; TODO(port): the board thumbnail (Tbi/Sbi): FRf draws the objects' :gfx (board.canvas.draw/draw-object)
+             ;; onto a canvas sized to the content plus 8, max 512*512 px, shown as a
+             ;; background-size:cover image (padding-bottom 52.3333%); not ported yet.
              [card-thumbnail nil]]]
            after)]))
 
 (defn- grid-card
   "Original: gci (around bci, the drag wrapper)."
-  [{:keys [item sibling-ids allow-multiselect? multiselect-mode?]}]
+  [{:keys [item sibling-ids allow-multiselect? multiselect-mode? sort-mode]}]
   (r/with-let [hover (r/atom false)]
     (let [pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
           multiselectable? (and allow-multiselect? (movable? item))
           selected? (<sub ::multiselect/selected-item? (:item-id item) pane-id)
           show-checkbox? (and multiselectable? (or @hover multiselect-mode?))
           select! (fn [e] (select-click e (:item-id item) sibling-ids pane-id))]
-      [nav-items/dnd-item {:item item :draggable? multiselectable? :class (css :padding 0)}
+      [nav-items/dnd-item {:item item :draggable? multiselectable? :class (css :padding 0)
+                           :context :folder :direction :horizontal :indicator grid-indicator
+                           :could-accept-drop? (and multiselectable? (or (nil? sort-mode) (tree/can-parent? item)))
+                           :can-accept-drop-f (partial can-accept-drop? sort-mode)
+                           :get-multi-item-ids (when selected? (fn [] (vec (flow/sub @flow/app-db ::multiselect/selected-item-ids pane-id))))}
        [card {:item item :hover- hover :selected? selected?
               :on-click (if multiselect-mode? (if multiselectable? select! #(.preventDefault %)) :route)
               :on-shift-click (when multiselectable? select!)
@@ -590,7 +654,7 @@
 
 (defn- grid
   "Original: ici."
-  [{:keys [items breakpoint sibling-ids allow-multiselect?]}]
+  [{:keys [items breakpoint sibling-ids allow-multiselect? sort-mode]}]
   (let [pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
         multiselect-mode? (<sub ::multiselect/multiselect? pane-id)]
     [:div {:class (cx (css :display :grid)
@@ -600,7 +664,7 @@
                       (css :gap "20px" :padding-inline "24px" :position :relative))}
      (for [item items]
        ^{:key (:item-id item)} [:f> grid-card {:item item :sibling-ids sibling-ids :allow-multiselect? allow-multiselect?
-                                               :multiselect-mode? multiselect-mode?}])]))
+                                               :multiselect-mode? multiselect-mode? :sort-mode sort-mode}])]))
 
 (defn- grid-view
   "Original: mci."
@@ -618,7 +682,8 @@
        ^{:key (or key "default")}
        [:<>
         [group-heading {:sort-mode sort-mode :fields fields :group-key key}]
-        [:f> grid {:items part :breakpoint breakpoint :sibling-ids sibling-ids :allow-multiselect? allow-multiselect?}]
+        [:f> grid {:items part :breakpoint breakpoint :sibling-ids sibling-ids :allow-multiselect? allow-multiselect?
+                   :sort-mode sort-mode}]
         (when (not= (count part) (count group))
           [loading-more {:class (css :height "50px" :margin-top "15px" :margin-bottom "-60px")}])])]))
 
@@ -667,11 +732,22 @@
   (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400 :line-height 1.4 "us-70ae1703"
        :color (v :fg-subtler) :line-height "22px" :padding-inline "24px" :padding-bottom "6px"))
 
+(defn- list-row*
+  [{:keys [item allow-multiselect? no-dnd? sort-mode] :as props}]
+  (let [pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
+        draggable? (and (not no-dnd?) allow-multiselect? (movable? item))
+        selected? (when draggable? (<sub ::multiselect/selected-item? (:item-id item) pane-id))]
+    [nav-items/dnd-item {:item item :draggable? draggable? :class row-class
+                         :context :folder :direction :vertical :indicator list-indicator
+                         :could-accept-drop? (and draggable? (or (nil? sort-mode) (tree/can-parent? item)))
+                         :can-accept-drop-f (partial can-accept-drop? sort-mode)
+                         :get-multi-item-ids (when selected? (fn [] (vec (flow/sub @flow/app-db ::multiselect/selected-item-ids pane-id))))}
+     [:f> row (assoc props :multiselectable? allow-multiselect?)]]))
+
 (defn list-row
   "Original: Lpi (around bci, the drag wrapper)."
-  [{:keys [item allow-multiselect? no-dnd?] :as props}]
-  [nav-items/dnd-item {:item item :draggable? (and (not no-dnd?) allow-multiselect? (movable? item)) :class row-class}
-   [:f> row (assoc props :multiselectable? allow-multiselect?)]])
+  [props]
+  [:f> list-row* props])
 
 (defn- list-view
   "Original: Opi."
@@ -693,7 +769,7 @@
         (for [item part]
           ^{:key (:item-id item)}
           [list-row {:item item :breakpoint breakpoint :columns columns :sibling-ids sibling-ids :gap gap
-                     :allow-multiselect? allow-multiselect?}])
+                         :allow-multiselect? allow-multiselect? :sort-mode sort-mode}])
         (when (not= (count part) (count group))
           [loading-more {:class (css :height "50px" :margin-top "15px" :margin-bottom "-60px")}])])]))
 
@@ -804,11 +880,41 @@
   [item]
   (and item (not (get-in item [:data :removed])) (not (:deleted item))))
 
-(defn- folder-commands
-  "The view commands of a folder page. Original: Xpi, gqi, eqi, jqi.
-  TODO(port): registering them with the command palette (DV)."
-  [_]
-  nil)
+(defn- folder-commands*
+  "The view, sort and selection commands of a folder page. Original: Xpi, eqi
+  and jqi. (Search in this folder, gqi, needs the global search.)"
+  [parent]
+  (let [pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
+        parent-id (:item-id parent)
+        display-mode (<sub ::explorer/display-mode)
+        sort-mode (<sub ::explorer/sort-mode parent)
+        sort-by (fn [id title mode]
+                  {:id id :title title :icon :sort-by-20 :category :view
+                   :on-invoke-event [::explorer/set-sort-mode parent mode]})
+        all-selected? (<sub ::multiselect/all-items-selected? parent-id pane-id)]
+    [registry/commands
+     [{:id :view-grid :title "Grid view" :icon :view-as-grid-20 :category :view :disabled? (= :grid display-mode)
+       :on-invoke-event [::explorer/set-display-mode :grid]}
+      {:id :view-list :title "List view" :icon :view-as-list-20 :category :view :disabled? (= :list display-mode)
+       :on-invoke-event [::explorer/set-display-mode :list]}
+      (sort-by :sort-by-name "Sort by name" :name)
+      (sort-by :sort-by-created "Sort by date created" :created)
+      (sort-by :sort-by-modified "Sort by date modified" :updated)
+      (sort-by :sort-by-creator "Sort by creator" :created-by)
+      (sort-by :sort-by-modifier "Sort by modifier" :updated-by)
+      {:id :invert-sort :title "Invert sort order" :icon :arrow-switch-horizontal-20 :category :view
+       :on-invoke-event [::explorer/set-sort-mode parent sort-mode]}
+      {:id :delete-selected :title "Delete selected" :icon :delete-outline-20 :category :edit
+       :hidden? (not (<sub ::multiselect/can-delete? pane-id))
+       :on-invoke-event [::multiselect/delete-selected-items parent-id pane-id]}
+      {:id :select-all :title (if all-selected? "Clear selection" "Select all")
+       :icon (if all-selected? :close-20 :check-square-outline-20) :category :edit
+       :disabled? (empty? (<sub ::multiselect/all-selectable-item-ids parent-id))
+       :on-invoke-event (if all-selected?
+                          [::multiselect/clear-selection pane-id]
+                          [::multiselect/select-all parent-id pane-id])}]]))
+
+(defn- folder-commands [parent] [:f> folder-commands* parent])
 
 (defn items
   "A folder's items. Original: sqi."

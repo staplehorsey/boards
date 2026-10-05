@@ -8,6 +8,7 @@
             [command.state :as state]
             [common.button :as button]
             [common.clipboard.state]
+            [common.dialog :refer [dialog]]
             [common.elevated :refer [elevated]]
             [common.fancy-input :as fancy-input]
             [common.icon :refer [icon]]
@@ -15,7 +16,6 @@
             [reagent.core :as r]
             [red.clipboard :as clipboard]
             [red.keyboard :as keyboard]
-            [red.keyboard.views :as kb]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -25,28 +25,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Dialog
-
-(defn- dialog
-  "A modal dialog: a scrim that closes on a click on itself and on escape.
-  Original: aY (without the focus trap, bXd)."
-  [{:keys [class on-close]} & children]
-  (r/with-let [el (atom nil) down-target (atom nil) up-target (atom nil)]
-    [:div {:role :dialog :tab-index 0 :aria-modal true
-           :ref #(reset! el %)
-           :class (cx (css :align-items :flex-start :background-color (v :bg-scrim) :display :flex :height "100%"
-                           :justify-content :center :left 0 :outline-style :none :overflow :auto
-                           :overscroll-behavior :contain :padding-block "14vh" :padding-inline "16px"
-                           :position :absolute :top 0 :width "100%")
-                      class)
-           :on-mouse-down-capture #(reset! down-target (.-target %))
-           :on-mouse-down #(.stopPropagation %)
-           :on-mouse-up-capture #(reset! up-target (.-target %))
-           :on-click-capture (fn [^js e]
-                               (when (and on-close (= @el (.-target e) @down-target @up-target))
-                                 (.stopPropagation e)
-                                 (on-close e)))}
-     (when on-close [kb/bindings {"esc" (fn [] (on-close nil) true)} :modal? true])
-     (into [:<>] children)]))
 
 (defn- menu-dialog
   "Original: Hli (with YAj)."

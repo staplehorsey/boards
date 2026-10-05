@@ -15,9 +15,12 @@
             [common.tooltip :refer [tooltip]]
             [items.model]
             [items.new.modal.state]
+            [items.new.modal.views]
             [items.new.state]
             [items.state]
+            [items.dnd.navitem.state]
             [items.state.access]
+            [items.state.ops]
             [items.trash.state]
             [items.url]
             [navbar.state :as navbar]
@@ -110,7 +113,7 @@
           modal-open? (flow/<sub :items.new.modal.state/modal-open?)]
       (when (or editor? (and viewer? can-request?))
         [:<>
-         ;; TODO(port): qKe (create-new keyboard shortcuts/commands) and Mse (viewer upgrade menu).
+         ;; TODO(port): Mse (the viewer upgrade menu) asks the server for editor access. The create-new commands (qKe) are app.commands.
          [:div {:class (css :position :relative :flex-shrink 0 :margin-left "8px" :z-index 1)}
           [tooltip (when (and editor? (not modal-open?))
                      {:tooltip "Create new…" :shortcut "alt-defmod-n" :alignment :bottom :distance 12 :delay :long})
@@ -146,7 +149,7 @@
    ;; The workspace/account switcher (Gze), with a server; the local library
    ;; has one workspace and hides it.
    (when (app.api/server-mode?) [workspace-views/workspace-button])
-   ;; TODO(port): Hue (search button, mini layout only).
+   ;; TODO(port): Hue (search button, mini layout only) opens the global search, which is not ported.
    (when-not platform/mobile? [create-button])])
 
 ;; ---------------------------------------------------------------------------
@@ -191,20 +194,35 @@
      (when expanded?
        [section-children section-id props])]))
 
+(defn- trash-drop-indicator
+  "The red box around Trash while items can be dropped on it. Original: dEe."
+  [item-id]
+  (when (flow/<sub :items.dnd.navitem.state/target-parent-item-id? item-id)
+    [:div {:class (cx (css :position :absolute :top "1px" :left 0 :bottom "1px" :width "100%" :z-index 1 :border-radius "4px"
+                           :pointer-events :none)
+                      (css :border-color (v :fg-accent-red) :border-width "2px" :border-style :solid))}]))
+
 (defn- trash-row []
   (when-let [trash (flow/<sub :items.trash.state/trash)]
-    ;; TODO(port): dropping onto Trash deletes (bEe/aEe/dEe).
-    [items/link-row {:folder trash :title "Trash" :icon :delete-outline-20 :editor? true}]))
+    [items/link-row {:folder trash :title "Trash" :icon :delete-outline-20 :editor? true
+                     ;; Dropping items on Trash deletes them. Original: bEe, aEe, dEe.
+                     :on-drop (fn [{:keys [dragged-item-ids]}]
+                                (doseq [id dragged-item-ids]
+                                  (flow/dispatch :items.state.ops/remove-item (flow/sub @flow/app-db :items.state/item id))))
+                     :can-accept-drop-f (fn [{:keys [dragged-item-ids pos db]}]
+                                          (and (= :into pos)
+                                               (every? #(flow/sub db :items.state.access/can-delete? %) dragged-item-ids)))
+                     :highlight* trash-drop-indicator}]))
 
 (defn- tree-content [workspace]
   [:<>
    ;; Inbox, recents and shared-with-me are hosted features, empty locally.
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}]
-   ;; TODO(port): PUe (favorites pinlist).
+   ;; TODO(port): PUe (favorites pinlist) needs favorites, which are hosted-account only (see xgi).
    (when-not (:guest workspace) [section {:workspace workspace}])
    (when (:guest workspace) [:div {:class (css :flex 1)}])
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
-    ;; TODO(port): FSe (templates & color themes library folder).
+    ;; TODO(port): FSe (templates & color themes library folder) needs the template service.
     [trash-row]]])
 
 (defonce ^:private scroll-positions (atom {}))

@@ -21,7 +21,9 @@
             [items.state.access :as access]
             [items.state.copy-move :as cm]
             [items.state.tree]
+            [items.sync.state]
             [items.views.meta :as meta]
+            [search.state]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]
@@ -236,28 +238,43 @@
                 (and (#{:folder :multipage} (:item-type item))
                      (not= :library (get-in item [:data :folder-type]))))))
 
+(defn- ensure-loaded!
+  "Original: u4h."
+  [parent-id]
+  (when-not (flow/sub @flow/app-db :items.state/children-loaded? parent-id)
+    (flow/dispatch :items.sync.state/ensure-items {:parent-id parent-id})))
+
+(defn- load-workspace!
+  "What showing the workspace needs: its sections' items, and its recent
+  items. Original: y4h. (The favorites and guest pinlists, and the teams'
+  items, don't exist locally.)"
+  [workspace]
+  (ensure-loaded! (:private-section-id workspace))
+  (flow/dispatch :items.recent.state/fetch-recent-items (:workspace-id workspace))
+  (ensure-loaded! (:shared-section-id workspace)))
+
 (defn- workspace-tree
-  "Original: K4h. (Fetching the server's recent items, y4h, doesn't apply
-  locally.)"
+  "Original: K4h."
   [workspace {:keys [action exclude-private-section? parent-filter show-on-top on-close] :as opts}]
-  (let [section-id (:private-section-id workspace)
-        private-items (filtered-items section-id parent-filter (<sub :items.state.tree/ordered-child-ids section-id))
-        recents (doall (not-empty (filter parent-filter
-                                          (<sub :items.recent.state/recent-items-item-explorer 20 :file))))]
-    (when (or private-items recents show-on-top)
-      [:div {:class (css :margin "5px") :role :listbox}
-       [:div {:class (cx (css :margin-inline "5px") (css :margin-top "10px"))}
-        (when (show-on-top? show-on-top)
-          [entry workspace show-on-top
-           (assoc opts
-                  :section-id (str "show-on-top-" (:item-id show-on-top))
-                  :parent-filter (fn [item] (or (= (:item-id show-on-top) (:item-id item)) (parent-filter item))))])
-        (when recents
-          [recents-section {:workspace workspace :on-close on-close}
-           [entries workspace recents (assoc opts :section-id "recents")]])
-        (when-not exclude-private-section?
-          [private-section {:action action :empty? (empty? private-items) :workspace workspace :on-close on-close}
-           [entries workspace private-items opts]])]])))
+  (r/with-let [_ (load-workspace! workspace)]
+    (let [section-id (:private-section-id workspace)
+          private-items (filtered-items section-id parent-filter (<sub :items.state.tree/ordered-child-ids section-id))
+          recents (doall (not-empty (filter parent-filter
+                                            (<sub :items.recent.state/recent-items-item-explorer 20 :file))))]
+      (when (or private-items recents show-on-top)
+        [:div {:class (css :margin "5px") :role :listbox}
+         [:div {:class (cx (css :margin-inline "5px") (css :margin-top "10px"))}
+          (when (show-on-top? show-on-top)
+            [entry workspace show-on-top
+             (assoc opts
+                    :section-id (str "show-on-top-" (:item-id show-on-top))
+                    :parent-filter (fn [item] (or (= (:item-id show-on-top) (:item-id item)) (parent-filter item))))])
+          (when recents
+            [recents-section {:workspace workspace :on-close on-close}
+             [entries workspace recents (assoc opts :section-id "recents")]])
+          (when-not exclude-private-section?
+            [private-section {:action action :empty? (empty? private-items) :workspace workspace :on-close on-close}
+             [entries workspace private-items opts]])]]))))
 
 (defn- tree-with-filters
   "Original: M4h."
@@ -314,7 +331,9 @@
                             (css :height "40px" :padding-block "10px" :padding-inline "20px" :line-height "20px"
                                  :background-color "#0000" :box-shadow :none))
                  :spell-check false
-                 :on-change (fn [^js e] (reset! search-text- (.. e -target -value)))
+                 :on-change (fn [^js e]
+                              (reset! search-text- (.. e -target -value))
+                              (flow/dispatch :search.state/set-search-text (.. e -target -value)))
                  :on-key-down #(on-key-down props %)
                  :aria-autocomplete "list"
                  :auto-correct "off"}]])
@@ -360,6 +379,7 @@
                id-root (str (gensym "copy-move"))
                el- (atom nil)
                max-height (r/atom nil)
+               _ (flow/dispatch :search.state/set-search-text nil)
                _ (flow/dispatch-sync ::cm/reset-selected-item)
                _ (flow/dispatch-sync ::cm/collapse-all)
                focused? (atom false)
@@ -406,4 +426,5 @@
                                :on-close on-close
                                :exclude-private-section? exclude-private-section?
                                :action action-f
-                               :show-on-top show-on-top}])]]])))
+                               :show-on-top show-on-top}])]]])
+    (finally (flow/dispatch :search.state/destroy-search))))

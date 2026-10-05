@@ -45,3 +45,11 @@
 (defmethod can-parent? :task [_] true)
 (defmethod can-parent? :folder [_] true)
 (defmethod can-parent? :trash [_] true)
+
+(defmulti can-be-child?
+  "Whether `item` can be a child of `parent`. Original: can-be-child? (KAe)."
+  (fn [item _parent] (:item-type item)))
+(defmethod can-be-child? :default [_ parent] (can-parent? parent))
+;; Folders and multipage files can't go inside a task (nTa).
+(defmethod can-be-child? :folder [_ parent] (and (can-parent? parent) (not= :task (:item-type parent))))
+(defmethod can-be-child? :multipage [_ parent] (and (can-parent? parent) (not= :task (:item-type parent))))

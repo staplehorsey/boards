@@ -9,6 +9,7 @@
             [folder.views.grid :as grid]
             [folder.state]
             [folder.views.titlebar]
+            [items.dnd.navitem.state]
             [items.explorer.create.views :as create]
             [items.explorer.state :as explorer]
             [items.state :as items]
@@ -28,7 +29,8 @@
 (defn- drop-zone
   "Accepts files dropped from the desktop. Original: Eqi."
   [{:keys [data-wc]} & children]
-  ;; TODO(port): the drag handlers (Aid, ppi upload) and the drop highlight (qpi).
+  ;; TODO(port): dropping desktop files (Aid) imports .whi boards and markdown (ppi, rwc/opi), which
+  ;; needs the importers; the drop highlight (qpi) goes with it.
   [:div {:class (cx drop-zone-class (css :position :relative) "us-4f9e728c us-4275dd15")
          :data-wc data-wc}
    (into [:<>] children)])
@@ -58,11 +60,30 @@
                         (when on-scroll (on-scroll e)))}
      (into [:<>] children)]))
 
+(defn- drop-highlight
+  "The box around the whole folder page while items are dragged over it.
+  Original: Spi."
+  [item-id]
+  (when-not (<sub :items.dnd.navitem.state/dragged-item-id? item-id)
+    [:div {:class (cx (css :position :absolute :top 0 :left 0 :width "100%" :bottom 0 :z-index 1 :border-radius "2px"
+                           :pointer-events :none)
+                      (css :border-color (v :fg-accent-blue) :border-width "2px" :border-style :solid))}]))
+
+(defn- dnd-container*
+  [{:keys [item]} children]
+  (let [pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))]
+    (into [nav-items/dnd-item {:item item :draggable? false :class (css :padding 0 :height "100%")
+                               :could-accept-drop? (<sub :items.state.access/can-write-content? (:item-id item))
+                               :context (str "items.explorer.views/explorer-" pane-id)
+                               :indicator drop-highlight
+                               ;; Dropping on the page moves the items into the folder (Xek).
+                               :on-drop (fn [state] (flow/dispatch :items.dnd.navitem.state/on-folder-drop item state))}]
+          children)))
+
 (defn- dnd-container
   "Original: Gqi (around CCe, the explorer's drop target)."
-  [{:keys [item]} & children]
-  ;; TODO(port): dropping items onto the folder (:items.dnd.navitem.state/on-folder-drop).
-  (into [nav-items/dnd-item {:item item :draggable? false :class (css :padding 0 :height "100%")}] children))
+  [props & children]
+  [:f> dnd-container* props children])
 
 (defn- shortcuts
   "Select all, clear the selection, delete it. Original: hpi."
@@ -82,7 +103,8 @@
 (defn- folder-content
   "Original: IPi."
   [{:keys [item multiselect-top]}]
-  ;; TODO(port): the notices (api).
+  ;; TODO(port): the notices (api) are the template library bar, the mobile notice and Empty trash
+  ;; (done in items.trash.views); none shows on desktop locally.
   (let [item-id (:item-id item)
         pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
         _ (react/use-effect (fn [] (multiselect-views/set-offset! pane-id multiselect-top) js/undefined) #js [pane-id])
