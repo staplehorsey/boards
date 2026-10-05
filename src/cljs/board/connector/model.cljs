@@ -5,8 +5,8 @@
   label. Original: board.connector.* (routing, trimming, the :connector
   renderer at main.js:447157); paths go through the bundled Unipath library
   (geom/unipath.js).
-  The elbow router is board.connector.model.elbow.
-  TODO(port): filled (:fill deco) connectors and their endpoints."
+  The elbow router is board.connector.model.elbow; thick (:fill deco) and
+  dashed connectors draw as the original's yBd, lBd and nBd."
   (:require ["/geom/unipath.js" :as unipath]
             [board.connector.model.elbow :as elbow]
             [board.object.model.move :as move-model]
