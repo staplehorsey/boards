@@ -3,9 +3,9 @@
   release. The ends attach to the objects under them. Original:
   board.connector.state.add (BEd, nOg, W7e; main.js:220353-220400,
   449066-449131) and the connector tool's mouse handler (main.js:490287).
-  TODO(port): snapping ends to object edges (rel positions other than the
-  center), blocks inside objects, cancelling with escape,
-  the preview arrow before the press (preadd-connector-move)."
+  Escape while drawing cancels it.
+  TODO(port): blocks inside objects (table cells), the preview arrow before
+  the press (preadd-connector-move)."
   (:require [app.transit :as transit]
             [board.connector.model :as model]
             [board.grid.state :as grid]
@@ -169,6 +169,22 @@
 
 (flow/reg-event ::add-connector-finish add-connector-finish)
 
+(defonce ^:private drag-listeners
+  ;; The window listeners of the connector being drawn. Original: pOg.
+  (atom nil))
+
+(defn- remove-listeners! []
+  (doseq [[t h] @drag-listeners] (.removeEventListener js/window t h))
+  (reset! drag-listeners nil))
+
+(defn cancel!
+  "Escape while drawing a connector: drops it and leaves the tool.
+  Original: uVg's :add-connector case (rOg, CEd)."
+  [vk]
+  (remove-listeners!)
+  (flow/dispatch ::add-connector-cancel vk)
+  (flow/dispatch :board.tool.state/unselect-tool {:shortcut "esc"}))
+
 (defn start!
   "A press with the connector tool. Original: the :connector tool-mouse-down."
   [vk ^js e]
@@ -177,13 +193,13 @@
           page-xy {:x (.-pageX e) :y (.-pageY e)}
           pos (flow/sub db ::viewport/window->board-pos vk page-xy)
           from-object (hover/top-object-at db (:file-id vk) pos #(and (connectable? %) (hover/not-group? %)))
-          listeners (atom nil)]
+          listeners drag-listeners]
       (flow/dispatch-sync ::add-connector-start vk {:start-pos pos :from-object from-object})
       (reset! listeners
               {"mousemove" (fn [^js e] (flow/dispatch-sync ::add-connector-move vk {:x (.-pageX e) :y (.-pageY e)} :quiet))
                "mouseup" (fn [^js e]
                            (when (zero? (.-button e))
-                             (doseq [[t h] @listeners] (.removeEventListener js/window t h))
+                             (remove-listeners!)
                              (flow/dispatch-sync ::add-connector-finish vk)))})
       (doseq [[t h] @listeners] (.addEventListener js/window t h))
       (.stopPropagation e)

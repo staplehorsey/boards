@@ -5,6 +5,7 @@
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
             [board.connector.state]
+            [board.connector.state.add]
             [board.connector.state.move-anchor]
             [board.group.object.state]
             [board.text.state]
@@ -55,6 +56,9 @@
   ;; wireframe secondary tools, text inputs, moving objects, comments and the
   ;; sidebar come in the original too.
   (cond
+    (flow/sub @flow/app-db :board.connector.state.add/root)
+    (do (board.connector.state.add/cancel! viewport-key) true)
+
     (flow/sub @flow/app-db :board.tool.state/active-pri-tool)
     (do (flow/dispatch :board.tool.state/unselect-tool {:shortcut "esc"}) true)
 
