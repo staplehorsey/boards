@@ -20,3 +20,10 @@
 
 ;; Apple platforms use Command for defmod shortcuts. Original: $W.nr.
 (def mac? (boolean (re-find #"Mac|iPhone|iPad" (.-platform js/navigator))))
+
+(def ios?
+  "iOS or iPadOS: an iPad/iPhone, or touch on the WebKit engine (iPadOS
+  reports itself as a Mac). Original: UK."
+  (let [ua (.-userAgent js/navigator)]
+    (boolean (or (re-find #"iPad|iPhone|iPod" ua)
+                 (and touch? (re-find #"AppleWebKit" ua) (not (re-find #"Chrome|Chromium|Edg|Firefox" ua)))))))

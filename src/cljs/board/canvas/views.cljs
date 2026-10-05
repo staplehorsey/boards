@@ -7,14 +7,18 @@
             [app.pane.views :as pane-views]
             [board.canvas.facet :as facet]
             [board.canvas.facets.color-map :as color-map]
+            [board.canvas.facets.debug :as debug]
             [board.canvas.facets.grid :as grid]
+            [board.canvas.facets.image :as image]
             [board.canvas.facets.objects :as objects]
             [board.canvas.facets.placeholder :as placeholder]
             [board.canvas.facets.present :as present]
+            [board.canvas.facets.stats :as stats]
             [board.canvas.facets.viewport :as viewport-facet]
             [board.canvas.views.overlay :as overlay]
             [board.viewport.state :as viewport]
             [reagent.core :as r]
+            [red.platform :as platform]
             [red.react :as react]
             [theme.model.token :as token]
             [uni.core :refer [css cx]]
@@ -25,26 +29,32 @@
 
 (defn- create-instance
   "Promise of a renderer instance on `canvas` with the board facets. Original: kZh."
-  [canvas vk {:keys [background-color on-ready]}]
+  [canvas vk {:keys [background-color on-ready embed?]}]
   (-> (facet/create-renderer canvas {:backgroundColor background-color
                                      :imagePlaceholderBackgroundColor "rgba(0, 0, 0, 0.05)"})
       (.then (fn [^js uc]
                (let [instance (-> {:viewport-key vk :uc uc :facets [] :ready? false}
                                   viewport-facet/add
                                   color-map/add
-                                  ;; TODO(port): the stats facet (LYh) unless embed?.
-                                  ;; TODO(port): the image facet (load/release via
-                                  ;; :board.canvas.facets.image/load and /release).
+                                  (cond-> (not embed?) stats/add)
+                                  image/add
                                   grid/add
                                   present/add)
                      ;; TODO(port): the tip facet (UYh) draws highlight rects on this layer.
                      _ (.setHidden (unicanvas/createRectLayer uc))
-                     ;; TODO(port): iOS uses smaller tiles (tileSize 512 …).
                      instance (assoc instance
-                                     :sprite-layer (unicanvas/createSpriteLayer uc #js {})
+                                     :sprite-layer (unicanvas/createSpriteLayer
+                                                    uc (clj->js (if platform/ios?
+                                                                  {:tileSize 512 :forceDirectDrawScaleThreshold 1
+                                                                   :warmViewportRatio 1 :maxCachedTiles 256
+                                                                   :delayedDirtyRedraw true}
+                                                                  {})))
                                      :frame-label-layer (unicanvas/createLabelLayer uc))]
-                 ;; TODO(port): the debug (vTh) and history (CYh/yYh) facets.
-                 (-> (objects/add instance on-ready)
+                 ;; TODO(port): the history facet (CYh/yYh): the snapshot being
+                 ;; viewed in history mode, on its own layers.
+                 (-> instance
+                     debug/add
+                     (objects/add on-ready)
                      placeholder/add))))))
 
 (defn- canvas

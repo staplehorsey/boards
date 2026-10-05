@@ -27,7 +27,9 @@
                         (let [object (assoc-in object [:data :order] [2147483647])
                               deps (assoc (draw/object-deps vk object :unicanvas? true) :viewport-key vk)]
                           (reset! drawn object)
-                          ;; TODO(port): the current theme binding ($W.ZI) while drawing.
+                          ;; The original binds the board's theme ($W.ZI) around this for
+                          ;; colors resolved while drawing; here every drawn color is a
+                          ;; token the renderer's color map resolves for the board's theme.
                           (objects/draw-object-sprite! sprite-layer object
                                                        {:deps (assoc deps :input? false :draw-editor-canvas-content? true)
                                                         :dirty-tracker dirty}))))))

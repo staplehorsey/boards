@@ -227,6 +227,28 @@
        (set! (.-onerror img) #(do (swap! images assoc url :error) (reject %)))
        (set! (.-src img) url)))))
 
+(defonce ^{:doc "key -> (fn [url success?]) returning a promise, run on every loaded image
+  before the drawing that asked for it is told. Renderers register here to
+  cache the image first. Original: BMf."}
+  load-handlers (atom {}))
+
+(defonce ^{:doc "key -> (fn [url]), run when an image is released. Original: DMf."}
+  release-handlers (atom {}))
+
+(defn- loaded
+  "Runs the load handlers, then `on-load`. Original: CMf."
+  [on-load url success?]
+  (-> (js/Promise.all (clj->js (map (fn [f] (js/Promise.resolve (f url success?))) (vals @load-handlers))))
+      (.catch (fn [_] nil))
+      (.then #(when on-load (on-load url success?)))))
+
+(defn release-image!
+  "Forgets a loaded image. Original: EMf."
+  [url]
+  (swap! images dissoc url)
+  (doseq [f (vals @release-handlers)] (f url))
+  nil)
+
 (defn- loaded-image [on-load url]
   (when url
     (let [img (get @images url)]
@@ -234,7 +256,7 @@
         (instance? js/Image img) img
         img nil
         :else (do (swap! images assoc url :loading)
-                  (.then (load-image url) #(when on-load (on-load url true)) #(when on-load (on-load url false)))
+                  (.then (load-image url) #(loaded on-load url true) #(loaded on-load url false))
                   nil)))))
 
 (defn- aligned-rect
