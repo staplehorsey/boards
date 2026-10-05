@@ -88,8 +88,12 @@
                                               :class (cx (css :cursor :pointer) class)
                                               :on-click (or on-click
                                                             (if (= :page file-type)
-                                                              ;; TODO(port): docs (:page files) have no editor yet,
-                                                              ;; so they aren't created.
+                                                              ;; TODO(port): docs (:page files) are a page-wide editor
+                                                              ;; (main.js n3, ~40 plugins, tables and embeds, its own
+                                                              ;; document store). The ported editor (board.editor,
+                                                              ;; editor.core) edits one board object at a time, with its
+                                                              ;; state keyed by object, so a doc page needs the editor
+                                                              ;; core split from the board first (lane A); not created.
                                                               (fn [] nil)
                                                               #(flow/dispatch :file.state.create/create-file-in parent-id file-type nil
                                                                               {:from :folder-banner})))}
