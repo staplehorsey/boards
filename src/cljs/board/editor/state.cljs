@@ -38,6 +38,14 @@
 
 (defn full-plugins? [object-type] (= :full (plugins object-type)))
 
+(defn soft-returns?
+  "Whether shift-Enter breaks the line inside a block (a soft return) or,
+  for objects whose text has no soft returns, starts a new block.
+  Original: the :inline-tags of the object types' editor config (MU, the
+  connector's pO) without :soft-return."
+  [object-type]
+  (not (#{:connector :attachment :icon :mindmap :image :w-dropdown :w-group} object-type)))
+
 (flow/reg-sub ::editor-context
               ;; Building the context builds its plugins; the subscription is rebuilt
               ;; only when it's subscribed afresh or the object's type changes, while

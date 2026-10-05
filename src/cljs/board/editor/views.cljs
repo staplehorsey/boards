@@ -220,8 +220,13 @@
     (when (and sel (not composing?))
       (case input-type
         "insertText" (insert! (.-data e))
-        ;; Shift-enter: a soft return inside the block.
-        "insertLineBreak" (insert! "\n")
+        ;; Shift-enter: a soft return inside the block, where the text has them.
+        "insertLineBreak" (if (editor/soft-returns? (get-in (edited vk object-id) [:data :object-type]))
+                            (insert! "\n")
+                            (let [new-id (random-uuid)]
+                              (flow/dispatch-sync :editor.core.state.input/insert-new-line-at-focus vk object-id anchor focus new-id)
+                              (caret-after! pending-caret)
+                              (remeasure! vk object-id rect-before)))
         "insertFromPaste"
         (when-let [text (not-empty (some-> (.-dataTransfer e) (.getData "text/plain")))]
           (flow/dispatch-sync :editor.core.state.clipboard/paste-text vk object-id anchor focus text)
