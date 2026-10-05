@@ -1,0 +1,155 @@
+//! The item store and sync engine.
+//!
+//! Items are what the client keeps in `items.state`: folders, boards, board
+//! objects… Each write takes the workspace's next `stag`, so a client that
+//! has seen everything up to `stag` asks for what changed after it
+//! (`items.sync`). Concurrent writes to one item resolve last-writer-wins, as
+//! in the original; the client then receives the winning version.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::error::{ApiError, ApiResult};
+use crate::hub::{Event, Hub};
+
+#[derive(Clone, Debug, Serialize, Deserialize, sqlx::FromRow)]
+#[serde(rename_all = "kebab-case")]
+pub struct Item {
+    pub item_id: Uuid,
+    pub workspace_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub item_type: String,
+    /// The client's transit-encoded item data, kept as-is.
+    pub data: String,
+    pub title: String,
+    pub stag: i64,
+    pub created: DateTime<Utc>,
+    pub updated: DateTime<Utc>,
+    pub deleted: Option<DateTime<Utc>>,
+}
+
+/// An item as a client writes it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct ItemWrite {
+    pub item_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub item_type: String,
+    pub data: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+/// Item types a client may write into a workspace.
+const WRITABLE_TYPES: &[&str] = &[
+    "folder", "file", "object", "section", "trash", "task-container", "user-item", "comment", "template",
+];
+
+/// Writes `items` into `workspace` as `user`, each at the next stag, and
+/// publishes them. Returns the stored items.
+pub async fn write(
+    db: &PgPool,
+    hub: &Hub,
+    workspace: Uuid,
+    user: Uuid,
+    items: Vec<ItemWrite>,
+    origin: Option<Uuid>,
+) -> ApiResult<Vec<Item>> {
+    if items.is_empty() {
+        return Ok(vec![]);
+    }
+    for it in &items {
+        if !WRITABLE_TYPES.contains(&it.item_type.as_str()) {
+            return Err(ApiError::BadRequest(format!("items of type {} can't be written", it.item_type)));
+        }
+    }
+    let mut tx = db.begin().await?;
+    let last: i64 = sqlx::query_scalar(
+        "UPDATE workspaces SET last_stag = last_stag + $2 WHERE workspace_id = $1 AND deleted IS NULL RETURNING last_stag",
+    )
+    .bind(workspace)
+    .bind(items.len() as i64)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("workspace".into()))?;
+    let first = last - items.len() as i64 + 1;
+    let mut out = Vec::with_capacity(items.len());
+    for (i, it) in items.into_iter().enumerate() {
+        // An item can't move between workspaces.
+        let other: Option<Uuid> = sqlx::query_scalar("SELECT workspace_id FROM items WHERE item_id = $1")
+            .bind(it.item_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if other.is_some_and(|w| w != workspace) {
+            return Err(ApiError::Forbidden("item belongs to another workspace".into()));
+        }
+        let row: Item = sqlx::query_as(
+            "INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, deleted)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9 THEN now() END)
+             ON CONFLICT (item_id) DO UPDATE SET
+               parent_id = EXCLUDED.parent_id, item_type = EXCLUDED.item_type, data = EXCLUDED.data,
+               title = EXCLUDED.title, stag = EXCLUDED.stag, updated = now(),
+               deleted = CASE WHEN $9 THEN COALESCE(items.deleted, now()) END
+             RETURNING item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted",
+        )
+        .bind(it.item_id)
+        .bind(workspace)
+        .bind(it.parent_id)
+        .bind(&it.item_type)
+        .bind(&it.data)
+        .bind(&it.title)
+        .bind(first + i as i64)
+        .bind(user)
+        .bind(it.deleted)
+        .fetch_one(&mut *tx)
+        .await?;
+        out.push(row);
+    }
+    tx.commit().await?;
+    hub.publish(workspace, Event::Items { stag: last, items: out.clone(), origin });
+    Ok(out)
+}
+
+/// The items of `workspace` changed after `since`, and the current stag.
+pub async fn since(db: &PgPool, workspace: Uuid, since: i64) -> ApiResult<(Vec<Item>, i64)> {
+    let last: i64 = sqlx::query_scalar("SELECT last_stag FROM workspaces WHERE workspace_id = $1")
+        .bind(workspace)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("workspace".into()))?;
+    let items = sqlx::query_as(
+        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+         FROM items WHERE workspace_id = $1 AND stag > $2 ORDER BY stag",
+    )
+    .bind(workspace)
+    .bind(since)
+    .fetch_all(db)
+    .await?;
+    Ok((items, last))
+}
+
+pub async fn get(db: &PgPool, item_id: Uuid) -> ApiResult<Item> {
+    sqlx::query_as(
+        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+         FROM items WHERE item_id = $1",
+    )
+    .bind(item_id)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("item".into()))
+}
+
+/// The children of `parent` (not deleted), in no particular order.
+pub async fn children(db: &PgPool, parent: Uuid) -> ApiResult<Vec<Item>> {
+    Ok(sqlx::query_as(
+        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+         FROM items WHERE parent_id = $1 AND deleted IS NULL",
+    )
+    .bind(parent)
+    .fetch_all(db)
+    .await?)
+}

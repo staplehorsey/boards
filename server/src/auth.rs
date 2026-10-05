@@ -1,0 +1,125 @@
+//! Who is calling: a session cookie (browser), a bearer API token (agents,
+//! MCP, scripts) or, in development only, an `x-dev-user` header.
+
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+use rand::RngCore;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::error::ApiError;
+use crate::state::AppState;
+
+pub const SESSION_COOKIE: &str = "boards_session";
+
+#[derive(Clone, Debug)]
+pub struct CurrentUser {
+    pub user_id: Uuid,
+    /// Set when the call came with an API token scoped to one workspace.
+    pub token_workspace: Option<Uuid>,
+}
+
+/// A fresh random secret (for sessions, tokens and invitations), as hex.
+pub fn new_secret() -> String {
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+pub fn hash_secret(secret: &str) -> String {
+    hex::encode(Sha256::digest(secret.as_bytes()))
+}
+
+fn cookie(parts: &Parts, name: &str) -> Option<String> {
+    parts
+        .headers
+        .get_all(axum::http::header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|kv| kv.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v.to_string())
+}
+
+/// Finds or creates the user behind identity-provider subject `subject`.
+pub async fn upsert_user(db: &sqlx::PgPool, subject: &str, email: &str, name: &str) -> Result<Uuid, ApiError> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO users (user_id, idp_subject, email, name) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (idp_subject) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name
+         RETURNING user_id",
+    )
+    .bind(Uuid::new_v4())
+    .bind(subject)
+    .bind(email)
+    .bind(name)
+    .fetch_one(db)
+    .await?)
+}
+
+impl FromRequestParts<AppState> for CurrentUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        // Bearer API token.
+        if let Some(token) = parts
+            .headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+        {
+            let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+                "UPDATE api_tokens SET last_used = now()
+                 WHERE token_hash = $1 AND revoked IS NULL RETURNING user_id, workspace_id",
+            )
+            .bind(hash_secret(token))
+            .fetch_optional(&state.db)
+            .await?;
+            let (user_id, token_workspace) = row.ok_or(ApiError::Unauthorized)?;
+            return Ok(CurrentUser { user_id, token_workspace });
+        }
+        // Session cookie.
+        if let Some(session) = cookie(parts, SESSION_COOKIE) {
+            let user_id: Option<Uuid> = sqlx::query_scalar(
+                "SELECT user_id FROM sessions WHERE session_hash = $1 AND expires > now()",
+            )
+            .bind(hash_secret(&session))
+            .fetch_optional(&state.db)
+            .await?;
+            if let Some(user_id) = user_id {
+                return Ok(CurrentUser { user_id, token_workspace: None });
+            }
+        }
+        // Development: x-dev-user: email.
+        if state.config.dev_auth {
+            if let Some(email) = parts.headers.get("x-dev-user").and_then(|v| v.to_str().ok()) {
+                let user_id = upsert_user(&state.db, &format!("dev:{email}"), email, email).await?;
+                return Ok(CurrentUser { user_id, token_workspace: None });
+            }
+        }
+        Err(ApiError::Unauthorized)
+    }
+}
+
+/// Starts a session for `user`: returns the cookie value to set.
+pub async fn start_session(db: &sqlx::PgPool, user: Uuid) -> Result<String, ApiError> {
+    let secret = new_secret();
+    sqlx::query("INSERT INTO sessions (session_hash, user_id, expires) VALUES ($1, $2, now() + interval '30 days')")
+        .bind(hash_secret(&secret))
+        .bind(user)
+        .execute(db)
+        .await?;
+    Ok(secret)
+}
+
+impl axum::extract::OptionalFromRequestParts<AppState> for CurrentUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Option<Self>, Self::Rejection> {
+        match <CurrentUser as FromRequestParts<AppState>>::from_request_parts(parts, state).await {
+            Ok(u) => Ok(Some(u)),
+            Err(ApiError::Unauthorized) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}

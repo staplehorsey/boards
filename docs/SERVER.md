@@ -1,0 +1,153 @@
+# Boards server
+
+The open-source backend for the Boards client (`src/cljs`). Written in Rust,
+it hosts many organizations from one deployment, and is just as easy to run
+for a single team.
+
+## Goals
+
+- **Multi-tenant hosting.** One deployment serves many organizations
+  (workspaces). Each has its own members, teams, boards, billing and,
+  optionally, its own domain.
+- **Easy self-hosting.** `docker compose up` runs everything: the server,
+  Postgres, the identity provider (Zitadel) and Caddy (TLS, custom domains).
+  Self-hosters can turn billing off.
+- **Teams and sharing just work.** Workspaces, teams, invitations, roles,
+  per-item sharing and domain-based joining follow the original app's model,
+  so the client's existing views drive them.
+- **Live collaboration.** Edits stream to everyone on a board in real time,
+  with presence (cursors, selections).
+- **AI agents.** An MCP endpoint lets any agent read and edit everything a
+  user can, through scoped API tokens.
+- **Billing.** Stripe, with two plans: Solo ($2.99/month, one user) and Teams
+  ($299/month, unlimited members).
+
+## Architecture
+
+```
+browser (Boards client, cljs)
+   │  HTTPS: POST /api/<action>, GET /auth/*, /assets/*
+   │  WSS:   /api/events.sub   (sync + presence)
+   ▼
+Caddy (TLS, on-demand certificates for custom domains)
+   ▼
+boards-server (Rust: axum + tokio + sqlx)
+   ├── Postgres (items, orgs, members, billing state, sessions)
+   ├── Zitadel (OIDC identity provider: login, orgs, invites)
+   ├── Stripe (checkout, customer portal, webhooks)
+   └── object storage (local disk or S3-compatible) for uploads
+```
+
+### Crates (`server/`)
+
+| crate | role |
+|---|---|
+| `boards-server` | the binary: config, HTTP/WebSocket routes, startup |
+| `boards-core` | domain model: items, orgs, permissions, the sync engine |
+| `boards-db` | Postgres storage (sqlx) and migrations |
+| `boards-auth` | OIDC login with Zitadel, sessions, API tokens, the Zitadel management client |
+| `boards-billing` | Stripe: plans, checkout, portal, webhooks, entitlement checks |
+| `boards-mcp` | the MCP server (tools over the same core) |
+
+## Data model
+
+The client already holds everything as **items** (`items.state`): each item
+has an `item-id`, `parent-id`, `item-type` (`:workspace`, `:section`,
+`:folder`, `:file`, `:object`, `:trash`, …), `data`, and a `stag` (a
+per-item version). The server stores items the same way:
+
+- `items(item_id uuid pk, workspace_id, parent_id, item_type text, data
+  jsonb, stag bigint, created, updated, deleted)`: `data` holds the client's
+  transit-encoded payload. The server reads only what it needs
+  (titles for search, sharing policy).
+- `workspaces` (organizations: name, plan, Stripe customer, Zitadel org id),
+  `members` (workspace, user, role: owner/admin/member/viewer), `teams` and
+  `team_members`, `invitations`, `domains` (custom domains and
+  join-by-email-domain), `users` (mirrors Zitadel users), `sessions`,
+  `api_tokens`, `stripe_events` (webhook idempotency).
+
+### Sync (`items.sync`, `/api/events.sub`)
+
+- The workspace-wide `stag` is a monotonic counter (a Postgres sequence per
+  workspace). Every item write takes the next value.
+- `items.sync {:since stag}` returns the items changed since `stag`.
+  `items.get-last-stag` returns the current one.
+- Writes are item-level upserts with the version the client last saw. On a
+  conflict, the later write wins per item (the original's model), and the
+  loser receives the winning item.
+- `/api/events.sub` (WebSocket) pushes committed item changes for the
+  boards and folders a client has open, plus presence (pointer, selection,
+  editing). Messages are transit-JSON frames.
+
+### Permissions
+
+The workspace role sets the baseline. Per-item sharing (a `:policy` in the
+item's data, as the original stores it) widens access to a team, a user or
+"anyone with the link" (viewer, commenter or editor). Every API action and
+every sync frame is checked against the resolved access.
+
+## Auth (Zitadel)
+
+- **Login:** OIDC authorization code with PKCE. The server is the
+  confidential client and keeps an httpOnly session cookie.
+- **Organizations:** each workspace maps to a Zitadel organization.
+  Invitations go through Zitadel's user management (email invite and
+  self-service sign-up), so sub-org invites, roles and SSO/MFA per org come
+  from Zitadel. Membership and roles are mirrored into Postgres through
+  Zitadel actions and webhooks, and on login.
+- **API tokens** (for agents, MCP and scripts) are issued by the server,
+  scoped to a user and a workspace, and stored hashed.
+
+## Custom domains
+
+`workspace.create-domain` registers a domain for a workspace. Caddy's
+on-demand TLS asks `GET /internal/tls-allowed?domain=…`, which allows only
+verified domains. Verification uses a DNS TXT record. A request's `Host`
+picks the workspace (and its login branding).
+
+## Billing (Stripe)
+
+- Plans: `solo` ($2.99/month, 1 member) and `teams` ($299/month, unlimited
+  members). Price ids come from env (`STRIPE_PRICE_SOLO`,
+  `STRIPE_PRICE_TEAMS`); `boards-server stripe-setup` creates the products
+  and prices in a Stripe (sandbox) account and prints them.
+- `workspace.checkout` makes a Checkout session.
+  `account.create-customer-portal-session` opens the portal. Webhooks
+  (`/stripe/webhook`, verified with `STRIPE_WEBHOOK_SECRET`) update the
+  workspace's plan and status.
+- Entitlements: Solo workspaces can't add members. Lapsed subscriptions turn
+  a workspace read-only. With `BILLING=off` (self-hosting) everything is
+  unlocked.
+
+## MCP
+
+`/mcp` (MCP over streamable HTTP; bearer API token) exposes these tools:
+
+- `list_workspaces`, `list_items` (folders and boards)
+- `get_board` (objects as structured JSON) and `search`
+- `create_board`, `create_folder`, `rename_item`, `move_item`, `delete_item`
+- `add_objects`, `update_objects` and `delete_objects` (stickies, shapes,
+  text, connectors, mind maps…)
+- `share_item`, `invite_member` and the team tools
+
+Changes made through MCP go through the same sync path, so open clients see
+an agent's edits live.
+
+## Configuration
+
+Settings come from environment variables; `.env.example` lists them all:
+`DATABASE_URL`, `PUBLIC_URL`, `ZITADEL_ISSUER`, `ZITADEL_CLIENT_ID`,
+`ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN`, `STRIPE_SECRET_KEY`,
+`STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
+`BILLING` (`on`/`off`), `STORAGE` (`disk:/data` or `s3://…`).
+
+## Phases
+
+1. Workspace scaffold, config, Postgres and migrations, health checks, docker-compose.
+2. Items store, `items.*` actions, and sync over HTTP and WebSocket.
+3. Zitadel login, sessions, workspaces/teams/members/invitations.
+4. Permissions and sharing.
+5. Stripe billing and entitlements.
+6. Custom domains (Caddy on-demand TLS).
+7. MCP endpoint and API tokens.
+8. Client: `app.api` against the server, the login flow, live sync and presence.

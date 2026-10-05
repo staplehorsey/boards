@@ -1,0 +1,67 @@
+//! boards-server: the open-source backend for Boards. See docs/SERVER.md.
+
+mod api;
+mod auth;
+mod billing;
+mod config;
+mod error;
+mod hub;
+mod items;
+mod oidc;
+mod state;
+mod teams;
+mod workspaces;
+mod ws;
+
+use std::sync::Arc;
+
+use axum::routing::{get, post};
+use axum::Router;
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::trace::TraceLayer;
+
+use crate::config::Config;
+use crate::state::AppState;
+
+pub fn router(state: AppState) -> Router {
+    let mut app = Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/api/events.sub", get(ws::subscribe))
+        .route("/api/{action}", post(api::call))
+        .route("/stripe/webhook", post(billing::webhook))
+        .route("/auth/login", get(oidc::login))
+        .route("/auth/callback", get(oidc::callback))
+        .route("/auth/logout", post(oidc::logout))
+        .route("/invite/{token}", get(oidc::invite));
+    if let Some(dir) = state.config.client_dir.clone() {
+        let index = format!("{dir}/index.html");
+        app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));
+    }
+    app.layer(TraceLayer::new_for_http()).with_state(state)
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+    let config = Config::from_env()?;
+    let db = sqlx::postgres::PgPoolOptions::new().max_connections(20).connect(&config.database_url).await?;
+    sqlx::migrate!("./migrations").run(&db).await?;
+    let state = AppState {
+        db,
+        config: Arc::new(config),
+        hub: Arc::new(hub::Hub::default()),
+        http: reqwest::Client::new(),
+    };
+    match std::env::args().nth(1).as_deref() {
+        Some("stripe-setup") => return billing::setup(&state).await,
+        Some("migrate") => return Ok(()),
+        _ => {}
+    }
+    let listener = tokio::net::TcpListener::bind(&state.config.bind).await?;
+    tracing::info!(bind = %state.config.bind, billing = state.config.billing, "boards-server listening");
+    axum::serve(listener, router(state)).await?;
+    Ok(())
+}

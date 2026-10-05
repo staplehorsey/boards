@@ -1,0 +1,46 @@
+//! Live updates: each workspace has a broadcast channel that carries
+//! committed item changes and presence to every connected client.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use serde::Serialize;
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+use crate::items::Item;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum Event {
+    /// Items committed at `stag` (by `origin`, the writing connection, if any).
+    Items { stag: i64, items: Vec<Item>, origin: Option<Uuid> },
+    /// A user's pointer, selection or editing state on a board.
+    Presence { board_id: Uuid, user_id: Uuid, connection: Uuid, state: serde_json::Value },
+    /// A connection left (its presence goes away).
+    Left { connection: Uuid },
+}
+
+#[derive(Default)]
+pub struct Hub {
+    channels: Mutex<HashMap<Uuid, broadcast::Sender<Event>>>,
+}
+
+impl Hub {
+    fn sender(&self, workspace: Uuid) -> broadcast::Sender<Event> {
+        let mut channels = self.channels.lock().unwrap();
+        channels.retain(|_, tx| tx.receiver_count() > 0);
+        channels.entry(workspace).or_insert_with(|| broadcast::channel(1024).0).clone()
+    }
+
+    pub fn subscribe(&self, workspace: Uuid) -> broadcast::Receiver<Event> {
+        self.sender(workspace).subscribe()
+    }
+
+    pub fn publish(&self, workspace: Uuid, event: Event) {
+        let channels = self.channels.lock().unwrap();
+        if let Some(tx) = channels.get(&workspace) {
+            let _ = tx.send(event);
+        }
+    }
+}
