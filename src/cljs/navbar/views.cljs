@@ -27,6 +27,7 @@
             [red.react :as react]
             [red.router :as router]
             [reagent.core :as r]
+            [red.keyboard.views :as kb]
             [uni.core :refer [css cx]]
             [uni.flow :as flow]
             [workspace.state.get]
@@ -328,7 +329,13 @@
      (if (flow/<sub :red.content-size/mini?) [mobile-toggle-button] [:f> toggle-button])
      [navbar {}]]))
 
-;; TODO(port): the defmod-e keyboard binding (tyh → f1) and the toggle-navbar
-;; command registration (zyh → DV). Neither renders DOM.
-(defn toggle-shortcut [] nil)
+(defn toggle-shortcut
+  "Defmod-E pins or unpins the navbar. Original: tyh (f1). The original
+  leaves it to the desktop app's menu on macOS there."
+  []
+  (when (and (flow/<sub :app.api/logged-in?) (not (and platform/desktop-app? platform/mac?)))
+    [kb/bindings {"defmod-e" #(do (flow/dispatch ::navbar/toggle-pinned) true)}]))
+
+;; TODO(port): the toggle-navbar command registration (zyh → DV), for the
+;; command palette, which isn't ported.
 (defn toggle-command [] nil)
