@@ -58,7 +58,7 @@
                           :stroke col :stroke-width 2.5 :width 19.5 :x (+ x (* k 12.25)) :y (+ y (* k 8.25))}]]
       nil)))
 
-(defn- text-gfx
+(defn text-gfx
   "[:g.content …] for laid-out blocks: [[block-id lines] …]; `line-x` gives a
   line's x, lines start at `top`."
   [laid-out top font-size line-x fill]
@@ -86,7 +86,7 @@
   [font-size tag]
   (if (#{:ul :ol :checklist} tag) (js/Math.round (* font-size (/ 44 27))) 0))
 
-(defn- lay-out [object font-size max-width]
+(defn lay-out [object font-size max-width]
   (let [bs (blocks object)
         ;; Numbered blocks count up through each run of them.
         numbers (second (reduce (fn [[n out] [id b]]
@@ -98,7 +98,7 @@
                 (layout/break-lines (layout/block-text block) font-size (some-> max-width (- indent))
                                     (layout/block-marks block)))])))
 
-(defn- has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
+(defn has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
 
 (defmulti render-object
   "`object` with :gfx and text rects rendered. `ctx` is {:theme :user-id}."

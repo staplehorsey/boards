@@ -69,6 +69,27 @@
         {ty :y th :height} (get-in object [:data :text-rect])]
     {:font-size 18 :align :center :padding {:top (- ty y) :right 8 :left 8 :bottom (- (+ y height) ty th)}}))
 
+(defmethod text-style :connector [_]
+  ;; The label's padding (O6b).
+  {:font-size 18 :align :center :padding {:top 2 :right 4 :bottom 2 :left 4}})
+
+(defmulti editor-rect
+  "The board rect the editor covers."
+  object-type)
+
+(defmethod editor-rect :default [object] (get-in object [:data :rect]))
+
+(defmethod editor-rect :connector [object]
+  ;; The label grown by its padding; around the text anchor while it is
+  ;; empty, as wide as the placeholder. Original: U5 for :connector.
+  (let [{:keys [x y width height]}
+        (or (get-in object [:data :text-rect])
+            (let [{ax :x ay :y} (get-in object [:data :text-anchor])
+                  w (js/Math.ceil (layout/measure "Add text" 18))
+                  h (layout/line-height 18)]
+              {:x (- ax (/ w 2)) :y (- ay (/ h 2)) :width w :height h}))]
+    {:x (- x 4) :y (- y 2) :width (+ width 8) :height (+ height 4)}))
+
 (defn- px [n] (str n "px"))
 
 (defn- caret-position
@@ -399,7 +420,7 @@
        js/undefined)
      ;; After every render.
      js/undefined)
-    (let [r (get-in object [:data :rect])
+    (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
           scale (/ 1 (<sub ::viewport/zoom vk))
           {:keys [font-size padding align]} (text-style object)

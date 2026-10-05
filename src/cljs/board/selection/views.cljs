@@ -20,7 +20,7 @@
             [geom.rect :as rect]
             [red.hooks :as hooks]
             [uni.core :refer [css cx]]
-            [uni.flow :refer [<sub]]))
+            [uni.flow :as flow :refer [<sub]]))
 
 (defn- locked? [object] (boolean (get-in object [:data :locked])))
 
@@ -146,7 +146,10 @@
     (when (and path from-pos to-pos)
       [:<>
        [untrimmed-ends object zoom]
-       [:g
+       [:g {:on-double-click (fn [e]
+                               ;; Original: uLg's double click, which edits the label.
+                               (.stopPropagation e)
+                               (flow/dispatch :board.input.state/set-input-object-id (:item-id object) vk :force? true))}
         [:path {:d d :fill :none :stroke-width 1.5 :stroke "oklch(67% 0.184343 301)"}]
         [:g
          [:path {:d d :fill :none :stroke-width (* 24 zoom) :stroke "rgba(0,0,0,0)"}]

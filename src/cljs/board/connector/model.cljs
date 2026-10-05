@@ -9,6 +9,7 @@
   (:require ["/geom/unipath.js" :as unipath]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
+            [board.text.layout :as layout]
             [geom.paper :as paper]
             [theme.model.token :as token]))
 
@@ -285,19 +286,81 @@
 
 (defn- ends-and-gfx
   "The rect and gfx of `connector` drawn within `line-bounds` (line data
-  `line-d`), with its endpoints at `from`/`to` (curve-end's results)."
-  [connector line-bounds line-d from to tok col]
+  `line-d`), with its endpoints at `from`/`to` (curve-end's results) and its
+  label (`label`'s result), if any."
+  [connector line-bounds line-d from to tok col & [{:keys [text-rect content]}]]
   (let [{:keys [from-endpoint to-endpoint]} (:data connector)
         rect (grown-rect (-> line-bounds
                              (union-bounds (endpoint-bounds from-endpoint from))
-                             (union-bounds (endpoint-bounds to-endpoint to))))
+                             (union-bounds (endpoint-bounds to-endpoint to))
+                             (union-bounds text-rect)))
         clip (when (some zero-feet [from-endpoint to-endpoint]) (str "url(#" (clip-id connector) ")"))]
     {:rect rect
-     :gfx [:g {} (when clip (clip-defs connector rect [[from-endpoint from] [to-endpoint to]]))
-           [:path {:d line-d :fill :none :clip-path clip :stroke-linecap :round
-                   :stroke-linejoin :round :stroke-width stroke-width :data-stroke tok :stroke col}]
-           (endpoint-gfx from-endpoint from tok col clip)
-           (endpoint-gfx to-endpoint to tok col clip)]}))
+     :gfx (cond-> [:g {} (when clip (clip-defs connector rect [[from-endpoint from] [to-endpoint to]]))
+                   [:path {:d line-d :fill :none :clip-path clip :stroke-linecap :round
+                           :stroke-linejoin :round :stroke-width stroke-width :data-stroke tok :stroke col}]
+                   (endpoint-gfx from-endpoint from tok col clip)
+                   (endpoint-gfx to-endpoint to tok col clip)]
+            content (conj content))}))
+
+;; ---------------------------------------------------------------------------
+;; The label. Original: tBd.
+
+(def ^:private label-font-size 18)
+
+(def ^:private label-padding
+  "Room kept clear around the label. Original: O6b."
+  {:left 4 :top 2 :right 4 :bottom 2})
+
+(defn- in-rect? [{:keys [x y width height]} {px :x py :y}]
+  (and (<= x px (+ x width)) (<= y py (+ y height))))
+
+(defn- without-rect
+  "`path` without its parts inside `rect`. Original: wAd with uAd."
+  [^js path rect]
+  (let [len (.-length path)
+        offsets (concat [0] (distinct (map #(.-pathOffset ^js %) (.getIntersections path (unipath/Unipath.rectangle (clj->js rect)))))
+                        [len])
+        inside (sort-by first (filter (fn [[a b]] (and (> b a) (in-rect? rect (->pt (.getPointAt path (/ (+ a b) 2))))))
+                                      (partition 2 1 offsets)))
+        kept (second (reduce (fn [[k out] [m g]] [(max k g) (if (> m k) (conj out [k m]) out)])
+                             [0 []] (concat inside [[len len]])))]
+    (cond (empty? inside) path
+          (= 1 (count kept)) (let [[a b] (first kept)] (.slice path a b))
+          :else (apply unipath/Unipath.compound (map (fn [[a b]] (.slice path a b)) kept)))))
+
+(defn- label
+  "The label of `connector` along `path` (the trimmed, continuous path):
+  its rect around the text anchor, the path with the line cut around it,
+  and its text gfx; nil without text. When the cut leaves only stubs, the
+  label goes beside the path, which stays whole.
+  TODO(port): sibling connectors' labels (K$c), :bg-deco backgrounds (lBd)."
+  [connector ^js path theme]
+  (when (render/has-text? connector)
+    (let [{ax :x ay :y} (get-in connector [:data :text-anchor])
+          color (get-in connector [:data :style :color] :silver)
+          laid (render/lay-out connector label-font-size nil)
+          lines (mapcat second laid)
+          w (layout/text-width lines)
+          h (* (layout/line-height label-font-size) (count lines))
+          r {:x (- ax (/ w 2)) :y (- ay (/ h 2)) :width w :height h}
+          {:keys [left top right bottom]} label-padding
+          split (without-rect path {:x (- (:x r) left) :y (- (:y r) top)
+                                    :width (+ w left right) :height (+ h top bottom)})
+          parts (.subpaths ^js split)
+          stub? #(< (.-length ^js %) 10)
+          [r path] (if (and (stub? (first parts)) (stub? (last parts)))
+                     (let [b (bounds path)]
+                       [(if (< (:height b) (:width b))
+                          (assoc r :x (- (+ (:x b) (/ (:width b) 2)) (/ w 2)) :y (- (:y b) h 10))
+                          (assoc r :x (+ (:x b) (:width b) 10) :y (- (+ (:y b) (/ (:height b) 2)) (/ h 2))))
+                        path])
+                     [r split])]
+      {:text-rect r
+       :path path
+       :content (render/text-gfx laid (:y r) label-font-size
+                                 (fn [line] (+ (:x r) (/ (- w (:width line)) 2)))
+                                 [(token/token-str :text color) (token/token->csscol :text color theme :light)])})))
 
 ;; ---------------------------------------------------------------------------
 ;; Trimming at the attached objects. Original: SAd and its helpers.
@@ -404,18 +467,21 @@
         color (:color style :silver)
         tok (token/token-str :bg color)
         col (token/token->csscol :bg color theme :light)
-        line (.trim (.trim trimmed (end-trim from-endpoint)) (- (end-trim to-endpoint)))
+        anchored (assoc-in connector [:data :text-anchor] (text-anchor connector trimmed))
+        lab (label anchored trimmed theme)
+        drawn (or (:path lab) trimmed)
+        line (.trim ^js (.trim ^js drawn (end-trim from-endpoint)) (- (end-trim to-endpoint)))
         last-curve (.-lastCurve trimmed)]
-    (update connector :data #(-> (merge % {:baseline-path (up->paper base)
-                                           :untrimmed-path (up->paper base)
-                                           :path (up->paper trimmed)
-                                           :cont-path (up->paper trimmed)
-                                           :points (point-offsets points trimmed)
-                                           :text-anchor (text-anchor connector trimmed)}
-                                        (ends-and-gfx connector (bounds trimmed) (.toSVGPathData line)
-                                                      (curve-end (.-firstCurve trimmed))
-                                                      (curve-end (some-> last-curve .reversed)) tok col))
-                                 (dissoc :edges)))))
+    (update anchored :data #(-> (merge % {:baseline-path (up->paper base)
+                                          :untrimmed-path (up->paper base)
+                                          :path (up->paper drawn)
+                                          :cont-path (up->paper trimmed)
+                                          :points (point-offsets points trimmed)
+                                          :text-rect (:text-rect lab)}
+                                       (ends-and-gfx connector (bounds trimmed) (.toSVGPathData ^js line)
+                                                     (curve-end (.-firstCurve trimmed))
+                                                     (curve-end (some-> last-curve .reversed)) tok col lab))
+                                (dissoc :edges)))))
 
 (defn- elbow-end
   "An end of a drawn elbow path, `a` toward `b` along its first or last run."
@@ -447,18 +513,23 @@
         color (:color style :silver)
         tok (token/token-str :bg color)
         col (token/token->csscol :bg color theme :light)
-        pts (fn [ps] (paper/path (map (fn [{:keys [x y]}] [x y]) ps) false))]
-    (update connector :data merge
+        pts (fn [ps] (paper/path (map (fn [{:keys [x y]}] [x y]) ps) false))
+        cont (->paper trimmed base)
+        anchored (assoc-in connector [:data :text-anchor] (midpoint trimmed))
+        lab (label anchored (paper->up cont) theme)
+        line-d (if lab
+                 (.toSVGPathData ^js (.trim ^js (.trim ^js (:path lab) (end-trim from-endpoint)) (- (end-trim to-endpoint))))
+                 (line-data trimmed base (end-trim from-endpoint) (end-trim to-endpoint)))]
+    (update anchored :data merge
             {:baseline-path (pts base)
              :untrimmed-path (->paper base base)
-             :path (->paper trimmed base)
-             :cont-path (->paper trimmed base)
+             :path (if lab (up->paper (:path lab)) cont)
+             :cont-path cont
              :edges (cond-> (edges base) pinned? (update 1 dissoc :c))
-             :text-anchor (midpoint trimmed)}
-            (ends-and-gfx connector (points-bounds trimmed)
-                          (line-data trimmed base (end-trim from-endpoint) (end-trim to-endpoint))
+             :text-rect (:text-rect lab)}
+            (ends-and-gfx connector (points-bounds trimmed) line-d
                           (elbow-end (first trimmed) (second trimmed))
-                          (elbow-end (last trimmed) (nth trimmed (- n 2))) tok col))))
+                          (elbow-end (last trimmed) (nth trimmed (- n 2))) tok col lab))))
 
 (defn route
   "`connector` with its paths, rect and gfx computed from :from-pos/:to-pos

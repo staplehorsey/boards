@@ -24,6 +24,7 @@ export default {
     await checkpoint('end-moved');
     await page.keyboard.press('Escape');
     await settle();
+    await page.waitForTimeout(500);
     // A straight connector with a waypoint.
     await drawWith(page, settle, 'Diagram shapes', [500, 650], [600, 720]);
     await drawWith(page, settle, 'Diagram shapes', [850, 650], [950, 720]);
