@@ -16,6 +16,14 @@
 (doseq [t [:frame :image :attachment :stack :simple-note :shape :w-shape]]
   (defmethod auto-group? t [_] true))
 
+(defmulti auto-group-drag-only?
+  "Whether an object only takes children dragged onto it. Original:
+  board.group.model/auto-group-drag-only? (d$e)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod auto-group-drag-only? :default [_] false)
+(doseq [t [:mindmap :stack]]
+  (defmethod auto-group-drag-only? t [_] true))
+
 (defmulti can-group?
   "Whether an object can be in a group. Original: board.group.model/can-group? (YDf)."
   (fn [object] (get-in object [:data :object-type])))

@@ -7,6 +7,7 @@
             [app.transit :as transit]
             [board.group.object.state :as group-object]
             [board.group.state :as group]
+            [board.object.state.add :as add]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.tool.state]
@@ -82,36 +83,6 @@
 
 (flow/reg-event ::update-placeholder-object update-placeholder-object)
 
-(defn- contained? [inner outer]
-  (and inner outer
-       (<= (:x outer) (:x inner)) (<= (+ (:x inner) (:width inner)) (+ (:x outer) (:width outer)))
-       (<= (:y outer) (:y inner)) (<= (+ (:y inner) (:height inner)) (+ (:y outer) (:height outer)))))
-
-(defmulti adopts-children?
-  "Whether an object added around others becomes their parent."
-  (fn [object] (get-in object [:data :object-type])))
-(defmethod adopts-children? :default [_] false)
-(defmethod adopts-children? :shape [_] true)
-(defmethod adopts-children? :frame [_] true)
-
-(defn- adopt-children
-  "Objects inside the added object's rect, whose parent it now is. Original:
-  VJ with :add-children? (sync-parent, board.parent.state.index).
-  TODO(port): the original's exact containment rules (frames, groups,
-  connectors whose ends are inside)."
-  [db {:keys [parent-id item-id] :as object}]
-  (if (adopts-children? object)
-    (let [r (get-in object [:data :rect])
-          parent (get-in object [:data :parent-object-id])]
-      (reduce (fn [db o]
-                (if (and (not= item-id (:item-id o)) (not (:deleted o))
-                         (= parent (get-in o [:data :parent-object-id]))
-                         (contained? (get-in o [:data :rect]) r))
-                  (upd/update-object db (assoc-in o [:data :parent-object-id] item-id))
-                  db))
-              db (vals (get-in db [:items parent-id :woc :items]))))
-    db))
-
 (defmulti on-add-placeholder
   "The placeholder as it gets added. Original: b3c."
   (fn [object _db] (get-in object [:data :object-type])))
@@ -121,16 +92,8 @@
   "Adds the placeholder to its board and clears it. Original: d3c/a3c."
   [db]
   (if-let [object (placeholder-object db)]
-    (let [board-id (:parent-id object)
-          index (get-in db [:items board-id :woc :object-index])
-          object (-> object
-                     (assoc :created (transit/now))
-                     (assoc-in [:data :order] (vindex/key-at-end (or index (vindex/empty-index))))
-                     (on-add-placeholder db)
-                     (render/render-object (render-context db board-id)))]
-      (-> (upd/update-object db object)
-          (adopt-children object)
-          (update-placeholder-object nil)))
+    (-> (add/add-object db (on-add-placeholder object db) :add-children? true)
+        (update-placeholder-object nil))
     db))
 
 (flow/reg-event ::add-placeholder-object add-placeholder-object)
