@@ -103,8 +103,9 @@
   (when-not (:touching? @touch-state)
     (when (= "gesturestart" (.-type e))
       (reset! touch-state {:start-zoom (flow/sub @flow/app-db ::viewport/zoom vk)}))
-    (flow/dispatch-sync ::viewport/update-zoom vk (/ (:start-zoom @touch-state) (.-scale e))
-                        (flow/sub @flow/app-db ::viewport/pointer-pos vk))
+    (when-let [start (:start-zoom @touch-state)]
+      (flow/dispatch-sync ::viewport/update-zoom vk (/ start (.-scale e))
+                          (flow/sub @flow/app-db ::viewport/pointer-pos vk)))
     (.preventDefault e)))
 
 (defn- handlers

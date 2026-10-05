@@ -189,7 +189,7 @@
   [vk active?]
   (let [controller (pointer/use-controller vk active?)
         el (react/use-ref nil)]
-    (react/use-effect (fn [] (touch/listen-overlay! (.-current el) vk)) #js [(:viewport-id vk)])
+    (react/use-effect (fn [] (when-let [node (.-current el)] (touch/listen-overlay! node vk))) #js [(:viewport-id vk)])
     (react/use-effect
      (fn []
        (when active?
