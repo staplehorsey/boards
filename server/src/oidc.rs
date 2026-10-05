@@ -161,6 +161,9 @@ pub async fn callback(State(st): State<AppState>, headers: HeaderMap, Query(q): 
     let email = info.email.clone().unwrap_or_default();
     let name = info.name.or(info.preferred_username).unwrap_or_else(|| email.clone());
     let user = auth::upsert_user(&st.db, &info.sub, &email, &name).await?;
+    if !email.is_empty() {
+        crate::sharing::claim_placeholder_shares(&st.db, user, &email).await?;
+    }
     // A first login gets a personal workspace.
     if workspaces::list_for_user(&st.db, user).await?.is_empty() {
         let label = if name.is_empty() { "My workspace".to_string() } else { format!("{name}'s workspace") };
@@ -202,4 +205,14 @@ pub async fn invite(State(st): State<AppState>, Path(token): Path<String>, user:
         }
         None => Ok(redirect(&format!("/auth/login?next={}", urlencode(&format!("/invite/{token}"))))),
     }
+}
+
+/// `GET /share/{token}`: opens a link share (logging in first if needed).
+pub async fn share_link(State(st): State<AppState>, Path(token): Path<String>, user: Option<CurrentUser>) -> ApiResult<Response> {
+    let Some(u) = user else {
+        return Ok(redirect(&format!("/auth/login?next={}", urlencode(&format!("/share/{token}")))));
+    };
+    let opened = crate::sharing::call(&st, &u, "items.open-share-link", &serde_json::json!({ "token": token })).await?;
+    let item = opened["item-id"].as_str().unwrap_or_default();
+    Ok(redirect(&format!("/?item={item}")))
 }

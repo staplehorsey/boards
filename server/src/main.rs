@@ -10,6 +10,7 @@ mod hub;
 mod items;
 mod mcp;
 mod oidc;
+mod sharing;
 mod state;
 mod teams;
 mod transit;
@@ -39,7 +40,8 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", get(oidc::login))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
-        .route("/invite/{token}", get(oidc::invite));
+        .route("/invite/{token}", get(oidc::invite))
+        .route("/share/{token}", get(oidc::share_link));
     if let Some(dir) = state.config.client_dir.clone() {
         let index = format!("{dir}/index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));

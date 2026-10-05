@@ -1,4 +1,6 @@
 //! `GET /api/events.sub?workspace-id=…` (WebSocket): live sync and presence.
+//! A guest with a shared board or folder subscribes with `?item-id=…`
+//! instead, and hears (and may write, if an editor) only what's inside it.
 //!
 //! The server pushes every committed item change in the workspace, and
 //! presence from other connections. A client sends:
@@ -27,7 +29,9 @@ use crate::billing;
 #[derive(Deserialize)]
 pub struct Params {
     #[serde(rename = "workspace-id")]
-    workspace_id: Uuid,
+    workspace_id: Option<Uuid>,
+    #[serde(rename = "item-id")]
+    item_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -48,11 +52,33 @@ pub async fn subscribe(
     user: CurrentUser,
     upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-    let role = ws::require(&st.db, q.workspace_id, &user, Role::Viewer).await?;
-    Ok(upgrade.on_upgrade(move |socket| run(st, socket, q.workspace_id, user.user_id, role)))
+    let (workspace, role, root) = match (q.workspace_id, q.item_id) {
+        (Some(w), _) => (w, ws::require(&st.db, w, &user, Role::Viewer).await?, None),
+        (None, Some(i)) => {
+            let item = items::get(&st.db, i).await?;
+            let role = crate::sharing::require_item(&st, &item, &user, Role::Viewer).await?;
+            (item.workspace_id, role, Some(i))
+        }
+        (None, None) => return Err(crate::error::ApiError::BadRequest("workspace-id or item-id".into())),
+    };
+    Ok(upgrade.on_upgrade(move |socket| run(st, socket, workspace, user.user_id, role, root)))
 }
 
-async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role: Role) {
+/// Whether `item` (or, for a new item, its parent) lies inside `root`.
+async fn inside(st: &AppState, root: Uuid, item: Uuid, parent: Option<Uuid>) -> bool {
+    if item == root {
+        return true;
+    }
+    if crate::sharing::is_within(&st.db, item, root).await.unwrap_or(false) {
+        return true;
+    }
+    match parent {
+        Some(p) => crate::sharing::is_within(&st.db, p, root).await.unwrap_or(false),
+        None => false,
+    }
+}
+
+async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role: Role, root: Option<Uuid>) {
     let connection = Uuid::new_v4();
     let mut events = st.hub.subscribe(workspace);
     let (mut tx, mut rx) = socket.split();
@@ -76,6 +102,24 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                 if matches!(&ev, Event::Presence { connection: c, .. } if *c == connection) {
                     continue;
                 }
+                // A guest hears only what's inside the shared item.
+                let ev = match (root, ev) {
+                    (Some(r), Event::Items { stag, items, origin }) => {
+                        let mut kept = vec![];
+                        for i in items {
+                            if inside(&st, r, i.item_id, i.parent_id).await {
+                                kept.push(i);
+                            }
+                        }
+                        if kept.is_empty() { continue; }
+                        Event::Items { stag, items: kept, origin }
+                    }
+                    (Some(r), Event::Presence { board_id, user_id, connection, state }) => {
+                        if !inside(&st, r, board_id, None).await { continue; }
+                        Event::Presence { board_id, user_id, connection, state }
+                    }
+                    (_, ev) => ev,
+                };
                 let Ok(text) = serde_json::to_string(&ev) else { continue };
                 if tx.send(Message::Text(text.into())).await.is_err() { break; }
             }
@@ -87,6 +131,13 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                         let result = async {
                             if role < Role::Member {
                                 return Err(crate::error::ApiError::Forbidden("viewers can't edit".into()));
+                            }
+                            if let Some(r) = root {
+                                for w in &writes {
+                                    if !inside(&st, r, w.item_id, w.parent_id).await {
+                                        return Err(crate::error::ApiError::Forbidden("outside what's shared with you".into()));
+                                    }
+                                }
                             }
                             billing::check_writable(&st, workspace).await?;
                             items::write(&st.db, &st.hub, workspace, user, writes, Some(connection)).await

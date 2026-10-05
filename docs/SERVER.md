@@ -159,6 +159,10 @@ agents send `Authorization: Bearer <token>`.
 | `team.create` / `get-workspace-teams` / `get-team` / `update` / `delete` | | |
 | `team.add-members` / `update-member` / `remove-member` | `team-id, user-ids` / `team-id, user-id, role` | |
 | `items.sync` | `workspace-id, since?, items?, connection?` | `{stag, items: [item]}` |
+| `items.share` | `item-id` and `email` / `team-id` / neither (a link), `role` (`viewer`/`editor`) | `{share-id, url?}` |
+| `items.list-shares` / `unshare` | `item-id` / `share-id` | |
+| `items.open-share-link` | `token` (from `/share/{token}`) | `{item-id}` |
+| `items.list-shared-with-me` / `items.sync-shared` | — / `item-id` | items shared with a guest / `{role, items}` (the subtree) |
 | `items.get-last-stag` / `items.get` / `items.list` | `workspace-id` / `item-id` / `parent-id` | |
 
 An item on the wire is `{item-id, workspace-id, parent-id, item-type, data,
@@ -179,10 +183,13 @@ deleted?}`.
   `{"type":"written","stag"}` or `{"type":"error","message"}`);
   `{"type":"presence","board-id","state":{...}}`; `{"type":"ping"}`.
 
+A guest (shared with, not a member) subscribes with `?item-id=` instead of
+`?workspace-id=` and hears and writes only inside that item.
+
 ### Other routes
 
 `GET /auth/login?next=&org=`, `GET /auth/callback`, `POST /auth/logout`,
-`GET /invite/{token}`, `GET /app-config`, `POST /stripe/webhook`,
+`GET /invite/{token}`, `GET /share/{token}`, `GET /app-config`, `POST /stripe/webhook`,
 `GET /internal/tls-allowed?domain=` (Caddy), `POST /mcp`, `GET /healthz`.
 
 ## Development

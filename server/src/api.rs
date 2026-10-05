@@ -12,7 +12,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::items::{self, ItemWrite};
 use crate::state::AppState;
 use crate::workspaces::{self as ws, Role};
-use crate::{billing, domains, teams};
+use crate::{billing, domains, sharing, teams};
 
 #[derive(Deserialize, Default)]
 pub struct Call {
@@ -215,15 +215,17 @@ pub async fn call(
         "items.get" => {
             let id: Uuid = param(&p, "item-id")?;
             let item = items::get(db, id).await?;
-            ws::require(db, item.workspace_id, &user, Role::Viewer).await?;
+            sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             json!(item)
         }
         "items.list" => {
             let parent: Uuid = param(&p, "parent-id")?;
             let item = items::get(db, parent).await?;
-            ws::require(db, item.workspace_id, &user, Role::Viewer).await?;
+            sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             json!(items::children(db, parent).await?)
         }
+        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link"
+            | "items.list-shared-with-me" | "items.sync-shared") => sharing::call(&st, &user, a, &p).await?,
 
         other => return Err(ApiError::UnknownAction(other.to_string())),
     };

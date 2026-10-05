@@ -1,0 +1,269 @@
+//! Sharing boards and folders: with a person (by email; they become a guest
+//! if they aren't a member), a team, or anyone with the link. A share gives
+//! `viewer` or `member` (can edit) access to the item and everything inside
+//! it.
+//!
+//! Access to an item is the best of: the caller's workspace role, and any
+//! share on the item or an ancestor that reaches them (directly, through a
+//! team, or through a link they've opened).
+
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::auth::{hash_secret, new_secret, CurrentUser};
+use crate::error::{ApiError, ApiResult};
+use crate::items::{self, Item};
+use crate::state::AppState;
+use crate::workspaces::{self as ws, Role};
+
+/// The ids of `item` and its ancestors, nearest first.
+async fn lineage(db: &PgPool, item: Uuid) -> ApiResult<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "WITH RECURSIVE up(item_id, parent_id, depth) AS (
+             SELECT item_id, parent_id, 0 FROM items WHERE item_id = $1
+             UNION ALL
+             SELECT i.item_id, i.parent_id, up.depth + 1 FROM items i JOIN up ON i.item_id = up.parent_id WHERE up.depth < 64)
+         SELECT item_id FROM up ORDER BY depth",
+    )
+    .bind(item)
+    .fetch_all(db)
+    .await?)
+}
+
+/// The access `user` has to `item` through shares (not workspace roles).
+async fn shared_role(db: &PgPool, item: Uuid, user: Uuid) -> ApiResult<Option<Role>> {
+    let ids = lineage(db, item).await?;
+    let roles: Vec<String> = sqlx::query_scalar(
+        "SELECT s.role FROM shares s
+         WHERE s.item_id = ANY($1) AND (
+             (s.grantee_kind = 'user' AND s.grantee_id = $2)
+          OR (s.grantee_kind = 'team' AND EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = s.grantee_id AND tm.user_id = $2))
+          OR (s.grantee_kind = 'link' AND EXISTS (SELECT 1 FROM share_visits v WHERE v.share_id = s.share_id AND v.user_id = $2)))",
+    )
+    .bind(&ids)
+    .bind(user)
+    .fetch_all(db)
+    .await?;
+    Ok(roles.iter().filter_map(|r| Role::parse(r).ok()).max())
+}
+
+/// The caller's access to `item`: workspace role or shares, whichever is
+/// higher. Fails below `min`.
+pub async fn require_item(st: &AppState, item: &Item, user: &CurrentUser, min: Role) -> ApiResult<Role> {
+    if user.token_workspace.is_some_and(|w| w != item.workspace_id) {
+        return Err(ApiError::Forbidden("token is for another workspace".into()));
+    }
+    let by_role = ws::role(&st.db, item.workspace_id, user.user_id).await?;
+    let by_share = shared_role(&st.db, item.item_id, user.user_id).await?;
+    match by_role.max(by_share) {
+        Some(r) if r >= min => Ok(r),
+        Some(_) => Err(ApiError::Forbidden(format!("needs {} access", min.as_str()))),
+        None => Err(ApiError::Forbidden("this hasn't been shared with you".into())),
+    }
+}
+
+/// `item` and everything inside it (for a guest's view of a shared board or
+/// folder).
+pub async fn subtree(db: &PgPool, item: Uuid) -> ApiResult<Vec<Item>> {
+    Ok(sqlx::query_as(
+        "WITH RECURSIVE down(item_id, depth) AS (
+             SELECT item_id, 0 FROM items WHERE item_id = $1
+             UNION ALL
+             SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)
+         SELECT i.item_id, i.workspace_id, i.parent_id, i.item_type, i.data, i.title, i.stag, i.created, i.updated, i.deleted
+         FROM items i JOIN down USING (item_id) ORDER BY i.stag",
+    )
+    .bind(item)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Whether `item_id` is `root` or inside it.
+pub async fn is_within(db: &PgPool, item_id: Uuid, root: Uuid) -> ApiResult<bool> {
+    Ok(lineage(db, item_id).await?.contains(&root))
+}
+
+fn get<T: serde::de::DeserializeOwned>(p: &Value, key: &str) -> ApiResult<T> {
+    serde_json::from_value(p.get(key).cloned().unwrap_or(Value::Null)).map_err(|e| ApiError::BadRequest(format!("{key}: {e}")))
+}
+
+fn share_role(p: &Value) -> ApiResult<Role> {
+    match p.get("role").and_then(Value::as_str).unwrap_or("viewer") {
+        "viewer" => Ok(Role::Viewer),
+        "member" | "editor" => Ok(Role::Member),
+        other => Err(ApiError::BadRequest(format!("a share's role is viewer or editor, not {other}"))),
+    }
+}
+
+pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) -> ApiResult<Value> {
+    let db = &st.db;
+    let me = user.user_id;
+    Ok(match action {
+        "items.share" => {
+            let item = items::get(db, get(p, "item-id")?).await?;
+            if !matches!(item.item_type.as_str(), "file" | "folder") {
+                return Err(ApiError::BadRequest("only boards and folders can be shared".into()));
+            }
+            // Editors of the item may share it, up to their own access.
+            let mine = require_item(st, &item, user, Role::Member).await?;
+            let role = share_role(p)?.min(mine);
+            let share_id = Uuid::new_v4();
+            if let Some(email) = p.get("email").and_then(Value::as_str) {
+                let email = email.trim().to_lowercase();
+                if !email.contains('@') {
+                    return Err(ApiError::BadRequest("bad email".into()));
+                }
+                // The account with that email, or a placeholder it takes over
+                // when they sign up.
+                let existing: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT user_id FROM users WHERE lower(email) = $1 ORDER BY idp_subject LIKE 'invited:%', created LIMIT 1",
+                )
+                .bind(&email)
+                .fetch_optional(db)
+                .await?;
+                let grantee = match existing {
+                    Some(u) => u,
+                    None => sqlx::query_scalar(
+                        "INSERT INTO users (user_id, idp_subject, email) VALUES ($1, 'invited:' || $2, $2) RETURNING user_id",
+                    )
+                    .bind(Uuid::new_v4())
+                    .bind(&email)
+                    .fetch_one(db)
+                    .await?,
+                };
+                sqlx::query(
+                    "INSERT INTO shares (share_id, item_id, grantee_kind, grantee_id, role, created_by) VALUES ($1, $2, 'user', $3, $4, $5)
+                     ON CONFLICT (item_id, grantee_kind, grantee_id) WHERE grantee_id IS NOT NULL DO UPDATE SET role = EXCLUDED.role",
+                )
+                .bind(share_id)
+                .bind(item.item_id)
+                .bind(grantee)
+                .bind(role.as_str())
+                .bind(me)
+                .execute(db)
+                .await?;
+                json!({ "share-id": share_id, "url": format!("{}/?item={}", st.config.public_url, item.item_id) })
+            } else if let Some(team) = p.get("team-id").and_then(Value::as_str).and_then(|t| t.parse::<Uuid>().ok()) {
+                let tw: Uuid = sqlx::query_scalar("SELECT workspace_id FROM teams WHERE team_id = $1")
+                    .bind(team)
+                    .fetch_optional(db)
+                    .await?
+                    .ok_or_else(|| ApiError::NotFound("team".into()))?;
+                if tw != item.workspace_id {
+                    return Err(ApiError::BadRequest("the team is in another workspace".into()));
+                }
+                sqlx::query(
+                    "INSERT INTO shares (share_id, item_id, grantee_kind, grantee_id, role, created_by) VALUES ($1, $2, 'team', $3, $4, $5)
+                     ON CONFLICT (item_id, grantee_kind, grantee_id) WHERE grantee_id IS NOT NULL DO UPDATE SET role = EXCLUDED.role",
+                )
+                .bind(share_id)
+                .bind(item.item_id)
+                .bind(team)
+                .bind(role.as_str())
+                .bind(me)
+                .execute(db)
+                .await?;
+                json!({ "share-id": share_id })
+            } else {
+                // A link share.
+                let secret = new_secret();
+                sqlx::query(
+                    "INSERT INTO shares (share_id, item_id, grantee_kind, link_hash, role, created_by) VALUES ($1, $2, 'link', $3, $4, $5)",
+                )
+                .bind(share_id)
+                .bind(item.item_id)
+                .bind(hash_secret(&secret))
+                .bind(role.as_str())
+                .bind(me)
+                .execute(db)
+                .await?;
+                json!({ "share-id": share_id, "url": format!("{}/share/{}", st.config.public_url, secret) })
+            }
+        }
+        "items.list-shares" => {
+            let item = items::get(db, get(p, "item-id")?).await?;
+            require_item(st, &item, user, Role::Viewer).await?;
+            let rows: Vec<(Uuid, String, Option<Uuid>, String, Option<String>, Option<String>)> = sqlx::query_as(
+                "SELECT s.share_id, s.grantee_kind, s.grantee_id, s.role, u.email, t.name FROM shares s
+                 LEFT JOIN users u ON s.grantee_kind = 'user' AND u.user_id = s.grantee_id
+                 LEFT JOIN teams t ON s.grantee_kind = 'team' AND t.team_id = s.grantee_id
+                 WHERE s.item_id = $1 ORDER BY s.created",
+            )
+            .bind(item.item_id)
+            .fetch_all(db)
+            .await?;
+            json!(rows.into_iter().map(|(id, kind, grantee, role, email, team)| json!({
+                "share-id": id, "kind": kind, "grantee-id": grantee, "role": if role == "member" { "editor" } else { "viewer" },
+                "email": email, "team-name": team })).collect::<Vec<_>>())
+        }
+        "items.unshare" => {
+            let share: Uuid = get(p, "share-id")?;
+            let item_id: Uuid = sqlx::query_scalar("SELECT item_id FROM shares WHERE share_id = $1")
+                .bind(share)
+                .fetch_optional(db)
+                .await?
+                .ok_or_else(|| ApiError::NotFound("share".into()))?;
+            let item = items::get(db, item_id).await?;
+            require_item(st, &item, user, Role::Member).await?;
+            sqlx::query("DELETE FROM shares WHERE share_id = $1").bind(share).execute(db).await?;
+            json!({})
+        }
+        "items.open-share-link" => {
+            // Records that the caller opened a link share; answers the item.
+            let secret: String = get(p, "token")?;
+            let (share, item_id): (Uuid, Uuid) = sqlx::query_as("SELECT share_id, item_id FROM shares WHERE link_hash = $1")
+                .bind(hash_secret(&secret))
+                .fetch_optional(db)
+                .await?
+                .ok_or_else(|| ApiError::NotFound("this link no longer works".into()))?;
+            sqlx::query("INSERT INTO share_visits (share_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                .bind(share)
+                .bind(me)
+                .execute(db)
+                .await?;
+            json!({ "item-id": item_id })
+        }
+        "items.list-shared-with-me" => {
+            let rows: Vec<Item> = sqlx::query_as(
+                "SELECT DISTINCT i.item_id, i.workspace_id, i.parent_id, i.item_type, i.data, i.title, i.stag, i.created, i.updated, i.deleted
+                 FROM shares s JOIN items i USING (item_id)
+                 WHERE i.deleted IS NULL AND (
+                     (s.grantee_kind = 'user' AND s.grantee_id = $1)
+                  OR (s.grantee_kind = 'team' AND EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = s.grantee_id AND tm.user_id = $1))
+                  OR (s.grantee_kind = 'link' AND EXISTS (SELECT 1 FROM share_visits v WHERE v.share_id = s.share_id AND v.user_id = $1)))
+                   AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = i.workspace_id AND m.user_id = $1)",
+            )
+            .bind(me)
+            .fetch_all(db)
+            .await?;
+            json!(rows)
+        }
+        "items.sync-shared" => {
+            // A shared board or folder and everything in it.
+            let item = items::get(db, get(p, "item-id")?).await?;
+            let role = require_item(st, &item, user, Role::Viewer).await?;
+            json!({ "role": role.as_str(), "items": subtree(db, item.item_id).await? })
+        }
+        other => return Err(ApiError::UnknownAction(other.to_string())),
+    })
+}
+
+/// When a user signs up with an email that had shares waiting (under an
+/// `invited:` placeholder), the shares move to the real account.
+pub async fn claim_placeholder_shares(db: &PgPool, user: Uuid, email: &str) -> ApiResult<()> {
+    let placeholder: Option<Uuid> = sqlx::query_scalar("SELECT user_id FROM users WHERE idp_subject = 'invited:' || lower($1)")
+        .bind(email)
+        .fetch_optional(db)
+        .await?;
+    if let Some(p) = placeholder.filter(|p| *p != user) {
+        sqlx::query("UPDATE shares SET grantee_id = $2 WHERE grantee_kind = 'user' AND grantee_id = $1
+                     AND NOT EXISTS (SELECT 1 FROM shares s2 WHERE s2.item_id = shares.item_id AND s2.grantee_kind = 'user' AND s2.grantee_id = $2)")
+            .bind(p)
+            .bind(user)
+            .execute(db)
+            .await?;
+        sqlx::query("DELETE FROM users WHERE user_id = $1").bind(p).execute(db).await?;
+    }
+    Ok(())
+}
