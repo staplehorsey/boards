@@ -95,6 +95,13 @@
     (when-let [object (hover/active-top-hover-object @flow/app-db vk (page-pos e))]
       (events/on-mouse-up vk object e (board-pos vk e)))))
 
+(defn- on-click
+  "Original: heh."
+  [vk ^js e]
+  (when-not (.isPropagationStopped e)
+    (when-let [object (hover/active-top-hover-object @flow/app-db vk (page-pos e))]
+      (events/on-click vk object e (board-pos vk e)))))
+
 (defn- on-double-click
   "A double click on an object (groups aside) goes to it; otherwise the
   canvas's double click leaves the entered group. Not with a freehand tool,
@@ -198,6 +205,7 @@
     [:div {:on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)
            :on-mouse-down #(on-mouse-down controller vk %)
            :on-mouse-up #(on-mouse-up vk %)
+           :on-click #(on-click vk %)
            :on-double-click #(on-double-click vk %)
            :on-context-menu #(on-context-menu vk %)
            :on-mouse-leave #(flow/dispatch ::on-mouse-leave' vk (event-info %))

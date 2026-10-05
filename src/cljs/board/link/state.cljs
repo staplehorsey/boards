@@ -2,6 +2,7 @@
   "The link tool and adding links. Original: board.link.state (the :link
   pri-tool, main.js:460875-460900, and tmf, main.js:270810)."
   (:require [app.root.state :as root]
+            [board.link.canvas]
             [board.tool.state :as tool]
             [search.state.link]
             [uni.flow :as flow]))
