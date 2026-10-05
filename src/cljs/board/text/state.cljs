@@ -19,9 +19,11 @@
 (defmethod supported-text-sizes :text [_] [:xs :s :m :l0 :l1 :l2 :l3 :l4 :l5 :l6 :l7 :l8])
 
 (defn font-size
-  "Original: WI (default kxb)."
+  "Original: WI (default kxb); a card's and a stack's is their size."
   [o]
-  (get-in o [:data :style :font-size] :m))
+  (if (#{:task :stack} (object-type o))
+    (get-in o [:data :size] :m)
+    (get-in o [:data :style :font-size] :m)))
 
 (defmulti set-font-size
   "Original: r_ (default lxb)."

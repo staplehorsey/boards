@@ -759,8 +759,8 @@
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
           scale (/ 1 (<sub ::viewport/zoom vk))
-          {:keys [font-size padding align]} (text-style object)
-          lh (layout/line-height font-size)
+          {:keys [font-size padding align bold? line-height theme-name]} (text-style object)
+          lh (or line-height (layout/line-height font-size))
           eid (editor-dom-id object vk)
           theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
           frame? (= :frame (object-type object))
@@ -769,11 +769,11 @@
           {lx :x ly :y lw :width} (when frame? (get-in object [:data :text-rect]))
           [x y] (if frame? (let [p (<sub ::viewport/board->viewport-rect vk {:x lx :y ly :width 0 :height 0})] [(- (:x p) 2) (- (:y p) 2)]) [x y])
           theme-cls (theme-class (theme-variant object theme)
-                                 (if frame? "frame-label" (str "board-text" (name (text-state/font-size object))))
+                                 (cond frame? "frame-label" theme-name theme-name :else (str "board-text" (name (text-state/font-size object))))
                                  "Dinsical")
           content-cls (str theme-cls "-content")
           layer-style {:font-size (px font-size) :font-family layout/font-family :font-style :normal
-                      :font-weight :normal :line-height (if frame? "16px" (px lh)) :text-align align}]
+                      :font-weight (if bold? :bold :normal) :line-height (if frame? "16px" (px lh)) :text-align align}]
       [:<>
        [:div {:data-wc "fresh-editor"
               :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
@@ -817,7 +817,7 @@
              ;; Rebuilt after an IME composition, which edits the DOM itself.
              ^{:key ime-version} [:<> (blocks-view object eid font-size)]]]
            [scale-ruler eid]
-           [metrics content-cls (when (or frame? (= :task (object-type object))) [:p])]
+           [metrics content-cls (when (or frame? (#{:task :stack} (object-type object))) [:p])]
            ;; While the link menu has the focus, the selection shows instead of
            ;; the caret.
            [synthetic-cursor (when-not link-box cursor)]

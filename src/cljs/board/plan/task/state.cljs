@@ -10,6 +10,8 @@
   (:nodes). Also the task page, assignees, tags, due dates, comments and
   following."
   (:require [account.state.user]
+            [app.transit :as transit]
+            [board.contextbar.state.frame :as frame]
             [board.editor.state :as editor]
             [board.editor.views :as editor-views]
             [board.input.state]
@@ -82,27 +84,43 @@
      :updated-from nil :stag nil
      :thumbnail-path (str "/thumbnail?item-id=" (model/short-id (:item-id task)) "&version-id=")}))
 
-(defn- new-task [db object container-id]
-  (let [user-id (flow/sub db :account.state.user/user-id)]
-    {:item-id (random-uuid) :parent-id container-id :item-type :task :stag 0
-     :data {:archived? false :title (title-of object) :card-color (get-in object [:data :style :color])
-            :description? false :follower-ids (set (keep identity [user-id]))}}))
+(defn- sibling-orders
+  "The order of the cards already in the container."
+  [db container-id]
+  (keep #(first (get-in % [:data :order])) (vals (items/children db container-id))))
 
-(defmethod placeholder/after-add-placeholder :task [db object]
-  (let [board-id (:parent-id object)
-        board (items/get-item db board-id)
-        container-id (file/task-container-id board)]
-    (if-let [container (some->> container-id (items/get-item db))]
-      (let [task (new-task db object container-id)
-            db (items/upsert-item-and-sync db task)
-            added (get-in db (items/item-path board-id (:item-id object)))]
-        (upd/update-object db (-> added
+(defn- new-task [db object container-id order]
+  (let [user-id (flow/sub db :account.state.user/user-id)]
+    {:item-id (random-uuid) :parent-id container-id :item-type :task :stag 0 :created (transit/now) :access :readwrite
+     :data {:archived? false :title (title-of object) :card-color (get-in object [:data :style :color])
+            :description? false :follower-ids (set (keep identity [user-id]))
+            :order [order]}}))
+
+(defn attach-task-item
+  "Gives the card object `item-id` of board `board-id` its task item in the
+  board's task container: `order` puts it before (:first) or after the
+  other cards."
+  [db board-id item-id & {:keys [order] :or {order :last}}]
+  (let [board (items/get-item db board-id)
+        container-id (file/task-container-id board)
+        object (get-in db (items/item-path board-id item-id))]
+    (if-let [_ (some->> container-id (items/get-item db))]
+      (let [orders (sibling-orders db container-id)
+            n (cond (empty? orders) 0
+                    (= :first order) (dec (apply min orders))
+                    :else (inc (apply max orders)))
+            task (new-task db object container-id n)
+            db (items/upsert-item-and-sync db task)]
+        (upd/update-object db (-> object
                                   (assoc-in [:data :task-ref] (task-ref task))
                                   (assoc-in [:data :task-container-ref]
                                             {:item-id container-id :parent-id board-id :title nil :nodes nil
                                              :ref-type :task-container :statuses nil :icon-name nil
                                              :icon-color :dark-purple :item-slug (model/short-id container-id)}))))
       db)))
+
+(defmethod placeholder/after-add-placeholder :task [db object]
+  (attach-task-item db (:parent-id object) (:item-id object)))
 
 (defmethod editor/after-finish-editing :task [db object]
   (let [task-id (get-in object [:data :task-ref :item-id])]
@@ -151,3 +169,14 @@
   (when-not (group-object/active-group-id @flow/app-db vk)
     (flow/dispatch ::add-card-at vk {:x (.-pageX e) :y (.-pageY e)})
     true))
+
+;; The bar of a card near the top of its stack sits higher, clear of the
+;; stack's plus button. Original: F1d :task (IBh).
+(defmethod frame/contextbar-alignment-rect :task [object ctx]
+  (let [r ((get-method frame/contextbar-alignment-rect :default) object ctx)
+        stack (when (object/in-stack? object)
+                (get-in @flow/app-db (items/item-path (:parent-id object) (get-in object [:data :parent-object-id]))))
+        stack-rect (get-in stack [:data :rect])]
+    (if (and r stack-rect (not (< 60 (- (:y r) (:y stack-rect)))))
+      (update r :y - 34)
+      r)))

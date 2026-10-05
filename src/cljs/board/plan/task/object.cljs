@@ -22,7 +22,13 @@
 
 (def default-size :m)
 
-(defn card-size [object] (let [s (get-in object [:data :size])] (if (contains? sizes s) s default-size)))
+(defn in-stack? [object] (= :stack (get-in object [:data :group-type])))
+
+(defn card-size
+  "A card's size; in a stack, the stack's. Original: w1."
+  [object]
+  (let [s (get-in object [:data (if (in-stack? object) :stack-size :size)])]
+    (if (contains? sizes s) s default-size)))
 
 (defn padding
   "The room around the title; the right is for the fade and the bell
@@ -48,11 +54,13 @@
         size (card-size object)
         {:keys [font]} (sizes size)
         {:keys [top left right bottom]} (padding size)
-        width card-width
+        width (if (in-stack? object) (get-in object [:data :rect :width]) card-width)
         height (card-height size)
         color (card-color object)
         [bg-tok bg] (color-pair :card-bg color theme)
         [border-tok border] (color-pair :card-border color theme)
+        ;; In a stack the border is mixed with the stack's white.
+        border-tok (if (in-stack? object) (str border-tok "+white") border-tok)
         text-col (color-pair :card-text color theme)
         short (model/short-id (:item-id object))
         clip-id (str "clip-path-" short)

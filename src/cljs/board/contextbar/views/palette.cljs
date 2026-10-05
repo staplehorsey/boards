@@ -354,12 +354,13 @@
 (def ^:private color-popup-id (str (gensym "color")))
 
 (defn- color-picker*
-  [ids vk {:keys [on-change colors fill-fn value-fn] :or {fill-fn theme.model/csscol value-fn #(get-in % [:data :style :color])}} open?]
+  [ids vk {:keys [on-change colors fill-fn value-fn tooltip set-fn]
+           :or {fill-fn theme.model/csscol value-fn #(get-in % [:data :style :color]) tooltip "Color"}} open?]
   (let [theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
         active (selection-value ids vk value-fn)
         below? (< (:y (c/bar-pos)) 125)]
     [:div {:class "us-4bff2973"}
-     [button {:aria-label :color :tooltip "Color" :raw-contents? true :width 30 :with-subopts? true
+     [button {:aria-label :color :tooltip tooltip :raw-contents? true :width 30 :with-subopts? true
               :on-click #(c/toggle-on-click % open?)}
       [:svg {:class "us-e2682575" :width 18 :height 18 :view-box "0 0 18 18"}
        [:circle {:cx 9 :cy 9 :r 8 :fill (fill-fn theme active) :stroke-width 1
@@ -371,7 +372,9 @@
                      :disabled-colors (let [o (first (<sub ::objects ids vk))]
                                         (filter #(color/disabled-color? o %) colors))
                      :on-change (fn [color]
-                                  (update-objects! ids :undo/set-color set-color color false)
+                                  (if set-fn
+                                    (update-objects! ids :undo/set-color set-fn color)
+                                    (update-objects! ids :undo/set-color set-color color false))
                                   (when on-change (on-change color)))}]]))
 
 ;; TODO(port): the text color variant (:text-color?).
@@ -1105,8 +1108,9 @@
      [:<>
       [button {:icon :expand-20 :tooltip "Expand card" :shortcut [c/mod-key "Enter"]}]
       [wide-divider]])
-   [card-size-controls ids vk]
-   [divider]
+   ;; A card in a stack has the stack's size.
+   (when-not (some #(= :stack (get-in % [:data :group-type])) (<sub ::objects ids vk))
+     [:<> [card-size-controls ids vk] [divider]])
    [color-picker ids vk {:colors board.simple-note.state/colors}]
    [wide-divider]
    [button {:icon :bell-20 :tooltip "Stop receiving notifications for comments" :active? true}]
@@ -1121,6 +1125,24 @@
    [duplicate-button vk]
    [wide-divider]
    [overflow-menu vk]])
+
+;; A stack's bar. Original: f7 :stack.
+;; TODO(port): the sort menu (Newest, Oldest, Latest comment, Most comments,
+;; Most votes), showing the cards in the sidebar, and where the original
+;; keeps the default card color (here [:data :card-color]); the comment
+;; button once comments are ported.
+(defmethod options* :stack [_ ids vk]
+  [frame {:ids ids :viewport-key vk}
+   [filter-selection ids vk]
+   [text-button ids vk]
+   [wide-divider]
+   [text-size ids vk {}]
+   [divider]
+   [color-picker ids vk {:colors (remove #{:white} board.simple-note.state/colors)
+                         :tooltip "Default card color"
+                         :value-fn #(get-in % [:data :card-color] :blue)
+                         :set-fn (fn [o color] (assoc-in o [:data :card-color] color))}]
+   [more-buttons ids vk]])
 
 (defmethod options* :connector [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]
