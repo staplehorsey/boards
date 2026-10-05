@@ -3,7 +3,8 @@
   modes and tools, shapes, wireframe components and frames, object
   arrangement, editing and view. Original: the groups of S7h — h7h, p7h, C7h,
   g6h, R7h (main.js:344673-345113) — with their command maps."
-  (:require [board.clipboard.state]
+  (:require [board.attachment.state :as attachment]
+            [board.clipboard.state]
             [board.flowchart.tools.state :as shape-tools]
             [board.group.object.state]
             [board.group.state.upd]
@@ -36,7 +37,6 @@
             [app.snackbar.state]
             [command.registry :as registry]
             [common.clipboard.state]
-            [items.model]
             [items.state.access]
             [items.state.ops]
             [items.url]
@@ -94,9 +94,9 @@
               :when :kb-pred/readwrite :on-invoke-event [:board.template.state/open-template-dialog]}})
 
 (defn- upload!
-  "Opens the board's hidden file input. Original: vRg (uRg)."
-  [{:keys [file-id]} kind]
-  (some-> (js/document.getElementById (str "upload-" (name kind) "-" (items.model/short-id file-id))) .click))
+  "Opens the board's hidden file input. Original: uRg."
+  [vk kind]
+  (attachment/open-file-input! vk kind))
 
 (defn- upload-commands
   "Original: T6h, lTh, oTh."

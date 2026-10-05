@@ -40,6 +40,7 @@
             [board.viewport.pan.state]
             [common.button :as button]
             [common.elevated :refer [elevated]]
+            [common.fancy-input :refer [fancy-input]]
             [common.icon :refer [icon]]
             [common.resize :as resize]
             [common.tooltip :refer [tooltip]]
@@ -48,6 +49,7 @@
             [red.content-size]
             [red.keyboard.views :as kb]
             [reagent.core :as r]
+            [red.keyboard]
             [red.react]
             [red.color]
             [red.dom]
@@ -751,6 +753,156 @@
          [list-item {:icon (:icon f) :name (:name f) :shortcut (when (< i 9) (str (inc i)))
                      :on-click #(flow/dispatch :board.frame.state/select-frame f :tracking/shortcut nil)}])]]]
     (finally (leave-mode-later! modes))))
+
+;; ---------------------------------------------------------------------------
+;; The All tools menu
+
+(defn- key? [k ^js e] (or (= k (red.keyboard/key-name e)) (= k (.-key e))))
+
+(defn- tool-search-input
+  "Original: ZYg (H2f)."
+  [{:keys [value on-change on-key-down search-el- search-focused-]}]
+  [elevated {}
+   [:div {:class (css :flex-shrink 0)}
+    [fancy-input {:variant :search :auto-focus? true :placeholder "Search tools" :default-value value
+                  :ref #(reset! search-el- %)
+                  :on-focus #(reset! search-focused- true)
+                  :on-blur #(reset! search-focused- false)
+                  :on-change #(on-change (.. % -target -value))
+                  :on-key-down (fn [e]
+                                 (when-not (key? "esc" e)
+                                   (.stopPropagation e)
+                                   (on-key-down e)))}]]])
+
+(defn- category-chip
+  "The category being listed, removable. Original: J2f."
+  [{:keys [label on-click]}]
+  [tooltip {:tooltip "Remove filter" :alignment :right :distance 20}
+   [:button {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500
+                             :line-height 1 "us-86e79ae0")
+                        "us-0133cae6"
+                        (css :background-color (v :bg-accent-purple) :display :flex :align-items :center
+                             :justify-content :center :border-radius "2px" :padding-top "2px" :padding-right "6px"
+                             :padding-bottom "2px" :padding-left "11px" :color (v :fg-on-color) :cursor :pointer
+                             :height "28px" :width "100%"))
+             :on-click on-click}
+    label
+    [icon {:icon :chip-close-20 :class (cx (css :margin-left :auto :opacity ".6")
+                                           [(css ".us-0133cae6:hover &" {:opacity 1})])}]]])
+
+(defn- search-box*
+  "Original: bZg."
+  [{:keys [search-query on-search-query-change category-query on-category-remove on-key-down search-el-
+           search-focused-]}]
+  ;; Picking or clearing a category puts the focus back in the search.
+  (red.react/use-effect (fn [] (some-> @search-el- .focus) nil) #js [category-query])
+  [:div {:class (css :background-color (v :bg-toolbar-search))}
+   (when category-query
+     [:div {:class (css :padding-top "4px" :padding-inline "4px")}
+      [category-chip {:label (:title (toolbar/toolbar-item category-query)) :on-click on-category-remove}]])
+   [tool-search-input {:value search-query :on-change on-search-query-change :on-key-down on-key-down
+                       :search-el- search-el- :search-focused- search-focused-}]])
+
+(defn- on-search-key-down
+  "Backspace at the start leaves the category; arrows move the focus; enter
+  picks the focused item. Original: iZg."
+  [^js e]
+  (let [t (.-target e)]
+    (when (and (zero? (.-selectionStart t)) (zero? (.-selectionEnd t)) (key? "backspace" e))
+      (flow/dispatch :board.toolbar.add-menu.s/set-category-query nil)))
+  (when (key? "up" e) (flow/dispatch :board.toolbar.add-menu.s/move-focus :up) (.preventDefault e))
+  (when (key? "down" e) (flow/dispatch :board.toolbar.add-menu.s/move-focus :down) (.preventDefault e))
+  (when (or (key? "enter" e) (key? "Enter" e)) (flow/dispatch-sync :board.toolbar.add-menu.s/select-focused)))
+
+(defn- disabled-mark
+  "Original: hod (the item's trailing mark when disabled)."
+  []
+  [icon {:icon :lock-outline-16}])
+
+(defn- add-menu-item
+  "Original: hZg."
+  [{:keys [focused? show-category-name? search-focused? item object-limit-reached?]}]
+  (let [{:keys [paywall? disabled? category-name parent? key title shortcut on-click disabled-tooltip always-available?]
+         icon-key :icon} item
+        disabled? (or disabled? (and object-limit-reached? (not always-available?)))
+        dim (when disabled? (css :opacity ".5"))]
+    [list-button {:focused? focused? :disabled? disabled? :on-click (when-not disabled? on-click)}
+     [icon {:icon icon-key :class (cx (css :margin-right "8px" :flex-shrink 0) dim)}]
+     [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500
+                            :line-height 1 "us-86e79ae0")
+                       (css :color (v :fg-base-elevated) :white-space :nowrap) dim)}
+      title]
+     (when (and show-category-name? category-name)
+       [:div {:class (cx (css :color (v :fg-toolbar-muted) :margin-left "5px" :overflow :hidden
+                              :text-overflow :ellipsis :white-space :nowrap)
+                         dim)}
+        (str "(" category-name ")")])
+     (cond
+       parent? [icon {:icon :chevron-right-16 :class (css :margin-left :auto :opacity ".5")}]
+       ;; (:paywall? items show a "Pro" badge; none is offered locally.)
+       paywall? nil
+       disabled? [tooltip {:tooltip (or disabled-tooltip "Disabled") :alignment :top :distance 10}
+                  [:div {:class (css :margin-left :auto :opacity ".5")} [disabled-mark]]]
+       (and (<sub :board.toolbar.add-menu.s/show-shortcut? key) shortcut)
+       (into [:<>]
+             (map-indexed
+              (fn [i k]
+                ^{:key i}
+                [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "12px" :font-weight 500
+                                       :line-height 1 "us-07b906f9")
+                                  shortcut-chip-class
+                                  (css :background-color (v :bg-toolbar-shortcut) :color (v :fg-base-elevated))
+                                  (if (zero? i) (css :margin-left :auto) (css :margin-left "5px"))
+                                  (when search-focused? (css :opacity ".5")))}
+                 k])
+              shortcut)))]))
+
+(defn- no-results
+  "Original: I2f."
+  []
+  [:div {:class (cx (css :text-transform :uppercase :letter-spacing ".96px" :font-family "Dinsical,system-ui,sans-serif"
+                         :font-size "12px" :font-weight 700 :line-height 1 "us-4d59aafc")
+                    (css :color (v :fg-toolbar-muted) :padding-block "24px" :padding-inline "11px" :text-align :center))}
+   "No results"])
+
+(defn- add-menu-list
+  "Original: jZg."
+  []
+  (r/with-let [search-el- (atom nil)
+               search-focused- (r/atom false)]
+    (let [focused-idx (<sub :board.toolbar.add-menu.s/focused-idx)
+          search-query (<sub :board.toolbar.add-menu.s/search-query)
+          ;; TODO(port): :workspace.state.get/object-limit-reached? (plans).
+          limit-reached? false
+          category-query (<sub :board.toolbar.add-menu.s/category-query)
+          overlapping (<sub :board.toolbar.add-menu.s/overlapping-results)
+          search-focused? @search-focused-]
+      [:<>
+       [:f> search-box* {:search-query search-query :category-query category-query
+                         :on-search-query-change #(flow/dispatch :board.toolbar.add-menu.s/set-search-query %)
+                         :on-category-remove #(flow/dispatch :board.toolbar.add-menu.s/set-category-query nil)
+                         :on-key-down on-search-key-down :search-el- search-el- :search-focused- search-focused-}]
+       [scroll-column {:class (css :display :grid :grid-template-columns "1fr" :row-gap "2px" :padding "8px")}
+        (when (<sub :board.toolbar.add-menu.s/no-results?) [no-results])
+        (for [[i item] (map-indexed vector (<sub :board.toolbar.add-menu.s/filtered-items))]
+          ^{:key (:key item)}
+          [add-menu-item {:item item
+                          :show-category-name? (and (not category-query) (contains? overlapping (:key item)))
+                          :object-limit-reached? limit-reached?
+                          :focused? (= focused-idx i)
+                          :search-focused? search-focused?}])]])))
+
+(defn- add-menu
+  "Original: mZg."
+  [vk]
+  (r/with-let [modes {:kb-mode/add-menu {:viewport-key vk}}
+               _ (flow/dispatch :app.keyboard.state/enter-mode modes)]
+    [:<>
+     [unselect-tool-row {:tooltip "Close menu"}]
+     [add-menu-list]]
+    (finally (leave-mode-later! modes))))
+
+(defmethod toolbar-content* [:tool :add-menu] [vk _ _] [add-menu vk])
 
 ;; Original: the [:tool :frame] toolbar-content* (main.js:506974). (The
 ;; section tool, a frame tool too, comes with its frame chosen.)
