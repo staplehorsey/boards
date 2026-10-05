@@ -5,10 +5,10 @@
   label. Original: board.connector.* (routing, trimming, the :connector
   renderer at main.js:447157); paths go through the bundled Unipath library
   (geom/unipath.js).
-  TODO(port): the elbow router (zDd: sides chosen from the ends' rels,
-  routing around obstacles, waypoints and pinned runs beyond the middle
-  one), filled (:fill deco) connectors and their endpoints."
+  The elbow router is board.connector.model.elbow.
+  TODO(port): filled (:fill deco) connectors and their endpoints."
   (:require ["/geom/unipath.js" :as unipath]
+            [board.connector.model.elbow :as elbow]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
             [board.text.layout :as layout]
@@ -19,54 +19,6 @@
 (def ^:private corner-radius 15)
 (def ^:private stroke-width 4)
 
-
-(defn- sign [n] (cond (pos? n) 1 (neg? n) -1 :else 0))
-
-(defn baseline
-  "The elbow through `from` and `to`: straight when aligned, else
-  horizontal-vertical-horizontal (or vertical-horizontal-vertical when the
-  ends are further apart vertically), bending halfway. `axis` (the from end's
-  :a, :x or :y) fixes which way the path leaves."
-  ([from to] (baseline from to nil))
-  ([{fx :x fy :y :as from} {tx :x ty :y :as to} axis]
-   (cond
-     (or (= fy ty) (= fx tx)) [from to]
-     (if axis (= :x axis) (>= (js/Math.abs (- tx fx)) (js/Math.abs (- ty fy))))
-     (let [mx (/ (+ fx tx) 2)] [from {:x mx :y fy} {:x mx :y ty} to])
-     :else
-     (let [my (/ (+ fy ty) 2)] [from {:x fx :y my} {:x tx :y my} to]))))
-
-(defn- dir [a b] {:x (sign (- (:x b) (:x a))) :y (sign (- (:y b) (:y a)))})
-(defn- seg-length [a b] (+ (js/Math.abs (- (:x b) (:x a))) (js/Math.abs (- (:y b) (:y a)))))
-
-(defn- exit-point
-  "Where the path leaves `rect` going from `p` toward `toward`, `gap` (by
-  default) out."
-  ([p toward rect] (exit-point p toward rect gap))
-  ([p toward rect gap]
-   (if-not rect
-     p
-     (let [{dx :x dy :y} (dir p toward)
-           {:keys [x y width height]} rect]
-       (cond
-         (pos? dx) (assoc p :x (+ x width gap))
-         (neg? dx) (assoc p :x (- x gap))
-         (pos? dy) (assoc p :y (+ y height gap))
-         (neg? dy) (assoc p :y (- y gap))
-         :else p)))))
-
-
-(defn- edges
-  "Each straight run of the baseline, with the path length at its end."
-  [base]
-  (second
-   (reduce (fn [[len out] [a b]]
-             (let [len (+ len (seg-length a b))]
-               [len (conj out (if (= (:y a) (:y b))
-                                {:y (:y a) :c true :offset len}
-                                {:x (:x a) :c true :offset len}))]))
-           [0 []]
-           (partition 2 1 base))))
 
 (defn- unit [a b]
   (let [dx (- (:x b) (:x a)) dy (- (:y b) (:y a)) l (js/Math.hypot dx dy)]
@@ -430,25 +382,45 @@
                                                      (curve-end (some-> last-curve .reversed)) tok col lab))
                                 (dissoc :edges)))))
 
+(defn- round1 [n] (/ (js/Math.round (* n 10)) 10))
+
+(defn- end-center
+  "Where an end is: at its rel within the attached object, with the axis
+  (:rel-axis, the rel's :a or the nearer sides') and the side (:dir) it
+  leaves by, none from the center; the object's center without a rel; the
+  saved position when unattached. Original: NDd with GDd and HDd."
+  [object rel pos]
+  (if object
+    (when-let [r (get-in object [:data :rect])]
+      (if rel
+        (let [{:keys [rx ry a]} rel
+              p {:x (+ (:x r) (* rx (:width r))) :y (+ (:y r) (* ry (:height r)))}
+              axis (or a (if (< (* (min ry (- 1 ry)) (:height r)) (* (min rx (- 1 rx)) (:width r))) :y :x))
+              center? (and (number? rx) (number? ry) (= 0.5 (round1 rx)) (= 0.5 (round1 ry)))]
+          (assoc p :rel-axis axis
+                 :dir (when-not center?
+                        (if (= :x axis)
+                          (cond (< rx 0.5) :left (> rx 0.5) :right)
+                          (cond (< ry 0.5) :up (> ry 0.5) :down)))))
+        (or (get-in object [:data :center])
+            {:x (+ (:x r) (/ (:width r) 2)) :y (+ (:y r) (/ (:height r) 2))})))
+    pos))
+
 (defn- route-elbow
+  "An elbow connector: its runs routed (elbow/routed-edges), its baseline
+  through them from end to end, trimmed at the objects and rounded.
+  Original: QDd's elbow branch and yBd."
   [connector from-object to-object theme]
-  (let [{:keys [from-pos to-pos style from-rel from-endpoint to-endpoint]} (:data connector)
-        from-rect (when (trim-at? from-object to-object from-rel) (get-in from-object [:data :rect]))
-        to-rect (when (trim-at? to-object from-object (:to-rel (:data connector))) (get-in to-object [:data :rect]))
-        ;; The bend sits halfway between the objects' edges the line leaves.
-        rough (baseline from-pos to-pos (:a from-rel))
-        start (exit-point from-pos (second rough) from-rect 0)
-        end (exit-point to-pos (nth rough (- (count rough) 2)) to-rect 0)
-        ;; A middle run dragged into place stays there (a pinned edge, without :c).
-        pin (let [e (second (:edges (:data connector)))] (when (and e (not (:c e))) e))
-        [base pinned?] (if (= 4 (count rough))
-                         (let [[a b c d] rough]
-                           (if (= (:y a) (:y b))
-                             (let [mx (or (:x pin) (/ (+ (:x start) (:x end)) 2))]
-                               [[a (assoc b :x mx) (assoc c :x mx) d] (some? (:x pin))])
-                             (let [my (or (:y pin) (/ (+ (:y start) (:y end)) 2))]
-                               [[a (assoc b :y my) (assoc c :y my) d] (some? (:y pin))])))
-                         [rough false])
+  (let [{:keys [from-id to-id from-pos to-pos style from-rel to-rel from-endpoint to-endpoint]} (:data connector)
+        fc (end-center from-object from-rel from-pos)
+        tc (end-center to-object to-rel to-pos)
+        connector (cond-> connector
+                    (and from-id from-rel fc) (assoc-in [:data :from-pos] (select-keys fc [:x :y]))
+                    (and to-id to-rel tc) (assoc-in [:data :to-pos] (select-keys tc [:x :y])))
+        routed (elbow/routed-edges connector {:from-object from-object :to-object to-object
+                                              :from-center fc :to-center tc}
+                                   trim-at?)
+        {base :points edges :edges} (elbow/baseline routed fc tc)
         color (:color style :silver)
         tok (token/token-str :bg color)
         col (token/token->csscol :bg color theme :light)
@@ -465,7 +437,7 @@
              :untrimmed-path (up->paper (.roundCorners ^js base-up corner-radius))
              :path (up->paper drawn)
              :cont-path (up->paper trimmed)
-             :edges (cond-> (edges base) pinned? (update 1 dissoc :c))
+             :edges edges
              :text-rect (:text-rect lab)}
             (ends-and-gfx connector (bounds trimmed) (.toSVGPathData ^js line)
                           (curve-end (.-firstCurve trimmed))
