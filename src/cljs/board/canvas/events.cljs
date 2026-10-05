@@ -6,6 +6,7 @@
   (eeh/neh, main.js:459168-459200) and their defaults $Of/aPf
   (main.js:238690-238716)."
   (:require [board.canvas.draw :as draw]
+            [board.canvas.pointer.touch :as touch]
             [board.connector.state.navigate :as navigate]
             [board.editor.canvas :as editor-canvas]
             [board.mindmap.canvas :as mindmap-canvas]
@@ -184,6 +185,7 @@
   ;; TODO(port): links into the app itself navigate in place (zeb).
   (let [href (get-in hitbox [:element :href])]
     (when (and (string? href) (not (str/blank? href)))
+      (when (touch/from-touch? e) (touch/allow-default!))
       (.preventDefault e)
       (.stopPropagation e)
       (when-not (= 2 (.-button e))

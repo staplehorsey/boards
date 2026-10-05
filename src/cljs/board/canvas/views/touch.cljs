@@ -4,8 +4,12 @@
   pinch-zoom (once the scale has changed by 0.2), and a Safari pinch is a
   gesture. Original: the ZP handler map in C6h (BS tPd NV Ere k9i l9i m9i),
   I$g, N$g, O$g, P$g and M$g (main.js:317761-317827, 344885)."
-  (:require [board.canvas.pointer.views :as pointer]
+  (:require [app.context-menu.state]
+            [board.canvas.pointer.touch :as touch]
+            [board.canvas.pointer.views :as pointer]
+            [board.canvas.state.overlay :as overlay]
             [board.canvas.views.wheel :as wheel]
+            [board.present.api]
             [board.viewport.pan.state :as pan]
             [board.viewport.state :as viewport]
             [uni.flow :as flow]))
@@ -114,6 +118,54 @@
    "gesturestart" [#(on-gesture vk %) false]
    "gesturechange" [#(on-gesture vk %) false]
    "gestureend" [#(on-gesture vk %) false]})
+
+(defn- presenting-pan?
+  "Whether touches pan the view while presenting: the presentation is bigger
+  than the screen, or unbounded. Original: PLc."
+  [db vk]
+  (and (flow/sub db :board.present.api/presenting? vk)
+       (let [bounds (flow/sub db ::viewport/constrain-viewport-rect vk)]
+         (or (nil? bounds)
+             (let [{:keys [width height]} (flow/sub db ::viewport/viewport-rect vk)
+                   zoom (flow/sub db ::viewport/zoom vk)]
+               (or (< (js/Math.round (* width zoom)) (:width bounds))
+                   (< (js/Math.round (* height zoom)) (:height bounds))))))))
+
+(defn- overlay-touch-start
+  "On the canvas overlay, a touch pans where presses pan, and else presses.
+  Original: weh."
+  [vk ^js e]
+  (if (flow/sub @flow/app-db ::overlay/pan-on-press? vk)
+    (do (when (presenting-pan? @flow/app-db vk) (on-touch-start vk e))
+        (.preventDefault e)
+        (.stopPropagation e))
+    (do (flow/dispatch :app.context-menu.state/hide-menu)
+        (touch/->mouse! "mousedown" e))))
+
+(defn- overlay-touch-move
+  "Original: xeh."
+  [vk ^js e]
+  (if (on-touch-move vk e)
+    (do (.preventDefault e) (.stopPropagation e))
+    (touch/->mouse! "mousemove" e)))
+
+(defn- overlay-touch-end
+  "Original: yeh."
+  [^js e]
+  (on-touch-end e)
+  (touch/->mouse! "mouseup" e))
+
+(defn listen-overlay!
+  "Listens for touches on the canvas overlay `node`, as mouse events. Returns
+  the function that stops. Original: the handlers ZP gets in Ieh."
+  [^js node vk]
+  (let [hs {"touchstart" #(overlay-touch-start vk %)
+            "touchmove" #(overlay-touch-move vk %)
+            "touchend" overlay-touch-end
+            "touchcancel" overlay-touch-end}
+        opts #js {:passive false}]
+    (doseq [[t h] hs] (.addEventListener node t h opts))
+    (fn [] (doseq [[t h] hs] (.removeEventListener node t h opts)))))
 
 (defonce ^:private refs (atom {}))
 
