@@ -290,6 +290,9 @@
   (when (render/has-text? connector)
     (let [{ax :x ay :y} (get-in connector [:data :text-anchor])
           color (get-in connector [:data :style :color] :silver)
+          ;; A text color of its own, picked in the label's context bar. Original: vL.
+          text-color (get-in connector [:data :style :text-color] :default)
+          [text-token text-key] (if (= :default text-color) [:text color] [:text-col text-color])
           laid (render/lay-out connector label-font-size nil)
           lines (mapcat :lines laid)
           w (layout/text-width lines)
@@ -311,7 +314,7 @@
        :path path
        :content (render/text-gfx laid (:y r) label-font-size
                                  (fn [line] (+ (:x r) (/ (- w (:width line)) 2)))
-                                 [(token/token-str :text color) (token/token->csscol :text color theme :light)])})))
+                                 [(token/token-str text-token text-key) (token/token->csscol text-token text-key theme :light)])})))
 
 ;; ---------------------------------------------------------------------------
 ;; Trimming at the attached objects. Original: SAd and its helpers.

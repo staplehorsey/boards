@@ -22,6 +22,7 @@
             [board.object.state.align]
             [board.object.state.render]
             [app.snackbar.state]
+            [board.viewport.main.state]
             [board.viewport.state]
             [board.object.state.lock]
             [board.object.state.rotate]
@@ -54,6 +55,7 @@
             [reagent.core :as r]
             [red.keyboard.views :as kb]
             [theme.model]
+            [theme.model.token]
             [theme.state]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -367,12 +369,13 @@
       text-color)))
 
 (defn- color-picker*
-  [ids vk {:keys [on-change colors fill-fn value-fn text-color?]
-           :or {fill-fn theme.model/csscol}}
+  [ids vk {:keys [on-change colors fill-fn value-fn text-color?]}
    {:keys [open? touched]}]
   (let [file-id (:file-id vk)
         theme (theme.model/resolve-theme (<sub :theme.state/theme file-id))
         colors (or colors (<sub :theme.state/picker-colors-ordered file-id))
+        ;; Text colors show as the :text-col token (OV).
+        fill-fn (or fill-fn (if text-color? #(theme.model.token/token->csscol :text-col %2 %1 :light) theme.model/csscol))
         value-fn (or value-fn
                      (if text-color?
                        #(text-color-value theme %)
@@ -560,6 +563,7 @@
     [button {:on-click (fn []
                          (flow/dispatch :board.contextbar.state/set-force-suboptions? true)
                          (when (and id (not editing?))
+                           (flow/dispatch :board.viewport.main.state/scroll-object-into-view object :text-rect? true)
                            (flow/dispatch :board.input.state/set-input-object-id id vk :force? true :autoselect :all)))
              :icon :obj-text-20
              :tooltip (cond (or editing? multiple?) "Text options"
@@ -1204,6 +1208,7 @@
   (fn [object] (get-in object [:data :object-type])))
 (defmethod text-features :default [_] #{:text-size :block-types :align})
 (defmethod text-features :shape [_] #{:text-size :block-types :align :vertical-align})
+(defmethod text-features :connector [_] #{:text-size :block-types :text-color})
 
 (defmethod options* :subopt-text [_ ids vk]
   ;; Original: f7 :subopt-text.
@@ -1220,4 +1225,5 @@
         [block-type ids vk]
         (when id [:<> [divider] [link-button id vk] [divider] [mention-button id vk]])])
      (when (:align features) [:<> [divider] [alignment-controls ids vk]])
+     (when (:text-color features) [:<> [divider] [color-picker ids vk {:text-color? true}]])
      (when (:vertical-align features) [:<> [divider] [vertical-alignment-controls ids vk]])]))
