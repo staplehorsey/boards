@@ -15,6 +15,7 @@
             [items.model :as model]
             [items.model.tree :as tree]
             [items.state :as items]
+            [items.state.ops :as ops]
             [items.state.select :as select]
             [items.state.tree]
             [items.url]
@@ -22,7 +23,10 @@
             [red.router]
             [uni.flow :as flow]))
 
-(defmethod model/item-label :multipage [item] (get-in item [:data :title]))
+;; Like a folder, a tabbed folder is named by its :name (the original's Cg).
+(defmethod model/item-label :multipage [item] (get-in item [:data :name]))
+(defmethod model/rename-item :multipage [item title] (assoc-in item [:data :name] title))
+(defmethod model/item-type-name :multipage [_] "file") ; Original: bY
 (defmethod model/folder-like? :multipage [_] true)
 (defmethod tree/can-parent? :multipage [_] true)
 (defmethod tree/orderable-tree-item? :multipage [_] true)
@@ -65,6 +69,19 @@
     (create/create-file db (file/new-file parent :board {}) {:from :multipage-tabs} {:replace-visit? true})))
 
 (flow/reg-event ::add-page add-page)
+
+(defn move-page
+  "Moves a page to `index` among the tabs. Original: multipage.state.dnd/drop-item."
+  [db page-id index]
+  (let [page (items/get-item db page-id)
+        ids (vec (remove #{page-id} (flow/sub db ::page-ids (:parent-id page))))
+        index (max 0 (min index (count ids)))]
+    (cond
+      (empty? ids) db
+      (zero? index) (ops/move-item db page (:parent-id page) {:before-item-id (first ids)})
+      :else (ops/move-item db page (:parent-id page) {:after-item-id (nth ids (dec index))}))))
+
+(flow/reg-event ::move-page move-page)
 
 (defn page-selected
   "Called when a page opens: remembers it in its tabbed folder."

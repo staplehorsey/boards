@@ -35,8 +35,8 @@
    [file-titlebar/search-button]])
 
 (defmethod titlebar/titlebar* :folder [{:keys [item]}]
-  ;; Original: xyi. Tabbed folders draw their own bar
-  ;; (:folder.state.tabbed-layout/display-folder-as-tabbed?), not ported.
+  ;; Original: xyi. Tabbed folders (:multipage) draw their
+  ;; own bar (multipage.views).
   [titlebar/bar {}
    [left-side item]
    [right-side item]

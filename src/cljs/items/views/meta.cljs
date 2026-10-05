@@ -36,6 +36,8 @@
 (defmethod default-icon-name :default [item] (get-in item [:data :icon-name]))
 (defmethod default-icon-name :section [item] (or (get-in item [:data :icon-name]) "lock"))
 (defmethod default-icon-name :trash [item] (or (get-in item [:data :icon-name]) "wx-trash"))
+;; Original: YSa :multipage (the template library's "wx-templates-v2" doesn't apply).
+(defmethod default-icon-name :multipage [item] (or (get-in item [:data :icon-name]) "wx-boards-folder-tabbed"))
 (defmethod default-icon-name :folder [item] (or (get-in item [:data :icon-name]) "wx-boards-folder"))
 ;; Original: the file meta's :icon-name, else "file-text".
 (defmethod default-icon-name :file [item] (or (get-in item [:data :icon-name]) "file-text"))

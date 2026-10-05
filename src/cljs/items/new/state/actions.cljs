@@ -46,7 +46,7 @@
   "A tabbed folder in `parent`, named at random. Original: N6d."
   [parent]
   {:item-id (random-uuid) :parent-id (:item-id parent) :item-type :multipage :created (app.transit/now)
-   :data {:title (rand-nth folder-names)} :access :readwrite :owned? (:owned? parent)})
+   :data {:name (rand-nth folder-names)} :access :readwrite :owned? (:owned? parent)})
 
 (defn new-tabbed-folder
   "Creates a tabbed folder with its first page and opens it. Original: B4d."

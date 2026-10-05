@@ -200,6 +200,15 @@
    [menu-separator]
    [delete-item item]])
 
+;; Original: H3h :multipage. Its template-defaults (Y5h), favorites (chi), trashed
+;; pages (ahi) and leaving shared items (dhi) don't apply locally.
+(defmethod item-type-menu-content* :multipage [{:keys [item] :as props}]
+  [:<>
+   [move-to props]
+   [copy-to props]
+   [menu-separator]
+   [delete-item item]])
+
 ;; The private section (My boards): the local backup menu, as the reference
 ;; build's H3h :section. Trashed files (ahi) aren't ported.
 (defmethod item-type-menu-content* :section [_]
@@ -335,6 +344,13 @@
   [stats [stat (plural (<sub ::children-count (:item-id item) #(= :object (:item-type %))) "object" "objects")]])
 
 (defmethod item-stats* :file [item] [file-stats* item])
+
+;; Original: z3h :multipage (its pages, and the folders in it).
+(defmethod item-stats* :multipage [item]
+  (let [files (<sub ::children-count (:item-id item) #(= :file (:item-type %)))
+        folders (<sub ::children-count (:item-id item) #(= :folder (:item-type %)))]
+    [stats [stat (plural files "file" "files")]
+     (when (pos? folders) [stat (plural folders "folder" "folders")])]))
 
 ;; Original: z3h :folder.
 (defmethod item-stats* :folder [item]
