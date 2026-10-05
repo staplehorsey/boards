@@ -72,6 +72,39 @@
                                  (concat (take i points) [anchor] (drop i points)))))
      anchor]))
 
+(defn- abs->rel
+  "`pos` relative to `rect`, the middle when on its (floored) center line.
+  Original: abs->rel (W5b)."
+  [{:keys [x y]} rect]
+  (let [{rx :x ry :y :keys [width height]} rect]
+    (cond-> {:rx (if (zero? width) 0 (/ (- x rx) width)) :ry (if (zero? height) 0 (/ (- y ry) height))}
+      (= x (js/Math.floor (+ rx (/ width 2)))) (assoc :rx 0.5)
+      (= y (js/Math.floor (+ ry (/ height 2)))) (assoc :ry 0.5))))
+
+(defn update-connector-segment
+  "Moves anchor `segment` of connector `id` by `delta`: an attached end
+  slides within its object, a free end or a waypoint moves. Original: gLg
+  with a :delta (dEd)."
+  [db vk id segment {:keys [delta]}]
+  (let [connector (items/get-item db id)
+        data (:data connector)
+        add (fn [p] (-> p (update :x + (:x delta 0)) (update :y + (:y delta 0))))]
+    (if-not connector
+      db
+      (let [c (if (number? segment)
+                (update-in connector [:data :points segment] add)
+                (let [{:keys [id rel pos]} (end-keys segment)
+                      object (object-of db (get data id))
+                      rect (get-in object [:data :rect])]
+                  (if (and object (get data rel))
+                    (let [p (add (model/end-pos rect (get data rel)))]
+                      (update connector :data assoc rel (cond-> (abs->rel p rect) (:locked? (get data rel)) (dissoc :a)) pos p))
+                    (update-in connector [:data pos] add))))]
+        (upd/update-object db (model/route c (object-of db (get-in c [:data :from-id])) (object-of db (get-in c [:data :to-id]))
+                                           (flow/sub db :theme.state/theme (:file-id vk))))))))
+
+(flow/reg-event ::update-connector-segment update-connector-segment)
+
 (flow/reg-sub ::moving-anchor
               ;; Original: A2c (:board.connector.state.status/moving-anchor).
               ::moving)

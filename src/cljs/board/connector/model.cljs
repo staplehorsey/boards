@@ -96,7 +96,9 @@
         end (let [n (count points)] (move-by (last points) (dir (nth points (- n 2)) (last points)) (- end-trim)))
         straight (fn [from to]
                    (let [dx (- (:x to) (:x from)) dy (- (:y to) (:y from))]
-                     (cond (zero? dy) (str "h" (fmt dx)) (zero? dx) (str "v" (fmt dy)) :else (str "l" (fmt dx) "," (fmt dy)))))]
+                     ;; Trimming drops runs of no length (Bob).
+                     (cond (and (zero? dx) (zero? dy)) "" (zero? dy) (str "h" (fmt dx)) (zero? dx) (str "v" (fmt dy))
+                           :else (str "l" (fmt dx) "," (fmt dy)))))]
     (loop [cur start cs cs out (str "M" (fmt (:x start)) "," (fmt (:y start)))]
       (if-let [{:keys [p1 p2 d1 d2 r]} (first cs)]
         (let [k (* kappa r)

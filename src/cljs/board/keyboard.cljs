@@ -5,6 +5,7 @@
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
             [board.connector.state]
+            [board.connector.state.move-anchor]
             [board.group.object.state]
             [board.text.state]
             [board.group.state.upd]
@@ -90,8 +91,7 @@
 
 (defn- nudge
   "Moves the selection one step, or pans when nothing movable is selected.
-  Original: rTg/pTg.
-  TODO(port): moving a selected connector anchor (p0c)."
+  A selected connector anchor moves on its own (p0c). Original: rTg/pTg."
   [dir step-kind]
   (fn [{:keys [viewport-key]} _e]
     ;; A single mind map node takes the plain arrows (kb-mode/mindmap's
@@ -108,8 +108,14 @@
                    :pixel 1)
             [axis sign] (case dir :up [:y -1] :down [:y 1] :left [:x -1] :right [:x 1])
             objects (flow/sub db :board.selection.state/selected-objects vk)
-            ids (map :item-id (remove #(get-in % [:data :locked]) objects))]
-        (if (and (flow/sub db :board.state.access/readwrite? vk) (seq ids))
+            ids (map :item-id (remove #(get-in % [:data :locked]) objects))
+            anchor (flow/sub db :board.selection.state/selected-connector-anchor vk)]
+        (cond
+          (and (flow/sub db :board.state.access/readwrite? vk) anchor (seq objects))
+          (do (flow/dispatch :board.connector.state.move-anchor/update-connector-segment vk
+                             (:item-id (first objects)) (:segment anchor) {:delta {axis (* sign step)}} :quiet)
+              (flow/dispatch :board.undo.state/reg-checkpoint :operation :undo/move-anchor :quiet))
+          (and (flow/sub db :board.state.access/readwrite? vk) (seq ids))
           (do (flow/dispatch-sync :board.object.state.moving/set-moving-object-ids ids)
               (flow/dispatch-sync :board.object.state.move/will-move-objects vk ids)
               (flow/dispatch-sync :board.object.state.move/move-moving-objects
@@ -119,6 +125,8 @@
               ;; One unset for a run of nudges (each restarts the wait).
               (some-> @nudge-timer js/clearTimeout)
               (reset! nudge-timer (js/setTimeout #(flow/dispatch :board.object.state.moving/unset-moving-object-ids ids) 200)))
+
+          :else
           (flow/dispatch-sync :board.viewport.state/update-offset vk {axis (* sign 10 step) (if (= :x axis) :y :x) 0} :quiet))
         true))))
 
