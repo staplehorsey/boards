@@ -8,6 +8,7 @@
   The elbow router is board.connector.model.elbow; thick (:fill deco) and
   dashed connectors draw as the original's yBd, lBd and nBd."
   (:require ["/geom/unipath.js" :as unipath]
+            [board.object.outline :as outline]
             [board.connector.model.elbow :as elbow]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
@@ -319,14 +320,9 @@
 ;; ---------------------------------------------------------------------------
 ;; Trimming at the attached objects. Original: SAd and its helpers.
 
-(defn- outline
+(def ^:private outline
   "The outline a connector is trimmed at. Original: ADc."
-  [object]
-  (let [{:keys [outline-path outline-rect path rect]} (:data object)]
-    (cond outline-path (paper->up outline-path)
-          outline-rect (unipath/Unipath.rectangle (clj->js outline-rect))
-          path (paper->up path)
-          :else (unipath/Unipath.rectangle (clj->js rect)))))
+  outline/outline)
 
 (defn- near-edge?
   "Whether the end at `rel` of `object` lies within 12 of its edges.

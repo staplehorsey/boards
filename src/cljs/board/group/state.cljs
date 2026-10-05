@@ -3,10 +3,11 @@
   topmost object around it that takes children (a sticky, shape, frame…),
   else in its nearest group. Original: board.group.state (calc-parent-id fHc,
   qEc, eligible-parent? nEc) and board.object.state.upd/sync-parent (hHc).
-  TODO(port): hit-testing by outline (the original tests the outlines,
-  ADc, not rects), clip rects (pEc), occluding objects (kEc), and the
-  per-type rules for links, mind maps, notes, tasks and connectors."
+  Parents that aren't rects take what lies in their outline (ADc).
+  TODO(port): clip rects (pEc), occluding objects (kEc), and the per-type
+  rules for links, mind maps, notes, tasks and connectors."
   (:require [board.frame.model :as frame]
+            [board.object.outline :as outline]
             [clojure.set]
             [uni.core.vindex :as vindex]))
 
@@ -116,7 +117,20 @@
   (fn [parent _child _ctx] (get-in parent [:data :object-type])))
 
 (defmethod eligible-parent? :default [parent child _]
-  (inside? (rect-of child) (rect-of parent)))
+  (and (inside? (rect-of child) (rect-of parent))
+       ;; A parent that isn't a rect takes what lies in its outline: the
+       ;; child's (a little smaller) overlaps it and its center lies in it
+       ;; (the original tests the line from the child's center to the
+       ;; parent's against the outline too). Original: nEc (ADc, Kqb).
+       (or (not (outline/curved? parent))
+           (let [cr (rect-of child) pr (rect-of parent)
+                 center (fn [{:keys [x y width height]}] {:x (+ x (/ width 2)) :y (+ y (/ height 2))})
+                 shrunk (let [k 0.005] (-> cr (update :x + (* k (:width cr))) (update :y + (* k (:height cr)))
+                                           (update :width * 0.99) (update :height * 0.99)))
+                 pout (outline/outline parent)
+                 cout (if (outline/curved? child) (outline/outline child) (outline/outline (assoc-in child [:data :rect] shrunk)))]
+             (and (outline/overlap? cout pout)
+                  (.contains ^js pout (clj->js (center cr))))))))
 
 ;; A frame takes what lies within its clip rect (a device's screen); an
 ;; object dragged by the pointer joins the frame the pointer is over, and
