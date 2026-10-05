@@ -247,7 +247,9 @@
   (let [index (get-in db [:items (:file-id vk) :woc :object-index])
         ids (selected-object-ids db vk)
         ordered (filter ids (when index (vindex/ordered-ids index)))
-        ordered (if (#{:top :up} direction) ordered (reverse ordered))]
+        ;; Topmost first when raising (so a run brought to the front comes
+        ;; out reversed, as in the original).
+        ordered (if (#{:top :up} direction) (reverse ordered) ordered)]
     (reduce #(upd/reorder-object %1 %2 direction) db ordered)))
 
 (flow/reg-event ::reorder-selected-objects reorder-selected-objects)

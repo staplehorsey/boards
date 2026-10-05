@@ -52,19 +52,35 @@
 
 (defn update-objects [db objects] (reduce update-object db objects))
 
+(defn- sibling-key
+  "The key of the nearest object before (`step` key-before) or after
+  (key-after) the one at `key` with the same parent. Original: qOb / sEc."
+  [db parent-id index step key parent]
+  (loop [k (step index key)]
+    (when k
+      (when-let [o (get-in db [:items parent-id :woc :items (vindex/id-at index k)])]
+        (if (= parent (get-in o [:data :parent-object-id])) k (recur (step index k)))))))
+
 (defn- new-order
-  "The order key that puts the object at the top, bottom, or one step up or
-  down among the board's objects. Original: AEc.
-  TODO(port): the original orders among siblings of the same parent and
-  steps past overlapping objects only."
-  [db {:keys [parent-id item-id] :as object} direction]
-  (let [index (get-in db (index-path parent-id))
-        key (get-in object [:data :order])]
+  "The order key that puts the object at the top or bottom of the board, or
+  one step up or down among its siblings (the objects with the same parent).
+  Original: AEc."
+  [db {:keys [parent-id] :as object} direction]
+  (let [index (or (get-in db (index-path parent-id)) (vindex/empty-index))
+        key (get-in object [:data :order])
+        parent (get-in object [:data :parent-object-id])
+        sibling (fn [step k] (sibling-key db parent-id index step k parent))]
     (case direction
-      :top (if (= item-id (vindex/id-at index (vindex/last-key index))) key (vindex/key-at-end index))
-      :bottom (if (= item-id (vindex/id-at index (vindex/first-key index))) key (vindex/key-at-start index))
-      :up (if-let [next (vindex/key-after index key)] (vindex/key-after-key index next) key)
-      :down (if-let [prev (vindex/key-before index key)] (vindex/key-before-key index prev) key))))
+      :top (vindex/key-at-end index)
+      :bottom (vindex/key-at-start index)
+      ;; Just before the second sibling above, or at the top.
+      :up (if-let [k (some->> key (sibling vindex/key-after) (sibling vindex/key-after))]
+            (vindex/key-before-key index k)
+            (vindex/key-at-end index))
+      ;; Just before the sibling below, or where it is.
+      :down (if-let [k (some->> key (sibling vindex/key-before))]
+              (vindex/key-before-key index k)
+              key))))
 
 (defn reorder-object
   "Original: rHc/qHc."
