@@ -149,16 +149,28 @@ pub struct Member {
     pub email: String,
     pub name: String,
     pub role: String,
+    /// The first word of the name, and the rest (the client names people so).
+    #[sqlx(skip)]
+    pub first_name: String,
+    #[sqlx(skip)]
+    pub last_name: String,
 }
 
 pub async fn members(db: &PgPool, workspace: Uuid) -> ApiResult<Vec<Member>> {
-    Ok(sqlx::query_as(
+    let mut members: Vec<Member> = sqlx::query_as(
         "SELECT u.user_id, u.email, u.name, m.role FROM members m JOIN users u USING (user_id)
          WHERE m.workspace_id = $1 ORDER BY m.joined",
     )
     .bind(workspace)
     .fetch_all(db)
-    .await?)
+    .await?;
+    for m in &mut members {
+        let name = m.name.trim();
+        let (first, last) = name.split_once(char::is_whitespace).unwrap_or((name, ""));
+        m.first_name = first.to_string();
+        m.last_name = last.trim().to_string();
+    }
+    Ok(members)
 }
 
 pub async fn member_count(db: &PgPool, workspace: Uuid) -> ApiResult<i64> {

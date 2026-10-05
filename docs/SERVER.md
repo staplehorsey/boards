@@ -315,6 +315,8 @@ agents send `Authorization: Bearer <token>`.
 |---|---|---|
 | `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended, limits, plan-features}], has-password, totp-enabled, platform-admin, auth}` |
 | `account.update-profile` | `name` | `{}` |
+| `account.update-user-data` | `data` (transit text of a nested map of settings) | `{}`: merged into the user's settings (`account.get-user` answers them as `data`, transit text); the user's other browsers hear it |
+| `account.get-avatar` | `user-id`? | `{user-id, name, first-name, last-name, email}` of someone who shares a workspace with you (404 otherwise) |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
 | `account.create-customer-portal-session` | `workspace-id` | `{url}` |
 | `workspace.create` / `update` / `delete` | `name` / `workspace-id, name` / `workspace-id` | `{workspace-id}` / `{}` |
@@ -368,6 +370,15 @@ title, stag, created, updated, deleted}`, where `data` is the client's
 transit-JSON for the item's `:data` and `title` is a plain copy of its name
 for search. Writes send `{item-id, parent-id, item-type, data, title?,
 deleted?}`.
+
+### Account events
+
+Besides items, the socket carries `{"type":"account","event","workspace-id"?}`:
+`user` (your profile or settings changed), `workspaces` (you joined, left or
+changed role in a workspace, or one was renamed or changed plan), `members`
+(a workspace's members or roles changed) and `workspace` (its name, plan or
+status changed). The client reads `account.get-user` again (and the members).
+A socket whose user was removed from its workspace is closed after the event.
 
 ### Plans and limits
 

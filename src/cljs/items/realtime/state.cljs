@@ -292,6 +292,8 @@
                   (when-not (= (aget msg "origin") (:connection @state))
                     (flow/dispatch ::apply-remote-items (aget msg "items"))))
       "resync" (sync-since!)
+      "account" (flow/dispatch (keyword "account.state.events" "account-event") (aget msg "event")
+                               (some-> (aget msg "workspace-id") uuid))
       "presence" (flow/dispatch ::mp/set-presence (uuid (aget msg "board-id")) (aget msg "connection")
                                 (uuid (aget msg "user-id"))
                                 (js->clj (aget msg "state") :keywordize-keys true))
@@ -303,6 +305,18 @@
                   (when (= "object-limit-reached" (aget msg "code")) (reject-new-objects!))
                   (written! nil))
       nil)))
+
+(defn set-access
+  "The user's access to the open workspace changed (:readwrite or :read):
+  its items take it, and writes held back for want of it go out."
+  [db access]
+  (swap! state assoc :access access)
+  (when (= :readwrite access) (js/setTimeout flush! 0))
+  (reduce (fn [db item]
+            (if (contains? container-types (:item-type item))
+              (items/upsert-item db (assoc item :access access))
+              db))
+          db (items/all-items db)))
 
 (declare connect!)
 

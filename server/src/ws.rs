@@ -79,8 +79,11 @@ async fn inside(st: &AppState, root: Uuid, item: Uuid, parent: Option<Uuid>) -> 
 }
 
 async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role: Role, root: Option<Uuid>) {
+    let mut role = role;
     let connection = Uuid::new_v4();
     let mut events = st.hub.subscribe(workspace);
+    // The account's own events (profile, settings, the list of workspaces).
+    let mut account = st.hub.subscribe(user);
     let (mut tx, mut rx) = socket.split();
     let hello = json!({ "type": "hello", "connection": connection });
     if tx.send(Message::Text(hello.to_string().into())).await.is_err() {
@@ -121,10 +124,27 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                         if !inside(&st, r, board_id, None).await { continue; }
                         Event::Presence { board_id, user_id, connection, state }
                     }
+                    (Some(_), Event::Account { .. }) => continue,
                     (_, ev) => ev,
                 };
                 let Ok(text) = serde_json::to_string(&ev) else { continue };
                 if tx.send(Message::Text(text.into())).await.is_err() { break; }
+            }
+            ev = account.recv() => {
+                let Ok(ev @ Event::Account { .. }) = ev else { continue };
+                let Ok(text) = serde_json::to_string(&ev) else { continue };
+                if tx.send(Message::Text(text.into())).await.is_err() { break; }
+                // Membership of this workspace changed: a removed member is
+                // let go (after hearing of it), a changed role applies to
+                // what this socket may write.
+                if let Event::Account { workspace_id: Some(w), .. } = &ev {
+                    if *w == workspace && root.is_none() {
+                        match ws::role(&st.db, workspace, user).await {
+                            Ok(Some(r)) => role = r,
+                            Ok(None) | Err(_) => break,
+                        }
+                    }
+                }
             }
             msg = rx.next() => {
                 let Some(Ok(msg)) = msg else { break };

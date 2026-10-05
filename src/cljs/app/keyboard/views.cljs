@@ -46,6 +46,11 @@
                                      ;; Predicates read subscriptions reactively, so a
                                      ;; change in what they read rebinds too.
                                      (let [modes (flow/<sub ::state/mode->context)]
+                                       ;; A mode's :rebind-sub (e.g. whether the user can write the
+                                       ;; board) and the plan's object limit rebind too.
+                                       (doseq [[_ {:keys [rebind-sub]}] modes :when rebind-sub]
+                                         (apply flow/<sub rebind-sub))
+                                       (flow/<sub :workspace.state.get/object-limit-reached?)
                                        (state/unbind-shortcuts! @bound)
                                        (state/bind-shortcuts! modes)
                                        (reset! bound (keys modes))))))]

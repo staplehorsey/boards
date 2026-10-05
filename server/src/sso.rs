@@ -774,6 +774,7 @@ async fn resolve_user(st: &AppState, prov: &Provider, sub: &str, email: &str, ve
                 .bind(role)
                 .execute(db)
                 .await?;
+            crate::account_events::members_changed(&st.hub, w, &[user]);
         }
     }
     if domain_ok && ws::role(db, prov.workspace_id, user).await?.is_none() && crate::billing::check_can_add_member(st, prov.workspace_id).await.is_ok() {
@@ -782,6 +783,7 @@ async fn resolve_user(st: &AppState, prov: &Provider, sub: &str, email: &str, ve
             .bind(user)
             .execute(db)
             .await?;
+        crate::account_events::members_changed(&st.hub, prov.workspace_id, &[user]);
     }
     if ws::list_for_user(db, user).await?.is_empty() {
         return Err(ApiError::Forbidden("No workspace here lets you in yet. Ask an admin to invite you.".into()));

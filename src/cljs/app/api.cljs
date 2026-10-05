@@ -168,8 +168,8 @@
 
 (def ^:private local-only-actions
   "Actions the server doesn't have: answered locally in server mode too."
-  #{"account.get-avatar" "integrations.get-all" "items.list-recents" "items.remove-recent" "items.update-recent"
-    "account.accept-terms" "account.update-user-data"})
+  #{"integrations.get-all" "items.list-recents" "items.remove-recent" "items.update-recent"
+    "account.accept-terms"})
 
 (defn- local-request [db action params on-success on-failure]
   (let [body (local-response db action params)]

@@ -355,6 +355,7 @@ async fn handle_event(st: &AppState, event: &Value) -> ApiResult<()> {
             .bind(obj["id"].as_str())
             .execute(&st.db)
             .await?;
+            crate::account_events::workspace_changed(st, w).await;
         }
         _ => {}
     }
