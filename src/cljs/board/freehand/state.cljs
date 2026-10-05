@@ -98,8 +98,8 @@
 
 (flow/reg-sub ::available-colors
               ;; Original: qPg (the theme's picker colors, for the pen and marker).
-              (fn [_ kind] (when (drawing-tools kind) board.simple-note.state/colors))
-              [:theme.state/theme])
+              (fn [colors kind] (when (drawing-tools kind) colors))
+              (fn [_] [:theme.state/picker-colors-ordered [:items.state.select/item-id]]))
 
 (flow/reg-sub ::last-color-choice
               ;; Original: uPg.
@@ -188,7 +188,8 @@
               (fn [db kind]
                 (let [woc (flow/sub db :items.state/parent-woc (flow/sub db :items.state.select/item-id))]
                   (when-let [used (get-in woc [kind :used-colors])]
-                    (filter (conj used (flow/sub db ::active-color kind)) board.simple-note.state/colors)))))
+                    (filter (conj used (flow/sub db ::active-color kind))
+                            (flow/sub db :theme.state/picker-colors-ordered (flow/sub db :items.state.select/item-id)))))))
 
 (flow/reg-event ::draw-start draw-start)
 (flow/reg-event ::draw-move draw-move)

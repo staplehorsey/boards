@@ -17,3 +17,14 @@
   (is (true? (color/dark-text? "#FFFFFF")))
   (is (false? (color/dark-text? "#000000")))
   (is (color/transparent? "transparent")))
+
+(deftest hsv-hex
+  (is (= "#FF0000" (color/hsv->hex 0 1 1)))
+  (let [[h s v] (color/parse-hex "#2c9d6b")]
+    (is (= "#2C9D6B" (color/hsv->hex h s v))))
+  (is (some? (color/parse-hex "E5337A")))
+  (is (nil? (color/parse-hex "#e53")))
+  (is (nil? (color/parse-hex "#e5337")))
+  (is (nil? (color/parse-hex "not a color")))
+  (is (true? (color/hsv-dark-text? 0.15 0.9 1)))
+  (is (false? (color/hsv-dark-text? 0 0 0))))

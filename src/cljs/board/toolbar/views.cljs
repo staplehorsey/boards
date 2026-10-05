@@ -630,7 +630,7 @@
       [:<>
        [unselect-tool-button]
        [scroll-column {:class (css :padding-bottom "2px")}
-        (for [color board.simple-note.state/colors]
+        (for [color (<sub :board.simple-note.state/simple-note-colors (:file-id vk))]
           ^{:key color}
           [sticky-color-swatch {:color color :theme theme :active? (= active color)
                                 :on-click (fn []

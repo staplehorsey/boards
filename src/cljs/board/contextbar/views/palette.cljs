@@ -12,6 +12,7 @@
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.color :as color]
+            [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.flowchart.tools.state]
             [board.mindmap.state]
@@ -19,6 +20,8 @@
             [board.group.state.upd]
             [board.object.model]
             [board.object.state.align]
+            [board.object.state.render]
+            [app.snackbar.state]
             [board.viewport.state]
             [board.object.state.lock]
             [board.object.state.rotate]
@@ -353,14 +356,34 @@
 
 (def ^:private color-popup-id (str (gensym "color")))
 
+(defn- text-color-value
+  "The color of an object's text: its own, or the one that reads on its fill.
+  Original: the value function of q$ (iDc with qHb and pHb)."
+  [theme object]
+  (let [style (get-in object [:data :style])
+        text-color (:text-color style :default)]
+    (if (and (= :default text-color) (= :fill (:deco style)))
+      (if (theme.model/dark-text? theme (:color style)) :text :white)
+      text-color)))
+
 (defn- color-picker*
-  [ids vk {:keys [on-change colors fill-fn value-fn] :or {fill-fn theme.model/csscol value-fn #(get-in % [:data :style :color])}} open?]
-  (let [theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
+  [ids vk {:keys [on-change colors fill-fn value-fn text-color?]
+           :or {fill-fn theme.model/csscol}}
+   {:keys [open? touched]}]
+  (let [file-id (:file-id vk)
+        theme (theme.model/resolve-theme (<sub :theme.state/theme file-id))
+        colors (or colors (<sub :theme.state/picker-colors-ordered file-id))
+        value-fn (or value-fn
+                     (if text-color?
+                       #(text-color-value theme %)
+                       #(get-in % [:data :style :color])))
         active (selection-value ids vk value-fn)
-        below? (< (:y (c/bar-pos)) 125)]
+        below? (< (:y (c/bar-pos)) 125)
+        snapshot (react/use-ref nil)
+        style-key (if text-color? :text-color :color)]
     [:div {:class "us-4bff2973"}
-     [button {:aria-label :color :tooltip "Color" :raw-contents? true :width 30 :with-subopts? true
-              :on-click #(c/toggle-on-click % open?)}
+     [button {:aria-label :color :tooltip (when-not @open? (if text-color? "Text color" "Color")) :raw-contents? true :width 30 :with-subopts? true
+              :on-click #(c/show-popup! % open? color-popup-id :also-inside [color/context-menu-layer-id])}
       [:svg {:class "us-e2682575" :width 18 :height 18 :view-box "0 0 18 18"}
        [:circle {:cx 9 :cy 9 :r 8 :fill (fill-fn theme active) :stroke-width 1
                  :style {:stroke (if (= active :white) "rgba(0,0,0,.15)" "var(--us-border-subtle-elevated-93bac843)")}}]]]
@@ -368,18 +391,63 @@
                      :class "us-63afd5f5 us-e8150d53"
                      :style (if below? {:top "43px"} {:bottom "43px"})
                      :theme theme :colors colors :active-color active :fill-fn fill-fn :can-add? true
-                     :disabled-colors (let [o (first (<sub ::objects ids vk))]
-                                        (filter #(color/disabled-color? o %) colors))
+                     :disabled-colors (let [object (first (<sub ::objects ids vk))]
+                                        (filter #(color/disabled-color? object text-color? %) colors))
+                     :on-close #(reset! open? false)
                      :on-change (fn [color]
-                                  (update-objects! ids :undo/set-color set-color color false)
-                                  (when on-change (on-change color)))}]]))
+                                  (update-objects! ids :undo/set-color set-color color text-color?)
+                                  (when on-change (on-change color)))
+                     ;; The objects' colors before editing, restored when it is cancelled.
+                     :on-edit-start (fn []
+                                      (set! (.-current snapshot)
+                                            (into {} (map (juxt :item-id #(get-in % [:data :style style-key])))
+                                                  (flow/sub @flow/app-db ::objects ids vk))))
+                     :on-edit-cancel (fn []
+                                       (let [ctx (placeholder/render-context @flow/app-db file-id)]
+                                         (doseq [[id color] (.-current snapshot)]
+                                           (flow/dispatch ::upd/update-object-f id (rendered set-color ctx) color text-color?)))
+                                       (set! (.-current snapshot) nil))
+                     :on-color-create (fn [base]
+                                        (flow/dispatch-sync :theme.state/add-custom-color file-id (when (theme.model/theme-color theme base) base))
+                                        (flow/sub @flow/app-db :theme.state/last-added-custom-color))
+                     :on-color-update (fn [k hsv]
+                                        (swap! touched conj k)
+                                        (flow/dispatch-sync :theme.state/set-hsv-color-for-file file-id k hsv)
+                                        (flow/dispatch :board.object.state.render/render-object-ids file-id ids))
+                     :on-color-delete (fn [k] (flow/dispatch :theme.state/delete-custom-color file-id k))
+                     :on-context-menu (fn [e color {:keys [on-edit]}]
+                                        (context-menu/show! e ::color/custom-color
+                                                            {:on-edit on-edit
+                                                             :on-delete (fn []
+                                                                          (flow/dispatch :theme.state/delete-custom-color file-id color)
+                                                                          (flow/dispatch
+                                                                           :app.snackbar.state/show-snackbar
+                                                                           {:title "Custom color deleted" :button-text "Undo" :duration 4000
+                                                                            :button-progress? true
+                                                                            :button-style {:background-color "oklch(60% 0.0289 248 / 20%)"}
+                                                                            :button-hover-style {:background-color "oklch(60% 0.0289 248 / 15%)"}
+                                                                            :on-click (fn []
+                                                                                        (flow/dispatch :app.snackbar.state/show-next-snackbar)
+                                                                                        (flow/dispatch :theme.state/restore-custom-color file-id color))}))}))}]]))
 
-;; TODO(port): the text color variant (:text-color?).
 (defn color-picker
-  "The color button and palette. Original: q$ / p1f."
+  "The color button and palette; with `:text-color?` it sets the text color.
+  Original: q$ / p1f."
   [ids vk opts]
-  (r/with-let [open? (r/atom false)]
-    [:f> color-picker* ids vk opts open?]))
+  (r/with-let [open? (r/atom false)
+               touched (atom #{})
+               latest-ids (atom ids)
+               ;; Once the palette closes, every object using a color edited meanwhile
+               ;; is rendered again. Original: the on-edit-end of RFg (jDc).
+               _ (add-watch open? ::edit-end
+                            (fn [_ _ _ open]
+                              (when (and (not open) (seq @touched))
+                                (flow/dispatch :board.object.state.render/render-objects-with-colors
+                                               (:file-id vk) @touched @latest-ids)
+                                (reset! touched #{}))))]
+    (reset! latest-ids ids)
+    [:f> color-picker* ids vk opts {:open? open? :touched touched}]
+    (finally (remove-watch open? ::edit-end))))
 
 (defn author-toggle
   "Original: eOg."
@@ -944,7 +1012,7 @@
      [block-type ids vk]
      (when id [:<> [divider] [link-button id vk] [divider] [mention-button id vk]])
      [wide-divider]
-     [color-picker ids vk {:colors board.simple-note.state/colors :fill-fn swatch-fill
+     [color-picker ids vk {:fill-fn swatch-fill
                            :on-change #(flow/dispatch :board.simple-note.state/set-last-color-choice %)}]
      [divider]
      [author-toggle {:show-author? (selection-value ids vk #(get-in % [:data :style :show-author?]))
@@ -958,7 +1026,7 @@
    [wide-divider]
    [:f> change-shape-button ids vk]
    [divider]
-   [color-picker ids vk {:colors board.simple-note.state/colors}]
+   [color-picker ids vk {}]
    [divider]
    [deco-controls ids vk {}]
    [divider]
@@ -992,7 +1060,7 @@
   ;; Original: the :freehand context bar (the stroke color, its kind, then B6).
   [frame {:ids ids :viewport-key vk}
    [filter-selection ids vk]
-   [color-picker ids vk {:colors board.simple-note.state/colors}]
+   [color-picker ids vk {}]
    [divider]
    [freehand-kind-controls ids vk]
    [more-buttons ids vk]])
@@ -1011,7 +1079,7 @@
      [divider]
      [alignment-controls ids vk]
      [divider]
-     [color-picker ids vk {:colors board.simple-note.state/colors}]
+     [color-picker ids vk {}]
      [more-buttons ids vk]]))
 
 (defmethod options* :connector [_ ids vk]
@@ -1020,7 +1088,7 @@
      [filter-selection ids vk]
      [text-button ids vk]
      [divider]
-     [color-picker ids vk {:colors board.simple-note.state/colors}]
+     [color-picker ids vk {}]
      [divider]
      [connector-stroke-controls ids vk]
      [divider]
@@ -1044,7 +1112,7 @@
     [frame {:ids ids :viewport-key vk}
      [filter-selection ids vk]
      (when id [:<> [rename-button id vk] [wide-divider]])
-     [color-picker ids vk {:colors board.simple-note.state/colors}]
+     [color-picker ids vk {}]
      [divider]
      [frame-deco-controls ids vk]
      [divider]
@@ -1095,8 +1163,7 @@
      [wide-divider]
      (when roots? [:<> [mindmap-layout-controls ids vk] [divider] [mindmap-lines-controls ids vk] [divider]])
      (when branch-ids [:<> [mindmap-branch-controls branch-ids vk] [divider]
-                       [color-picker branch-ids vk {:colors board.simple-note.state/colors
-                                                    :value-fn #(mindmap-style % :color)}] [divider]])
+                       [color-picker branch-ids vk {:value-fn #(mindmap-style % :color)}] [divider]])
      ;; Original: V0g. TODO(port): the node's text as the default search
      ;; (:board.mindmap.state.contextbar/default-icon-search-text).
      [add-icon-button ids :use-icon-deco-key? true]
@@ -1140,8 +1207,7 @@
 
 (defmethod options* :subopt-text [_ ids vk]
   ;; Original: f7 :subopt-text.
-  ;; TODO(port): code blocks (cOg), the text color for objects that allow it
-  ;; (q$ :text-color?), and the per-type extras (kdn).
+  ;; TODO(port): code blocks (cOg), and the per-type extras (kdn).
   (let [id (when (= 1 (count ids)) (first ids))
         features (reduce set/intersection (map text-features (<sub ::objects ids vk)))]
     [frame {:ids ids :viewport-key vk}

@@ -215,3 +215,23 @@
       (key (first (if (dark-hsv? [h s' v])
                     (sort-by (fn [[_ c]] (js/Math.abs (- v (col/brightness (->hsva (:css-color c)))))) (dark-colors colors))
                     (sort-by (fn [[_ c]] (js/Math.abs (- h (col/hue (->hsva (:css-color c)))))) (light-colors colors))))))))
+
+(defn hsv->hex
+  "\"#RRGGBB\" for a hue, saturation and value in 0..1. Original: the css of
+  an hsv color (sSa, $Ra)."
+  [h s v]
+  (let [[r g b] @(col/as-rgba (col/hsva h s v 1))]
+    (rgb255->hex (map #(js/Math.round (* 255 %)) [r g b]) 1)))
+
+(defn hsv-dark-text?
+  "Whether dark text reads better than white on the hsv color. Original: TSa."
+  [h s v]
+  (hsva-dark-text? (col/hsva h s v 1)))
+
+(defn parse-hex
+  "[h s v] (each in 0..1) for \"#RRGGBB\" (the # is optional), or nil.
+  Original: MSa."
+  [s]
+  (when-let [[_ hex] (and (string? s) (re-find #"^#?([0-9a-fA-F]{6})$" (.trim s)))]
+    (let [[h s v] @(col/as-hsva (col/css (str "#" hex)))]
+      [h s v])))

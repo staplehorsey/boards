@@ -15,6 +15,7 @@
             [board.viewport.state :as viewport]
             [geom.rect :as rect]
             [items.state.select]
+            [theme.model]
             [theme.state]
             [uni.flow :as flow]))
 
@@ -62,10 +63,14 @@
     object))
 
 (def colors
-  "The sticky note palette in toolbar order. Original: $W.SGb.
-  TODO(port): the theme's custom colors (QGb)."
-  [:white :light-gray :silver :default :blue :whimsy-blue :dark-purple :purple :green :dark-green :brown
-   :pale-red :red :orange :yellow])
+  "The sticky note palette in toolbar order, before the theme's custom colors
+  (:theme.state/picker-colors-ordered). Original: $W.SGb."
+  theme.model/picker-colors)
+
+(flow/reg-sub ::simple-note-colors
+              ;; The sticky note tool's colors. Original: q3d.
+              identity
+              (fn [file-id] [:theme.state/picker-colors-ordered file-id]))
 
 (defmethod add/new-object-data :simple-note [_ db]
   ;; Original: A3d and C3d (the saved default style).
