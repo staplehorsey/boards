@@ -4,11 +4,14 @@
   IIg, SOg, POg, QOg, IOg, zOg; main.js:282345-282420, 307450-307524).
   TODO(port): the read-only menus (LIg, NIg), the sequence diagram and
   connector anchor menus (HGg, OIg), copying and cutting (tGg, yGg), copying
-  as an image, SVG or link (BGg, AGg, DGg, Amf, UIg), the paste item (TIg),
-  pasting styles (Wlf), opening links and attachments (aIg), and adding
-  comments (J5)."
+  as an image, SVG or link (BGg, AGg, DGg, Amf, UIg), the Paste as options
+  other than plain text (markdown, bulleted list, sticky notes, cards,
+  table, image: they convert the clipboard's HTML through the editor's
+  hiccup, MD), pasting styles (Wlf), opening links and attachments (aIg),
+  and adding comments (J5)."
   (:require [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c]
+            [board.clipboard.state]
             [board.frame.section.state]
             [board.grid.state.snap-objects]
             [board.group.state.upd]
@@ -166,7 +169,8 @@
     [menu-item {:title "PNG in dark mode" :icon :copy-as-image-20 :on-click (fn [] nil)}]
     [menu-item {:title "PNG in light mode" :icon :copy-as-image-20 :on-click (fn [] nil)}]
     [menu-item {:title "SVG" :icon :copy-as-svg-20 :on-click (fn [] nil)}]
-    [menu-item {:title "Link to object" :icon :link-to-object-20 :on-click (fn [] nil)
+    [menu-item {:title "Link to object" :icon :link-to-object-20
+                :on-click #(flow/dispatch-sync :board.clipboard.state/copy-link-to-object vk)
                 :shortcut [c/mod-key c/alt-key c/shift-key "C"]}]]
    [menu-item {:title "Cut" :icon :cut-20 :on-click #(js/document.execCommand "cut") :shortcut [c/mod-key "X"]}]
    [menu-item {:title "Delete" :icon :delete-outline-20 :danger? true :shortcut ["Delete"]

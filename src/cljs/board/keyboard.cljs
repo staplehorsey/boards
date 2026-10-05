@@ -310,6 +310,10 @@
     {:shortcut "defmod-shift-z" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
     {:shortcut "defmod-y" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
     {:shortcut "defmod-d" :title "Duplicate object" :when :kb-pred/readwrite :handler duplicate}
+    {:shortcut "defmod-alt-shift-c" :title "Copy link to object"
+     :handler (fn [{:keys [viewport-key]} _]
+                (flow/dispatch-sync :board.clipboard.state/copy-link-to-object viewport-key)
+                true)}
     {:shortcut "defmod-shift-d" :title "Save default style" :when :kb-pred/readwrite
      :handler save-default-style}
     {:shortcut "alt-]" :title "Bring to front" :when :kb-pred/readwrite :handler (reorder :top)}

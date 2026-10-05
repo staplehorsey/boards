@@ -30,6 +30,10 @@
             [board.selection.state :as selection]
             [board.undo.state :as undo]
             [common.clipboard.state]
+            [items.state]
+            [items.url]
+            [red.router]
+            [workspace.state.get]
             [red.hooks :as hooks]
             [uni.core.str-index :as str-index]
             [theme.state]
@@ -249,3 +253,16 @@
                          (not (read-payload html))))
    :handler (fn [db {:keys [text]} {:keys [viewport-key pos]}]
               (paste-text db viewport-key text pos))})
+
+(defn copy-link-to-object
+  "Writes the link to the single selected object's board to the clipboard.
+  Original: Amf (the labeled url ignores the object id it is given).
+  TODO(port): the \"Link copied to clipboard\" snackbar."
+  [db vk]
+  (when-let [o (flow/sub db :board.selection.state/single-selected-object vk)]
+    (when-let [route (items.url/labeled-route (items.state/get-item db (:parent-id o))
+                                              {:workspace-key (flow/sub db :workspace.state.get/active-workspace-key)})]
+      (some-> js/navigator .-clipboard (.writeText (str js/location.origin (red.router/path route))))))
+  db)
+
+(flow/reg-event ::copy-link-to-object copy-link-to-object)
