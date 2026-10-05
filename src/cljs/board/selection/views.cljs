@@ -6,11 +6,13 @@
   (:require [board.connector.state.move-anchor :as move-anchor]
             [board.connector.state.move-edge :as move-edge]
             [board.group.object.views :as group-views]
+            [board.guides.state.measure]
             [board.hover.views :as hover-views]
             [board.input.state]
             [board.movable.views.selection :as sel]
             [board.object.state.moving]
             [board.pointer.state.busy]
+            [board.resize.state]
             [board.selection.state :as selection]
             [board.selection.views.multiselect :as multiselect]
             [board.state.access]
@@ -26,17 +28,19 @@
 
 (defn- editable-selection
   "Original: zMg.
-  TODO(port): measuring (guides) and the object limit."
+  TODO(port): the object limit (a workspace plan's) and quickadd's zoom
+  threshold (a1d)."
   [object vk]
   (let [id (:item-id object)
         moving? (<sub :board.object.state.moving/moving-objects?)
         input? (<sub :board.input.state/is-input-object-id? id vk)
         ;; A text object being edited shows only its handles.
-        text-input? (and (= :text (get-in object [:data :object-type])) input?)]
+        text-input? (and (= :text (get-in object [:data :object-type])) input?
+                         (not (<sub :board.resize.state/resizing-object?)))]
     [:<>
      (when (and (not moving?) (not text-input?))
        ^{:key "select-rect"} [sel/selection-outline object vk])
-     (when (and (not moving?) (not input?))
+     (when (and (not moving?) (not input?) (not (<sub :board.guides.state.measure/measuring? vk)))
        ^{:key "object-handles"} [sel/object-handles object vk :no-edges? text-input?])
      (when-not (<sub :board.pointer.state.busy/pointer-busy?)
        ^{:key "quickadd"} [sel/quickadd* object vk])]))

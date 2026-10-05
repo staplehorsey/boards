@@ -126,7 +126,7 @@
 (defn- layers
   "Original: aeh.
   TODO(port): connector overlays (ech), movement
-  overlays (WOf), videos (Ydh), measurement guides (ibh),
+  overlays (WOf), videos (Ydh),
   image cropping (Hbh), the debug overlay (Iah), presentation highlights
   (Ach), deleted attachments (p$g) and the eraser (Vah)."
   [vk]
@@ -142,6 +142,8 @@
         [selection-views/selection-layer vk]])
      (when (and (<sub :board.state.access/readwrite? vk) (not history?))
        ^{:key "guides"} [guides-views/guides-layer vk])
+     (when-not history?
+       ^{:key "measurement-guides"} [guides-views/measurement-guides vk])
      ;; Stands in for the debug overlay (Iah → Hah → Eah).
      ^{:key "debug"} [:g [:g]]]))
 
