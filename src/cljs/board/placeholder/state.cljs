@@ -5,9 +5,12 @@
   Original: board.placeholder.state (main.js:214842-214900, 446574-446650)."
   (:require [account.state.user]
             [app.transit :as transit]
+            [board.group.object.state :as group-object]
+            [board.group.state :as group]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.tool.state]
+            [board.viewport.state]
             [red.hooks :as hooks]
             [theme.state]
             [uni.core.vindex :as vindex]
@@ -49,14 +52,28 @@
   (let [{:keys [x y]} (get-in object [:data :rect])]
     (and (number? x) (number? y))))
 
+(defn- with-parent
+  "The placeholder in the entered group (when it can join groups) and in the
+  object around it that takes children. Original: sN with YDf and fHc."
+  [db object]
+  (let [vk (flow/sub db :board.viewport.state/focused-pane-viewport-key)
+        active-group (when vk (group-object/active-group-id db vk))
+        object (if (and active-group (nil? (get-in object [:data :parent-object-id])) (group/can-group? object))
+                 (assoc-in object [:data :parent-object-id] active-group)
+                 object)
+        parent (group/calc-parent-id (get-in db [:items (:parent-id object) :woc :items]) object)]
+    (if parent
+      (assoc-in object [:data :parent-object-id] parent)
+      (update object :data dissoc :parent-object-id))))
+
 (defn update-placeholder-object
   "Sets (or with nil clears) the placeholder object, rendered once it has a
-  position. Original: sN.
-  TODO(port): the placeholder's parent (hover frame, active group), drawing
-  the preview sprite (RI), on-update-placeholder per type."
+  position, in the object it lies in. Original: sN.
+  TODO(port): drawing the preview sprite (RI), on-update-placeholder per
+  type."
   [db object & {:keys [visible?]}]
   (let [object (if (and object (positioned? object))
-                 (render/render-object object (render-context db (:parent-id object)))
+                 (render/render-object (with-parent db object) (render-context db (:parent-id object)))
                  object)
         db (if object
              (assoc-in db [::root :placeholder-object] object)

@@ -16,6 +16,13 @@
 (doseq [t [:frame :image :attachment :stack :simple-note :shape :w-shape]]
   (defmethod auto-group? t [_] true))
 
+(defmulti can-group?
+  "Whether an object can be in a group. Original: board.group.model/can-group? (YDf)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod can-group? :default [_] true)
+(doseq [t [:note :mindmap :stack :task]]
+  (defmethod can-group? t [_] false))
+
 (defn- parent-id [o] (get-in o [:data :parent-object-id]))
 (defn- group? [o] (= :group (get-in o [:data :object-type])))
 
