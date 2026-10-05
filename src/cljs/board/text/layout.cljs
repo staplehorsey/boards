@@ -47,13 +47,13 @@
   Original: oxb (font size, line height, decoration thickness) and the
   :board-text/<size> editor themes (zD)."
   (into {}
-        (map (fn [[fs lh spacing checkmark check-border check-radius thickness]]
+        (map (fn [[fs lh spacing checkmark check-border check-radius thickness bullet]]
                [fs {:lh lh :spacing spacing :checkmark checkmark :check-border check-border
-                    :check-radius check-radius :thickness thickness}]))
-        [[13 16 25 10 2 3 1] [15 20 28 14 2 3 1] [18 24 32 16 2 3 1] [21 28 36 18 2 3 1]
-         [27 36 44 22 2.5 4 2] [36 48 56 28 3 5 2] [60 72 86 48 5 6 3] [90 108 126 69 8 8 5]
-         [126 144 172 90 12 12 7] [220 252 298 160 18 18 12] [385 444 512 276 36 24 21]
-         [675 792 896 500 50 42 37]]))
+                    :check-radius check-radius :thickness thickness :bullet bullet}]))
+        [[13 16 25 10 2 3 1 3] [15 20 28 14 2 3 1 4] [18 24 32 16 2 3 1 5] [21 28 36 18 2 3 1 6]
+         [27 36 44 22 2.5 4 2 7] [36 48 56 28 3 5 2 8] [60 72 86 48 5 6 3 10] [90 108 126 69 8 8 5 14]
+         [126 144 172 90 12 12 7 30] [220 252 298 160 18 18 12 44] [385 444 512 276 36 24 21 64]
+         [675 792 896 500 50 42 37 120]]))
 
 (defn size-metrics
   "The metrics of text at `font-size` (scaled from 27px for other sizes)."
@@ -61,7 +61,7 @@
   (or (board-text-sizes font-size)
       (let [k (/ font-size 27)]
         {:lh (js/Math.round (* font-size (/ 4 3))) :spacing (js/Math.round (* 44 k)) :checkmark (* 22 k)
-         :check-border 2.5 :check-radius 4 :thickness 2})))
+         :check-border 2.5 :check-radius 4 :thickness 2 :bullet 7})))
 
 (defn line-height
   "Line height for `font-size` (18 -> 24, 27 -> 36, 60 -> 72)."

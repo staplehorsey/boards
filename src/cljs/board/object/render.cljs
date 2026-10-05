@@ -26,11 +26,12 @@
   (sort-by (comp str :idx val) (get-in object [:data :content])))
 
 (defn- strike-through
-  "The line through a struck run, 2px thick across the middle of its line.
-  Original: NOm (board.editor.gfx.render)."
-  [x width line-top lh [data-fill fill]]
-  [:rect {:class :line-through :x x :y (+ line-top (/ lh 2) 1) :width width :height 2
-          :data-fill data-fill :fill fill :hover-props {}}])
+  "The line through a struck run across the middle of its line, as thick as
+  its text size's decorations. Original: NOm (board.editor.gfx.render)."
+  [x width line-top lh font-size [data-fill fill]]
+  (let [t (:thickness (layout/size-metrics font-size))]
+    [:rect {:class :line-through :x x :y (+ line-top (/ lh 2) (/ t 2)) :width width :height t
+            :data-fill data-fill :fill fill :hover-props {}}]))
 
 (defn- rounded-rect-d
   "SVG path data of a rect with corners of radius `r`, as the text engine
@@ -69,13 +70,20 @@
                         :data-fill (str "highlight-bg/" (color-name data-fill)) :fill "oklch(84% 0.141306 89 / 35%)"}]]]))
 
 (defn text-colors
-  "A text color [token css] with the colors of links in it: their text, and
-  their underline (and its hovered color). Original: the link mark style
-  (text at 70%, underline at 30%, 50% hovered, of the :text token)."
-  [theme color [tok css]]
-  (let [at (fn [a] [(str (token/token-str :text color) "/" a)
-                    (red.color/with-alpha (token/token->csscol :text color theme :light) a)])]
-    [tok css {:link (at 0.7) :underline (at 0.3) :underline-hover (at 0.5)}]))
+  "A text color [token css] with the colors that go with it: links (their
+  text, underline and hovered underline), checkboxes, and done checklist
+  items. On a monochrome theme (sticky notes, filled shapes) links are the
+  text color faded, on others the link color. Original: the link and
+  checklist styles of the editor themes."
+  [theme color [tok css] & {:keys [monochrome?]}]
+  (let [at (fn [t a] [(str (token/token-str t color) (when a (str "/" a)))
+                      (cond-> (token/token->csscol t color theme :light) a (red.color/with-alpha a))])]
+    [tok css (merge (if monochrome?
+                      {:link (at :text 0.7) :underline (at :text 0.3) :underline-hover (at :text 0.5)
+                       :checkbox (at :text nil)}
+                      {:link (at :text-link nil) :underline (at :text-link 0.35) :underline-hover (at :text-link 0.55)
+                       :checkbox (at :text-link nil)})
+                    {:done-box (at :checklist-done 0.4) :done-text (at :checklist-done 0.5)})]))
 
 (defn- underline
   "A link's underline, 2px thick under the baseline. Original: NOm."
@@ -88,14 +96,17 @@
   each of its marks (the innermost mark's group outermost; a link's is the
   link). Original: the :text element-gfx (board.editor.gfx.render) and
   mark-container-fn (OOm)."
-  [{:keys [text marks ids width]} block-key x y line-top lh font-size [data-fill fill links :as col]]
+  [{:keys [text marks ids width]} block-key x y line-top lh font-size [data-fill fill links :as col] done?]
   (let [ms (set (map nodes/mark-key marks))
         link? (and (contains? ms :a) links)
-        [data-fill fill] (if link? (:link links) [data-fill fill])
-        decorations (remove nil? [(when (contains? ms :s) (strike-through x width line-top lh col))
+        [data-fill fill] (cond done? (:done-text links) link? (:link links) :else [data-fill fill])
+        decorations (remove nil? [(when (contains? ms :s) (strike-through x width line-top lh font-size [data-fill fill]))
                                   (when link? (underline x width y links))])
         run [:g (run-background ms x width y font-size data-fill)
-             (when (seq decorations) (into [:g nil] decorations))
+             ;; A done item's line through comes first (its block style), then the
+             ;; marks' decorations.
+             (cond done? (into [:g (strike-through x width line-top lh font-size [data-fill fill])] decorations)
+                   (seq decorations) (into [:g nil] decorations))
              [:text {:hover-props {} :data-fill data-fill :fill fill}
               [:tspan (if (contains? ms :code)
                         {:x (+ x (:left layout/code-padding)) :y y :font-family layout/code-font-family :font-size (* font-size 0.85)
@@ -114,15 +125,19 @@
   "Original: the per-line hiccup of the text engine: the line's runs, each
   marked run in groups with ids from its block's key (a list item's runs in
   a group of their own)."
-  [{:keys [runs idx tag]} x y line-top font-size fill]
-  (let [block-key (first (str/split (str idx) #"/"))
+  [{:keys [runs idx tag checked?]} x y line-top font-size fill]
+  (let [block-key (str idx)
         lh (layout/line-height font-size)
-        runs-gfx (map #(run-gfx % block-key (+ x (:x %)) y line-top lh font-size fill) runs)]
+        runs-gfx (map #(run-gfx % block-key (+ x (:x %)) y line-top lh font-size fill (and (= :checklist tag) checked?)) runs)]
     (if (#{:ul :ol :checklist} tag)
       [:g (into [:g] runs-gfx)]
       (into [:g] runs-gfx))))
 
 (def ^:private list-tags #{:ul :ol :checklist})
+
+(def ^:private checkmark-d
+  "The tick in a done checklist item's box (an 18px icon)."
+  "M7.05246 12.703L4.71542 10.6327C4.32275 10.2848 4.26832 9.69092 4.59149 9.27785C4.94407 8.82589 5.60426 8.76563 6.03313 9.14566L7.64267 10.5715L11.8624 5.36868C12.2043 4.94686 12.8205 4.87688 13.2479 5.21123C13.6867 5.55432 13.7589 6.18998 13.4082 6.62249L8.53443 12.632C8.19279 13.0529 7.57658 13.1229 7.14892 12.7895C7.11442 12.7623 7.08235 12.7331 7.05246 12.703Z")
 
 (defn- list-marker
   "What goes before a list block's first line, `text-x` being where its
@@ -130,11 +145,11 @@
   number or a checkbox. Original: Y1b (bullets), f2b (checkboxes) and the
   ordered list counter of the text engine.
   TODO(port): checked boxes."
-  [{:keys [tag number level]} text-x y font-size [tok col]]
-  (let [{:keys [lh spacing checkmark check-border check-radius]} (layout/size-metrics font-size)
+  [{:keys [tag number level checked?]} text-x y font-size [tok col colors]]
+  (let [{:keys [lh spacing checkmark check-border check-radius bullet]} (layout/size-metrics font-size)
         base (layout/baseline font-size)]
     (case tag
-      :ul (let [b 6
+      :ul (let [b (dec bullet)
                 attrs {:x (+ text-x (js/Math.round (* -0.5 (+ spacing b))) -0.5)
                        :y (+ y (js/Math.round (* 0.5 (- lh b))) -0.5) :width b :height b
                        :data-stroke tok :stroke col :stroke-width 1}]
@@ -146,15 +161,22 @@
                   :font-weight :normal :text-anchor :end :x (- text-x 8) :y (+ y base)}
            (str (or number 1) ".")]
       :checklist (let [x (- text-x (* 0.5 spacing) (* 0.5 checkmark))
-                       top (+ y (* 0.5 lh) (* -0.5 checkmark))]
-                   [:g
-                    [:rect {:fill "rgba(0,0,0,0)" :width (- checkmark (* 2 check-border)) :height (- checkmark (* 2 check-border))
-                            :x (+ x check-border) :y (+ top check-border)}]
-                    [:rect {:data-stroke (str "text/" (second (str/split tok #"/"))) :fill :none
-                            :height (- checkmark check-border) :width (- checkmark check-border)
-                            :rx (- check-radius (/ check-border 2)) :ry (- check-radius (/ check-border 2))
-                            :stroke col :stroke-width check-border
-                            :x (+ x (/ check-border 2)) :y (+ top (/ check-border 2))}]])
+                       top (+ y (* 0.5 lh) (* -0.5 checkmark))
+                       [stok scol] (:checkbox colors [tok col])]
+                   (if checked?
+                     (let [[dtok dcol] (:done-box colors)]
+                       [:g
+                        [:rect {:x x :y top :height checkmark :width checkmark :rx check-radius :data-fill dtok :fill dcol}]
+                        [:svg {:x x :y top :height checkmark :width checkmark :view-box "0 0 18 18"}
+                         [:path {:fill "#FFFFFF" :d checkmark-d}]]])
+                     [:g
+                      [:rect {:fill "rgba(0,0,0,0)" :width (- checkmark (* 2 check-border)) :height (- checkmark (* 2 check-border))
+                              :x (+ x check-border) :y (+ top check-border)}]
+                      [:rect {:data-stroke stok :fill :none
+                              :height (- checkmark check-border) :width (- checkmark check-border)
+                              :rx (- check-radius (/ check-border 2)) :ry (- check-radius (/ check-border 2))
+                              :stroke scol :stroke-width check-border
+                              :x (+ x (/ check-border 2)) :y (+ top (/ check-border 2))}]]))
       nil)))
 
 (defn- group-items
@@ -214,8 +236,8 @@
     (for [[id block] bs
           :let [level (:indent block 0)
                 indent (* spacing (+ level (if (list-tags (:tag block)) 1 0)))]]
-      {:id id :tag (:tag block) :level level :indent indent :number (numbers id)
-       :lines (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent)
+      {:id id :tag (:tag block) :level level :indent indent :number (numbers id) :checked? (:checked? block)
+       :lines (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent :checked? (:checked? block))
                     (layout/lay-out-block (:content block) font-size (some-> max-width (- indent))))})))
 
 (defn- has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
@@ -271,7 +293,7 @@
                                 :let [[link id] (some (fn [[m id]] (when (= :a (nodes/mark-key m)) [m id])) (map vector marks ids))]
                                 :when link]
                             {:box {:x (+ x (:x run)) :y (- (+ y base) ascent) :width (:width run) :height font-size}
-                             :element {:id (str (first (str/split (str idx) #"/")) "-" id) :tag :a
+                             :element {:id (str idx "-" id) :tag :a
                                        :href (:href (second link))}}))])
              [top []] lines))))
 
@@ -286,7 +308,7 @@
         font-size (get sticky-font-sizes (get-in object [:data :style :font-size] :l1) 27)
         [fill-tok fill] (color-of theme :sticky-fill color)
         [_ outline :as outline-col] (color-of theme :sticky-outline color)
-        text-col (text-colors theme color (color-of theme :sticky-text color))
+        text-col (text-colors theme color (color-of theme :sticky-text color) :monochrome? true)
         pad (sticky-pad object)
         laid-out (lay-out object font-size (- width (* 2 pad)))
         lh (layout/line-height font-size)
@@ -810,7 +832,8 @@
         color (get-in object [:data :style :color] :white)
         [fill-tok fill] (color-of theme :fill-outline color)
         [stroke-tok stroke] (color-of theme :stroke-outline color)
-        text-col (text-colors theme color (color-of theme :text color))
+        text-col (text-colors theme color (color-of theme :text color)
+                              :monochrome? (and (= :fill (get-in object [:data :style :deco])) (not (#{:white :light-gray} color))))
         box (shape-text-box object)
         laid-out (lay-out object shape-font-size (:width box))
         lines (mapcat :lines laid-out)
