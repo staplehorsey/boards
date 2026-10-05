@@ -102,7 +102,7 @@
 
 (defn- single-value [xs] (let [x (first xs)] (when (every? #(= x %) (rest xs)) x)))
 
-(defn- selection-value
+(defn selection-value
   "(f object) when all of `ids` agree, else nil. Original: vk over DM."
   [ids vk f]
   (single-value (map f (<sub ::objects ids vk))))
@@ -250,13 +250,13 @@
    {:mark :code :icon :text-code-inline-20 :title "Code" :shortcut [c/mod-key c/shift-key "K"]}
    {:mark :highlight :icon :text-highlight-20 :title "Highlight" :shortcut [c/mod-key c/shift-key "H"]}])
 
-(defn- editing-selection
+(defn editing-selection
   "The open editor's selection when it edits one of `ids`."
   [ids]
   (let [cur @selection-dom/current]
     (when (and cur (some #{(:object-id cur)} ids) (:anchor cur)) cur)))
 
-(defn- mark-active?
+(defn mark-active?
   "Whether `mark` is on: on the editor's selection while editing (or for
   what is typed next at its caret), else on all of the objects' text.
   Original: :editor.selection.state/wrapped? and :board.text.state/text-style-active?."
@@ -267,7 +267,7 @@
       (boolean (and o (editor-upd/wrapped? db o mark anchor focus))))
     (text/text-style-active? objects mark)))
 
-(defn- toggle-mark!
+(defn toggle-mark!
   "Toggles `mark` on the editor's selection while editing (Original:
   :editor.core.state.upd/toggle-wrap-selection), else on all of the
   objects' text (set-text-style)."
