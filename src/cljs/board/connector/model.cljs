@@ -1,11 +1,13 @@
 (ns board.connector.model
-  "Connector geometry: routing an elbow (or straight) path between two
-  points, trimming it at the attached objects, and rendering it with an arrow
-  head. Original: board.connector.* (routing, trimming, the :connector
-  renderer at main.js:447157).
-  TODO(port): waypoints (:points), routing around obstacles, labels, curved
-  connectors, the zero-* endpoints' clip masks and filled (:fill deco)
-  endpoints."
+  "Connector geometry: routing an elbow path, or a straight line (a smooth
+  curve through its waypoints, :points), between two points, trimming it at
+  the attached objects' outlines, and rendering it with its endpoints and
+  label. Original: board.connector.* (routing, trimming, the :connector
+  renderer at main.js:447157); paths go through the bundled Unipath library
+  (geom/unipath.js).
+  TODO(port): the elbow router (zDd: sides chosen from the ends' rels,
+  routing around obstacles, waypoints and pinned runs beyond the middle
+  one), filled (:fill deco) connectors and their endpoints."
   (:require ["/geom/unipath.js" :as unipath]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
