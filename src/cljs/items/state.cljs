@@ -45,7 +45,11 @@
   [db {:keys [parent-id item-id] :as item} & {:keys [is-synced?]}]
   (cond-> (-> (register-head db item)
               (assoc-in (item-path parent-id item-id) item))
-    (and is-synced? parent-id) (assoc-in [:items parent-id :sync :items item-id] item)))
+    (and is-synced? parent-id) (assoc-in [:items parent-id :sync :items item-id] item)
+    ;; A board's theme item is found through its parent. Original: UCc, run by
+    ;; the item type's did-load hook (ZCc).
+    (and parent-id (= :theme (:item-type item)) (not (:deleted item)))
+    (assoc-in [:items parent-id :woc :theme-item-id] item-id)))
 
 (defmulti init-items-parent-type
   "Type-specific working-copy state for a container, e.g. a board's object indexes."

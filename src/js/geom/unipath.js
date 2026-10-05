@@ -623,16 +623,18 @@ function sliceContour(c, lengths, offsets, from, to) {
   return contour(s, false);
 }
 
-// Smoothing ('continuous' or 'asymmetric'), as paper.js's Path#smooth.
-// Original: zob. Changes `s` in place; whether anything changed.
+// Smoothing ('continuous', 'asymmetric', 'catmull-rom' or 'geometric'), as
+// paper.js's Path#smooth. Original: zob. Changes `s` in place; whether
+// anything changed.
 function smoothSegments(s, n, closed, opts) {
   const type = opts.type ?? 'asymmetric';
-  if (type !== 'continuous' && type !== 'asymmetric') throw Error(`Smoothing method '${String(type)}' is not supported`);
+  if (!['continuous', 'asymmetric', 'catmull-rom', 'geometric'].includes(type)) throw Error(`Smoothing method '${String(type)}' is not supported`);
   if (n === 0) return false;
   const index = (v, d) => v === undefined ? d : v < 0 ? Math.max(-n, v) + n : Math.min(v, n - 1);
   const loop = closed && opts.from === undefined && opts.to === undefined;
   let from = index(opts.from, 0), to = index(opts.to, n - 1);
   from > to && (closed ? from -= n : [from, to] = [to, from]);
+  if (type === 'catmull-rom' || type === 'geometric') return smoothThroughPoints(s, n, closed, loop, from, to, type, opts.factor);
   const asymmetric = type === 'asymmetric', amount = to - from + 1;
   let padLeft = loop ? Math.min(amount, 4) : 1, padRight = padLeft;
   if (!closed) { padLeft = Math.min(1, from); padRight = Math.min(1, n - to - 1); }
@@ -681,6 +683,42 @@ function smoothSegments(s, n, closed, opts) {
     if (loop || i > padLeft) changed = set(k + 2, -hx, -hy) || changed;
   }
   return changed;
+}
+
+// The handles of the segments from..to for 'catmull-rom' (centripetal for
+// factor 0.5) or 'geometric' smoothing. Original: the second half of zob.
+function smoothThroughPoints(s, n, closed, loop, from, to, type, factor) {
+  let any = false;
+  for (let i = from; i <= to; i++) {
+    const j = (i % n + n) % n;
+    const prev = j > 0 ? j - 1 : closed ? n - 1 : undefined, next = j + 1 < n ? j + 1 : closed ? 0 : undefined;
+    const atStart = !loop && i === from, atEnd = !loop && i === to;
+    const k = j * 6, kp = (prev ?? j) * 6, kn = (next ?? j) * 6;
+    const px = s[kp] ?? 0, py = s[kp + 1] ?? 0, cx = s[k] ?? 0, cy = s[k + 1] ?? 0, nx = s[kn] ?? 0, ny = s[kn + 1] ?? 0;
+    const d1 = Math.hypot(cx - px, cy - py), d2 = Math.hypot(nx - cx, ny - cy);
+    let changed = false;
+    if (type === 'catmull-rom') {
+      const a = factor ?? .5, q1 = d1 ** a, q1s = q1 * q1, q2 = d2 ** a, q2s = q2 * q2;
+      if (!atStart && prev !== undefined) {
+        const c = 2 * q2s + 3 * q2 * q1 + q1s, w = 3 * q2 * (q2 + q1);
+        s[k + 2] = w === 0 ? 0 : (q2s * px + c * cx - q1s * nx) / w - cx;
+        s[k + 3] = w === 0 ? 0 : (q2s * py + c * cy - q1s * ny) / w - cy;
+        changed = true;
+      }
+      if (!atEnd && next !== undefined) {
+        const c = 2 * q1s + 3 * q1 * q2 + q2s, w = 3 * q1 * (q1 + q2);
+        s[k + 4] = w === 0 ? 0 : (q1s * nx + c * cx - q2s * px) / w - cx;
+        s[k + 5] = w === 0 ? 0 : (q1s * ny + c * cy - q2s * py) / w - cy;
+        changed = true;
+      }
+    } else if (prev !== undefined && next !== undefined) {
+      const f = factor ?? .4, sum = d1 + d2, r = sum === 0 ? 0 : f * d1 / sum, dx = px - nx, dy = py - ny;
+      if (!atStart) { s[k + 2] = dx * r; s[k + 3] = dy * r; changed = true; }
+      if (!atEnd) { s[k + 4] = dx * (r - f); s[k + 5] = dy * (r - f); changed = true; }
+    }
+    any = any || changed;
+  }
+  return any;
 }
 
 const scaleTo = (x, y, l) => { const d = Math.hypot(x, y); if (d === 0) return [0, 0]; l /= d; return [x * l, y * l]; };
@@ -954,6 +992,20 @@ export class Unipath {
       return contour(out, c.closed);
     }));
   }
+  // A path with a new contour starting at (x, y). Original: moveTo.
+  moveTo(x, y) { return fromContours([...this.contours, contour(Float64Array.of(x, y, 0, 0, 0, 0), false)]); }
+  // A path with a straight segment added to its last contour (a first point
+  // when it is empty). Original: lineTo.
+  lineTo(x, y) {
+    const last = this.contours.length - 1;
+    if (last < 0) return this.moveTo(x, y);
+    const c = this.contours[last], out = new Float64Array(c.segments.length + 6);
+    out.set(c.segments);
+    out.set([x, y, 0, 0, 0, 0], c.segments.length);
+    return fromContours([...this.contours.slice(0, last), contour(out, c.closed)]);
+  }
+  // The same path, closed or open. Original: withClosed.
+  withClosed(closed = true) { return fromContours(this.contours.map(c => contour(c.segments, closed))); }
   smooth(opts = {}) {
     let changed = false;
     const contours = this.contours.map(c => {

@@ -118,7 +118,7 @@
         by-shape (sort-by (comp #(get-in shape-tools/tool-info [% :order] js/Number.MAX_SAFE_INTEGER) key)
                           (dissoc (group-by #(when (= :shape (object-type %)) (get-in % [:data :shape-type])) objects)
                                   nil))
-        colors board.simple-note.state/colors
+        colors (<sub :theme.state/picker-colors-ordered (:file-id vk))
         by-color (sort-by (comp #(if (= :multicolor %) (count colors) (index-of colors %)) key)
                           (dissoc (group-by object-color objects) nil))
         theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))]

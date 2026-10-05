@@ -58,8 +58,10 @@
 
 (defn show-popup!
   "Opens `open-` until a click outside the element `id` (a click on the
-  toggle itself also closes it) or Escape. Original: kQ."
-  [^js e open- id & _opts]
+  toggle itself also closes it) or Escape. Clicks within the elements with
+  the ids `:also-inside`, popups opened from this one, don't close it.
+  Original: kQ."
+  [^js e open- id & {:keys [also-inside]}]
   (when-not @open-
     (let [toggle (some-> e .-currentTarget)
           listeners (atom nil)
@@ -71,6 +73,7 @@
                        (cond
                          (and toggle (.contains toggle target)) (do (.stopPropagation ev) (close!))
                          (some-> (js/document.getElementById id) (.contains target)) nil
+                         (some #(some-> (js/document.getElementById %) (.contains target)) also-inside) nil
                          :else (close!))))
           on-key (fn [^js ev] (when (= "Escape" (.-key ev)) (.preventDefault ev) (.stopPropagation ev) (close!)))]
       (reset! open- true)

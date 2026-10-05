@@ -2,7 +2,7 @@
   "Freehand strokes: the fitted path of the drawn points, its bounds and gfx.
   Original: the :freehand renderer (main.js:490304) and the stroke fitting
   (paper.js simplify).
-  TODO(port): pressure, the marker's opacity, closed lasso shapes."
+  TODO(port): pressure."
   (:require [board.object.render :as render]
             [geom.fit :as fit]
             [geom.paper :as paper]
@@ -12,6 +12,12 @@
   "A stroke's width by its style. Original: LOg."
   [{:keys [type deco]}]
   (cond (= :marker type) 24 (= :fill deco) 8 :else 4))
+
+(defn stroke-token
+  "The color token of a stroke: a marker's is see-through. Original: KOg
+  choosing Tak (:freehand-marker-stroke) or NJh (:freehand-stroke)."
+  [type]
+  (if (= :marker type) :freehand-marker-stroke :freehand-stroke))
 
 (defn- r5 [n] (/ (js/Math.round (* n 100000)) 100000))
 (defn- fmt [n] (str (r5 n)))
@@ -71,12 +77,13 @@
         segs (segments points)
         w (stroke-width {:type kind :deco deco})
         {:keys [x y width height]} (bounds segs)
-        tok (token/token-str :freehand-stroke color)]
+        token (stroke-token kind)
+        tok (token/token-str token color)]
     {:object-type :freehand
      :style {:type kind :color color :deco deco}
      :rect {:x (- x (/ w 2)) :y (- y (/ w 2)) :width (+ width w) :height (+ height w)}
      :gfx [:path {:d (path-data segs) :fill :none :stroke-linecap :round :stroke-linejoin :round
-                  :stroke-width w :data-stroke tok :stroke (token/token->csscol :freehand-stroke color theme :light)}]
+                  :stroke-width w :data-stroke tok :stroke (token/token->csscol token color theme :light)}]
      :v 91
      :path (paper/path segs false)}))
 
@@ -89,8 +96,8 @@
         segs (some-> (get-in object [:data :path]) paper/segments-of)]
     (if (and color theme (= :path (get-in object [:data :gfx 0])))
       (cond-> (-> object
-                  (assoc-in [:data :gfx 1 :data-stroke] (token/token-str :freehand-stroke color))
-                  (assoc-in [:data :gfx 1 :stroke] (token/token->csscol :freehand-stroke color theme :light)))
+                  (assoc-in [:data :gfx 1 :data-stroke] (token/token-str (stroke-token (:type style)) color))
+                  (assoc-in [:data :gfx 1 :stroke] (token/token->csscol (stroke-token (:type style)) color theme :light)))
         (and (seq segs) (vector? (ffirst segs)) (not= w (get-in object [:data :gfx 1 :stroke-width])))
         (-> (assoc-in [:data :gfx 1 :stroke-width] w)
             (assoc-in [:data :rect] (let [{:keys [x y width height]} (bounds segs)]
@@ -120,3 +127,27 @@
             (assoc-in [:data :path] (paper/path segs false))
             (assoc-in [:data :gfx 1 :d] (path-data segs))))
       object)))
+
+(defn preview-object-data
+  "The data of the stroke being drawn along the unipath `path`: a pen's or
+  marker's line, or the lasso's dashed one (which has no color of its own).
+  Original: the :freehand renderer (main.js:490304) with LOg and NAf."
+  [^js path kind color deco theme]
+  (let [lasso? (= :lasso kind)
+        w (stroke-width {:type kind :deco deco})
+        token (stroke-token kind)
+        d (.toSVGPathData path)
+        b (.-bounds path)
+        half (/ w 2)]
+    {:object-type :freehand
+     :style (cond-> {:type kind} (not lasso?) (assoc :color color) (and (= :pen kind) deco) (assoc :deco deco))
+     :rect {:x (- (.-x b) half) :y (- (.-y b) half) :width (+ (.-width b) w) :height (+ (.-height b) w)}
+     :gfx [:path (merge {:d (if (= 1 (.-segmentCount path)) (str d "z") d)
+                         :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width w}
+                        (if lasso?
+                          {:data-stroke (token/token-str :freehand-lasso :default)
+                           :stroke (token/token->csscol :freehand-lasso :default theme :light)
+                           :stroke-width 1 :stroke-dasharray "12, 10" :stroke-dashoffset 0}
+                          {:data-stroke (token/token-str token color)
+                           :stroke (token/token->csscol token color theme :light)}))]
+     :v 91}))

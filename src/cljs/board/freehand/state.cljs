@@ -4,13 +4,17 @@
   (draw-start, draw-move, draw-finish; main.js:490290-490400).
   The pen, marker, eraser and lasso are secondary tools under the :freehand
   tool; the toolbar picks between them and sets the stroke's color and deco.
-  TODO(port): the eraser and lasso themselves, shape detection, the stroke
-  preview while drawing, pressure."
-  (:require [account.userevent.state :as userevent]
+  TODO(port): the eraser (it cuts strokes with path boolean operations),
+  shape detection, pressure."
+  (:require ["/geom/unipath.js" :as unipath]
+            [account.userevent.state :as userevent]
             [app.transit :as transit]
             [board.freehand.model :as model]
+            [board.hover.state :as hover]
             [board.object.state.default-style :as default-style]
             [board.object.state.upd :as upd]
+            [board.placeholder.state :as placeholder]
+            [board.selection.state :as selection]
             [board.simple-note.state]
             [board.tool.state :as tool]
             [board.tool.views :as tool-views]
@@ -98,8 +102,8 @@
 
 (flow/reg-sub ::available-colors
               ;; Original: qPg (the theme's picker colors, for the pen and marker).
-              (fn [_ kind] (when (drawing-tools kind) board.simple-note.state/colors))
-              [:theme.state/theme])
+              (fn [colors kind] (when (drawing-tools kind) colors))
+              (fn [_] [:theme.state/picker-colors-ordered [:items.state.select/item-id]]))
 
 (flow/reg-sub ::last-color-choice
               ;; Original: uPg.
@@ -138,31 +142,69 @@
                 ;; Original: IPg.
                 (fn [db detect?] (user-items/update-settings-item db assoc :freehand-detect-shapes detect?)))
 
+(defn- stroke-kind
+  "The kind of stroke a secondary freehand tool draws."
+  [sec-type]
+  (case sec-type :freehand/marker :marker :freehand/lasso :lasso :pen))
+
+(defn- show-stroke
+  "Shows the stroke being drawn as the placeholder object. Original: OPg
+  (sN with the :freehand renderer)."
+  [db file-id {:keys [id path kind]}]
+  (let [sec-type (flow/sub db :board.tool.state/active-sec-tool-type)
+        data (model/preview-object-data path kind (flow/sub db ::active-color sec-type)
+                                        (when (= :freehand/pen sec-type) (flow/sub db ::active-deco sec-type))
+                                        (flow/sub db :theme.state/theme file-id))]
+    (placeholder/update-placeholder-object db {:item-id id :parent-id file-id :item-type :object :data data}
+                                           :visible? true)))
+
 (defn draw-start
-  "Original: draw-start."
-  [db _vk pos]
-  (assoc db ::drawing {:points [pos]}))
+  "Starts a stroke at board point `pos`. Original: draw-start (RPg)."
+  [db {:keys [file-id]} pos]
+  (let [drawing {:id (random-uuid)
+                 :kind (stroke-kind (flow/sub db :board.tool.state/active-sec-tool-type))
+                 :points [pos]
+                 :path (unipath/Unipath.fromPoints (clj->js [pos]))}]
+    (-> (assoc db ::drawing drawing)
+        (show-stroke file-id drawing))))
 
 (defn draw-move
-  "Original: draw-move."
-  [db _vk pos]
-  (if (::drawing db) (update-in db [::drawing :points] conj pos) db))
+  "Extends the stroke to `pos`: the last few points are smoothed (catmull-rom)
+  as the line grows. Original: draw-move (UPg with TPg)."
+  [db {:keys [file-id]} pos]
+  (if-let [{:keys [^js path] :as drawing} (::drawing db)]
+    (let [last-point (some-> path .-lastSegment .-point)
+          moved? (or (nil? last-point) (not= (.-x last-point) (:x pos)) (not= (.-y last-point) (:y pos)))
+          drawing (cond-> (update drawing :points conj pos)
+                    moved? (assoc :path (.lineTo (.smooth path #js {:type "catmull-rom"
+                                                                    :from (max (- (.-segmentCount path) 3) 0)})
+                                                 (:x pos) (:y pos))))]
+      (cond-> (assoc db ::drawing drawing)
+        moved? (show-stroke file-id drawing)))
+    db))
+
+(defn- freehand-object? [object] (= :freehand (get-in object [:data :object-type])))
 
 (defn draw-finish
-  "Adds the stroke. Original: draw-finish."
-  [db {:keys [file-id]}]
-  (if-let [{:keys [points]} (::drawing db)]
-    (let [db (dissoc db ::drawing)
-          sec-type (flow/sub db :board.tool.state/active-sec-tool-type)
-          kind (if (= :freehand/marker sec-type) :marker :pen)]
-      (if (< (count points) 2)
-        db
-        (let [index (get-in db [:items file-id :woc :object-index])
+  "Adds the stroke, or selects the strokes the closed lasso encloses.
+  Original: draw-finish (YPg)."
+  [db {:keys [file-id] :as vk}]
+  (if-let [{:keys [points kind id path]} (::drawing db)]
+    (let [db (-> (dissoc db ::drawing) (placeholder/update-placeholder-object nil))]
+      (cond
+        (= :lasso kind)
+        (selection/select-objects-in-path db vk (.withClosed ^js path true) :filter-f freehand-object?)
+
+        (< (count points) 2) db
+
+        :else
+        (let [sec-type (flow/sub db :board.tool.state/active-sec-tool-type)
+              index (get-in db [:items file-id :woc :object-index])
               data (assoc (model/stroke-object-data points kind (flow/sub db ::active-color sec-type)
-                                             (flow/sub db :theme.state/theme file-id)
-                                             (when (= :freehand/pen sec-type) (flow/sub db ::active-deco sec-type)))
+                                                    (flow/sub db :theme.state/theme file-id)
+                                                    (when (= :freehand/pen sec-type) (flow/sub db ::active-deco sec-type)))
                           :order (vindex/key-at-end (or index (vindex/empty-index))))
-              stroke {:item-id (random-uuid) :parent-id file-id :item-type :object :created (transit/now) :data data}]
+              stroke {:item-id id :parent-id file-id :item-type :object :created (transit/now) :data data}]
           (-> (upd/update-object db stroke)
               (undo/reg-checkpoint :operation :undo/add)
               (default-style/save-default-style [stroke])))))
@@ -188,7 +230,8 @@
               (fn [db kind]
                 (let [woc (flow/sub db :items.state/parent-woc (flow/sub db :items.state.select/item-id))]
                   (when-let [used (get-in woc [kind :used-colors])]
-                    (filter (conj used (flow/sub db ::active-color kind)) board.simple-note.state/colors)))))
+                    (filter (conj used (flow/sub db ::active-color kind))
+                            (flow/sub db :theme.state/picker-colors-ordered (flow/sub db :items.state.select/item-id)))))))
 
 (flow/reg-event ::draw-start draw-start)
 (flow/reg-event ::draw-move draw-move)
@@ -216,6 +259,15 @@
 
 (defmethod tool-views/tool-mouse-down :freehand/pen [_ vk e] (start-drawing! vk e))
 (defmethod tool-views/tool-mouse-down :freehand/marker [_ vk e] (start-drawing! vk e))
-;; TODO(port): erasing (o6 :freehand/eraser) and lasso selection (o6 :freehand/lasso).
+;; A press on a selected stroke leaves the press to the surface, which moves the
+;; selection; elsewhere the lasso starts. Original: o6 :freehand/lasso (KQm).
+(defmethod tool-views/tool-mouse-down :freehand/lasso [_ vk e]
+  (let [db @flow/app-db
+        selected (flow/sub db :board.selection.state/selected-object-ids vk)]
+    (if (and (seq selected)
+             (some (comp selected :item-id) (hover/objects-at db (:file-id vk) (board-pos vk e))))
+      :default
+      (start-drawing! vk e))))
+;; TODO(port): erasing (o6 :freehand/eraser), which cuts strokes with path
+;; boolean operations.
 (defmethod tool-views/tool-mouse-down :freehand/eraser [_ _ _] nil)
-(defmethod tool-views/tool-mouse-down :freehand/lasso [_ _ _] nil)

@@ -19,6 +19,9 @@
               (fn [item-id] {:readwrite? [::readwrite? item-id] :comment? [::comment? item-id]}))
 (flow/reg-sub ::readwrite? readwrite? (fn [item-id] [:items.state/item item-id]))
 (flow/reg-sub ::comment? (fn [item] (= :comment (:access item))) (fn [item-id] [:items.state/item item-id]))
+;; Original: dRa (view-only access) and uG (removed, in the Trash).
+(flow/reg-sub ::view? (fn [item] (= :view (:access item))) (fn [item-id] [:items.state/item item-id]))
+(flow/reg-sub ::removed? (fn [item] (some? (get-in item [:data :removed]))) (fn [item-id] [:items.state/item item-id]))
 
 (defn- type-can-rename?
   "Original: items.model/can-rename? (jnm): not the library folder nor a

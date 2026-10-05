@@ -344,24 +344,34 @@
 ;; ---------------------------------------------------------------------------
 ;; Tools
 
+(defn- select-tool-button
+  "Original: uZg."
+  [vk]
+  [tool-button {:icon :cursor-20
+                :tooltip "Select"
+                :shortcut "esc"
+                :active? (<sub ::shared/selection-tool-active?)
+                :on-click #(flow/dispatch ::shared/select-selection-tool)
+                :class (css :margin-bottom "4px")
+                :vk vk}])
+
+(defn- pan-tool-button
+  "Original: wZg."
+  [vk]
+  [tool-button {:icon :hand-20
+                :tooltip "Pan"
+                :shortcut "space"
+                :active? (<sub ::shared/pan-tool-active?)
+                :on-click #(flow/dispatch ::shared/select-pan-tool)
+                :class (css :margin-bottom 0)
+                :vk vk}])
+
 (defn- select-and-pan
-  "Original: xZg, uZg, wZg."
+  "Original: xZg."
   [vk]
   [:<>
-   [tool-button {:icon :cursor-20
-                 :tooltip "Select"
-                 :shortcut "esc"
-                 :active? (<sub ::shared/selection-tool-active?)
-                 :on-click #(flow/dispatch ::shared/select-selection-tool)
-                 :class (css :margin-bottom "4px")
-                 :vk vk}]
-   [tool-button {:icon :hand-20
-                 :tooltip "Pan"
-                 :shortcut "space"
-                 :active? (<sub ::shared/pan-tool-active?)
-                 :on-click #(flow/dispatch ::shared/select-pan-tool)
-                 :class (css :margin-bottom 0)
-                 :vk vk}]
+   [select-tool-button vk]
+   [pan-tool-button vk]
    [divider {:class (css :margin-block "4px")}]])
 
 (defn- spotlight-group
@@ -426,7 +436,7 @@
 ;; Cloud and star outlines aren't ported (their points are random in the
 ;; original); their icons, and the bracket's (centred, jUe's :icon?), are the
 ;; original's drawings.
-;; TODO(port): render them (the :cloud and :star render-shape methods).
+;; (The board draws them from random spikes, so the toolbar keeps these fixed copies; there is nothing faithful to render.)
 (def ^:private fixed-icon-paths-24
   "The same at 24px (the bar's shape picker)."
   {:left-brace "M14,4c-1.1,0 -2,0.9 -2,2c0,1.1 0,2.9 0,4c0,1.1 -0.9,2 -2,2c-1.1,0 0,0 0,0c0,0 -1.1,0 0,0c1.1,0 2,0.9 2,2c0,1.1 0,2.9 0,4c0,1.1 0.9,2 2,2"
@@ -630,7 +640,7 @@
       [:<>
        [unselect-tool-button]
        [scroll-column {:class (css :padding-bottom "2px")}
-        (for [color board.simple-note.state/colors]
+        (for [color (<sub :board.simple-note.state/simple-note-colors (:file-id vk))]
           ^{:key color}
           [sticky-color-swatch {:color color :theme theme :active? (= active color)
                                 :on-click (fn []
@@ -941,7 +951,7 @@
 
 (defn- icon-tool-picker
   "Original: Pki.
-  TODO(port): picking an icon (:board.icon.state/select-icon) from the grid."
+  TODO(port): picking an icon (:board.icon.state/select-icon): the grid is empty without the icon index (see icon.views), so there is nothing to pick."
   [{:keys [appearance instance-id]}]
   [:<>
    [unselect-tool-row {}]
@@ -1127,8 +1137,21 @@
        (when (<sub :board.freehand.state/show-color-picker?) [freehand-colors])]]
      (when-not drawing? [kb/bindings {"esc" (select-freehand-tool-on-key nil "esc")}])]))
 
-;; TODO(port): the notes, view and comment mode toolbars, and the icon and
-;; add-menu tool toolbars.
+;; What a viewer sees: Select and Pan. Original: S5 [:mode :view].
+(defmethod toolbar-content* [:mode :view] [vk _ _]
+  [scroll-column {:class (css :padding "5px")}
+   [select-tool-button vk]
+   [pan-tool-button vk]])
+
+;; What a commenter sees: Select and Pan, then the comment tool.
+;; Original: S5 [:mode :comment].
+;; TODO(port): the comment tool (T5 :comment, :board.comment.*).
+(defmethod toolbar-content* [:mode :comment] [vk _ _]
+  [scroll-column {:class (css :padding "5px")}
+   [select-and-pan vk]])
+
+;; TODO(port): the notes mode toolbar (card tool and sidebar button, KZm),
+;; which needs note cards (object type :note).
 
 (defmulti toolbar-overflow "Original: hOg." (fn [toolbar-mode active-tool] (toolbar/toolbar-key {:toolbar-mode toolbar-mode :active-tool active-tool})))
 (defmethod toolbar-overflow :default [_ _] :hidden)

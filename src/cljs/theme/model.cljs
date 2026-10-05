@@ -168,3 +168,28 @@
   "Neutral and custom colors get the purple accent."
   [theme k]
   (if (or (contains? neutral-keys k) (custom-color? theme k)) :purple k))
+
+(defn custom-color-keys
+  "The keys of the theme's custom colors that aren't deleted, in their order
+  (each color's :idx). Original: QGb."
+  [theme]
+  (->> (:colors theme)
+       (filter (fn [[_ c]] (and (custom? c) (not (deleted? c)))))
+       (sort-by (comp :idx val))
+       (mapv key)))
+
+(defn color-name
+  "A color's name; a custom color is \"Custom N\" by its place among the
+  custom colors. Original: RGb."
+  [theme k]
+  (let [c (theme-color theme k)]
+    (if (custom? c)
+      (if-let [i (first (keep-indexed #(when (= k %2) %1) (custom-color-keys theme)))]
+        (str "Custom " (inc i))
+        (:name c))
+      (:name c))))
+
+(def picker-colors
+  "The color picker's base colors in order. Original: $W.SGb."
+  [:white :light-gray :silver :default :blue :whimsy-blue :dark-purple :purple :green :dark-green :brown
+   :pale-red :red :orange :yellow])
