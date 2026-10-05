@@ -3,13 +3,15 @@
   the viewport data under ::root: {:selected-object-ids #{..}
   :multiselect-rect r :multiselect-origin p :multiselect-object-ids-before #{..}}.
   Original: board.selection.state (main.js:213306-213440, 445161-445510)."
-  (:require [board.object.state.del :as del]
+  (:require ["/geom/unipath.js" :as unipath]
+            [board.object.state.del :as del]
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
             [board.group.object.state :as group-object]
             [board.group.state :as group]
             [board.input.state :as input]
             [board.viewport-data.state :as data]
+            [geom.paper :as paper]
             [geom.rect :as rect]
             [items.state]
             [red.hooks :as hooks]
@@ -185,14 +187,37 @@
 
 (defn- group-object? [o] (= :group (get-in o [:data :object-type])))
 
+(defn- outline
+  "The path an object is hit by, as a unipath: its :cont-path (connectors),
+  :collision-path, :outline-path, :outline-rect, :path, or its rect.
+  Original: CDc with ADc and yDc."
+  [o]
+  (let [{:keys [cont-path collision-path outline-path outline-rect path rect]} (:data o)
+        p (or cont-path collision-path outline-path)
+        p (if (or p (not outline-rect)) (or p path) nil)]
+    (cond
+      (paper/path? p) (unipath/fromPaperJSON (js/JSON.parse (paper/->json p)))
+      (rect/rect? (or outline-rect rect)) (unipath/Unipath.rectangle (clj->js (select-keys (or outline-rect rect) [:x :y :width :height]))))))
+
+(defn- touches?
+  "Whether the drag rect `r` selects object `o`: its outline crosses the
+  rect's edges or lies inside it; a group always. Original: BK."
+  [o r]
+  (or (= :group (get-in o [:data :object-type]))
+      (when-let [^js u (outline o)]
+        (let [b (.-bounds u)]
+          (or (and (<= (:x r) (.-x b)) (<= (:y r) (.-y b))
+                   (<= (+ (.-x b) (.-width b)) (+ (:x r) (:width r)))
+                   (<= (+ (.-y b) (.-height b)) (+ (:y r) (:height r))))
+              (pos? (.-length (.getIntersections u (unipath/Unipath.rectangle (clj->js (select-keys r [:x :y :width :height])))))))))))
+
 (defn- objects-in-rect
   "The objects the drag rect selects: those it touches (an object with
   children only when wholly inside), within the entered group; a group only
   when it touches one of the group's children, and then not those children;
   not the children of a selected frame, group, mind map or stack; nothing
   locked. Original: HOf's chain BK, f0c, h0c, i0c, j0c, l0c, e0c.
-  TODO(port): touching by outline rather than rect (BK), and the lasso's
-  path (g0c with :path)."
+  TODO(port): the lasso's path (g0c with :path)."
   [db {:keys [file-id] :as vk} r]
   (let [items (get-in db [:items file-id :woc :items])
         objects (get-in db [::transient/objects file-id])
@@ -203,6 +228,7 @@
                       :let [or (get-in o [:data :rect])]
                       :when (and (= :object (:item-type o)) (not (:deleted o)) (rect/rect? or)
                                  (rect/intersects? or r)
+                                 (touches? o r)
                                  ;; Only where it shows (g0c).
                                  (if-let [c (group/object-clip-rect items o)]
                                    (rect/intersects? c r)

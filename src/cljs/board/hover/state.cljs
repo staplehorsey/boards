@@ -1,7 +1,9 @@
 (ns board.hover.state
   "The object under the pointer. Original: board.hover.state
   (main.js:214789-214820, 446425-446580)."
-  (:require [board.group.state :as group]
+  (:require ["/geom/unipath.js" :as unipath]
+            [board.freehand.model :as freehand]
+            [board.group.state :as group]
             [board.input.state]
             [board.group.object.state]
             [board.mindmap.gfx :as mindmap-gfx]
@@ -13,41 +15,122 @@
             [board.tool.state]
             [items.state]
             [board.viewport.state :as viewport]
+            [geom.paper :as paper]
             [geom.rect :as rect]
             [uni.core.vindex :as vindex]
             [uni.flow :as flow]))
 
 (defn group? [object] (= :group (get-in object [:data :object-type])))
 
-(defn- mindmap-button-hit?
-  "Whether `pos` is on a mind map node's collapse button (a node with
-  children) or its collapsed count badge, which belong to the node's sprite."
-  [items object pos]
-  (when (= :mindmap (get-in object [:data :object-type]))
-    (if (mindmap-gfx/collapsed? object)
-      (when-let [r (mindmap-gfx/collapsed-badge-rect object false)] (rect/contains-point? r pos))
-      (and (not (get-in object [:data :is-root?]))
-           (some #(and (= (:item-id object) (get-in % [:data :parent-object-id])) (not (:deleted %))
-                       (= :mindmap (get-in % [:data :object-type])))
-                 (vals items))
-           (mindmap-gfx/in-circle? (mindmap-gfx/collapse-button object false) pos)))))
+(def ^:dynamic *selected-ids*
+  "The selected objects of the viewport being hit-tested (an outline-only
+  shape is hit inside only while selected)."
+  #{})
+
+(defonce ^:private unipaths (js/WeakMap.))
+
+(defn- ->unipath
+  "A stored path as a unipath (cached per path)."
+  [p]
+  (or (.get unipaths p)
+      (let [u (unipath/fromPaperJSON (js/JSON.parse (paper/->json p)))]
+        (.set unipaths p u)
+        u)))
+
+(defn- outline
+  "What the object is hit by: its :outline-path, :outline-rect, :path, or
+  its rect. Original: ADc."
+  [object]
+  (let [{:keys [outline-path outline-rect path rect]} (:data object)]
+    (cond
+      (paper/path? outline-path) (->unipath outline-path)
+      (rect/rect? outline-rect) outline-rect
+      (paper/path? path) (->unipath path)
+      (rect/rect? rect) rect)))
+
+(defn- outline-contains?
+  "Original: d2c (ADc with Pqb)."
+  [object pos]
+  (let [o (outline object)]
+    (cond
+      (map? o) (rect/contains-point? o pos)
+      o (.contains ^js o (clj->js pos)))))
+
+(defn- near-path?
+  "Whether `pos` is within `d` of the object's path. Original: b2c."
+  [object pos d]
+  (when-let [p (get-in object [:data :path])]
+    (when (paper/path? p)
+      (when-let [l (.getNearestLocation ^js (->unipath p) (clj->js pos))]
+        (let [q (.-point l)]
+          (<= (js/Math.hypot (- (.-x q) (:x pos)) (- (.-y q) (:y pos))) d))))))
+
+(defn- children? [items object]
+  (some #(and (= (:item-id object) (get-in % [:data :parent-object-id])) (not (:deleted %))
+              (= :mindmap (get-in % [:data :object-type])))
+        (vals items)))
+
+(defmulti hit-object?
+  "Whether board point `pos` hits `object`. Original:
+  board.hover.state/hit-object? (JQm).
+  TODO(port): connectors by their line (Y0d), wireframe annotations
+  (cUg), sequence diagram actors ($7e) and crosses (w-cross)."
+  (fn [_items object _pos] (get-in object [:data :object-type])))
+
+(defmethod hit-object? :default [_ object pos] (outline-contains? object pos))
+
+(defmethod hit-object? :connector [_ object pos]
+  (some-> (get-in object [:data :rect]) (rect/contains-point? pos)))
+
+(defmethod hit-object? :frame [_ object pos]
+  ;; A frame is also picked by its label (and grip) above it. Original: Kmf.
+  (let [label (get-in object [:data :text-rect])]
+    (or (some-> (get-in object [:data :rect]) (rect/contains-point? pos))
+        (and (rect/rect? label) (rect/contains-point? label pos)))))
+
+(defmethod hit-object? :mindmap [items object pos]
+  ;; The node, near its collapse button, or its count badge. Original: the
+  ;; :mindmap JQm with G_g and I_g.
+  (or (some-> (get-in object [:data :rect]) (rect/contains-point? pos))
+      (if (mindmap-gfx/collapsed? object)
+        (some-> (mindmap-gfx/collapsed-badge-rect object false) (rect/contains-point? pos))
+        (and (not (get-in object [:data :is-root?]))
+             (children? items object)
+             (mindmap-gfx/in-circle? (mindmap-gfx/collapse-button object false) pos 30)))))
+
+(defmethod hit-object? :freehand [_ object pos]
+  ;; Near the stroke. Original: b2c with LOg.
+  (near-path? object pos (max (/ (freehand/stroke-width (get-in object [:data :style])) 2) 6)))
+
+(defmethod hit-object? :w-divider [_ object pos]
+  ;; Near the line. Original: c2c.
+  (near-path? object pos 6))
+
+(defmethod hit-object? :shape [_ object pos]
+  ;; An unfilled outline shape that isn't selected is hit on its text, its
+  ;; icon and near its outline; others anywhere inside. Original: the :shape
+  ;; JQm with Gwb and AUe.
+  (let [{:keys [style text-content-rect text-rect icon-rect]} (:data object)]
+    (if (and (#{:outline :dashes} (:deco style)) (:no-fill? style)
+             (not (contains? *selected-ids* (:item-id object))))
+      (let [in-box (fn [r] (when (rect/rect? r)
+                             (let [d (/ (or (:stroke-width style) 2) 2)]
+                               (and (rect/contains-point? (rect/outset r {:left d :right d :top d :bottom d}) pos)
+                                    (outline-contains? object pos)))))]
+        (or (and (seq (get-in object [:data :content])) (in-box (or text-content-rect text-rect)))
+            (in-box icon-rect)
+            (near-path? object pos 6)))
+      (outline-contains? object pos))))
 
 (defn- hit? [items object pos]
-  (let [r (get-in object [:data :rect])
-        ;; A frame is also picked by its label (and grip) above it.
-        label (when (= :frame (get-in object [:data :object-type])) (get-in object [:data :text-rect]))]
-    (and (not (:deleted object))
-         (or (and (rect/rect? r) (rect/contains-point? r pos))
-             (and (rect/rect? label) (rect/contains-point? label pos))
-             (mindmap-button-hit? items object pos)))))
+  (and (not (:deleted object)) (hit-object? items object pos)))
 
 (defn objects-at
   "The objects of board `file-id` under board point `pos`, topmost first.
   (The hover subscription leaves out moving objects.)
   Parts clipped away by a frame aren't hit (e2c).
-  TODO(port): the original hit-tests sprites (spriteAtPoint) and per-type
-  outlines (ADc), skips collapsed children (wEc), and grows small objects
-  by a zoom-dependent margin."
+  TODO(port): the original skips collapsed children (wEc) and grows small
+  objects by a zoom-dependent margin."
   [db file-id pos]
   (let [objects (get-in db [::transient/objects file-id])
         items (get-in db [:items file-id :woc :items])
@@ -73,8 +156,9 @@
                   (when (flow/sub db ::viewport/pointer-over-canvas? vk)
                     ;; Moving objects aren't hovered (KQm).
                     (let [moving (or (flow/sub db ::moving/all-moving-object-ids) #{})]
-                      (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk p)
-                                     (fn [o] (and (not (moving (:item-id o))) (or (nil? pred) (pred o))))))))))
+                      (binding [*selected-ids* (or (flow/sub db :board.selection.state/selected-object-ids vk) #{})]
+                        (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk p)
+                                       (fn [o] (and (not (moving (:item-id o))) (or (nil? pred) (pred o)))))))))))
 
 (flow/reg-sub ::top-hover-object-id (fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
 
@@ -84,7 +168,8 @@
   (:no-object-select?). Original: :board.hover.state/active-top-hover-object (deh)."
   [db vk window-pos]
   (when-not (:no-object-select? (flow/sub db :board.tool.state/active-pri-tool))
-    (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk window-pos) not-group?)))
+    (binding [*selected-ids* (or (flow/sub db :board.selection.state/selected-object-ids vk) #{})]
+      (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk window-pos) not-group?))))
 
 (flow/reg-sub ::hover-outline-visible?
               ;; Original: m2c.
