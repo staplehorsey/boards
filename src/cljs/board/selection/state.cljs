@@ -211,14 +211,33 @@
                    (<= (+ (.-y b) (.-height b)) (+ (:y r) (:height r))))
               (pos? (.-length (.getIntersections u (unipath/Unipath.rectangle (clj->js (select-keys r [:x :y :width :height])))))))))))
 
+(defn- path-touches?
+  "Whether the outline `u` crosses the lasso `path`, or the closed path holds
+  the first point of one of its subpaths. Original: qrb (Kqb, Pqb)."
+  [^js u ^js path]
+  (boolean
+   (or (pos? (.-length (.getIntersections u path)))
+       (and (.-closed path)
+            (some (fn [^js sub] (when-let [^js s (.-firstSegment sub)] (.contains path (.-point s))))
+                  (.subpaths u))))))
+
+(defn- clipped-rect
+  "The part of rect `a` within rect `b`, or nil without area. Original: SYa
+  with sYa."
+  [a b]
+  (let [x (max (rect/left a) (rect/left b)) y (max (rect/top a) (rect/top b))
+        w (- (min (rect/right a) (rect/right b)) x) h (- (min (rect/bottom a) (rect/bottom b)) y)]
+    (when (and (pos? w) (pos? h)) {:x x :y y :width w :height h})))
+
 (defn- objects-in-rect
   "The objects the drag rect selects: those it touches (an object with
   children only when wholly inside), within the entered group; a group only
   when it touches one of the group's children, and then not those children;
   not the children of a selected frame, group, mind map or stack; nothing
-  locked. Original: HOf's chain BK, f0c, h0c, i0c, j0c, l0c, e0c.
-  TODO(port): the lasso's path (g0c with :path)."
-  [db {:keys [file-id] :as vk} r]
+  locked. With a lasso `path` they are those the path touches, or holds, and
+  `filter-f` keeps some of them. Original: HOf's chain BK, f0c, h0c, i0c,
+  j0c, l0c, e0c, and WPg with CHc and g0c's :path."
+  [db {:keys [file-id] :as vk} r & {:keys [path filter-f]}]
   (let [items (get-in db [:items file-id :woc :items])
         objects (get-in db [::transient/objects file-id])
         parent-of #(get-in % [:data :parent-object-id])
@@ -228,10 +247,15 @@
                       :let [or (get-in o [:data :rect])]
                       :when (and (= :object (:item-type o)) (not (:deleted o)) (rect/rect? or)
                                  (rect/intersects? or r)
-                                 (touches? o r)
+                                 (if path
+                                   (when-let [u (outline o)] (path-touches? u path))
+                                   (touches? o r))
                                  ;; Only where it shows (g0c).
                                  (if-let [c (group/object-clip-rect items o)]
-                                   (rect/intersects? c r)
+                                   (if path
+                                     (when-let [visible (clipped-rect or c)]
+                                       (path-touches? (unipath/Unipath.rectangle (clj->js visible)) path))
+                                     (rect/intersects? c r))
                                    true))]
                   o)
         g (group-object/active-group-id db vk)
@@ -247,7 +271,7 @@
                         touched)
         holders (set (map :item-id (filter deselect-children-on-drag? touched)))
         touched (remove #(some (comp holders :item-id) (ancestors %)) touched)]
-    (map :item-id (remove #(get-in % [:data :locked]) touched))))
+    (map :item-id (cond->> (remove #(get-in % [:data :locked]) touched) filter-f (filter filter-f)))))
 
 (defn set-selection-rect
   "Original: HOf."
@@ -264,6 +288,16 @@
       (set-selected-object-ids db vk ids))))
 
 (flow/reg-event ::set-selection-rect set-selection-rect)
+
+(defn select-objects-in-path
+  "Selects the objects a lasso path touches or holds (those `filter-f`
+  accepts). Original: WPg (select-objects-in-path)."
+  [db vk ^js path & {:keys [filter-f]}]
+  (let [b (.-bounds path)
+        r {:x (.-x b) :y (.-y b) :width (.-width b) :height (.-height b)}]
+    (set-selected-object-ids db vk (set (objects-in-rect db vk r :path path :filter-f filter-f)))))
+
+(flow/reg-event ::select-objects-in-path select-objects-in-path)
 
 (defn clear-selection-rect
   "Original: n0c."
