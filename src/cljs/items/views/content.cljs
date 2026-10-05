@@ -12,6 +12,7 @@
             [items.views.meta :as meta]
             [items.views.titlebar :as titlebar]
             [color-mode.state]
+            [common.banner :as banner]
             [icon.state]
             [items.trash.state]
             [items.url]
@@ -24,8 +25,8 @@
   "Full-pane message for an error key (:not-found, :item-deleted, …)."
   (fn [error & _] error))
 
-;; TODO(port): the other error pages (jBi methods, main.js:512115-512437):
-;; not found, password required, forbidden, and the load/save/uncaught errors.
+;; TODO(port): the password required and forbidden error pages (jBi methods,
+;; main.js:512115, 512322-512371), which need accounts and sharing.
 (defmethod error* :default [_ & _] nil)
 
 (def ^:private error-image
@@ -49,6 +50,41 @@
 (defmethod error* :item-deleted [_ & _]
   [message-page {:icon-url (get error-image (<sub :color-mode.state/effective-color-mode) (:light error-image))
                  :message "This content was deleted."}])
+
+(defn- error-layout
+  "The frame of the not found and error pages. Original: oBi."
+  [& children]
+  [:div {:class (css "us-687a0a88" "us-969368ba" "us-095ad1d2" "us-4c8942f4" "us-4b3942e6" "us-68b53c54" "us-4bff2973"
+                     "us-14d2eb58")}
+   [:div {:class (css "us-b8feaae0" "us-e99d3d96" "us-687a0a88" "us-095ad1d2" "us-53606eab" "us-568eba7c" "us-18c54492")}
+    [:div {:class (css "us-095ad1d2" "us-c028f38c")}
+     (into [:div {:class (css "us-095ad1d2" "us-4c8942f4" "us-18c54492")}] children)]]])
+
+(defn- reload! [^js e]
+  (.preventDefault e)
+  (.reload js/location))
+
+(defn- error-bubble
+  "The owl saying `message` and offering a reload. Original: pBi."
+  [message]
+  [error-layout
+   [banner/callout {} message [:br] "Please try "
+    [banner/text-link {:href "#" :on-click reload!} "reloading the app"] "."]])
+
+;; Original: jBi :not-found.
+(defmethod error* :not-found [_ & _]
+  [error-layout
+   [:div {:class (css "us-095ad1d2" "us-4c8942f4" "us-18c54492")}
+    [:img {:src (get error-image (<sub :color-mode.state/effective-color-mode) (:light error-image))
+           :class (css "us-5f0c97ae")}]
+    [:div "Sorry, this page no longer exists."]]])
+
+;; Original: jBi :uncaught-error, :sync/read-error, :sync/write-error and
+;; :item-not-loaded-error.
+(defmethod error* :uncaught-error [_ & _] [error-bubble "Sorry, there was an error displaying this content."])
+(defmethod error* :sync/read-error [_ & _] [error-bubble "Sorry, there was an error loading this content."])
+(defmethod error* :sync/write-error [_ & _] [error-bubble "Sorry, there was an error saving your changes."])
+(defmethod error* :item-not-loaded-error [_ & _] [error-bubble "Sorry, the item wasn't loaded."])
 
 (defn- error-page
   "An error page, with an empty titlebar. Original: kBi."

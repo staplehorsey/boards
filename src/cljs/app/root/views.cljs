@@ -7,6 +7,7 @@
             [app.commands :as commands]
             [board.actionbar.views :as actionbar]
             [command.state]
+            [common.banner :as banner]
             [common.tooltip :as tooltip]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
@@ -79,14 +80,22 @@
    [prefocus]
    [settings/settings-layer]])
 
+(defn- technical-issue
+  "What Qre shows once rendering has failed. Original: Wqe (the status page
+  link of its maintenance variant, and the reload loop guard, need the server)."
+  []
+  [:div {:class (css "us-4286499f" "us-b8feaae0" "us-e99d3d96" "us-095ad1d2" "us-53606eab" "us-18c54492"
+                     "us-ccffd7a3" "us-68b53c54")}
+   [banner/callout {} "Sorry, there's a technical issue. " [:br] "Please try "
+    [banner/text-link {:href "#" :on-click (fn [^js e] (.preventDefault e) (.reload js/location))} "reloading the app"] "."]])
+
 (def ^:private app-error-boundary
   (r/create-class
    {:display-name "app-error-boundary"
     :get-initial-state (fn [] #js {:renderError nil})
     :get-derived-state-from-error (fn [e] #js {:renderError e})
     :component-did-catch (fn [_ e info] (js/console.error "Render error" e info))
-    ;; TODO(port): Qre's error branch (Wqe "technical issue" page).
-    :render (fn [^js this] (when-not (.. this -state -renderError) [shell]))}))
+    :render (fn [^js this] (if (.. this -state -renderError) [technical-issue] [shell]))}))
 
 (defn root
   "Mounted into #root."
