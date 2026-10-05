@@ -84,7 +84,9 @@
                        :checkbox (at :text nil)}
                       {:link (at :text-link nil) :underline (at :text-link 0.35) :underline-hover (at :text-link 0.55)
                        :checkbox (at :text-link nil)})
-                    {:done-box (at :checklist-done 0.4) :done-text (at :checklist-done 0.5)})]))
+                    (if monochrome?
+                      {:done-box (at :text 0.5) :done-text (at :text 0.5)}
+                      {:done-box (at :checklist-done 0.4) :done-text (at :checklist-done 0.5)}))]))
 
 (defn- underline
   "A link's underline, 2px thick under the baseline. Original: NOm."

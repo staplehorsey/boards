@@ -134,7 +134,8 @@
   after the last word that fits, inside a word longer than a line, and after
   a soft return."
   [leaves text font-size max-width]
-  (let [tokens (re-seq #"\n|[^\s]+[^\S\n]*|[^\S\n]+" text)
+  ;; A word also ends after a slash (URLs break at their parts).
+  (let [tokens (re-seq #"\n|[^\s/]*/+[^\S\n]*|[^\s/]+[^\S\n]*|[^\S\n]+" text)
         fits? (fn [from to] (or (nil? max-width) (<= (fit-width leaves text from to font-size) max-width)))]
     (loop [lines [] from 0 pos 0 tokens tokens]
       (if-let [tok (first tokens)]
