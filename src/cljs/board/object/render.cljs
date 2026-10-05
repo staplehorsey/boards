@@ -769,10 +769,9 @@
 (defmethod render-object :frame [object {:keys [theme dark-mode?]}]
   ;; A frame's name is its :text; the canvas draws it as the frame label
   ;; (KXh), so the label element's text stays empty.
-  ;; TODO(port): plain frames filled with their color (ix).
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         plain? (contains? #{nil :plain} (frame/frame-type object))
-        color (get-in object [:data :style :color] (if plain? :light-gray :white))
+        color (get-in object [:data :style :color] :white)
         [border-tok border] (color-of theme :frame-border color)
         [label-tok label] (color-of theme :bg :silver)
         name (get-in object [:data :text])
@@ -785,10 +784,14 @@
                                 ""]]]]]]]
         images (filter :image-paths (get frame/frame-images (frame/frame-type object)))]
     (update object :data merge
-            {:gfx (if plain?
+            {:gfx (cond
+                    ;; Original: the :plain border ($Zc), filled (ix) or outlined.
+                    (and plain? (frame/filled? object))
+                    [:rect (merge (get-in object [:data :rect]) (fill-attrs theme :frame-bg color))]
+                    plain?
                     [:rect.border {:x x :y y :width width :height height :rx 3 :fill :none :stroke-width 2
                                    :data-stroke border-tok :stroke border}]
-                    [:g [:rect (frame-bg object theme color)]])
+                    :else [:g [:rect (frame-bg object theme color)]])
              :overlay-gfx (-> (into [:g] (map #(frame-image object % dark-mode?)) images)
                               (conj content (frame-border object theme color)))
              :text-anchor {:x x :y (- y 16)}

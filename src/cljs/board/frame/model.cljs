@@ -100,6 +100,13 @@
 ;; ---------------------------------------------------------------------------
 ;; Clipping children
 
+(defn filled?
+  "Whether a frame is drawn filled rather than outlined: its decoration,
+  filled by default (a section's is :outline). Original: ix with
+  deco-default (Cwb) for :frame."
+  [object]
+  (= :fill (get-in object [:data :style :deco] :fill)))
+
 (defn clip-rect
   "The rect a frame clips its children to: a device's screen; a plain frame's
   inside of its outline (or its filled rect) unless it doesn't clip.
@@ -108,7 +115,7 @@
   (if (contains? #{nil :plain} (frame-type object))
     (when (get-in object [:data :clip-content] true)
       (let [{:keys [x y width height] :as r} (get-in object [:data :rect])]
-        (if (= :fill (get-in object [:data :style :deco]))
+        (if (filled? object)
           r
           {:x (+ x 1) :y (+ y 1) :width (max 0 (- width 2)) :height (max 0 (- height 2))})))
     (content-rect object)))
