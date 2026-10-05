@@ -9,6 +9,7 @@
             [board.object.state.upd]
             [board.placeholder.state]
             [board.placeholder.views :as placeholder-views]
+            [board.connector.state.move-anchor :as move-anchor]
             [board.quickadd.state :as quickadd]
             [board.resize.state]
             [board.resize.views :as resize-views]
@@ -311,10 +312,10 @@
 (defmethod quickadd* :default [_ _] nil)
 
 (defn- connector-quickadd-button
-  "Original: eMg. A press and release adds a connected object (OLg).
-  TODO(port): the connected-object preview on hover (NLg), dragging out a
-  connector instead (aMg, past 5px), and the branch icons when the object
-  already has a connection that way."
+  "Original: eMg. A press and release adds a connected object (OLg); a drag
+  past 5px draws a connector out of that side (aMg).
+  TODO(port): the connected-object preview on hover (NLg) and the branch
+  icons when the object already has a connection that way."
   [object vk dir]
   [:g {:on-mouse-out (fn [] nil)}
    [overlay-button {:viewport-key vk
@@ -326,10 +327,21 @@
                     :on-mouse-down (fn [^js e]
                                      (.preventDefault e)
                                      (.stopPropagation e)
-                                     (letfn [(up [^js _e]
-                                               (.removeEventListener js/window "mouseup" up true)
-                                               (quickadd/add-in-direction! vk (quickadd/plan @flow/app-db vk object dir)))]
-                                       (.addEventListener js/window "mouseup" up true)))}]])
+                                     (let [start {:x (.-pageX e) :y (.-pageY e)}]
+                                       (letfn [(stop! []
+                                                 (.removeEventListener js/window "mouseup" up true)
+                                                 (.removeEventListener js/window "mousemove" move true))
+                                               (up [^js _e]
+                                                 (stop!)
+                                                 (quickadd/add-in-direction! vk (quickadd/plan @flow/app-db vk object dir)))
+                                               ;; Past 5px, a connector comes out instead (aMg).
+                                               (move [^js e]
+                                                 (let [p {:x (.-pageX e) :y (.-pageY e)}]
+                                                   (when (< 5 (js/Math.hypot (- (:x p) (:x start)) (- (:y p) (:y start))))
+                                                     (stop!)
+                                                     (move-anchor/drag-out! vk object dir p))))]
+                                         (.addEventListener js/window "mouseup" up true)
+                                         (.addEventListener js/window "mousemove" move true))))}]])
 
 (defn connector-quickadd
   "Quick-add arrows on each side of a shape, in the diagram mode.
