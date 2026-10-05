@@ -31,6 +31,13 @@
 
 (defmethod new-object-data :default [_ _] nil)
 
+(defmulti styled-new-object
+  "A placement tool's new object after its saved default style is applied:
+  some types let choices made since win over the saved style."
+  (fn [tool _db _object] (:type tool)))
+
+(defmethod styled-new-object :default [_ _ object] object)
+
 (defonce ^{:private true
            :doc "Template key -> the content of that tool's template. The original builds each
   tool's object once (the A3d/v2f templates) and places copies of it, so
@@ -128,7 +135,8 @@
   "Original: Y1d/VU."
   [db tool board-id]
   (when-let [data (new-object-data tool db)]
-    (default-style/with-default-style db {:item-id (random-uuid) :parent-id board-id :item-type :object :data data})))
+    (styled-new-object tool db (default-style/with-default-style
+                                 db {:item-id (random-uuid) :parent-id board-id :item-type :object :data data}))))
 
 (declare update-placeholder-pos)
 

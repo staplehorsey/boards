@@ -40,3 +40,15 @@
 (flow/reg-sub ::tool-dragging? (fn [dragging tool-key] (boolean (get dragging tool-key))) [::tools-dragging])
 (flow/reg-sub ::any-tool-dragging? (fn [dragging] (boolean (some val dragging))) [::tools-dragging])
 (flow/reg-event ::set-tool-dragging? (fn [db tool-key dragging?] (assoc-in db [::root :tools-dragging tool-key] dragging?)))
+
+(defmulti toolbar-item
+  "A tool's entry in the All tools menu: :title, :tags, :icon, :shortcut,
+  :on-click, :add-menu {:weight :parent?}, and for a parent's children
+  :category. Original: G1 (board.toolbar.state/toolbar-item)."
+  identity)
+(defmethod toolbar-item :default [_] nil)
+
+(defn tool-item
+  "Tool `k`'s pri-tool description with `item` merged in. Original: xR."
+  [k item]
+  (merge (tool/pri-tool k) item))

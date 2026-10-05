@@ -57,7 +57,9 @@
 (defmethod kb-pred :kb-pred/ipad [_ _] false)
 (defmethod kb-pred :kb-pred/input-active [_ _] (flow/<sub :board.input.state/input-active?))
 
-(defn- holds? [pred context]
+(defn holds?
+  "Whether a :when predicate holds for `context`. Original: s8d."
+  [pred context]
   (cond
     (nil? pred) true
     (fn? pred) (pred context)
@@ -97,7 +99,7 @@
             :let [f (invoker (or handler on-invoke-event))
                   run (fn [e _] (f (get mode->context mode) e))]]
       (case type
-        :keyboard (keyboard/bind! mode shortcut run)
+        :keyboard (keyboard/bind-mode! mode shortcut run)
         :window-event (keyboard/bind-window-event! mode shortcut run)))))
 
-(defn unbind-shortcuts! [modes] (doseq [m modes] (keyboard/unbind! m)))
+(defn unbind-shortcuts! [modes] (doseq [m modes] (keyboard/unbind-mode! m)))

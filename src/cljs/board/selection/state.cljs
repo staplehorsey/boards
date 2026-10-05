@@ -274,3 +274,24 @@
     (reduce #(upd/reorder-object %1 %2 direction) db ordered)))
 
 (flow/reg-event ::reorder-selected-objects reorder-selected-objects)
+
+;; Objects a menu points at (the filter selection menu's rows), shown as
+;; selected while hovered. Original: y0c, z0c, A0c.
+(flow/reg-sub ::hover-selected-object-ids :hover-selected-object-ids (fn [vk] [::root vk]))
+(flow/reg-event ::set-hover-selected-object-ids
+                (fn [db vk ids] (update-root db vk assoc :hover-selected-object-ids (set ids))))
+(flow/reg-event ::clear-hover-selected-object-ids
+                (fn [db vk] (update-root db vk dissoc :hover-selected-object-ids)))
+
+(flow/reg-sub ::selected-objects-with-children
+              ;; The selected objects and everything nested in them. Original: P_c.
+              (fn [{:keys [items ids]} _vk]
+                (let [children (group-by #(get-in % [:data :parent-object-id]) (remove :deleted (vals items)))]
+                  (loop [todo (vec ids) seen #{} out []]
+                    (if-let [id (peek todo)]
+                      (if (seen id)
+                        (recur (pop todo) seen out)
+                        (recur (into (pop todo) (map :item-id (children id))) (conj seen id)
+                               (cond-> out (get items id) (conj (get items id)))))
+                      out))))
+              (fn [{:keys [file-id] :as vk}] {:items [:items.state/parent-children file-id] :ids [::selected-object-ids vk]}))

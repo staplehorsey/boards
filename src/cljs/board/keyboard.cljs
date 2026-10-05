@@ -4,6 +4,8 @@
   and the board keyboard predicates. Original: the xV methods at main.js:490986
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
+            [clojure.string :as str]
+            [board.wireframe.icon.state]
             [board.connector.state]
             [board.connector.state.add]
             [board.connector.state.move-anchor]
@@ -473,12 +475,22 @@
 
 ;; Original: the :kb-mode/wireframe-tool shortcuts (main.js:507254).
 ;; TODO(port): the element tool (e), dividers (d, l), wireframe rectangles,
-;; ellipses, buttons, inputs, annotations, images and avatars (r o b p a g v)
-;; and the icon tool (x).
+;; ellipses, buttons, inputs, annotations, images and avatars (r o b p a g v).
 (defmethod keyboard/mode-shortcuts :kb-mode/wireframe-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
-   [{:shortcut "f" :title "New frame" :handler [:board.wireframe.frame.state/select-frame-tool :shortcut "f"]}]})
+   [{:shortcut "f" :title "New frame" :handler [:board.wireframe.frame.state/select-frame-tool :shortcut "f"]}
+    {:shortcut "x" :title "Icon tool" :handler [:board.wireframe.icon.state/select-icon-tool :shortcut "x"]}]})
+
+;; While the All tools menu is open, each item's one-key shortcut picks it.
+;; Original: the :kb-mode/add-menu shortcuts (main.js:491398).
+(defmethod keyboard/mode-shortcuts :kb-mode/add-menu [_ _context]
+  {:props {:when :kb-pred/readwrite}
+   :shortcuts
+   (vec (for [{:keys [shortcut on-click disabled? parent?]} (board.toolbar.add-menu.s/items)
+              :when (and on-click (not disabled?) (not parent?) (= 1 (count shortcut)))]
+          {:shortcut (str/lower-case (first shortcut))
+           :handler (fn [& _] (on-click) true)}))})
 
 ;; The frame picker's numbers. Original: the :kb-mode/wireframe-frame
 ;; shortcuts (main.js:506936).

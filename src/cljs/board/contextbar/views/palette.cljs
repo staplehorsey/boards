@@ -3,7 +3,10 @@
   the controls they share: text size, formatting, block type, link, mention,
   color, author and the duplicate/comment/more buttons.
   Original: options* (f7, main.js:489258) and the components around it."
-  (:require [clojure.set :as set]
+  (:require [app.contextbar.views :as contextbar-views]
+            [board.canvas.views.contextmenu]
+            [board.contextbar.views.filter-selection]
+            [clojure.set :as set]
             [board.connector.state]
             [board.contextbar.state]
             [clojure.string :as str]
@@ -21,6 +24,7 @@
             [board.object.render :as render]
             [board.selection.state]
             [board.toolbar.mode.state]
+            [board.viewport.main.state]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.selection.views.multiselect :as multiselect]
@@ -39,7 +43,11 @@
             [items.state]
             [red.color]
             [red.react :as react]
+            [common.elevated :refer [elevated]]
+            [icon.state]
+            [icon.views :as icon-views]
             [reagent.core :as r]
+            [red.keyboard.views :as kb]
             [theme.model]
             [theme.state]
             [uni.core :refer [css cx]]
@@ -163,20 +171,30 @@
                       (count seen)))))
               (fn [_ vk] [:items.state/parent-children (:file-id vk)]))
 
-;; TODO(port): the filter menu (:board.contextbar.views.filter-selection/filter-selection).
+(defn- filter-selection-menu
+  "The count button and its menu. Original: w4f."
+  [ids vk n]
+  (r/with-let [open? (r/atom false)]
+    [contextbar-views/option-menu
+     {:menu :board.contextbar.views.filter-selection/filter-selection
+      :props {:viewport-key vk}
+      :menu-style {:padding 0}
+      :popup-visible?- open?
+      :option-button-props {:icon nil :with-subopts? true :raw-contents? true}
+      :option-button-content
+      [[common.tooltip/tooltip (when-not @open? {:tooltip "Filter selection" :alignment :top :distance 15})
+        [:div {:class "us-029cf73e us-095ad1d2 us-18c54492 us-44a0e978"}
+         [icon {:icon :filter-2-20 :class (cx (css :color (v :fg-base-elevated)) (css :margin-left "-2px")) :width 20 :height 20}]
+         [:div {:class "us-1c68eee1 us-845d93e7 us-3cab86ec us-6615aacd us-bf33847e us-2f32db7d"} n]]]]}]))
+
 (defn filter-selection
   "The selected-object count, opening a menu that narrows the selection by
-  type. Original: P3 / w4f."
+  type, shape or color. Original: P3."
   [ids vk]
   (let [n (<sub ::selected-object-with-children-count ids vk)]
     (when (< 1 n)
       [:<>
-       [:div {:class "us-4bff2973 us-095ad1d2" :aria-label "overflow"}
-        [button {:with-subopts? true :raw-contents? true :force-tooltip? true}
-         [common.tooltip/tooltip {:tooltip "Filter selection" :alignment :top :distance 15}
-          [:div {:class "us-029cf73e us-095ad1d2 us-18c54492 us-44a0e978"}
-           [icon {:icon :filter-2-20 :class (cx (css :color (v :fg-base-elevated)) (css :margin-left "-2px")) :width 20 :height 20}]
-           [:div {:class "us-1c68eee1 us-845d93e7 us-3cab86ec us-6615aacd us-bf33847e us-2f32db7d"} n]]]]]
+       [filter-selection-menu ids vk n]
        [wide-divider]])))
 
 (def ^:private text-size-icons
@@ -378,10 +396,9 @@
             :shortcut [c/mod-key c/alt-key "M"]}]])
 
 (defn- overflow-menu
-  "Original: aJg / Jff."
-  [_vk]
-  [:div {:class "us-4bff2973 us-095ad1d2" :aria-label "overflow"}
-   [button {:icon :ellipsis-1-20 :force-tooltip? true}]])
+  "The More button, opening the board's context menu. Original: aJg."
+  [vk]
+  [contextbar-views/option-menu {:menu :board.canvas.views.contextmenu/board :props {:viewport-key vk}}])
 
 (defn- duplicate-button
   "Original: $Fg."
@@ -767,12 +784,83 @@
             :class (cx (css :overflow :hidden) (css :color (v :fg-base-elevated)))}
     [sparkles]]])
 
-;; TODO(port): the icon picker (EJg) and adding icons to shapes.
+;; ---------------------------------------------------------------------------
+;; Icons
+
+(def ^:private icon-picker-appearance
+  "The context bar icon picker's look on boards. Original: CJg (over tbn)."
+  {:icon-vert-spacing 2
+   :deco-selection-class (css :margin-block "8px" :margin-right "8px")
+   :icon-size 28
+   :icon-horiz-spacing 2
+   :set-class (css :padding-block "2px" :padding-inline "4px" :line-height "20px")
+   :popup-height 286
+   :selected-set-x-class (css :left "-1px" :top "-1px")
+   :cols 5
+   :search-field-class (cx "us-e5736bec" (css :font-size "14px" :padding "12px" :height "40px" :line-height "18px"))
+   :sets-class (cx "us-e5736bec" (css :padding-block "6px" :padding-inline "2px"))
+   :icon-padding 4
+   :focused-icon-class (css :box-shadow "inset 0 0 0 2px var(--border-focus-elevated)")
+   :selected-set-class (cx (cx "us-e5736bec" (css :line-height "20px" :padding-block "2px" :padding-inline "4px"
+                                                  :margin-top "8px" :margin-inline "8px"))
+                           (css :background-color (v :bg-accent-purple)))
+   :focused-set-class (css :background-color (v :bg-accent-purple) :color (v :fg-on-color))
+   :focused-icon-color "currentColor"})
+
+(def ^:private icon-popup-id "Original: tJg." (str (gensym "icon-popup")))
+
+(defn- icon-popup
+  "Original: uJg."
+  [{:keys [class style appearance] :as props}]
+  (let [appearance (assoc appearance :inner-radius 9)]
+    [c/popover {:size :medium :id icon-popup-id
+                :class (cx (css :position :absolute :padding 0) class)
+                :style (merge {:height (or (:popup-height appearance) 286)} style)}
+     ;; (The original's menu box is elevated.)
+     [elevated {} [icon-views/picker (assoc props :appearance appearance)]]]))
+
+(defn- add-icon-button*
+  "Original: EJg (and vJg, its shift-x key)."
+  [{:keys [selected-icon-names default-search default-search-ignore deco show-deco? no-shortcut? on-show]}
+   open?]
+  (let [bottom-placement? (< (:y (c/bar-pos)) 300)
+        open! (fn [e]
+                (let [word (some-> default-search (str/split #" ") first str/lower-case not-empty)
+                      word (when-not (contains? (set default-search-ignore) word) word)]
+                  (flow/dispatch-sync :icon.state/reset-tool :icon-picker/contextbar
+                                      :selected-icon-names selected-icon-names :deco deco
+                                      :max-recent-icons 6 :default-search word))
+                (c/show-popup! e open? icon-popup-id :on-show on-show))]
+    [:div {:class "us-4bff2973"}
+     (when-not no-shortcut?
+       [kb/bindings {"shift-x" (fn [] (when-not (flow/sub @flow/app-db :board.input.state/input-active?)
+                                        (open! (js/Event. "click"))
+                                        true))}])
+     [button {:on-click open! :icon :icons-20 :data-wc "add-icon-option" :with-subopts? true
+              :shortcut (when-not (or no-shortcut? @open?) [c/shift-key "X"])
+              :tooltip (when-not @open? (if (seq selected-icon-names) "Change icon" "Add icon"))}]
+     (when @open?
+       [icon-popup {:instance-id :icon-picker/contextbar
+                    :class (cx (css :left "-22px") (if bottom-placement? (css :top "43px") (css :bottom "43px")))
+                    :appearance (assoc icon-picker-appearance :icon-deco? show-deco?)
+                    :on-cancel #(reset! open? false)}])]))
+
 (defn add-icon-button
-  "Original: S0g / EJg."
-  [_ids]
-  [:div {:class "us-4bff2973"}
-   [button {:icon :icons-20 :tooltip "Add icon" :with-subopts? true :data-wc "add-icon-option"}]])
+  "Adds an icon to the selected objects. Original: S0g (EJg).
+  TODO(port): picking an icon (zKg: :data :icon-name, the icon's deco and
+  the search, then :icon.state/add-recent-icon) and the footer with the
+  icon placement and Remove (U0g); without the icon index there's nothing
+  to pick locally."
+  [ids & {:keys [show-deco? use-icon-deco-key? default-search default-search-ignore] :or {show-deco? true}}]
+  (r/with-let [open? (r/atom false)]
+    (let [vk (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key)
+          objects (<sub ::objects ids vk)
+          deco-of (if use-icon-deco-key? #(get-in % [:data :style :icon-deco]) #(get-in % [:data :style :deco]))
+          deco (if show-deco? (single-value (map deco-of objects)) :fill)]
+      [:f> add-icon-button* {:selected-icon-names (remove nil? (map #(get-in % [:data :icon-name]) objects))
+                             :default-search default-search :default-search-ignore default-search-ignore
+                             :deco deco :show-deco? show-deco?}
+       open?])))
 
 (defn rotate-button
   "A quarter turn (board.object.state.rotate). Original: bGg."
@@ -1003,7 +1091,9 @@
      (when branch-ids [:<> [mindmap-branch-controls branch-ids vk] [divider]
                        [color-picker branch-ids vk {:colors board.simple-note.state/colors
                                                     :value-fn #(mindmap-style % :color)}] [divider]])
-     [add-icon-button ids]
+     ;; Original: V0g. TODO(port): the node's text as the default search
+     ;; (:board.mindmap.state.contextbar/default-icon-search-text).
+     [add-icon-button ids :use-icon-deco-key? true]
      (when (seq objects) [:<> [divider] [collapse-button vk objects]])
      (when id [:<> [wide-divider] [generate-ideas-button ids]])
      [more-buttons ids vk]]))

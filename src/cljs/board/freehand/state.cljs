@@ -6,13 +6,15 @@
   tool; the toolbar picks between them and sets the stroke's color and deco.
   TODO(port): the eraser and lasso themselves, shape detection, the stroke
   preview while drawing, pressure."
-  (:require [app.transit :as transit]
+  (:require [account.userevent.state :as userevent]
+            [app.transit :as transit]
             [board.freehand.model :as model]
             [board.object.state.default-style :as default-style]
             [board.object.state.upd :as upd]
             [board.simple-note.state]
             [board.tool.state :as tool]
             [board.tool.views :as tool-views]
+            [board.toolbar.mode.state]
             [board.undo.state :as undo]
             [board.viewport.state :as viewport]
             [theme.model.token :as token]
@@ -44,13 +46,16 @@
 
 (defn select-freehand-tool
   "Selects the freehand tool with `kind` (else the last pen or marker) as
-  its secondary tool. Original: a6.
-  TODO(port): the :toolbar-item-select usage event (AC)."
-  [db & [kind _opts]]
+  its secondary tool. Original: a6."
+  [db & [kind {:keys [shortcut]}]]
   (let [kind (or kind (flow/sub db ::default-freehand-tool))]
     (cond-> (-> (tool/select-pri-tool db :freehand)
                 (tool/select-sec-tool {:type kind :cursor (cursors kind)
-                                       :no-object-select? (not= kind :freehand/lasso)}))
+                                       :no-object-select? (not= kind :freehand/lasso)})
+                (userevent/track :toolbar-item-select
+                                 {:name "freehand" :sub-name (name kind)
+                                  :context (flow/sub db :board.toolbar.mode.state/toolbar-mode)
+                                  :shortcut shortcut}))
       (drawing-tools kind) (assoc-in [::root :default-tool] kind))))
 
 (flow/reg-event ::select-freehand-tool select-freehand-tool)

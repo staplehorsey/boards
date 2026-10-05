@@ -35,14 +35,16 @@
 (defn toggle-on-click
   "Opens `open?` on a click; the next click anywhere closes it (a click on
   the toggle itself goes no further, so it doesn't reopen), and with
-  :hide-on-escape? so does Escape. Original: $W.iQ ($W.hQ)."
-  [^js e open? & {:keys [hide-on-escape?]}]
+  :hide-on-escape? so does Escape. :on-show and :on-hide run as it opens and
+  closes. Original: $W.iQ ($W.hQ)."
+  [^js e open? & {:keys [hide-on-escape? on-show on-hide]}]
   (.stopPropagation e)
   (when-not @open?
     (let [toggle (.-currentTarget e)
           listeners (atom nil)
           done (fn []
                  (reset! open? false)
+                 (when on-hide (on-hide))
                  (doseq [[type f] @listeners] (js/document.removeEventListener type f true)))
           on-click (fn [^js ev]
                      (when (and toggle (.contains toggle (.-target ev))) (.stopPropagation ev))
@@ -50,6 +52,7 @@
           on-key (fn [^js ev]
                    (when (= "Escape" (.-key ev)) (.stopPropagation ev) (done)))]
       (reset! open? true)
+      (when on-show (on-show))
       (reset! listeners (cond-> [["click" on-click]] hide-on-escape? (conj ["keydown" on-key])))
       (js/setTimeout #(doseq [[type f] @listeners] (js/document.addEventListener type f true))))))
 

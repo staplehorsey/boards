@@ -13,7 +13,7 @@
                 (boolean (and (readwrite? item) (not mini?) (not (get-in item [:data :removed])))))
               (fn [item-id] {:item [:items.state/item item-id] :mini? [:red.content-size/mini?]}))
 
-;; TODO(port): :comment? comes from the item's sharing (Rhc, main.js:206863).
+;; :comment? is the item's comment-only access (Rhc). Original: cRa.
 (flow/reg-sub ::can-comment?
               (fn [{:keys [readwrite? comment?]}] (or readwrite? comment?))
               (fn [item-id] {:readwrite? [::readwrite? item-id] :comment? [::comment? item-id]}))
@@ -38,8 +38,22 @@
                              :can-write? [::can-write-content? item-id]
                              :parent [:items.state/item [:items.state/item-parent-id item-id]]}))
 
-;; TODO(port): :can-change-icon? depends on the item type (Phc, main.js:206857).
-(flow/reg-sub ::can-edit-icon? identity (fn [item-id] [::can-rename? item-id]))
+(defn can-change-icon?
+  "Whether an item's type has an icon to change. Original: items.icon.model/
+  can-change-icon? (iom) with file.model's :can-change-icon? info (Oqm): every
+  file type but the workspace default theme; folders and tabbed folders except
+  the template library; sections of a team."
+  [item]
+  (case (:item-type item)
+    :file (not= :defaults (get-in item [:data :file-type]))
+    (:folder :multipage) (not= :library (get-in item [:data :folder-type]))
+    :section (some? (get-in item [:data :team-id]))
+    false))
+
+(flow/reg-sub ::can-edit-icon?
+              ;; Original: Phc.
+              (fn [{:keys [item can-rename?]}] (and (can-change-icon? item) can-rename?))
+              (fn [item-id] {:item [:items.state/item item-id] :can-rename? [::can-rename? item-id]}))
 
 (flow/reg-sub ::can-move-from? readwrite? (fn [item-id] [:items.state/item item-id]))
 

@@ -21,10 +21,21 @@
 (flow/reg-sub ::placeholder-object (fn [root _] (:placeholder-object root)) [::root])
 (flow/reg-sub ::placeholder-visible? (fn [root _] (boolean (:placeholder-visible? root))) [::root])
 (flow/reg-sub ::placeholder-dragging? (fn [root _] (boolean (:placeholder-dragging? root))) [::root])
+(flow/reg-sub ::placeholder-viewport-key
+              ;; The focused pane's viewport shows the placeholder. Original: N2c.
+              identity [:board.viewport.state/focused-pane-viewport-key])
+(flow/reg-sub ::placeholder-viewport-key?
+              ;; Original: O2c.
+              (fn [placeholder-vk vk] (when-let [id (:viewport-id vk)] (= id (:viewport-id placeholder-vk))))
+              [::placeholder-viewport-key])
+(flow/reg-sub ::placeholder-visible-in?
+              ;; Original: S2c.
+              (fn [{:keys [here? visible?]} _vk] (and here? visible?))
+              (fn [vk] {:here? [::placeholder-viewport-key? vk] :visible? [::placeholder-visible?]}))
 (flow/reg-sub ::visible-placeholder-object-in
-              ;; TODO(port): which viewport shows it (S2c); there's one per board here.
+              ;; Original: V2c.
               (fn [{:keys [object visible?]} _vk] (when visible? object))
-              (fn [_vk] {:object [::placeholder-object] :visible? [::placeholder-visible?]}))
+              (fn [vk] {:object [::placeholder-object] :visible? [::placeholder-visible-in? vk]}))
 (flow/reg-sub ::placeholder-object-id? (fn [o id] (= id (:item-id o))) [::placeholder-object])
 
 (defn placeholder-object [db] (get-in db [::root :placeholder-object]))
