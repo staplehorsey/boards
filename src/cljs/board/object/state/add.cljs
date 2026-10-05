@@ -3,7 +3,9 @@
   (add-object, VJ)."
   (:require [account.state.user]
             [app.transit :as transit]
+            [board.group.object.state]
             [board.group.state :as group]
+            [board.viewport.state]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [geom.rect :as rect]
@@ -27,7 +29,11 @@
   "Puts each of objects `ids` of board `board-id` in the object it lies in.
   Original: hHc (board.object.state.upd/sync-parent)."
   [db board-id ids]
-  (reduce upd/update-object db (group/reparented (get-in db [:items board-id :woc :items]) ids)))
+  (let [vk (flow/sub db :board.viewport.state/focused-pane-viewport-key)
+        active (when vk (flow/sub db :board.group.object.state/active-group-id vk))]
+    (reduce upd/update-object db
+            (apply group/reparented (get-in db [:items board-id :woc :items]) ids
+                   (when active [:active-group-id active])))))
 
 (defn- geom-intersects? [a b]
   (and (rect/rect? a) (rect/rect? b) (rect/intersects? a b)))
