@@ -1,0 +1,382 @@
+(ns board.views.cmd
+  "A board's commands in the command menu, registered while the board is open:
+  modes and tools, shapes, wireframe components and frames, object
+  arrangement, editing and view. Original: the groups of S7h — h7h, p7h, C7h,
+  g6h, R7h (main.js:344673-345113) — with their command maps."
+  (:require [board.clipboard.state]
+            [board.flowchart.tools.state :as shape-tools]
+            [board.group.object.state]
+            [board.group.state.upd]
+            [board.grid.state]
+            [board.history.state]
+            [board.icon.state]
+            [board.link.state]
+            [board.mindmap.state]
+            [board.multiplayer.state]
+            [board.object.state.align]
+            [board.object.state.lock :as lock]
+            [board.plan.stack.state]
+            [board.plan.task.state]
+            [board.selection.state]
+            [board.simple-note.state]
+            [board.state.access]
+            [board.template.state]
+            [board.text.object.state]
+            [board.toolbar.mode.state]
+            [board.toolbar.views.shared]
+            [board.undo.checkpoint.state]
+            [board.undo.state]
+            [board.viewport.state]
+            [board.wireframe.element.state]
+            [board.wireframe.frame.state]
+            [board.freehand.state]
+            [board.connector.state]
+            [clojure.string]
+            [board.frame.section.state]
+            [app.snackbar.state]
+            [command.registry :as registry]
+            [common.clipboard.state]
+            [items.model]
+            [items.state.access]
+            [items.state.ops]
+            [items.url]
+            [red.clipboard :as clipboard]
+            [task.features]
+            [uni.flow :as flow :refer [<sub]]))
+
+(defn- commands [cmds] (into [:<>] (for [c cmds :when c] ^{:key (:id c)} [registry/command c])))
+
+;; ---------------------------------------------------------------------------
+;; Modes and tools (h7h)
+
+(def ^:private mode-titles {:flowchart "Diagram" :wireframe "Wireframe" :tasks "Card" :notes "Note"})
+
+(defn- mode-command
+  "Original: C1h."
+  [{:keys [id mode-key icon shortcut hidden?]}]
+  {:id id :title (str (mode-titles mode-key) " mode") :category :tools :icon icon :shortcut shortcut
+   :when :kb-pred/readwrite :hidden? hidden?
+   :on-invoke-event [:board.toolbar.mode.state/switch-mode mode-key {:shortcut shortcut}]})
+
+(defn- card-mode-command
+  "Original: E1h."
+  [mode]
+  (mode-command {:id :board-card-mode :mode-key (or mode :tasks) :icon :obj-card-outline-20 :shortcut "shift-c"
+                 :hidden? (nil? mode)}))
+
+(def ^:private tool-commands
+  "Original: J6h … $6h."
+  {:select {:id :tool-select :title "Select" :category :tools :icon :cursor-20 :shortcut "esc"
+            :on-invoke-event [:board.toolbar.views.shared/select-selection-tool]}
+   :pan {:id :tool-pan :title "Pan" :category :tools :icon :hand-20 :shortcut "space"
+         :on-invoke-event [:board.toolbar.views.shared/select-pan-tool]}
+   :text {:id :tool-text :title "Text" :icon :obj-text-20 :category :tools :shortcut "T" :when :kb-pred/readwrite
+          :on-invoke-event [:board.text.object.state/select-text-tool]}
+   :sticky-note {:id :tool-sticky-note :title "Sticky note" :icon :obj-sticky-20 :category :tools :shortcut "N"
+                 :when :kb-pred/readwrite :on-invoke-event [:board.simple-note.state/select-simple-note-tool]}
+   :connector {:id :tool-connector :title "Connector" :icon :connector-elbow-20 :category :tools :shortcut "C"
+               :when :kb-pred/readwrite :on-invoke-event [:board.connector.state/select-connector-tool]}
+   :freehand {:id :tool-freehand :title "Freehand drawing" :icon :pen-outline-20 :category :tools :shortcut "H"
+              :when :kb-pred/readwrite :on-invoke-event [:board.freehand.state/select-freehand-tool]}
+   :icon {:id :tool-icon :title "Icon" :icon :icons-20 :category :tools :shortcut "X" :when :kb-pred/readwrite
+          :on-invoke-event [:board.icon.state/select-icon-tool]}
+   :stack {:id :tool-stack :title "Stack" :icon :obj-stack-20 :category :tools :shortcut "S" :when :kb-pred/readwrite
+           :on-invoke-event [:board.plan.stack.state/select-stack-tool]}
+   :mindmap {:id :tool-mindmap :title "Mind map" :icon :obj-mind-map-horz-curvy-20 :category :tools :shortcut "M"
+             :when :kb-pred/readwrite :on-invoke-event [:board.mindmap.state/select-mindmap-tool]}
+   :link {:id :tool-link :title "Link" :icon :link-20 :category :tools :shortcut "k" :when :kb-pred/readwrite
+          :on-invoke-event [:board.link.state/show-add-link]}
+   :section {:id :tool-section :title "Section" :icon :section-20 :category :tools :shortcut "." :when :kb-pred/readwrite
+             :on-invoke-event [:board.frame.section.state/select-section-tool]}
+   :task {:id :tool-task :title "Task" :icon :obj-card-outline-20 :category :tools :when :kb-pred/readwrite
+          :on-invoke-event [:board.plan.task.state/select-task-tool]}
+   :template {:id :tool-template :title "Template" :icon :template-20 :category :tools :shortcut "defmod-alt-T"
+              :when :kb-pred/readwrite :on-invoke-event [:board.template.state/open-template-dialog]}})
+
+(defn- upload!
+  "Opens the board's hidden file input. Original: vRg (uRg)."
+  [{:keys [file-id]} kind]
+  (some-> (js/document.getElementById (str "upload-" (name kind) "-" (items.model/short-id file-id))) .click))
+
+(defn- upload-commands
+  "Original: T6h, lTh, oTh."
+  [vk]
+  [{:id :tool-image :title "Upload image" :icon :image-outline-20 :category :tools :shortcut "I" :when :kb-pred/readwrite
+    :on-invoke-fn #(upload! vk :image)}
+   {:id :tool-attachment :title "Upload file" :icon :paperclip-20 :category :tools :when :kb-pred/readwrite
+    :on-invoke-fn #(upload! vk :file)}
+   {:id :tool-video :title "Upload video" :icon :obj-video-20 :category :tools :when :kb-pred/readwrite
+    :on-invoke-fn #(upload! vk :file)}])
+
+(defn- shape-commands
+  "Original: I0h (G0h over H0h)."
+  []
+  (for [[t {:keys [tooltip shortcut icon add-menu?]}] shape-tools/shape-tools
+        :when (not (false? add-menu?))]
+    {:id (keyword (str "shape-" (name t))) :title tooltip :icon icon :category :shapes :shortcut (first shortcut)
+     :when :kb-pred/readwrite :on-invoke-event [:board.flowchart.tools.state/select-shape-tool t :visible? true]}))
+
+(def ^:private elements
+  "The wireframe components in picker order, without those left out of the add
+  menu: [type name icon shortcut aliases]. Original: CXm with $Se."
+  [[:rect "Rectangle" :obj-rectangle-fill-20 "R"]
+   [:button "Button" :obj-button-fill-20 "B"]
+   [:link "Link" :link-text-two-tone-20]
+   [:image "Image" :image-outline-20 "G"]
+   [:input "Text input" :obj-text-input-short-20 "P"]
+   [:avatar "Avatar" :avatar-outline-20 "V"]
+   [:ellipse "Circle" :obj-circle-outline-20 "O"]
+   [:checkbox "Checkbox" :check-square-outline-20]
+   [:radio-button "Radio button" :obj-radio-button-20]
+   [:dropdown "Dropdown" :obj-dropdown-outline-20]
+   [:h-tabs "Tabs" :obj-tabs-horz-20]
+   [:h-mobile-tabs "Tabs, mobile" :obj-tabs-mobile-20]
+   [:v-tabs "Tabs, vertical" :obj-tabs-vert-20]
+   [:textarea "Textarea" :obj-text-input-long-20]
+   [:lorem-ipsum "Text, lorem" :obj-text-lorem-20]
+   [:block-font "Text, block" :obj-text-block-20]
+   [:slider "Slider" :obj-slider-20]
+   [:progress-bar "Progress bar" :obj-progress-bar-20]
+   [:overlay "Overlay" :obj-overlay-20]
+   [:toggle "Switch" :obj-toggle-20 nil ["Toggle"]]
+   [:tooltip "Tooltip" :obj-tooltip-20]
+   [:stars "Stars" :obj-stars-20]
+   [:video "Video" :obj-video-20]
+   [:map "Map" :obj-map-20]
+   [:tag "Tag" :obj-tag-20]])
+
+(defn- element-commands
+  "Original: I2h (G2h)."
+  []
+  (for [[t title icon shortcut aliases] elements]
+    (cond-> {:id (keyword (str "element-" (name t))) :title title :icon icon :category :elements :shortcut shortcut
+             :when :kb-pred/readwrite :on-invoke-event [:board.wireframe.element.state/select-element t :visible? true]}
+      aliases (assoc :aliases aliases))))
+
+(def ^:private frames
+  "Original: $Zm with Wzf."
+  [[:plain "Plain" :obj-square-outline-20]
+   [:desktop "Window" :frame-browser-20]
+   [:iphone-14 "iPhone" :device-apple-iphone-island-20]
+   [:android "Android" :device-android-phone-20]
+   [:ipad "Tablet" :device-apple-ipad-20]
+   [:apple-watch "Watch" :device-apple-watch-20]])
+
+(defn- frame-commands
+  "Original: J2h over a7h."
+  []
+  (for [[k title icon] frames]
+    {:id (keyword (str "frame-" (name k))) :title title :icon icon :category :frames :when :kb-pred/readwrite
+     :on-invoke-event [:board.wireframe.frame.state/select-frame-tool :frame k]}))
+
+(defn- object-commands
+  "Original: the object part of h7h (VRg … uSg, M0h)."
+  [vk]
+  (let [objects (<sub :board.selection.state/selected-objects vk)
+        ids (map :item-id objects)
+        n (count objects)
+        none? (empty? ids)
+        group-ids (map :item-id (filter #(= :group (get-in % [:data :object-type])) objects))
+        can-group? (<sub :board.group.state.upd/can-group-selected? vk)
+        active-group (<sub :board.group.object.state/active-group-id vk)
+        lockable? (some lock/lockable? objects)
+        all-locked? (and (seq objects) (every? #(get-in % [:data :locked]) objects))
+        fewer-than-2? (< n 2)
+        fewer-than-3? (< n 3)
+        reorder (fn [id title icon shortcut direction]
+                  {:id id :title title :icon icon :category :object :shortcut shortcut :disabled? none?
+                   :when :kb-pred/readwrite
+                   :on-invoke-event [:board.selection.state/reorder-selected-objects vk direction]})
+        align (fn [id title icon shortcut how disabled?]
+                (cond-> {:id id :title title :icon icon :category :object :disabled? disabled? :when :kb-pred/readwrite
+                         :on-invoke-event [:board.object.state.align/align-selected-objects vk how]}
+                  shortcut (assoc :shortcut shortcut)))]
+    [(reorder :object-bring-forward "Bring forward" :bring-forward-20 "defmod-]" :up)
+     (reorder :object-bring-to-front "Bring to front" :bring-to-front-two-tone-20 "]" :top)
+     (reorder :object-send-backward "Send backward" :send-backward-two-tone-20 "defmod-[" :down)
+     (reorder :object-send-to-back "Send to back" :send-to-back-two-tone-20 "[" :bottom)
+     ;; TODO(port): laying out vertically and horizontally (M0h,
+     ;; :board.layout.state/layout-objects), once ported.
+     (align :object-align-left "Align left" :obj-align-left-20 "alt-a" :align-left fewer-than-2?)
+     (align :object-center-horizontally "Center horizontally" :obj-align-center-20 "alt-h" :align-center fewer-than-2?)
+     (align :object-align-right "Align right" :obj-align-right-20 "alt-d" :align-right fewer-than-2?)
+     (align :object-align-top "Align top" :obj-align-top-20 "alt-w" :align-v-top fewer-than-2?)
+     (align :object-center-vertically "Center vertically" :obj-align-vertical-center-20 "alt-v" :align-v-center fewer-than-2?)
+     (align :object-align-bottom "Align bottom" :obj-align-bottom-20 "alt-s" :align-v-bottom fewer-than-2?)
+     (align :object-distribute-horizontally "Distribute horizontally" :obj-distribute-horz-20 nil :distribute-horiz
+            fewer-than-3?)
+     (align :object-distribute-vertically "Distribute vertically" :obj-distribute-vert-20 nil :distribute-vert
+            fewer-than-3?)
+     {:id :object-group :title "Group" :icon :obj-group-20 :category :object :shortcut "defmod-g"
+      :disabled? (not can-group?) :when :kb-pred/readwrite
+      :on-invoke-event [:board.group.state.upd/group-selected-objects vk]}
+     {:id :object-ungroup :title "Ungroup" :icon :obj-ungroup-20 :category :object :shortcut "shift-defmod-g"
+      :disabled? (empty? group-ids) :when :kb-pred/readwrite
+      :on-invoke-event [:board.group.state.upd/ungroup-groups vk group-ids]}
+     {:id :object-enter-group :title "Enter group" :icon :obj-group-20 :category :object :shortcut "Enter"
+      :disabled? (empty? group-ids)
+      :on-invoke-fn (when (seq group-ids)
+                      (fn []
+                        (flow/dispatch :board.selection.state/unselect-objects vk)
+                        (flow/dispatch :board.group.object.state/set-active-group-id vk (first group-ids))))}
+     {:id :object-exit-group :title "Exit group" :icon :action-bar-exit-group-20 :category :object :shortcut "esc"
+      :disabled? (nil? active-group) :on-invoke-event [:board.selection.state/select-active-group vk]}
+     {:id :object-toggle-lock :title (if all-locked? "Unlock" "Lock")
+      :icon (if all-locked? :lock-unlocked-20 :lock-outline-20) :category :object :shortcut "shift-l"
+      :disabled? (not lockable?) :when :kb-pred/readwrite
+      :on-invoke-event [:board.object.state.lock/lock-unlock-selected-objects vk]}]))
+
+(defn- tool-and-object-commands
+  "Original: h7h."
+  [{:keys [file-id] :as vk}]
+  (let [tasks? (<sub :task.features/tasks-in-boards? file-id)
+        notes? (<sub :task.features/notes-in-boards?)
+        t tool-commands]
+    (commands
+     (concat
+      [(mode-command {:id :board-diagram-mode :mode-key :flowchart :icon :mode-diagram-20 :shortcut "q"})
+       (mode-command {:id :board-wireframe-mode :mode-key :wireframe :icon :mode-wireframe-20 :shortcut "w"})
+       (card-mode-command (cond tasks? :tasks notes? :notes))
+       (:select t) (:pan t) (:text t) (:sticky-note t) (:connector t) (:freehand t) (:icon t)
+       (assoc (:stack t) :hidden? (not (or tasks? notes?)))
+       (:mindmap t) (:link t)]
+      (take 1 (upload-commands vk))
+      [(:section t)
+       (assoc (:task t) :hidden? (not tasks?))
+       ;; TODO(port): the timer (W6h), voting (X6h) and table (Y6h) tools, and
+       ;; the sequence diagram (Z6h, a workspace feature), once ported.
+       (:template t)]
+      (rest (upload-commands vk))
+      (shape-commands)
+      (element-commands)
+      (frame-commands)
+      (object-commands vk)))))
+
+;; ---------------------------------------------------------------------------
+;; Edit (p7h)
+
+(defn- edit-commands
+  "Original: p7h (h0h … F0h, V5i).
+  TODO(port): copy as PNG/SVG (BGg, k0h, DGg) and as Mermaid (w9e)."
+  [vk]
+  (let [undoable? (<sub :board.undo.checkpoint.state/undoable-changes?)
+        redoable? (<sub :board.undo.checkpoint.state/redoable-changes?)
+        selection? (boolean (not-empty (<sub :board.selection.state/selected-object-ids vk)))
+        n (<sub :board.selection.state/selected-object-count vk)
+        can-read? (clipboard/can-read?)
+        ctx {:type :board :viewport-key vk}
+        paste-as (<sub :common.clipboard.state/paste-as-options ctx)]
+    [:<>
+     (commands
+      [{:id :board-edit-undo :title "Undo" :category :edit :icon :undo-20 :shortcut "defmod-z" :disabled? (not undoable?)
+        :when :kb-pred/readwrite :on-invoke-event [:board.undo.state/undo]}
+       {:id :board-edit-redo :title "Redo" :category :edit :icon :redo-20 :shortcut "shift-defmod-z"
+        :disabled? (not redoable?) :when :kb-pred/readwrite :on-invoke-event [:board.undo.state/redo]}
+       {:id :board-edit-copy :title "Copy" :category :edit :icon :copy-20 :shortcut "defmod-c" :disabled? (not selection?)
+        :on-invoke-fn #(js/document.execCommand "copy")}
+       {:id :board-edit-copy-as-png :title "Copy as PNG" :category :edit :icon :copy-as-image-20
+        :shortcut "defmod-shift-c" :disabled? (not selection?) :on-invoke-fn (fn [] nil)}
+       {:id :board-edit-copy-as-png-with-background :title "Copy as PNG with background" :category :edit
+        :icon :copy-as-image-20 :disabled? (not selection?) :on-invoke-fn (fn [] nil)}
+       {:id :board-edit-copy-as-png-dark :title "Copy as PNG in dark mode" :category :edit :icon :copy-as-image-20
+        :disabled? (not selection?) :on-invoke-fn (fn [] nil)}
+       {:id :board-edit-copy-as-png-light :title "Copy as PNG in light mode" :category :edit :icon :copy-as-image-20
+        :disabled? (not selection?) :on-invoke-fn (fn [] nil)}
+       {:id :board-edit-copy-as-svg :title "Copy as SVG" :category :edit :icon :copy-as-svg-20 :hidden? false
+        :disabled? (not selection?) :on-invoke-fn (fn [] nil)}
+       {:id :board-edit-copy-as-mermaid :title "Copy as Mermaid" :category :edit :icon :copy-as-mermaid-20 :hidden? true
+        :on-invoke-fn (fn [] nil)}
+       {:id :board-edit-copy-link-to-object :title "Copy link to object" :category :edit :icon :link-to-object-20
+        :shortcut "defmod-alt-shift-c" :hidden? (not (<sub :board.clipboard.state/can-copy-link-to-object? vk))
+        :on-invoke-fn #(flow/dispatch-sync :board.clipboard.state/copy-link-to-object vk)}
+       {:id :board-edit-cut :title "Cut" :category :edit :icon :cut-40 :shortcut "defmod-x" :disabled? (not selection?)
+        :when :kb-pred/readwrite :on-invoke-fn #(js/document.execCommand "cut")}
+       {:id :board-edit-paste :title "Paste" :category :edit :icon :paste-40 :shortcut "defmod-v"
+        :disabled? (not can-read?) :when :kb-pred/readwrite
+        :on-invoke-fn (fn []
+                        (some-> (clipboard/read-content)
+                                (.then #(when % (flow/dispatch :common.clipboard.state/handle-paste vk %)))))}])
+     [registry/commands
+      (for [{:keys [as title icon shortcut]} paste-as]
+        {:id (keyword (str "paste-as-" (if (vector? as) (name (peek as)) (name as))))
+         :title (str "Paste as " (if (= "Markdown" title) title (clojure.string/lower-case title)))
+         :category :edit :icon icon :shortcut shortcut :disabled? (not can-read?) :when :kb-pred/readwrite
+         :on-invoke-event [:common.clipboard.state/paste-as as ctx]})]
+     (commands
+      [{:id :board-edit-delete :title (str "Delete selected " (if (= 1 n) "object" "objects")) :category :edit
+        :icon :delete-outline-20 :shortcut "delete" :disabled? (not selection?) :when :kb-pred/readwrite
+        :on-invoke-fn (fn []
+                        (let [ids (<sub :board.selection.state/selected-object-ids vk)]
+                          (flow/dispatch :board.selection.state/delete-selected-objects vk)
+                          (flow/dispatch :board.undo.state/reg-checkpoint :selected-object-ids ids :operation :undo/delete)))}
+       {:id :board-edit-select-all :title "Select all" :category :edit :icon :select-all-items-20 :shortcut "defmod-a"
+        :on-invoke-event [:board.selection.state/select-all vk]}])]))
+
+;; ---------------------------------------------------------------------------
+;; View (C7h)
+
+(defn- view-commands
+  "Original: C7h."
+  [vk]
+  (let [selection? (boolean (not-empty (<sub :board.selection.state/selected-object-ids vk)))
+        hide-cursors? (<sub :board.multiplayer.state/hide-multiplayer-setting)
+        hide-grid? (<sub :board.grid.state/hide-grid? vk)]
+    (commands
+     [{:id :board-zoom-in :title "Zoom in" :category :view :icon :zoom-in-20 :shortcut "defmod-="
+       :on-invoke-event [:board.viewport.state/zoom-in vk]}
+      {:id :board-zoom-out :title "Zoom out" :category :view :icon :zoom-out-20 :shortcut "defmod--"
+       :on-invoke-event [:board.viewport.state/zoom-out vk]}
+      {:id :board-zoom-to-content :title "Zoom to content" :category :view :icon :zoom-to-content-20 :shortcut "1"
+       :on-invoke-event [:board.viewport.state/zoom-to-content vk]}
+      {:id :board-zoom-to-selection :title "Zoom to selection" :category :view :icon :zoom-to-selection-two-tone-20
+       :shortcut "2" :disabled? (not selection?) :on-invoke-event [:board.selection.state/zoom-to-selection vk]}
+      {:id :board-zoom-50 :title "Zoom to 50%" :icon :zoom-to-selection-two-tone-20 :category :view
+       :on-invoke-event [:board.viewport.state/update-zoom vk 2]}
+      {:id :board-zoom-70 :title "Zoom to 70%" :icon :zoom-to-selection-two-tone-20 :category :view
+       :on-invoke-event [:board.viewport.state/update-zoom vk 1.43]}
+      {:id :board-zoom-100 :title "Zoom to 100%" :icon :zoom-to-100-20 :category :view :shortcut "defmod-0"
+       :on-invoke-event [:board.selection.state/reset-zoom vk]}
+      {:id :board-zoom-150 :title "Zoom to 150%" :icon :zoom-to-selection-two-tone-20 :category :view
+       :on-invoke-event [:board.viewport.state/update-zoom vk 0.66]}
+      {:id :board-zoom-200 :title "Zoom to 200%" :icon :zoom-to-selection-two-tone-20 :category :view
+       :on-invoke-event [:board.viewport.state/update-zoom vk 0.5]}
+      {:id :board-show-cursors :title (if hide-cursors? "Show cursors" "Hide cursors") :category :view
+       :icon :multiplayer-cursor-mix-20 :on-invoke-event [:board.multiplayer.state/set-hide-multiplayer (not hide-cursors?)]}
+      {:id :board-snap-to-grid :title (if hide-grid? "Enable snap to grid" "Disable snap to grid") :category :view
+       :icon :obj-snap-to-grid-20 :on-invoke-event [:board.grid.state/set-hide-grid (not hide-grid?)]}])))
+
+;; ---------------------------------------------------------------------------
+;; File (S7h, g6h, R7h)
+
+(defn- file-commands
+  "Original: S7h's own, g6h and R7h.
+  TODO(port): searching the board (file-find), save as / insert template (the
+  template browser), moving and
+  copying (c6h), and the item's own commands (Z5h: rename, change icon,
+  share, export, embed, print, info)."
+  [{:keys [item-id] :as item} vk]
+  (let [can-delete? (<sub :items.state.access/can-delete? item-id)]
+    (commands
+     [{:id :file-open-in-new-tab :title "Open in new tab" :category :file :icon :exit-right-up-20
+       :on-invoke-fn #(js/window.open (flow/<sub :items.url/labeled-url item) "_blank")}
+      {:id :file-copy-link :title "Copy link" :category :file :icon :link-20
+       :on-invoke-fn (fn []
+                       (some-> js/navigator .-clipboard (.writeText (flow/<sub :items.url/labeled-url item)))
+                       (flow/dispatch :app.snackbar.state/show-snackbar
+                                      {:title "Link copied to clipboard" :icon :check-square-outline-20
+                                       :icon-color "oklch(73% 0.108778 184)"}))}
+      {:id :board-version-history :title "Time machine" :category :file :icon :history-20
+       :aliases ["version history"] :hidden? false
+       :on-invoke-event [:board.history.state/enter-history-mode (:pane-id vk)]}
+      {:id :delete-item :title "Delete board" :icon :delete-outline-20 :category :file :disabled? (not can-delete?)
+       :on-invoke-event [:items.state.ops/remove-item item]}])))
+
+(defn board-commands
+  "Every board command group. Original: S7h."
+  [item vk]
+  [:<>
+   [registry/category-title :file "Board"]
+   [file-commands item vk]
+   [edit-commands vk]
+   [tool-and-object-commands vk]
+   [view-commands vk]])

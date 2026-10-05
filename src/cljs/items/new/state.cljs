@@ -6,6 +6,6 @@
 ;; TODO(port): the create-new modal (items.new.modal.*): board/doc/folder
 ;; choices, placement, and creation. Opens the modal view for now.
 (defn show-new-item-modal [db opts]
-  (update db :app.root.state/modals (fnil conj []) {:id :simple-create-new :opts opts}))
+  (app.root.state/push-modal db :simple-create-new opts))
 
 (flow/reg-event ::show-new-item-modal show-new-item-modal)

@@ -82,6 +82,41 @@
   (swap! bindings bind context keystring handler)
   nil)
 
+;; While a modal binding set is mounted, the bindings made before it are put
+;; aside here (bottom first); keyboard modes keep binding into the bottom one.
+;; Original: iNc (and jNc, the active bindings).
+(defonce ^:private modal-stack (atom []))
+
+(defn push-modal!
+  "Puts the current bindings aside, so only bindings made from now on apply.
+  Original: hWm's :modal? mount."
+  []
+  (swap! modal-stack conj @bindings)
+  (reset! bindings {})
+  nil)
+
+(defn pop-modal!
+  "Brings back the bindings put aside by the last `push-modal!`."
+  []
+  (when-let [saved (peek @modal-stack)]
+    (swap! modal-stack pop)
+    (reset! bindings saved))
+  nil)
+
+(defn modal?
+  "Whether a modal binding set is mounted."
+  []
+  (boolean (seq @modal-stack)))
+
+(defn bind-mode!
+  "`bind!` for keyboard modes: while a modal binding set is mounted, into the
+  bindings put aside first. Original: kNc."
+  [context keystring handler]
+  (if (seq @modal-stack)
+    (swap! modal-stack update 0 bind context keystring handler)
+    (swap! bindings bind context keystring handler))
+  nil)
+
 ;; {context [[type listener] …]}: window events (copy, cut, paste) bound like keys.
 (defonce ^:private window-listeners (atom {}))
 
@@ -93,10 +128,22 @@
     (swap! window-listeners update context (fnil conj []) [type f])
     nil))
 
+(defn- unbind-window-events! [context]
+  (doseq [[type f] (get @window-listeners context)] (.removeEventListener js/window type f))
+  (swap! window-listeners dissoc context))
+
 (defn unbind! [context]
   (swap! bindings unbind context)
-  (doseq [[type f] (get @window-listeners context)] (.removeEventListener js/window type f))
-  (swap! window-listeners dissoc context)
+  (unbind-window-events! context)
+  nil)
+
+(defn unbind-mode!
+  "`unbind!` for keyboard modes (see `bind-mode!`). Original: lNc."
+  [context]
+  (if (seq @modal-stack)
+    (swap! modal-stack update 0 unbind context)
+    (swap! bindings unbind context))
+  (unbind-window-events! context)
   nil)
 
 (defn- prefix? [state path] (some (fn [k] (and (vector? k) (> (count k) (count path)) (= path (subvec k 0 (count path))))) (keys state)))

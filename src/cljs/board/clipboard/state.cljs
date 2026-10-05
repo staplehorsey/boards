@@ -291,3 +291,7 @@
   db)
 
 (flow/reg-event ::copy-link-to-object copy-link-to-object)
+
+(flow/reg-sub ::can-copy-link-to-object?
+              ;; Whether a single object is selected. Original: zmf.
+              some? (fn [vk] [:board.selection.state/single-selected-object vk]))

@@ -1,14 +1,38 @@
 (ns app.keyboard.views
   "Keyboard shortcut bindings mounted by views."
-  (:require [app.keyboard.state :as state]
+  (:require [app.context-menu.state]
+            [app.keyboard.state :as state]
+            [command.state]
+            [items.new.state]
             [reagent.core :as r]
             [reagent.ratom :as ratom]
-            [uni.flow :as flow]))
+            [red.keyboard.views :as kb]
+            [uni.flow :as flow]
+            [workspace.state.get]))
 
-;; TODO(port): the original frame binds global shortcuts here (Qie →
-;; IW, main.js:236791: command menu, AI chat, go to parent, save, escape…).
-;; It renders no DOM.
-(defn global-shortcuts [] nil)
+(defn- consume! [event & args] (apply flow/dispatch event args) true)
+
+(defn- new-item!
+  "Original: Lie."
+  []
+  (when (flow/<sub :workspace.state.get/editor?)
+    (consume! :items.new.state/show-new-item-modal {:context :keyboard-shortcut})))
+
+(defn global-shortcuts
+  "The app-wide shortcuts every frame binds. Renders no DOM. Original: Qie.
+  defmod-shift-f12 and defmod-shift-y only act with the debug feature, which the
+  local app lacks.
+  TODO(port): defmod-. (the AI chat, which needs the server), defmod-, (the
+  preferences page) and defmod-esc / alt-esc (go to the parent item,
+  :app.root.state/dispatch-go-to-parent)."
+  []
+  [kb/bindings
+   {"defmod-alt-`" new-item!
+    "defmod-alt-n" new-item!
+    "defmod-k" #(consume! :command.state/open-cmd-menu)
+    ;; The browser's save page, except in Arc (whose command bar takes it).
+    "defmod-s" (fn [] true)
+    "esc" #(when (flow/<sub :app.context-menu.state/menu-open?) (consume! :app.context-menu.state/hide-menu))}])
 
 (defn mode-bindings
   "Keeps the active keyboard modes' shortcuts bound, rebinding when the modes

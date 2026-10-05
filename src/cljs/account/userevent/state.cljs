@@ -11,3 +11,7 @@
   db)
 
 (flow/reg-event ::track track)
+
+(flow/reg-event ::track-page-modal
+                ;; Original: the :view-modal usage event.
+                (fn [db modal-id] (track db :view-modal {:modal-id (name modal-id)})))

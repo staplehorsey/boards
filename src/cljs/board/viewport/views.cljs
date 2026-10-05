@@ -99,9 +99,11 @@
       (= "z" k) (flow/dispatch ::viewport/set-zoom-mode nil :quiet))))
 
 (defn- board-mode-active?
-  "Original: the guard in yVg (the board keyboard mode is active)."
+  "Original: the guard in yVg (the board keyboard mode is active and no modal
+  binding set is mounted)."
   []
-  (contains? (flow/sub @flow/app-db :app.keyboard.state/mode->context) :kb-mode/board))
+  (and (contains? (flow/sub @flow/app-db :app.keyboard.state/mode->context) :kb-mode/board)
+       (not (keyboard/modal?))))
 
 (defn- keyboard*
   "Window key listeners while the viewport is active. Original: AVg/NLh."

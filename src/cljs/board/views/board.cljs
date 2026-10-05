@@ -1,7 +1,8 @@
 (ns board.views.board
   "A board in a pane: resolves its viewport key, then renders the viewport
   and board chrome. Original: c8h/b8h/V7h/U7h (main.js:345121-345160)."
-  (:require [app.keyboard.state :as keyboard]
+  (:require [board.views.cmd :as board-cmd]
+            [app.keyboard.state :as keyboard]
             [app.pane.views :as pane-views]
             [board.editor.state]
             [board.history.state :as history]
@@ -93,11 +94,12 @@
 
 (defn- commands
   "A board's commands. Original: S7h.
-  TODO(port): the board commands (c6h, g6h, p7h, h7h, C7h, G7h, K7h)."
-  [_item]
+  TODO(port): the comment (G7h), presenting (K7h) and debug (N7h) commands."
+  [item]
   (let [pane (:pane (react/use-context pane-views/pane-context))
         vk (when pane (<sub ::viewport/viewport-key-for-pane-id (:pane-id pane)))]
-    (when vk [text-commands vk])))
+    (when vk
+      [:<> [text-commands vk] [board-cmd/board-commands item vk]])))
 
 (defmethod cmd/file-commands* :board [item] [:f> commands item])
 

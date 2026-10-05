@@ -18,6 +18,7 @@
             [board.undo.checkpoint.state :as checkpoint]
             [board.undo.state]
             [board.viewport.state :as viewport]
+            [command.state]
             [common.button :as button]
             [common.icon]
             [items.state.access]
@@ -256,8 +257,7 @@
                   :active? false
                   :left? left?
                   :right? right?
-                  ;; TODO(port): :command.state/open-cmd-menu.
-                  :on-click (fn [] nil)}])
+                  :on-click #(flow/dispatch :command.state/open-cmd-menu)}])
 
 (defn- body-portal
   "Renders its children into document.body. Original: YP with document.body."
