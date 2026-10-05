@@ -10,6 +10,7 @@
             [board.group.state :as group]
             [board.canvas.state :as canvas]
             [board.input.state :as input]
+            [board.object.render :as render]
             [board.selection.state :as selection]
             [board.selection.views.multiselect :as multiselect]
             [board.pointer.state.busy]
@@ -35,13 +36,46 @@
   [^js e]
   (and (left-button? e) (not (.-ctrlKey e))))
 
+(defmulti click-anywhere-to-edit?
+  "Whether a click anywhere on the object (not only on its text) edits it.
+  Original: board.object.model/click-anywhere-to-edit? (T2)."
+  object-type)
+(defmethod click-anywhere-to-edit? :default [_] false)
+(doseq [t [:text :mindmap :simple-note :shape :image :note :icon :w-annotation :w-icon :stack :w-tabs :w-group
+           :w-input :w-tooltip :code]]
+  (defmethod click-anywhere-to-edit? t [_] true))
+
+(defonce ^:private hit-ctx (delay (.getContext (js/document.createElement "canvas") "2d")))
+
+(defn- outline-contains?
+  "Whether `pos` is inside the object's outline: its :outline-path, its
+  :outline-rect, its :path, or its rect. Original: ADc with Pqb."
+  [object {:keys [x y] :as pos}]
+  (let [{:keys [outline-path outline-rect path rect]} (:data object)]
+    (if-let [p (or outline-path path)]
+      (.isPointInPath ^js @hit-ctx (js/Path2D. (if (string? p) p (render/path-d p))) x y "nonzero")
+      (when-let [r (or outline-rect rect)] (rect/contains-point? r pos)))))
+
+(defmulti mouse-inside-text-rect?
+  "Whether a click at `pos` lands where it edits the object's text: anywhere
+  in its outline for objects edited that way, else on one of its text
+  blocks, else in its input rect. Original: YOf (XOf)."
+  (fn [_vk object _pos] (object-type object)))
+(defmethod mouse-inside-text-rect? :default [_ object pos]
+  (cond
+    (click-anywhere-to-edit? object) (outline-contains? object pos)
+    (seq (get-in object [:data :content])) (some #(some-> (:rect %) (rect/contains-point? pos))
+                                                 (vals (get-in object [:data :content])))
+    (empty? (get-in object [:data :text])) nil
+    :else (some-> (get-in object [:data :rect]) (rect/contains-point? pos))))
+
 (defn- editable-on-click?
-  "Whether a click on `object` edits its text: it is the only selected object
-  and has text. Original: ZOf.
-  TODO(port): the hit must land in the text area (YOf) for some types."
-  [db vk object]
+  "Whether a click on `object` edits its text: it is the only selected object,
+  has text, and the click lands in its text area. Original: ZOf."
+  [db vk object pos]
   (and (flow/sub db ::selection/selected-only-object-id? vk (:item-id object))
-       (draw/supports-rtf? object)))
+       (draw/supports-rtf? object)
+       (mouse-inside-text-rect? vk object pos)))
 
 (defn default-mouse-down
   "Original: $Of."
@@ -65,7 +99,7 @@
             (flow/dispatch ::selection/select-object vk object :multiselect? (.-shiftKey e) :direct? false)
             (.stopPropagation e))
           (do (multiselect/start-object-move! object vk e)
-              (when (and (plain-left-button? e) (editable-on-click? db vk object))
+              (when (and (plain-left-button? e) (editable-on-click? db vk object pos))
                 (flow/dispatch-sync ::input/will-set-input-object-id (:item-id object) vk))))))))
 
 (defn default-mouse-up
@@ -79,7 +113,7 @@
     (let [db @flow/app-db]
       (when (and (plain-left-button? e)
                  (flow/sub db ::input/will-set-input-object-id? (:item-id object) vk)
-                 (editable-on-click? db vk object))
+                 (editable-on-click? db vk object pos))
         (flow/dispatch ::input/set-input-object-id (:item-id object) vk :click-pos pos)))))
 
 (defn hitbox-at
