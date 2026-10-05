@@ -1,7 +1,8 @@
 (ns board.canvas.state.overlay
   "The canvas overlay's cursor and its optional overlay component. Original:
   board.canvas.state.overlay (main.js:317611-317660, 493222-493270)."
-  (:require [board.tool.state]
+  (:require [board.connector.state.move-anchor]
+            [board.tool.state]
             [board.viewport-data.state :as data]
             [board.viewport.pan.state]
             [board.viewport.state]
@@ -36,9 +37,12 @@
                         :can-pan? [:board.viewport.state/can-pan? vk]}))
 
 (flow/reg-sub ::mouse-cursor
-              ;; TODO(port): the moving-anchor :move cursor and the per-object hover
-              ;; cursor (j$g: :pointer over an rtf object's link and checkbox
-              ;; hitboxes, dPf/iPf), which need the text gfx hitboxes.
-              (fn [{:keys [pan-mouse-cursor tool-mouse-cursor]}]
-                (or pan-mouse-cursor tool-mouse-cursor select-cursor))
-              (fn [vk] {:pan-mouse-cursor [::pan-mouse-cursor vk] :tool-mouse-cursor [::tool-mouse-cursor]}))
+              ;; Original: l$g; :move while dragging a connector's end.
+              ;; TODO(port): the per-object hover cursor when the pointer isn't
+              ;; busy (j$g: :pointer over an rtf object's link and checkbox
+              ;; hitboxes, dPf/iPf, a mind map's collapse button, a connector's
+              ;; label), which needs the text gfx hitboxes.
+              (fn [{:keys [pan-mouse-cursor tool-mouse-cursor moving-anchor]}]
+                (or pan-mouse-cursor tool-mouse-cursor (when moving-anchor :move) select-cursor))
+              (fn [vk] {:pan-mouse-cursor [::pan-mouse-cursor vk] :tool-mouse-cursor [::tool-mouse-cursor]
+                        :moving-anchor [:board.connector.state.move-anchor/moving-anchor]}))
