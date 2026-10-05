@@ -68,7 +68,8 @@ pub async fn call(
                 workspaces.push(billing::describe(&st, info).await?);
             }
             let data: String = sqlx::query_scalar("SELECT data FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
-            let mut out = json!({ "user-id": me, "email": email, "name": name, "data": data, "workspaces": workspaces });
+            let mut out = json!({ "user-id": me, "email": email, "name": name, "data": data, "workspaces": workspaces,
+                "ai?": crate::ai::enabled(&st) });
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
             }
@@ -94,6 +95,16 @@ pub async fn call(
             let (name, email) = row.ok_or_else(|| ApiError::NotFound("user".into()))?;
             let (first, last) = name.trim().split_once(char::is_whitespace).unwrap_or((name.trim(), ""));
             json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email })
+        }
+        "ai.generate-ideas" => {
+            // Sticky note ideas for `topic`, not repeating the `existing` notes (off without ANTHROPIC_API_KEY).
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Member).await?;
+            let topic: String = param(&p, "topic")?;
+            let existing: Vec<String> = opt_param(&p, "existing")?.unwrap_or_default();
+            let count: usize = opt_param(&p, "count")?.unwrap_or(5);
+            let existing: Vec<String> = existing.into_iter().take(40).map(|e| e.chars().take(200).collect()).collect();
+            json!({ "ideas": crate::ai::generate_ideas(&st, &topic, &existing, count).await? })
         }
         "account.update-user-data" => {
             // `data` is a (nested) transit map of the settings to change, as
