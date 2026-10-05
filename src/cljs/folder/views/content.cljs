@@ -29,7 +29,7 @@
 (defn- drop-zone
   "Accepts files dropped from the desktop. Original: Eqi."
   [{:keys [data-wc]} & children]
-  ;; TODO(port): dropping desktop files (Aid) imports .whi boards and markdown (ppi, rwc/opi), which
+    ;; TODO(server): dropping desktop files (Aid) imports .whi boards and markdown (ppi, rwc/opi), which
   ;; needs the importers; the drop highlight (qpi) goes with it.
   [:div {:class (cx drop-zone-class (css :position :relative) "us-4f9e728c us-4275dd15")
          :data-wc data-wc}
