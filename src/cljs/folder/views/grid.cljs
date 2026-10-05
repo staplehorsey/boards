@@ -16,6 +16,7 @@
             [common.link :refer [link]]
             [common.masked-text :refer [masked-text]]
             [color-mode.state]
+            [command.registry :as registry]
             [common.resize :as resize]
             [common.shortcut]
             [common.tooltip :refer [tooltip]]
@@ -877,11 +878,41 @@
   [item]
   (and item (not (get-in item [:data :removed])) (not (:deleted item))))
 
-(defn- folder-commands
-  "The view commands of a folder page. Original: Xpi, gqi, eqi, jqi.
-  TODO(port): registering them with the command palette (DV)."
-  [_]
-  nil)
+(defn- folder-commands*
+  "The view, sort and selection commands of a folder page. Original: Xpi, eqi
+  and jqi. (Search in this folder, gqi, needs the global search.)"
+  [parent]
+  (let [pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
+        parent-id (:item-id parent)
+        display-mode (<sub ::explorer/display-mode)
+        sort-mode (<sub ::explorer/sort-mode parent)
+        sort-by (fn [id title mode]
+                  {:id id :title title :icon :sort-by-20 :category :view
+                   :on-invoke-event [::explorer/set-sort-mode parent mode]})
+        all-selected? (<sub ::multiselect/all-items-selected? parent-id pane-id)]
+    [registry/commands
+     [{:id :view-grid :title "Grid view" :icon :view-as-grid-20 :category :view :disabled? (= :grid display-mode)
+       :on-invoke-event [::explorer/set-display-mode :grid]}
+      {:id :view-list :title "List view" :icon :view-as-list-20 :category :view :disabled? (= :list display-mode)
+       :on-invoke-event [::explorer/set-display-mode :list]}
+      (sort-by :sort-by-name "Sort by name" :name)
+      (sort-by :sort-by-created "Sort by date created" :created)
+      (sort-by :sort-by-modified "Sort by date modified" :updated)
+      (sort-by :sort-by-creator "Sort by creator" :created-by)
+      (sort-by :sort-by-modifier "Sort by modifier" :updated-by)
+      {:id :invert-sort :title "Invert sort order" :icon :arrow-switch-horizontal-20 :category :view
+       :on-invoke-event [::explorer/set-sort-mode parent sort-mode]}
+      {:id :delete-selected :title "Delete selected" :icon :delete-outline-20 :category :edit
+       :hidden? (not (<sub ::multiselect/can-delete? pane-id))
+       :on-invoke-event [::multiselect/delete-selected-items parent-id pane-id]}
+      {:id :select-all :title (if all-selected? "Clear selection" "Select all")
+       :icon (if all-selected? :close-20 :check-square-outline-20) :category :edit
+       :disabled? (empty? (<sub ::multiselect/all-selectable-item-ids parent-id))
+       :on-invoke-event (if all-selected?
+                          [::multiselect/clear-selection pane-id]
+                          [::multiselect/select-all parent-id pane-id])}]]))
+
+(defn- folder-commands [parent] [:f> folder-commands* parent])
 
 (defn items
   "A folder's items. Original: sqi."
