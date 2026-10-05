@@ -17,7 +17,9 @@
             [board.mindmap.state]
             [board.group.object.state]
             [board.group.state.upd]
+            [board.object.model]
             [board.object.state.align]
+            [board.viewport.state]
             [board.object.state.lock]
             [board.object.state.rotate]
             [board.input.state]
@@ -679,17 +681,21 @@
 ;; ---------------------------------------------------------------------------
 ;; Section controls
 
-;; TODO(port): renaming through the object's title editor (gV :text-rect?).
 (defn rename-button
-  "Original: knh."
-  [id vk]
-  (let [editing? (<sub :board.input.state/is-input-object-id? id vk)]
+  "Renames through the object's title editor, after scrolling its text rect
+  into view. Original: knh."
+  [id vk & {:keys [shortcut]}]
+  (let [editing? (<sub :board.input.state/is-input-object-id? id vk)
+        object (first (<sub ::objects [id] vk))]
     [button {:on-click (fn []
                          (if editing?
                            (flow/dispatch :board.input.state/unset-input-object-id)
-                           (flow/dispatch :board.input.state/set-input-object-id id vk :force? true :autoselect :all)))
+                           (do
+                             (flow/dispatch :board.viewport.state/scroll-object-into-view vk object :text-rect? true)
+                             (flow/dispatch :board.input.state/set-input-object-id id vk :force? true :autoselect :all))))
+             :disabled? (not (board.object.model/supports-text? object))
              :active? editing? :icon :rename-20 :tooltip (if editing? "Finish renaming" "Rename")
-             :shortcut (if editing? ["Esc"] ["Enter"])}]))
+             :shortcut (cond editing? ["Esc"] shortcut shortcut :else ["Enter"])}]))
 
 (defn- frame-deco [o] (get-in o [:data :style :deco] :fill))
 
