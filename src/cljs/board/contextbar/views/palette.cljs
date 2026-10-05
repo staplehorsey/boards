@@ -15,6 +15,7 @@
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.flowchart.tools.state]
             [board.mindmap.state]
+            [board.mindmap.state.contextbar]
             [board.group.object.state]
             [board.group.state.upd]
             [board.object.state.align]
@@ -1081,7 +1082,8 @@
         objects (<sub ::objects ids vk)
         roots? (some #(get-in % [:data :is-root?]) objects)
         ;; Original: branch-ids (f0g).
-        branch-ids (seq (map :item-id (remove #(get-in % [:data :is-root?]) objects)))]
+        branch-ids (seq (map :item-id (remove #(get-in % [:data :is-root?]) objects)))
+        with-children (<sub :board.mindmap.state.contextbar/with-children ids)]
     [frame {:ids ids :viewport-key vk}
      [filter-selection ids vk]
      [format-controls ids vk]
@@ -1091,10 +1093,12 @@
      (when branch-ids [:<> [mindmap-branch-controls branch-ids vk] [divider]
                        [color-picker branch-ids vk {:colors board.simple-note.state/colors
                                                     :value-fn #(mindmap-style % :color)}] [divider]])
-     ;; Original: V0g. TODO(port): the node's text as the default search
-     ;; (:board.mindmap.state.contextbar/default-icon-search-text).
-     [add-icon-button ids :use-icon-deco-key? true]
-     (when (seq objects) [:<> [divider] [collapse-button vk objects]])
+     ;; Original: V0g. The node's text is the default search, but not the
+     ;; "Mind map" a new node starts with.
+     [add-icon-button ids :use-icon-deco-key? true
+      :default-search (<sub :board.mindmap.state.contextbar/default-icon-search-text (first ids))]
+     ;; Only nodes with children collapse.
+     (when (seq with-children) [:<> [divider] [collapse-button vk (<sub ::objects with-children vk)]])
      (when id [:<> [wide-divider] [generate-ideas-button ids]])
      [more-buttons ids vk]]))
 

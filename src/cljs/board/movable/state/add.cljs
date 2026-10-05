@@ -21,9 +21,11 @@
   "url('/s/images/cursor-crosshair_70cfe40f3b55d3f86ace156022a37b70.svg') 11 11, crosshair")
 
 (defn- block
-  "An empty paragraph. Original: the content made by Zxc (main.js:208889)."
-  []
-  {(random-uuid) {:tag :p :idx (str-index/key-between nil nil) :content []}})
+  "A paragraph, empty without `text`. Original: the content made by Zxc
+  (main.js:208889)."
+  ([] (block nil))
+  ([text]
+   {(random-uuid) {:tag :p :idx (str-index/key-between nil nil) :content (if text [text] [])}}))
 
 (defmulti new-object-data
   "The data of a new object for a placement tool."
@@ -117,10 +119,11 @@
    :v 91})
 
 (defmethod new-object-data :mindmap [_ _]
-  ;; A mind map root. TODO(port): the saved default style and layouts.
+  ;; A mind map root, which says "Mind map" until it is typed over (bof).
+  ;; TODO(port): the saved default style and layouts.
   {:object-type :mindmap
    :autosize true
-   :content (block)
+   :content (block "Mind map")
    :hitboxes nil
    :inherited-style {:deco :outline :layout :horizontal :lines :curvy}
    :is-root? true
