@@ -2,13 +2,24 @@
   "A folder page: the create buttons, then the folder's items as a grid of
   cards, with the action bar in the corner. Original: folder.views.content
   (JPi/IPi, main.js:365440-365505; Eqi, Fqi, Gqi at 505366-508370)."
-  (:require [board.actionbar.views :as actionbar]
+  (:require [app.pane.views :as pane-views]
+            [board.actionbar.views :as actionbar]
+            [folder.multiselect.state :as multiselect]
+            [folder.multiselect.views :as multiselect-views]
             [folder.views.grid :as grid]
+            [folder.state]
+            [folder.views.titlebar]
             [items.explorer.create.views :as create]
             [items.explorer.state :as explorer]
             [items.state :as items]
+            [items.state.access]
+            [items.trash.views]
+            [items.views.content :as content]
             [navbar.views.items :as nav-items]
             [reagent.core :as r]
+            [red.content-size]
+            [red.keyboard.views :as kb]
+            [red.react :as react]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -22,12 +33,29 @@
          :data-wc data-wc}
    (into [:<>] children)])
 
+(defonce ^:private pending-dispatch (atom nil))
+
+(defn- debounced-dispatch
+  "Dispatches `event` once no other call came within `ms`. Original: Sr."
+  [ms event]
+  (some-> @pending-dispatch js/clearTimeout)
+  (reset! pending-dispatch (js/setTimeout #(do (reset! pending-dispatch nil) (flow/dispatch event)) ms)))
+
 (defn- scroll-container
-  "Original: Fqi."
-  [{:keys [class style]} & children]
+  "Renders more items as the end comes near. Original: Fqi."
+  [{:keys [class style on-scroll]} & children]
   (r/with-let [_ (flow/dispatch-sync ::explorer/reset-rendered-items)]
-    ;; TODO(port): loading more items near the ends (wai/xai, throttled by 50ms).
-    [:div {:class class :style style}
+    [:div {:class class
+           :style style
+           :on-scroll (fn [^js e]
+                        (let [el (.-target e)
+                              height (.-height (.getBoundingClientRect el))
+                              left (/ (- (.-scrollHeight el) (+ (.-scrollTop el) height)) height)]
+                          ;; As in the original, fewer items are rendered only when
+                          ;; the scroll height drops below 0.3px, which never happens.
+                          (cond (< left 0.5) (debounced-dispatch 50 ::explorer/increase-rendered-items)
+                                (< (.-scrollHeight el) 0.3) (debounced-dispatch 50 ::explorer/decrease-rendered-items)))
+                        (when on-scroll (on-scroll e)))}
      (into [:<>] children)]))
 
 (defn- dnd-container
@@ -36,26 +64,56 @@
   ;; TODO(port): dropping items onto the folder (:items.dnd.navitem.state/on-folder-drop).
   (into [nav-items/dnd-item {:item item :draggable? false :class (css :padding 0 :height "100%")}] children))
 
+(defn- shortcuts
+  "Select all, clear the selection, delete it. Original: hpi."
+  [item-id]
+  (let [pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))]
+    [kb/bindings {"defmod-a" #(do (flow/dispatch ::multiselect/select-all item-id pane-id) true)
+                  "esc" #(when @(flow/subscribe ::multiselect/multiselect? pane-id)
+                           (flow/dispatch ::multiselect/clear-selection pane-id)
+                           true)
+                  "backspace" #(when @(flow/subscribe ::multiselect/can-delete? pane-id)
+                                 (flow/dispatch ::multiselect/delete-selected-items item-id pane-id)
+                                 true)
+                  "delete" #(when @(flow/subscribe ::multiselect/can-delete? pane-id)
+                              (flow/dispatch ::multiselect/delete-selected-items item-id pane-id)
+                              true)}]))
+
 (defn- folder-content
   "Original: IPi."
-  [{:keys [item]}]
-  ;; TODO(port): the multiselect banner offset (uqi), keyboard shortcuts
-  ;; (hpi: defmod-a, esc, delete) and the notices (api).
-  (let [item-id (:item-id item)]
+  [{:keys [item multiselect-top]}]
+  ;; TODO(port): the notices (api).
+  (let [item-id (:item-id item)
+        pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
+        _ (react/use-effect (fn [] (multiselect-views/set-offset! pane-id multiselect-top) js/undefined) #js [pane-id])
+        allow-multiselect? (and (<sub :items.state.access/can-move-from? item-id) (not (<sub :red.content-size/mini?)))]
     [drop-zone {:item item :data-wc "folder-content"}
+     [:f> shortcuts item-id]
      [scroll-container {:class (css :display :flex :flex-direction :column :position :absolute :top 0 :left 0
-                                    :width "100%" :height "100%" :overflow :auto "us-4f9e728c us-4275dd15")}
+                                    :width "100%" :height "100%" :overflow :auto "us-4f9e728c us-4275dd15")
+                       :on-scroll (fn [e] (multiselect-views/set-offset! pane-id (- multiselect-top (.. e -target -scrollTop))))}
       [create/create-row item-id]
       [:div {:class (css :display :flex :flex 1 :flex-direction :column :height :max-content :position :relative)}
        [dnd-container {:item item}
-        [grid/items {:parent item :class (css :margin-top "12px" :margin-bottom "80px")}]]]]]))
+        [grid/folder-items {:folder item :allow-multiselect? allow-multiselect?
+                            :class (css :margin-top "12px" :margin-bottom "80px")}]]]]]))
 
 (defn folder
   "Original: JPi."
-  [{:keys [section]}]
+  [{:keys [section multiselect-top]}]
   [:<>
    (when-let [item-id (:item-id section)]
      (if (<sub ::items/children-loaded? item-id)
-       ^{:key item-id} [folder-content {:item section}]
+       ^{:key item-id} [:f> folder-content {:item section :multiselect-top multiselect-top}]
        ^{:key "loading"} [:<>]))
+   [:f> actionbar/action-bar {} [actionbar/help]]])
+
+;; Original: content* :folder (Mqi, main.js:355147). Tabbed folders
+;; (loaded-folder-content* by :folder.state.tabbed-layout/display-layout)
+;; aren't ported; every folder shows its items (Kqi).
+(defmethod content/content* :folder [item _]
+  [:<>
+   (if (<sub ::items/children-loaded? (:item-id item))
+     ^{:key (:item-id item)} [:f> folder-content {:item item}]
+     ^{:key "loading"} [:<>])
    [:f> actionbar/action-bar {} [actionbar/help]]])

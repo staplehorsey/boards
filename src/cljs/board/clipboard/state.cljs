@@ -6,9 +6,11 @@
   where they were, a step further on each repeated paste, or in the middle
   of the view when that would be out of sight (Slf).
   Text pastes as a text object, a block per line read as markdown, in the
-  middle of the view (Ylf).
-  TODO(port): paste-as, pasting rich text (HTML), a URL as a link object,
-  images and other apps' content, pasting into selected objects (wmf), theme color remapping, attachment
+  middle of the view (Ylf). Paste as Plain text puts the text where the
+  menu was opened.
+  TODO(port): the other paste-as options, pasting rich text (HTML), a URL
+  as a link object, images and other apps' content, pasting into selected
+  objects (wmf), theme color remapping, attachment
   limits, frames and groups taking the copies (target-parent-id), placing
   copies that would land out of view (g6f), the duplication step of a
   repeated duplicate (duplication-prev-bounds), connectors copied with only
@@ -21,6 +23,7 @@
             [board.input.state]
             [board.movable.state.add :as movable-add]
             [board.object.render :as render]
+            [board.object.model.default-style :as default-style]
             [board.placeholder.state :as placeholder]
             [board.text.layout :as text-layout]
             [board.viewport.state :as viewport]
@@ -32,6 +35,10 @@
             [board.selection.state :as selection]
             [board.undo.state :as undo]
             [common.clipboard.state]
+            [items.state]
+            [items.url]
+            [red.router]
+            [workspace.state.get]
             [red.hooks :as hooks]
             [uni.core.str-index :as str-index]
             [theme.state]
@@ -91,9 +98,9 @@
             db (-> (reduce object-add/add-object (selection/unselect-objects db vk) copies)
                    (reroute-copies (:file-id vk) copies))]
         ;; Undo goes back to the objects selected before.
-        ;; TODO(port): scrolling the copies into view (E0c).
         (-> (selection/set-selected-object-ids db vk (set (map (comp ids :item-id) top)))
-            (undo/reg-checkpoint :operation :undo/duplicate :selected-object-ids (set (map :item-id top)))))
+            (undo/reg-checkpoint :operation :undo/duplicate :selected-object-ids (set (map :item-id top)))
+            (viewport/scroll-selected-objects-into-view vk)))
       db)))
 
 (flow/reg-event ::duplicate-selected-objects duplicate-selected-objects)
@@ -121,6 +128,29 @@
 (flow/reg-event ::save-copied-objects
                 ;; Original: zlf.
                 (fn [db objects] (assoc db ::copied-objects objects)))
+
+(flow/reg-sub ::copied-objects?
+              ;; Original: Blf.
+              (fn [db _] (boolean (seq (::copied-objects db)))))
+
+(defn paste-style
+  "Gives the selected objects the style of the copied objects: of the last
+  one of their kind, else the last one. Original: Wlf (with EGb)."
+  [db vk]
+  (let [copied (::copied-objects db)
+        selected (flow/sub db ::selection/selected-objects vk)]
+    (if (or (empty? copied) (empty? selected))
+      db
+      (let [by-kind (update-vals (group-by default-style/style-key copied) last)
+            ctx (placeholder/render-context db (:file-id vk))
+            db (reduce (fn [db o]
+                         (let [source (or (get by-kind (default-style/style-key o)) (last copied))
+                               style (dissoc (default-style/default-style-data source) :rect)]
+                           (upd/update-object db (render/render-object (default-style/apply-default-style o style) ctx))))
+                       db selected)]
+        (flow/dispatch-next db :board.undo.state/reg-checkpoint)))))
+
+(flow/reg-event ::paste-style paste-style)
 
 (def ^:private payload-attr "data-boards-objects")
 
@@ -218,17 +248,19 @@
                   [nil {}] (mrkdwn/parse-blocks (clojure.string/trim-newline text)))))
 
 (defn paste-text
-  "Adds `text` as a text object at the middle of the view and selects it.
-  Original: Ylf (with slf, Xlf): the new object isn't measured yet when it
-  is centred there, so its top left lands on the middle."
-  [db vk text]
+  "Adds `text` as a text object, its top left at `pos` or the middle of the
+  view, and selects it. Original: Ylf (with slf, Xlf; the new object isn't
+  measured yet when it is centred there, so its top left lands on the
+  middle), and fmf at a spot."
+  [db vk text & [pos]]
   (let [file-id (:file-id vk)
         ctx (placeholder/render-context db file-id)
         center (flow/sub db ::viewport/visible-canvas-center vk)
+        at (or pos {:x (snap (:x center)) :y (snap (:y center))})
         o (-> (movable-add/new-object db {:type :text} file-id)
               (assoc-in [:data :content] (text-blocks text))
-              (assoc-in [:data :rect :x] (snap (:x center)))
-              (assoc-in [:data :rect :y] (snap (:y center)))
+              (assoc-in [:data :rect :x] (:x at))
+              (assoc-in [:data :rect :y] (:y at))
               (render/render-object ctx))
         db (object-add/add-object db o)]
     (-> (selection/select-object db vk (get-in db [:items file-id :woc :items (:item-id o)]))
@@ -241,5 +273,27 @@
                   (if-let [payload (read-payload html)]
                     (paste-objects db vk (assoc payload :to-pos pos))
                     (if (and (string? text) (not (clojure.string/blank? text)))
-                      (paste-text db vk text)
+                      (paste-text db vk text pos)
                       db))))
+
+(defmethod common.clipboard.state/paste-as-option [:board :plain-text] [_]
+  ;; Original: the [:board :plain-text] xQ method, with Fmf.
+  {:title "Plain text" :icon :paste-as-plain-text-20
+   :can-paste-as? (fn [{:keys [text html]} {:keys [type]}]
+                    (and (= :board type) (string? text) (not (clojure.string/blank? text))
+                         (not (read-payload html))))
+   :handler (fn [db {:keys [text]} {:keys [viewport-key pos]}]
+              (paste-text db viewport-key text pos))})
+
+(defn copy-link-to-object
+  "Writes the link to the single selected object's board to the clipboard.
+  Original: Amf (the labeled url ignores the object id it is given).
+  TODO(port): the \"Link copied to clipboard\" snackbar."
+  [db vk]
+  (when-let [o (flow/sub db :board.selection.state/single-selected-object vk)]
+    (when-let [route (items.url/labeled-route (items.state/get-item db (:parent-id o))
+                                              {:workspace-key (flow/sub db :workspace.state.get/active-workspace-key)})]
+      (some-> js/navigator .-clipboard (.writeText (str js/location.origin (red.router/path route))))))
+  db)
+
+(flow/reg-event ::copy-link-to-object copy-link-to-object)

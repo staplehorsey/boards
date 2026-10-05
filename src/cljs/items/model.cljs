@@ -8,6 +8,8 @@
   :item-type)
 (defmethod item-label :default [_] nil)
 (defmethod item-label :trash [_] "Trash")
+;; Original: $W.Lfc.
+(defmethod item-label :folder [item] (get-in item [:data :name]))
 ;; The local library has a single section, shown as My boards.
 (defmethod item-label :section [_] "My boards")
 
@@ -23,6 +25,8 @@
   "`item` renamed to `title`, by item type. Original: items.model/rename-item."
   (fn [item _title] (:item-type item)))
 (defmethod rename-item :default [item title] (assoc-in item [:data :title] title))
+;; Original: Mfc.
+(defmethod rename-item :folder [item title] (assoc-in item [:data :name] title))
 
 (def ^:private base58-alphabet "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
 

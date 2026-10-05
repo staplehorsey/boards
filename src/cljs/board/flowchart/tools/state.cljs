@@ -1,7 +1,11 @@
 (ns board.flowchart.tools.state
   "The shape tool. Original: A3 and the :shape pri-tool (main.js:479468-479500)."
-  (:require [board.movable.state.add :as add]
+  (:require [board.flowchart.shape.model :as shape-model]
+            [board.movable.state.add :as add]
+            [board.object.state.default-style :as default-style]
+            [board.placeholder.state :as placeholder]
             [board.tool.state :as tool]
+            [items.state.select :as select]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::user-selected-shape-type ::selected-shape-type)
@@ -54,10 +58,28 @@
   {:key k :type :w-divider :icon :divider-solid-20 :tooltip "Line" :cursor add/crosshair-cursor
    :no-object-select? true})
 
-;; TODO(port): the angle a rotatable shape's tool was turned to (C2f reads it
-;; for rotatable shapes); tools aren't turned yet.
-(flow/reg-sub ::shape-angle (fn [_db _shape-type] 0))
+;; Original: B2f, the saved default style of a shape type's objects.
+(flow/reg-sub ::saved-default-style
+              (fn [db shape-type]
+                (let [object-type (case shape-type
+                                    :annotation :w-annotation
+                                    :divider :w-divider
+                                    :cross :w-cross
+                                    :code :code
+                                    :shape)
+                      object {:data (cond-> {:object-type object-type}
+                                      (= :shape object-type) (assoc :shape-type shape-type))}]
+                  (flow/sub db ::default-style/get-saved-default-style object (select/item-id db)))))
 
+(flow/reg-sub ::shape-angle
+              ;; Original: C2f, the angle the shape's tool was turned to.
+              (fn [db shape-type]
+                (or (when (rotatable? shape-type)
+                      (:angle (flow/sub db ::saved-default-style shape-type)))
+                    0)))
+
+;; Picking the active tool of a rotatable shape again turns it a quarter turn
+;; and saves that as the shape's default style, so new shapes come turned.
 ;; The original also records a :toolbar-item-select usage event (AC); the
 ;; local app sends usage events nowhere.
 (flow/reg-event ::select-shape-tool
@@ -65,5 +87,11 @@
                   (if-let [sec-tool (#{:w-divider-add} (get-in tool-info [shape-type :sec-tool]))]
                     ;; A special shape is an object of its own, placed by its own tool.
                     (add/select-placement-tool db sec-tool opts)
-                    (let [db (cond-> db shape-type (assoc ::selected-shape-type shape-type))]
-                      (add/select-placement-tool db [:shape (flow/sub db ::selected-shape-type)] opts)))))
+                    (let [q (or shape-type (flow/sub db ::selected-shape-type))
+                          turn? (and (= [:shape q] (:key (tool/active-pri-tool db))) (rotatable? q))
+                          db (cond-> db shape-type (assoc ::selected-shape-type shape-type))
+                          db (add/select-placement-tool db [:shape q]
+                                                        (cond-> opts turn? (assoc :edit-object shape-model/rotate-angle-clockwise)))]
+                      (if turn?
+                        (default-style/save-default-style db [(placeholder/placeholder-object db)])
+                        db)))))

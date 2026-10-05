@@ -95,9 +95,38 @@ const GENSYM = /([A-Za-z_]-?)(\d+)(?=$|[\s"#]|-<id|-[0-9a-f]{8}-|-content\b)/g;
 const maskGensyms = line => line.replace(/[^\s"=]+/g, token =>
   /^(--)?us-[\w-]*[0-9a-f]{8}$/.test(token) ? token : token.replace(GENSYM, '$1#'));
 
+// The icon sprite sheets (<svg data-total-symbols=…>) are appended to the body
+// as their fetches finish, so the reference's order varies run to run; they
+// are put in a fixed order (by size) where they stand.
+const SPRITE = /^(\s*)svg aria-hidden="true" data-total-symbols="(\d+)"/;
+function orderSprites(lines) {
+  const indentOf = line => line.length - line.trimStart().length;
+  const blocks = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = SPRITE.exec(lines[i]);
+    if (!m) continue;
+    let j = i + 1;
+    while (j < lines.length && indentOf(lines[j]) > m[1].length) j++;
+    blocks.push({start: i, end: j, size: Number(m[2]), indent: m[1].length});
+    i = j - 1;
+  }
+  if (blocks.length < 2) return lines;
+  const sorted = [...blocks].sort((a, b) => a.indent - b.indent || a.size - b.size);
+  const out = [];
+  let k = 0, pos = 0;
+  for (const b of blocks) {
+    out.push(...lines.slice(pos, b.start));
+    const s = sorted[k++];
+    out.push(...lines.slice(s.start, s.end));
+    pos = b.end;
+  }
+  out.push(...lines.slice(pos));
+  return out;
+}
+
 export function normalizeDom(lines) {
   const rename = uuidNormalizer();
-  return lines.map(line => maskGensyms(rename(line).replace(/«r[0-9a-z]+»|:r[0-9a-z]+:/g, '<rid>')));
+  return orderSprites(lines).map(line => maskGensyms(rename(line).replace(/«r[0-9a-z]+»|:r[0-9a-z]+:/g, '<rid>')));
 }
 
 // ---- Similarity ---------------------------------------------------------

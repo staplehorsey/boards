@@ -1,0 +1,101 @@
+(ns board.guides.state.alignment
+  "Snap points of the objects around a move, placement or resize, and the
+  alignment guides they show. Original: board.guides.state.alignment (j3c,
+  B3c, D3c; main.js:214901-215020, 446648-446664)."
+  (:require [board.group.object.state :as group-object]
+            [board.guides.model :as model]
+            [board.guides.state.toggle]
+            [board.hover.state]
+            [board.object.state.moving :as moving]
+            [board.placeholder.state :as placeholder]
+            [board.selection.state :as selection]
+            [board.tool.state]
+            [board.viewport.state :as viewport]
+            [geom.rect :as rect]
+            [uni.flow :as flow]))
+
+(defn- frame? [object] (= :frame (get-in object [:data :object-type])))
+
+(defn- with-descendants
+  "`ids` and the ids of the live objects nested in them."
+  [items ids]
+  (let [by-parent (group-by #(get-in % [:data :parent-object-id]) (remove :deleted (vals items)))]
+    (loop [todo (vec ids) seen (set ids)]
+      (if-let [id (peek todo)]
+        (let [kids (remove (comp seen :item-id) (get by-parent id))]
+          (recur (into (pop todo) (map :item-id kids)) (into seen (map :item-id kids))))
+        seen))))
+
+(defn- in-frame?
+  "Whether `object` lies in a frame. Original: I2c (object-frame)."
+  [items object]
+  (->> (iterate #(get items (get-in % [:data :parent-object-id])) object)
+       rest
+       (take-while some?)
+       (some frame?)
+       boolean))
+
+(flow/reg-sub ::selected-object-ids
+              ;; Original: e3c, a resize snaps the selected objects' own edges;
+              ;; a move leaves out their children too.
+              (fn [db vk resizing?]
+                (let [ids (selection/selected-object-ids db vk)]
+                  (if resizing?
+                    ids
+                    (with-descendants (get-in db [:items (:file-id vk) :woc :items]) ids)))))
+
+(defn active-snap-points
+  "The snap points of the objects in view (in the frame under the pointer,
+  when there is one), leaving out the selected, moving and active group's
+  objects. Original: j3c (with l3c's inputs); nil while guides are hidden.
+  `resizing?` keeps the selected objects' children.
+  TODO(port): connector anchors' and edges' extra snap points (X6b)."
+  [db {:keys [file-id] :as vk} & {:keys [resizing? extra-snap-points only-object-id]}]
+  (when-not (flow/sub db :board.guides.state.toggle/hide-guides?)
+    (let [items (get-in db [:items file-id :woc :items])
+          selected (flow/sub db ::selected-object-ids vk resizing?)
+          moving-ids (or (flow/sub db ::moving/all-moving-object-ids) #{})
+          active-group (group-object/active-group-id db vk)
+          visible (flow/sub db ::viewport/visible-canvas-rect vk)
+          hover-frame (flow/sub db :board.hover.state/top-hover-object vk frame?)
+          area (if-let [fr (get-in hover-frame [:data :rect])]
+                 (let [l (max (rect/left visible) (rect/left fr)) t (max (rect/top visible) (rect/top fr))]
+                   {:x l :y t :width (- (min (rect/right visible) (rect/right fr)) l)
+                    :height (- (min (rect/bottom visible) (rect/bottom fr)) t)})
+                 visible)
+          frame-selected? (some #(frame? (get items %)) selected)]
+      (into (vec extra-snap-points)
+            (comp (filter (fn [[id o]]
+                            (and (not (:deleted o))
+                                 (or (nil? only-object-id) (= only-object-id id))
+                                 (not (contains? selected id))
+                                 (not (contains? moving-ids id))
+                                 (not= active-group id)
+                                 (or (not frame-selected?) (frame? o) (not (in-frame? items o))))))
+                  (mapcat (fn [[_ o]]
+                            (let [r (get-in o [:data :rect])]
+                              (when (and (rect/rect? r) (rect/rect? area) (rect/intersects? r area))
+                                (model/object-snap-points o))))))
+            items))))
+
+(flow/reg-sub ::active-snap-points (fn [db vk] (active-snap-points db vk)))
+(flow/reg-sub ::active-resize-snap-points (fn [db vk] (active-snap-points db vk :resizing? true)))
+(flow/reg-sub ::focused-pane-active-snap-points
+              (fn [db] (some->> (flow/sub db ::viewport/focused-pane-viewport-key) (active-snap-points db))))
+
+(flow/reg-sub ::all-guides
+              ;; Original: B3c.
+              ;; TODO(port): a moving connector anchor's (z3c) and edge's guides,
+              ;; and a resize's edges.
+              (fn [db vk]
+                (let [points (flow/sub db ::active-snap-points vk)
+                      object (flow/sub db ::placeholder/visible-placeholder-object-in vk)
+                      bounds (flow/sub db ::moving/moving-objects-bounds)]
+                  (cond
+                    (and (flow/sub db :board.tool.state/active-pri-tool) object)
+                    (model/rect-guides points (model/snapping-rect object))
+
+                    (and bounds (some model/show-guides? (flow/sub db ::selection/selected-objects vk)))
+                    (model/rect-guides points bounds)))))
+
+(flow/reg-sub ::guides (fn [guides _] (model/shown-guides guides)) (fn [vk] [::all-guides vk]))

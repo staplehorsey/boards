@@ -2,13 +2,17 @@
   "The board's context menu. Original: context-menu*
   :board.canvas.views.contextmenu/board (main.js:489067) and its parts (ZIg,
   IIg, SOg, POg, QOg, IOg, zOg; main.js:282345-282420, 307450-307524).
-  TODO(port): the read-only menus (LIg, NIg), the sequence diagram and
-  connector anchor menus (HGg, OIg), copying and cutting (tGg, yGg), copying
-  as an image, SVG or link (BGg, AGg, DGg, Amf, UIg), the paste item (TIg),
-  pasting styles (Wlf), opening links and attachments (aIg), and adding
-  comments (J5)."
+  TODO(port): the read-only menus (LIg, NIg), the sequence diagram menu
+  (HGg), copying as an image, SVG or a link to the board position (BGg,
+  AGg, DGg, UIg), the Paste as options
+  other than plain text (markdown, bulleted list, sticky notes, cards,
+  table, image: they convert the clipboard's HTML through the editor's
+  hiccup, MD), opening links and attachments (aIg),
+  and adding comments (J5)."
   (:require [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c]
+            [board.clipboard.state]
+            [board.connector.state]
             [board.frame.section.state]
             [board.grid.state.snap-objects]
             [board.group.state.upd]
@@ -27,6 +31,7 @@
             [clojure.string :as str]
             [common.menu :refer [menu-item menu-separator submenu]]
             [items.state.access]
+            [reagent.core :as r]
             [red.clipboard :as clipboard]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -75,27 +80,54 @@
       (or (and can-paste? (= :prompt read)) (= :prompt write)) [grant-access-notice]
       (or (and can-paste? (not= :granted read)) (not= :granted write)) [shortcut-notice])))
 
+(defn- read-clipboard
+  "A promise of the clipboard's {:html :text} (its first item). Original:
+  yLd."
+  []
+  (-> (js/navigator.clipboard.read)
+      (.then (fn [items]
+               (when-let [^js item (first items)]
+                 (let [text-of #(if (some #{%} (.-types item))
+                                  (-> (.getType item %) (.then (fn [b] (.text b))))
+                                  (js/Promise.resolve nil))]
+                   (-> (js/Promise.all #js [(text-of "text/html") (text-of "text/plain")])
+                       (.then (fn [[html text]] {:html html :text text})))))))))
+
+(defn- paste-as-options
+  "The Paste as submenu's rows. Original: kOg."
+  [ctx]
+  (let [options (<sub :common.clipboard.state/paste-as-options ctx)]
+    (if (seq options)
+      (into [:<>]
+            (for [{:keys [as title icon]} options]
+              ^{:key (str as)}
+              [menu-item {:title title :icon icon :on-click #(flow/dispatch :common.clipboard.state/paste-as as ctx)}]))
+      [menu-item {:title "No available paste options" :disabled? true}])))
+
+(defn- paste-as-menu
+  "Paste as: reads the clipboard when shown, then offers its content in
+  other forms. Original: yOg (UNg)."
+  [ctx]
+  (r/with-let [_ (-> (read-clipboard)
+                     (.then #(flow/dispatch :common.clipboard.state/set-clipboard-data %))
+                     (.catch (fn [_] nil)))]
+    [submenu {:title "Paste as" :icon :paste-as-20 :menu-size :small :menu-layer-id context-menu/layer-id}
+     [paste-as-options ctx]]))
+
 (defn- paste-item
   "Pastes what the clipboard holds at `pos`, with the Paste as submenu.
-  Original: TIg (zGg).
-  TODO(port): the Paste as options (yOg, kOg)."
+  Original: TIg (zGg)."
   [vk pos]
   [:<>
    [menu-item {:title "Paste" :icon :paste-20 :shortcut [c/mod-key "V"]
               :on-click (fn []
                           (when-not (<sub :board.input.state/input-active?)
-                            (-> (js/navigator.clipboard.read)
-                                (.then (fn [items]
-                                         (doseq [^js item items]
-                                           (let [text-of #(if (some #{%} (.-types item))
-                                                            (-> (.getType item %) (.then (fn [b] (.text b))))
-                                                            (js/Promise.resolve nil))]
-                                             (-> (js/Promise.all #js [(text-of "text/html") (text-of "text/plain")])
-                                                 (.then (fn [[html text]]
-                                                          (flow/dispatch :common.clipboard.state/handle-paste vk
-                                                                         {:html html :text text :pos pos}))))))))
+                            (-> (read-clipboard)
+                                (.then (fn [data]
+                                         (when data
+                                           (flow/dispatch :common.clipboard.state/handle-paste vk (assoc data :pos pos)))))
                                 (.catch (fn [_] nil)))))}]
-   [submenu {:title "Paste as" :icon :paste-as-20 :menu-size :small :menu-layer-id context-menu/layer-id}]])
+   [paste-as-menu {:type :board :viewport-key vk :pos pos}]])
 
 (defn- board-menu
   "The menu on the empty board. Original: ZIg."
@@ -138,7 +170,8 @@
     [menu-item {:title "PNG in dark mode" :icon :copy-as-image-20 :on-click (fn [] nil)}]
     [menu-item {:title "PNG in light mode" :icon :copy-as-image-20 :on-click (fn [] nil)}]
     [menu-item {:title "SVG" :icon :copy-as-svg-20 :on-click (fn [] nil)}]
-    [menu-item {:title "Link to object" :icon :link-to-object-20 :on-click (fn [] nil)
+    [menu-item {:title "Link to object" :icon :link-to-object-20
+                :on-click #(flow/dispatch-sync :board.clipboard.state/copy-link-to-object vk)
                 :shortcut [c/mod-key c/alt-key c/shift-key "C"]}]]
    [menu-item {:title "Cut" :icon :cut-20 :on-click #(js/document.execCommand "cut") :shortcut [c/mod-key "X"]}]
    [menu-item {:title "Delete" :icon :delete-outline-20 :danger? true :shortcut ["Delete"]
@@ -152,7 +185,8 @@
   [vk]
   [:<>
    [menu-separator]
-   [menu-item {:title "Paste style" :icon :paste-style-20 :disabled? true :on-click (fn [] nil)
+   [menu-item {:title "Paste style" :icon :paste-style-20 :disabled? (not (<sub :board.clipboard.state/copied-objects?))
+               :on-click #(flow/dispatch :board.clipboard.state/paste-style vk)
                :shortcut [c/mod-key c/alt-key "V"]}]
    [menu-item {:title "Save as default style" :icon :bookmark-outline-20
                :on-click #(flow/dispatch :board.object.state.create/save-default-style-for-selected-objects vk)
@@ -275,11 +309,26 @@
    [section-item vk]
    [snap-item vk (map :item-id objects)]])
 
+(defn- anchor-menu
+  "The menu of a selected connector anchor: removing it, if a waypoint.
+  Original: OIg."
+  [vk object {:keys [segment]}]
+  [menu-item {:title "Remove anchor" :icon :delete-outline-20 :shortcut ["Double-click"]
+              :disabled? (not (number? segment))
+              :on-click (fn []
+                          (flow/dispatch :board.selection.state/unselect-connector-anchor vk)
+                          (flow/dispatch :board.connector.state/remove-connector-segment (:item-id object) segment)
+                          (flow/dispatch :board.undo.state/reg-checkpoint :selected-object-ids #{(:item-id object)}
+                                         :operation :undo/delete))}])
+
 (defmethod context-menu/context-menu* ::board [{:keys [pos props]}]
   ;; Original: context-menu* ::board (by access and selection size).
   (let [vk (:viewport-key props)
-        objects (<sub :board.selection.state/selected-objects vk)]
+        objects (<sub :board.selection.state/selected-objects vk)
+        anchor (<sub :board.selection.state/selected-connector-anchor vk)]
     (case (count objects)
       0 [board-menu vk pos]
-      1 [object-menu vk (first objects) pos]
+      1 (if anchor
+          [anchor-menu vk (first objects) anchor]
+          [object-menu vk (first objects) pos])
       [objects-menu vk objects])))

@@ -5,8 +5,10 @@
   the titlebar button groups (Zdi/e7, main.js:458827-458880)."
   (:require [app.api]
             [clojure.string :as str]
+            [board.contextbar.views.controls :as controls]
             [common.button :as button]
             [common.elevated :as elevated]
+            [common.fixed-menu :as fixed-menu]
             [common.hover :refer [hoverable]]
             [common.icon :refer [icon]]
             [common.link :refer [link]]
@@ -19,11 +21,15 @@
             [items.state.tree]
             [items.trash.state]
             [items.url]
+            [items.views.meta :as meta]
+            [items.views.titlebar.actions-menu :as actions-menu]
             [items.views.titlebar.state :as state]
             [navbar.state]
             [navbar.views :as navbar-views]
             [red.content-size]
+            [red.platform :as platform]
             [reagent.core :as r]
+            [red.keyboard.views :as kb]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -126,8 +132,9 @@
 (defn- crumb-parent?
   "Whether an ancestor gets a breadcrumb. Original: YBg."
   [item]
-  ;; TODO(port): pinlists (BOb) and tG ancestors.
-  (contains? #{:section :task :file :trash} (:item-type item)))
+  ;; Pinlists (BOb) aren't in the local library; folders are the local
+  ;; folder-like (tG) items.
+  (contains? #{:section :folder :task :file :trash} (:item-type item)))
 
 (defn- all-caps? [item] (= :section (:item-type item)))
 
@@ -154,13 +161,15 @@
 
 (defn- parent-crumb
   "A link to `parent`. Original: iCg."
-  [{:keys [parent class style hover-class tooltip-options]}]
+  [{:keys [parent class style hover-class tooltip-options tint?]}]
   (let [caps? (all-caps? parent)
         route (<sub :items.url/labeled-route parent)]
-    ;; TODO(port): the item icon (bCg) for non-section parents, the title color
-    ;; (nCe), pinlists, Trash and the template library titles.
+    ;; Pinlist titles (BOb), the template library and rich text titles (CBg)
+    ;; don't occur locally; sections show their name in capitals, without
+    ;; the icon (bCg) that the crumb leaves out for them.
     [common.tooltip/tooltip tooltip-options
-     [crumb {:title (model/item-label parent)
+     [crumb {:title (if (= :trash (:item-type parent)) "Trash" (meta/display-label parent))
+             :icon [meta/item-icon parent (when tint? {:class (css :opacity ".7")})]
              :container* link
              :container-props {:route route}
              :all-caps? caps?
@@ -168,7 +177,7 @@
                         (when caps? (css :color (v :fg-subtler)))
                         (or hover-class crumb-hover-class)
                         class)
-             :style style}]]))
+             :style (merge (when-not caps? {:color (meta/title-color parent (elevated/elevated?))}) style)}]]))
 
 (defn- parent-crumb-and-separator
   "Original: lCg."
@@ -176,7 +185,7 @@
   (when (crumb-parent? item)
     ;; TODO(port): logged-out visitors of a template see a Templates crumb (kCg).
     [:div {:class (css :align-items :center :display :flex :white-space :nowrap)}
-     [parent-crumb {:style style
+     [:f> parent-crumb {:style style
                     :parent item
                     :tooltip-options {:tooltip "Go to parent"
                                       :shortcut "defmod-escape"
@@ -185,12 +194,75 @@
                                       :delay :long}}]
      [separator {:separator sep}]]))
 
+(def ^:private ancestors-button-id
+  "Original: nCg."
+  (str (gensym "ancestor-info")))
+
+(defn- ancestors-list
+  "The further ancestors, as crumbs in a menu. Original: oCg."
+  [{:keys [items menu-el- on-mouse-enter on-mouse-leave]}]
+  [:div {:ref #(reset! menu-el- %)
+         :class (css :border-radius "8px" :overflow-y :auto :padding "8px" :position :relative)
+         :on-mouse-enter on-mouse-enter
+         :on-mouse-leave on-mouse-leave}
+   [elevated/elevated {}
+    [:div {:class (css :background-color (v :bg-menu-elevated) :border-color (v :border-base-elevated) :border-width "1px"
+                       :border-style :solid :border-radius "6px" :box-shadow (v :shadow-subtle-elevated)
+                       :color (v :fg-base-elevated) :padding "8px" :position :relative :width :max-content)
+           :role :menu
+           :aria-labelledby ancestors-button-id}
+     (for [item items]
+       ^{:key (:item-id item)}
+       [:f> parent-crumb {:parent item
+                          :tint? true
+                          :class (cx (css :color (v :fg-base-elevated) :padding-right "13px" :padding-left "8px")
+                                     (when-not (= item (first items)) (css :margin-top "5px")))
+                          :hover-class [(css "&:hover" {:background-color (v :bg-menu-item-elevated-hover)})
+                                        (css "&:hover" {:box-shadow "inset 0 0 0 1px var(--border-subtle-elevated)"})]}])]]])
+
 (defn- ancestors-menu
-  "A button listing further ancestors. Original: qCg."
+  "A button listing further ancestors, shown on hover. Original: qCg."
   [{:keys [items]}]
-  (when (seq items)
-    ;; TODO(port): the ancestors button and its hover menu (und, oCg).
-    nil))
+  (r/with-let [open? (r/atom false)
+               button-el (atom nil)
+               menu-el (atom nil)
+               timer (atom nil)
+               cancel! (fn [] (some-> @timer js/clearTimeout) (reset! timer nil))
+               enter! (fn [] (cancel!) (reset! open? true))
+               leave! (fn []
+                        (cancel!)
+                        (reset! timer (js/setTimeout
+                                       (fn []
+                                         (reset! timer nil)
+                                         (when-not (or (some-> @button-el (.matches ":hover"))
+                                                       (some-> @menu-el (.matches ":hover")))
+                                           (reset! open? false)))
+                                       50)))]
+    (when (not-empty items)
+      [:div {:class (css :align-items :center :display :flex :position :relative)
+             :on-mouse-enter enter!
+             :on-mouse-leave leave!}
+       [:button {:class (cx (css :align-items :center :border-radius "3px" :cursor :pointer
+                                 :transition-property "color,background-color,border-color,outline-color,text-decoration-color,fill,stroke"
+                                 :transition-duration ".15s" :transition-timing-function "cubic-bezier(.4,0,.2,1)"
+                                 "us-1c10d89e us-f0be579f")
+                            (css :transition-duration ".1s" :display :flex :height "28px" :justify-content :center :width "31px"
+                                 :color (v :fg-base))
+                            (when @open? (css :background-color (v :bg-button-secondary-hover))))
+                 :aria-expanded @open?
+                 :aria-haspopup :menu
+                 :id ancestors-button-id
+                 :ref #(reset! button-el %)
+                 :on-click #(controls/toggle-on-click % open? :hide-on-escape? true)}
+        [icon {:icon :ellipsis-1-20 :color :currentColor}]]
+       [separator {}]
+       (when @open?
+         [fixed-menu/fixed-menu {:el- button-el
+                                 :align {:x-align :left :x-distance -8 :y-distance -2}
+                                 :shrink-to-viewport? true
+                                 :style {:width :max-content}}
+          [ancestors-list {:items items :menu-el- menu-el :on-mouse-enter enter! :on-mouse-leave leave!}]])])
+    (finally (cancel!))))
 
 (defn breadcrumbs
   "Original: wCg/uCg (vCg is the narrow layout)."
@@ -282,8 +354,7 @@
 (defn- title-style
   "Original: uBg."
   [item]
-  ;; TODO(port): the item's title color (nCe).
-  (when-not (untitled? item) {:color "var(--us-fg-base-3a2db074)"}))
+  (when-not (untitled? item) {:color (meta/title-color item false)}))
 
 (defn- title-button
   "The title; click to rename. Original: MBg."
@@ -312,6 +383,13 @@
                            (css :white-space :pre :width "100%"))}
          (or (not-empty (model/item-label item)) "untitled")]]])))
 
+(defn- composing?
+  "Whether an IME is composing text. Original: y_a."
+  [^js e]
+  (let [native (or (.-nativeEvent e) e)]
+    (or (.-isComposing native)
+        (contains? #{"insertFromComposition" "insertCompositionText" "deleteFromComposition"} (.-inputType native)))))
+
 (defn- rename-input
   "Original: RBg (with NBg, OBg, zBg)."
   [{:keys [id item compact? style]}]
@@ -338,14 +416,18 @@
              :spell-check false
              :default-value (model/item-label item)
              :on-input #(flow/dispatch-sync :items.state.rename/rename-item (:item-id item) (.. % -target -value) :quiet)
-             ;; Keys stay in the input (board shortcuts don't see them); Enter and
-             ;; Escape finish by blurring.
-             ;; TODO(port): YAg lets some shortcuts through; IME composition (y_a).
+             ;; Keys stay in the input (board shortcuts don't see them) except
+             ;; defmod with S, F, E or J (YAg); Enter and Escape finish by
+             ;; blurring, unless an IME is composing (y_a). Original: NBg.
              :on-key-down (fn [^js e]
-                            (.stopPropagation e)
-                            (when (contains? #{"Escape" "Enter"} (.-key e))
-                              (reset! finished-by-key? true)
-                              (.blur (.-target e))))}]
+                            (if (composing? e)
+                              (.stopPropagation e)
+                              (do (when-not (and (if platform/mac? (.-metaKey e) (.-ctrlKey e))
+                                                 (contains? #{"s" "f" "e" "j"} (str/lower-case (.-key e))))
+                                    (.stopPropagation e))
+                                  (when (contains? #{"Escape" "Enter"} (.-key e))
+                                    (reset! finished-by-key? true)
+                                    (.blur (.-target e))))))}]
     (finally
       (when (and @finished-by-key? restore-focus-to) (.focus restore-focus-to)))))
 
@@ -385,8 +467,7 @@
                 :data-wc "titlebar-overflow"
                 :ref ref
                 :aria-expanded @open-
-                ;; TODO(port): the item actions menu (O3h) and info panel (A3h).
-                :on-click (fn [] nil)}
+                :on-click (fn [e] (controls/show-popup! e open- actions-menu/actions-menu-id))}
        [:span {:class (cx (if active?
                             (css :background-color (v :bg-button-tertiary-hover))
                             (css :background-color (v :bg-titlebar)))
@@ -398,16 +479,36 @@
                           (css :padding "1px"))}
         [icon {:icon :chevron-down-12 :width 12 :height 12}]]]]]))
 
+(defn- toggle-info!
+  "Original: C3h."
+  [e info-open- open-]
+  (reset! open- false)
+  (if @info-open-
+    (reset! info-open- false)
+    (controls/show-popup! e info-open- actions-menu/info-id)))
+
 (defn- more-menu
   "Original: U3h."
-  [props]
+  [{:keys [item info-enabled?] :or {info-enabled? true} :as props}]
   (r/with-let [hover- (r/atom false)
                open- (r/atom false)
-               info-open- (r/atom false)]
+               anchor- (atom nil)
+               info-open- (r/atom false)
+               toggle-info (fn [e] (toggle-info! e info-open- open-))]
     [:div {:class (css :position :relative :display :flex :margin-left "2px")}
-     [more-button (assoc props :hover- hover- :open- open- :info-open? @info-open-)]
-     ;; TODO(port): keyboard binding and command for the info panel (B3h, T3h).
-     ]))
+     [more-button (assoc props :hover- hover- :open- open- :info-open? @info-open- :ref #(reset! anchor- %))]
+     ;; TODO(port): the info panel's command (T3h); the command palette isn't ported.
+     (when info-enabled? [kb/bindings {actions-menu/info-shortcut #(do (toggle-info nil) true)}])
+     (when (or @open- @info-open-)
+       [fixed-menu/fixed-menu {:el- anchor-
+                               :align {:x-align :left :x-distance 5 :y-distance 5}
+                               :shrink-to-viewport? true
+                               :style {:width :max-content :min-width 250}}
+        (if @open-
+          ^{:key "actions"} [actions-menu/actions-menu {:id actions-menu/actions-menu-id :item item :active? true
+                                                        :close-menu #(reset! open- false)
+                                                        :toggle-get-info toggle-info}]
+          ^{:key "info"} [actions-menu/info-panel {:item item}])])]))
 
 (defn more
   "Original: V3h."
@@ -424,7 +525,7 @@
   (fn [{:keys [item]}] (:item-type item)))
 (defmethod item-type-actions* :default [_] nil)
 
-(defn- empty-titlebar
+(defn empty-titlebar
   "Original: VBg."
   []
   [bar {}

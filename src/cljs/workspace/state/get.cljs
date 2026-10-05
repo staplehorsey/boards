@@ -9,6 +9,13 @@
 (flow/reg-sub ::workspace (fn [workspaces workspace-id] (first (filter #(= workspace-id (:workspace-id %)) workspaces))) [::workspaces])
 (flow/reg-sub ::active-workspace identity [::workspace [::active-workspace-id]])
 (flow/reg-sub ::active-workspace-key :workspace-key [::active-workspace])
+;; Original: uPb.
+(flow/reg-sub ::authed-editor-workspaces (fn [workspaces] (filter :editor workspaces)) [::workspaces])
+;; Original: vPb.
+(flow/reg-sub ::default-copy-move-workspace
+              (fn [{:keys [active-workspace-id workspaces]}]
+                (or (some #(when (= active-workspace-id (:workspace-id %)) %) workspaces) (first workspaces)))
+              {:active-workspace-id [::active-workspace-id] :workspaces [::workspaces]})
 
 (defn editor? [workspace] (:editor workspace))
 (defn guest? [workspace] (:guest workspace))

@@ -79,3 +79,12 @@
 ;; TODO(port): the original builds this from the item-path sub (N9b/DA) so it
 ;; updates only when an ancestor changes.
 (flow/reg-sub ::item-hierarchy item-hierarchy)
+
+(defn ancestor?
+  "Whether `ancestor-id` is `item`'s parent or above it. Original:
+  :items.state.tree/is-ancestor? (R9b)."
+  [db ancestor-id item]
+  (or (= (:parent-id item) ancestor-id)
+      (boolean (some #(= ancestor-id (:item-id %)) (item-hierarchy db (:parent-id item))))))
+
+(flow/reg-sub ::is-ancestor? ancestor?)

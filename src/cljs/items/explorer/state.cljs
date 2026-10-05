@@ -2,27 +2,38 @@
   "Folder listing state: sort mode and order, display mode, and how many
   items are rendered. Original: items.explorer.state (main.js:346795-346832,
   504845-504860)."
-  (:require [items.state :as items]
-            [uni.flow :as flow]))
+  (:require [items.state.user-items :as user-items]
+            [uni.flow :as flow]
+            [workspace.state.user-item]))
 
+;; The display mode is kept in the active workspace's user item.
 (flow/reg-sub ::display-mode
-              ;; The original reads the active workspace's user item data
-              ;; (Uuc) and writes it with Wuc
-              ;; (:workspace.state.user-item/assoc-in-active-workspace-user-item-data).
-              ;; TODO(port): keep it in the user item data once that is ported.
-              (fn [db _] (or (get-in db [::user-item-data :folder :display-mode]) :grid)))
+              (fn [user-item _] (or (get-in user-item [:data :folder :display-mode]) :grid))
+              [:workspace.state.user-item/active-workspace-user-item])
 
 (defn set-display-mode
   "Original: qai."
   [db mode]
-  (assoc-in db [::user-item-data :folder :display-mode] mode))
+  (workspace.state.user-item/assoc-in-active-workspace-user-item-data db [:folder :display-mode] mode))
 
 (flow/reg-event ::set-display-mode set-display-mode)
 
-;; The original reads the item's user item (ZG); the local library keeps
-;; these in the item data.
-(flow/reg-sub ::sort-reversed? (fn [item _] (get-in item [:data :sort-reversed?])) (fn [id] [::items/item id]))
-(flow/reg-sub ::sort-mode (fn [item _] (get-in item [:data :sort-mode] :created)) (fn [id] [::items/item id]))
+;; The sort is kept in the folder's user item ({:parent-id :item-id}).
+(flow/reg-sub ::sort-reversed? (fn [user-item _] (get-in user-item [:data :sort-reversed?]))
+              (fn [item] [::user-items/user-item item]))
+(flow/reg-sub ::sort-mode (fn [user-item _] (get-in user-item [:data :sort-mode] :created))
+              (fn [item] [::user-items/user-item item]))
+
+(defn set-sort-mode
+  "Sorts `item`'s children by `mode` (nil: manually). Choosing the current
+  mode again reverses the order. Original: tai."
+  [db item mode]
+  (let [reversed? (if (= mode (flow/sub db ::sort-mode item))
+                    (not (flow/sub db ::sort-reversed? item))
+                    false)]
+    (user-items/update-user-item-data db item assoc :sort-mode mode :sort-reversed? reversed?)))
+
+(flow/reg-event ::set-sort-mode set-sort-mode)
 
 (flow/reg-sub ::rendered-items-count (fn [db _] (get db ::rendered 100)))
 

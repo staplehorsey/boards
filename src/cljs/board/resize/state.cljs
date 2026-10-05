@@ -6,6 +6,7 @@
   TODO(port): text objects' font scaling and the remaining per-type resize
   rules (M9e, W9e)."
   (:require [board.connector.model :as connector]
+            [board.pointer.state.busy]
             [board.freehand.model :as freehand]
             [board.object.state.move :as move]
             [board.object.render :as render]
@@ -112,6 +113,10 @@
 (flow/reg-sub ::resizing?
               ;; Original: part of :board.pointer.state.busy/pointer-busy?.
               (fn [db vk] (some? (get-in db [::root (:viewport-id vk)]))))
+
+;; Original: U9e.
+(flow/reg-sub ::resizing-object? (fn [db] (boolean (seq (::root db)))))
+(flow/reg-multi-sub-input :board.pointer.state.busy/busy-operations ::resizing [::resizing-object?])
 
 (defn resize-start
   "Original: j$e.

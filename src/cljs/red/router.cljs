@@ -49,3 +49,6 @@
 
 (defn preload-route [db _route] db)
 (flow/reg-event ::preload-route preload-route)
+
+;; Like go, replacing the history entry. Original: :red.router/replace.
+(flow/reg-event ::replace go)
