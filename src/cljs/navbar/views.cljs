@@ -4,6 +4,7 @@
   Original: nyh, KZe, OZe, uZe, UPe, wPe, zKe, $Ye, UYe, KXe, GXe, BXe, eEe, gQe
   (main.js:244588-249110)."
   (:require [account.state.user]
+            [app.context-menu.views]
             [app.api]
             [app.root.state]
             [common.elevated :refer [elevated] :as elevated]
@@ -157,8 +158,7 @@
     [items/dnd-item {:context :navbar :could-accept-drop? editor? :draggable? false :item item
                      :class (css :padding-block 0) :track-hover? true}
      [items/section-header {:section-id section-id :scrollbar-visible? scrollbar-visible? :editor? editor?
-                            ;; TODO(port): the section context menu.
-                            :on-context-menu nil
+                            :on-context-menu #(app.context-menu.views/show! % [:navbar :section] {:item-id section-id})
                             :route route
                             :title "My boards"
                             :action [items/create-child-button

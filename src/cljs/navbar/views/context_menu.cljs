@@ -13,6 +13,7 @@
             [items.state.rename]
             [items.state.select]
             [items.url]
+            [items.views.titlebar.actions-menu :as actions-menu]
             [red.router :as router]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -72,6 +73,8 @@
      (when-not in-favorites? [duplicate-item item])
      (when (and (:parent-id item) (not in-favorites?)) [delete-item item])
      [menu-separator]
+     [actions-menu/export-item item]
+     [menu-separator]
      [open-item-in-new-tab item]]))
 
 ;; Original: [:navbar :folder], with uyi.
@@ -83,7 +86,16 @@
                   (not in-favorites?) (conj [delete-item item]))]
     [:div
      (when (seq actions) (into [:<>] (conj actions [menu-separator])))
+     [actions-menu/export-item item]
+     [actions-menu/import-item item]
+     [menu-separator]
      [open-item-in-new-tab item]]))
+
+;; The My boards header: the reference build's local backup menu
+;; (localBackupMenu over context-menu* [:navbar :section], src/bridge.js),
+;; as .boards files.
+(defmethod context-menu/context-menu* [:navbar :section] [_]
+  [actions-menu/local-backup-menu])
 
 ;; Original: [:navbar :folder-like] (ASe), for link rows such as Trash.
 (defmethod context-menu/context-menu* [:navbar :folder-like] [{:keys [props]}]

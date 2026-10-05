@@ -7,7 +7,9 @@
             [app.modules]
             [app.root.views :as root]
             [local.backups :as backups]
+            [local.desktop :as desktop]
             [local.library :as library]
+            [local.portability :as portability]
             [local.service-worker :as service-worker]
             [parity.probe :as probe]
             [reagent.dom.client :as rdc]
@@ -51,6 +53,8 @@
   (library/persist! @flow/app-db)
   (render!)
   (backups/install!)
+  (portability/install!)
+  (desktop/install!)
   (probe/mark-ready!))
 
 (defn boot []
