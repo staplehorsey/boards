@@ -82,3 +82,11 @@
                   (if-let [member (workspace-member db user-id)]
                     (member-avatar member)
                     (avatar-or-load db {:user-id user-id})))))
+
+;; The avatar the service knows, ignoring the workspace's members. The
+;; thumbnails render outside the workspace (the host adapter), so their author
+;; names come from here: the service names the local user "Local user".
+(flow/reg-sub ::service-avatar
+              (fn [db user-id] (when user-id (avatar-or-load db {:user-id user-id}))))
+
+(flow/reg-sub ::loaded-avatars (fn [db] (::avatars db)))

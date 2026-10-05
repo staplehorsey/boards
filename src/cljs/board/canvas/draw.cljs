@@ -199,11 +199,16 @@
          [:image (assoc rect :preserve-aspect-ratio "xMidYMid slice" :xlink-href photo-url
                         :clip-path (when clip-id (str "url(#" clip-id ")")))])])))
 
+(defn- user-avatar
+  "A user's avatar; thumbnails take the service's, not the workspace member's."
+  [user-id thumbnail?]
+  (flow/sub @flow/app-db (if thumbnail? :account.avatar.state/service-avatar :account.avatar.state/user-avatar) user-id))
+
 (defn- avatar-tag
   "An author avatar: its image clipped to a circle. Original: VMf."
-  [on-load]
+  [on-load thumbnail?]
   (fn [defs ^js ctx _tag {:keys [user-id x y width height]} _children]
-    (when-let [avatar (flow/sub @flow/app-db :account.avatar.state/user-avatar user-id)]
+    (when-let [avatar (user-avatar user-id thumbnail?)]
       (let [r (/ (min width height) 2)]
         (.save ctx)
         (.beginPath ctx)
@@ -255,7 +260,7 @@
       (.drawImage ctx c (draw/num x) (draw/num y) (draw/num width) (draw/num height))))
   defs)
 
-(defn default-tag-fns [object {:keys [draw-editor-canvas-content?]} on-load]
+(defn default-tag-fns [object {:keys [draw-editor-canvas-content? thumbnail?]} on-load]
   (let [fns (if draw-editor-canvas-content? editor-tag-fns static-tag-fns)]
     (if (supports-rtf? object)
       ;; TODO(port): blocked: :ref-icon (RPf) belongs to references, which the text
@@ -263,7 +268,7 @@
       (assoc fns
              :emoji emoji-tag
              :g.content (content-tag draw-editor-canvas-content?)
-             :avatar (avatar-tag on-load))
+             :avatar (avatar-tag on-load thumbnail?))
       fns)))
 
 (defmulti object-tag-fns (fn [object & _] (object-type object)))
@@ -292,8 +297,8 @@
 (defn- draw-author-name!
   "The author's name next to the avatar, clipped to the object and faded out
   towards its right edge. Original: whi."
-  [^js ctx object {:keys [x y user-id avatar-padding avatar-size color-mapping] :as attrs} gradient-token]
-  (when-let [label (some-> (flow/sub @flow/app-db :account.avatar.state/user-avatar user-id) display-name)]
+  [^js ctx object {:keys [x y user-id avatar-padding avatar-size color-mapping] :as attrs} gradient-token thumbnail?]
+  (when-let [label (some-> (user-avatar user-id thumbnail?) display-name)]
     (let [{rx :x ry :y rw :width rh :height} (object-rect object)
           right (+ rx rw)
           color (fn [token] (or (when color-mapping (color-mapping token)) token))
@@ -319,7 +324,7 @@
   (let [token (str "sticky-fill/" (name (get-in object [:data :style :color] :dark-purple)))]
     (assoc (default-tag-fns object deps on-load)
            :author-name (fn [defs ctx _ attrs _]
-                          (draw-author-name! ctx object attrs token)
+                          (draw-author-name! ctx object attrs token (:thumbnail? deps))
                           defs))))
 
 (defn- prepare! [^js ctx rect]
