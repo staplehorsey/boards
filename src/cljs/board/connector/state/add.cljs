@@ -17,6 +17,7 @@
             [board.object.state.default-style :as default-style]
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
+            [board.placeholder.state :as placeholder]
             [board.selection.state :as selection]
             [board.tool.state :as tool]
             [board.tool.views :as tool-views]
@@ -122,8 +123,8 @@
 (flow/reg-event ::add-connector-start add-connector-start)
 
 (defn add-connector-move
-  "Original: nOg.
-  TODO(port): the preview isn't drawn yet (the objects facet draws saved items)."
+  "The connector being drawn is the placeholder object, which the canvas
+  draws above everything. Original: nOg (xEd, update-placeholder-object)."
   [db vk page-xy]
   (if-let [{:keys [from id] :as nc} (::new-connector db)]
     (let [pos (flow/sub db ::viewport/window->board-pos vk page-xy)
@@ -133,7 +134,8 @@
           nc (assoc nc :to to :moved? (or (:moved? nc) (not= (:pos to) (:pos from))))
           c (preview db vk nc)]
       (-> (assoc db ::new-connector nc)
-          (transient/upsert c)))
+          (transient/upsert c)
+          (placeholder/update-placeholder-object c :visible? true)))
     db))
 
 (flow/reg-event ::add-connector-move add-connector-move)
@@ -143,7 +145,8 @@
   [db vk]
   (if-let [{:keys [id]} (::new-connector db)]
     (-> (dissoc db ::new-connector)
-        (transient/remove-object {:parent-id (:file-id vk) :item-id id}))
+        (transient/remove-object {:parent-id (:file-id vk) :item-id id})
+        (placeholder/update-placeholder-object nil))
     db))
 
 (flow/reg-event ::add-connector-cancel add-connector-cancel)
@@ -160,6 +163,7 @@
                   (assoc :created (transit/now))
                   (assoc-in [:data :order] (vindex/key-at-end (or index (vindex/empty-index)))))
             db (-> (dissoc db ::new-connector ::like-this)
+                   (placeholder/update-placeholder-object nil)
                    (upd/update-object c))]
         (-> (selection/select-object db vk c)
             (undo/reg-checkpoint :operation :undo/add)
