@@ -20,7 +20,7 @@ use crate::workspaces::{self as ws, Role};
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
-fn dir() -> std::path::PathBuf {
+pub(crate) fn dir() -> std::path::PathBuf {
     std::env::var("STORAGE_DIR").map(Into::into).unwrap_or_else(|_| "data/assets".into())
 }
 

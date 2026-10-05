@@ -253,6 +253,8 @@ picks the workspace (and its login branding).
 - `add_objects`, `update_objects` and `delete_objects` (stickies, shapes,
   text, connectors, mind maps…)
 - `share_item`, `invite_member` and the team tools
+- `export` (`item_id` or `workspace_id` → a `.boards` file as
+  `file_base64`) and `import` (`workspace_id`, `file_base64`, `parent_id`?)
 
 Changes made through MCP go through the same sync path, so open clients see
 an agent's edits live.
@@ -289,6 +291,30 @@ agents send `Authorization: Bearer <token>`.
 | `items.list-shared-with-me` / `items.sync-shared` | — / `item-id` | items shared with a guest / `{role, items}` (the subtree) |
 | `assets.presign` (`imager.presign-object-request`) | `workspace-id, content-type` | `{asset-id, upload-url, url}`: PUT the file to `upload-url` (once), show it from `url` |
 | `items.get-last-stag` / `items.get` / `items.list` | `workspace-id` / `item-id` / `parent-id` | |
+| `workspace.export` | `item-id` (a board or folder) or `workspace-id` (in the body's params or the query) | the `.boards` file (`application/zip`, with a file name) |
+| `workspace.import` | query `workspace-id` and/or `parent-id` (a folder); the request body is the file | `{title, items, assets, parent-id, roots: [{item-id, item-type, title}]}` |
+
+### `.boards` files: `workspace.export` and `workspace.import`
+
+The format is in docs/EDITIONS.md ("Portability"); the server writes exactly
+what the client's codec (`src/cljs/local/boards_file.cljs`) writes and reads.
+
+- **Export** (any member, or a guest the item is shared with): a board or
+  folder with everything in it, or the whole workspace (everything under its
+  sections). Deleted and trashed items are left out. The uploads the items
+  refer to go in `assets/<asset-id>`.
+- **Import** (members): a `.boards` file or a legacy `boards-backup-v1`
+  backup, as the request body (up to 1 GB). Only content is imported:
+  folders, boards, objects, comments, task containers and templates. Every
+  item id and asset id gets a fresh one, inside item data too (connector
+  ends, task containers…), so importing twice makes two copies. Uploads are
+  stored again for this workspace, and any URL of them (`https://other-server/assets/<id>`,
+  the desktop's `/local/assets/<id>`) is rewritten to this server's
+  `/assets/<new-id>`. The copies go at the end of `parent-id` (default: the
+  workspace's My boards) and reach open clients over live sync.
+- Errors: 400 with a message (`Not a .boards file`, `Unsupported .boards
+  format …`, `The file has no boards`), 403 without access, 402 when the
+  workspace is read-only.
 
 An item on the wire is `{item-id, workspace-id, parent-id, item-type, data,
 title, stag, created, updated, deleted}`, where `data` is the client's

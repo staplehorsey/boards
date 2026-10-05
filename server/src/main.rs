@@ -13,6 +13,7 @@ mod items;
 mod mail;
 mod mcp;
 mod oidc;
+mod portability;
 mod sharing;
 mod sso;
 mod state;
@@ -37,6 +38,8 @@ pub fn router(state: AppState) -> Router {
     let mut app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/events.sub", get(ws::subscribe))
+        .route("/api/workspace.export", post(portability::export_route))
+        .route("/api/workspace.import", post(portability::import_route).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
         .route("/api/{action}", post(api::call))
         .route("/stripe/webhook", post(billing::webhook))
         .route("/internal/tls-allowed", get(domains::tls_allowed))

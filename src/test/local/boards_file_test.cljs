@@ -61,6 +61,15 @@
     (is (str/ends-with? (get-in new-image [:data :src]) (:id (first assets))))
     (is (= #{user-id} (get-in (first (by-type :simple-note)) [:data :follower-ids])) "other ids are kept")))
 
+(deftest server-asset-urls-become-local
+  (let [image {:item-id shape-id :parent-id board-id :item-type :object
+               :data {:object-type :image :src (str "https://boards.example.com/assets/" asset-id)
+                      :thumb (str "/assets/" asset-id ".thumbnail") :link "https://example.com/assets/other"}}
+        [out] (boards-file/local-asset-urls [image] [{:id asset-id} {:id (str asset-id ".thumbnail")}])]
+    (is (= (str "/local/assets/" asset-id) (get-in out [:data :src])))
+    (is (= (str "/local/assets/" asset-id ".thumbnail") (get-in out [:data :thumb])))
+    (is (= "https://example.com/assets/other" (get-in out [:data :link])))))
+
 (deftest content-items-skips-library-and-trash
   (let [trashed {:item-id #uuid "e8d8e84f-a5cd-4760-8dce-e9210b575115" :parent-id section-id :item-type :file
                  :data {:removed true}}

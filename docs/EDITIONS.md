@@ -83,3 +83,12 @@ assets/<id>        uploaded files
   makes copies instead of clashing. Members and shares aren't carried over;
   only content is.
 - The old local backup format (`boards-backup-v1`) imports too.
+- Uploads are referred to inside items by URLs ending in `/assets/<id>`
+  (a server's `https://host/assets/<id>`, the desktop's
+  `/local/assets/<id>`). Importers store the files again and point those
+  URLs at their copies, so a board moves between the desktop and any server
+  with its images.
+- In the app: **Settings → Export & import** (the whole workspace), and
+  **Export…** / **Import into folder…** on a board's or folder's menu. On a
+  server those go through `workspace.export` / `workspace.import`
+  (docs/SERVER.md).

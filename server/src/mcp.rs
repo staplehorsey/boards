@@ -7,6 +7,7 @@
 //! the board open see an agent's changes live.
 
 use axum::extract::State;
+use base64::Engine;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -72,6 +73,11 @@ fn tools() -> Vec<Value> {
         tool("invite_member", "Invites someone to a workspace by email.",
              json!({"workspace_id": id, "email": {"type": "string"}, "role": {"type": "string", "enum": ["viewer", "member", "admin"]}}),
              &["workspace_id", "email"]),
+        tool("export", "Exports a board or folder (item_id), or a whole workspace (workspace_id), as a .boards file (a zip, base64-encoded).",
+             json!({"workspace_id": id, "item_id": id}), &[]),
+        tool("import", "Imports a .boards file (base64) into a workspace as copies, under a folder (parent_id) or My boards.",
+             json!({"workspace_id": id, "parent_id": id, "file_base64": {"type": "string", "description": "the .boards file, base64-encoded"}}),
+             &["workspace_id", "file_base64"]),
     ]
 }
 
@@ -240,6 +246,19 @@ async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> 
             let role = Role::parse(&opt_arg::<String>(a, "role")?.unwrap_or_else(|| "member".into()))?;
             let token = ws::invite(db, w, me, &email, role).await?;
             json!({ "invite_url": format!("{}/invite/{}", st.config.public_url, token) })
+        }
+        "export" => {
+            let out = crate::portability::export(st, user, opt_arg(a, "workspace_id")?, opt_arg(a, "item_id")?).await?;
+            json!({ "file_name": out.file_name, "size": out.bytes.len(), "items": out.items, "assets": out.assets,
+                    "file_base64": base64::engine::general_purpose::STANDARD.encode(&out.bytes) })
+        }
+        "import" => {
+            let w: Uuid = arg(a, "workspace_id")?;
+            let data: String = arg(a, "file_base64")?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data.trim())
+                .map_err(|e| ApiError::BadRequest(format!("file_base64: {e}")))?;
+            crate::portability::import(st, user, Some(w), opt_arg(a, "parent_id")?, &bytes).await?
         }
         "list_items" | "search" => {
             let w: Uuid = arg(a, "workspace_id")?;

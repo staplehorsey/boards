@@ -284,6 +284,25 @@
      :assets (mapv #(update % :id swap-ids) assets)
      :roots (filterv #(not (in-file (:parent-id %))) items)}))
 
+(def ^:private asset-url-re
+  #"(?:https?://[^/\"\\\s]+)?(?:/local)?/assets/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:\.[\w-]+)?)")
+
+(defn local-asset-urls
+  "`items` with the URLs of the file's `assets` (a server's
+  `https://host/assets/<id>`, or `/assets/<id>`) as the local library keeps
+  them: `/local/assets/<id>`. Files exported by a Boards server refer to
+  their uploads by the server's URLs."
+  [items assets]
+  (let [ids (set (map (comp str/lower-case :id) assets))]
+    (if (empty? ids)
+      items
+      (mapv (fn [item]
+              (let [text (transit/write item)
+                    out (str/replace text asset-url-re
+                                     (fn [[url id]] (if (ids (str/lower-case id)) (str "/local/assets/" id) url)))]
+                (if (= out text) item (transit/read out))))
+            items))))
+
 (defn file-name
   "A file name for an export titled `title`."
   [title]
