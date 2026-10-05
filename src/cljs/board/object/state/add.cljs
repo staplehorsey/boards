@@ -34,9 +34,10 @@
 
 (defn sync-children
   "After adding `object` that takes children, the objects around it (at its
-  level) find their parents again, so the ones inside it join it.
+  level) find their parents again, so the ones inside it join it; with
+  :resizing? its children too, so the ones now outside leave it.
   Original: X9e (board.object.state.upd/sync-children) with iHc."
-  [db {:keys [parent-id item-id] :as object}]
+  [db {:keys [parent-id item-id] :as object} & {:keys [resizing?]}]
   (if (and (group/auto-group? object) (not (group/auto-group-drag-only? object)))
     (let [items (get-in db [:items parent-id :woc :items])
           r (get-in object [:data :rect])
@@ -47,7 +48,12 @@
                                         (let [p (get-in o [:data :parent-object-id])]
                                           (or (nil? p) (= p parent))))))
                    (sort-by #(group/absolute-order items %) vindex/compare-keys)
-                   (map :item-id))]
+                   (map :item-id))
+          ids (distinct (concat ids (when resizing?
+                                      (keep (fn [[id o]]
+                                              (when (and (not (:deleted o)) (= item-id (get-in o [:data :parent-object-id])))
+                                                id))
+                                            items))))]
       (if (seq ids) (sync-parent db parent-id ids) db))
     db))
 

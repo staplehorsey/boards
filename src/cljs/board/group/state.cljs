@@ -123,6 +123,8 @@
         candidates (for [o (vals items)
                          :let [pr (get-in o [:data :rect])]
                          :when (and (not= own (:item-id o)) (not (:deleted o)) (auto-group? o) pr r
+                                    ;; Only objects it touches (the spatial index's query).
+                                    (overlapping? pr r)
                                     ;; Not one of its own descendants.
                                     (not-any? #(= own (:item-id %)) (ancestors-of items o))
                                     (= group-id (nearest-group-id items o))

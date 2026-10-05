@@ -3,8 +3,9 @@
   c$e, Y9e; main.js:232855-232898).
   Aspect locking (lock-aspect?), minimum sizes (min-size) and nested
   objects scaling with their parent follow the original.
-  TODO(port): text objects' font scaling and the remaining per-type resize
-  rules (M9e, W9e)."
+  TODO(port): the remaining per-type resize rules (W9e: stickies' and
+  shapes' content, connectors, tables, annotations, actors) and keeping the
+  content's minimum size from the left or top (M9e)."
   (:require [board.connector.model :as connector]
             [board.frame.model :as frame]
             [board.grid.state]
@@ -20,7 +21,6 @@
             [geom.rect :as rect]
             [board.pointer.state.busy]
             [board.freehand.model :as freehand]
-            [board.object.state.move :as move]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
@@ -81,7 +81,11 @@
                       (assoc-in [:data :rect] new-rect)
                       on-resize
                       (render/render-object (placeholder/render-context db (:parent-id object))))]
-      (if (= resized current) db (reroute-connectors (upd/update-object db resized) resized)))
+      (if (= resized current)
+        db
+        (-> (upd/update-object db resized)
+            (object-add/sync-children resized :resizing? true)
+            (reroute-connectors resized))))
     db))
 
 (defn resize-objects-inplace
@@ -146,10 +150,14 @@
   "Starts resizing `objects` by a handle (`horiz`/`vert` of `sel-rect`),
   with the snap points around them. Original: j$e (and SNf's snap points)."
   [db {:keys [viewport-key objects start-pos] :as ctx}]
-  ;; Objects nested in the resized ones (a group's) scale with them.
+  ;; A resized group's objects (through nested groups) scale with it; a
+  ;; frame's children stay put (h$e).
   (let [file-id (:file-id viewport-key)
-        nested (keep #(get-in db [:items file-id :woc :items %])
-                     (move/descendant-ids db file-id (map :item-id objects)))
+        items (get-in db [:items file-id :woc :items])
+        children (group-by #(get-in % [:data :parent-object-id]) (remove :deleted (vals items)))
+        group? #(= :group (get-in % [:data :object-type]))
+        leaves (fn leaves [o] (if (group? o) (mapcat leaves (get children (:item-id o))) [o]))
+        nested (mapcat #(when (group? %) (leaves %)) objects)
         db (info/set-resize-info db viewport-key (assoc ctx :nested (vec nested) :prev-pos start-pos))]
     (info/update-resize-info db viewport-key assoc
                              :alignment-snap-points (vec (remove :center? (flow/sub db ::alignment/active-resize-snap-points viewport-key)))
