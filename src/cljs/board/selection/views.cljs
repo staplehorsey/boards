@@ -12,6 +12,7 @@
             [board.movable.views.selection :as sel]
             [board.object.state.moving]
             [board.pointer.state.busy]
+            [board.quickadd.state]
             [board.resize.state]
             [board.selection.state :as selection]
             [board.selection.views.multiselect :as multiselect]
@@ -28,8 +29,7 @@
 
 (defn- editable-selection
   "Original: zMg.
-  TODO(port): the object limit (a workspace plan's) and quickadd's zoom
-  threshold (a1d)."
+  TODO(port): the object limit (a workspace plan's, VB)."
   [object vk]
   (let [id (:item-id object)
         moving? (<sub :board.object.state.moving/moving-objects?)
@@ -42,7 +42,8 @@
        ^{:key "select-rect"} [sel/selection-outline object vk])
      (when (and (not moving?) (not input?) (not (<sub :board.guides.state.measure/measuring? vk)))
        ^{:key "object-handles"} [sel/object-handles object vk :no-edges? text-input?])
-     (when-not (<sub :board.pointer.state.busy/pointer-busy?)
+     (when (and (not (<sub :board.pointer.state.busy/pointer-busy?))
+                (<sub :board.quickadd.state/over-zoom-threshold? vk))
        ^{:key "quickadd"} [sel/quickadd* object vk])]))
 
 (defn- object-selection
