@@ -4,7 +4,11 @@
   half width plus 12 screen pixels around the pointer's path since the last
   move; a stroke is cut by subtracting the region from its path.
   Original: board.freehand.state.eraser (Pah, Lah, Qah, Rah, Sah, Tah and
-  Vah; main.js:318159-318202, 498319-498337)."
+  Vah; main.js:318159-318202, 498319-498337).
+  TODO(port): src/js/geom/unipath-core.js is the original's path library
+  extracted verbatim (minified names, tools/extract-unipath.mjs). Hand-port
+  its boolean ops, offset and expandStroke into readable src/js/geom/unipath.js
+  and drop the extracted file."
   (:require ["/geom/unipath-core.js" :as core]
             [board.canvas.pointer.touch :as touch]
             [board.freehand.model :as model]
