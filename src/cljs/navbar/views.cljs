@@ -20,6 +20,7 @@
             [items.url]
             [navbar.state :as navbar]
             [navbar.views.items :as items]
+            [navbar.views.workspace :as workspace-views]
             [red.content-size]
             [red.dom :as dom]
             [red.platform :as platform]
@@ -140,7 +141,9 @@
 (defn- header []
   [:div {:class (css :display :flex :justify-content :flex-start :align-items :center :flex-shrink 0 :height "48px" :margin-inline "12px")}
    (when-not platform/desktop-app? [:f> sidebar-icon {:class (css :margin-right "2px")}])
-   ;; The workspace/account switcher (Gze) is hidden in the local library.
+   ;; The workspace/account switcher (Gze), with a server; the local library
+   ;; has one workspace and hides it.
+   (when (app.api/server-mode?) [workspace-views/workspace-button])
    ;; TODO(port): Hue (search button, mini layout only).
    (when-not platform/mobile? [create-button])])
 

@@ -1,0 +1,499 @@
+(ns workspace.settings.views
+  "The workspace settings dialog (server mode), in plain language whatever
+  runs underneath (docs/EDITIONS.md, Workspace settings): General (rename,
+  leave or delete), Members (invite by email or link, pending invitations,
+  roles, removing people), Teams, Sign-in (password, single sign-on, 2FA),
+  Domains (custom domains and joining by email domain, verified with a DNS
+  TXT record), Billing (with billing on: upgrade through Stripe Checkout,
+  the billing portal), Developers (API tokens, the MCP URL and an agent
+  config) and Export & import (.boards files). Also the dialog that creates
+  a workspace.
+
+  The original's equivalents live in its account and workspace admin pages
+  (workspace.invite and friends, main.js:241926-246067, 462517, 516688);
+  this is a compact single-dialog version of them in the app's styles."
+  (:require [account.state.user]
+            [app.api]
+            [clojure.string :as str]
+            [common.button :refer [styled-button]]
+            [reagent.core :as r]
+            [uni.flow :as flow :refer [<sub]]
+            [workspace.settings.state :as settings]
+            [workspace.state.get]))
+
+;; Theme tokens (the original stylesheet's custom properties).
+(def ^:private fg "var(--us-fg-base-3a2db074)")
+(def ^:private fg-subtle "var(--us-fg-subtle-ec02c4a4)")
+(def ^:private bg "var(--us-bg-base-4315fdef)")
+(def ^:private bg-subtle "var(--us-bg-subtle-2de10dc3)")
+(def ^:private bg-subtlest "var(--us-bg-subtlest-2beede22)")
+(def ^:private border "var(--us-border-base-1a2a8605)")
+(def ^:private danger "var(--us-fg-accent-danger-b6a01cf0)")
+(def ^:private accent "var(--us-fg-accent-purple-4f1c4388)")
+(def ^:private shadow "var(--us-shadow-strongest-1045964b)")
+
+(def ^:private font {:font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :line-height 1.4})
+
+(def ^:private input-style
+  {:height "32px" :padding "0 10px" :border (str "1px solid " border) :border-radius "6px" :background bg
+   :color fg :font-family "inherit" :min-width 0})
+
+(defn- heading [text] [:h3 {:style {:margin "0 0 12px" :font-size "16px" :font-weight 600}} text])
+(defn- hint [& children] (into [:p {:style {:margin "4px 0 12px" :color fg-subtle :font-size "13px"}}] children))
+
+(defn- text-input [{:keys [value on-change on-enter] :as props}]
+  [:input (merge {:type :text :style input-style :value (or value "")
+                  :on-change #(on-change (.. % -target -value))
+                  :on-key-down #(when (and on-enter (= "Enter" (.-key %))) (on-enter))}
+                 (dissoc props :value :on-change :on-enter))])
+
+(defn- role-select [{:keys [value on-change disabled? options aria-label]}]
+  [:select {:value value :disabled disabled? :aria-label aria-label
+            :style (assoc input-style :height "28px" :padding "0 6px")
+            :on-change #(on-change (.. % -target -value))}
+   (for [[v label] (or options [["admin" "Admin"] ["member" "Member"] ["viewer" "Viewer"]])]
+     ^{:key v} [:option {:value v} label])])
+
+(defn- button [props & children]
+  (into [styled-button (merge {:variant :secondary :size :s} props)] children))
+
+(defn- primary [props & children]
+  (into [styled-button (merge {:variant :primary :tint :purple :size :s} props)] children))
+
+(defn- row [& children]
+  (into [:div {:style {:display :flex :align-items :center :gap "8px" :padding "8px 0"
+                       :border-bottom (str "1px solid " border)}}]
+        children))
+
+(defn- person [{:keys [name email]}]
+  [:div {:style {:flex 1 :min-width 0}}
+   [:div {:style {:font-weight 500 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}} (or (not-empty name) email)]
+   (when (and email (not-empty name) (not= name email))
+     [:div {:style {:color fg-subtle :font-size "12px"}} email])])
+
+(defn- get-value [k] (<sub ::settings/get k))
+
+;; ---------------------------------------------------------------------------
+;; Members
+
+(defn- invite-form []
+  (r/with-let [email (r/atom "") role (r/atom "member")]
+    (let [invite (get-value :invite)
+          submit #(do (settings/invite! @email @role) (reset! email ""))]
+      [:div {:style {:margin-bottom "20px"}}
+       [heading "Invite people"]
+       [:div {:style {:display :flex :gap "8px"}}
+        [text-input {:value @email :on-change #(reset! email %) :on-enter submit :placeholder "Email address"
+                     :aria-label "Email address" :style (assoc input-style :flex 1)}]
+        [role-select {:value @role :on-change #(reset! role %) :aria-label "Invite as"}]
+        [primary {:on-click submit :disabled? (str/blank? @email)} "Invite"]]
+       (when invite
+         [:div {:style {:margin-top "10px" :padding "10px" :background bg-subtlest :border-radius "6px"}
+                :data-invite-url (:url invite)}
+          [:div {:style {:font-size "13px" :margin-bottom "6px"}}
+           "Send " [:b (:email invite)] " this link to join the workspace:"]
+          [:div {:style {:display :flex :gap "8px"}}
+           [:input {:read-only true :value (:url invite) :aria-label "Invite link"
+                    :style (assoc input-style :flex 1) :on-focus #(.select (.-target %))}]
+           [button {:on-click #(some-> js/navigator .-clipboard (.writeText (:url invite)))} "Copy link"]]])])))
+
+(defn- members-tab []
+  (r/with-let [_ (settings/load-members!)]
+    (let [admin? (<sub :workspace.state.get/admin?)
+          me (<sub :account.state.user/user-id)
+          my-role (:role (<sub :workspace.state.get/active-workspace))]
+      [:div
+       (when admin? [invite-form])
+       [heading "Members"]
+       (for [{:keys [user-id role] :as m} (get-value :members)]
+         ^{:key (str user-id)}
+         [row
+          [person m]
+          (if (and admin? (not= role "owner") (not= user-id me))
+            [role-select {:value role :aria-label (str "Role of " (:email m))
+                          :options (cond-> [["admin" "Admin"] ["member" "Member"] ["viewer" "Viewer"]]
+                                     (= my-role "owner") (conj ["owner" "Owner"]))
+                          :on-change #(settings/update-member! user-id %)}]
+            [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}}
+             (str role (when (= user-id me) " (you)"))])
+          (when (and admin? (not= role "owner") (not= user-id me))
+            [button {:on-click #(settings/remove-member! user-id) :aria-label (str "Remove " (:email m))} "Remove"])])
+       (when (seq (get-value :invitations))
+         [:div {:style {:margin-top "20px"}}
+          [heading "Pending invitations"]
+          (for [{:keys [invitation-id email role]} (get-value :invitations)]
+            ^{:key (str invitation-id)}
+            [row
+             [person {:email email}]
+             [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}} role]
+             [button {:on-click #(settings/revoke-invitation! invitation-id) :aria-label (str "Revoke " email)} "Revoke"]])])])))
+
+;; ---------------------------------------------------------------------------
+;; Teams
+
+(defn- team-detail [{:keys [team-id name members]}]
+  (r/with-let [adding (r/atom "")]
+    (let [workspace-members (get-value :members)
+          in-team (set (map :user-id members))
+          candidates (remove #(in-team (:user-id %)) workspace-members)]
+      [:div {:style {:margin-top "16px" :padding "12px" :border (str "1px solid " border) :border-radius "8px"}
+             :aria-label (str "Team " name)}
+       [:div {:style {:display :flex :align-items :center :margin-bottom "8px"}}
+        [:div {:style {:flex 1 :font-weight 600}} name]
+        [button {:on-click #(settings/delete-team! team-id) :tint :red} "Delete team"]]
+       (for [{:keys [user-id role] :as m} members]
+         ^{:key (str user-id)}
+         [row [person m]
+          [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}} role]
+          [button {:on-click #(settings/remove-team-member! team-id user-id) :aria-label (str "Remove " (:email m) " from team")}
+           "Remove"]])
+       (when (seq candidates)
+         [:div {:style {:display :flex :gap "8px" :margin-top "10px"}}
+          [:select {:value @adding :aria-label "Add to team" :style (assoc input-style :flex 1)
+                    :on-change #(reset! adding (.. % -target -value))}
+           [:option {:value ""} "Add a member…"]
+           (for [{:keys [user-id name email]} candidates]
+             ^{:key (str user-id)} [:option {:value (str user-id)} (or (not-empty name) email)])]
+          [primary {:disabled? (str/blank? @adding)
+                    :on-click #(do (settings/add-team-member! team-id (uuid @adding)) (reset! adding ""))}
+           "Add"]])])))
+
+(defn- teams-tab []
+  (r/with-let [_ (do (settings/load-teams!) (settings/load-members!))
+               name (r/atom "")]
+    (let [submit #(do (settings/create-team! @name) (reset! name ""))
+          open (get-value :team)]
+      [:div
+       [heading "Teams"]
+       [hint "Teams group people in the workspace, so boards can be shared with them together."]
+       [:div {:style {:display :flex :gap "8px" :margin-bottom "12px"}}
+        [text-input {:value @name :on-change #(reset! name %) :on-enter submit :placeholder "Team name"
+                     :aria-label "Team name" :style (assoc input-style :flex 1)}]
+        [primary {:on-click submit :disabled? (str/blank? @name)} "Create team"]]
+       (for [{:keys [team-id name member-count]} (get-value :teams)]
+         ^{:key (str team-id)}
+         [row
+          [:div {:style {:flex 1 :font-weight 500}} name]
+          [:span {:style {:color fg-subtle :font-size "13px"}} (str member-count (if (= 1 member-count) " member" " members"))]
+          [button {:on-click #(settings/load-team! team-id) :selected? (= team-id (:team-id open))} "Manage"]])
+       (when open [team-detail open])])))
+
+;; ---------------------------------------------------------------------------
+;; Billing
+
+(defn- price [cents] (str "$" (.toFixed (/ cents 100) 2) "/month"))
+
+(defn- billing-tab []
+  (r/with-let [_ (settings/load-plan!)]
+    (let [{:keys [billing plan status members max-members plans] :as info} (get-value :plan)
+          admin? (<sub :workspace.state.get/admin?)]
+      [:div
+       [heading "Plan and billing"]
+       (cond
+         (nil? info) [hint "Loading…"]
+         (not billing) [hint "Billing is off on this server: every workspace has every feature."]
+         :else
+         [:div
+          [:p {:style {:margin "0 0 6px"}} "Current plan: " [:b {:data-plan plan} (str/capitalize plan)]
+           (when (and status (not= status "active")) (str " (" status ")"))]
+          [hint (str members (if (= 1 members) " member" " members")
+                     (when max-members (str " of " max-members " allowed")))]
+          [:div {:style {:display :flex :flex-direction :column :gap "10px" :margin-top "16px"}}
+           (for [{p :plan :keys [name price-cents]} plans]
+             ^{:key p}
+             [row
+              [:div {:style {:flex 1}} [:div {:style {:font-weight 500}} name]
+               [:div {:style {:color fg-subtle :font-size "13px"}} (price price-cents)
+                (if (= "solo" p) " · one member" " · unlimited members")]]
+              (if (= p plan)
+                [:span {:style {:color accent :font-weight 500}} "Your plan"]
+                (when admin? [primary {:on-click #(settings/checkout! p)} (str "Upgrade to " name)]))])]
+          (when admin?
+            [:div {:style {:margin-top "16px"}}
+             [button {:on-click settings/manage-billing!} "Manage billing"]
+             [hint "Invoices, payment methods and cancelling are in Stripe's billing portal."]])])])))
+
+;; ---------------------------------------------------------------------------
+;; Domains
+
+(defn- domains-tab []
+  (r/with-let [_ (settings/load-domains!)
+               domain (r/atom "")
+               kind (r/atom "host")]
+    (let [admin? (<sub :workspace.state.get/admin?)
+          submit #(do (settings/add-domain! @domain @kind) (reset! domain ""))]
+      [:div
+       [heading "Custom domains"]
+       [hint "Serve the workspace on your own domain, or let everyone with an email address at your domain join it. "
+        "Each domain is verified with a DNS TXT record."]
+       (when admin?
+         [:div {:style {:display :flex :gap "8px" :margin-bottom "12px"}}
+          [text-input {:value @domain :on-change #(reset! domain %) :on-enter submit :placeholder "boards.example.com"
+                       :aria-label "Domain" :style (assoc input-style :flex 1)}]
+          [role-select {:value @kind :on-change #(reset! kind %) :aria-label "Domain use"
+                        :options [["host" "Serve the app"] ["join" "Join by email"]]}]
+          [primary {:on-click submit :disabled? (str/blank? @domain)} "Add domain"]])
+       (when-let [notice (get-value :notice)] [hint notice])
+       (for [{:keys [domain kind verify-token verified]} (get-value :domains)]
+         ^{:key domain}
+         [:div {:style {:padding "10px 0" :border-bottom (str "1px solid " border)} :data-domain domain}
+          [:div {:style {:display :flex :align-items :center :gap "8px"}}
+           [:div {:style {:flex 1}}
+            [:div {:style {:font-weight 500}} domain]
+            [:div {:style {:color fg-subtle :font-size "12px"}}
+             (if (= "join" kind) "People with this email domain can join" "Serves the app")]]
+           (if verified
+             [:span {:style {:color "var(--us-fg-accent-green-86c68edc)" :font-weight 500}} "Verified"]
+             [:span {:style {:color fg-subtle}} "Not verified"])
+           (when (and admin? (not verified)) [button {:on-click #(settings/verify-domain! domain)} "Verify"])
+           (when admin? [button {:on-click #(settings/delete-domain! domain) :aria-label (str "Remove " domain)} "Remove"])]
+          (when-not verified
+            [:div {:style {:margin-top "8px" :padding "8px" :background bg-subtlest :border-radius "6px" :font-size "12px"
+                           :font-family "ui-monospace,monospace"}}
+             [:div "Add a TXT record:"]
+             [:div {:data-txt-name true} (str "_boards-verify." domain)]
+             [:div {:data-txt-value true} (str "boards-verify=" verify-token)]
+             (when (= "host" kind)
+               [:div {:style {:margin-top "4px"}} (str "and point " domain " (CNAME) at " js/location.hostname)])])])])))
+
+;; ---------------------------------------------------------------------------
+;; General
+
+(defn- general-tab []
+  (r/with-let [workspace (<sub :workspace.state.get/active-workspace)
+               name (r/atom (:name workspace))]
+    (let [{:keys [role]} (<sub :workspace.state.get/active-workspace)
+          admin? (<sub :workspace.state.get/admin?)
+          me (<sub :account.state.user/user-id)]
+      [:div
+       [heading "Workspace"]
+       [:div {:style {:display :flex :gap "8px" :margin-bottom "20px"}}
+        [text-input {:value @name :on-change #(reset! name %) :aria-label "Workspace name" :disabled (not admin?)
+                     :style (assoc input-style :flex 1) :on-enter #(settings/rename-workspace! @name)}]
+        (when admin? [primary {:on-click #(settings/rename-workspace! @name)} "Rename"])]
+       (when-let [notice (get-value :notice)] [hint notice])
+       (if (= "owner" role)
+         [:div
+          [heading "Delete workspace"]
+          [hint "Deleting the workspace removes it for everyone."]
+          [button {:tint :red :on-click #(when (js/confirm "Delete this workspace for everyone?") (settings/delete-workspace!))}
+           "Delete workspace"]]
+         [:div
+          [heading "Leave workspace"]
+          [button {:tint :red :on-click #(settings/leave-workspace! me)} "Leave workspace"]])])))
+
+;; ---------------------------------------------------------------------------
+;; Sign-in
+
+(defn- toggle [{:keys [label checked? on-change disabled? description]}]
+  [:label {:style {:display :flex :gap "10px" :align-items :flex-start :padding "10px 0"
+                   :border-bottom (str "1px solid " border) :cursor (if disabled? :default :pointer)}}
+   [:input {:type :checkbox :checked (boolean checked?) :disabled disabled? :aria-label label
+            :style {:margin-top "3px"} :on-change #(on-change (.. % -target -checked))}]
+   [:div [:div {:style {:font-weight 500}} label]
+    (when description [:div {:style {:color fg-subtle :font-size "13px"}} description])]])
+
+(def ^:private providers
+  [["google" "Google" "People sign in with their Google account."]
+   ["microsoft" "Microsoft" "People sign in with their Microsoft work or school account."]
+   ["oidc" "Other single sign-on (OpenID Connect)" "Okta, Auth0, Keycloak, …"]
+   ["saml" "SAML" "For identity providers that only speak SAML."]])
+
+(defn- provider-setup
+  "The fields an identity provider needs, and a save button."
+  [provider current]
+  (r/with-let [fields (r/atom (select-keys current [:client-id :client-secret :issuer :metadata-url]))]
+    (let [field (fn [k label placeholder]
+                  [:div {:style {:display :flex :gap "8px" :align-items :center :margin-top "6px"}}
+                   [:span {:style {:width "120px" :font-size "13px" :color fg-subtle}} label]
+                   [text-input {:value (get @fields k) :on-change #(swap! fields assoc k %) :placeholder placeholder
+                                :aria-label label :style (assoc input-style :flex 1)}]])]
+      [:div {:style {:padding "4px 0 10px 26px"}}
+       (if (= "saml" provider)
+         [field :metadata-url "Metadata URL" "https://idp.example.com/metadata"]
+         [:<>
+          (when (= "oidc" provider) [field :issuer "Issuer URL" "https://login.example.com"])
+          [field :client-id "Client ID" ""]
+          [field :client-secret "Client secret" ""]])
+       [:div {:style {:margin-top "8px"}}
+        [primary {:on-click #(settings/update-sign-in! {:providers [(merge {:provider provider :enabled? true} @fields)]})}
+         "Save"]]])))
+
+(defn- sign-in-tab []
+  (r/with-let [_ (settings/load-sign-in!)
+               open (r/atom nil)]
+    (let [{:keys [providers] :as sign-in} (get-value :sign-in)
+          by-provider (into {} (map (juxt :provider identity)) providers)
+          admin? (<sub :workspace.state.get/admin?)]
+      [:div
+       [heading "Sign-in"]
+       [hint "How people sign in to this workspace."]
+       (when-let [notice (get-value :notice)] [hint notice])
+       (if (get-value :sign-in-unsupported?)
+         [hint settings/not-yet " Everyone signs in with the server's sign-in page for now."]
+         [:div
+          [toggle {:label "Email and password" :checked? (:password? sign-in) :disabled? (not admin?)
+                   :description "People can sign in with an email address and a password."
+                   :on-change #(settings/update-sign-in! {:password? %})}]
+          [toggle {:label "Require two-factor authentication" :checked? (:require-2fa? sign-in) :disabled? (not admin?)
+                   :description "Everyone sets up an authenticator app or a security key."
+                   :on-change #(settings/update-sign-in! {:require-2fa? %})}]
+          [:div {:style {:margin-top "20px"}} [heading "Single sign-on"]]
+          (for [[id label description] providers
+                :let [current (get by-provider id)]]
+            ^{:key id}
+            [:div {:style {:border-bottom (str "1px solid " border)}}
+             [:div {:style {:display :flex :align-items :center :gap "8px" :padding "10px 0"}}
+              [:div {:style {:flex 1}} [:div {:style {:font-weight 500}} label]
+               [:div {:style {:color fg-subtle :font-size "13px"}} description]]
+              (if (:enabled? current)
+                [:span {:style {:color "var(--us-fg-accent-green-86c68edc)" :font-weight 500}} "On"]
+                [:span {:style {:color fg-subtle}} "Off"])
+              (when admin?
+                (if (:enabled? current)
+                  [button {:on-click #(settings/update-sign-in! {:providers [{:provider id :enabled? false}]})
+                           :aria-label (str "Turn off " label)} "Turn off"]
+                  [button {:on-click #(swap! open (fn [o] (when-not (= o id) id))) :aria-label (str "Set up " label)}
+                   "Set up"]))]
+             (when (= id @open) [provider-setup id current])])])])))
+
+;; ---------------------------------------------------------------------------
+;; Developers
+
+(defn- copy-field [label value]
+  [:div {:style {:display :flex :gap "8px" :margin "6px 0"}}
+   [:input {:read-only true :value value :aria-label label :style (assoc input-style :flex 1)
+            :on-focus #(.select (.-target %))}]
+   [button {:on-click #(some-> js/navigator .-clipboard (.writeText value))} "Copy"]])
+
+(defn- agent-config [mcp-url token]
+  (js/JSON.stringify
+   (clj->js {:mcpServers {:boards {:type "http" :url mcp-url
+                                   :headers {:Authorization (str "Bearer " (or token "<your API token>"))}}}})
+   nil 2))
+
+(defn- developers-tab []
+  (r/with-let [_ (settings/load-tokens!)
+               name (r/atom "")]
+    (let [mcp-url (str js/location.origin "/mcp")
+          new-token (get-value :new-token)
+          workspace-id (<sub :workspace.state.get/active-workspace-id)]
+      [:div
+       [heading "AI agents and the API"]
+       [hint "Agents such as Claude can read and edit your boards through the MCP endpoint, with an API token."]
+       [:div {:style {:font-size "13px" :font-weight 500}} "MCP URL"]
+       [copy-field "MCP URL" mcp-url]
+       [:div {:style {:margin-top "20px"}} [heading "API tokens"]]
+       [:div {:style {:display :flex :gap "8px" :margin-bottom "8px"}}
+        [text-input {:value @name :on-change #(reset! name %) :placeholder "Token name, e.g. Claude"
+                     :aria-label "Token name" :style (assoc input-style :flex 1)
+                     :on-enter #(do (settings/create-token! @name) (reset! name ""))}]
+        [primary {:on-click #(do (settings/create-token! @name) (reset! name ""))} "Create token"]]
+       (when new-token
+         [:div {:style {:padding "10px" :background bg-subtlest :border-radius "6px" :margin-bottom "10px"}}
+          [:div {:style {:font-size "13px"}} "Copy the token now: it won't be shown again."]
+          [copy-field "New API token" new-token]])
+       (for [{:keys [token-id name] :as t} (get-value :tokens)
+             :when (= workspace-id (:workspace-id t))]
+         ^{:key (str token-id)}
+         [row [:div {:style {:flex 1 :font-weight 500}} name]
+          [:span {:style {:color fg-subtle :font-size "12px"}}
+           (if-let [used (:last-used t)] (str "Last used " (subs used 0 10)) "Never used")]
+          [button {:on-click #(settings/revoke-token! token-id) :aria-label (str "Revoke " name)} "Revoke"]])
+       [:div {:style {:margin-top "20px"}} [heading "Agent configuration"]]
+       [hint "Paste this into your agent's MCP settings (for Claude Code: .mcp.json)."]
+       [:pre {:data-agent-config true
+              :style {:padding "10px" :background bg-subtlest :border-radius "6px" :font-size "12px"
+                      :font-family "ui-monospace,monospace" :white-space :pre-wrap :margin 0}}
+        (agent-config mcp-url new-token)]])))
+
+;; ---------------------------------------------------------------------------
+;; Export & import
+
+(defn- export-tab []
+  (let [admin? (<sub :workspace.state.get/admin?)]
+    [:div
+     [heading "Export"]
+     [hint "Download every board and folder of this workspace as a .boards file. "
+      "It opens in any Boards: another workspace, another server or the desktop app."]
+     [primary {:on-click settings/export!} "Export workspace"]
+     [:div {:style {:margin-top "24px"}} [heading "Import"]]
+     [hint "Add the boards from a .boards file (or an older Boards backup) to this workspace. "
+      "Importing makes copies: nothing here is replaced."]
+     (when-let [notice (get-value :notice)] [hint notice])
+     [:label {:style {:display :inline-block}}
+      [:input {:type :file :accept ".boards,.zip,.json" :aria-label "Import a .boards file" :disabled (not admin?)
+               :on-change #(do (settings/import! (aget (.. % -target -files) 0)) (set! (.. % -target -value) ""))}]]]))
+
+;; ---------------------------------------------------------------------------
+;; The dialog
+
+(defn- tabs []
+  (cond-> [[:general "General"] [:members "Members"] [:teams "Teams"] [:sign-in "Sign-in"] [:domains "Domains"]]
+    (<sub :app.api/billing?) (conj [:billing "Billing"])
+    true (conj [:developers "Developers"] [:export "Export & import"])))
+
+(defn- create-workspace []
+  (r/with-let [name (r/atom "")]
+    (let [submit #(settings/create-workspace! @name)]
+      [:div {:style {:padding "24px"}}
+       [heading "Create a workspace"]
+       [hint "A workspace has its own boards, members and plan."]
+       [:div {:style {:display :flex :gap "8px"}}
+        [text-input {:value @name :on-change #(reset! name %) :on-enter submit :placeholder "Workspace name"
+                     :aria-label "Workspace name" :auto-focus true :style (assoc input-style :flex 1)}]
+        [primary {:on-click submit :disabled? (str/blank? @name)} "Create workspace"]]])))
+
+(defn- close-button []
+  [:button {:type :button :aria-label "Close" :on-click #(flow/dispatch ::settings/close-settings)
+            :style {:position :absolute :top "12px" :right "12px" :width "28px" :height "28px" :border :none
+                    :border-radius "6px" :background :transparent :color fg-subtle :cursor :pointer :font-size "18px"}}
+   "×"])
+
+(defn- dialog []
+  (let [tab (<sub ::settings/tab)
+        workspace (<sub :workspace.state.get/active-workspace)
+        error (<sub ::settings/get :error)]
+    [:div {:style {:position :fixed :inset 0 :z-index 10000 :display :flex :align-items :center :justify-content :center
+                   :background "rgba(15, 20, 30, .45)"}
+           :on-mouse-down #(when (= (.-target %) (.-currentTarget %)) (flow/dispatch ::settings/close-settings))
+           :on-key-down #(when (= "Escape" (.-key %)) (flow/dispatch ::settings/close-settings))}
+     [:div {:role :dialog :aria-label (if (= :create tab) "Create a workspace" "Workspace settings")
+            :style (merge font {:position :relative :background bg :color fg :border-radius "12px" :box-shadow shadow
+                                :width "min(760px, calc(100vw - 32px))" :max-height "calc(100vh - 64px)"
+                                :display :flex :overflow :hidden})}
+      [close-button]
+      (if (= :create tab)
+        [create-workspace]
+        [:<>
+         [:nav {:role :tablist :style {:width "180px" :flex-shrink 0 :padding "20px 8px" :background bg-subtlest
+                                       :border-right (str "1px solid " border)}}
+          [:div {:style {:padding "0 10px 12px" :font-weight 600 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
+           (:name workspace)]
+          (for [[id label] (tabs)]
+            ^{:key id}
+            [:button {:type :button :role :tab :aria-selected (= id tab)
+                      :on-click #(flow/dispatch ::settings/set-tab id)
+                      :style {:display :block :width "100%" :text-align :left :padding "7px 10px" :border :none
+                              :border-radius "6px" :font-family "inherit" :cursor :pointer :color (if (= id tab) fg fg-subtle)
+                              :font-weight (if (= id tab) 600 400) :background (if (= id tab) bg-subtle :transparent)}}
+             label])]
+         [:div {:role :tabpanel :style {:flex 1 :padding "24px" :overflow-y :auto :min-height "420px"}}
+          (when error
+            [:div {:role :alert :style {:color danger :margin-bottom "12px"}} error])
+          (case tab
+            :members ^{:key :members} [members-tab]
+            :teams ^{:key :teams} [teams-tab]
+            :billing ^{:key :billing} [billing-tab]
+            :domains ^{:key :domains} [domains-tab]
+            :general ^{:key :general} [general-tab]
+            :sign-in ^{:key :sign-in} [sign-in-tab]
+            :developers ^{:key :developers} [developers-tab]
+            :export ^{:key :export} [export-tab]
+            nil)]])]]))
+
+(defn settings-layer
+  "The settings dialog, when open (server mode only)."
+  []
+  (when (and (app.api/server-mode?) (<sub ::settings/open?))
+    [dialog]))

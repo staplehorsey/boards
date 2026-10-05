@@ -195,8 +195,43 @@ A guest (shared with, not a member) subscribes with `?item-id=` instead of
 ### Other routes
 
 `GET /auth/login?next=&org=`, `GET /auth/callback`, `POST /auth/logout`,
-`GET /invite/{token}`, `GET /share/{token}`, `GET /app-config`, `POST /stripe/webhook`,
-`GET /internal/tls-allowed?domain=` (Caddy), `POST /mcp`, `GET /healthz`.
+`GET /invite/{token}` (joins, then opens `/?workspace=<id>`),
+`GET /share/{token}` (opens the shared item at `/?item=<id>`), `GET /app-config`,
+`POST /stripe/webhook`, `GET /internal/tls-allowed?domain=` (Caddy),
+`POST /mcp`, `GET /healthz`. With `DEV_AUTH=1` only:
+`GET /auth/dev-login?email=&name=&next=` logs in as `email` without Zitadel
+(the same user `x-dev-user: email` acts as).
+
+## The client against the server
+
+The client (`src/cljs`) runs in one of two modes, chosen at boot
+(`app.main/boot`):
+
+- **Local** (no server; parity runs with `?parity` always): the single-user
+  library in the browser, exactly as before.
+- **Server**: `GET /app-config` answers JSON. Then:
+  - `app.api/request` is `POST /api/<action>` with `{"params"}` and the
+    session cookie; a 401 goes to `login-url` with `next` set to the current
+    page.
+  - `app.server/load!` reads `account.get-user`, picks the workspace
+    (`?workspace=`, the custom domain's, the last one used, else the first)
+    and loads its items with `items.sync` from 0 into the item store
+    (`items.sync.wire` converts the wire format; objects without `:gfx` are
+    rendered).
+  - `items.realtime.state` keeps the store in sync: every change to the store
+    is compared with what the server has and written over
+    `/api/events.sub` in batches; others' commits merge in; `resync` and
+    every (re)connect fetch `items.sync` from the last stag. Writes are
+    tracked until acknowledged so an answer that crossed them can't undo
+    newer local edits.
+  - Presence: the pointer and selection on the open board go out ~20 times a
+    second; others' cursors and selections are drawn over the canvas
+    (`board.multiplayer.views`).
+  - The sidebar header shows the workspace menu (switch, create, invite,
+    settings, log out) and `workspace.settings.views` holds members and
+    invitations, teams, billing, domains and general settings.
+  - Preferences and the last board are kept per user and workspace in
+    `localStorage`.
 
 ## Development
 
@@ -208,7 +243,26 @@ cd server && DATABASE_URL=postgres://boards:devpassword@127.0.0.1:5434/boards \
 ```
 
 `DEV_AUTH=1` additionally accepts an `x-dev-user: <email>` header in place of
-a login (tests only; never in production).
+a login, and enables `/auth/dev-login` (tests only; never in production).
+
+`scripts/dev-server.sh` does the above with the client: it assembles the
+built client (`npm run next:build`, then `scripts/client-dir.mjs` links
+`index.html`, `target/next/js`, `public/s` and `public/fonts` into
+`target/server-client`), copies the service token out of the Zitadel
+container and runs the server on http://localhost:8099 (`PORT`,
+`DATABASE_URL`, `BILLING` override). Log in through Zitadel
+(admin@boards.test / Admin-pass-123!, skip the 2FA setup) or with
+`/auth/dev-login?email=you@test.dev`.
+
+Browser tests of the client in server mode (Playwright, against a running
+server with `DEV_AUTH=1`; `BOARDS_URL` defaults to http://localhost:8099):
+
+```
+node tests/server/collab.mjs         # two users: live edits, presence, reconnects, MCP edits
+node tests/server/workspace.mjs      # invites, members, teams, domains, workspaces, logout (BILLING=off)
+node tests/server/billing.mjs        # with billing on and Stripe sandbox prices
+node tests/server/zitadel-login.mjs  # the real login through Zitadel
+```
 
 ## Configuration
 
@@ -227,4 +281,5 @@ Settings come from environment variables; `.env.example` lists them all:
 5. Stripe billing and entitlements.
 6. Custom domains (Caddy on-demand TLS).
 7. MCP endpoint and API tokens.
-8. Client: `app.api` against the server, the login flow, live sync and presence.
+8. Client: `app.api` against the server, the login flow, live sync and presence
+   (done: see "The client against the server").
