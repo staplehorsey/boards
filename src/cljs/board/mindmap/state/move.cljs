@@ -281,7 +281,7 @@
                              (fn [c] (cond-> (merge-styles [c q]) (not (:collapsed? q)) (dissoc :collapsed?))))
                   (update-in [:data :style] dissoc :lines :layout)
                   (assoc-in [:data :order] order))]
-        (if (not= lvl (level node)) (assoc-in b [:data :level] lvl) b))
+        (if (not= lvl (level node)) (refit b lvl) b))
 
       g (assoc-in (as-root node) [:data :parent-object-id] (:item-id g))
       (parent-id node) (as-root node)
@@ -309,11 +309,25 @@
 (defmethod moving/object-delta :mindmap [o m]
   (when-not (contains? (::hide-delta-ids m) (:item-id o)) (:delta m)))
 
-(defmethod moving/moving-object :mindmap [o m]
-  ;; The dragged node draws as its placeholder (UOf, i1g).
-  (if-let [p (when (= (:item-id o) (:item-id (::placeholder m))) (::placeholder m))]
-    (render/render-object p (::render-context m))
-    ((get-method moving/moving-object :default) o m)))
+(flow/reg-sub ::fade?
+              ;; The dragged node and the nodes under it draw faded where they
+              ;; were. Original: l_g (with fRc .3 in U_g and .6 in iRf).
+              (fn [db id] (contains? (::hide-delta-ids (moving/fast-move db)) id)))
+
+(defmethod moving/movement-overlay :mindmap [o m db]
+  ;; The dragged node draws as its placeholder above the board: a white card
+  ;; with a faint line to the node it would drop under, and the count of the
+  ;; nodes dragged when several are (UOf, i1g).
+  (when (= (:item-id o) (:item-id (::placeholder m)))
+    (let [ctx (::render-context m)
+          p (render/render-object (::placeholder m) ctx)
+          parent (get (items db (:parent-id p)) (parent-id p))
+          branch (when (and parent (mindmap? parent) (not (:deleted parent)))
+                   (layout/drag-branch (:theme ctx) p parent))]
+      {:object p
+       :node-count (count (::dragged-ids m))
+       :line (:line branch)
+       :line-rect (:connector-rect branch)})))
 
 (defmethod moving/on-movement-updated :mindmap [m o db]
   (if-not (and (direct-drag? m o) (= (:item-id o) (:item-id (::placeholder m))))

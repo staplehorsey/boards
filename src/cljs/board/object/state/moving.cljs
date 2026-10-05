@@ -85,6 +85,22 @@
 (defmethod moving-object :default [object m]
   (if-let [d (object-delta object m)] (move-model/translate-object object d) object))
 
+(defmulti movement-overlay
+  "What a moving `object` draws above the board while move `m` runs (nil:
+  nothing), for the movement overlays layer. `db` is the app db. Original:
+  the movement overlay method UOf (listed by WOf)."
+  (fn [object _m _db] (object-type object)))
+(defmethod movement-overlay :default [_ _ _] nil)
+
+(flow/reg-sub ::movement-overlays
+              ;; [[id overlay]] of the moving objects that have one. Original: hYc, WOf.
+              (fn [db]
+                (when-let [m (fast-move db)]
+                  (into [] (keep (fn [id]
+                                   (when-let [o (get-in db [:items (:file-id m) :woc :items id])]
+                                     (when-let [overlay (movement-overlay o m db)] [id overlay]))))
+                        (:all-ids m)))))
+
 (defn apply-to-moving
   "Runs `f` (one of the multimethods above) for each of the move's objects
   as saved: [m db]. Original: MXc."

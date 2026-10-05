@@ -12,6 +12,7 @@
             [board.canvas.facets.grid :as grid]
             [board.canvas.facets.image :as image]
             [board.canvas.facets.objects :as objects]
+            [board.canvas.facets.movement :as movement]
             [board.canvas.facets.placeholder :as placeholder]
             [board.canvas.facets.present :as present]
             [board.canvas.facets.stats :as stats]
@@ -56,7 +57,8 @@
                  (-> instance
                      debug/add
                      (objects/add on-ready)
-                     placeholder/add))))))
+                     placeholder/add
+                     movement/add))))))
 
 (defn- canvas
   "Original: mZh."
