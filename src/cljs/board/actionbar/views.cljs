@@ -166,11 +166,19 @@
                    :on-click (fn [] nil)}]])
 
 (defn- menu-switch
-  "Original: $W.fW (:tag :span).
-  TODO(port): the off state's look."
-  []
-  [:span {:aria-hidden true :class "us-22e00d6b us-9d025e6c us-093c43a6 us-142dd59f us-29a0b051 us-81cb602c us-bf38b61f"}
-   [:span {:aria-hidden true :class "us-8cc3897d us-d1f477cf us-add46f1e"}]])
+  "A green switch drawn in an elevated menu item (the item toggles it).
+  Original: $W.fW with :tag :span, size :m and tint :green."
+  [on?]
+  [:span {:aria-hidden true
+          :class (cx "us-22e00d6b us-9d025e6c"
+                     (if on?
+                       "us-093c43a6 us-142dd59f"
+                       [(css :background-color (v :bg-switch-track-elevated))
+                        (css ".us-ba667637:hover &" {:background-color (v :bg-switch-hover-elevated)})])
+                     (css :position :absolute :right "10px" :top "5px"))}
+   [:span {:aria-hidden true
+           :class (cx "us-8cc3897d" (css :background-color (v :bg-switch-thumb-elevated))
+                      (when on? (css :transform "translate(100%)")))}]])
 
 (defn- zoom-menu
   "Original: the menu in YSh (RSh, TSh, VSh)."
@@ -186,11 +194,11 @@
                             :shortcut (when shortcut [shortcut])
                             :on-click #(flow/dispatch ::viewport/update-zoom vk z)}])]
     [board.contextbar.views.controls/popover {:class "us-366ec544 us-63afd5f5 us-9079edff contextbar-theme-dark"}
-     [menu/menu-item {:title [[:div "Show cursors" [:span {:class "us-0667affb"} " (for you)"]] [menu-switch]]
+     [menu/menu-item {:title [[:div "Show cursors" [:span {:class "us-0667affb"} " (for you)"]] [menu-switch (not hide-cursors?)]]
                  :class "us-423e9a01" :icon :multiplayer-cursor-mix-20
                  :on-click #(flow/dispatch :board.multiplayer.state/set-hide-multiplayer (not hide-cursors?))}]
      [menu/menu-separator]
-     [menu/menu-item {:title [[:div "Snap to grid"] [menu-switch]] :icon :obj-snap-to-grid-20
+     [menu/menu-item {:title [[:div "Snap to grid"] [menu-switch (not hide-grid?)]] :icon :obj-snap-to-grid-20
                  :on-click #(flow/dispatch :board.grid.state/set-hide-grid (not hide-grid?))}]
      [menu/menu-separator]
      [menu/menu-item {:title ["Zoom to content"] :shortcut ["1"] :icon :zoom-to-content-20
