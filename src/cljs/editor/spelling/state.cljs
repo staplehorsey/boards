@@ -26,12 +26,28 @@
         base (re-find #"^[a-z]+" lang)]
     (some #(when (contains? packs/packs %) %) [lang base])))
 
+(defn- stored [k]
+  (try (.getItem js/localStorage k) (catch :default _ nil)))
+
+(defn- store! [k v]
+  (try (.setItem js/localStorage k v) (catch :default _ nil)))
+
+(defonce ^{:doc "The language the user chose to check in, or nil for the browser's. Original: the
+  languages setting (a_d)."}
+  language-setting
+  (atom (stored "boards.spelling.language")))
+
+(defonce ^{:doc "The words the user added to the dictionary. Original: user-dictionary (U5j)."}
+  user-words
+  (atom (try (set (js->clj (js/JSON.parse (or (stored "boards.spelling.words") "[]")))) (catch :default _ #{}))))
+
 (defn current-language
-  "The language blocks are checked in: the browser's first with a pack, else
-  English. Original: a_d (the languages setting, or the browser's) and
-  VZd (the first)."
+  "The language blocks are checked in: the one chosen in the settings, else
+  the browser's first with a pack, else English. Original: a_d (the
+  languages setting, or the browser's) and VZd (the first)."
   []
-  (first (keep language-code (conj (vec (some-> js/navigator .-languages)) "en"))))
+  (or (when (contains? packs/packs @language-setting) @language-setting)
+      (first (keep language-code (conj (vec (some-> js/navigator .-languages)) "en")))))
 
 (defonce ^{:doc "Language code -> {:status :loading|:ready|:failed|:unsupported :dict}."}
   dictionaries
@@ -53,7 +69,9 @@
     (-> (js/Promise.all (clj->js (into [(hunspell/load-module!)] (map fetch-bytes) (concat [aff dic] extra))))
         (.then (fn [loaded]
                  (let [[module aff-bytes dic-bytes & extras] (array-seq loaded)]
-                   (swap! dictionaries assoc code {:status :ready :dict (hunspell/make module aff-bytes dic-bytes extras)})
+                   (let [dict (hunspell/make module aff-bytes dic-bytes extras)]
+                     (doseq [w @user-words] (hunspell/add-word! dict w))
+                     (swap! dictionaries assoc code {:status :ready :dict dict}))
                    (on-ready))))
         (.catch (fn [e]
                   (swap! dictionaries assoc code {:status :failed})
@@ -177,3 +195,37 @@
   ;; method (it marks the changed blocks dirty and checks them).
   [db _plugin editor-id & _]
   (flow/dispatch-debounced db 100 ::spellcheck-dirty-blocks editor-id))
+
+(defn suggestions
+  "The dictionary's suggestions for the misspelled `word`, if it is loaded."
+  [word]
+  (when-let [dict (:dict (get @dictionaries (current-language)))]
+    (hunspell/suggest dict word)))
+
+(defn- recheck-all
+  "Every open editor's blocks are checked again."
+  [db]
+  (let [ids (keys (::root db))]
+    (reduce (fn [db id] (-> (mark-all-blocks-dirty db id) (flow/dispatch-next ::spellcheck-dirty-blocks id))) db ids)))
+
+(defn add-user-word
+  "Adds `word` to the user's dictionary: it isn't a mistake from now on.
+  Original: add-user-word (h0d)."
+  [db _editor-id word]
+  (swap! user-words conj word)
+  (store! "boards.spelling.words" (js/JSON.stringify (clj->js (vec @user-words))))
+  (doseq [{:keys [dict]} (vals @dictionaries)]
+    (when dict (hunspell/add-word! dict word)))
+  (recheck-all db))
+
+(flow/reg-event ::add-user-word add-user-word)
+
+(defn set-language
+  "Checks in the language with pack `code` from now on. Original: set-language
+  (r5j)."
+  [db code]
+  (reset! language-setting code)
+  (store! "boards.spelling.language" code)
+  (recheck-all db))
+
+(flow/reg-event ::set-language set-language)

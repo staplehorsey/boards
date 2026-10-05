@@ -25,6 +25,7 @@
             [editor.spelling.state]
             [editor.core.views.input :as input]
             [editor.link.search :as search]
+            [editor.spelling.hover-menu.views :as spell-menu]
             [editor.core.state.indent]
             [common.clipboard.state]
             [editor.core.state.clipboard :as clipboard]
@@ -330,6 +331,20 @@
   (kKg: defmod-b, defmod-i, defmod-shift-x, defmod-shift-k, defmod-shift-h)."
   {["b" false] :b ["i" false] :i ["x" true] :s ["k" true] :code ["h" true] :highlight})
 
+(defn- open-spelling-menu!
+  "Opens the menu of the misspelled word in `span` of the editor `editor-id`."
+  [vk editor-id ^js span]
+  (when-let [block (.closest span "[data-block-id]")]
+    (let [block-id (uuid (.getAttribute block "data-block-id"))
+          start (js/parseInt (.getAttribute span "data-spell-start"))
+          end (js/parseInt (.getAttribute span "data-spell-end"))
+          o (input/object @flow/app-db vk editor-id)
+          text (subs (layout/block-text (get-in o [:data :content block-id])) start end)
+          r (.getBoundingClientRect span)]
+      (spell-menu/cancel-close!)
+      (spell-menu/show! {:vk vk :editor-id editor-id :block-id block-id :start start :end end :text text
+                         :rect {:x (.-x r) :y (.-y r) :width (.-width r) :height (.-height r)}}))))
+
 (defonce ^{:private true
            :doc "The x the caret is kept at while moving up and down through lines of different lengths."}
   goal-x (atom nil))
@@ -517,7 +532,8 @@
                       to (min end text-end)]
                   (recur (cond-> out
                            (< at from) (conj (with-meta (node (subs text (- at pos) (- from pos))) {:key at}))
-                           true (conj ^{:key from} [:span {:class (str spell-class " " squiggle-classes)}
+                           true (conj ^{:key from} [:span {:class (str spell-class " " squiggle-classes)
+                                                          :data-spell-start from :data-spell-end to}
                                                     (node (subs text (- from pos) (- to pos)))]))
                          to (rest hits)))
                 (cond-> out
@@ -991,6 +1007,9 @@
                                              (assoc cur :anchor a :focus f))))))]
          (reset! selection-dom/current
                  {:object-id (:item-id object)
+                  :place-caret! (fn []
+                                  (some-> (.-current content-ref) .focus)
+                                  (caret-after! (.-current pending-caret)))
                   :open-link! (fn [] (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
                                        (open-link! a f)))
                   :edit! (fn [event]
@@ -1012,6 +1031,18 @@
                ;; composed text then replaces the selection it started on.
                copy #(on-copy vk (:item-id object) content-ref (.-current pending-caret) false %)
                cut #(on-copy vk (:item-id object) content-ref (.-current pending-caret) true %)
+               hover-timer (atom nil)
+               ;; Resting the pointer on a misspelled word opens its menu; so does
+               ;; a right click.
+               over (fn [^js e]
+                      (when-let [span (some-> e .-target (.closest "[data-spell-start]"))]
+                        (some-> @hover-timer js/clearTimeout)
+                        (reset! hover-timer (js/setTimeout #(open-spelling-menu! vk (:item-id object) span) 500))))
+               out (fn [_] (some-> @hover-timer js/clearTimeout) (spell-menu/schedule-close!))
+               context (fn [^js e]
+                         (when-let [span (some-> e .-target (.closest "[data-spell-start]"))]
+                           (.preventDefault e)
+                           (open-spelling-menu! vk (:item-id object) span)))
                composing (atom nil)
                start #(reset! composing (selection-now (.-current content-ref) (.-current pending-caret)))
                end (fn [^js e]
@@ -1023,11 +1054,18 @@
                          (flow/dispatch-sync ::input/insert-replacement-text! vk (:item-id object) a f text)
                          (caret-after! (.-current pending-caret)))))]
            (.addEventListener el "beforeinput" h)
+           (.addEventListener el "mouseover" over)
+           (.addEventListener el "mouseout" out)
+           (.addEventListener el "contextmenu" context)
            (.addEventListener el "copy" copy)
            (.addEventListener el "cut" cut)
            (.addEventListener el "compositionstart" start)
            (.addEventListener el "compositionend" end)
            #(do (.removeEventListener el "beforeinput" h)
+                (.removeEventListener el "mouseover" over)
+                (.removeEventListener el "mouseout" out)
+                (.removeEventListener el "contextmenu" context)
+                (some-> @hover-timer js/clearTimeout)
                 (.removeEventListener el "copy" copy)
                 (.removeEventListener el "cut" cut)
                 (.removeEventListener el "compositionstart" start)
@@ -1090,7 +1128,8 @@
                [:a {:style {:color "rgb(26,125,204)" :pointer-events :auto}} "choose a template"]])]
            [scale-ruler eid]
            [metrics content-cls nil]
-           [synthetic-cursor cursor]]]])
+           [synthetic-cursor cursor]]
+          [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
           scale (/ 1 (<sub ::viewport/zoom vk))
@@ -1169,7 +1208,8 @@
                                   :style {:height (px height) :left (px left) :top (px top) :width (px width)}}])])]]
          [:div {:class (str content-cls " us-e2682575 us-29a0b051 us-4f9e728c us-4275dd15 us-2f32db7d")   :style layer-style}]]]
        [:div {:class (str "utility-" eid " contextbar-theme-dark us-29a0b051") :style {:top (str y "px") :left (str x "px")}}
-        (when link-box [link-menu vk (:item-id object) link-box close-link!])]]))))
+        (when link-box [link-menu vk (:item-id object) link-box close-link!])]
+       [:div {:class "contextbar-theme-dark"} [spell-menu/bar]]]))))
 
 (defn page-editor
   "The editor of a doc page `item` (an item of type :page), in the page's
