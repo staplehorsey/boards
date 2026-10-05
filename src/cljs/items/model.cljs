@@ -66,3 +66,10 @@
            (let [slug (str/join "-" words)]
              (str (subs slug 0 (min 64 (count slug))) "-")))
          (short-id (:item-id item)))))
+
+(defmulti folder-like?
+  "Whether an item lists items like a folder. Original: items.model/folder-like?
+  ($W.tG). (The original's multipage files are folder-like too.)"
+  :item-type)
+(defmethod folder-like? :default [_] false)
+(defmethod folder-like? :folder [_] true)

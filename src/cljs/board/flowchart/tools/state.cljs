@@ -1,6 +1,8 @@
 (ns board.flowchart.tools.state
   "The shape tool. Original: A3 and the :shape pri-tool (main.js:479468-479500)."
-  (:require [board.flowchart.shape.model :as shape-model]
+  (:require [account.userevent.state]
+            [board.toolbar.mode.state]
+            [board.flowchart.shape.model :as shape-model]
             [board.movable.state.add :as add]
             [board.object.state.default-style :as default-style]
             [board.placeholder.state :as placeholder]
@@ -95,3 +97,9 @@
                       (if turn?
                         (default-style/save-default-style db [(placeholder/placeholder-object db)])
                         db)))))
+
+;; Original: the :shape on-tool-unselect method (main.js:479531).
+(defmethod tool/on-tool-unselect :shape [db _ {:keys [shortcut]}]
+  (flow/dispatch :account.userevent.state/track :toolbar-submenu-abandon
+                 {:name :flowchart-shapes-menu :context (flow/sub db :board.toolbar.mode.state/toolbar-mode)
+                  :shortcut shortcut}))

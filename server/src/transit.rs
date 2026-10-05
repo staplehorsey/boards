@@ -157,6 +157,110 @@ pub fn encode(v: &Value) -> String {
     encode_value(v, true).to_string()
 }
 
+/// Transit JSON with its cache references (`^0`, `^1`, …) written out in
+/// full, so any part of it is valid transit on its own. Nothing else changes:
+/// keywords, tags and strings stay as written.
+pub fn uncache(v: &Value) -> Value {
+    struct Expander {
+        cache: Vec<String>,
+    }
+    impl Expander {
+        fn string(&mut self, s: &str, as_key: bool) -> String {
+            if s.starts_with('^') && s != "^ " && s.len() > 1 {
+                if let Some(v) = cache_index(s).and_then(|i| self.cache.get(i)) {
+                    return v.clone();
+                }
+            }
+            if Reader::cacheable(s, as_key) {
+                if self.cache.len() == CACHE_DIGITS as usize * CACHE_DIGITS as usize {
+                    self.cache.clear();
+                }
+                self.cache.push(s.to_string());
+            }
+            s.to_string()
+        }
+        fn read(&mut self, v: &Value, as_key: bool) -> Value {
+            match v {
+                Value::String(s) => Value::String(self.string(s, as_key)),
+                Value::Array(a) if a.first().and_then(Value::as_str) == Some("^ ") => {
+                    let mut out = vec![Value::String("^ ".into())];
+                    let mut it = a[1..].iter();
+                    while let (Some(k), Some(val)) = (it.next(), it.next()) {
+                        out.push(self.read(k, true));
+                        out.push(self.read(val, false));
+                    }
+                    Value::Array(out)
+                }
+                Value::Array(a) if a.len() == 2 && a[0].as_str().is_some_and(|s| s.starts_with("~#") || (s.starts_with('^') && s != "^ ")) => {
+                    let tag = self.string(a[0].as_str().unwrap(), false);
+                    Value::Array(vec![Value::String(tag), self.read(&a[1], false)])
+                }
+                Value::Array(a) => Value::Array(a.iter().map(|x| self.read(x, false)).collect()),
+                Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), self.read(x, false))).collect()),
+                other => other.clone(),
+            }
+        }
+    }
+    Expander { cache: vec![] }.read(v, false)
+}
+
+fn is_hex(b: u8) -> bool {
+    b.is_ascii_hexdigit()
+}
+
+/// Whether `b` (36 bytes) is a UUID in 8-4-4-4-12 form.
+fn uuid_at(b: &[u8]) -> bool {
+    b.len() >= 36 && b[..36].iter().enumerate().all(|(i, &c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { is_hex(c) })
+}
+
+/// `s` with every UUID found in `map` (anywhere in it: alone, as `~u…`, in
+/// a URL) replaced by its new id.
+pub fn remap_str(s: &str, map: &std::collections::HashMap<uuid::Uuid, uuid::Uuid>) -> String {
+    let b = s.as_bytes();
+    if b.len() < 36 {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut last = 0;
+    while i + 36 <= b.len() {
+        if (i == 0 || !is_hex(b[i - 1])) && uuid_at(&b[i..]) && (i + 36 == b.len() || !is_hex(b[i + 36])) {
+            if let Some(new) = uuid::Uuid::parse_str(&s[i..i + 36]).ok().and_then(|u| map.get(&u)) {
+                out.push_str(&s[last..i]);
+                out.push_str(&new.to_string());
+                i += 36;
+                last = i;
+                continue;
+            }
+            i += 36;
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+/// Applies `f` to every string (and object key) in `v`.
+pub fn map_strings(v: &mut Value, f: &mut impl FnMut(&str) -> Option<String>) {
+    match v {
+        Value::String(s) => {
+            if let Some(n) = f(s) {
+                *s = n;
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| map_strings(x, f)),
+        Value::Object(o) => {
+            let old = std::mem::take(o);
+            for (k, mut x) in old {
+                map_strings(&mut x, f);
+                o.insert(f(&k).unwrap_or(k), x);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +275,25 @@ mod tests {
         assert_eq!(v[":style"][":color"], json!(":yellow"));
         // ^0 is the first cached key, :object-type.
         assert_eq!(v[":extra"][":object-type"], json!(":text"));
+    }
+
+    #[test]
+    fn uncaches_and_remaps() {
+        let t = r#"[["^ ","~:item-id","~u11111111-1111-4111-8111-111111111111","~:data",["^ ","~:from-id","~u22222222-2222-4222-8222-222222222222"]],["^ ","^0","~u33333333-3333-4333-8333-333333333333","^1",["^ ","^2","x"]]]"#;
+        let raw: Value = serde_json::from_str(t).unwrap();
+        let full = uncache(&raw);
+        // The second item's data stands alone now.
+        assert_eq!(full[1][4], json!(["^ ", "~:from-id", "x"]));
+        assert_eq!(decode(&full.to_string()), decode(t));
+        let mut map = std::collections::HashMap::new();
+        let new = uuid::Uuid::new_v4();
+        map.insert(uuid::Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap(), new);
+        let mut v = full.clone();
+        map_strings(&mut v, &mut |s| Some(remap_str(s, &map)));
+        assert_eq!(v[0][4][2], json!(format!("~u{new}")));
+        assert_eq!(remap_str("/assets/22222222-2222-4222-8222-222222222222.thumbnail", &map), format!("/assets/{new}.thumbnail"));
+        // Not inside a longer hex run.
+        assert_eq!(remap_str("a22222222-2222-4222-8222-222222222222", &map), "a22222222-2222-4222-8222-222222222222");
     }
 
     #[test]

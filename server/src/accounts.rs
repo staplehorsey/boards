@@ -454,9 +454,9 @@ async fn reset_link(st: &AppState, user: Uuid, by: Option<Uuid>, hours: i32) -> 
     Ok(format!("{}/reset/{token}", st.config.public_url))
 }
 
-/// `GET /reset/{token}`: opens the app's "choose a new password" form.
+/// `GET /reset/{token}`: opens the sign-in page's "choose a new password" form.
 pub async fn reset_page(Path(token): Path<String>) -> Response {
-    redirect(&format!("/?reset={}", urlencode(&token)))
+    redirect(&format!("/auth/login?reset={}", urlencode(&token)))
 }
 
 /// `POST /auth/reset {token, password}`.

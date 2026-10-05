@@ -26,7 +26,7 @@
   "Original: aSd."
   [:style :container-class :container-style :size :icon :leading-icon :trailing-icon :error? :variant])
 
-(defn- input
+(defn input
   "Original: URd."
   [{:keys [aria auto-focus? disabled? read-only? class] :as props}]
   [:input (merge {:disabled disabled? :read-only read-only? :auto-focus auto-focus?}

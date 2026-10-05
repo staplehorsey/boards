@@ -7,12 +7,14 @@
             [board.movable.state.add :as add]
             [board.object.model.default-style :as default-style]
             [board.object.state.add :as object-add]
+            [board.object.state.default-style]
             [board.object.state.transient :as transient]
             [board.placeholder.state :as placeholder]
             [board.selection.state :as selection]
             [board.tool.state :as tool]
             [board.viewport.state :as viewport]
             [geom.rect :as rect]
+            [items.state.select]
             [theme.state]
             [uni.flow :as flow]))
 
@@ -33,8 +35,31 @@
 
 (flow/reg-event ::set-last-color-choice set-last-color-choice)
 
-;; TODO(port): the saved default color (w3d) of the board.
-(flow/reg-sub ::active-color (fn [last-choice] (or last-choice :dark-purple)) [::last-color-choice])
+(def ^:private template-data
+  "The data a new sticky's saved style is looked up by. Original: A3d."
+  {:object-type :simple-note})
+
+(flow/reg-sub ::saved-default-style
+              ;; The open board's saved sticky style. Original: o3d.
+              (fn [db] (flow/sub db :board.object.state.default-style/get-saved-default-style
+                                 {:data template-data} (flow/sub db :items.state.select/item-id))))
+
+(flow/reg-sub ::saved-default-color
+              ;; Original: w3d.
+              (fn [style] (get-in style [:style :color]))
+              [::saved-default-style])
+
+(flow/reg-sub ::active-color
+              ;; Original: z3d.
+              (fn [{:keys [last-color-choice saved-default-color]}]
+                (or last-color-choice saved-default-color :dark-purple))
+              {:last-color-choice [::last-color-choice] :saved-default-color [::saved-default-color]})
+
+;; The last color picked wins over the board's saved sticky color. Original: C3d.
+(defmethod add/styled-new-object :simple-note [_ db object]
+  (if-let [color (::last-color-choice db)]
+    (assoc-in object [:data :style :color] color)
+    object))
 
 (def colors
   "The sticky note palette in toolbar order. Original: $W.SGb.

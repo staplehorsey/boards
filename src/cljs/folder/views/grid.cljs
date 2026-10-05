@@ -10,6 +10,7 @@
             [app.pane.views :as pane-views]
             [app.views.snacks :as snacks]
             [clojure.string :as str]
+            [common.button :as button]
             [common.hover :refer [hoverable]]
             [common.icon :refer [icon]]
             [common.link :refer [link]]
@@ -31,6 +32,7 @@
             [items.state.tree]
             [items.url]
             [items.views.meta :as meta]
+            [local.sample :as sample]
             [navbar.views.items :as nav-items]
             [reagent.core :as r]
             [red.content-size]
@@ -731,13 +733,24 @@
     (for [[i k] (map-indexed vector (common.shortcut/key-labels keystring))]
       ^{:key i} [key-chip k])]])
 
+(defn- sample-offer
+  "On an empty My boards page: a way in, the sample board (local.sample)."
+  []
+  [:div {:style {:display :flex :flex-direction :column :align-items :center :gap "10px" :margin-bottom "23px"}}
+   [:div {:class (css :color (v :fg-subtler)) :style {:font-size "14px" :max-width "320px"}}
+    "Nothing here yet. Create a board with the + button, import a .boards file from the My boards menu, or look around a board that has one of everything."]
+   [button/styled-button {:variant :primary :size :s :data-wc :open-sample-board
+                          :on-click #(sample/open!)}
+    "Open the sample board"]])
+
 (defn- empty-state
-  "Original: Aij."
-  [{:keys [image can-write?] :or {can-write? true}}]
+  "Original: Aij. On My boards (`sample?`), also offers the sample board."
+  [{:keys [image can-write? sample?] :or {can-write? true}}]
   (let [shortcuts? (and can-write? (not (<sub :red.content-size/mini?)))]
     [:div {:class (css :align-items :center :display :flex :flex-direction :column :height "max(250px,40vh)"
                        :justify-content :flex-end :padding "40px" :text-align :center)}
      [:img {:alt "" :src image :class (css :height "86px" :margin-bottom "23px" :width :auto)}]
+     (when (and sample? can-write? (sample/available?)) [sample-offer])
      (when shortcuts?
        [:<>
         [:hr {:class (css :border-top-color (v :border-base) :border-top-width "1px" :border-top-style :solid
@@ -815,7 +828,8 @@
        [breakpoint-container {:breakpoint- breakpoint- :class (cx (css :position :relative :z-index 0) class) :style style}
         (cond
           (and (empty? items) empty-image)
-          [empty-state {:image empty-image :can-write? (= :readwrite (:access parent))}]
+          [empty-state {:image empty-image :can-write? (= :readwrite (:access parent))
+                        :sample? (= :section (:item-type parent))}]
           (= :list display-mode) [list-view props]
           :else [grid-view props])]])))
 

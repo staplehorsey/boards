@@ -40,13 +40,17 @@
             [board.viewport.pan.state]
             [common.button :as button]
             [common.elevated :refer [elevated]]
+            [common.fancy-input :refer [fancy-input]]
             [common.icon :refer [icon]]
+            [icon.views :as icon-views]
             [common.resize :as resize]
             [common.tooltip :refer [tooltip]]
             [geom.paper :as paper]
             [items.state.select]
             [red.content-size]
+            [red.keyboard.views :as kb]
             [reagent.core :as r]
+            [red.keyboard]
             [red.react]
             [red.color]
             [red.dom]
@@ -58,11 +62,6 @@
             [uni.flow :as flow :refer [<sub]]
             [workspace.state.get]))
 
-(defn- tooltip-shortcut
-  "Tool shortcuts are key vectors ([\"defmod\" \"alt\" \"T\"]): one key group."
-  [shortcut]
-  (if (vector? shortcut) [shortcut] shortcut))
-
 ;; ---------------------------------------------------------------------------
 ;; Buttons
 
@@ -71,7 +70,7 @@
   [{:keys [limit-reached? disabled? tooltip active? hide-tips? shortcut on-click style id class vk] icon-name :icon}]
   ;; TODO(port): the plan-limit tooltip (N2f) when disabled by the object limit.
   [common.tooltip/tooltip {:tooltip (when-not hide-tips? tooltip)
-                           :shortcut (when-not hide-tips? (tooltip-shortcut shortcut))
+                           :shortcut (when-not hide-tips? shortcut)
                            :alignment :right
                            :distance 16}
    [:div {:id id
@@ -131,7 +130,7 @@
         label (or (when disabled? (:disabled-tooltip tool)) tooltip (:tooltip tool))]
     [common.tooltip/tooltip {:tooltip (when-not hide-tips? label)
                              :shortcut (when (and (not hide-tips?) (not disabled?))
-                                         (tooltip-shortcut (or shortcut (:shortcut tool))))
+                                         (or shortcut (:shortcut tool)))
                              :alignment :right
                              :distance 16}
      (into [:div {:id id
@@ -291,23 +290,25 @@
 (defn- scroll-area
   "Original: W2f."
   [{:keys [container-style contents measure! scroll-el- class style]}]
-  ;; Wheel events stay in the toolbar rather than panning the board (ZP).
-  [resize/observer {:on-resize measure!}
-   [:div {:ref (fn [^js el]
-                 (reset! scroll-el- el)
-                 (when (and el (not (.-boardsWheelStop el)))
-                   (set! (.-boardsWheelStop el) true)
-                   (.addEventListener el "wheel" #(.stopPropagation %) #js {:passive true})))
-          :on-scroll measure!
-          :class (cx (css :scrollbar-width :none :-ms-overflow-style :none "&::-webkit-scrollbar" {:width 0 :display :none}
-                          "us-a1de7c0e")
-                     (css :overflow-x :hidden :overflow-y :auto))
-          :style container-style}
-    (into [:div {:class (cx (css :display :flex :flex-direction :column :align-items :center :padding-block "6px"
-                                 :padding-inline "5px")
-                            class)
-                 :style style}]
-          contents)]])
+  ;; Wheel events scroll the toolbar and stop there instead of zooming the
+  ;; board (the original's ZP listener with :passive true).
+  (r/with-let [stop-wheel (fn [^js e] (.stopPropagation e))
+               ref (fn [el]
+                     (when-let [old @scroll-el-] (.removeEventListener old "wheel" stop-wheel))
+                     (some-> el (.addEventListener "wheel" stop-wheel #js {:passive true}))
+                     (reset! scroll-el- el))]
+    [resize/observer {:on-resize measure!}
+     [:div {:ref ref
+            :on-scroll measure!
+            :class (cx (css :scrollbar-width :none :-ms-overflow-style :none "&::-webkit-scrollbar" {:width 0 :display :none}
+                            "us-a1de7c0e")
+                       (css :overflow-x :hidden :overflow-y :auto))
+            :style container-style}
+      (into [:div {:class (cx (css :display :flex :flex-direction :column :align-items :center :padding-block "6px"
+                                   :padding-inline "5px")
+                              class)
+                   :style style}]
+            contents)]]))
 
 (defn- scroll-fades
   "Original: T2f."
@@ -571,7 +572,7 @@
 (defn- unselect-tool-button
   "Original: LVg."
   []
-  [common.tooltip/tooltip {:tooltip "Unselect tool" :shortcut [["Esc"]] :alignment :right :distance 10}
+  [common.tooltip/tooltip {:tooltip "Unselect tool" :shortcut ["Esc"] :alignment :right :distance 10}
    [:button {:type :button
              ;; The original's css (mode colors, a rounded :before backdrop on hover/active).
              :class (str "us-dffb9b10 us-01721d62 us-0e0f8739 us-4b87eabf us-c1150a6e us-31c70bdf us-ca36272f "
@@ -754,6 +755,208 @@
                      :on-click #(flow/dispatch :board.frame.state/select-frame f :tracking/shortcut nil)}])]]]
     (finally (leave-mode-later! modes))))
 
+;; ---------------------------------------------------------------------------
+;; The All tools menu
+
+(defn- key? [k ^js e] (or (= k (red.keyboard/key-name e)) (= k (.-key e))))
+
+(defn- tool-search-input
+  "Original: ZYg (H2f)."
+  [{:keys [value on-change on-key-down search-el- search-focused-]}]
+  [elevated {}
+   [:div {:class (css :flex-shrink 0)}
+    [fancy-input {:variant :search :auto-focus? true :placeholder "Search tools" :default-value value
+                  :ref #(reset! search-el- %)
+                  :on-focus #(reset! search-focused- true)
+                  :on-blur #(reset! search-focused- false)
+                  :on-change #(on-change (.. % -target -value))
+                  :on-key-down (fn [e]
+                                 (when-not (key? "esc" e)
+                                   (.stopPropagation e)
+                                   (on-key-down e)))}]]])
+
+(defn- category-chip
+  "The category being listed, removable. Original: J2f."
+  [{:keys [label on-click]}]
+  [tooltip {:tooltip "Remove filter" :alignment :right :distance 20}
+   [:button {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500
+                             :line-height 1 "us-86e79ae0")
+                        "us-0133cae6"
+                        (css :background-color (v :bg-accent-purple) :display :flex :align-items :center
+                             :justify-content :center :border-radius "2px" :padding-top "2px" :padding-right "6px"
+                             :padding-bottom "2px" :padding-left "11px" :color (v :fg-on-color) :cursor :pointer
+                             :height "28px" :width "100%"))
+             :on-click on-click}
+    label
+    [icon {:icon :chip-close-20 :class (cx (css :margin-left :auto :opacity ".6")
+                                           [(css ".us-0133cae6:hover &" {:opacity 1})])}]]])
+
+(defn- search-box*
+  "Original: bZg."
+  [{:keys [search-query on-search-query-change category-query on-category-remove on-key-down search-el-
+           search-focused-]}]
+  ;; Picking or clearing a category puts the focus back in the search.
+  (red.react/use-effect (fn [] (some-> @search-el- .focus) nil) #js [category-query])
+  [:div {:class (css :background-color (v :bg-toolbar-search))}
+   (when category-query
+     [:div {:class (css :padding-top "4px" :padding-inline "4px")}
+      [category-chip {:label (:title (toolbar/toolbar-item category-query)) :on-click on-category-remove}]])
+   [tool-search-input {:value search-query :on-change on-search-query-change :on-key-down on-key-down
+                       :search-el- search-el- :search-focused- search-focused-}]])
+
+(defn- on-search-key-down
+  "Backspace at the start leaves the category; arrows move the focus; enter
+  picks the focused item. Original: iZg."
+  [^js e]
+  (let [t (.-target e)]
+    (when (and (zero? (.-selectionStart t)) (zero? (.-selectionEnd t)) (key? "backspace" e))
+      (flow/dispatch :board.toolbar.add-menu.s/set-category-query nil)))
+  (when (key? "up" e) (flow/dispatch :board.toolbar.add-menu.s/move-focus :up) (.preventDefault e))
+  (when (key? "down" e) (flow/dispatch :board.toolbar.add-menu.s/move-focus :down) (.preventDefault e))
+  (when (or (key? "enter" e) (key? "Enter" e)) (flow/dispatch-sync :board.toolbar.add-menu.s/select-focused)))
+
+(defn- disabled-mark
+  "Original: hod (the item's trailing mark when disabled)."
+  []
+  [icon {:icon :lock-outline-16}])
+
+(defn- add-menu-item
+  "Original: hZg."
+  [{:keys [focused? show-category-name? search-focused? item object-limit-reached?]}]
+  (let [{:keys [paywall? disabled? category-name parent? key title shortcut on-click disabled-tooltip always-available?]
+         icon-key :icon} item
+        disabled? (or disabled? (and object-limit-reached? (not always-available?)))
+        dim (when disabled? (css :opacity ".5"))]
+    [list-button {:focused? focused? :disabled? disabled? :on-click (when-not disabled? on-click)}
+     [icon {:icon icon-key :class (cx (css :margin-right "8px" :flex-shrink 0) dim)}]
+     [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500
+                            :line-height 1 "us-86e79ae0")
+                       (css :color (v :fg-base-elevated) :white-space :nowrap) dim)}
+      title]
+     (when (and show-category-name? category-name)
+       [:div {:class (cx (css :color (v :fg-toolbar-muted) :margin-left "5px" :overflow :hidden
+                              :text-overflow :ellipsis :white-space :nowrap)
+                         dim)}
+        (str "(" category-name ")")])
+     (cond
+       parent? [icon {:icon :chevron-right-16 :class (css :margin-left :auto :opacity ".5")}]
+       ;; (:paywall? items show a "Pro" badge; none is offered locally.)
+       paywall? nil
+       disabled? [tooltip {:tooltip (or disabled-tooltip "Disabled") :alignment :top :distance 10}
+                  [:div {:class (css :margin-left :auto :opacity ".5")} [disabled-mark]]]
+       (and (<sub :board.toolbar.add-menu.s/show-shortcut? key) shortcut)
+       (into [:<>]
+             (map-indexed
+              (fn [i k]
+                ^{:key i}
+                [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "12px" :font-weight 500
+                                       :line-height 1 "us-07b906f9")
+                                  shortcut-chip-class
+                                  (css :background-color (v :bg-toolbar-shortcut) :color (v :fg-base-elevated))
+                                  (if (zero? i) (css :margin-left :auto) (css :margin-left "5px"))
+                                  (when search-focused? (css :opacity ".5")))}
+                 k])
+              shortcut)))]))
+
+(defn- no-results
+  "Original: I2f."
+  []
+  [:div {:class (cx (css :text-transform :uppercase :letter-spacing ".96px" :font-family "Dinsical,system-ui,sans-serif"
+                         :font-size "12px" :font-weight 700 :line-height 1 "us-4d59aafc")
+                    (css :color (v :fg-toolbar-muted) :padding-block "24px" :padding-inline "11px" :text-align :center))}
+   "No results"])
+
+(defn- add-menu-list
+  "Original: jZg."
+  []
+  (r/with-let [search-el- (atom nil)
+               search-focused- (r/atom false)]
+    (let [focused-idx (<sub :board.toolbar.add-menu.s/focused-idx)
+          search-query (<sub :board.toolbar.add-menu.s/search-query)
+          ;; TODO(port): :workspace.state.get/object-limit-reached? (plans).
+          limit-reached? false
+          category-query (<sub :board.toolbar.add-menu.s/category-query)
+          overlapping (<sub :board.toolbar.add-menu.s/overlapping-results)
+          search-focused? @search-focused-]
+      [:<>
+       [:f> search-box* {:search-query search-query :category-query category-query
+                         :on-search-query-change #(flow/dispatch :board.toolbar.add-menu.s/set-search-query %)
+                         :on-category-remove #(flow/dispatch :board.toolbar.add-menu.s/set-category-query nil)
+                         :on-key-down on-search-key-down :search-el- search-el- :search-focused- search-focused-}]
+       [scroll-column {:class (css :display :grid :grid-template-columns "1fr" :row-gap "2px" :padding "8px")}
+        (when (<sub :board.toolbar.add-menu.s/no-results?) [no-results])
+        (for [[i item] (map-indexed vector (<sub :board.toolbar.add-menu.s/filtered-items))]
+          ^{:key (:key item)}
+          [add-menu-item {:item item
+                          :show-category-name? (and (not category-query) (contains? overlapping (:key item)))
+                          :object-limit-reached? limit-reached?
+                          :focused? (= focused-idx i)
+                          :search-focused? search-focused?}])]])))
+
+(defn- add-menu
+  "Original: mZg."
+  [vk]
+  (r/with-let [modes {:kb-mode/add-menu {:viewport-key vk}}
+               _ (flow/dispatch :app.keyboard.state/enter-mode modes)]
+    [:<>
+     [unselect-tool-row {:tooltip "Close menu"}]
+     [add-menu-list]]
+    (finally (leave-mode-later! modes))))
+
+(defmethod toolbar-content* [:tool :add-menu] [vk _ _] [add-menu vk])
+
+;; ---------------------------------------------------------------------------
+;; The icon tool
+
+;; The icon picker's look in the toolbar. Original: Oki.
+(def ^:private icon-picker-appearance
+  {:icon-vert-spacing 2
+   :group-label-class (cx (css :text-transform :uppercase :letter-spacing ".96px" :font-family "Dinsical,system-ui,sans-serif"
+                               :font-size "12px" :font-weight 700 :line-height 1 "us-4d59aafc")
+                          (css :letter-spacing "1px"))
+   :icon-size 28
+   :icon-horiz-spacing 2
+   :set-class (css :padding-block "6px" :padding-inline "4px" :height "32px" :border-radius "4px" :border-color "#0000"
+                   :border-width "2px" :border-style :solid)
+   :icon-deco? true
+   :selected-set-x-class (css :left "2px" :top "2px")
+   :cols 5
+   :focused-set-class (css :border-color (v :border-focus-elevated) :border-width "2px" :border-style :solid)
+   :search-field-class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400
+                                :line-height 1 "us-65b66b62")
+                           (css :padding-block "8px" :padding-inline "12px" :height "44px" :line-height "19px"))
+   :sets-class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400 :line-height 1
+                        "us-65b66b62")
+                   (css :padding "8px" :gap "2px"))
+   :icon-grid-vert-padding 6
+   :set-wrapper-class (css :padding 0 :margin 0)
+   :icon-padding 4
+   :focused-icon-class (css :box-shadow "inset 0 0 0 2px var(--border-focus-elevated)")
+   :selected-set-class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400
+                                :line-height 1 "us-65b66b62")
+                           (css :background-color (v :bg-accent-purple) :height "28px" :display :flex :align-items :center
+                                :padding-inline "8px" :margin-top "4px" :margin-inline "4px"))
+   :focused-icon-color "currentColor"
+   :icon-grid-horiz-padding 6})
+
+(defn- icon-tool-picker
+  "Original: Pki.
+  TODO(port): picking an icon (:board.icon.state/select-icon) from the grid."
+  [{:keys [appearance instance-id]}]
+  [:<>
+   [unselect-tool-row {}]
+   [icon-views/picker {:instance-id instance-id
+                       :appearance (merge icon-picker-appearance appearance)
+                       :on-cancel #(flow/dispatch :board.tool.state/unselect-tool %)}]])
+
+;; Original: the [:tool :icon] toolbar-content* (main.js:507030).
+(defmethod toolbar-content* [:tool :icon] [_ _ _]
+  [icon-tool-picker {:show-deco? true :instance-id :icon-picker/board-toolbar}])
+
+;; Original: the [:tool :w-icon] toolbar-content* (main.js:507106).
+(defmethod toolbar-content* [:tool :w-icon] [_ _ _]
+  [icon-tool-picker {:instance-id :icon-picker/wireframe-toolbar :appearance {:icon-deco? false}}])
+
 ;; Original: the [:tool :frame] toolbar-content* (main.js:506974). (The
 ;; section tool, a frame tool too, comes with its frame chosen.)
 (defmethod toolbar-content* [:tool :frame] [vk toolbar-mode active-tool]
@@ -770,30 +973,41 @@
 (def ^:private bg-toolbar-segmented "var(--us-bg-toolbar-segmented-a3d8d296)")
 
 (defn- freehand-tool-card
-  "A freehand tool's picture, which selects it. Original: CWg.
-  TODO(port): the tooltip anchors to the marker beside the picture (RV)."
+  "A freehand tool's picture, which selects it. While the tool isn't active,
+  its tooltip points at a marker beside the picture. Original: CWg."
   [{:keys [tool class right? shortcut] tip :tooltip} [comp attrs]]
-  (let [active? (<sub :board.tool.state/active-sec-tool-type? tool)]
-    [:div {:class "us-4bff2973 us-095ad1d2 us-1bc3df7c"}
-     [:div {:class (str "us-29a0b051 us-69ddd4de " (if right? "us-99005911" "us-27d1a86b") " us-dfd90de8 us-e2682575")}]
-     [tooltip {:tooltip tip :shortcut shortcut :alignment :right :distance (if active? 10 6)}
-      [comp (merge {:on-click #(flow/dispatch :board.freehand.state/select-freehand-tool tool)
-                    :class (cx (cond active? "us-e875183f us-089367ae us-31dca1a2 us-fc68b5f2 us-011da451"
-                                     right? "us-e875183f us-9bfd8a0a us-089367ae us-27a11077 us-011da451"
-                                     :else (str "us-e875183f us-9bfd8a0a us-089367ae us-99e44686 us-27a11077 "
-                                                "us-048c998c us-011da451"))
-                               class)}
-                   attrs)]]]))
+  (r/with-let [marker- (r/atom nil)]
+    (let [active? (<sub :board.tool.state/active-sec-tool-type? tool)]
+      [red.react/provider {:context common.tooltip/anchor-context :value (when-not active? marker-)}
+       [:div {:class "us-4bff2973 us-095ad1d2 us-1bc3df7c"}
+        [:div {:ref #(reset! marker- %)
+               :class (str "us-29a0b051 us-69ddd4de " (if right? "us-99005911" "us-27d1a86b") " us-dfd90de8 us-e2682575")}]
+        [tooltip {:tooltip tip :shortcut shortcut :alignment :right :distance (if active? 10 6)}
+         [comp (merge {:on-click #(flow/dispatch :board.freehand.state/select-freehand-tool tool)
+                       :class (cx (cond active? "us-e875183f us-089367ae us-31dca1a2 us-fc68b5f2 us-011da451"
+                                        right? "us-e875183f us-9bfd8a0a us-089367ae us-27a11077 us-011da451"
+                                        :else (str "us-e875183f us-9bfd8a0a us-089367ae us-99e44686 us-27a11077 "
+                                                   "us-048c998c us-011da451"))
+                                  class)}
+                      attrs)]]]])))
+
+(defn- select-freehand-tool-on-key
+  "The handler of a freehand toolbar key (f1): selects `kind` (nil for the last
+  pen or marker) and consumes the key. Original: the f1 handlers in JWg, KWg and
+  S5 [:tool :freehand]."
+  [kind keystring]
+  (fn [] (flow/dispatch :board.freehand.state/select-freehand-tool kind {:shortcut keystring}) true))
 
 (defn- freehand-tools
   "The pen, highlighter and eraser. Original: mcn, EWg, GWg, JWg."
   []
   [:div {:class (cx (css :width "100%" :margin-left "-5px" :overflow :hidden :display :flex :flex-direction :column
                          :align-items :flex-end :gap "10px"))}
-   [freehand-tool-card {:tool :freehand/pen :tooltip "Marker" :shortcut [["H"]]} [board.freehand.views.pens/pen]]
-   [freehand-tool-card {:tool :freehand/marker :tooltip "Highlighter" :shortcut [[board.contextbar.views.controls/shift-key "H"]]}
+   [freehand-tool-card {:tool :freehand/pen :tooltip "Marker" :shortcut ["H"]} [board.freehand.views.pens/pen]]
+   [freehand-tool-card {:tool :freehand/marker :tooltip "Highlighter" :shortcut [board.contextbar.views.controls/shift-key "H"]}
     [board.freehand.views.pens/marker]]
-   [freehand-tool-card {:tool :freehand/eraser :tooltip "Eraser" :shortcut [["E"]]} [board.freehand.views.pens/eraser]]])
+   [freehand-tool-card {:tool :freehand/eraser :tooltip "Eraser" :shortcut ["E"]} [board.freehand.views.pens/eraser]]
+   [kb/bindings {"e" (select-freehand-tool-on-key :freehand/eraser "e")}]])
 
 (defn- stroke-icon
   "A stroke of the pen or marker. Original: yWg."
@@ -895,21 +1109,23 @@
 
 (defmethod toolbar-content* [:tool :freehand] [_ _ _]
   ;; Original: S5 [:tool :freehand].
-  ;; TODO(port): the toolbar's q, e, s and esc key handlers (f1).
   (let [kind (<sub :board.tool.state/active-sec-tool-type)
         drawing? (board.freehand.state/drawing-tools kind)]
     [:<>
      [unselect-tool-button]
+     [kb/bindings {"q" (fn [] (flow/dispatch :board.tool.state/unselect-tool {:shortcut "q"}) true)}]
      [scroll-column {:class (css :padding "10px 0") :container-style {:width 59}}
       [freehand-tools]
       [:div {:class "us-095ad1d2 us-18c54492 us-18434d4a us-4c8942f4"
              :style {:margin-left -15 :width (toolbar/toolbar-width {})}}
-       [freehand-tool-card {:tool :freehand/lasso :class "us-70256366" :right? true :tooltip "Selector" :shortcut [["S"]]}
+       [freehand-tool-card {:tool :freehand/lasso :class "us-70256366" :right? true :tooltip "Selector" :shortcut ["S"]}
         [icon {:icon :freehand-selection-40 :color fg-base-elevated}]]
+       [kb/bindings {"s" (select-freehand-tool-on-key :freehand/lasso "s")}]
        (when drawing? [divider {:class "us-b9f99021 us-4ccb933c"}])
        (when drawing? [detect-shapes-button])
        (when (<sub :board.freehand.state/show-stroke-picker?) [stroke-picker])
-       (when (<sub :board.freehand.state/show-color-picker?) [freehand-colors])]]]))
+       (when (<sub :board.freehand.state/show-color-picker?) [freehand-colors])]]
+     (when-not drawing? [kb/bindings {"esc" (select-freehand-tool-on-key nil "esc")}])]))
 
 ;; TODO(port): the notes, view and comment mode toolbars, and the icon and
 ;; add-menu tool toolbars.

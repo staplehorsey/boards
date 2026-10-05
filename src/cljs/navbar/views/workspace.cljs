@@ -49,6 +49,8 @@
      [menu-item {:icon :add-20 :title "Create new workspace" :on-click #(open-settings :create)}]
      [menu-separator]
      [menu-item {:icon :person-20 :title (or (:email user) (:name user)) :disabled? true}]
+     (when (:platform-admin user)
+       [menu-item {:icon :settings-outline-20 :title "Platform admin" :on-click #(js/location.assign "/admin")}])
      [menu-item {:icon :exit-right-20 :title "Log out" :on-click api/logout!}]]))
 
 (defn workspace-button

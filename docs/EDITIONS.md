@@ -17,32 +17,47 @@ and configured. Data moves between all of them as `.boards` files.
 
 ### Desktop: "it's just an app"
 Install it and start drawing; no account, nothing to configure. Boards save
-on your computer. **File → Export** writes a `.boards` file and **File →
+on your computer. A short tour shows the way around, and **Help → Open the
+Sample Board** imports a board with one of every kind of object. **File → Export** writes a `.boards` file and **File →
 Import** opens one. **File → Connect to a server…** signs in to any Boards
 server and opens your workspaces there. Moving a board between your desktop
 and a server is export → import.
 
 ### Personal: "my own Boards, anywhere"
 ```
-docker run -d -p 8080:8080 -v boards:/data ghcr.io/staplehorsey/boards
+docker run -d -p 8080:8080 -v boards:/data -e PUBLIC_URL=http://my-server:8080 ghcr.io/staplehorsey/boards
 ```
+(The image isn't published yet: build it first with
+`docker build -t ghcr.io/staplehorsey/boards .` from this repository.)
 On the first visit, Boards asks you to create the owner account. That's it:
-Postgres runs inside the container, and there's no identity provider to set
-up. Put it behind any HTTPS proxy, or set `DOMAIN=` to let Boards get its
-own certificate.
+Postgres runs inside the container (its data in `/data/postgres`, uploads in
+`/data/assets`), and there's no identity provider to set up. Put it behind
+any HTTPS proxy, or let Boards get its own certificate:
+
+```
+docker run -d -p 80:80 -p 443:443 -v boards:/data -e DOMAIN=boards.example.com ghcr.io/staplehorsey/boards
+```
+
+`docker compose up -d` in the repository does the same (settings in `.env`,
+see `.env.example`).
 
 ### Team: "Boards for us"
 The same container. In **Settings → Members**, invite people by email or
 link, give them roles and sort them into teams. Turn on Google, Microsoft or
-any OIDC/SAML sign-in in **Settings → Sign-in**. Boards runs the identity
-provider for you when SSO is on, so you never touch it directly.
+any OpenID Connect sign-in, or require two-factor sign-in, in **Settings →
+Sign-in**: Boards signs people in with those providers itself, so there's no
+identity provider to run (SAML needs the Platform setup's Zitadel). Set
+`SMTP_URL` to email invitations and password resets, and `DATABASE_URL` to
+use an external Postgres instead of the one inside.
 
 ### Platform: "Boards as a service I sell"
 `docker compose --profile platform up` adds Zitadel (each workspace is its
 own organization with its own SSO and MFA), Caddy (TLS for every customer's
 custom domain) and Stripe billing (Solo $2.99, Teams $299/month). The
-**Platform admin** page lists every workspace with its plan, usage and
-status, and can comp a plan, suspend a workspace or open it for support.
+**Platform admin** page (`/admin`, for the emails in `PLATFORM_ADMINS`)
+lists every workspace with its owner, plan, members, boards and status, and
+can comp a plan (Stripe then leaves it alone) or suspend a workspace (nobody
+can open it until it's unsuspended).
 Customers manage their own members, teams, SSO, domains and billing from
 their workspace's Settings, the same as Team users.
 
@@ -83,3 +98,12 @@ assets/<id>        uploaded files
   makes copies instead of clashing. Members and shares aren't carried over;
   only content is.
 - The old local backup format (`boards-backup-v1`) imports too.
+- Uploads are referred to inside items by URLs ending in `/assets/<id>`
+  (a server's `https://host/assets/<id>`, the desktop's
+  `/local/assets/<id>`). Importers store the files again and point those
+  URLs at their copies, so a board moves between the desktop and any server
+  with its images.
+- In the app: **Settings → Export & import** (the whole workspace), and
+  **Export…** / **Import into folder…** on a board's or folder's menu. On a
+  server those go through `workspace.export` / `workspace.import`
+  (docs/SERVER.md).

@@ -36,17 +36,19 @@
 (flow/reg-sub ::transient-pan? (fn [root] (boolean (:transient-pan? root))) [::root])
 (flow/reg-sub ::touch-pan-mode? :touch-pan-mode? [::root])
 
-(flow/reg-sub ::force-pan-mode?
-              ;; An embedded viewport, and one in history mode, only pan.
-              ;; Original: WMc (also while presenting or cropping an image,
-              ;; neither ported).
-              (fn [history-mode? vk] (boolean (or (:embed? vk) history-mode?)))
-              (fn [vk] [:board.history.state/history-mode? (:pane-id vk)]))
+;; An embed, or a viewport some module locks (presenting, cropping an image),
+;; only pans. Original: WMc.
+(flow/reg-multi-sub ::force-pan-mode?
+                    (fn [inputs vk] (boolean (or (:embed? vk) (some identity (vals inputs))))))
+
+;; A pane in history mode only pans too.
+(flow/reg-multi-sub-input ::force-pan-mode? ::history-mode?
+                          (fn [vk] [:board.history.state/history-mode? (:pane-id vk)]))
 
 (flow/reg-sub ::pan-mode?
               ;; Original: YMc.
               (fn [{:keys [quick-pan-mode? touch-pan-mode? force-pan-mode?]}]
-                (boolean (or quick-pan-mode? touch-pan-mode? force-pan-mode?)))
+                (or quick-pan-mode? touch-pan-mode? force-pan-mode?))
               (fn [vk] {:quick-pan-mode? [::quick-pan-mode?] :touch-pan-mode? [::touch-pan-mode?]
                         :force-pan-mode? [::force-pan-mode? vk]}))
 

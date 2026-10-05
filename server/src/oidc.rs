@@ -81,7 +81,7 @@ pub struct LoginQuery {
 pub async fn login(State(st): State<AppState>, Query(q): Query<LoginQuery>) -> ApiResult<Response> {
     // Built-in accounts: the app's own sign-in form.
     if st.config.auth == crate::config::AuthMode::Builtin {
-        return Ok(redirect(&format!("/?sign-in=1&next={}", urlencode(&safe_next(q.next)))));
+        return Ok(crate::pages::auth());
     }
     let (d, z) = discovery(&st).await?;
     let org = match (q.org.clone(), q.workspace) {
@@ -219,9 +219,9 @@ pub async fn invite(State(st): State<AppState>, Path(token): Path<String>, user:
             let workspace = workspaces::accept_invitation(&st.db, &token, u.user_id).await?;
             Ok(redirect(&format!("/?workspace={workspace}")))
         }
-        // Built-in accounts: the app shows the invitation with a sign-up
-        // form (`POST /auth/invitation`, `POST /auth/signup`).
-        None if st.config.auth == crate::config::AuthMode::Builtin => Ok(redirect(&format!("/?invite={}", urlencode(&token)))),
+        // Built-in accounts: the sign-in page shows the invitation with a
+        // sign-up form (`POST /auth/invitation`, `POST /auth/signup`).
+        None if st.config.auth == crate::config::AuthMode::Builtin => Ok(redirect(&format!("/auth/login?invite={}", urlencode(&token)))),
         None => Ok(redirect(&format!("/auth/login?next={}", urlencode(&format!("/invite/{token}"))))),
     }
 }

@@ -9,6 +9,7 @@
             [geom.rect :as rect]
             [uni.core :refer [css]]
             [board.tool.state]
+            [board.frame.state]
             [board.viewport.state]
             [board.placeholder.state]
             [board.object.state.transient]
@@ -85,7 +86,7 @@
 (defmethod object-hover :frame [vk object]
   ;; A 2px purple rect, along with its highlighted label. Original: the
   ;; :frame OMg with mch.
-  (when (<sub ::hover/frame-highlighted? vk object)
+  (when (<sub :board.frame.state/frame-hover-outline-visible? vk (:item-id object))
     (let [{:keys [x y width height]} (get-in object [:data :rect])]
       [:rect {:x x :y y :width width :height height :fill :none :stroke "oklch(67% 0.184343 301)"
               :stroke-width (* 2 (<sub :board.viewport.state/zoom vk)) :stroke-linecap :round :stroke-linejoin :round}])))

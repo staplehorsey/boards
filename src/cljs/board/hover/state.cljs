@@ -8,6 +8,7 @@
             [board.group.object.state]
             [board.mindmap.gfx :as mindmap-gfx]
             [board.object.state.moving :as moving]
+            [board.present.api]
             [board.resize.state.info]
             [board.object.state.transient :as transient]
             [board.selection.state]
@@ -155,6 +156,40 @@
   ([db file-id pos] (top-object-at db file-id pos nil))
   ([db file-id pos pred] (first (cond->> (objects-at db file-id pos) pred (filter pred)))))
 
+(defn- near? [object {:keys [x y]}]
+  (let [r (get-in object [:data :rect])]
+    (and (not (:deleted object))
+         (rect/rect? r)
+         (<= (- (:x r) 5) x (+ (:x r) (:width r) 5))
+         (<= (- (:y r) 5) y (+ (:y r) (:height r) 5)))))
+
+(defn- in-section?
+  "Whether `pos` is inside section `object`, away from its border."
+  [object {:keys [x y]}]
+  (let [r (get-in object [:data :rect])]
+    (and (= :frame (get-in object [:data :object-type]))
+         (< (+ (:x r) 5) x (- (+ (:x r) (:width r)) 5))
+         (< (+ (:y r) 5) y (- (+ (:y r) (:height r)) 5)))))
+
+(defn top-near-object-at
+  "The topmost object at or within 5 of `pos` passing `pred` (default: any).
+  Original: :board.hover.state/top-near-object (h2c, MQm with the default
+  mouse-near-object?, LQm: the outline holds the point or meets the 10px
+  square around it); outlines are taken as rects here."
+  ([db file-id pos] (top-near-object-at db file-id pos nil))
+  ([db file-id pos pred]
+   (let [objects (get-in db [::transient/objects file-id])
+         items (get-in db [:items file-id :woc :items])
+         key #(or (some-> (group/absolute-order items (or (get items (:item-id %)) %)) vec) [2147483647])]
+     (->> (vals objects)
+          (filter #(near? % pos))
+          (filter (or pred any?))
+          (sort-by key (comp - vindex/compare-keys))
+          ;; Inside a section, what lies in it comes first (fitted to the
+          ;; original, whose hover ids come from the sprites).
+          (sort-by #(in-section? % pos))
+          first))))
+
 (defn not-group? [object] (not (group? object)))
 
 (flow/reg-sub ::top-hover-object
@@ -167,7 +202,23 @@
                         (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk p)
                                        (fn [o] (and (not (moving (:item-id o))) (or (nil? pred) (pred o)))))))))))
 
-(flow/reg-sub ::top-hover-object-id (fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
+(flow/reg-sub ::hover-object-ids-set
+              ;; Original: Z1c over Y1c (every object under the pointer).
+              (fn [db vk]
+                (when (and @viewport/pointer-window-pos (flow/sub db ::viewport/pointer-over-canvas? vk))
+                  (into #{} (map :item-id) (objects-at db (:file-id vk) (flow/sub db ::viewport/pointer-pos vk))))))
+
+(flow/reg-sub ::hover-object-id?
+              ;; Original: $1c.
+              (fn [ids _ id] (contains? ids id))
+              (fn [vk _] [::hover-object-ids-set vk]))
+
+(flow/reg-sub ::pointer-pos-when-hover
+              ;; Original: a2c.
+              (fn [{:keys [pos hover?]} _ _] (when hover? pos))
+              (fn [vk id] {:pos [::viewport/pointer-pos vk] :hover? [::hover-object-id? vk id]}))
+
+(flow/reg-sub ::top-hover-object-id(fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
 
 (defn active-top-hover-object
   "The object a press at window point `window-pos` lands on (groups aside),
@@ -180,10 +231,9 @@
 
 (flow/reg-sub ::hover-outline-visible?
               ;; Original: m2c.
-              ;; TODO(port): presenting (presenting isn't ported).
               (fn [{:keys [readwrite? selected? text-editing? selection-rect-active? freehand-tool? resizing?
-                           in-active-group? object]} _vk _id]
-                (boolean (and readwrite? object (not (:deleted object)) (not selection-rect-active?)
+                           in-active-group? object presenting?]} _vk _id]
+                (boolean (and readwrite? object (not (:deleted object)) (not presenting?) (not selection-rect-active?)
                               (not selected?) (not text-editing?) (not freehand-tool?) (not resizing?)
                               in-active-group?)))
               (fn [vk id]
@@ -194,21 +244,5 @@
                  :selected? [:board.selection.state/selected-object-id? vk id]
                  :text-editing? [:board.input.state/is-input-object-id? id vk]
                  :selection-rect-active? [:board.selection.state/selection-rect-active? vk]
+                 :presenting? [:board.present.api/presenting? vk]
                  :object [:items.state/item id]}))
-
-(flow/reg-sub ::frame-highlighted?
-              ;; A frame (its label, and its outline) is highlighted while the
-              ;; pointer is over its label, or over a frame without children, as
-              ;; long as it would show a hover outline. Original: JXh (with Kmf).
-              (fn [db vk object]
-                (let [id (:item-id object)
-                      {:keys [rect text-rect]} (:data object)]
-                  (boolean
-                   (and (flow/sub db ::hover-outline-visible? vk id)
-                        (flow/sub db ::viewport/pointer-over-canvas? vk)
-                        (when-let [p @viewport/pointer-window-pos]
-                          (let [pos (flow/sub db ::viewport/window->board-pos vk p)]
-                            (or (and (rect/rect? text-rect) (rect/contains-point? text-rect pos))
-                                (and (not (some #(and (= id (get-in % [:data :parent-object-id])) (not (:deleted %)))
-                                                (vals (get-in db [:items (:file-id vk) :woc :items]))))
-                                     (rect/rect? rect) (rect/contains-point? rect pos))))))))))

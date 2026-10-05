@@ -1,4 +1,8 @@
-# electron-builder: `npm run dist` (this platform) or dist:mac / dist:win / dist:linux.
+# electron-builder: `npm run dist` (this platform) or dist:mac / dist:win / dist:linux;
+# from the repository root, `npm run desktop:dist` installs and does the same.
+# Each platform builds on its own OS (macOS needs a Mac; Windows builds on
+# Windows, or on Linux with Wine); Linux builds anywhere with Docker or Linux.
+# Out: release/Boards-<version>-<os>-<arch>.{dmg,zip,exe,AppImage,deb}.
 #
 # Code signing comes from the environment; without it, builds are unsigned.
 #   macOS:   CSC_LINK (a .p12, path or base64) + CSC_KEY_PASSWORD signs with a
@@ -74,6 +78,7 @@ nsis:
 
 linux:
   target: [AppImage, deb]
+  executableName: boards
   category: Office
   maintainer: Boards <boards@users.noreply.github.com>
   synopsis: Boards for your computer

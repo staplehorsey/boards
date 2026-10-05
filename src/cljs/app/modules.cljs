@@ -16,6 +16,7 @@
             [board.viewport.state]
             [board.views.board]
             [color-mode.state]
+            [command.views]
             [debug.sidebar.state]
             [file.state.select]
             [file.state]

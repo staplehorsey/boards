@@ -1,19 +1,24 @@
 (ns items.views.content
   "An item pane's content: error states, the content wrapper, and
   content* by item type. Original: nBi/iBi/hBi/$fh (main.js:361418, 494114)."
-  (:require [app.pane.views :as pane-views]
+  (:require [app.pane.state :as pane]
+            [app.pane.views :as pane-views]
+            [items.model]
             [items.state :as items]
             [items.state.select :as select]
             [file.sidebar.views :as sidebar]
+            [file.state.titlebar :as file-titlebar]
             [items.views.cmd :as cmd]
             [items.views.meta :as meta]
             [items.views.titlebar :as titlebar]
             [color-mode.state]
             [icon.state]
             [items.trash.state]
+            [items.url]
             [red.react :as react]
+            [red.router]
             [uni.core :refer [css cx]]
-            [uni.flow :refer [<sub]]))
+            [uni.flow :as flow :refer [<sub]]))
 
 (defmulti error*
   "Full-pane message for an error key (:not-found, :item-deleted, …)."
@@ -113,12 +118,11 @@
         opts (assoc opts :wrap-content? wrap?)]
     ;; TODO(port): the pane overlay (CBh), the modal (FBe), keyboard shortcuts
     ;; (cBg) and password prompt (nzi).
-    ;; The titlebar also hides on an unidentified condition (Zzd).
     [:<>
      ^{:key "content"} [content-wrapper
                         [item-content item-id opts]
                         (when (<sub ::select/selected-item-id? item-id) [sidebar/sidebar])]
-     (when-not wrap? ^{:key "titlebar"} [titlebar/titlebar item-id])
+     (when-not (or wrap? (<sub ::file-titlebar/hide-titlebar?)) ^{:key "titlebar"} [titlebar/titlebar item-id])
      ^{:key "favicon"} [:f> favicon item-id]
      ^{:key "commands"} [cmd/commands item-id]]))
 
@@ -133,3 +137,20 @@
       :else [error-page {:error :item-not-loaded-error}])))
 
 (defmethod pane-views/pane-content* :item [pane] [pane-item pane])
+
+(defn- parent-to-show
+  "The nearest parent of `item` worth showing: a folder-like item, the
+  trash, a file, or a section. Original: RAi.
+  (The original first prefers an embedding item, and skips parents that
+  wrap their child's content; neither exists locally.)"
+  [db item]
+  (let [parent (flow/sub db ::items/item (:parent-id item))]
+    (when (or (items.model/folder-like? parent)
+              (contains? #{:trash :file :section} (:item-type parent)))
+      parent)))
+
+;; Original: the :item go-to-parent method (main.js:512282).
+(defmethod pane/go-to-parent :item [db {:keys [item-id]}]
+  (if-let [parent (parent-to-show db (flow/sub db ::items/item item-id))]
+    (flow/dispatch-next db :red.router/go (flow/sub db :items.url/labeled-route parent))
+    db))

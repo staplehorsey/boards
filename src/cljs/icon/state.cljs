@@ -4,7 +4,9 @@
   TODO(port): the icon index (match-icon, search) and the partition table
   (nUd); no partition file ships with the local app, so a request for one
   only records nothing, as the original does for an unknown partition."
-  (:require [uni.flow :as flow]))
+  (:require [board.placeholder.state]
+            [clojure.string :as str]
+            [uni.flow :as flow]))
 
 (def ^:private partition-urls
   "Partition -> JSON url. Original: nUd."
@@ -76,3 +78,90 @@
       (assoc-in db [::root ::partitions partition] :loading))))
 
 (flow/reg-event ::load-icons load-icons)
+
+;; ---------------------------------------------------------------------------
+;; Icon pickers. Each picker instance (:icon-picker/board-toolbar, …) keeps
+;; its search and icon decoration under its id in the root.
+;; TODO(port): the icon index (:icon.state/init, load-index-res: sets, tags,
+;; recent icons) and with it the filtering, focusing and grouping of icons
+;; and sets. The original loads it only when signed in, so locally pickers
+;; stay empty, as here.
+
+(defn- update-instance
+  "Original: SUd."
+  [db id k v]
+  (assoc-in db [::root id k] v))
+
+(flow/reg-sub ::instance-root
+              ;; Original: RUd.
+              (fn [root _ id] (get root id))
+              [::root])
+
+(flow/reg-sub ::icon-deco
+              ;; Original: TUd.
+              (fn [inst _] (or (:deco inst) :multicolor))
+              (fn [id] [::instance-root id]))
+
+(flow/reg-sub ::search-query
+              ;; Original: UUd.
+              (fn [inst _] (:query inst))
+              (fn [id] [::instance-root id]))
+
+(flow/reg-sub ::sets-first?
+              ;; Whether the sets list goes above the icons. Original: YUd.
+              (fn [q _] (some-> q str/trim not-empty boolean))
+              (fn [id] [::search-query id]))
+
+(flow/reg-sub ::selected-set
+              ;; Original: bVd (a set of the index).
+              (fn [_ _] nil))
+
+(flow/reg-sub ::filtered-sets
+              ;; Original: qVd (the index's sets matching the search).
+              (fn [_ _] nil))
+
+(flow/reg-sub ::filtered-icons
+              ;; Original: rVd (the index's icons matching the search).
+              (fn [_ _] nil))
+
+(flow/reg-sub ::group-current-icons?
+              ;; Original: hVd.
+              (fn [_ _] false))
+
+(defn set-icon-deco
+  "Original: JVd. (Then the original updates the filters.)"
+  [db id deco]
+  (update-instance db id :deco deco))
+
+(flow/reg-event ::set-icon-deco set-icon-deco)
+
+(defn update-filters
+  "Original: HVd.
+  TODO(port): filtering the index's icons and sets by the search, the
+  selected set and the decoration."
+  [db _id & _]
+  db)
+
+(flow/reg-event ::update-filters update-filters)
+
+(defn search
+  "Original: hWd. (The original also reports the search as a usage event.)"
+  [db id query & {:keys [deco instant? selected-icon-name]}]
+  (let [db (cond-> db
+             (not instant?) (flow/dispatch-debounced 200 ::update-filters id :selected-icon-name selected-icon-name))
+        db (cond-> (update-instance db id :query query)
+             deco (update-instance id :deco deco))]
+    (cond-> db
+      instant? (update-filters id :selected-icon-name selected-icon-name))))
+
+(flow/reg-event ::search search)
+
+(defn reset-tool
+  "Clears picker `id`'s search (keeping its decoration) and the board's
+  placeholder. Original: lU."
+  [db id & {:keys [presets deco default-search]}]
+  (-> (update-instance db id :presets presets)
+      (search id (or default-search "") :deco deco :instant? true)
+      (board.placeholder.state/update-placeholder-object nil)))
+
+(flow/reg-event ::reset-tool reset-tool)

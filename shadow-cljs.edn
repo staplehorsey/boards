@@ -22,7 +22,10 @@
    :asset-path "/js"
    :modules {:main {:init-fn app.main/boot}}
    :compiler-options {:output-feature-set :es2020}
-   :release {:compiler-options {:optimizations :advanced}}
+   ;; :simple, not :advanced: the canvas engine (src/js/red/canvas) reads
+   ;; plain JS objects made in ClojureScript (#js {...}, whose keys are
+   ;; quoted), so renaming properties breaks drawing.
+   :release {:compiler-options {:optimizations :simple}}
    :dev {:closure-defines {parity.probe/enabled true}}}
 
   :test

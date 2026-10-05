@@ -13,6 +13,9 @@ mod items;
 mod mail;
 mod mcp;
 mod oidc;
+mod pages;
+mod platform;
+mod portability;
 mod sharing;
 mod sso;
 mod state;
@@ -37,6 +40,8 @@ pub fn router(state: AppState) -> Router {
     let mut app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/events.sub", get(ws::subscribe))
+        .route("/api/workspace.export", post(portability::export_route))
+        .route("/api/workspace.import", post(portability::import_route).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
         .route("/api/{action}", post(api::call))
         .route("/stripe/webhook", post(billing::webhook))
         .route("/internal/tls-allowed", get(domains::tls_allowed))
@@ -44,6 +49,8 @@ pub fn router(state: AppState) -> Router {
         .route("/mcp", post(mcp::handle))
         .route("/assets/{id}", get(assets::download).put(assets::upload))
         .route("/auth/login", get(oidc::login))
+        .route("/setup", get(|| async { oidc::redirect("/auth/login") }))
+        .route("/admin", get(platform::page))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
         .route("/auth/dev-login", get(oidc::dev_login))
@@ -68,6 +75,19 @@ pub fn router(state: AppState) -> Router {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
+    // `boards-server healthcheck` (the container's HEALTHCHECK): is the
+    // server on BIND answering?
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        let bind = std::env::var("BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
+        let port = bind.rsplit(':').next().unwrap_or("8080");
+        let ok = reqwest::Client::new()
+            .get(format!("http://127.0.0.1:{port}/healthz"))
+            .timeout(std::time::Duration::from_secs(4))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
@@ -77,6 +97,7 @@ async fn main() -> anyhow::Result<()> {
     let http = reqwest::Client::new();
     // Zitadel may still be starting: retry setting up the login app.
     for attempt in 1..=30 {
+        config.reload_service_token();
         match zitadel::ensure_app(&db, &http, &mut config).await {
             Ok(()) => break,
             Err(e) if attempt < 30 => {
@@ -100,6 +121,29 @@ async fn main() -> anyhow::Result<()> {
     }
     let listener = tokio::net::TcpListener::bind(&state.config.bind).await?;
     tracing::info!(bind = %state.config.bind, billing = state.config.billing, auth = state.config.auth.as_str(), "boards-server listening");
-    axum::serve(listener, router(state).into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
+    axum::serve(listener, router(state).into_make_service_with_connect_info::<std::net::SocketAddr>())
+        .with_graceful_shutdown(shutdown())
+        .await?;
     Ok(())
+}
+
+/// Resolves on Ctrl-C or SIGTERM (`docker stop`), to finish open requests
+/// and exit cleanly.
+async fn shutdown() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            s.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = term => {}
+    }
+    tracing::info!("shutting down");
 }

@@ -98,6 +98,9 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                     }
                     Err(_) => break,
                 };
+                if matches!(ev, Event::Closed) {
+                    break;
+                }
                 // A connection doesn't hear its own presence.
                 if matches!(&ev, Event::Presence { connection: c, .. } if *c == connection) {
                     continue;

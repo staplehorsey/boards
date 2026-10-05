@@ -5,6 +5,7 @@
             [board.object.model.default-style :as style-model]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
+            [board.placeholder.state :as placeholder]
             [board.undo.state :as undo]
             [board.viewport.state]
             [board.tool.state :as tool]
@@ -26,16 +27,19 @@
    :tooltip "Connector" :shortcut ["C"] :no-object-select? true
    :cursor "url('/s/images/cursor-connector_a06d0d05acc77b3282d3df1c9962129b.svg') 11 11, crosshair"})
 
-;; TODO(port): the original keeps the new connector as a placeholder object
-;; (V0d) and toggles only while that placeholder is visible (R2c).
 (defn select-connector-tool
   "Selects the connector tool; when it is already active, switches between
-  elbow and straight lines. Original: COg."
+  elbow and straight lines, unless a connector is being drawn (shown as the
+  placeholder, R2c). Original: COg."
   [db & _]
   (if (= :connector (:key (flow/sub db ::tool/active-pri-tool)))
-    (flow/dispatch-next db ::add/set-user-connector-mode
-                        (if (= :elbow (flow/sub db ::add/user-connector-mode)) :straight :elbow))
-    (tool/select-pri-tool (dissoc db ::add/like-this) :connector)))
+    (if (flow/sub db :board.placeholder.state/placeholder-visible?)
+      db
+      (flow/dispatch-next db ::add/set-user-connector-mode
+                          (if (= :elbow (flow/sub db ::add/user-connector-mode)) :straight :elbow)))
+    (-> (tool/select-pri-tool (dissoc db ::add/like-this) :connector)
+        ;; Its placeholder starts hidden (V0d, :visible? false).
+        (placeholder/set-placeholder-visible false))))
 
 (flow/reg-event ::select-connector-tool select-connector-tool)
 

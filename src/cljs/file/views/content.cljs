@@ -1,6 +1,7 @@
 (ns file.views.content
   "File items (boards, pages, themes): content* by file type."
-  (:require [file.model :as file]
+  (:require [common.loader :as loader]
+            [file.model :as file]
             [items.state :as items]
             [items.views.content :as content]
             [uni.core :refer [css cx]]
@@ -31,8 +32,10 @@
 (defmethod content/parent-content* :file [props & children]
   (into [parent-content* props] children))
 
-;; TODO(port): the loading view (aT, main.js:228745).
-(defn loading [] nil)
+(defn loading
+  "Original: aT."
+  []
+  [loader/covering {}])
 
 (defn- importing? [item]
   (boolean (or (get-in item [:data :import-id]) (get-in item [:data :backend-import-job-id]))))

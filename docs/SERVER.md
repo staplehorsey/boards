@@ -9,9 +9,11 @@ for a single team.
 - **Multi-tenant hosting.** One deployment serves many organizations
   (workspaces). Each has its own members, teams, boards, billing and,
   optionally, its own domain.
-- **Easy self-hosting.** `docker compose up` runs everything: the server,
-  Postgres, the identity provider (Zitadel) and Caddy (TLS, custom domains).
-  Self-hosters can turn billing off.
+- **Easy self-hosting.** One container (`docker run … -v boards:/data`)
+  is a whole server, Postgres included, with built-in sign-in. `docker
+  compose --profile platform up` adds the identity provider (Zitadel) and
+  Caddy (TLS, custom domains) for hosting many organizations. Billing is off
+  unless configured.
 - **Teams and sharing just work.** Workspaces, teams, invitations, roles,
   per-item sharing and domain-based joining follow the original app's model,
   so the client's existing views drive them.
@@ -92,6 +94,18 @@ every sync frame is checked against the resolved access.
 keeps accounts itself, with argon2-hashed passwords and optional two-factor
 sign-in (TOTP). No identity provider to run.
 
+**The sign-in page** is the server's own: `GET /auth/login` (where the app
+sends anyone signed out) serves one page (`server/src/pages/auth.html`)
+that drives the routes below. It shows "create the owner account" while
+`setup-needed`; otherwise the sign-in form (email, password, a two-factor
+code when asked, a button per SSO provider, "Forgot your password?" with
+email). Its query picks the other forms: `?invite=` (join: sign up, or sign
+in when the account exists), `?reset=` (choose a new password),
+`?forgot=1`, `?setup-2fa=1` (set up two-factor sign-in, shown when a
+workspace requires it), `?error=` (an SSO failure), and `?next=` (where to
+go afterwards). `GET /setup` goes there too. The app sends a session that
+must set up 2FA (`totp-setup-required`) to `?setup-2fa=1`.
+
 The client reads `GET /app-config` first:
 
 ```json
@@ -104,8 +118,8 @@ The client reads `GET /app-config` first:
 - `auth` is `builtin` (show the app's own forms) or `zitadel` (send people to
   `login-url`). `email` says whether the server can send email (`SMTP_URL`),
   so "Forgot password?" makes sense.
-- **First run:** while `setup-needed` is true, show "create the owner
-  account" and `POST /auth/setup {email, name, password, workspace-name?}`.
+- **First run:** while `setup-needed` is true, the page shows "create the
+  owner account" and calls `POST /auth/setup {email, name, password, workspace-name?}`.
   It creates the owner and their workspace and signs them in. It's refused
   once any account exists.
 - **Sign in:** `POST /auth/password {email, password, code?}`. Errors (JSON
@@ -121,19 +135,19 @@ The client reads `GET /app-config` first:
   `account.get-user`, `account.setup-totp`, `account.enable-totp` and
   `/auth/logout` answers 403 `totp-setup-required` until it's set up.
 - **Invitations:** `GET /invite/{token}` without a session redirects to
-  `/?invite={token}`. The client calls `POST /auth/invitation {token}` →
+  `/auth/login?invite={token}`. The page calls `POST /auth/invitation {token}` →
   `{workspace-id, workspace-name, email, role, account-exists, auth}` and
   shows a sign-up form (or, with `account-exists`, a sign-in form; after
   signing in, open `/invite/{token}` again to join). `POST /auth/signup
   {token, name, password}` creates the account (with the invited email) and
   joins the workspace.
-- `GET /auth/login?next=` redirects to `/?sign-in=1&next=…` (the app's
-  sign-in form); after signing in, go to `next`.
+- `GET /auth/login?next=` is the sign-in page; after signing in it goes to
+  `next`.
 - **Password reset** (there may be no email): an admin calls
   `workspace.reset-member-password {workspace-id, user-id, email?}` →
   `{reset-url, emailed, expires-hours}` and passes the one-time link on (it's
   also emailed when `SMTP_URL` is set, unless `email: false`). `GET
-  /reset/{token}` redirects to `/?reset={token}`, where the client asks for
+  /reset/{token}` redirects to `/auth/login?reset={token}`, where the page asks for
   a new password and calls `POST /auth/reset {token, password}` (signs in;
   other sessions end). Admins can reset members below their role who aren't
   in other workspaces. `workspace.reset-member-2fa {workspace-id, user-id}`
@@ -187,11 +201,20 @@ and answers the settings again:
 - Register `redirect-uri` with the provider (the OAuth client's redirect /
   callback URL).
 
+The app's **Settings → Sign-in** tab uses the same settings in a simpler
+shape, one provider per kind: `workspace.get-sign-in {workspace-id}` answers
+the settings above plus `password?`, `require-2fa?` and, on each provider,
+`provider` (its kind) and `enabled?`; `workspace.update-sign-in
+{workspace-id, password?, require-2fa?, providers: [{provider, enabled?,
+client-id, client-secret, issuer, metadata-url, …}]}` adds a provider of
+that kind, updates the one the workspace has (an empty secret keeps it), or
+removes it (`enabled? false`), and answers the settings again.
+
 **Built-in accounts:** the server runs the OpenID Connect flow itself:
 `/app-config` lists each provider under `sign-in.sso` with its `url`
 (`GET /auth/sso/{provider-id}?next=/path`); the provider sends people back to
 `/auth/sso/callback`, which signs them in and goes to `next` (or to
-`/?sign-in=1&error=<message>` when it can't). SAML answers 400
+`/auth/login?error=<message>` when it can't). SAML answers 400
 `needs-platform`.
 
 **Zitadel:** the same settings are made on the workspace's Zitadel
@@ -221,6 +244,27 @@ In Zitadel mode (`ZITADEL_ISSUER` set, or `AUTH=zitadel`) none of the
   logs people in through its workspace's organization.
 - **API tokens** (for agents, MCP and scripts) are issued by the server,
   scoped to a user and a workspace, and stored hashed.
+
+## Platform admin
+
+`PLATFORM_ADMINS` (comma-separated emails) names the people who run the
+deployment. `account.get-user` answers `platform-admin: true` for them, and
+the app's workspace menu links to `GET /admin`, a page of its own
+(`server/src/pages/admin.html`; others get a 403, the signed-out go to sign
+in). It lists every workspace and acts through these actions (403 for anyone
+else, and for API tokens):
+
+| Action | Params | Answer |
+|---|---|---|
+| `platform.list-workspaces` | — | `{workspaces: [{workspace-id, name, plan, plan-status, comped, suspended, suspended-reason, members, boards, owner-email, created, last-active, stripe-customer}], billing, plans}` |
+| `platform.comp-plan` | `workspace-id, plan` (`free`/`solo`/`teams`) | `{}`: the plan, active and free of charge; Stripe's webhooks leave a comped plan alone |
+| `platform.uncomp` | `workspace-id` | `{}`: Stripe sets the plan again from the next subscription event |
+| `platform.suspend` / `platform.unsuspend` | `workspace-id, reason?` / `workspace-id` | `{}` |
+
+A suspended workspace answers 403 `workspace-suspended` to every action,
+sync and socket of its members (open sockets close), and takes no writes.
+`account.get-user` lists it with `suspended: true`, and the app opens
+another workspace instead.
 
 ## Custom domains
 
@@ -253,6 +297,8 @@ picks the workspace (and its login branding).
 - `add_objects`, `update_objects` and `delete_objects` (stickies, shapes,
   text, connectors, mind maps…)
 - `share_item`, `invite_member` and the team tools
+- `export` (`item_id` or `workspace_id` → a `.boards` file as
+  `file_base64`) and `import` (`workspace_id`, `file_base64`, `parent_id`?)
 
 Changes made through MCP go through the same sync path, so open clients see
 an agent's edits live.
@@ -267,7 +313,7 @@ agents send `Authorization: Bearer <token>`.
 
 | Action | Params | Answer |
 |---|---|---|
-| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role}]}` |
+| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended}], has-password, totp-enabled, platform-admin, auth}` |
 | `account.update-profile` | `name` | `{}` |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
 | `account.create-customer-portal-session` | `workspace-id` | `{url}` |
@@ -276,7 +322,7 @@ agents send `Authorization: Bearer <token>`.
 | `workspace.invite` (`create-invitation`) | `workspace-id, email, role?` | `{invite-url}` |
 | `workspace.get-pending-invitations` / `revoke-invitation` / `accept-invitation` | `workspace-id` / `invitation-id` / `token` | |
 | `workspace.update-member` / `remove-member` | `workspace-id, user-id, role` / `workspace-id, user-id` | `{}` |
-| `workspace.get-plan-info` | `workspace-id` | `{billing, plan, status, members, max-members, plans}` |
+| `workspace.get-plan-info` | `workspace-id` | `{billing, plan, status, comped, members, max-members, plans}` |
 | `workspace.checkout` | `workspace-id, plan` (`solo`/`teams`) | `{url}` (Stripe Checkout) |
 | `workspace.create-domain` / `verify-domain` / `delete-domain` / `get-domain-info` | `workspace-id, domain, kind?` / `domain` | TXT record to add / `{verified}` |
 | `workspace.list-domain-joinable` / `join-by-domain` | — / `workspace-id` | |
@@ -289,6 +335,30 @@ agents send `Authorization: Bearer <token>`.
 | `items.list-shared-with-me` / `items.sync-shared` | — / `item-id` | items shared with a guest / `{role, items}` (the subtree) |
 | `assets.presign` (`imager.presign-object-request`) | `workspace-id, content-type` | `{asset-id, upload-url, url}`: PUT the file to `upload-url` (once), show it from `url` |
 | `items.get-last-stag` / `items.get` / `items.list` | `workspace-id` / `item-id` / `parent-id` | |
+| `workspace.export` | `item-id` (a board or folder) or `workspace-id` (in the body's params or the query) | the `.boards` file (`application/zip`, with a file name) |
+| `workspace.import` | query `workspace-id` and/or `parent-id` (a folder); the request body is the file | `{title, items, assets, parent-id, roots: [{item-id, item-type, title}]}` |
+
+### `.boards` files: `workspace.export` and `workspace.import`
+
+The format is in docs/EDITIONS.md ("Portability"); the server writes exactly
+what the client's codec (`src/cljs/local/boards_file.cljs`) writes and reads.
+
+- **Export** (any member, or a guest the item is shared with): a board or
+  folder with everything in it, or the whole workspace (everything under its
+  sections). Deleted and trashed items are left out. The uploads the items
+  refer to go in `assets/<asset-id>`.
+- **Import** (members): a `.boards` file or a legacy `boards-backup-v1`
+  backup, as the request body (up to 1 GB). Only content is imported:
+  folders, boards, objects, comments, task containers and templates. Every
+  item id and asset id gets a fresh one, inside item data too (connector
+  ends, task containers…), so importing twice makes two copies. Uploads are
+  stored again for this workspace, and any URL of them (`https://other-server/assets/<id>`,
+  the desktop's `/local/assets/<id>`) is rewritten to this server's
+  `/assets/<new-id>`. The copies go at the end of `parent-id` (default: the
+  workspace's My boards) and reach open clients over live sync.
+- Errors: 400 with a message (`Not a .boards file`, `Unsupported .boards
+  format …`, `The file has no boards`), 403 without access, 402 when the
+  workspace is read-only.
 
 An item on the wire is `{item-id, workspace-id, parent-id, item-type, data,
 title, stag, created, updated, deleted}`, where `data` is the client's
@@ -317,7 +387,8 @@ A guest (shared with, not a member) subscribes with `?item-id=` instead of
 `GET /invite/{token}` (joins, then opens `/?workspace=<id>`),
 `GET /share/{token}` (opens the shared item at `/?item=<id>`), `GET /app-config`,
 `POST /stripe/webhook`, `GET /internal/tls-allowed?domain=` (Caddy),
-`POST /mcp`, `GET /healthz`. With `DEV_AUTH=1` only:
+`POST /mcp`, `GET /healthz`, `GET /admin` (Platform admin), `GET /setup`
+(the sign-in page). With `DEV_AUTH=1` only:
 `GET /auth/dev-login?email=&name=&next=` logs in as `email` without Zitadel
 (the same user `x-dev-user: email` acts as).
 
@@ -361,6 +432,11 @@ cd server && DATABASE_URL=postgres://boards:devpassword@127.0.0.1:5434/boards \
   PUBLIC_URL=http://localhost:8099 BIND=127.0.0.1:8099 CLIENT_DIR=../target/next cargo run
 ```
 
+Browser tests: `BOARDS_URL=http://localhost:8099 npm run test:server` runs
+against that server (`DEV_AUTH=1`); `npm run test:server:builtin` against a
+server with `AUTH=builtin` and `PLATFORM_ADMINS=owner@example.com` (it
+creates that owner on a fresh database), e.g. the container.
+
 `DEV_AUTH=1` additionally accepts an `x-dev-user: <email>` header in place of
 a login, and enables `/auth/dev-login` (tests only; never in production).
 
@@ -386,10 +462,35 @@ node tests/server/zitadel-login.mjs  # the real login through Zitadel
 ## Configuration
 
 Settings come from environment variables; `.env.example` lists them all:
-`DATABASE_URL`, `PUBLIC_URL`, `ZITADEL_ISSUER`, `ZITADEL_CLIENT_ID`,
-`ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN`, `STRIPE_SECRET_KEY`,
+`DATABASE_URL`, `PUBLIC_URL`, `BIND`, `AUTH` (`builtin`/`zitadel`),
+`ZITADEL_ISSUER`, `ZITADEL_INTERNAL_URL`, `ZITADEL_CLIENT_ID`,
+`ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN(_FILE)`, `SMTP_URL`,
+`SMTP_FROM`, `PLATFORM_ADMINS`, `STRIPE_SECRET_KEY`,
 `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`).
+
+## The container
+
+The image (`Dockerfile`) runs `deploy/entrypoint.sh`, which makes one
+container a whole Personal or Team server; everything it keeps is under
+`/data` (`DATA_DIR`):
+
+- Without `DATABASE_URL` it starts Postgres inside the container
+  (`/data/postgres`, created on first start, reachable only through a socket
+  inside the container) and stops it cleanly on `docker stop`.
+- Uploads go to `/data/assets`.
+- `DOMAIN=boards.example.com` (with ports 80 and 443 published) runs Caddy
+  inside the container for an automatic certificate; `PUBLIC_URL` then
+  defaults to `https://$DOMAIN`.
+- Without `ZITADEL_ISSUER` sign-in is built in, and the first visit asks for
+  the owner account.
+- `boards-server healthcheck` is the image's `HEALTHCHECK`.
+
+`docker-compose.yml` runs that container alone by default. Its `platform`
+profile adds Postgres, Zitadel and Caddy (custom domains with on-demand
+TLS); `.env.example`'s Platform section points the container at them and
+holds the Stripe keys. Targeting services by name (`up -d db zitadel`, as in
+Development above) enables them without the profile.
 
 ## Phases
 

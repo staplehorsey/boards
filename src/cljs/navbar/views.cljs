@@ -3,7 +3,8 @@
   button), the item tree, Trash, and the resize handle.
   Original: nyh, KZe, OZe, uZe, UPe, wPe, zKe, $Ye, UYe, KXe, GXe, BXe, eEe, gQe
   (main.js:244588-249110)."
-  (:require [account.state.user]
+  (:require [command.registry]
+            [account.state.user]
             [app.context-menu.views]
             [app.api]
             [app.root.state]
@@ -398,6 +399,9 @@
   (when (and (flow/<sub :app.api/logged-in?) (not (and platform/desktop-app? platform/mac?)))
     [kb/bindings {"defmod-e" #(do (flow/dispatch ::navbar/toggle-pinned) true)}]))
 
-;; TODO(port): the toggle-navbar command registration (zyh → DV), for the
-;; command palette, which isn't ported.
-(defn toggle-command [] nil)
+(defn toggle-command
+  "The command that pins or unpins the navbar. Original: zyh."
+  []
+  [command.registry/command
+   {:id :toggle-navbar :title (if (flow/<sub ::navbar/pin-navbar?) "Hide sidebar" "Show sidebar") :category :view
+    :icon :sidebar-open-20 :when :kb-pred/logged-in :on-invoke-event [::navbar/toggle-pinned]}])

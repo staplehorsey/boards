@@ -1,10 +1,15 @@
 (ns app.root.views
   "The application root. Original: VXa mount, Vre (error boundary), Qre (shell),
   Mqe (root view switch) — main.js:488016, 244039, 244035, 243877."
-  (:require [app.keyboard.views :as keyboard]
+  (:require [common.loader :as loader]
+            [app.keyboard.views :as keyboard]
             [app.root.state :as root]
+            [app.commands :as commands]
+            [board.actionbar.views :as actionbar]
+            [command.state]
+            [common.tooltip :as tooltip]
             [reagent.core :as r]
-            [uni.core :refer [css]]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow]
             [workspace.settings.views :as settings]))
 
@@ -21,8 +26,10 @@
   (fn [view-id & _] view-id))
 (defmethod root-view :default [_ & _] nil)
 
-;; TODO(port): the loading view (oRd) shown before a root view is chosen.
-(defn- loading [] nil)
+(defn- loading
+  "Shown before a root view is chosen. Original: $W.oRd."
+  []
+  [loader/page {}])
 
 (defn- main-view []
   (let [view-id (flow/<sub ::root/root-view-id)
@@ -39,13 +46,36 @@
            :spell-check false :tab-index -1
            :class (css :position :absolute :top "-100px" :left "-100px" :width 0 :height 0)}])
 
+(defmulti modal-view*
+  "The view of an open modal, by its id. Original: app.root.views/modal-view* ($W.DX)."
+  (fn [modal-id & _] modal-id))
+(defmethod modal-view* :default [_ & _] nil)
+
+(defn- modal
+  "Original: Qqe."
+  [{:keys [modal-view-id class style]}]
+  (r/with-let [_ (tooltip/hide!)]
+    [:div {:class (cx (css :position :absolute :top 0 :left 0 :width "100%" :height "100%" :z-index 1000) class)
+           :style style}
+     ^{:key modal-view-id} [modal-view* modal-view-id (flow/<sub ::root/modal-view-args)]
+     (when (and (some? modal-view-id) (not= :command.state/cmd-menu modal-view-id))
+       [actionbar/modal-help {:class (css :z-index 1001)}])]))
+
+(defn- modals
+  "The shown modal. Original: Rqe."
+  [{:keys [class style]}]
+  (when-let [id (flow/<sub ::root/modal-view-id)]
+    ^{:key id} [modal {:modal-view-id id :class class :style style}]))
+
 ;; TODO(port): shell pieces that render no DOM at boot but register behavior:
 ;; ine (color-mode cookie), Ike/Hke (account), page title,
-;; Nre (command menu), Rqe (modals), Fce, ghe, RDe, lGe, eRd (window blur).
+;; Fce, ghe, RDe, lGe, eRd (window blur).
 (defn- shell []
   [:<>
    [main-view]
    [keyboard/mode-bindings]
+   [commands/app-commands]
+   [modals {}]
    [prefocus]
    [settings/settings-layer]])
 

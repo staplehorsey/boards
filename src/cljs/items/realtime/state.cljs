@@ -211,7 +211,15 @@
                      :body (js/JSON.stringify #js {:params #js {"workspace-id" (str workspace-id) "since" since}})})
       (.then (fn [^js res]
                (when (= 401 (.-status res)) (api/go-to-login!))
-               (if (.-ok res) (.json res) (throw (js/Error. (str "items.sync: " (.-status res)))))))))
+               (cond
+                 (.-ok res) (.json res)
+                 (= 403 (.-status res))
+                 (-> (.json res)
+                     (.catch (fn [_] #js {}))
+                     (.then (fn [^js body]
+                              (when (= "totp-setup-required" (.-error body)) (api/go-to-2fa-setup!))
+                              (throw (js/Error. (str "items.sync: " (.-status res)))))))
+                 :else (throw (js/Error. (str "items.sync: " (.-status res)))))))))
 
 (defn load-items
   "All items of `workspace-id` (items.sync from 0), as client items;

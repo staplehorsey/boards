@@ -52,6 +52,14 @@
                                        t)])
               r)
             (outset 10))))
+;; A mind map node draws its :rgfx relative to its rect (the sprite is moved
+;; there, see board.canvas.facets.objects), with its branch line reaching
+;; back to the parent (:connector-rect, also relative).
+(defmethod draw-rect :mindmap [object]
+  (when-let [{:keys [width height]} (object-rect object)]
+    (let [r {:x 0 :y 0 :width width :height height}
+          c (get-in object [:data :connector-rect])]
+      (outset (if (rect/rect? c) (rect/bounding-rect [r c]) r) 10))))
 (defmethod draw-rect :text [object]
   (some-> (object-rect object) (outset 20)))
 
@@ -71,7 +79,7 @@
 (defmulti draw-object?
   "Whether there is anything to draw."
   object-type)
-(defmethod draw-object? :default [object] (or (some? (gfx object)) (some? (overlay-gfx object))))
+(defmethod draw-object? :default [object] (or (some? (gfx object)) (some? (rgfx object)) (some? (overlay-gfx object))))
 (defmethod draw-object? :mindmap [object] (some? (or (gfx object) (rgfx object))))
 
 (defmulti support-object-overlay?

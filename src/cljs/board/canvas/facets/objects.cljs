@@ -6,6 +6,11 @@
             [board.frame.model :as frame]
             [board.group.state :as group]
             [board.canvas.facet :as facet]
+            [board.canvas.facets.present]
+            [board.frame.state]
+            [board.present.api]
+            [board.present.primary.state]
+            [board.present.state]
             [board.object.state.transient :as transient]
             [color-mode.state :as color-mode]
             [board.input.state]
@@ -84,20 +89,26 @@
 
 (defn- sync-frame-label!
   "A frame's name drawn above it, at a fixed size whatever the zoom; not
-  while it is being edited; highlighted, and fading when zoomed far out.
-  Original: KXh / HXh.
-  TODO(port): the grip drawn on hover (dAh), presenting."
-  [^js label-layer object theme editing? zoom highlighted?]
+  while it is being edited. A frame outlined (hovered, or from the present
+  panel) has a purple label; the slide being presented has none, and a
+  presenting embed shows no section labels. Labels fade out when zoomed far
+  out. Original: KXh / HXh.
+  TODO(port): the grip drawn on hover (dAh)."
+  [^js label-layer object theme {:keys [editing? highlight? current-slide? hide-section-label? zoom]}]
   (let [id (str (:item-id object))
         {:keys [x y width]} (get-in object [:data :rect])
-        alpha (label-alpha zoom)
-        color (if highlighted? "oklch(67% 0.184343 301)" (token/token->csscol :bg :silver theme :light))]
-    (if (or (draw/deleted? object) editing? (nil? x))
+        alpha (label-alpha (or zoom 1))
+        color (cond current-slide? "transparent"
+                    highlight? "oklch(67% 0.184343 301)"
+                    :else (token/token->csscol :bg :silver theme :light))]
+    (if (or (draw/deleted? object) editing? hide-section-label? (nil? x))
       (.removeScalingLabel label-layer id)
       (.addOrReplaceScalingLabel label-layer
                                  #js {:id id :anchor #js {:x x :y y} :width width :staticHeight 14
                                       :font "normal normal 13px Dinsical, system-ui, sans-serif"
-                                      :color (if (< alpha 1) (red.color/with-alpha color (max 0 alpha)) color)
+                                      :color (if (and (< alpha 1) (not current-slide?))
+                                               (red.color/with-alpha color (max 0 alpha))
+                                               color)
                                       :text (or (get-in object [:data :text]) "")}))))
 
 (defn- track-frame-label!
@@ -110,9 +121,14 @@
                   (fn []
                     (when-let [object (<sub ::transient/object file-id id)]
                       (sync-frame-label! (:frame-label-layer instance) object (<sub :theme.state/theme file-id)
-                                         (<sub :board.input.state/is-input-object-id? id vk)
-                                         (<sub :board.viewport.state/zoom vk)
-                                         (<sub :board.hover.state/frame-highlighted? vk object)))))))
+                                         {:editing? (<sub :board.input.state/is-input-object-id? id vk)
+                                          :highlight? (or (<sub :board.frame.state/frame-hover-outline-visible? vk id)
+                                                          (<sub :board.present.primary.state/highlighted-view-id? id))
+                                          :current-slide? (<sub :board.present.state/current-slide-id? vk id)
+                                          :hide-section-label? (and (:embed? vk)
+                                                                    (<sub :board.present.api/presenting? vk)
+                                                                    (some? (get-in object [:data :section])))
+                                          :zoom (<sub :board.viewport.state/zoom vk)}))))))
 
 (defn- track-object!
   "Keeps object `id`'s sprite current. Calls `on-first-render` after the first pass."
@@ -138,7 +154,8 @@
                           (if (or (draw/deleted? object) (not (or (draw/draw-object? object) (group? object))))
                             (remove-object-sprite! sprite-layer object)
                             ;; The object being edited draws without its text.
-                            ;; TODO(port): hidden objects (presenting, filters), movement
+                            ;; Objects a presentation leaves out are hidden.
+                            ;; TODO(port): hidden objects of filters (yEc), movement
                             ;; deltas (fast moves), the focused render while editing.
                             (draw-object-sprite! sprite-layer object
                                                  {:deps (assoc deps
@@ -147,7 +164,7 @@
                                                                (<sub :board.input.state/draw-editor-canvas-content? id vk))
                                                   :dirty-tracker dirty
                                                   :render-flags {}
-                                                  :hidden false}))))
+                                                  :hidden (<sub :board.canvas.facets.present/hide-object-id? vk id)}))))
                       (when (and first-run? on-first-render) (on-first-render)))))))
 
 (defn- render-all!

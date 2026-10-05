@@ -54,7 +54,7 @@ try {
   const guest = await (await browser.newContext()).newPage();
   await guest.goto(inv.body['invite-url']);
   const token = new URL(guest.url()).searchParams.get('invite');
-  assert.ok(token, 'the invite link lands on /?invite=…, got ' + guest.url());
+  assert.ok(token, 'the invite link lands on the sign-in page with ?invite=…, got ' + guest.url());
   const info = await api(guest, '/auth/invitation', {token});
   assert.equal(info.body.email, email);
   const signup = await api(guest, '/auth/signup', {token, name: 'Gus', password: 'gus-password'});

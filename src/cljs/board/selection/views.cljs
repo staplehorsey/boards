@@ -213,14 +213,11 @@
   "A handle for each straight run of an elbow connector, when there are
   several. Original: joh."
   [vk object zoom]
-  (let [spots (edge-handle-spots object zoom)
-        n (count (:edges (:data object)))]
+  (let [spots (edge-handle-spots object zoom)]
     (into [:<>]
           (map-indexed (fn [j [i pos horizontal?]]
                          ^{:key j} [edge-handle pos horizontal? zoom
-                                    ;; Only the middle of three runs moves yet.
-                                    (when (and (= 3 n) (= 1 i))
-                                      #(move-edge/start-drag! vk (:item-id object) i %))])
+                                    #(move-edge/start-drag! vk (:item-id object) i %)])
                        spots))))
 
 (defmethod object-selection* :connector [vk object]

@@ -2,6 +2,7 @@
   "Default object styles of a board. Original: L0d/M0d (main.js:232252-232260)."
   (:require [board.object.model.default-style :as model]
             [items.state]
+            [items.state.access :as access]
             [items.state.ops :as ops]
             [uni.flow :as flow]))
 
@@ -17,15 +18,19 @@
 
 (defn save-default-style
   "Saves the style of `objects` as the board's default for their kind.
-  Original: P0d.
-  TODO(port): only for users who can write the board (HN)."
+  Saved only where the board's parent is writable. Original: P0d."
   [db objects]
-  (let [board-id (:parent-id (first objects))]
-    (if (and board-id (flow/sub db :items.state/item board-id))
-      (-> (ops/update-item db board-id update-in [:data :default-style] merge
-                           (into {} (for [o objects] [(model/style-key o) (model/default-style-data o)])))
-          (copy-default-style-to-woc {:file-id board-id}))
-      db)))
+  (let [board-id (:parent-id (first objects))
+        parent-id (:parent-id (flow/sub db :items.state/item board-id))
+        writable? (some-> (flow/sub db :items.state/item parent-id) access/readwrite?)]
+    (-> (if writable?
+          (ops/update-item db board-id update-in [:data :default-style] merge
+                           (into {} (for [o objects
+                                         :let [data (model/default-style-data o)]
+                                         :when (some? data)]
+                                     [(model/style-key o) data])))
+          db)
+        (copy-default-style-to-woc {:file-id board-id}))))
 
 (flow/reg-sub ::get-saved-default-style
               ;; Original: N0d.

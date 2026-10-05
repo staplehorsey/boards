@@ -2,7 +2,8 @@
   "The board canvas: its container (sizing, viewport registration) and the
   <canvas> with its Unicanvas renderer and facets. Original: pZh, mZh, kZh
   (main.js:341745-341900)."
-  (:require ["/red/canvas/index.js" :as unicanvas]
+  (:require [common.loader :as loader]
+            ["/red/canvas/index.js" :as unicanvas]
             [workspace.state.integrations]
             [app.pane.views :as pane-views]
             [board.canvas.facet :as facet]
@@ -91,8 +92,10 @@
                       #(flow/dispatch ::viewport/unregister-viewport vk))
                     #js [vk]))
 
-;; TODO(port): the loading view (aT).
-(defn- loading [] nil)
+(defn- loading
+  "Original: aT."
+  []
+  [loader/covering {}])
 
 (defn- canvas-container*
   [vk {:keys [container-class loading* on-ready] :as opts}]

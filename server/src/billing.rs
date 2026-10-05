@@ -51,16 +51,17 @@ struct Plan {
     plan: String,
     status: String,
     customer: Option<String>,
+    comped: bool,
 }
 
 async fn plan_of(st: &AppState, w: Uuid) -> ApiResult<Plan> {
-    let (plan, status, customer): (String, String, Option<String>) =
-        sqlx::query_as("SELECT plan, plan_status, stripe_customer FROM workspaces WHERE workspace_id = $1")
+    let (plan, status, customer, comped): (String, String, Option<String>, bool) =
+        sqlx::query_as("SELECT plan, plan_status, stripe_customer, comped FROM workspaces WHERE workspace_id = $1")
             .bind(w)
             .fetch_optional(&st.db)
             .await?
             .ok_or_else(|| ApiError::NotFound("workspace".into()))?;
-    Ok(Plan { plan, status, customer })
+    Ok(Plan { plan, status, customer, comped })
 }
 
 pub async fn plan_info(st: &AppState, w: Uuid) -> ApiResult<Value> {
@@ -70,6 +71,7 @@ pub async fn plan_info(st: &AppState, w: Uuid) -> ApiResult<Value> {
         "billing": st.config.billing,
         "plan": if st.config.billing { p.plan.clone() } else { "teams".into() },
         "status": p.status,
+        "comped": p.comped,
         "members": members,
         "max-members": max_members(st, &p),
         "plans": PLANS.iter().map(|(plan, name, cents)| json!({"plan": plan, "name": name, "price-cents": cents, "interval": "month"})).collect::<Vec<_>>(),
@@ -228,7 +230,8 @@ async fn handle_event(st: &AppState, event: &Value) -> ApiResult<()> {
             };
             let status = if event["type"] == "customer.subscription.deleted" { "canceled" } else { status };
             sqlx::query(
-                "UPDATE workspaces SET plan = $2, plan_status = $3, stripe_subscription = $4 WHERE workspace_id = $1",
+                // A plan the operator comped (Platform admin) stays as it is.
+                "UPDATE workspaces SET plan = $2, plan_status = $3, stripe_subscription = $4 WHERE workspace_id = $1 AND NOT comped",
             )
             .bind(w)
             .bind(plan)

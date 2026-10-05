@@ -111,6 +111,15 @@
             p)]
     (get p axis)))
 
+(defn snap-pos
+  "Snaps point `pos` to `points` within `dist` on each axis; an axis that
+  doesn't snap goes to the grid (`grid-size`, if any). Original: L3c."
+  [pos dist points grid-size]
+  (let [{:keys [snapped-x? snapped-y?] :as p} (snap-point pos dist points)]
+    (cond-> (dissoc p :snapped-x? :snapped-y?)
+      (and grid-size (not snapped-x?)) (update :x round-to-grid grid-size)
+      (and grid-size (not snapped-y?)) (update :y round-to-grid grid-size))))
+
 (defn- best-adjustment
   "The smallest snap adjustment on `axis` among the candidates. Original: Q3c."
   [candidates axis]

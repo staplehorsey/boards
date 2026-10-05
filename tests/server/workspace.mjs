@@ -92,9 +92,18 @@ await run('workspace administration', async browser => {
     assert.equal(await dialog(page).getByRole('tab', {name: 'Billing'}).count(), billing ? 1 : 0);
   });
 
-  await step('sign-in settings (or a plain note while the server lacks them)', async () => {
+  await step('sign-in settings: password and 2FA toggles, providers and the redirect URL', async () => {
     await dialog(page).getByRole('tab', {name: 'Sign-in'}).click();
-    await dialog(page).getByText(/doesn't offer this yet|Email and password/).first().waitFor();
+    await dialog(page).locator('[data-redirect-uri]').waitFor();
+    const settings = await page.evaluate(async w => (await fetch('/api/workspace.get-sign-in', {method: 'POST',
+      headers: {'content-type': 'application/json'}, body: JSON.stringify({params: {'workspace-id': w}})})).json(),
+      await page.evaluate(() => window.__boards.workspaceId()));
+    assert.equal(typeof settings['password?'], 'boolean');
+    assert.equal(await dialog(page).getByLabel('Email and password').isChecked(), settings['password?']);
+    assert.equal(await dialog(page).locator('[data-redirect-uri]').textContent(), settings['redirect-uri']);
+    for (const name of ['Set up Google', 'Set up Microsoft']) {
+      await dialog(page).getByRole('button', {name}).waitFor();
+    }
   });
 
   await step('developers: an API token, the MCP URL and an agent config that works', async () => {

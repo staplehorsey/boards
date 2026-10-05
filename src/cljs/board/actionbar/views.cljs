@@ -14,14 +14,19 @@
             [board.selection.state]
             [board.object.state]
             [board.state.access :as access]
+            [board.tool.state]
             [board.undo.checkpoint.state :as checkpoint]
             [board.undo.state]
             [board.viewport.state :as viewport]
+            [command.state]
             [common.button :as button]
             [common.icon]
             [items.state.access]
             [common.tooltip :as tooltip]
+            [debug.sidebar.state]
             [red.content-size :as content-size]
+            [red.platform]
+            [red.keyboard.views :as kb]
             [red.react :as react]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
@@ -74,41 +79,44 @@
 (defn action-button
   "A button in a group. :left? / :right? round the matching corners (a button
   that is not :left? has a divider on its left). Original: gX."
-  [{:keys [disabled? tooltip active? tracking-name ref right? shortcut on-click style left? id class sprite-icon]}
+  [{:keys [disabled? tooltip tooltip-alignment active? tracking-name keybind ref right? shortcut on-click style left? id
+           class sprite-icon]}
    & children]
-  [tooltip/tooltip {:tooltip tooltip :shortcut shortcut :alignment :top :distance 10}
-   [button/flat-button
-    {:class (cx (css :height "36px")
-                (if left? (css :width "36px") (css :width "37px"))
-                (cond
-                  (and left? right?) (css :border-radius "6px")
-                  left? (css :border-radius 0 :border-bottom-left-radius "6px" :border-top-left-radius "6px"
-                             "us-e50f7770")
-                  right? (css :border-radius 0 :border-top-right-radius "6px" :border-bottom-right-radius "6px"
-                              "us-4529f0b1")
-                  :else (css :border-radius 0))
-                (css :background-color (v :bg-actionbar))
-                (if active? (css :color (v :fg-accent-purple)) (css :color (v :fg-base)))
-                [(css "&:not(:disabled):hover" {:background-color (v :bg-actionbar)})
-                 (css "&:not(:disabled):hover" {:color (v :fg-accent-purple)})]
-                [(css "&:disabled" {:color (v :fg-subtler)})]
-                (css :pointer-events :auto)
-                (when-not left?
-                  (css :border-left-color (v :bg-canvas) :border-left-width "1px" :border-left-style :solid))
-                class)
-     :style style
-     :disabled? disabled?
-     :id id
-     :ref ref
-     :aria {:label tooltip}
-     :on-mouse-down #(.preventDefault %)
-     :on-click (fn [& args]
-                 (when tracking-name
-                   (flow/dispatch ::userevent/track :button-click {:context :actionbar :name tracking-name}))
-                 (when on-click (apply on-click args)))}
-    ;; TODO(port): :keybind registers a keyboard binding (IW) while enabled.
-    (when sprite-icon [button/button-icon sprite-icon])
-    (when (seq children) (into [button/centered] children))]])
+  (let [click (fn [& args]
+                (when tracking-name
+                  (flow/dispatch ::userevent/track :button-click {:context :actionbar :name tracking-name}))
+                (when on-click (apply on-click args)))]
+    [tooltip/tooltip {:tooltip tooltip :shortcut shortcut :alignment (or tooltip-alignment :top) :distance 10}
+     [button/flat-button
+      {:class (cx (css :height "36px")
+                  (if left? (css :width "36px") (css :width "37px"))
+                  (cond
+                    (and left? right?) (css :border-radius "6px")
+                    left? (css :border-radius 0 :border-bottom-left-radius "6px" :border-top-left-radius "6px"
+                               "us-e50f7770")
+                    right? (css :border-radius 0 :border-top-right-radius "6px" :border-bottom-right-radius "6px"
+                                "us-4529f0b1")
+                    :else (css :border-radius 0))
+                  (css :background-color (v :bg-actionbar))
+                  (if active? (css :color (v :fg-accent-purple)) (css :color (v :fg-base)))
+                  [(css "&:not(:disabled):hover" {:background-color (v :bg-actionbar)})
+                   (css "&:not(:disabled):hover" {:color (v :fg-accent-purple)})]
+                  [(css "&:disabled" {:color (v :fg-subtler)})]
+                  (css :pointer-events :auto)
+                  (when-not left?
+                    (css :border-left-color (v :bg-canvas) :border-left-width "1px" :border-left-style :solid))
+                  class)
+       :style style
+       :disabled? disabled?
+       :id id
+       :ref ref
+       :aria {:label tooltip}
+       :on-mouse-down #(.preventDefault %)
+       :on-click click}
+      (when (and keybind (not disabled?))
+        [kb/bindings (zipmap (if (string? keybind) [keybind] keybind) (repeat click))])
+      (when sprite-icon [button/button-icon sprite-icon])
+      (when (seq children) (into [button/centered] children))]]))
 
 ;; ---------------------------------------------------------------------------
 ;; Board buttons
@@ -120,7 +128,7 @@
   "Shown when no object is in view. Original: Aff."
   [{:keys [file-id] :as vk}]
   (when (and (<sub ::viewport/no-objects-in-view? vk)
-             ;; TODO(port): and no primary tool active (:board.tool.state/active-pri-tool).
+             (nil? (<sub :board.tool.state/active-pri-tool))
              (not-empty (<sub :board.object.state/ordered-object-ids file-id)))
     [action-button {:on-click #(flow/dispatch ::viewport/zoom-to-content vk)
                     :shortcut "1"
@@ -163,11 +171,19 @@
                    :on-click (fn [] nil)}]])
 
 (defn- menu-switch
-  "Original: $W.fW (:tag :span).
-  TODO(port): the off state's look."
-  []
-  [:span {:aria-hidden true :class "us-22e00d6b us-9d025e6c us-093c43a6 us-142dd59f us-29a0b051 us-81cb602c us-bf38b61f"}
-   [:span {:aria-hidden true :class "us-8cc3897d us-d1f477cf us-add46f1e"}]])
+  "A green switch drawn in an elevated menu item (the item toggles it).
+  Original: $W.fW with :tag :span, size :m and tint :green."
+  [on?]
+  [:span {:aria-hidden true
+          :class (cx "us-22e00d6b us-9d025e6c"
+                     (if on?
+                       "us-093c43a6 us-142dd59f"
+                       [(css :background-color (v :bg-switch-track-elevated))
+                        (css ".us-ba667637:hover &" {:background-color (v :bg-switch-hover-elevated)})])
+                     (css :position :absolute :right "10px" :top "5px"))}
+   [:span {:aria-hidden true
+           :class (cx "us-8cc3897d" (css :background-color (v :bg-switch-thumb-elevated))
+                      (when on? (css :transform "translate(100%)")))}]])
 
 (defn- zoom-menu
   "Original: the menu in YSh (RSh, TSh, VSh)."
@@ -183,11 +199,11 @@
                             :shortcut (when shortcut [shortcut])
                             :on-click #(flow/dispatch ::viewport/update-zoom vk z)}])]
     [board.contextbar.views.controls/popover {:class "us-366ec544 us-63afd5f5 us-9079edff contextbar-theme-dark"}
-     [menu/menu-item {:title [[:div "Show cursors" [:span {:class "us-0667affb"} " (for you)"]] [menu-switch]]
+     [menu/menu-item {:title [[:div "Show cursors" [:span {:class "us-0667affb"} " (for you)"]] [menu-switch (not hide-cursors?)]]
                  :class "us-423e9a01" :icon :multiplayer-cursor-mix-20
                  :on-click #(flow/dispatch :board.multiplayer.state/set-hide-multiplayer (not hide-cursors?))}]
      [menu/menu-separator]
-     [menu/menu-item {:title [[:div "Snap to grid"] [menu-switch]] :icon :obj-snap-to-grid-20
+     [menu/menu-item {:title [[:div "Snap to grid"] [menu-switch (not hide-grid?)]] :icon :obj-snap-to-grid-20
                  :on-click #(flow/dispatch :board.grid.state/set-hide-grid (not hide-grid?))}]
      [menu/menu-separator]
      [menu/menu-item {:title ["Zoom to content"] :shortcut ["1"] :icon :zoom-to-content-20
@@ -244,8 +260,7 @@
                   :active? false
                   :left? left?
                   :right? right?
-                  ;; TODO(port): :command.state/open-cmd-menu.
-                  :on-click (fn [] nil)}])
+                  :on-click #(flow/dispatch :command.state/open-cmd-menu)}])
 
 (defn- body-portal
   "Renders its children into document.body. Original: YP with document.body."
@@ -303,3 +318,15 @@
   [vk]
   (when (<sub ::actionbar/show-actionbar? vk)
     [:f> board-action-bar vk]))
+
+(defn modal-help
+  "The help button (and with :cmd-menu? the command menu button) kept above
+  an open modal. Original: Ome. (The original also leaves room for a debug
+  panel's width, eWd, which the local app lacks.)"
+  [{:keys [class style cmd-menu?]}]
+  (let [d (or (<sub :debug.sidebar.state/current-sidebar-width) 0)
+        g (if red.platform/desktop-app? 6 0)]
+    [bar {:class (cx (css :position :fixed) class) :style (merge {:right (+ 20 d g) :bottom (+ 20 g)} style)}
+     (if cmd-menu?
+       [group [command-menu-button {:left? true :right? false}] [help-button {:left? false :right? true}]]
+       [group [help-button {:left? true :right? true}]])]))

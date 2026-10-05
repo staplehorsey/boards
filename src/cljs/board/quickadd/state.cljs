@@ -3,7 +3,7 @@
   buttons): a copy of the shape in that direction, or an object already
   there, joined by an elbow connector. Original: t1d/k1d/p1d (main.js:
   232431-232530) and OLg (main.js:308614).
-  TODO(port): quick-add branches (j1d), clearing text through table cells."
+  TODO(port): clearing text through table cells."
   (:require [board.connector.state.add :as connector-add]
             [board.input.state]
             [board.object.model :as object-model]
@@ -53,16 +53,24 @@
         :when (and (not (ignore id)) (not (:deleted o)) (rect/rect? or) (rect/intersects? or r) (connectable? o))]
     o))
 
+(def ^:private branches
+  "Which way the new object branches off, by direction and the side it was
+  placed on. Original: j1d."
+  {:up {:right :left :left :right}
+   :right {:down :left :up :right}
+   :down {:right :right :left :left}
+   :left {:down :right :up :left}})
+
 (defn- free-spot
-  "A spot for the new object beside the ones in the way, stepping sideways.
-  Original: k1d."
+  "A spot for the new object beside the ones in the way, stepping sideways,
+  and the way it branches off (:left or :right). Original: k1d."
   [db board-id dir ph in-the-way ignore]
   (let [flip? (flow/sub db ::flip-quickadd-dir?)]
     (loop [i 0 objs in-the-way side (perpendicular dir) first-side? true]
       (let [v (next-to (rect/bounding-rect (map #(get-in % [:data :rect]) objs)) ph side 48)
             y (touching db board-id v ignore)]
         (cond
-          (or (> i 44) (and (empty? y) (or (not flip?) (not first-side?)))) v
+          (or (> i 44) (and (empty? y) (or (not flip?) (not first-side?)))) [v (get-in branches [dir side])]
           (and (empty? y) flip?) (recur (inc i) in-the-way (opposite side) false)
           :else (recur (inc i) (concat objs y) (if first-side? (opposite side) side) first-side?))))))
 
@@ -95,7 +103,7 @@
 
 (defn plan
   "What adding in `dir` from `object` does: {:connector :to-object
-  :existing-object?}. Original: t1d."
+  :existing-object? :branch}. Original: t1d."
   [db vk object dir]
   (let [board-id (:parent-id object)
         from-rect (get-in object [:data :rect])
@@ -104,7 +112,7 @@
         in-the-way (touching db board-id ph ignore)
         existing (let [free (remove #(connected? db board-id (:item-id object) (:item-id %)) in-the-way)]
                    (if (#{:left :down} dir) (last free) (first free)))
-        r (if (and (not existing) (seq in-the-way)) (free-spot db board-id dir ph in-the-way ignore) ph)
+        [r branch] (if (and (not existing) (seq in-the-way)) (free-spot db board-id dir ph in-the-way ignore) [ph nil])
         to (or existing (copy-object db object r))
         rel->pos (fn [o {:keys [rx ry]}]
                    (let [{:keys [x y width height]} (get-in o [:data :rect])]
@@ -114,7 +122,8 @@
         connector (connector-add/preview db vk {:id (random-uuid)
                                                 :from {:pos (rel->pos object from-rel) :object object :rel from-rel}
                                                 :to {:pos (rel->pos to to-rel) :object to :rel to-rel}})]
-    {:connector connector :to-object to :existing-object? (boolean existing) :from-object object :dir dir}))
+    {:connector connector :to-object to :existing-object? (boolean existing) :from-object object :dir dir
+     :branch branch}))
 
 (defn- frame? [o] (= :frame (get-in o [:data :object-type])))
 

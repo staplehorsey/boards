@@ -7,7 +7,8 @@
   In a browser files are downloaded and chosen with a file input; in the
   desktop app the preload bridge (`window.boardsDesktop`) shows native
   dialogs. The file format lives in local.boards-file."
-  (:require [app.state.images]
+  (:require [app.api :as api]
+            [app.state.images]
             [board.state.sync :as board-sync]
             [clojure.string :as str]
             [file.model :as file]
@@ -20,15 +21,17 @@
             [local.browser-db :as browser-db]
             [local.library :as library]
             [reagent.core :as r]
+            [red.canvas.draw]
             [red.router]
-            [uni.flow :as flow]))
+            [uni.flow :as flow]
+            [workspace.state.get]))
 
 (defn bridge
   "The desktop app's preload API, when running there."
   ^js []
   (.-boardsDesktop js/window))
 
-(defn- notify!
+(defn notify!
   "Tells the person about a problem with an export or import."
   [message]
   (if-let [b (bridge)]
@@ -128,13 +131,43 @@
                                           :assets (vec assets)})
                      (.then (fn [bytes] {:name (boards-file/file-name title) :bytes bytes}))))))))
 
+(defn- server-error
+  "A promise rejected with the server's message for failed response `res`."
+  [^js res fallback]
+  (-> (.json res)
+      (.catch (fn [_] #js {}))
+      (.then (fn [^js body] (throw (js/Error. (or (.-message body) fallback)))))))
+
+(defn- server-export!
+  "Asks the server for the `.boards` file of `item-id` (or of the whole
+  workspace when nil) and saves it."
+  [item-id]
+  (let [db @flow/app-db
+        item (some->> item-id (items/get-item db))
+        title (if (contains? #{nil :section :workspace} (:item-type item))
+                (or (:name (flow/sub db :workspace.state.get/active-workspace)) "Workspace")
+                (model/item-label item))
+        params (if item-id
+                 #js {"item-id" (str item-id)}
+                 #js {"workspace-id" (str (flow/sub db :workspace.state.get/active-workspace-id))})]
+    (-> (js/fetch "/api/workspace.export"
+                  #js {:method "POST" :credentials "same-origin"
+                       :headers #js {"content-type" "application/json"}
+                       :body (js/JSON.stringify #js {:params params})})
+        (.then (fn [^js res] (if (.-ok res) (.arrayBuffer res) (server-error res "The server refused the export"))))
+        (.then #(save! (boards-file/file-name title) (js/Uint8Array. %)))
+        (.catch #(notify! (str "Export failed: " (.-message %)))))))
+
 (defn export!
   "Exports `item-id` (a board or folder), or the whole library when nil, and
   saves or downloads the file."
   ([] (export! nil))
   ([item-id]
-   (if (flow/sub @flow/app-db :app.state.images/uploads-in-progress)
+   (cond
+     (api/server-mode?) (server-export! item-id)
+     (flow/sub @flow/app-db :app.state.images/uploads-in-progress)
      (notify! "Images are still uploading. Please wait before exporting.")
+     :else
      (-> (library/flush!)
          (.then #(export-file item-id))
          (.then (fn [{:keys [name bytes]}] (save! name bytes)))
@@ -189,23 +222,42 @@
 
 (flow/reg-event ::import-items import-items)
 
+(defn- local-import! [bytes parent-id]
+  (-> (boards-file/decode bytes)
+       (.then (fn [{:keys [items assets]}]
+                (let [items (boards-file/content-items items)]
+                  (when (empty? items) (throw (js/Error. "The file has no boards")))
+                  (let [copies (boards-file/remap (boards-file/local-asset-urls items assets) assets)]
+                    (-> (js/Promise.all
+                         (to-array (for [{:keys [id type bytes]} (:assets copies)]
+                                     (browser-db/put-value "assets" id (js/Blob. #js [bytes] #js {:type (or type "")})))))
+                        (.then (fn []
+                                 (flow/dispatch-sync ::import-items copies parent-id)
+                                 (count items))))))))))
+
+(defn- server-import!
+  "Sends `bytes` to the server's import, into folder `parent-id` (the
+  workspace's My boards when nil). A promise of the number of items."
+  [bytes parent-id]
+  (let [query (if parent-id
+                (str "parent-id=" parent-id)
+                (str "workspace-id=" (flow/sub @flow/app-db :workspace.state.get/active-workspace-id)))]
+    (-> (js/fetch (str "/api/workspace.import?" query)
+                  #js {:method "POST" :credentials "same-origin"
+                       :headers #js {"content-type" "application/octet-stream"}
+                       :body bytes})
+        (.then (fn [^js res] (if (.-ok res) (.json res) (server-error res "The server refused the import"))))
+        (.then (fn [^js body] (.-items body))))))
+
 (defn import-bytes!
   "Imports a `.boards` file or legacy backup (Uint8Array) as copies under
   `parent-id` (My boards when nil). Returns a promise of the number of
   imported items."
   ([bytes] (import-bytes! bytes nil))
   ([bytes parent-id]
-   (-> (boards-file/decode bytes)
-       (.then (fn [{:keys [items assets]}]
-                (let [items (boards-file/content-items items)]
-                  (when (empty? items) (throw (js/Error. "The file has no boards")))
-                  (let [copies (boards-file/remap items assets)]
-                    (-> (js/Promise.all
-                         (to-array (for [{:keys [id type bytes]} (:assets copies)]
-                                     (browser-db/put-value "assets" id (js/Blob. #js [bytes] #js {:type (or type "")})))))
-                        (.then (fn []
-                                 (flow/dispatch-sync ::import-items copies parent-id)
-                                 (count items)))))))))))
+   (if (api/server-mode?)
+     (server-import! bytes parent-id)
+     (local-import! bytes parent-id))))
 
 (defn- import-file! [^js file parent-id]
   (-> (.arrayBuffer file)
@@ -240,9 +292,32 @@
      (do (reset! chosen-parent parent-id)
          (.click input)))))
 
+(def ^:private asset-prefix "/local/assets/")
+
+(defonce ^:private asset-urls (atom {}))
+
+(defn- stored-asset-url
+  "A promise of a blob: URL for the upload at `url` (/local/assets/<id>), read
+  from the library's storage, for the canvas to draw; nil for other URLs."
+  [url]
+  (when (and (string? url) (str/starts-with? url asset-prefix))
+    (or (get @asset-urls url)
+        (let [p (-> (browser-db/get-value "assets" (subs url (count asset-prefix)))
+                    (.then (fn [blob]
+                             (if blob
+                               (js/URL.createObjectURL blob)
+                               (do (swap! asset-urls dissoc url)
+                                   (throw (js/Error. (str "No stored upload " url))))))))]
+          (swap! asset-urls assoc url p)
+          p))))
+
 (defn install!
-  "Adds the hidden file input used to choose a file to import, and follows\n  the library's save status."
+  "Adds the hidden file input used to choose a file to import, follows the
+  library's save status, and lets the canvas draw stored uploads (imported
+  images) straight from the library's storage, in the browser and in the
+  desktop app alike."
   []
+  (reset! red.canvas.draw/image-source stored-asset-url)
   (reset! save-status (saved-label :ok))
   (watch-save-status!)
   (when-not (.-isConnected input) (.append js/document.body input)))

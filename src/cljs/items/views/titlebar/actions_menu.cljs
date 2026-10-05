@@ -22,6 +22,8 @@
             [items.url]
             [items.views.copy-move :as copy-move]
             [local.portability :as portability]
+            [local.sample :as sample]
+            [local.tour :as tour]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -111,7 +113,8 @@
                 :on-click #(portability/import! (:item-id item))}]))
 
 (defn local-backup-menu
-  "The local library's save status, export and import, in My boards' menus.
+  "The local library's save status, export and import, in My boards' menus,
+  then the sample board and the tour (local.sample, local.tour).
   The reference build's localBackupMenu (src/bridge.js, over NRi, H3h
   :section and context-menu* [:navbar :section]), with `.boards` files."
   []
@@ -124,7 +127,13 @@
      (when (and (= :file (:item-type selected)) (= :board (file/file-type selected)))
        [action "Export this board" :export-board-menu-item #(portability/export! (:item-id selected))])
      [action "Export all boards" :export-all-menu-item #(portability/export!)]
-     [action "Import boards…" :import-boards-menu-item #(portability/import!)]]))
+     [action "Import boards…" :import-boards-menu-item #(portability/import!)]
+     [menu-separator]
+     (when (sample/available?)
+       [menu-item {:title "Open the sample board" :icon :template-20
+                   :container-props {:data-wc :open-sample-menu-item} :on-click #(sample/open!)}])
+     [menu-item {:title "Take the tour" :icon :question-mark-20
+                 :container-props {:data-wc :tour-menu-item} :on-click #(tour/start!)}]]))
 
 (defmulti file-type-menu-content*
   "Extra actions for a file type (a board's color theme…). Original:
