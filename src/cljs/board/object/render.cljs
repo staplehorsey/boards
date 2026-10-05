@@ -341,7 +341,7 @@
   ;; original draws its path data from.
   (js/WeakMap.))
 
-(defn- path-d
+(defn path-d
   "SVG path data of shape path `p`: from its full-precision Unipath when it
   has one, as the original draws it (toSVGPathData)."
   [p]

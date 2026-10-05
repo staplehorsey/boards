@@ -3,6 +3,7 @@
   hiccup (red.canvas.draw) with per-type tag functions. Original:
   board.canvas.draw (main.js:477600-477720, 279741-279801)."
   (:require [account.avatar.state]
+            [board.object.render :as render]
             [red.canvas.draw :as draw]
             [uni.flow :as flow]))
 
@@ -175,8 +176,88 @@
   ;; standalone canvases here unless :skip-canvas-resize?.)
   (.translate ctx (- (:x rect)) (- (:y rect))))
 
-;; TODO(port): per-type shadows (board.object.gfx/shadow, cQf/aQf).
-(defn- draw-shadows! [_ctx _object _scale] nil)
+;; ---------------------------------------------------------------------------
+;; Shadows
+
+(def ^:private shadow-styles
+  "Original: vDc."
+  {"white-fill-shadow" {:x 0 :y 2 :blur 6 :opacity 0.03}
+   "light-gray-fill-shadow" {:x 0 :y 2 :blur 6 :opacity 0.09}
+   "yellow-fill-shadow" {:x 0 :y 2 :blur 6 :opacity 0.12}
+   "fill-shadow" {:x 0 :y 2 :blur 6 :opacity 0.16}
+   "frame-shadow" {:x 0 :y 3 :blur 8 :opacity 0.06}
+   "button-shadow" {:x 0 :y 2 :blur 6 :opacity 0.03}
+   "button-hover-shadow" {:x 0 :y 2 :blur 6 :opacity 0.08}
+   "badge-shadow" {:x 0 :y 2 :blur 6 :opacity 0.08}})
+
+(defn- shadow-style
+  "Original: wDc."
+  [id]
+  (some-> (get shadow-styles id) (assoc :id id)))
+
+(defn- fill-shadow
+  "The shadow under an object filled with `color`. Original: GDc."
+  [color]
+  (some-> (shadow-style (get {:white "white-fill-shadow" :light-gray "light-gray-fill-shadow" :yellow "yellow-fill-shadow"}
+                             color "fill-shadow"))
+          (assoc :fill-color color)))
+
+(defn- rounded-rect-path
+  "A rect path with rounded corners (paper's Path.Rectangle with a radius)."
+  [^js ctx rect radius]
+  (let [p (if (.-createPath2D ctx) (.createPath2D ctx) (js/Path2D.))]
+    (draw/rect-path! p (assoc rect :rx radius :ry radius))
+    p))
+
+(defmulti shadow
+  "The shadows drawn under an object: [{:x :y :blur :fill-color :path2d|:d}].
+  Original: board.object.gfx/shadow (X2)."
+  (fn [_ctx object] (object-type object)))
+(defmethod shadow :default [_ _] nil)
+
+(defmethod shadow :simple-note [ctx object]
+  (some-> (fill-shadow (get-in object [:data :style :color] :default))
+          (assoc :path2d (rounded-rect-path ctx (object-rect object) 2))
+          vector))
+
+(defmethod shadow :shape [_ object]
+  (when (= :fill (get-in object [:data :style :deco] :outline))
+    (when-let [p (get-in object [:data :path])]
+      (some-> (fill-shadow (get-in object [:data :style :color] :default))
+              (assoc :d (render/path-d p))
+              vector))))
+
+(defmethod shadow :mindmap [ctx object]
+  (when (or (get-in object [:data :is-root?]) (not (parent-object-id object)))
+    (let [r (if (= 0 (get-in object [:data :level])) 6 3)
+          rect (cond-> (object-rect object) (rgfx object) (assoc :x 0 :y 0))]
+      (some-> (fill-shadow :white) (assoc :path2d (rounded-rect-path ctx rect r)) vector))))
+
+(defmethod shadow :stack [ctx object]
+  [(assoc (fill-shadow :white) :path2d (rounded-rect-path ctx (object-rect object) 3))])
+
+(defn- draw-shadow!
+  "Fills the shadow's path with its (mostly transparent) fill so only the
+  shadow shows; shadows without a fill aren't drawn. Original: aQf."
+  [^js ctx {:keys [blur x y path2d d color fill-color]} scale]
+  (when fill-color
+    (let [p (or path2d (if (.-createPath2D ctx) (.createPath2D ctx d) (js/Path2D. d)))]
+      (.save ctx)
+      (set! (.-fillStyle ctx) fill-color)
+      (set! (.-shadowColor ctx) (or color "#000000"))
+      (set! (.-shadowBlur ctx) (if blur (* blur scale) 0))
+      (set! (.-shadowOffsetX ctx) (if x (* x scale) 0))
+      (set! (.-shadowOffsetY ctx) (if y (* y scale) 0))
+      (.fill ctx p)
+      (.restore ctx))))
+
+(defn- draw-shadows!
+  "The object's shadows in the theme's shadow colors. Original: cQf."
+  [ctx object scale]
+  (doseq [s (shadow ctx object)]
+    (draw-shadow! ctx (cond-> (assoc s :color "shadow/default")
+                        (:fill-color s) (assoc :fill-color (str "shadow-fill/" (name (:fill-color s)))))
+                  scale)))
 
 (defmulti draw-object
   "Draws an object into `ctx` (a sprite's recording context)."
