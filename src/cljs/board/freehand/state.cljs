@@ -7,6 +7,7 @@
   TODO(port): the eraser (it cuts strokes with path boolean operations),
   shape detection, pressure."
   (:require ["/geom/unipath.js" :as unipath]
+            [board.freehand.state.eraser]
             [account.userevent.state :as userevent]
             [app.transit :as transit]
             [board.freehand.model :as model]
@@ -268,6 +269,4 @@
              (some (comp selected :item-id) (hover/objects-at db (:file-id vk) (board-pos vk e))))
       :default
       (start-drawing! vk e))))
-;; TODO(port): erasing (o6 :freehand/eraser), which cuts strokes with path
-;; boolean operations.
-(defmethod tool-views/tool-mouse-down :freehand/eraser [_ _ _] nil)
+;; The eraser is in board.freehand.state.eraser.
