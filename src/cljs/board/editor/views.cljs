@@ -201,6 +201,13 @@
   (reset! pending-caret (input/caret @flow/app-db))
   (react-dom/flushSync r/flush))
 
+(defonce ^{:private true
+           :doc "Where typing left the caret, until the selection moves: [block-id offset]. The
+  word being typed isn't underlined meanwhile (the spelling plugin leaves
+  the mistake at the caret out until the selection moves)."}
+  typed-at
+  (atom nil))
+
 (defn- on-before-input [vk object-id content-ref pending-caret ^js e]
   (let [rect-before (object-rect vk object-id)
         [anchor focus :as sel] (selection-now (.-current content-ref) pending-caret)
@@ -213,10 +220,12 @@
         insert! (fn [text]
                   (flow/dispatch-sync :editor.core.state.hover/set-hover-block-id (first anchor))
                   (flow/dispatch-sync ::input/insert-replacement-text! vk object-id anchor focus text)
+                  (reset! typed-at (let [c (input/caret @flow/app-db)] (when (vector? c) c)))
                   (caret-after! pending-caret)
                   (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect (edited vk object-id)))
                   (remeasure! vk object-id rect-before))]
     (when-not composing? (.preventDefault e))
+    (reset! typed-at nil)
     (when (and sel (not composing?))
       (case input-type
         "insertText" (insert! (.-data e))
@@ -344,27 +353,64 @@
 (def ^:private ind-class (str (gensym "ind")))
 (def ^:private checkbox-inner-class (str (gensym "inner")))
 
+(def ^:private spell-class (str (gensym "spell")))
+
+(def ^:private squiggle-classes
+  "The dotted underline of a misspelled word."
+  "us-dda37dc9 us-45438bf3 us-3dda433a us-4ff1ac0d us-7f6930d6 us-f2a51213 us-c780cd37")
+
+(defn- text-view
+  "The text node `text` (at `pos` in its block) in node spans, those of the
+  words `mistakes` finds in their spell spans. Original: the spelling
+  plugin's mistake elements (spell) around the nodes."
+  [eid nidx text pos mistakes]
+  (let [text-end (+ pos (count text))
+        hits (filter #(and (< (:start %) text-end) (> (:end %) pos)) mistakes)
+        node (fn [s] [:span {:class (str "node-" eid) :data-nidx nidx} s])]
+    (if (empty? hits)
+      (node text)
+      (into [:<>]
+            (loop [out [] at pos hits hits]
+              (if-let [{:keys [start end]} (first hits)]
+                (let [from (max start pos)
+                      to (min end text-end)]
+                  (recur (cond-> out
+                           (< at from) (conj (with-meta (node (subs text (- at pos) (- from pos))) {:key at}))
+                           true (conj ^{:key from} [:span {:class (str spell-class " " squiggle-classes)}
+                                                    (node (subs text (- from pos) (- to pos)))]))
+                         to (rest hits)))
+                (cond-> out
+                  (< at text-end) (conj (with-meta (node (subs text (- at pos))) {:key at})))))))))
+
+(defn- inline-nodes
+  "The views of `nodes` and where in the block's text they end, from `pos`."
+  [eid nidx nodes pos mistakes]
+  (reduce
+   (fn [[out pos] [i node]]
+     (cond
+       (string? node) [(conj out (with-meta (text-view eid nidx node pos mistakes) {:key i})) (+ pos (count node))]
+       (= :soft-return (first node))
+       [(conj out ^{:key i} [:span {:data-type "soft-return"} [:br]
+                             [:span {:class (str "node-" eid) :data-nidx nidx :data-noffset 1} "\u2060"]])
+        (inc pos)]
+       (nodes/element? node)
+       (let [[k attrs] (if (map? (second node)) [(first node) (second node)] [(first node) nil])
+             [tag cls] (get mark-tags k [:span nil])
+             [children pos'] (inline-nodes eid nidx (if attrs (drop 2 node) (rest node)) pos mistakes)]
+         [(conj out ^{:key i} (into [tag (cond-> {:class cls}
+                                           (= :code k) (assoc :data-type "code")
+                                           (:href attrs) (assoc :href (:href attrs)))]
+                                    children))
+          pos'])
+       :else [out pos]))
+   [[] pos] (map-indexed vector nodes)))
+
 (defn- inline-view
   "A block's inline content: text in node spans, marks as their elements,
   a soft return as a line break. Original: the node and element renderers
   (editor.core.views.element)."
-  [eid nidx nodes]
-  (map-indexed
-   (fn [i node]
-     (cond
-       (string? node) ^{:key i} [:span {:class (str "node-" eid) :data-nidx nidx} node]
-       (= :soft-return (first node))
-       ^{:key i} [:span {:data-type "soft-return"} [:br]
-                  [:span {:class (str "node-" eid) :data-nidx nidx :data-noffset 1} "\u2060"]]
-       (nodes/element? node)
-       (let [[k attrs] (if (map? (second node)) [(first node) (second node)] [(first node) nil])
-             [tag cls] (get mark-tags k [:span nil])]
-         ^{:key i} [tag (cond-> {:class cls}
-                          (= :code k) (assoc :data-type "code")
-                          (:href attrs) (assoc :href (:href attrs)))
-                    (inline-view eid nidx (if attrs (drop 2 node) (rest node)))])
-       :else nil))
-   nodes))
+  [eid nidx nodes mistakes]
+  (seq (first (inline-nodes eid nidx nodes 0 mistakes))))
 
 (defmulti placeholder-text
   "What an empty object's editor shows. Original: placeholder-text (POm)."
@@ -381,7 +427,7 @@
   "A block's content, or the placeholder when it is empty: the placeholder
   text shows in the first block of a one-block text. Original:
   block-placeholder-text (hUc) and the placeholder node (pig/kig)."
-  [object eid i n block]
+  [object eid i n block mistakes]
   (let [nidx (js/encodeURIComponent (str (:idx block)))]
     (if (empty? (layout/block-text block))
       ^{:key "placeholder"}
@@ -390,7 +436,7 @@
               :style {"--placeholder-content" (pr-str (or (when (and (zero? i) (<= n 1)) (placeholder-text object)) ""))}}
        "\u2060"
        [:span {:class "us-6065b53b us-e2682575 us-a0802395"} "\u202f"]]
-      (inline-view eid nidx (:content block)))))
+      (inline-view eid nidx (:content block) mistakes))))
 
 (defn- checkbox
   "A checklist item's box. Original: the fancy checkbox of the checklist
@@ -408,8 +454,9 @@
 
 (defn- block-view
   "One block: a paragraph, or a list item with its counter or checkbox."
-  [object eid font-size i n [id block]]
+  [object eid font-size underlined i n [id block]]
   (let [tag (:tag block :p)
+        mistakes (get underlined id)
         level (:indent block 0)
         spacing (:spacing (layout/size-metrics font-size))
         list? (#{:ul :ol :checklist} tag)
@@ -422,12 +469,12 @@
     (case tag
       (:ul :ol) ^{:key (str id)} [:li (assoc attrs :aria-level (inc level))
                                   [:span {:aria-hidden true :class (str counter-class " " ind-class "-" level)}]
-                                  (block-content object eid i n block)]
+                                  (block-content object eid i n block mistakes)]
       :checklist ^{:key (str id)} [:li attrs
                                    [:span {:class "us-697757cf us-4bff2973"}
                                     [checkbox font-size]
-                                    (block-content object eid i n block)]]
-      ^{:key (str id)} [:p attrs (block-content object eid i n block)])))
+                                    (block-content object eid i n block mistakes)]]
+      ^{:key (str id)} [:p attrs (block-content object eid i n block mistakes)])))
 
 (defn- list-group
   "Consecutive list items of one kind, deeper levels in lists of their own.
@@ -446,11 +493,11 @@
 
 (defn- blocks-view
   "The blocks: paragraphs, and lists grouped as the editor nests them."
-  [object eid font-size]
+  [object eid font-size underlined]
   (let [bs (vec (sort-by (comp str :idx val) (get-in object [:data :content])))
         n (count bs)
         index (into {} (map-indexed (fn [i [id _]] [id i]) bs))
-        render (fn [[id _ :as it]] (block-view object eid font-size (index id) n it))]
+        render (fn [[id _ :as it]] (block-view object eid font-size underlined (index id) n it))]
     (mapcat (fn [run]
               (let [tag (:tag (second (first run)))]
                 (if (#{:ul :ol :checklist} tag)
@@ -649,9 +696,11 @@
         content-ref (react/use-ref nil)
         pending-caret (react/use-ref (atom nil))
         mounted (react/use-ref false)
+        underlined-ref (react/use-ref nil)
         interactive-ref (react/use-ref nil)
         [cursor set-cursor!] (react/use-state nil)
         [ime-version set-ime-version!] (react/use-state 0)
+        [_ set-spell-version!] (react/use-state 0)
         [link-box set-link-box!] (react/use-state nil)
         open-link! (fn [anchor focus]
                      (let [[start end] (input/ordered (input/editable (get-in @flow/app-db [:items (:file-id vk) :woc :items (:item-id object)]))
@@ -667,12 +716,30 @@
                           (caret-after! (.-current pending-caret))
                           (some->> (:last-selection (flow/sub @flow/app-db :editor.link.plugin.insert-link.state/menu (:item-id object)))
                                    (place-caret! el)))))
-        font-size (:font-size (text-style object))]
+        font-size (:font-size (text-style object))
+        ;; Mistakes found in a block's text as it is now (ones of text since
+        ;; changed are stale).
+        spelled (<sub :editor.spelling.state/mistakes editor-id)
+        typed @typed-at
+        underlined (into {} (for [[id block] (get-in object [:data :content])
+                                  :let [{:keys [text mistakes]} (get spelled id)
+                                        mistakes (remove (fn [{:keys [start end]}]
+                                                           (and typed (= id (first typed)) (<= start (second typed) end)))
+                                                         mistakes)]
+                                  :when (and (seq mistakes) (= text (layout/block-text block)))]
+                              [id (vec mistakes)]))]
     (when-not (.-current mounted)
       ;; (Text objects and mind map nodes check after marking even then.)
       (set! (.-current mounted) (if (or @opened? (not (checks-first? object))) true :first))
       (reset! opened? true))
     (<sub ::editor/editor-context editor-id vk)
+    ;; Underlining words rebuilds the text's elements, which takes the caret
+    ;; with them: the selection is put back after the render.
+    (when-not (= underlined (.-current underlined-ref))
+      (set! (.-current underlined-ref) underlined)
+      (when-not @(.-current pending-caret)
+        (when-let [[a f] (some-> (.-current content-ref) dom-selection)]
+          (reset! (.-current pending-caret) {:anchor a :focus f}))))
     (react/use-effect
      (fn []
        (flow/dispatch-sync ::editor/initialize props)
@@ -721,6 +788,10 @@
                         (set-cursor! (fn [old] (if (= old c) old c)))
                         ;; The context bar's text controls act on the selection.
                         (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
+                          ;; The selection moved on: the word typed is checked.
+                          (when (and @typed-at (not= f @typed-at))
+                            (reset! typed-at nil)
+                            (set-spell-version! inc))
                           (swap! selection-dom/current
                                  (fn [cur] (if (and (= (:anchor cur) a) (= (:focus cur) f))
                                              cur
@@ -802,11 +873,13 @@
                         (and (not frame?) (text-fill object)) (assoc "--color-text" (text-fill object))
                         frame? (assoc "--color-text" "oklch(62% 0.03 248)" "--color-placeholder" "rgba(121,136,151,0.3)"))}
          ;; The theme's text rules. The canvas leaves the text of the object
-         ;; being edited to the editor (its caret is the synthetic one), and
-         ;; the selection is a translucent wash over the text, not the browser's.
+         ;; being edited to the editor (its caret is the synthetic one).
+         ;; (The theme's spelling colors: the underline of a misspelled word.)
          [:style (str "." content-cls "{color:var(--color-text)"
                       ";white-space:pre-wrap;overflow-wrap:break-word"
+                      ";--color-spelling-underline:oklch(60% 0.1775 16);--color-spelling-bg:oklch(60% 0.1775 16 / 10%)"
                       ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
+                      ;; The selection is a translucent wash over the text, not the browser's.
                       "." content-cls "::selection{background-color:transparent}"
                       "." content-cls " ::selection{background:var(--native-selection-background)}")]
          [:div {:class (cx interactive-class (css :position :relative :height "100%"))
@@ -834,7 +907,7 @@
                    :style {:caret-color :transparent
                            :padding (str (px (:top padding)) " " (px (:right padding)) " " (px (:bottom padding)) " " (px (:left padding)))}}
              ;; Rebuilt after an IME composition, which edits the DOM itself.
-             ^{:key ime-version} [:<> (blocks-view object eid font-size)]]]
+             ^{:key ime-version} [:<> (blocks-view object eid font-size underlined)]]]
            [scale-ruler eid]
            [metrics content-cls (when frame? [:p])]
            ;; While the link menu has the focus, the selection shows instead of

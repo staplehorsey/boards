@@ -1,21 +1,171 @@
 (ns editor.spelling.state
-  "Spellchecking of an editor's blocks. Original: editor.spelling.state
-  (main.js:232064, 455811-455842).
-  TODO(port): the dictionary (app.spellcheck) and finding mistakes; blocks
-  are only tracked as dirty and cleaned."
-  (:require [uni.flow :as flow]))
+  "Spellchecking of an editor's blocks: the words of each block that the
+  dictionary of the user's language doesn't know are its mistakes, which the
+  editor underlines. Original: editor.spelling.state (main.js:232064,
+  455811-455842) and app.spellcheck (the dictionary of the language, loaded
+  once an editor opens: main.js:231780-231905).
+  TODO(port): the user's own dictionary (add-user-word), the languages
+  setting (current-language is the browser's first), the hover menu with
+  suggestions, a frame's name (it has no blocks), and spellchecking in
+  slices (M_d stops after 3ms and goes on in the next event)."
+  (:require [board.text.layout :as layout]
+            [clojure.string :as str]
+            [editor.core.model.nodes :as nodes]
+            [editor.spelling.hunspell :as hunspell]
+            [editor.spelling.packs :as packs]
+            [items.state :as items]
+            [uni.flow :as flow]))
+
+(defn- language-code
+  "The pack code for browser language `lang` (en-us: en), if there is one.
+  Original: DZd (with AZd, which upper-cases the region)."
+  [lang]
+  (let [lang (str/replace lang #"-(.+)$" (fn [[_ region]] (str "-" (str/upper-case region))))
+        base (re-find #"^[a-z]+" lang)]
+    (some #(when (contains? packs/packs %) %) [lang base])))
+
+(defn current-language
+  "The language blocks are checked in: the browser's first with a pack, else
+  English. Original: a_d (the languages setting, or the browser's) and
+  VZd (the first)."
+  []
+  (first (keep language-code (conj (vec (some-> js/navigator .-languages)) "en"))))
+
+(defonce ^{:doc "Language code -> {:status :loading|:ready|:failed|:unsupported :dict}."}
+  dictionaries
+  (atom {}))
+
+(defn- fetch-text [url]
+  (-> (js/fetch url)
+      (.then (fn [^js response]
+               (if (.-ok response) (.text response) (throw (js/Error. (.-statusText response))))))))
+
+(defn- load-dictionary!
+  "Fetches the pack of language `code` and makes its dictionary; then
+  `on-ready` runs. Original: UZd (the language pack mounted into hunspell)."
+  [code on-ready]
+  (let [{:keys [aff dic extra]} (get packs/packs code)]
+    (swap! dictionaries assoc code {:status :loading})
+    (-> (js/Promise.all (clj->js (mapv fetch-text (concat [aff dic] extra))))
+        (.then (fn [texts]
+                 (let [[aff-text & dic-texts] (array-seq texts)
+                       dict (hunspell/make aff-text dic-texts)]
+                   (swap! dictionaries assoc code
+                          (if (hunspell/supported? dict) {:status :ready :dict dict} {:status :unsupported}))
+                   (on-ready))))
+        (.catch (fn [e]
+                  (swap! dictionaries assoc code {:status :failed})
+                  (js/console.error "Unable to initialize spell checker: " e))))))
+
+(declare mark-all-blocks-dirty)
+
+(defn- dictionary-ready!
+  "Every open editor's blocks are checked again once the dictionary is there
+  (this is not an event: the original's dictionary is not in its db)."
+  []
+  (let [ids (keys (::root @flow/app-db))]
+    (swap! flow/app-db #(reduce mark-all-blocks-dirty % ids))
+    (doseq [id ids] (flow/dispatch ::spellcheck-dirty-blocks id))))
+
+(defn- dictionary
+  "The dictionary of the current language once it is loaded; its loading
+  starts with the first call."
+  []
+  (let [code (current-language)
+        {:keys [status dict]} (get @dictionaries code)]
+    (case status
+      :ready dict
+      (nil) (do (load-dictionary! code dictionary-ready!) nil)
+      nil)))
+
+(flow/reg-sub ::mistakes
+              ;; The checked blocks of editor `editor-id`: {block-id {:text :mistakes}}.
+              (fn [db editor-id] (get-in db [::root editor-id :blocks])))
 
 (defn mark-all-blocks-dirty
   "Original: F_d (it then queues spellcheck-dirty-blocks with dispatch-next,
-  which the original doesn't trace; the check itself finds nothing here)."
+  which the original doesn't trace)."
   [db editor-id]
   (assoc-in db [::root editor-id :all-dirty?] true))
 
 (flow/reg-event ::mark-all-blocks-dirty mark-all-blocks-dirty)
 
+(def ^:private word-source
+  "A word: letters, marks and digits, with apostrophes, hyphens and
+  connector punctuation inside. Original: K5c."
+  "(?:(?![\\uFE0E\\uFE0F])[\\p{L}\\p{M}\\p{Nd}])+(?:[\\p{Pc}'’-](?:(?![\\uFE0E\\uFE0F])[\\p{L}\\p{M}\\p{Nd}])+)*")
+
+(def ^:private email-source
+  "Original: I5c."
+  "[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[a-z0-9-]+(?:\\.[a-z0-9-]+)+")
+
+(def ^:private url-source
+  "Original: J5c."
+  "https?://[-\\w/.~:\\\\/?#\\[\\]@!$&'()*+,;=%]+")
+
+(defn- matches
+  "[start end text] of the matches of `source` in `text`. Original: gEa."
+  [source flags text]
+  (let [re (js/RegExp. source (str "g" flags))]
+    (loop [out []]
+      (if-let [m (.exec re text)]
+        (let [s (aget m 0)]
+          (when (empty? s) (set! (.-lastIndex re) (inc (.-lastIndex re))))
+          (recur (conj out [(.-index m) (+ (.-index m) (count s)) s])))
+        out))))
+
+(defn- code-ranges
+  "[start end] of the text of `block` that is code, which isn't checked
+  (spellcheck-tag? is false for :code)."
+  [block]
+  (second (reduce (fn [[pos out] {:keys [text] :as leaf}]
+                    (let [end (+ pos (count text))]
+                      [end (cond-> out (nodes/has-mark? leaf :code) (conj [pos end]))]))
+                  [0 []] (nodes/leaves (:content block)))))
+
+(defn- block-mistakes
+  "The words of `block` (its `text`) that `dict` doesn't know, other than
+  those in links, e-mail addresses and code, numbers, and words in capitals.
+  Original: L5c."
+  [dict block text]
+  (let [excluded (concat (map (juxt first second) (matches email-source "i" text))
+                         (map (juxt first second) (matches url-source "" text))
+                         (code-ranges block))]
+    (vec (for [[start end word] (matches word-source "u" text)
+               :when (and (> (count word) 1)
+                          (not (re-find #"\d" word))
+                          (not (re-matches #"[A-Z]+(?:'?s)?" word))
+                          (not (hunspell/spell? dict word))
+                          (not (some (fn [[from to]] (and (<= from end) (>= to start))) excluded)))]
+           {:start start :end end :text word}))))
+
 (defn spellcheck-dirty-blocks
-  "Original: M_d."
+  "Checks the blocks of editor `editor-id` that changed since they were last
+  checked (all of them when marked dirty). Original: M_d."
   [db editor-id & _]
-  (update db ::root dissoc editor-id))
+  (let [object (when (contains? (::root db) editor-id) (items/get-item db editor-id))
+        content (get-in object [:data :content])]
+    (if-not (map? content)
+      (update db ::root dissoc editor-id)
+      (if-let [dict (dictionary)]
+        (let [{:keys [all-dirty? blocks]} (get-in db [::root editor-id])
+              blocks (into {} (for [[id block] content
+                                    :let [text (layout/block-text block)
+                                          old (get blocks id)]]
+                                [id (if (and (not all-dirty?) (= text (:text old)))
+                                      old
+                                      {:text text :mistakes (block-mistakes dict block text)})]))]
+          (assoc-in db [::root editor-id] {:blocks blocks}))
+        (assoc-in db [::root editor-id :all-dirty?] true)))))
 
 (flow/reg-event ::spellcheck-dirty-blocks spellcheck-dirty-blocks)
+
+(defn open
+  "Editor `editor-id` starts: its blocks are checked from now on."
+  [db editor-id]
+  (update-in db [::root editor-id] #(or % {})))
+
+(defn teardown
+  "Forgets editor `editor-id`'s mistakes (editing ends)."
+  [db editor-id]
+  (update db ::root dissoc editor-id))
