@@ -16,6 +16,7 @@
             [items.state.access]
             [items.trash.views]
             [items.views.content :as content]
+            [multipage.views]
             [navbar.views.items :as nav-items]
             [reagent.core :as r]
             [red.content-size]

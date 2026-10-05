@@ -104,8 +104,6 @@
                                             :on-click (or on-click
                                                           (if event
                                                             #(flow/dispatch-sync event {:parent-id parent-id :from :folder-banner})
-                                                            ;; TODO(port): tabbed folders (:multipage,
-                                                            ;; :items.new.state.actions/new-tabbed-folder) aren't ported.
                                                             (fn [] nil)))}
                                            btn-props)})])
 
@@ -139,12 +137,12 @@
                          :event :items.new.state.actions/new-folder
                          :disabled? disabled? :tooltip (tip :folder) :btn-props btn-props}]
      ;; The original leaves this out inside a tabbed folder
-     ;; (:folder.state.tabbed-layout/tabbed-container?), which isn't ported.
+     ;; (:folder.state.tabbed-layout/tabbed-container?): pages are boards here.
      [:<>
       [spacer]
       [new-folder-button {:label "+ New tabbed folder" :short-label "+ Tabbed folder" :icon :new-tabbed-folder-40
                           :parent-id parent-id :disabled? disabled? :tooltip (tip :tabbed-folder)
-                          :btn-props btn-props}]]]))
+                          :event :items.new.state.actions/new-tabbed-folder :btn-props btn-props}]]]))
 
 (defn- create-row*
   "Original: ioi. The upgrade callouts for viewers (Gse/Ose/Mse,
