@@ -84,7 +84,7 @@
       :left {:rx (if from? 0 1) :ry 0.5 :a :x}
       :right {:rx (if from? 1 0) :ry 0.5 :a :x})))
 
-(defn- copy-object
+(defn copy-object
   "A new object like `object` at `r`, without its text. Original: p1d/n1d."
   [db object r]
   (let [copy {:item-id (random-uuid) :parent-id (:parent-id object) :item-type :object
