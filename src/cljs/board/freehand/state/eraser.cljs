@@ -4,12 +4,9 @@
   half width plus 12 screen pixels around the pointer's path since the last
   move; a stroke is cut by subtracting the region from its path.
   Original: board.freehand.state.eraser (Pah, Lah, Qah, Rah, Sah, Tah and
-  Vah; main.js:318159-318202, 498319-498337).
-  TODO(port): src/js/geom/unipath-core.js is the original's path library
-  extracted verbatim (minified names, tools/extract-unipath.mjs). Hand-port
-  its boolean ops, offset and expandStroke into readable src/js/geom/unipath.js
-  and drop the extracted file."
-  (:require ["/geom/unipath-core.js" :as core]
+  Vah; main.js:318159-318202, 498319-498337). The cutting is the path
+  library's subtract, expandStroke and rectangle (geom/unipath.js)."
+  (:require ["/geom/unipath.js" :as unipath]
             [board.canvas.pointer.touch :as touch]
             [board.freehand.model :as model]
             [board.group.state :as group]
@@ -32,10 +29,10 @@
 (defn- ->core
   "A stroke's paper path as a path of the geometry library."
   [p]
-  (core/originalFromPaperJSON (paper/->json p)))
+  (unipath/fromPaperJSON (js/JSON.parse (paper/->json p))))
 
 (defn- <-core [^js p]
-  (paper/from-json (js/JSON.stringify (core/originalToPaperJSON p))))
+  (paper/from-json (js/JSON.stringify (unipath/toPaperJSON p 5))))
 
 (defn- touches-region?
   "Whether the stroke's path meets the eraser region: they cross, or a
@@ -96,9 +93,9 @@
                               (if-let [c (group/object-clip-rect items object)] (rect/contains-point? c pos) true))
                    :let [r (+ (* 12 zoom) (/ (model/stroke-width (get-in object [:data :style])) 2))
                          region (if (= pos prev)
-                                  (.rectangle core/OriginalUnipath
+                                  (unipath/Unipath.rectangle
                                               #js {:x (- (:x pos) r) :y (- (:y pos) r) :width (* 2 r) :height (* 2 r)} r)
-                                  (.expandStroke (.line core/OriginalUnipath (clj->js prev) (clj->js pos)) r #js {:cap "round"}))]
+                                  (.expandStroke (unipath/Unipath.line (clj->js prev) (clj->js pos)) r #js {:cap "round"}))]
                    :when (touches-region? (->core (get-in object [:data :path])) region)]
                [object region])]
     (-> (reduce (fn [db [object region]] (cut-stroke db object region)) db hits)

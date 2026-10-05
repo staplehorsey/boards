@@ -32,6 +32,14 @@
 
 (flow/reg-event ::will-set-input-object-id will-set-input-object-id)
 
+(defn- tell-collaborators
+  "Dispatches the presence update for the edited object `id` (nil: none),
+  returning `db`. The original dispatches it as an event of its own, which
+  the event log shows (a dispatch-next is not logged)."
+  [db id]
+  (flow/dispatch ::mp/notify-input-object id)
+  db)
+
 (defn unset-input-object-id
   "Ends editing. Finishing the object (did-finish-editing: removing an empty
   text, the edit's undo checkpoint) happens as its editor unmounts
@@ -40,7 +48,7 @@
   [db & {:keys [reset-first-edit?]}]
   (if (get-in db [::root :input-object-id])
     (-> (assoc db ::root {})
-        (flow/dispatch-next :board.multiplayer.state/notify-input-object nil)
+        (tell-collaborators nil)
         (contextbar/set-first-edit? (not reset-first-edit?))
         (contextbar/set-force-suboptions? false))
     (assoc db ::root {})))
@@ -58,7 +66,7 @@
           db (if (and current (not= current id)) (unset-input-object-id db) db)]
       (-> (assoc db ::root {:input-object-id id :viewport-key vk
                             :focus {:click-pos click-pos :autoselect autoselect}})
-          (flow/dispatch-next :board.multiplayer.state/notify-input-object id)
+          (tell-collaborators id)
           (contextbar/set-first-edit? first-edit?)))
     db))
 

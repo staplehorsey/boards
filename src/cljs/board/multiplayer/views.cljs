@@ -1,12 +1,19 @@
 (ns board.multiplayer.views
-  "Other people on the board: their cursors with name labels and outlines
-  around what they have selected; and this client's own pointer and
-  selection, shared with them. Original: fch (cursor layer), Nbh/Mbh (one
-  cursor) and Jbh/Ibh (the pointer broadcaster), main.js:318729-318830."
+  "Other people on the board: their cursors with name labels, outlines
+  around what they have selected, edit or move, and the rects they drag to
+  select; and this client's own pointer, selection and so on, shared with
+  them. Original: fch (cursor layer), ech (object overlays), Nbh/Mbh (one
+  cursor) and Jbh/Ibh (the pointer broadcaster), main.js:318729-319030.
+  TODO(port): the moved objects themselves do not follow another person's
+  move (only their outlines do), nor does a mindmap draw its movement
+  overlay (WOf) for it."
   (:require [account.state.user]
             [app.api :as api]
             [board.multiplayer.api :as mp-api]
             [board.multiplayer.state :as mp]
+            [board.hover.views :as hover]
+            [board.object.state.moving]
+            [red.color :as colors]
             [board.selection.state]
             [board.viewport.state :as viewport]
             [items.realtime.state :as realtime]
@@ -50,20 +57,93 @@
                    :font-size 12 :font-weight 500 :fill "#FFFFFF"}
             label]])))))
 
+(defn- outline
+  "An object's outline in someone's color, `scale` board units to a pixel,
+  moved by `delta` when given. Original: Qbh."
+  [object color scale delta]
+  (when-let [d (some-> object hover/outline-path)]
+    [:path (cond-> {:d d :fill :none :stroke color :stroke-width (* 2 scale)
+                    :stroke-linecap :round :stroke-linejoin :round :pointer-events :none}
+             delta (assoc :transform (str "translate(" (:x delta) " " (:y delta) ")")))]))
+
+(defn- shown-object
+  "The object `id` of the board, unless it is gone. Original: RAc."
+  [file-id id]
+  (let [object (<sub :items.state/item file-id id)]
+    (when (and object (not (:deleted object))) object)))
+
+(def ^:private edit-icon
+  "M13.783 3.13a.443.443 0 01.626 0l1.461 1.46a.443.443 0 010 .627l-.939.939-2.087-2.087.94-.94zM14.096 6.99L12.01 4.905 7.132 9.78a.45.45 0 00-.132.318v1.45c0 .25.202.451.45.451H8.9a.45.45 0 00.319-.132l4.877-4.877z")
+
 (defn- selection-outlines
-  "Outlines around the objects someone else has selected."
-  [file-id {:keys [selection color]} scale]
+  "Outlines around what someone has selected, except what is being moved
+  (the move has its own). Original: ach with $bh."
+  [file-id {:keys [selection color]} moving-ids scale]
   (into [:g]
         (for [id selection
-              :let [object (<sub :items.state/item file-id id)
-                    {:keys [x y width height]} (get-in object [:data :rect])]
-              :when (and object (not (:deleted object)) (number? x) (number? width))]
-          ^{:key (str id)}
-          [:rect {:x x :y y :width width :height height :fill :none :stroke color
-                  :stroke-width (* 2 scale) :rx (* 2 scale)}])))
+              :when (not (contains? moving-ids id))
+              :let [object (shown-object file-id id)]
+              :when object]
+          ^{:key (str id)} [outline object color scale nil])))
+
+(defn- input-tag
+  "The outline of the object someone is editing, and under it a tag with
+  their name and a pencil. Original: Vbh with Sbh and Rbh."
+  [file-id {:keys [input-object color name]} scale]
+  (when-let [object (some->> input-object (shown-object file-id))]
+    (when-let [{:keys [x y height]} (get-in object [:data :rect])]
+      (let [label (or (not-empty name) "Someone")
+            width (+ 24 (text-width label))]
+        [:g
+         [outline object color scale nil]
+         [:svg {:x x :y (+ y height (* 5 scale)) :width (* scale width) :height (* scale 17)
+                :view-box (str "0 0 " width " 17") :overflow :visible}
+          [:rect {:x 0 :y 0 :width width :height 17 :rx 2 :ry 2 :fill color}]
+          [:path {:d edit-icon :fill "#FFFFFF"}]
+          [:text {:x 21 :y 12 :text-anchor :start :font-family "Dinsical, system-ui, sans-serif"
+                  :font-size 12 :font-weight 500 :fill "#FFFFFF"}
+           label]]]))))
+
+(defn- move-outlines
+  "Outlines of the objects someone is dragging, where they have got them to.
+  Original: Ybh with Xbh."
+  [file-id {:keys [moving color]} scale]
+  (when moving
+    (into [:g]
+          (for [id (:ids moving)
+                :let [object (shown-object file-id id)]
+                :when object]
+            ^{:key (str id)} [outline object color scale (:delta moving)]))))
+
+(defn- selection-rect
+  "The rect someone is dragging to select with: from where they began to
+  their pointer. Original: cch."
+  [{:keys [selection-rect pos color]} scale]
+  (when (and selection-rect pos)
+    (let [{ox :x oy :y} (:origin selection-rect)]
+      [:rect {:x (min ox (:x pos)) :y (min oy (:y pos))
+              :width (js/Math.abs (- (:x pos) ox)) :height (js/Math.abs (- (:y pos) oy))
+              :stroke-width scale :stroke color :fill (or (colors/with-alpha color 0.05) :none)}])))
+
+(defn- object-overlays
+  "What everyone else is doing to objects: what they have selected, edit and
+  move, and the rects they drag. Original: ech."
+  [file-id users scale]
+  (let [moving-ids (into (or (<sub :board.object.state.moving/all-moving-object-ids) #{})
+                         (mapcat (comp :ids :moving val))
+                         users)]
+    [:g
+     (for [[connection user] users]
+       ^{:key (str "s" connection)} [selection-outlines file-id user moving-ids scale])
+     (for [[connection user] users]
+       ^{:key (str "i" connection)} [input-tag file-id user scale])
+     (for [[connection user] users]
+       ^{:key (str "m" connection)} [move-outlines file-id user scale])
+     (for [[connection user] users]
+       ^{:key (str "r" connection)} [selection-rect user scale])]))
 
 (defn cursors
-  "Everyone else's cursors and selections on the board. Original: fch."
+  "Everyone else's cursors, and what they do to objects. Original: fch and ech."
   [{:keys [file-id] :as vk}]
   (let [scale (<sub ::viewport/zoom vk)
         users (<sub ::mp/file-users file-id)]
@@ -71,31 +151,43 @@
       [:g {:pointer-events :none}]
       [:g {:pointer-events :none}
        (when-not (<sub ::mp-api/force-hide-object-overlays? vk)
-         (for [[connection user] users]
-           ^{:key (str "s" connection)} [selection-outlines file-id user scale]))
+         [object-overlays file-id users scale])
        (for [[connection user] users]
          ^{:key connection} [cursor user (:pos user) scale])])))
 
-(defn broadcaster
-  "Shares this client's pointer (while over the canvas) and selection on the
-  board. Renders nothing. Original: Jbh/Ibh (notify-pointer-pos)."
+(defn- pointer-notifier
+  "Tells the local presence where the pointer is, on every render (as the
+  original does, Ibh), and that it left when it unmounts. Renders nothing."
   [{:keys [file-id] :as vk}]
   (r/with-let [_ nil]
     (let [over? (<sub ::viewport/pointer-over-canvas? vk)
           pos (when over? (<sub ::viewport/pointer-pos vk))
-          visible (<sub ::viewport/visible-canvas-rect vk)
-          selection (<sub :board.selection.state/selected-object-ids vk)
-          user (<sub :account.state.user/user)
-          local (<sub ::mp/local-presence file-id)]
-      ;; Told on every render, as the original does (Ibh).
+          visible (<sub ::viewport/visible-canvas-rect vk)]
       (flow/dispatch ::mp/notify-pointer-pos file-id (:viewport-id vk)
                      (when (and pos (rect/contains-point? visible pos)) pos))
-      (when (api/server-mode?)
-       (realtime/send-presence! file-id (cond-> {:pos (:pos local)
-                                                :selection (mapv str selection)
-                                                :name (or (not-empty (:name user)) (:email user))}
-                                         (:input-object local) (assoc :input-object (str (:input-object local)))
-                                         (:moving local) (assoc :moving (:moving local))
-                                         (:selection-rect local) (assoc :selection-rect (:selection-rect local)))))
       nil)
     (finally (flow/dispatch ::mp/notify-pointer-pos file-id (:viewport-id vk) nil))))
+
+(defn- presence-sender
+  "Sends the local presence to the server whenever it, or the selection,
+  changes. A component of its own, so that its changes do not make the
+  pointer notifier render (and dispatch) again. Renders nothing."
+  [{:keys [file-id] :as vk}]
+  (let [selection (<sub :board.selection.state/selected-object-ids vk)
+        user (<sub :account.state.user/user)
+        local (<sub ::mp/local-presence file-id)]
+    (when (api/server-mode?)
+      (realtime/send-presence! file-id (cond-> {:pos (:pos local)
+                                               :selection (mapv str selection)
+                                               :name (or (not-empty (:name user)) (:email user))}
+                                        (:input-object local) (assoc :input-object (str (:input-object local)))
+                                        (:moving local) (assoc :moving (:moving local))
+                                        (:selection-rect local) (assoc :selection-rect (:selection-rect local)))))
+    nil))
+
+(defn broadcaster
+  "Shares this client's pointer (while over the canvas), selection, edited
+  object, moves and selection rect on the board. Renders nothing.
+  Original: Jbh/Ibh (notify-pointer-pos)."
+  [vk]
+  [:<> [pointer-notifier vk] [presence-sender vk]])

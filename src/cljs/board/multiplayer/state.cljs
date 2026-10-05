@@ -40,17 +40,34 @@
                    (let [users (dissoc users connection)] (when (seq users) [board users]))))
         boards))
 
+(defn- point [p]
+  (when (and (number? (:x p)) (number? (:y p))) {:x (:x p) :y (:y p)}))
+
+(defn- object-id [id] (some-> id str not-empty uuid))
+
+(defn presence-user
+  "What a connection's presence message says, as the user shown for it:
+  its :pos, :selection (a set of object ids), :name and, when set, the object
+  it edits (:input-object), the objects it is moving (:moving {:ids :origin
+  :delta}) and the selection rect it drags (:selection-rect {:origin}).
+  Object ids arrive as strings; items are keyed by uuid."
+  [user-id {:keys [pos selection name input-object moving selection-rect]}]
+  (cond-> {:user-id user-id :name name :color (user-color user-id)
+           :pos (point pos)
+           :selection (into #{} (keep object-id) selection)}
+    (object-id input-object) (assoc :input-object (object-id input-object))
+    (seq (:ids moving)) (assoc :moving {:ids (into [] (keep object-id) (:ids moving))
+                                        :origin (point (:origin moving))
+                                        :delta (or (point (:delta moving)) {:x 0 :y 0})})
+    (point (:origin selection-rect)) (assoc :selection-rect {:origin (point (:origin selection-rect))})))
+
 (defn set-presence
   "Connection `connection` of `user-id` is on `board-id` (and no other
-  board), with its pointer position (board coordinates, or nil when off the
-  canvas), selected object ids and display name."
-  [db board-id connection user-id {:keys [pos selection name]}]
+  board), with the state it shared (see presence-user)."
+  [db board-id connection user-id state]
   (-> db
       (update ::mp without-connection connection)
-      (assoc-in [::mp board-id connection]
-                {:user-id user-id :name name :color (user-color user-id)
-                 :pos (when (and (number? (:x pos)) (number? (:y pos))) {:x (:x pos) :y (:y pos)})
-                 :selection (set selection)})))
+      (assoc-in [::mp board-id connection] (presence-user user-id state))))
 
 (defn remove-connection [db connection] (update db ::mp without-connection connection))
 
