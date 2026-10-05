@@ -268,6 +268,13 @@
   (when-let [controller (get @controllers (:viewport-id vk))]
     (send! controller {:type :space-up})))
 
+(defn touch-pan!
+  "A second finger went down: ends what the first started, as touch panning
+  takes over. Original: Sre."
+  [vk]
+  (when-let [controller (get @controllers (:viewport-id vk))]
+    (send! controller {:type :touch-pan})))
+
 (defn cancel-operation!
   "Cancels the operation owning the pointer in viewport `vk`. Original: rge."
   [vk]
