@@ -76,16 +76,16 @@
 
 (defn- indirect
   "What a click on `object` selects: the outermost group it is in, or within
-  the entered group, the outermost group below it (or the object). Original:
-  t0c.
-  TODO(port): :enter-group?."
-  [db {:keys [file-id] :as vk} object]
+  the entered group, the outermost group below it (or the object). With
+  `enter-group?` (a double click), one group further in. Original: t0c."
+  [db {:keys [file-id] :as vk} object enter-group?]
   (let [items (get-in db [:items file-id :woc :items])
         k (group-object/group-ids items object)
         g (group-object/active-group-id db vk)
         below (when g (take-while #(not= % g) k))]
     (cond
       (empty? k) object
+      enter-group? (if-let [id (last (butlast (if g below k)))] (get items id) object)
       (and g (< (count below) (count k))) (if-let [id (last below)] (get items id) object)
       :else (get items (last k)))))
 
@@ -94,8 +94,8 @@
   :multiselect? toggles it in the selection. The entered group becomes the
   selected object's nearest group. Original: fN.
   TODO(port): leaving text input of another object, the route."
-  [db vk object & {:keys [multiselect? direct?] :or {direct? true}}]
-  (let [object (if (or direct? (nil? object)) object (indirect db vk object))]
+  [db vk object & {:keys [multiselect? direct? enter-group?] :or {direct? true}}]
+  (let [object (if (or direct? (nil? object)) object (indirect db vk object enter-group?))]
     (if-let [id (:item-id object)]
       (let [before (selected-object-ids db vk)
             ids (if (and multiselect? (not= before #{id}))
