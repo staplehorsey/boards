@@ -3,8 +3,7 @@
   its waypoints and adding new ones. Original:
   board.connector.state.move-anchor (CLg, gLg, kLg) and the anchor drag of
   board.connector.views.selection (JLg, dIh, fIh, gIh, hIh).
-  TODO(port): the original's edge snapping, hover highlights of the object
-  under the end, and no-snap."
+  TODO(port): the original's edge snapping and no-snap."
   (:require [app.context-menu.state]
             [board.canvas.pointer.handle]
             [board.canvas.pointer.views]
@@ -113,7 +112,7 @@
   "Original: dIh."
   [db _vk id segment start-pos]
   (-> (assoc db ::moving {:id id :segment segment :start start-pos :moved? false})
-      (tool/select-sec-tool move-anchor-tool)))
+      (tool/select-sec-tool (cond-> move-anchor-tool (#{:from :to} segment) (assoc :connect-to-highlight? true)))))
 
 (defn- axis-locked
   "With shift, `pos` kept on the start's row or column, whichever is nearer.
