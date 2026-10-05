@@ -13,7 +13,7 @@
             [board.placeholder.state :as placeholder]
             [board.text.layout :as layout]
             [editor.core.model.nodes :as nodes]
-            [editor.smart-delimiters.model :as smart-delimiters]
+            [editor.plugin.hooks :as hooks]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
@@ -58,10 +58,11 @@
         has-text? (some (comp seq layout/block-text val) (get-in o [:data :content]))
         o (cond-> o (and has-text? (not (frame? o))) (first-edit user-id))
         o (stored o)]
-    (-> (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
-        ;; The spelling plugin's change hook checks the changed blocks once
-        ;; typing pauses. Original: WQm :spelling.
-        (flow/dispatch-debounced 100 :editor.spelling.state/spellcheck-dirty-blocks (:item-id o)))))
+    ;; The plugins' content-changed hooks (the spelling plugin checks the
+    ;; changed blocks once typing pauses).
+    (hooks/run hooks/on-content-changed-hook
+               (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
+               (:item-id o))))
 
 (defn save-content
   "Saves `object` with block `block-id`'s text set to `text`."
@@ -86,7 +87,7 @@
         k (fn [[id off]] [(or (block-index blocks id) -1) off])]
     (if (pos? (compare (k a) (k b))) [b a] [a b])))
 
-(defn- block-content [o id] (get-in o [:data :content id :content] []))
+(defn block-content [o id] (get-in o [:data :content id :content] []))
 
 (defn delete-between
   "`o` without the text from `start` to `end` (in order): the blocks between
@@ -196,6 +197,29 @@
                     (and dirty? (checkpoint? prev input)) (-> (update :undo (fnil conj []) base)
                                                               (assoc :base {:content content :selection selection}))))))))
 
+(defn save-initial-selection
+  "Starts the history entry of the edits to come: object `id` as it is, and
+  the selection ([anchor focus]) undoing them puts back. Original:
+  editor.core.state.undo/save-initial-selection (sdd)."
+  [db vk id selection]
+  (let [o (object db vk id)
+        h (history db id)]
+    (if o
+      ;; A run of edits in progress ends here: this one is undone on its own.
+      (assoc-in db [::undo id] (cond-> (assoc h :dirty? true :redo [] :prev nil
+                                              :base {:content (get-in o [:data :content]) :selection selection})
+                                 (:dirty? h) (update :undo (fnil conj []) (:base h))))
+      db)))
+
+(defn reg-checkpoint
+  "Ends the history entry being made: the edits since it started are undone
+  together. Original: editor.core.state.undo/reg-checkpoint (SO)."
+  [db id]
+  (let [h (history db id)]
+    (if (:dirty? h)
+      (assoc-in db [::undo id] (-> h (update :undo (fnil conj []) (:base h)) (assoc :dirty? false :prev nil)))
+      db)))
+
 (defn- end-position [o]
   (when-let [[id b] (peek (sorted-blocks o))] [id (count (nodes/text (:content b)))]))
 
@@ -246,53 +270,40 @@
           (empty? (nodes/text content)) (filterv (set (get-in o [:data :marks])) mark-order)
           :else (nodes/marks-at content off))))
 
-(defn- marks-at-pos [o [id off]] (nodes/marks-at (block-content o id) off))
+(defn marks-at-pos [o [id off]] (nodes/marks-at (block-content o id) off))
 
-(defn- wrap-selection
-  "Saves `o` with the selection from `anchor` to `focus` wrapped in the
-  delimiters typing `text` over it makes, and the text inside them still
-  selected; nil when `text` doesn't wrap. Original: the smart delimiters
-  plugin's transform-keyboard-input (x5c, y5c)."
-  [db vk o anchor focus text]
-  (let [[start end] (ordered o anchor focus)]
-    (when (and (not= start end) (= 1 (count text)))
-      (when-let [[open close] (smart-delimiters/wrapping-pair
-                               text
-                               (smart-delimiters/supports-smart-quotes? (marks-at-pos o start))
-                               (smart-delimiters/supports-smart-quotes? (marks-at-pos o end)))]
-        (let [marks-start (marks-at-pos o start)
-              marks-end (marks-at-pos o end)
-              db (before-edit db o nil [anchor focus])
-              o (-> o (insert-at end close marks-end) (insert-at start open marks-start))
-              n (count open)
-              start' [(first start) (+ (second start) n)]
-              end' (if (= (first end) (first start)) [(first end) (+ (second end) n)] end)
-              forward? (= anchor start)]
-          (-> (save-object db vk o)
-              (dissoc ::pending-marks)
-              (assoc ::caret (if forward? {:anchor start' :focus end'} {:anchor end' :focus start'}))))))))
+(defn update-content
+  "Saves the edited object `o` (changed by a plugin or the editor's own
+  content update), leaving the marks to type with."
+  [db vk o]
+  (dissoc (save-object db vk o) ::pending-marks))
+
+(defn set-caret
+  "Where the caret goes once the edit is rendered: a position, or
+  {:anchor :focus}."
+  [db caret]
+  (assoc db ::caret caret))
 
 (defn insert-replacement-text!
   "Replaces the selection from `anchor` to `focus` with `text` (a soft
-  return when \"\\n\"). A quote typed becomes a curly one, and a delimiter
-  typed over a selection wraps it. Original: insert-replacement-text! (Uhg)
-  and the smart delimiters plugin."
+  return when \"\\n\"). The plugins may take the text over first (a
+  delimiter typed over a selection wraps it) and see what was inserted
+  (a quote typed becomes a curly one). Original: insert-replacement-text!
+  (Uhg), the transform-keyboard-input and on-insert-nodes-at-focus hooks."
   [db vk object-id anchor focus text]
   (if-let [o (object db vk object-id)]
-    (or (wrap-selection db vk o anchor focus text)
+    (let [{handled :db :keys [handled?]}
+          (hooks/run hooks/transform-keyboard-input {:db db :text text} object-id vk anchor focus)]
+      (if handled?
+        handled
         (let [[start end] (ordered o anchor focus)
               marks (marks-for db o start)
               db (before-edit db o (if (= "\n" text) :shift-enter text) [anchor focus])
-              o (delete-between o start end)
-              text (if (and (#{"'" "\""} text) (smart-delimiters/supports-smart-quotes? marks))
-                     (let [before (nodes/text (block-content o (first start)))
-                           off (second start)]
-                       (smart-delimiters/smart-quote (when (pos? off) (subs before (dec off) off)) text))
-                     text)
-              o (insert-at o start text marks)]
-          (-> (save-object db vk o)
-              (dissoc ::pending-marks)
-              (assoc ::caret [(first start) (+ (second start) (count text))]))))
+              o (-> o (delete-between start end) (insert-at start text marks))
+              db (-> (save-object db vk o)
+                     (dissoc ::pending-marks)
+                     (assoc ::caret [(first start) (+ (second start) (count text))]))]
+          (hooks/run hooks/on-insert-nodes-at-focus-hook db object-id vk text))))
     db))
 
 (flow/reg-event ::insert-replacement-text! insert-replacement-text!)

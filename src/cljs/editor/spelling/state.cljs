@@ -12,6 +12,8 @@
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
             [editor.spelling.hunspell :as hunspell]
+            [editor.plugin.hooks :as hooks]
+            [editor.spelling.model]
             [editor.spelling.packs :as packs]
             [items.state :as items]
             [uni.flow :as flow]))
@@ -169,3 +171,9 @@
   "Forgets editor `editor-id`'s mistakes (editing ends)."
   [db editor-id]
   (update db ::root dissoc editor-id))
+
+(defmethod hooks/on-content-changed-hook :editor.spelling.model/plugin
+  ;; The changed blocks are checked once typing pauses. Original: T6c's
+  ;; method (it marks the changed blocks dirty and checks them).
+  [db _plugin editor-id & _]
+  (flow/dispatch-debounced db 100 ::spellcheck-dirty-blocks editor-id))
