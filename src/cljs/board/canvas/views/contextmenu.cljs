@@ -2,9 +2,9 @@
   "The board's context menu. Original: context-menu*
   :board.canvas.views.contextmenu/board (main.js:489067) and its parts (ZIg,
   IIg, SOg, POg, QOg, IOg, zOg; main.js:282345-282420, 307450-307524).
-  TODO(port): the read-only menus (LIg, NIg), the sequence diagram and
-  connector anchor menus (HGg, OIg), copying and cutting (tGg, yGg), copying
-  as an image, SVG or link (BGg, AGg, DGg, Amf, UIg), the Paste as options
+  TODO(port): the read-only menus (LIg, NIg), the sequence diagram menu
+  (HGg), copying as an image, SVG or a link to the board position (BGg,
+  AGg, DGg, UIg), the Paste as options
   other than plain text (markdown, bulleted list, sticky notes, cards,
   table, image: they convert the clipboard's HTML through the editor's
   hiccup, MD), opening links and attachments (aIg),
@@ -12,6 +12,7 @@
   (:require [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c]
             [board.clipboard.state]
+            [board.connector.state]
             [board.frame.section.state]
             [board.grid.state.snap-objects]
             [board.group.state.upd]
@@ -308,11 +309,26 @@
    [section-item vk]
    [snap-item vk (map :item-id objects)]])
 
+(defn- anchor-menu
+  "The menu of a selected connector anchor: removing it, if a waypoint.
+  Original: OIg."
+  [vk object {:keys [segment]}]
+  [menu-item {:title "Remove anchor" :icon :delete-outline-20 :shortcut ["Double-click"]
+              :disabled? (not (number? segment))
+              :on-click (fn []
+                          (flow/dispatch :board.selection.state/unselect-connector-anchor vk)
+                          (flow/dispatch :board.connector.state/remove-connector-segment (:item-id object) segment)
+                          (flow/dispatch :board.undo.state/reg-checkpoint :selected-object-ids #{(:item-id object)}
+                                         :operation :undo/delete))}])
+
 (defmethod context-menu/context-menu* ::board [{:keys [pos props]}]
   ;; Original: context-menu* ::board (by access and selection size).
   (let [vk (:viewport-key props)
-        objects (<sub :board.selection.state/selected-objects vk)]
+        objects (<sub :board.selection.state/selected-objects vk)
+        anchor (<sub :board.selection.state/selected-connector-anchor vk)]
     (case (count objects)
       0 [board-menu vk pos]
-      1 [object-menu vk (first objects) pos]
+      1 (if anchor
+          [anchor-menu vk (first objects) anchor]
+          [object-menu vk (first objects) pos])
       [objects-menu vk objects])))
