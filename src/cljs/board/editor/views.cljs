@@ -24,7 +24,8 @@
             [editor.core.views.input :as input]
             [editor.link.search :as search]
             [editor.core.state.indent]
-            [editor.core.state.clipboard]
+            [common.clipboard.state]
+            [editor.core.state.clipboard :as clipboard]
             [editor.core.state.undo]
             [editor.core.state.upd]
             [editor.link.plugin.insert-link.state]
@@ -250,7 +251,10 @@
               text (not-empty (some-> data (.getData "text/plain")))
               html (not-empty (some-> data (.getData "text/html")))]
           (when (or text html)
-            (flow/dispatch-sync :editor.core.state.clipboard/paste vk object-id anchor focus {:text text :html html})
+            (flow/dispatch-sync :common.clipboard.state/handle-paste
+                                {:id :editor :viewport-key vk :editor-id object-id :anchor anchor :focus focus}
+                                {:text text :html html
+                                 :hiccup (not-empty (some-> data (.getData clipboard/hiccup-type)))})
             (caret-after! pending-caret)
             (remeasure! vk object-id rect-before)))
         "deleteContentBackward" (delete! :backward :char)
@@ -266,6 +270,31 @@
           (caret-after! pending-caret)
           (remeasure! vk object-id rect-before))
         nil))))
+
+(defn- on-copy
+  "Copy and cut of the selection keep its blocks (hiccup) along with the
+  text, so pasting it back into an editor gives the same blocks. Original:
+  the editor's copy handler (paste-hiccup's data)."
+  [vk object-id content-ref pending-caret cut? ^js e]
+  (let [[anchor focus :as sel] (selection-now (.-current content-ref) pending-caret)]
+    (when (and sel (not= anchor focus))
+      (let [o (input/object @flow/app-db vk object-id)
+            [start end] (input/ordered o anchor focus)
+            blocks (input/selection-blocks o start end)
+            data (.-clipboardData e)
+            native (js/window.getSelection)
+            div (js/document.createElement "div")]
+        (.preventDefault e)
+        (when (pos? (.-rangeCount native))
+          (.appendChild div (.cloneContents (.getRangeAt native 0))))
+        (.setData data "text/plain" (clojure.string/join "\n" (map #(apply str (map :text (:leaves %))) blocks)))
+        (.setData data "text/html" (.-innerHTML div))
+        (.setData data clipboard/hiccup-type (pr-str blocks))
+        (when cut?
+          (let [rect-before (object-rect vk object-id)]
+            (flow/dispatch-sync ::input/delete vk object-id anchor focus :backward :char)
+            (caret-after! pending-caret)
+            (remeasure! vk object-id rect-before)))))))
 
 (def ^:private mark-keys
   "The editor's mark shortcuts. Original: the mark plugins' keybindings
@@ -868,6 +897,8 @@
          (let [h #(on-before-input vk (:item-id object) content-ref (.-current pending-caret) %)
                ;; IME composition: the browser composes in the DOM; the
                ;; composed text then replaces the selection it started on.
+               copy #(on-copy vk (:item-id object) content-ref (.-current pending-caret) false %)
+               cut #(on-copy vk (:item-id object) content-ref (.-current pending-caret) true %)
                composing (atom nil)
                start #(reset! composing (selection-now (.-current content-ref) (.-current pending-caret)))
                end (fn [^js e]
@@ -879,9 +910,13 @@
                          (flow/dispatch-sync ::input/insert-replacement-text! vk (:item-id object) a f text)
                          (caret-after! (.-current pending-caret)))))]
            (.addEventListener el "beforeinput" h)
+           (.addEventListener el "copy" copy)
+           (.addEventListener el "cut" cut)
            (.addEventListener el "compositionstart" start)
            (.addEventListener el "compositionend" end)
            #(do (.removeEventListener el "beforeinput" h)
+                (.removeEventListener el "copy" copy)
+                (.removeEventListener el "cut" cut)
                 (.removeEventListener el "compositionstart" start)
                 (.removeEventListener el "compositionend" end)))))
      #js [(str (:item-id object))])

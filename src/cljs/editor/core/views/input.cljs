@@ -278,6 +278,27 @@
   [db vk o]
   (dissoc (save-object db vk o) ::pending-marks))
 
+(defn selection-blocks
+  "The text from `start` to `end` (in order) as blocks to paste:
+  [{:tag :indent :checked? :leaves}]. The first one has no tag (it continues
+  the block pasted into). Original: the editor's copy, which keeps the
+  blocks' hiccup (paste-hiccup's data)."
+  [o start end]
+  (let [blocks (sorted-blocks o)
+        i (block-index blocks (first start))
+        j (block-index blocks (first end))]
+    (vec (for [k (range i (inc j))
+               :let [[id block] (nth blocks k)
+                     leaves (nodes/leaves (:content block))
+                     from (if (= k i) (second start) 0)
+                     to (if (= k j) (second end) (count (nodes/text (:content block))))
+                     [_ after] (nodes/split-leaves leaves from)
+                     [kept _] (nodes/split-leaves (nodes/leaves (nodes/build after)) (- to from))]]
+           (cond-> {:leaves (vec kept)}
+             (> k i) (assoc :tag (:tag block :p) :indent (:indent block 0)
+                              :quote-level (:quote-level block 0) :callout-level (:callout-level block 0))
+             (and (> k i) (= :checklist (:tag block))) (assoc :checked? (boolean (:checked? block))))))))
+
 (defn set-caret
   "Where the caret goes once the edit is rendered: a position, or
   {:anchor :focus}."

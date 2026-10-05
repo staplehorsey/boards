@@ -44,9 +44,19 @@
                     (handler db (get-in db [::root :clipboard]) ctx)
                     db)))
 
-(defn handle-paste
-  "`data` is the clipboard's {:html :text}. Original: zQ."
-  [db target data]
+(defmulti paste-handler
+  "Pastes `data` into a target that has an :id (the editor); the board's
+  hooks are the default. Original: paste-handler (osd)."
+  (fn [_db target _data] (:id target)))
+
+(defmethod paste-handler :default [db target data]
   (hooks/apply-hooks db ::paste target data))
+
+(defn handle-paste
+  "`data` is the clipboard's {:html :text}; `target` the viewport key of a
+  board, or a map with an :id (the editor: :editor-id, :viewport-key and
+  the selection). Original: zQ."
+  [db target data]
+  (paste-handler db target data))
 
 (flow/reg-event ::handle-paste handle-paste)
