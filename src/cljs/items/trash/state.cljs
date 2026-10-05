@@ -24,10 +24,12 @@
                          (filter #(and (tree/orderable-tree-item? %) (items/removed? %) (not (items/deleted? %))))
                          (map :item-id))))))
 
-;; TODO(port): the original also checks ancestors (removed parent folders).
 (flow/reg-sub ::item-or-parent-removed?
-              (fn [item _] (boolean (or (:deleted item) (get-in item [:data :removed]))))
-              (fn [item-id] [:items.state/item item-id]))
+              (fn [db item-id]
+                ;; Original: uG with Agc over the item and its ancestors: a
+                ;; removed folder or file.
+                (boolean (some #(and (#{:folder :multipage :file} (:item-type %)) (items/removed? %))
+                               (items.state.tree/item-hierarchy db item-id)))))
 
 (defn pinned-item-ids
   "The listed ids, in order. Original: GOb."
