@@ -5,6 +5,8 @@
             [app.keyboard.views :as keyboard]
             [app.root.state :as root]
             [app.commands :as commands]
+            [board.actionbar.views :as actionbar]
+            [command.state]
             [common.tooltip :as tooltip]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
@@ -56,8 +58,8 @@
     [:div {:class (cx (css :position :absolute :top 0 :left 0 :width "100%" :height "100%" :z-index 1000) class)
            :style style}
      ^{:key modal-view-id} [modal-view* modal-view-id (flow/<sub ::root/modal-view-args)]
-     ;; TODO(port): Ome, the action bar's help button above other modals.
-     ]))
+     (when (and (some? modal-view-id) (not= :command.state/cmd-menu modal-view-id))
+       [actionbar/modal-help {:class (css :z-index 1001)}])]))
 
 (defn- modals
   "The shown modal. Original: Rqe."

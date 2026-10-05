@@ -23,7 +23,9 @@
             [common.icon]
             [items.state.access]
             [common.tooltip :as tooltip]
+            [debug.sidebar.state]
             [red.content-size :as content-size]
+            [red.platform]
             [red.keyboard.views :as kb]
             [red.react :as react]
             [reagent.core :as r]
@@ -316,3 +318,15 @@
   [vk]
   (when (<sub ::actionbar/show-actionbar? vk)
     [:f> board-action-bar vk]))
+
+(defn modal-help
+  "The help button (and with :cmd-menu? the command menu button) kept above
+  an open modal. Original: Ome. (The original also leaves room for a debug
+  panel's width, eWd, which the local app lacks.)"
+  [{:keys [class style cmd-menu?]}]
+  (let [d (or (<sub :debug.sidebar.state/current-sidebar-width) 0)
+        g (if red.platform/desktop-app? 6 0)]
+    [bar {:class (cx (css :position :fixed) class) :style (merge {:right (+ 20 d g) :bottom (+ 20 g)} style)}
+     (if cmd-menu?
+       [group [command-menu-button {:left? true :right? false}] [help-button {:left? false :right? true}]]
+       [group [help-button {:left? true :right? true}]])]))
