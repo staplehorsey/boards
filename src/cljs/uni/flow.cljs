@@ -92,6 +92,14 @@
           (do (js/console.error (str (handler-id handler) ": Event handler returned nil db"))
               db))))))
 
+(defn apply-event
+  "Applies `event` (a registered id or a handler fn) with `args` to `db` now,
+  inside the running handler."
+  [db event & args]
+  (if-let [handler (resolve-handler event)]
+    (or (apply handler db args) db)
+    db))
+
 (defonce ^:private timers (atom {}))
 
 (defn- start-timer! [[handler args opts]]
