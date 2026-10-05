@@ -266,17 +266,20 @@
     (finally (cancel!))))
 
 (defn breadcrumbs
-  "Original: wCg/uCg (vCg is the narrow layout)."
+  "Original: wCg/uCg, and vCg for narrow panes: every ancestor goes into the
+  menu."
   [{:keys [item]}]
-  ;; TODO(port): embed navigation parents (tCg/Jmd), the narrow layout (vCg)
-  ;; and fetching a missing parent (sCg).
-  (let [[parent & more] (filter crumb-parent? (rest (<sub :items.state.tree/item-hierarchy (:item-id item))))
+  ;; TODO(port): embed navigation parents (tCg/Jmd) and fetching a missing
+  ;; parent (sCg).
+  (let [[parent & more :as parents] (filter crumb-parent? (rest (<sub :items.state.tree/item-hierarchy (:item-id item))))
         wide? (not (pane-views/narrower-than? 1000))]
-    [:<>
-     (if (and (= 1 (count more)) wide?)
-       [parent-crumb-and-separator {:item (first more)}]
-       [ancestors-menu {:items more}])
-     (when parent [parent-crumb-and-separator {:item parent}])]))
+    (if (or platform/mobile? (pane-views/narrower-than? 500))
+      [ancestors-menu {:items parents}]
+      [:<>
+       (if (and (= 1 (count more)) wide?)
+         [parent-crumb-and-separator {:item (first more)}]
+         [ancestors-menu {:items more}])
+       (when parent [parent-crumb-and-separator {:item parent}])])))
 
 ;; ---------------------------------------------------------------------------
 ;; Item icon
