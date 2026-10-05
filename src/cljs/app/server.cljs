@@ -140,7 +140,9 @@
                                       :type (some-> (get-in o [:data :object-type]) name)
                                       :text (apply str (texts (get-in o [:data :content])))
                                       :deleted (boolean (:deleted o))
-                                      :rendered (some? (get-in o [:data :gfx]))}))))
+                                      :rendered (some? (get-in o [:data :gfx]))
+                                      :attachment (some-> (get-in o [:data :attachment]) (update :state name) (update :attachment-id str) clj->js)
+                                      :rect (clj->js (get-in o [:data :rect]))}))))
              :tree (fn []
                      (clj->js (for [item (items/all-items @flow/app-db)
                                     :when (#{:folder :file :section} (:item-type item))]

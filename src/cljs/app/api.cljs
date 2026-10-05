@@ -10,6 +10,7 @@
     `POST /api/<action>` with `{\"params\": …}` and the session cookie; a 401
     goes to the login page."
   (:require [clojure.string :as str]
+            [local.browser-db :as browser-db]
             [uni.flow :as flow]))
 
 (defn logged-in? [db] (:logged-in? db))
@@ -142,10 +143,21 @@
 
 (def unavailable-message "This feature still depends on an unavailable online service.")
 
+(defn- local-asset-url [id] (str "/local/assets/" id))
+
 (defn- local-response
   "The body the local host returns for `action`, or ::unsupported."
-  [db action _params]
+  [db action params]
   (case action
+    ;; Uploads go to the browser's own store (the service worker, /local/assets).
+    "bucket.presign" (let [id (random-uuid)]
+                       {:url (local-asset-url id) :upload-url (local-asset-url id) :s3-key (str id)})
+    "attachment.initiate-upload" (let [id (:attachment-id params)]
+                                   {:parts (vec (for [i (range 1 (inc (:num-of-parts params)))]
+                                                  {:part-number i :url (str (local-asset-url id) ".part-" i)}))})
+    "attachment.presign-thumbnail-upload-url" {:upload-url (str (local-asset-url (:attachment-id params)) ".thumbnail")}
+    "attachment.presign-thumbnail-download-urls" {:urls (into {} (map (fn [id] [id (local-asset-url id)])) (:attachment-ids params))}
+    "attachment.download" {:url (local-asset-url (:attachment-id params))}
     "account.get-user" (:user db)
     "account.get-avatar" {:name "Local user" :first-name "Local user" :initials "L"}
     "workspace.list-members" [(:user db)]
@@ -165,6 +177,25 @@
       (do (js/console.warn unavailable-message action)
           (when on-failure (js/setTimeout #(on-failure {:status 501 :body {:message unavailable-message}}))))
       (when on-success (js/setTimeout #(on-success {:status 200 :body body}))))))
+
+(defn service!
+  "A promise of the body of service call `action`, answered by the server in
+  server mode and by the local host otherwise (rejects with {:status :body}).
+  Original: the host's service boundary ($W.Lv) called by the upload code."
+  [action params]
+  (cond
+    (and (server-mode?) (not (local-only-actions action)))
+    (call! action params)
+
+    ;; The local store merges an upload's parts when told it is complete.
+    (= "attachment.complete-upload" action)
+    (-> (browser-db/complete-upload (str (:attachment-id params)))
+        (.then (constantly {}))
+        (.catch (fn [e] (throw (ex-info "request failed" {:status 500 :body {:message (str "Local upload completion failed: " (.-message e))}})))))
+
+    :else
+    (js/Promise. (fn [resolve reject]
+                   (local-request @flow/app-db action params #(resolve (:body %)) reject)))))
 
 (defn request
   "Performs service call {:action :params}: calls (on-success {:status :body})

@@ -1,8 +1,9 @@
 // Service worker of the local app: network-first caching of the app's own
 // files so the library opens offline. Mirrors the reference host's sw.js
 // (built into dist/ by scripts/build-static.mjs).
-// TODO(port): /local/assets/ (uploaded images and files kept in IndexedDB),
-// when attachments are ported.
+// /local/assets/<id> answers the uploads the page keeps in its IndexedDB
+// (database boards-browser-v1, store "assets": see local.browser-db), so the
+// renderer's image cache and downloads can fetch them by URL.
 const CACHE = 'boards-next-static-v1';
 const CORE = [
   '/',
@@ -19,9 +20,30 @@ self.addEventListener('install', event => event.waitUntil((async () => {
 
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
+const assetBlob = id => new Promise((resolve, reject) => {
+  const open = indexedDB.open('boards-browser-v1', 1);
+  open.onupgradeneeded = () => { open.result.createObjectStore('state'); open.result.createObjectStore('assets'); };
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const db = open.result;
+    const request = db.transaction('assets').objectStore('assets').get(id);
+    request.onsuccess = () => { db.close(); resolve(request.result); };
+    request.onerror = () => { db.close(); reject(request.error); };
+  };
+});
+
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/local/assets/') && event.request.method === 'GET') {
+    event.respondWith((async () => {
+      try {
+        const blob = await assetBlob(decodeURIComponent(url.pathname.slice('/local/assets/'.length)));
+        return blob ? new Response(blob, {headers: {'Content-Type': blob.type}}) : new Response('Asset not found', {status: 404});
+      } catch (error) { return new Response(String(error), {status: 500}); }
+    })());
+    return;
+  }
   if (event.request.method !== 'GET' || url.pathname.startsWith('/local/') || url.pathname.startsWith('/api/') ||
       url.pathname.startsWith('/auth/') || url.pathname.startsWith('/invite/') || url.pathname === '/app-config') return;
   event.respondWith((async () => {

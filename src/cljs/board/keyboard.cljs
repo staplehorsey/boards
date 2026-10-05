@@ -244,12 +244,14 @@
 (defn- paste!
   "Pastes the clipboard (board objects, or text) on the board. Original: the
   paste window event (through common.clipboard.state/handle-paste).
-  TODO(port): images and other apps' content."
+  Pasted files (images) are added to the board.
+  TODO(port): other apps' content."
   [vk ^js e]
   (when-not (editable? js/document.activeElement)
     (.preventDefault e)
     (flow/dispatch :common.clipboard.state/handle-paste vk
-                   {:html (.getData (.-clipboardData e) "text/html") :text (.getData (.-clipboardData e) "text/plain")})
+                   {:html (.getData (.-clipboardData e) "text/html") :text (.getData (.-clipboardData e) "text/plain")
+                    :files (vec (array-seq (.-files (.-clipboardData e))))})
     true))
 
 (defn- clipboard-shortcuts
