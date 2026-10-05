@@ -4,6 +4,7 @@
   color, author and the duplicate/comment/more buttons.
   Original: options* (f7, main.js:489258) and the components around it."
   (:require [clojure.set :as set]
+            [board.connector.state]
             [board.contextbar.state]
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
@@ -618,11 +619,10 @@
     [button {:icon :line-elbow-20 :active? elbow? :tooltip "Elbow"
              :on-click #(update-objects! ids :undo/set-connector-type assoc-in [:data :connector-type] (if elbow? :straight :elbow))}]))
 
-;; TODO(port): adding a connector styled like this one ($0d).
 (defn- add-like-this-button
   "Original: coh."
-  [_id]
-  [button {:icon :copy-20 :tooltip "Add like this"}])
+  [id]
+  [button {:icon :copy-20 :tooltip "Add like this" :on-click #(flow/dispatch :board.connector.state/add-like-this id)}])
 
 ;; ---------------------------------------------------------------------------
 ;; Section controls

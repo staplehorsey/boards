@@ -12,6 +12,7 @@
             [board.guides.model :as guides]
             [board.hover.state :as hover]
             [board.input.state :as input]
+            [board.object.model.default-style :as style-model]
             [board.object.state.default-style :as default-style]
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
@@ -87,7 +88,9 @@
                     (= (get-in from [:object :data :parent-object-id]) (get-in to [:object :data :parent-object-id])))
                (cond-> (get-in from [:object :data :parent-object-id])
                  (assoc :parent-object-id (get-in from [:object :data :parent-object-id]))))]
-    (model/route (default-style/with-default-style db {:item-id id :parent-id file-id :item-type :object :data data})
+    (model/route (cond-> (default-style/with-default-style db {:item-id id :parent-id file-id :item-type :object :data data})
+                   ;; Add like this: the style of the connector it was picked on.
+                   (::like-this db) (style-model/apply-default-style (::like-this db)))
                  (:object from) (:object to)
                  (flow/sub db :theme.state/theme file-id))))
 
@@ -137,7 +140,7 @@
             c (-> (preview db vk nc)
                   (assoc :created (transit/now))
                   (assoc-in [:data :order] (vindex/key-at-end (or index (vindex/empty-index)))))
-            db (-> (dissoc db ::new-connector)
+            db (-> (dissoc db ::new-connector ::like-this)
                    (upd/update-object c))]
         (-> (selection/select-object db vk c)
             (undo/reg-checkpoint :operation :undo/add)
