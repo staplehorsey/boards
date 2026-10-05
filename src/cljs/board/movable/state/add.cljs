@@ -62,7 +62,8 @@
    :ellipse {:width 144 :height 144}})
 
 (defmethod new-object-data :shape [tool _]
-  ;; TODO(port): the rest of the per-shape defaults (v2f), the saved default style.
+  ;; The per-shape defaults (Tsf): sizes, a silver bracket, a triangle's text
+  ;; at its bottom; with-default-style applies the saved style.
   {:object-type :shape
    :shape-type (or (:shape-type tool) :rect)
    :content (shape-content (or (:shape-type tool) :rect))

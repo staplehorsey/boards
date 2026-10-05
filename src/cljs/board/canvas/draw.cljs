@@ -3,6 +3,7 @@
   hiccup (red.canvas.draw) with per-type tag functions. Original:
   board.canvas.draw (main.js:477600-477720, 279741-279801)."
   (:require [account.avatar.state]
+            [board.editor.canvas]
             [red.canvas.draw :as draw]
             [uni.flow :as flow]))
 
@@ -47,10 +48,10 @@
 (defmulti object-deps
   "Extra render inputs of an object (reactive)."
   (fn [_vk object & _] (object-type object)))
-(defmethod object-deps :default [_vk object & _]
+(defmethod object-deps :default [vk object & _]
   (when (supports-rtf? object)
-    ;; TODO(port): the hovered text block (cPf).
-    {:hover-id nil}))
+    ;; The text element the pointer is over draws hovered.
+    {:hover-id (flow/<sub :board.editor.canvas/object-hover-id vk (:item-id object))}))
 
 (defn- svg-icon
   "An <svg> referring to an icon from the icon library."
