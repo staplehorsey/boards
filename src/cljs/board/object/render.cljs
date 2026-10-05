@@ -88,15 +88,15 @@
 
 (defn- text-line
   "Original: the per-line hiccup of the text engine: the line's runs, each
-  marked run in groups with ids from its block's key."
+  marked run in groups with ids from its block's key (a list item's runs in
+  a group of their own)."
   [{:keys [runs idx tag]} x y line-top font-size fill]
   (let [block-key (first (str/split (str idx) #"/"))
-        lh (layout/line-height font-size)]
-    (into [:g]
-          (map (fn [run]
-                 (let [g (run-gfx run block-key (+ x (:x run)) y line-top lh font-size fill)]
-                   (if (#{:ul :ol :checklist} tag) [:g g] g))))
-          runs)))
+        lh (layout/line-height font-size)
+        runs-gfx (map #(run-gfx % block-key (+ x (:x %)) y line-top lh font-size fill) runs)]
+    (if (#{:ul :ol :checklist} tag)
+      [:g (into [:g] runs-gfx)]
+      (into [:g] runs-gfx))))
 
 (def ^:private list-tags #{:ul :ol :checklist})
 

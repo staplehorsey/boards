@@ -19,7 +19,7 @@
             [editor.core.state.input]
             [editor.core.state.hover]
             [editor.plugin.hooks]
-            [editor.selection.dom]
+            [editor.selection.dom :as selection-dom]
             [editor.spelling.state]
             [editor.core.views.input :as input]
             [editor.core.state.indent]
@@ -564,10 +564,24 @@
     (react/use-effect
      (fn []
        (let [update! #(let [c (dom-caret-rect (.-current interactive-ref) font-size)]
-                        (set-cursor! (fn [old] (if (= old c) old c))))]
+                        (set-cursor! (fn [old] (if (= old c) old c)))
+                        ;; The context bar's text controls act on the selection.
+                        (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
+                          (swap! selection-dom/current
+                                 (fn [cur] (if (and (= (:anchor cur) a) (= (:focus cur) f))
+                                             cur
+                                             (assoc cur :anchor a :focus f))))))]
+         (reset! selection-dom/current
+                 {:object-id (:item-id object)
+                  :edit! (fn [event]
+                           (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
+                             (apply flow/dispatch-sync (conj event a f))
+                             (when (map? (input/caret @flow/app-db))
+                               (caret-after! (.-current pending-caret)))))})
          (update!)
          (js/document.addEventListener "selectionchange" update!)
-         #(js/document.removeEventListener "selectionchange" update!)))
+         #(do (js/document.removeEventListener "selectionchange" update!)
+              (swap! selection-dom/current (fn [cur] (when-not (= (:object-id cur) (:item-id object)) cur))))))
      #js [(str (:item-id object)) font-size])
     ;; Native beforeinput: React's onBeforeInput carries no inputType.
     (react/use-effect

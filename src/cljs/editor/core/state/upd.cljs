@@ -53,3 +53,27 @@
     db))
 
 (flow/reg-event ::toggle-wrap-selection toggle-wrap-selection)
+
+(defn- selected-block-ids [o anchor focus]
+  (let [[start end] (input/ordered o anchor focus)]
+    (map first (segments o start end))))
+
+(defn selection-block-tag
+  "The tag all the selected blocks have (:p when mixed)."
+  [o anchor focus]
+  (let [tags (set (map #(get-in o [:data :content % :tag] :p) (selected-block-ids o anchor focus)))]
+    (if (= 1 (count tags)) (first tags) :p)))
+
+(defn set-block-tag-across-selection
+  "Makes the selected blocks `tag` blocks. Original: Vhd (Uhd)."
+  [db vk object-id tag anchor focus]
+  (if-let [o (input/object db vk object-id)]
+    (-> (input/save-object db vk (let [o (reduce (fn [o id] (assoc-in o [:data :content id :tag] tag))
+                                                 o (selected-block-ids o anchor focus))
+                                       tags (set (map #(:tag (val %) :p) (get-in o [:data :content])))]
+                                   ;; The tag all the blocks have.
+                                   (cond-> o (= 1 (count tags)) (assoc-in [:data :only-block-tag] (first tags)))))
+        (assoc ::input/caret {:anchor anchor :focus focus}))
+    db))
+
+(flow/reg-event ::set-block-tag-across-selection set-block-tag-across-selection)
