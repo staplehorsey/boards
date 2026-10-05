@@ -19,6 +19,7 @@
             [board.selection.views.multiselect :as multiselect]
             [board.pointer.state.busy]
             [board.state.access]
+            [clojure.string :as str]
             [geom.rect :as rect]
             [items.state.access]
             [uni.flow :as flow]))
@@ -166,10 +167,27 @@
 (defmulti hitbox-mouse-up
   "A release on a hitbox, by its element's tag. Original:
   board.editor.canvas/on-mouse-up (gPf).
-  TODO(port): links (:a) and references (:ref), which the text renderer
-  doesn't make hitboxes for yet."
+  TODO(port): references (:ref), which the text renderer doesn't make
+  hitboxes for yet."
   (fn [hitbox _vk _object _e _pos] (get-in hitbox [:element :tag])))
 (defmethod hitbox-mouse-up :default [_ vk object e pos] (default-mouse-up vk object e pos))
+
+(defn- open-url!
+  "Original: Lr."
+  [url]
+  (try (js/window.open url "_blank" "noopener,noreferrer")
+       (catch :default e (js/console.warn "Cannot open URL" url e))))
+
+(defmethod hitbox-mouse-up :a [hitbox _vk _object ^js e _pos]
+  ;; A release on a link opens it (not on a right click), instead of
+  ;; editing the text. Original: the :a gPf with HPf and Lr.
+  ;; TODO(port): links into the app itself navigate in place (zeb).
+  (let [href (get-in hitbox [:element :href])]
+    (when (and (string? href) (not (str/blank? href)))
+      (.preventDefault e)
+      (.stopPropagation e)
+      (when-not (= 2 (.-button e))
+        (open-url! href)))))
 
 (defn toggle-checklist-item
   "Checks (or unchecks) checklist block `block-id` and the checklist blocks
