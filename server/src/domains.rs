@@ -239,9 +239,16 @@ pub async fn app_config(State(st): State<AppState>, headers: axum::http::HeaderM
         Some(o) => format!("/auth/login?org={o}"),
         None => "/auth/login".to_string(),
     };
+    let builtin = st.config.auth == crate::config::AuthMode::Builtin;
     axum::Json(json!({
         "workspace-id": workspace,
-        "login-url": if st.config.zitadel.is_some() { Some(login) } else { None },
+        "login-url": if builtin { None } else { Some(login) },
         "billing": st.config.billing,
+        // How people sign in here: "builtin" (the app's own forms) or
+        // "zitadel" (redirect to login-url).
+        "auth": st.config.auth.as_str(),
+        "setup-needed": crate::accounts::setup_needed(&st).await,
+        "sign-in": crate::sso::methods(&st, workspace).await,
+        "email": crate::mail::enabled(&st),
     }))
 }

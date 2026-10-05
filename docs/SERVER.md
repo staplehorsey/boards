@@ -86,6 +86,74 @@ item's data, as the original stores it) widens access to a team, a user or
 "anyone with the link" (viewer, commenter or editor). Every API action and
 every sync frame is checked against the resolved access.
 
+## Auth: built-in accounts (Personal and Team)
+
+`AUTH=builtin` (the default when `ZITADEL_ISSUER` isn't set): the server
+keeps accounts itself, with argon2-hashed passwords and optional two-factor
+sign-in (TOTP). No identity provider to run.
+
+The client reads `GET /app-config` first:
+
+```json
+{"auth": "builtin", "setup-needed": false, "email": false, "billing": false,
+ "login-url": null, "workspace-id": null,
+ "sign-in": {"password": true,
+             "sso": [{"provider-id": "…", "kind": "google", "name": "Google", "url": "/auth/sso/…"}]}}
+```
+
+- `auth` is `builtin` (show the app's own forms) or `zitadel` (send people to
+  `login-url`). `email` says whether the server can send email (`SMTP_URL`),
+  so "Forgot password?" makes sense.
+- **First run:** while `setup-needed` is true, show "create the owner
+  account" and `POST /auth/setup {email, name, password, workspace-name?}`.
+  It creates the owner and their workspace and signs them in. It's refused
+  once any account exists.
+- **Sign in:** `POST /auth/password {email, password, code?}`. Errors (JSON
+  `{error, message}`): `invalid-credentials` (401), `totp-required` (401:
+  ask for the 6-digit code and send it again as `code`), `invalid-totp`
+  (401), `locked` (429: five wrong passwords in a row lock the account for 15
+  minutes), `rate-limited` (429: 30 attempts per 10 minutes per address),
+  `password-disabled` (403: the workspace uses SSO only). Passwords need 8+
+  characters (`weak-password`, 400).
+- Every successful sign-in (setup, password, signup, reset) answers
+  `{user-id, needs-2fa-setup, workspace-id?}` and sets the `boards_session`
+  cookie. With `needs-2fa-setup` (a workspace requires 2FA), every call but
+  `account.get-user`, `account.setup-totp`, `account.enable-totp` and
+  `/auth/logout` answers 403 `totp-setup-required` until it's set up.
+- **Invitations:** `GET /invite/{token}` without a session redirects to
+  `/?invite={token}`. The client calls `POST /auth/invitation {token}` →
+  `{workspace-id, workspace-name, email, role, account-exists, auth}` and
+  shows a sign-up form (or, with `account-exists`, a sign-in form; after
+  signing in, open `/invite/{token}` again to join). `POST /auth/signup
+  {token, name, password}` creates the account (with the invited email) and
+  joins the workspace.
+- `GET /auth/login?next=` redirects to `/?sign-in=1&next=…` (the app's
+  sign-in form); after signing in, go to `next`.
+- **Password reset** (there may be no email): an admin calls
+  `workspace.reset-member-password {workspace-id, user-id, email?}` →
+  `{reset-url, emailed, expires-hours}` and passes the one-time link on (it's
+  also emailed when `SMTP_URL` is set, unless `email: false`). `GET
+  /reset/{token}` redirects to `/?reset={token}`, where the client asks for
+  a new password and calls `POST /auth/reset {token, password}` (signs in;
+  other sessions end). Admins can reset members below their role who aren't
+  in other workspaces. `workspace.reset-member-2fa {workspace-id, user-id}`
+  turns off a member's 2FA (lost phone).
+- **Forgot password** (with `SMTP_URL`): `POST /auth/forgot {email}` →
+  `{emailed}`; emails a one-hour reset link if the account exists. Without
+  email it answers `{emailed: false, message}`.
+- **Your account:** `account.change-password {current-password,
+  new-password}`; `account.setup-totp` → `{secret, otpauth-url}` (show the
+  URL as a QR code); `account.enable-totp {code}`; `account.disable-totp
+  {code}`. `account.get-user` also answers `has-password`, `totp-enabled`,
+  `platform-admin` and `auth`.
+- **Email** (optional): `SMTP_URL` (`smtps://user:pass@smtp.example.com`,
+  or `smtp://host:587?tls=required`) and `SMTP_FROM`. Invitations
+  (`workspace.invite` answers `emailed`) and reset links go out by email;
+  without it the app shows the links to copy.
+
+In Zitadel mode (`ZITADEL_ISSUER` set, or `AUTH=zitadel`) none of the
+`/auth/*` password routes apply: login is Zitadel's, as below.
+
 ## Auth (Zitadel)
 
 - **Login:** OIDC authorization code with PKCE. The server is the

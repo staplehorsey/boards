@@ -14,6 +14,33 @@ pub struct Config {
     pub stripe: Option<Stripe>,
     /// Development only: trust an `x-dev-user` header instead of a session.
     pub dev_auth: bool,
+    /// How people sign in: built-in accounts, or Zitadel.
+    pub auth: AuthMode,
+    /// `SMTP_URL` (e.g. `smtps://user:pass@smtp.example.com`), to email
+    /// invitations and password resets.
+    pub smtp_url: Option<String>,
+    /// `SMTP_FROM`: the sender of those emails.
+    pub smtp_from: String,
+    /// `PLATFORM_ADMINS`: emails of the people who run this deployment
+    /// (Platform edition): they see and manage every workspace.
+    pub platform_admins: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthMode {
+    /// Accounts with passwords kept by this server (Personal and Team).
+    Builtin,
+    /// Zitadel (Platform, or Team with its identity provider).
+    Zitadel,
+}
+
+impl AuthMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AuthMode::Builtin => "builtin",
+            AuthMode::Zitadel => "zitadel",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +85,14 @@ impl Config {
             price_solo: var("STRIPE_PRICE_SOLO"),
             price_teams: var("STRIPE_PRICE_TEAMS"),
         });
+        let auth = match var("AUTH").as_deref() {
+            Some("builtin") => AuthMode::Builtin,
+            Some("zitadel") if zitadel.is_some() => AuthMode::Zitadel,
+            Some("zitadel") => anyhow::bail!("AUTH=zitadel needs ZITADEL_ISSUER"),
+            Some(other) => anyhow::bail!("AUTH is builtin or zitadel, not {other}"),
+            None if zitadel.is_some() => AuthMode::Zitadel,
+            None => AuthMode::Builtin,
+        };
         Ok(Config {
             bind: var("BIND").unwrap_or_else(|| "0.0.0.0:8080".into()),
             public_url: var("PUBLIC_URL").unwrap_or_else(|| "http://localhost:8080".into()),
@@ -67,6 +102,12 @@ impl Config {
             zitadel,
             stripe,
             dev_auth: var("DEV_AUTH").as_deref() == Some("1"),
+            auth,
+            smtp_url: var("SMTP_URL"),
+            smtp_from: var("SMTP_FROM").unwrap_or_else(|| "Boards <boards@localhost>".into()),
+            platform_admins: var("PLATFORM_ADMINS")
+                .map(|v| v.split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).collect())
+                .unwrap_or_default(),
         })
     }
 }

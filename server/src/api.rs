@@ -46,7 +46,11 @@ pub async fn call(
         "account.get-user" => {
             let (email, name): (String, String) =
                 sqlx::query_as("SELECT email, name FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
-            json!({ "user-id": me, "email": email, "name": name, "workspaces": ws::list_for_user(db, me).await? })
+            let mut out = json!({ "user-id": me, "email": email, "name": name, "workspaces": ws::list_for_user(db, me).await? });
+            if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
+                o.extend(extra);
+            }
+            out
         }
         "account.update-profile" => {
             let name: String = param(&p, "name")?;
@@ -107,7 +111,21 @@ pub async fn call(
             let email: String = param(&p, "email")?;
             let role = Role::parse(&opt_param::<String>(&p, "role")?.unwrap_or_else(|| "member".into()))?;
             let token = ws::invite(db, w, me, &email, role).await?;
-            json!({ "invite-url": format!("{}/invite/{}", st.config.public_url, token) })
+            let url = format!("{}/invite/{}", st.config.public_url, token);
+            // With email set up, the invitation is also emailed.
+            let emailed = crate::mail::enabled(&st) && {
+                let (inviter, wname): (String, String) = sqlx::query_as(
+                    "SELECT u.name, w.name FROM users u, workspaces w WHERE u.user_id = $1 AND w.workspace_id = $2",
+                )
+                .bind(me)
+                .bind(w)
+                .fetch_one(db)
+                .await?;
+                crate::mail::send(&st, email.trim(), &format!("{inviter} invited you to {wname} on Boards"), &format!(
+                    "{inviter} invited you to the {wname} workspace on Boards.\n\nJoin here:\n{url}\n\nThe link works for 14 days."
+                )).await
+            };
+            json!({ "invite-url": url, "emailed": emailed })
         }
         "workspace.get-pending-invitations" => {
             let w: Uuid = param(&p, "workspace-id")?;
@@ -194,6 +212,8 @@ pub async fn call(
         a @ ("account.create-api-token" | "account.list-api-tokens" | "account.revoke-api-token") => {
             crate::mcp::token_call(&st, &user, a, &p).await?
         }
+
+        a if crate::accounts::handles(a) => crate::accounts::call(&st, &user, a, &p).await?,
 
         "assets.presign" | "imager.presign-object-request" => crate::assets::presign(&st, &user, &p).await?,
 
