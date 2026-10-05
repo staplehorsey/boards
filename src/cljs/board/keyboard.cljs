@@ -14,6 +14,7 @@
             [board.text.state]
             [board.group.state.upd]
             [board.grid.state]
+            [board.image.state]
             [board.input.state]
             [board.object.state.lock]
             [board.object.model :as object-model]
@@ -93,7 +94,7 @@
     true))
 
 ;; TODO(port): shortcuts whose handlers aren't ported yet: shift-/ (shortcut
-;; help), i (import image), defmod-alt-m (comment),
+;; help), defmod-alt-m (comment),
 ;; defmod-p (print), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
 ;; shortcuts' defmod-shift-c (copy as image, BGg) and the iPad
@@ -330,6 +331,8 @@
      :handler [:board.toolbar.mode.state/switch-mode :flowchart {:shortcut "q"}]}
     {:shortcut "c" :title "Select connector tool" :when :kb-pred/readwrite
      :handler [:board.connector.state/select-connector-tool :shortcut "c"]}
+    {:shortcut "i" :title "Import image" :when :kb-pred/readwrite
+     :handler (fn [{:keys [viewport-key]} _] (board.image.state/pick-image! viewport-key))}
     {:shortcut "t" :title "Select text tool" :when :kb-pred/readwrite
      :handler [:board.text.object.state/select-text-tool :shortcut "t"]}
     {:shortcut "n" :title "Select sticky note tool" :when :kb-pred/readwrite

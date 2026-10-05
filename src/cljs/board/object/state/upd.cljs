@@ -27,9 +27,10 @@
 
 (defn update-object
   "Saves `object`. Original: TJ.
-  TODO(port): per-type re-render (the render engine, BMc), the spatial index,
-  syncing the parent (sync-parent, hHc), broadcasting, skip-render and
-  ignore-dep options."
+  Callers render the object before saving it (the original's engine BMc
+  re-renders by type here) and sync parents themselves (hHc).
+  TODO(port): the spatial index (queries scan the board), broadcasting,
+  skip-render and ignore-dep options."
   [db {:keys [parent-id item-id] :as object} & _]
   (let [before (get-in db (items/item-path parent-id item-id))]
     (-> db

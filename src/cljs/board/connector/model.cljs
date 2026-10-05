@@ -15,7 +15,8 @@
             [board.object.render :as render]
             [board.text.layout :as layout]
             [geom.paper :as paper]
-            [theme.model.token :as token]))
+            [theme.model.token :as token]
+            [uni.flow :as flow]))
 
 (def ^:private corner-radius 15)
 (def ^:private stroke-width 4)
@@ -304,25 +305,53 @@
           (= 1 (count kept)) (let [[a b] (first kept)] (.slice path a b))
           :else (apply unipath/Unipath.compound (map (fn [[a b]] (.slice path a b)) kept)))))
 
+(defn- sibling-label-rects
+  "The rects (with the label's padding) of the labels of the other connectors
+  attached to the objects `connector` is attached to. They come from the
+  board as it is saved. Original: K$c with P6b."
+  [connector]
+  (let [{:keys [from-id to-id]} (:data connector)
+        {:keys [left top right bottom]} label-padding]
+    (when (or from-id to-id)
+      (vec (for [[id o] (get-in @flow/app-db [:items (:parent-id connector) :woc :items])
+                 :let [{:keys [text-rect] :as data} (:data o)]
+                 :when (and (not= id (:item-id connector)) (not (:deleted o))
+                            (= :connector (:object-type data)) text-rect
+                            (or (and from-id (or (= from-id (:from-id data)) (= from-id (:to-id data))))
+                                (and to-id (or (= to-id (:from-id data)) (= to-id (:to-id data))))))]
+             {:x (- (:x text-rect) left) :y (- (:y text-rect) top)
+              :width (+ (:width text-rect) left right) :height (+ (:height text-rect) top bottom)})))))
+
+(defn- cut-around
+  "`path` without the parts inside any of `rects`."
+  [^js path rects]
+  (reduce (fn [^js p rect]
+            (let [parts (mapcat #(let [^js c (without-rect % rect)] (.subpaths c)) (.subpaths p))]
+              (cond (empty? parts) p
+                    (= 1 (count parts)) (first parts)
+                    :else (apply unipath/Unipath.compound parts))))
+          path rects))
+
 (defn- label
   "The label of `connector` along `path` (the trimmed, continuous path):
   its rect around the text anchor, the path with the line cut around it,
   and its text gfx; nil without text. When the cut leaves only stubs, the
   label goes beside the path, which stays whole.
-  TODO(port): sibling connectors' labels (K$c): the line is also cut around the
-  labels of the other connectors at its two objects. Blocked on route/reroute
-  not being handed the board's connectors (only a lookup by id)."
+  The line is also cut around the labels of the other connectors at its two
+  objects (K$c, see `sibling-label-rects`)."
   [connector ^js path theme]
-  (when (render/has-text? connector)
+  (when (or (render/has-text? connector) (get-in connector [:data :label-placeholder?]))
     (let [{ax :x ay :y} (get-in connector [:data :text-anchor])
+          text? (render/has-text? connector)
           color (get-in connector [:data :style :color] :silver)
           ;; A text color of its own, picked in the label's context bar. Original: vL.
           text-color (get-in connector [:data :style :text-color] :default)
           [text-token text-key] (if (= :default text-color) [:text color] [:text-col text-color])
-          laid (render/lay-out connector label-font-size nil)
+          laid (when text? (render/lay-out connector label-font-size nil))
           lines (mapcat :lines laid)
-          w (layout/text-width lines)
-          h (* (layout/line-height label-font-size) (count lines))
+          ;; An empty label being edited keeps room for its "Add text" hint.
+          w (if text? (layout/text-width lines) (layout/measure "Add text" label-font-size))
+          h (* (layout/line-height label-font-size) (if text? (count lines) 1))
           r {:x (- ax (/ w 2)) :y (- ay (/ h 2)) :width w :height h}
           {:keys [left top right bottom]} (label-padding-for connector)
           split (without-rect path {:x (- (:x r) left) :y (- (:y r) top)
@@ -338,9 +367,10 @@
                      [r split])]
       {:text-rect r
        :path path
-       :content (render/text-gfx laid (:y r) label-font-size
-                                 (fn [line] (+ (:x r) (/ (- w (:width line)) 2)))
-                                 [(token/token-str text-token text-key) (token/token->csscol text-token text-key theme :light)])})))
+       :content (when text?
+                  (render/text-gfx laid (:y r) label-font-size
+                                   (fn [line] (+ (:x r) (/ (- w (:width line)) 2)))
+                                   [(token/token-str text-token text-key) (token/token->csscol text-token text-key theme :light)]))})))
 
 ;; ---------------------------------------------------------------------------
 ;; Trimming at the attached objects. Original: SAd and its helpers.
@@ -467,7 +497,7 @@
         col (token/token->csscol :bg color theme :light)
         anchored (assoc-in connector [:data :text-anchor] (text-anchor connector trimmed))
         lab (label anchored trimmed theme)
-        drawn (or (:path lab) trimmed)]
+        drawn (cut-around (or (:path lab) trimmed) (sibling-label-rects connector))]
     (update anchored :data #(-> (merge % {:baseline-path (up->paper base)
                                           :untrimmed-path (up->paper base)
                                           :path (up->paper drawn)
@@ -526,7 +556,7 @@
                                    (if (fill? connector) 40 corner-radius))
         anchored (assoc-in connector [:data :text-anchor] (text-anchor connector trimmed))
         lab (label anchored trimmed theme)
-        ^js drawn (or (:path lab) trimmed)]
+        ^js drawn (cut-around (or (:path lab) trimmed) (sibling-label-rects connector))]
     (update anchored :data merge
             {:baseline-path (pts base)
              :untrimmed-path (up->paper (.roundCorners ^js base-up corner-radius))

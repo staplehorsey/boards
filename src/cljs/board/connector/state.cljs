@@ -1,6 +1,7 @@
 (ns board.connector.state
   "The connector tool. Original: COg and the :connector pri-tool (main.js:455964-456000)."
-  (:require [board.connector.model :as model]
+  (:require [board.connector.state.label]
+            [board.connector.model :as model]
             [board.connector.state.add :as add]
             [board.object.model.default-style :as style-model]
             [board.object.state.del :as del]
