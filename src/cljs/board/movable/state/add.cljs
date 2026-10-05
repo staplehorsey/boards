@@ -76,6 +76,16 @@
    :hitboxes nil
    :ref-item-deps nil})
 
+(defmethod new-object-data :w-divider [_ _]
+  ;; A line from the rect's top left (from-rel) to its other corner (to-rel).
+  {:object-type :w-divider
+   :style {:deco :outline :color :silver}
+   :rect {:width 240 :height 0}
+   :from-rel {:rx 0 :ry 0}
+   :to-rel {:rx 1 :ry 1}
+   :visible? false
+   :v 91})
+
 (defmethod new-object-data :text [_ _]
   {:object-type :text
    :autosize true

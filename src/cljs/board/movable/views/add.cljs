@@ -155,7 +155,7 @@
         (.stopPropagation e)
         nil))))
 
-(doseq [t [:simple-note :shape :text :frame :mindmap]]
+(doseq [t [:simple-note :shape :text :frame :mindmap :w-divider]]
   (defmethod tool-views/tool-mouse-move t [db _ vk info] (update-placeholder-pos db vk info))
   (defmethod tool-views/tool-mouse-leave t [db _ _ _] (preadd-leave-canvas db))
   (defmethod tool-views/tool-mouse-down t [_ vk e] (start-placement! vk e)))

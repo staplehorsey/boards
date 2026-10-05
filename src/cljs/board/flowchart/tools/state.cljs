@@ -48,6 +48,12 @@
   (assoc (get tool-info shape-type) :key k :type :shape :shape-type shape-type :cursor add/crosshair-cursor
          :no-object-select? true))
 
+;; Lines are wireframe dividers: their tool places one (the shape type's
+;; :sec-tool).
+(defmethod tool/pri-tool :w-divider-add [k]
+  {:key k :type :w-divider :icon :divider-solid-20 :tooltip "Line" :cursor add/crosshair-cursor
+   :no-object-select? true})
+
 ;; TODO(port): the angle a rotatable shape's tool was turned to (C2f reads it
 ;; for rotatable shapes); tools aren't turned yet.
 (flow/reg-sub ::shape-angle (fn [_db _shape-type] 0))
@@ -56,5 +62,8 @@
 ;; local app sends usage events nowhere.
 (flow/reg-event ::select-shape-tool
                 (fn [db shape-type & {:as opts}]
-                  (let [db (cond-> db shape-type (assoc ::selected-shape-type shape-type))]
-                    (add/select-placement-tool db [:shape (flow/sub db ::selected-shape-type)] opts))))
+                  (if-let [sec-tool (#{:w-divider-add} (get-in tool-info [shape-type :sec-tool]))]
+                    ;; A special shape is an object of its own, placed by its own tool.
+                    (add/select-placement-tool db sec-tool opts)
+                    (let [db (cond-> db shape-type (assoc ::selected-shape-type shape-type))]
+                      (add/select-placement-tool db [:shape (flow/sub db ::selected-shape-type)] opts)))))

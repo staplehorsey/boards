@@ -347,8 +347,8 @@
     ;; Original: uTg.
     (concat (zoom-shortcuts) (clipboard-shortcuts)))})
 
-;; TODO(port): l divider, e table and a annotation are objects of their own
-;; (their sec-tools in v2f), and x the icon picker.
+;; TODO(port): e table and a annotation are objects of their own (their
+;; sec-tools in v2f), and x the icon picker.
 (defmethod keyboard/mode-shortcuts :kb-mode/flowchart-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
@@ -372,6 +372,8 @@
      :handler [:board.flowchart.tools.state/select-shape-tool :hexagon :visible? true :shortcut "f"]}
     {:shortcut "y" :title "New cylinder"
      :handler [:board.flowchart.tools.state/select-shape-tool :cylinder :visible? true :shortcut "y"]}
+    {:shortcut "l" :title "New divider"
+     :handler [:board.flowchart.tools.state/select-shape-tool :divider :visible? true :shortcut "l"]}
     {:shortcut "j" :title "New cloud"
      :handler [:board.flowchart.tools.state/select-shape-tool :cloud :visible? true :shortcut "j"]}
     {:shortcut "v" :title "New star"
