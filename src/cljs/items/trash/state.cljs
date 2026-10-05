@@ -6,7 +6,14 @@
 (flow/reg-sub ::trash-id :trash-id [:workspace.state.get/active-workspace])
 (flow/reg-sub ::trash identity [:items.state/item [::trash-id]])
 
-;; TODO(port): the original also checks ancestors (removed parent folders).
+(defn- removed? [item] (boolean (or (:deleted item) (get-in item [:data :removed]))))
+
 (flow/reg-sub ::item-or-parent-removed?
-              (fn [item _] (boolean (or (:deleted item) (get-in item [:data :removed]))))
-              (fn [item-id] [:items.state/item item-id]))
+              ;; Original: uG over the item's hierarchy (Agc), so an item in a
+              ;; removed folder counts as removed.
+              (fn [db item-id]
+                (->> (iterate #(some->> (:parent-id %) (flow/sub db :items.state/item)) (flow/sub db :items.state/item item-id))
+                     (take-while some?)
+                     (take 100)
+                     (some removed?)
+                     boolean)))
