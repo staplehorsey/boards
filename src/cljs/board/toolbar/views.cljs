@@ -436,7 +436,7 @@
 ;; Cloud and star outlines aren't ported (their points are random in the
 ;; original); their icons, and the bracket's (centred, jUe's :icon?), are the
 ;; original's drawings.
-;; TODO(port): render them (the :cloud and :star render-shape methods).
+;; (The board draws them from random spikes, so the toolbar keeps these fixed copies; there is nothing faithful to render.)
 (def ^:private fixed-icon-paths-24
   "The same at 24px (the bar's shape picker)."
   {:left-brace "M14,4c-1.1,0 -2,0.9 -2,2c0,1.1 0,2.9 0,4c0,1.1 -0.9,2 -2,2c-1.1,0 0,0 0,0c0,0 -1.1,0 0,0c1.1,0 2,0.9 2,2c0,1.1 0,2.9 0,4c0,1.1 0.9,2 2,2"
@@ -951,7 +951,7 @@
 
 (defn- icon-tool-picker
   "Original: Pki.
-  TODO(port): picking an icon (:board.icon.state/select-icon) from the grid."
+  TODO(port): picking an icon (:board.icon.state/select-icon): the grid is empty without the icon index (see icon.views), so there is nothing to pick."
   [{:keys [appearance instance-id]}]
   [:<>
    [unselect-tool-row {}]
