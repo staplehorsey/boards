@@ -211,27 +211,40 @@
                    (<= (+ (.-y b) (.-height b)) (+ (:y r) (:height r))))
               (pos? (.-length (.getIntersections u (unipath/Unipath.rectangle (clj->js (select-keys r [:x :y :width :height])))))))))))
 
-(defn- objects-in-rect
-  "The objects the drag rect selects: those it touches (an object with
-  children only when wholly inside), within the entered group; a group only
-  when it touches one of the group's children, and then not those children;
-  not the children of a selected frame, group, mind map or stack; nothing
-  locked. Original: HOf's chain BK, f0c, h0c, i0c, j0c, l0c, e0c.
-  TODO(port): the lasso's path (g0c with :path)."
-  [db {:keys [file-id] :as vk} r]
+(defn- path-touches?
+  "Whether unipath `u` meets the lasso `path`: they cross, or (for a closed
+  path) a subpath of `u` starts inside it. Original: qrb."
+  [^js u ^js path]
+  (boolean
+   (or (pos? (.-length (.getIntersections u path)))
+       (and (.-closed path)
+            (some (fn [^js sub] (when-let [^js s (.-firstSegment sub)] (.contains path (.-point s))))
+                  (.subpaths u))))))
+
+(defn- objects-in-shape
+  "The objects a drag rect `r` selects, or the lasso `path` whose bounds are
+  `r`: those it touches (an object with children only when wholly inside),
+  within the entered group; a group only when it touches one of the group's
+  children, and then not those children; not the children of a selected
+  frame, group, mind map or stack; nothing locked. Original: HOf's chain BK,
+  f0c, h0c, i0c, j0c, l0c, e0c, and for a path WPg's CHc (qrb) and g0c."
+  [db {:keys [file-id] :as vk} r path]
   (let [items (get-in db [:items file-id :woc :items])
         objects (get-in db [::transient/objects file-id])
         parent-of #(get-in % [:data :parent-object-id])
         ancestors (fn [o] (->> (iterate #(get items (parent-of %)) o) rest (take-while some?)))
         has-children (set (keep #(when-not (:deleted %) (parent-of %)) (vals items)))
+        rect-path (fn [rc] (unipath/Unipath.rectangle (clj->js (select-keys rc [:x :y :width :height]))))
         touched (for [[_ o] objects
                       :let [or (get-in o [:data :rect])]
                       :when (and (= :object (:item-type o)) (not (:deleted o)) (rect/rect? or)
                                  (rect/intersects? or r)
-                                 (touches? o r)
+                                 (if path
+                                   (when-let [u (outline o)] (path-touches? u path))
+                                   (touches? o r))
                                  ;; Only where it shows (g0c).
                                  (if-let [c (group/object-clip-rect items o)]
-                                   (rect/intersects? c r)
+                                   (if path (path-touches? (rect-path c) path) (rect/intersects? c r))
                                    true))]
                   o)
         g (group-object/active-group-id db vk)
@@ -249,6 +262,22 @@
         touched (remove #(some (comp holders :item-id) (ancestors %)) touched)]
     (map :item-id (remove #(get-in % [:data :locked]) touched))))
 
+(defn objects-in-path
+  "The objects the closed lasso `path` (a unipath) selects, with those
+  `pred` accepts. Original: board.object.state.bounds/objects-in-path with
+  WPg's chain."
+  [db vk ^js path & {:keys [pred]}]
+  (let [b (.-bounds path)
+        r {:x (.-x b) :y (.-y b) :width (.-width b) :height (.-height b)}
+        objects (get-in db [::transient/objects (:file-id vk)])
+        ids (objects-in-shape db vk r path)]
+    (cond->> ids pred (filter #(pred (get objects %))))))
+
+(defn select-objects-in-path
+  "Selects what lasso `path` encloses. Original: select-objects-in-path (WPg)."
+  [db vk path & {:keys [pred]}]
+  (set-selected-object-ids db vk (set (objects-in-path db vk path :pred pred))))
+
 (defn set-selection-rect
   "Original: HOf."
   [db vk r & {:keys [xor?]}]
@@ -257,7 +286,7 @@
         db (if (and xor? (nil? (flow/sub db ::multiselect-ids-before vk)))
              (update-root db vk assoc :multiselect-object-ids-before (selected-object-ids db vk))
              db)
-        ids (set (objects-in-rect db vk r))]
+        ids (set (objects-in-shape db vk r nil))]
     (if xor?
       (let [before (or (flow/sub db ::multiselect-ids-before vk) #{})]
         (set-selected-object-ids db vk (into (reduce disj before ids) (remove before ids))))
