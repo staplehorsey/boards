@@ -189,13 +189,35 @@
 (hooks/add-hook :board.object.state.del/on-object-deleted ::on-object-deleted
                 (fn [db object & _] (unselect-ids-in-all-viewports db (:parent-id object) [(:item-id object)])))
 
+(defmulti auto-delete-children?
+  "Whether an object's children go when it does. Original:
+  board.group.model/auto-delete-children? (J0c)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod auto-delete-children? :default [_] false)
+(doseq [t [:group :mindmap :stack]] (defmethod auto-delete-children? t [_] true))
+
+(defn- with-nested
+  "`ids` and the objects nested in them, down to (and including) children
+  that go with their parent. Original: K0c (Cxb)."
+  [db board-id ids]
+  (let [items (get-in db [:items board-id :woc :items])
+        children (group-by #(get-in % [:data :parent-object-id]) (remove :deleted (vals items)))]
+    (loop [todo (vec ids) out #{}]
+      (if-let [id (peek todo)]
+        (if (contains? out id)
+          (recur (pop todo) out)
+          (let [{auto true others false} (group-by (comp boolean auto-delete-children?) (children id))]
+            (recur (into (pop todo) (map :item-id others)) (into (conj out id) (map :item-id auto)))))
+        out))))
+
 (defn delete-selected-objects
-  "Original: vGg.
-  TODO(port): K0c (what stays selected, e.g. a table after deleting cells)."
+  "Deletes the selected objects. What they hold is selected first, so the
+  children that outlive them (moving up to the parent) stay selected.
+  Original: vGg."
   [db vk & {:keys [cascade-delete-children?]}]
   (let [ids (selected-object-ids db vk)
         objects (keep #(get-in db [:items (:file-id vk) :woc :items %]) ids)]
-    (-> (set-selected-object-ids db vk #{})
+    (-> (set-selected-object-ids db vk (if (seq ids) (with-nested db (:file-id vk) ids) #{}))
         (del/delete-objects objects :cascade-delete-children? cascade-delete-children?))))
 
 (flow/reg-event ::delete-selected-objects delete-selected-objects)

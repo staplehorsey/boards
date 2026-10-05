@@ -69,8 +69,9 @@
             db (if cascade-delete-children?
                  db
                  (reduce (fn [db id]
-                           (upd/update-object-f db id assoc-in [:data :parent-object-id]
-                                                (get-in object [:data :parent-object-id])))
+                           (if-let [p (get-in object [:data :parent-object-id])]
+                             (upd/update-object-f db id assoc-in [:data :parent-object-id] p)
+                             (upd/update-object-f db id update :data dissoc :parent-object-id)))
                          db (children-ids db parent-id item-id)))]
         (hooks/apply-hooks db ::on-object-deleted deleted :local? true)))))
 
