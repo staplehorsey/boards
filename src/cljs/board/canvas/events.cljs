@@ -163,6 +163,34 @@
     (flow/debounce-dispatch! 50 :board.editor.state/update-content-via-editor
                              (:item-id object) toggle-checklist-item (get-in hitbox [:element :block-id]))))
 
+(defmulti hitbox-mouse-enter
+  "The pointer entering a hitbox; returns db. Original:
+  board.editor.canvas/on-mouse-enter (S1m)."
+  (fn [_db hitbox _vk _object _pos] (get-in hitbox [:element :tag])))
+(defmethod hitbox-mouse-enter :default [db _ _ _ _] db)
+
+(defmulti hitbox-mouse-leave
+  "The pointer leaving a hitbox; returns db. Original:
+  board.editor.canvas/on-mouse-leave (T1m)."
+  (fn [_db hitbox _vk _object _pos] (get-in hitbox [:element :tag])))
+(defmethod hitbox-mouse-leave :default [db _ _ _ _] db)
+
+(defmulti on-mouse-move
+  "(on-mouse-move db vk object board-pos) -> db, for the object under the
+  pointer. Original: board.canvas.events/on-mouse-move (ieh)."
+  (fn [_db _vk object _pos] (object-type object)))
+
+(defmethod on-mouse-move :default [db vk object pos]
+  ;; Remembers the hitbox under the pointer (the mouse-enter context),
+  ;; telling the hitboxes it leaves and enters.
+  (let [hitbox (when-not (flow/sub db :board.pointer.state.busy/pointer-busy?) (hitbox-at object pos))
+        context (flow/sub db ::canvas/mouse-enter-context vk)]
+    (if (= hitbox (:hitbox context))
+      db
+      (cond-> (canvas/save-mouse-enter-context db vk (when hitbox {:item-id (:item-id object) :hitbox hitbox :pos pos}))
+        context (hitbox-mouse-leave (:hitbox context) vk object pos)
+        hitbox (hitbox-mouse-enter hitbox vk object pos)))))
+
 (defn rtf-mouse-down
   "A press on an object with text: its hitbox's handler, if any. Original: fPf."
   [vk object e pos]

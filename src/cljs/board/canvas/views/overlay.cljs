@@ -41,13 +41,16 @@
    :defmod? (or (.-metaKey e) (.-ctrlKey e)) :buttons (.-buttons e)})
 
 (defn on-mouse-move'
-  "Original: jeh.
-  TODO(port): the mouse-enter context (save-mouse-enter-context, ieh); hover
-  outlines read the pointer position instead."
+  "The object under the pointer gets the move first (its hitboxes), then
+  the active tool. Original: jeh."
   [db vk info]
   (if (= (:viewport-id vk) (get-in db [:board.viewport.pan.state/root :start-pan :viewport-id]))
     db
-    (tool/tool-mouse-move db (tool/active-tool db) vk info)))
+    (let [object (hover/active-top-hover-object db vk (:page-xy info))
+          db (if object
+               (events/on-mouse-move db vk object (flow/sub db ::viewport/window->board-pos vk (:page-xy info)))
+               db)]
+      (tool/tool-mouse-move db (tool/active-tool db) vk info))))
 
 (flow/reg-event ::on-mouse-move' on-mouse-move')
 

@@ -7,7 +7,8 @@
             [geom.rect :as rect]
             [icon.state :as icon]
             [red.canvas.draw :as draw]
-            [uni.flow :as flow]))
+            [board.editor.canvas]
+            [uni.flow :as flow :refer [<sub]]))
 
 (defn object-type [object] (get-in object [:data :object-type]))
 (defn gfx [object] (get-in object [:data :gfx]))
@@ -101,10 +102,10 @@
 (defmulti object-deps
   "Extra render inputs of an object (reactive)."
   (fn [_vk object & _] (object-type object)))
-(defmethod object-deps :default [_vk object & _]
+(defmethod object-deps :default [vk object & _]
   (when (supports-rtf? object)
-    ;; TODO(port): the hovered text block (cPf).
-    {:hover-id nil}))
+    ;; The text element under the pointer (cPf), drawn with its :hover-props.
+    {:hover-id (<sub :board.editor.canvas/object-hover-id vk (:item-id object))}))
 
 (defn- svg-icon
   "An <svg> referring to an icon from the icon library: the icon's own hiccup
