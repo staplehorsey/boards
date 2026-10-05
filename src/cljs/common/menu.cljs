@@ -89,7 +89,9 @@
                close-timer (atom nil)
                cancel #(when-let [t @close-timer] (js/clearTimeout t) (reset! close-timer nil))
                leave #(when-not @close-timer (reset! close-timer (js/setTimeout (fn [] (reset! close-timer nil) (close!)) 120)))
-               click #(do (cancel) (close!))
+               ;; After the row's own click handler has run (closing at once
+               ;; unmounts the row before React delivers its click).
+               click #(do (cancel) (js/setTimeout close! 0))
                handlers {"mouseenter" cancel "mouseleave" leave "click" click}]
            (doseq [el els [t h] handlers] (.addEventListener el t h))
            (fn []

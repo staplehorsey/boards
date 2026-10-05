@@ -27,6 +27,7 @@
             [clojure.string :as str]
             [common.menu :refer [menu-item menu-separator submenu]]
             [items.state.access]
+            [reagent.core :as r]
             [red.clipboard :as clipboard]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -75,27 +76,54 @@
       (or (and can-paste? (= :prompt read)) (= :prompt write)) [grant-access-notice]
       (or (and can-paste? (not= :granted read)) (not= :granted write)) [shortcut-notice])))
 
+(defn- read-clipboard
+  "A promise of the clipboard's {:html :text} (its first item). Original:
+  yLd."
+  []
+  (-> (js/navigator.clipboard.read)
+      (.then (fn [items]
+               (when-let [^js item (first items)]
+                 (let [text-of #(if (some #{%} (.-types item))
+                                  (-> (.getType item %) (.then (fn [b] (.text b))))
+                                  (js/Promise.resolve nil))]
+                   (-> (js/Promise.all #js [(text-of "text/html") (text-of "text/plain")])
+                       (.then (fn [[html text]] {:html html :text text})))))))))
+
+(defn- paste-as-options
+  "The Paste as submenu's rows. Original: kOg."
+  [ctx]
+  (let [options (<sub :common.clipboard.state/paste-as-options ctx)]
+    (if (seq options)
+      (into [:<>]
+            (for [{:keys [as title icon]} options]
+              ^{:key (str as)}
+              [menu-item {:title title :icon icon :on-click #(flow/dispatch :common.clipboard.state/paste-as as ctx)}]))
+      [menu-item {:title "No available paste options" :disabled? true}])))
+
+(defn- paste-as-menu
+  "Paste as: reads the clipboard when shown, then offers its content in
+  other forms. Original: yOg (UNg)."
+  [ctx]
+  (r/with-let [_ (-> (read-clipboard)
+                     (.then #(flow/dispatch :common.clipboard.state/set-clipboard-data %))
+                     (.catch (fn [_] nil)))]
+    [submenu {:title "Paste as" :icon :paste-as-20 :menu-size :small :menu-layer-id context-menu/layer-id}
+     [paste-as-options ctx]]))
+
 (defn- paste-item
   "Pastes what the clipboard holds at `pos`, with the Paste as submenu.
-  Original: TIg (zGg).
-  TODO(port): the Paste as options (yOg, kOg)."
+  Original: TIg (zGg)."
   [vk pos]
   [:<>
    [menu-item {:title "Paste" :icon :paste-20 :shortcut [c/mod-key "V"]
               :on-click (fn []
                           (when-not (<sub :board.input.state/input-active?)
-                            (-> (js/navigator.clipboard.read)
-                                (.then (fn [items]
-                                         (doseq [^js item items]
-                                           (let [text-of #(if (some #{%} (.-types item))
-                                                            (-> (.getType item %) (.then (fn [b] (.text b))))
-                                                            (js/Promise.resolve nil))]
-                                             (-> (js/Promise.all #js [(text-of "text/html") (text-of "text/plain")])
-                                                 (.then (fn [[html text]]
-                                                          (flow/dispatch :common.clipboard.state/handle-paste vk
-                                                                         {:html html :text text :pos pos}))))))))
+                            (-> (read-clipboard)
+                                (.then (fn [data]
+                                         (when data
+                                           (flow/dispatch :common.clipboard.state/handle-paste vk (assoc data :pos pos)))))
                                 (.catch (fn [_] nil)))))}]
-   [submenu {:title "Paste as" :icon :paste-as-20 :menu-size :small :menu-layer-id context-menu/layer-id}]])
+   [paste-as-menu {:type :board :viewport-key vk :pos pos}]])
 
 (defn- board-menu
   "The menu on the empty board. Original: ZIg."

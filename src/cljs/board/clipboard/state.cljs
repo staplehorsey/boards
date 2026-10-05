@@ -213,17 +213,19 @@
                   [nil {}] (clojure.string/split-lines text))))
 
 (defn paste-text
-  "Adds `text` as a text object at the middle of the view and selects it.
-  Original: Ylf (with slf, Xlf): the new object isn't measured yet when it
-  is centred there, so its top left lands on the middle."
-  [db vk text]
+  "Adds `text` as a text object, its top left at `pos` or the middle of the
+  view, and selects it. Original: Ylf (with slf, Xlf; the new object isn't
+  measured yet when it is centred there, so its top left lands on the
+  middle), and fmf at a spot."
+  [db vk text & [pos]]
   (let [file-id (:file-id vk)
         ctx (placeholder/render-context db file-id)
         center (flow/sub db ::viewport/visible-canvas-center vk)
+        at (or pos {:x (snap (:x center)) :y (snap (:y center))})
         o (-> (movable-add/new-object db {:type :text} file-id)
               (assoc-in [:data :content] (text-blocks text))
-              (assoc-in [:data :rect :x] (snap (:x center)))
-              (assoc-in [:data :rect :y] (snap (:y center)))
+              (assoc-in [:data :rect :x] (:x at))
+              (assoc-in [:data :rect :y] (:y at))
               (render/render-object ctx))
         db (object-add/add-object db o)]
     (-> (selection/select-object db vk (get-in db [:items file-id :woc :items (:item-id o)]))
@@ -236,5 +238,14 @@
                   (if-let [payload (read-payload html)]
                     (paste-objects db vk (assoc payload :to-pos pos))
                     (if (and (string? text) (not (clojure.string/blank? text)))
-                      (paste-text db vk text)
+                      (paste-text db vk text pos)
                       db))))
+
+(defmethod common.clipboard.state/paste-as-option [:board :plain-text] [_]
+  ;; Original: the [:board :plain-text] xQ method, with Fmf.
+  {:title "Plain text" :icon :paste-as-plain-text-20
+   :can-paste-as? (fn [{:keys [text html]} {:keys [type]}]
+                    (and (= :board type) (string? text) (not (clojure.string/blank? text))
+                         (not (read-payload html))))
+   :handler (fn [db {:keys [text]} {:keys [viewport-key pos]}]
+              (paste-text db viewport-key text pos))})
