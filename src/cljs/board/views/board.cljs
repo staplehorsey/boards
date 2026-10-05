@@ -16,6 +16,7 @@
             [board.toolbar.mode.state :as mode]
             [board.object.state]
             [board.viewport.state :as viewport]
+            [board.viewport.scrollbar.views :as scrollbar-views]
             [board.viewport.views :as viewport-views]
             [command.registry :as registry]
             [file.views.cmd :as cmd]
@@ -67,6 +68,7 @@
      [:div {:class (cx (css :display :flex :height "100%" :width "100%") (css :flex-direction :column))}
       [content/surface {:on-scroll #(on-scroll vk %)}
        [viewport-views/viewport vk]
+       [scrollbar-views/scrollbars vk]
        ;; TODO(port): W1h (board overlays) and k6h (sidebar) for file-id.
        (do file-id nil)]
       ;; TODO(port): q7h.
