@@ -330,30 +330,86 @@
   (kKg: defmod-b, defmod-i, defmod-shift-x, defmod-shift-k, defmod-shift-h)."
   {["b" false] :b ["i" false] :i ["x" true] :s ["k" true] :code ["h" true] :highlight})
 
+(defonce ^{:private true
+           :doc "The x the caret is kept at while moving up and down through lines of different lengths."}
+  goal-x (atom nil))
+
+(defn- focus-rect
+  "The client rect of the selection's focus (its block's, when the focus is
+  in an empty one)."
+  [^js content]
+  (let [sel (js/window.getSelection)]
+    (when (and sel (pos? (.-rangeCount sel)) (.-focusNode sel) (.contains content (.-focusNode sel)))
+      (let [range (js/document.createRange)]
+        (.setStart range (.-focusNode sel) (.-focusOffset sel))
+        (.collapse range true)
+        (let [rects (.getClientRects range)
+              r (if (pos? (.-length rects)) (aget rects 0) (.getBoundingClientRect range))]
+          (if (pos? (.-height r))
+            r
+            (some-> (let [n (.-focusNode sel)] (if (= 3 (.-nodeType n)) (.-parentElement n) n))
+                    (.closest "[data-block-id]")
+                    .getBoundingClientRect)))))))
+
+(defn- line-target
+  "Where moving one visual line `direction` (:up :down), or to the start
+  or end of the line (:line-start :line-end), takes the caret: the position
+  at that point of the text, found from the rect of the caret. Nil when
+  that is outside the text (the first and last lines move to its ends)."
+  [^js content direction]
+  (when-let [r (focus-rect content)]
+    (let [b (.getBoundingClientRect content)
+          x0 (or @goal-x (.-left r))
+          mid (+ (.-top r) (/ (.-height r) 2))
+          [x y] (case direction
+                  :up [x0 (- (.-top r) 2)]
+                  :down [x0 (+ (.-bottom r) 2)]
+                  :line-start [(+ (.-left b) 1) mid]
+                  :line-end [(- (.-right b) 1) mid])]
+      (when (and (#{:up :down} direction) (nil? @goal-x)) (reset! goal-x x0))
+      (when-let [cr (some-> js/document .-caretRangeFromPoint (.call js/document x y))]
+        (dom-position content (.-startContainer cr) (.-startOffset cr))))))
+
 (defn- on-key-down [vk object content-ref pending-caret open-link! ^js e]
   (let [key (.-key e)
         mod? (or (.-metaKey e) (.-ctrlKey e))
         sel #(selection-now (.-current content-ref) pending-caret)]
     ;; Original: the editor's arrow key bindings (keyboard-move). Left and
-    ;; right by character or word are the editor's own moves; the rest the
-    ;; DOM selection makes (the caret moves on in the DOM).
+    ;; right by character or word move the selection by the text, up, down,
+    ;; home and end by the lines the text is laid out in (found from the
+    ;; caret's rect); the page keys are the DOM selection's.
     (when (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
-      (when-let [direction ({"ArrowLeft" :backward "ArrowRight" :forward "ArrowUp" :up "ArrowDown" :down} key)]
+      (when-not (#{"ArrowUp" "ArrowDown"} key) (reset! goal-x nil))
+      (when-let [direction ({"ArrowLeft" :backward "ArrowRight" :forward "ArrowUp" :up "ArrowDown" :down
+                             "Home" :line-start "End" :line-end} key)]
         (let [[anchor focus :as selection] (sel)
+              o (input/object @flow/app-db vk (:item-id object))
               block-id (first focus)
+              line? (#{:up :down :line-start :line-end} direction)
               unit (cond (.-metaKey e) :line-boundary (or (.-ctrlKey e) (.-altKey e)) :word
-                         (#{:up :down} direction) :line :else :character)
-              own? (and selection (move/own-move? (input/object @flow/app-db vk (:item-id object)) direction unit anchor focus))]
+                         (#{:up :down} direction) :line (#{:line-start :line-end} direction) :line-boundary
+                         :else :character)
+              plain-line? (and line? selection (not (.-metaKey e)) (not (.-ctrlKey e)) (not (.-altKey e)))
+              target (when plain-line?
+                       (or (line-target (.-current content-ref) direction)
+                           ;; Past the first or last line: the ends of the text.
+                           (case direction
+                             :up [(ffirst (input/sorted-blocks o)) 0]
+                             :down (input/end-position o)
+                             nil)))
+              own? (and selection (or plain-line? (move/own-move? o direction unit anchor focus)))]
           (if own?
             (do (.preventDefault e)
-                (flow/dispatch-sync :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit (.-shiftKey e))
+                (flow/dispatch-sync :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit
+                                    (.-shiftKey e) target)
                 (select-caret! (.-current content-ref) pending-caret))
             (do (reset! pending-caret nil)
-                (flow/dispatch :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit (.-shiftKey e))))
+                (flow/dispatch :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit
+                               (.-shiftKey e) nil)))
           (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))
           (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)
           (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)))
-      (when-not (#{"ArrowLeft" "ArrowRight"} key) (reset! pending-caret nil)))
+      (when-not (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End"} key) (reset! pending-caret nil)))
     ;; Select all grows the selection: the block, then the whole text.
     (when (and mod? (= "a" (.toLowerCase key)) (not (.-shiftKey e)))
       (when-let [[anchor focus] (sel)]
@@ -992,7 +1048,7 @@
             only-title? (<= (count (get-in object [:data :content])) 1)]
         [:div {:data-wc "editor-page"
                :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
-               :on-mouse-down #(reset! (.-current pending-caret) nil)
+               :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))
                :id (str "editor-" eid)
                :class (str theme-cls " contextbar-theme-pages " drop-zone-class " us-44a0e978")
                :style (assoc editor-board-style "--ideal-text-width" "700px" "--color-placeholder" "oklch(62% 0.03 248)"
@@ -1056,7 +1112,7 @@
       [:<>
        [:div {:data-wc "fresh-editor"
               :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
-              :on-mouse-down #(reset! (.-current pending-caret) nil)
+              :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))
               :class (css :position :absolute :top 0 :left 0 :cursor :text :transform-origin "0 0" :backface-visibility :hidden)
               :style {:transform (str "matrix3d(" scale ", 0, 0, 0, 0, " scale ", 0, 0, 0, 0, 1, 0, " x ", " y ", 0, 1)")}}
         [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class " " (when link-box unfocused-class) "  us-44a0e978")
