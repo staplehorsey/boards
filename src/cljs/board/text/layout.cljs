@@ -4,16 +4,21 @@
   engine (editor.*, hicmap); this measures with the browser's canvas text
   metrics, which give the same widths for the board fonts, rounded to 1/16px
   as the original's font metrics are."
-  (:require [clojure.set]))
+  (:require [editor.core.model.nodes :as nodes]))
 
 (def font-family "Dinsical, system-ui, sans-serif")
 
 (defonce ^:private ctx (delay (.getContext (js/document.createElement "canvas") "2d")))
 
+(def code-font-family "Monsical, Courier, monospace")
+
 (defn font-css
-  "The CSS font of text at `font-size` with `marks` (:b bold, :i italic)."
+  "The CSS font of text at `font-size` with `marks` (:b bold, :i italic,
+  :code the code font at 85%)."
   [font-size marks]
-  (str (if (contains? marks :i) "italic " "") (if (contains? marks :b) "bold " "") font-size "px " font-family))
+  (if (contains? marks :code)
+    (str (* 0.85 font-size) "px " code-font-family)
+    (str (if (contains? marks :i) "italic " "") (if (contains? marks :b) "bold " "") font-size "px " font-family)))
 
 (defn measure
   "Width of `text` at `font-size` (with `marks`) in 1/64px steps, the layout
@@ -25,10 +30,32 @@
       (set! (.-font c) (font-css font-size marks))
       (/ (js/Math.round (* 64 (.-width (.measureText c text)))) 64))))
 
-(defn line-height
-  "Line height for `font-size` (18 -> 24, 27 -> 36)."
+(def ^:private board-text-sizes
+  "The board text sizes by font size: line height, list indent spacing,
+  checkbox size, border width and radius, strike-through thickness.
+  Original: oxb (font size, line height, decoration thickness) and the
+  :board-text/<size> editor themes (zD)."
+  (into {}
+        (map (fn [[fs lh spacing checkmark check-border check-radius thickness]]
+               [fs {:lh lh :spacing spacing :checkmark checkmark :check-border check-border
+                    :check-radius check-radius :thickness thickness}]))
+        [[13 16 25 10 2 3 1] [15 20 28 14 2 3 1] [18 24 32 16 2 3 1] [21 28 36 18 2 3 1]
+         [27 36 44 22 2.5 4 2] [36 48 56 28 3 5 2] [60 72 86 48 5 6 3] [90 108 126 69 8 8 5]
+         [126 144 172 90 12 12 7] [220 252 298 160 18 18 12] [385 444 512 276 36 24 21]
+         [675 792 896 500 50 42 37]]))
+
+(defn size-metrics
+  "The metrics of text at `font-size` (scaled from 27px for other sizes)."
   [font-size]
-  (js/Math.round (* font-size (/ 4 3))))
+  (or (board-text-sizes font-size)
+      (let [k (/ font-size 27)]
+        {:lh (js/Math.round (* font-size (/ 4 3))) :spacing (js/Math.round (* 44 k)) :checkmark (* 22 k)
+         :check-border 2.5 :check-radius 4 :thickness 2})))
+
+(defn line-height
+  "Line height for `font-size` (18 -> 24, 27 -> 36, 60 -> 72)."
+  [font-size]
+  (:lh (size-metrics font-size)))
 
 (defn baseline
   "Offset of the baseline from the top of a line. Original: rQc."
@@ -38,49 +65,108 @@
         descent (/ font-size 6)]
     (- lh pad descent)))
 
-(defn- node-text [node]
-  (if (string? node) node (apply str (map node-text (rest node)))))
-
 (defn block-text
   "The plain text of a content block: the strings in its :content, marked
-  runs ([:b \"text\"]) included."
+  runs ([:b \"text\"]) included, a soft return as \"\\n\"."
   [block]
-  (apply str (map node-text (:content block))))
+  (nodes/text (:content block)))
 
-(defn- leaf-marks
-  "The marks on each text run of `node`."
-  [node marks]
-  (if (string? node)
-    (when (seq node) [marks])
-    (mapcat #(leaf-marks % (conj marks (first node))) (rest node))))
+(defn- mark-set [marks] (set (map nodes/mark-key marks)))
 
-(defn block-marks
-  "The marks every run of `block` has (the block's own font).
-  TODO(port): runs with different marks in one block."
-  [block]
-  (let [ms (mapcat #(leaf-marks % #{}) (:content block))]
-    (if (seq ms) (reduce clojure.set/intersection ms) #{})))
+(def code-padding
+  "The room inline code takes beside its text: border and padding on each
+  side, and its right margin. Original: the :code mark style (yD: 1px
+  border, 2px 5px padding, 1px margin)."
+  {:left 6 :right 7})
+
+(defn- measure-leaf
+  "Width of `text` in a run marked `marks`. A soft return takes no room."
+  [text font-size marks]
+  (let [ms (mark-set marks)]
+    (cond (= "\n" text) 0
+          (contains? ms :code) (+ (measure text font-size ms) (:left code-padding) (:right code-padding))
+          :else (measure text font-size ms))))
 
 (defn- trim-end [s] (.replace s #"\s+$" ""))
 
+(defn- range-pieces
+  "The parts of `leaves` (with their :start offsets) from `from` to `to`."
+  [leaves from to]
+  (keep (fn [{:keys [start text] :as l}]
+          (let [a (max from start) b (min to (+ start (count text)))]
+            (when (< a b) (assoc l :text (subs text (- a start) (- b start))))))
+        leaves))
+
+(defn- pieces-width [pieces font-size]
+  (reduce + 0 (map #(measure-leaf (:text %) font-size (:marks %)) pieces)))
+
+(defn- fit-width
+  "Width of the text from `from` to `to`, trailing white space left out."
+  [leaves text from to font-size]
+  (let [trimmed (count (trim-end (subs text from to)))]
+    (pieces-width (range-pieces leaves from (+ from trimmed)) font-size)))
+
+(defn- line-width
+  "The width a line takes up: its runs, without the white space that ends
+  it in plain text (a marked run keeps its trailing spaces)."
+  [runs font-size]
+  (let [runs (loop [runs (vec runs)]
+               (let [r (peek runs)]
+                 (if (and r (empty? (:marks r)) (re-find #"\s$" (:text r)))
+                   (let [t (trim-end (:text r))]
+                     (if (empty? t) (recur (pop runs)) (conj (pop runs) (assoc r :text t))))
+                   runs)))]
+    (pieces-width runs font-size)))
+
+(defn- break-ranges
+  "Where the lines of `text` start and end: [[from to] …]. Lines break
+  after the last word that fits, inside a word longer than a line, and after
+  a soft return."
+  [leaves text font-size max-width]
+  (let [tokens (re-seq #"\n|[^\s]+[^\S\n]*|[^\S\n]+" text)
+        fits? (fn [from to] (or (nil? max-width) (<= (fit-width leaves text from to font-size) max-width)))]
+    (loop [lines [] from 0 pos 0 tokens tokens]
+      (if-let [tok (first tokens)]
+        (let [end (+ pos (count tok))]
+          (cond
+            (= "\n" tok) (recur (conj lines [from end]) end end (rest tokens))
+            (fits? from end) (recur lines from end (rest tokens))
+            ;; The word starts a line of its own.
+            (and (< from pos) (fits? pos end)) (recur (conj lines [from pos]) pos end (rest tokens))
+            ;; Too long for any line: it breaks after the last letter that fits.
+            :else (let [[lines from] (loop [lines (cond-> lines (< from pos) (conj [from pos]))
+                                            from (if (< from pos) pos from)
+                                            i pos]
+                                       (cond (>= i end) [lines from]
+                                             (or (= i from) (fits? from (inc i))) (recur lines from (inc i))
+                                             :else (recur (conj lines [from i]) i i)))]
+                    (recur lines from end (rest tokens)))))
+        (conj lines [from pos])))))
+
+(defn lay-out-block
+  "The lines of `content` (a block's :content) at `font-size`, no wider
+  than `max-width` (nil: no limit): [{:text :width :runs}], each run
+  {:text :marks :ids :x :width} with :x from the line's start. Lines keep
+  their trailing spaces, as the original's do."
+  [content font-size max-width]
+  (let [leaves (second (reduce (fn [[start out] l] [(+ start (count (:text l))) (conj out (assoc l :start start))])
+                               [0 []] (nodes/leaves-with-ids content)))
+        text (apply str (map :text leaves))]
+    (if (empty? text)
+      [{:text "" :width 0 :runs [{:text "" :marks [] :ids [] :x 0 :width 0}]}]
+      (mapv (fn [[from to]]
+              (let [pieces (range-pieces leaves from to)
+                    runs (second (reduce (fn [[x out] p]
+                                           (let [w (measure-leaf (:text p) font-size (:marks p))]
+                                             [(+ x w) (conj out (-> (select-keys p [:text :marks :ids]) (assoc :x x :width w)))]))
+                                         [0 []] pieces))]
+                {:text (subs text from to) :runs runs :width (line-width runs font-size)}))
+            (break-ranges leaves text font-size max-width)))))
+
 (defn break-lines
-  "Greedy word wrap of `text` into lines no wider than `max-width` (nil: no
-  limit). Lines keep their trailing spaces, as the original's do.
-  TODO(port): breaking words longer than a line, hard line breaks, marks."
-  [text font-size max-width & [marks]]
-  (let [tokens (or (re-seq #"\S+\s*|\s+" text) [""])]
-    (->> (reduce (fn [lines token]
-                   (let [current (peek lines)
-                         candidate (str current token)]
-                     (if (and max-width (seq current)
-                              (> (measure (trim-end candidate) font-size marks) max-width))
-                       (conj lines token)
-                       (conj (pop lines) candidate))))
-                 [""]
-                 tokens)
-         ;; A marked run is measured with its trailing spaces (the original
-         ;; trims only plain text).
-         (mapv (fn [line] {:text line :width (measure (if (seq marks) line (trim-end line)) font-size marks) :marks marks})))))
+  "Greedy word wrap of plain `text` into lines no wider than `max-width`."
+  [text font-size max-width]
+  (lay-out-block (if (empty? text) [] [text]) font-size max-width))
 
 (defn text-width
   "The width the lines take up (whole pixels)."

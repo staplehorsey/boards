@@ -22,13 +22,48 @@
   (let [ids (set (map :item-id objects))]
     (remove #(ids (get-in % [:data :parent-object-id])) objects)))
 
+(defn- mindmap-root?
+  "Original: HJ."
+  [o]
+  (or (get-in o [:data :is-root?]) (nil? (get-in o [:data :parent-object-id]))))
+
+(defn- whole-mindmaps
+  "The ids of the maps the mind map nodes `nodes` are in: each root and
+  everything under it. Original: hof."
+  [items nodes]
+  (let [roots (set (keep (fn [o]
+                           (loop [o o seen #{}]
+                             (cond (nil? o) nil
+                                   (or (mindmap-root? o) (seen (:item-id o))) (:item-id o)
+                                   :else (recur (get items (get-in o [:data :parent-object-id])) (conj seen (:item-id o))))))
+                         nodes))
+        children (group-by #(get-in % [:data :parent-object-id]) (remove :deleted (vals items)))]
+    (loop [out #{} todo (vec roots)]
+      (if-let [id (peek todo)]
+        (if (out id)
+          (recur out (pop todo))
+          (recur (conj out id) (into (pop todo) (map :item-id (get children id)))))
+        out))))
+
+(defn- select-whole-mindmaps
+  "Selected mind map nodes bring their whole maps into the selection.
+  Original: Eof."
+  [db {:keys [file-id] :as vk}]
+  (let [objects (flow/sub db ::selection/selected-objects vk)
+        {nodes true others false} (group-by #(= :mindmap (get-in % [:data :object-type])) objects)]
+    (if (seq nodes)
+      (selection/set-selected-object-ids db vk (concat (whole-mindmaps (get-in db [:items file-id :woc :items]) nodes)
+                                                      (map :item-id others)))
+      db)))
+
 (defn create-section-from-selection
   "Wraps the selected objects in a new section 24px around them, selects it
-  and starts editing its title. Original: Gof.
-  TODO(port): selected mind map nodes bring their whole map (Eof, hof)."
+  and starts editing its title. Selected mind map nodes bring their whole
+  map. Original: Gof."
   [db {:keys [file-id] :as vk}]
-  (if-let [{:keys [x y width height]} (flow/sub db ::selection/selected-objects-bounds vk)]
-    (let [objects (flow/sub db ::selection/selected-objects vk)
+  (if-let [{:keys [x y width height]} (flow/sub (select-whole-mindmaps db vk) ::selection/selected-objects-bounds vk)]
+    (let [db (select-whole-mindmaps db vk)
+          objects (flow/sub db ::selection/selected-objects vk)
           section (-> (add/new-object db {:type :frame} file-id)
                       (assoc-in [:data :rect] {:x (- x 24) :y (- y 24) :width (+ width 48) :height (+ height 48)}))
           id (:item-id section)

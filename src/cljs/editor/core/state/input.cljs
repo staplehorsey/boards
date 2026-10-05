@@ -9,9 +9,9 @@
   edited takes it: after a key that moves the input elsewhere (defmod-enter
   adding a mind map sibling) it does nothing. Original: Qad."
   ([db _vk _object-id] db)
-  ([db vk object-id block-id offset new-id]
+  ([db vk object-id anchor focus new-id]
    (if (= object-id (flow/sub db :board.input.state/input-object-id))
-     (views-input/insert-paragraph! db vk object-id block-id offset new-id)
+     (views-input/insert-paragraph! db vk object-id anchor focus new-id)
      db)))
 
 (flow/reg-event ::insert-new-line-at-focus insert-new-line-at-focus)
