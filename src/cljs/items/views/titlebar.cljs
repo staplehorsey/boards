@@ -5,6 +5,7 @@
   the titlebar button groups (Zdi/e7, main.js:458827-458880)."
   (:require [app.api]
             [clojure.string :as str]
+            [board.contextbar.views.controls :as controls]
             [common.button :as button]
             [common.elevated :as elevated]
             [common.fixed-menu :as fixed-menu]
@@ -130,7 +131,8 @@
 (defn- crumb-parent?
   "Whether an ancestor gets a breadcrumb. Original: YBg."
   [item]
-  ;; TODO(port): pinlists (BOb) and tG ancestors.
+  ;; Pinlists (BOb) aren't in the local library; folders are the local
+  ;; folder-like (tG) items.
   (contains? #{:section :folder :task :file :trash} (:item-type item)))
 
 (defn- all-caps? [item] (= :section (:item-type item)))
@@ -191,12 +193,75 @@
                                       :delay :long}}]
      [separator {:separator sep}]]))
 
+(def ^:private ancestors-button-id
+  "Original: nCg."
+  (str (gensym "ancestor-info")))
+
+(defn- ancestors-list
+  "The further ancestors, as crumbs in a menu. Original: oCg."
+  [{:keys [items menu-el- on-mouse-enter on-mouse-leave]}]
+  [:div {:ref #(reset! menu-el- %)
+         :class (css :border-radius "8px" :overflow-y :auto :padding "8px" :position :relative)
+         :on-mouse-enter on-mouse-enter
+         :on-mouse-leave on-mouse-leave}
+   [elevated/elevated {}
+    [:div {:class (css :background-color (v :bg-menu-elevated) :border-color (v :border-base-elevated) :border-width "1px"
+                       :border-style :solid :border-radius "6px" :box-shadow (v :shadow-subtle-elevated)
+                       :color (v :fg-base-elevated) :padding "8px" :position :relative :width :max-content)
+           :role :menu
+           :aria-labelledby ancestors-button-id}
+     (for [item items]
+       ^{:key (:item-id item)}
+       [:f> parent-crumb {:parent item
+                          :tint? true
+                          :class (cx (css :color (v :fg-base-elevated) :padding-right "13px" :padding-left "8px")
+                                     (when-not (= item (first items)) (css :margin-top "5px")))
+                          :hover-class [(css "&:hover" {:background-color (v :bg-menu-item-elevated-hover)})
+                                        (css "&:hover" {:box-shadow "inset 0 0 0 1px var(--border-subtle-elevated)"})]}])]]])
+
 (defn- ancestors-menu
-  "A button listing further ancestors. Original: qCg."
+  "A button listing further ancestors, shown on hover. Original: qCg."
   [{:keys [items]}]
-  (when (seq items)
-    ;; TODO(port): the ancestors button and its hover menu (und, oCg).
-    nil))
+  (r/with-let [open? (r/atom false)
+               button-el (atom nil)
+               menu-el (atom nil)
+               timer (atom nil)
+               cancel! (fn [] (some-> @timer js/clearTimeout) (reset! timer nil))
+               enter! (fn [] (cancel!) (reset! open? true))
+               leave! (fn []
+                        (cancel!)
+                        (reset! timer (js/setTimeout
+                                       (fn []
+                                         (reset! timer nil)
+                                         (when-not (or (some-> @button-el (.matches ":hover"))
+                                                       (some-> @menu-el (.matches ":hover")))
+                                           (reset! open? false)))
+                                       50)))]
+    (when (not-empty items)
+      [:div {:class (css :align-items :center :display :flex :position :relative)
+             :on-mouse-enter enter!
+             :on-mouse-leave leave!}
+       [:button {:class (cx (css :align-items :center :border-radius "3px" :cursor :pointer
+                                 :transition-property "color,background-color,border-color,outline-color,text-decoration-color,fill,stroke"
+                                 :transition-duration ".15s" :transition-timing-function "cubic-bezier(.4,0,.2,1)"
+                                 "us-1c10d89e us-f0be579f")
+                            (css :transition-duration ".1s" :display :flex :height "28px" :justify-content :center :width "31px"
+                                 :color (v :fg-base))
+                            (when @open? (css :background-color (v :bg-button-secondary-hover))))
+                 :aria-expanded @open?
+                 :aria-haspopup :menu
+                 :id ancestors-button-id
+                 :ref #(reset! button-el %)
+                 :on-click #(controls/toggle-on-click % open? :hide-on-escape? true)}
+        [icon {:icon :ellipsis-1-20 :color :currentColor}]]
+       [separator {}]
+       (when @open?
+         [fixed-menu/fixed-menu {:el- button-el
+                                 :align {:x-align :left :x-distance -8 :y-distance -2}
+                                 :shrink-to-viewport? true
+                                 :style {:width :max-content}}
+          [ancestors-list {:items items :menu-el- menu-el :on-mouse-enter enter! :on-mouse-leave leave!}]])])
+    (finally (cancel!))))
 
 (defn breadcrumbs
   "Original: wCg/uCg (vCg is the narrow layout)."
