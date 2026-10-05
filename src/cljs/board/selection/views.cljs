@@ -65,8 +65,8 @@
 ;; removes a waypoint (board.connector.state.move-anchor).
 ;; The label's outline drags the label along the line, or edits it on a
 ;; click (zLg).
-;; TODO(port): the fat path's press (BLg, QOf), locked and read-only
-;; connectors (qoh).
+;; A press on the line moves a connector with both ends free (BLg).
+;; TODO(port): locked and read-only connectors (qoh).
 
 (defn- untrimmed
   "A dashed line along `u` (a unipath). Original: loh."
@@ -230,7 +230,12 @@
         [:path {:d d :fill :none :stroke-width 1.5 :stroke "oklch(67% 0.184343 301)"}]
         [:g
          [label-handle vk object zoom]
-         [:path {:d d :fill :none :stroke-width (* 24 zoom) :stroke "rgba(0,0,0,0)"}]
+         ;; A press on the line moves a connector with both ends free (BLg).
+         [:path {:d d :fill :none :stroke-width (* 24 zoom) :stroke "rgba(0,0,0,0)"
+                 :on-mouse-down (fn [^js e]
+                                  (if (and (nil? (get-in object [:data :from-id])) (nil? (get-in object [:data :to-id])))
+                                    (multiselect/start-object-move! object vk e)
+                                    (.preventDefault e)))}]
          (if (= :elbow connector-type)
            [:<>
             [edge-handles vk object zoom]

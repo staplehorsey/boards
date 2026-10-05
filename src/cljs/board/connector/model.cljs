@@ -628,6 +628,10 @@
             (and to-rect to-rel) (assoc-in [:data :to-pos] (end-pos to-rect to-rel)))]
     (route c from to theme)))
 
+(defmethod move-model/snapping-rect :connector [object]
+  ;; Its baseline's bounds.
+  (some-> (get-in object [:data :baseline-path]) paper->up bounds))
+
 (defmethod move-model/translate-object :connector [object {dx :x dy :y :as delta}]
   ;; Its ends, waypoints and label anchor move too.
   (let [shift (fn [p] (when p (-> p (update :x + dx) (update :y + dy))))

@@ -82,7 +82,7 @@
                                 [(:item-id o) (render-object db file-id (:item-id o))]))]
     (if (empty? objects)
       db
-      (let [bounds (rect/bounding-rect (map #(get-in % [:data :rect]) (vals top)))
+      (let [bounds (rect/bounding-rect (map model/snapping-rect (vals top)))
             start-pos (or start-pos (select-keys bounds [:x :y]))]
         (assoc db ::moving {:file-id file-id
                             :all-ids (set (keys objects))
