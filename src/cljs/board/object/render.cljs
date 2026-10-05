@@ -915,24 +915,42 @@
 ;; ---------------------------------------------------------------------------
 ;; Text
 
-(def ^:private text-font-size 18)
+(def text-font-sizes
+  "A text object's font size in px by its :font-size. Original: oxb."
+  {:xs 13 :s 15 :m 18 :l0 21 :l1 27 :l2 36 :l3 60 :l4 90 :l5 126 :l6 220 :l7 385 :l8 675})
 
 (defmethod render-object :text [object {:keys [theme]}]
   ;; An autosized text is as wide as its text; otherwise (once resized) it
-  ;; keeps its width and wraps in it.
-  ;; TODO(port): alignment and font sizes.
+  ;; keeps its width and wraps in it. Its lines are aligned within that width.
   (let [{:keys [x y width]} (get-in object [:data :rect])
         fixed? (and (not (get-in object [:data :autosize])) (number? width))
         color (get-in object [:data :style :color] :default)
+        font-size (get text-font-sizes (get-in object [:data :style :font-size] :m) 18)
+        align (get-in object [:data :style :text-align] :left)
         text-col (text-colors theme color (color-of theme :text-col color))
-        laid-out (lay-out object text-font-size (when fixed? width))
+        laid-out (lay-out object font-size (when fixed? width))
         lines (mapcat :lines laid-out)
-        r {:x x :y y :width (if fixed? width (layout/text-width lines))
-           :height (layout/lines-height lines)}]
+        ;; The text is as wide as its widest line with its list indent. An
+        ;; autosized text that grows or shrinks keeps its centre (centered) or
+        ;; its right edge (right aligned) where they were.
+        new-width (if fixed? width (layout/text-width (map #(update % :width + (:indent % 0)) lines)))
+        old-width (when-not fixed? (get-in object [:data :rect :width]))
+        x (if (and (number? old-width) (pos? old-width))
+            (case align
+              :center (+ x (/ (- old-width new-width) 2))
+              :right (+ x (- old-width new-width))
+              x)
+            x)
+        r {:x x :y y :width new-width :height (layout/lines-height lines)}
+        line-x (fn [{:keys [width indent] :or {indent 0}}]
+                 (+ x (case align
+                        :center (/ (- (:width r) width indent) 2)
+                        :right (- (:width r) width indent)
+                        0)))]
     (-> object
         (assoc-in [:data :rect] r)
         (assoc-in [:data :text-rect] r)
-        (assoc-in [:data :gfx] (text-gfx laid-out y text-font-size (constantly x) text-col)))))
+        (assoc-in [:data :gfx] (text-gfx laid-out y font-size line-x text-col)))))
 
 (defn text-of [object] (str/join "\n" (map (comp layout/block-text val) (blocks object))))
 

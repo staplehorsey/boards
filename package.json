@@ -42,6 +42,7 @@
   },
   "dependencies": {
     "bezier-easing": "2.1.0",
+    "elkjs": "0.11.0",
     "gifuct-js": "2.1.2",
     "react": "19.2.8",
     "react-dom": "19.2.8"

@@ -20,6 +20,10 @@
             [board.mindmap.state.contextbar]
             [board.group.object.state]
             [board.group.state.upd]
+            [board.connector.model :as connector-model]
+            [board.frame.model :as frame-model]
+            [board.frame.state]
+            [board.layout.state :as layout-state]
             [board.object.state.align :as align]
             [board.object.model]
             [board.object.state.render]
@@ -99,7 +103,7 @@
 
 (defn- single-value [xs] (let [x (first xs)] (when (every? #(= x %) (rest xs)) x)))
 
-(defn- selection-value
+(defn selection-value
   "(f object) when all of `ids` agree, else nil. Original: vk over DM."
   [ids vk f]
   (single-value (map f (<sub ::objects ids vk))))
@@ -247,13 +251,13 @@
    {:mark :code :icon :text-code-inline-20 :title "Code" :shortcut [c/mod-key c/shift-key "K"]}
    {:mark :highlight :icon :text-highlight-20 :title "Highlight" :shortcut [c/mod-key c/shift-key "H"]}])
 
-(defn- editing-selection
+(defn editing-selection
   "The open editor's selection when it edits one of `ids`."
   [ids]
   (let [cur @selection-dom/current]
     (when (and cur (some #{(:object-id cur)} ids) (:anchor cur)) cur)))
 
-(defn- mark-active?
+(defn mark-active?
   "Whether `mark` is on: on the editor's selection while editing (or for
   what is typed next at its caret), else on all of the objects' text.
   Original: :editor.selection.state/wrapped? and :board.text.state/text-style-active?."
@@ -264,7 +268,7 @@
       (boolean (and o (editor-upd/wrapped? db o mark anchor focus))))
     (text/text-style-active? objects mark)))
 
-(defn- toggle-mark!
+(defn toggle-mark!
   "Toggles `mark` on the editor's selection while editing (Original:
   :editor.core.state.upd/toggle-wrap-selection), else on all of the
   objects' text (set-text-style)."
@@ -302,7 +306,9 @@
    {:tag :ol :icon :text-list-ordered-20 :title "Numbered list"}
    {:tag :checklist :icon :text-list-checkbox-20 :title "Checklist"}])
 
-;; TODO(port): the block menu's items (:editor.block-menu.state).
+;; TODO(port): the block menu lists paragraph, headings 1-3 and code blocks too
+;; (YMg, :editor.block-menu.state); the editor and board.text.layout have no
+;; heading or code block yet.
 (defn block-type
   "The list type toggle and its menu. Original: ZMg."
   [ids vk]
@@ -493,30 +499,32 @@
     {:align :distribute-vert :icon :obj-distribute-vert-20 :label "Distribute vertically" :distribute? true}
     {:align :distribute-grid :icon :obj-distribute-grid-20 :label "Distribute grid" :distribute? true}]])
 
-;; TODO(port): laying out a diagram (b6e, :board.layout.*) and when the
-;; buttons are disabled (the cJg / dJg types check).
 (defn- layout-buttons
-  "Original: fJg (diagram mode only)."
+  "Original: fJg (diagram mode only), bJg for each button."
   [vk ids]
   (when (= :flowchart (<sub :board.toolbar.mode.state/toolbar-mode-for vk))
-    (let [disabled? false]
+    (let [disabled? (layout-state/layout-disabled? (<sub :board.selection.state/selected-objects vk))
+          layout (fn [direction] #(flow/dispatch :board.layout.state/layout-objects (:file-id vk) ids direction))]
       [group
        [button {:icon :layout-diagram-auto-20 :icon-style {:transform "rotate(90deg)"} :tooltip "Lay out vertically"
-                :shortcut [c/shift-key c/alt-key "V"] :disabled? disabled? :first? true}]
+                :shortcut [c/shift-key c/alt-key "V"] :disabled? disabled? :first? true
+                :on-click (layout :orientation/td)}]
        [button {:icon :layout-diagram-auto-20 :tooltip "Lay out horizontally"
-                :shortcut [c/shift-key c/alt-key "H"] :disabled? disabled? :last? true}]])))
+                :shortcut [c/shift-key c/alt-key "H"] :disabled? disabled? :last? true
+                :on-click (layout :orientation/lr)}]])))
 
-;; TODO(port): combining as a sequence diagram (hJg) and the per-type allowed
-;; alignments (tHg).
+;; TODO(port): combining as a sequence diagram (hJg): the sequence diagram
+;; object (renderer, P8e generation) is not ported yet.
 (defn- arrange-buttons
-  "Group, layout and the align rows for several objects. Original: lJg."
+  "Group, layout and the align rows for several objects: a row keeps the
+  alignments at least two (three to distribute) of the objects take part in.
+  Original: lJg."
   [vk ids]
-  (let [n (count ids)
-        grid-n (count (filter align/distribute-grid? (<sub :board.selection.state/selected-objects vk)))
+  (let [objects (<sub :board.selection.state/selected-objects vk)
+        types (set (map #(get-in % [:data :object-type]) objects))
+        takers (fn [align] (count (filter #(align/takes-part? % types align) objects)))
         rows (keep (fn [row]
-                     (seq (filter #(let [n (if (= :distribute-grid (:align %)) grid-n n)]
-                                     (if (:distribute? %) (<= 3 n) (<= 2 n)))
-                                  row)))
+                     (seq (filter #(<= (if (:distribute? %) 3 2) (takers (:align %))) row)))
                    align-rows)]
     [:<>
      (when (<sub :board.group.state.upd/groupable-selected-objects vk)
@@ -1080,8 +1088,8 @@
    [freehand-kind-controls ids vk]
    [more-buttons ids vk]])
 
-;; TODO(port): the code block variant (no alignment or color) and the
-;; editor's link-preview controls (cOg).
+;; TODO(port): the code block variant of this bar (no alignment or color, a
+;; language menu: cOg); the editor has no code blocks to put it on.
 (defmethod options* :text [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]
     [frame {:ids ids :viewport-key vk}
@@ -1121,12 +1129,51 @@
         [overflow-menu vk]]
        [more-buttons ids vk])]))
 
-;; TODO(port): the frame-type controls (sch: kanban, grid, … layouts).
+;; Original: sch with rch and qch.
+(defn- frame-type-controls
+  "A device frame's status bar, keyboard and orientation buttons (those of
+  the frame type, when all the frames are of one), the buttons of one key
+  grouped, a divider between the groups."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)
+        types (set (map frame-model/frame-type objects))
+        items (when (= 1 (count types)) (frame-model/frame-controls (first types)))
+        landscape? (and (seq objects) (every? frame-model/landscape? objects))
+        control (fn [item pos]
+                  (let [disabled? (boolean (and (:portrait-only? item) landscape?))
+                        active? (and (not disabled?)
+                                     (apply = (:value item) (map #(frame-model/control-value % item) objects)))
+                        grouped? (some? pos)]
+                    [button (cond-> {:icon (:icon item) :tooltip (:tooltip item) :active? active? :disabled? disabled?
+                                     :in-group? grouped?
+                                     :first? (and grouped? (zero? (first pos)))
+                                     :last? (and grouped? (= (first pos) (dec (second pos))))
+                                     :on-click (fn []
+                                                 (doseq [id ids]
+                                                   (flow/dispatch :board.object.state.upd/update-object-attrs id
+                                                                  [:data (:key item)] (when-not active? (:value item))))
+                                                 (when (:reset-size? item) (flow/dispatch :board.frame.state/reset-size ids))
+                                                 (flow/dispatch ::undo/reg-checkpoint))}
+                              (:icon-style item) (assoc :icon-style (:icon-style item)))]))]
+    (when (seq items)
+      (conj
+       (into [:<>]
+            (map-indexed (fn [i g]
+                           ^{:key i}
+                           [:<>
+                            (when (pos? i) [divider])
+                            (if (= 1 (count g))
+                              [control (first g) nil]
+                              (into [group] (map-indexed (fn [j item] ^{:key j} [control item [j (count g)]])) g))]))
+            (partition-by :key items))
+       [divider]))))
+
 (defmethod options* :frame [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]
     [frame {:ids ids :viewport-key vk}
      [filter-selection ids vk]
      (when id [:<> [rename-button id vk] [wide-divider]])
+     [frame-type-controls ids vk]
      [color-picker ids vk {}]
      [divider]
      [frame-deco-controls ids vk]
@@ -1222,11 +1269,31 @@
   (fn [object] (get-in object [:data :object-type])))
 (defmethod text-features :default [_] #{:text-size :block-types :align})
 (defmethod text-features :shape [_] #{:text-size :block-types :align :vertical-align})
-(defmethod text-features :connector [_] #{:text-size :block-types :text-color})
+(defmethod text-features :connector [_] #{:text-size :block-types :text-color :label-background})
+
+(defn- label-background-controls
+  "No background / White background for connector labels, unless every
+  connector is a thick one. Original: kdn (:connector) with goh, eoh, foh."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)]
+    (when-not (every? connector-model/fill? objects)
+      (let [bgs (set (map #(get-in % [:data :style :bg-deco]) objects))
+            set-bg! (fn [value]
+                      (doseq [id ids]
+                        (flow/dispatch :board.object.state.upd/update-object-attrs id [:data :style :bg-deco] value))
+                      (flow/dispatch ::undo/reg-checkpoint))]
+        [:<>
+         [divider]
+         [group
+          [button {:icon :obj-fill-transparent-20 :tooltip "No background" :active? (= bgs #{nil}) :in-group? true
+                   :first? true :on-click #(set-bg! nil)}]
+          [button {:icon :obj-square-fill-20 :tooltip "White background" :active? (= bgs #{:white}) :in-group? true
+                   :last? true :on-click #(set-bg! :white)}]]]))))
 
 (defmethod options* :subopt-text [_ ids vk]
   ;; Original: f7 :subopt-text.
-  ;; TODO(port): code blocks (cOg), and the per-type extras (kdn).
+  ;; TODO(port): the code block language/line numbers (cOg; the editor has no
+  ;; code blocks) and kdn for wireframe groups and tabs (lane F).
   (let [id (when (= 1 (count ids)) (first ids))
         features (reduce set/intersection (map text-features (<sub ::objects ids vk)))]
     [frame {:ids ids :viewport-key vk}
@@ -1240,4 +1307,5 @@
         (when id [:<> [divider] [link-button id vk] [divider] [mention-button id vk]])])
      (when (:align features) [:<> [divider] [alignment-controls ids vk]])
      (when (:text-color features) [:<> [divider] [color-picker ids vk {:text-color? true}]])
-     (when (:vertical-align features) [:<> [divider] [vertical-alignment-controls ids vk]])]))
+     (when (:vertical-align features) [:<> [divider] [vertical-alignment-controls ids vk]])
+     (when (:label-background features) [label-background-controls ids vk])]))

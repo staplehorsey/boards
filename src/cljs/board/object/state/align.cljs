@@ -1,14 +1,32 @@
 (ns board.object.state.align
   "Aligning and distributing the selected objects. Original:
   board.object.state.align (I5, sHg, hHg, mHg, lHg; main.js:307053-307167).
-  TODO(port): the per-type alignment rects and allowed alignments (H5, tHg)
-  and aligning a single object inside its parent."
-  (:require [board.object.state.move :as move]
+  TODO(port): aligning a single object inside its parent."
+  (:require [board.object.model :as object-model]
+            [board.object.state.move :as move]
             [board.selection.state :as selection]
             [board.undo.state :as undo]
             [uni.flow :as flow]))
 
 (def distributions #{:distribute-vert :distribute-horiz :distribute-grid})
+
+(def all-alignments
+  "Original: ywm."
+  #{:align-left :align-center :align-right :align-v-top :align-v-center :align-v-bottom
+    :distribute-horiz :distribute-vert})
+
+(defn allowed-alignments
+  "The alignments `object` takes part in, given the `types` of all the
+  selected objects: every one, but only distributing vertically for a
+  connector (none with a sequence diagram actor), none for a note in a stack
+  and for a mind map node that is neither the root nor free. Original: tHg."
+  [object types]
+  (let [parent (get-in object [:data :parent-object-id])]
+    (case (get-in object [:data :object-type])
+      :connector (when-not (contains? types :sd-actor) #{:distribute-vert})
+      :note (when (nil? parent) all-alignments)
+      :mindmap (when (or (get-in object [:data :is-root?]) (nil? parent)) all-alignments)
+      all-alignments)))
 
 (defn distribute-grid?
   "Whether the object takes part in the grid distribution: attachments, sticky
@@ -18,6 +36,21 @@
     (:attachment :simple-note) true
     :task (not= :stack (get-in object [:data :group-type]))
     false))
+
+(defn takes-part?
+  "Whether `object` is moved by `align` among objects of `types`. Original:
+  the filter in I5."
+  [object types align]
+  (or (contains? (allowed-alignments object types) align)
+      (and (distribute-grid? object) (= align :distribute-grid))))
+
+(defn alignment-rect
+  "The rect an object is aligned by: with its label or text, an annotation
+  by its own. Original: H5."
+  [object]
+  (if (= :w-annotation (get-in object [:data :object-type]))
+    (get-in object [:data :rect])
+    (object-model/full-rect object)))
 
 (defn- bounds [rects]
   {:min-x (apply min (map :x rects)) :min-y (apply min (map :y rects))
@@ -86,9 +119,10 @@
   "Aligns (or distributes) the selected objects within their bounds, moving
   each with its children and connectors. Original: I5."
   [db vk align]
-  (let [objects (cond->> (flow/sub db ::selection/selected-objects vk)
-                  (= :distribute-grid align) (filter distribute-grid?))
-        rects (keep #(some-> (get-in % [:data :rect]) (assoc :id (:item-id %))) objects)]
+  (let [selected (flow/sub db ::selection/selected-objects vk)
+        types (set (map #(get-in % [:data :object-type]) selected))
+        objects (filter #(takes-part? % types align) selected)
+        rects (keep #(some-> (alignment-rect %) (assoc :id (:item-id %))) objects)]
     (if (seq rects)
       (let [b (bounds rects)
             moved (cond (= :distribute-grid align) (distribute-grid rects b)

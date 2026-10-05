@@ -228,3 +228,39 @@
   [path]
   (when-let [p (get resource-paths path)]
     (str (.. js/window -location -origin) "/" p)))
+
+;; ---------------------------------------------------------------------------
+;; The context bar's controls of device frames. Original: RZc (the controls
+;; per frame type), with ux (the size a frame resets to) and nch (the value).
+
+(defn frame-size
+  "The size a device frame has in its orientation. Original: ux (aQm)."
+  [object]
+  (when-let [{:keys [width height]} (frame-sizes (frame-type object))]
+    (if (landscape? object) {:width height :height width} {:width width :height height})))
+
+(defn- device-controls
+  [status-icon orientation-icon portrait-only?]
+  [(cond-> {:key :status-bar :value :default :icon status-icon :tooltip "Status Bar"}
+     portrait-only? (assoc :portrait-only? true))
+   (cond-> {:key :keyboard :value :default :icon :keyboard-20 :tooltip "Keyboard"}
+     portrait-only? (assoc :portrait-only? true))
+   {:key :orientation :value :portrait :default? true :reset-size? true :icon orientation-icon :tooltip "Portrait"}
+   {:key :orientation :value :landscape :reset-size? true :icon orientation-icon
+    :icon-style {:transform "rotate(-90deg)"} :tooltip "Landscape"}])
+
+(def frame-controls
+  "The buttons of the context bar for each device frame type: status bar and
+  keyboard toggles (phones show them in portrait only), portrait and
+  landscape. Original: RZc."
+  {:iphone-14 (device-controls :device-status-bar-ios-20 :device-apple-iphone-island-20 true)
+   :iphone-x (device-controls :device-status-bar-ios-20 :iphone-x-20 true)
+   :iphone-8 (device-controls :device-status-bar-ios-20 :iphone-20 true)
+   :ipad (device-controls :device-status-bar-ios-20 :device-apple-ipad-20 false)
+   :android (device-controls :device-status-bar-android-20 :device-android-phone-20 false)})
+
+(defn control-value
+  "What `object` has for control `item`: its data, else the item's value when
+  that is the default. Original: nch."
+  [object {:keys [key value default?]}]
+  (or (get-in object [:data key]) (when default? value)))

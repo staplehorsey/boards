@@ -16,6 +16,7 @@
             [board.movable.views.selection :as sel]
             [board.object.state.moving]
             [board.pointer.state.busy]
+            [board.connector.views.quickadd :as dangling]
             [board.quickadd.state]
             [board.resize.state]
             [board.selection.state :as selection]
@@ -225,6 +226,8 @@
     (when (and path from-pos to-pos)
       [:<>
        [untrimmed-ends object zoom]
+       ;; Original: rMg, last in the connector's chrome.
+       ^{:key "dangling-quickadd"} [dangling/dangling-quickadd vk object]
        [:g {:on-double-click (fn [e]
                                ;; Original: uLg's double click, which edits the label.
                                (.stopPropagation e)

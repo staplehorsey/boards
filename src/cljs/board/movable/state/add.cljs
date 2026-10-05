@@ -120,7 +120,13 @@
 
 (defmethod new-object-data :mindmap [_ _]
   ;; A mind map root, which says "Mind map" until it is typed over (bof).
-  ;; TODO(port): the saved default style and layouts.
+  ;; The saved default style (:style, :size, :icon-placement, :marks; not the
+  ;; color or deco) is applied by new-object (checked against the original).
+  ;; TODO(port): the saved :marks stay empty when the text was made bold in
+  ;; the editor (Ctrl+B with all text selected, then Escape): the original's
+  ;; object then has :marks #{:b} (observed; toggle-wrap-selection, ZDm),
+  ;; ours keeps it empty, so the next mind map doesn't start bold. The fix is
+  ;; in editor.core.state.upd.
   {:object-type :mindmap
    :autosize true
    :content (block "Mind map")

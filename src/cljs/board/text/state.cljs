@@ -42,7 +42,8 @@
   "One size step for each of `ids`. Original: RJg."
   [db ids smaller?]
   (-> (reduce (fn [db id]
-                (upd/update-object-f db id (fn [o] (set-font-size o (next-text-size o smaller? (font-size o))))))
+                (upd/update-object-f db id (fn [o] (render/render-object (set-font-size o (next-text-size o smaller? (font-size o)))
+                                                                         (placeholder/render-context db (:parent-id o))))))
               db ids)
       (undo/reg-checkpoint :operation :undo/set-font-size)))
 

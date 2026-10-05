@@ -5,6 +5,10 @@
   g6h, R7h (main.js:344673-345113) — with their command maps."
   (:require [board.attachment.state :as attachment]
             [board.clipboard.state]
+            [board.input.state]
+            [editor.core.state.upd]
+            [board.contextbar.views.controls :as c]
+            [board.contextbar.views.palette :as palette]
             [board.flowchart.tools.state :as shape-tools]
             [board.group.object.state]
             [board.group.state.upd]
@@ -15,6 +19,8 @@
             [board.mindmap.state]
             [board.multiplayer.state]
             [board.object.state.align]
+            [board.layout.state :as layout-state]
+            [board.object.model :as object-model]
             [board.object.state.lock :as lock]
             [board.plan.stack.state]
             [board.plan.task.state]
@@ -25,6 +31,7 @@
             [board.template.state]
             [template.state]
             [board.text.object.state]
+            [board.text.state :as text]
             [board.toolbar.mode.state]
             [board.toolbar.views.shared]
             [board.undo.checkpoint.state]
@@ -34,6 +41,7 @@
             [board.wireframe.frame.state]
             [board.freehand.state]
             [board.connector.state]
+            [clojure.set :as set]
             [clojure.string]
             [board.frame.section.state]
             [app.snackbar.state]
@@ -189,6 +197,11 @@
                   {:id id :title title :icon icon :category :object :shortcut shortcut :disabled? none?
                    :when :kb-pred/readwrite
                    :on-invoke-event [:board.selection.state/reorder-selected-objects vk direction]})
+        layout (fn [id title shortcut direction icon-style]
+                 (cond-> {:id id :title title :icon :layout-diagram-auto-20 :category :object :shortcut shortcut
+                          :disabled? (layout-state/layout-disabled? objects) :when :kb-pred/readwrite
+                          :on-invoke-event [:board.layout.state/layout-objects (:file-id vk) ids direction]}
+                   icon-style (assoc :icon-style icon-style)))
         align (fn [id title icon shortcut how disabled?]
                 (cond-> {:id id :title title :icon icon :category :object :disabled? disabled? :when :kb-pred/readwrite
                          :on-invoke-event [:board.object.state.align/align-selected-objects vk how]}
@@ -197,8 +210,8 @@
      (reorder :object-bring-to-front "Bring to front" :bring-to-front-two-tone-20 "]" :top)
      (reorder :object-send-backward "Send backward" :send-backward-two-tone-20 "defmod-[" :down)
      (reorder :object-send-to-back "Send to back" :send-to-back-two-tone-20 "[" :bottom)
-     ;; TODO(port): laying out vertically and horizontally (M0h,
-     ;; :board.layout.state/layout-objects), once ported.
+     (layout :object-autolayout-vertical "Lay out vertically" "shift-alt-v" :orientation/td {:transform "rotate(90deg)"})
+     (layout :object-autolayout-horizontal "Lay out horizontally" "shift-alt-h" :orientation/lr nil)
      (align :object-align-left "Align left" :obj-align-left-20 "alt-a" :align-left fewer-than-2?)
      (align :object-center-horizontally "Center horizontally" :obj-align-center-20 "alt-h" :align-center fewer-than-2?)
      (align :object-align-right "Align right" :obj-align-right-20 "alt-d" :align-right fewer-than-2?)
@@ -253,6 +266,84 @@
       (element-commands)
       (frame-commands)
       (object-commands vk)))))
+
+;; ---------------------------------------------------------------------------
+;; Text (k7h)
+
+(def ^:private block-commands
+  "The block types: tag, title, icon and the typed shortcut. Original: s1h with
+  DU / e3 / CU."
+  [[:p "Paragraph" :text-paragraph-20 [c/mod-key "\\"]]
+   [:h1 "Heading 1" :text-h1-20 ["#"]]
+   [:h2 "Heading 2" :text-h2-20 ["##"]]
+   [:h3 "Heading 3" :text-h3-20 ["###"]]
+   [:ul "Bulleted list" :text-list-unordered-20 ["*"]]
+   [:ol "Numbered list" :text-list-ordered-20 ["1."]]
+   [:checklist "Checklist" :text-checklist-20 ["_"]]
+   [:code-block "Code" :text-code-20 ["```"]]])
+
+(def ^:private mark-commands
+  "The marks: mark, title, icon, shortcut. Original: u1h with DU / t1h / CU."
+  [[:b "Bold" :text-bold-20 [c/mod-key "B"]]
+   [:i "Italic" :text-italic-20 [c/mod-key "I"]]
+   [:s "Strikethrough" :text-strikethrough-20 [c/mod-key c/shift-key "X"]]
+   [:code "Code" :text-code-inline-20 [c/mod-key c/shift-key "K"]]
+   [:highlight "Highlight" :text-highlight-20 [c/mod-key c/shift-key "H"]]])
+
+(def ^:private editable-blocks
+  "The block types the local editor can lay out and draw.
+  TODO(port): headings and code blocks (the original lists them wherever the
+  object allows, e1b); they stay disabled here."
+  #{:p :ul :ol :checklist})
+
+(defn- text-commands
+  "The text commands on the selection: text size, alignment, block types,
+  marks and link. Original: k7h (j1h, l1h, n1h, p1h, r1h, s1h, u1h, B1h)."
+  [vk]
+  (let [objects (<sub :board.selection.state/selected-objects vk)
+        ids (mapv :item-id objects)
+        q (or (empty? ids) (not (every? object-model/supports-text? objects)))
+        features (when-not q (reduce set/intersection (map palette/text-features objects)))
+        no-alignment? (not (:align features))
+        align (when-not q (palette/selection-value ids vk #(get-in % [:data :style :text-align] (palette/default-text-align %))))
+        block (when-not q (let [tags (set (map text/block-tag objects))] (when (= 1 (count tags)) (first tags))))
+        can-resize? (fn [smaller?] (some #(not= (text/font-size %) (text/next-text-size % smaller? (text/font-size %))) objects))
+        base {:category :object-content :when :kb-pred/readwrite}
+        size (fn [id title icon shortcut smaller?]
+               (assoc base :id id :title title :icon icon :shortcut shortcut
+                      :disabled? (boolean (or q (not (can-resize? smaller?))))
+                      :on-invoke-event [:board.text.state/change-text-size ids smaller?]))
+        align-command (fn [id title icon a]
+                        (assoc base :id id :title title :icon icon
+                               :disabled? (boolean (or q no-alignment? (= align a)))
+                               :on-invoke-fn #(palette/update-objects! ids :undo/set-alignment assoc-in
+                                                                       [:data :style :text-align] a)))]
+    (commands
+     (concat
+      [(size :object-content-increase-size "Increase text size" :plus-20 "alt-defmod-=" false)
+       (size :object-content-decrease-size "Decrease text size" :minus-20 "alt-defmod--" true)
+       (align-command :object-content-align-left "Align to left" :text-align-left-20 :left)
+       (align-command :object-content-align-center "Center horizontally" :text-align-center-20 :center)
+       (align-command :object-content-align-right "Align to right" :text-align-right-20 :right)]
+      (for [[tag title icon shortcut] block-commands]
+        (assoc base :id (keyword (str "object-content-block-" (name tag))) :title title :icon icon :shortcut shortcut
+               :disabled? (boolean (or q (:no-blocks? features) (= block tag) (not (editable-blocks tag))))
+               :on-invoke-fn (fn []
+                               (if-let [{:keys [object-id edit!]} (palette/editing-selection ids)]
+                                 (edit! [:editor.core.state.upd/set-block-tag-across-selection vk object-id tag])
+                                 (flow/dispatch :board.text.state/set-block-tag ids tag)))))
+      (for [[mark title icon shortcut] mark-commands]
+        (assoc base :id (keyword (str "object-content-mark-" (name mark))) :title title :icon icon :shortcut shortcut
+               :disabled? (boolean q)
+               :on-invoke-fn #(palette/toggle-mark! ids vk mark (palette/mark-active? objects ids vk mark))))
+      ;; TODO(port): outside the editor the original starts editing and opens
+      ;; the link menu; here the first press starts editing.
+      [(assoc base :id :object-content-link :title "Link" :icon :link-20 :shortcut [c/mod-key c/shift-key "U"]
+              :disabled? (boolean (or q (not= 1 (count ids))))
+              :on-invoke-fn (fn []
+                              (if-let [{:keys [open-link!]} (palette/editing-selection ids)]
+                                (open-link!)
+                                (flow/dispatch :board.input.state/set-input-object-id (first ids) vk :force? true))))]))))
 
 ;; ---------------------------------------------------------------------------
 ;; Edit (p7h)
@@ -383,4 +474,5 @@
    [file-commands item vk]
    [edit-commands vk]
    [tool-and-object-commands vk]
+   [text-commands vk]
    [view-commands vk]])
