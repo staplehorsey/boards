@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {OriginalUnipath as U, originalFromPaperJSON, originalToPaperJSON} from '../src/js/geom/unipath-core.js';
+import {Unipath as U, fromPaperJSON as originalFromPaperJSON, toPaperJSON as originalToPaperJSON} from '../src/js/geom/unipath.js';
 
 const rect = (x, y, width, height) => U.rectangle({x, y, width, height});
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`);
