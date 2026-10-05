@@ -19,6 +19,8 @@
     "parity:record": "node parity/run.mjs --record",
     "parity:self": "PARITY_SELF=1 node parity/run.mjs",
     "lint:requires": "node tools/lint-requires.mjs",
+    "server:client-dir": "node scripts/client-dir.mjs",
+    "test:server": "node tests/server/collab.mjs && node tests/server/workspace.mjs",
     "todo:index": "node tools/port-todo.mjs"
   },
   "devDependencies": {
