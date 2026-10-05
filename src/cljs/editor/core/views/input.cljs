@@ -13,6 +13,7 @@
             [board.placeholder.state :as placeholder]
             [board.text.layout :as layout]
             [editor.core.model.nodes :as nodes]
+            [editor.smart-delimiters.model :as smart-delimiters]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
@@ -245,18 +246,53 @@
           (empty? (nodes/text content)) (filterv (set (get-in o [:data :marks])) mark-order)
           :else (nodes/marks-at content off))))
 
+(defn- marks-at-pos [o [id off]] (nodes/marks-at (block-content o id) off))
+
+(defn- wrap-selection
+  "Saves `o` with the selection from `anchor` to `focus` wrapped in the
+  delimiters typing `text` over it makes, and the text inside them still
+  selected; nil when `text` doesn't wrap. Original: the smart delimiters
+  plugin's transform-keyboard-input (x5c, y5c)."
+  [db vk o anchor focus text]
+  (let [[start end] (ordered o anchor focus)]
+    (when (and (not= start end) (= 1 (count text)))
+      (when-let [[open close] (smart-delimiters/wrapping-pair
+                               text
+                               (smart-delimiters/supports-smart-quotes? (marks-at-pos o start))
+                               (smart-delimiters/supports-smart-quotes? (marks-at-pos o end)))]
+        (let [marks-start (marks-at-pos o start)
+              marks-end (marks-at-pos o end)
+              db (before-edit db o nil [anchor focus])
+              o (-> o (insert-at end close marks-end) (insert-at start open marks-start))
+              n (count open)
+              start' [(first start) (+ (second start) n)]
+              end' (if (= (first end) (first start)) [(first end) (+ (second end) n)] end)
+              forward? (= anchor start)]
+          (-> (save-object db vk o)
+              (dissoc ::pending-marks)
+              (assoc ::caret (if forward? {:anchor start' :focus end'} {:anchor end' :focus start'}))))))))
+
 (defn insert-replacement-text!
   "Replaces the selection from `anchor` to `focus` with `text` (a soft
-  return when \"\\n\"). Original: insert-replacement-text! (Uhg)."
+  return when \"\\n\"). A quote typed becomes a curly one, and a delimiter
+  typed over a selection wraps it. Original: insert-replacement-text! (Uhg)
+  and the smart delimiters plugin."
   [db vk object-id anchor focus text]
   (if-let [o (object db vk object-id)]
-    (let [[start end] (ordered o anchor focus)
-          marks (marks-for db o start)
-          db (before-edit db o (if (= "\n" text) :shift-enter text) [anchor focus])
-          o (-> (delete-between o start end) (insert-at start text marks))]
-      (-> (save-object db vk o)
-          (dissoc ::pending-marks)
-          (assoc ::caret [(first start) (+ (second start) (count text))])))
+    (or (wrap-selection db vk o anchor focus text)
+        (let [[start end] (ordered o anchor focus)
+              marks (marks-for db o start)
+              db (before-edit db o (if (= "\n" text) :shift-enter text) [anchor focus])
+              o (delete-between o start end)
+              text (if (and (#{"'" "\""} text) (smart-delimiters/supports-smart-quotes? marks))
+                     (let [before (nodes/text (block-content o (first start)))
+                           off (second start)]
+                       (smart-delimiters/smart-quote (when (pos? off) (subs before (dec off) off)) text))
+                     text)
+              o (insert-at o start text marks)]
+          (-> (save-object db vk o)
+              (dissoc ::pending-marks)
+              (assoc ::caret [(first start) (+ (second start) (count text))]))))
     db))
 
 (flow/reg-event ::insert-replacement-text! insert-replacement-text!)
