@@ -60,6 +60,13 @@
 
 (defn go-to-login! [] (js/location.assign (login-url)))
 
+(defn go-to-2fa-setup!
+  "A workspace requires two-factor sign-in and this account hasn't set it
+  up: the server's sign-in page sets it up, then comes back."
+  []
+  (js/location.assign (str "/auth/login?setup-2fa=1&next="
+                           (js/encodeURIComponent (str js/location.pathname js/location.search)))))
+
 (defn logout!
   "Ends the session: a form POST to /auth/logout, which goes on to the
   identity provider's logout (a redirect a fetch couldn't follow)."
@@ -122,6 +129,8 @@
                                          (try (<-json-value (js/JSON.parse text)) (catch :default _ {:message text})))
                                   reply {:status (.-status res) :body body}]
                               (when (= 401 (.-status res)) (go-to-login!))
+                              (when (and (= 403 (.-status res)) (= "totp-setup-required" (:error body)))
+                                (go-to-2fa-setup!))
                               (if (.-ok res) reply (throw (ex-info "request failed" reply)))))))))
       (.catch (fn [e]
                 (throw (if-let [data (ex-data e)] data {:status 0 :body {:message (str e)}}))))))

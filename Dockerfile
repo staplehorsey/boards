@@ -24,10 +24,24 @@ COPY server/migrations migrations
 COPY server/src src
 RUN cargo build --release
 
+# One container for Personal and Team (docs/EDITIONS.md): the server, the
+# client, Postgres (used when DATABASE_URL isn't set) and Caddy (used when
+# DOMAIN is set). Everything it keeps is under /data.
+FROM caddy:2 AS caddy
+
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /etc/postgresql-common \
+ && echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates postgresql-15 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
 COPY --from=server /src/target/release/boards-server /usr/local/bin/boards-server
 COPY --from=client /client /app/client
-ENV CLIENT_DIR=/app/client BIND=0.0.0.0:8080
-EXPOSE 8080
+COPY deploy/entrypoint.sh /usr/local/bin/boards-entrypoint
+ENV CLIENT_DIR=/app/client BIND=0.0.0.0:8080 DATA_DIR=/data
+VOLUME /data
+EXPOSE 8080 80 443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD ["boards-server", "healthcheck"]
+ENTRYPOINT ["boards-entrypoint"]
 CMD ["boards-server"]

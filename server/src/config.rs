@@ -66,6 +66,16 @@ fn var(name: &str) -> Option<String> {
 }
 
 impl Config {
+    /// Reads the Zitadel service token from `ZITADEL_SERVICE_TOKEN_FILE`
+    /// again, when it wasn't there at start (Zitadel writes it on its first
+    /// start, which may finish after the server's).
+    pub fn reload_service_token(&mut self) {
+        if let Some(z) = self.zitadel.as_mut().filter(|z| z.service_token.is_none()) {
+            z.service_token =
+                var("ZITADEL_SERVICE_TOKEN_FILE").and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        }
+    }
+
     pub fn from_env() -> Result<Self> {
         // The service token may come from the PAT file Zitadel writes on
         // first start.

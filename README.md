@@ -20,19 +20,26 @@ npm run parity            # score the rewrite against the reference build
 
 `server/` is the open-source Rust backend: multi-tenant workspaces, members,
 teams, invitations, sharing, live collaboration, custom domains, Stripe
-billing (Solo and Teams plans) and an MCP endpoint for AI agents. Login is
-through Zitadel, a self-hostable open-source identity provider. See
-[docs/SERVER.md](docs/SERVER.md).
+billing (Solo and Teams plans) and an MCP endpoint for AI agents. Sign-in is
+built in (accounts, invitations, two-factor, Google/Microsoft/OIDC single
+sign-on), or Zitadel for the Platform setup. See
+[docs/EDITIONS.md](docs/EDITIONS.md) and [docs/SERVER.md](docs/SERVER.md).
 
-Host it yourself:
+Host it yourself (Personal or Team): one container, Postgres inside.
 
 ```sh
-cp .env.example .env      # set BOARDS_DOMAIN, AUTH_DOMAIN, ADMIN_EMAIL/PASSWORD and the secrets
-docker compose up -d      # Postgres, Zitadel, the Boards server and Caddy (automatic TLS)
+docker run -d -p 8080:8080 -v boards:/data -e PUBLIC_URL=http://localhost:8080 ghcr.io/staplehorsey/boards
 ```
 
-Then open `https://$BOARDS_DOMAIN` and log in as the admin. Billing is off by
-default (`BILLING=off`).
+Open it and create the owner account. `docker compose up -d` does the same
+from this repository.
+
+Sell workspaces (Platform): fill in the Platform section of `.env` (from
+`.env.example`), then
+
+```sh
+docker compose --profile platform up -d   # adds Postgres, Zitadel, Caddy (automatic TLS) and Stripe billing
+```
 
 ## Run
 

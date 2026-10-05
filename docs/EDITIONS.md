@@ -24,18 +24,28 @@ and a server is export → import.
 
 ### Personal: "my own Boards, anywhere"
 ```
-docker run -d -p 8080:8080 -v boards:/data ghcr.io/staplehorsey/boards
+docker run -d -p 8080:8080 -v boards:/data -e PUBLIC_URL=http://my-server:8080 ghcr.io/staplehorsey/boards
 ```
 On the first visit, Boards asks you to create the owner account. That's it:
-Postgres runs inside the container, and there's no identity provider to set
-up. Put it behind any HTTPS proxy, or set `DOMAIN=` to let Boards get its
-own certificate.
+Postgres runs inside the container (its data in `/data/postgres`, uploads in
+`/data/assets`), and there's no identity provider to set up. Put it behind
+any HTTPS proxy, or let Boards get its own certificate:
+
+```
+docker run -d -p 80:80 -p 443:443 -v boards:/data -e DOMAIN=boards.example.com ghcr.io/staplehorsey/boards
+```
+
+`docker compose up -d` in the repository does the same (settings in `.env`,
+see `.env.example`).
 
 ### Team: "Boards for us"
 The same container. In **Settings → Members**, invite people by email or
 link, give them roles and sort them into teams. Turn on Google, Microsoft or
-any OIDC/SAML sign-in in **Settings → Sign-in**. Boards runs the identity
-provider for you when SSO is on, so you never touch it directly.
+any OpenID Connect sign-in, or require two-factor sign-in, in **Settings →
+Sign-in**: Boards signs people in with those providers itself, so there's no
+identity provider to run (SAML needs the Platform setup's Zitadel). Set
+`SMTP_URL` to email invitations and password resets, and `DATABASE_URL` to
+use an external Postgres instead of the one inside.
 
 ### Platform: "Boards as a service I sell"
 `docker compose --profile platform up` adds Zitadel (each workspace is its

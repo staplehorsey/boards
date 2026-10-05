@@ -623,7 +623,7 @@ struct UserInfo {
 
 /// Back to the sign-in form with a message.
 fn sign_in_error(message: &str) -> Response {
-    redirect(&format!("/?sign-in=1&error={}", urlencode(message)))
+    redirect(&format!("/auth/login?error={}", urlencode(message)))
 }
 
 /// `GET /auth/sso/callback`.

@@ -9,9 +9,11 @@ for a single team.
 - **Multi-tenant hosting.** One deployment serves many organizations
   (workspaces). Each has its own members, teams, boards, billing and,
   optionally, its own domain.
-- **Easy self-hosting.** `docker compose up` runs everything: the server,
-  Postgres, the identity provider (Zitadel) and Caddy (TLS, custom domains).
-  Self-hosters can turn billing off.
+- **Easy self-hosting.** One container (`docker run … -v boards:/data`)
+  is a whole server, Postgres included, with built-in sign-in. `docker
+  compose --profile platform up` adds the identity provider (Zitadel) and
+  Caddy (TLS, custom domains) for hosting many organizations. Billing is off
+  unless configured.
 - **Teams and sharing just work.** Workspaces, teams, invitations, roles,
   per-item sharing and domain-based joining follow the original app's model,
   so the client's existing views drive them.
@@ -92,6 +94,18 @@ every sync frame is checked against the resolved access.
 keeps accounts itself, with argon2-hashed passwords and optional two-factor
 sign-in (TOTP). No identity provider to run.
 
+**The sign-in page** is the server's own: `GET /auth/login` (where the app
+sends anyone signed out) serves one page (`server/src/pages/auth.html`)
+that drives the routes below. It shows "create the owner account" while
+`setup-needed`; otherwise the sign-in form (email, password, a two-factor
+code when asked, a button per SSO provider, "Forgot your password?" with
+email). Its query picks the other forms: `?invite=` (join: sign up, or sign
+in when the account exists), `?reset=` (choose a new password),
+`?forgot=1`, `?setup-2fa=1` (set up two-factor sign-in, shown when a
+workspace requires it), `?error=` (an SSO failure), and `?next=` (where to
+go afterwards). `GET /setup` goes there too. The app sends a session that
+must set up 2FA (`totp-setup-required`) to `?setup-2fa=1`.
+
 The client reads `GET /app-config` first:
 
 ```json
@@ -104,8 +118,8 @@ The client reads `GET /app-config` first:
 - `auth` is `builtin` (show the app's own forms) or `zitadel` (send people to
   `login-url`). `email` says whether the server can send email (`SMTP_URL`),
   so "Forgot password?" makes sense.
-- **First run:** while `setup-needed` is true, show "create the owner
-  account" and `POST /auth/setup {email, name, password, workspace-name?}`.
+- **First run:** while `setup-needed` is true, the page shows "create the
+  owner account" and calls `POST /auth/setup {email, name, password, workspace-name?}`.
   It creates the owner and their workspace and signs them in. It's refused
   once any account exists.
 - **Sign in:** `POST /auth/password {email, password, code?}`. Errors (JSON
@@ -121,19 +135,19 @@ The client reads `GET /app-config` first:
   `account.get-user`, `account.setup-totp`, `account.enable-totp` and
   `/auth/logout` answers 403 `totp-setup-required` until it's set up.
 - **Invitations:** `GET /invite/{token}` without a session redirects to
-  `/?invite={token}`. The client calls `POST /auth/invitation {token}` →
+  `/auth/login?invite={token}`. The page calls `POST /auth/invitation {token}` →
   `{workspace-id, workspace-name, email, role, account-exists, auth}` and
   shows a sign-up form (or, with `account-exists`, a sign-in form; after
   signing in, open `/invite/{token}` again to join). `POST /auth/signup
   {token, name, password}` creates the account (with the invited email) and
   joins the workspace.
-- `GET /auth/login?next=` redirects to `/?sign-in=1&next=…` (the app's
-  sign-in form); after signing in, go to `next`.
+- `GET /auth/login?next=` is the sign-in page; after signing in it goes to
+  `next`.
 - **Password reset** (there may be no email): an admin calls
   `workspace.reset-member-password {workspace-id, user-id, email?}` →
   `{reset-url, emailed, expires-hours}` and passes the one-time link on (it's
   also emailed when `SMTP_URL` is set, unless `email: false`). `GET
-  /reset/{token}` redirects to `/?reset={token}`, where the client asks for
+  /reset/{token}` redirects to `/auth/login?reset={token}`, where the page asks for
   a new password and calls `POST /auth/reset {token, password}` (signs in;
   other sessions end). Admins can reset members below their role who aren't
   in other workspaces. `workspace.reset-member-2fa {workspace-id, user-id}`
@@ -200,7 +214,7 @@ removes it (`enabled? false`), and answers the settings again.
 `/app-config` lists each provider under `sign-in.sso` with its `url`
 (`GET /auth/sso/{provider-id}?next=/path`); the provider sends people back to
 `/auth/sso/callback`, which signs them in and goes to `next` (or to
-`/?sign-in=1&error=<message>` when it can't). SAML answers 400
+`/auth/login?error=<message>` when it can't). SAML answers 400
 `needs-platform`.
 
 **Zitadel:** the same settings are made on the workspace's Zitadel
@@ -421,10 +435,35 @@ node tests/server/zitadel-login.mjs  # the real login through Zitadel
 ## Configuration
 
 Settings come from environment variables; `.env.example` lists them all:
-`DATABASE_URL`, `PUBLIC_URL`, `ZITADEL_ISSUER`, `ZITADEL_CLIENT_ID`,
-`ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN`, `STRIPE_SECRET_KEY`,
+`DATABASE_URL`, `PUBLIC_URL`, `BIND`, `AUTH` (`builtin`/`zitadel`),
+`ZITADEL_ISSUER`, `ZITADEL_INTERNAL_URL`, `ZITADEL_CLIENT_ID`,
+`ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN(_FILE)`, `SMTP_URL`,
+`SMTP_FROM`, `PLATFORM_ADMINS`, `STRIPE_SECRET_KEY`,
 `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`).
+
+## The container
+
+The image (`Dockerfile`) runs `deploy/entrypoint.sh`, which makes one
+container a whole Personal or Team server; everything it keeps is under
+`/data` (`DATA_DIR`):
+
+- Without `DATABASE_URL` it starts Postgres inside the container
+  (`/data/postgres`, created on first start, reachable only through a socket
+  inside the container) and stops it cleanly on `docker stop`.
+- Uploads go to `/data/assets`.
+- `DOMAIN=boards.example.com` (with ports 80 and 443 published) runs Caddy
+  inside the container for an automatic certificate; `PUBLIC_URL` then
+  defaults to `https://$DOMAIN`.
+- Without `ZITADEL_ISSUER` sign-in is built in, and the first visit asks for
+  the owner account.
+- `boards-server healthcheck` is the image's `HEALTHCHECK`.
+
+`docker-compose.yml` runs that container alone by default. Its `platform`
+profile adds Postgres, Zitadel and Caddy (custom domains with on-demand
+TLS); `.env.example`'s Platform section points the container at them and
+holds the Stripe keys. Targeting services by name (`up -d db zitadel`, as in
+Development above) enables them without the profile.
 
 ## Phases
 
