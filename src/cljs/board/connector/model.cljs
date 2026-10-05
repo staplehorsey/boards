@@ -453,7 +453,7 @@
 
 (defn- round1 [n] (/ (js/Math.round (* n 10)) 10))
 
-(defn- end-center
+(defn end-center
   "Where an end is: at its rel within the attached object, with the axis
   (:rel-axis, the rel's :a or the nearer sides') and the side (:dir) it
   leaves by, none from the center; the object's center without a rel; the

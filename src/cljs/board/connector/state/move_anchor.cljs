@@ -2,8 +2,7 @@
   "Dragging a selected connector's end onto another spot or object, moving
   its waypoints and adding new ones. Original:
   board.connector.state.move-anchor (CLg, gLg, kLg) and the anchor drag of
-  board.connector.views.selection (JLg, dIh, fIh, gIh, hIh).
-  TODO(port): the original's edge snapping and no-snap."
+  board.connector.views.selection (JLg, dIh, fIh, gIh, hIh)."
   (:require [app.context-menu.state]
             [app.transit :as transit]
             [board.canvas.pointer.handle]
@@ -11,7 +10,6 @@
             [board.connector.model :as model]
             [board.connector.state]
             [board.connector.state.add :as add]
-            [board.hover.state :as hover]
             [board.input.state]
             [board.object.state.upd :as upd]
             [board.selection.state :as selection]
@@ -33,17 +31,18 @@
 (defn- object-of [db id] (when id (items/get-item db id)))
 
 (defn moved-connector
-  "`connector` with its `end` moved to `pos`, attached to the object there."
+  "`connector` with its `end` moved to `pos`, attached to the object near
+  it, snapped to that object and to the other end (add/snap-end).
+  Original: dEd for an end."
   [db vk connector end pos]
   (let [{:keys [item-id data]} connector
-        other (if (= end :from) (:to-id data) (:from-id data))
-        object (hover/top-object-at db (:file-id vk) pos
-                                    #(and (add/connectable? %) (not= item-id (:item-id %)) (hover/not-group? %)
-                                          (not= other (:item-id %))))
-        e (add/end (add/snap-end db vk pos object) object)
+        object (add/near-object db vk pos item-id)
+        {oid :id orel :rel opos :pos} (end-keys (if (= end :from) :to :from))
+        other (model/end-center (object-of db (get data oid)) (get data orel) (get data opos))
+        e (add/end (select-keys (add/snap-end db vk pos object other) [:x :y]) object)
         ks (end-keys end)
         data (cond-> (-> data
-                         (dissoc (:id ks) (:rel ks) (:type ks))
+                         (dissoc (:id ks) (:rel ks) (:type ks) (if (= end :from) :from-internal? :to-internal?))
                          (assoc (:pos ks) (:pos e)))
                (:object e) (assoc (:id ks) (:item-id (:object e)) (:rel ks) (:rel e)
                                   (:type ks) (get-in e [:object :data :object-type])))
@@ -73,15 +72,6 @@
                                  (concat (take i points) [anchor] (drop i points)))))
      anchor]))
 
-(defn- abs->rel
-  "`pos` relative to `rect`, the middle when on its (floored) center line.
-  Original: abs->rel (W5b)."
-  [{:keys [x y]} rect]
-  (let [{rx :x ry :y :keys [width height]} rect]
-    (cond-> {:rx (if (zero? width) 0 (/ (- x rx) width)) :ry (if (zero? height) 0 (/ (- y ry) height))}
-      (= x (js/Math.floor (+ rx (/ width 2)))) (assoc :rx 0.5)
-      (= y (js/Math.floor (+ ry (/ height 2)))) (assoc :ry 0.5))))
-
 (defn update-connector-segment
   "Moves anchor `segment` of connector `id` by `delta`: an attached end
   slides within its object, a free end or a waypoint moves. Original: gLg
@@ -99,7 +89,7 @@
                       rect (get-in object [:data :rect])]
                   (if (and object (get data rel))
                     (let [p (add (model/end-pos rect (get data rel)))]
-                      (update connector :data assoc rel (cond-> (abs->rel p rect) (:locked? (get data rel)) (dissoc :a)) pos p))
+                      (update connector :data assoc rel (cond-> (add/abs->rel p rect) (:locked? (get data rel)) (dissoc :a)) pos p))
                     (update-in connector [:data pos] add))))]
         (upd/update-object db (model/route c (object-of db (get-in c [:data :from-id])) (object-of db (get-in c [:data :to-id]))
                                            (flow/sub db :theme.state/theme (:file-id vk))))))))

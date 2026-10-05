@@ -44,13 +44,22 @@
                     ids
                     (with-descendants (get-in db [:items (:file-id vk) :woc :items]) ids)))))
 
+(defn- connector-edge-points
+  "A connector's runs as snap points. Original: X6b."
+  [object]
+  (let [r (get-in object [:data :rect])]
+    (keep (fn [e] (cond (:x e) {:x (js/Math.floor (:x e)) :rect r}
+                        (:y e) {:y (js/Math.floor (:y e)) :rect r}))
+          (get-in object [:data :edges]))))
+
 (defn active-snap-points
   "The snap points of the objects in view (in the frame under the pointer,
   when there is one), leaving out the selected, moving and active group's
   objects. Original: j3c (with l3c's inputs); nil while guides are hidden.
-  `resizing?` keeps the selected objects' children.
-  TODO(port): connector anchors' and edges' extra snap points (X6b)."
-  [db {:keys [file-id] :as vk} & {:keys [resizing? extra-snap-points only-object-id]}]
+  `resizing?` keeps the selected objects' children; `connector-edges?`
+  (while a connector's anchor or run moves) adds the runs of connectors
+  (X6b); `only-object-id` keeps only that object's points."
+  [db {:keys [file-id] :as vk} & {:keys [resizing? extra-snap-points only-object-id connector-edges?]}]
   (when-not (flow/sub db :board.guides.state.toggle/hide-guides?)
     (let [items (get-in db [:items file-id :woc :items])
           selected (flow/sub db ::selected-object-ids vk resizing?)
@@ -75,7 +84,8 @@
                   (mapcat (fn [[_ o]]
                             (let [r (get-in o [:data :rect])]
                               (when (and (rect/rect? r) (rect/rect? area) (rect/intersects? r area))
-                                (model/object-snap-points o))))))
+                                (concat (model/object-snap-points o)
+                                        (when connector-edges? (connector-edge-points o))))))))
             items))))
 
 (flow/reg-sub ::active-snap-points (fn [db vk] (active-snap-points db vk)))

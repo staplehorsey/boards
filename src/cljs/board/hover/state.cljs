@@ -43,6 +43,29 @@
   ([db file-id pos] (top-object-at db file-id pos nil))
   ([db file-id pos pred] (first (cond->> (objects-at db file-id pos) pred (filter pred)))))
 
+(defn- near? [object {:keys [x y]}]
+  (let [r (get-in object [:data :rect])]
+    (and (not (:deleted object))
+         (rect/rect? r)
+         (<= (- (:x r) 5) x (+ (:x r) (:width r) 5))
+         (<= (- (:y r) 5) y (+ (:y r) (:height r) 5)))))
+
+(defn top-near-object-at
+  "The topmost object at or within 5 of `pos` passing `pred` (default: any).
+  Original: :board.hover.state/top-near-object (h2c, MQm with the default
+  mouse-near-object?, LQm: the outline holds the point or meets the 10px
+  square around it); outlines are taken as rects here."
+  ([db file-id pos] (top-near-object-at db file-id pos nil))
+  ([db file-id pos pred]
+   (let [objects (get-in db [::transient/objects file-id])
+         items (get-in db [:items file-id :woc :items])
+         key #(or (some-> (group/absolute-order items (or (get items (:item-id %)) %)) vec) [2147483647])]
+     (->> (vals objects)
+          (filter #(near? % pos))
+          (filter (or pred any?))
+          (sort-by key (comp - vindex/compare-keys))
+          first))))
+
 (defn not-group? [object] (not (group? object)))
 
 (flow/reg-sub ::top-hover-object
