@@ -2,6 +2,7 @@
   "The titlebar of a folder page: its breadcrumbs, icon, name and actions.
   Original: xyi/vyi/wyi/hyi (main.js:359219-359400, 511741)."
   (:require [file.titlebar.views :as file-titlebar]
+            [folder.multiselect.views :as multiselect]
             [items.trash.state]
             [items.views.titlebar :as titlebar]
             [uni.core :refer [css]]
@@ -36,7 +37,7 @@
 (defmethod titlebar/titlebar* :folder [{:keys [item]}]
   ;; Original: xyi. Tabbed folders draw their own bar
   ;; (:folder.state.tabbed-layout/display-folder-as-tabbed?), not ported.
-  ;; TODO(port): the multiselect banner (fyi).
   [titlebar/bar {}
    [left-side item]
-   [right-side item]])
+   [right-side item]
+   [multiselect/banner {:item item}]])

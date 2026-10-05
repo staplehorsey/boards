@@ -1,0 +1,99 @@
+(ns folder.multiselect.views
+  "The banner of actions over a folder page's selected items. Original:
+  fyi, eyi, cyi, byi, Uxi, Txi (main.js:359038-359220) and the banner
+  offset (tqi, uqi; 355037)."
+  (:require [app.pane.views :as pane-views]
+            [common.icon :refer [icon]]
+            [common.shortcut :as shortcut]
+            [common.tooltip :refer [tooltip]]
+            [folder.multiselect.state :as multiselect]
+            [reagent.core :as r]
+            [red.react :as react]
+            [uni.core :refer [css cx]]
+            [uni.flow :as flow :refer [<sub]]))
+
+;; {pane-id top}: where the banner sits below the top of each pane.
+;; Original: tqi.
+(defonce ^:private offsets (r/atom {}))
+
+(defn set-offset!
+  "Original: uqi."
+  [pane-id top]
+  (swap! offsets assoc pane-id (max (or top 0) 10)))
+
+(defn- banner-button
+  "Original: Txi."
+  [{:keys [disabled? last? icon-name title on-click first? tooltip-args]}]
+  (let [button [:div {:disabled disabled?
+                      :class (cx (css :display :flex :justify-content :center :align-items :center :padding-top "10px"
+                                      :padding-right "26px" :padding-bottom "10px" :padding-left "10px")
+                                 (when first? (css :border-bottom-left-radius "4px" :border-top-left-radius "4px"))
+                                 (when last? (css :border-top-right-radius "4px" :border-bottom-right-radius "4px"))
+                                 (when-not first? (css :border-left-color "#3a4958" :border-left-width "1px"
+                                                       :border-left-style :solid))
+                                 (when-not disabled? (cx (css :cursor :pointer) [(css "&:hover" {:background-color "#3a4958"})])))
+                      :on-click (when-not disabled? on-click)}
+                [icon {:icon icon-name :width 40 :height 40
+                       :class (cx (css :color "#fff") (when disabled? (css :opacity ".6")))}]
+                [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "16px" :font-weight 400
+                                       :line-height 1 "us-36903da7")
+                                  (css :line-height "19px" :color "#fff")
+                                  (when disabled? (css :opacity ".6"))
+                                  (css :white-space :nowrap))}
+                 title]]]
+    (if tooltip-args [tooltip tooltip-args button] button)))
+
+(defn- select-all-button
+  "Original: byi."
+  [parent-id pane-id]
+  (let [all? (<sub ::multiselect/all-items-selected? parent-id pane-id)]
+    [banner-button {:icon-name (if all? :unselect-20 :check-square-outline-20)
+                    :first? true
+                    :title [:span {:class (css :display :inline-block :width "83px" :text-align :center)}
+                            (if all? "Unselect all" "Select all")]
+                    :tooltip-args {:shortcut (if all? ["Esc"] [(first (shortcut/key-labels "defmod")) "A"])
+                                   :alignment :bottom :distance 10}
+                    :on-click (fn []
+                                (if all?
+                                  (flow/dispatch ::multiselect/clear-selection pane-id)
+                                  (flow/dispatch ::multiselect/select-all parent-id pane-id)))}]))
+
+(defn- delete-button
+  "Original: Uxi."
+  [parent-id pane-id]
+  [banner-button {:icon-name :delete-outline-20
+                  :last? true
+                  :title "Delete"
+                  :disabled? (not (<sub ::multiselect/can-delete? pane-id))
+                  :tooltip-args {:shortcut [(if shortcut/mac? "⌫" "Delete")] :alignment :bottom :distance 10}
+                  :on-click #(flow/dispatch ::multiselect/delete-selected-items parent-id pane-id)}])
+
+(defn- actions
+  "Original: cyi (multiselect-actions* :default)."
+  [parent-id pane-id]
+  [:div {:class (css :display :flex :align-items :center)}
+   [select-all-button parent-id pane-id]
+   ;; TODO(port): Move and Copy ($xi, Yxi) open the destination picker
+   ;; (items.views.copy-move), not ported yet.
+   [delete-button parent-id pane-id]])
+
+(defn- banner*
+  "Original: eyi."
+  [{:keys [item]}]
+  (let [pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
+        top (get @offsets pane-id 10)]
+    (when (<sub ::multiselect/show-multiselect-banner? pane-id)
+      [:div {:class (css :align-items :center :display :flex :justify-content :center :left 0 :pointer-events :none
+                         :position :absolute :width "100%" :z-index 799)
+             :style {:top top}}
+       [:menu {:class (css :flex-basis 0 :flex-grow 0 :display :flex :justify-content :center :border-radius "4px"
+                           :background-color "oklch(33% .029558 248)" :box-shadow "0 2px 8px #00000040"
+                           :pointer-events :auto)}
+        ;; The original picks the actions by root view (multiselect-actions*);
+        ;; the Trash view's own actions aren't ported.
+        [actions (:item-id item) pane-id]]])))
+
+(defn banner
+  "Original: fyi."
+  [props]
+  [:f> banner* props])

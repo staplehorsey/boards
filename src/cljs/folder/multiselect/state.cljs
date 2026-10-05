@@ -4,6 +4,7 @@
   (:require [app.api]
             [app.pane.state :as pane]
             [items.state :as items]
+            [items.state.ops :as ops]
             [items.state.tree]
             [uni.flow :as flow]))
 
@@ -123,3 +124,12 @@
               (fn [{:keys [multiselect? selected-items-readwrite?]}] (and multiselect? selected-items-readwrite?))
               (fn [pane-id] {:multiselect? [::multiselect? pane-id]
                              :selected-items-readwrite? [::selected-items-readwrite? pane-id]}))
+
+(defn delete-selected-items
+  "Moves the selected items to the Trash. Original: pAe."
+  [db _parent-id pane-id]
+  (if-let [ids (seq (flow/sub db ::selected-item-ids pane-id))]
+    (clear-selection (reduce (fn [db id] (ops/remove-item db (items/get-item db id))) db ids) pane-id)
+    db))
+
+(flow/reg-event ::delete-selected-items delete-selected-items)
