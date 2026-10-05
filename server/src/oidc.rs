@@ -74,6 +74,8 @@ pub struct LoginQuery {
     next: Option<String>,
     /// Zitadel org to log in to (custom domains pass their workspace's).
     org: Option<String>,
+    /// Or the workspace whose organization (and its SSO) to log in with.
+    workspace: Option<uuid::Uuid>,
 }
 
 pub async fn login(State(st): State<AppState>, Query(q): Query<LoginQuery>) -> ApiResult<Response> {
@@ -82,11 +84,20 @@ pub async fn login(State(st): State<AppState>, Query(q): Query<LoginQuery>) -> A
         return Ok(redirect(&format!("/?sign-in=1&next={}", urlencode(&safe_next(q.next)))));
     }
     let (d, z) = discovery(&st).await?;
+    let org = match (q.org.clone(), q.workspace) {
+        (Some(o), _) => Some(o),
+        (None, Some(w)) => sqlx::query_scalar::<_, Option<String>>("SELECT idp_org_id FROM workspaces WHERE workspace_id = $1")
+            .bind(w)
+            .fetch_optional(&st.db)
+            .await?
+            .flatten(),
+        _ => None,
+    };
     let verifier = new_secret();
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state_token = new_secret();
     let mut scope = "openid email profile".to_string();
-    if let Some(org) = &q.org {
+    if let Some(org) = &org {
         scope.push_str(&format!(" urn:zitadel:iam:org:id:{org}"));
     }
     let mut url = url::Url::parse(&d.authorization_endpoint).map_err(|e| ApiError::Internal(e.into()))?;

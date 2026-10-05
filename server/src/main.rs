@@ -53,6 +53,8 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/reset", post(accounts::reset))
         .route("/auth/forgot", post(accounts::forgot))
         .route("/reset/{token}", get(accounts::reset_page))
+        .route("/auth/sso/callback", get(sso::callback))
+        .route("/auth/sso/{provider}", get(sso::start))
         .route("/invite/{token}", get(oidc::invite))
         .route("/share/{token}", get(oidc::share_link));
     if let Some(dir) = state.config.client_dir.clone() {

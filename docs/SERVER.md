@@ -151,6 +151,57 @@ The client reads `GET /app-config` first:
   (`workspace.invite` answers `emailed`) and reset links go out by email;
   without it the app shows the links to copy.
 
+### Sign-in settings (every edition)
+
+`workspace.get-sign-in-settings {workspace-id}` (admins) answers:
+
+```json
+{"auth": "builtin", "password": true, "require-2fa": false,
+ "providers": [{"provider-id", "kind", "name", "client-id", "has-secret",
+                "issuer", "metadata-url", "allowed-domains": ["acme.com"], "idp-id"}],
+ "kinds": ["google", "microsoft", "oidc"],
+ "redirect-uri": "https://boards.example.com/auth/sso/callback",
+ "saml": {"supported": false, "message": "SAML sign-in needs …"},
+ "totp-supported": true, "zitadel-org-id": null}
+```
+
+`workspace.update-sign-in-settings {workspace-id, …}` changes any of these
+and answers the settings again:
+
+- `password: bool`: password sign-in for the workspace's members (owners
+  always keep it, so they can't lock themselves out). Turning it off needs a
+  provider first.
+- `require-2fa: bool`: members must use two-factor sign-in. Signed-in
+  members without it are asked to set it up (`needs-2fa-setup`).
+- `add-provider: {kind, name?, client-id, client-secret, issuer?,
+  metadata-url?, metadata-xml?, allowed-domains?}`, `update-provider:
+  {provider-id, …}` (an empty `client-secret` keeps the old one),
+  `remove-provider: provider-id`. Kinds: `google`; `microsoft` (`issuer` is
+  the tenant id, or `organizations`/`common`/`consumers`; default
+  `organizations`); `oidc` (any OpenID Connect provider: `issuer` URL);
+  `saml` (`metadata-url` or `metadata-xml`, Zitadel only).
+  `allowed-domains` (list or comma-separated): people with those verified
+  email domains may join the workspace by signing in with the provider;
+  anyone else needs an invitation (or an existing account with the same
+  verified email).
+- Register `redirect-uri` with the provider (the OAuth client's redirect /
+  callback URL).
+
+**Built-in accounts:** the server runs the OpenID Connect flow itself:
+`/app-config` lists each provider under `sign-in.sso` with its `url`
+(`GET /auth/sso/{provider-id}?next=/path`); the provider sends people back to
+`/auth/sso/callback`, which signs them in and goes to `next` (or to
+`/?sign-in=1&error=<message>` when it can't). SAML answers 400
+`needs-platform`.
+
+**Zitadel:** the same settings are made on the workspace's Zitadel
+organization (its login policy: username/password, force MFA, external IdPs;
+and its identity providers), so admins never open the Zitadel console.
+`redirect-uri` is then Zitadel's (`…/ui/login/login/externalidp/callback`;
+for SAML, `saml.acs-url` and `saml.metadata-url` with the provider's
+`idp-id`). Sign in to a workspace's organization (and see its providers)
+with `GET /auth/login?workspace={id}`.
+
 In Zitadel mode (`ZITADEL_ISSUER` set, or `AUTH=zitadel`) none of the
 `/auth/*` password routes apply: login is Zitadel's, as below.
 

@@ -59,15 +59,32 @@ pub async fn ensure_app(db: &sqlx::PgPool, http: &reqwest::Client, config: &mut 
     let public = config.public_url.trim_end_matches('/').to_string();
     let dev = public.starts_with("http://");
     let z2 = z.clone();
-    let project = post(http, &z2, &token, "/management/v1/projects", json!({ "name": "Boards" })).await?;
-    let project_id = project["id"].as_str().context("project id")?;
+    // The project, or the one an earlier install made (a fresh database
+    // against an existing Zitadel).
+    let project_id = match post(http, &z2, &token, "/management/v1/projects", json!({ "name": "Boards" })).await {
+        Ok(project) => project["id"].as_str().context("project id")?.to_string(),
+        Err(e) if e.to_string().contains("409") => {
+            let found = post(
+                http,
+                &z2,
+                &token,
+                "/management/v1/projects/_search",
+                json!({ "queries": [{ "nameQuery": { "name": "Boards", "method": "TEXT_QUERY_METHOD_EQUALS" } }] }),
+            )
+            .await?;
+            found["result"][0]["id"].as_str().context("the existing Boards project")?.to_string()
+        }
+        Err(e) => return Err(e),
+    };
+    let project_id = project_id.as_str();
     let app = post(
         http,
         &z2,
         &token,
         &format!("/management/v1/projects/{project_id}/apps/oidc"),
         json!({
-            "name": "Boards",
+            // Unique, in case an earlier install left its app here.
+            "name": format!("Boards {public} {}", &crate::auth::new_secret()[..6]),
             "redirectUris": [format!("{public}/auth/callback")],
             "postLogoutRedirectUris": [public.clone()],
             "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
@@ -130,4 +147,26 @@ pub async fn create_org(st: &crate::state::AppState, workspace: uuid::Uuid, name
         }
         Err(e) => tracing::warn!(error = %e, "no Zitadel organization for the workspace"),
     }
+}
+
+/// A management API call in organization `org` with the service token.
+pub async fn org_call(
+    st: &crate::state::AppState,
+    org: &str,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value> {
+    let z = st.config.zitadel.as_ref().context("Zitadel isn't configured")?;
+    let token = z.service_token.as_deref().context("no Zitadel service token (ZITADEL_SERVICE_TOKEN)")?;
+    let url = format!("{}{}", z.issuer.trim_end_matches('/'), path);
+    let mut req = request(&st.http, z, method, &url).bearer_auth(token).header("x-zitadel-orgid", org);
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let res = req.send().await?;
+    let status = res.status();
+    let v: Value = res.json().await.unwrap_or(Value::Null);
+    anyhow::ensure!(status.is_success(), "{}", v["message"].as_str().map(String::from).unwrap_or_else(|| format!("zitadel {path}: {status}")));
+    Ok(v)
 }

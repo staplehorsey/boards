@@ -213,6 +213,7 @@ pub async fn call(
             crate::mcp::token_call(&st, &user, a, &p).await?
         }
 
+        a if crate::sso::handles(a) => crate::sso::call(&st, &user, a, &p).await?,
         a if crate::accounts::handles(a) => crate::accounts::call(&st, &user, a, &p).await?,
 
         "assets.presign" | "imager.presign-object-request" => crate::assets::presign(&st, &user, &p).await?,
