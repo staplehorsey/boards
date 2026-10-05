@@ -4,6 +4,7 @@
   selection, shared with them. Original: fch (cursor layer), Nbh/Mbh (one
   cursor) and Jbh/Ibh (the pointer broadcaster), main.js:318729-318830."
   (:require [account.state.user]
+            [board.multiplayer.api :as mp-api]
             [board.multiplayer.state :as mp]
             [board.selection.state]
             [board.viewport.state :as viewport]
@@ -64,11 +65,12 @@
   [{:keys [file-id] :as vk}]
   (let [scale (<sub ::viewport/zoom vk)
         users (<sub ::mp/file-users file-id)]
-    (if (<sub ::mp/hide-multiplayer-setting)
+    (if (<sub ::mp-api/force-hide-cursors? vk)
       [:g {:pointer-events :none}]
       [:g {:pointer-events :none}
-       (for [[connection user] users]
-         ^{:key (str "s" connection)} [selection-outlines file-id user scale])
+       (when-not (<sub ::mp-api/force-hide-object-overlays? vk)
+         (for [[connection user] users]
+           ^{:key (str "s" connection)} [selection-outlines file-id user scale]))
        (for [[connection user] users]
          ^{:key connection} [cursor user (:pos user) scale])])))
 
