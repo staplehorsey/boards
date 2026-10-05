@@ -2,7 +2,13 @@
   "Where the context bar sits: the selection's rect (plus rects it must not
   cover) and the bar's measured width, turned into a screen position above
   (or, without room, below) the selection. Original: main.js:461297-461355."
-  (:require [board.toolbar.mode.state]
+  (:require [board.connector.model.dangling :as dangling]
+            [board.object.state.moving]
+            [board.object.state.transient]
+            [board.quickadd.state]
+            [board.selection.state]
+            [board.state.access]
+            [board.toolbar.mode.state]
             [board.viewport.state]
             [geom.paper :as paper]
             [geom.rect :as rect]
@@ -30,18 +36,24 @@
       (rect/outset r {:left 0 :top (* 20 zoom) :right 0 :bottom (* 20 zoom)})
       r)))
 
-(defmethod contextbar-alignment-rect :connector [object _]
-  ;; A selected connector's bar clears its whole line, anchors included (the
-  ;; untrimmed path's bounds). Original: the :connector F1d.
-  ;; TODO(port): its label's rect (kMg, mMg).
+(defmethod contextbar-alignment-rect :connector [object {:keys [zoom only-selected? dangling-button?]}]
+  ;; The line, when it is the only thing selected its whole length, anchors
+  ;; included (the untrimmed path's bounds), and the quick-add button at a
+  ;; loose end. Original: the :connector F1d.
   (let [r (get-in object [:data :rect])
-        segs (some-> (get-in object [:data :untrimmed-path]) paper/segments-of)
+        segs (when only-selected? (some-> (get-in object [:data :untrimmed-path]) paper/segments-of))
         pts (map (fn [seg] (if (number? (first seg)) seg (first seg))) segs)
         u (when (seq pts)
             (let [xs (map first pts) ys (map second pts)]
               {:x (apply min xs) :y (apply min ys)
-               :width (- (apply max xs) (apply min xs)) :height (- (apply max ys) (apply min ys))}))]
-    (if u (rect/bounding-rect [r u]) r)))
+               :width (- (apply max xs) (apply min xs)) :height (- (apply max ys) (apply min ys))}))
+        button (when (and dangling-button? (get-in object [:data :cont-path]))
+                 (when-let [[end] (dangling/dangling-end object)]
+                   (let [[tip q] (dangling/tip object end)
+                         c (dangling/button-center tip q zoom)
+                         s (* zoom 21)]
+                     {:x (- (:x c) (/ s 2)) :y (- (:y c) (/ s 2)) :width s :height s})))]
+    (rect/bounding-rect (remove nil? [r button u]))))
 
 (defmulti supports-connector-quickadd?
   "Original: v1d (board.object.model)."
@@ -68,10 +80,22 @@
 (defmethod contextbar-collision-rects :default [_] nil)
 
 (flow/reg-sub ::get-contextbar-alignment-rect
-              (fn [{:keys [zoom mode]} object _vk]
-                (contextbar-alignment-rect object {:zoom zoom :quickadd-visible? (quickadd-visible? object mode)}))
-              (fn [_ vk] {:zoom [:board.viewport.state/zoom vk]
-                          :mode [:board.toolbar.mode.state/toolbar-mode-for vk]}))
+              (fn [{:keys [zoom mode only-selected? writable? zoomed-in? moving? attached]} object _vk]
+                (contextbar-alignment-rect
+                 object {:zoom zoom :quickadd-visible? (quickadd-visible? object mode)
+                         :only-selected? only-selected?
+                         ;; Whether the loose end's button shows. Original: qMg.
+                         :dangling-button? (boolean (and writable? zoomed-in? only-selected? (not moving?)
+                                                         (= :flowchart mode) attached
+                                                         (supports-connector-quickadd? attached)))}))
+              (fn [object vk] {:zoom [:board.viewport.state/zoom vk]
+                               :mode [:board.toolbar.mode.state/toolbar-mode-for vk]
+                               :only-selected? [:board.selection.state/selected-only-object-id? vk (:item-id object)]
+                               :writable? [:board.state.access/readwrite? vk]
+                               :zoomed-in? [:board.quickadd.state/over-zoom-threshold? vk]
+                               :moving? [:board.object.state.moving/moving-objects?]
+                               :attached [:board.object.state.transient/object (:file-id vk)
+                                          (some-> (dangling/dangling-end object) second)]}))
 
 (flow/reg-sub ::rect (fn [root & _] (:rect root)) [::root])
 (flow/reg-sub ::collision-rects (fn [root & _] (:collision-rects root)) [::root])
