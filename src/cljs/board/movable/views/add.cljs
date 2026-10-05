@@ -7,6 +7,7 @@
             [board.flowchart.tools.state]
             [board.input.state :as input]
             [board.movable.state.add :as add]
+            [board.movable.views.selection :as selection-views]
             [board.placeholder.state :as placeholder]
             [board.resize.state :as resize]
             [board.selection.state :as selection]
@@ -38,34 +39,17 @@
 
 (flow/reg-event ::preadd-leave-canvas preadd-leave-canvas)
 
-(defmulti resizable-width?
-  "Original: px (board.object.model)."
-  (fn [object] (get-in object [:data :object-type])))
-(defmethod resizable-width? :default [_] true)
-(defmethod resizable-width? :text [_] false)
-
-(defmulti resizable-height?
-  "Original: qx (board.object.model)."
-  (fn [object] (get-in object [:data :object-type])))
-(defmethod resizable-height? :default [_] true)
-(defmethod resizable-height? :text [_] false)
-
-(defmulti lock-aspect?
-  "Original: k7b."
-  (fn [object] (get-in object [:data :object-type])))
-(defmethod lock-aspect? :default [_] false)
-(defmethod lock-aspect? :simple-note [_] true)
-
 (defmulti min-size
-  "Original: ux (board.object.model/min-size)."
+  "Original: ux (board.object.model/min-object-size)."
   (fn [object] (get-in object [:data :object-type])))
-(defmethod min-size :default [_] {:width 12 :height 12})
+(defmethod min-size :default [_] {:width 24 :height 24})
+(defmethod min-size :text [_] {:width 16 :height 16})
 
 (defn add-move
-  "Sizes the placeholder while dragging from where the press was. Original: J1f.
-  TODO(port): text boxes. The original sizes a dragged-out text box's width
-  (px, min 16) and turns off its autosize, and the box also grows leftwards:
-  dragged from x 600 to 800 it ends up spanning 300 to 804."
+  "Sizes the placeholder while dragging from where the press was: the width
+  where the type resizes it (at least its minimum), the height where it
+  does (a sticky keeps its aspect, shift makes a square), and the object is
+  no longer autosized. Original: J1f."
   [db vk start-page-pos start-rect {:keys [page-xy shift?]}]
   (let [moved? (or (>= (js/Math.abs (- (:x page-xy) (:x start-page-pos))) 4)
                    (>= (js/Math.abs (- (:y page-xy) (:y start-page-pos))) 4))
@@ -76,14 +60,16 @@
             dy (- (:y pos) (:y start-rect))
             r (get-in object [:data :rect])
             {min-w :width min-h :height} (min-size object)
-            width (if (resizable-width? object) (max dx min-w) (:width r))
+            width (if (selection-views/resizable-width? object) (max dx min-w) (:width r))
             height (cond
-                     (not (resizable-height? object)) (:height r)
-                     (lock-aspect? object) (* width (/ (:height r) (:width r)))
+                     (not (selection-views/resizable-height? object)) (:height r)
+                     (resize/lock-aspect? object) (* width (/ (:height r) (:width r)))
                      shift? width
                      :else (max dy min-h))]
         (-> (placeholder/set-placeholder-dragging db true)
-            (placeholder/update-placeholder-object (assoc-in object [:data :rect] (assoc r :width width :height height))
+            (placeholder/update-placeholder-object (-> object
+                                                       (update :data dissoc :autosize)
+                                                       (assoc-in [:data :rect] (assoc r :width width :height height)))
                                                    :visible? true)))
       db)))
 
