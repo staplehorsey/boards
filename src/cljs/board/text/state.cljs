@@ -6,6 +6,7 @@
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.undo.state :as undo]
+            [items.state :as items]
             [uni.flow :as flow]))
 
 (defn- object-type [o] (get-in o [:data :object-type]))
@@ -47,6 +48,18 @@
       (undo/reg-checkpoint :operation :undo/set-font-size)))
 
 (flow/reg-event ::change-text-size change-text-size)
+
+(defn set-text-size
+  "Size `size` for each of `ids`. Original: QJg."
+  [db ids size]
+  (-> (reduce (fn [db id]
+                (let [board-id (:parent-id (items/get-item db id))
+                      ctx (placeholder/render-context db board-id)]
+                  (upd/update-object-f db id #(render/render-object (set-font-size % size) ctx))))
+              db ids)
+      (undo/reg-checkpoint :operation :undo/set-font-size)))
+
+(flow/reg-event ::set-text-size set-text-size)
 
 ;; ---------------------------------------------------------------------------
 ;; Marks on whole objects

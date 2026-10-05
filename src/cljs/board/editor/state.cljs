@@ -94,6 +94,12 @@
 (defmethod on-finish-editing :frame [object]
   (if (empty-text? object) (update object :data dissoc :content) object))
 
+;; Runs once editing of an object ends and it is saved (a card copies its
+;; title to its task item).
+(defmulti after-finish-editing
+  (fn [_db object] (get-in object [:data :object-type])))
+(defmethod after-finish-editing :default [db _] db)
+
 (defn teardown
   "Finishes editing: an empty text object goes away, and the edit becomes an
   undo checkpoint. Original: teardown."
@@ -104,7 +110,8 @@
       (or (nil? object) (:deleted object)) db
       (and (delete-when-empty? object) (empty-text? object)) (del/delete-object db object)
       :else (let [finished (on-finish-editing object)
-                  db (if (= finished object) db (upd/update-object db finished))]
+                  db (if (= finished object) db (upd/update-object db finished))
+                  db (after-finish-editing db finished)]
               (undo/reg-checkpoint db :operation :undo/edit-text)))))
 
 (flow/reg-event ::teardown teardown)

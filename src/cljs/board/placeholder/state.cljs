@@ -99,12 +99,20 @@
   (fn [object _db] (get-in object [:data :object-type])))
 (defmethod on-add-placeholder :default [object _] object)
 
+;; Runs after the placeholder object is added to its board (cards make their
+;; task item here).
+(defmulti after-add-placeholder
+  (fn [_db object] (get-in object [:data :object-type])))
+(defmethod after-add-placeholder :default [db _] db)
+
 (defn add-placeholder-object
   "Adds the placeholder to its board and clears it. Original: d3c/a3c."
   [db]
   (if-let [object (placeholder-object db)]
-    (-> (add/add-object db (on-add-placeholder object db) :add-children? true)
-        (update-placeholder-object nil))
+    (let [object (on-add-placeholder object db)]
+      (-> (add/add-object db object :add-children? true)
+          (after-add-placeholder object)
+          (update-placeholder-object nil)))
     db))
 
 (flow/reg-event ::add-placeholder-object add-placeholder-object)

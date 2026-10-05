@@ -1081,6 +1081,47 @@
    [link-edit ids vk]
    [more-buttons ids vk]])
 
+;; A card's bar. Original: f7 :task (main.js:498958).
+;; TODO(port): Expand card opens the task page, the bell follows or
+;; unfollows the card's comments, the assignee menu and the tags editor
+;; (the original disables tags here too, for local boards).
+(def ^:private card-sizes
+  [{:size :xs :icon :text-xs-20 :tooltip "Smallest"} {:size :s :icon :text-small-20 :tooltip "Small"}
+   {:size :m :icon :text-medium-20 :tooltip "Medium"} {:size :l0 :icon :text-large-20 :tooltip "Large"}])
+
+(defn- card-size-controls [ids vk]
+  (let [current (selection-value ids vk #(get-in % [:data :size] :m))]
+    (into [group]
+          (for [{:keys [size icon tooltip]} card-sizes]
+            ^{:key size}
+            [button {:icon icon :tooltip tooltip :active? (= size current)
+                     :first? (= size :xs) :last? (= size :l0)
+                     :on-click #(flow/dispatch :board.text.state/set-text-size ids size)}]))))
+
+(defmethod options* :task [_ ids vk]
+  [frame {:ids ids :viewport-key vk}
+   [filter-selection ids vk]
+   (when (= 1 (count ids))
+     [:<>
+      [button {:icon :expand-20 :tooltip "Expand card" :shortcut [c/mod-key "Enter"]}]
+      [wide-divider]])
+   [card-size-controls ids vk]
+   [divider]
+   [color-picker ids vk {:colors board.simple-note.state/colors}]
+   [wide-divider]
+   [button {:icon :bell-20 :tooltip "Stop receiving notifications for comments" :active? true}]
+   [wide-divider]
+   [:div {:class "us-4bff2973"}
+    [group [button {:icon :avatar-outline-20 :with-subopts? true}]]]
+   [wide-divider]
+   [:div {:class "us-4bff2973"}
+    [button {:icon :tag-20 :with-subopts? true :disabled? true :force-tooltip? true
+             :tooltip "Unable to edit tags in tasks without editor access"}]]
+   [wide-divider]
+   [duplicate-button vk]
+   [wide-divider]
+   [overflow-menu vk]])
+
 (defmethod options* :connector [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]
     [frame {:ids ids :viewport-key vk}

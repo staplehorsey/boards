@@ -1,13 +1,153 @@
 (ns board.plan.task.state
-  "The card tool of the card mode. Original: main.js:473886 and
-  :board.plan.task.state/select-task-tool.
-  TODO(port): task cards (object type :task) and placing them."
-  (:require [board.movable.state.add :as add]
+  "The card tool of the card mode, and the cards it adds. Original:
+  main.js:473886, :board.plan.task.state/select-task-tool, and the card
+  creation Oxf/Pxf (main.js:273190-273260).
+  A card is a board object of type :task, with a :task item (its title) in
+  the board's task container; the object keeps a copy of both in :task-ref
+  and :task-container-ref.
+  TODO(port): the title is edited as the card's text and copied to the task
+  item as plain :title; the original edits the task item's character nodes
+  (:nodes). Also the task page, assignees, tags, due dates, comments and
+  following."
+  (:require [account.state.user]
+            [board.editor.state :as editor]
+            [board.editor.views :as editor-views]
+            [board.input.state]
+            [board.movable.state.add :as add]
+            [board.movable.views.add :as add-views]
+            [board.canvas.views.overlay :as overlay]
+            [board.group.object.state :as group-object]
+            [board.object.state.upd :as upd]
+            [board.placeholder.state :as placeholder]
+            [board.plan.task.object :as object]
+            [board.selection.views :as selection-views]
+            [board.text.layout :as layout]
+            [board.text.state :as text]
             [board.tool.state :as tool]
-            [uni.flow :as flow]))
+            [board.tool.views :as tool-views]
+            [board.viewport.state :as viewport]
+            [file.model :as file]
+            [items.model :as model]
+            [items.state :as items]
+            [theme.model.token :as token]
+            [theme.state]
+            [uni.flow :as flow :refer [<sub]]))
 
 (defmethod tool/pri-tool :task [k]
   {:key k :type :task :icon :obj-card-outline-20 :tooltip "Add card" :shortcut ["A"] :cursor add/crosshair-cursor
    :no-object-select? true})
 
-(flow/reg-event ::select-task-tool (fn [db & {:as opts}] (apply tool/select-pri-tool db :task (mapcat identity opts))))
+(flow/reg-event ::select-task-tool (fn [db & {:as opts}] (add/select-placement-tool db :task opts)))
+
+(defmethod add/new-object-data :task [_ _]
+  {:object-type :task
+   :autosize true
+   :size object/default-size
+   :style {:color :blue}
+   :group-type nil
+   :content (add/template-block :task)
+   :v 91
+   :rect {:width object/card-width :height (object/card-height object/default-size)}})
+
+;; A card's text size is its size.
+(defmethod text/supported-text-sizes :task [_] [:xs :s :m :l0])
+(defmethod text/set-font-size :task [o size] (assoc-in o [:data :size] size))
+
+(defmethod model/item-label :task [item] (get-in item [:data :title]))
+
+;; A card is placed with a click or by dragging out its width; it opens for
+;; its title.
+(defmethod add-views/edit-on-add? :task [_] true)
+(defmethod add-views/resizable-height? :task [_] false)
+
+(defmethod tool-views/tool-mouse-move :task [db _ vk info] (add-views/update-placeholder-pos db vk info))
+(defmethod tool-views/tool-mouse-leave :task [db _ _ _] (add-views/preadd-leave-canvas db))
+(defmethod tool-views/tool-mouse-down :task [_ vk e] (add-views/start-placement! vk e))
+
+(defn- title-of
+  "The text of the card object `object`."
+  [object]
+  (->> (sort-by (comp str :idx val) (get-in object [:data :content]))
+       (map (comp layout/block-text val))
+       (apply str)))
+
+(defn- task-ref
+  "What the object keeps of its task item `task`."
+  [task]
+  (let [{:keys [title card-color follower-ids archived?]} (:data task)]
+    {:item-id (:item-id task) :parent-id (:parent-id task) :ref-type :task
+     :item-slug (model/item-slug task) :title title :card-color card-color :icon-color :silver :icon-name :todo
+     :embeddable? true :deleted? false :archived? (boolean archived?) :description? false
+     :followers follower-ids :comments nil :assigned-to nil :completion nil :status {}
+     :updated-from nil :stag nil
+     :thumbnail-path (str "/thumbnail?item-id=" (model/short-id (:item-id task)) "&version-id=")}))
+
+(defn- new-task [db object container-id]
+  (let [user-id (flow/sub db :account.state.user/user-id)]
+    {:item-id (random-uuid) :parent-id container-id :item-type :task :stag 0
+     :data {:archived? false :title (title-of object) :card-color (get-in object [:data :style :color])
+            :description? false :follower-ids (set (keep identity [user-id]))}}))
+
+(defmethod placeholder/after-add-placeholder :task [db object]
+  (let [board-id (:parent-id object)
+        board (items/get-item db board-id)
+        container-id (file/task-container-id board)]
+    (if-let [container (some->> container-id (items/get-item db))]
+      (let [task (new-task db object container-id)
+            db (items/upsert-item-and-sync db task)
+            added (get-in db (items/item-path board-id (:item-id object)))]
+        (upd/update-object db (-> added
+                                  (assoc-in [:data :task-ref] (task-ref task))
+                                  (assoc-in [:data :task-container-ref]
+                                            {:item-id container-id :parent-id board-id :title nil :nodes nil
+                                             :ref-type :task-container :statuses nil :icon-name nil
+                                             :icon-color :dark-purple :item-slug (model/short-id container-id)}))))
+      db)))
+
+(defmethod editor/after-finish-editing :task [db object]
+  (let [task-id (get-in object [:data :task-ref :item-id])]
+    (if-let [task (some->> task-id (items/get-item db))]
+      (let [task (assoc-in task [:data :title] (title-of object))
+            db (items/upsert-item-and-sync db task)]
+        (upd/update-object db (assoc-in object [:data :task-ref] (task-ref task))))
+      db)))
+
+;; Editing a card's title: the text sits inside the card's paddings.
+(defmethod editor-views/text-style :task [object]
+  (let [size (object/card-size object)
+        {:keys [top left right bottom]} (object/padding size)]
+    {:font-size (:font (object/sizes size)) :align :left
+     :padding {:top top :right right :bottom bottom :left left}}))
+
+(defn- input-outline
+  "A card being edited is drawn as an input: a white tile with the card's
+  color as its border. Original: ilh."
+  [vk object]
+  (let [theme (<sub :theme.state/theme (:file-id vk))
+        color (object/card-color object)
+        {:keys [x y width height]} (get-in object [:data :rect])]
+    [:g [:rect {:x (inc x) :y (inc y) :width (- width 2) :height (- height 2) :rx 3 :ry 3 :stroke-width 2
+                :stroke (token/token->csscol :card-bg color theme :light)
+                :fill (token/token->csscol :card-input-bg color theme :light)}]]))
+
+;; Original: uLg for :task.
+(defmethod selection-views/object-selection* :task [vk object]
+  (if (<sub :board.input.state/is-input-object-id? (:item-id object) vk)
+    [input-outline vk object]
+    [:g ((get-method selection-views/object-selection* :default) vk object)]))
+
+;; A double click on empty canvas in the cards mode adds a card there, which
+;; opens for its title. Original: seh :tasks (Sxf).
+(flow/reg-event ::add-card-at
+                (fn [db vk page-xy]
+                  (let [pos (flow/sub db ::viewport/window->board-pos vk page-xy)
+                        card (add/new-object db {:type :task} (:file-id vk))
+                        pos (add/snap-point db vk pos (:item-id card))
+                        card (assoc-in card [:data :rect] (merge (get-in card [:data :rect]) pos))]
+                    (-> (placeholder/update-placeholder-object db card :visible? false)
+                        (add-views/add-finish vk)))))
+
+(defmethod overlay/canvas-double-click :tasks [vk ^js e]
+  (when-not (group-object/active-group-id @flow/app-db vk)
+    (flow/dispatch ::add-card-at vk {:x (.-pageX e) :y (.-pageY e)})
+    true))

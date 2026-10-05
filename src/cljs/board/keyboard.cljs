@@ -11,6 +11,7 @@
             [board.connector.state.move-anchor]
             [board.group.object.state]
             [board.link.state]
+            [board.plan.task.state]
             [board.text.state]
             [board.group.state.upd]
             [board.grid.state]
@@ -484,6 +485,13 @@
    :shortcuts
    [{:shortcut "f" :title "New frame" :handler [:board.wireframe.frame.state/select-frame-tool :shortcut "f"]}
     {:shortcut "x" :title "Icon tool" :handler [:board.wireframe.icon.state/select-icon-tool :shortcut "x"]}]})
+
+;; Original: the :kb-mode/task-tool shortcuts (main.js:498846).
+;; TODO(port): s (add stack) and x (icon).
+(defmethod keyboard/mode-shortcuts :kb-mode/task-tool [_ _context]
+  {:props {:when :kb-pred/readwrite}
+   :shortcuts
+   [{:shortcut "a" :title "Add card" :handler [:board.plan.task.state/select-task-tool :visible? true :shortcut "a"]}]})
 
 ;; While the All tools menu is open, each item's one-key shortcut picks it.
 ;; Original: the :kb-mode/add-menu shortcuts (main.js:491398).

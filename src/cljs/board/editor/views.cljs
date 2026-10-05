@@ -817,7 +817,7 @@
              ;; Rebuilt after an IME composition, which edits the DOM itself.
              ^{:key ime-version} [:<> (blocks-view object eid font-size)]]]
            [scale-ruler eid]
-           [metrics content-cls (when frame? [:p])]
+           [metrics content-cls (when (or frame? (= :task (object-type object))) [:p])]
            ;; While the link menu has the focus, the selection shows instead of
            ;; the caret.
            [synthetic-cursor (when-not link-box cursor)]
