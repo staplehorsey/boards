@@ -94,11 +94,14 @@
 
 (defn marks-at
   "The marks text typed at `offset` takes: those of the run before it (or,
-  at the start, after it)."
+  at the start, after it). A link doesn't go on past its end."
   [content offset]
   (let [ls (leaves content)
-        [before after] (split-leaves ls offset)]
-    (plain-marks (:marks (or (peek before) (first after))))))
+        [before after] (split-leaves ls offset)
+        after-marks (set (:marks (first after)))]
+    (if-let [b (peek before)]
+      (filterv #(or (not= :a (mark-key %)) (after-marks %)) (plain-marks (:marks b)))
+      (plain-marks (:marks (first after))))))
 
 (defn insert-text
   "`content` with `s` inserted at `offset`, marked `marks` (outermost
@@ -133,13 +136,19 @@
   (let [ls (remove #(= "\n" (:text %)) (slice content from to))]
     (and (seq ls) (every? #(has-mark? % mark) ls))))
 
-(defn- add-mark [leaf mark]
+(defn- common-prefix [a b]
+  (count (take-while true? (map = a b))))
+
+(defn- add-mark
+  "`leaf` marked `mark`. The mark opens where the selection starts: inside
+  the elements that are open there already (those the run `before` the
+  selection shares with this one), outside those that start with the
+  selection."
+  [leaf mark before]
   (if (has-mark? leaf mark)
     leaf
-    ;; The mark opens where the selection starts, inside what is already open
-    ;; there (a soft return stays innermost).
-    (update leaf :marks (fn [ms] (let [[outer sr] (split-with #(not= :soft-return %) ms)]
-                                   (vec (concat outer [mark] sr)))))))
+    (update leaf :marks (fn [ms] (let [n (common-prefix (plain-marks (:marks before)) ms)]
+                                   (vec (concat (take n ms) [mark] (drop n ms))))))))
 
 (defn- remove-mark [leaf mark]
   (update leaf :marks (fn [ms] (filterv #(not= mark (mark-key %)) ms))))
@@ -151,5 +160,5 @@
   (let [ls (leaves content)
         [before rest-ls] (split-leaves ls from)
         [middle after] (if to (split-leaves rest-ls (- to from)) [rest-ls []])
-        f (if on? #(add-mark % mark) #(remove-mark % mark))]
+        f (if on? #(add-mark % mark (peek before)) #(remove-mark % mark))]
     (build (concat before (map f middle) after))))

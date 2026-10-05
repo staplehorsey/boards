@@ -29,6 +29,9 @@
             [board.simple-note.state]
             [board.text.layout]
             [board.text.state :as text]
+            [editor.core.state.upd :as editor-upd]
+            [editor.core.views.input :as editor-input]
+            [editor.selection.dom :as selection-dom]
             [board.viewport.pan.state]
             [common.icon :refer [icon]]
             [common.tooltip]
@@ -217,20 +220,41 @@
    {:mark :code :icon :text-code-inline-20 :title "Code" :shortcut [c/mod-key c/shift-key "K"]}
    {:mark :highlight :icon :text-highlight-20 :title "Highlight" :shortcut [c/mod-key c/shift-key "H"]}])
 
-;; TODO(port): text marks on whole objects (:board.text.state/text-style-active?,
-;; set-text-style) and in the editor (:editor.selection.state/wrapped?,
-;; toggle-wrap-selection); the mark buttons show inactive and do nothing yet.
+(defn- editing-selection
+  "The open editor's selection when it edits one of `ids`."
+  [ids]
+  (let [cur @selection-dom/current]
+    (when (and cur (some #{(:object-id cur)} ids) (:anchor cur)) cur)))
+
+(defn- mark-active?
+  "Whether `mark` is on: on the editor's selection while editing (or for
+  what is typed next at its caret), else on all of the objects' text.
+  Original: :editor.selection.state/wrapped? and :board.text.state/text-style-active?."
+  [objects ids vk mark]
+  (if-let [{:keys [object-id anchor focus]} (editing-selection ids)]
+    (let [db @flow/app-db
+          o (editor-input/object db vk object-id)]
+      (boolean (and o (editor-upd/wrapped? db o mark anchor focus))))
+    (text/text-style-active? objects mark)))
+
+(defn- toggle-mark!
+  "Toggles `mark` on the editor's selection while editing (Original:
+  :editor.core.state.upd/toggle-wrap-selection), else on all of the
+  objects' text (set-text-style)."
+  [ids vk mark active?]
+  (if-let [{:keys [object-id edit!]} (editing-selection ids)]
+    (edit! [:editor.core.state.upd/toggle-wrap-selection vk object-id mark])
+    (flow/dispatch :board.text.state/set-text-style ids mark (not active?))))
+
 (defn format-controls
   "Bold, italic and more marks. Original: xKg."
   [ids vk]
   (r/with-let [open? (r/atom false)]
     (let [objects (<sub ::objects ids vk)
-          ;; TODO(port): while editing, toggling the mark on the editor's
-          ;; selection (:editor.core.state.upd/toggle-wrap-selection).
           mark-button (fn [mark props]
-                        (let [active? (text/text-style-active? objects mark)]
+                        (let [active? (mark-active? objects ids vk mark)]
                           [button (assoc props :active? active?
-                                         :on-click #(flow/dispatch :board.text.state/set-text-style ids mark (not active?)))]))]
+                                         :on-click #(toggle-mark! ids vk mark active?))]))]
       [:div {:class "us-4bff2973"}
        [group
         (mark-button :b {:icon :text-bold-20 :tooltip "Bold" :shortcut [c/mod-key "B"] :first? true})
@@ -239,8 +263,11 @@
        [c/subopts-toggle {:on-click #(c/toggle-on-click % open?)
                           :tooltip (when-not @open? "More formatting options")}]
        [c/menu {:center-on-overflow? true :visible? @open?}
-        (for [{:keys [mark] :as f} more-formatting]
-          ^{:key mark} [c/check-item (assoc f :selected? false)])]]]])))
+        (doall
+         (for [{:keys [mark] :as f} more-formatting
+               :let [active? (mark-active? objects ids vk mark)]]
+           ^{:key mark} [c/check-item (assoc f :selected? active?
+                                             :on-click #(toggle-mark! ids vk mark active?))]))]]]])))
 
 (def ^:private block-types
   ;; Original: YMg with e3 (icon) / k3 (title).
@@ -255,14 +282,20 @@
   (r/with-let [open? (r/atom false)
                last-tag (r/atom :ul)]
     (let [objects (<sub ::objects ids vk)
-          current (when (seq objects) (let [tags (set (map text/block-tag objects))] (when (= 1 (count tags)) (first tags))))
+          editing (editing-selection ids)
+          current (if-let [{:keys [object-id anchor focus]} editing]
+                    (some-> (editor-input/object @flow/app-db vk object-id)
+                            (editor-upd/selection-block-tag anchor focus))
+                    (when (seq objects) (let [tags (set (map text/block-tag objects))] (when (= 1 (count tags)) (first tags)))))
           listed? (and current (not= :p current))
           shown (if listed? current @last-tag)
           {:keys [icon title]} (or (some #(when (= shown (:tag %)) %) block-types) (first block-types))
-          ;; TODO(port): while editing, the editor's selection (Vhd).
           apply! (fn [tag]
                    (when listed? (reset! last-tag current))
-                   (flow/dispatch :board.text.state/set-block-tag ids tag))]
+                   ;; While editing, the selected blocks change.
+                   (if-let [{:keys [object-id edit!]} editing]
+                     (edit! [:editor.core.state.upd/set-block-tag-across-selection vk object-id tag])
+                     (flow/dispatch :board.text.state/set-block-tag ids tag)))]
       [:<>
        [divider]
        [:div {:class "us-4bff2973"}
@@ -277,13 +310,15 @@
              ^{:key tag} [c/menu-item {:icon icon :title title :selected? (= tag current)
                                        :on-click (fn [] (reset! open? false) (reset! last-tag tag) (apply! tag))}])])]])))
 
-;; TODO(port): the link editor (:editor.link.plugin.insert-link.state/open)
-;; and mention search (:editor.ref.plugins.search-menu.state/open).
+;; TODO(port): mention search (:editor.ref.plugins.search-menu.state/open)
+;; lists the workspace's people and boards, which the local app has no
+;; service for; and the link menu for objects that aren't being edited.
 (defn link-button
-  "Original: zNg."
-  [_id _vk]
+  "Opens the editor's link menu on its selection. Original: zNg."
+  [id _vk]
   [:div {:class "us-4bff2973"}
-   [button {:icon :link-20 :tooltip "Add link" :shortcut [c/mod-key c/shift-key "U"] :with-subopts? true}]])
+   [button {:icon :link-20 :tooltip "Add link" :shortcut [c/mod-key c/shift-key "U"] :with-subopts? true
+            :on-click (fn [_] (some-> (editing-selection [id]) :open-link! (apply [])))}]])
 
 (defn mention-button
   "Original: CNg."

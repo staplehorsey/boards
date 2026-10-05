@@ -3,14 +3,16 @@
   Original: the render-object multimethod ($W.eL) and its per-type renderers
   (sticky n2d, shape tUe, text …; main.js:461469, 469112, 469571), which lay
   text out with the original's text engine (zO/hicmap). This reproduces their
-  output for paragraphs and lists of marked text.
-  TODO(port): links, mentions, the other shape types, and every other
-  object type."
+  output for paragraphs and lists of marked and linked text.
+  TODO(port): mentions, the divider, annotation and table shapes, and every
+  other object type."
   (:require ["/geom/unipath.js" :as unipath]
+            [board.frame.model :as frame]
             [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
             [geom.paper :as paper]
+            [red.color]
             [theme.model.token :as token]))
 
 (defn object-type [object] (get-in object [:data :object-type]))
@@ -26,11 +28,12 @@
   (sort-by (comp str :idx val) (get-in object [:data :content])))
 
 (defn- strike-through
-  "The line through a struck run, 2px thick across the middle of its line.
-  Original: NOm (board.editor.gfx.render)."
-  [x width line-top lh [data-fill fill]]
-  [:g nil [:rect {:class :line-through :x x :y (+ line-top (/ lh 2) 1) :width width :height 2
-                  :data-fill data-fill :fill fill :hover-props {}}]])
+  "The line through a struck run across the middle of its line, as thick as
+  its text size's decorations. Original: NOm (board.editor.gfx.render)."
+  [x width line-top lh font-size [data-fill fill]]
+  (let [t (:thickness (layout/size-metrics font-size))]
+    [:rect {:class :line-through :x x :y (+ line-top (/ lh 2) (/ t 2)) :width width :height t
+            :data-fill data-fill :fill fill :hover-props {}}]))
 
 (defn- rounded-rect-d
   "SVG path data of a rect with corners of radius `r`, as the text engine
@@ -58,7 +61,7 @@
           y0 (- y (js/Math.round (* 0.9586 c)) 3)
           y1 (+ y (js/Math.round (* 0.2614 c)) 3)
           inner (rounded-rect-d (inc x) (inc y0) (dec x1) (dec y1) 1)]
-      [:g [:g [:path {:d (str (rounded-rect-d x y0 x1 y1 2) " " inner) :fill-rule :evenodd
+      [:g [:g [:path {:d (str (rounded-rect-d x y0 x1 y1 2) " " inner) :fill-rule "evenodd"
                       :data-fill (str "code-border/" (color-name data-fill)) :fill "oklch(0% 0 248 / 10%)"}]
            [:path {:d inner :hover-props nil
                    :data-fill (str "code-bg/" (color-name data-fill)) :fill "oklch(90% 0.014 248 / 50%)"}]]])
@@ -68,15 +71,46 @@
                         :hover-props nil
                         :data-fill (str "highlight-bg/" (color-name data-fill)) :fill "oklch(84% 0.141306 89 / 35%)"}]]]))
 
+(defn text-colors
+  "A text color [token css] with the colors that go with it: links (their
+  text, underline and hovered underline), checkboxes, and done checklist
+  items. On a monochrome theme (sticky notes, filled shapes) links are the
+  text color faded, on others the link color. Original: the link and
+  checklist styles of the editor themes."
+  [theme color [tok css] & {:keys [monochrome?]}]
+  (let [at (fn [t a] [(str (token/token-str t color) (when a (str "/" a)))
+                      (cond-> (token/token->csscol t color theme :light) a (red.color/with-alpha a))])]
+    [tok css (merge (if monochrome?
+                      {:link (at :text 0.7) :underline (at :text 0.3) :underline-hover (at :text 0.5)
+                       :checkbox (at :text nil)}
+                      {:link (at :text-link nil) :underline (at :text-link 0.35) :underline-hover (at :text-link 0.55)
+                       :checkbox (at :text-link nil)})
+                    (if monochrome?
+                      {:done-box (at :text 0.5) :done-text (at :text 0.5)}
+                      {:done-box (at :checklist-done 0.4) :done-text (at :checklist-done 0.5)}))]))
+
+(defn- underline
+  "A link's underline, 2px thick under the baseline. Original: NOm."
+  [x width y {[utok ucol] :underline [htok hcol] :underline-hover}]
+  [:rect {:class :underline :x x :y (+ y 1) :width width :height 2 :data-fill utok :fill ucol
+          :hover-props {:data-fill htok :fill hcol}}])
+
 (defn- run-gfx
   "One run of text: its background, decorations and text, in a group for
-  each of its marks (the innermost mark's group outermost). Original: the
-  :text element-gfx (board.editor.gfx.render) and mark-container-fn (OOm).
-  TODO(port): links (:a)."
-  [{:keys [text marks ids width]} block-key x y line-top lh font-size [data-fill fill :as col]]
+  each of its marks (the innermost mark's group outermost; a link's is the
+  link). Original: the :text element-gfx (board.editor.gfx.render) and
+  mark-container-fn (OOm)."
+  [{:keys [text marks ids width]} block-key x y line-top lh font-size [data-fill fill links :as col] done?]
   (let [ms (set (map nodes/mark-key marks))
+        link? (and (contains? ms :a) links)
+        [data-fill fill] (cond done? (:done-text links) link? (:link links) :else [data-fill fill])
+        decorations (remove nil? [(when (contains? ms :s) (strike-through x width line-top lh font-size [data-fill fill]))
+                                  (when link? (underline x width y links))])
         run [:g (run-background ms x width y font-size data-fill)
-             (when (contains? ms :s) (strike-through x width line-top lh col))
+             ;; A done item's line through comes first (its block style), then the
+             ;; marks' decorations.
+             (cond done? (into [:g (strike-through x width line-top lh font-size [data-fill fill])] decorations)
+                   (seq decorations) (into [:g nil] decorations))
              [:text {:hover-props {} :data-fill data-fill :fill fill}
               [:tspan (if (contains? ms :code)
                         {:x (+ x (:left layout/code-padding)) :y y :font-family layout/code-font-family :font-size (* font-size 0.85)
@@ -85,21 +119,29 @@
                          :font-style (if (contains? ms :i) :italic :normal)
                          :font-weight (if (contains? ms :b) :bold :normal)})
                text]]]]
-    (reduce (fn [g id] [:g {:id (str block-key "-" id)} g]) run ids)))
+    (reduce (fn [g [mark id]]
+              (if (= :a (nodes/mark-key mark))
+                [:a {:id (str block-key "-" id) :href (:href (second mark))} g]
+                [:g {:id (str block-key "-" id)} g]))
+            run (map vector marks ids))))
 
 (defn- text-line
   "Original: the per-line hiccup of the text engine: the line's runs, each
-  marked run in groups with ids from its block's key."
-  [{:keys [runs idx tag]} x y line-top font-size fill]
-  (let [block-key (first (str/split (str idx) #"/"))
-        lh (layout/line-height font-size)]
-    (into [:g]
-          (map (fn [run]
-                 (let [g (run-gfx run block-key (+ x (:x run)) y line-top lh font-size fill)]
-                   (if (#{:ul :ol :checklist} tag) [:g g] g))))
-          runs)))
+  marked run in groups with ids from its block's key (a list item's runs in
+  a group of their own)."
+  [{:keys [runs idx tag checked?]} x y line-top font-size fill]
+  (let [block-key (str idx)
+        lh (layout/line-height font-size)
+        runs-gfx (map #(run-gfx % block-key (+ x (:x %)) y line-top lh font-size fill (and (= :checklist tag) checked?)) runs)]
+    (if (#{:ul :ol :checklist} tag)
+      [:g (into [:g] runs-gfx)]
+      (into [:g] runs-gfx))))
 
 (def ^:private list-tags #{:ul :ol :checklist})
+
+(def ^:private checkmark-d
+  "The tick in a done checklist item's box (an 18px icon)."
+  "M7.05246 12.703L4.71542 10.6327C4.32275 10.2848 4.26832 9.69092 4.59149 9.27785C4.94407 8.82589 5.60426 8.76563 6.03313 9.14566L7.64267 10.5715L11.8624 5.36868C12.2043 4.94686 12.8205 4.87688 13.2479 5.21123C13.6867 5.55432 13.7589 6.18998 13.4082 6.62249L8.53443 12.632C8.19279 13.0529 7.57658 13.1229 7.14892 12.7895C7.11442 12.7623 7.08235 12.7331 7.05246 12.703Z")
 
 (defn- list-marker
   "What goes before a list block's first line, `text-x` being where its
@@ -107,11 +149,11 @@
   number or a checkbox. Original: Y1b (bullets), f2b (checkboxes) and the
   ordered list counter of the text engine.
   TODO(port): checked boxes."
-  [{:keys [tag number level]} text-x y font-size [tok col]]
-  (let [{:keys [lh spacing checkmark check-border check-radius]} (layout/size-metrics font-size)
+  [{:keys [tag number level checked?]} text-x y font-size [tok col colors]]
+  (let [{:keys [lh spacing checkmark check-border check-radius bullet]} (layout/size-metrics font-size)
         base (layout/baseline font-size)]
     (case tag
-      :ul (let [b 6
+      :ul (let [b (dec bullet)
                 attrs {:x (+ text-x (js/Math.round (* -0.5 (+ spacing b))) -0.5)
                        :y (+ y (js/Math.round (* 0.5 (- lh b))) -0.5) :width b :height b
                        :data-stroke tok :stroke col :stroke-width 1}]
@@ -123,15 +165,22 @@
                   :font-weight :normal :text-anchor :end :x (- text-x 8) :y (+ y base)}
            (str (or number 1) ".")]
       :checklist (let [x (- text-x (* 0.5 spacing) (* 0.5 checkmark))
-                       top (+ y (* 0.5 lh) (* -0.5 checkmark))]
-                   [:g
-                    [:rect {:fill "rgba(0,0,0,0)" :width (- checkmark (* 2 check-border)) :height (- checkmark (* 2 check-border))
-                            :x (+ x check-border) :y (+ top check-border)}]
-                    [:rect {:data-stroke (str "text/" (second (str/split tok #"/"))) :fill :none
-                            :height (- checkmark check-border) :width (- checkmark check-border)
-                            :rx (- check-radius (/ check-border 2)) :ry (- check-radius (/ check-border 2))
-                            :stroke col :stroke-width check-border
-                            :x (+ x (/ check-border 2)) :y (+ top (/ check-border 2))}]])
+                       top (+ y (* 0.5 lh) (* -0.5 checkmark))
+                       [stok scol] (:checkbox colors [tok col])]
+                   (if checked?
+                     (let [[dtok dcol] (:done-box colors)]
+                       [:g
+                        [:rect {:x x :y top :height checkmark :width checkmark :rx check-radius :data-fill dtok :fill dcol}]
+                        [:svg {:x x :y top :height checkmark :width checkmark :view-box "0 0 18 18"}
+                         [:path {:fill "#FFFFFF" :d checkmark-d}]]])
+                     [:g
+                      [:rect {:fill "rgba(0,0,0,0)" :width (- checkmark (* 2 check-border)) :height (- checkmark (* 2 check-border))
+                              :x (+ x check-border) :y (+ top check-border)}]
+                      [:rect {:data-stroke stok :fill :none
+                              :height (- checkmark check-border) :width (- checkmark check-border)
+                              :rx (- check-radius (/ check-border 2)) :ry (- check-radius (/ check-border 2))
+                              :stroke scol :stroke-width check-border
+                              :x (+ x (/ check-border 2)) :y (+ top (/ check-border 2))}]]))
       nil)))
 
 (defn- group-items
@@ -155,10 +204,11 @@
         base (layout/baseline font-size)
         items (second
                (reduce (fn [[y out] {:keys [lines tag indent] :as b}]
-                         (let [lines-gfx (map-indexed (fn [i line]
-                                                        (text-line line (+ (line-x line) indent) (+ y (* i lh) base) (+ y (* i lh)) font-size fill))
-                                                      lines)]
-                           [(+ y (* lh (count lines)))
+                         (let [tops (reductions + y (map :height lines))
+                               lines-gfx (map (fn [line line-top]
+                                                (text-line line (+ (line-x line) indent) (+ line-top base) line-top font-size fill))
+                                              lines tops)]
+                           [(+ y (layout/lines-height lines))
                             (conj out (assoc b :gfx (if-let [m (list-marker b (+ (line-x (first lines)) indent) y font-size fill)]
                                                       [:g m (into [:g] lines-gfx)]
                                                       (into [:g] lines-gfx))))]))
@@ -190,8 +240,8 @@
     (for [[id block] bs
           :let [level (:indent block 0)
                 indent (* spacing (+ level (if (list-tags (:tag block)) 1 0)))]]
-      {:id id :tag (:tag block) :level level :indent indent :number (numbers id)
-       :lines (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent)
+      {:id id :tag (:tag block) :level level :indent indent :number (numbers id) :checked? (:checked? block)
+       :lines (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent :checked? (:checked? block))
                     (layout/lay-out-block (:content block) font-size (some-> max-width (- indent))))})))
 
 (defn has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
@@ -226,14 +276,30 @@
         box-w (- (if autosize? 240 (max width 48)) (* 2 pad))
         box-h (- (if autosize? 240 (max height 48)) (* 2 pad))
         fits? (fn [size]
-                (let [fs (sticky-font-sizes size)
-                      lines (reduce + (map (comp count :lines) (lay-out object fs box-w)))]
-                  (<= (* lines (layout/line-height fs)) box-h)))
+                (<= (reduce + (map (comp layout/lines-height :lines) (lay-out object (sticky-font-sizes size) box-w)))
+                    box-h))
         start (if (or autosize? (< width 350)) :l1 :l2)
         size (loop [size start]
                (let [smaller (last (take-while #(not= % size) sticky-sizes))]
                  (if (and smaller (not (fits? size))) (recur smaller) size)))]
     (assoc-in object [:data :style :font-size] size)))
+
+(defn- link-hitboxes
+  "The boxes of the links on `lines` (starting at `x`, `top`): clicking
+  one opens it. Original: the :a element's hitbox of the text engine."
+  [lines x top font-size]
+  (let [base (layout/baseline font-size)
+        ascent (js/Math.round (* 0.8148 font-size))]
+    (second
+     (reduce (fn [[y out] {:keys [runs idx height]}]
+               [(+ y height)
+                (into out (for [{:keys [marks ids] :as run} runs
+                                :let [[link id] (some (fn [[m id]] (when (= :a (nodes/mark-key m)) [m id])) (map vector marks ids))]
+                                :when link]
+                            {:box {:x (+ x (:x run)) :y (- (+ y base) ascent) :width (:width run) :height font-size}
+                             :element {:id (str idx "-" id) :tag :a
+                                       :href (:href (second link))}}))])
+             [top []] lines))))
 
 (declare render-sticky)
 
@@ -246,7 +312,7 @@
         font-size (get sticky-font-sizes (get-in object [:data :style :font-size] :l1) 27)
         [fill-tok fill] (color-of theme :sticky-fill color)
         [_ outline :as outline-col] (color-of theme :sticky-outline color)
-        text-col (color-of theme :sticky-text color)
+        text-col (text-colors theme color (color-of theme :sticky-text color) :monochrome? true)
         pad (sticky-pad object)
         laid-out (lay-out object font-size (- width (* 2 pad)))
         lh (layout/line-height font-size)
@@ -254,7 +320,7 @@
         ty (+ y pad)
         block-w (fn [lines] (+ (:indent (first lines) 0) (layout/text-width lines)))
         text-rect {:x tx :y ty :width (reduce max 0 (map (comp block-w :lines) laid-out))
-                   :height (* lh (reduce + (map (comp count :lines) laid-out)))}
+                   :height (reduce + (map (comp layout/lines-height :lines) laid-out))}
         author (get-in object [:data :author-id])
         show-author? (and (get-in object [:data :style :show-author?]) author (has-text? object))]
     (-> object
@@ -263,22 +329,25 @@
         ;; TODO(port): checking items (the hitbox's click handler).
         (assoc-in [:data :hitboxes]
                   (some->> (second (reduce (fn [[y out] {:keys [id lines tag indent]}]
-                                             [(+ y (* lh (count lines)))
-                                              (cond-> out
-                                                (= :checklist tag)
-                                                (conj (let [{:keys [spacing checkmark]} (layout/size-metrics font-size)]
-                                                        {:box {:x (- (+ tx indent) (* 0.5 spacing) (* 0.5 checkmark))
-                                                               :y (- (+ y (* 0.5 lh)) (* 0.5 checkmark))
-                                                               :width checkmark :height checkmark}
-                                                         :element {:block-id id :id nil :tag :checklist}})))])
+                                             [(+ y (layout/lines-height lines))
+                                              (-> out
+                                                  (cond->
+                                                    (= :checklist tag)
+                                                    (conj (let [{:keys [spacing checkmark]} (layout/size-metrics font-size)]
+                                                            {:box {:x (- (+ tx indent) (* 0.5 spacing) (* 0.5 checkmark))
+                                                                   :y (- (+ y (* 0.5 lh)) (* 0.5 checkmark))
+                                                                   :width checkmark :height checkmark}
+                                                             :element {:block-id id :id nil :tag :checklist}})))
+                                                  (into (link-hitboxes lines (+ tx indent) y font-size)))])
                                            [ty []] laid-out))
                            seq
-                           (apply list)))
+                           ;; Collected onto a list, the last first.
+                           (into ())))
         (update-in [:data :content]
                    (fn [content]
                      (first
                       (reduce (fn [[content y] {:keys [id lines]}]
-                                (let [h (* lh (count lines))
+                                (let [h (layout/lines-height lines)
                                       indent (:indent (first lines) 0)
                                       r {:x tx :y y :width (block-w lines) :height h}]
                                   [(update content id assoc :rect r
@@ -545,6 +614,156 @@
                  [x (+ y ry)]]
                 false)))
 
+;; Stars and clouds go round an ellipse through spikes placed at random,
+;; kept on the object (:spikes) while its size gives the same number of
+;; them (:spikes-size).
+
+(defn- random-spikes
+  "`n` spikes: angles a turn apart with a random lean, each with a random
+  distance. Original: rUe / kUe (Math.random, angles first)."
+  [n]
+  (let [step (/ (* 2 js/Math.PI) n)
+        angles (mapv #(+ (* % step) (* (js/Math.random) (/ step 3))) (range n))]
+    ;; The last angle comes first.
+    (mapv (fn [angle] {:angle angle :dist (js/Math.random)})
+          (cons (peek angles) (pop angles)))))
+
+(defn- with-spikes
+  "`object` with spikes for its size. Original: the :star and :cloud
+  render-shape methods."
+  [object per]
+  (let [{:keys [width height] :as r} (get-in object [:data :rect])
+        n (+ 7 (js/Math.floor (/ (max width height) per)))]
+    (if (= n (get-in object [:data :spikes-size]))
+      object
+      (update object :data assoc :spikes-size n :spikes (random-spikes n)))))
+
+(defn- ellipse-at [{:keys [x y width height]}]
+  (let [cx (+ x (/ width 2)) cy (+ y (/ height 2)) rx (/ width 2) ry (/ height 2)]
+    (fn [t] [(+ (* rx (js/Math.cos t)) cx) (+ (* ry (js/Math.sin t)) cy)])))
+
+(defn- bulge
+  "The point a spike's side bulges out to between `v` and `b`: off the
+  middle of the chord, square to it, `k` of half its length. Original: the
+  inner step of sUe / lUe (Pq, wrb -90)."
+  [[vx vy] [bx by] k]
+  (let [hx (* (- bx vx) 0.5) hy (* (- by vy) 0.5)
+        ;; Turned -90°: (x, y) -> (y, -x).
+        nx (* hy k) ny (* (- hx) k)]
+    [(+ (+ vx hx) nx) (+ (+ vy hy) ny)]))
+
+(defn- r5p [[x y]] [(r5 x) (r5 y)])
+
+(defn- cubic-extent
+  "Min and max of a cubic's coordinate (p0 p1 p2 p3 along one axis)."
+  [p0 p1 p2 p3]
+  (let [a (+ p3 (* -3 p2) (* 3 p1) (- p0))
+        b (* 2 (+ p2 (* -2 p1) p0))
+        c (- p1 p0)
+        ;; Derivative / 3: a t^2 + b t + c (in the usual a,b,c of 3(...)).
+        a' (* 3 a) b' (* 3 b) c' (* 3 c)
+        ts (if (< (js/Math.abs a') 1e-12)
+             (if (< (js/Math.abs b') 1e-12) [] [(/ (- c') b')])
+             (let [d (- (* b' b') (* 4 a' c'))]
+               (if (neg? d) [] (let [sq (js/Math.sqrt d)] [(/ (+ (- b') sq) (* 2 a')) (/ (- (- b') sq) (* 2 a'))]))))
+        at (fn [t] (let [u (- 1 t)] (+ (* u u u p0) (* 3 u u t p1) (* 3 u t t p2) (* t t t p3))))
+        vs (concat [p0 p3] (map at (filter #(< 0 % 1) ts)))]
+    [(apply min vs) (apply max vs)]))
+
+(defn- segments-bounds
+  "Bounds of a closed run of [point handle-in handle-out] segments."
+  [segs]
+  (let [n (count segs)
+        curves (for [i (range n)
+                     :let [[[x0 y0] _ [ox oy]] (nth segs i)
+                           [[x1 y1] [ix iy] _] (nth segs (mod (inc i) n))]]
+                 [[x0 (+ x0 ox) (+ x1 ix) x1] [y0 (+ y0 oy) (+ y1 iy) y1]])
+        xs (mapcat #(apply cubic-extent (first %)) curves)
+        ys (mapcat #(apply cubic-extent (second %)) curves)
+        x (apply min xs) y (apply min ys)]
+    {:x x :y y :width (- (apply max xs) x) :height (- (apply max ys) y)}))
+
+(defn- fit-segments
+  "`segs` scaled and moved to fill `rect`. Original: setBounds of the
+  path library (Xqb)."
+  [segs rect]
+  (let [b (segments-bounds segs)
+        sx (if (zero? (:width b)) 1 (/ (:width rect) (:width b)))
+        sy (if (zero? (:height b)) 1 (/ (:height rect) (:height b)))
+        tx (- (:x rect) (* (:x b) sx))
+        ty (- (:y rect) (* (:y b) sy))]
+    (mapv (fn [[[x y] [ix iy] [ox oy]]]
+            [[(+ (* sx x) tx) (+ (* sy y) ty)] [(* sx ix) (* sy iy)] [(* sx ox) (* sy oy)]])
+          segs)))
+
+(defn- stored-segment
+  "A segment as the path keeps it: rounded, a bare point without handles."
+  [[p [ix iy :as hin] [ox oy :as hout]]]
+  (if (and (zero? ix) (zero? iy) (zero? ox) (zero? oy))
+    (r5p p)
+    [(r5p p) (r5p hin) (r5p hout)]))
+
+(defmethod shape-path :star [object]
+  ;; Original: sUe.
+  (let [r (get-in object [:data :rect])
+        on-ellipse (ellipse-at r)
+        k (if (small? r) [1.5 0.5] [0.9 0.3])
+        spikes (get-in object [:data :spikes])
+        q (on-ellipse (:angle (first spikes)))
+        points (second (reduce (fn [[v out] {:keys [angle dist]}]
+                                 (let [b (on-ellipse angle)]
+                                   [b (conj out (bulge v b (+ (first k) (* (second k) dist))) b)]))
+                               [q [q]]
+                               (concat (rest spikes) [(first spikes)])))]
+    (paper/path (mapv stored-segment (fit-segments (mapv (fn [p] [p [0 0] [0 0]]) points) r)) true)))
+
+(defn- arc-segments
+  "The arc from `a` through `b` to `c` as segments of at most 90°.
+  Original: dqb with the path library's arc (lpb)."
+  [[ax ay :as a] [bx by] [cx cy :as c]]
+  (let [d (* 2 (+ (* ax (- by cy)) (* bx (- cy ay)) (* cx (- ay by))))]
+    (if (<= (js/Math.abs d) 1e-12)
+      [[a [0 0] [0 0]] [c [0 0] [0 0]]]
+      (let [q (+ (* ax ax) (* ay ay)) r (+ (* bx bx) (* by by)) t (+ (* cx cx) (* cy cy))
+            ox (/ (+ (* q (- by cy)) (* r (- cy ay)) (* t (- ay by))) d)
+            oy (/ (+ (* q (- cx bx)) (* r (- ax cx)) (* t (- bx ax))) d)
+            radius (js/Math.hypot (- ax ox) (- ay oy))
+            ang (fn [x y] (js/Math.atan2 (- y oy) (- x ox)))
+            a0 (ang ax ay) a1 (ang bx by) a2 (ang cx cy)
+            tau (* 2 js/Math.PI)
+            ccw? (> (mod (- a1 a0) tau) (mod (- a2 a0) tau))
+            sweep (let [q (- a2 a0)
+                        q (if (and (not ccw?) (neg? q)) (mod q tau) q)
+                        q (if (and ccw? (pos? q)) (- (mod (- q) tau)) q)]
+                    (if (>= (js/Math.abs (- a2 a0)) tau) (if ccw? (- tau) tau) q))
+            n (js/Math.ceil (/ (js/Math.abs sweep) (/ js/Math.PI 2)))
+            step (/ sweep n)]
+        (vec (for [v (range (inc n))
+                   :let [y (+ a0 (* step v))
+                         rr (* (- radius) (js/Math.sin y))
+                         tt (* radius (js/Math.cos y))
+                         bb (* (/ 4 3) (js/Math.tan (/ step 4)))]]
+               [[(+ ox (* radius (js/Math.cos y))) (+ oy (* radius (js/Math.sin y)))]
+                (if (zero? v) [0 0] [(* (- rr) bb) (* (- tt) bb)])
+                (if (= v n) [0 0] [(* rr bb) (* tt bb)])]))))))
+
+(defmethod shape-path :cloud [object]
+  ;; Original: lUe.
+  (let [r (get-in object [:data :rect])
+        on-ellipse (ellipse-at r)
+        k (if (small? r) [0.5 0.5] [0.4 0.2])
+        spikes (get-in object [:data :spikes])
+        m (on-ellipse (:angle (first spikes)))
+        segs (second (reduce (fn [[v out] {:keys [angle dist]}]
+                               (let [b (on-ellipse angle)
+                                     arc (arc-segments v (bulge v b (+ (first k) (* (second k) dist))) b)]
+                                 [b (-> (pop out)
+                                        (conj (assoc (peek out) 2 (nth (first arc) 2)))
+                                        (into (rest arc)))]))
+                             [m [[m [0 0] [0 0]]]]
+                             (concat (rest spikes) [(first spikes)])))]
+    (paper/path (mapv stored-segment (fit-segments segs r)) true)))
+
 (defmulti outline-path
   "The closed outline a shape is hit-tested by, when it isn't its path.
   Original: the render-shape methods' :outline-path.
@@ -605,19 +824,28 @@
       :bottom (- (+ y height) text-h 4 bottom)
       (- (+ y (/ (+ height top (- bottom)) 2)) (/ text-h 2)))))
 
-(defmethod render-object :shape [object {:keys [theme]}]
-  ;; TODO(port): the star, cloud, divider, annotation and table shapes (their
-  ;; render-shape methods), and the hit-test outline paths (:outline-path).
+(declare render-shape)
+
+(defmethod render-object :shape [object ctx]
+  (render-shape (case (get-in object [:data :shape-type])
+                  :star (with-spikes object (if (small? (get-in object [:data :rect])) 50 30))
+                  :cloud (with-spikes object 50)
+                  object)
+                ctx))
+
+(defn- render-shape [object {:keys [theme]}]
+  ;; TODO(port): the hit-test outline paths (:outline-path) of most types.
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :white)
         [fill-tok fill] (color-of theme :fill-outline color)
         [stroke-tok stroke] (color-of theme :stroke-outline color)
-        text-col (color-of theme :text color)
+        text-col (text-colors theme color (color-of theme :text color)
+                              :monochrome? (and (= :fill (get-in object [:data :style :deco])) (not (#{:white :light-gray} color))))
         box (shape-text-box object)
         laid-out (lay-out object shape-font-size (:width box))
         lines (mapcat :lines laid-out)
         lh (layout/line-height shape-font-size)
-        text-h (* lh (count lines))
+        text-h (layout/lines-height lines)
         cx (+ x (/ width 2))
         top (shape-text-top object text-h)
         path (shape-path object)
@@ -663,6 +891,24 @@
                      (text-gfx laid-out top shape-font-size (line-x cx) text-col)])))))
 
 ;; ---------------------------------------------------------------------------
+;; Dividers (lines)
+
+(defmethod render-object :w-divider [object {:keys [theme]}]
+  ;; A 2px line between two corners of the rect. Original: the :w-divider
+  ;; renderer of the wireframe components.
+  ;; TODO(port): its selection (endpoint handles, divider-endpoint-handle)
+  ;; and context bar (outline, dash, color).
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
+        {frx :rx fry :ry} (get-in object [:data :from-rel] {:rx 0 :ry 0})
+        {trx :rx tRy :ry} (get-in object [:data :to-rel] {:rx 1 :ry 1})
+        [x1 y1] [(+ x (* frx width)) (+ y (* fry height))]
+        [x2 y2] [(+ x (* trx width)) (+ y (* tRy height))]
+        [tok col] (color-of theme :stroke-outline-no-fill (get-in object [:data :style :color] :silver))]
+    (update object :data assoc
+            :path (paper/path [[x1 y1] [x2 y2]] false)
+            :gfx [:g [:line {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :stroke-width 2 :data-stroke tok :stroke col}]])))
+
+;; ---------------------------------------------------------------------------
 ;; Text
 
 (def ^:private text-font-size 18)
@@ -674,11 +920,11 @@
   (let [{:keys [x y width]} (get-in object [:data :rect])
         fixed? (and (not (get-in object [:data :autosize])) (number? width))
         color (get-in object [:data :style :color] :default)
-        text-col (color-of theme :text-col color)
+        text-col (text-colors theme color (color-of theme :text-col color))
         laid-out (lay-out object text-font-size (when fixed? width))
         lines (mapcat :lines laid-out)
         r {:x x :y y :width (if fixed? width (layout/text-width lines))
-           :height (* (layout/line-height text-font-size) (count lines))}]
+           :height (layout/lines-height lines)}]
     (-> object
         (assoc-in [:data :rect] r)
         (assoc-in [:data :text-rect] r)
@@ -689,27 +935,230 @@
 ;; ---------------------------------------------------------------------------
 ;; Sections
 
-(defmethod render-object :frame [object {:keys [theme]}]
+;; Device frames: the screen's background (with the screen's corners on an
+;; iPhone 14), and over the frame's contents the status bar and keyboard
+;; images, the label and the device's border. Original: render-frame ($Zc,
+;; nQm), m0c with a_c, and render-frame-border (b_c).
+
+(defn- fill-attrs [theme tok color] (let [[t c] (color-of theme tok color)] {:data-fill t :fill c}))
+(defn- stroke-attrs [theme tok color] (let [[t c] (color-of theme tok color)] {:data-stroke t :stroke c}))
+
+(defn- frame-image
+  "One status bar or keyboard image, when the frame shows it. Original: a_c."
+  [object {:keys [key image-paths dark-image-paths image-sizes align]} dark?]
+  (let [v (get-in object [:data key])
+        k (if (frame/landscape? object) [:landscape v] v)
+        path (or (when dark? (get dark-image-paths k)) (get image-paths k))]
+    (when-let [href (some-> path frame/resource-url)]
+      (let [b (frame/content-rect object)
+            {:keys [width height]} (get image-sizes k)]
+        [:image {:x (:x b) :y (if (= :bottom align) (- (+ (:y b) (:height b)) height) (:y b))
+                 :width width :height height :xlink-href href}]))))
+
+(defn- device-transform
+  "Turned a quarter turn for landscape."
+  [object {:keys [x y height]}]
+  (if (frame/landscape? object)
+    (str "translate(" x " " (+ y height) ") rotate(-90)")
+    (str "translate(" x " " y ")")))
+
+(defn- device-dims
+  "[width height] of the device upright."
+  [object {:keys [width height]}]
+  (if (frame/landscape? object) [height width] [width height]))
+
+(defmulti frame-border
+  "The device drawn around a frame. Original: render-frame-border (b_c)."
+  (fn [object _theme _color] (frame/frame-type object)))
+(defmethod frame-border :default [_ _ _] nil)
+
+(defmethod frame-border :desktop [object theme color]
+  (let [{:keys [x y width] :as r} (get-in object [:data :rect])
+        c width]
+    [:g {:transform (str "translate(" x " " y ")")}
+     [:path (merge {:d (str "M0 4C0 2 2 0 4 0H" (- c 4) "C" (- c 2) " 0 " c " 2 " c " 4V36H0V4Z")}
+                   (fill-attrs theme :frame-device color))]
+     [:g (fill-attrs theme :frame-detail color)
+      [:circle {:cx 18 :cy 18 :r 6}]
+      [:circle {:cx 34 :cy 18 :r 6}]
+      [:circle {:cx 50 :cy 18 :r 6}]]]))
+
+(defmethod frame-border :iphone-14 [object theme color]
+  (let [r (get-in object [:data :rect])
+        [d g] (device-dims object r)
+        k (get-in frame/screen-insets [:iphone-14 :top])
+        m (- (frame/corner-radii :iphone-14) (/ k 2))]
+    [:g {:transform (device-transform object r)}
+     [:rect (merge {:x (/ k 2) :y (/ k 2) :width (- d k) :height (- g k) :fill :none :stroke-width k :rx m :ry m}
+                   (stroke-attrs theme :frame-device color))]
+     [:rect (merge {:x 158 :y 37 :width 124 :height 36 :rx 18} (fill-attrs theme :frame-device color))]
+     [:circle (merge {:cx 264 :cy 55 :r 14} (fill-attrs theme :frame-detail color))]
+     [:rect (merge {:x 162 :y 41 :width 84 :height 28 :rx 14} (fill-attrs theme :frame-detail color))]]))
+
+(defmethod frame-border :iphone-x [object theme color]
+  (let [r (get-in object [:data :rect])
+        [d g] (device-dims object r)]
+    [:g {:transform (device-transform object r)}
+     [:path (merge {:fill-rule :evenodd :clip-rule :evenodd
+                    :d (str "M64 0C29 0 0 29 0 64V" (- g 64) "C0 " (- g 29) " 29 " g " 64 " g "H" (- d 64) "C" (- d 29) " " g
+                            " " d " " (- g 29) " " d " " (- g 64) "V64C" d " 29 " (- d 29) " 0 " (- d 64) " 0H64ZM" (- d 130)
+                            " 54H" (- d 294) "C" (- d 307) " 54 " (- d 318) " 43 " (- d 318) " 28C" (- d 318) " 26 " (- d 320)
+                            " 24 " (- d 323) " 24H62C41 24 24 41 24 62V" (- g 62) "C24 " (- g 41) " 41 " (- g 24) " 62 "
+                            (- g 24) "H" (- d 62) "C" (- d 41) " " (- g 24) " " (- d 24) " " (- g 41) " " (- d 24) " "
+                            (- g 62) "V62C" (- d 24) " 41 " (- d 41) " 24 " (- d 62) " 24L" (- d 102) " 24C" (- d 105) " 24 "
+                            (- d 107) " 26 " (- d 107) " 29C" (- d 107) " 43 " (- d 118) " 54 " (- d 131) " 54Z")}
+                   (fill-attrs theme :frame-device color))]
+     [:path (merge {:transform (str "translate(" (- d 239) " 27)")
+                    :d "M76 4C76 7 74 9 71 9C69 9 67 7 67 4C67 2 69 0 71 0C74 0 76 2 76 4ZM3 1C2 1 0 3 0 4C0 6 2 8 3 8H49C51 8 53 6 53 4C53 3 51 1 49 1H3Z"}
+                   (fill-attrs theme :frame-detail color))]]))
+
+(defmethod frame-border :iphone-8 [object theme color]
+  (let [r (get-in object [:data :rect])
+        [d g] (device-dims object r)]
+    [:g {:transform (device-transform object r)}
+     [:path (merge {:fill-rule :evenodd :clip-rule :evenodd
+                    :d (str "M" (- d 76) " " g "C" (- d 7) " " g " " d " " (- g 59) " " d " " (- g 75) "V74C" d " 15 "
+                            (- d 40) " 0 " (- d 74) " 0H75C23 0 0 31 0 74V" (- g 75) "C0 " (- g 49) " 7 " g " 75 " g "H"
+                            (- d 76) "ZM" (- d 24) " 108H24V" (- g 112) "H" (- d 24) "V108Z")}
+                   (fill-attrs theme :frame-device color))]
+     [:circle (merge {:cx (- d 280) :cy 57 :r 7} (fill-attrs theme :frame-detail color))]
+     [:circle (merge {:cx (- d 212) :cy 29 :r 5} (fill-attrs theme :frame-detail color))]
+     [:rect (merge {:x (- d 250) :y 54 :width 76 :height 6 :rx 3 :ry 3} (fill-attrs theme :frame-detail color))]
+     [:circle (merge {:cx (- d 212) :cy (- g 63) :r 32 :fill :none :stroke-width 4} (stroke-attrs theme :frame-detail color))]]))
+
+(defmethod frame-border :ipad [object theme color]
+  (let [r (get-in object [:data :rect])
+        [d g] (device-dims object r)]
+    [:g {:transform (device-transform object r)}
+     [:path (merge {:fill-rule :evenodd :clip-rule :evenodd
+                    :d (str "M50 0C22 0 0 22 0 50V" (- g 50) "C0 " (- g 22) " 22 " g " 50 " g "H" (- d 50) "C" (- d 22) " " g
+                            " " d " " (- g 22) " " d " " (- g 50) "V50C" d " 22 " (- d 22) " 0 " (- d 50) " 0H50ZM" (- d 56)
+                            " 112H56V" (- g 112) "H" (- d 56) "V112Z")}
+                   (fill-attrs theme :frame-device color))]
+     [:circle (merge {:cx (- d 440) :cy 58 :r 7} (fill-attrs theme :frame-detail color))]
+     [:circle (merge {:cx (- d 440) :cy (- g 53) :r 26 :fill :none :stroke-width 4} (stroke-attrs theme :frame-detail color))]]))
+
+(defmethod frame-border :android [object theme color]
+  (let [r (get-in object [:data :rect])
+        [d g] (device-dims object r)]
+    [:g {:transform (device-transform object r)}
+     [:path (merge {:fill-rule :evenodd :clip-rule :evenodd
+                    :d (str "M5 23C0 33 0 45 0 69V" (- g 69) "C0 " (- g 45) " 0 " (- g 33) " 5 " (- g 23) "C9 " (- g 15) " 15 "
+                            (- g 9) " 23 " (- g 5) "C33 " g " 45 " g " 69 " g "H" (- d 69) "C" (- d 45) " " g " " (- d 33) " "
+                            g " " (- d 23) " " (- g 5) "C" (- d 15) " " (- g 9) " " (- d 9) " " (- g 15) " " (- d 5) " "
+                            (- g 23) "C" d " " (- g 33) " " d " " (- g 45) " " d " " (- g 69) "V69C" d " 45 " d " 33 " (- d 5)
+                            " 23C" (- d 9) " 15 " (- d 15) " 9 " (- d 23) " 5C" (- d 33) " 0 " (- d 45) " 0 " (- d 69)
+                            " 0H69C45 0 33 0 23 5C15 9 9 15 5 23ZM41 60C29 60 20 69 20 81V" (- g 73) "C20 " (- g 61) " 29 "
+                            (- g 52) " 41 " (- g 52) "H" (- d 41) "C" (- d 29) " " (- g 52) " " (- d 20) " " (- g 61) " "
+                            (- d 20) " " (- g 73) "V81C" (- d 20) " 69 " (- d 29) " 60 " (- d 41) " 60H41Z")}
+                   (fill-attrs theme :frame-device color))]
+     [:circle (merge {:cx (- d 342) :cy 37 :r 7} (fill-attrs theme :frame-detail color))]
+     [:rect (merge {:x (- d 274) :y 20 :width 148 :height 8 :rx 4 :ry 4} (fill-attrs theme :frame-detail color))]
+     [:rect (merge {:x (- d 274) :y (- g 24) :width 148 :height 8 :rx 4 :ry 4} (fill-attrs theme :frame-detail color))]]))
+
+(def ^:private watch-axes
+  "The coordinates each path command takes. Original: pZc (whose :h is
+  measured vertically)."
+  {:c [:x :y :x :y :x :y] :m [:x :y] :l [:x :y] :v [:y] :h [:y] :z []})
+
+(defn- stretched-path
+  "Path `commands` drawn for a device of `base` size stretched to `rect`:
+  coordinates in the first half keep their distance from the start, the rest
+  from the end. Original: rZc with qZc."
+  [base rect commands]
+  (apply str
+         (for [[cmd & nums] commands]
+           (str (str/upper-case (name cmd))
+                (str/join " " (map (fn [k axis]
+                                     (let [dim (if (= :x axis) :width :height)
+                                           m (get base dim) q (get rect dim)
+                                           v (if (< k (/ m 2)) k (- q (- m k)))]
+                                       (/ (js/Math.round (* v 100)) 100)))
+                                   nums (watch-axes cmd)))))))
+
+(def ^:private watch-outline
+  [[:m 63.0211 6.49537] [:c 66.0141 5.18041 76.9991 0.354153 121.528 0] [:l 122.745 0.00729162]
+   [:c 164.26 0.329351 175.781 5.672 177.875 6.78439] [:l 178.05 6.87729] [:c 183.702 9.87805 185.956 11.0747 187.419 20.411]
+   [:c 187.72 22.3344 188.02 24.8034 188.365 27.649] [:l 188.365 27.6501] [:v 27.6503]
+   [:c 189.713 38.7592 191.758 55.6066 197.321 68.1344] [:c 199.583 73.2289 203.48 77.7459 207.867 81.931]
+   [:c 208.731 82.7551 209.583 83.4763 210.411 84.1255] [:c 220.218 89.9542 228.202 98.4538 233.406 108.666]
+   [:c 240 121.608 240 138.55 240 172.433] [:v 258.833] [:c 240 292.716 240 309.658 233.406 322.599]
+   [:c 228.059 333.093 219.776 341.778 209.596 347.616] [:c 209.028 348.088 208.451 348.597 207.867 349.153]
+   [:c 203.48 353.339 199.583 357.855 197.321 362.95] [:c 191.86 375.247 189.945 391.116 188.542 402.741]
+   [:l 188.542 402.742] [:c 188.15 405.994 187.797 408.914 187.419 411.331] [:c 187.341 411.828 187.27 412.321 187.2 412.81]
+   [:c 185.708 423.189 184.511 431.516 122.746 431.995] [:l 121.528 432.002] [:c 55.7615 431.479 54.3237 423.248 52.7761 414.389]
+   [:c 52.7164 414.047 52.6566 413.704 52.5928 413.361] [:c 52.156 411.008 51.7277 407.412 51.2188 403.14] [:l 51.2188 403.14]
+   [:c 49.7295 390.635 47.5501 372.338 42.4452 362.45] [:c 39.9657 357.648 36.7838 353.092 32.0111 349.153]
+   [:c 30.9922 348.313 30.0542 347.569 29.1897 346.901] [:c 19.5651 341.08 11.7269 332.673 6.59411 322.599]
+   [:c 0 309.658 0 292.716 0 258.833] [:v 172.433] [:c 0 138.55 0 121.608 6.59411 108.666]
+   [:c 11.4987 99.0406 18.8735 90.9367 27.9165 85.1566] [:c 29.1135 84.2515 30.4698 83.2029 32.0111 81.931]
+   [:c 36.7838 77.9924 39.9657 73.4368 42.4452 68.6344] [:c 47.4976 58.8485 49.8435 40.5567 51.4028 28.3976] [:v 28.3976]
+   [:c 51.9574 24.0738 52.4124 20.5255 52.8544 18.411] [:c 54.5391 10.3502 57.5928 8.88029 63.0176 6.49691]
+   [:l 63.0211 6.49537] [:z]
+   [:m 28 158.4] [:c 28 139.358 28 129.837 31.7058 122.564] [:c 34.9655 116.167 40.1668 110.965 46.5643 107.706]
+   [:c 53.8373 104 63.3582 104 82.4 104] [:h 157.6] [:c 176.642 104 186.163 104 193.436 107.706]
+   [:c 199.833 110.965 205.035 116.167 208.294 122.564] [:c 212 129.837 212 139.358 212 158.4] [:v 273.6]
+   [:c 212 292.642 212 302.163 208.294 309.436] [:c 205.035 315.833 199.833 321.035 193.436 324.294]
+   [:c 186.163 328 176.642 328 157.6 328] [:h 82.4] [:c 63.3582 328 53.8373 328 46.5643 324.294]
+   [:c 40.1668 321.035 34.9655 315.833 31.7058 309.436] [:c 28 302.163 28 292.642 28 273.6] [:v 158.4] [:z]])
+
+(def ^:private watch-screen
+  [[:m 34.773 91.385] [:c 43.7773 86.5662 54.2019 84 78.8316 84] [:h 161.168] [:c 185.798 84 196.223 86.5662 205.227 91.385]
+   [:c 214.231 96.2037 219.804 101.283 224.62 110.293] [:c 229.436 119.303 232 130.233 232 154.879] [:v 277.121]
+   [:c 232 298.206 229.933 311.701 225.118 320.711] [:c 220.302 329.721 213.733 336.294 204.729 341.113]
+   [:c 195.725 345.932 185.798 348 161.168 348] [:h 78.8316] [:c 54.2019 348 44.275 345.932 35.2708 341.113]
+   [:c 26.2665 336.294 19.6977 329.721 14.8822 320.711] [:c 10.0667 311.701 8 298.189 8 277.121] [:v 154.879]
+   [:c 8 130.233 10.5645 119.303 15.38 110.293] [:c 20.1955 101.283 25.7688 96.2037 34.773 91.385] [:z]
+   [:m 31.7058 122.564] [:c 28 129.837 28 139.358 28 158.4] [:v 273.6] [:c 28 292.642 28 302.163 31.7058 309.436]
+   [:c 34.9655 315.833 40.1668 321.035 46.5643 324.294] [:c 53.8373 328 63.3582 328 82.4 328] [:h 157.6]
+   [:c 176.642 328 186.163 328 193.436 324.294] [:c 199.833 321.035 205.035 315.833 208.294 309.436]
+   [:c 212 302.163 212 292.642 212 273.6] [:v 158.4] [:c 212 139.358 212 129.837 208.294 122.564]
+   [:c 205.035 116.167 199.833 110.965 193.436 107.706] [:c 186.163 104 176.642 104 157.6 104] [:h 82.4]
+   [:c 63.3582 104 53.8373 104 46.5643 107.706] [:c 40.1668 110.965 34.9655 116.167 31.7058 122.564] [:z]])
+
+(defmethod frame-border :apple-watch [object theme color]
+  (let [{:keys [x y] :as r} (get-in object [:data :rect])
+        base (frame/frame-sizes :apple-watch)]
+    [:g {:transform (str "translate(" x " " y ")")}
+     [:path (merge {:d (stretched-path base r watch-outline) :fill-rule :evenodd} (fill-attrs theme :frame-device-alt color))]
+     [:path (merge {:d (stretched-path base r watch-screen) :fill-rule :evenodd} (fill-attrs theme :frame-device color))]]))
+
+(defn- frame-bg
+  "The screen's background. Original: frame-bg (nQm)."
+  [object theme color]
+  (merge (frame/content-rect object)
+         (when (= :iphone-14 (frame/frame-type object))
+           (let [c (frame/iphone-14-screen-radius)] {:rx c :ry c}))
+         (fill-attrs theme :frame-bg color)))
+
+(defmethod render-object :frame [object {:keys [theme dark-mode?]}]
   ;; A frame's name is its :text; the canvas draws it as the frame label
   ;; (KXh), so the label element's text stays empty.
-  ;; TODO(port): drawing the frame label, other frame types.
   (let [{:keys [x y width height]} (get-in object [:data :rect])
-        color (get-in object [:data :style :color] :light-gray)
+        plain? (contains? #{nil :plain} (frame/frame-type object))
+        color (get-in object [:data :style :color] :white)
         [border-tok border] (color-of theme :frame-border color)
         [label-tok label] (color-of theme :bg :silver)
         name (get-in object [:data :text])
-        label-w (max 16 (if (seq name) (js/Math.ceil (layout/measure name 13)) 0))]
+        label-w (max 16 (if (seq name) (js/Math.ceil (layout/measure name 13)) 0))
+        content [:g.content
+                 [:g [:g [:g [:g nil nil
+                              [:text {:hover-props {} :data-fill label-tok :fill label}
+                               [:tspan {:x x :y (+ y 12.5) :font-family layout/font-family :font-size 13
+                                        :font-style :normal :font-weight :normal}
+                                ""]]]]]]]
+        images (filter :image-paths (get frame/frame-images (frame/frame-type object)))]
     (update object :data merge
-            {:gfx [:rect.border {:x x :y y :width width :height height :rx 3 :fill :none :stroke-width 2
-                                 :data-stroke border-tok :stroke border}]
-             :overlay-gfx [:g
-                           [:g.content
-                            [:g [:g [:g [:g nil nil
-                                         [:text {:hover-props {} :data-fill label-tok :fill label}
-                                          [:tspan {:x x :y (+ y 12.5) :font-family layout/font-family :font-size 13
-                                                   :font-style :normal :font-weight :normal}
-                                           ""]]]]]]]
-                           nil]
+            {:gfx (cond
+                    ;; Original: the :plain border ($Zc), filled (ix) or outlined.
+                    (and plain? (frame/filled? object))
+                    [:rect (merge (get-in object [:data :rect]) (fill-attrs theme :frame-bg color))]
+                    plain?
+                    [:rect.border {:x x :y y :width width :height height :rx 3 :fill :none :stroke-width 2
+                                   :data-stroke border-tok :stroke border}]
+                    :else [:g [:rect (frame-bg object theme color)]])
+             :overlay-gfx (-> (into [:g] (map #(frame-image object % dark-mode?)) images)
+                              (conj content (frame-border object theme color)))
              :text-anchor {:x x :y (- y 16)}
              :text-rect {:x x :y (- y 16) :width label-w :height 16}})))
 
@@ -737,12 +1186,12 @@
         laid-out (lay-out object font-size nil)
         lines (mapcat :lines laid-out)
         tw (layout/text-width lines)
-        th (* lh (max 1 (count lines)))
+        th (max lh (layout/lines-height lines))
         w (+ tw (* 2 px))
         h (+ th (* 2 py))
         r {:x x :y y :width w :height h}
         [bg-tok bg] (color-of theme :bg :white)
-        text-col (color-of theme :text :white)
+        text-col (text-colors theme :white (color-of theme :text :white))
         local {:x px :y py :width tw :height th}
         ;; A vertical map centres its nodes' text.
         vertical? (= :vertical (or (get-in object [:data :style :layout]) (get-in object [:data :inherited-style :layout])))

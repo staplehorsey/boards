@@ -52,6 +52,12 @@
   (assoc (get tool-info shape-type) :key k :type :shape :shape-type shape-type :cursor add/crosshair-cursor
          :no-object-select? true))
 
+;; Lines are wireframe dividers: their tool places one (the shape type's
+;; :sec-tool).
+(defmethod tool/pri-tool :w-divider-add [k]
+  {:key k :type :w-divider :icon :divider-solid-20 :tooltip "Line" :cursor add/crosshair-cursor
+   :no-object-select? true})
+
 ;; Original: B2f, the saved default style of a shape type's objects.
 (flow/reg-sub ::saved-default-style
               (fn [db shape-type]
@@ -78,11 +84,14 @@
 ;; local app sends usage events nowhere.
 (flow/reg-event ::select-shape-tool
                 (fn [db shape-type & {:as opts}]
-                  (let [q (or shape-type (flow/sub db ::selected-shape-type))
-                        turn? (and (= [:shape q] (:key (tool/active-pri-tool db))) (rotatable? q))
-                        db (cond-> db shape-type (assoc ::selected-shape-type shape-type))
-                        db (add/select-placement-tool db [:shape q]
-                                                      (cond-> opts turn? (assoc :edit-object shape-model/rotate-angle-clockwise)))]
-                    (if turn?
-                      (default-style/save-default-style db [(placeholder/placeholder-object db)])
-                      db))))
+                  (if-let [sec-tool (#{:w-divider-add} (get-in tool-info [shape-type :sec-tool]))]
+                    ;; A special shape is an object of its own, placed by its own tool.
+                    (add/select-placement-tool db sec-tool opts)
+                    (let [q (or shape-type (flow/sub db ::selected-shape-type))
+                          turn? (and (= [:shape q] (:key (tool/active-pri-tool db))) (rotatable? q))
+                          db (cond-> db shape-type (assoc ::selected-shape-type shape-type))
+                          db (add/select-placement-tool db [:shape q]
+                                                        (cond-> opts turn? (assoc :edit-object shape-model/rotate-angle-clockwise)))]
+                      (if turn?
+                        (default-style/save-default-style db [(placeholder/placeholder-object db)])
+                        db)))))

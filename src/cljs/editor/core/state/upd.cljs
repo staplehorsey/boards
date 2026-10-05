@@ -5,16 +5,17 @@
             [editor.core.views.input :as input]
             [uni.flow :as flow]))
 
-(defn- segments
+(defn segments
   "The part of each block from `start` to `end`: [[id from to] …], `to`
-  nil for the rest of the block."
+  nil for the rest of the block (none when either block has gone)."
   [o [sid soff] [eid eoff]]
   (let [blocks (input/sorted-blocks o)
         i (input/block-index blocks sid)
         j (input/block-index blocks eid)]
-    (for [k (range i (inc j))
-          :let [id (first (nth blocks k))]]
-      [id (if (= k i) soff 0) (when (= k j) eoff)])))
+    (when (and i j)
+      (doall (for [k (range i (inc j))
+                   :let [id (first (nth blocks k))]]
+               [id (if (= k i) soff 0) (when (= k j) eoff)])))))
 
 (defn wrapped?
   "Whether all the text from `anchor` to `focus` has `mark` (at a caret:
@@ -48,8 +49,32 @@
               o (reduce (fn [o [id from to]]
                           (update-in o [:data :content id :content] nodes/set-mark from to mark on?))
                         o (segments o start end))]
-          (-> (input/save-object db vk o)
+          (-> (input/save-object (input/before-edit db (input/object db vk object-id) nil) vk o)
               (assoc ::input/caret {:anchor anchor :focus focus})))))
     db))
 
 (flow/reg-event ::toggle-wrap-selection toggle-wrap-selection)
+
+(defn- selected-block-ids [o anchor focus]
+  (let [[start end] (input/ordered o anchor focus)]
+    (map first (segments o start end))))
+
+(defn selection-block-tag
+  "The tag all the selected blocks have (:p when mixed)."
+  [o anchor focus]
+  (let [tags (set (map #(get-in o [:data :content % :tag] :p) (selected-block-ids o anchor focus)))]
+    (if (= 1 (count tags)) (first tags) :p)))
+
+(defn set-block-tag-across-selection
+  "Makes the selected blocks `tag` blocks. Original: Vhd (Uhd)."
+  [db vk object-id tag anchor focus]
+  (if-let [o (input/object db vk object-id)]
+    (-> (input/save-object (input/before-edit db (input/object db vk object-id) nil) vk (let [o (reduce (fn [o id] (assoc-in o [:data :content id :tag] tag))
+                                                 o (selected-block-ids o anchor focus))
+                                       tags (set (map #(:tag (val %) :p) (get-in o [:data :content])))]
+                                   ;; The tag all the blocks have.
+                                   (cond-> o (= 1 (count tags)) (assoc-in [:data :only-block-tag] (first tags)))))
+        (assoc ::input/caret {:anchor anchor :focus focus}))
+    db))
+
+(flow/reg-event ::set-block-tag-across-selection set-block-tag-across-selection)

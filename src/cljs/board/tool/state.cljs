@@ -47,6 +47,11 @@
               (fn [{:keys [active-pri-tool active-sec-tool]}] (or active-sec-tool active-pri-tool))
               {:active-pri-tool [::active-pri-tool] :active-sec-tool [::active-sec-tool]})
 
+(flow/reg-sub ::active-freehand-tool?
+              ;; Original: zMc.
+              (fn [tool] (let [t (:type tool)] (and (keyword? t) (= "freehand" (name t)))))
+              [::active-tool])
+
 (defn- will-set-tool [db tool]
   (hooks/apply-hooks db ::on-will-set-tool
                      (flow/sub db :board.viewport.main.state/selected-file-viewport-key) tool))

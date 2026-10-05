@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Platform admin</title>
+<style>
+  :root { --bg: #f6f6f4; --card: #fff; --fg: #1d1d1b; --muted: #6b6b66; --line: #e2e2dc; --accent: #2f5bd3; --accent-fg: #fff;
+          --warn-bg: #fdecea; --warn-fg: #9b1c14; --ok-bg: #e7f5ec; --ok-fg: #1e6b38; --chip: #efefea; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #1f1f1e; --fg: #ececea; --muted: #a0a09a; --line: #34342f; --accent: #6f93ff; --accent-fg: #0d1430;
+            --warn-bg: #3a1a17; --warn-fg: #ffb4ab; --ok-bg: #183022; --ok-fg: #8fd8a8; --chip: #2b2b28; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 16px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  header a { color: var(--accent); }
+  main { padding: 16px; max-width: 1200px; margin: 0 auto; }
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-width: 120px; }
+  .stat b { display: block; font-size: 20px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  input[type=search] { width: 100%; max-width: 360px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: inherit; font: inherit; margin-bottom: 12px; }
+  .table { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; min-width: 860px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; margin-right: 4px; }
+  .chip.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .chip.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  select, button { font: inherit; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .error { color: var(--warn-fg); background: var(--warn-bg); padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><h1>Platform admin</h1><span class="muted" id="billing"></span><a href="/">Back to Boards</a></header>
+<main>
+  <div class="error" role="alert" hidden></div>
+  <div class="stats" id="stats"></div>
+  <input type="search" id="filter" placeholder="Filter by workspace, owner or plan" aria-label="Filter workspaces">
+  <div class="table">
+    <table>
+      <thead><tr><th>Workspace</th><th>Plan</th><th>Members</th><th>Boards</th><th>Created</th><th>Last active</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</main>
+<script>
+(() => {
+  const PLAN = {free: 'Free', solo: 'Solo', teams: 'Teams'};
+  let data = {workspaces: [], plans: ['free', 'solo', 'teams']};
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const day = t => t ? new Date(t).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}) : '—';
+
+  async function call(action, params = {}) {
+    const r = await fetch('/api/' + action, {method: 'POST', credentials: 'same-origin',
+      headers: {'content-type': 'application/json'}, body: JSON.stringify({params})});
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) location.assign('/auth/login?next=%2Fadmin');
+    if (!r.ok) throw new Error(body.message || `${action} failed (${r.status})`);
+    return body;
+  }
+  function showError(e) { const el = $('.error'); el.hidden = !e; el.textContent = e ? String(e.message || e) : ''; }
+
+  function render() {
+    const ws = data.workspaces;
+    const count = f => ws.filter(f).length;
+    $('#billing').textContent = data.billing ? 'Billing: Stripe' : 'Billing: off (everything unlocked)';
+    $('#stats').innerHTML = [
+      ['Workspaces', ws.length], ['Teams', count(w => w.plan === 'teams')], ['Solo', count(w => w.plan === 'solo')],
+      ['Comped', count(w => w.comped)], ['Suspended', count(w => w.suspended)],
+      ['Members', ws.reduce((n, w) => n + w.members, 0)]
+    ].map(([label, n]) => `<div class="stat"><b>${n}</b><span>${label}</span></div>`).join('');
+    const q = $('#filter').value.trim().toLowerCase();
+    const shown = ws.filter(w => !q || [w.name, w['owner-email'], w.plan, w['workspace-id']].some(x => String(x || '').toLowerCase().includes(q)));
+    $('#rows').innerHTML = shown.length ? shown.map(w => {
+      const id = esc(w['workspace-id']);
+      const status = w.suspended
+        ? `<span class="chip warn">Suspended</span><div class="muted">${esc(w['suspended-reason'] || '')}</div>`
+        : `<span class="chip ok">Active</span>`;
+      const plan = `<span class="chip">${esc(PLAN[w.plan] || w.plan)}</span>`
+        + (w.comped ? '<span class="chip ok">Comped</span>' : '')
+        + (w['plan-status'] !== 'active' ? `<span class="chip warn">${esc(w['plan-status'])}</span>` : '')
+        + (w['stripe-customer'] ? '<div class="muted">Stripe customer</div>' : '');
+      return `<tr data-workspace="${id}">
+        <td><b>${esc(w.name)}</b><div class="muted">${esc(w['owner-email'] || 'no owner')}</div><div class="muted">${id}</div></td>
+        <td>${plan}</td><td>${w.members}</td><td>${w.boards}</td><td>${day(w.created)}</td><td>${day(w['last-active'])}</td>
+        <td>${status}</td>
+        <td><div class="actions">
+          <select aria-label="Plan for ${esc(w.name)}">${data.plans.map(p => `<option value="${p}" ${p === w.plan ? 'selected' : ''}>${PLAN[p] || p}</option>`).join('')}</select>
+          <button data-act="comp" class="primary">Comp plan</button>
+          ${w.comped ? '<button data-act="uncomp">Back to Stripe</button>' : ''}
+          ${w.suspended ? '<button data-act="unsuspend">Unsuspend</button>' : '<button data-act="suspend">Suspend</button>'}
+        </div></td></tr>`;
+    }).join('') : '<tr><td colspan="8" class="muted">No workspaces.</td></tr>';
+  }
+
+  async function load() {
+    try { data = await call('platform.list-workspaces'); showError(null); render(); } catch (e) { showError(e); }
+  }
+
+  $('#rows').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const row = b.closest('tr');
+    const id = row.dataset.workspace;
+    const name = row.querySelector('b').textContent;
+    b.disabled = true;
+    try {
+      if (b.dataset.act === 'comp') {
+        await call('platform.comp-plan', {'workspace-id': id, plan: row.querySelector('select').value});
+      } else if (b.dataset.act === 'uncomp') {
+        await call('platform.uncomp', {'workspace-id': id});
+      } else if (b.dataset.act === 'suspend') {
+        const reason = prompt(`Suspend ${name}? Nobody can open it until you unsuspend it.\n\nReason (shown here only):`, '');
+        if (reason === null) { b.disabled = false; return; }
+        await call('platform.suspend', {'workspace-id': id, reason});
+      } else if (b.dataset.act === 'unsuspend') {
+        await call('platform.unsuspend', {'workspace-id': id});
+      }
+      await load();
+    } catch (err) { showError(err); b.disabled = false; }
+  });
+  $('#filter').addEventListener('input', render);
+  load();
+})();
+</script>
+</body>
+</html>

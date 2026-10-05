@@ -20,9 +20,23 @@
 (flow/reg-sub ::readwrite? readwrite? (fn [item-id] [:items.state/item item-id]))
 (flow/reg-sub ::comment? (fn [item] (= :comment (:access item))) (fn [item-id] [:items.state/item item-id]))
 
-;; TODO(port): the original also allows renames for guests who may create files
-;; and for tasks, and requires a read-write parent (yhc, main.js:206824).
-(flow/reg-sub ::can-rename? identity (fn [item-id] [::can-write-content? item-id]))
+(defn- type-can-rename?
+  "Original: items.model/can-rename? (jnm): not the library folder nor a
+  board's defaults file (file.model/can-rename-file?, Epm)."
+  [item]
+  (case (:item-type item)
+    :folder (not= :library (get-in item [:data :folder-type]))
+    :file (not= :defaults (get-in item [:data :file-type]))
+    true))
+
+(flow/reg-sub ::can-rename?
+              ;; Original: yhc. Locally the user is never a guest, so the guest
+              ;; rules (guests-can-create-files, tasks) always pass.
+              (fn [{:keys [item can-write? parent]}]
+                (boolean (and item (type-can-rename? item) can-write? (readwrite? parent))))
+              (fn [item-id] {:item [:items.state/item item-id]
+                             :can-write? [::can-write-content? item-id]
+                             :parent [:items.state/item [:items.state/item-parent-id item-id]]}))
 
 (defn can-change-icon?
   "Whether an item's type has an icon to change. Original: items.icon.model/

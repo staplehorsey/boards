@@ -2,9 +2,10 @@
   "The text editor of the object being edited (board.input.state): set up
   when the editor mounts, finished when it unmounts. Original:
   board.editor.state (initialize, teardown).
-  TODO(port): the editor's own state (editor.core.*: blocks, selection,
-  marks, spellcheck, the editor undo stack) — the minimal editor keeps the
-  text in the object and the caret in the DOM."
+  The editor keeps its text in the object and its selection in the DOM;
+  its marks to type with and its undo history are in editor.core.views.input.
+  TODO(port): the original's own editor state (editor.core.*: its blocks
+  and selection as tokens, spellcheck results)."
   (:require [board.object.model :as model]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
@@ -12,6 +13,8 @@
             [board.text.layout :as layout]
             [board.undo.state :as undo]
             [common.reactions.state.emoji]
+            [editor.core.views.input :as input]
+            [editor.link.plugin.insert-link.state :as insert-link]
             [items.state]
             [uni.flow :as flow]))
 
@@ -34,6 +37,14 @@
   (defmethod plugins t [_] :full))
 
 (defn full-plugins? [object-type] (= :full (plugins object-type)))
+
+(defn soft-returns?
+  "Whether shift-Enter breaks the line inside a block (a soft return) or,
+  for objects whose text has no soft returns, starts a new block.
+  Original: the :inline-tags of the object types' editor config (MU, the
+  connector's pO) without :soft-return."
+  [object-type]
+  (not (#{:connector :attachment :icon :mindmap :image :w-dropdown :w-group} object-type)))
 
 (flow/reg-sub ::editor-context
               ;; Building the context builds its plugins; the subscription is rebuilt
@@ -86,7 +97,7 @@
   undo checkpoint. Original: teardown."
   [db {:keys [item-id viewport-key]}]
   (let [object (get-in db [:items (:file-id viewport-key) :woc :items item-id])
-        db (dissoc db ::root)]
+        db (-> (dissoc db ::root) (input/clear-history item-id) (insert-link/teardown item-id))]
     (cond
       (or (nil? object) (:deleted object)) db
       (and (delete-when-empty? object) (empty-text? object)) (del/delete-object db object)

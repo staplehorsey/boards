@@ -16,6 +16,31 @@ npm run next:watch        # dev build at http://localhost:4180
 npm run parity            # score the rewrite against the reference build
 ```
 
+## Server and self-hosting
+
+`server/` is the open-source Rust backend: multi-tenant workspaces, members,
+teams, invitations, sharing, live collaboration, custom domains, Stripe
+billing (Solo and Teams plans) and an MCP endpoint for AI agents. Sign-in is
+built in (accounts, invitations, two-factor, Google/Microsoft/OIDC single
+sign-on), or Zitadel for the Platform setup. See
+[docs/EDITIONS.md](docs/EDITIONS.md) and [docs/SERVER.md](docs/SERVER.md).
+
+Host it yourself (Personal or Team): one container, Postgres inside.
+
+```sh
+docker run -d -p 8080:8080 -v boards:/data -e PUBLIC_URL=http://localhost:8080 ghcr.io/staplehorsey/boards
+```
+
+Open it and create the owner account. `docker compose up -d` does the same
+from this repository.
+
+Sell workspaces (Platform): fill in the Platform section of `.env` (from
+`.env.example`), then
+
+```sh
+docker compose --profile platform up -d   # adds Postgres, Zitadel, Caddy (automatic TLS) and Stripe billing
+```
+
 ## Run
 
 ```sh

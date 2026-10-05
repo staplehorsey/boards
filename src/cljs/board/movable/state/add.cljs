@@ -9,6 +9,7 @@
             [board.object.state.default-style :as default-style]
             [board.object.state.transient :as transient]
             [board.placeholder.state :as placeholder]
+            [board.resize.state :as resize]
             [board.tool.state :as tool]
             [board.viewport.state :as viewport]
             [items.state.select :as select]
@@ -70,7 +71,8 @@
    :ellipse {:width 144 :height 144}})
 
 (defmethod new-object-data :shape [tool _]
-  ;; TODO(port): the rest of the per-shape defaults (v2f), the saved default style.
+  ;; The per-shape defaults (Tsf): sizes, a silver bracket, a triangle's text
+  ;; at its bottom; with-default-style applies the saved style.
   {:object-type :shape
    :shape-type (or (:shape-type tool) :rect)
    :content (shape-content (or (:shape-type tool) :rect))
@@ -82,6 +84,16 @@
    :ideal-size (get shape-sizes (:shape-type tool) {:width 192 :height 96})
    :hitboxes nil
    :ref-item-deps nil})
+
+(defmethod new-object-data :w-divider [_ _]
+  ;; A line from the rect's top left (from-rel) to its other corner (to-rel).
+  {:object-type :w-divider
+   :style {:deco :outline :color :silver}
+   :rect {:width 240 :height 0}
+   :from-rel {:rx 0 :ry 0}
+   :to-rel {:rx 1 :ry 1}
+   :visible? false
+   :v 91})
 
 (defmethod new-object-data :text [_ _]
   {:object-type :text
@@ -172,8 +184,10 @@
   over the canvas overlay. Original: C1f."
   [db vk pos over-canvas?]
   (if-let [object (placeholder/placeholder-object db)]
-    (let [r (snap-rect db vk (position-placeholder object pos) (:item-id object))]
-      (placeholder/update-placeholder-object db (assoc-in object [:data :rect] r) :visible? over-canvas?))
+    (let [r (snap-rect db vk (position-placeholder object pos) (:item-id object))
+          object (assoc-in object [:data :rect] r)]
+      (-> (resize/set-resizing-object db object)
+          (placeholder/update-placeholder-object object :visible? over-canvas?)))
     db))
 
 (flow/reg-event ::update-placeholder-pos update-placeholder-pos)

@@ -8,7 +8,8 @@
             [common.tooltip :as tooltip]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
-            [uni.flow :as flow]))
+            [uni.flow :as flow]
+            [workspace.settings.views :as settings]))
 
 (defn- set-full-window!
   "Pins <html> and <body> to the window (the app scrolls inside panes)."
@@ -73,7 +74,8 @@
    [keyboard/mode-bindings]
    [commands/app-commands]
    [modals {}]
-   [prefocus]])
+   [prefocus]
+   [settings/settings-layer]])
 
 (def ^:private app-error-boundary
   (r/create-class

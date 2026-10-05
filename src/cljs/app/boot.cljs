@@ -17,6 +17,7 @@
             [local.library :as library]
             [navbar.state :as navbar]
             [uni.flow :as flow]
+            [workspace.state.get]
             [workspace.state.section :as section]))
 
 (defn board? [item] (and (= :file (:item-type item)) (= :board (file/file-type item))))
@@ -44,10 +45,15 @@
 
 (flow/reg-event ::open-item open-item)
 
+(defn- private-section-id
+  "The active workspace's My boards section (the local library's fixed one)."
+  [db]
+  (or (:private-section-id (flow/sub db :workspace.state.get/active-workspace)) library/folder-id))
+
 (defn create-board
   "Creates a board at the end of My boards and opens it."
   [db title]
-  (let [parent (items/get-item db library/folder-id)
+  (let [parent (items/get-item db (private-section-id db))
         board (-> (file/new-file parent :board {:title (or title "Untitled board")})
                   (assoc :stag 0)
                   (items.tree/with-default-order parent db))]
@@ -96,6 +102,19 @@
   (let [path js/location.pathname]
     (some #(when (.endsWith path (model/short-id (:item-id %))) %) (items/all-items db))))
 
+(defn- open-initial
+  "Readies the boards, then opens the linked, `selected-id`, or first board
+  (creating one if there is none)."
+  [db selected-id]
+  (let [db (reduce ensure-task-container db (boards db))
+        db (reduce (fn [db board] (board-sync/sync-board! db (:item-id board))) db (boards db))
+        selected (or (linked-item db)
+                     (when selected-id (items/get-item db selected-id)))]
+    (cond
+      (and selected (not (items/deleted? selected)) (not (items/removed? selected))) (open-item db (:item-id selected))
+      (seq (boards db)) (open-item db (:item-id (first (boards db))))
+      :else (create-board db "Untitled board"))))
+
 (defn boot
   "`saved` is the persisted library snapshot (a JS object) or nil."
   [db ^js saved]
@@ -105,14 +124,54 @@
                (cond-> (not (:user-data data)) (section/set-section-expanded library/folder-id true))
                (load-saved-items (:items data))
                (rebuild-order-indexes))
-        db (reduce (fn [db item] (user-items/upsert-user-item db item)) db (:user-data data))
-        db (reduce ensure-task-container db (boards db))
-        db (reduce (fn [db board] (board-sync/sync-board! db (:item-id board))) db (boards db))
-        selected (or (linked-item db)
-                     (when-let [id (:selected data)] (items/get-item db (uuid id))))]
-    (cond
-      (and selected (not (items/deleted? selected)) (not (items/removed? selected))) (open-item db (:item-id selected))
-      (seq (boards db)) (open-item db (:item-id (first (boards db))))
-      :else (create-board db "Untitled board"))))
+        db (reduce (fn [db item] (user-items/upsert-user-item db item)) db (:user-data data))]
+    (open-initial db (some-> (:selected data) uuid))))
 
 (flow/reg-event ::boot boot)
+
+;; ---------------------------------------------------------------------------
+;; Server mode
+
+(defn- load-server-items
+  "Adds a workspace's items from the server: the workspace item, then the
+  containers (so children have somewhere to go), then everything else.
+  Objects that came without :gfx are rendered."
+  [db items]
+  (let [container? #(#{:section :trash :folder :file} (:item-type %))
+        workspace? #(= :workspace (:item-type %))
+        containers (filter container? items)
+        db (as-> db db
+             (reduce items/upsert-item db (filter workspace? items))
+             (reduce items/init-items-parent db containers)
+             (reduce items/upsert-item db containers)
+             (reduce items/upsert-item db (remove #(or (container? %) (workspace? %)) items)))]
+    (reduce (fn [db board] (board-sync/render-unrendered db (:item-id board)))
+            db (filter board? containers))))
+
+(defn- with-section-policy
+  "The server's My boards section with the policy the client expects."
+  [db workspace-id user-id]
+  (reduce (fn [db section]
+            (if (get-in section [:data :policy])
+              db
+              (items/upsert-item db (assoc-in section [:data :policy] {:workspace-id workspace-id :owner {:user-id user-id}}))))
+          db (filter #(= :section (:item-type %)) (items/all-items db))))
+
+(defn boot-server
+  "Boots from a server workspace: `user` as the client keeps it (with its
+  :workspaces), the active `workspace-id`, its `items` from items.sync and
+  the user's saved `preferences` (nil the first time)."
+  [db {:keys [user workspace-id items preferences selected-id]}]
+  (let [section-id (:private-section-id (some #(when (= workspace-id (:workspace-id %)) %) (:workspaces user)))
+        db (-> db
+               (assoc :logged-in? true
+                      :user (assoc user :data (or preferences {}))
+                      :active-workspace-id workspace-id)
+               (color-mode/init-root)
+               (cond-> (and section-id (nil? preferences)) (section/set-section-expanded section-id true))
+               (load-server-items items)
+               (with-section-policy workspace-id (:user-id user))
+               (rebuild-order-indexes))]
+    (open-initial db selected-id)))
+
+(flow/reg-event ::boot-server boot-server)

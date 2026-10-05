@@ -40,3 +40,13 @@
 (deftest deleting-keeps-marks
   (is (= ["Pl" [:b "old"] " after"] (nodes/delete-range ["Plain " [:b "bold"] " after"] 2 7)))
   (is (= ["Plain after"] (nodes/delete-range ["Plain " [:b "bold"] " after"] 6 11))))
+
+(deftest marks-open-where-the-selection-starts
+  ;; The reference saves [:s [:b …]] for defmod-b then defmod-shift-x on a word.
+  (is (= ["Some words " [:s [:b "here"]]] (nodes/set-mark ["Some words " [:b "here"]] 11 15 :s true)))
+  (is (= ["x" [:i "a" [:s "b"] "c"]] (nodes/set-mark ["x" [:i "abc"]] 2 3 :s true))))
+
+(deftest links-end-where-they-end
+  (let [c ["see " [:a {:href "x"} "docs"]]]
+    (is (= [] (nodes/marks-at c 8)))
+    (is (= [[:a {:href "x"}]] (nodes/marks-at c 6)))))

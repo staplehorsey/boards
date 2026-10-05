@@ -1,6 +1,7 @@
 (ns board.object.model
   "Per-type facts about board objects. Original: board.object.model
-  (main.js:430033-430110 and the type namespaces' methods).")
+  (main.js:430033-430110 and the type namespaces' methods)."
+  (:require [geom.rect :as rect]))
 
 (defmulti supports-text?
   "Whether the object has text to edit. Original: n1."
@@ -9,6 +10,17 @@
 (doseq [t [:group :fresh-table :freehand :sequence-diagram :w-shape :w-divider :w-cross :w-lorem :w-overlay
            :w-toggle]]
   (defmethod supports-text? t [_] false))
+
+(defmulti full-rect
+  "The rect an object covers with its text (a frame's label, a connector's
+  label). Original: full-rect (wJ)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod full-rect :default [object]
+  (let [r (get-in object [:data :rect])
+        t (get-in object [:data :text-rect])]
+    (when r (if (rect/rect? t) (rect/bounding-rect [r t]) r))))
+(doseq [t [:text :shape :stack]]
+  (defmethod full-rect t [object] (get-in object [:data :rect])))
 
 (defn locked? "Original: nx." [object] (boolean (get-in object [:data :locked])))
 
