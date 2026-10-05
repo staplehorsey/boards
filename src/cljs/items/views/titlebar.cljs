@@ -6,6 +6,7 @@
   (:require [app.api]
             [clojure.string :as str]
             [board.contextbar.views.controls :as controls]
+            [command.registry :as registry]
             [common.button :as button]
             [common.elevated :as elevated]
             [common.fixed-menu :as fixed-menu]
@@ -356,11 +357,36 @@
   [item]
   (when-not (untitled? item) {:color (meta/title-color item false)}))
 
+(defn- truncating
+  "Single-line text that ellipsizes and reports in `truncated?-` (an atom)
+  whether it overflows, re-measured on resize. Original: KBg."
+  [{:keys [truncated?-]} label]
+  (r/with-let [outer (atom nil)
+               inner (atom nil)
+               measure! (fn []
+                          (when (and @outer @inner)
+                            (reset! truncated?- (> (.-scrollWidth @inner) (.-offsetWidth @outer)))))]
+    (r/after-render measure!)
+    (.addEventListener js/window "resize" measure!)
+    [:div {:class (css :position :relative :display :block :flex-grow 1 :min-width 0)
+           :ref #(reset! outer %)}
+     [:span {:class (css :line-height "inherit" :white-space :nowrap :min-width 0 :overflow :hidden
+                         :text-overflow :ellipsis :display :block)
+             :ref #(reset! inner %)}
+      label]]
+    (finally (.removeEventListener js/window "resize" measure!))))
+
 (defn- title-button
   "The title; click to rename. Original: MBg."
   [{:keys [disabled? hover-style renaming? item style compact? id]}]
-  (r/with-let [hover? (r/atom false)]
+  (r/with-let [hover? (r/atom false)
+               truncated?- (r/atom false)]
     (let [can-rename? (and (not disabled?) (<sub :items.state.access/can-rename? (:item-id item)))]
+     [:<>
+      ;; The "Rename" command, hidden while the title can't be renamed (TBg).
+      [registry/command {:id :rename-item :title "Rename" :icon :rename-20 :category :file
+                         :hidden? (not can-rename?)
+                         :on-invoke-fn #(flow/dispatch :items.state.rename/begin-rename-item item :titlebar)}]
       [tooltip {:tooltip (when can-rename? "Click to rename") :distance 19 :alignment :bottom :delay 1000}
        [(if can-rename? :button :div)
         {:id id
@@ -377,11 +403,13 @@
                        (flow/dispatch :items.state.rename/begin-rename-item item :titlebar)))
          :on-mouse-enter #(reset! hover? true)
          :on-mouse-leave #(reset! hover? false)}
-        ;; TODO(port): the :compact contexts truncate with KBg.
-        [:span {:class (cx (css :display :block :overflow :hidden :text-overflow :ellipsis :user-select :none)
-                           (when renaming? (css :visibility :hidden))
-                           (css :white-space :pre :width "100%"))}
-         (or (not-empty (model/item-label item)) "untitled")]]])))
+        (let [label (or (not-empty (model/item-label item)) "untitled")]
+          (if (and compact? (not can-rename?))
+            [truncating {:truncated?- truncated?-} label]
+            [:span {:class (cx (css :display :block :overflow :hidden :text-overflow :ellipsis :user-select :none)
+                               (when renaming? (css :visibility :hidden))
+                               (css :white-space :pre :width "100%"))}
+             label]))]]])))
 
 (defn- composing?
   "Whether an IME is composing text. Original: y_a."
@@ -436,7 +464,6 @@
   [{:keys [container-style disabled? container-class item shrink?] :as props}]
   (let [can-rename? (and (not disabled?) (<sub :items.state.access/can-rename? (:item-id item)))
         renaming? (and can-rename? (<sub :items.state.rename/renaming-item? (:item-id item) :titlebar))]
-    ;; TODO(port): the rename command (TBg).
     [:div {:class (cx (css :display :flex :position :relative :min-width 0 :margin-left "-2px")
                       (if shrink? (css :flex-shrink 1) (css :flex 1 :width 0))
                       container-class)
@@ -497,7 +524,11 @@
                toggle-info (fn [e] (toggle-info! e info-open- open-))]
     [:div {:class (css :position :relative :display :flex :margin-left "2px")}
      [more-button (assoc props :hover- hover- :open- open- :info-open? @info-open- :ref #(reset! anchor- %))]
-     ;; TODO(port): the info panel's command (T3h); the command palette isn't ported.
+     ;; The info command registers for files only (T3h/lhi, RAg).
+     (when (and info-enabled? (= :file (:item-type item)))
+       [registry/command {:id :file-info :title (str (str/capitalize (model/item-type-name item)) " info")
+                          :icon :info-20 :category :file :shortcut actions-menu/info-shortcut
+                          :on-invoke-fn #(toggle-info nil)}])
      (when info-enabled? [kb/bindings {actions-menu/info-shortcut #(do (toggle-info nil) true)}])
      (when (or @open- @info-open-)
        [fixed-menu/fixed-menu {:el- anchor-
