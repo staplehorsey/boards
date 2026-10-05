@@ -13,6 +13,7 @@
             [board.object.state.bounds]
             [board.object.state]
             [board.present.primary.views]
+            [board.template.views]
             [board.viewport.state]
             [board.views.board]
             [color-mode.state]

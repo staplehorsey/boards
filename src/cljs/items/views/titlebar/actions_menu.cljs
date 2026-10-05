@@ -4,6 +4,7 @@
   H3h, L3h, F3h, A3h, s3h, z3h, o3h; main.js:343770-344010, 503440-503600)
   and the file menu content (main.js:505589-505680)."
   (:require [account.avatar.state]
+            [app.api :as api]
             [app.snackbar.state]
             [app.views.snacks :as snacks]
             [board.contextbar.views.controls :as controls]
@@ -23,6 +24,7 @@
             [items.views.copy-move :as copy-move]
             [local.portability :as portability]
             [local.sample :as sample]
+            [template.state :as template]
             [local.tour :as tour]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
@@ -94,6 +96,16 @@
                             (.stopPropagation e)
                             (push-menu {:type :items.views.copy-move/overflow-copy}))}]))
 
+(defn save-as-template
+  "Saves a copy of a board as a template (template.state). Original: the Save
+  as template item (PAg)."
+  [item]
+  ;; Only with a server: the local app's file menu is the original's, which has no such item.
+  (when (and (api/server-mode?) (= :board (file/file-type item)) (not (template/template? item)))
+    [menu-item {:title "Save as template" :icon :template-20
+                :container-props {:data-wc :save-template-menu-item}
+                :on-click #(flow/dispatch :template.state/save-as-template (:item-id item))}]))
+
 (defn export-item
   "Saves a board or folder, with everything in it, as a `.boards` file
   (local.portability)."
@@ -163,6 +175,7 @@
         [menu-separator]
         [move-to props]
         [copy-to props]
+        [save-as-template item]
         [menu-separator]
         [export-item item]
         [menu-separator]

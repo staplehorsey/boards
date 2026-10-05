@@ -313,9 +313,10 @@ agents send `Authorization: Bearer <token>`.
 
 | Action | Params | Answer |
 |---|---|---|
-| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended, limits, plan-features}], has-password, totp-enabled, platform-admin, auth}` |
+| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended, limits, plan-features}], has-password, totp-enabled, platform-admin, auth, ai?}` |
 | `account.update-profile` | `name` | `{}` |
 | `account.update-user-data` | `data` (transit text of a nested map of settings) | `{}`: merged into the user's settings (`account.get-user` answers them as `data`, transit text); the user's other browsers hear it |
+| `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
 | `account.get-avatar` | `user-id`? | `{user-id, name, first-name, last-name, email}` of someone who shares a workspace with you (404 otherwise) |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
 | `account.create-customer-portal-session` | `workspace-id` | `{url}` |
@@ -390,6 +391,24 @@ upload files up to 10 MB / 1 GB in all. `plan-features` lists what the plan
 restricts (the client's local library has everything): Solo and free have no
 teams or private teams, Solo's storage is 10 GB. Teams restricts nothing. The
 `written` frame carries the workspace's current `limits`.
+
+### AI
+
+Off unless `ANTHROPIC_API_KEY` is set (`account.get-user` says `ai?`). The key
+is sent only to the Messages API (`ANTHROPIC_BASE_URL`, default
+`https://api.anthropic.com`, points it elsewhere) and never logged. The mind
+map context bar's sparkles button asks `ai.generate-ideas` for ideas about the
+selected node and adds them as its children; without the key the button stays
+disabled.
+
+### Templates
+
+Templates have no server routes: a template is a board copy flagged
+`data.template?` in a "Templates" folder of the Private section, so it syncs,
+is exported and is trashed like any board. Save as template (board menu and
+command palette, server mode) copies the board; the toolbar's Template tool
+opens the browser, which inserts a template's objects into the open board or
+makes a new board from it.
 
 ### Live sync: `GET /api/events.sub?workspace-id=…` (WebSocket)
 
@@ -492,7 +511,8 @@ Settings come from environment variables; `.env.example` lists them all:
 `ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN(_FILE)`, `SMTP_URL`,
 `SMTP_FROM`, `PLATFORM_ADMINS`, `STRIPE_SECRET_KEY`,
 `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
-`BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`).
+`BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
+`ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (AI ideas).
 
 ## The container
 

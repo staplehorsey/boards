@@ -395,8 +395,8 @@
 (defn- template-tip
   "The \"Find templates here\" tip by the template button; leaving it
   resets the first-close flag of the templates sidebar. Original: RYg.
-  TODO(port): the tip itself (p3f), shown after the user first closes the
-  templates sidebar."
+  The tip itself (p3f) points from the templates sidebar to the button; with
+  no sidebar here (board.sidebar.templates.state) it is never shown."
   []
   (r/with-let [_ nil]
     nil
@@ -412,7 +412,7 @@
    (or icon-tool
        [pri-tool-button vk :icon :hide-tips? (= :icon (active-tool-key))
         :on-click #(flow/dispatch :board.icon.state/select-icon-tool)])
-   ;; TODO(port): hidden while editing in a sandbox (:file.state.sandbox/sandbox-edit?).
+   ;; Not hidden in a sandbox (the original's :file.state.sandbox/sandbox-edit?): there are no sandboxes here.
    [pri-tool-button vk :link :hide-tips? (= :link (active-tool-key))
     :on-click #(flow/dispatch :board.link.state/show-add-link)]
    [pri-tool-button vk :freehand :on-click #(flow/dispatch :board.freehand.state/select-freehand-tool)]
@@ -905,7 +905,10 @@
                          :on-key-down on-search-key-down :search-el- search-el- :search-focused- search-focused-}]
        [scroll-column {:class (css :display :grid :grid-template-columns "1fr" :row-gap "2px" :padding "8px")}
         (when (<sub :board.toolbar.add-menu.s/no-results?) [no-results])
-        (for [[i item] (map-indexed vector (<sub :board.toolbar.add-menu.s/filtered-items))]
+        (for [[i item] (map-indexed vector (cond->> (<sub :board.toolbar.add-menu.s/filtered-items)
+                                             ;; Templates can't be inserted here (hYf).
+                                             (not (<sub :board.template.state/show-pri-tool?))
+                                             (remove #(= :add-template (:key %)))))]
           ^{:key (:key item)}
           [add-menu-item {:item item
                           :show-category-name? (and (not category-query) (contains? overlapping (:key item)))

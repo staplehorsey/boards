@@ -40,7 +40,7 @@
   (toolbar/tool-item k {:title "Connector" :tags ["line" "arrow"] :add-menu {:weight 500}
                         :on-click (dispatcher :board.connector.state/select-connector-tool)}))
 
-;; TODO(port): hidden while editing in a sandbox (:file.state.sandbox/sandbox-edit?).
+;; Not hidden in a sandbox (the original's :file.state.sandbox/sandbox-edit?): there are no sandboxes here.
 (defmethod toolbar/toolbar-item :link [k]
   (toolbar/tool-item k {:title "Link" :tags ["hyperlink" "url"] :add-menu {:weight 530}
                         :on-click (dispatcher :board.link.state/show-add-link)}))
@@ -69,7 +69,6 @@
   (toolbar/tool-item k {:title "Freehand drawing" :tags ["pen"] :add-menu {:weight 540}
                         :on-click (dispatcher :board.freehand.state/select-freehand-tool)}))
 
-;; TODO(port): hidden when templates can't be imported (hYf).
 (defmethod toolbar/toolbar-item :add-template [k]
   {:key k :title "Template" :icon :template-20 :add-menu {:weight 560}
    :on-click (dispatcher :board.template.state/open-template-dialog)})

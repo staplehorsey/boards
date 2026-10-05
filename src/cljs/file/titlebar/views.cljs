@@ -109,5 +109,5 @@
   (fn [item] (file/file-type item)))
 (defmethod titlebar* :default [item] [file-titlebar item])
 
-;; TODO(port): sandbox edits show their own titlebar (cei).
+;; Sandbox edits (cei) don't exist here: there are no sandboxes, every board is in a workspace.
 (defmethod titlebar/titlebar* :file [{:keys [item]}] [titlebar* item])

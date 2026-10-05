@@ -16,8 +16,11 @@
 (defn load-all-teams
   ([db] (load-all-teams db (flow/sub db :workspace.state.get/active-workspace-id)))
   ([db workspace-id]
-   ;; TODO(port): the original loads only for workspaces with teams enabled (Ugc).
-   (if (nil? workspace-id)
+   ;; Only for workspaces with teams enabled (Ugc): not a guest's, and not
+   ;; while loading.
+   (if (or (nil? workspace-id)
+           (= :loading (get-in db [::teams workspace-id :state]))
+           (:guest (flow/sub db :workspace.state.get/workspace workspace-id)))
      db
      (-> (api/request db {:action "team.get-workspace-teams" :params {:workspace-id workspace-id}}
                       #(flow/dispatch ::load-teams-success workspace-id %)
