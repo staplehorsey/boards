@@ -12,7 +12,7 @@ const target = process.env.TARGET || 'reference';
 const roots = target === 'reference' ? ['dist'] : ['target/next', 'src/html', 'public'];
 const srv = await serve({roots: roots.map(r => path.join(ROOT, r))});
 const browser = await launchBrowser();
-const ctx = await browser.newContext({viewport: {width: 1440, height: 1000}, deviceScaleFactor: 1});
+const ctx = await browser.newContext({viewport: {width: 1440, height: 1000}, deviceScaleFactor: 1, permissions: ['clipboard-read', 'clipboard-write']});
 const page = await ctx.newPage();
 page.on('pageerror', e => console.log('PAGEERROR', e.message));
 await page.goto(srv.url + '/?parity=1');
