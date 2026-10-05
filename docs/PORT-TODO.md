@@ -10,7 +10,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 |---|---|---|
 | [Rich text editor engine](#rich-text) | P1 | 15 |
 | [Shape types and the shape picker](#shapes) | P1 | 1 |
-| [Connectors](#connectors) | P1 | 13 |
+| [Connectors](#connectors) | P1 | 12 |
 | [Mind maps](#mindmap) | P1 | 2 |
 | [Sections and frames](#frames) | P1 | 4 |
 | [Groups and indirect selection](#groups) | P1 | 1 |
@@ -21,7 +21,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Hit testing and hover](#hit-testing) | P2 | 5 |
 | [Selection details](#selection) | P2 | 10 |
 | [Placement and tools](#placement) | P2 | 6 |
-| [Toolbars and modes](#toolbars) | P2 | 15 |
+| [Toolbars and modes](#toolbars) | P2 | 16 |
 | [Context bar actions](#contextbar) | P2 | 10 |
 | [Keyboard shortcuts and commands](#keyboard) | P2 | 8 |
 | [Viewport, pan and zoom](#viewport) | P2 | 11 |
@@ -64,7 +64,7 @@ Every shape type besides :rect: paths, rendering, keyboard shortcuts, tool info 
 - [ ] `board/keyboard.cljs:374` e table and a annotation are objects of their own in the original (their sec-tools in v2f; here they pick the shape tool), and x the icon picker.
 
 <a id="connectors"></a>
-## Connectors (P1, 13)
+## Connectors (P1, 12)
 
 Straight and curved connectors, waypoints, routing, endpoints, labels, edge snapping, anchors, the selection view and preview.
 
@@ -78,7 +78,6 @@ Straight and curved connectors, waypoints, routing, endpoints, labels, edge snap
 - [ ] `board/group/state.cljs:6` hit-testing by outline (the original tests the outlines, ADc, not rects), clip rects (pEc), occluding objects (kEc), and the per-type rules for links, mind maps, notes, tasks and connectors.
 - [ ] `board/guides/state/alignment.cljs:53` connector anchors' and edges' extra snap points (X6b).
 - [ ] `board/guides/state/alignment.cljs:90` a moving connector anchor's (z3c) and edge's guides.
-- [ ] `board/hover/state.cljs:76` connectors by their line (Y0d), wireframe annotations
 - [ ] `board/keyboard.cljs:58` object state machines (Rre), the context menu, connector and wireframe secondary tools, text inputs, moving objects, comments and the sidebar come in the original too.
 - [ ] `board/resize/state.cljs:6` the remaining per-type resize rules (W9e: stickies' and shapes' content, connectors, tables, annotations, actors) and keeping the content's minimum size from the left or top (M9e).
 
@@ -188,13 +187,14 @@ Placeholder parents and outline, repeated placement, dragging tools from the too
 - [ ] `board/toolbar/add_menu/s.cljs:9` the add menu content ([:tool :add-menu] toolbar) and its search.
 
 <a id="toolbars"></a>
-## Toolbars and modes (P2, 15)
+## Toolbars and modes (P2, 16)
 
 Freehand toolbar, wireframe pickers, task cards and stacks, notes/view/comment modes, toolbar wheel handling, template tip.
 
 - [ ] `board/freehand/model.cljs:5` pressure, the marker's opacity, closed lasso shapes.
 - [ ] `board/freehand/state.cljs:7` the eraser and lasso themselves, shape detection, the stroke preview while drawing, pressure.
 - [ ] `board/freehand/state.cljs:48` the :toolbar-item-select usage event (AC).
+- [ ] `board/hover/state.cljs:76` wireframe annotations (cUg), sequence diagram actors ($7e) and crosses (w-cross).
 - [ ] `board/keyboard.cljs:183` stacks and tables.
 - [ ] `board/keyboard.cljs:474` the element tool (e), dividers (d, l), wireframe rectangles, ellipses, buttons, inputs, annotations, images and avatars (r o b p a g v) and the icon tool (x).
 - [ ] `board/plan/stack/state.cljs:4` stacks (object type :stack) and placing them.
@@ -245,7 +245,7 @@ Touch, wheel and gesture handlers, zoom menu, zoom to object, page scroll, middl
 
 - [ ] `board/canvas/pointer/views.cljs:107` the middle-button navigation target (vre).
 - [ ] `board/canvas/views/wheel.cljs:7` the inverted zoom preference ([:user-prefs :invert-zoom]), presenting (which turns the wheel off, DKc).
-- [ ] `board/hover/state.cljs:132` the original skips collapsed children (wEc) and grows small objects by a zoom-dependent margin.
+- [ ] `board/hover/state.cljs:139` the original skips collapsed children (wEc) and grows small objects by a zoom-dependent margin.
 - [ ] `board/toolbar/views.cljs:167` touch dragging (b3f, c3f, $2f).
 - [ ] `board/viewport/state.cljs:495` dropping :object-id from the root view args and clearing the initial zoom object once used (TAc, Ieb).
 - [ ] `board/viewport/views.cljs:38` the other object layers (ROh, rRg, TRg, CRg: embeds, videos, link previews, tables).
@@ -375,7 +375,7 @@ Presentation mode, comment badges and threads, voting.
 - [ ] `board/comment/views.cljs:4` the badges and clusters themselves (Y_h, S_h) and comments.
 - [ ] `board/comment/views.cljs:38` hidden while presenting (:board.present.api/presenting?).
 - [ ] `board/contextbar/views/palette.cljs:370` commenting on an object (eN / J5, :board.comment.*) and the object's existing comment threads.
-- [ ] `board/hover/state.cljs:176` presenting (presenting isn't ported).
+- [ ] `board/hover/state.cljs:183` presenting (presenting isn't ported).
 - [ ] `board/present/primary/views.cljs:9` presentation mode — :board.present.primary.state/sidebar-open?, open-sidebar/close-sidebar, and the :present-mode button-click tracking with the slide count.
 - [ ] `board/present/state.cljs:4` presenting (main.js:214688 B1c): the current slide's fill while presenting.
 - [ ] `board/simple_note/state.cljs:61` hidden while voting is in progress (:board.voting.*).

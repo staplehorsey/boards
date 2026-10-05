@@ -73,14 +73,21 @@
 (defmulti hit-object?
   "Whether board point `pos` hits `object`. Original:
   board.hover.state/hit-object? (JQm).
-  TODO(port): connectors by their line (Y0d), wireframe annotations
-  (cUg), sequence diagram actors ($7e) and crosses (w-cross)."
+  TODO(port): wireframe annotations (cUg), sequence diagram actors ($7e) and crosses (w-cross)."
   (fn [_items object _pos] (get-in object [:data :object-type])))
 
 (defmethod hit-object? :default [_ object pos] (outline-contains? object pos))
 
 (defmethod hit-object? :connector [_ object pos]
-  (some-> (get-in object [:data :rect]) (rect/contains-point? pos)))
+  ;; Its label (padded more with a label background), or near its line:
+  ;; within 16 of a filled one, else 6. Original: Y0d with P6b and b2c.
+  (let [{:keys [text-rect style path]} (:data object)
+        filled? (= :fill (:deco style))
+        pad (if (and (not filled?) (:bg-deco style)) {:left 12 :top 8 :right 12 :bottom 8} {:left 4 :top 2 :right 4 :bottom 2})]
+    (or (and (rect/rect? text-rect) (pos? (:width text-rect)) (rect/contains-point? (rect/outset text-rect pad) pos))
+        (if (paper/path? path)
+          (near-path? object pos (if filled? 16 6))
+          (some-> (get-in object [:data :rect]) (rect/contains-point? pos))))))
 
 (defmethod hit-object? :frame [_ object pos]
   ;; A frame is also picked by its label (and grip) above it. Original: Kmf.
