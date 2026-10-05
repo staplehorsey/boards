@@ -25,8 +25,9 @@
   {:x (min x (+ x width)) :y (min y (+ y height)) :width (js/Math.abs width) :height (js/Math.abs height)})
 
 (defn apply-effect
-  ;; TODO(port): the comment deselection (Ywd) that pan-start, select-start and
-  ;; click-background do first, and the multiplayer selection rect (mNf/nNf).
+  ;; TODO(port): blocked: the comment deselection (Ywd) that pan-start,
+  ;; select-start and click-background do first (comments are not ported), and
+  ;; the multiplayer selection rect (mNf/nNf), a presence message for the server.
   [db vk [effect arg]]
   (case effect
     :arm (pan/set-quick-pan-mode db {:on? true})

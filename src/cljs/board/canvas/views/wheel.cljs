@@ -2,11 +2,14 @@
   "The mouse wheel and trackpad over the board: scrolling pans, with
   cmd/ctrl (or a pinch, which browsers send as ctrl) it zooms around the
   pointer. How far a step goes depends on the browser and the OS.
+  The wheel does nothing while the board's UI is locked, as when presenting
+  (DKc). Zooming reverses with the
+  user setting :invert-zoom (P3h), which nothing sets yet: the settings
+  dialog that lists it (e7i) is not ported.
   Original: board.canvas.views.wheel (z$g, w$g, u$g, B$g, C$g, D$g;
-  main.js:317700-317760, 493266-493330).
-  TODO(port): the inverted zoom preference ([:user-prefs :invert-zoom]),
-  presenting (which turns the wheel off, DKc)."
-  (:require [board.viewport.state :as viewport]
+  main.js:317700-317760, 493266-493330)."
+  (:require [account.state.user]
+            [board.viewport.state :as viewport]
             [red.platform :as platform]
             [uni.flow :as flow]))
 
@@ -26,7 +29,8 @@
   "Zooms by the wheel's vertical delta times `factor` (by at most half,
   doubled when zooming out) around window point `page-xy`. Original: B$g."
   [db vk {:keys [y]} factor page-xy]
-  (let [d (max -0.5 (min (* y factor) 0.5))
+  (let [y (if (flow/sub db :account.state.user/user-data [:settings :invert-zoom]) (- y) y)
+        d (max -0.5 (min (* y factor) 0.5))
         d (if (pos? d) (* d 2) d)
         zoom (flow/sub db ::viewport/zoom vk)]
     (viewport/update-zoom db vk (+ zoom (* zoom d)) (flow/sub db ::viewport/window->board-pos vk page-xy))))
@@ -95,7 +99,9 @@
 (defn handle-wheel'
   "Original: w$g."
   [db vk e]
-  (handle-wheel-platform db browser os vk e))
+  (if (flow/sub db ::viewport/lock-board-ui? vk)
+    db
+    (handle-wheel-platform db browser os vk e)))
 
 (flow/reg-event ::handle-wheel' handle-wheel')
 

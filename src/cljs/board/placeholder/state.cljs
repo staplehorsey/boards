@@ -78,14 +78,22 @@
       (assoc-in object [:data :parent-object-id] parent)
       (update object :data dissoc :parent-object-id))))
 
+(defmulti on-update-placeholder
+  "The placeholder object as it is updated, by type (a connector's ends
+  follow the pointer, for instance). Original: on-update-placeholder (NQm),
+  which has methods for the connector types."
+  (fn [object _vk _db] (get-in object [:data :object-type])))
+(defmethod on-update-placeholder :default [object _ _] object)
+
 (defn update-placeholder-object
   "Sets (or with nil clears) the placeholder object, rendered once it has a
-  position, in the object it lies in. Original: sN.
-  TODO(port): drawing the preview sprite (RI), on-update-placeholder per
-  type."
+  position, in the object it lies in; board.placeholder.views draws it as the
+  preview. Original: sN."
   [db object & {:keys [visible?]}]
   (let [object (if (and object (positioned? object))
-                 (render/render-object (with-parent db object) (render-context db (:parent-id object)))
+                 (-> (with-parent db object)
+                     (on-update-placeholder (flow/sub db :board.viewport.state/focused-pane-viewport-key) db)
+                     (render/render-object (render-context db (:parent-id object))))
                  object)
         db (if object
              (assoc-in db [::root :placeholder-object] object)

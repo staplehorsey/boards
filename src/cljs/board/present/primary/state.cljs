@@ -6,6 +6,7 @@
   (main.js:241389-241457, 461223-461288)."
   (:require [board.actionbar.state]
             [board.group.object.state]
+            [board.multiplayer.api]
             [board.present.api :as api]
             [board.present.state :as present]
             [board.selection.state :as selection]
@@ -133,8 +134,9 @@
 
 ;; While the main viewport presents, the app's chrome hides. Original: the cs
 ;; registrations of :board.present.primary.state/presenting? (main.js:461289).
-;; TODO(port): the multiplayer cursors and object overlays, and the version
-;; and desktop-links popups, hide too (pWc, oWc, xgb, Czd).
+;; The multiplayer cursors and object overlays hide too (pWc, oWc). The
+;; version and desktop-links popups (xgb, Czd) don't exist in the local app.
 (doseq [sub [:file.state.titlebar/hide-titlebar? :board.actionbar.state/force-hide-actionbar?
-             :board.toolbar.api/force-hide-toolbar? :navbar.api/force-hide-navbar?]]
+             :board.toolbar.api/force-hide-toolbar? :navbar.api/force-hide-navbar?
+             :board.multiplayer.api/force-hide-cursors? :board.multiplayer.api/force-hide-object-overlays?]]
   (flow/reg-multi-sub-input sub ::presenting? [::primary-viewport-presenting?]))

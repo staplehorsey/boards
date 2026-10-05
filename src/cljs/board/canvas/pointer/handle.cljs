@@ -2,8 +2,12 @@
   "Drags on handles (connector anchors and the like) run their steps as
   actions: [f & args] applied to the db. Original: board.canvas.pointer.handle
   (DHh, EHh, HHh; main.js:308237-308265).
-  TODO(port): the handle machine (yVc) with its cleanup and selection
-  restoring on cancel."
+  The original runs a handle drag through one machine (PHh, registered with
+  the pointer runner as yVc) that also cleans up and restores the selection
+  on cancel. The callers here keep their own window listeners, so Escape does
+  not cancel their drags.
+  TODO(port): that machine, once the callers (connector anchors and edges, the
+  connector label) move onto board.canvas.pointer.views/register-operation!."
   (:require [uni.flow :as flow]))
 
 (defn run-action

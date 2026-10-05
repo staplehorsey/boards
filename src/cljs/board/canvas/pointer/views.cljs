@@ -5,6 +5,7 @@
   pointer through register-operation!. Original: dre, qre, pre, fre, Ire-Kre,
   Lre, wse and the vVc registration (main.js:240160-240500, 460803-460830)."
   (:require [board.canvas.pointer.machine :as machine]
+            [board.canvas.pointer.touch :as touch]
             [board.canvas.pointer.state]
             [board.selection.state :as selection]
             [board.viewport.auto-pan.views :as auto-pan]
@@ -29,8 +30,7 @@
   (let [src (if (some? (.-pageX e)) e (some-> (.-touches e) (aget 0)))]
     (when src {:x (.-pageX src) :y (.-pageY src)})))
 
-(defn- touch? [^js e]
-  (let [e (or (.-nativeEvent e) e)] (boolean (.-fromTouch e))))
+(def ^:private touch? touch/from-touch?)
 
 (defn create-controller
   "Original: dre."
@@ -104,7 +104,9 @@
   "Original: xre."
   [controller ^js e]
   (send! controller {:type :release :button (.-button e) :pos (page-pos e) :shift? (.-shiftKey e)
-                     ;; TODO(port): the middle-button navigation target (vre).
+                     ;; TODO(port): blocked: the middle-button navigation target (vre) is a
+                     ;; link in the object's text (a new tab), and links to other pages
+                     ;; are not ported.
                      :target nil}
          e))
 
@@ -116,6 +118,26 @@
                                    :shift? (.-shiftKey e)}
                        e)]
       (when (and state (not= :ready (:phase state))) (.preventDefault e)))))
+
+(defn- on-touch-end
+  "A touch ended: the last finger up releases a touch press, and ends a
+  gesture several fingers made. Original: Are."
+  [controller ^js e]
+  (touch/->mouse! "mouseup" e)
+  (when (zero? (.. e -touches -length))
+    (when (and (< 1 (.. e -changedTouches -length)) (:touch? (:gesture (:machine @controller))))
+      (send! controller {:type :cancel} e))
+    (let [{:keys [touch? button]} (:blocking-press (:machine @controller))]
+      (when touch? (send! controller {:type :release :button button} e)))))
+
+(defn- on-touch-cancel
+  "The browser cancelled the touch: cancels a touch gesture, then ends the
+  touch. Original: Bre."
+  [controller ^js e]
+  (let [{:keys [gesture blocking-press]} (:machine @controller)]
+    (when (or (:touch? gesture) (:touch? blocking-press))
+      (when (:touch? gesture) (send! controller {:type :cancel} e))
+      (on-touch-end controller e))))
 
 (defn- on-blur [controller ^js e]
   (when (identical? js/window (.-target e)) (send! controller {:type :blur} e)))
@@ -156,14 +178,19 @@
    "click" #(on-click controller %)
    "auxclick" #(on-click controller %)
    "blur" #(on-blur controller %)
-   "pointercancel" #(on-cancel controller %)})
+   "pointercancel" #(on-cancel controller %)
+   "touchmove" #(touch/->mouse! "mousemove" %)
+   "touchend" #(on-touch-end controller %)
+   "touchcancel" #(on-touch-cancel controller %)})
 
 (defn- needed-listeners
-  "Original: Jre (touch events are not ported)."
+  "Original: Jre."
   [{:keys [machine suppress-click]}]
-  (let [{:keys [phase blocking-press space swallowed]} machine]
+  (let [{:keys [phase gesture blocking-press space swallowed]} machine]
     (cond-> #{}
       (not= :ready phase) (into ["mousemove" "mouseup" "blur" "pointercancel" "keydown" "keyup" "click" "auxclick"])
+      (and (= :delegating phase) (:touch? gesture)) (conj "touchmove")
+      (or (:touch? gesture) (:touch? blocking-press)) (into ["touchend" "touchcancel"])
       (or blocking-press (seq swallowed)) (into ["mouseup" "blur"])
       (or (:down? space) (:armed? space)) (conj "blur")
       suppress-click (into ["click" "auxclick"]))))
@@ -267,6 +294,13 @@
   [vk]
   (when-let [controller (get @controllers (:viewport-id vk))]
     (send! controller {:type :space-up})))
+
+(defn touch-pan!
+  "A second finger went down: ends what the first started, as touch panning
+  takes over. Original: Sre."
+  [vk]
+  (when-let [controller (get @controllers (:viewport-id vk))]
+    (send! controller {:type :touch-pan})))
 
 (defn cancel-operation!
   "Cancels the operation owning the pointer in viewport `vk`. Original: rge."

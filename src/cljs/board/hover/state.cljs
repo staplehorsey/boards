@@ -28,6 +28,22 @@
   shape is hit inside only while selected)."
   #{})
 
+(def ^:dynamic *zoom*
+  "The zoom of the viewport being hit-tested (the original passes it to
+  hit-object?, JQm)."
+  1)
+
+(defn frame-label-rect
+  "The part of a frame's label that is hit: its last line, at least 48px (on
+  screen) wide, scaled by `zoom` (the label is drawn at screen size).
+  Original: Jmf (also board.frame.state/title-hit-rect)."
+  [object zoom]
+  (let [r (get-in object [:data :rect])
+        t (get-in object [:data :text-rect])
+        w (min (* 48 zoom) (:width r))
+        h (* (:height t) zoom)]
+    (assoc t :y (- (rect/bottom t) h) :height h :width (max w (* (:width t) zoom)))))
+
 (defonce ^:private unipaths (js/WeakMap.))
 
 (defn- ->unipath
@@ -94,7 +110,7 @@
   ;; A frame is also picked by its label (and grip) above it. Original: Kmf.
   (let [label (get-in object [:data :text-rect])]
     (or (some-> (get-in object [:data :rect]) (rect/contains-point? pos))
-        (and (rect/rect? label) (rect/contains-point? label pos)))))
+        (and (rect/rect? label) (rect/contains-point? (frame-label-rect object *zoom*) pos)))))
 
 (defmethod hit-object? :mindmap [items object pos]
   ;; The node, near its collapse button, or its count badge. Original: the
@@ -138,7 +154,7 @@
   (The hover subscription leaves out moving objects.)
   Parts clipped away by a frame aren't hit (e2c).
   Nodes inside collapsed mind map nodes have no rect, so aren't hit (wEc).
-  TODO(port): the original grows small objects by a zoom-dependent margin."
+  (A frame's label is hit at its on-screen size, by *zoom*.)"
   [db file-id pos]
   (let [objects (get-in db [::transient/objects file-id])
         items (get-in db [:items file-id :woc :items])
@@ -198,7 +214,8 @@
                   (when (flow/sub db ::viewport/pointer-over-canvas? vk)
                     ;; Moving objects aren't hovered (KQm).
                     (let [moving (or (flow/sub db ::moving/all-moving-object-ids) #{})]
-                      (binding [*selected-ids* (or (flow/sub db :board.selection.state/selected-object-ids vk) #{})]
+                      (binding [*selected-ids* (or (flow/sub db :board.selection.state/selected-object-ids vk) #{})
+                               *zoom* (flow/sub db ::viewport/zoom vk)]
                         (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk p)
                                        (fn [o] (and (not (moving (:item-id o))) (or (nil? pred) (pred o)))))))))))
 
@@ -206,7 +223,8 @@
               ;; Original: Z1c over Y1c (every object under the pointer).
               (fn [db vk]
                 (when (and @viewport/pointer-window-pos (flow/sub db ::viewport/pointer-over-canvas? vk))
-                  (into #{} (map :item-id) (objects-at db (:file-id vk) (flow/sub db ::viewport/pointer-pos vk))))))
+                  (binding [*zoom* (flow/sub db ::viewport/zoom vk)]
+                    (into #{} (map :item-id) (objects-at db (:file-id vk) (flow/sub db ::viewport/pointer-pos vk)))))))
 
 (flow/reg-sub ::hover-object-id?
               ;; Original: $1c.
@@ -226,7 +244,8 @@
   (:no-object-select?). Original: :board.hover.state/active-top-hover-object (deh)."
   [db vk window-pos]
   (when-not (:no-object-select? (flow/sub db :board.tool.state/active-pri-tool))
-    (binding [*selected-ids* (or (flow/sub db :board.selection.state/selected-object-ids vk) #{})]
+    (binding [*selected-ids* (or (flow/sub db :board.selection.state/selected-object-ids vk) #{})
+             *zoom* (flow/sub db ::viewport/zoom vk)]
       (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk window-pos) not-group?))))
 
 (flow/reg-sub ::hover-outline-visible?

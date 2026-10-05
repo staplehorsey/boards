@@ -6,6 +6,7 @@
   (eeh/neh, main.js:459168-459200) and their defaults $Of/aPf
   (main.js:238690-238716)."
   (:require [board.canvas.draw :as draw]
+            [board.canvas.pointer.touch :as touch]
             [board.connector.state.navigate :as navigate]
             [board.editor.canvas :as editor-canvas]
             [board.mindmap.canvas :as mindmap-canvas]
@@ -168,8 +169,8 @@
 (defmulti hitbox-mouse-up
   "A release on a hitbox, by its element's tag. Original:
   board.editor.canvas/on-mouse-up (gPf).
-  TODO(port): references (:ref), which the text renderer doesn't make
-  hitboxes for yet."
+  TODO(port): blocked: references (:ref), which the text renderer does not
+  make hitboxes for yet."
   (fn [hitbox _vk _object _e _pos] (get-in hitbox [:element :tag])))
 (defmethod hitbox-mouse-up :default [_ vk object e pos] (default-mouse-up vk object e pos))
 
@@ -193,6 +194,7 @@
   ;; Links into the app itself navigate in place; others open a tab (zeb).
   (let [href (get-in hitbox [:element :href])]
     (when (and (string? href) (not (str/blank? href)))
+      (when (touch/from-touch? e) (touch/allow-default!))
       (.preventDefault e)
       (.stopPropagation e)
       (when-not (= 2 (.-button e))

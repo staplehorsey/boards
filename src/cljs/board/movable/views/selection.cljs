@@ -11,6 +11,7 @@
             [board.placeholder.views :as placeholder-views]
             [board.connector.state.move-anchor :as move-anchor]
             [board.quickadd.state :as quickadd]
+            [board.simple-note.state]
             [board.resize.state]
             [board.resize.views :as resize-views]
             [board.selection.views.multiselect :as multiselect]
@@ -303,21 +304,40 @@
     :left (assoc r :x (- (rect/left r) dist (:width r)))
     :right (assoc r :x (+ (rect/right r) dist))))
 
+(defn- add-note-beside!
+  "Adds a sticky note beside `object` on the `dir` side, 24 away, in the same
+  color, and starts editing it; the section the note is in grows to take
+  it. Original: FVg."
+  [vk object dir]
+  (let [r (neighbor-rect (object-rect object) dir 24)]
+    (when-let [parent (get-in object [:data :parent-object-id])]
+      (let [[axis size] (if (#{:left :right} dir) [:x :width] [:y :height])]
+        (flow/dispatch :board.quickadd.state/try-to-expand-section parent
+                       (-> r (update axis - 24) (update size + 48)))))
+    (flow/dispatch :board.simple-note.state/add-new-note vk
+                   {:autosize (get-in object [:data :autosize]) :rect r
+                    :style (select-keys (get-in object [:data :style]) [:color :show-author?])})))
+
 (defn- quickadd-button
-  "Original: IVg.
-  TODO(port): the placement preview on hover (GVg) and adding a connected
-  object on press (FVg)."
+  "Original: IVg. A press adds a note beside (FVg); while hovered a copy of
+  the note shows where (GVg)."
   [_object _vk _dir]
   (let [hover? (r/atom false)]
     (fn [object vk dir]
       [:g {:on-mouse-out (fn [] nil)}
+       (when @hover?
+         (let [db @flow/app-db
+               copy (quickadd/copy-object db object (neighbor-rect (object-rect object) dir 24))]
+           ^{:key "placeholder"} [:g (get-in copy [:data :gfx])]))
        [overlay-button {:viewport-key vk
                         :center (edge-center (object-rect object) dir)
                         :icon :quickadd-plus-20
                         :button-hover?- hover?
                         :pos dir
                         :mini-pos dir
-                        :on-mouse-down (fn [^js e] (.stopPropagation e))}]])))
+                        :on-mouse-down (fn [^js e]
+                                         (add-note-beside! vk object dir)
+                                         (.stopPropagation e))}]])))
 
 (defmulti quickadd*
   "Quick-add buttons of a selected object. Original: yMg."

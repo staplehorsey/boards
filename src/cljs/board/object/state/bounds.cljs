@@ -4,7 +4,7 @@
             [items.state]
             [uni.flow :as flow]))
 
-;; TODO(port): the original keeps an R-tree spatial index per board
+;; The original keeps an R-tree spatial index per board
 ;; (board.object.state.spatial) and reads its root box; the union of object
 ;; rects is the same rect.
 (flow/reg-sub ::content-rect
@@ -24,7 +24,7 @@
 
 (flow/reg-sub ::get-content-bounding-rect content-bounding-rect (fn [file-id & _] [::content-rect file-id]))
 
-;; TODO(port): the original queries the spatial index (BK).
+;; The original queries the spatial index (BK); this scan finds the same objects.
 (flow/reg-sub ::objects-touching-rect
               (fn [children _ r]
                 (for [o (vals children)

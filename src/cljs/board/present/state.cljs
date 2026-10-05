@@ -8,6 +8,7 @@
   (:require [board.object.state.bounds]
             [board.grid.state]
             [board.viewport.pan.state]
+            [board.viewport.scrollbar.api]
             [board.present.api :as api]
             [board.selection.state :as selection]
             [board.viewport-data.state :as viewport-data]
@@ -292,7 +293,7 @@
 (flow/reg-multi-sub-input :board.viewport.pan.state/force-pan-mode? ::presenting? (fn [vk] [::api/presenting? vk]))
 (flow/reg-multi-sub-input :board.grid.state/force-hide-grid? ::hide-in-presentation-mode (fn [vk] [::api/presenting? vk]))
 (flow/reg-multi-sub-input :board.viewport.state/lock-board-ui? ::presenting? (fn [vk] [::api/presenting? vk]))
-;; TODO(port): the scrollbars hide too (:board.viewport.scrollbar.api/hide-scrollbars?).
+(flow/reg-multi-sub-input :board.viewport.scrollbar.api/hide-scrollbars? ::presenting? (fn [vk] [::api/presenting? vk]))
 
 ;; A presentation viewport (an embed) starts presenting. Original:
 ;; :board.present.state/on-init-viewport.

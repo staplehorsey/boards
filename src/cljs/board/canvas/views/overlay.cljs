@@ -9,6 +9,7 @@
             [board.canvas.views.contextmenu :as contextmenu]
             [board.canvas.pointer.views :as pointer]
             [board.canvas.state.overlay :as overlay]
+            [board.canvas.views.touch :as touch]
             [board.history.state]
             [board.group.object.state]
             [board.guides.views :as guides-views]
@@ -183,10 +184,12 @@
 
 (defn overlay
   "Original: Ieh.
-  TODO(port): touch handling, drag and drop, paste, double click (teh),
+  TODO(port): drag and drop, paste, double click (teh),
   clicks on objects (heh/geh), hidden in restricted history."
   [vk active?]
-  (let [controller (pointer/use-controller vk active?)]
+  (let [controller (pointer/use-controller vk active?)
+        el (react/use-ref nil)]
+    (react/use-effect (fn [] (when-let [node (.-current el)] (touch/listen-overlay! node vk))) #js [(:viewport-id vk)])
     (react/use-effect
      (fn []
        (when active?
@@ -195,7 +198,8 @@
            #(.removeEventListener js/window "mousemove" h false))))
      #js [active? (:viewport-id vk)])
     (react/use-effect (fn [] #(flow/dispatch ::overlay/clear-overlay-component vk)) #js [(:viewport-id vk)])
-    [:div {:on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)
+    [:div {:ref #(set! (.-current el) %)
+           :on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)
            :on-mouse-down #(on-mouse-down controller vk %)
            :on-mouse-up #(on-mouse-up vk %)
            :on-double-click #(on-double-click vk %)

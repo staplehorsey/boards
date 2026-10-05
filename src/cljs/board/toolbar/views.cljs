@@ -5,6 +5,7 @@
   and the tool buttons it is built from (P2f, K2f, T5, FMg, d3f, O3,
   main.js:286145-286400, 479627-479800)."
   (:require [app.context-menu.state]
+            [board.canvas.pointer.touch :as touch]
             [app.context-menu.views :as context-menu]
             [app.keyboard.state]
             [board.connector.state]
@@ -162,8 +163,8 @@
   "The icon of a spotlight button: press to pick the tool, or drag it onto
   the board, where it is added at the drop. While dragging the icon follows
   the pointer over the toolbar, and a second copy fades in in its place.
-  Original: d3f/e3f.
-  TODO(port): touch dragging (b3f, c3f, $2f)."
+  A touch drags it the same way, as the mouse events it is converted to
+  (b3f, c3f, $2f). Original: d3f/e3f."
   [{:keys [on-select-tool tool-key disabled?]} child]
   (r/with-let [pressed? (r/atom false)
                dragging? (atom false)
@@ -187,7 +188,8 @@
                            (not on-toolbar?) (flow/dispatch :board.movable.views.add/add-finish vk))))
                start-drag! (fn []
                              (reset! dragging? true)
-                             (reset! listeners {"mouseup" drop! "mousemove" #(reset! pointer {:x (.-clientX %) :y (.-clientY %)})})
+                             (reset! listeners {"mouseup" drop! "mousemove" #(reset! pointer {:x (.-clientX %) :y (.-clientY %)})
+                                               "touchend" #(touch/->mouse! "mouseup" %)})
                              (doseq [[t h] @listeners] (.addEventListener js/window t h))
                              (flow/dispatch ::toolbar/set-tool-dragging? tool-key true)
                              (flow/dispatch-sync ::tool/unset-pri-tool)
@@ -216,7 +218,10 @@
                                              (when (and @pressed? (not @dragging?)
                                                         (let [s @start] (> (js/Math.hypot (- (.-pageX e) (:x s)) (- (.-pageY e) (:y s))) 3)))
                                                (start-drag!)))
-                            :on-mouse-leave (fn [] (when (and @pressed? (not @dragging?)) (start-drag!)))})
+                            :on-mouse-leave (fn [] (when (and @pressed? (not @dragging?)) (start-drag!)))
+                            :on-touch-start #(touch/->mouse! "mousedown" %)
+                            :on-touch-move #(touch/->mouse! "mousemove" %)
+                            :on-touch-end #(touch/->mouse! "mouseup" %)})
           ;; The copy waits off to the left while the pointer is on the toolbar.
           ;; Until the first render after the pointer arrives it still covers
           ;; the icon, so it takes the press as well.

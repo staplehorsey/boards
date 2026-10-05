@@ -16,6 +16,7 @@
             [board.toolbar.mode.state :as mode]
             [board.object.state]
             [board.viewport.state :as viewport]
+            [board.viewport.scrollbar.views :as scrollbar-views]
             [board.viewport.views :as viewport-views]
             [command.registry :as registry]
             [file.views.cmd :as cmd]
@@ -36,10 +37,23 @@
         ready? (<sub ::viewport/canvas-ready? vk)]
     (react/use-effect (fn []
                         (when (and object ready?)
-                          ;; TODO(port): :board.viewport.state/check-to-zoom-to-object.
-                          nil))
+                          (flow/dispatch ::viewport/check-to-zoom-to-object vk))
+                        nil)
                       #js [object])
     nil))
+
+(defn- on-scroll
+  "The board never scrolls itself: when the page scrolls it (focusing a text
+  field can), the scroll is turned into a pan. Original: y6h."
+  [vk ^js e]
+  (let [el (.-currentTarget e)
+        x (.-scrollLeft el)
+        y (.-scrollTop el)]
+    (set! (.-scrollTop el) 0)
+    (set! (.-scrollLeft el) 0)
+    (when (or (pos? x) (pos? y))
+      (let [zoom (flow/sub @flow/app-db ::viewport/zoom vk)]
+        (flow/dispatch ::viewport/update-offset vk {:x (* x zoom) :y (* y zoom)})))))
 
 (defn- board-view
   "Original: U7h."
@@ -52,10 +66,10 @@
                    (flow/dispatch ::default-style/copy-default-style-to-woc vk))]
     [react/provider {:context viewport-views/viewport-key-context :value vk}
      [:div {:class (cx (css :display :flex :height "100%" :width "100%") (css :flex-direction :column))}
-      ;; TODO(port): on-scroll (y6h) keeps the viewport in place when the page scrolls.
-      [content/surface {}
+      [content/surface {:on-scroll #(on-scroll vk %)}
        [viewport-views/viewport vk]
-       ;; TODO(port): W1h (board overlays) and k6h (sidebar) for file-id.
+       [scrollbar-views/scrollbars vk]
+       ;; W1h is the scrollbars above. TODO(port): k6h (the sidebar of file-id).
        (do file-id nil)]
       ;; TODO(port): q7h.
       ]]))

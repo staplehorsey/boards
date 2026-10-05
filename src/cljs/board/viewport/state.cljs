@@ -483,6 +483,24 @@
   (when-let [ids (seq ids)]
     (rect/bounding-rect (map #(get-in (flow/sub db :items.state/item file-id %) [:data :rect]) ids))))
 
+(defn- clear-initial-zoom-object
+  "Original: TAc with nil."
+  [db file-id]
+  (update-in db [:items file-id :woc] dissoc :board.object.state/initial-zoom-object))
+
+(defn check-to-zoom-to-object
+  "Zooms to the object the board was opened at, if it has one not yet used.
+  Original: :board.viewport.state/check-to-zoom-to-object (XLc)."
+  [db {:keys [file-id] :as vk}]
+  (let [object-id (flow/sub db :board.object.state/initial-zoom-object file-id)
+        r (when object-id (objects-rect db vk [object-id]))]
+    (if r
+      (-> (zoom-to-rect db vk r :reset-zoom? true)
+          (clear-initial-zoom-object file-id))
+      db)))
+
+(flow/reg-event ::check-to-zoom-to-object check-to-zoom-to-object)
+
 (defn zoom-to-initial-rect
   "Where a board opens: an object it was opened at, a given initial rect, the
   remembered zoom and offset, or else fitted to its content (zoom 1-10)."
@@ -492,8 +510,9 @@
         r (or object-rect (:initial-rect vk) (flow/sub db ::constrain-viewport-rect vk))
         stored (when store-viewport? (:data (flow/sub db ::user-items/file-user-item file-id)))
         db (if r (zoom-to-rect db vk r :no-pad? (not object-rect) :reset-zoom? true) db)
-        ;; TODO(port): dropping :object-id from the root view args and clearing
-        ;; the initial zoom object once used (TAc, Ieb).
+        ;; The object is used up. (The original also drops :object-id from the
+        ;; root view args, Ieb; the route here keeps no such args.)
+        db (if object-rect (clear-initial-zoom-object db file-id) db)
         db (if r
              db
              (let [{:keys [zoom offset]} stored]

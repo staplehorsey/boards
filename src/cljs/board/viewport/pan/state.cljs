@@ -35,6 +35,9 @@
 (flow/reg-sub ::persistent-quick-pan? :persistent-quick-pan? [::root])
 (flow/reg-sub ::transient-pan? (fn [root] (boolean (:transient-pan? root))) [::root])
 (flow/reg-sub ::touch-pan-mode? :touch-pan-mode? [::root])
+(flow/reg-event ::set-touch-pan-mode
+                ;; Original: RMc.
+                (fn [db on?] (update-root db assoc :touch-pan-mode? on?)))
 
 ;; An embed, or a viewport some module locks (presenting, cropping an image),
 ;; only pans. Original: WMc.

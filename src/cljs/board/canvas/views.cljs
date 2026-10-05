@@ -42,7 +42,8 @@
                                   image/add
                                   grid/add
                                   present/add)
-                     ;; TODO(port): the tip facet (UYh) draws highlight rects on this layer.
+                     ;; TODO(port): blocked: the tip facet (UYh) highlights the ids a tip points at
+                     ;; (y5d), and there is no tip state to read them from.
                      _ (.setHidden (unicanvas/createRectLayer uc))
                      instance (assoc instance
                                      :sprite-layer (unicanvas/createSpriteLayer
@@ -52,8 +53,8 @@
                                                                    :delayedDirtyRedraw true}
                                                                   {})))
                                      :frame-label-layer (unicanvas/createLabelLayer uc))]
-                 ;; TODO(port): the history facet (CYh/yYh): the snapshot being
-                 ;; viewed in history mode, on its own layers.
+                 ;; TODO(port): blocked: the history facet (CYh/yYh) shows the snapshot being
+                 ;; viewed in history mode, which cannot be entered yet (board.history.state).
                  (-> instance
                      debug/add
                      (objects/add on-ready)
