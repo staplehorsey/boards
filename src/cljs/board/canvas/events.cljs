@@ -8,6 +8,8 @@
   (:require [board.canvas.draw :as draw]
             [board.connector.state.navigate :as navigate]
             [board.editor.canvas :as editor-canvas]
+            [board.mindmap.canvas :as mindmap-canvas]
+            [board.mindmap.state.collapse :as collapse]
             [board.editor.state]
             [board.group.state :as group]
             [board.canvas.state :as canvas]
@@ -140,12 +142,14 @@
   "Whether a press on `object` at `pos` with the Pan tool goes to the object
   rather than panning: on a link or a reference, and on connectors.
   Original: board.canvas.events/clickable-in-pan-mode? ($9g).
-  TODO(port): a mind map's collapse button (K_g), a link's open button
-  (zAh), a stack's buttons (YAh), a note's link and a task's checkbox."
+  TODO(port): a link's open button (zAh), a stack's buttons (YAh), a
+  note's link and a task's checkbox."
   (fn [_vk object _pos] (object-type object)))
 (defmethod clickable-in-pan-mode? :default [_ object pos]
   (contains? #{:ref :a} (get-in (hitbox-at object pos) [:element :tag])))
 (defmethod clickable-in-pan-mode? :connector [_ _ _] true)
+(defmethod clickable-in-pan-mode? :mindmap [_ object pos]
+  (mindmap-canvas/on-button? @flow/app-db object pos))
 
 (defn- hitbox-under
   "The hitbox under `pos`, unless another pointer operation is under way."
@@ -234,6 +238,18 @@
   (if (draw/supports-rtf? object) (rtf-mouse-down vk object e pos) (default-mouse-down vk object e pos)))
 (defmethod on-mouse-up :default [vk object e pos]
   (if (draw/supports-rtf? object) (rtf-mouse-up vk object e pos) (default-mouse-up vk object e pos)))
+
+;; Original: the :mindmap eeh: its collapse button collapses it, its badge
+;; expands it, and only presses inside the node reach its text.
+(defmethod on-mouse-down :mindmap [vk object ^js e pos]
+  (let [db @flow/app-db]
+    (cond
+      (mindmap-canvas/on-collapse-button? db object pos)
+      (do (.stopPropagation e) (flow/dispatch ::collapse/collapse-children vk (:item-id object)))
+      (mindmap-canvas/on-collapsed-badge? object pos)
+      (do (.stopPropagation e) (flow/dispatch ::collapse/expand-children (:item-id object)))
+      (some-> (get-in object [:data :rect]) (rect/contains-point? pos))
+      (rtf-mouse-down vk object e pos))))
 
 ;; Original: the :connector eeh. With cmd/ctrl held or in pan mode, a press
 ;; follows the connector.

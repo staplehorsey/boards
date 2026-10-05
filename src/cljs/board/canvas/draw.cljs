@@ -5,6 +5,8 @@
   (:require [account.avatar.state]
             [board.editor.canvas :as editor-canvas]
             [board.frame.model :as frame]
+            [board.mindmap.canvas :as mindmap-canvas]
+            [board.mindmap.gfx :as mindmap-gfx]
             [board.object.model :as object-model]
             [board.object.render :as render]
             [board.connector.state.navigate]
@@ -53,38 +55,16 @@
 (defmethod draw-rect :text [object]
   (some-> (object-rect object) (outset 20)))
 
-(defn- mindmap-style [object k]
-  (or (get-in object [:data :style k]) (get-in object [:data :inherited-style k])))
-
-(defn- mindmap-side
-  "The side a node's children (and its collapse button) are on. Original: kFc."
-  [object]
-  (or (mindmap-style object :side)
-      (if (= :vertical (mindmap-style object :layout)) :bottom :right)))
-
-(defn- side-point
-  "The middle of `rect`'s `side`, moved `d` outwards. Original: xte, yte."
-  [{:keys [x y width height]} side d]
-  (case side
-    :left {:x (- x d) :y (+ y (/ height 2))}
-    :right {:x (+ x width d) :y (+ y (/ height 2))}
-    :top {:x (+ x (/ width 2)) :y (- y d)}
-    :bottom {:x (+ x (/ width 2)) :y (+ y height d)}))
-
 (defmethod draw-rect :mindmap [object]
   ;; Room for the branch line to the parent, and the collapse button or the
   ;; collapsed count badge. Rects of nodes drawn from :rgfx are relative.
   (when-let [r (object-rect object)]
-    (let [base (if (rgfx object) (assoc r :x 0 :y 0) r)
-          side (mindmap-side object)
-          extra (if (mindmap-style object :collapsed?)
-                  ;; Original: Fte.
-                  (let [w (+ 20 (* 7 (dec (max 1 (count (str (get-in object [:data :collapsed-count])))))))
-                        {:keys [x y]} (side-point base side (+ 10 (/ (if (#{:left :right} side) w 20) 2)))]
-                    {:x (- x (/ w 2)) :y (- y 10) :width w :height 20})
-                  ;; Original: rnf.
-                  (let [{:keys [x y]} (side-point base side 20)]
-                    {:x (- x 10) :y (- y 10) :width 20 :height 20}))
+    (let [relative? (some? (rgfx object))
+          base (if relative? (assoc r :x 0 :y 0) r)
+          extra (if (mindmap-gfx/style object :collapsed?)
+                  (mindmap-gfx/collapsed-badge-rect object relative?)
+                  (let [{:keys [cx cy]} (mindmap-gfx/collapse-button object relative?)]
+                    {:x (- cx 10) :y (- cy 10) :width 20 :height 20}))
           conn (get-in object [:data :connector-rect])]
       (outset (rect/bounding-rect [base conn extra]) 10))))
 
@@ -128,12 +108,17 @@
 (defmulti cursor
   "The cursor over `object` at board point `pos`, or nil for the default
   one. Original: board.canvas.draw/cursor (j$g).
-  TODO(port): a mind map's collapse button (K_g), a note's link (qK), an
-  attachment's file link, a link's open button (zAh) and a stack's buttons
-  (YAh)."
+  TODO(port): a note's link (qK), an attachment's file link, a link's open
+  button (zAh) and a stack's buttons (YAh)."
   (fn [_vk object _pos] (object-type object)))
 (defmethod cursor :default [vk object pos]
   (when (supports-rtf? object) (editor-canvas/object-cursor vk object pos)))
+;; Original: the :mindmap j$g, with K_g.
+(defmethod cursor :mindmap [vk object pos]
+  (if (mindmap-canvas/on-button? @flow/app-db object pos)
+    :pointer
+    (editor-canvas/object-cursor vk object pos)))
+
 ;; Original: the :connector j$g, with qnh.
 (defmethod cursor :connector [vk object pos]
   (if (flow/sub @flow/app-db :board.connector.state.navigate/navigate-on-click? vk)
@@ -147,6 +132,9 @@
   (when (supports-rtf? object)
     ;; The text element under the pointer (cPf), drawn with its :hover-props.
     {:hover-id (<sub :board.editor.canvas/object-hover-id vk (:item-id object))}))
+(defmethod object-deps :mindmap [vk object & _]
+  {:hover-id (<sub :board.editor.canvas/object-hover-id vk (:item-id object))
+   :show-collapse-button? (<sub :board.mindmap.canvas/show-collapse-button? vk object)})
 
 (defn- svg-icon
   "An <svg> referring to an icon from the icon library: the icon's own hiccup
@@ -443,9 +431,10 @@
     ;; TODO(port): vote bubbles (l1g).
     ctx))
 
-;; TODO(port): a mind map node's overlay fades while its
-;; subtree is dragged (:board.mindmap.state.move/fade?) and draws its collapse
-;; button (:board.mindmap.canvas/show-collapse-button?).
+;; The collapse button: a white circle ringed in the branch color, as wide
+;; as the branch line (4). Original: the :mindmap iRf with rnf and qnf.
+;; TODO(port): the overlay fades while the node's subtree is dragged
+;; (:board.mindmap.state.move/fade?).
 (defmethod draw-object-overlay :mindmap [ctx object rect deps flags scale on-load]
   (prepare! ctx rect)
   (draw-shadows! ctx object scale)
@@ -454,4 +443,11 @@
                 :on-load on-load
                 :tag-fns (object-tag-fns object deps flags scale on-load)
                 :color-mapping (:color-mapping flags)))
+  (when (:show-collapse-button? deps)
+    (let [{:keys [cx cy r]} (mindmap-gfx/collapse-button object (some? (rgfx object)))
+          w 4
+          stroke (str "bg/" (name (or (mindmap-gfx/style object :color) :default)))]
+      (draw/draw! ctx [:circle {:cx cx :cy cy :r (- r (/ w 2)) :fill "bg/white" :data-fill "bg/white"
+                                :stroke stroke :data-stroke stroke :stroke-width w}]
+                  :color-mapping (:color-mapping flags))))
   ctx)

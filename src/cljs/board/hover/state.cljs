@@ -4,6 +4,7 @@
   (:require [board.group.state :as group]
             [board.input.state]
             [board.group.object.state]
+            [board.mindmap.gfx :as mindmap-gfx]
             [board.object.state.moving :as moving]
             [board.resize.state.info]
             [board.object.state.transient :as transient]
@@ -18,13 +19,27 @@
 
 (defn group? [object] (= :group (get-in object [:data :object-type])))
 
-(defn- hit? [object pos]
+(defn- mindmap-button-hit?
+  "Whether `pos` is on a mind map node's collapse button (a node with
+  children) or its collapsed count badge, which belong to the node's sprite."
+  [items object pos]
+  (when (= :mindmap (get-in object [:data :object-type]))
+    (if (mindmap-gfx/collapsed? object)
+      (when-let [r (mindmap-gfx/collapsed-badge-rect object false)] (rect/contains-point? r pos))
+      (and (not (get-in object [:data :is-root?]))
+           (some #(and (= (:item-id object) (get-in % [:data :parent-object-id])) (not (:deleted %))
+                       (= :mindmap (get-in % [:data :object-type])))
+                 (vals items))
+           (mindmap-gfx/in-circle? (mindmap-gfx/collapse-button object false) pos)))))
+
+(defn- hit? [items object pos]
   (let [r (get-in object [:data :rect])
         ;; A frame is also picked by its label (and grip) above it.
         label (when (= :frame (get-in object [:data :object-type])) (get-in object [:data :text-rect]))]
     (and (not (:deleted object))
          (or (and (rect/rect? r) (rect/contains-point? r pos))
-             (and (rect/rect? label) (rect/contains-point? label pos))))))
+             (and (rect/rect? label) (rect/contains-point? label pos))
+             (mindmap-button-hit? items object pos)))))
 
 (defn objects-at
   "The objects of board `file-id` under board point `pos`, topmost first.
@@ -39,7 +54,7 @@
         ;; Objects without an order yet (being added) are on top.
         key #(or (some-> (group/absolute-order items (or (get items (:item-id %)) %)) vec) [2147483647])]
     (->> (vals objects)
-         (filter #(and (hit? % pos)
+         (filter #(and (hit? items % pos)
                        (if-let [c (group/object-clip-rect items (or (get items (:item-id %)) %))]
                          (rect/contains-point? c pos)
                          true)))
