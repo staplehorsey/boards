@@ -255,24 +255,48 @@
 
 (flow/reg-event ::insert-replacement-text! insert-replacement-text!)
 
-(defn insert-text-blocks!
-  "Replaces the selection with `text`, a paragraph per line (pasting plain
-  text). Original: paste-plain-text (QKd)."
-  [db vk object-id anchor focus text]
+(defn- insert-leaves
+  "`o` with `leaves` inserted at `pos` (their marks inside `marks`)."
+  [o [id off] leaves marks]
+  (update-in o [:data :content id :content]
+             (fn [c]
+               (let [[before after] (nodes/split-leaves (nodes/leaves (or c [])) off)]
+                 (nodes/build (concat before (map #(update % :marks (fn [ms] (into (vec marks) ms))) leaves) after))))))
+
+(defn insert-blocks!
+  "Replaces the selection with `blocks` ([{:tag :indent :checked? :leaves}]):
+  the first one's text goes in at the selection, the others follow as
+  blocks of their own. Original: the markdown paste of paste-text (p0b)."
+  [db vk object-id anchor focus blocks]
   (if-let [o (object db vk object-id)]
     (let [[start end] (ordered o anchor focus)
           marks (marks-for db o start)
           db (before-edit db o :paste)
-          [first-line & more] (str/split (str/replace text #"\r\n?" "\n") #"\n" -1)
-          o (-> (delete-between o start end) (insert-at start first-line marks))
-          [o pos] (reduce (fn [[o [id off]] line]
+          [first-block & more] blocks
+          len #(reduce + (map (comp count :text) %))
+          o (-> (delete-between o start end) (insert-leaves start (:leaves first-block) marks))
+          [o pos] (reduce (fn [[o [id off]] {:keys [tag indent checked? leaves]}]
                             (let [new-id (random-uuid)
-                                  o (-> (split-at o [id off] new-id) (insert-at [new-id 0] line marks))]
-                              [o [new-id (count line)]]))
-                          [o [(first start) (+ (second start) (count first-line))]]
+                                  o (-> (split-at o [id off] new-id)
+                                        (update-in [:data :content new-id]
+                                                   #(cond-> (assoc % :tag tag :indent (or indent 0) :quote-level 0 :callout-level 0)
+                                                      (= :checklist tag) (assoc :checked? (boolean checked?))))
+                                        (insert-leaves [new-id 0] leaves []))]
+                              [o [new-id (len leaves)]]))
+                          [o [(first start) (+ (second start) (len (:leaves first-block)))]]
                           more)]
       (-> (save-object db vk o) (dissoc ::pending-marks) (assoc ::caret pos)))
     db))
+
+(flow/reg-event ::insert-blocks! insert-blocks!)
+
+(defn insert-text-blocks!
+  "Replaces the selection with `text`, a paragraph per line (pasting plain
+  text). Original: paste-plain-text (QKd)."
+  [db vk object-id anchor focus text]
+  (insert-blocks! db vk object-id anchor focus
+                  (for [line (str/split (str/replace text #"\r\n?" "\n") #"\n" -1)]
+                    {:tag :p :indent 0 :leaves (if (seq line) [{:text line :marks []}] [])})))
 
 (flow/reg-event ::insert-text-blocks! insert-text-blocks!)
 

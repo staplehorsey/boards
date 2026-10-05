@@ -23,6 +23,7 @@
             [editor.spelling.state]
             [editor.core.views.input :as input]
             [editor.core.state.indent]
+            [editor.core.state.clipboard]
             [editor.core.state.undo]
             [editor.core.state.upd]
             [editor.link.plugin.insert-link.state]
@@ -201,7 +202,7 @@
         "insertLineBreak" (insert! "\n")
         "insertFromPaste"
         (when-let [text (not-empty (some-> (.-dataTransfer e) (.getData "text/plain")))]
-          (flow/dispatch-sync ::input/insert-text-blocks! vk object-id anchor focus text)
+          (flow/dispatch-sync :editor.core.state.clipboard/paste-text vk object-id anchor focus text)
           (caret-after! pending-caret)
           (remeasure! vk object-id rect-before))
         "deleteContentBackward" (delete! :backward :char)

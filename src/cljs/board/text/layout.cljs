@@ -10,6 +10,15 @@
 
 (defonce ^:private ctx (delay (.getContext (js/document.createElement "canvas") "2d")))
 
+(defonce ^{:private true
+           :doc "The bold and italic faces load up front: text is measured with
+  them before anything on the page has used them."}
+  load-faces
+  (when (exists? js/document.fonts)
+    (doseq [style ["bold " "italic " "italic bold " ""]]
+      (.catch (.load js/document.fonts (str style "16px Dinsical")) (fn [_] nil)))
+    (.catch (.load js/document.fonts "16px Monsical") (fn [_] nil))))
+
 (def code-font-family "Monsical, Courier, monospace")
 
 (defn font-css
@@ -146,13 +155,12 @@
         (conj lines [from pos])))))
 
 (defn- run-line-height
-  "A line's height: the line height of its font, or more for the box of
-  inline code reaching below it (its border and padding under the code
-  font's descent, and a pixel)."
+  "A line's height: the line height of its font, half a pixel more with
+  inline code on it (its box)."
   [runs font-size]
   (let [lh (line-height font-size)]
     (if (some #(contains? (mark-set (:marks %)) :code) runs)
-      (max lh (+ (baseline font-size) (js/Math.round (* 0.2614 0.85 font-size)) 4))
+      (+ lh 0.5)
       lh)))
 
 (defn lines-height
