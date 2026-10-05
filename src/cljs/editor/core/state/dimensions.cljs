@@ -3,11 +3,11 @@
   editor.core.state.dimensions (main.js:219371)."
   (:require [uni.flow :as flow]))
 
-(flow/reg-sub ::dims (fn [db _ editor-id] (get-in db [::dims editor-id])))
-(flow/reg-sub ::block-rects (fn [db _ editor-id] (get-in db [::dims editor-id :block-rects])))
-(flow/reg-sub ::block-rect (fn [db _ editor-id block-id] (get-in db [::dims editor-id :block-rects block-id])))
-(flow/reg-sub ::caret-rect (fn [db _ editor-id] (get-in db [::dims editor-id :caret-rect])))
-(flow/reg-sub ::measured-editor (fn [db _ editor-id] (some? (get-in db [::dims editor-id]))))
+(flow/reg-sub ::dims (fn [db editor-id] (get-in db [::dims editor-id])))
+(flow/reg-sub ::block-rects (fn [db editor-id] (get-in db [::dims editor-id :block-rects])))
+(flow/reg-sub ::block-rect (fn [db editor-id block-id] (get-in db [::dims editor-id :block-rects block-id])))
+(flow/reg-sub ::caret-rect (fn [db editor-id] (get-in db [::dims editor-id :caret-rect])))
+(flow/reg-sub ::measured-editor (fn [db editor-id] (some? (get-in db [::dims editor-id]))))
 
 (defn update-dims
   "Keeps what the editor measured: its :editor-rect, the :block-rects of

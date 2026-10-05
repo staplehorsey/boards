@@ -14,6 +14,8 @@
             [board.text.layout :as layout]
             [editor.core.model.nodes :as nodes]
             [editor.plugin.hooks :as hooks]
+            [items.state :as items]
+            [page.state :as page]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
@@ -41,8 +43,13 @@
     o))
 
 (defn object
-  "The object `id` as the editor sees it."
-  [db {:keys [file-id]} id] (editable (get-in db [:items file-id :woc :items id])))
+  "The object `id` as the editor sees it: an object of the board of the
+  viewport `vk`, or, in a doc page's editor (`:page?` in `vk`), the page
+  itself, whose blocks are its content."
+  [db {:keys [file-id page?]} id]
+  (if page?
+    (some-> (items/get-item db id) (assoc-in [:data :object-type] :page))
+    (editable (get-in db [:items file-id :woc :items id]))))
 
 (defn- first-edit
   "What an object gains once it has text."
@@ -52,17 +59,22 @@
     (update :data #(merge {:author-id user-id} %))))
 
 (defn save-object
-  "Saves the edited `o` (as the editor sees it), rendered."
+  "Saves the edited `o` (as the editor sees it), rendered; a doc page is
+  saved as it is."
   [db vk o]
-  (let [user-id (flow/sub db :account.state.user/user-id)
-        has-text? (some (comp seq layout/block-text val) (get-in o [:data :content]))
-        o (cond-> o (and has-text? (not (frame? o))) (first-edit user-id))
-        o (stored o)]
-    ;; The plugins' content-changed hooks (the spelling plugin checks the
-    ;; changed blocks once typing pauses).
+  (if (:page? vk)
     (hooks/run hooks/on-content-changed-hook
-               (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
-               (:item-id o))))
+               (page/save db (update o :data dissoc :object-type))
+               (:item-id o))
+    (let [user-id (flow/sub db :account.state.user/user-id)
+          has-text? (some (comp seq layout/block-text val) (get-in o [:data :content]))
+          o (cond-> o (and has-text? (not (frame? o))) (first-edit user-id))
+          o (stored o)]
+      ;; The plugins' content-changed hooks (the spelling plugin checks the
+      ;; changed blocks once typing pauses).
+      (hooks/run hooks/on-content-changed-hook
+                 (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
+                 (:item-id o)))))
 
 (defn save-content
   "Saves `object` with block `block-id`'s text set to `text`."
@@ -124,7 +136,7 @@
     (-> o
         (assoc-in [:data :content id :content] (nodes/build before))
         (assoc-in [:data :content new-id]
-                  (cond-> {:tag (:tag block :p) :idx (str-index/key-between (:idx block) next-idx)
+                  (cond-> {:tag (if (= :title (:tag block)) :p (:tag block :p)) :idx (str-index/key-between (:idx block) next-idx)
                            :content (nodes/build after)}
                     (:indent block) (assoc :indent (:indent block)))))))
 

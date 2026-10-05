@@ -66,6 +66,10 @@
 
 (defmethod text-style :default [_] {:font-size 18 :padding {:top 0 :right 0 :bottom 0 :left 0} :align :left})
 
+(defmethod text-style :page [_]
+  ;; A doc page's text: 18px, padded 76px 65px in the page.
+  {:font-size 18 :padding {:top 76 :right 65 :bottom 76 :left 65} :align :left})
+
 (defmethod text-style :simple-note [object]
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         {tx :x ty :y text-h :height :or {text-h 36}} (get-in object [:data :text-rect])
@@ -219,7 +223,7 @@
     (if (map? p) [(:anchor p) (:focus p)] [p p])
     (dom-selection content)))
 
-(defn- edited [vk object-id] (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id]))
+(defn- edited [vk object-id] (input/object @flow/app-db vk object-id))
 
 (defn- caret-after!
   "Takes the caret the last edit left, and renders the edit straight away so
@@ -497,7 +501,7 @@
   "What an empty object's editor shows. Original: placeholder-text (POm)."
   (fn [object] (object-type object)))
 (defmethod placeholder-text :default [_] "Add text")
-(doseq [t [:mindmap :icon :code :w-annotation]] (defmethod placeholder-text t [_] nil))
+(doseq [t [:mindmap :icon :code :w-annotation :page]] (defmethod placeholder-text t [_] nil))
 (defmethod placeholder-text :note [_] "Add title")
 (defmethod placeholder-text :task [_] "Add title")
 (defmethod placeholder-text :frame [object]
@@ -514,7 +518,10 @@
       ^{:key "placeholder"}
       [:span {:class (str placeholder-class " node-" eid " " ph-cursor-start-class " us-9cf0b126 us-a7164f45")
               :data-nidx nidx
-              :style {"--placeholder-content" (pr-str (or (when (and (zero? i) (<= n 1)) (placeholder-text object)) ""))}}
+              :style {"--placeholder-content" (pr-str (or (if (= :title (:tag block))
+                                                            "untitled"
+                                                            (when (and (zero? i) (<= n 1)) (placeholder-text object)))
+                                                          ""))}}
        "\u2060"
        [:span {:class "us-6065b53b us-e2682575 us-a0802395"} "\u202f"]]
       (inline-view eid nidx (:content block) mistakes))))
@@ -533,6 +540,14 @@
             :class "us-29a0b051 us-2c0f3c06 us-a7b331c0 us-601513f5 us-f3397aed us-6f897a9f us-98400f23 us-ddaf8b98 us-48532285 us-841f5e76 us-5c948fe0 us-089367ae"
             :style {:border-width (px check-border) :height (px checkmark) :width (px checkmark)}}]]))
 
+(def ^:private page-block-style
+  "A paragraph of a doc page: as wide as the page's ideal text width, centred."
+  {:max-width "var(--ideal-text-width)" :margin "17.16px auto 0"})
+
+(def ^:private page-title-style
+  {:max-width "var(--ideal-text-width)" :margin "0 auto 20.8px" :font-size "39.6px" :font-weight 700
+   :line-height "41.6px" :padding-left 0})
+
 (defn- block-view
   "One block: a paragraph, or a list item with its counter or checkbox."
   [object eid font-size underlined i n [id block]]
@@ -548,6 +563,9 @@
                         {"--counter" (str "editor-indent" level) :padding-left (px pad)}
                         {:padding-left (px pad)})}]
     (case tag
+      :title ^{:key (str id)} [:h1 (assoc attrs :class (str block-class " title")
+                                          :style page-title-style)
+                               (block-content object eid i n block mistakes)]
       (:ul :ol) ^{:key (str id)} [:li (assoc attrs :aria-level (inc level))
                                   [:span {:aria-hidden true :class (str counter-class " " ind-class "-" level)}]
                                   (block-content object eid i n block mistakes)]
@@ -555,7 +573,10 @@
                                    [:span {:class "us-697757cf us-4bff2973"}
                                     [checkbox font-size]
                                     (block-content object eid i n block mistakes)]]
-      ^{:key (str id)} [:p attrs (block-content object eid i n block mistakes)])))
+      ^{:key (str id)} [:p (if (= :page (object-type object))
+                             (update attrs :style merge page-block-style)
+                             attrs)
+                        (block-content object eid i n block mistakes)])))
 
 (defn- list-group
   "Consecutive list items of one kind, deeper levels in lists of their own.
@@ -663,15 +684,23 @@
 
 (defn- dom-caret-rect
   "Where the caret is, in the editor's own coordinates (`base`, the
-  interactive box), for a font of `font-size`."
+  interactive box), for a font of `font-size`; with :auto (a doc page, whose
+  blocks have fonts of their own) the font of the block it is in, and an
+  empty block's start where the range has no rect."
   [^js base font-size]
   (let [sel (js/window.getSelection)]
     (when (and base sel (pos? (.-rangeCount sel)))
       (let [range (.getRangeAt sel 0)
-            r (let [rects (.getClientRects range)] (if (pos? (.-length rects)) (aget rects 0) (.getBoundingClientRect range)))
+            auto? (= :auto font-size)
+            node (.-startContainer range)
+            el (when auto? (some-> (if (= 3 (.-nodeType node)) (.-parentElement node) node) (.closest "[data-block-id]")))
+            rects (.getClientRects range)
+            r (if (pos? (.-length rects)) (aget rects 0) (.getBoundingClientRect range))
+            r (if (and auto? el (not (pos? (.-height r)))) (.getBoundingClientRect el) r)
+            font-size (if (and auto? el) (js/parseFloat (.-fontSize (js/getComputedStyle el))) font-size)
             b (.getBoundingClientRect base)
             ratio (if (pos? (.-width b)) (/ (.-offsetWidth base) (.-width b)) 1)]
-        (when (and r (pos? (.-height r)))
+        (when (and r (pos? (.-height r)) (number? font-size))
           {:left (/ (js/Math.round (* 100 (- (* ratio (- (.-left r) (.-left b))) 1))) 100)
            :top (js/Math.floor (+ (* ratio (- (.-top r) (.-top b))) (/ (- (* ratio (.-height r)) font-size) 2)))
            :height font-size})))))
@@ -808,7 +837,7 @@
         [_ set-spell-version!] (react/use-state 0)
         [link-box set-link-box!] (react/use-state nil)
         open-link! (fn [anchor focus]
-                     (let [[start end] (input/ordered (input/editable (get-in @flow/app-db [:items (:file-id vk) :woc :items (:item-id object)]))
+                     (let [[start end] (input/ordered (input/object @flow/app-db vk (:item-id object))
                                                       anchor focus)]
                        (flow/dispatch-sync :editor.link.plugin.insert-link.state/open (:item-id object) anchor focus)
                        (set-link-box! (assoc (selection-start-box (.-current interactive-ref) (.-current content-ref) start)
@@ -892,7 +921,7 @@
     ;; The synthetic caret follows the DOM selection.
     (react/use-effect
      (fn []
-       (let [update! #(let [c (dom-caret-rect (.-current interactive-ref) font-size)]
+       (let [update! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))]
                         (set-cursor! (fn [old] (if (= old c) old c)))
                         ;; The context bar's text controls act on the selection.
                         (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
@@ -956,6 +985,56 @@
        js/undefined)
      ;; After every render.
      js/undefined)
+    (if (:page? vk)
+      (let [theme-cls "theme-pages-pages-light"
+            content-cls (str theme-cls "-content")
+            eid (str "page-" (:item-id object))
+            only-title? (<= (count (get-in object [:data :content])) 1)]
+        [:div {:data-wc "editor-page"
+               :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
+               :on-mouse-down #(reset! (.-current pending-caret) nil)
+               :id (str "editor-" eid)
+               :class (str theme-cls " contextbar-theme-pages " drop-zone-class " us-44a0e978")
+               :style (assoc editor-board-style "--ideal-text-width" "700px" "--color-placeholder" "oklch(62% 0.03 248)"
+                             "--color-text" "oklch(33% 0.029558 248)")}
+         [:style (str "." content-cls "{color:var(--color-text)"
+                      ";white-space:pre-wrap;overflow-wrap:break-word"
+                      ";--color-spelling-underline:oklch(60% 0.1775 16);--color-spelling-bg:oklch(60% 0.1775 16 / 10%)"
+                      ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
+                      "." content-cls "::selection{background-color:transparent}"
+                      "." content-cls " ::selection{background:var(--native-selection-background)}"
+                      "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}")]
+         [:div {:class (cx interactive-class (css :position :relative :min-height "100%"))
+                :data-wc "editor-interactive-content"}
+          [:div {:class (cx interactive-dom-class (css :min-height "100%"))
+                 :data-wc "editor-interactive-content-wrapper"
+                 :id (str "interactive-" eid)
+                 :ref #(set! (.-current interactive-ref) %)
+                 :style {:line-height "26px" :font-style :normal :font-size "18px" :font-weight :normal
+                         :font-family layout/font-family}}
+           [:div {:class (css :min-height "100%")}
+            [:div {:class (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)
+                   :ref #(set! (.-current content-ref) %)
+                   :content-editable true
+                   :suppress-content-editable-warning true
+                   :data-slate-editor true
+                   :id (str "content-" eid)
+                   :spell-check false
+                   :style {:caret-color :transparent :padding "76px 65px" :min-height "calc(100vh - 100px)"}}
+             ^{:key ime-version} [:<> (blocks-view object eid font-size underlined)]]
+            (when only-title?
+              [:div {:class "page-empty-hint" :content-editable false
+                     :style {:width "700px" :margin "0 auto" :position :absolute :left 0 :right 0 :top "138px"
+                             :color "oklch(62% 0.03 248)" :pointer-events :none :user-select :none
+                             :font-size "18px" :line-height "26px"}}
+               "Press"
+               [:span {:style {:display :inline-block :margin "0 10px" :padding "0 5px" :border-radius "4px"
+                               :font-size "16px" :line-height "27px" :background "oklch(0.9 0.012 248)"}} "Enter"]
+               "to continue with an empty page, or "
+               [:a {:style {:color "rgb(26,125,204)" :pointer-events :auto}} "choose a template"]])]
+           [scale-ruler eid]
+           [metrics content-cls nil]
+           [synthetic-cursor cursor]]]])
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
           scale (/ 1 (<sub ::viewport/zoom vk))
@@ -1034,7 +1113,13 @@
                                   :style {:height (px height) :left (px left) :top (px top) :width (px width)}}])])]]
          [:div {:class (str content-cls " us-e2682575 us-29a0b051 us-4f9e728c us-4275dd15 us-2f32db7d")   :style layer-style}]]]
        [:div {:class (str "utility-" eid " contextbar-theme-dark us-29a0b051") :style {:top (str y "px") :left (str x "px")}}
-        (when link-box [link-menu vk (:item-id object) link-box close-link!])]])))
+        (when link-box [link-menu vk (:item-id object) link-box close-link!])]]))))
+
+(defn page-editor
+  "The editor of a doc page `item` (an item of type :page), in the page's
+  own viewport key (`vk` with :page?)."
+  [vk item]
+  ^{:key (str (:item-id item))} [:f> editor* vk (assoc-in item [:data :object-type] :page)])
 
 (defn editor
   "The editor of the object being edited in viewport `vk`, if any."
