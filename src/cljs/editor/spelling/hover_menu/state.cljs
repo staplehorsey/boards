@@ -3,6 +3,7 @@
   dictionary, the settings. Original: editor.spelling.hover-menu.state
   (set-active-mistake, plugin; the replace event i0d)."
   (:require [editor.core.views.input :as input]
+            [editor.plugin.hooks :as hooks]
             [editor.selection.dom :as selection-dom]
             [uni.flow :as flow]))
 
@@ -38,3 +39,17 @@
                 (fn [db]
                   (when-let [f (:place-caret! @selection-dom/current)] (f))
                   db))
+
+(def plugin
+  "The hover menu's plugin. Original: p0d (GD of editor.spelling.hover-menu.state/plugin)."
+  {:id :editor.spelling.hover-menu.state/plugin})
+
+(defmethod hooks/on-selection-changed-hook :editor.spelling.hover-menu.state/plugin
+  ;; The menu goes when the selection moves. Original: XQm's method.
+  [db _plugin _editor-id & _]
+  (dissoc db ::active))
+
+(defmethod hooks/on-content-changed-hook :editor.spelling.hover-menu.state/plugin
+  ;; ... and when the text changes. Original: T6c's method.
+  [db _plugin _editor-id & _]
+  (dissoc db ::active))

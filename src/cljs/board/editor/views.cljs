@@ -20,11 +20,12 @@
             [editor.core.state.focus]
             [editor.core.state.input]
             [editor.core.state.hover]
-            [editor.plugin.hooks]
+            [editor.plugin.hooks :as hooks]
             [editor.selection.dom :as selection-dom]
             [editor.spelling.state]
             [editor.core.views.input :as input]
             [editor.link.search :as search]
+            [editor.plugin.behavior :as behavior]
             [editor.spelling.hover-menu.views :as spell-menu]
             [editor.core.state.indent]
             [common.clipboard.state]
@@ -425,16 +426,14 @@
           (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)
           (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)))
       (when-not (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End"} key) (reset! pending-caret nil)))
-    ;; Select all grows the selection: the block, then the whole text.
-    (when (and mod? (= "a" (.toLowerCase key)) (not (.-shiftKey e)))
-      (when-let [[anchor focus] (sel)]
-        (.preventDefault e)
-        (flow/dispatch :editor.core.state.hover/set-hover-block-id (first focus))
-        (flow/dispatch :editor.core.state.hover/set-hover-block-id (first focus))
-        (flow/dispatch-sync :editor.core.state.undo/reg-checkpoint vk (:item-id object))
-        (flow/dispatch-sync :editor.selection.move/grow-selection vk (:item-id object) anchor focus)
-        (select-caret! (.-current content-ref) pending-caret)
-        (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))))
+    ;; The plugins' shortcuts (undo, select all, lists).
+    (behavior/handle-key-down
+     (:item-id object)
+     {:vk vk :editor-id (:item-id object) :selection (sel)
+      :caret-after! #(caret-after! pending-caret)
+      :select-caret! #(select-caret! (.-current content-ref) pending-caret)
+      :scroll! #(flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))}
+     e)
     (if (= "Escape" key)
       (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
           (when (editor/full-plugins? (object-type object))
@@ -445,12 +444,6 @@
           (.preventDefault e)
           (when-let [[anchor focus] (sel)]
             (open-link! anchor focus)))
-        ;; The editor's own undo history.
-        (when (and mod? (= "z" (.toLowerCase key)))
-          (.preventDefault e)
-          (flow/dispatch-sync (if (.-shiftKey e) :editor.core.state.undo/redo :editor.core.state.undo/undo)
-                              vk (:item-id object))
-          (caret-after! pending-caret))
         ;; Marks on the selection, or on what is typed next.
         (when-let [mark (and mod? (not (.-altKey e)) (mark-keys [(.toLowerCase key) (.-shiftKey e)]))]
           (.preventDefault e)
@@ -1001,6 +994,7 @@
                           (when (and @typed-at (not= f @typed-at))
                             (reset! typed-at nil)
                             (set-spell-version! inc))
+                          (swap! flow/app-db (fn [db] (hooks/run hooks/on-selection-changed-hook db (:item-id object))))
                           (swap! selection-dom/current
                                  (fn [cur] (if (and (= (:anchor cur) a) (= (:focus cur) f))
                                              cur
