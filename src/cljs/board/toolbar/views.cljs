@@ -44,6 +44,7 @@
             [geom.paper :as paper]
             [items.state.select]
             [red.content-size]
+            [red.keyboard.views :as kb]
             [reagent.core :as r]
             [red.react]
             [red.color]
@@ -56,11 +57,6 @@
             [uni.flow :as flow :refer [<sub]]
             [workspace.state.get]))
 
-(defn- tooltip-shortcut
-  "Tool shortcuts are key vectors ([\"defmod\" \"alt\" \"T\"]): one key group."
-  [shortcut]
-  (if (vector? shortcut) [shortcut] shortcut))
-
 ;; ---------------------------------------------------------------------------
 ;; Buttons
 
@@ -69,7 +65,7 @@
   [{:keys [limit-reached? disabled? tooltip active? hide-tips? shortcut on-click style id class vk] icon-name :icon}]
   ;; TODO(port): the plan-limit tooltip (N2f) when disabled by the object limit.
   [common.tooltip/tooltip {:tooltip (when-not hide-tips? tooltip)
-                           :shortcut (when-not hide-tips? (tooltip-shortcut shortcut))
+                           :shortcut (when-not hide-tips? shortcut)
                            :alignment :right
                            :distance 16}
    [:div {:id id
@@ -129,7 +125,7 @@
         label (or (when disabled? (:disabled-tooltip tool)) tooltip (:tooltip tool))]
     [common.tooltip/tooltip {:tooltip (when-not hide-tips? label)
                              :shortcut (when (and (not hide-tips?) (not disabled?))
-                                         (tooltip-shortcut (or shortcut (:shortcut tool))))
+                                         (or shortcut (:shortcut tool)))
                              :alignment :right
                              :distance 16}
      (into [:div {:id id
@@ -698,6 +694,13 @@
                                class)}
                    attrs)]]]))
 
+(defn- select-freehand-tool-on-key
+  "The handler of a freehand toolbar key (f1): selects `kind` (nil for the last
+  pen or marker) and consumes the key. Original: the f1 handlers in JWg, KWg and
+  S5 [:tool :freehand]."
+  [kind keystring]
+  (fn [] (flow/dispatch :board.freehand.state/select-freehand-tool kind {:shortcut keystring}) true))
+
 (defn- freehand-tools
   "The pen, highlighter and eraser. Original: mcn, EWg, GWg, JWg."
   []
@@ -706,7 +709,8 @@
    [freehand-tool-card {:tool :freehand/pen :tooltip "Marker" :shortcut ["H"]} [board.freehand.views.pens/pen]]
    [freehand-tool-card {:tool :freehand/marker :tooltip "Highlighter" :shortcut [board.contextbar.views.controls/shift-key "H"]}
     [board.freehand.views.pens/marker]]
-   [freehand-tool-card {:tool :freehand/eraser :tooltip "Eraser" :shortcut ["E"]} [board.freehand.views.pens/eraser]]])
+   [freehand-tool-card {:tool :freehand/eraser :tooltip "Eraser" :shortcut ["E"]} [board.freehand.views.pens/eraser]]
+   [kb/bindings {"e" (select-freehand-tool-on-key :freehand/eraser "e")}]])
 
 (defn- stroke-icon
   "A stroke of the pen or marker. Original: yWg."
@@ -808,21 +812,23 @@
 
 (defmethod toolbar-content* [:tool :freehand] [_ _ _]
   ;; Original: S5 [:tool :freehand].
-  ;; TODO(port): the toolbar's q, e, s and esc key handlers (f1).
   (let [kind (<sub :board.tool.state/active-sec-tool-type)
         drawing? (board.freehand.state/drawing-tools kind)]
     [:<>
      [unselect-tool-button]
+     [kb/bindings {"q" (fn [] (flow/dispatch :board.tool.state/unselect-tool {:shortcut "q"}) true)}]
      [scroll-column {:class (css :padding "10px 0") :container-style {:width 59}}
       [freehand-tools]
       [:div {:class "us-095ad1d2 us-18c54492 us-18434d4a us-4c8942f4"
              :style {:margin-left -15 :width (toolbar/toolbar-width {})}}
        [freehand-tool-card {:tool :freehand/lasso :class "us-70256366" :right? true :tooltip "Selector" :shortcut ["S"]}
         [icon {:icon :freehand-selection-40 :color fg-base-elevated}]]
+       [kb/bindings {"s" (select-freehand-tool-on-key :freehand/lasso "s")}]
        (when drawing? [divider {:class "us-b9f99021 us-4ccb933c"}])
        (when drawing? [detect-shapes-button])
        (when (<sub :board.freehand.state/show-stroke-picker?) [stroke-picker])
-       (when (<sub :board.freehand.state/show-color-picker?) [freehand-colors])]]]))
+       (when (<sub :board.freehand.state/show-color-picker?) [freehand-colors])]]
+     (when-not drawing? [kb/bindings {"esc" (select-freehand-tool-on-key nil "esc")}])]))
 
 ;; A frame tool with its frame chosen (the section tool comes with one) shows
 ;; the mode's toolbar; the original reads :board.frame.state/selected-frame

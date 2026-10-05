@@ -22,6 +22,7 @@
             [items.state.access]
             [common.tooltip :as tooltip]
             [red.content-size :as content-size]
+            [red.keyboard.views :as kb]
             [red.react :as react]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
@@ -74,41 +75,43 @@
 (defn action-button
   "A button in a group. :left? / :right? round the matching corners (a button
   that is not :left? has a divider on its left). Original: gX."
-  [{:keys [disabled? tooltip active? tracking-name ref right? shortcut on-click style left? id class sprite-icon]}
+  [{:keys [disabled? tooltip active? tracking-name keybind ref right? shortcut on-click style left? id class sprite-icon]}
    & children]
-  [tooltip/tooltip {:tooltip tooltip :shortcut shortcut :alignment :top :distance 10}
-   [button/flat-button
-    {:class (cx (css :height "36px")
-                (if left? (css :width "36px") (css :width "37px"))
-                (cond
-                  (and left? right?) (css :border-radius "6px")
-                  left? (css :border-radius 0 :border-bottom-left-radius "6px" :border-top-left-radius "6px"
-                             "us-e50f7770")
-                  right? (css :border-radius 0 :border-top-right-radius "6px" :border-bottom-right-radius "6px"
-                              "us-4529f0b1")
-                  :else (css :border-radius 0))
-                (css :background-color (v :bg-actionbar))
-                (if active? (css :color (v :fg-accent-purple)) (css :color (v :fg-base)))
-                [(css "&:not(:disabled):hover" {:background-color (v :bg-actionbar)})
-                 (css "&:not(:disabled):hover" {:color (v :fg-accent-purple)})]
-                [(css "&:disabled" {:color (v :fg-subtler)})]
-                (css :pointer-events :auto)
-                (when-not left?
-                  (css :border-left-color (v :bg-canvas) :border-left-width "1px" :border-left-style :solid))
-                class)
-     :style style
-     :disabled? disabled?
-     :id id
-     :ref ref
-     :aria {:label tooltip}
-     :on-mouse-down #(.preventDefault %)
-     :on-click (fn [& args]
-                 (when tracking-name
-                   (flow/dispatch ::userevent/track :button-click {:context :actionbar :name tracking-name}))
-                 (when on-click (apply on-click args)))}
-    ;; TODO(port): :keybind registers a keyboard binding (IW) while enabled.
-    (when sprite-icon [button/button-icon sprite-icon])
-    (when (seq children) (into [button/centered] children))]])
+  (let [click (fn [& args]
+                (when tracking-name
+                  (flow/dispatch ::userevent/track :button-click {:context :actionbar :name tracking-name}))
+                (when on-click (apply on-click args)))]
+    [tooltip/tooltip {:tooltip tooltip :shortcut shortcut :alignment :top :distance 10}
+     [button/flat-button
+      {:class (cx (css :height "36px")
+                  (if left? (css :width "36px") (css :width "37px"))
+                  (cond
+                    (and left? right?) (css :border-radius "6px")
+                    left? (css :border-radius 0 :border-bottom-left-radius "6px" :border-top-left-radius "6px"
+                               "us-e50f7770")
+                    right? (css :border-radius 0 :border-top-right-radius "6px" :border-bottom-right-radius "6px"
+                                "us-4529f0b1")
+                    :else (css :border-radius 0))
+                  (css :background-color (v :bg-actionbar))
+                  (if active? (css :color (v :fg-accent-purple)) (css :color (v :fg-base)))
+                  [(css "&:not(:disabled):hover" {:background-color (v :bg-actionbar)})
+                   (css "&:not(:disabled):hover" {:color (v :fg-accent-purple)})]
+                  [(css "&:disabled" {:color (v :fg-subtler)})]
+                  (css :pointer-events :auto)
+                  (when-not left?
+                    (css :border-left-color (v :bg-canvas) :border-left-width "1px" :border-left-style :solid))
+                  class)
+       :style style
+       :disabled? disabled?
+       :id id
+       :ref ref
+       :aria {:label tooltip}
+       :on-mouse-down #(.preventDefault %)
+       :on-click click}
+      (when (and keybind (not disabled?))
+        [kb/bindings (zipmap (if (string? keybind) [keybind] keybind) (repeat click))])
+      (when sprite-icon [button/button-icon sprite-icon])
+      (when (seq children) (into [button/centered] children))]]))
 
 ;; ---------------------------------------------------------------------------
 ;; Board buttons

@@ -56,20 +56,23 @@
   [^js e]
   {:shift (.-shiftKey e) :ctrl (.-ctrlKey e) :alt (.-altKey e) :meta (.-metaKey e) :key (key-name e)})
 
-;; {[desc …] [handler …], :contexts {context {[desc …] [handler …]}}}
+;; {[desc …] (handler …), :contexts {context {[desc …] (handler …)}}}, latest handler first
 (defonce ^:private bindings (atom {}))
 (defonce ^:private pending (atom []))
 
-(defn- bind [state context keystring handler]
+(defn- bind
+  "Handlers are kept latest first (the original conjes onto a list), so the
+  binding made last wins."
+  [state context keystring handler]
   (let [path (mapv parse-keystring (str/split keystring #" "))]
     (-> state
-        (update path (fnil conj []) handler)
-        (update-in [:contexts context path] (fnil conj []) handler))))
+        (update path #(conj (or % ()) handler))
+        (update-in [:contexts context path] #(conj (or % ()) handler)))))
 
 (defn- unbind [state context]
   (reduce-kv (fn [state path handlers]
                (let [remove? (set handlers)]
-                 (update state path #(vec (remove remove? %)))))
+                 (update state path #(apply list (remove remove? %)))))
              (update state :contexts dissoc context)
              (get-in state [:contexts context])))
 

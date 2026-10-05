@@ -7,7 +7,7 @@
 
 (def mac? (boolean (re-find #"Mac|iPhone|iPad" (.-platform js/navigator))))
 
-(defn- key-label
+(defn key-label
   "The label of one key name. Original: ANc."
   [k]
   (case (str/lower-case k)
