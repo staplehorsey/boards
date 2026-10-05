@@ -9,7 +9,6 @@
             [board.canvas.pointer.views :as pointer]
             [board.canvas.state.overlay :as overlay]
             [board.canvas.views.wheel :as wheel]
-            [board.present.api]
             [board.viewport.pan.state :as pan]
             [board.viewport.state :as viewport]
             [uni.flow :as flow]))
@@ -119,24 +118,12 @@
    "gesturechange" [#(on-gesture vk %) false]
    "gestureend" [#(on-gesture vk %) false]})
 
-(defn- presenting-pan?
-  "Whether touches pan the view while presenting: the presentation is bigger
-  than the screen, or unbounded. Original: PLc."
-  [db vk]
-  (and (flow/sub db :board.present.api/presenting? vk)
-       (let [bounds (flow/sub db ::viewport/constrain-viewport-rect vk)]
-         (or (nil? bounds)
-             (let [{:keys [width height]} (flow/sub db ::viewport/viewport-rect vk)
-                   zoom (flow/sub db ::viewport/zoom vk)]
-               (or (< (js/Math.round (* width zoom)) (:width bounds))
-                   (< (js/Math.round (* height zoom)) (:height bounds))))))))
-
 (defn- overlay-touch-start
   "On the canvas overlay, a touch pans where presses pan, and else presses.
   Original: weh."
   [vk ^js e]
   (if (flow/sub @flow/app-db ::overlay/pan-on-press? vk)
-    (do (when (presenting-pan? @flow/app-db vk) (on-touch-start vk e))
+    (do (when (flow/sub @flow/app-db ::viewport/can-pan? vk) (on-touch-start vk e))
         (.preventDefault e)
         (.stopPropagation e))
     (do (flow/dispatch :app.context-menu.state/hide-menu)
