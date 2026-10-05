@@ -5,6 +5,7 @@
   (:require [clojure.string]
             [items.new.state]
             [app.context-menu.state]
+            [app.context-menu.views]
             [app.pane.layout.state]
             [common.button :as button]
             [common.elevated :as elevated]
@@ -25,6 +26,7 @@
             [items.url]
             [items.views.meta :as meta]
             [navbar.state]
+            [navbar.views.context-menu]
             [red.platform :as platform]
             [red.react :as react]
             [red.router]
@@ -268,8 +270,12 @@
               :draggable draggable?
               :route route
               :on-click on-click
-              ;; TODO(port): the navbar item context menu (YR, [:navbar item-type]).
-              :on-context-menu nil}
+              :on-context-menu (fn [e]
+                                 (let [menu-id [:navbar (:item-type item)]]
+                                   (when (contains? (methods app.context-menu.views/context-menu*) menu-id)
+                                     (app.context-menu.views/show! e menu-id {:item-id item-id :uuid menu-uuid
+                                                                             :in-favorites? in-favorites?
+                                                                             :rename-context rename-context}))))}
         (when can-parent? [item-expander item])
         [item-content {:item item :rename-context rename-context :selected? selected?}]]
        (when show-create? [create-in-item item scrollbar-visible?])
@@ -325,7 +331,9 @@
                                (if selected?
                                  (cx (css :background-color (v :bg-navbar-selected)) [(css "&:hover" {:background-color (v :bg-navbar-selected)})])
                                  [(css "&:hover" {:background-color (v :bg-navbar-hover)})]))
-                    ;; TODO(port): the folder-like context menu.
+                    :on-context-menu (fn [e]
+                                       (app.context-menu.views/show! e [:navbar :folder-like]
+                                                                     {:item-id (:item-id folder) :route route}))
                     :route route :href href :on-click on-click}
         (or icon* (when icon [common.icon/icon {:icon icon :width 20 :height 20
                                                 :class (cx (css :color (v :fg-subtler))

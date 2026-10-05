@@ -38,3 +38,7 @@
                              :readwrite-parent? [::readwrite? [:items.state/item-parent-id item-id]]}))
 (flow/reg-sub ::can-move? (fn [parent _] (readwrite? parent)) (fn [item-id] [:items.state/parent-item item-id]))
 (flow/reg-sub ::can-copy? (constantly true))
+
+;; Original: Mhc (an editor below the object limit, which the local app
+;; doesn't have).
+(flow/reg-sub ::can-duplicate? (fn [parent _] (readwrite? parent)) (fn [item-id] [:items.state/parent-item item-id]))
