@@ -1,12 +1,11 @@
 (ns editor.selection.move
   "Moving and growing the editor's selection with the keyboard. The editor
-  moves its own selection (left and right by character or word, collapsing
-  or extending it) and puts it back in the DOM; the moves that depend on how
-  the text is laid out in lines (up, down, line boundaries) are the
-  browser's. Original: editor.selection.move (keyboard-move kS,
-  grow-selection g$).
-  TODO(port): moves by visual line (up, down, Home, End) and the
-  orientation of right-to-left text, which the original measures."
+  moves its own selection (left and right by character or word, up, down,
+  Home and End by line, collapsing or extending it) and puts it back in the
+  DOM; the page keys are the browser's. Original: editor.selection.move
+  (keyboard-move kS, grow-selection g$).
+  TODO(port): the orientation of right-to-left text, which the original
+  measures; it keeps to the browser's moves."
   (:require [editor.core.model.nodes :as nodes]
             [editor.core.views.input :as input]
             [uni.flow :as flow]))
@@ -25,11 +24,19 @@
   "Moves the selection (from `anchor` to `focus`) one `unit` (:character or
   :word) `direction` (:backward or :forward): the focus moves, with the
   anchor when not `extend?`; a selection that isn't extended collapses to
-  the side it moves to for a character. Original: kS."
-  [db vk object-id anchor focus direction unit extend?]
+  the side it moves to for a character. Moves by line (:up :down
+  :line-start :line-end) go to `target`, the position the view found from
+  the layout of the lines. Original: kS."
+  [db vk object-id anchor focus direction unit extend? & [target]]
   (if-let [o (input/object db vk object-id)]
-    (if-not (own-move? o direction unit anchor focus)
+    (cond
+      target
+      (input/set-caret db (if extend? {:anchor anchor :focus target} target))
+
+      (not (own-move? o direction unit anchor focus))
       db
+
+      :else
       (let [[start end] (input/ordered o anchor focus)
             step (if (= :backward direction) input/prev-pos input/next-pos)
             u (if (= :word unit) :word :char)

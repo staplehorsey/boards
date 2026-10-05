@@ -56,8 +56,6 @@
 ;; Options
 
 (defn- no-op [db & _] db)
-;; Docs have no editor yet (file.model :page), so that option does nothing.
-(flow/reg-event ::new-doc no-op)
 (flow/reg-event ::go-to-template-screen
                 ;; The template browser takes the modal's place; a template becomes a new board.
                 (fn [db & _] (root/set-modal-view db :board.template.state/template-dialog {})))
@@ -69,7 +67,7 @@
                          [{:title "Board" :kind :board :icon :file-outline-board-20 :shortcut "b"
                            :color "var(--us-fg-icon-purple-bafc8056)" :event :items.new.state.actions/new-board}
                           {:title "Doc" :kind :doc :icon :file-doc-outline-2-20 :shortcut "d" :separator? true
-                           :color "var(--us-fg-icon-blue-24547e4b)" :event ::new-doc}
+                           :color "var(--us-fg-icon-blue-24547e4b)" :event :items.new.state.actions/new-doc}
                           {:title "From template..." :kind :template :icon :template-20 :shortcut "t"
                            :event ::go-to-template-screen}
                           {:title "Folder" :kind :folder :icon :folder-outline-20 :shortcut "f" :separator? true

@@ -17,6 +17,7 @@
             [board.template.views]
             [board.viewport.state]
             [board.views.board]
+            [page.views]
             [color-mode.state]
             [command.views]
             [debug.sidebar.state]

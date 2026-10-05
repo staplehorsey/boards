@@ -55,7 +55,7 @@
 
 (flow/reg-event ::toggle-wrap-selection toggle-wrap-selection)
 
-(defn- selected-block-ids [o anchor focus]
+(defn selected-block-ids [o anchor focus]
   (let [[start end] (input/ordered o anchor focus)]
     (map first (segments o start end))))
 

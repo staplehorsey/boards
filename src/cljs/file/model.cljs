@@ -32,6 +32,12 @@
 (defn with-font-family [item font-family]
   (if font-family (assoc-in item [:data :font-family] font-family) (update item :data dissoc :font-family)))
 
+(defn new-page-content
+  "The content of a new doc: its title, an empty block in the title style.
+  Original: the page's initial document (a :title block)."
+  []
+  {(random-uuid) {:tag :title :idx "1" :content []}})
+
 (defn new-file
   "A new file item of `file-type` inside `parent`, with `data` merged in.
   Boards start with the Dinsical font and their own task container."
@@ -45,7 +51,8 @@
               :data (merge {:title ""} (dissoc data :external-link :password :password-hash) {:file-type file-type})}]
     (cond-> item
       (= :board file-type) (with-font-family "Dinsical")
-      (= :board file-type) (with-task-container-id (random-uuid)))))
+      (= :board file-type) (with-task-container-id (random-uuid))
+      (= :page file-type) (assoc-in [:data :content] (new-page-content)))))
 
 (defmulti init-file-woc
   "The initial working copy for a file's children, by file type."

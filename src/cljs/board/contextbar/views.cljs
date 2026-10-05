@@ -10,6 +10,7 @@
             [board.resize.state]
             [board.selection.state]
             [editor.link.plugin.insert-link.state]
+            [editor.spelling.hover-menu.state]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -45,7 +46,8 @@
                   (<sub :board.resize.state/resizing? vk)
                   ;; (Dragging a connector end hides the bar too.)
                   (<sub :board.connector.state.move-anchor/moving-anchor)
-                  (<sub :editor.link.plugin.insert-link.state/override-contextbar?))
+                  (<sub :editor.link.plugin.insert-link.state/override-contextbar?)
+                  (<sub :editor.spelling.hover-menu.state/override-contextbar?))
       (if (not= ids @shown-ids)
         (do (some-> @timer js/clearTimeout)
             (reset! hidden? true)
