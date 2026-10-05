@@ -42,16 +42,22 @@
 (flow/reg-event ::unset-input-object-id unset-input-object-id)
 
 (defn set-input-object-id
-  "Starts editing object `id` if a press marked it (or :force?). With
-  :autoselect :all the editor starts with all of the text selected.
-  Original: fV.
-  TODO(port): the click position."
-  [db id vk & {:keys [force? first-edit? autoselect]}]
+  "Starts editing object `id` if a press marked it (or :force?), ending the
+  editing of another object. The editor's focus remembers where the click
+  was (:click-pos) and with :autoselect :all starts with all of the text
+  selected. Original: fV (with set-focus, mXc)."
+  [db id vk & {:keys [force? first-edit? autoselect click-pos]}]
   (if (or force? (flow/sub db ::will-set-input-object-id? id vk))
-    (-> (assoc db ::root (cond-> {:input-object-id id :viewport-key vk} autoselect (assoc :autoselect autoselect)))
-        (contextbar/set-first-edit? first-edit?))
+    (let [current (get-in db [::root :input-object-id])
+          db (if (and current (not= current id)) (unset-input-object-id db) db)]
+      (-> (assoc db ::root {:input-object-id id :viewport-key vk
+                            :focus {:click-pos click-pos :autoselect autoselect}})
+          (contextbar/set-first-edit? first-edit?)))
     db))
 
 (flow/reg-event ::set-input-object-id set-input-object-id)
 
-(flow/reg-sub ::autoselect (fn [db _] (get-in db [::root :autoselect])))
+;; Original: kXc.
+(flow/reg-sub ::focus (fn [root _] (:focus root)) [::root])
+
+(flow/reg-sub ::autoselect (fn [db _] (get-in db [::root :focus :autoselect])))

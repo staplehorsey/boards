@@ -76,9 +76,29 @@
         out
         (recur (:parent-id item) (conj seen id) (conj out item))))))
 
-;; TODO(port): the original builds this from the item-path sub (N9b/DA) so it
-;; updates only when an ancestor changes.
-(flow/reg-sub ::item-hierarchy item-hierarchy)
+(flow/reg-sub ::item-head-hierarchy
+              ;; The heads of an item and its ancestors, nearest first. Original: N9b.
+              (fn [heads head]
+                (loop [head head seen #{(:item-id head)} out []]
+                  (if (nil? head)
+                    out
+                    (let [out (conj out head)
+                          parent-id (:parent-id head)]
+                      (if (and parent-id (not (contains? seen parent-id)))
+                        (recur (get heads parent-id) (conj seen parent-id) out)
+                        out)))))
+              [:items.state/item-heads])
+
+(flow/reg-sub ::item-hierarchy'
+              ;; The items of those heads. Original: O9b.
+              (fn [items _heads] (vec (take-while some? items)))
+              (fn [heads] (mapv (fn [{:keys [parent-id item-id]}] [:items.state/item parent-id item-id]) heads)))
+
+;; Built from the heads, so it updates only when the item or an ancestor
+;; changes (the same items as `item-hierarchy`). Original: P9b.
+(flow/reg-sub ::item-hierarchy
+              (fn [items _item-id] items)
+              (fn [item-id] [::item-hierarchy' [::item-head-hierarchy [:items.state/item-head item-id]]]))
 
 (defn ancestor?
   "Whether `ancestor-id` is `item`'s parent or above it. Original:
