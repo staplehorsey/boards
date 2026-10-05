@@ -11,6 +11,7 @@
   "license": "UNLICENSED",
   "private": true,
   "main": "main.cjs",
+  "desktopName": "boards.desktop",
   "scripts": {
     "client": "node scripts/copy-client.mjs",
     "start": "npm run client && electron .",

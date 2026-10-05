@@ -7,7 +7,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 
 const require = createRequire(import.meta.url);
-const {resolveAppFile, boardsFilesIn, normalizeServerUrl, mimeType, CSP} = require('../lib/files.cjs');
+const {resolveAppFile, boardsFilesIn, normalizeServerUrl, mimeType, CSP, originOf, APP_ORIGIN} = require('../lib/files.cjs');
 const {Settings, restorableBounds, MAX_RECENT} = require('../lib/settings.cjs');
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'boards-desktop-'));
@@ -49,6 +49,15 @@ test('server addresses', () => {
   assert.equal(normalizeServerUrl('javascript:alert(1)'), null);
   assert.equal(normalizeServerUrl('https://user:pw@example.com'), null);
   assert.equal(normalizeServerUrl(''), null);
+});
+
+test('origins: the app page is boards://app, not an opaque origin', () => {
+  assert.equal(originOf('boards://app/board/x?y=1'), APP_ORIGIN);
+  assert.equal(originOf(new URL('boards://app/')), APP_ORIGIN);
+  assert.notEqual(originOf('boards://other/'), APP_ORIGIN);
+  assert.equal(originOf('https://boards.example.com/a'), 'https://boards.example.com');
+  assert.equal(originOf('file:///etc/passwd'), null);
+  assert.equal(originOf('not a url'), null);
 });
 
 test('recent servers', () => {

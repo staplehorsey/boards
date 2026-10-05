@@ -6,6 +6,8 @@
   (:require [app.boot]
             [items.state.select]
             [local.portability :as portability]
+            [local.sample :as sample]
+            [local.tour :as tour]
             [uni.flow :as flow]))
 
 (defn- run-command [command ^js payload]
@@ -14,6 +16,8 @@
     "import" (portability/import!)
     "export-library" (portability/export!)
     "export-current" (portability/export! (flow/sub @flow/app-db :items.state.select/item-id))
+    "open-sample" (sample/open!)
+    "show-tour" (tour/start!)
     "open-file" (-> (portability/import-bytes! (.-data payload))
                     (.catch #(.showMessage (portability/bridge)
                                            (str "Could not import " (.-name payload) ": " (.-message %)))))

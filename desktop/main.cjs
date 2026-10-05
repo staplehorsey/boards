@@ -11,13 +11,14 @@ const {app, BrowserWindow, Menu, dialog, ipcMain, protocol, screen, session, she
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const {SCHEME, HOST, APP_ORIGIN, CSP, mimeType, resolveAppFile, boardsFilesIn, normalizeServerUrl} = require('./lib/files.cjs');
+const {SCHEME, HOST, APP_ORIGIN, CSP, mimeType, resolveAppFile, boardsFilesIn, normalizeServerUrl, originOf} = require('./lib/files.cjs');
 const {Settings, restorableBounds} = require('./lib/settings.cjs');
 
 const APP_ROOT = path.join(__dirname, 'app');
 const PRELOAD = path.join(__dirname, 'preload.cjs');
 const isMac = process.platform === 'darwin';
 const MAX_IMPORT_BYTES = 1024 * 1024 * 1024;
+const DOCS_URL = 'https://github.com/staplehorsey/boards/blob/main/docs/EDITIONS.md';
 
 // Tests (and people who want a separate library) can point the app at another
 // user data folder.
@@ -94,19 +95,19 @@ function openExternal(text) {
 function secureContents(contents, {origin, allowWebNavigation = false, windowOptions}) {
   contents.on('will-navigate', (event, target) => {
     const url = parseUrl(target);
-    if (url && url.origin === origin) return;
+    if (url && originOf(url) === origin) return;
     if (url && allowWebNavigation && isWebUrl(url)) return; // a server's sign-in pages
     event.preventDefault();
     openExternal(target);
   });
   contents.on('will-redirect', (event, target) => {
     const url = parseUrl(target);
-    if (url && (url.origin === origin || (allowWebNavigation && isWebUrl(url)))) return;
+    if (url && (originOf(url) === origin || (allowWebNavigation && isWebUrl(url)))) return;
     event.preventDefault();
   });
   contents.setWindowOpenHandler(({url: target}) => {
     const url = parseUrl(target);
-    if (url && url.origin === origin) return {action: 'allow', overrideBrowserWindowOptions: windowOptions()};
+    if (url && originOf(url) === origin) return {action: 'allow', overrideBrowserWindowOptions: windowOptions()};
     openExternal(target);
     return {action: 'deny'};
   });
@@ -207,7 +208,7 @@ async function openBoardsFile(file) {
 
 const fromAppPage = event => {
   const url = parseUrl(event.senderFrame?.url || '');
-  return !!url && url.origin === APP_ORIGIN;
+  return !!url && originOf(url) === APP_ORIGIN;
 };
 
 const windowOf = event => BrowserWindow.fromWebContents(event.sender) || mainWindow;
@@ -338,15 +339,16 @@ function buildMenu() {
   const file = {
     label: 'File',
     submenu: [
-      {label: 'New Board', accelerator: 'CmdOrCtrl+N', click: () => sendCommand('new-board')},
-      {label: 'Open/Import .boards File…', accelerator: 'CmdOrCtrl+O', click: async () => {
+      {id: 'new-board', label: 'New Board', accelerator: 'CmdOrCtrl+N', click: () => sendCommand('new-board')},
+      {type: 'separator'},
+      {id: 'import', label: 'Import…', accelerator: 'CmdOrCtrl+O', click: async () => {
         const chosen = await chooseBoardsFile(BrowserWindow.getFocusedWindow() || mainWindow);
         if (chosen) openBoardsFile(chosen);
       }},
-      {label: 'Export…', click: () => sendCommand('export-library')},
-      {label: 'Export Current Board or Folder…', click: () => sendCommand('export-current')},
+      {id: 'export', label: 'Export…', accelerator: 'CmdOrCtrl+Shift+S', click: () => sendCommand('export-current')},
+      {id: 'export-library', label: 'Export All Boards…', click: () => sendCommand('export-library')},
       {type: 'separator'},
-      {label: 'Connect to a Server…', click: showConnectDialog},
+      {id: 'connect', label: 'Connect to a Server…', click: showConnectDialog},
       {label: 'Recent Servers', submenu: recent.length
         ? [...recent.map(({url}) => ({label: url, click: () => connectToServer(url)})),
            {type: 'separator'},
@@ -368,6 +370,10 @@ function buildMenu() {
   const help = {
     role: 'help',
     submenu: [
+      {id: 'open-sample', label: 'Open the Sample Board', click: () => sendCommand('open-sample')},
+      {id: 'show-tour', label: 'Take the Tour', click: () => sendCommand('show-tour')},
+      {label: 'Boards Editions and .boards Files', click: () => shell.openExternal(DOCS_URL)},
+      {type: 'separator'},
       {label: 'Show Data Folder', click: () => shell.openPath(app.getPath('userData'))},
       ...(isMac ? [] : [{type: 'separator'}, {role: 'about'}])
     ]
