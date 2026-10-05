@@ -271,13 +271,18 @@
           :pointer-events :none}])
 
 (defn multi-selection
-  "Outlines of several selected objects and a rect around them. Original: EOf.
-  TODO(port): outlines only for hover-selected ids (y0c), visibility (vx)."
+  "Outlines of several selected objects (those with a rect; while the
+  filter menu hovers a kind, only those of it) and a rect around them.
+  Original: EOf, with y0c and vx."
   [objects vk on-mouse-down]
   (when-not (<sub :board.object.state.moving/moving-objects?)
-    (let [bounds (rect/bounding-rect (map #(get-in % [:data :rect]) objects))]
+    (let [bounds (rect/bounding-rect (map #(get-in % [:data :rect]) objects))
+          hover-ids (<sub ::selection/hover-selected-object-ids vk)]
       [:g
-       (for [o objects] ^{:key (:item-id o)} [member-outline o])
+       (for [o objects
+             :when (and (or (nil? hover-ids) (contains? hover-ids (:item-id o)))
+                        (some? (get-in o [:data :rect])))]
+         ^{:key (:item-id o)} [member-outline o])
        (when bounds
          [:<>
           ^{:key "outline"}

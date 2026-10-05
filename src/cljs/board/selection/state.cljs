@@ -28,6 +28,17 @@
 (flow/reg-sub ::selected-object-id? (fn [ids _ id] (contains? ids id)) (fn [vk _] [::selected-object-ids vk]))
 (flow/reg-sub ::selected-only-object-id? (fn [ids _ id] (= ids #{id})) (fn [vk _] [::selected-object-ids vk]))
 
+(flow/reg-sub ::hover-selected-object-ids
+              ;; The selected objects the filter menu's hovered kind picks out.
+              ;; Original: y0c.
+              (fn [root _] (:hover-selected-object-ids root)) (fn [vk] [::root vk]))
+(flow/reg-event ::set-hover-selected-object-ids
+                ;; Original: z0c.
+                (fn [db vk ids] (update-root db vk assoc :hover-selected-object-ids (set ids))))
+(flow/reg-event ::clear-hover-selected-object-ids
+                ;; Original: A0c.
+                (fn [db vk] (update-root db vk dissoc :hover-selected-object-ids)))
+
 (flow/reg-sub ::selected-objects
               (fn [{:keys [ids objects items]} _]
                 ;; The object as drawn (the render copy), or its stored item.
