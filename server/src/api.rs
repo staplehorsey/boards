@@ -195,6 +195,8 @@ pub async fn call(
             crate::mcp::token_call(&st, &user, a, &p).await?
         }
 
+        "assets.presign" | "imager.presign-object-request" => crate::assets::presign(&st, &user, &p).await?,
+
         // ---- teams and domains
         a if a.starts_with("team.") => teams::call(&st, &user, a, &p).await?,
         a @ ("workspace.create-domain" | "workspace.get-domain-info" | "workspace.verify-domain"

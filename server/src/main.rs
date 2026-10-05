@@ -1,6 +1,7 @@
 //! boards-server: the open-source backend for Boards. See docs/SERVER.md.
 
 mod api;
+mod assets;
 mod auth;
 mod billing;
 mod config;
@@ -20,6 +21,7 @@ mod ws;
 
 use std::sync::Arc;
 
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use axum::Router;
 use tower_http::services::{ServeDir, ServeFile};
@@ -37,6 +39,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/tls-allowed", get(domains::tls_allowed))
         .route("/app-config", get(domains::app_config))
         .route("/mcp", post(mcp::handle))
+        .route("/assets/{id}", get(assets::download).put(assets::upload))
         .route("/auth/login", get(oidc::login))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
@@ -46,7 +49,7 @@ pub fn router(state: AppState) -> Router {
         let index = format!("{dir}/index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));
     }
-    app.layer(TraceLayer::new_for_http()).with_state(state)
+    app.layer(DefaultBodyLimit::max(64 * 1024 * 1024)).layer(TraceLayer::new_for_http()).with_state(state)
 }
 
 #[tokio::main]

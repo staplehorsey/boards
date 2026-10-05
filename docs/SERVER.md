@@ -168,6 +168,7 @@ agents send `Authorization: Bearer <token>`.
 | `items.list-shares` / `unshare` | `item-id` / `share-id` | |
 | `items.open-share-link` | `token` (from `/share/{token}`) | `{item-id}` |
 | `items.list-shared-with-me` / `items.sync-shared` | — / `item-id` | items shared with a guest / `{role, items}` (the subtree) |
+| `assets.presign` (`imager.presign-object-request`) | `workspace-id, content-type` | `{asset-id, upload-url, url}`: PUT the file to `upload-url` (once), show it from `url` |
 | `items.get-last-stag` / `items.get` / `items.list` | `workspace-id` / `item-id` / `parent-id` | |
 
 An item on the wire is `{item-id, workspace-id, parent-id, item-type, data,
@@ -215,7 +216,7 @@ Settings come from environment variables; `.env.example` lists them all:
 `DATABASE_URL`, `PUBLIC_URL`, `ZITADEL_ISSUER`, `ZITADEL_CLIENT_ID`,
 `ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN`, `STRIPE_SECRET_KEY`,
 `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
-`BILLING` (`on`/`off`), `STORAGE` (`disk:/data` or `s3://…`).
+`BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`).
 
 ## Phases
 
