@@ -6,6 +6,7 @@
   (eeh/neh, main.js:459168-459200) and their defaults $Of/aPf
   (main.js:238690-238716)."
   (:require [board.canvas.draw :as draw]
+            [board.editor.canvas :as editor-canvas]
             [board.editor.state]
             [board.group.state :as group]
             [board.canvas.state :as canvas]
@@ -132,7 +133,7 @@
   "The first of the object's hitboxes (a checklist box, a link, …) under
   `pos`. Original: board.editor.gfx.extra-data/hitbox-collision (dPf)."
   [object pos]
-  (some #(when (rect/contains-point? (:box %) pos) %) (get-in object [:data :hitboxes])))
+  (editor-canvas/hitbox-collision object pos))
 
 (defn- hitbox-under
   "The hitbox under `pos`, unless another pointer operation is under way."

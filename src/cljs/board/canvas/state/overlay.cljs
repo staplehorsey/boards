@@ -1,11 +1,14 @@
 (ns board.canvas.state.overlay
   "The canvas overlay's cursor and its optional overlay component. Original:
   board.canvas.state.overlay (main.js:317611-317660, 493222-493270)."
-  (:require [board.connector.state.move-anchor]
+  (:require [board.canvas.draw :as draw]
+            [board.connector.state.move-anchor]
+            [board.hover.state :as hover]
+            [board.pointer.state.busy]
             [board.tool.state]
             [board.viewport-data.state :as data]
             [board.viewport.pan.state]
-            [board.viewport.state]
+            [board.viewport.state :as viewport]
             [uni.flow :as flow]))
 
 (def select-cursor
@@ -36,13 +39,21 @@
                         :pan-mode? [:board.viewport.pan.state/pan-mode? vk]
                         :can-pan? [:board.viewport.state/can-pan? vk]}))
 
+;; The object's own cursor under the pointer, unless a pointer operation is
+;; under way (l$g's j$g on the active top hover object, deh).
+(flow/reg-sub ::object-mouse-cursor
+              (fn [db vk]
+                (when-not (flow/sub db :board.pointer.state.busy/pointer-busy?)
+                  (when-let [p @viewport/pointer-window-pos]
+                    (when (flow/sub db ::viewport/pointer-over-canvas? vk)
+                      (when-let [object (hover/active-top-hover-object db vk p)]
+                        (draw/cursor vk object (flow/sub db ::viewport/window->board-pos vk p))))))))
+
 (flow/reg-sub ::mouse-cursor
-              ;; Original: l$g; :move while dragging a connector's end.
-              ;; TODO(port): the per-object hover cursor when the pointer isn't
-              ;; busy (j$g: :pointer over an rtf object's link and checkbox
-              ;; hitboxes, dPf/iPf, a mind map's collapse button, a connector's
-              ;; label), which needs the text gfx hitboxes.
-              (fn [{:keys [pan-mouse-cursor tool-mouse-cursor moving-anchor]}]
-                (or pan-mouse-cursor tool-mouse-cursor (when moving-anchor :move) select-cursor))
+              ;; Original: l$g; :move while dragging a connector's end, then the
+              ;; hovered object's cursor (:pointer over a link or checkbox).
+              (fn [{:keys [pan-mouse-cursor tool-mouse-cursor moving-anchor object-mouse-cursor]}]
+                (or pan-mouse-cursor tool-mouse-cursor (when moving-anchor :move) object-mouse-cursor select-cursor))
               (fn [vk] {:pan-mouse-cursor [::pan-mouse-cursor vk] :tool-mouse-cursor [::tool-mouse-cursor]
-                        :moving-anchor [:board.connector.state.move-anchor/moving-anchor]}))
+                        :moving-anchor [:board.connector.state.move-anchor/moving-anchor]
+                        :object-mouse-cursor [::object-mouse-cursor vk]}))

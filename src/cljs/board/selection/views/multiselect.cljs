@@ -8,6 +8,7 @@
   (:require [board.clipboard.state :as clipboard]
             [board.canvas.pointer.views :as pointer]
             [board.grid.state]
+            [board.group.object.state :as group-object]
             [board.guides.model :as guides]
             [board.guides.state.toggle]
             [board.object.state.moving :as moving]
@@ -160,8 +161,12 @@
           db @flow/app-db
           shift? (.-shiftKey e)
           defmod? (or (.-metaKey e) (.-ctrlKey e))
-          ;; TODO(port): selected ancestors (cEc) also keep the selection.
-          select? (or shift? (not (flow/sub db ::selection/selected-object-id? vk id)))
+          ;; A press on a selected object, or inside a selected group (cEc),
+          ;; keeps the selection.
+          selected? #(flow/sub db ::selection/selected-object-id? vk %)
+          select? (or shift?
+                      (and (not (selected? id))
+                           (not-any? selected? (group-object/group-ids (get-in db [:items (:file-id vk) :woc :items]) object))))
           [on-register on-no-move]
           (when select?
             (let [select (fn [db] (selection/select-object db vk object :multiselect? shift? :direct? defmod?))]

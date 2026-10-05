@@ -3,7 +3,7 @@
   hiccup (red.canvas.draw) with per-type tag functions. Original:
   board.canvas.draw (main.js:477600-477720, 279741-279801)."
   (:require [account.avatar.state]
-            [board.editor.canvas]
+            [board.editor.canvas :as editor-canvas]
             [board.frame.model :as frame]
             [board.object.model :as object-model]
             [board.object.render :as render]
@@ -123,6 +123,16 @@
       {:features images :border border})))
 
 (defmethod draw-object-overlay? :frame [object _] (some? (frame-overlay object)))
+
+(defmulti cursor
+  "The cursor over `object` at board point `pos`, or nil for the default
+  one. Original: board.canvas.draw/cursor (j$g).
+  TODO(port): a mind map's collapse button (K_g), a note's link (qK), an
+  attachment's file link, a link's open button (zAh), a connector's label
+  while editable (qnh) and a stack's buttons (YAh)."
+  (fn [_vk object _pos] (object-type object)))
+(defmethod cursor :default [vk object pos]
+  (when (supports-rtf? object) (editor-canvas/object-cursor vk object pos)))
 
 (defmulti object-deps
   "Extra render inputs of an object (reactive)."
