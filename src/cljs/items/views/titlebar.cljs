@@ -27,6 +27,7 @@
             [navbar.state]
             [navbar.views :as navbar-views]
             [red.content-size]
+            [red.platform :as platform]
             [reagent.core :as r]
             [red.keyboard.views :as kb]
             [uni.core :refer [css cx]]
@@ -382,6 +383,13 @@
                            (css :white-space :pre :width "100%"))}
          (or (not-empty (model/item-label item)) "untitled")]]])))
 
+(defn- composing?
+  "Whether an IME is composing text. Original: y_a."
+  [^js e]
+  (let [native (or (.-nativeEvent e) e)]
+    (or (.-isComposing native)
+        (contains? #{"insertFromComposition" "insertCompositionText" "deleteFromComposition"} (.-inputType native)))))
+
 (defn- rename-input
   "Original: RBg (with NBg, OBg, zBg)."
   [{:keys [id item compact? style]}]
@@ -408,14 +416,18 @@
              :spell-check false
              :default-value (model/item-label item)
              :on-input #(flow/dispatch-sync :items.state.rename/rename-item (:item-id item) (.. % -target -value) :quiet)
-             ;; Keys stay in the input (board shortcuts don't see them); Enter and
-             ;; Escape finish by blurring.
-             ;; TODO(port): YAg lets some shortcuts through; IME composition (y_a).
+             ;; Keys stay in the input (board shortcuts don't see them) except
+             ;; defmod with S, F, E or J (YAg); Enter and Escape finish by
+             ;; blurring, unless an IME is composing (y_a). Original: NBg.
              :on-key-down (fn [^js e]
-                            (.stopPropagation e)
-                            (when (contains? #{"Escape" "Enter"} (.-key e))
-                              (reset! finished-by-key? true)
-                              (.blur (.-target e))))}]
+                            (if (composing? e)
+                              (.stopPropagation e)
+                              (do (when-not (and (if platform/mac? (.-metaKey e) (.-ctrlKey e))
+                                                 (contains? #{"s" "f" "e" "j"} (str/lower-case (.-key e))))
+                                    (.stopPropagation e))
+                                  (when (contains? #{"Escape" "Enter"} (.-key e))
+                                    (reset! finished-by-key? true)
+                                    (.blur (.-target e))))))}]
     (finally
       (when (and @finished-by-key? restore-focus-to) (.focus restore-focus-to)))))
 
