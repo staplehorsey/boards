@@ -76,6 +76,8 @@
         children (map rekey children)
         objects (filter #(= :object (:item-type %)) children)
         others (remove #(= :object (:item-type %)) children)
+        ;; References in the copy itself (its task container…) are remapped too.
+        db (items/upsert-item-and-sync db (rekey (items/get-item db (:item-id copy))))
         db (reduce (fn [db item] (-> (items/init-items-parent db item) (items/upsert-item-and-sync item))) db others)
         db (reduce (fn [db item] (items.tree/index-item db item)) db others)
         db (reduce items/upsert-item db objects)]
@@ -83,13 +85,13 @@
 
 (defn- place-after
   "Moves `copy` just after `original` among its siblings. Original: ksc
-  (update-item-order)."
+  (update-item-order). As in the original, this saves `copy` as it was made
+  (new-item-copy), before the import job was materialized."
   [db copy original-id]
   (let [index (flow/sub db :items.state.tree/children-index (:parent-id copy))
         key (vindex/key-of index original-id)]
     (if key
-      (let [copy (assoc-in (items/get-item db (:item-id copy)) [:data :order] (vindex/key-after-key index key))]
-        (ops/upsert-item db copy))
+      (ops/upsert-item db (assoc-in copy [:data :order] (vindex/key-after-key index key)))
       db)))
 
 (defn copy-item
@@ -98,7 +100,11 @@
   [db item parent-id & {:keys [select? after-orig?]}]
   (let [parent (flow/sub db :items.state/item parent-id)]
     (if (and item parent)
-      (let [copy (new-item-copy item parent db)
+      (let [made (new-item-copy item parent db)
+            ;; The local host materializes the import job at once, and the
+            ;; copy no longer refers to it (uRa and wRa with nil, in Oze).
+            copy (update made :data dissoc :backend-import-id :backend-import-job-id :backend-import-root?
+                         :import-password)
             db (-> (ops/upsert-item db copy)
                    (items/init-items-parent copy)
                    (copy-contents (:item-id item) copy))
@@ -106,7 +112,7 @@
             db (if select?
                  (flow/dispatch-next db :red.router/go (flow/sub db :items.url/labeled-route copy))
                  db)]
-        (if after-orig? (place-after db copy (:item-id item)) db))
+        (if after-orig? (place-after db made (:item-id item)) db))
       db)))
 
 (flow/reg-event ::copy-item copy-item)
