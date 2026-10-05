@@ -350,9 +350,7 @@
     ;; Original: uTg.
     (concat (zoom-shortcuts) (clipboard-shortcuts)))})
 
-;; TODO(port): the other shape types (l divider, e table, j cloud, v star,
-;; a annotation) need their shape tool info (v2f) and paths,
-;; and x the icon picker.
+;; TODO(port): j cloud and v star need their shape tool info (v2f) and paths.
 (defmethod keyboard/mode-shortcuts :kb-mode/flowchart-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
@@ -366,6 +364,8 @@
      :handler [:board.flowchart.tools.state/select-shape-tool :ellipse :visible? true :shortcut "o"]}
     {:shortcut "d" :title "New diamond"
      :handler [:board.flowchart.tools.state/select-shape-tool :diamond :visible? true :shortcut "d"]}
+    {:shortcut "l" :title "New divider"
+     :handler [:board.flowchart.tools.state/select-shape-tool :divider :visible? false :shortcut "l"]}
     {:shortcut "b" :title "New left brace"
      :handler [:board.flowchart.tools.state/select-shape-tool :left-brace :visible? true :shortcut "b"]}
     {:shortcut "p" :title "New parallelogram"
@@ -376,6 +376,10 @@
      :handler [:board.flowchart.tools.state/select-shape-tool :hexagon :visible? true :shortcut "f"]}
     {:shortcut "y" :title "New cylinder"
      :handler [:board.flowchart.tools.state/select-shape-tool :cylinder :visible? true :shortcut "y"]}
+    {:shortcut "e" :title "New table"
+     :handler [:board.flowchart.tools.state/select-shape-tool :table :visible? true :shortcut "e"]}
+    {:shortcut "a" :title "New annotation"
+     :handler [:board.flowchart.tools.state/select-shape-tool :annotation :visible? true :shortcut "a"]}
     {:shortcut "m" :title "New mindmap"
      :handler [:board.mindmap.state/select-mindmap-tool :shortcut "m"]}
     {:shortcut "x" :title "Icon tool" :handler [:board.icon.state/select-icon-tool :shortcut "x"]}]})
