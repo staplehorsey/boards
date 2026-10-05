@@ -5,7 +5,7 @@
   board.connector.views.selection (JLg, dIh, fIh, gIh, hIh)."
   (:require [app.context-menu.state]
             [app.transit :as transit]
-            [board.canvas.pointer.handle]
+            [board.canvas.pointer.handle :as handle]
             [board.canvas.pointer.views]
             [board.connector.model :as model]
             [board.connector.state]
@@ -146,30 +146,44 @@
       (undo/reg-checkpoint db :selected-object-ids #{id} :operation :undo/move-anchor)
       db)))
 
+(defn anchor-cancel
+  "Escape: the drag leaves nothing behind. Original: the cancel of JLg."
+  [db _vk]
+  (-> (dissoc db ::moving) (tool/unselect-sec-tool)))
+
 (defn- drag!
   "Runs the drag of anchor `segment` of connector `id` from window point
   `start` as handle actions, until the release; then `on-moved` if it
-  moved. Original: JLg."
-  [vk id segment start & {:keys [moved? on-moved]}]
-  (let [listeners (atom nil)
-        handle-id (random-uuid)]
-    (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
-                        [anchor-start vk id segment start])
-    (when moved? (swap! flow/app-db assoc-in [::moving :moved?] true))
-    (reset! listeners
-            {"mousemove" (fn [^js e]
-                           (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
-                                               [anchor-update vk {:x (.-pageX e) :y (.-pageY e)} (.-shiftKey e)] :quiet))
-             "mouseup" (fn [^js e]
-                         (when (zero? (.-button e))
-                           (doseq [[t h] @listeners] (.removeEventListener js/window t h))
-                           (let [moved? (get-in @flow/app-db [::moving :moved?])]
-                             (flow/dispatch-sync :board.canvas.pointer.handle/finish vk handle-id
-                                                 [anchor-finish vk] nil)
-                             (when (and moved? on-moved) (on-moved)))
-                           ;; The handle machine ends its auto-pan on release (yVc).
-                           (flow/dispatch :board.canvas.pointer.views/stop-auto-pan vk)))})
-    (doseq [[t h] @listeners] (.addEventListener js/window t h))))
+  moved. With the press `e` the pointer runner owns the drag (Escape cancels
+  it); without one (a connector dragged out of a quick-add arrow) it listens
+  itself. Original: JLg."
+  [vk id segment start e & {:keys [moved? on-moved]}]
+  (let [move-action (fn [^js e] [anchor-update vk {:x (.-pageX e) :y (.-pageY e)} (.-shiftKey e)])]
+    (if e
+      (handle/start! vk e {:start [anchor-start vk id segment start]
+                           :move move-action
+                           :finish [anchor-finish vk]
+                           :cancel [anchor-cancel vk]
+                           :before-finish #(get-in @flow/app-db [::moving :moved?])
+                           :after-finish (fn [moved?] (when (and moved? on-moved) (on-moved)))})
+      (let [listeners (atom nil)
+            handle-id (random-uuid)]
+        (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
+                            [anchor-start vk id segment start])
+        (when moved? (swap! flow/app-db assoc-in [::moving :moved?] true))
+        (reset! listeners
+                {"mousemove" (fn [^js e]
+                               (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
+                                                   (move-action e) :quiet))
+                 "mouseup" (fn [^js e]
+                             (when (zero? (.-button e))
+                               (doseq [[t h] @listeners] (.removeEventListener js/window t h))
+                               (let [moved? (get-in @flow/app-db [::moving :moved?])]
+                                 (flow/dispatch-sync :board.canvas.pointer.handle/finish vk handle-id
+                                                     [anchor-finish vk] nil)
+                                 (when (and moved? on-moved) (on-moved)))
+                               (flow/dispatch :board.canvas.pointer.views/stop-auto-pan vk)))})
+        (doseq [[t h] @listeners] (.addEventListener js/window t h))))))
 
 (defn start-drag!
   "A press on a selected connector's anchor handle (an end, a waypoint, or
@@ -182,7 +196,7 @@
     (let [db @flow/app-db
           object (items/get-item db id)
           segment (:segment anchor)]
-      (drag! vk id segment {:x (.-pageX e) :y (.-pageY e)})
+      (drag! vk id segment {:x (.-pageX e) :y (.-pageY e)} e)
       (when (flow/sub db :board.input.state/input-active?)
         (flow/dispatch :board.input.state/unset-input-object-id :quiet))
       ;; A handle between anchors selects nothing until it is dragged (iIh).
@@ -225,7 +239,7 @@
         pos (-> (flow/sub @flow/app-db ::viewport/window->board-pos vk page-xy)
                 (update :x js/Math.round) (update :y js/Math.round))]
     (flow/dispatch-sync ::add-connector-out vk object dir pos id)
-    (drag! vk id :to page-xy
+    (drag! vk id :to page-xy nil
            :moved? true
            :on-moved (fn []
                        (let [c (items/get-item @flow/app-db id)]

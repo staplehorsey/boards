@@ -75,6 +75,15 @@
       (upd/update-object db target)
       db)))
 
+(defn rollback-pending
+  "Reverts the changes not yet in a checkpoint, as if they never happened
+  (for a cancelled drag). Original: QVd with ZUd."
+  [db]
+  (let [board-id (select/item-id db)
+        [changes db] (track/take-changes db board-id)]
+    (binding [track/*tracking?* false]
+      (reduce (fn [db c] (restore db c (:revert c))) db (rseq changes)))))
+
 (defn undo
   "Reverts the last checkpoint (with :redo? the last undone one) and keeps it
   for the other direction. Original: tO/zdd.

@@ -2,13 +2,14 @@
   "Drags on handles (connector anchors and the like) run their steps as
   actions: [f & args] applied to the db. Original: board.canvas.pointer.handle
   (DHh, EHh, HHh; main.js:308237-308265).
-  The original runs a handle drag through one machine (PHh, registered with
-  the pointer runner as yVc) that also cleans up and restores the selection
-  on cancel. The callers here keep their own window listeners, so Escape does
-  not cancel their drags.
-  TODO(port): that machine, once the callers (connector anchors and edges, the
-  connector label) move onto board.canvas.pointer.views/register-operation!."
-  (:require [uni.flow :as flow]))
+  start! runs a drag on a handle through the pointer runner, as the original's
+  handle machine (PHh, registered as yVc) does: moves, the release, and
+  Escape, which rolls the drag back and restores the selection.
+  Original: board.canvas.pointer.handle (DHh, EHh, HHh, PHh; main.js:308237-308265)."
+  (:require [board.canvas.pointer.views :as pointer]
+            [board.selection.state :as selection]
+            [board.undo.state :as undo]
+            [uni.flow :as flow]))
 
 (defn run-action
   "Original: DHh."
@@ -24,3 +25,36 @@
       (run-action vk handle-id after)))
 
 (flow/reg-event ::finish finish)
+
+(defn cancel
+  "Rolls back what the drag did, runs the `action` that clears its state, and
+  selects what was selected before. Original: HHh."
+  [db vk handle-id action selected-ids]
+  (-> (undo/rollback-pending db)
+      (run-action vk handle-id action)
+      (selection/set-selected-object-ids vk selected-ids)))
+
+(flow/reg-event ::cancel cancel)
+
+(defn start!
+  "Starts a drag on a handle for the press `e`: runs the `start` action, then
+  `(move dom-event)` (an action or nil) for each move, the `finish` action on
+  release and the `cancel` action on Escape. Returns whether the drag took the
+  pointer. Original: PHh."
+  [vk ^js e {:keys [start move finish cancel before-finish after-finish] :as _handle}]
+  (let [handle-id (random-uuid)
+        selected (flow/sub @flow/app-db :board.selection.state/selected-object-ids vk)
+        registered (pointer/register-operation!
+                    vk :handle e
+                    {:move (fn [^js ev _]
+                             (when-let [action (move ev)]
+                               (flow/dispatch-sync ::run-action vk handle-id action :quiet)))
+                     :finish (fn [_ _]
+                              (let [context (when before-finish (before-finish))]
+                                (flow/dispatch-sync ::finish vk handle-id finish nil)
+                                (when after-finish (after-finish context))))
+                     :cancel (fn [_ _] (flow/dispatch-sync ::cancel vk handle-id cancel selected))})]
+    (when registered
+      (flow/dispatch-sync :board.undo.state/reg-checkpoint)
+      (flow/dispatch-sync ::run-action vk handle-id start))
+    registered))
