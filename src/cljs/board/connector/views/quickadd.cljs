@@ -42,7 +42,7 @@
                                             type-k (get-in object [:data :object-type]))
                                    (dissoc gone-k)))
             lookup #(get-in db [:items (:parent-id c) :woc :items %])]
-        (upd/update-object db (connector/reroute c lookup (flow/sub db :theme.state/theme (:parent-id c))))))))
+        (upd/update-object db (connector/reroute c lookup (flow/sub db :theme.state/theme (:parent-id c)) (connector/items-siblings (get-in db [:items (:parent-id c) :woc :items]))))))))
 
 (flow/reg-event :board.quickadd.state/connect-connector connect-connector)
 

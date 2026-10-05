@@ -23,7 +23,8 @@
                     (if (and c (connector? c) (not (:deleted c)) (not (render/has-text? c)))
                       (transient/upsert db (model/reroute (assoc-in c [:data :label-placeholder?] true)
                                                           (lookup db)
-                                                          (flow/sub db :theme.state/theme (:parent-id c))))
+                                                          (flow/sub db :theme.state/theme (:parent-id c))
+                                                          (model/items-siblings (get-in db [:items (:parent-id c) :woc :items]))))
                       db))))
 
 (hooks/add-hook :board.input.state/did-unset-input-object-id ::stop

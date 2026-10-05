@@ -81,7 +81,7 @@
     (reduce (fn [db [_ c]]
               (if (and (= :connector (get-in c [:data :object-type])) (not (:deleted c))
                        (connector/attached? c item-id))
-                (let [routed (connector/reroute c #(get-in db [:items parent-id :woc :items %]) theme)]
+                (let [routed (connector/reroute c #(get-in db [:items parent-id :woc :items %]) theme (connector/items-siblings items))]
                   (if (= routed c) db (upd/update-object db routed)))
                 db))
             db items)))
