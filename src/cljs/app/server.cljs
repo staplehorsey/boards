@@ -5,6 +5,7 @@
   the selected board) in this browser."
   (:require [app.api :as api]
             [app.transit :as transit]
+            [board.multiplayer.state]
             [items.realtime.state :as realtime]
             [items.state.select]
             [local.library :as library]
