@@ -1,8 +1,9 @@
 (ns editor.core.state.clipboard
   "Pasting into the editor. Original: editor.core.state.clipboard.
-  TODO(port): pasting the editor's own copies (paste-hiccup), HTML from
-  other apps, images and attachments."
-  (:require [editor.core.model.ser.mrkdwn :as mrkdwn]
+  TODO(port): pasting the editor's own copies (paste-hiccup), images and
+  attachments."
+  (:require [editor.core.model.html :as html-model]
+            [editor.core.model.ser.mrkdwn :as mrkdwn]
             [editor.core.views.input :as input]
             [editor.link.state :as link]
             [uni.flow :as flow]))
@@ -24,3 +25,17 @@
     (input/insert-blocks! db vk object-id anchor focus (mrkdwn/parse-blocks text))))
 
 (flow/reg-event ::paste-text paste-text)
+
+(defn paste
+  "What the clipboard holds, pasted at the selection: text that reads as
+  markdown is read as markdown, else HTML is read as blocks, else the text
+  is pasted. Original: the editor's paste-handler (osd), whose branches
+  are in this order."
+  [db vk object-id anchor focus {:keys [text html]}]
+  (let [blocks (when (and (seq html) (not (and (seq text) (mrkdwn/markdown-text? text))))
+                 (html-model/parse-blocks html))]
+    (cond blocks (input/insert-blocks! db vk object-id anchor focus blocks)
+          (seq text) (paste-text db vk object-id anchor focus text)
+          :else db)))
+
+(flow/reg-event ::paste paste)

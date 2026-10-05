@@ -228,10 +228,13 @@
                               (caret-after! pending-caret)
                               (remeasure! vk object-id rect-before)))
         "insertFromPaste"
-        (when-let [text (not-empty (some-> (.-dataTransfer e) (.getData "text/plain")))]
-          (flow/dispatch-sync :editor.core.state.clipboard/paste-text vk object-id anchor focus text)
-          (caret-after! pending-caret)
-          (remeasure! vk object-id rect-before))
+        (let [data (.-dataTransfer e)
+              text (not-empty (some-> data (.getData "text/plain")))
+              html (not-empty (some-> data (.getData "text/html")))]
+          (when (or text html)
+            (flow/dispatch-sync :editor.core.state.clipboard/paste vk object-id anchor focus {:text text :html html})
+            (caret-after! pending-caret)
+            (remeasure! vk object-id rect-before)))
         "deleteContentBackward" (delete! :backward :char)
         "deleteContentForward" (delete! :forward :char)
         "deleteWordBackward" (delete! :backward :word)

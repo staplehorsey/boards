@@ -263,10 +263,23 @@
                (let [[before after] (nodes/split-leaves (nodes/leaves (or c [])) off)]
                  (nodes/build (concat before (map #(update % :marks (fn [ms] (into (vec marks) ms))) leaves) after))))))
 
+(defn- retag-block
+  "Block `id` of `o` as the pasted block `block` ({:tag :indent :checked?})
+  makes it. Original: the merge-block op's PPk (Tyb)."
+  [o id {:keys [tag indent checked?]}]
+  (update-in o [:data :content id]
+             #(cond-> (assoc % :tag tag :indent (or indent 0))
+                (= :checklist tag) (assoc :checked? (boolean checked?))
+                (not= :checklist tag) (dissoc :checked?))))
+
 (defn insert-blocks!
   "Replaces the selection with `blocks` ([{:tag :indent :checked? :leaves}]):
   the first one's text goes in at the selection, the others follow as
-  blocks of their own. Original: the markdown paste of paste-text (p0b)."
+  blocks of their own. A block without a :tag continues the block it
+  follows. The first block gives the block at the selection its kind when
+  the selection is at the block's start and the kind is a list's.
+  Original: the markdown paste of paste-text (p0b) and the ops of a
+  pasted HTML (merge-block, insert-block)."
   [db vk object-id anchor focus blocks]
   (if-let [o (object db vk object-id)]
     (let [[start end] (ordered o anchor focus)
@@ -275,12 +288,19 @@
           [first-block & more] blocks
           len #(reduce + (map (comp count :text) %))
           o (-> (delete-between o start end) (insert-leaves start (:leaves first-block) marks))
-          [o pos] (reduce (fn [[o [id off]] {:keys [tag indent checked? leaves]}]
+          o (cond-> o
+              (and (zero? (second start)) (#{:ul :ol :checklist} (:tag first-block)))
+              (retag-block (first start) first-block))
+          [o pos] (reduce (fn [[o [id off]] {:keys [tag indent checked? leaves] :as block}]
                             (let [new-id (random-uuid)
                                   o (-> (split-at o [id off] new-id)
                                         (update-in [:data :content new-id]
-                                                   #(cond-> (assoc % :tag tag :indent (or indent 0) :quote-level 0 :callout-level 0)
-                                                      (= :checklist tag) (assoc :checked? (boolean checked?))))
+                                                   #(if tag
+                                                      ;; A new block of its own: only what the pasted block has.
+                                                      (cond-> (merge (dissoc % :indent :checked? :quote-level :callout-level)
+                                                                     (select-keys block [:tag :indent :quote-level :callout-level]))
+                                                        (= :checklist tag) (assoc :checked? (boolean checked?)))
+                                                      %))
                                         (insert-leaves [new-id 0] leaves []))]
                               [o [new-id (len leaves)]]))
                           [o [(first start) (+ (second start) (len (:leaves first-block)))]]
@@ -296,7 +316,7 @@
   [db vk object-id anchor focus text]
   (insert-blocks! db vk object-id anchor focus
                   (for [line (str/split (str/replace text #"\r\n?" "\n") #"\n" -1)]
-                    {:tag :p :indent 0 :leaves (if (seq line) [{:text line :marks []}] [])})))
+                    {:tag :p :indent 0 :quote-level 0 :callout-level 0 :leaves (if (seq line) [{:text line :marks []}] [])})))
 
 (flow/reg-event ::insert-text-blocks! insert-text-blocks!)
 
