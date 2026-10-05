@@ -6,7 +6,8 @@
   TODO(port): the remaining per-type resize rules (W9e: stickies' and
   shapes' content, connectors, tables, annotations, actors) and keeping the
   content's minimum size from the left or top (M9e)."
-  (:require [board.connector.model :as connector]
+  (:require [board.attachment.model :as attachment]
+            [board.connector.model :as connector]
             [board.frame.model :as frame]
             [board.grid.state]
             [board.guides.model :as guides]
@@ -49,9 +50,10 @@
   (fn [object] (get-in object [:data :object-type])))
 (defmethod lock-aspect? :default [object] (boolean (get-in object [:data :lock-aspect])))
 ;; Sticky notes and freehand drawings resize freely (shift locks them).
-;; TODO(port): attachments showing an image or video (xF) lock too.
 (doseq [t [:image :icon :w-icon]]
   (defmethod lock-aspect? t [_] true))
+;; Attachments showing an image or video lock too (k7b).
+(defmethod lock-aspect? :attachment [object] (boolean (attachment/media? object)))
 
 (defmulti min-size
   "The smallest an object resizes to. Original: ux."
@@ -59,6 +61,12 @@
 (defmethod min-size :default [_] nil)
 (defmethod min-size :simple-note [_] {:width 48 :height 48})
 (defmethod min-size :frame [object] (frame/min-size object))
+;; Original: ux. A picture, a video's frame or a file's card.
+(defmethod min-size :attachment [object]
+  (case (attachment/kind (attachment/attachment object))
+    :image {:width 4 :height 4}
+    :video {:width 288 :height 162}
+    {:width 150 :height 56}))
 
 (defn- reroute-connectors
   "Re-routes the connectors attached to resized `object`. Original: O9e."

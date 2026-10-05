@@ -3,7 +3,8 @@
   quick-add buttons. Original: board.movable.views.selection (wMg, xMg, yMg,
   vMg; main.js:308437-308950, 489908-489960) and the handles eOf/tNf/VNf
   (main.js:238120-238400)."
-  (:require [board.canvas.draw :as draw]
+  (:require [board.attachment.model :as attachment]
+            [board.canvas.draw :as draw]
             [board.mindmap.state]
             [board.object.state.bounds]
             [board.object.state.upd]
@@ -196,12 +197,14 @@
 
 (defmulti resizable-height?
   "Original: qx (board.object.model).
-  TODO(port): links (XEc), image and video attachments (xF)."
+  TODO(port): links (XEc)."
   object-type)
 (defmethod resizable-height? :default [_] false)
 (doseq [t [:frame :image :group :link :icon :w-icon :stack :simple-note :shape :w-shape :freehand
            :sequence-diagram :w-divider :w-cross :w-lorem :w-overlay :w-pattern]]
   (defmethod resizable-height? t [_] true))
+;; Only attachments showing an image or video (xF).
+(defmethod resizable-height? :attachment [o] (boolean (attachment/media? o)))
 (defmethod resizable-height? :fresh-table [o] (not (get-in o [:data :adding?])))
 (defmethod resizable-height? :w-input [o] (boolean (get-in o [:data :multiline])))
 

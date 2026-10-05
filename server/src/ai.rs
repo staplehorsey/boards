@@ -1,0 +1,125 @@
+//! AI "generate ideas" (the original's a0g): sticky note ideas for a topic,
+//! written by Claude through the Messages API.
+//!
+//! Off unless `ANTHROPIC_API_KEY` is set; the key is only ever sent to the API
+//! and is never logged (`Secret` prints as `***`). `ANTHROPIC_BASE_URL`
+//! points the calls elsewhere (a proxy, or the stub of the tests).
+
+use axum::http::StatusCode;
+use serde_json::{json, Value};
+
+use crate::error::ApiError;
+use crate::state::AppState;
+
+/// The model that writes the ideas.
+pub const MODEL: &str = "claude-sonnet-5-5";
+const MAX_TOPIC: usize = 4000;
+const MAX_IDEAS: usize = 12;
+
+/// A secret value: it never shows in `Debug` output.
+#[derive(Clone)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Anthropic {
+    pub api_key: Secret,
+    pub base_url: String,
+}
+
+pub fn enabled(st: &AppState) -> bool {
+    st.config.anthropic.is_some()
+}
+
+fn prompt(topic: &str, existing: &[String], count: usize) -> String {
+    let mut p = format!(
+        "You help people brainstorm on a whiteboard. Write {count} new ideas for the topic below, each a short \
+         phrase of at most 12 words, suited to a sticky note. Answer with only a JSON array of {count} strings.\n\n\
+         Topic: {topic}\n"
+    );
+    if !existing.is_empty() {
+        p.push_str("\nIdeas already on the board (do not repeat them):\n");
+        for e in existing {
+            p.push_str(&format!("- {e}\n"));
+        }
+    }
+    p
+}
+
+/// The ideas in the model's answer: the JSON array in it, as short strings.
+pub fn parse_ideas(text: &str, count: usize) -> Vec<String> {
+    let (Some(a), Some(b)) = (text.find('['), text.rfind(']')) else { return vec![] };
+    if b < a {
+        return vec![];
+    }
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text[a..=b]) else { return vec![] };
+    items
+        .iter()
+        .filter_map(|v| v.as_str())
+        .map(|s| s.trim().chars().take(200).collect::<String>())
+        .filter(|s| !s.is_empty())
+        .take(count)
+        .collect()
+}
+
+pub async fn generate_ideas(st: &AppState, topic: &str, existing: &[String], count: usize) -> Result<Vec<String>, ApiError> {
+    let Some(ai) = &st.config.anthropic else {
+        return Err(ApiError::Coded(StatusCode::NOT_IMPLEMENTED, "ai-disabled", "AI is not set up on this server.".into()));
+    };
+    let topic = topic.trim();
+    if topic.is_empty() || topic.chars().count() > MAX_TOPIC {
+        return Err(ApiError::BadRequest("topic: give some text to start from".into()));
+    }
+    let count = count.clamp(1, MAX_IDEAS);
+    let res = st
+        .http
+        .post(format!("{}/v1/messages", ai.base_url.trim_end_matches('/')))
+        .header("x-api-key", &ai.api_key.0)
+        .header("anthropic-version", "2023-06-01")
+        .json(&json!({
+            "model": MODEL,
+            "max_tokens": 1024,
+            "messages": [{ "role": "user", "content": prompt(topic, existing, count) }],
+        }))
+        .send()
+        .await
+        .map_err(|e| ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", format!("The AI service did not answer: {}", e.without_url())))?;
+    if !res.status().is_success() {
+        tracing::warn!("anthropic answered {}", res.status());
+        return Err(ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", "The AI service refused the request.".into()));
+    }
+    let body: Value = res.json().await.map_err(|e| ApiError::Internal(e.into()))?;
+    let text: String = body["content"]
+        .as_array()
+        .map(|parts| parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join(""))
+        .unwrap_or_default();
+    let ideas = parse_ideas(&text, count);
+    if ideas.is_empty() {
+        return Err(ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", "The AI service gave no ideas.".into()));
+    }
+    Ok(ideas)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ideas_are_read_from_the_json_array_in_the_answer() {
+        let text = "Here you go:\n[\"Try a pilot\", \" Ask customers \", \"\", 3, \"Write it down\"]\nEnjoy";
+        assert_eq!(parse_ideas(text, 5), vec!["Try a pilot", "Ask customers", "Write it down"]);
+        assert_eq!(parse_ideas(text, 1), vec!["Try a pilot"]);
+        assert!(parse_ideas("no array", 3).is_empty());
+    }
+
+    #[test]
+    fn the_key_is_not_printed() {
+        let a = Anthropic { api_key: Secret("sk-secret".into()), base_url: "x".into() };
+        assert!(!format!("{a:?}").contains("sk-secret"));
+    }
+}

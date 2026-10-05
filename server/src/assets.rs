@@ -1,8 +1,17 @@
 //! Uploads: images and attachments on boards. Files live under
 //! `STORAGE_DIR` (default `./data/assets`), by asset id.
 //!
-//! `assets.presign {workspace-id, content-type}` answers an upload URL (with
-//! a one-time token) and the file's URL; the client PUTs the bytes there.
+//! Two ways up, both ending in `GET /assets/{id}`:
+//!
+//! - `assets.presign {workspace-id, content-type}` (the original's
+//!   `bucket.presign`) answers an upload URL (with a one-time token) and the
+//!   file's URL; the client PUTs the bytes there. Used for thumbnails.
+//! - `attachment.initiate-upload {workspace-id, attachment-id, content-type,
+//!   file-name, file-size, num-of-parts}` answers one URL per part; the
+//!   client PUTs each part (`?part=N`) and calls `attachment.complete-upload
+//!   {workspace-id, attachment-id}`, which joins the parts into the file.
+//!
+//! `attachment.download {attachment-id}` answers the file's URL.
 //! Asset URLs are unguessable ids, like the original's.
 
 use axum::body::Bytes;
@@ -18,14 +27,19 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::workspaces::{self as ws, Role};
 
+/// The largest file (and the largest single request).
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
 pub(crate) fn dir() -> std::path::PathBuf {
     std::env::var("STORAGE_DIR").map(Into::into).unwrap_or_else(|_| "data/assets".into())
 }
 
+fn workspace_of(p: &Value) -> ApiResult<Uuid> {
+    serde_json::from_value(p["workspace-id"].clone()).map_err(|e| ApiError::BadRequest(format!("workspace-id: {e}")))
+}
+
 pub async fn presign(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
-    let w: Uuid = serde_json::from_value(p["workspace-id"].clone()).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let w = workspace_of(p)?;
     ws::require(&st.db, w, user, Role::Member).await?;
     let content_type = p["content-type"].as_str().unwrap_or("application/octet-stream");
     let id = Uuid::new_v4();
@@ -42,15 +56,117 @@ pub async fn presign(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<
     Ok(json!({ "asset-id": id, "upload-url": format!("{base}/assets/{id}?token={token}"), "url": format!("{base}/assets/{id}") }))
 }
 
+/// `attachment.initiate-upload`: starts a file that comes in parts.
+pub async fn initiate(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
+    let w = workspace_of(p)?;
+    ws::require(&st.db, w, user, Role::Member).await?;
+    let id: Uuid = serde_json::from_value(p["attachment-id"].clone()).map_err(|e| ApiError::BadRequest(format!("attachment-id: {e}")))?;
+    let content_type = p["content-type"].as_str().unwrap_or("application/octet-stream");
+    let file_name = p["file-name"].as_str().unwrap_or("file");
+    let size = p["file-size"].as_i64().unwrap_or(0);
+    let parts = p["num-of-parts"].as_i64().unwrap_or(1).clamp(1, 100) as i32;
+    if size < 0 || size as usize > MAX_BYTES {
+        return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "content-length limit exceeded".into()));
+    }
+    crate::billing::check_upload(st, w, size).await?;
+    let token = new_secret();
+    let n = sqlx::query(
+        "INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, upload_hash, file_name, num_parts, declared_size)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (asset_id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(w)
+    .bind(user.user_id)
+    .bind(content_type)
+    .bind(hash_secret(&token))
+    .bind(file_name)
+    .bind(parts)
+    .bind(size)
+    .execute(&st.db)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(ApiError::BadRequest("this upload was started already".into()));
+    }
+    let base = &st.config.public_url;
+    let urls: Vec<Value> = (1..=parts).map(|n| json!({ "part-number": n, "url": format!("{base}/assets/{id}?token={token}&part={n}") })).collect();
+    Ok(json!({ "attachment-id": id, "parts": urls }))
+}
+
+/// `attachment.complete-upload`: joins the parts into the file.
+pub async fn complete(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
+    let id: Uuid = serde_json::from_value(p["attachment-id"].clone()).map_err(|e| ApiError::BadRequest(format!("attachment-id: {e}")))?;
+    let (w, parts, done): (Uuid, i32, bool) =
+        sqlx::query_as("SELECT workspace_id, num_parts, completed IS NOT NULL FROM assets WHERE asset_id = $1")
+            .bind(id)
+            .fetch_optional(&st.db)
+            .await?
+            .ok_or_else(|| ApiError::NotFound("upload".into()))?;
+    ws::require(&st.db, w, user, Role::Member).await?;
+    if done {
+        return Ok(json!({}));
+    }
+    let d = dir();
+    let mut joined: Vec<u8> = Vec::new();
+    for n in 1..=parts {
+        let part = tokio::fs::read(d.join(format!("{id}.part-{n}")))
+            .await
+            .map_err(|_| ApiError::BadRequest(format!("part {n} was not uploaded")))?;
+        joined.extend_from_slice(&part);
+        if joined.len() > MAX_BYTES {
+            return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "content-length limit exceeded".into()));
+        }
+    }
+    tokio::fs::write(d.join(id.to_string()), &joined).await.map_err(|e| ApiError::Internal(e.into()))?;
+    for n in 1..=parts {
+        let _ = tokio::fs::remove_file(d.join(format!("{id}.part-{n}"))).await;
+    }
+    sqlx::query("UPDATE assets SET completed = now(), size = $2, upload_hash = NULL WHERE asset_id = $1")
+        .bind(id)
+        .bind(joined.len() as i64)
+        .execute(&st.db)
+        .await?;
+    Ok(json!({}))
+}
+
+/// `attachment.download`: where to read an attachment from.
+pub async fn download_url(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
+    let id: Uuid = serde_json::from_value(p["attachment-id"].clone()).map_err(|e| ApiError::BadRequest(format!("attachment-id: {e}")))?;
+    let (w, name): (Uuid, Option<String>) =
+        sqlx::query_as("SELECT workspace_id, file_name FROM assets WHERE asset_id = $1 AND completed IS NOT NULL")
+            .bind(id)
+            .fetch_optional(&st.db)
+            .await?
+            .ok_or_else(|| ApiError::NotFound("file".into()))?;
+    ws::require(&st.db, w, user, Role::Viewer).await?;
+    Ok(json!({ "url": format!("{}/assets/{id}", st.config.public_url), "file-name": name }))
+}
+
 #[derive(Deserialize)]
 pub struct UploadQuery {
     token: String,
+    part: Option<i32>,
 }
 
-/// `PUT /assets/{id}?token=…`
+/// `PUT /assets/{id}?token=…` (a whole file, once) or `…&part=N` (one part
+/// of a file started with `attachment.initiate-upload`, any number of times).
 pub async fn upload(State(st): State<AppState>, Path(id): Path<Uuid>, Query(q): Query<UploadQuery>, body: Bytes) -> ApiResult<StatusCode> {
     if body.len() > MAX_BYTES {
-        return Err(ApiError::BadRequest("files can be up to 64 MB".into()));
+        return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "files can be up to 64 MB".into()));
+    }
+    let d = dir();
+    tokio::fs::create_dir_all(&d).await.map_err(|e| ApiError::Internal(e.into()))?;
+    if let Some(part) = q.part {
+        let parts: Option<i32> = sqlx::query_scalar("SELECT num_parts FROM assets WHERE asset_id = $1 AND upload_hash = $2 AND completed IS NULL")
+            .bind(id)
+            .bind(hash_secret(&q.token))
+            .fetch_optional(&st.db)
+            .await?;
+        if !parts.is_some_and(|n| (1..=n).contains(&part)) {
+            return Err(ApiError::Forbidden("this upload link was used or is wrong".into()));
+        }
+        tokio::fs::write(d.join(format!("{id}.part-{part}")), &body).await.map_err(|e| ApiError::Internal(e.into()))?;
+        return Ok(StatusCode::OK);
     }
     let n = sqlx::query("UPDATE assets SET completed = now(), size = $3, upload_hash = NULL WHERE asset_id = $1 AND upload_hash = $2")
         .bind(id)
@@ -62,8 +178,6 @@ pub async fn upload(State(st): State<AppState>, Path(id): Path<Uuid>, Query(q): 
     if n == 0 {
         return Err(ApiError::Forbidden("this upload link was used or is wrong".into()));
     }
-    let d = dir();
-    tokio::fs::create_dir_all(&d).await.map_err(|e| ApiError::Internal(e.into()))?;
     tokio::fs::write(d.join(id.to_string()), &body).await.map_err(|e| ApiError::Internal(e.into()))?;
     Ok(StatusCode::OK)
 }
@@ -76,5 +190,16 @@ pub async fn download(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiRe
         .await?
         .ok_or_else(|| ApiError::NotFound("file".into()))?;
     let bytes = tokio::fs::read(dir().join(id.to_string())).await.map_err(|_| ApiError::NotFound("file".into()))?;
-    Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "private, max-age=31536000, immutable".into())], bytes).into_response())
+    // Uploads are the users' files, served from the app's own origin: never
+    // let one run as a page (an SVG or HTML file opened directly).
+    Ok((
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CACHE_CONTROL, "private, max-age=31536000, immutable".into()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
+            (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:".into()),
+        ],
+        bytes,
+    )
+        .into_response())
 }

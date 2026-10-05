@@ -29,3 +29,40 @@
 (flow/reg-sub ::feature? feature? [::active-workspace])
 (flow/reg-sub ::can-request-editor-access? (fn [ws] (and (viewer? ws) (feature? ws :non-admins))) [::active-workspace])
 (flow/reg-sub ::workspace-locked? (fn [ws] (get-in ws [:data :locked])) [::active-workspace])
+
+;; ---------------------------------------------------------------------------
+;; Plan limits
+
+(defn set-limits
+  "Records the plan limits ({:object {:used :limit}}) of workspace
+  `workspace-id`, as the server last answered them."
+  [db workspace-id limits]
+  (update-in db [:user :workspaces]
+             (fn [workspaces]
+               (mapv #(cond-> % (= workspace-id (:workspace-id %)) (assoc :limits limits)) workspaces))))
+
+(flow/reg-event ::set-limits set-limits)
+
+(defn limit-reached?
+  "Whether `limit` ({:used :limit}) is used up; no :limit is no limit.
+  Original: rrb."
+  [{:keys [used limit]}]
+  (boolean (and limit (<= limit (or used 0)))))
+
+(def ^:private free-pro-plans
+  "Workspace plans that never have object limits. Original: APb."
+  #{"pro-edu" "pro-free-6m" "pro-free-3m" "pro-startup" "edu-pro" "pro-free-1y" "pro-free"})
+
+;; Original: WRb (free-pro-plan-member?).
+(flow/reg-sub ::free-pro-plan-member?
+              (fn [ws] (boolean (and (contains? free-pro-plans (:plan ws)) (not (guest? ws)))))
+              [::active-workspace])
+
+;; Original: user-object-limits (iKb), here the active workspace's, which is
+;; where our server keeps the limits of a workspace without a paid plan.
+(flow/reg-sub ::object-limits (fn [ws] (get-in ws [:limits :object])) [::active-workspace])
+
+;; Whether the plan's object limit is used up. Original: VB.
+(flow/reg-sub ::object-limit-reached?
+              (fn [{:keys [limits free-pro-plan-member?]}] (and (limit-reached? limits) (not free-pro-plan-member?)))
+              {:limits [::object-limits] :free-pro-plan-member? [::free-pro-plan-member?]})

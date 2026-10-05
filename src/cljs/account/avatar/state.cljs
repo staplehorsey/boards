@@ -1,8 +1,13 @@
 (ns account.avatar.state
-  "User avatars (the local user's initials and name). Original: kic/iic/jic
-  (main.js:206955-206980)."
+  "User avatars: a member of the open workspace is drawn from the member
+  (their name, initials and a color of their id), anyone else from
+  account.get-avatar. Original: kic/iic/jic/mic and B1 (main.js:206955-206980,
+  439443)."
   (:require [app.api :as api]
-            [uni.flow :as flow]))
+            [board.multiplayer.state :as mp]
+            [clojure.string :as str]
+            [uni.flow :as flow]
+            [workspace.state.members]))
 
 (defn- avatar-key [{:keys [user-id workspace-id token-id]}] [user-id workspace-id token-id])
 
@@ -37,5 +42,43 @@
     (when-not a (flow/dispatch ::load-avatar opts))
     (when (and a (not (:loading? a)) (not (:error? a))) a)))
 
-;; TODO(port): the workspace member fallback (:workspace-member) of B1.
-(flow/reg-sub ::user-avatar (fn [db user-id] (when user-id (avatar-or-load db {:user-id user-id}))))
+(defn- member-name
+  "The first and last name, joined. Original: Tv."
+  [{:keys [first-name last-name]}]
+  (str/join " " (remove str/blank? [first-name last-name])))
+
+(defn- initials
+  "The first letters of the first and last name; else two letters of the
+  first name, the last name or the email. Original: Zqb."
+  [{:keys [first-name last-name email]}]
+  (let [first-name (not-empty first-name) last-name (not-empty last-name)
+        letters (fn [s n] (subs s 0 (min n (count s))))]
+    (str/upper-case
+     (cond (and first-name last-name) (str (letters first-name 1) (letters last-name 1))
+           first-name (letters first-name 2)
+           last-name (letters last-name 2)
+           (not-empty email) (letters email 2)
+           :else ""))))
+
+(defn member-avatar
+  "A workspace member as an avatar: the member with a color picked by their
+  id, their name as first and last name, and initials. Original: aic / $hc."
+  [{:keys [user-id] :as member}]
+  (merge member {:color (mp/user-color user-id)
+                 :name (member-name member)
+                 :initials (initials member)}))
+
+(defn- workspace-member
+  "The member `user-id` of the active workspace, once its members are loaded."
+  [db user-id]
+  (let [workspace-id (:active-workspace-id db)]
+    (get-in db [:members workspace-id :members user-id])))
+
+;; Original: B1 (user-avatar). The member of the workspace comes first (its
+;; members are loaded for the workspace), else the avatar the service knows.
+(flow/reg-sub ::user-avatar
+              (fn [db user-id]
+                (when user-id
+                  (if-let [member (workspace-member db user-id)]
+                    (member-avatar member)
+                    (avatar-or-load db {:user-id user-id})))))

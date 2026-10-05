@@ -572,6 +572,8 @@ pub async fn import(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, 
     }
     let (items, assets, roots) = remap(items, contents.assets, parent, &st.config.public_url);
     let items = parents_first(items);
+    let objects: Vec<Uuid> = items.iter().filter(|i| i.item_type == "object").map(|i| i.item_id).collect();
+    crate::billing::check_objects(st, workspace, &objects).await?;
 
     // Files first, so the boards never point at missing uploads.
     let dir = crate::assets::dir();

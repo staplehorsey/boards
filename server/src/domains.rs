@@ -164,6 +164,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .bind(user.user_id)
                 .execute(db)
                 .await?;
+            crate::account_events::members_changed(&st.hub, w, &[user.user_id]);
             json!({ "workspace-id": w })
         }
         other => return Err(ApiError::UnknownAction(other.to_string())),

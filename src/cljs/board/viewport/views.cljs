@@ -3,6 +3,7 @@
   toolbars, action bar, context bar). Original: C6h (main.js:344880)."
   (:require [app.api :as api]
             [board.actionbar.views :as actionbar]
+            [board.attachment.state :as attachment]
             [board.canvas.views :as canvas]
             [board.canvas.views.overlay :as overlay]
             [board.canvas.views.touch :as touch]
@@ -50,8 +51,7 @@
 
 (defonce ^{:doc "The hidden image input, for tools that pick an image. Original: ORg."} image-input (atom nil))
 
-;; TODO(port): adding the picked images and files (QRg,
-;; :board.attachment.state/add-file and add-files).
+;; TODO(port): replacing the picture of an :image object (QRg, GRg).
 (defn- image-input-el
   "Original: RRg."
   []
@@ -68,7 +68,12 @@
    [:input {:id (str "upload-" (name kind) "-" (items.model/short-id (:file-id vk)))
             :type "file" :multiple true
             :accept (when (= kind :image) ".jpg, .jpeg, .png, .gif, .svg, .webp, .avif")
-            :on-change #(.reset (.. % -target -form))}]])
+            ;; Original: AKh, zKh (the picked files are added, then the form resets).
+            :on-change (fn [^js e]
+                         (let [input (.-target e)
+                               files (vec (array-seq (.-files input)))]
+                           (when (seq files) (attachment/add-picked-files vk files))
+                           (.reset (.-form input))))}]])
 
 (defn- modified? [^js e] (or (.-altKey e) (.-metaKey e) (.-ctrlKey e) (.-shiftKey e)))
 
@@ -157,6 +162,15 @@
     [:div {:ref (touch/viewport-ref vk)
            :class (cx viewport-class (css :position :relative :flex-grow 1))
            :style {:background-color bg}
+           ;; Files dropped on the board are added to it (Ceh).
+           :on-drag-over (fn [^js e]
+                           (when (attachment/files-in-drag? e)
+                             (.preventDefault e)
+                             (set! (.. e -dataTransfer -dropEffect) "copy")))
+           :on-drop (fn [^js e]
+                      (when (attachment/files-in-drag? e)
+                        (.preventDefault e)
+                        (attachment/drop-files! vk e)))
            "data-editor-scroll-mode" "board"}
      ;; d1h (stats) is a debug overlay the local app does not have.
      ^{:key "kb"} [:f> keyboard vk]

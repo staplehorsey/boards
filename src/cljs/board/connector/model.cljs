@@ -8,6 +8,7 @@
   The elbow router is board.connector.model.elbow; thick (:fill deco) and
   dashed connectors draw as the original's yBd, lBd and nBd."
   (:require ["/geom/unipath.js" :as unipath]
+            [board.attachment.model :as attachment]
             [board.connector.model.elbow :as elbow]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
@@ -340,14 +341,16 @@
 (defn- trim-at?
   "Whether the end at `object` (at `rel`) stops at its outline: not when the
   other end's object sits inside it, and for images and frames only when
-  the end is near their edge. Original: trim-connector? (RAd).
-  TODO(port): attachments' and links' own rules."
+  the end is near their edge (so do attachments showing an image). Original:
+  trim-connector? (RAd).
+  TODO(port): links' own rule (a link with a thumbnail is trimmed near its edge)."
   [object other rel]
   (boolean
    (and object
         (not (and (:item-id object)
                   (= (get-in other [:data :parent-object-id]) (:item-id object))))
-        (if (#{:image :frame} (get-in object [:data :object-type]))
+        (if (or (#{:image :frame} (get-in object [:data :object-type]))
+                (and (= :attachment (get-in object [:data :object-type])) (attachment/image? object)))
           (near-edge? object rel)
           true))))
 

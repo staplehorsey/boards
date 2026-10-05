@@ -12,7 +12,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::items::{self, ItemWrite};
 use crate::state::AppState;
 use crate::workspaces::{self as ws, Role};
-use crate::{billing, domains, sharing, teams};
+use crate::{account_events, billing, domains, sharing, teams, transit};
 
 #[derive(Deserialize, Default)]
 pub struct Call {
@@ -32,6 +32,23 @@ fn opt_param<T: serde::de::DeserializeOwned>(params: &Value, key: &str) -> ApiRe
     }
 }
 
+/// Puts `delta`'s settings into `into`: maps merge, anything else replaces.
+fn merge(into: &mut Value, delta: &Value) {
+    match (into, delta) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (k, v) in b {
+                match a.get_mut(k) {
+                    Some(existing) if existing.is_object() && v.is_object() => merge(existing, v),
+                    _ => {
+                        a.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        (slot, v) => *slot = v.clone(),
+    }
+}
+
 pub async fn call(
     State(st): State<AppState>,
     Path(action): Path<String>,
@@ -46,7 +63,13 @@ pub async fn call(
         "account.get-user" => {
             let (email, name): (String, String) =
                 sqlx::query_as("SELECT email, name FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
-            let mut out = json!({ "user-id": me, "email": email, "name": name, "workspaces": ws::list_for_user(db, me).await? });
+            let mut workspaces = vec![];
+            for info in ws::list_for_user(db, me).await? {
+                workspaces.push(billing::describe(&st, info).await?);
+            }
+            let data: String = sqlx::query_scalar("SELECT data FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
+            let mut out = json!({ "user-id": me, "email": email, "name": name, "data": data, "workspaces": workspaces,
+                "ai?": crate::ai::enabled(&st) });
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
             }
@@ -55,6 +78,59 @@ pub async fn call(
         "account.update-profile" => {
             let name: String = param(&p, "name")?;
             sqlx::query("UPDATE users SET name = $2 WHERE user_id = $1").bind(me).bind(name).execute(db).await?;
+            account_events::user_changed(&st.hub, me);
+            json!({})
+        }
+        "account.get-avatar" => {
+            // Someone who shares a workspace with the user: for avatars of people no longer in the open one.
+            let id: Uuid = opt_param(&p, "user-id")?.unwrap_or(me);
+            let row: Option<(String, String)> = sqlx::query_as(
+                "SELECT u.name, u.email FROM users u WHERE u.user_id = $1 AND ($1 = $2 OR EXISTS (
+                   SELECT 1 FROM members a JOIN members b USING (workspace_id) WHERE a.user_id = $1 AND b.user_id = $2))",
+            )
+            .bind(id)
+            .bind(me)
+            .fetch_optional(db)
+            .await?;
+            let (name, email) = row.ok_or_else(|| ApiError::NotFound("user".into()))?;
+            let (first, last) = name.trim().split_once(char::is_whitespace).unwrap_or((name.trim(), ""));
+            json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email })
+        }
+        "ai.generate-ideas" => {
+            // Sticky note ideas for `topic`, not repeating the `existing` notes (off without ANTHROPIC_API_KEY).
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Member).await?;
+            let topic: String = param(&p, "topic")?;
+            let existing: Vec<String> = opt_param(&p, "existing")?.unwrap_or_default();
+            let count: usize = opt_param(&p, "count")?.unwrap_or(5);
+            let existing: Vec<String> = existing.into_iter().take(40).map(|e| e.chars().take(200).collect()).collect();
+            json!({ "ideas": crate::ai::generate_ideas(&st, &topic, &existing, count).await? })
+        }
+        "account.update-user-data" => {
+            // `data` is a (nested) transit map of the settings to change, as
+            // the original sends `{:data (assoc-in {} path value)}`.
+            let delta: String = param(&p, "data")?;
+            if delta.len() > 64 * 1024 {
+                return Err(ApiError::BadRequest("settings are too large".into()));
+            }
+            let delta = transit::decode(&delta);
+            if !delta.is_object() {
+                return Err(ApiError::BadRequest("data must be a map".into()));
+            }
+            let mut tx = db.begin().await?;
+            let current: String = sqlx::query_scalar("SELECT data FROM users WHERE user_id = $1 FOR UPDATE").bind(me).fetch_one(&mut *tx).await?;
+            let mut data = transit::decode(&current);
+            if !data.is_object() {
+                data = json!({});
+            }
+            merge(&mut data, &delta);
+            let text = transit::encode(&data);
+            if text.len() > 256 * 1024 {
+                return Err(ApiError::BadRequest("settings are too large".into()));
+            }
+            sqlx::query("UPDATE users SET data = $2 WHERE user_id = $1").bind(me).bind(text).execute(&mut *tx).await?;
+            tx.commit().await?;
+            account_events::user_changed(&st.hub, me);
             json!({})
         }
 
@@ -64,6 +140,7 @@ pub async fn call(
             let w = ws::create(db, me, name.trim()).await?;
             let subject: String = sqlx::query_scalar("SELECT idp_subject FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             crate::zitadel::create_org(&st, w, name.trim(), &subject).await;
+            account_events::members_changed(&st.hub, w, &[me]);
             json!({ "workspace-id": w })
         }
         "workspace.get-sso-info" => {
@@ -80,12 +157,15 @@ pub async fn call(
             ws::require(db, w, &user, Role::Admin).await?;
             let name: String = param(&p, "name")?;
             sqlx::query("UPDATE workspaces SET name = $2 WHERE workspace_id = $1").bind(w).bind(name).execute(db).await?;
+            account_events::workspace_changed(&st, w).await;
             json!({})
         }
         "workspace.delete" => {
             let w: Uuid = param(&p, "workspace-id")?;
             ws::require(db, w, &user, Role::Owner).await?;
+            let users: Vec<Uuid> = sqlx::query_scalar("SELECT user_id FROM members WHERE workspace_id = $1").bind(w).fetch_all(db).await?;
             sqlx::query("UPDATE workspaces SET deleted = now() WHERE workspace_id = $1").bind(w).execute(db).await?;
+            account_events::members_changed(&st.hub, w, &users);
             json!({})
         }
         "workspace.list-members" => {
@@ -152,7 +232,9 @@ pub async fn call(
         }
         "workspace.accept-invitation" => {
             let token: String = param(&p, "token")?;
-            json!({ "workspace-id": ws::accept_invitation(db, &token, me).await? })
+            let w = ws::accept_invitation(db, &token, me).await?;
+            account_events::members_changed(&st.hub, w, &[me]);
+            json!({ "workspace-id": w })
         }
         "workspace.update-member" => {
             let w: Uuid = param(&p, "workspace-id")?;
@@ -168,6 +250,7 @@ pub async fn call(
                 .bind(role.as_str())
                 .execute(db)
                 .await?;
+            account_events::members_changed(&st.hub, w, &[target]);
             json!({})
         }
         "workspace.remove-member" => {
@@ -181,6 +264,7 @@ pub async fn call(
                 return Err(ApiError::Forbidden("the owner can't be removed".into()));
             }
             sqlx::query("DELETE FROM members WHERE workspace_id = $1 AND user_id = $2").bind(w).bind(target).execute(db).await?;
+            account_events::members_changed(&st.hub, w, &[target]);
             json!({})
         }
         "workspace.bump-last-active" => {
@@ -217,7 +301,10 @@ pub async fn call(
         a if crate::sso::handles(a) => crate::sso::call(&st, &user, a, &p).await?,
         a if crate::accounts::handles(a) => crate::accounts::call(&st, &user, a, &p).await?,
 
-        "assets.presign" | "imager.presign-object-request" => crate::assets::presign(&st, &user, &p).await?,
+        "assets.presign" | "imager.presign-object-request" | "bucket.presign" => crate::assets::presign(&st, &user, &p).await?,
+        "attachment.initiate-upload" => crate::assets::initiate(&st, &user, &p).await?,
+        "attachment.complete-upload" => crate::assets::complete(&st, &user, &p).await?,
+        "attachment.download" => crate::assets::download_url(&st, &user, &p).await?,
 
         // ---- teams and domains
         a if a.starts_with("team.") => teams::call(&st, &user, a, &p).await?,
@@ -243,6 +330,7 @@ pub async fn call(
             } else {
                 ws::require(db, w, &user, Role::Member).await?;
                 billing::check_writable(&st, w).await?;
+                billing::check_object_limit(&st, w, &writes).await?;
                 items::write(db, &st.hub, w, me, writes, origin).await?;
             }
             let (changed, stag) = items::since(db, w, since).await?;

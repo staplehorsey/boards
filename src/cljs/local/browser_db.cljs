@@ -91,6 +91,33 @@
 (defn put-value [store key value]
   (-> (db) (.then #(transaction % [store] "readwrite" (fn [tx _] (.put (.objectStore tx store) value key))))))
 
+(defn- stored-parts
+  "A promise of the parts of upload `id` (stored as id.part-1, id.part-2 …)."
+  [id]
+  (letfn [(more [n parts]
+            (-> (get-value "assets" (str id ".part-" n))
+                (.then (fn [part] (if part (more (inc n) (conj parts part)) parts)))))]
+    (more 1 [])))
+
+(defn complete-upload
+  "Joins the parts of upload `id` into the asset `id` and drops them (once;
+  an asset already there is left alone). Rejects when no part was stored.
+  Original: browserDB.complete (src/browser-db.js)."
+  [id]
+  (-> (get-value "assets" id)
+      (.then (fn [existing]
+               (when-not existing
+                 (-> (stored-parts id)
+                     (.then (fn [parts]
+                              (when (empty? parts) (throw (js/Error. "Missing uploaded parts")))
+                              (-> (db)
+                                  (.then #(transaction % ["assets"] "readwrite"
+                                                       (fn [^js tx _]
+                                                         (let [store (.objectStore tx "assets")]
+                                                           (.put store (js/Blob. (to-array parts) #js {:type (.-type ^js (first parts))}) id)
+                                                           (dotimes [i (count parts)]
+                                                             (.delete store (str id ".part-" (inc i)))))))))))))))))
+
 (defn save-document
   "Stores `doc` unless a newer revision is already saved (another tab)."
   [^js doc]

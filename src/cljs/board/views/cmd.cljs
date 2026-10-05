@@ -21,7 +21,9 @@
             [board.selection.state]
             [board.simple-note.state]
             [board.state.access]
+            [app.api :as api]
             [board.template.state]
+            [template.state]
             [board.text.object.state]
             [board.toolbar.mode.state]
             [board.toolbar.views.shared]
@@ -350,8 +352,7 @@
 
 (defn- file-commands
   "Original: S7h's own, g6h and R7h.
-  TODO(port): searching the board (file-find), save as / insert template (the
-  template browser), moving and
+  TODO(port): searching the board (file-find), moving and
   copying (c6h), and the item's own commands (Z5h: rename, change icon,
   share, export, embed, print, info)."
   [{:keys [item-id] :as item} vk]
@@ -368,6 +369,9 @@
       {:id :board-version-history :title "Time machine" :category :file :icon :history-20
        :aliases ["version history"] :hidden? false
        :on-invoke-event [:board.history.state/enter-history-mode (:pane-id vk)]}
+      {:id :save-as-template :title "Save as template" :category :file :icon :template-20
+       :hidden? (or (not (api/server-mode?)) (<sub :template.state/is-template? item-id))
+       :on-invoke-event [:template.state/save-as-template item-id]}
       {:id :delete-item :title "Delete board" :icon :delete-outline-20 :category :file :disabled? (not can-delete?)
        :on-invoke-event [:items.state.ops/remove-item item]}])))
 

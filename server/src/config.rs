@@ -24,6 +24,8 @@ pub struct Config {
     /// `PLATFORM_ADMINS`: emails of the people who run this deployment
     /// (Platform edition): they see and manage every workspace.
     pub platform_admins: Vec<String>,
+    /// `ANTHROPIC_API_KEY` (and `ANTHROPIC_BASE_URL`): AI idea generation.
+    pub anthropic: Option<crate::ai::Anthropic>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +117,10 @@ impl Config {
             auth,
             smtp_url: var("SMTP_URL"),
             smtp_from: var("SMTP_FROM").unwrap_or_else(|| "Boards <boards@localhost>".into()),
+            anthropic: var("ANTHROPIC_API_KEY").map(|key| crate::ai::Anthropic {
+                api_key: crate::ai::Secret(key),
+                base_url: var("ANTHROPIC_BASE_URL").unwrap_or_else(|| "https://api.anthropic.com".into()),
+            }),
             platform_admins: var("PLATFORM_ADMINS")
                 .map(|v| v.split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).collect())
                 .unwrap_or_default(),

@@ -155,7 +155,7 @@
 
 (def ^:private payload-attr "data-boards-objects")
 
-(defn- object-text
+(defn object-text
   "The plain text of `object`'s blocks. Original: pGg."
   [object]
   (->> (vals (get-in object [:data :content]))
@@ -237,7 +237,7 @@
 
 (flow/reg-event ::paste-objects paste-objects)
 
-(defn- text-blocks
+(defn text-blocks
   "A block per line of `text`, read as markdown (marks, links, list and
   checklist items)."
   [text]

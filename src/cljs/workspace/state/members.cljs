@@ -11,9 +11,35 @@
   (let [lower #(some-> % str/lower-case)]
     {:user-id user-id :name (lower name) :first-name (lower first-name) :last-name (lower last-name) :email (lower email)}))
 
+(def ^:private word-separators #"[\s@.\-_+]+")
+
+(defn- doc-words [doc]
+  (mapcat #(when % (remove empty? (str/split % word-separators))) (map doc [:name :first-name :last-name :email])))
+
+(defn search
+  "The member search index's documents (the members' normalized names, built
+  when they load: hB with the :workspace-members domain) that match
+  `query`: each word of it starts a word of the member's name or email.
+  Those whose name starts with the query come first, then by name.
+  Original: the index hB builds and the search service queries."
+  [docs query]
+  (let [q (some-> query str/lower-case str/trim)
+        wanted (remove empty? (str/split (or q "") word-separators))]
+    (->> docs
+         (filter (fn [doc]
+                   (let [words (doc-words doc)]
+                     (every? (fn [w] (some #(str/starts-with? % w) words)) wanted))))
+         (sort-by (juxt #(if (and (seq q) (some-> (:name %) (str/starts-with? q))) 0 1) :name)))))
+
+(flow/reg-sub ::search-results
+              ;; The members of `workspace-id` matching `query`, as members.
+              (fn [db workspace-id query]
+                (let [members (get-in db [:members workspace-id :members])]
+                  (keep (fn [{:keys [user-id]}] (get members user-id))
+                        (search (get-in db [:members workspace-id :search]) query)))))
+
 (defn load-members-success [db workspace-id {:keys [body]}]
   (let [{guests true members false} (group-by (comp boolean :guest?) body)]
-    ;; TODO(port): the member search index (hB) built from normalized-names.
     (-> db
         (assoc-in [:members workspace-id :members] (into {} (map (juxt :user-id identity)) members))
         (assoc-in [:members workspace-id :guests] (into {} (map (juxt :user-id identity)) guests))

@@ -95,6 +95,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .await?
             .rows_affected();
             tracing::info!(admin = %user.user_id, workspace = %w, plan, "comped a plan");
+            crate::account_events::workspace_changed(st, w).await;
             changed(n)
         }
         "platform.uncomp" => {
@@ -104,6 +105,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .execute(db)
                 .await?
                 .rows_affected();
+            crate::account_events::workspace_changed(st, w).await;
             changed(n)
         }
         "platform.suspend" => {
@@ -121,6 +123,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             // Open clients drop back and find the workspace closed.
             st.hub.publish(w, crate::hub::Event::Closed);
             tracing::info!(admin = %user.user_id, workspace = %w, "suspended a workspace");
+            crate::account_events::workspace_changed(st, w).await;
             changed(n)
         }
         "platform.unsuspend" => {
@@ -131,6 +134,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .await?
                 .rows_affected();
             tracing::info!(admin = %user.user_id, workspace = %w, "unsuspended a workspace");
+            crate::account_events::workspace_changed(st, w).await;
             changed(n)
         }
         other => Err(ApiError::UnknownAction(other.to_string())),

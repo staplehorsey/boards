@@ -77,7 +77,8 @@
 (defn- board-in-pane
   "Original: b8h."
   [vk]
-  (r/with-let [;; TODO(port): :rebind-sub re-enters the modes when write access changes.
+  (r/with-let [;; :rebind-sub rebinds the modes' shortcuts when write access changes
+               ;; (app.keyboard.views/mode-bindings).
                modes (into {} (for [m [:kb-mode/board :kb-mode/mindmap :kb-mode/flowchart :kb-mode/note
                                        :kb-mode/simple-note :kb-mode/task]]
                                 [m {:viewport-key vk :rebind-sub [:items.state.access/can-write-content? (:file-id vk)]}]))

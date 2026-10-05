@@ -13,13 +13,18 @@
   - Presence: this client's pointer and selection on the open board go out
     throttled; others' land in board.multiplayer.state."
   (:require [app.api :as api]
+            [app.snackbar.state]
+            [app.transit]
             [board.multiplayer.state :as mp]
+            [board.object.state.upd :as upd]
             [board.state.sync :as board-sync]
+            [board.undo.track.state :as track]
             [items.state :as items]
             [items.state.tree :as items.tree]
             [items.sync.wire :as wire]
             [uni.core.vindex :as vindex]
-            [uni.flow :as flow]))
+            [uni.flow :as flow]
+            [workspace.state.get]))
 
 (defonce ^:private state
   (atom {:workspace-id nil
@@ -35,6 +40,8 @@
          :inflight []
          ;; item-id -> the stag our last acknowledged write of it got (at most)
          :acked {}
+         ;; ids of the items the server has
+         :on-server #{}
          :attempt 0}))
 
 (defonce ^:private flush-timer (atom nil))
@@ -46,7 +53,9 @@
 ;; What the server has
 
 (defn- remember! [items]
-  (swap! state update :known into (map (juxt :item-id identity)) items))
+  (swap! state (fn [s] (-> s
+                           (update :known into (map (juxt :item-id identity)) items)
+                           (update :on-server into (map :item-id) items)))))
 
 (defn- writable? [{:keys [item-type parent-id]}]
   (and parent-id (contains? wire/writable-types item-type)))
@@ -115,8 +124,22 @@
   (swap! state (fn [{:keys [inflight] :as s}]
                  (if-let [batch (first inflight)]
                    (cond-> (update s :inflight (comp vec rest))
-                     (number? stag) (update :acked into (map (fn [id] [id stag])) (keys batch)))
+                     (number? stag) (-> (update :acked into (map (fn [id] [id stag])) (keys batch))
+                                        (update :on-server into (keys batch))))
                    s))))
+
+(defn- reject-new-objects!
+  "The write in flight was refused for the plan's object limit: the objects
+  in it that the server never had are taken back."
+  []
+  (let [{:keys [inflight on-server]} @state
+        rejected (for [[id item] (first inflight)
+                       :when (and (= :object (:item-type item)) (not (:deleted item)) (not (contains? on-server id)))]
+                   id)]
+    (when (seq rejected)
+      (flow/dispatch ::reject-objects rejected)
+      (flow/dispatch :app.snackbar.state/show-error
+                     {:title "Free object limit reached" :description "Upgrade to create unlimited board objects."}))))
 
 (defn- requeue-inflight!
   "The socket closed with writes unacknowledged: they go out again (writes
@@ -196,6 +219,19 @@
 
 (flow/reg-event ::apply-remote-items apply-remote-items)
 
+(defn reject-objects
+  "Takes the objects `ids` back: they are marked deleted, without a step of
+  their own in the undo history."
+  [db ids]
+  (binding [track/*tracking?* false]
+    (reduce (fn [db id]
+              (if-let [object (items/get-item db id)]
+                (upd/update-object db (assoc object :deleted (app.transit/now)))
+                db))
+            db ids)))
+
+(flow/reg-event ::reject-objects reject-objects)
+
 ;; ---------------------------------------------------------------------------
 ;; The socket
 
@@ -225,7 +261,7 @@
   "All items of `workspace-id` (items.sync from 0), as client items;
   remembers them as what the server has."
   [workspace-id access]
-  (swap! state assoc :workspace-id workspace-id :access access :known {} :pending {} :inflight [] :acked {} :stag 0)
+  (swap! state assoc :workspace-id workspace-id :access access :known {} :pending {} :inflight [] :acked {} :on-server #{} :stag 0)
   (-> (fetch-sync workspace-id 0)
       (.then (fn [^js body]
                (note-stag! (aget body "stag"))
@@ -256,14 +292,31 @@
                   (when-not (= (aget msg "origin") (:connection @state))
                     (flow/dispatch ::apply-remote-items (aget msg "items"))))
       "resync" (sync-since!)
+      "account" (flow/dispatch (keyword "account.state.events" "account-event") (aget msg "event")
+                               (some-> (aget msg "workspace-id") uuid))
       "presence" (flow/dispatch ::mp/set-presence (uuid (aget msg "board-id")) (aget msg "connection")
                                 (uuid (aget msg "user-id"))
                                 (js->clj (aget msg "state") :keywordize-keys true))
       "left" (flow/dispatch ::mp/remove-connection (aget msg "connection"))
-      "written" (written! (aget msg "stag"))
+      "written" (do (written! (aget msg "stag"))
+                    (when-let [limits (aget msg "limits")]
+                      (flow/dispatch :workspace.state.get/set-limits (:workspace-id @state) (api/<-json-value limits))))
       "error" (do (js/console.warn "Sync error:" (aget msg "message"))
+                  (when (= "object-limit-reached" (aget msg "code")) (reject-new-objects!))
                   (written! nil))
       nil)))
+
+(defn set-access
+  "The user's access to the open workspace changed (:readwrite or :read):
+  its items take it, and writes held back for want of it go out."
+  [db access]
+  (swap! state assoc :access access)
+  (when (= :readwrite access) (js/setTimeout flush! 0))
+  (reduce (fn [db item]
+            (if (contains? container-types (:item-type item))
+              (items/upsert-item db (assoc item :access access))
+              db))
+          db (items/all-items db)))
 
 (declare connect!)
 

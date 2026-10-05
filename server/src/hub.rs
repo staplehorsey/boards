@@ -21,6 +21,8 @@ pub enum Event {
     Left { connection: Uuid },
     /// The workspace was closed (suspended): connections end.
     Closed,
+    /// Something about an account or workspace changed (see account_events).
+    Account { event: String, workspace_id: Option<Uuid> },
 }
 
 #[derive(Default)]

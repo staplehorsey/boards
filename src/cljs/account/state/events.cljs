@@ -1,7 +1,80 @@
 (ns account.state.events
-  "Original: gHe (main.js:249499)."
-  (:require [uni.flow :as flow]))
+  "Account events. Original: gHe (main.js:249499), which when logged in
+  watches the account's events from the server (watch-account-events).
+  Here the server's live socket (items.realtime.state) carries them, in
+  server mode: `user` (the user's profile or settings changed, in another
+  browser), `workspaces` (the user joined, left or changed role in a
+  workspace, or one was renamed or changed plan), `members` (a workspace's
+  members or roles changed) and `workspace` (its name, plan or status
+  changed; docs/SERVER.md). The account is read again, and the page follows:
+  the settings, the plan and its limits, the user's role in the open
+  workspace (which decides whether its boards can be edited), and the
+  members. The local app has no server and nothing to hear."
+  (:require [account.state.user :as user]
+            [app.api :as api]
+            [app.server :as server]
+            [items.realtime.state :as realtime]
+            [uni.flow :as flow]
+            [workspace.settings.state :as settings]
+            [workspace.state.members :as members]))
 
-;; TODO(port): when logged in the original then watches account events from
-;; the server (watch-account-events); the local app has no server.
 (flow/reg-event ::init (fn [db] db))
+
+(defn- fetch-user! []
+  (-> (api/call! "account.get-user" {})
+      (.then #(flow/dispatch ::user-loaded %))
+      (.catch (fn [e] (js/console.warn "Reading the account failed" (clj->js e))))))
+
+(defn- keep-local-parts
+  "`workspace` as the server lists it, with what this page worked out for it
+  when it opened it (the ids of its My boards and trash)."
+  [old-workspaces workspace]
+  (let [old (some #(when (= (:workspace-id workspace) (:workspace-id %)) %) old-workspaces)]
+    (merge workspace (select-keys old [:private-section-id :trash-id]))))
+
+(defn user-loaded
+  "The account as the server has it now (an `account.get-user` answer). The
+  settings are taken unless this page has changes of its own on their way;
+  an open workspace that is gone, suspended or the user left is closed."
+  [db body]
+  (let [fresh (server/client-user body)
+        old (:user db)
+        active-id (:active-workspace-id db)
+        workspaces (mapv #(keep-local-parts (:workspaces old) %) (:workspaces fresh))
+        active-old (some #(when (= active-id (:workspace-id %)) %) (:workspaces old))
+        active (some #(when (= active-id (:workspace-id %)) %) workspaces)
+        db (assoc db :user (assoc fresh
+                                  :workspaces workspaces
+                                  :data (if (zero? @user/pending-writes) (:data fresh) (:data old))))]
+    (cond
+      ;; Gone (the user was removed, or it was deleted) or suspended: open another.
+      (or (nil? active) (:suspended active))
+      (do (let [other (some #(when-not (:suspended %) %) workspaces)]
+            (if other
+              (server/switch-workspace! (:workspace-id other))
+              (js/location.reload)))
+          db)
+
+      ;; A new role: what the user can edit in the open workspace changes.
+      (not= (boolean (:editor active-old)) (boolean (:editor active)))
+      (realtime/set-access db (if (:editor active) :readwrite :read))
+
+      :else db)))
+
+(flow/reg-event ::user-loaded user-loaded)
+
+(defn handle-event
+  "An account event (`event` a string) from the server. Original: the
+  handler watch-account-events installs."
+  [db event workspace-id]
+  (fetch-user!)
+  (when (and (= "members" event) (= workspace-id (:active-workspace-id db)))
+    (flow/dispatch ::members-changed workspace-id))
+  db)
+
+(flow/reg-event ::account-event handle-event)
+
+(flow/reg-event ::members-changed
+                (fn [db workspace-id]
+                  (when (flow/sub db ::settings/open?) (settings/load-members!))
+                  (members/load-members db workspace-id)))

@@ -13,6 +13,7 @@
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.color :as color]
             [app.context-menu.views :as context-menu]
+            [board.ai.state]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.flowchart.tools.state]
             [board.mindmap.state]
@@ -856,15 +857,21 @@
    [:g {:transform "translate(19 9)"} [:path {:d sparkle-path :class "us-47517336"}]]
    [:g {:transform "translate(12 16)"} [:path {:d sparkle-path}]]])
 
-;; TODO(port): generating ideas with AI (a0g); the local build has no AI
-;; credits, so the button shows disabled as in the original without them.
+;; Generating ideas with AI (a0g): on when the server has an Anthropic key
+;; (board.ai.state); else the button shows disabled as in the original
+;; without AI credits.
 (defn- generate-ideas-button
   "Original: c0g."
-  [_ids]
-  [:div {:class "us-4bff2973"}
-   [button {:tooltip "You’ve used all of your AI credits." :force-tooltip? true :disabled? true :raw-contents? true
-            :class (cx (css :overflow :hidden) (css :color (v :fg-base-elevated)))}
-    [sparkles]]])
+  [id vk]
+  (let [available? (<sub :board.ai.state/available?)
+        busy? (<sub :board.ai.state/generating?)]
+    [:div {:class "us-4bff2973"}
+     [button (merge {:raw-contents? true :class (cx (css :overflow :hidden) (css :color (v :fg-base-elevated)))}
+                    (if available?
+                      {:tooltip (if busy? "Generating ideas…" "Generate ideas") :disabled? busy? :data-wc :generate-ideas
+                       :on-click #(flow/dispatch :board.ai.state/generate-ideas vk id)}
+                      {:tooltip "You’ve used all of your AI credits." :force-tooltip? true :disabled? true}))
+      [sparkles]]]))
 
 ;; ---------------------------------------------------------------------------
 ;; Icons
@@ -1179,7 +1186,7 @@
       :default-search (<sub :board.mindmap.state.contextbar/default-icon-search-text (first ids))]
      ;; Only nodes with children collapse.
      (when (seq with-children) [:<> [divider] [collapse-button vk (<sub ::objects with-children vk)]])
-     (when id [:<> [wide-divider] [generate-ideas-button ids]])
+     (when id [:<> [wide-divider] [generate-ideas-button id vk]])
      [more-buttons ids vk]]))
 
 ;; ---------------------------------------------------------------------------

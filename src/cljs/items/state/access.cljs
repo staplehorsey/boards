@@ -6,8 +6,11 @@
 
 (defn readwrite? [item] (= :readwrite (:access item)))
 
-;; TODO(port): the original also considers sandbox edits, mobile write
-;; permission and private teams (DG, main.js:206818).
+;; The original (DG, main.js:206818) also lets sandbox edits through, allows
+;; writing on mobile (allow-mobile-write?, never) and refuses items in a
+;; private team without that feature. This server has no sandboxes, and its
+;; teams are groups to share with (they have no sections and no private flag),
+;; so none of those apply.
 (flow/reg-sub ::can-write-content?
               (fn [{:keys [item mini?]}]
                 (boolean (and (readwrite? item) (not mini?) (not (get-in item [:data :removed])))))

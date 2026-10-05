@@ -1,8 +1,8 @@
 (ns app.server
   "Booting against the Boards server (server mode, see app.api): who is
-  logged in, their workspaces, which one is active, and its items. Also keeps
-  the per-user client state the local library would persist (preferences,
-  the selected board) in this browser."
+  logged in, their workspaces, which one is active, and its items. The
+  user's settings and preferences live on the server
+  (account.update-user-data); the selected board is kept in this browser."
   (:require [app.api :as api]
             [app.transit :as transit]
             [board.multiplayer.state]
@@ -17,7 +17,10 @@
 (defn- storage-get [k] (try (js/localStorage.getItem k) (catch :default _ nil)))
 (defn- storage-set! [k v] (try (js/localStorage.setItem k v) (catch :default _ nil)))
 
-(defn- prefs-key [user-id] (str "boards.server.preferences." user-id))
+(defn- prefs-key
+  "Where this browser kept the user's settings before the server did."
+  [user-id]
+  (str "boards.server.preferences." user-id))
 (defn- selected-key [workspace-id] (str "boards.server.selected." workspace-id))
 
 (defn client-workspace
@@ -29,11 +32,22 @@
          :admin (contains? #{"admin" "owner"} role)
          :guest false
          :added (js/Date. index)
-         :plan-features library/plan-features
+         :plan-features (merge library/plan-features (:plan-features ws))
          :data {}))
 
-(defn client-user [{:keys [workspaces] :as user}]
-  (assoc user :workspaces (vec (map-indexed client-workspace workspaces))))
+(defn- parse-settings
+  "The user's settings, from the transit text the server keeps them as."
+  [data]
+  (let [settings (when (string? data) (try (transit/read data) (catch :default _ nil)))]
+    (if (map? settings) settings {})))
+
+(defn client-user
+  "A server user ({:user-id :name :email :data :workspaces …}) as the client
+  keeps it: its settings as a map, its workspaces as client-workspace makes them."
+  [{:keys [workspaces data] :as user}]
+  (assoc user
+         :data (parse-settings data)
+         :workspaces (vec (map-indexed client-workspace workspaces))))
 
 (defn- url-workspace-id
   "?workspace=<id> picks the workspace (after an invite or a switch); it is
@@ -74,6 +88,19 @@
     (-> (api/call! "workspace.create" {:name (str (or (not-empty (:name user)) "My") "'s workspace")})
         (.then #(api/call! "account.get-user" {})))))
 
+(defn- settings-of
+  "The user's settings: the server's, else (the first time a browser meets
+  the server's copy) those this browser kept, which are then sent up."
+  [{:keys [user-id data]}]
+  (if (seq data)
+    data
+    (let [legacy (some-> (storage-get (prefs-key user-id)) transit/read)]
+      (when (seq legacy)
+        (-> (api/call! "account.update-user-data" {:data (transit/write legacy)})
+            (.then #(try (js/localStorage.removeItem (prefs-key user-id)) (catch :default _ nil)))
+            (.catch (constantly nil))))
+      legacy)))
+
 (defn load!
   "Resolves with what app.boot/boot-server needs, or rejects (a 401 has
   already gone to the login page)."
@@ -99,17 +126,14 @@
                                 {:user user
                                  :workspace-id workspace-id
                                  :items items
-                                 :preferences (some-> (storage-get (prefs-key (:user-id user))) transit/read)
+                                 :preferences (settings-of user)
                                  :selected-id (some-> (storage-get (selected-key workspace-id)) uuid)})))))))))
 
 (defn watch-client-state!
-  "Keeps the user's preferences and the selected board in this browser."
+  "Keeps the selected board in this browser."
   []
   (add-watch flow/app-db ::client-state
              (fn [_ _ old new]
-               (when-not (identical? (get-in old [:user :data]) (get-in new [:user :data]))
-                 (storage-set! (prefs-key (get-in new [:user :user-id]))
-                               (transit/write (get-in new [:user :data]))))
                (let [selected (:items.state.select/selected-item-id new)]
                  (when (and selected (not= selected (:items.state.select/selected-item-id old)))
                    (storage-set! (selected-key (:active-workspace-id new)) (str selected)))))))
@@ -140,7 +164,18 @@
                                       :type (some-> (get-in o [:data :object-type]) name)
                                       :text (apply str (texts (get-in o [:data :content])))
                                       :deleted (boolean (:deleted o))
-                                      :rendered (some? (get-in o [:data :gfx]))}))))
+                                      :rendered (some? (get-in o [:data :gfx]))
+                                      :attachment (some-> (get-in o [:data :attachment]) (update :state name) (update :attachment-id str) clj->js)
+                                      :rect (clj->js (get-in o [:data :rect]))}))))
+             :settings (fn [] (clj->js (get-in @flow/app-db [:user :data :settings])))
+             :account (fn []
+                        (let [db @flow/app-db
+                              ws (some #(when (= (:active-workspace-id db) (:workspace-id %)) %)
+                                       (get-in db [:user :workspaces]))]
+                          (clj->js {:editor (boolean (:editor ws)) :role (:role ws) :name (:name ws)
+                                    :workspaces (count (get-in db [:user :workspaces]))
+                                    :members (count (get-in db [:members (:active-workspace-id db) :members]))
+                                    :access (some-> (items/get-item db (:private-section-id ws)) :access name)})))
              :tree (fn []
                      (clj->js (for [item (items/all-items @flow/app-db)
                                     :when (#{:folder :file :section} (:item-type item))]

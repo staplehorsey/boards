@@ -2,6 +2,6 @@
   "Refreshing a board imported from another service. Original: kqh (main.js:496613)."
   (:require [uni.flow :as flow]))
 
-;; TODO(port): imports (the local app has no import service, so there is
-;; nothing to refresh).
+;; Nothing to refresh: boards imported from another service (the original's
+;; import service) don't exist here; our imports (.boards files) are copies.
 (flow/reg-event ::attempt-refresh (fn [db _opts] db))

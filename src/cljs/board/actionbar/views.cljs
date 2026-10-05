@@ -38,8 +38,12 @@
 (defn- notices
   "Stacked notices above the bar. Original: Fme."
   [_pane {:keys [class style]}]
-  ;; TODO(port): Lke (open in desktop app), Dme (session expiry), ude (app
-  ;; update), EXd, lme (intro video). None applies to the local app yet.
+  ;; Notices of the original's hosted app that have no counterpart here:
+  ;; Lke (open in the desktop app: the Electron app in desktop/ loads its own
+  ;; boards:// scheme and registers no link a browser could open), Dme (session
+  ;; expiry: our server's session cookie is renewed on use and sends no expiry
+  ;; signal), ude (app update: desktop/ updates through electron-builder, not
+  ;; through the page), EXd and lme (the intro video is the original's).
   [:div {:class (cx (css :display :flex :flex-direction :column-reverse :align-items :flex-end :position :absolute
                          :gap "20px" :right "20px" :bottom "76px" :z-index 401)
                     class)
@@ -305,7 +309,8 @@
     [:f> action-bar {:viewport-key vk}
      [:<>
       (when-not narrow? [zoom-to-content vk])
-      ;; TODO(port): wVf (template guidance tips) when objects are in view.
+      ;; wVf (template guidance tips) belongs to the templates service's
+      ;; gallery; the user's own templates have no tips.
       (when-not narrower? [undo-redo vk])]
      (when (and (not mini?) (<sub :items.state.access/can-write-content? file-id))
        ;; TODO(port): the original also requires :file.state.access/can-access-history?.

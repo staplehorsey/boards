@@ -217,6 +217,7 @@ pub async fn invite(State(st): State<AppState>, Path(token): Path<String>, user:
     match user {
         Some(u) => {
             let workspace = workspaces::accept_invitation(&st.db, &token, u.user_id).await?;
+            crate::account_events::members_changed(&st.hub, workspace, &[u.user_id]);
             Ok(redirect(&format!("/?workspace={workspace}")))
         }
         // Built-in accounts: the sign-in page shows the invitation with a
