@@ -69,10 +69,19 @@
   (let [previous (active-pri-tool db)]
     (-> db (will-set-tool nil) (dissoc :active-pri-tool) unselect-sec-tool (on-tool-unset previous))))
 
-;; TODO(port): the per-tool unselect handling (eNm) before unsetting.
+(defmulti on-tool-unselect
+  "Run (for its side effects; the result is dropped, as in the original)
+  when the user unselects tool `tool`, e.g. to report an abandoned submenu.
+  Original: eNm."
+  (fn [_db tool _opts] (:type tool)))
+(defmethod on-tool-unselect :default [_ _ _] nil)
+
 (defn unselect-tool
+  "Original: WR."
   ([db] (unselect-tool db {}))
-  ([db _opts] (unset-pri-tool db)))
+  ([db opts]
+   (on-tool-unselect db (active-pri-tool db) opts)
+   (unset-pri-tool db)))
 
 (flow/reg-event ::select-pri-tool select-pri-tool)
 (flow/reg-event ::unset-pri-tool unset-pri-tool)

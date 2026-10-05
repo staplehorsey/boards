@@ -42,6 +42,7 @@
             [common.elevated :refer [elevated]]
             [common.fancy-input :refer [fancy-input]]
             [common.icon :refer [icon]]
+            [icon.views :as icon-views]
             [common.resize :as resize]
             [common.tooltip :refer [tooltip]]
             [geom.paper :as paper]
@@ -903,6 +904,54 @@
     (finally (leave-mode-later! modes))))
 
 (defmethod toolbar-content* [:tool :add-menu] [vk _ _] [add-menu vk])
+
+;; ---------------------------------------------------------------------------
+;; The icon tool
+
+;; The icon picker's look in the toolbar. Original: Oki.
+(def ^:private icon-picker-appearance
+  {:icon-vert-spacing 2
+   :group-label-class (cx (css :text-transform :uppercase :letter-spacing ".96px" :font-family "Dinsical,system-ui,sans-serif"
+                               :font-size "12px" :font-weight 700 :line-height 1 "us-4d59aafc")
+                          (css :letter-spacing "1px"))
+   :icon-size 28
+   :icon-horiz-spacing 2
+   :set-class (css :padding-block "6px" :padding-inline "4px" :height "32px" :border-radius "4px" :border-color "#0000"
+                   :border-width "2px" :border-style :solid)
+   :icon-deco? true
+   :selected-set-x-class (css :left "2px" :top "2px")
+   :cols 5
+   :focused-set-class (css :border-color (v :border-focus-elevated) :border-width "2px" :border-style :solid)
+   :search-field-class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400
+                                :line-height 1 "us-65b66b62")
+                           (css :padding-block "8px" :padding-inline "12px" :height "44px" :line-height "19px"))
+   :sets-class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400 :line-height 1
+                        "us-65b66b62")
+                   (css :padding "8px" :gap "2px"))
+   :icon-grid-vert-padding 6
+   :set-wrapper-class (css :padding 0 :margin 0)
+   :icon-padding 4
+   :focused-icon-class (css :box-shadow "inset 0 0 0 2px var(--border-focus-elevated)")
+   :selected-set-class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400
+                                :line-height 1 "us-65b66b62")
+                           (css :background-color (v :bg-accent-purple) :height "28px" :display :flex :align-items :center
+                                :padding-inline "8px" :margin-top "4px" :margin-inline "4px"))
+   :focused-icon-color "currentColor"
+   :icon-grid-horiz-padding 6})
+
+(defn- icon-tool-picker
+  "Original: Pki.
+  TODO(port): picking an icon (:board.icon.state/select-icon) from the grid."
+  [{:keys [appearance instance-id]}]
+  [:<>
+   [unselect-tool-row {}]
+   [icon-views/picker {:instance-id instance-id
+                       :appearance (merge icon-picker-appearance appearance)
+                       :on-cancel #(flow/dispatch :board.tool.state/unselect-tool %)}]])
+
+;; Original: the [:tool :icon] toolbar-content* (main.js:507030).
+(defmethod toolbar-content* [:tool :icon] [_ _ _]
+  [icon-tool-picker {:show-deco? true :instance-id :icon-picker/board-toolbar}])
 
 ;; Original: the [:tool :frame] toolbar-content* (main.js:506974). (The
 ;; section tool, a frame tool too, comes with its frame chosen.)
