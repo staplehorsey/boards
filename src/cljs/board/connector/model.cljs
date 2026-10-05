@@ -318,16 +318,18 @@
   The line is also cut around the labels of the other connectors at its two
   objects (K$c, see `sibling-label-rects`)."
   [connector ^js path theme]
-  (when (render/has-text? connector)
+  (when (or (render/has-text? connector) (get-in connector [:data :label-placeholder?]))
     (let [{ax :x ay :y} (get-in connector [:data :text-anchor])
+          text? (render/has-text? connector)
           color (get-in connector [:data :style :color] :silver)
           ;; A text color of its own, picked in the label's context bar. Original: vL.
           text-color (get-in connector [:data :style :text-color] :default)
           [text-token text-key] (if (= :default text-color) [:text color] [:text-col text-color])
-          laid (render/lay-out connector label-font-size nil)
+          laid (when text? (render/lay-out connector label-font-size nil))
           lines (mapcat :lines laid)
-          w (layout/text-width lines)
-          h (* (layout/line-height label-font-size) (count lines))
+          ;; An empty label being edited keeps room for its "Add text" hint.
+          w (if text? (layout/text-width lines) (layout/measure "Add text" label-font-size))
+          h (* (layout/line-height label-font-size) (if text? (count lines) 1))
           r {:x (- ax (/ w 2)) :y (- ay (/ h 2)) :width w :height h}
           {:keys [left top right bottom]} label-padding
           split (without-rect path {:x (- (:x r) left) :y (- (:y r) top)
@@ -343,9 +345,10 @@
                      [r split])]
       {:text-rect r
        :path path
-       :content (render/text-gfx laid (:y r) label-font-size
-                                 (fn [line] (+ (:x r) (/ (- w (:width line)) 2)))
-                                 [(token/token-str text-token text-key) (token/token->csscol text-token text-key theme :light)])})))
+       :content (when text?
+                  (render/text-gfx laid (:y r) label-font-size
+                                   (fn [line] (+ (:x r) (/ (- w (:width line)) 2)))
+                                   [(token/token-str text-token text-key) (token/token->csscol text-token text-key theme :light)]))})))
 
 ;; ---------------------------------------------------------------------------
 ;; Trimming at the attached objects. Original: SAd and its helpers.
