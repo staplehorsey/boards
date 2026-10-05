@@ -3,10 +3,14 @@
   fyi, eyi, cyi, byi, Uxi, Txi (main.js:359038-359220) and the banner
   offset (tqi, uqi; 355037)."
   (:require [app.pane.views :as pane-views]
+            [board.contextbar.views.controls :as controls]
+            [common.button :as button]
+            [common.elevated :as elevated]
             [common.icon :refer [icon]]
             [common.shortcut :as shortcut]
             [common.tooltip :refer [tooltip]]
             [folder.multiselect.state :as multiselect]
+            [items.trash.state.multiselect]
             [reagent.core :as r]
             [red.react :as react]
             [uni.core :refer [css cx]]
@@ -77,6 +81,49 @@
    ;; (items.views.copy-move), not ported yet.
    [delete-button parent-id pane-id]])
 
+(defn- confirm-popover
+  "Original: UAi (with Yoi)."
+  [open? on-confirm]
+  [controls/popover {:class (css :top "65px" :left "50%" :transform "translate(-50%)" "us-e8150d53") :visible? @open?
+                     :size :medium}
+   [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400 :line-height 1
+                          "us-65b66b62")
+                     (css :text-align :center :padding-top "5px" :padding-inline "10px" :padding-bottom "10px"
+                          :white-space :nowrap))}
+    "This action cannot be undone."]
+   [elevated/elevated {}
+    [button/styled-button {:variant :primary :tint :red :size :s
+                           :class (css :display :block :margin-top "5px" :margin-inline "10px" :margin-bottom "10px"
+                                       :width "calc(100% - 20px)")
+                           :on-click on-confirm}
+     "Yes, Delete"]]])
+
+(defn- trash-delete-button
+  "Original: WAi."
+  [pane-id]
+  (r/with-let [open? (r/atom false)]
+    [:div {:class (css :position :relative)}
+     [banner-button {:icon-name :delete-outline-20 :last? true :title "Delete Permanently"
+                     :on-click #(controls/toggle-on-click % open?)}]
+     [confirm-popover open? #(flow/dispatch :items.trash.state.multiselect/perm-delete-selected-items pane-id)]]))
+
+(defn- trash-actions
+  "Original: YAi (XAi, TAi, WAi)."
+  [pane-id]
+  (let [all? (<sub :items.trash.state.multiselect/all-items-selected? pane-id)]
+    [:<>
+     [banner-button {:icon-name (if all? :unselect-20 :check-square-outline-20)
+                     :first? true
+                     :title [:span {:class (css :display :inline-block :width "83px" :text-align :center)}
+                             (if all? "Unselect all" "Select all")]
+                     :on-click (fn []
+                                 (if all?
+                                   (flow/dispatch ::multiselect/clear-selection pane-id)
+                                   (flow/dispatch :items.trash.state.multiselect/select-all pane-id)))}]
+     [banner-button {:icon-name :restore-20 :title "Restore"
+                     :on-click #(flow/dispatch :items.trash.state.multiselect/restore-selected-items pane-id)}]
+     [trash-delete-button pane-id]]))
+
 (defn- banner*
   "Original: eyi."
   [{:keys [item]}]
@@ -89,9 +136,10 @@
        [:menu {:class (css :flex-basis 0 :flex-grow 0 :display :flex :justify-content :center :border-radius "4px"
                            :background-color "oklch(33% .029558 248)" :box-shadow "0 2px 8px #00000040"
                            :pointer-events :auto)}
-        ;; The original picks the actions by root view (multiselect-actions*);
-        ;; the Trash view's own actions aren't ported.
-        [actions (:item-id item) pane-id]]])))
+        ;; Original: multiselect-actions* (dyi), by view.
+        (if (= :trash (:item-type item))
+          [trash-actions pane-id]
+          [actions (:item-id item) pane-id])]])))
 
 (defn banner
   "Original: fyi."

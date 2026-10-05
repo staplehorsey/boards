@@ -76,3 +76,43 @@
      db)))
 
 (flow/reg-event ::remove-item remove-item)
+
+(defmulti did-restore-child-item
+  "After an item is restored into `parent`, by item type. Original:
+  did-restore-child-item (xsc)."
+  (fn [_db _parent item] (:item-type item)))
+(defmethod did-restore-child-item :default [db _ _] db)
+
+(defn restore-item
+  "Takes item `item-id` out of the Trash, and the removed folders above it.
+  Original: ysc."
+  [db item-id]
+  (loop [db db item (items/get-item db item-id) seen #{item-id}]
+    (let [parent (items/get-item db (:parent-id item))
+          db (if (items/removed? item)
+               (let [restored (with-removed item false nil)]
+                 (did-restore-child-item (upsert-item db restored) parent restored))
+               db)]
+      (if (and parent (#{:folder :file} (:item-type parent)) (not (seen (:item-id parent))))
+        (recur db parent (conj seen (:item-id parent)))
+        db))))
+
+(flow/reg-event ::restore-item restore-item)
+
+(defn restore-items
+  "Original: zsc."
+  [db item-ids]
+  (reduce restore-item db item-ids))
+
+(flow/reg-event ::restore-items restore-items)
+
+(defn delete-permanently
+  "Deletes a removed item for good. Original: Esc."
+  [db item]
+  (if (and (items/removed? item) (not (items/deleted? item)))
+    (let [item (assoc item :deleted true)]
+      (-> (upsert-item db item)
+          (hooks/apply-hooks ::cleanup-deleted-item-hook (:item-id item))))
+    db))
+
+(flow/reg-event ::delete-permanently delete-permanently)

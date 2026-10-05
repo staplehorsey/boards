@@ -182,11 +182,12 @@
 
 (defn popover
   "A small elevated menu box. Original: $W.AQ (size :small)."
-  [{:keys [visible? arrow-pos class style id ref on-click] :or {visible? true}} & children]
+  [{:keys [visible? arrow-pos class style id ref on-click size] :or {visible? true}} & children]
   (into [:div {:id id
                :ref ref
                :on-click on-click
-               :class (cx "us-b714648c us-3a729614 us-ff34a5d8" class "us-c54f19f1" (when-not visible? "us-6f043981"))
+               :class (cx "us-b714648c" (if (= :medium size) "us-cb9d2777 us-795f0aa8" "us-3a729614 us-ff34a5d8")
+                          class "us-c54f19f1" (when-not visible? "us-6f043981"))
                :style (merge {"--shortcut-bg-color" "var(--us-bg-shortcut-elevated-d8f0b109)"
                               "--shortcut-color" "var(--us-fg-base-elevated-88b39708)"}
                              style)}]

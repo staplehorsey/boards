@@ -152,14 +152,14 @@
 ;; ---------------------------------------------------------------------------
 ;; Cells
 
-(def ^:private date-class
+(def date-class
   "Original: Ddj."
   (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400 :line-height 1.4 "us-70ae1703"
        :color (v :fg-subtle) :line-height "22px" :white-space :nowrap))
 
 (def ^:private date-format (delay (goog.i18n.DateTimeFormat. "MMM dd, yyyy")))
 
-(defn- format-date
+(defn format-date
   "Original: $W.nm with Edj (\"MMM dd, yyyy\", in UTC)."
   [t]
   (.format @date-format (js/Date. (.valueOf t)) (goog.i18n.TimeZone/createTimeZone 0)))
@@ -219,7 +219,7 @@
                            (css :display :flex :align-items :center :justify-content :center))}
          [icon {:icon :check-2-12 :class (cx (css :color (v :fg-on-color)) (when-not selected? (css :opacity 0)))}]]]])))
 
-(defn- title-cell
+(defn title-cell
   "Original: Gij."
   [{:keys [item class style]}]
   [masked-text {:mask-right 10 :mask-left 6
@@ -233,7 +233,7 @@
    [meta/item-icon item {:size 16 :class (cx (css :display :inline) [(css "& svg" {:display :inline})] (css :margin-right "5px"))}]
    [:span (if (<sub ::items/item (:item-id item)) (model/item-label item) "Loading")]])
 
-(defn- name-cell
+(defn name-cell
   "Original: Kij (Jij around Gij)."
   [{:keys [item multiselectable? selected? sibling-ids] :as props}]
   [:div {:class (css :display :flex :align-items :center)}
@@ -360,7 +360,7 @@
                         :active? active?}
                        action-props)])]))
 
-(defn- heading
+(defn heading
   "A column heading with its label. Original: r7."
   [label]
   (fn [props] [sort-button props label]))
@@ -486,7 +486,7 @@
      (for [m display-modes]
        ^{:key (:value m)} [display-mode-button m])]))
 
-(defn- items-header
+(defn items-header
   "Original: Qbi."
   [{:keys [show-display-mode?] :as props}]
   [header (update props :container-style #(merge {:margin-bottom 20} %))
@@ -660,15 +660,15 @@
         [cell* {:item item :breakpoint breakpoint :multiselectable? multiselectable? :selected? selected?
                 :sibling-ids sibling-ids :multiselect-mode? multiselect?}]])]))
 
-(def ^:private row-class
+(def row-class
   "Original: $jj."
   (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400 :line-height 1.4 "us-70ae1703"
        :color (v :fg-subtler) :line-height "22px" :padding-inline "24px" :padding-bottom "6px"))
 
-(defn- list-row
+(defn list-row
   "Original: Lpi (around bci, the drag wrapper)."
-  [{:keys [item allow-multiselect?] :as props}]
-  [nav-items/dnd-item {:item item :draggable? (and allow-multiselect? (movable? item)) :class row-class}
+  [{:keys [item allow-multiselect? no-dnd?] :as props}]
+  [nav-items/dnd-item {:item item :draggable? (and (not no-dnd?) allow-multiselect? (movable? item)) :class row-class}
    [:f> row (assoc props :multiselectable? allow-multiselect?)]])
 
 (defn- list-view

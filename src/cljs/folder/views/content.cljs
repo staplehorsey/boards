@@ -13,6 +13,7 @@
             [items.explorer.state :as explorer]
             [items.state :as items]
             [items.state.access]
+            [items.trash.views]
             [items.views.content :as content]
             [navbar.views.items :as nav-items]
             [reagent.core :as r]
