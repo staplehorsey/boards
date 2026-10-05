@@ -217,7 +217,10 @@ pub async fn call(
         a if crate::sso::handles(a) => crate::sso::call(&st, &user, a, &p).await?,
         a if crate::accounts::handles(a) => crate::accounts::call(&st, &user, a, &p).await?,
 
-        "assets.presign" | "imager.presign-object-request" => crate::assets::presign(&st, &user, &p).await?,
+        "assets.presign" | "imager.presign-object-request" | "bucket.presign" => crate::assets::presign(&st, &user, &p).await?,
+        "attachment.initiate-upload" => crate::assets::initiate(&st, &user, &p).await?,
+        "attachment.complete-upload" => crate::assets::complete(&st, &user, &p).await?,
+        "attachment.download" => crate::assets::download_url(&st, &user, &p).await?,
 
         // ---- teams and domains
         a if a.starts_with("team.") => teams::call(&st, &user, a, &p).await?,
