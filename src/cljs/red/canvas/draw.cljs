@@ -218,14 +218,23 @@
 
 (defonce ^:private images (atom {}))
 
+(defonce ^{:doc "Optional (fn [url]) returning a promise of the URL to load an image from
+  instead of `url` (e.g. a blob: URL for an upload kept on the device), or
+  nil to load `url` itself. Set by the host (local.portability)."}
+  image-source
+  (atom nil))
+
 (defn- load-image [url]
-  (js/Promise.
-   (fn [resolve reject]
-     (let [img (js/Image.)]
-       (set! (.-crossOrigin img) "anonymous")
-       (set! (.-onload img) #(do (swap! images assoc url img) (resolve img)))
-       (set! (.-onerror img) #(do (swap! images assoc url :error) (reject %)))
-       (set! (.-src img) url)))))
+  (-> (or (when-let [source @image-source] (source url)) (js/Promise.resolve url))
+      (.then (fn [src]
+               (js/Promise.
+                (fn [resolve reject]
+                  (let [img (js/Image.)]
+                    (set! (.-crossOrigin img) "anonymous")
+                    (set! (.-onload img) #(do (swap! images assoc url img) (resolve img)))
+                    (set! (.-onerror img) #(do (swap! images assoc url :error) (reject %)))
+                    (set! (.-src img) src))))))
+      (.catch (fn [error] (swap! images assoc url :error) (throw error)))))
 
 (defn- loaded-image [on-load url]
   (when url

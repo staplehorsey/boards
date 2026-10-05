@@ -20,6 +20,7 @@
             [local.browser-db :as browser-db]
             [local.library :as library]
             [reagent.core :as r]
+            [red.canvas.draw]
             [red.router]
             [uni.flow :as flow]))
 
@@ -28,7 +29,7 @@
   ^js []
   (.-boardsDesktop js/window))
 
-(defn- notify!
+(defn notify!
   "Tells the person about a problem with an export or import."
   [message]
   (if-let [b (bridge)]
@@ -240,9 +241,32 @@
      (do (reset! chosen-parent parent-id)
          (.click input)))))
 
+(def ^:private asset-prefix "/local/assets/")
+
+(defonce ^:private asset-urls (atom {}))
+
+(defn- stored-asset-url
+  "A promise of a blob: URL for the upload at `url` (/local/assets/<id>), read
+  from the library's storage, for the canvas to draw; nil for other URLs."
+  [url]
+  (when (and (string? url) (str/starts-with? url asset-prefix))
+    (or (get @asset-urls url)
+        (let [p (-> (browser-db/get-value "assets" (subs url (count asset-prefix)))
+                    (.then (fn [blob]
+                             (if blob
+                               (js/URL.createObjectURL blob)
+                               (do (swap! asset-urls dissoc url)
+                                   (throw (js/Error. (str "No stored upload " url))))))))]
+          (swap! asset-urls assoc url p)
+          p))))
+
 (defn install!
-  "Adds the hidden file input used to choose a file to import, and follows\n  the library's save status."
+  "Adds the hidden file input used to choose a file to import, follows the
+  library's save status, and lets the canvas draw stored uploads (imported
+  images) straight from the library's storage, in the browser and in the
+  desktop app alike."
   []
+  (reset! red.canvas.draw/image-source stored-asset-url)
   (reset! save-status (saved-label :ok))
   (watch-save-status!)
   (when-not (.-isConnected input) (.append js/document.body input)))
