@@ -130,10 +130,11 @@
 
 (defn- layers
   "Original: aeh.
-  TODO(port): connector overlays (ech), movement
-  overlays (WOf), videos (Ydh),
-  image cropping (Hbh), the debug overlay (Iah), deleted attachments (p$g)
-  and the eraser (Vah)."
+  The movement overlays (WOf) are sprites, see board.canvas.facets.movement.
+  TODO(port): connector overlays (ech: other people's moving, selected and
+  edited objects, which need presence from a server), videos (Ydh), image
+  cropping (Hbh), the debug overlay (Iah), deleted attachments (p$g) and the
+  eraser (Vah)."
   [vk]
   (let [history? (<sub :board.history.state/history-mode? (:pane-id vk))]
     [:<>
