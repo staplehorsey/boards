@@ -22,6 +22,7 @@
             [editor.selection.dom :as selection-dom]
             [editor.spelling.state]
             [editor.core.views.input :as input]
+            [editor.link.search :as search]
             [editor.core.state.indent]
             [editor.core.state.clipboard]
             [editor.core.state.undo]
@@ -626,11 +627,18 @@
 
 (defn- link-menu
   "The link menu under the selection: a URL to link it to. Original: the
-  insert-link plugin's menu (editor.link.plugin.insert-link).
-  TODO(port): searching files and boards to link to (the results list
-  only shows it loading)."
-  [vk object-id {:keys [left top]} close!]
-  (identity
+  insert-link plugin's menu (editor.link.plugin.insert-link). What is typed
+  also searches the boards and their texts (editor.link.search) for one to
+  link to; the results list shows it loading until something is found.
+  TODO(server): the server's index (search.state) and link enrichment."
+  [_vk _object-id _box _close!]
+  (let [query (r/atom "")
+        active (r/atom nil)]
+    (fn [vk object-id {:keys [left top]} close!]
+     (let [results (search/search @flow/app-db @query)
+           link! (fn [url]
+                   (flow/dispatch-sync :editor.link.plugin.insert-link.state/confirm vk object-id url)
+                   (close! true))]
     [:div {:class "us-095ad1d2 us-4c8942f4 us-fb929093 us-48e9448f us-29a0b051 us-35a2d29f"
            :style {:left (px left) :height "501px" :top (px top) :width "300px"}}
      [:div {:class "us-1dc007c5 us-5bf337e9 us-702cc24b us-6fad4030 us-095ad1d2 us-4c8942f4 us-4bff2973 us-7a44c297"}
@@ -639,12 +647,18 @@
         [:input {:auto-complete "off" :max-length 512 :auto-capitalize "off" :placeholder "Enter a URL or search files\u2026"
                  :class "us-bfb801ec us-37610ffd us-0f159064 us-085988c6 us-e51e4172 us-22e4953a us-5693fab4 us-886c9cf8"
                  :spell-check false :data-fancy-input true :auto-correct "off" :type "search" :auto-focus true
+                 :on-change (fn [^js e] (reset! query (.. e -target -value)) (reset! active nil))
                  :on-key-down (fn [^js e]
                                 (.stopPropagation e)
                                 (case (.-key e)
+                                  "ArrowDown" (when (seq results)
+                                                (.preventDefault e)
+                                                (swap! active #(if (nil? %) 0 (min (dec (count results)) (inc %)))))
+                                  "ArrowUp" (when (seq results)
+                                              (.preventDefault e)
+                                              (swap! active #(if (and % (pos? %)) (dec %) nil)))
                                   "Enter" (do (.preventDefault e)
-                                              (flow/dispatch-sync :editor.link.plugin.insert-link.state/confirm vk object-id (.. e -target -value))
-                                              (close! true))
+                                              (link! (if-let [i @active] (:url (nth results i)) (.. e -target -value))))
                                   "Escape" (do (.preventDefault e)
                                                (close! false)
                                                (flow/dispatch-sync :editor.link.plugin.insert-link.state/cancel object-id))
@@ -658,13 +672,24 @@
         [:span {:class "us-28e93414"} "Cancel"]
         [common.icon/icon {:icon :close-16 :class "us-013d0d63"}]]]
       [:div {:class "us-24ea800e us-1f455b90 us-cb974c54"}
-       [:div {:class "us-095ad1d2 us-18c54492 us-53606eab us-4c8942f4 us-3440294c"}
-        [:div {:class "us-c81d7389 us-7230931e us-18c54492 us-095ad1d2 us-53606eab us-44a0e978 us-4286499f"
-               :aria-live "polite" :role "status" :aria-label "Loading\u2026" :style {:gap "4px"}}
-         (for [d ["0s" "0.33s" "0.67s"]]
-           ^{:key d} [:svg {:class "us-8c73a160" :fill "currentColor" :height 12 :width 12 :view-box "0 0 18 18"
-                            :preserve-aspect-ratio "xMidYMid" :style {:animation-delay d}}
-                      loading-dot])]]]]]))
+       (if (seq results)
+         [:div {:class "us-095ad1d2 us-4c8942f4" :role "listbox"}
+          (for [[i {:keys [kind label url]}] (map-indexed vector results)]
+            ^{:key i}
+            [:button {:type "button" :role "option" :aria-selected (= i @active) :data-kind (name kind)
+                      :class "us-095ad1d2 us-18c54492 us-29a0b051"
+                      :style {:padding "6px 12px" :text-align "left" :width "100%" :cursor "pointer"
+                              :background (when (= i @active) "rgba(255,255,255,0.12)")}
+                      :on-mouse-down #(.preventDefault %)
+                      :on-click (fn [_] (link! url))}
+             [:span {:class "us-28e93414"} label]])]
+         [:div {:class "us-095ad1d2 us-18c54492 us-53606eab us-4c8942f4 us-3440294c"}
+          [:div {:class "us-c81d7389 us-7230931e us-18c54492 us-095ad1d2 us-53606eab us-44a0e978 us-4286499f"
+                 :aria-live "polite" :role "status" :aria-label "Loading\u2026" :style {:gap "4px"}}
+           (for [d ["0s" "0.33s" "0.67s"]]
+             ^{:key d} [:svg {:class "us-8c73a160" :fill "currentColor" :height 12 :width 12 :view-box "0 0 18 18"
+                              :preserve-aspect-ratio "xMidYMid" :style {:animation-delay d}}
+                        loading-dot])]])]]]))))
 
 (def ^:private unfocused-class (str (gensym "unfocused")))
 
