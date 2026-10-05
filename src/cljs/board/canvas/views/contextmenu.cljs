@@ -7,7 +7,7 @@
   as an image, SVG or link (BGg, AGg, DGg, Amf, UIg), the Paste as options
   other than plain text (markdown, bulleted list, sticky notes, cards,
   table, image: they convert the clipboard's HTML through the editor's
-  hiccup, MD), pasting styles (Wlf), opening links and attachments (aIg),
+  hiccup, MD), opening links and attachments (aIg),
   and adding comments (J5)."
   (:require [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c]
@@ -184,7 +184,8 @@
   [vk]
   [:<>
    [menu-separator]
-   [menu-item {:title "Paste style" :icon :paste-style-20 :disabled? true :on-click (fn [] nil)
+   [menu-item {:title "Paste style" :icon :paste-style-20 :disabled? (not (<sub :board.clipboard.state/copied-objects?))
+               :on-click #(flow/dispatch :board.clipboard.state/paste-style vk)
                :shortcut [c/mod-key c/alt-key "V"]}]
    [menu-item {:title "Save as default style" :icon :bookmark-outline-20
                :on-click #(flow/dispatch :board.object.state.create/save-default-style-for-selected-objects vk)

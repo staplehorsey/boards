@@ -19,6 +19,7 @@
             [board.input.state]
             [board.movable.state.add :as movable-add]
             [board.object.render :as render]
+            [board.object.model.default-style :as default-style]
             [board.placeholder.state :as placeholder]
             [board.text.layout :as text-layout]
             [board.viewport.state :as viewport]
@@ -123,6 +124,29 @@
 (flow/reg-event ::save-copied-objects
                 ;; Original: zlf.
                 (fn [db objects] (assoc db ::copied-objects objects)))
+
+(flow/reg-sub ::copied-objects?
+              ;; Original: Blf.
+              (fn [db _] (boolean (seq (::copied-objects db)))))
+
+(defn paste-style
+  "Gives the selected objects the style of the copied objects: of the last
+  one of their kind, else the last one. Original: Wlf (with EGb)."
+  [db vk]
+  (let [copied (::copied-objects db)
+        selected (flow/sub db ::selection/selected-objects vk)]
+    (if (or (empty? copied) (empty? selected))
+      db
+      (let [by-kind (update-vals (group-by default-style/style-key copied) last)
+            ctx (placeholder/render-context db (:file-id vk))
+            db (reduce (fn [db o]
+                         (let [source (or (get by-kind (default-style/style-key o)) (last copied))
+                               style (dissoc (default-style/default-style-data source) :rect)]
+                           (upd/update-object db (render/render-object (default-style/apply-default-style o style) ctx))))
+                       db selected)]
+        (flow/dispatch-next db :board.undo.state/reg-checkpoint)))))
+
+(flow/reg-event ::paste-style paste-style)
 
 (def ^:private payload-attr "data-boards-objects")
 

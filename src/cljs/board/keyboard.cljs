@@ -85,8 +85,8 @@
 ;; defmod-p (print), shift-ctrl-c (capture
 ;; frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
-;; shortcuts' defmod-shift-c (copy as image, BGg), defmod-alt-v (paste style,
-;; Wlf) and the iPad bindings.
+;; shortcuts' defmod-shift-c (copy as image, BGg) and the iPad
+;; bindings.
 
 (defonce ^:private nudge-timer (atom nil))
 
@@ -252,6 +252,8 @@
                (when (copy! viewport-key e) (delete-selection ctx e)))}
    {:shortcut "paste" :type :window-event :title "Paste from clipboard" :when :kb-pred/readwrite
     :handler (fn [{:keys [viewport-key]} e] (paste! viewport-key e))}
+   {:shortcut "defmod-alt-v" :title "Paste style" :when :kb-pred/readwrite
+    :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.clipboard.state/paste-style viewport-key) true)}
    {:shortcut "defmod-alt-c" :title "Copy style" :when :kb-pred/readwrite
     :handler (fn [_ _] (js/document.execCommand "copy") true)}])
 
