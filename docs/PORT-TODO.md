@@ -27,12 +27,12 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Undo and document sync](#undo-sync) | P2 | 2 |
 | [Folder pages and the explorer](#folder) | P2 | 11 |
 | [Navbar](#navbar) | P2 | 6 |
-| [Titlebar and pane chrome](#titlebar) | P3 | 27 |
+| [Titlebar and pane chrome](#titlebar) | P3 | 26 |
 | [Action bar, menus and app shell](#actionbar) | P3 | 11 |
 | [Presenting, comments and voting](#present-comments) | P3 | 7 |
 | [Server-backed features (our Rust server)](#server-backed) | P2 | 7 |
 | [Default styles and colors](#styles) | P2 | 1 |
-| [Everything else](#misc) | P3 | 23 |
+| [Everything else](#misc) | P3 | 24 |
 
 <a id="rich-text"></a>
 ## Rich text editor engine (P1, 20)
@@ -229,11 +229,11 @@ Sorting, list view, multiselect, thumbnails, create buttons, drag and drop, load
 
 - [ ] `folder/views/content.cljs:32` dropping desktop files (Aid) imports .whi boards and markdown (ppi, rwc/opi), which needs the importers; the drop highlight (qpi) goes with it.
 - [ ] `folder/views/content.cljs:106` the notices (api) are the template library bar, the mobile notice and Empty trash (done in items.trash.views); none shows on desktop locally.
-- [ ] `folder/views/grid.cljs:184` the avatar ($W.KT: a circle with the user's color and initials); local items carry no creator, so it never shows and its DOM can't be checked against the reference.
-- [ ] `folder/views/grid.cljs:624` the board thumbnail (Tbi/Sbi): FRf draws the objects' :gfx (board.canvas.draw/draw-object) onto a canvas sized to the content plus 8, max 512*512 px, shown as a background-size:cover image (padding-bottom 52.3333%); not ported yet.
+- [ ] `folder/views/grid.cljs:185` the avatar ($W.KT: a circle with the user's color and initials); local items carry no creator, so it never shows and its DOM can't be checked against the reference.
 - [ ] `folder/views/titlebar.cljs:25` the favorites star (xgi) is shown only with a hosted account (Ev), so never locally.
 - [ ] `items/explorer/create/views.cljs:91` docs (:page files) have no editor yet, so they aren't created.
 - [ ] `items/explorer/create/views.cljs:107` tabbed folders (:multipage, :items.new.state.actions/new-tabbed-folder) aren't ported.
+- [ ] `items/new/modal/state.cljs:58` "From template..." opens the template browser (template.browser.state), which needs the template service (lane G). Docs have no editor yet (file.model :page), tabbed folders aren't ported, and the template screen needs the template service: those options do nothing.
 - [ ] `team/views/content.cljs:21` team sections show the team icon picker (XBe), the favorites star (xgi) and the sync indicator (n3h).
 - [ ] `team/views/content.cljs:33` the mini layout (YPi) and the team members button (WPi).
 - [ ] `team/views/content.cljs:41` plan limits (Jgi), the agent button (rdi), the private badge for real teams (EPi), :titlebar-actions* and the visitor log in buttons (hte).
@@ -252,18 +252,17 @@ Drag and drop between folders, context menus, renaming in place, favorites, temp
 - [ ] `navbar/views.cljs:247` team sections of the tree; reading them loads the teams.
 
 <a id="titlebar"></a>
-## Titlebar and pane chrome (P3, 27)
+## Titlebar and pane chrome (P3, 26)
 
 Icon picker and item icons, title colors, rename command, actions menu, info panel, share/export menu, ancestors, sidebar.
 
 - [ ] `app/pane/layout/views.cljs:52` Dyh (search/combined menu, Fue) and AAg (image lightbox).
-- [ ] `file/titlebar/views.cljs:24` the favorites star (xgi), shown with a favorites pinlist. The sync indicator (n3h) is hidden in the local app; the host reports saves instead.
-- [ ] `file/titlebar/views.cljs:32` viewer avatars and the follow menu; the local app has no other viewers, so only the (empty) slot renders.
-- [ ] `file/titlebar/views.cljs:43` the share/export menu (Vfi) via :items.share.state/show-share-menu {:initial-tab :export}, and its commands.
-- [ ] `file/titlebar/views.cljs:57` trashed items (egi) and limited access (cgi).
-- [ ] `file/titlebar/views.cljs:77` global search (:search.state.global/open?, open/close).
-- [ ] `file/titlebar/views.cljs:88` templates (ugi), plan limits (Jgi), backlinks (Fhj) and the agent button (rdi); the log in buttons (hte) are for visitors.
-- [ ] `file/titlebar/views.cljs:104` dims the bar while cropping an image (Pgi).
+- [ ] `file/titlebar/views.cljs:27` the favorites star (xgi), shown with a favorites pinlist. The sync indicator (n3h) is hidden in the local app; the host reports saves instead.
+- [ ] `file/titlebar/views.cljs:35` viewer avatars and the follow menu; the local app has no other viewers, so only the (empty) slot renders.
+- [ ] `file/titlebar/views.cljs:46` the share/export menu (Vfi) via :items.share.state/show-share-menu {:initial-tab :export}, and its commands.
+- [ ] `file/titlebar/views.cljs:60` trashed items (egi) and limited access (cgi).
+- [ ] `file/titlebar/views.cljs:94` templates (ugi), plan limits (Jgi), backlinks (Fhj) and the agent button (rdi); the log in buttons (hte) are for visitors.
+- [ ] `file/titlebar/views.cljs:110` dims the bar while cropping an image (Pgi).
 - [ ] `icon/state.cljs:4` the icon index (match-icon, search) and the partition table
 - [ ] `icon/state.cljs:85` the icon index (:icon.state/init, load-index-res: sets, tags, recent icons) and with it the filtering, focusing and grouping of icons and sets. The original loads it only when signed in, so locally pickers stay empty, as here.
 - [ ] `icon/state.cljs:140` filtering the index's icons and sets by the search, the selected set and the decoration.
@@ -335,7 +334,7 @@ Saved default styles and colors per board, custom theme colors, marks in default
 - [ ] `board/movable/state/add.cljs:123` the saved default style and layouts.
 
 <a id="misc"></a>
-## Everything else (P3, 23)
+## Everything else (P3, 24)
 
 Unsorted.
 
@@ -360,5 +359,6 @@ Unsorted.
 - [ ] `board/object/render.cljs:1179` node colors and decorations other than the root's box, icons, links, vertical layouts and left sides.
 - [ ] `board/object/state/align.cljs:4` the per-type alignment rects and allowed alignments (H5, tHg) and aligning a single object inside its parent.
 - [ ] `board/quickadd/state.cljs:6` clearing text through table cells.
+- [ ] `board/share/out.cljs:8` frame clipping of children, and the watermark and background options of the export dialog.
 - [ ] `board/views/cmd.cljs:200` laying out vertically and horizontally (M0h, :board.layout.state/layout-objects), once ported.
 - [ ] `board/views/cmd.cljs:262` copy as PNG/SVG (BGg, k0h, DGg) and as Mermaid (w9e).
