@@ -57,6 +57,14 @@
          (<= (- (:x r) 5) x (+ (:x r) (:width r) 5))
          (<= (- (:y r) 5) y (+ (:y r) (:height r) 5)))))
 
+(defn- in-section?
+  "Whether `pos` is inside section `object`, away from its border."
+  [object {:keys [x y]}]
+  (let [r (get-in object [:data :rect])]
+    (and (= :frame (get-in object [:data :object-type]))
+         (< (+ (:x r) 5) x (- (+ (:x r) (:width r)) 5))
+         (< (+ (:y r) 5) y (- (+ (:y r) (:height r)) 5)))))
+
 (defn top-near-object-at
   "The topmost object at or within 5 of `pos` passing `pred` (default: any).
   Original: :board.hover.state/top-near-object (h2c, MQm with the default
@@ -71,6 +79,9 @@
           (filter #(near? % pos))
           (filter (or pred any?))
           (sort-by key (comp - vindex/compare-keys))
+          ;; Inside a section, what lies in it comes first (fitted to the
+          ;; original, whose hover ids come from the sprites).
+          (sort-by #(in-section? % pos))
           first))))
 
 (defn not-group? [object] (not (group? object)))
