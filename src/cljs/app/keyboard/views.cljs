@@ -2,6 +2,7 @@
   "Keyboard shortcut bindings mounted by views."
   (:require [app.context-menu.state]
             [app.keyboard.state :as state]
+            [app.root.state]
             [command.state]
             [items.new.state]
             [reagent.core :as r]
@@ -22,9 +23,8 @@
   "The app-wide shortcuts every frame binds. Renders no DOM. Original: Qie.
   defmod-shift-f12 and defmod-shift-y only act with the debug feature, which the
   local app lacks.
-  TODO(port): defmod-. (the AI chat, which needs the server), defmod-, (the
-  preferences page) and defmod-esc / alt-esc (go to the parent item,
-  :app.root.state/dispatch-go-to-parent)."
+  TODO(port): defmod-. (the AI chat, which needs the server) and defmod-,
+  (the workspace settings route)."
   []
   [kb/bindings
    {"defmod-alt-`" new-item!
@@ -32,7 +32,9 @@
     "defmod-k" #(consume! :command.state/open-cmd-menu)
     ;; The browser's save page, except in Arc (whose command bar takes it).
     "defmod-s" (fn [] true)
-    "esc" #(when (flow/<sub :app.context-menu.state/menu-open?) (consume! :app.context-menu.state/hide-menu))}])
+    "defmod-esc" #(consume! :app.root.state/dispatch-go-to-parent)
+    "esc" #(when (flow/<sub :app.context-menu.state/menu-open?) (consume! :app.context-menu.state/hide-menu))
+    "alt-esc" #(consume! :app.root.state/dispatch-go-to-parent)}])
 
 (defn mode-bindings
   "Keeps the active keyboard modes' shortcuts bound, rebinding when the modes

@@ -99,3 +99,8 @@
                         (select/clear-selection db)
                         db))
                     db)))
+
+;; The active pane's parent. Original: the :app.pane.layout.state/pane-layout
+;; go-to-parent method (main.js:439907).
+(defmethod root/go-to-parent ::pane-layout [db]
+  (if-let [p (flow/sub db ::active-pane)] (pane/go-to-parent db p) db))

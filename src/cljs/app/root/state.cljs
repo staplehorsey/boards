@@ -108,3 +108,12 @@
       db)))
 
 (flow/reg-event ::set-root-view-id set-root-view-id)
+
+(defmulti go-to-parent
+  "Shows the parent of what the root view shows, by root view. Original: Jeb
+  (app.root.state/go-to-parent)."
+  (fn [db] (root-view-id db)))
+(defmethod go-to-parent :default [db] db)
+
+;; Original: Keb.
+(flow/reg-event ::dispatch-go-to-parent (fn [db] (go-to-parent db)))

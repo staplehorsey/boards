@@ -59,3 +59,9 @@
   (update-root db update-in [:pane-states pane-id] #(apply f % args)))
 
 (flow/reg-event ::update-pane-state update-pane-state)
+
+(defmulti go-to-parent
+  "Shows the parent of what pane `pane` shows, by pane type. Original: eKm
+  (app.pane.state/go-to-parent)."
+  (fn [_db pane] (:pane-type pane)))
+(defmethod go-to-parent :default [db _] db)
