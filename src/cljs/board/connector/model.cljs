@@ -286,7 +286,9 @@
   its rect around the text anchor, the path with the line cut around it,
   and its text gfx; nil without text. When the cut leaves only stubs, the
   label goes beside the path, which stays whole.
-  TODO(port): sibling connectors' labels (K$c), :bg-deco backgrounds (lBd)."
+  TODO(port): sibling connectors' labels (K$c): the line is also cut around the
+  labels of the other connectors at its two objects. Blocked on route/reroute
+  not being handed the board's connectors (only a lookup by id)."
   [connector ^js path theme]
   (when (render/has-text? connector)
     (let [{ax :x ay :y} (get-in connector [:data :text-anchor])
