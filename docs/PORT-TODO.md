@@ -127,7 +127,7 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 
 Connectors and children following moves, fast-move sprites, no-snap, guides and snapping, object limits during moves.
 
-- [ ] `board/canvas/facets/objects.cljs:163` hidden objects (presenting, filters), movement deltas (fast moves), the focused render while editing.
+- [ ] `board/canvas/facets/objects.cljs:141` hidden objects (presenting, filters), movement deltas (fast moves), the focused render while editing.
 - [ ] `board/connector/state/move_anchor.cljs:6` the original's edge snapping and no-snap.
 - [ ] `board/connector/state/move_edge.cljs:5` runs other than the middle of a three-run route, auto-pins, guides snapping (MGg) beyond the grid, no-snap, the transient render.
 - [ ] `board/editor/views.cljs:8` measuring blocks with the metrics samples (they are rendered, not read), the editor's keyboard mode.
@@ -143,7 +143,7 @@ Theme binding while drawing, overlay sprites, shadows, vote bubbles, avatars, ic
 
 - [ ] `board/canvas/draw.cljs:208` :ref-icon (RPf), :emoji (yPf).
 - [ ] `board/canvas/draw.cljs:431` vote bubbles (l1g).
-- [ ] `board/canvas/facets/objects.cljs:158` the current theme binding ($W.ZI) while drawing.
+- [ ] `board/canvas/facets/objects.cljs:136` the current theme binding ($W.ZI) while drawing.
 - [ ] `board/canvas/views.cljs:43` the tip facet (UYh) draws highlight rects on this layer.
 - [ ] `board/canvas/views.cljs:53` the history facet (CYh/yYh): the snapshot being viewed in history mode, on its own layers.
 
@@ -153,7 +153,7 @@ Theme binding while drawing, overlay sprites, shadows, vote bubbles, avatars, ic
 Sprite hit-testing, hitboxes, the spatial index, hover cursors and highlights for attach/parent targets.
 
 - [ ] `board/canvas/events.cljs:170` references (:ref), which the text renderer doesn't make hitboxes for yet.
-- [ ] `board/canvas/facets/objects.cljs:111` the grip drawn on hover (dAh), presenting.
+- [ ] `board/canvas/facets/objects.cljs:89` the grip drawn on hover (dAh), presenting.
 - [ ] `board/movable/views/selection.cljs:308` the placement preview on hover (GVg) and adding a connected object on press (FVg).
 - [ ] `board/object/state/bounds.cljs:7` the original keeps an R-tree spatial index per board (board.object.state.spatial) and reads its root box; the union of object rects is the same rect.
 - [ ] `board/object/state/bounds.cljs:27` the original queries the spatial index (BK).
@@ -438,7 +438,7 @@ Unsorted.
 - [ ] `board/canvas/views/contextmenu.cljs:299` combining as a sequence diagram (JHg).
 - [ ] `board/canvas/views/overlay.cljs:101` the notes and tasks modes' canvas double click (adding a note or task).
 - [ ] `board/group/state.cljs:201` the original's update-object (TJ) parent syncing, which :adopt-only? stands in for.
-- [ ] `board/hover/views.cljs:45` the block of an object with blocks (fEd).
+- [ ] `board/hover/views.cljs:58` the block of an object with blocks (fEd).
 - [ ] `board/mindmap/canvas.cljs:28` the link button (J_g, Zmf).
 - [ ] `board/mindmap/layout.cljs:14` dragging nodes.
 - [ ] `board/mindmap/state.cljs:302` the vertical layout's own rules.

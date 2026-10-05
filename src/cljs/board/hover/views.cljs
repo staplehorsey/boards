@@ -9,6 +9,7 @@
             [geom.paper :as paper]
             [uni.core :refer [css]]
             [board.tool.state]
+            [board.viewport.state]
             [board.placeholder.state]
             [board.object.state.transient]
             [uni.flow :refer [<sub]]))
@@ -29,12 +30,24 @@
           :stroke-width 1.5 :vector-effect :non-scaling-stroke :stroke-linecap :round :stroke-linejoin :round
           :pointer-events :none :d d}])
 
-(defn- object-hover
-  "Original: object-hover** (OMg)."
-  [vk object]
+(defmulti object-hover
+  "The hover outline of `object`. Original: object-hover** (OMg)."
+  (fn [_vk object] (get-in object [:data :object-type])))
+
+(defmethod object-hover :default [vk object]
   (when (<sub ::hover/hover-outline-visible? vk (:item-id object))
     (when-let [d (outline-path object)]
       [highlight object d])))
+
+(defn- object-hover* [vk object] (object-hover vk object))
+
+(defmethod object-hover :frame [vk object]
+  ;; A 2px purple rect, along with its highlighted label. Original: the
+  ;; :frame OMg with mch.
+  (when (<sub ::hover/frame-highlighted? vk object)
+    (let [{:keys [x y width height]} (get-in object [:data :rect])]
+      [:rect {:x x :y y :width width :height height :fill :none :stroke "oklch(67% 0.184343 301)"
+              :stroke-width (* 2 (<sub :board.viewport.state/zoom vk)) :stroke-linecap :round :stroke-linejoin :round}])))
 
 (defn- connectable? [object]
   (and (hover/not-group? object) (not= :connector (get-in object [:data :object-type]))))
@@ -78,4 +91,4 @@
 
     :else
     (when-let [object (<sub ::hover/top-hover-object vk hover/not-group?)]
-      ^{:key (str (:item-id object))} [object-hover vk object])))
+      ^{:key (str (:item-id object))} [object-hover* vk object])))

@@ -195,3 +195,20 @@
                  :text-editing? [:board.input.state/is-input-object-id? id vk]
                  :selection-rect-active? [:board.selection.state/selection-rect-active? vk]
                  :object [:items.state/item id]}))
+
+(flow/reg-sub ::frame-highlighted?
+              ;; A frame (its label, and its outline) is highlighted while the
+              ;; pointer is over its label, or over a frame without children, as
+              ;; long as it would show a hover outline. Original: JXh (with Kmf).
+              (fn [db vk object]
+                (let [id (:item-id object)
+                      {:keys [rect text-rect]} (:data object)]
+                  (boolean
+                   (and (flow/sub db ::hover-outline-visible? vk id)
+                        (flow/sub db ::viewport/pointer-over-canvas? vk)
+                        (when-let [p @viewport/pointer-window-pos]
+                          (let [pos (flow/sub db ::viewport/window->board-pos vk p)]
+                            (or (and (rect/rect? text-rect) (rect/contains-point? text-rect pos))
+                                (and (not (some #(and (= id (get-in % [:data :parent-object-id])) (not (:deleted %)))
+                                                (vals (get-in db [:items (:file-id vk) :woc :items]))))
+                                     (rect/rect? rect) (rect/contains-point? rect pos))))))))))

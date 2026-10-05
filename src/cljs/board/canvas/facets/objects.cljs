@@ -14,10 +14,9 @@
             [theme.state]
             [reagent.core :as r]
             [red.color]
-            [board.viewport.state :as viewport]
+            [board.viewport.state]
             [board.hover.state]
-            [geom.rect :as rect]
-            [uni.flow :as flow :refer [<sub]]))
+            [uni.flow :refer [<sub]]))
 
 (defn- translate [rect {:keys [x y]}] (assoc rect :x (+ (:x rect) x) :y (+ (:y rect) y)))
 
@@ -83,27 +82,6 @@
   [zoom]
   (if (<= zoom 8) 1 (- 1 (/ (- zoom 8) 2))))
 
-(flow/reg-sub ::has-children?
-              (fn [items _file-id id]
-                (boolean (some #(and (= id (get-in % [:data :parent-object-id])) (not (:deleted %))) (vals items))))
-              (fn [file-id _] [:items.state/parent-children file-id]))
-
-(defn- label-highlighted?
-  "A frame's label is drawn highlighted while the pointer is over it, or
-  over a frame without children, as long as the frame would show a hover
-  outline. Original: JXh (with Kmf)."
-  [vk object]
-  (let [id (:item-id object)]
-    (boolean
-     (and (<sub :board.hover.state/hover-outline-visible? vk id)
-          (<sub :board.viewport.state/pointer-over-canvas? vk)
-          (when-let [p @viewport/pointer-window-pos]
-            (let [pos (<sub :board.viewport.state/window->board-pos vk p)
-                  {:keys [rect text-rect]} (:data object)]
-              (or (and (rect/rect? text-rect) (rect/contains-point? text-rect pos))
-                  (and (not (<sub ::has-children? (:file-id vk) id))
-                       (rect/rect? rect) (rect/contains-point? rect pos)))))))))
-
 (defn- sync-frame-label!
   "A frame's name drawn above it, at a fixed size whatever the zoom; not
   while it is being edited; highlighted, and fading when zoomed far out.
@@ -134,7 +112,7 @@
                       (sync-frame-label! (:frame-label-layer instance) object (<sub :theme.state/theme file-id)
                                          (<sub :board.input.state/is-input-object-id? id vk)
                                          (<sub :board.viewport.state/zoom vk)
-                                         (label-highlighted? vk object)))))))
+                                         (<sub :board.hover.state/frame-highlighted? vk object)))))))
 
 (defn- track-object!
   "Keeps object `id`'s sprite current. Calls `on-first-render` after the first pass."
