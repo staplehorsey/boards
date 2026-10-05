@@ -3,19 +3,21 @@
   (RMg, PMg, object-hover** OMg) with the highlight path (R5) and the
   object's outline path (ADc/yDc); main.js:206628-206641, 309005-309024,
   489997-490038.
-  TODO(port): comment highlights (JMg), the placeholder's would-be parent (LMg), moving
-  objects' would-be parent (MMg), and hovering inside groups (NMg)."
+  TODO(port): comment highlights (JMg), moving objects' would-be parent
+  (MMg), and hovering inside groups (NMg)."
   (:require [board.hover.state :as hover]
             [geom.paper :as paper]
             [uni.core :refer [css]]
             [board.tool.state]
+            [board.placeholder.state]
+            [board.object.state.transient]
             [uni.flow :refer [<sub]]))
 
 (defn outline-path
   "The object's outline as SVG path data. Original: ADc/yDc."
   [object]
   (let [{:keys [outline-path path rect]} (:data object)]
-    (or outline-path
+    (or (if (paper/path? outline-path) (paper/path-data outline-path 2) outline-path)
         (some-> path (paper/path-data 2))
         (when-let [{:keys [x y width height]} rect]
           (str "M" x "," y "h" width "v" height "h" (- width) "z")))))
@@ -46,11 +48,34 @@
     (when-let [d (outline-path object)]
       ^{:key (str (:item-id object))} [highlight object d])))
 
+(defmulti show-parent-highlight?
+  "Whether an object that would take others in is highlighted as their
+  parent. Original: board.group.model/show-parent-highlight? (KMg)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod show-parent-highlight? :default [object] (not (get-in object [:data :locked])))
+(defmethod show-parent-highlight? :group [_] false)
+(defmethod show-parent-highlight? :stack [_] false)
+
+(defn- placeholder-parent-highlight
+  "While placing an object: the object it would go into. Original: LMg."
+  [vk]
+  (when-let [pid (get-in (<sub :board.placeholder.state/placeholder-object) [:data :parent-object-id])]
+    (when-let [parent (<sub :board.object.state.transient/object (:file-id vk) pid)]
+      (when (show-parent-highlight? parent)
+        (when-let [d (outline-path parent)]
+          ^{:key (str pid)} [highlight parent d])))))
+
 (defn hover-layer
   "Original: RMg (its default, PMg)."
   [vk]
-  (if (or (<sub :board.tool.state/active-connector?)
-          (:connect-to-highlight? (<sub :board.tool.state/active-sec-tool)))
+  (cond
+    (or (<sub :board.tool.state/active-connector?)
+        (:connect-to-highlight? (<sub :board.tool.state/active-sec-tool)))
     [connect-highlight vk]
+
+    (<sub :board.placeholder.state/placeholder-object)
+    [placeholder-parent-highlight vk]
+
+    :else
     (when-let [object (<sub ::hover/top-hover-object vk hover/not-group?)]
       ^{:key (str (:item-id object))} [object-hover vk object])))

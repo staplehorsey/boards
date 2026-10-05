@@ -12,11 +12,11 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Shape types and the shape picker](#shapes) | P1 | 1 |
 | [Connectors](#connectors) | P1 | 12 |
 | [Mind maps](#mindmap) | P1 | 2 |
-| [Sections and frames](#frames) | P1 | 4 |
+| [Sections and frames](#frames) | P1 | 3 |
 | [Groups and indirect selection](#groups) | P1 | 1 |
 | [Copy, paste and duplicate](#clipboard) | P1 | 3 |
 | [Resizing and rotation](#resize-rotate) | P1 | 2 |
-| [Moving objects](#move) | P1 | 7 |
+| [Moving objects](#move) | P1 | 8 |
 | [Canvas rendering details](#canvas) | P2 | 5 |
 | [Hit testing and hover](#hit-testing) | P2 | 5 |
 | [Selection details](#selection) | P2 | 10 |
@@ -90,11 +90,10 @@ Child nodes (Tab, sibling, parent), the map layout, branch lines and colors, key
 - [ ] `board/grid/state/snap_objects.cljs:5` the per-type snap? rules (qOf: notes in task lists, mind maps, tasks in stacks).
 
 <a id="frames"></a>
-## Sections and frames (P1, 4)
+## Sections and frames (P1, 3)
 
 Frame labels, frame types (kanban, grid), growing a section on quick-add, adding into sections, containment and parents.
 
-- [ ] `board/hover/views.cljs:6` comment highlights (JMg), the placeholder's would-be parent (LMg), moving objects' would-be parent (MMg), and hovering inside groups (NMg).
 - [ ] `board/object/state/del.cljs:45` group membership (f_c), the children index and frames' children.
 - [ ] `board/object/state/upd.cljs:30` per-type re-render (the render engine, BMc), the spatial index, syncing the parent (sync-parent, hHc), broadcasting, skip-render and ignore-dep options.
 - [ ] `board/state/sync.cljs:23` the original also maintains the children index (aEc), handles deletions, local changes and rollbacks, upgrades, and remote-change hooks.
@@ -124,7 +123,7 @@ Aspect locking, modifiers, minimum sizes, per-type rules, size label while resiz
 - [ ] `board/pointer/state/busy.cljs:6` the selection rect (B0c), table resizing and dragging (vhf, iof) and compound drags (KCh).
 
 <a id="move"></a>
-## Moving objects (P1, 7)
+## Moving objects (P1, 8)
 
 Connectors and children following moves, fast-move sprites, no-snap, guides and snapping, object limits during moves.
 
@@ -132,6 +131,7 @@ Connectors and children following moves, fast-move sprites, no-snap, guides and 
 - [ ] `board/connector/state/move_anchor.cljs:6` the original's edge snapping and no-snap.
 - [ ] `board/connector/state/move_edge.cljs:5` runs other than the middle of a three-run route, auto-pins, guides snapping (MGg) beyond the grid, no-snap, the transient render.
 - [ ] `board/editor/views.cljs:8` measuring blocks with the metrics samples (they are rendered, not read), the editor's keyboard mode.
+- [ ] `board/hover/views.cljs:6` comment highlights (JMg), moving objects' would-be parent
 - [ ] `board/object/state/move.cljs:68` fast/slow movement sprites (f5c), broadcasting.
 - [ ] `board/object/state/moving.cljs:32` the fast-move movement records (sprite-only moves of many objects, :movements) it clears are not ported; moves update the render copy.
 - [ ] `board/selection/views.cljs:165` dragging it moves the run (hoh), double-click pins it (WGg).
@@ -438,7 +438,7 @@ Unsorted.
 - [ ] `board/canvas/views/contextmenu.cljs:299` combining as a sequence diagram (JHg).
 - [ ] `board/canvas/views/overlay.cljs:101` the notes and tasks modes' canvas double click (adding a note or task).
 - [ ] `board/group/state.cljs:201` the original's update-object (TJ) parent syncing, which :adopt-only? stands in for.
-- [ ] `board/hover/views.cljs:43` the block of an object with blocks (fEd).
+- [ ] `board/hover/views.cljs:45` the block of an object with blocks (fEd).
 - [ ] `board/mindmap/canvas.cljs:28` the link button (J_g, Zmf).
 - [ ] `board/mindmap/layout.cljs:14` dragging nodes.
 - [ ] `board/mindmap/state.cljs:302` the vertical layout's own rules.
