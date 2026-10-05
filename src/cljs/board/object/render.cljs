@@ -6,7 +6,8 @@
   output for plain paragraphs.
   TODO(port): mixed marks, lists, links, mentions, text autosize for
   stickies, the other shape types, and every other object type."
-  (:require [board.text.layout :as layout]
+  (:require ["/geom/unipath.js" :as unipath]
+            [board.text.layout :as layout]
             [clojure.string :as str]
             [geom.paper :as paper]
             [theme.model.token :as token]))
@@ -206,24 +207,27 @@
                  [[cx (- cy ry)] [(- hx) 0] [hx 0]]]
                 true)))
 
+(defonce ^:private precise-paths
+  ;; The full-precision Unipath behind a stored (rounded) path, which the
+  ;; original draws its path data from.
+  (js/WeakMap.))
+
+(defn- path-d
+  "SVG path data of shape path `p`: from its full-precision Unipath when it
+  has one, as the original draws it (toSVGPathData)."
+  [p]
+  (if-let [^js u (.get precise-paths p)]
+    (.toSVGPathData u)
+    (paper/path-data p 5)))
+
 (defn- rounded-polygon-path
-  "The closed polygon through `points` with each corner rounded by `r`: the
-  corner starts and ends `r` along its edges, its handles point at the
-  corner. Original: roundCorners (krb)."
+  "The closed polygon through `points` with each corner rounded by `r`.
+  Original: roundCorners (krb) on Unipath."
   [points r]
-  (let [n (count points)
-        unit (fn [[ax ay] [bx by]] (let [dx (- bx ax) dy (- by ay) l (js/Math.hypot dx dy)] [(/ dx l) (/ dy l)]))
-        ;; The handle length is rounded first, as roundCorners stores it.
-        h (r5 (* r kappa))]
-    (paper/path
-     (mapcat (fn [i]
-               (let [[vx vy :as v] (nth points i)
-                     [px py] (unit v (nth points (mod (dec (+ i n)) n)))
-                     [qx qy] (unit v (nth points (mod (inc i) n)))]
-                 [[[(r5 (+ vx (* r px))) (r5 (+ vy (* r py)))] [0 0] [(r5 (- (* h px))) (r5 (- (* h py)))]]
-                  [[(r5 (+ vx (* r qx))) (r5 (+ vy (* r qy)))] [(r5 (- (* h qx))) (r5 (- (* h qy)))] [0 0]]]))
-             (range n))
-     true)))
+  (let [^js u (.roundCorners (unipath/Unipath.fromPoints (into-array (map (fn [[x y]] #js {:x x :y y}) points)) true) r)
+        p (paper/from-json (js/JSON.stringify (unipath/toPaperJSON u 5)))]
+    (.set precise-paths p u)
+    p))
 
 (defmulti shape-path
   "The outline of a shape. Original: render-shape (VZ) per :shape-type."
@@ -488,7 +492,7 @@
         cx (+ x (/ width 2))
         top (shape-text-top object text-h)
         path (shape-path object)
-        d (paper/path-data path 5)
+        d (path-d path)
         widest (reduce max 0 (map :width lines))
         ;; Braces have no fill (jUe's :no-fill?) and keep their center.
         brace? (#{:left-brace :right-brace} (get-in object [:data :shape-type]))

@@ -43,18 +43,20 @@
 (defn- seg-length [a b] (+ (js/Math.abs (- (:x b) (:x a))) (js/Math.abs (- (:y b) (:y a)))))
 
 (defn- exit-point
-  "Where the path leaves `rect` going from `p` toward `toward`, `gap` out."
-  [p toward rect]
-  (if-not rect
-    p
-    (let [{dx :x dy :y} (dir p toward)
-          {:keys [x y width height]} rect]
-      (cond
-        (pos? dx) (assoc p :x (+ x width gap))
-        (neg? dx) (assoc p :x (- x gap))
-        (pos? dy) (assoc p :y (+ y height gap))
-        (neg? dy) (assoc p :y (- y gap))
-        :else p))))
+  "Where the path leaves `rect` going from `p` toward `toward`, `gap` (by
+  default) out."
+  ([p toward rect] (exit-point p toward rect gap))
+  ([p toward rect gap]
+   (if-not rect
+     p
+     (let [{dx :x dy :y} (dir p toward)
+           {:keys [x y width height]} rect]
+       (cond
+         (pos? dx) (assoc p :x (+ x width gap))
+         (neg? dx) (assoc p :x (- x gap))
+         (pos? dy) (assoc p :y (+ y height gap))
+         (neg? dy) (assoc p :y (- y gap))
+         :else p)))))
 
 (defn trim
   "The baseline with its ends moved to just outside the attached objects."
@@ -376,13 +378,28 @@
           path (paper->up path)
           :else (unipath/Unipath.rectangle (clj->js rect)))))
 
+(defn- near-edge?
+  "Whether the end at `rel` of `object` lies within 12 of its edges.
+  Original: W6b."
+  [object {:keys [rx ry]}]
+  (when-let [{:keys [x y width height]} (get-in object [:data :rect])]
+    (let [px (+ x (* rx width)) py (+ y (* ry height))]
+      (or (< (js/Math.abs (- (js/Math.abs (- py (+ y (/ height 2)))) (/ height 2))) 12)
+          (< (js/Math.abs (- (js/Math.abs (- px (+ x (/ width 2)))) (/ width 2))) 12)))))
+
 (defn- trim-at?
-  "Whether the end at `object` stops at its outline: not when the other end's
-  object sits inside it. Original: trim-connector? (RAd)."
-  [object other]
-  (boolean (and object
-                (not (and (:item-id object)
-                          (= (get-in other [:data :parent-object-id]) (:item-id object)))))))
+  "Whether the end at `object` (at `rel`) stops at its outline: not when the
+  other end's object sits inside it, and for images and frames only when
+  the end is near their edge. Original: trim-connector? (RAd).
+  TODO(port): attachments' and links' own rules."
+  [object other rel]
+  (boolean
+   (and object
+        (not (and (:item-id object)
+                  (= (get-in other [:data :parent-object-id]) (:item-id object))))
+        (if (#{:image :frame} (get-in object [:data :object-type]))
+          (near-edge? object rel)
+          true))))
 
 (defn- crossings
   "The offsets along `path` where it crosses `object`'s outline, both moved
@@ -414,13 +431,13 @@
   [^js path connector from-object to-object]
   (let [{:keys [from-rel to-rel from-endpoint to-endpoint]} (:data connector)
         len (.-length path)
-        start (if (trim-at? from-object to-object)
+        start (if (trim-at? from-object to-object from-rel)
                 (let [{:keys [offsets path outline]} (crossings path from-object)]
                   (if (and (seq offsets) (not (:locked? from-rel)))
                     (+ (first-exit offsets path outline 0 1) gap)
                     gap))
                 0)
-        end (if (trim-at? to-object from-object)
+        end (if (trim-at? to-object from-object to-rel)
               (let [{:keys [offsets path outline]} (crossings path to-object)]
                 (if (and (seq offsets) (not (:locked? to-rel)))
                   (- (first-exit offsets path outline (dec (count offsets)) -1) gap)
@@ -494,12 +511,12 @@
 (defn- route-elbow
   [connector from-object to-object theme]
   (let [{:keys [from-pos to-pos style from-rel from-endpoint to-endpoint]} (:data connector)
-        from-rect (get-in from-object [:data :rect])
-        to-rect (get-in to-object [:data :rect])
-        ;; The bend sits halfway between where the line leaves each object.
+        from-rect (when (trim-at? from-object to-object from-rel) (get-in from-object [:data :rect]))
+        to-rect (when (trim-at? to-object from-object (:to-rel (:data connector))) (get-in to-object [:data :rect]))
+        ;; The bend sits halfway between the objects' edges the line leaves.
         rough (baseline from-pos to-pos (:a from-rel))
-        start (exit-point from-pos (second rough) from-rect)
-        end (exit-point to-pos (nth rough (- (count rough) 2)) to-rect)
+        start (exit-point from-pos (second rough) from-rect 0)
+        end (exit-point to-pos (nth rough (- (count rough) 2)) to-rect 0)
         ;; A middle run dragged into place stays there (a pinned edge, without :c).
         pin (let [e (second (:edges (:data connector)))] (when (and e (not (:c e))) e))
         [base pinned?] (if (= 4 (count rough))

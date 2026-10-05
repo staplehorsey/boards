@@ -9,6 +9,7 @@
   (:require [app.transit :as transit]
             [board.connector.model :as model]
             [board.grid.state :as grid]
+            [board.group.object.state]
             [board.guides.model :as guides]
             [board.hover.state :as hover]
             [board.input.state :as input]
@@ -63,9 +64,31 @@
       {:pos pos :object object :rel {:rx (/ (- (:x pos) x) width) :ry (/ (- (:y pos) y) height)}})
     {:pos pos}))
 
+(defn- ancestry
+  "`object`'s id and its parents' ids, innermost first. Original: uJ."
+  [db file-id object]
+  (loop [id (:item-id object) out []]
+    (if (and id (not (some #{id} out)))
+      (recur (get-in db [:items file-id :woc :items id :data :parent-object-id]) (conj out id))
+      out)))
+
+(defn- connector-parent
+  "The object a new connector goes in: between two objects, the innermost
+  one holding both (one of them, when it holds the other); with one end
+  attached, the entered group. Original: fHc on :connector (X0d).
+  TODO(port): with one end attached outside a group, the object around the
+  connector (rEc)."
+  [db {:keys [file-id] :as vk} from to]
+  (cond
+    (and from to) (when-not (= (:item-id from) (:item-id to))
+                    (let [theirs (set (ancestry db file-id to))]
+                      (some theirs (ancestry db file-id from))))
+    (or from to) (flow/sub db :board.group.object.state/active-group-id vk)
+    :else nil))
+
 (defn preview
   "The connector being drawn, or one between two ends (`end`'s result)."
-  [db {:keys [file-id]} {:keys [id from to]}]
+  [db {:keys [file-id] :as vk} {:keys [id from to]}]
   (let [data (cond-> {:object-type :connector
                       :connector-type (flow/sub db ::user-connector-mode)
                       :to-endpoint :arrow
@@ -82,12 +105,8 @@
                                      :from-object-type (get-in from [:object :data :object-type]))
                (:object to) (assoc :to-id (:item-id (:object to)) :to-rel (:rel to)
                                    :to-object-type (get-in to [:object :data :object-type]))
-               ;; Between two objects in the same parent, it goes in that parent too.
-               ;; TODO(port): the original's parent rules for connectors (fHc on :connector).
-               (and (:object from) (:object to)
-                    (= (get-in from [:object :data :parent-object-id]) (get-in to [:object :data :parent-object-id])))
-               (cond-> (get-in from [:object :data :parent-object-id])
-                 (assoc :parent-object-id (get-in from [:object :data :parent-object-id]))))]
+               (connector-parent db vk (:object from) (:object to))
+               (assoc :parent-object-id (connector-parent db vk (:object from) (:object to))))]
     (model/route (cond-> (default-style/with-default-style db {:item-id id :parent-id file-id :item-type :object :data data})
                    ;; Add like this: the style of the connector it was picked on.
                    (::like-this db) (style-model/apply-default-style (::like-this db)))
