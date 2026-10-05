@@ -19,11 +19,11 @@
 
 (flow/reg-sub ::moving-edge ::moving)
 
-(defn- rect-of [db id] (when id (get-in (items/get-item db id) [:data :rect])))
+(defn- object-of [db id] (when id (items/get-item db id)))
 
 (defn- reroute [db vk connector]
   (let [data (:data connector)]
-    (model/route connector (rect-of db (:from-id data)) (rect-of db (:to-id data))
+    (model/route connector (object-of db (:from-id data)) (object-of db (:to-id data))
                  (flow/sub db :theme.state/theme (:file-id vk)))))
 
 (defn edge-drag-update

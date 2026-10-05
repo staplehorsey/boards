@@ -1,11 +1,13 @@
 (ns board.connector.state
   "The connector tool. Original: COg and the :connector pri-tool (main.js:455964-456000)."
-  (:require [board.connector.state.add :as add]
+  (:require [board.connector.model :as model]
+            [board.connector.state.add :as add]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
             [board.tool.state :as tool]
             [items.state :as items]
             [reagent.ratom]
+            [theme.state]
             [uni.flow :as flow]))
 
 (defn- connector-mode
@@ -44,7 +46,7 @@
       (nil? o) db
       (empty? points) (del/delete-object db o)
       :else (upd/update-object
-             db (case segment
+             db (-> (case segment
                   :from (-> (update o :data dissoc :from-id)
                             (assoc-in [:data :from-pos] (first points))
                             (assoc-in [:data :points] (vec (rest points))))
@@ -52,6 +54,7 @@
                           (assoc-in [:data :to-pos] (peek (vec points)))
                           (assoc-in [:data :points] (vec (butlast points))))
                   (update-in o [:data :points]
-                             (fn [ps] (into (subvec (vec ps) 0 segment) (subvec (vec ps) (inc segment))))))))))
+                             (fn [ps] (into (subvec (vec ps) 0 segment) (subvec (vec ps) (inc segment))))))
+                    (model/reroute #(items/get-item db %) (flow/sub db :theme.state/theme (:parent-id o))))))))
 
 (flow/reg-event ::remove-connector-segment remove-connector-segment)

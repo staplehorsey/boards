@@ -88,7 +88,7 @@
                (cond-> (get-in from [:object :data :parent-object-id])
                  (assoc :parent-object-id (get-in from [:object :data :parent-object-id]))))]
     (model/route (default-style/with-default-style db {:item-id id :parent-id file-id :item-type :object :data data})
-                 (get-in from [:object :data :rect]) (get-in to [:object :data :rect])
+                 (:object from) (:object to)
                  (flow/sub db :theme.state/theme file-id))))
 
 (defn add-connector-start

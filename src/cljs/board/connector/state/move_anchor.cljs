@@ -1,19 +1,20 @@
 (ns board.connector.state.move-anchor
-  "Dragging a selected connector's end onto another spot or object. Original:
+  "Dragging a selected connector's end onto another spot or object, moving
+  its waypoints and adding new ones. Original:
   board.connector.state.move-anchor (CLg, gLg, kLg) and the anchor drag of
   board.connector.views.selection (JLg, dIh, fIh, gIh, hIh).
-  TODO(port): waypoint and segment anchors, the original's edge snapping
-  (l1d), hover highlights of the object under the end, no-snap, and
-  selecting the anchor (q0c)."
+  TODO(port): the original's edge snapping, hover highlights of the object
+  under the end, and no-snap."
   (:require [app.context-menu.state]
             [board.canvas.pointer.handle]
             [board.canvas.pointer.views]
             [board.connector.model :as model]
+            [board.connector.state]
             [board.connector.state.add :as add]
             [board.hover.state :as hover]
             [board.input.state]
             [board.object.state.upd :as upd]
-            [board.selection.state]
+            [board.selection.state :as selection]
             [board.tool.state :as tool]
             [board.undo.state :as undo]
             [board.viewport.state :as viewport]
@@ -28,7 +29,7 @@
     :from {:id :from-id :rel :from-rel :pos :from-pos :type :from-object-type}
     :to {:id :to-id :rel :to-rel :pos :to-pos :type :to-object-type}))
 
-(defn- rect-of [db id] (when id (get-in (items/get-item db id) [:data :rect])))
+(defn- object-of [db id] (when id (items/get-item db id)))
 
 (defn moved-connector
   "`connector` with its `end` moved to `pos`, attached to the object there."
@@ -46,8 +47,30 @@
                (:object e) (assoc (:id ks) (:item-id (:object e)) (:rel ks) (:rel e)
                                   (:type ks) (get-in e [:object :data :object-type])))
         c (assoc connector :data data)]
-    (model/route c (rect-of db (:from-id data)) (rect-of db (:to-id data))
+    (model/route c (object-of db (:from-id data)) (object-of db (:to-id data))
                  (flow/sub db :theme.state/theme (:file-id vk)))))
+
+(defn- moved-waypoint
+  "`connector` with waypoint `i` at `pos`. Original: update-connector-segment
+  (gLg) for a waypoint, which takes the pointer as it is."
+  [db vk connector i pos]
+  (let [data (:data connector)
+        c (update-in connector [:data :points i] merge (select-keys pos [:x :y]))]
+    (model/route c (object-of db (:from-id data)) (object-of db (:to-id data))
+                 (flow/sub db :theme.state/theme (:file-id vk)))))
+
+(defn- with-new-waypoint
+  "`connector` with a waypoint added at `pos`, in order along its path, and
+  that waypoint's anchor. Original: eLg and fLg."
+  [connector pos]
+  (let [offset (model/nearest-offset (get-in connector [:data :cont-path]) pos)
+        points (get-in connector [:data :points])
+        i (count (filter #(>= offset (:offset %)) points))
+        anchor {:x (:x pos) :y (:y pos) :offset offset :segment i}]
+    [(assoc-in connector [:data :points]
+               (vec (map-indexed (fn [j p] (assoc p :segment j))
+                                 (concat (take i points) [anchor] (drop i points)))))
+     anchor]))
 
 (flow/reg-sub ::moving-anchor
               ;; Original: A2c (:board.connector.state.status/moving-anchor).
@@ -55,25 +78,40 @@
 
 (defn anchor-start
   "Original: dIh."
-  [db _vk id end start-pos]
-  (-> (assoc db ::moving {:id id :end end :start start-pos :moved? false})
+  [db _vk id segment start-pos]
+  (-> (assoc db ::moving {:id id :segment segment :start start-pos :moved? false})
       (tool/select-sec-tool move-anchor-tool)))
 
+(defn- axis-locked
+  "With shift, `pos` kept on the start's row or column, whichever is nearer.
+  Original: pOf."
+  [pos start]
+  (if (< (js/Math.abs (- (:x pos) (:x start))) (js/Math.abs (- (:y pos) (:y start))))
+    (assoc pos :x (:x start))
+    (assoc pos :y (:y start))))
 
 (defn anchor-update
-  "Moves the end once the pointer has gone 5px. Original: fIh (with CLg)."
-  [db vk page-xy]
-  (if-let [{:keys [id end start moved?]} (::moving db)]
-    (let [pos (flow/sub db ::viewport/window->board-pos vk page-xy)
-          s (flow/sub db ::viewport/window->board-pos vk start)
+  "Moves the anchor once the pointer has gone 5px: an end re-attaches, a
+  waypoint follows, and a handle between two anchors adds a waypoint there.
+  Original: fIh (with CLg)."
+  [db vk page-xy shift?]
+  (if-let [{:keys [id segment start moved?]} (::moving db)]
+    (let [s (flow/sub db ::viewport/window->board-pos vk start)
+          pos (cond-> (flow/sub db ::viewport/window->board-pos vk page-xy) shift? (axis-locked s))
           moved? (or moved? (<= 5 (js/Math.abs (- (:x pos) (:x s)))) (<= 5 (js/Math.abs (- (:y pos) (:y s)))))
           connector (items/get-item db id)]
-      (if (and moved? connector)
-        (-> (assoc-in db [::moving :moved?] true)
-            (upd/update-object (moved-connector db vk connector end pos)))
-        db))
+      (cond
+        (not (and moved? connector)) db
+        (#{:from :to} segment) (-> (assoc-in db [::moving :moved?] true)
+                                   (upd/update-object (moved-connector db vk connector segment pos)))
+        (number? segment) (-> (assoc-in db [::moving :moved?] true)
+                              (upd/update-object (moved-waypoint db vk connector segment pos)))
+        :else (let [[c anchor] (with-new-waypoint connector pos)
+                    i (:segment anchor)]
+                (-> (assoc db ::moving {:id id :segment i :start start :moved? true})
+                    (upd/update-object (moved-waypoint db vk c i pos))
+                    (as-> db (selection/select-connector-anchor db vk (items/get-item db id) anchor))))))
     db))
-
 
 (defn anchor-finish
   "Original: gIh (with kLg)."
@@ -84,29 +122,31 @@
       (undo/reg-checkpoint db :selected-object-ids #{id} :operation :undo/move-anchor)
       db)))
 
-
 (defn start-drag!
-  "A press on a selected connector's end handle: the drag runs as handle
-  actions; the press selects the anchor and closes any context menu.
-  Original: KLg with JLg and iIh."
-  [vk id end ^js e]
+  "A press on a selected connector's anchor handle (an end, a waypoint, or
+  between two anchors): the drag runs as handle actions; the press selects
+  the anchor and closes any context menu. Original: KLg with JLg and iIh."
+  [vk id anchor ^js e]
   (when (zero? (.-button e))
     (.preventDefault e)
     (.stopPropagation e)
     (let [listeners (atom nil)
           handle-id (random-uuid)
           db @flow/app-db
-          object (items/get-item db id)]
+          object (items/get-item db id)
+          segment (:segment anchor)]
       (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
-                          [anchor-start vk id end {:x (.-pageX e) :y (.-pageY e)}])
+                          [anchor-start vk id segment {:x (.-pageX e) :y (.-pageY e)}])
       (when (flow/sub db :board.input.state/input-active?)
         (flow/dispatch :board.input.state/unset-input-object-id :quiet))
-      (flow/dispatch :board.selection.state/select-connector-anchor vk object {:segment end} :quiet)
+      ;; A handle between anchors selects nothing until it is dragged (iIh).
+      (when (some? segment)
+        (flow/dispatch :board.selection.state/select-connector-anchor vk object anchor :quiet))
       (flow/dispatch :app.context-menu.state/hide-menu)
       (reset! listeners
               {"mousemove" (fn [^js e]
                              (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
-                                                 [anchor-update vk {:x (.-pageX e) :y (.-pageY e)}] :quiet))
+                                                 [anchor-update vk {:x (.-pageX e) :y (.-pageY e)} (.-shiftKey e)] :quiet))
                "mouseup" (fn [^js e]
                            (when (zero? (.-button e))
                              (doseq [[t h] @listeners] (.removeEventListener js/window t h))
@@ -115,3 +155,13 @@
                              ;; The handle machine ends its auto-pan on release (yVc).
                              (flow/dispatch :board.canvas.pointer.views/stop-auto-pan vk)))})
       (doseq [[t h] @listeners] (.addEventListener js/window t h)))))
+
+(defn remove-waypoint!
+  "A double click on a waypoint's handle removes it. Original: KLg's
+  on-double-click."
+  [vk id segment ^js e]
+  (.stopPropagation e)
+  (when (number? segment)
+    (flow/dispatch :board.selection.state/unselect-connector-anchor vk)
+    (flow/dispatch :board.connector.state/remove-connector-segment id segment)
+    (flow/dispatch :board.undo.state/reg-checkpoint :selected-object-ids #{id} :operation :undo/delete)))
