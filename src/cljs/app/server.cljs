@@ -7,6 +7,7 @@
             [app.transit :as transit]
             [board.multiplayer.state]
             [items.realtime.state :as realtime]
+            [items.state :as items]
             [items.state.select]
             [local.library :as library]
             [uni.flow :as flow]))
@@ -135,6 +136,13 @@
                                       :text (apply str (texts (get-in o [:data :content])))
                                       :deleted (boolean (:deleted o))
                                       :rendered (some? (get-in o [:data :gfx]))}))))
+             :tree (fn []
+                     (clj->js (for [item (items/all-items @flow/app-db)
+                                    :when (#{:folder :file :section} (:item-type item))]
+                                {:id (str (:item-id item)) :type (name (:item-type item))
+                                 :parent (str (:parent-id item))
+                                 :title (or (get-in item [:data :title]) (get-in item [:data :name]))
+                                 :removed (some? (get-in item [:data :removed]))})))
              :presence (fn []
                          (let [db @flow/app-db]
                            (clj->js (for [[board users] (:board.multiplayer.state/mp db)

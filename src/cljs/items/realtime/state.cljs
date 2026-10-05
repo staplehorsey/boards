@@ -31,6 +31,10 @@
          :known {}
          ;; item-id -> item waiting to be written
          :pending {}
+         ;; batches written and not yet acknowledged, oldest first: [{item-id item}]
+         :inflight []
+         ;; item-id -> the stag our last acknowledged write of it got (at most)
+         :acked {}
          :attempt 0}))
 
 (defonce ^:private flush-timer (atom nil))
@@ -100,9 +104,26 @@
   []
   (let [{:keys [pending access]} @state]
     (when (and (seq pending) (= :readwrite access) (connected?))
-      (swap! state assoc :pending {})
+      (swap! state (fn [s] (-> s (assoc :pending {}) (update :inflight conj pending))))
       (.send ^js (:socket @state)
              (js/JSON.stringify #js {:type "write" :items (into-array (map wire/item->wire (vals pending)))})))))
+
+(defn- written!
+  "The oldest write in flight was committed, its items at `stag` or below
+  (nil: it failed)."
+  [stag]
+  (swap! state (fn [{:keys [inflight] :as s}]
+                 (if-let [batch (first inflight)]
+                   (cond-> (update s :inflight (comp vec rest))
+                     (number? stag) (update :acked into (map (fn [id] [id stag])) (keys batch)))
+                   s))))
+
+(defn- requeue-inflight!
+  "The socket closed with writes unacknowledged: they go out again (writes
+  are idempotent upserts), under any newer local changes."
+  []
+  (swap! state (fn [{:keys [inflight pending] :as s}]
+                 (assoc s :inflight [] :pending (merge (apply merge inflight) pending)))))
 
 (defn- watch-store!
   "Queues every local change to the item store for writing."
@@ -143,10 +164,17 @@
         db))))
 
 (defn- keep-local
-  "Leaves out items with local changes not yet written: those win."
+  "Leaves out items with local changes not yet written or acknowledged
+  (those win), and versions older than our last acknowledged write of them
+  (e.g. a sync answer that crossed our write)."
   [items]
-  (let [pending (:pending @state)]
-    (remove #(contains? pending (:item-id %)) items)))
+  (let [{:keys [pending inflight acked]} @state
+        inflight? (fn [id] (some #(contains? % id) inflight))]
+    (remove (fn [{:keys [item-id stag]}]
+              (or (contains? pending item-id)
+                  (inflight? item-id)
+                  (when-let [ours (get acked item-id)] (and (number? stag) (<= stag ours)))))
+            items)))
 
 (defn apply-remote-items
   "Merges items changed elsewhere (wire objects) into the store."
@@ -189,7 +217,7 @@
   "All items of `workspace-id` (items.sync from 0), as client items;
   remembers them as what the server has."
   [workspace-id access]
-  (swap! state assoc :workspace-id workspace-id :access access :known {} :pending {} :stag 0)
+  (swap! state assoc :workspace-id workspace-id :access access :known {} :pending {} :inflight [] :acked {} :stag 0)
   (-> (fetch-sync workspace-id 0)
       (.then (fn [^js body]
                (note-stag! (aget body "stag"))
@@ -224,7 +252,9 @@
                                 (uuid (aget msg "user-id"))
                                 (js->clj (aget msg "state") :keywordize-keys true))
       "left" (flow/dispatch ::mp/remove-connection (aget msg "connection"))
-      "error" (js/console.warn "Sync error:" (aget msg "message"))
+      "written" (written! (aget msg "stag"))
+      "error" (do (js/console.warn "Sync error:" (aget msg "message"))
+                  (written! nil))
       nil)))
 
 (declare connect!)
@@ -253,6 +283,7 @@
           (fn []
             (when (identical? socket (:socket @state))
               (swap! state assoc :socket nil :connection nil)
+              (requeue-inflight!)
               (flow/dispatch ::mp/clear-presence)
               (reconnect-later!))))))
 

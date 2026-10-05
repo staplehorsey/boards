@@ -92,7 +92,11 @@ await run('collaboration', async browser => {
     await alice.page.keyboard.type('Missed by Bob');
     await alice.page.keyboard.press('Escape');
     await waitFor(async () => (await objects(alice.page)).some(o => o.text.includes('Written offline')),
-      {timeout: 15000, message: 'Bob\'s offline sticky at Alice'});
+      {timeout: 15000, message: 'Bob\'s offline sticky at Alice'}).catch(async e => {
+      console.log('Bob connected:', await bob.page.evaluate(() => window.__boards.connected()), 'Bob:', await objects(bob.page));
+      await bob.page.screenshot({path: 'target/server-tests/offline-bob.png'});
+      throw e;
+    });
     await waitFor(async () => (await objects(bob.page)).some(o => o.text.includes('Missed by Bob')),
       {timeout: 15000, message: 'Alice\'s sticky at Bob after reconnecting'});
   });
@@ -105,5 +109,27 @@ await run('collaboration', async browser => {
     await alice.page.keyboard.press('Delete');
     await waitFor(async () => (await objects(bob.page)).some(o => o.id === id && o.deleted),
       {message: 'the deletion at Bob'});
+  });
+
+  await step('boards and folders: created, renamed and opened by the other person', async () => {
+    const tree = page => page.evaluate(() => window.__boards.tree());
+    const page = alice.page;
+    await page.keyboard.press('ControlOrMeta+e');
+    await page.locator('[id^=navbar]').getByRole('link', {name: 'My boards', exact: true}).first().click();
+    await page.getByRole('button', {name: '+ New folder'}).click();
+    await waitFor(async () => (await tree(bob.page)).some(i => i.type === 'folder'), {message: 'the new folder at Bob'});
+    await page.locator('[id^=navbar]').getByRole('link', {name: 'My boards', exact: true}).first().click();
+    await page.getByRole('button', {name: '+ New Board'}).click();
+    await page.waitForTimeout(800);
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('Roadmap');
+    await page.keyboard.press('Enter');
+    const board = await waitFor(async () => (await tree(bob.page)).find(i => i.type === 'file' && i.title === 'Roadmap'),
+      {message: 'the renamed board at Bob'});
+    // Bob opens it from his sidebar.
+    await bob.page.keyboard.press('ControlOrMeta+e');
+    await bob.page.locator('[id^=navbar]').getByRole('link', {name: 'Roadmap'}).first().click();
+    await waitFor(async () => (await bob.page.evaluate(() => window.__boards.selectedId())) === board.id,
+      {message: 'Bob on the new board'});
   });
 });
