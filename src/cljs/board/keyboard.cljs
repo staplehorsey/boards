@@ -5,6 +5,7 @@
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
             [board.connector.state]
+            [board.connector.state.add]
             [board.connector.state.move-anchor]
             [board.group.object.state]
             [board.text.state]
@@ -55,6 +56,9 @@
   ;; wireframe secondary tools, text inputs, moving objects, comments and the
   ;; sidebar come in the original too.
   (cond
+    (flow/sub @flow/app-db :board.connector.state.add/root)
+    (do (board.connector.state.add/cancel! viewport-key) true)
+
     (flow/sub @flow/app-db :board.tool.state/active-pri-tool)
     (do (flow/dispatch :board.tool.state/unselect-tool {:shortcut "esc"}) true)
 
@@ -85,7 +89,8 @@
 ;; defmod-p (print), shift-ctrl-c (capture
 ;; frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
-;; window events (ASg).
+;; shortcuts' defmod-shift-c (copy as image, BGg) and the iPad
+;; bindings.
 
 (defonce ^:private nudge-timer (atom nil))
 
@@ -231,9 +236,9 @@
   (and el (or (#{"INPUT" "TEXTAREA"} (.-tagName el)) (.-isContentEditable el))))
 
 (defn- paste!
-  "Pastes the board objects on the clipboard. Original: the paste window
-  event (through common.clipboard.state/handle-paste).
-  TODO(port): text, images and other apps' content."
+  "Pastes the clipboard (board objects, or text) on the board. Original: the
+  paste window event (through common.clipboard.state/handle-paste).
+  TODO(port): images and other apps' content."
   [vk ^js e]
   (when-not (editable? js/document.activeElement)
     (.preventDefault e)
@@ -250,7 +255,11 @@
     :handler (fn [{:keys [viewport-key] :as ctx} e]
                (when (copy! viewport-key e) (delete-selection ctx e)))}
    {:shortcut "paste" :type :window-event :title "Paste from clipboard" :when :kb-pred/readwrite
-    :handler (fn [{:keys [viewport-key]} e] (paste! viewport-key e))}])
+    :handler (fn [{:keys [viewport-key]} e] (paste! viewport-key e))}
+   {:shortcut "defmod-alt-v" :title "Paste style" :when :kb-pred/readwrite
+    :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.clipboard.state/paste-style viewport-key) true)}
+   {:shortcut "defmod-alt-c" :title "Copy style" :when :kb-pred/readwrite
+    :handler (fn [_ _] (js/document.execCommand "copy") true)}])
 
 (defn- save-default-style
   "Original: the defmod-shift-d binding (Q0d)."
@@ -310,6 +319,10 @@
     {:shortcut "defmod-shift-z" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
     {:shortcut "defmod-y" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
     {:shortcut "defmod-d" :title "Duplicate object" :when :kb-pred/readwrite :handler duplicate}
+    {:shortcut "defmod-alt-shift-c" :title "Copy link to object"
+     :handler (fn [{:keys [viewport-key]} _]
+                (flow/dispatch-sync :board.clipboard.state/copy-link-to-object viewport-key)
+                true)}
     {:shortcut "defmod-shift-d" :title "Save default style" :when :kb-pred/readwrite
      :handler save-default-style}
     {:shortcut "alt-]" :title "Bring to front" :when :kb-pred/readwrite :handler (reorder :top)}

@@ -3,9 +3,9 @@
   its waypoints and adding new ones. Original:
   board.connector.state.move-anchor (CLg, gLg, kLg) and the anchor drag of
   board.connector.views.selection (JLg, dIh, fIh, gIh, hIh).
-  TODO(port): the original's edge snapping, hover highlights of the object
-  under the end, and no-snap."
+  TODO(port): the original's edge snapping and no-snap."
   (:require [app.context-menu.state]
+            [app.transit :as transit]
             [board.canvas.pointer.handle]
             [board.canvas.pointer.views]
             [board.connector.model :as model]
@@ -20,6 +20,7 @@
             [board.viewport.state :as viewport]
             [items.state :as items]
             [theme.state]
+            [uni.core.vindex :as vindex]
             [uni.flow :as flow]))
 
 (def ^:private move-anchor-tool "Original: GLg." {:type :move-anchor :cursor "grabbing"})
@@ -113,7 +114,7 @@
   "Original: dIh."
   [db _vk id segment start-pos]
   (-> (assoc db ::moving {:id id :segment segment :start start-pos :moved? false})
-      (tool/select-sec-tool move-anchor-tool)))
+      (tool/select-sec-tool (cond-> move-anchor-tool (#{:from :to} segment) (assoc :connect-to-highlight? true)))))
 
 (defn- axis-locked
   "With shift, `pos` kept on the start's row or column, whichever is nearer.
@@ -155,6 +156,31 @@
       (undo/reg-checkpoint db :selected-object-ids #{id} :operation :undo/move-anchor)
       db)))
 
+(defn- drag!
+  "Runs the drag of anchor `segment` of connector `id` from window point
+  `start` as handle actions, until the release; then `on-moved` if it
+  moved. Original: JLg."
+  [vk id segment start & {:keys [moved? on-moved]}]
+  (let [listeners (atom nil)
+        handle-id (random-uuid)]
+    (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
+                        [anchor-start vk id segment start])
+    (when moved? (swap! flow/app-db assoc-in [::moving :moved?] true))
+    (reset! listeners
+            {"mousemove" (fn [^js e]
+                           (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
+                                               [anchor-update vk {:x (.-pageX e) :y (.-pageY e)} (.-shiftKey e)] :quiet))
+             "mouseup" (fn [^js e]
+                         (when (zero? (.-button e))
+                           (doseq [[t h] @listeners] (.removeEventListener js/window t h))
+                           (let [moved? (get-in @flow/app-db [::moving :moved?])]
+                             (flow/dispatch-sync :board.canvas.pointer.handle/finish vk handle-id
+                                                 [anchor-finish vk] nil)
+                             (when (and moved? on-moved) (on-moved)))
+                           ;; The handle machine ends its auto-pan on release (yVc).
+                           (flow/dispatch :board.canvas.pointer.views/stop-auto-pan vk)))})
+    (doseq [[t h] @listeners] (.addEventListener js/window t h))))
+
 (defn start-drag!
   "A press on a selected connector's anchor handle (an end, a waypoint, or
   between two anchors): the drag runs as handle actions; the press selects
@@ -163,31 +189,58 @@
   (when (zero? (.-button e))
     (.preventDefault e)
     (.stopPropagation e)
-    (let [listeners (atom nil)
-          handle-id (random-uuid)
-          db @flow/app-db
+    (let [db @flow/app-db
           object (items/get-item db id)
           segment (:segment anchor)]
-      (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
-                          [anchor-start vk id segment {:x (.-pageX e) :y (.-pageY e)}])
+      (drag! vk id segment {:x (.-pageX e) :y (.-pageY e)})
       (when (flow/sub db :board.input.state/input-active?)
         (flow/dispatch :board.input.state/unset-input-object-id :quiet))
       ;; A handle between anchors selects nothing until it is dragged (iIh).
       (when (some? segment)
         (flow/dispatch :board.selection.state/select-connector-anchor vk object anchor :quiet))
-      (flow/dispatch :app.context-menu.state/hide-menu)
-      (reset! listeners
-              {"mousemove" (fn [^js e]
-                             (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
-                                                 [anchor-update vk {:x (.-pageX e) :y (.-pageY e)} (.-shiftKey e)] :quiet))
-               "mouseup" (fn [^js e]
-                           (when (zero? (.-button e))
-                             (doseq [[t h] @listeners] (.removeEventListener js/window t h))
-                             (flow/dispatch-sync :board.canvas.pointer.handle/finish vk handle-id
-                                                 [anchor-finish vk] nil)
-                             ;; The handle machine ends its auto-pan on release (yVc).
-                             (flow/dispatch :board.canvas.pointer.views/stop-auto-pan vk)))})
-      (doseq [[t h] @listeners] (.addEventListener js/window t h)))))
+      (flow/dispatch :app.context-menu.state/hide-menu))))
+
+(defn- side-rel
+  "The rel of the middle of `object`'s side `dir`, leaving along its axis.
+  Original: l1d for the :from end."
+  [dir]
+  (case dir
+    :up {:rx 0.5 :ry 0 :a :y}
+    :down {:rx 0.5 :ry 1 :a :y}
+    :left {:rx 0 :ry 0.5 :a :x}
+    :right {:rx 1 :ry 0.5 :a :x}))
+
+(defn add-connector-out
+  "Adds a connector from `object`'s side `dir` to board point `pos`, its id
+  `id`. Original: aMg's new connector."
+  [db vk object dir pos id]
+  (let [rel (side-rel dir)
+        index (get-in db [:items (:file-id vk) :woc :object-index])
+        c (-> (add/preview db vk {:id id
+                                  :from {:pos (model/end-pos (get-in object [:data :rect]) rel) :object object :rel rel}
+                                  :to {:pos pos}})
+              (assoc-in [:data :connector-type] :elbow)
+              (assoc :created (transit/now))
+              (assoc-in [:data :order] (vindex/key-at-end (or index (vindex/empty-index)))))]
+    (upd/update-object db c)))
+
+(flow/reg-event ::add-connector-out add-connector-out)
+
+(defn drag-out!
+  "Dragging a quick-add arrow of `object` past 5px: a connector comes out of
+  side `dir` and its end follows the pointer; once placed it is selected
+  and its label opens. Original: aMg."
+  [vk object dir page-xy]
+  (let [id (random-uuid)
+        pos (-> (flow/sub @flow/app-db ::viewport/window->board-pos vk page-xy)
+                (update :x js/Math.round) (update :y js/Math.round))]
+    (flow/dispatch-sync ::add-connector-out vk object dir pos id)
+    (drag! vk id :to page-xy
+           :moved? true
+           :on-moved (fn []
+                       (let [c (items/get-item @flow/app-db id)]
+                         (flow/dispatch :board.selection.state/select-object vk c)
+                         (flow/dispatch :board.input.state/set-input-object-id id vk :force? true))))))
 
 (defn remove-waypoint!
   "A double click on a waypoint's handle removes it. Original: KLg's

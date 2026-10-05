@@ -79,6 +79,12 @@
 
 (defn- translate-rect [r delta] (when r (rect/translate r delta)))
 
+(defmulti snapping-rect
+  "The rect `object` snaps by when moved. Original: snapping-rect (yN)."
+  (fn [object] (get-in object [:data :object-type])))
+
+(defmethod snapping-rect :default [object] (get-in object [:data :rect]))
+
 (defmulti translate-object
   "`object` moved by `delta` {:x :y}."
   (fn [object _delta] (get-in object [:data :object-type])))

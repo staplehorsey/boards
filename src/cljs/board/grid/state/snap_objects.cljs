@@ -2,8 +2,7 @@
   "Snapping objects to the grid: positions round to the nearest grid line,
   resizable sizes grow to the next one, children follow their parent.
   Original: board.grid.state.snap-objects (gHg, eHg).
-  TODO(port): connectors' free ends and anchors (dHg), and the per-type
-  snap? rules (qOf: notes in task lists, mind maps, tasks in stacks)."
+  TODO(port): the per-type snap? rules (qOf: notes in task lists, mind maps, tasks in stacks)."
   (:require [board.connector.model :as connector]
             [board.grid.state :as grid]
             [board.movable.views.selection :as sel]
@@ -40,14 +39,61 @@
                 db))
             db (vals (get-in db [:items board-id :woc :items])))))
 
+(defn- snap-connector
+  "Snaps connector `c` (moved by `delta`): its elbow's runs, its attached
+  ends within their objects (kept inside them), and its free ends.
+  Original: dHg (cHg, aHg, bHg)."
+  [db c g delta]
+  (let [{:keys [from-id to-id from-pos to-pos connector-type]} (:data c)
+        lookup #(get-in db [:items (:parent-id c) :woc :items %])
+        snap #(round-to % g)
+        attached (fn [c rel-k object]
+                   (let [rel (get-in c [:data rel-k])
+                         {:keys [x y width height] :as r} (get-in object [:data :rect])
+                         abs (connector/end-pos r rel)
+                         snapped (cond-> (update abs :y snap) (not (:dy rel)) (update :x snap))]
+                     (if (= abs snapped)
+                       c
+                       (let [rx (if (zero? width) 0 (/ (- (:x snapped) x) width))
+                             ry (if (zero? height) 0 (/ (- (:y snapped) y) height))
+                             rx (if (= (:x snapped) (js/Math.floor (+ x (/ width 2)))) 0.5 rx)
+                             ry (if (= (:y snapped) (js/Math.floor (+ y (/ height 2)))) 0.5 ry)
+                             clamp #(max 0 (min 1 %))]
+                         (assoc-in c [:data rel-k] (cond-> (assoc rel :rx rx :ry ry)
+                                                     (:rx rel) (update :rx clamp)
+                                                     (:ry rel) (update :ry clamp)))))))
+        free (fn [c k pos]
+               (let [p (-> pos (update :x + (:x delta)) (update :y + (:y delta)) (update :x snap) (update :y snap))]
+                 (if (= p pos) c (assoc-in c [:data k] p))))
+        from (some-> from-id lookup)
+        to (some-> to-id lookup)
+        snapped (cond-> c
+                  (= :elbow connector-type)
+                  (update-in [:data :edges]
+                             (fn [es] (mapv (fn [e] (cond-> e
+                                                      (:x e) (update :x #(snap (+ % (:x delta))))
+                                                      (:y e) (update :y #(snap (+ % (:y delta))))))
+                                            es)))
+                  from (attached :from-rel from)
+                  to (attached :to-rel to)
+                  (and (nil? from-id) from-pos) (free :from-pos from-pos)
+                  (and (nil? to-id) to-pos) (free :to-pos to-pos))]
+    (if (= snapped c)
+      db
+      (upd/update-object db (connector/reroute snapped lookup (flow/sub db :theme.state/theme (:parent-id c)))))))
+
 (defn- snap-object
   "Snaps `object` moved by `delta`, then its children. Original: eHg."
   [[db seen] object g delta]
   (let [{:keys [item-id parent-id]} object]
     ;; A stroke's rect follows its path, so setting it changes nothing in the
     ;; original either.
-    (if (or (seen item-id) (#{:connector :freehand} (get-in object [:data :object-type])))
-      [db seen]
+    (cond
+      (seen item-id) [db seen]
+      (= :connector (get-in object [:data :object-type]))
+      [(snap-connector db (items/get-item db item-id) g delta) (conj seen item-id)]
+      (= :freehand (get-in object [:data :object-type])) [db seen]
+      :else
       (let [seen (conj seen item-id)
             rect (get-in object [:data :rect])
             fixed? (get-in object [:data :autosize])
@@ -67,7 +113,8 @@
   "Original: gHg."
   [db vk ids]
   (let [g (flow/sub db ::grid/grid-size vk)
-        objects (keep #(items/get-item db %) ids)
+        ;; Connectors last, after what they join. Original: G7b :connectors-last?.
+        objects (sort-by #(= :connector (get-in % [:data :object-type])) (keep #(items/get-item db %) ids))
         [db seen] (reduce (fn [acc o] (snap-object acc o g {:x 0 :y 0})) [db #{}] objects)]
     (-> (reroute-connectors db (:file-id vk) seen)
         (undo/reg-checkpoint :operation :undo/snap-to-grid))))

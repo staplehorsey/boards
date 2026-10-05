@@ -2,9 +2,47 @@
   "Pasting from the system clipboard: the surface under the paste takes the
   clipboard's content through ::paste hooks. Original: common.clipboard.state
   (handle-paste zQ, main.js:224251).
-  TODO(port): text, images, files and links from outside the app."
+  Paste as offers the read clipboard's content in other forms
+  (paste-as-option).
+  TODO(port): images, files and links from outside the app."
   (:require [red.hooks :as hooks]
             [uni.flow :as flow]))
+
+(flow/reg-event ::set-clipboard-data
+                ;; Original: Frd.
+                (fn [db data] (assoc-in db [::root :clipboard] data)))
+
+(flow/reg-sub ::clipboard-data
+              ;; Original: Hrd.
+              (fn [db _] (get-in db [::root :clipboard])))
+
+(defmulti paste-as-option
+  "What clipboard content can be pasted as, by [surface kind]:
+  {:title :icon :can-paste-as? (fn [data ctx]) :handler (fn [db data ctx])}.
+  Original: xQ."
+  identity)
+
+(defmethod paste-as-option :default [_] nil)
+
+(defn- plain-text-option? [{:keys [as]}] (= :plain-text (if (vector? as) (peek as) as)))
+
+(flow/reg-sub ::paste-as-options
+              ;; The options for `ctx` ({:type …}), plain text first. Original: lsd.
+              (fn [data ctx]
+                (when data
+                  (let [options (keep (fn [k]
+                                        (let [{:keys [can-paste-as?] :as o} (paste-as-option k)]
+                                          (when (and can-paste-as? (can-paste-as? data ctx)) (assoc o :as k))))
+                                      (sort-by str (keys (dissoc (methods paste-as-option) :default))))]
+                    (into (filterv plain-text-option? options) (remove plain-text-option? options)))))
+              (fn [& _] [::clipboard-data]))
+
+(flow/reg-event ::paste-as
+                ;; Pastes the read clipboard as option `as`. Original: isd.
+                (fn [db as ctx]
+                  (if-let [handler (:handler (paste-as-option as))]
+                    (handler db (get-in db [::root :clipboard]) ctx)
+                    db)))
 
 (defn handle-paste
   "`data` is the clipboard's {:html :text}. Original: zQ."

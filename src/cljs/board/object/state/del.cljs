@@ -18,13 +18,32 @@
         :when (or (= id from-id) (= id to-id))]
     (:item-id o)))
 
+(defn- connected? [o id]
+  (let [{:keys [from-id to-id]} (:data o)] (or (= id from-id) (= id to-id))))
+
 (defn- children-ids [db board-id id]
   (for [o (live-objects db board-id) :when (= id (get-in o [:data :parent-object-id]))] (:item-id o)))
 
+(defmulti delete-on-connected-object-delete?
+  "Whether a connector-like object goes when an object it is attached to
+  does; if not, that end comes loose. Original: d_c."
+  (fn [o] (get-in o [:data :object-type])))
+(defmethod delete-on-connected-object-delete? :default [_] true)
+(defmethod delete-on-connected-object-delete? :w-annotation [_] false)
+
+(defn- detach
+  "`o` with its ends on object `id` loose. Original: e_c with S5b/U5b."
+  [o id]
+  (let [end (fn [o id-k rel-k internal-k]
+              (if (= id (get-in o [:data id-k])) (update o :data dissoc id-k rel-k internal-k) o))]
+    (-> o
+        (end :from-id :from-rel :from-internal?)
+        (end :to-id :to-rel :to-internal?))))
+
 (defn delete-object
   "Original: VM.
-  TODO(port): group membership (f_c), the children index, frames' children,
-  and syncing connectors' stale ends."
+  TODO(port): group membership (f_c), the children index and frames'
+  children."
   [db {:keys [parent-id item-id]} & {:keys [exclude-ids cascade-delete-children?]}]
   (let [object (get-in db [:items parent-id :woc :items item-id])]
     (if (or (nil? object) (:deleted object))
@@ -38,10 +57,13 @@
                       cascade-delete-children? (into (children-ids db parent-id item-id)))
             db (upd/update-object db deleted)
             db (reduce (fn [db id]
-                         (if (contains? exclude id)
-                           db
-                           (delete-object db {:parent-id parent-id :item-id id} :exclude-ids exclude
-                                          :cascade-delete-children? true)))
+                         (let [o (get-in db [:items parent-id :woc :items id])]
+                           (cond
+                             (contains? exclude id) db
+                             (and o (connected? o item-id) (not (delete-on-connected-object-delete? o)))
+                             (upd/update-object db (detach o item-id))
+                             :else (delete-object db {:parent-id parent-id :item-id id} :exclude-ids exclude
+                                                  :cascade-delete-children? true))))
                        db cascade)
             ;; Children of a deleted object move up to its parent.
             db (if cascade-delete-children?

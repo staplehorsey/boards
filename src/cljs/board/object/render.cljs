@@ -6,7 +6,8 @@
   output for paragraphs and lists of marked text.
   TODO(port): links, mentions, the other shape types, and every other
   object type."
-  (:require [board.text.layout :as layout]
+  (:require ["/geom/unipath.js" :as unipath]
+            [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
             [geom.paper :as paper]
@@ -145,7 +146,7 @@
         (recur (conj out (:gfx it)) (rest items)))
       out)))
 
-(defn- text-gfx
+(defn text-gfx
   "[:g.content …] for laid-out blocks (see `lay-out`); `line-x` gives a
   line's x, lines start at `top`. Paragraphs are in a group each,
   consecutive list blocks of one kind in one group, nested by level."
@@ -170,7 +171,7 @@
                       (map (fn [b] [:g (:gfx b)]) run))))
           (partition-by (fn [b] (if (list-tags (:tag b)) (:tag b) (gensym))) items))))
 
-(defn- lay-out
+(defn lay-out
   "The blocks of `object` laid out: [{:id :tag :level :indent :number
   :lines}], :indent being how far the text is indented (in px). Numbered
   blocks count up through each run of them at their level."
@@ -193,7 +194,7 @@
        :lines (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent)
                     (layout/lay-out-block (:content block) font-size (some-> max-width (- indent))))})))
 
-(defn- has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
+(defn has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
 
 (defmulti render-object
   "`object` with :gfx and text rects rendered. `ctx` is {:theme :user-id}."
@@ -335,24 +336,27 @@
                  [[cx (- cy ry)] [(- hx) 0] [hx 0]]]
                 true)))
 
+(defonce ^:private precise-paths
+  ;; The full-precision Unipath behind a stored (rounded) path, which the
+  ;; original draws its path data from.
+  (js/WeakMap.))
+
+(defn- path-d
+  "SVG path data of shape path `p`: from its full-precision Unipath when it
+  has one, as the original draws it (toSVGPathData)."
+  [p]
+  (if-let [^js u (.get precise-paths p)]
+    (.toSVGPathData u)
+    (paper/path-data p 5)))
+
 (defn- rounded-polygon-path
-  "The closed polygon through `points` with each corner rounded by `r`: the
-  corner starts and ends `r` along its edges, its handles point at the
-  corner. Original: roundCorners (krb)."
+  "The closed polygon through `points` with each corner rounded by `r`.
+  Original: roundCorners (krb) on Unipath."
   [points r]
-  (let [n (count points)
-        unit (fn [[ax ay] [bx by]] (let [dx (- bx ax) dy (- by ay) l (js/Math.hypot dx dy)] [(/ dx l) (/ dy l)]))
-        ;; The handle length is rounded first, as roundCorners stores it.
-        h (r5 (* r kappa))]
-    (paper/path
-     (mapcat (fn [i]
-               (let [[vx vy :as v] (nth points i)
-                     [px py] (unit v (nth points (mod (dec (+ i n)) n)))
-                     [qx qy] (unit v (nth points (mod (inc i) n)))]
-                 [[[(r5 (+ vx (* r px))) (r5 (+ vy (* r py)))] [0 0] [(r5 (- (* h px))) (r5 (- (* h py)))]]
-                  [[(r5 (+ vx (* r qx))) (r5 (+ vy (* r qy)))] [(r5 (- (* h qx))) (r5 (- (* h qy)))] [0 0]]]))
-             (range n))
-     true)))
+  (let [^js u (.roundCorners (unipath/Unipath.fromPoints (into-array (map (fn [[x y]] #js {:x x :y y}) points)) true) r)
+        p (paper/from-json (js/JSON.stringify (unipath/toPaperJSON u 5)))]
+    (.set precise-paths p u)
+    p))
 
 (defmulti shape-path
   "The outline of a shape. Original: render-shape (VZ) per :shape-type."
@@ -617,7 +621,7 @@
         cx (+ x (/ width 2))
         top (shape-text-top object text-h)
         path (shape-path object)
-        d (paper/path-data path 5)
+        d (path-d path)
         widest (reduce max 0 (map :width lines))
         ;; Braces have no fill (jUe's :no-fill?) and keep their center.
         brace? (#{:left-brace :right-brace} (get-in object [:data :shape-type]))
