@@ -17,7 +17,9 @@
             [items.new.modal.state]
             [items.new.state]
             [items.state]
+            [items.dnd.navitem.state]
             [items.state.access]
+            [items.state.ops]
             [items.trash.state]
             [items.url]
             [navbar.state :as navbar]
@@ -191,10 +193,25 @@
      (when expanded?
        [section-children section-id props])]))
 
+(defn- trash-drop-indicator
+  "The red box around Trash while items can be dropped on it. Original: dEe."
+  [item-id]
+  (when (flow/<sub :items.dnd.navitem.state/target-parent-item-id? item-id)
+    [:div {:class (cx (css :position :absolute :top "1px" :left 0 :bottom "1px" :width "100%" :z-index 1 :border-radius "4px"
+                           :pointer-events :none)
+                      (css :border-color (v :fg-accent-red) :border-width "2px" :border-style :solid))}]))
+
 (defn- trash-row []
   (when-let [trash (flow/<sub :items.trash.state/trash)]
-    ;; TODO(port): dropping onto Trash deletes (bEe/aEe/dEe).
-    [items/link-row {:folder trash :title "Trash" :icon :delete-outline-20 :editor? true}]))
+    [items/link-row {:folder trash :title "Trash" :icon :delete-outline-20 :editor? true
+                     ;; Dropping items on Trash deletes them. Original: bEe, aEe, dEe.
+                     :on-drop (fn [{:keys [dragged-item-ids]}]
+                                (doseq [id dragged-item-ids]
+                                  (flow/dispatch :items.state.ops/remove-item (flow/sub @flow/app-db :items.state/item id))))
+                     :can-accept-drop-f (fn [{:keys [dragged-item-ids pos db]}]
+                                          (and (= :into pos)
+                                               (every? #(flow/sub db :items.state.access/can-delete? %) dragged-item-ids)))
+                     :highlight* trash-drop-indicator}]))
 
 (defn- tree-content [workspace]
   [:<>
