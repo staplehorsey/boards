@@ -1,6 +1,7 @@
 (ns items.trash.state
   (:require [items.model.tree :as tree]
             [items.state :as items]
+            [items.state.tree]
             [uni.flow :as flow]
             [workspace.state.get]))
 
@@ -32,3 +33,8 @@
   "The listed ids, in order. Original: GOb."
   [trash]
   (map key (sort-by (comp :order val) (get-in trash [:data :pinned-items]))))
+
+(flow/reg-sub ::item-or-parent-deleted?
+              (fn [db item-id]
+                ;; Original: Cgc, over the item's ancestors.
+                (boolean (some :deleted (items.state.tree/item-hierarchy db item-id)))))

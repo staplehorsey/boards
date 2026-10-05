@@ -549,7 +549,7 @@
   (fn [{:keys [item]}] (:item-type item)))
 (defmethod item-type-actions* :default [_] nil)
 
-(defn- empty-titlebar
+(defn empty-titlebar
   "Original: VBg."
   []
   [bar {}
