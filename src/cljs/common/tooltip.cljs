@@ -10,7 +10,7 @@
   Original: the tooltip functions around main.js:221626-221880 (no namespace
   keywords survive, so the namespace name is ours)."
   (:require [common.elevated :refer [elevated]]
-            [common.shortcut :refer [shortcut]]
+            [common.shortcut]
             [reagent.core :as r]
             [red.dom :as dom]
             [red.react :as react]
@@ -154,7 +154,7 @@
            :content [elevated {}
                      (if (not-empty shortcut)
                        [:span {:class (css :display :inline-flex :align-items :center)}
-                        tooltip [shortcut shortcut :margin? (some? (not-empty tooltip))]]
+                        tooltip [common.shortcut/shortcut shortcut :margin? (some? (not-empty tooltip))]]
                        [:span tooltip])]
            :arrow-size (get props :arrow-size 5)
            :class (cx (css :color (v :fg-base-elevated) :--shortcut-color "currentColor" :text-align :center

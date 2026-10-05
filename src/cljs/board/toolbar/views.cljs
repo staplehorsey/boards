@@ -285,19 +285,25 @@
 (defn- scroll-area
   "Original: W2f."
   [{:keys [container-style contents measure! scroll-el- class style]}]
-  ;; TODO(port): wheel events stay in the toolbar instead of zooming the board (ZP).
-  [resize/observer {:on-resize measure!}
-   [:div {:ref #(reset! scroll-el- %)
-          :on-scroll measure!
-          :class (cx (css :scrollbar-width :none :-ms-overflow-style :none "&::-webkit-scrollbar" {:width 0 :display :none}
-                          "us-a1de7c0e")
-                     (css :overflow-x :hidden :overflow-y :auto))
-          :style container-style}
-    (into [:div {:class (cx (css :display :flex :flex-direction :column :align-items :center :padding-block "6px"
-                                 :padding-inline "5px")
-                            class)
-                 :style style}]
-          contents)]])
+  ;; Wheel events scroll the toolbar and stop there instead of zooming the
+  ;; board (the original's ZP listener with :passive true).
+  (r/with-let [stop-wheel (fn [^js e] (.stopPropagation e))
+               ref (fn [el]
+                     (when-let [old @scroll-el-] (.removeEventListener old "wheel" stop-wheel))
+                     (some-> el (.addEventListener "wheel" stop-wheel #js {:passive true}))
+                     (reset! scroll-el- el))]
+    [resize/observer {:on-resize measure!}
+     [:div {:ref ref
+            :on-scroll measure!
+            :class (cx (css :scrollbar-width :none :-ms-overflow-style :none "&::-webkit-scrollbar" {:width 0 :display :none}
+                            "us-a1de7c0e")
+                       (css :overflow-x :hidden :overflow-y :auto))
+            :style container-style}
+      (into [:div {:class (cx (css :display :flex :flex-direction :column :align-items :center :padding-block "6px"
+                                   :padding-inline "5px")
+                              class)
+                   :style style}]
+            contents)]]))
 
 (defn- scroll-fades
   "Original: T2f."
