@@ -685,20 +685,23 @@
 (def ^:private bg-toolbar-segmented "var(--us-bg-toolbar-segmented-a3d8d296)")
 
 (defn- freehand-tool-card
-  "A freehand tool's picture, which selects it. Original: CWg.
-  TODO(port): the tooltip anchors to the marker beside the picture (RV)."
+  "A freehand tool's picture, which selects it. While the tool isn't active,
+  its tooltip points at a marker beside the picture. Original: CWg."
   [{:keys [tool class right? shortcut] tip :tooltip} [comp attrs]]
-  (let [active? (<sub :board.tool.state/active-sec-tool-type? tool)]
-    [:div {:class "us-4bff2973 us-095ad1d2 us-1bc3df7c"}
-     [:div {:class (str "us-29a0b051 us-69ddd4de " (if right? "us-99005911" "us-27d1a86b") " us-dfd90de8 us-e2682575")}]
-     [tooltip {:tooltip tip :shortcut shortcut :alignment :right :distance (if active? 10 6)}
-      [comp (merge {:on-click #(flow/dispatch :board.freehand.state/select-freehand-tool tool)
-                    :class (cx (cond active? "us-e875183f us-089367ae us-31dca1a2 us-fc68b5f2 us-011da451"
-                                     right? "us-e875183f us-9bfd8a0a us-089367ae us-27a11077 us-011da451"
-                                     :else (str "us-e875183f us-9bfd8a0a us-089367ae us-99e44686 us-27a11077 "
-                                                "us-048c998c us-011da451"))
-                               class)}
-                   attrs)]]]))
+  (r/with-let [marker- (r/atom nil)]
+    (let [active? (<sub :board.tool.state/active-sec-tool-type? tool)]
+      [red.react/provider {:context common.tooltip/anchor-context :value (when-not active? marker-)}
+       [:div {:class "us-4bff2973 us-095ad1d2 us-1bc3df7c"}
+        [:div {:ref #(reset! marker- %)
+               :class (str "us-29a0b051 us-69ddd4de " (if right? "us-99005911" "us-27d1a86b") " us-dfd90de8 us-e2682575")}]
+        [tooltip {:tooltip tip :shortcut shortcut :alignment :right :distance (if active? 10 6)}
+         [comp (merge {:on-click #(flow/dispatch :board.freehand.state/select-freehand-tool tool)
+                       :class (cx (cond active? "us-e875183f us-089367ae us-31dca1a2 us-fc68b5f2 us-011da451"
+                                        right? "us-e875183f us-9bfd8a0a us-089367ae us-27a11077 us-011da451"
+                                        :else (str "us-e875183f us-9bfd8a0a us-089367ae us-99e44686 us-27a11077 "
+                                                   "us-048c998c us-011da451"))
+                                  class)}
+                      attrs)]]]])))
 
 (defn- select-freehand-tool-on-key
   "The handler of a freehand toolbar key (f1): selects `kind` (nil for the last

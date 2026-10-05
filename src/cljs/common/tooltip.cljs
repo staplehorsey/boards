@@ -166,8 +166,17 @@
            :delay (case delay :long 1000 (or delay 500)))
     props))
 
+(defonce ^{:doc "An atom holding the element tooltips inside should point at instead of their
+  trigger (nil for the trigger). Original: prd."}
+  anchor-context
+  (react/create-context "tooltip-anchor" nil))
+
+(defn- tooltip-in-context [props child]
+  (let [anchor-el- (react/use-context anchor-context)]
+    (r/as-element [tooltip* (cond-> props anchor-el- (assoc :anchor-el- anchor-el-)) child])))
+
 (defn tooltip [props child]
-  [tooltip* (normalize props) child])
+  [:f> tooltip-in-context (normalize props) child])
 
 ;; Rect edges. Original: fq, hq, cq, dq, iq, jq.
 (defn- left [{:keys [x]}] x)
