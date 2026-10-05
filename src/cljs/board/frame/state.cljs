@@ -1,12 +1,15 @@
 (ns board.frame.state
   "Picking a frame type to place. Original: board.frame.state (Lki, Imf;
   main.js:472482-472505)."
-  (:require [board.group.object.state]
+  (:require [board.frame.model :as frame-model]
+            [board.group.object.state]
             [board.group.state.upd :as group-upd]
             [board.hover.state]
             [board.input.state]
             [board.movable.state.add :as add]
+            [board.object.render :as render]
             [board.object.state.default-style :as default-style]
+            [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.resize.state.info]
             [board.selection.state]
@@ -14,7 +17,7 @@
             [board.tool.state]
             [board.viewport.state]
             [geom.rect :as rect]
-            [items.state]
+            [items.state :as items]
             [items.state.select :as select]
             [uni.flow :as flow]))
 
@@ -72,3 +75,19 @@
                  :readwrite? [:board.state.access/readwrite? vk]
                  :selected? [:board.selection.state/selected-object-id? vk id]
                  :object [:items.state/item id]}))
+
+(defn reset-size
+  "Resizes the device frames `ids` to their device's size in their
+  orientation. Original: Mmf."
+  [db ids]
+  (reduce (fn [db id]
+            (let [o (items/get-item db id)
+                  size (some-> o frame-model/frame-size)
+                  r (get-in o [:data :rect])]
+              (if (and size (or (not= (:width size) (:width r)) (not= (:height size) (:height r))))
+                (upd/update-object db (render/render-object (update-in o [:data :rect] merge size)
+                                                            (placeholder/render-context db (:parent-id o))))
+                db)))
+          db ids))
+
+(flow/reg-event ::reset-size reset-size)

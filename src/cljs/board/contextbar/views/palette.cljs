@@ -19,6 +19,8 @@
             [board.mindmap.state.contextbar]
             [board.group.object.state]
             [board.group.state.upd]
+            [board.frame.model :as frame-model]
+            [board.frame.state]
             [board.layout.state :as layout-state]
             [board.object.state.align :as align]
             [board.object.model]
@@ -1117,12 +1119,51 @@
         [overflow-menu vk]]
        [more-buttons ids vk])]))
 
-;; TODO(port): the frame-type controls (sch: kanban, grid, … layouts).
+;; Original: sch with rch and qch.
+(defn- frame-type-controls
+  "A device frame's status bar, keyboard and orientation buttons (those of
+  the frame type, when all the frames are of one), the buttons of one key
+  grouped, a divider between the groups."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)
+        types (set (map frame-model/frame-type objects))
+        items (when (= 1 (count types)) (frame-model/frame-controls (first types)))
+        landscape? (and (seq objects) (every? frame-model/landscape? objects))
+        control (fn [item pos]
+                  (let [disabled? (boolean (and (:portrait-only? item) landscape?))
+                        active? (and (not disabled?)
+                                     (apply = (:value item) (map #(frame-model/control-value % item) objects)))
+                        grouped? (some? pos)]
+                    [button (cond-> {:icon (:icon item) :tooltip (:tooltip item) :active? active? :disabled? disabled?
+                                     :in-group? grouped?
+                                     :first? (and grouped? (zero? (first pos)))
+                                     :last? (and grouped? (= (first pos) (dec (second pos))))
+                                     :on-click (fn []
+                                                 (doseq [id ids]
+                                                   (flow/dispatch :board.object.state.upd/update-object-attrs id
+                                                                  [:data (:key item)] (when-not active? (:value item))))
+                                                 (when (:reset-size? item) (flow/dispatch :board.frame.state/reset-size ids))
+                                                 (flow/dispatch ::undo/reg-checkpoint))}
+                              (:icon-style item) (assoc :icon-style (:icon-style item)))]))]
+    (when (seq items)
+      (conj
+       (into [:<>]
+            (map-indexed (fn [i g]
+                           ^{:key i}
+                           [:<>
+                            (when (pos? i) [divider])
+                            (if (= 1 (count g))
+                              [control (first g) nil]
+                              (into [group] (map-indexed (fn [j item] ^{:key j} [control item [j (count g)]])) g))]))
+            (partition-by :key items))
+       [divider]))))
+
 (defmethod options* :frame [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]
     [frame {:ids ids :viewport-key vk}
      [filter-selection ids vk]
      (when id [:<> [rename-button id vk] [wide-divider]])
+     [frame-type-controls ids vk]
      [color-picker ids vk {}]
      [divider]
      [frame-deco-controls ids vk]
