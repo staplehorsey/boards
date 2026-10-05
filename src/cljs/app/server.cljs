@@ -106,3 +106,36 @@
                (let [selected (:items.state.select/selected-item-id new)]
                  (when (and selected (not= selected (:items.state.select/selected-item-id old)))
                    (storage-set! (selected-key (:active-workspace-id new)) (str selected)))))))
+
+;; ---------------------------------------------------------------------------
+;; Observation for tests (tests/server): window.__boards
+
+(defn- texts
+  "The text strings in an object's content."
+  [x]
+  (cond
+    (map? x) (mapcat texts (vals x))
+    (sequential? x) (mapcat #(if (string? %) [%] (texts %)) x)
+    :else nil))
+
+(defn install-test-hooks! []
+  (set! js/window.__boards
+        #js {:connected (fn [] (boolean (realtime/connected?)))
+             :workspaceId (fn [] (str (:active-workspace-id @flow/app-db)))
+             :selectedId (fn [] (str (:items.state.select/selected-item-id @flow/app-db)))
+             :objects (fn []
+                        (let [db @flow/app-db
+                              board-id (:items.state.select/selected-item-id db)]
+                          (clj->js (for [o (vals (get-in db [:items board-id :woc :items]))
+                                         :when (= :object (:item-type o))]
+                                     {:id (str (:item-id o))
+                                      :type (some-> (get-in o [:data :object-type]) name)
+                                      :text (apply str (texts (get-in o [:data :content])))
+                                      :deleted (boolean (:deleted o))
+                                      :rendered (some? (get-in o [:data :gfx]))}))))
+             :presence (fn []
+                         (let [db @flow/app-db]
+                           (clj->js (for [[board users] (:board.multiplayer.state/mp db)
+                                          [connection {:keys [name pos selection]}] users]
+                                      {:board (str board) :connection connection :name name :pos pos
+                                       :selection (map str selection)}))))}))

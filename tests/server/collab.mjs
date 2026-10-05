@@ -1,0 +1,75 @@
+// Two people in one workspace: one adds a sticky note and types, the other
+// sees it live; presence cursors; everything is still there after a reload.
+//
+//   node tests/server/collab.mjs        (needs a server: see tests/server/lib.mjs)
+import {api, assert, login, objects, ready, run, step, tool, waitFor} from './lib.mjs';
+
+await run('collaboration', async browser => {
+  const alice = await login(browser, 'Alice');
+  let bob;
+
+  await step('Alice invites Bob, Bob joins through the invite link', async () => {
+    const workspaceId = await alice.page.evaluate(() => window.__boards.workspaceId());
+    const {['invite-url']: inviteUrl} = await api(alice.page, 'workspace.invite',
+      {'workspace-id': workspaceId, email: `bob@test.dev`});
+    bob = await login(browser, 'Bob', new URL(inviteUrl).pathname);
+    assert.equal(await bob.page.evaluate(() => window.__boards.workspaceId()), workspaceId);
+    // Bob opens the board Alice is on.
+    const boardId = await alice.page.evaluate(() => window.__boards.selectedId());
+    await waitFor(async () => (await bob.page.evaluate(() => window.__boards.selectedId())) === boardId,
+      {message: 'Bob on the same board'});
+  });
+
+  await step('Alice adds a sticky note and types; Bob sees it live', async () => {
+    await alice.page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
+    await tool(alice.page, 'Sticky note');
+    await alice.page.mouse.click(700, 450);
+    await alice.page.waitForTimeout(300);
+    await alice.page.keyboard.type('Hello from Alice');
+    await waitFor(async () => (await objects(bob.page)).some(o => o.type === 'simple-note' && o.text.includes('Hello from Alice')),
+      {message: 'the sticky with its text on Bob\'s board'}).catch(async e => {
+      console.log('Alice:', await objects(alice.page), 'Bob:', await objects(bob.page));
+      throw e;
+    });
+    await alice.page.keyboard.press('Escape');
+    const sticky = (await objects(bob.page)).find(o => o.text.includes('Hello from Alice'));
+    assert.ok(sticky.rendered, 'the sticky is rendered on Bob\'s canvas');
+  });
+
+  await step('Bob edits too: his sticky appears for Alice', async () => {
+    await bob.page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
+    await tool(bob.page, 'Sticky note');
+    await bob.page.mouse.click(400, 300);
+    await bob.page.waitForTimeout(300);
+    await bob.page.keyboard.type('Hi Alice');
+    await bob.page.keyboard.press('Escape');
+    await waitFor(async () => (await objects(alice.page)).some(o => o.text.includes('Hi Alice')),
+      {message: 'Bob\'s sticky on Alice\'s board'});
+  });
+
+  await step('presence: Alice\'s cursor shows on Bob\'s board with her name', async () => {
+    for (let i = 0; i < 10; i++) await alice.page.mouse.move(500 + i * 20, 500 + i * 5);
+    await waitFor(async () => (await bob.page.evaluate(() => window.__boards.presence())).some(p => p.name === 'Alice' && p.pos),
+      {message: 'Alice\'s presence at Bob'});
+    await bob.page.waitForSelector('svg[data-collaborator="Alice"][opacity="1"]', {timeout: 5000});
+    await bob.page.screenshot({path: 'target/server-tests/collab-bob.png'}).catch(() => {});
+  });
+
+  await step('a reload keeps everything', async () => {
+    await bob.page.reload();
+    await ready(bob.page);
+    const texts = (await objects(bob.page)).filter(o => !o.deleted).map(o => o.text);
+    assert.ok(texts.some(t => t.includes('Hello from Alice')), `after reload: ${texts}`);
+    assert.ok(texts.some(t => t.includes('Hi Alice')), `after reload: ${texts}`);
+  });
+
+  await step('deleting is live too', async () => {
+    const id = (await objects(alice.page)).find(o => o.text.includes('Hi Alice')).id;
+    // Select Bob's sticky on Alice's side and delete it.
+    await alice.page.mouse.click(400, 300);
+    await alice.page.waitForTimeout(200);
+    await alice.page.keyboard.press('Delete');
+    await waitFor(async () => (await objects(bob.page)).some(o => o.id === id && o.deleted),
+      {message: 'the deletion at Bob'});
+  });
+});

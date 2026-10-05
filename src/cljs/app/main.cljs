@@ -76,6 +76,7 @@
   (content-size/watch-viewport-size!)
   (load-workspace-data!)
   (server/watch-client-state!)
+  (server/install-test-hooks!)
   (realtime/start! @flow/app-db items)
   (render!)
   (probe/mark-ready!))
