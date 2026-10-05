@@ -85,7 +85,8 @@
 ;; defmod-p (print), shift-ctrl-c (capture
 ;; frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
-;; window events (ASg).
+;; shortcuts' defmod-shift-c (copy as image, BGg), defmod-alt-v (paste style,
+;; Wlf) and the iPad bindings.
 
 (defonce ^:private nudge-timer (atom nil))
 
@@ -231,9 +232,9 @@
   (and el (or (#{"INPUT" "TEXTAREA"} (.-tagName el)) (.-isContentEditable el))))
 
 (defn- paste!
-  "Pastes the board objects on the clipboard. Original: the paste window
-  event (through common.clipboard.state/handle-paste).
-  TODO(port): text, images and other apps' content."
+  "Pastes the clipboard (board objects, or text) on the board. Original: the
+  paste window event (through common.clipboard.state/handle-paste).
+  TODO(port): images and other apps' content."
   [vk ^js e]
   (when-not (editable? js/document.activeElement)
     (.preventDefault e)
@@ -250,7 +251,9 @@
     :handler (fn [{:keys [viewport-key] :as ctx} e]
                (when (copy! viewport-key e) (delete-selection ctx e)))}
    {:shortcut "paste" :type :window-event :title "Paste from clipboard" :when :kb-pred/readwrite
-    :handler (fn [{:keys [viewport-key]} e] (paste! viewport-key e))}])
+    :handler (fn [{:keys [viewport-key]} e] (paste! viewport-key e))}
+   {:shortcut "defmod-alt-c" :title "Copy style" :when :kb-pred/readwrite
+    :handler (fn [_ _] (js/document.execCommand "copy") true)}])
 
 (defn- save-default-style
   "Original: the defmod-shift-d binding (Q0d)."
