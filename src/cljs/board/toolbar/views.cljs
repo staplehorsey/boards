@@ -953,6 +953,10 @@
 (defmethod toolbar-content* [:tool :icon] [_ _ _]
   [icon-tool-picker {:show-deco? true :instance-id :icon-picker/board-toolbar}])
 
+;; Original: the [:tool :w-icon] toolbar-content* (main.js:507106).
+(defmethod toolbar-content* [:tool :w-icon] [_ _ _]
+  [icon-tool-picker {:instance-id :icon-picker/wireframe-toolbar :appearance {:icon-deco? false}}])
+
 ;; Original: the [:tool :frame] toolbar-content* (main.js:506974). (The
 ;; section tool, a frame tool too, comes with its frame chosen.)
 (defmethod toolbar-content* [:tool :frame] [vk toolbar-mode active-tool]
