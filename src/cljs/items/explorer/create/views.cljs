@@ -6,8 +6,11 @@
             [common.hover :refer [hoverable]]
             [common.icon :refer [icon]]
             [common.tooltip :refer [tooltip]]
+            [file.state.create]
+            [items.new.state.actions]
             [reagent.core :as r]
-            [uni.core :refer [css cx]]))
+            [uni.core :refer [css cx]]
+            [uni.flow :as flow]))
 
 (defn- label
   "The label, with a short form when the button is narrow. Original: Jni."
@@ -73,28 +76,34 @@
 
 (defn- new-file-button
   "Original: Sni."
-  [{:keys [disabled? file-type btn-props on-click] :as props}]
+  [{:keys [disabled? file-type btn-props on-click parent-id] :as props}]
   (let [{:keys [name icon class]} (file-meta file-type)]
     [create-button (merge {:label (str "+ New " name) :short-label (str "+ " name) :icon icon :active? true}
                           (dissoc props :parent-id :file-type :btn-props :on-click)
                           {:btn-props (merge {:id (str "new-file-" (cljs.core/name file-type))
                                               :disabled? disabled?
                                               :class (cx (css :cursor :pointer) class)
-                                              ;; TODO(port): create-file-in (:file.state.create/create-file-in
-                                              ;; parent file-type nil {:from :folder-banner}).
-                                              :on-click (or on-click (fn [] nil))}
+                                              :on-click (or on-click
+                                                            (if (= :page file-type)
+                                                              ;; TODO(port): docs (:page files) have no editor yet,
+                                                              ;; so they aren't created.
+                                                              (fn [] nil)
+                                                              #(flow/dispatch :file.state.create/create-file-in parent-id file-type nil
+                                                                              {:from :folder-banner})))}
                                              btn-props)})]))
 
 (defn- new-folder-button
   "Original: Xni."
-  [{:keys [disabled? btn-props on-click] :as props}]
-  [create-button (merge (dissoc props :parent-id :btn-props :event-handler :on-click)
+  [{:keys [disabled? btn-props on-click parent-id event] :as props}]
+  [create-button (merge (dissoc props :parent-id :btn-props :event-handler :on-click :event)
                         {:btn-props (merge {:disabled? disabled?
                                             :class (css :background-color (v :bg-create-new-folder))
-                                            ;; TODO(port): dispatch-sync the folder event (new-folder, or
-                                            ;; new-tabbed-folder) of items.new.state.actions with
-                                            ;; {:parent-id :from :folder-banner}.
-                                            :on-click (or on-click (fn [] nil))}
+                                            :on-click (or on-click
+                                                          (if event
+                                                            #(flow/dispatch-sync event {:parent-id parent-id :from :folder-banner})
+                                                            ;; TODO(port): tabbed folders (:multipage,
+                                                            ;; :items.new.state.actions/new-tabbed-folder) aren't ported.
+                                                            (fn [] nil)))}
                                            btn-props)})])
 
 (defn- spacer
@@ -124,6 +133,7 @@
      ;; new from template (Wni) the template service; neither is in the local app.
      [spacer]
      [new-folder-button {:label "+ New folder" :short-label "+ Folder" :icon :new-folder-40 :parent-id parent-id
+                         :event :items.new.state.actions/new-folder
                          :disabled? disabled? :tooltip (tip :folder) :btn-props btn-props}]
      ;; The original leaves this out inside a tabbed folder
      ;; (:folder.state.tabbed-layout/tabbed-container?), which isn't ported.

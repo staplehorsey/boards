@@ -14,7 +14,9 @@
             [common.icon :refer [icon]]
             [common.link :refer [link]]
             [common.masked-text :refer [masked-text]]
+            [color-mode.state]
             [common.resize :as resize]
+            [common.shortcut]
             [common.tooltip :refer [tooltip]]
             [fancy.table.sort-dropdown]
             [folder.multiselect.state :as multiselect]
@@ -694,6 +696,57 @@
           [loading-more {:class (css :height "50px" :margin-top "15px" :margin-bottom "-60px")}])])]))
 
 ;; ---------------------------------------------------------------------------
+;; Empty state
+
+(def empty-folder-image
+  "Original: Jqi."
+  {:light "/s/images/folder-empty-2x_9a4f8b8498f18ee231ad9e4b9b89292d.png"
+   :dark "/s/images/folder-empty-2x-dark_b2d637277fd4c3ba0495d1fb22daa05d.png"})
+
+(def ^:private key-icons
+  "Original: spi."
+  {"↵" :shortcut-enter-12 "⌫" :shortcut-backspace-12 "⌘" :shortcut-cmd-12 "⌥" :shortcut-alt-12
+   "⬆︎" :shortcut-shift-12 "⇧" :shortcut-shift-12 "⌃" :shortcut-ctrl-12})
+
+(defn- key-chip
+  "Original: pij."
+  [k]
+  [:span {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "12px" :font-weight 500 :line-height 1
+                          "us-07b906f9")
+                     (css :align-items :center :background-color (v :bg-raised) :border-color (v :border-subtle)
+                          :border-width "1px" :border-style :solid :border-radius "4px" :color (v :fg-subtler)
+                          :display :inline-flex :height "20px" :justify-content :center :min-width "20px"
+                          :padding-inline "4px"))}
+   (if-let [ic (key-icons k)] [icon {:icon ic}] k)])
+
+(defn- shortcut-row
+  "Original: rij."
+  [label keystring]
+  [:div {:class (css :align-items :center :display :flex :justify-content :space-between)}
+   [:span {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 400 :line-height 1
+                           "us-e5736bec")
+                      (css :color (v :fg-subtler)))}
+    label]
+   [:span {:class (css :align-items :center :display :inline-flex :gap "3px")}
+    (for [[i k] (map-indexed vector (common.shortcut/key-labels keystring))]
+      ^{:key i} [key-chip k])]])
+
+(defn- empty-state
+  "Original: Aij."
+  [{:keys [image can-write?] :or {can-write? true}}]
+  (let [shortcuts? (and can-write? (not (<sub :red.content-size/mini?)))]
+    [:div {:class (css :align-items :center :display :flex :flex-direction :column :height "max(250px,40vh)"
+                       :justify-content :flex-end :padding "40px" :text-align :center)}
+     [:img {:alt "" :src image :class (css :height "86px" :margin-bottom "23px" :width :auto)}]
+     (when shortcuts?
+       [:<>
+        [:hr {:class (css :border-top-color (v :border-base) :border-top-width "1px" :border-top-style :solid
+                          :margin-bottom "15px" :width "266px")}]
+        [:div {:class (css :display :flex :flex-direction :column :gap "15px" :width "181px")}
+         (for [[label keystring] [["Create new…" "alt-defmod-n"] ["Search commands" "defmod-k"]]]
+           ^{:key label} [shortcut-row label keystring])]])]))
+
+;; ---------------------------------------------------------------------------
 ;; Columns
 
 (def ^:private grid-columns
@@ -746,9 +799,11 @@
 
 (defn items
   "A folder's items. Original: sqi."
-  [{:keys [parent class style items fields on-sort sort-mode- sort-reversed?- allow-multiselect? display-mode]}]
+  [{:keys [parent class style items fields on-sort sort-mode- sort-reversed?- allow-multiselect? display-mode empty-image]}]
   (r/with-let [breakpoint- (r/atom nil)]
-    ;; TODO(port): the empty state (Aij/Bij).
+    ;; The upgrade callout for viewers (Bij,
+    ;; :workspace.state.role/show-upgrade-to-edit-folder-callout?) needs
+    ;; workspace roles; locally everyone edits.
     (let [child-items (filterv listed? items)
           show-display-mode? (nil? display-mode)
           display-mode (or display-mode (<sub ::explorer/display-mode))
@@ -758,9 +813,11 @@
       [:<>
        (when parent [folder-commands parent])
        [breakpoint-container {:breakpoint- breakpoint- :class (cx (css :position :relative :z-index 0) class) :style style}
-        (if (= :list display-mode)
-          [list-view props]
-          [grid-view props])]])))
+        (cond
+          (and (empty? items) empty-image)
+          [empty-state {:image empty-image :can-write? (= :readwrite (:access parent))}]
+          (= :list display-mode) [list-view props]
+          :else [grid-view props])]])))
 
 (defn folder-items
   "The items of `folder`, sorted as its user item says. Original: the sqi
@@ -774,4 +831,5 @@
             :sort-mode- (flow/subscribe ::explorer/sort-mode folder)
             :sort-reversed?- (flow/subscribe ::explorer/sort-reversed? folder)
             :allow-multiselect? allow-multiselect?
+            :empty-image (get empty-folder-image (<sub :color-mode.state/effective-color-mode) (:light empty-folder-image))
             :class class}]))

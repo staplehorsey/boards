@@ -6,10 +6,13 @@
             [board.actionbar.views :as actionbar]
             [folder.multiselect.state :as multiselect]
             [folder.views.grid :as grid]
+            [folder.state]
+            [folder.views.titlebar]
             [items.explorer.create.views :as create]
             [items.explorer.state :as explorer]
             [items.state :as items]
             [items.state.access]
+            [items.views.content :as content]
             [navbar.views.items :as nav-items]
             [reagent.core :as r]
             [red.content-size]
@@ -79,4 +82,14 @@
      (if (<sub ::items/children-loaded? item-id)
        ^{:key item-id} [folder-content {:item section}]
        ^{:key "loading"} [:<>]))
+   [:f> actionbar/action-bar {} [actionbar/help]]])
+
+;; Original: content* :folder (Mqi, main.js:355147). Tabbed folders
+;; (loaded-folder-content* by :folder.state.tabbed-layout/display-layout)
+;; aren't ported; every folder shows its items (Kqi).
+(defmethod content/content* :folder [item _]
+  [:<>
+   (if (<sub ::items/children-loaded? (:item-id item))
+     ^{:key (:item-id item)} [folder-content {:item item}]
+     ^{:key "loading"} [:<>])
    [:f> actionbar/action-bar {} [actionbar/help]]])
