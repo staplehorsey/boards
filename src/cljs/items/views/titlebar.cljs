@@ -7,6 +7,7 @@
             [clojure.string :as str]
             [common.button :as button]
             [common.elevated :as elevated]
+            [common.fixed-menu :as fixed-menu]
             [common.hover :refer [hoverable]]
             [common.icon :refer [icon]]
             [common.link :refer [link]]
@@ -19,11 +20,13 @@
             [items.state.tree]
             [items.trash.state]
             [items.url]
+            [items.views.titlebar.actions-menu :as actions-menu]
             [items.views.titlebar.state :as state]
             [navbar.state]
             [navbar.views :as navbar-views]
             [red.content-size]
             [reagent.core :as r]
+            [red.keyboard.views :as kb]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -370,6 +373,8 @@
 ;; ---------------------------------------------------------------------------
 ;; Item actions menu
 
+(declare show-popup!)
+
 (defn- more-button
   "Original: R3h."
   [{:keys [item hover- open- info-open? ref]}]
@@ -385,8 +390,7 @@
                 :data-wc "titlebar-overflow"
                 :ref ref
                 :aria-expanded @open-
-                ;; TODO(port): the item actions menu (O3h) and info panel (A3h).
-                :on-click (fn [] nil)}
+                :on-click (fn [e] (show-popup! e open- actions-menu/actions-menu-id))}
        [:span {:class (cx (if active?
                             (css :background-color (v :bg-button-tertiary-hover))
                             (css :background-color (v :bg-titlebar)))
@@ -398,16 +402,58 @@
                           (css :padding "1px"))}
         [icon {:icon :chevron-down-12 :width 12 :height 12}]]]]]))
 
+(defn- show-popup!
+  "Opens `open-` until a click outside the element `id` (a click on the
+  toggle itself also closes it) or Escape. Original: kQ."
+  [^js e open- id]
+  (when-not @open-
+    (let [toggle (some-> e .-currentTarget)
+          listeners (atom nil)
+          close! (fn []
+                   (reset! open- false)
+                   (doseq [[type f] @listeners] (js/document.removeEventListener type f true)))
+          on-click (fn [^js ev]
+                     (let [target (.-target ev)]
+                       (cond
+                         (and toggle (.contains toggle target)) (do (.stopPropagation ev) (close!))
+                         (some-> (js/document.getElementById id) (.contains target)) nil
+                         :else (close!))))
+          on-key (fn [^js ev] (when (= "Escape" (.-key ev)) (.preventDefault ev) (.stopPropagation ev) (close!)))]
+      (reset! open- true)
+      (add-watch open- ::popup (fn [_ _ _ open?] (when-not open? (remove-watch open- ::popup) (close!))))
+      (reset! listeners [["click" on-click] ["keydown" on-key]])
+      (js/setTimeout #(doseq [[type f] @listeners] (js/document.addEventListener type f true))))))
+
+(defn- toggle-info!
+  "Original: C3h."
+  [e info-open- open-]
+  (reset! open- false)
+  (if @info-open-
+    (reset! info-open- false)
+    (show-popup! e info-open- actions-menu/info-id)))
+
 (defn- more-menu
   "Original: U3h."
-  [props]
+  [{:keys [item info-enabled?] :or {info-enabled? true} :as props}]
   (r/with-let [hover- (r/atom false)
                open- (r/atom false)
-               info-open- (r/atom false)]
+               anchor- (atom nil)
+               info-open- (r/atom false)
+               toggle-info (fn [e] (toggle-info! e info-open- open-))]
     [:div {:class (css :position :relative :display :flex :margin-left "2px")}
-     [more-button (assoc props :hover- hover- :open- open- :info-open? @info-open-)]
-     ;; TODO(port): keyboard binding and command for the info panel (B3h, T3h).
-     ]))
+     [more-button (assoc props :hover- hover- :open- open- :info-open? @info-open- :ref #(reset! anchor- %))]
+     ;; TODO(port): the info panel's command (T3h); the command palette isn't ported.
+     (when info-enabled? [kb/bindings {actions-menu/info-shortcut #(do (toggle-info nil) true)}])
+     (when (or @open- @info-open-)
+       [fixed-menu/fixed-menu {:el- anchor-
+                               :align {:x-align :left :x-distance 5 :y-distance 5}
+                               :shrink-to-viewport? true
+                               :style {:width :max-content :min-width 250}}
+        (if @open-
+          ^{:key "actions"} [actions-menu/actions-menu {:id actions-menu/actions-menu-id :item item :active? true
+                                                        :close-menu #(reset! open- false)
+                                                        :toggle-get-info toggle-info}]
+          ^{:key "info"} [actions-menu/info-panel {:item item}])])]))
 
 (defn more
   "Original: V3h."
