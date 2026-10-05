@@ -138,7 +138,7 @@
 (defn- word-end [text off]
   (+ off (count (re-find #"^\s*\S*" (subs text off)))))
 
-(defn- prev-pos
+(defn prev-pos
   "The position one character (or `unit` :word) before `pos`: the end of
   the block before at a block's start."
   [o [id off] unit]
@@ -151,7 +151,7 @@
           (let [[pid pb] (nth blocks (dec i))] [pid (count (nodes/text (:content pb)))])
           [id off])))))
 
-(defn- next-pos
+(defn next-pos
   [o [id off] unit]
   (let [text (nodes/text (block-content o id))]
     (if (< off (count text))
@@ -220,7 +220,7 @@
       (assoc-in db [::undo id] (-> h (update :undo (fnil conj []) (:base h)) (assoc :dirty? false :prev nil)))
       db)))
 
-(defn- end-position [o]
+(defn end-position [o]
   (when-let [[id b] (peek (sorted-blocks o))] [id (count (nodes/text (:content b)))]))
 
 (declare save-object)

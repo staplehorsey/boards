@@ -28,7 +28,7 @@
             [editor.core.state.upd]
             [editor.link.plugin.insert-link.state]
             [common.icon]
-            [editor.selection.move]
+            [editor.selection.move :as move]
             [editor.selection.state]
             [editor.core.model.nodes :as nodes]
             [items.state]
@@ -201,6 +201,14 @@
   (reset! pending-caret (input/caret @flow/app-db))
   (react-dom/flushSync r/flush))
 
+(defn- select-caret!
+  "Puts the DOM selection where the last selection move left the caret
+  (nothing is re-rendered by a move to place it)."
+  [content pending-caret]
+  (when-let [c (input/caret @flow/app-db)]
+    (place-caret! content c))
+  (reset! pending-caret nil))
+
 (defonce ^{:private true
            :doc "Where typing left the caret, until the selection moves: [block-id offset]. The
   word being typed isn't underlined meanwhile (the spelling plugin leaves
@@ -267,18 +275,36 @@
   (let [key (.-key e)
         mod? (or (.-metaKey e) (.-ctrlKey e))
         sel #(selection-now (.-current content-ref) pending-caret)]
-    ;; The caret moves on in the DOM.
+    ;; Original: the editor's arrow key bindings (keyboard-move). Left and
+    ;; right by character or word are the editor's own moves; the rest the
+    ;; DOM selection makes (the caret moves on in the DOM).
     (when (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
-      (reset! pending-caret nil)
-      ;; Original: the editor's arrow key bindings (keyboard-move).
       (when-let [direction ({"ArrowLeft" :backward "ArrowRight" :forward "ArrowUp" :up "ArrowDown" :down} key)]
-        (let [block-id (first (second (sel)))]
-          (flow/dispatch :editor.selection.move/keyboard-move (:item-id object) direction
-                         (cond mod? :line-boundary (.-altKey e) :word (#{:up :down} direction) :line :else :character)
-                         (.-shiftKey e))
+        (let [[anchor focus :as selection] (sel)
+              block-id (first focus)
+              unit (cond (.-metaKey e) :line-boundary (or (.-ctrlKey e) (.-altKey e)) :word
+                         (#{:up :down} direction) :line :else :character)
+              own? (and selection (move/own-move? (input/object @flow/app-db vk (:item-id object)) direction unit anchor focus))]
+          (if own?
+            (do (.preventDefault e)
+                (flow/dispatch-sync :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit (.-shiftKey e))
+                (select-caret! (.-current content-ref) pending-caret))
+            (do (reset! pending-caret nil)
+                (flow/dispatch :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit (.-shiftKey e))))
           (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))
           (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)
-          (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id))))
+          (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)))
+      (when-not (#{"ArrowLeft" "ArrowRight"} key) (reset! pending-caret nil)))
+    ;; Select all grows the selection: the block, then the whole text.
+    (when (and mod? (= "a" (.toLowerCase key)) (not (.-shiftKey e)))
+      (when-let [[anchor focus] (sel)]
+        (.preventDefault e)
+        (flow/dispatch :editor.core.state.hover/set-hover-block-id (first focus))
+        (flow/dispatch :editor.core.state.hover/set-hover-block-id (first focus))
+        (flow/dispatch-sync :editor.core.state.undo/reg-checkpoint vk (:item-id object))
+        (flow/dispatch-sync :editor.selection.move/grow-selection vk (:item-id object) anchor focus)
+        (select-caret! (.-current content-ref) pending-caret)
+        (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))))
     (if (= "Escape" key)
       (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
           (when (editor/full-plugins? (object-type object))
