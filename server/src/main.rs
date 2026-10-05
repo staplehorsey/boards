@@ -1,5 +1,6 @@
 //! boards-server: the open-source backend for Boards. See docs/SERVER.md.
 
+mod accounts;
 mod api;
 mod assets;
 mod auth;
@@ -9,9 +10,11 @@ mod domains;
 mod error;
 mod hub;
 mod items;
+mod mail;
 mod mcp;
 mod oidc;
 mod sharing;
+mod sso;
 mod state;
 mod teams;
 mod transit;
@@ -44,6 +47,15 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
         .route("/auth/dev-login", get(oidc::dev_login))
+        .route("/auth/setup", post(accounts::setup))
+        .route("/auth/password", post(accounts::password))
+        .route("/auth/invitation", post(accounts::invitation_info))
+        .route("/auth/signup", post(accounts::signup))
+        .route("/auth/reset", post(accounts::reset))
+        .route("/auth/forgot", post(accounts::forgot))
+        .route("/reset/{token}", get(accounts::reset_page))
+        .route("/auth/sso/callback", get(sso::callback))
+        .route("/auth/sso/{provider}", get(sso::start))
         .route("/invite/{token}", get(oidc::invite))
         .route("/share/{token}", get(oidc::share_link));
     if let Some(dir) = state.config.client_dir.clone() {
@@ -79,6 +91,7 @@ async fn main() -> anyhow::Result<()> {
         config: Arc::new(config),
         hub: Arc::new(hub::Hub::default()),
         http,
+        limiter: Default::default(),
     };
     match std::env::args().nth(1).as_deref() {
         Some("stripe-setup") => return billing::setup(&state).await,
@@ -86,7 +99,7 @@ async fn main() -> anyhow::Result<()> {
         _ => {}
     }
     let listener = tokio::net::TcpListener::bind(&state.config.bind).await?;
-    tracing::info!(bind = %state.config.bind, billing = state.config.billing, "boards-server listening");
-    axum::serve(listener, router(state)).await?;
+    tracing::info!(bind = %state.config.bind, billing = state.config.billing, auth = state.config.auth.as_str(), "boards-server listening");
+    axum::serve(listener, router(state).into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     Ok(())
 }

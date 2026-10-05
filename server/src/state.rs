@@ -11,4 +11,6 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub hub: Arc<Hub>,
     pub http: reqwest::Client,
+    /// Sign-in attempts per client address.
+    pub limiter: Arc<crate::accounts::Limiter>,
 }

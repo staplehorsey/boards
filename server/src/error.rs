@@ -18,6 +18,9 @@ pub enum ApiError {
     PaymentRequired(String),
     #[error("unknown action {0}")]
     UnknownAction(String),
+    /// Any other status, with its own error code (e.g. `totp-required`).
+    #[error("{2}")]
+    Coded(StatusCode, &'static str, String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -37,6 +40,7 @@ impl IntoResponse for ApiError {
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad-request"),
             ApiError::PaymentRequired(_) => (StatusCode::PAYMENT_REQUIRED, "payment-required"),
             ApiError::UnknownAction(_) => (StatusCode::NOT_IMPLEMENTED, "unknown-action"),
+            ApiError::Coded(status, code, _) => (*status, *code),
             ApiError::Internal(e) => {
                 tracing::error!(error = ?e, "internal error");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal")

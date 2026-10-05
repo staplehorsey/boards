@@ -80,13 +80,23 @@ impl FromRequestParts<AppState> for CurrentUser {
         }
         // Session cookie.
         if let Some(session) = cookie(parts, SESSION_COOKIE) {
-            let user_id: Option<Uuid> = sqlx::query_scalar(
-                "SELECT user_id FROM sessions WHERE session_hash = $1 AND expires > now()",
+            let row: Option<(Uuid, bool)> = sqlx::query_as(
+                "SELECT user_id, needs_totp FROM sessions WHERE session_hash = $1 AND expires > now()",
             )
             .bind(hash_secret(&session))
             .fetch_optional(&state.db)
             .await?;
-            if let Some(user_id) = user_id {
+            if let Some((user_id, needs_totp)) = row {
+                // A workspace requires two-factor sign-in and this account
+                // hasn't set it up: only that is allowed until it is.
+                const ALLOWED: &[&str] = &["/api/account.get-user", "/api/account.setup-totp", "/api/account.enable-totp", "/auth/logout"];
+                if needs_totp && !ALLOWED.contains(&parts.uri.path()) {
+                    return Err(ApiError::Coded(
+                        axum::http::StatusCode::FORBIDDEN,
+                        "totp-setup-required",
+                        "Your workspace requires two-factor sign-in: set it up first.".into(),
+                    ));
+                }
                 return Ok(CurrentUser { user_id, token_workspace: None });
             }
         }
@@ -103,10 +113,16 @@ impl FromRequestParts<AppState> for CurrentUser {
 
 /// Starts a session for `user`: returns the cookie value to set.
 pub async fn start_session(db: &sqlx::PgPool, user: Uuid) -> Result<String, ApiError> {
+    start_session_with(db, user, false).await
+}
+
+/// A session that, with `needs_totp`, may only set up two-factor sign-in.
+pub async fn start_session_with(db: &sqlx::PgPool, user: Uuid, needs_totp: bool) -> Result<String, ApiError> {
     let secret = new_secret();
-    sqlx::query("INSERT INTO sessions (session_hash, user_id, expires) VALUES ($1, $2, now() + interval '30 days')")
+    sqlx::query("INSERT INTO sessions (session_hash, user_id, expires, needs_totp) VALUES ($1, $2, now() + interval '30 days', $3)")
         .bind(hash_secret(&secret))
         .bind(user)
+        .bind(needs_totp)
         .execute(db)
         .await?;
     Ok(secret)
