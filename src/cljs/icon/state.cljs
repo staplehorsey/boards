@@ -38,10 +38,28 @@
               (fn [svgs _partition icon-name] (get svgs (keyword icon-name)))
               (fn [partition _icon-name] [::partition-svgs partition]))
 
+(defonce ^{:doc "partition -> icon name -> callbacks waiting for the icon to load. Original: lUd."}
+  waiters (atom nil))
+
+(defn wait-for-icon!
+  "Calls `on-load` with the icon's hiccup once its partition loads."
+  [partition icon-name on-load]
+  (when on-load
+    (swap! waiters update-in [partition icon-name] (fnil conj []) on-load)))
+
 (defn did-load-icons
   "Original: mUd (also resolves icons waiting on the partition)."
   [db partition {:keys [success body]}]
-  (assoc-in db [::root ::partitions partition] (if success body :error)))
+  (let [db (assoc-in db [::root ::partitions partition] (if success body :error))]
+    (when success
+      (when-let [waiting (get @waiters partition)]
+        (doseq [[icon-name fs] waiting
+                :let [svg (flow/sub db ::icon-svg partition icon-name)]
+                :when svg
+                f (remove nil? fs)]
+          (js/setTimeout #(f svg)))
+        (swap! waiters dissoc partition)))
+    db))
 
 (flow/reg-event ::did-load-icons did-load-icons)
 

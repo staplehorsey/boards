@@ -4,6 +4,8 @@
   board.canvas.draw (main.js:477600-477720, 279741-279801)."
   (:require [account.avatar.state]
             [board.object.render :as render]
+            [geom.rect :as rect]
+            [icon.state :as icon]
             [red.canvas.draw :as draw]
             [uni.flow :as flow]))
 
@@ -37,13 +39,64 @@
 (defmethod draw-rect :text [object]
   (some-> (object-rect object) (outset 20)))
 
+(defn- mindmap-style [object k]
+  (or (get-in object [:data :style k]) (get-in object [:data :inherited-style k])))
+
+(defn- mindmap-side
+  "The side a node's children (and its collapse button) are on. Original: kFc."
+  [object]
+  (or (mindmap-style object :side)
+      (if (= :vertical (mindmap-style object :layout)) :bottom :right)))
+
+(defn- side-point
+  "The middle of `rect`'s `side`, moved `d` outwards. Original: xte, yte."
+  [{:keys [x y width height]} side d]
+  (case side
+    :left {:x (- x d) :y (+ y (/ height 2))}
+    :right {:x (+ x width d) :y (+ y (/ height 2))}
+    :top {:x (+ x (/ width 2)) :y (- y d)}
+    :bottom {:x (+ x (/ width 2)) :y (+ y height d)}))
+
+(defmethod draw-rect :mindmap [object]
+  ;; Room for the branch line to the parent, and the collapse button or the
+  ;; collapsed count badge. Rects of nodes drawn from :rgfx are relative.
+  (when-let [r (object-rect object)]
+    (let [base (if (rgfx object) (assoc r :x 0 :y 0) r)
+          side (mindmap-side object)
+          extra (if (mindmap-style object :collapsed?)
+                  ;; Original: Fte.
+                  (let [w (+ 20 (* 7 (dec (max 1 (count (str (get-in object [:data :collapsed-count])))))))
+                        {:keys [x y]} (side-point base side (+ 10 (/ (if (#{:left :right} side) w 20) 2)))]
+                    {:x (- x (/ w 2)) :y (- y 10) :width w :height 20})
+                  ;; Original: rnf.
+                  (let [{:keys [x y]} (side-point base side 20)]
+                    {:x (- x 10) :y (- y 10) :width 20 :height 20}))
+          conn (get-in object [:data :connector-rect])]
+      (outset (rect/bounding-rect [base conn extra]) 10))))
+
 (defmulti draw-object?
   "Whether there is anything to draw."
   object-type)
 (defmethod draw-object? :default [object] (or (some? (gfx object)) (some? (overlay-gfx object))))
+(defmethod draw-object? :mindmap [object] (some? (or (gfx object) (rgfx object))))
 
-(defmulti draw-object-overlay? (fn [object _deps] (object-type object)))
+(defmulti support-object-overlay?
+  "Whether objects of this type can have an overlay sprite (\"<id>-o\"),
+  drawn right after the object itself. Original: PXh."
+  object-type)
+(defmethod support-object-overlay? :default [_] false)
+(defmethod support-object-overlay? :mindmap [_] true)
+(defmethod support-object-overlay? :frame [_] true)
+
+(defmulti draw-object-overlay?
+  "Whether the object draws an overlay now. Original: WXh."
+  (fn [object _deps] (object-type object)))
 (defmethod draw-object-overlay? :default [object _] (some? (overlay-gfx object)))
+(defmethod draw-object-overlay? :mindmap [object _]
+  ;; A node that isn't a root and isn't collapsed (Gnf): its collapse button.
+  (or (some? (overlay-gfx object))
+      (not (or (get-in object [:data :is-root?]) (nil? (parent-object-id object))
+               (get-in object [:data :style :collapsed?]) (get-in object [:data :inherited-style :collapsed?])))))
 
 (defmulti object-deps
   "Extra render inputs of an object (reactive)."
@@ -54,11 +107,24 @@
     {:hover-id nil}))
 
 (defn- svg-icon
-  "An <svg> referring to an icon from the icon library."
-  [defs ctx tag attrs children]
-  (if (:data-icon-name attrs)
-    ;; TODO(port): icon library lookup (:icons.state/icon-gfx) and drawing.
-    defs
+  "An <svg> referring to an icon from the icon library: the icon's own hiccup
+  scaled from its partition's size, with its #444 drawn in the icon color.
+  An icon that isn't loaded yet calls :on-load once its partition arrives.
+  Original: fQf."
+  [defs ^js ctx tag {:keys [data-icon-name data-icon-partition data-icon-color data-fill color-mapping on-load width]
+                     :as attrs} children]
+  (if data-icon-name
+    (if-let [g (flow/sub @flow/app-db :icon.state/icon-svg data-icon-partition data-icon-name)]
+      (let [size (some-> data-icon-partition (subs 1) js/parseInt)
+            s (/ (draw/num width) size)
+            c (some-> (or data-fill data-icon-color) (as-> c (or (when color-mapping (color-mapping c)) c)))]
+        (.save ctx)
+        (.scale ctx s s)
+        (draw/draw! ctx g :color-mapping (when c {"#444" c "#444444" c}))
+        (.restore ctx)
+        defs)
+      (do (icon/wait-for-icon! data-icon-partition data-icon-name on-load)
+          defs))
     (draw/draw-svg' defs ctx tag attrs children)))
 
 (def ^:private editor-tag-fns {:svg svg-icon})
@@ -285,3 +351,29 @@
     ;; TODO(port): vote bubbles (l1g).
     ctx))
 
+(defmulti draw-object-overlay
+  "Draws an object's overlay sprite. Original: board.canvas.draw/draw-object-overlay (iRf)."
+  (fn [_ctx object & _] (object-type object)))
+
+(defmethod draw-object-overlay :default [ctx object rect deps flags scale on-load]
+  (when-let [g (overlay-gfx object)]
+    (prepare! ctx rect)
+    (draw/draw! ctx g
+                :on-load on-load
+                :tag-fns (object-tag-fns object deps flags scale on-load)
+                :color-mapping (:color-mapping flags))
+    ctx))
+
+;; TODO(port): a frame's overlay (iRf :frame) draws its features and border
+;; (cAh) instead of :overlay-gfx; a mind map node's overlay fades while its
+;; subtree is dragged (:board.mindmap.state.move/fade?) and draws its collapse
+;; button (:board.mindmap.canvas/show-collapse-button?).
+(defmethod draw-object-overlay :mindmap [ctx object rect deps flags scale on-load]
+  (prepare! ctx rect)
+  (draw-shadows! ctx object scale)
+  (when-let [g (overlay-gfx object)]
+    (draw/draw! ctx g
+                :on-load on-load
+                :tag-fns (object-tag-fns object deps flags scale on-load)
+                :color-mapping (:color-mapping flags)))
+  ctx)

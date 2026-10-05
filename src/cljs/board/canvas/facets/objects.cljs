@@ -18,8 +18,8 @@
 (defn remove-object-sprite! [^js sprite-layer object]
   (let [id (str (:item-id object))]
     (.removeSprite sprite-layer id)
-    ;; TODO(port): only objects supporting an overlay have the "-o" sprite.
-    (.removeSprite sprite-layer (str id "-o"))))
+    (when (draw/support-object-overlay? object)
+      (.removeSprite sprite-layer (str id "-o")))))
 
 (defn draw-object-sprite!
   "Adds or replaces the sprite(s) of `object`. Original: $W.bYh."
@@ -30,7 +30,8 @@
                         movement-delta (translate movement-delta))
           redraw! (if dirty-tracker #(swap! dirty-tracker inc) identity)
           flags (assoc render-flags :skip-canvas-resize? true)
-          parent (some-> (draw/parent-object-id object) str)]
+          parent (some-> (draw/parent-object-id object) str)
+          overlay? (draw/draw-object-overlay? object deps)]
       (.addOrReplaceSprite sprite-layer
                            #js {:id id
                                 :rect (clj->js sprite-rect)
@@ -43,8 +44,17 @@
                                 :hidden (boolean hidden)
                                 :animate (clj->js animate)
                                 :draw (fn [ctx] (draw/draw-object ctx object rect deps flags 1 redraw!))})
-      ;; TODO(port): the overlay sprite (draw-object-overlay, iRf) when draw-object-overlay?.
-      (.removeSprite sprite-layer (str id "-o")))
+      (if overlay?
+        (.addOrReplaceSprite sprite-layer
+                             #js {:id (str id "-o")
+                                  :rect (clj->js sprite-rect)
+                                  :zIndex (clj->js (conj (draw/order object) -2147483648))
+                                  :parentId parent
+                                  :ignoreParentClip false
+                                  :draw (fn [ctx] (draw/draw-object-overlay ctx object rect deps flags 1 redraw!))
+                                  :hidden (boolean hidden)
+                                  :animate (clj->js animate)})
+        (.removeSprite sprite-layer (str id "-o"))))
     (remove-object-sprite! sprite-layer object)))
 
 (defn- group? [object] (= :group (draw/object-type object)))
