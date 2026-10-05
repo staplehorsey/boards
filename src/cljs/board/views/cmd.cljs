@@ -15,6 +15,7 @@
             [board.mindmap.state]
             [board.multiplayer.state]
             [board.object.state.align]
+            [board.layout.state :as layout-state]
             [board.object.state.lock :as lock]
             [board.plan.stack.state]
             [board.plan.task.state]
@@ -187,6 +188,11 @@
                   {:id id :title title :icon icon :category :object :shortcut shortcut :disabled? none?
                    :when :kb-pred/readwrite
                    :on-invoke-event [:board.selection.state/reorder-selected-objects vk direction]})
+        layout (fn [id title shortcut direction icon-style]
+                 (cond-> {:id id :title title :icon :layout-diagram-auto-20 :category :object :shortcut shortcut
+                          :disabled? (layout-state/layout-disabled? objects) :when :kb-pred/readwrite
+                          :on-invoke-event [:board.layout.state/layout-objects (:file-id vk) ids direction]}
+                   icon-style (assoc :icon-style icon-style)))
         align (fn [id title icon shortcut how disabled?]
                 (cond-> {:id id :title title :icon icon :category :object :disabled? disabled? :when :kb-pred/readwrite
                          :on-invoke-event [:board.object.state.align/align-selected-objects vk how]}
@@ -195,8 +201,8 @@
      (reorder :object-bring-to-front "Bring to front" :bring-to-front-two-tone-20 "]" :top)
      (reorder :object-send-backward "Send backward" :send-backward-two-tone-20 "defmod-[" :down)
      (reorder :object-send-to-back "Send to back" :send-to-back-two-tone-20 "[" :bottom)
-     ;; TODO(port): laying out vertically and horizontally (M0h,
-     ;; :board.layout.state/layout-objects), once ported.
+     (layout :object-autolayout-vertical "Lay out vertically" "shift-alt-v" :orientation/td {:transform "rotate(90deg)"})
+     (layout :object-autolayout-horizontal "Lay out horizontally" "shift-alt-h" :orientation/lr nil)
      (align :object-align-left "Align left" :obj-align-left-20 "alt-a" :align-left fewer-than-2?)
      (align :object-center-horizontally "Center horizontally" :obj-align-center-20 "alt-h" :align-center fewer-than-2?)
      (align :object-align-right "Align right" :obj-align-right-20 "alt-d" :align-right fewer-than-2?)

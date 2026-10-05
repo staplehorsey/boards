@@ -337,7 +337,7 @@
       (or (< (js/Math.abs (- (js/Math.abs (- py (+ y (/ height 2)))) (/ height 2))) 12)
           (< (js/Math.abs (- (js/Math.abs (- px (+ x (/ width 2)))) (/ width 2))) 12)))))
 
-(defn- trim-at?
+(defn trim-at?
   "Whether the end at `object` (at `rel`) stops at its outline: not when the
   other end's object sits inside it, and for images and frames only when
   the end is near their edge. Original: trim-connector? (RAd).

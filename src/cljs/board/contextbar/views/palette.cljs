@@ -19,6 +19,7 @@
             [board.mindmap.state.contextbar]
             [board.group.object.state]
             [board.group.state.upd]
+            [board.layout.state :as layout-state]
             [board.object.state.align :as align]
             [board.object.model]
             [board.object.state.render]
@@ -492,18 +493,19 @@
     {:align :distribute-vert :icon :obj-distribute-vert-20 :label "Distribute vertically" :distribute? true}
     {:align :distribute-grid :icon :obj-distribute-grid-20 :label "Distribute grid" :distribute? true}]])
 
-;; TODO(port): laying out a diagram (b6e, :board.layout.*) and when the
-;; buttons are disabled (the cJg / dJg types check).
 (defn- layout-buttons
-  "Original: fJg (diagram mode only)."
+  "Original: fJg (diagram mode only), bJg for each button."
   [vk ids]
   (when (= :flowchart (<sub :board.toolbar.mode.state/toolbar-mode-for vk))
-    (let [disabled? false]
+    (let [disabled? (layout-state/layout-disabled? (<sub :board.selection.state/selected-objects vk))
+          layout (fn [direction] #(flow/dispatch :board.layout.state/layout-objects (:file-id vk) ids direction))]
       [group
        [button {:icon :layout-diagram-auto-20 :icon-style {:transform "rotate(90deg)"} :tooltip "Lay out vertically"
-                :shortcut [c/shift-key c/alt-key "V"] :disabled? disabled? :first? true}]
+                :shortcut [c/shift-key c/alt-key "V"] :disabled? disabled? :first? true
+                :on-click (layout :orientation/td)}]
        [button {:icon :layout-diagram-auto-20 :tooltip "Lay out horizontally"
-                :shortcut [c/shift-key c/alt-key "H"] :disabled? disabled? :last? true}]])))
+                :shortcut [c/shift-key c/alt-key "H"] :disabled? disabled? :last? true
+                :on-click (layout :orientation/lr)}]])))
 
 ;; TODO(port): combining as a sequence diagram (hJg) and the per-type allowed
 ;; alignments (tHg).

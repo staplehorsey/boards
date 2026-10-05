@@ -9,6 +9,7 @@
             [board.connector.state]
             [board.connector.state.add]
             [board.connector.state.move-anchor]
+            [board.layout.state]
             [board.group.object.state]
             [board.text.state]
             [board.group.state.upd]
@@ -93,7 +94,7 @@
 ;; TODO(port): shortcuts whose handlers aren't ported yet: shift-/ (shortcut
 ;; help), i (import image), defmod-alt-m (comment),
 ;; defmod-p (print), shift-ctrl-c (capture
-;; frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c
+;; frame children), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
 ;; shortcuts' defmod-shift-c (copy as image, BGg) and the iPad
 ;; bindings.
@@ -273,6 +274,13 @@
   (flow/dispatch :board.object.state.create/save-default-style-for-selected-objects viewport-key)
   true)
 
+(defn- auto-layout
+  "Original: the shift-alt-v / shift-alt-h handlers (c6e)."
+  [direction]
+  (fn [{:keys [viewport-key]} _]
+    (flow/dispatch :board.layout.state/layout-selected-objects viewport-key direction)
+    true))
+
 (defn- reorder [direction]
   (fn [{:keys [viewport-key]} _e]
     (flow/dispatch :board.selection.state/reorder-selected-objects viewport-key direction)
@@ -331,6 +339,10 @@
                 true)}
     {:shortcut "defmod-shift-d" :title "Save default style" :when :kb-pred/readwrite
      :handler save-default-style}
+    {:shortcut "shift-alt-v" :title "Auto-layout top to bottom" :when :kb-pred/readwrite
+     :handler (auto-layout :orientation/td)}
+    {:shortcut "shift-alt-h" :title "Auto-layout left to right" :when :kb-pred/readwrite
+     :handler (auto-layout :orientation/lr)}
     {:shortcut "alt-]" :title "Bring to front" :when :kb-pred/readwrite :handler (reorder :top)}
     {:shortcut "alt-[" :title "Send to back" :when :kb-pred/readwrite :handler (reorder :bottom)}
     {:shortcut "defmod-alt-]" :title "Bring forward" :when :kb-pred/readwrite :handler (reorder :up)}
