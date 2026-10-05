@@ -180,17 +180,20 @@
 
 (defn before-edit
   "Records the edit of kind `input` (typed text, :enter, :delete …) about to
-  change object `o`."
-  [db o input]
-  (let [id (:item-id o)
-        content (get-in o [:data :content])
-        {:keys [dirty? prev base]} (history db id)]
-    (update-in db [::undo id]
-               (fn [h]
-                 (cond-> (assoc h :prev input :redo [])
-                   (not dirty?) (assoc :dirty? true :base content)
-                   (and dirty? (checkpoint? prev input)) (-> (update :undo (fnil conj []) base)
-                                                             (assoc :base content)))))))
+  change object `o`, made on `selection` ([anchor focus]), which undoing
+  the edit puts back. Original: save-initial-selection and reg-checkpoint
+  of editor.core.state.undo."
+  ([db o input] (before-edit db o input nil))
+  ([db o input selection]
+   (let [id (:item-id o)
+         content (get-in o [:data :content])
+         {:keys [dirty? prev base]} (history db id)]
+     (update-in db [::undo id]
+                (fn [h]
+                  (cond-> (assoc h :prev input :redo [])
+                    (not dirty?) (assoc :dirty? true :base {:content content :selection selection})
+                    (and dirty? (checkpoint? prev input)) (-> (update :undo (fnil conj []) base)
+                                                              (assoc :base {:content content :selection selection}))))))))
 
 (defn- end-position [o]
   (when-let [[id b] (peek (sorted-blocks o))] [id (count (nodes/text (:content b)))]))
@@ -199,19 +202,22 @@
 
 (defn undo
   "Takes the edited object back to its last checkpoint (with `redo?`, on to
-  the next one undone). Original: editor.core.state.undo/undo (qdd)."
+  the next one undone), the selection the edit began with selected again.
+  Original: editor.core.state.undo/undo (qdd)."
   [db vk object-id redo?]
   (if-let [o (object db vk object-id)]
     (let [content (get-in o [:data :content])
           h (history db object-id)
           h (if (:dirty? h) (-> h (update :undo (fnil conj []) (:base h)) (assoc :dirty? false)) h)
           [from to] (if redo? [:redo :undo] [:undo :redo])]
-      (if-let [target (peek (get h from))]
+      (if-let [{target :content [anchor focus] :selection} (peek (get h from))]
         (let [o (assoc-in o [:data :content] target)]
           (-> (save-object db vk o)
-              (assoc-in [::undo object-id] (-> h (update from pop) (update to (fnil conj []) content) (assoc :prev nil)))
+              (assoc-in [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:content content}) (assoc :prev nil)))
               (dissoc ::pending-marks)
-              (assoc ::caret (end-position o))))
+              (assoc ::caret (cond (nil? anchor) (end-position o)
+                                   (= anchor focus) anchor
+                                   :else {:anchor anchor :focus focus}))))
         (assoc-in db [::undo object-id] h)))
     db))
 
@@ -246,7 +252,7 @@
   (if-let [o (object db vk object-id)]
     (let [[start end] (ordered o anchor focus)
           marks (marks-for db o start)
-          db (before-edit db o (if (= "\n" text) :shift-enter text))
+          db (before-edit db o (if (= "\n" text) :shift-enter text) [anchor focus])
           o (-> (delete-between o start end) (insert-at start text marks))]
       (-> (save-object db vk o)
           (dissoc ::pending-marks)
@@ -284,7 +290,7 @@
   (if-let [o (object db vk object-id)]
     (let [[start end] (ordered o anchor focus)
           marks (marks-for db o start)
-          db (before-edit db o :paste)
+          db (before-edit db o :paste [anchor focus])
           [first-block & more] blocks
           len #(reduce + (map (comp count :text) %))
           o (-> (delete-between o start end) (insert-leaves start (:leaves first-block) marks))
@@ -334,7 +340,7 @@
                         (ordered o anchor focus))]
       (if (= start end)
         db
-        (-> (before-edit db o :delete)
+        (-> (before-edit db o :delete [anchor focus])
             (save-object vk (delete-between o start end))
             (dissoc ::pending-marks)
             (assoc ::caret start))))
@@ -350,7 +356,7 @@
     (let [[start end] (ordered o anchor focus)
           [id _] start
           block (get-in o [:data :content id])
-          db (before-edit db o :enter)]
+          db (before-edit db o :enter [anchor focus])]
       (if (and (= start end) (#{:ul :ol :checklist} (:tag block)) (empty? (nodes/text (:content block))))
         ;; Enter on an empty list item takes it a level out, or out of the list.
         (-> (save-object db vk (update-in o [:data :content id]
