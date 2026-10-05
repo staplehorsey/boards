@@ -305,7 +305,9 @@
    {:tag :ol :icon :text-list-ordered-20 :title "Numbered list"}
    {:tag :checklist :icon :text-list-checkbox-20 :title "Checklist"}])
 
-;; TODO(port): the block menu's items (:editor.block-menu.state).
+;; TODO(port): the block menu lists paragraph, headings 1-3 and code blocks too
+;; (YMg, :editor.block-menu.state); the editor and board.text.layout have no
+;; heading or code block yet.
 (defn block-type
   "The list type toggle and its menu. Original: ZMg."
   [ids vk]
@@ -1079,8 +1081,8 @@
    [freehand-kind-controls ids vk]
    [more-buttons ids vk]])
 
-;; TODO(port): the code block variant (no alignment or color) and the
-;; editor's link-preview controls (cOg).
+;; TODO(port): the code block variant of this bar (no alignment or color, a
+;; language menu: cOg); the editor has no code blocks to put it on.
 (defmethod options* :text [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]
     [frame {:ids ids :viewport-key vk}
@@ -1283,7 +1285,8 @@
 
 (defmethod options* :subopt-text [_ ids vk]
   ;; Original: f7 :subopt-text.
-  ;; TODO(port): code blocks (cOg), and the per-type extras (kdn).
+  ;; TODO(port): the code block language/line numbers (cOg; the editor has no
+  ;; code blocks) and kdn for wireframe groups and tabs (lane F).
   (let [id (when (= 1 (count ids)) (first ids))
         features (reduce set/intersection (map text-features (<sub ::objects ids vk)))]
     [frame {:ids ids :viewport-key vk}
