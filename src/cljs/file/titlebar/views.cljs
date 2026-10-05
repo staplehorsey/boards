@@ -8,9 +8,12 @@
             [items.trash.state]
             [items.views.titlebar :as titlebar]
             [red.content-size]
+            [red.keyboard.views :as kb]
+            [search.state.combined-menu]
+            [search.views]
             [red.react :as react]
             [uni.core :refer [css]]
-            [uni.flow :refer [<sub]]))
+            [uni.flow :as flow :refer [<sub]]))
 
 (defn- left-side
   "Original: Lgi."
@@ -71,16 +74,19 @@
     [file-type-actions* props]))
 
 (defn search-button
-  "Original: Kgi."
+  "Opens the global search. Original: Kgi."
   []
   (when (and (<sub :app.api/logged-in?) (not (<sub :red.content-size/mini?)))
-    ;; TODO(port): global search (:search.state.global/open?, open/close).
-    [titlebar/group-button {:aria {:label "Search" :expanded false}
-                            :tooltip "Search"
-                            :shortcut "defmod-j"
-                            :selected? false
-                            :on-click (fn [] nil)}
-     [icon {:icon :search-20}]]))
+    (let [open? (<sub :search.state.combined-menu/open?)]
+      [:<>
+       [kb/bindings {"defmod-j" #(do (search.views/toggle!) true)}]
+       [titlebar/group-button {:aria {:label "Search" :expanded (boolean open?)}
+                               :tooltip "Search"
+                               :shortcut "defmod-j"
+                               :selected? (boolean open?)
+                               :on-click search.views/toggle!}
+        [icon {:icon :search-20}]]
+       [search.views/search-popup]])))
 
 (defn- right-side
   "Original: Ogi."
