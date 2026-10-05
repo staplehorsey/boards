@@ -179,10 +179,10 @@
 
 (defmulti resizable-width?
   "Original: px (board.object.model).
-  TODO(port): links (XEc: embeds and some link types)."
+  A link resizes only as an embed or with an image (XEc), which need the server."
   object-type)
 (defmethod resizable-width? :default [_] false)
-(doseq [t [:image :attachment :group :text :link :icon :w-annotation :w-icon :stack :simple-note :shape :w-group
+(doseq [t [:image :attachment :group :text :icon :w-annotation :w-icon :stack :simple-note :shape :w-group
            :w-shape :w-tooltip :freehand :code :sd-actor :w-dropdown :w-divider :w-button :w-cross :w-lorem
            :w-overlay :w-pattern :w-input]]
   (defmethod resizable-width? t [_] true))
@@ -195,10 +195,10 @@
 
 (defmulti resizable-height?
   "Original: qx (board.object.model).
-  TODO(port): links (XEc), image and video attachments (xF)."
+  Links as for width. TODO(port): image and video attachments (xF)."
   object-type)
 (defmethod resizable-height? :default [_] false)
-(doseq [t [:frame :image :group :link :icon :w-icon :stack :simple-note :shape :w-shape :freehand
+(doseq [t [:frame :image :group :icon :w-icon :stack :simple-note :shape :w-shape :freehand
            :sequence-diagram :w-divider :w-cross :w-lorem :w-overlay :w-pattern]]
   (defmethod resizable-height? t [_] true))
 (defmethod resizable-height? :fresh-table [o] (not (get-in o [:data :adding?])))

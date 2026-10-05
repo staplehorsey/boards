@@ -10,6 +10,7 @@
             [board.connector.state.add]
             [board.connector.state.move-anchor]
             [board.group.object.state]
+            [board.link.state]
             [board.text.state]
             [board.group.state.upd]
             [board.grid.state]
@@ -311,6 +312,8 @@
      :handler [:board.connector.state/select-connector-tool :shortcut "c"]}
     {:shortcut "t" :title "Select text tool" :when :kb-pred/readwrite
      :handler [:board.text.object.state/select-text-tool :shortcut "t"]}
+    {:shortcut "k" :title "Select link tool" :when :kb-pred/readwrite
+     :handler [:board.link.state/show-add-link :shortcut "k"]}
     {:shortcut "n" :title "Select sticky note tool" :when :kb-pred/readwrite
      :handler [:board.simple-note.state/select-simple-note-tool :visible? true :shortcut "n"]}
     {:shortcut "h" :title "Freehand pen" :when :kb-pred/readwrite

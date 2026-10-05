@@ -1012,6 +1012,22 @@
      [color-picker ids vk {:colors board.simple-note.state/colors}]
      [more-buttons ids vk]]))
 
+;; A link's bar. Original: f7 :link (main.js:491236-491262).
+;; TODO(port): the link's text title (Add text), and taking a snapshot of the
+;; page and editing the address (B0g) in a popup; snapshots need the server.
+(defmethod options* :link [_ ids vk]
+  [frame {:ids ids :viewport-key vk}
+   [filter-selection ids vk]
+   [button {:icon :obj-text-20 :tooltip "Add text"}]
+   [divider]
+   [color-picker ids vk {:colors board.simple-note.state/colors
+                         :value-fn #(get-in % [:data :style :color] :default)}]
+   [wide-divider]
+   [:div {:class "us-4bff2973"} [button {:icon :snapshot-20 :tooltip "Take snapshot" :with-subopts? true}]]
+   [wide-divider]
+   [:div {:class "us-4bff2973"} [button {:icon :link-20 :tooltip "Edit link" :active? true :with-subopts? true}]]
+   [more-buttons ids vk]])
+
 (defmethod options* :connector [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]
     [frame {:ids ids :viewport-key vk}
