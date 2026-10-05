@@ -15,6 +15,7 @@
             [common.tooltip :refer [tooltip]]
             [items.model]
             [items.new.modal.state]
+            [items.new.modal.views]
             [items.new.state]
             [items.state]
             [items.dnd.navitem.state]
@@ -112,7 +113,7 @@
           modal-open? (flow/<sub :items.new.modal.state/modal-open?)]
       (when (or editor? (and viewer? can-request?))
         [:<>
-         ;; TODO(port): qKe (create-new keyboard shortcuts/commands) and Mse (viewer upgrade menu).
+         ;; TODO(port): Mse (the viewer upgrade menu) asks the server for editor access. The create-new commands (qKe) are app.commands.
          [:div {:class (css :position :relative :flex-shrink 0 :margin-left "8px" :z-index 1)}
           [tooltip (when (and editor? (not modal-open?))
                      {:tooltip "Create new…" :shortcut "alt-defmod-n" :alignment :bottom :distance 12 :delay :long})
