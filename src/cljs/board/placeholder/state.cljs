@@ -62,7 +62,7 @@
         object (if (and active-group (nil? (get-in object [:data :parent-object-id])) (group/can-group? object))
                  (assoc-in object [:data :parent-object-id] active-group)
                  object)
-        parent (group/calc-parent-id (get-in db [:items (:parent-id object) :woc :items]) object)]
+        parent (group/calc-parent-id (get-in db [:items (:parent-id object) :woc :items]) object :placeholder? true)]
     (if parent
       (assoc-in object [:data :parent-object-id] parent)
       (update object :data dissoc :parent-object-id))))

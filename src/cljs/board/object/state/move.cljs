@@ -116,10 +116,11 @@
 (flow/reg-event ::move-moving-objects move-moving-objects)
 
 (defn finish-move-objects
-  "Saves the moved objects.
+  "Saves the moved objects; they join the objects they now lie in (the
+  pointer, at `pointer-pos`, picks the frame).
   TODO(port): re-render per type (TJ) and broadcasting."
-  [db vk & _]
-  (if-let [{:keys [file-id start-objects delta all-ids]} (moving db)]
+  [db vk & {:keys [pointer-pos]}]
+  (if-let [{:keys [file-id start-objects delta all-ids selected-ids]} (moving db)]
     (let [db (moving/clear-fast-move db)]
       (if (= delta {:x 0 :y 0})
         db
@@ -128,7 +129,7 @@
                            (-> (upd/update-object db moved)
                                (hooks/apply-hooks ::on-object-moved-hook moved delta vk))))
                        db start-objects)
-            (sync-parents file-id all-ids)
+            (sync-parents file-id all-ids :direct-ids selected-ids :pointer-pos pointer-pos)
             (reroute-connectors file-id all-ids upd/update-object))))
     db))
 

@@ -6,7 +6,8 @@
   TODO(port): hit-testing by outline (the original tests the outlines,
   ADc, not rects), clip rects (pEc), occluding objects (kEc), and the
   per-type rules for links, mind maps, notes, tasks and connectors."
-  (:require [uni.core.vindex :as vindex]))
+  (:require [board.frame.model :as frame]
+            [uni.core.vindex :as vindex]))
 
 (defmulti auto-group?
   "Whether objects dropped inside this one become its children. Original:
@@ -15,6 +16,13 @@
 (defmethod auto-group? :default [_] false)
 (doseq [t [:frame :image :attachment :stack :simple-note :shape :w-shape]]
   (defmethod auto-group? t [_] true))
+
+(defmulti exempt-from-parent-clip?
+  "Whether the object draws outside the frame clipping it. Original:
+  board.group.model/exempt-from-parent-clip? (aYh)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod exempt-from-parent-clip? :default [_] false)
+(defmethod exempt-from-parent-clip? :w-annotation [_] true)
 
 (defmulti auto-group-drag-only?
   "Whether an object only takes children dragged onto it. Original:
@@ -56,10 +64,59 @@
     (and (<= px (+ cx dx)) (<= py (+ cy dy))
          (<= (- (+ cx cw) dx) (+ px pw)) (<= (- (+ cy ch) dy) (+ py ph)))))
 
+(defn- rect-of [o] (get-in o [:data :rect]))
+(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
+(defn- connector? [o] (= :connector (get-in o [:data :object-type])))
+
+(defn- contained?
+  "Original: qZa."
+  [{cx :x cy :y cw :width ch :height} {px :x py :y pw :width ph :height}]
+  (and (>= cx px) (<= (+ cx cw) (+ px pw)) (>= cy py) (<= (+ cy ch) (+ py ph))))
+
+(defn- overlapping?
+  "Original: vZa."
+  [a b]
+  (not (or (> (:x a) (+ (:x b) (:width b))) (< (+ (:x a) (:width a)) (:x b))
+           (> (:y a) (+ (:y b) (:height b))) (< (+ (:y a) (:height a)) (:y b)))))
+
+(defn- point-in?
+  "Original: Tq."
+  [r {:keys [x y]}]
+  (and r x (<= (:x r) x (+ (:x r) (:width r))) (<= (:y r) y (+ (:y r) (:height r)))))
+
+(defmulti eligible-parent?
+  "Whether `parent` takes `child`. `ctx`: the moving objects' ids
+  (:direct-ids), the pointer while moving (:pointer-pos), and whether the
+  child is the placeholder (:placeholder?). Original: eligible-parent? (nEc)."
+  (fn [parent _child _ctx] (get-in parent [:data :object-type])))
+
+(defmethod eligible-parent? :default [parent child _]
+  (inside? (rect-of child) (rect-of parent)))
+
+;; A frame takes what lies within its clip rect (a device's screen); an
+;; object dragged by the pointer joins the frame the pointer is over, and
+;; stays in its frame while the pointer is off it.
+(defmethod eligible-parent? :frame [parent child {:keys [direct-ids pointer-pos placeholder?]}]
+  (let [d (or (frame/clip-rect parent) (rect-of parent))
+        g (rect-of child)
+        direct-ids (or direct-ids #{})
+        parent-moving? (contains? direct-ids (:item-id parent))
+        child-moving? (contains? direct-ids (:item-id child))
+        child-in-parent? (= (parent-id child) (:item-id parent))]
+    (cond
+      (frame? child) (and (not= (parent-id parent) (:item-id child)) (contained? g d))
+      (or (and (connector? child) (not child-moving?)) placeholder?) (contained? g d)
+      (and child-moving? (not parent-moving?))
+      (if pointer-pos
+        (or (point-in? d pointer-pos) (and child-in-parent? (not (point-in? g pointer-pos))))
+        (overlapping? g d))
+      :else (or (contained? g d) child-in-parent?))))
+
 (defn calc-parent-id
-  "The parent `object` belongs in among `items` (the board's objects).
-  Original: fHc / qEc."
-  [items object]
+  "The parent `object` belongs in among `items` (the board's objects):
+  the topmost object around it that takes children and takes it, else its
+  nearest group. Original: fHc / qEc."
+  [items object & {:as ctx}]
   (let [r (get-in object [:data :rect])
         group-id (nearest-group-id items object)
         own (:item-id object)
@@ -69,7 +126,7 @@
                                     ;; Not one of its own descendants.
                                     (not-any? #(= own (:item-id %)) (ancestors-of items o))
                                     (= group-id (nearest-group-id items o))
-                                    (inside? r pr))]
+                                    (eligible-parent? o object ctx))]
                      o)]
     (or (:item-id (first (sort-by #(absolute-order items %) (comp - vindex/compare-keys) candidates)))
         group-id)))
@@ -86,10 +143,10 @@
   last).
   TODO(port): the original's update-object (TJ) parent syncing, which
   :adopt-only? stands in for."
-  [items ids & {:keys [adopt-only?]}]
+  [items ids & {:keys [adopt-only?] :as ctx}]
   (for [id ids
         :let [o (get items id)]
         :when (and o (not (:deleted o)) (not (keeps-parent? o)))
-        :let [p (calc-parent-id items o)]
+        :let [p (apply calc-parent-id items o (mapcat identity (dissoc ctx :adopt-only?)))]
         :when (and (not= p (parent-id o)) (or p (not adopt-only?)))]
     (if p (assoc-in o [:data :parent-object-id] p) (update o :data dissoc :parent-object-id))))

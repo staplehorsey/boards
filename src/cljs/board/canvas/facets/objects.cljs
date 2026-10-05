@@ -3,6 +3,8 @@
   (or the color mode) changes. Original: lYh/fYh/jYh and $W.bYh
   (main.js:341368-341480)."
   (:require [board.canvas.draw :as draw]
+            [board.frame.model :as frame]
+            [board.group.state :as group]
             [board.canvas.facet :as facet]
             [board.object.state.transient :as transient]
             [color-mode.state :as color-mode]
@@ -20,6 +22,18 @@
     (.removeSprite sprite-layer id)
     (.removeSprite sprite-layer (str id "-o"))))
 
+(defn- children-clip-shape
+  "The shape (relative to the sprite's rect) an object clips its children to:
+  a frame's clip rect, and an iPhone 14's rounded screen. Original: RXh
+  (board.group.model/children-clip-rect and -path for frames)."
+  [object sprite-rect]
+  (when (= :frame (draw/object-type object))
+    (when-let [{:keys [x y width height]} (frame/clip-rect object)]
+      (let [rect #js {:x (- x (:x sprite-rect)) :y (- y (:y sprite-rect)) :width width :height height}]
+        (if-let [d (frame/children-clip-path object sprite-rect)]
+          #js [rect d]
+          rect)))))
+
 (defn draw-object-sprite!
   "Adds or replaces the sprite(s) of `object`. Original: $W.bYh."
   [^js sprite-layer object {:keys [deps dirty-tracker animate render-flags hidden movement-delta]}]
@@ -34,10 +48,8 @@
                            #js {:id id
                                 :rect (clj->js sprite-rect)
                                 :zIndex (clj->js (draw/order object))
-                                ;; TODO(port): clip shapes for children (RXh) and
-                                ;; board.group.model/exempt-from-parent-clip?.
-                                :childrenClipShape nil
-                                :ignoreParentClip false
+                                :childrenClipShape (children-clip-shape object sprite-rect)
+                                :ignoreParentClip (group/exempt-from-parent-clip? object)
                                 :parentId parent
                                 :hidden (boolean hidden)
                                 :animate (clj->js animate)
@@ -49,7 +61,7 @@
                                   :rect (clj->js sprite-rect)
                                   :zIndex (clj->js (conj (vec (draw/order object)) -2147483648))
                                   :parentId parent
-                                  :ignoreParentClip false
+                                  :ignoreParentClip (group/exempt-from-parent-clip? object)
                                   :hidden (boolean hidden)
                                   :animate (clj->js animate)
                                   :draw (fn [ctx] (draw/draw-object-overlay ctx object rect deps flags 1 redraw!))})

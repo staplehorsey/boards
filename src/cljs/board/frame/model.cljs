@@ -98,6 +98,46 @@
   (mapv #(assoc (frame-types %) :key %) [:plain :desktop :iphone-14 :android :ipad :apple-watch]))
 
 ;; ---------------------------------------------------------------------------
+;; Clipping children
+
+(defn clip-rect
+  "The rect a frame clips its children to: a device's screen; a plain frame's
+  inside of its outline (or its filled rect) unless it doesn't clip.
+  Original: clip-rect (cji)."
+  [object]
+  (if (contains? #{nil :plain} (frame-type object))
+    (when (get-in object [:data :clip-content] true)
+      (let [{:keys [x y width height] :as r} (get-in object [:data :rect])]
+        (if (= :fill (get-in object [:data :style :deco]))
+          r
+          {:x (+ x 1) :y (+ y 1) :width (max 0 (- width 2)) :height (max 0 (- height 2))})))
+    (content-rect object)))
+
+(defn- rounded-rect-data
+  "SVG path data of a rounded rect, as paper.js builds it."
+  [{:keys [x y width height]} r]
+  (let [k (* r (- 1 0.5522847498))
+        right (+ x width) bottom (+ y height)]
+    (str "M" x "," (- bottom r)
+         "C" x "," (- bottom k) " " (+ x k) "," bottom " " (+ x r) "," bottom
+         "H" (- right r)
+         "C" (- right k) "," bottom " " right "," (- bottom k) " " right "," (- bottom r)
+         "V" (+ y r)
+         "C" right "," (+ y k) " " (- right k) "," y " " (- right r) "," y
+         "H" (+ x r)
+         "C" (+ x k) "," y " " x "," (+ y k) " " x "," (+ y r) "Z")))
+
+(defn children-clip-path
+  "The rounded screen an iPhone 14 also clips its children to, as SVG path
+  data offset by `origin`. Original: children-clip-path (kch)."
+  [object {ox :x oy :y}]
+  (when (= :iphone-14 (frame-type object))
+    (let [{:keys [x y width height]} (content-rect object)
+          r (iphone-14-screen-radius)]
+      (rounded-rect-data {:x (- x 2 ox) :y (- y 2 oy) :width (+ width 4) :height (+ height 4)}
+                         (min r (/ (+ width 4) 2) (/ (+ height 4) 2))))))
+
+;; ---------------------------------------------------------------------------
 ;; Status bars and keyboards drawn in device frames. Original: RZc.
 
 (defn- bar

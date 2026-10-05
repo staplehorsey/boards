@@ -10,6 +10,7 @@
             [board.connector.model :as model]
             [board.grid.state :as grid]
             [board.guides.model :as guides]
+            [board.guides.state]
             [board.hover.state :as hover]
             [board.input.state :as input]
             [board.object.state.default-style :as default-style]
@@ -49,7 +50,7 @@
   [db vk pos object]
   (let [grid-size (flow/sub db ::grid/grid-size vk)
         zoom (flow/sub db ::viewport/zoom vk)
-        dist (max (* guides/snap-distance zoom) (/ grid-size 2))
+        dist (flow/sub db :board.guides.state/snap-distance vk)
         points (when object (guides/rect-snap-points (get-in object [:data :rect])))
         r (guides/snap-rect (assoc pos :width 0 :height 0) dist points grid-size)]
     (select-keys r [:x :y])))

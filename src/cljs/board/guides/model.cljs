@@ -6,9 +6,15 @@
   (:require [board.frame.model :as frame]
             [geom.rect :as rect]))
 
+(defn snap-mode-dist
+  "How far (on screen) objects snap in a toolbar mode. Original: snap-mode-dist
+  (o2c)."
+  [toolbar-mode]
+  (if (= :wireframe toolbar-mode) 4 12))
+
 (def snap-distance
-  "Original: snap-mode-dist (o2c), 12 in every toolbar mode."
-  12)
+  "The snap distance outside the wireframe mode."
+  (snap-mode-dist nil))
 
 (defn- object-type [object] (get-in object [:data :object-type]))
 
