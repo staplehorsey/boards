@@ -14,6 +14,7 @@
             [board.selection.state]
             [board.object.state]
             [board.state.access :as access]
+            [board.tool.state]
             [board.undo.checkpoint.state :as checkpoint]
             [board.undo.state]
             [board.viewport.state :as viewport]
@@ -123,7 +124,7 @@
   "Shown when no object is in view. Original: Aff."
   [{:keys [file-id] :as vk}]
   (when (and (<sub ::viewport/no-objects-in-view? vk)
-             ;; TODO(port): and no primary tool active (:board.tool.state/active-pri-tool).
+             (nil? (<sub :board.tool.state/active-pri-tool))
              (not-empty (<sub :board.object.state/ordered-object-ids file-id)))
     [action-button {:on-click #(flow/dispatch ::viewport/zoom-to-content vk)
                     :shortcut "1"
