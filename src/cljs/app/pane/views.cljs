@@ -1,11 +1,13 @@
 (ns app.pane.views
   "One pane: registers itself while mounted, tracks its size, and renders its
   content by pane type. Original: ade (main.js:232986), pane-content*."
-  (:require [app.pane.state]
+  (:require [app.pane.layout.debug.state]
+            [app.pane.state]
+            [common.tooltip :refer [tooltip]]
             [common.resize :as resize]
             [reagent.core :as r]
             [red.react :as react]
-            [uni.core :refer [css]]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow]))
 
 (defonce pane-context (react/create-context "pane" nil))
@@ -20,9 +22,21 @@
 
 (defn- pane-content [pane] (pane-content* pane))
 
-;; TODO(port): the pane layout debug overlay (Vce, behind
-;; :app.pane.layout.debug.state/show-debug-overlay?).
-(defn- debug-overlay [_] nil)
+(def ^:private debug-class
+  "Original: Uce."
+  (str (gensym "debug")))
+
+(defn- debug-overlay
+  "The pane's id in its corner, with the pane record as a tooltip. Original:
+  Vce, shown behind :app.pane.layout.debug.state/show-debug-overlay?."
+  [{:keys [pane-id] :as pane}]
+  (when (flow/<sub :app.pane.layout.debug.state/show-debug-overlay?)
+    [:div {:class (cx debug-class
+                      (css :position :absolute :bottom 0 :left 0 :z-index 9999 :font-weight 500 :padding-block "4px"
+                           :padding-inline "8px" :display :flex :gap "6px" :pointer-events :none)
+                      [(css "&>*" {:pointer-events :auto})])}
+     [tooltip {:tooltip (pr-str pane) :alignment :top :distance 10}
+      [:div {:class (css :user-select :none)} (str pane-id)]]]))
 
 (defn- pane-impl [{:keys [pane-id] :as pane} active?]
   (let [[size set-size!] (react/use-state nil)

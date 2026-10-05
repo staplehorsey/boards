@@ -8,7 +8,9 @@
             [items.views.cmd :as cmd]
             [items.views.meta :as meta]
             [items.views.titlebar :as titlebar]
+            [color-mode.state]
             [icon.state]
+            [items.trash.state]
             [red.react :as react]
             [uni.core :refer [css cx]]
             [uni.flow :refer [<sub]]))
@@ -17,8 +19,36 @@
   "Full-pane message for an error key (:not-found, :item-deleted, …)."
   (fn [error & _] error))
 
-;; TODO(port): the error pages (jBi methods, main.js:494129, 512115-512437).
+;; TODO(port): the other error pages (jBi methods, main.js:512115-512437):
+;; not found, password required, forbidden, and the load/save/uncaught errors.
 (defmethod error* :default [_ & _] nil)
+
+(def ^:private error-image
+  "Original: vQi."
+  {:light "/s/images/placeholder-error-desert_8353dc66544a8f0de7c31568895e8cf6.png"
+   :dark "/s/images/placeholder-error-desert-dark_ed5c5863384a78d0f4a96e5ed1493df3.png"})
+
+(defn- message-page
+  "Original: Kpg."
+  [{:keys [icon-url message]}]
+  [:div {:class (cx (css :user-select :none :flex 1 :display :flex :flex-direction :column :background-color (v :bg-canvas)
+                         :color (v :fg-base) :position :relative :overflow :hidden)
+                    (css :font-family "Dinsical,system-ui,sans-serif" :font-size "18px" :font-weight 400 :line-height 1
+                         "us-b8feaae0")
+                    (css :line-height :inherit :justify-content :center :align-items :center :padding-inline "20px"
+                         :box-shadow "inset 0 2px 2px #00000014"))}
+   (when icon-url [:img {:src icon-url :class (css :margin-bottom "20px")}])
+   [:div {:class (css :text-align :center)} message]])
+
+;; Original: jBi :item-deleted.
+(defmethod error* :item-deleted [_ & _]
+  [message-page {:icon-url (get error-image (<sub :color-mode.state/effective-color-mode) (:light error-image))
+                 :message "This content was deleted."}])
+
+(defn- error-page
+  "An error page, with an empty titlebar. Original: kBi."
+  [{:keys [error details]}]
+  [:<> [error* error details] [titlebar/empty-titlebar]])
 
 (defmulti content*
   "An item's main content, by item type."
@@ -93,10 +123,13 @@
      ^{:key "commands"} [cmd/commands item-id]]))
 
 (defn pane-item
-  "Original: nBi."
+  "Original: nBi. Loading errors (:items.state.errors/item-loading-error)
+  don't happen in the local library."
   [{:keys [item-id] :as pane}]
-  ;; TODO(port): load errors (n$b) and deleted items (Cgc) show error pages.
-  (when (<sub ::items/item item-id)
-    [pane-item-content pane]))
+  (let [item (<sub ::items/item item-id)]
+    (cond
+      (<sub :items.trash.state/item-or-parent-deleted? item-id) [error-page {:error :item-deleted}]
+      item [pane-item-content pane]
+      :else [error-page {:error :item-not-loaded-error}])))
 
 (defmethod pane-views/pane-content* :item [pane] [pane-item pane])

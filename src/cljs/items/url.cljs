@@ -17,6 +17,9 @@
 
 (flow/reg-sub ::labeled-route (fn [workspace-key item & _] (labeled-route item {:workspace-key workspace-key}))
               [:workspace.state.get/active-workspace-key])
+(flow/reg-sub ::labeled-url
+              (fn [route _] (when route (str js/window.location.origin (router/path route))))
+              (fn [item] [::labeled-route item]))
 (flow/reg-sub ::best-route (fn [[workspace-key item] _] (labeled-route item {:workspace-key workspace-key}))
               (fn [item-id] [[:workspace.state.get/active-workspace-key] [:items.state/item item-id]]))
 

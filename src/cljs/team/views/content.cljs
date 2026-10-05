@@ -3,6 +3,7 @@
   actions and search, above the folder content. Original: team.views.content
   (HRi/IRi, kQi, cQi, $Pi, ZPi, bQi; main.js:365764-365900, 366636-366670)."
   (:require [file.titlebar.views :as file-titlebar]
+            [folder.multiselect.views :as multiselect]
             [folder.views.content :as folder]
             [items.model :as model]
             [items.state :as items]
@@ -46,10 +47,10 @@
 (defn- bar
   "Original: cQi."
   [props]
-  ;; TODO(port): the multiselect banner (fyi/eyi).
   [titlebar/bar {:style {:box-shadow nil}}
    [left-side props]
-   [right-side props]])
+   [right-side props]
+   [multiselect/banner {:item (:section props)}]])
 
 (defn- header
   "Original: kQi."
@@ -61,12 +62,12 @@
 (defn- section-content
   "Original: HRi."
   [{:keys [section]}]
-  ;; TODO(port): the multiselect banner offset (lQi). The empty-state image
-  ;; (Jqi) comes from folder.views.grid/folder-items.
+;; The empty-state image (Jqi) comes from folder.views.grid/folder-items.
   [:div {:class (css :display :flex :flex-direction :column :height "100%" :width "100%")}
    [header {:section section}]
    [:div {:class (css :flex 1 :position :relative)}
-    [folder/folder {:section section}]]])
+    ;; Original: lQi (the banner's offset below a header without tabs).
+    [folder/folder {:section section :multiselect-top (+ 48 74 -30)}]]])
 
 ;; Original: IRi. Team sections (wQi) and shared sections (FRi) aren't in the
 ;; local library.

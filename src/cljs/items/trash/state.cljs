@@ -1,12 +1,42 @@
 (ns items.trash.state
-  (:require [items.state]
+  (:require [items.model.tree :as tree]
+            [items.state :as items]
+            [items.state.tree]
             [uni.flow :as flow]
             [workspace.state.get]))
 
 (flow/reg-sub ::trash-id :trash-id [:workspace.state.get/active-workspace])
-(flow/reg-sub ::trash identity [:items.state/item [::trash-id]])
 
-;; TODO(port): the original also checks ancestors (removed parent folders).
+(defn- with-pinned-items
+  "`trash` listing `item-ids`, the last first. Original: HOb."
+  [trash item-ids]
+  (assoc-in trash [:data :pinned-items]
+            (into {} (map-indexed (fn [i id] [id {:order [(- (count item-ids) i)]}])) item-ids)))
+
+;; The original reads the Trash's list from the server. As the local host
+;; adapter does (src/bridge.js over xgc), it lists the removed items that
+;; take part in the tree.
+(flow/reg-sub ::trash
+              (fn [db]
+                (when-let [trash (items/get-item db (flow/sub db ::trash-id))]
+                  (with-pinned-items trash
+                    (->> (items/all-items db)
+                         (filter #(and (tree/orderable-tree-item? %) (items/removed? %) (not (items/deleted? %))))
+                         (map :item-id))))))
+
 (flow/reg-sub ::item-or-parent-removed?
-              (fn [item _] (boolean (or (:deleted item) (get-in item [:data :removed]))))
-              (fn [item-id] [:items.state/item item-id]))
+              (fn [db item-id]
+                ;; Original: uG with Agc over the item and its ancestors: a
+                ;; removed folder or file.
+                (boolean (some #(and (#{:folder :multipage :file} (:item-type %)) (items/removed? %))
+                               (items.state.tree/item-hierarchy db item-id)))))
+
+(defn pinned-item-ids
+  "The listed ids, in order. Original: GOb."
+  [trash]
+  (map key (sort-by (comp :order val) (get-in trash [:data :pinned-items]))))
+
+(flow/reg-sub ::item-or-parent-deleted?
+              (fn [db item-id]
+                ;; Original: Cgc, over the item's ancestors.
+                (boolean (some :deleted (items.state.tree/item-hierarchy db item-id)))))

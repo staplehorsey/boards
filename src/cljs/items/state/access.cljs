@@ -28,3 +28,17 @@
 (flow/reg-sub ::can-edit-icon? identity (fn [item-id] [::can-rename? item-id]))
 
 (flow/reg-sub ::can-move-from? readwrite? (fn [item-id] [:items.state/item item-id]))
+
+;; The item-type rules (items.model can-delete?/can-move?/can-copy?) allow
+;; everything except the template library folder, which the local library
+;; doesn't have.
+(flow/reg-sub ::can-delete?
+              (fn [{:keys [can-write-content? readwrite-parent?]}] (boolean (and can-write-content? readwrite-parent?)))
+              (fn [item-id] {:can-write-content? [::can-write-content? item-id]
+                             :readwrite-parent? [::readwrite? [:items.state/item-parent-id item-id]]}))
+(flow/reg-sub ::can-move? (fn [parent _] (readwrite? parent)) (fn [item-id] [:items.state/parent-item item-id]))
+(flow/reg-sub ::can-copy? (constantly true))
+
+;; Original: Mhc (an editor below the object limit, which the local app
+;; doesn't have).
+(flow/reg-sub ::can-duplicate? (fn [parent _] (readwrite? parent)) (fn [item-id] [:items.state/parent-item item-id]))

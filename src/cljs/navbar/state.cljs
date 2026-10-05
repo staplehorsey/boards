@@ -2,7 +2,8 @@
   "The left sidebar (navbar): visibility, pinning, width, and which items are
   expanded. Pinned visibility and width are remembered in localStorage and in
   the workspace user item, like the original (keys whPin, whNPV, whNW)."
-  (:require [app.api]
+  (:require [app.context-menu.state]
+            [app.api]
             [app.root.state]
             [cljs.reader]
             [desktop.state]
@@ -224,3 +225,9 @@
 (flow/reg-sub ::renaming-in-navbar?
               (fn [context] (and (some? context) (.startsWith (name context) "navbar")))
               [:items.state.rename/rename-context])
+
+;; Original: Xxc. Workspace popups (:workspace.state.popup/workspace-popup-visible?)
+;; aren't in the local app.
+(flow/reg-sub ::any-navbar-popup-visible?
+              (fn [menu] (boolean (let [id (:menu menu)] (and (vector? id) (= :navbar (first id))))))
+              [:app.context-menu.state/menu])

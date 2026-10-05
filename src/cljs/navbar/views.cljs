@@ -27,6 +27,8 @@
             [red.react :as react]
             [red.router :as router]
             [reagent.core :as r]
+            [red.keyboard.views :as kb]
+            [red.pointer]
             [uni.core :refer [css cx]]
             [uni.flow :as flow]
             [workspace.state.get]
@@ -285,8 +287,66 @@
     [:div {:class (cx (css :display :flex :flex-direction :column :flex 1) (when (flow/<sub ::navbar/resizing?) (css :pointer-events :none)))}
      (when workspace [tree workspace])]))
 
-;; TODO(port): mZe (auto-show/hide of an unpinned navbar on hover).
-(defn- unpinned-hover [_] nil)
+(defn- inside-navbar? [{:keys [x y]}]
+  (when-let [el (js/document.getElementById navbar-dom-id)]
+    (let [r (.getBoundingClientRect el)]
+      (and x (<= (.-left r) x (.-right r)) (<= (.-top r) y (.-bottom r))))))
+
+(defn- unpinned-hover*
+  "Shows an unpinned navbar while the pointer is over it or its toggle, and
+  hides it shortly after the pointer leaves. Original: mZe."
+  [{:keys [navbar-hover-]}]
+  (let [visible? (flow/<sub ::navbar/navbar-visible?)
+        recently-hidden (react/use-ref false)
+        modal? (some? (flow/<sub :app.root.state/current-modal))
+        popup? (flow/<sub ::navbar/any-navbar-popup-visible?)
+        renaming? (flow/<sub ::navbar/renaming-in-navbar?)
+        pointer-in-window? (flow/<sub :red.pointer/pointer-in-window?)
+        popup-was (react/use-ref popup?)
+        popup-closed? (and (.-current popup-was) (not popup?))
+        _ (set! (.-current popup-was) popup?)
+        _ (when (and popup-closed? (inside-navbar? @red.pointer/pointer-pos)) (reset! navbar-hover- true))
+        hover? @navbar-hover-
+        hide-timer (react/use-ref nil)
+        recent-timer (react/use-ref nil)
+        clear-hide! (fn [] (js/clearTimeout (.-current hide-timer)) (set! (.-current hide-timer) nil))
+        mark-hidden! (fn []
+                       (some-> (.-current recent-timer) js/clearTimeout)
+                       (set! (.-current recently-hidden) true)
+                       (set! (.-current recent-timer)
+                             (js/setTimeout (fn [] (set! (.-current recently-hidden) false)
+                                              (set! (.-current recent-timer) nil))
+                                            350)))
+        show? (and (or (flow/<sub ::navbar/navbar-toggle-hover?)
+                       popup?
+                       renaming?
+                       (and (flow/<sub ::navbar/desktop-toggle-hover?) (not modal?))
+                       (and hover? (not (.-current recently-hidden)))
+                       (flow/<sub ::navbar/resizing?))
+                   (not (flow/<sub ::navbar/recently-unpinned? (js/Date.))))
+        hide-now? (or (and visible? (not show?) (when-not platform/touch? (and pointer-in-window? (not hover?)))) modal?)
+        hide-later? (and visible? (not show?) (not platform/touch?) (not pointer-in-window?))]
+    (react/use-effect
+     (fn []
+       (cond
+         (and (not visible?) show?) (do (flow/dispatch ::navbar/show-navbar) (clear-hide!))
+         (and show? (.-current hide-timer)) (clear-hide!)
+         (and visible? hide-now?) (do (mark-hidden!) (flow/dispatch ::navbar/hide-navbar) (clear-hide!))
+         (and visible? hide-later? (not (.-current hide-timer)))
+         (set! (.-current hide-timer)
+               (js/setTimeout (fn [] (mark-hidden!) (flow/dispatch ::navbar/hide-navbar) (clear-hide!)) 350)))
+       js/undefined)
+     #js [visible? show? hide-now? hide-later?])
+    (react/use-effect
+     (fn []
+       (fn []
+         (when (and @(flow/subscribe ::navbar/navbar-visible?) (not @(flow/subscribe ::navbar/pin-navbar?)))
+           (flow/dispatch ::navbar/hide-navbar)
+           (clear-hide!))))
+     #js [])
+    nil))
+
+(defn- unpinned-hover [props] [:f> unpinned-hover* props])
 
 (defn- navbar [{:keys [class style]}]
   (r/with-let [hover (r/atom false)]
@@ -328,7 +388,13 @@
      (if (flow/<sub :red.content-size/mini?) [mobile-toggle-button] [:f> toggle-button])
      [navbar {}]]))
 
-;; TODO(port): the defmod-e keyboard binding (tyh → f1) and the toggle-navbar
-;; command registration (zyh → DV). Neither renders DOM.
-(defn toggle-shortcut [] nil)
+(defn toggle-shortcut
+  "Defmod-E pins or unpins the navbar. Original: tyh (f1). The original
+  leaves it to the desktop app's menu on macOS there."
+  []
+  (when (and (flow/<sub :app.api/logged-in?) (not (and platform/desktop-app? platform/mac?)))
+    [kb/bindings {"defmod-e" #(do (flow/dispatch ::navbar/toggle-pinned) true)}]))
+
+;; TODO(port): the toggle-navbar command registration (zyh → DV), for the
+;; command palette, which isn't ported.
 (defn toggle-command [] nil)
