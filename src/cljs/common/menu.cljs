@@ -13,9 +13,11 @@
 
 (defn menu-item
   "A row of a menu. With :container* :button it is a button (vQ's inner
-  row); :submenu? adds the chevron. Original: $W.mQ."
+  row); :submenu? adds the chevron. Given children, they make the row in
+  place of the icon, title and shortcut. Original: $W.mQ."
   [{:keys [icon title shortcut on-click class disabled? danger? submenu? container* container-props
-           on-mouse-enter on-mouse-leave ref style]}]
+           on-mouse-enter on-mouse-leave ref style]}
+   & children]
   [(or container* :div)
    (merge container-props
           {:class (cx "us-427a464e"
@@ -32,14 +34,16 @@
            :on-mouse-enter on-mouse-enter
            :on-mouse-leave on-mouse-leave
            :ref ref})
-   (when icon [common.icon/icon {:icon icon :width 38 :height 38
+   (when (seq children) (into [:span {:class "us-e56d58ed"}] children))
+   (when (and (empty? children) icon) [common.icon/icon {:icon icon :width 38 :height 38
                                  :class (if danger?
                                           (css :flex-shrink 0)
                                           (cx (css :color "var(--us-fg-base-elevated-88b39708)") (css :flex-shrink 0)))}])
-   (into [:div {:class (cx (if icon "us-8a0df3b3" "us-d20f214e") "us-8a5ccbd4 us-687a0a88")}] (if (string? title) [title] title))
-   (when shortcut
+   (when (empty? children)
+     (into [:div {:class (cx (if icon "us-8a0df3b3" "us-d20f214e") "us-8a5ccbd4 us-687a0a88")}] (if (string? title) [title] title)))
+   (when (and (empty? children) shortcut)
      [:div {:class "shortcut us-095ad1d2"} [board.contextbar.views.controls/keys-label shortcut]])
-   (when submenu?
+   (when (and (empty? children) submenu?)
      [common.icon/icon {:icon :chevron-right-16 :class "us-29a0b051 us-bf18860b"}])])
 
 (defn menu-separator

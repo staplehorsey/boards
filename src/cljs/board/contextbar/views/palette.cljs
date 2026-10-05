@@ -3,7 +3,10 @@
   the controls they share: text size, formatting, block type, link, mention,
   color, author and the duplicate/comment/more buttons.
   Original: options* (f7, main.js:489258) and the components around it."
-  (:require [clojure.set :as set]
+  (:require [app.contextbar.views :as contextbar-views]
+            [board.canvas.views.contextmenu]
+            [board.contextbar.views.filter-selection]
+            [clojure.set :as set]
             [board.connector.state]
             [board.contextbar.state]
             [clojure.string :as str]
@@ -168,20 +171,30 @@
                       (count seen)))))
               (fn [_ vk] [:items.state/parent-children (:file-id vk)]))
 
-;; TODO(port): the filter menu (:board.contextbar.views.filter-selection/filter-selection).
+(defn- filter-selection-menu
+  "The count button and its menu. Original: w4f."
+  [ids vk n]
+  (r/with-let [open? (r/atom false)]
+    [contextbar-views/option-menu
+     {:menu :board.contextbar.views.filter-selection/filter-selection
+      :props {:viewport-key vk}
+      :menu-style {:padding 0}
+      :popup-visible?- open?
+      :option-button-props {:icon nil :with-subopts? true :raw-contents? true}
+      :option-button-content
+      [[common.tooltip/tooltip (when-not @open? {:tooltip "Filter selection" :alignment :top :distance 15})
+        [:div {:class "us-029cf73e us-095ad1d2 us-18c54492 us-44a0e978"}
+         [icon {:icon :filter-2-20 :class (cx (css :color (v :fg-base-elevated)) (css :margin-left "-2px")) :width 20 :height 20}]
+         [:div {:class "us-1c68eee1 us-845d93e7 us-3cab86ec us-6615aacd us-bf33847e us-2f32db7d"} n]]]]}]))
+
 (defn filter-selection
   "The selected-object count, opening a menu that narrows the selection by
-  type. Original: P3 / w4f."
+  type, shape or color. Original: P3."
   [ids vk]
   (let [n (<sub ::selected-object-with-children-count ids vk)]
     (when (< 1 n)
       [:<>
-       [:div {:class "us-4bff2973 us-095ad1d2" :aria-label "overflow"}
-        [button {:with-subopts? true :raw-contents? true :force-tooltip? true}
-         [common.tooltip/tooltip {:tooltip "Filter selection" :alignment :top :distance 15}
-          [:div {:class "us-029cf73e us-095ad1d2 us-18c54492 us-44a0e978"}
-           [icon {:icon :filter-2-20 :class (cx (css :color (v :fg-base-elevated)) (css :margin-left "-2px")) :width 20 :height 20}]
-           [:div {:class "us-1c68eee1 us-845d93e7 us-3cab86ec us-6615aacd us-bf33847e us-2f32db7d"} n]]]]]
+       [filter-selection-menu ids vk n]
        [wide-divider]])))
 
 (def ^:private text-size-icons
@@ -383,10 +396,9 @@
             :shortcut [c/mod-key c/alt-key "M"]}]])
 
 (defn- overflow-menu
-  "Original: aJg / Jff."
-  [_vk]
-  [:div {:class "us-4bff2973 us-095ad1d2" :aria-label "overflow"}
-   [button {:icon :ellipsis-1-20 :force-tooltip? true}]])
+  "The More button, opening the board's context menu. Original: aJg."
+  [vk]
+  [contextbar-views/option-menu {:menu :board.canvas.views.contextmenu/board :props {:viewport-key vk}}])
 
 (defn- duplicate-button
   "Original: $Fg."
