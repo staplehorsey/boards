@@ -10,6 +10,7 @@
             [board.input.state]
             [board.movable.views.selection :as sel]
             [board.object.state.moving]
+            [board.pointer.state.busy]
             [board.selection.state :as selection]
             [board.selection.views.multiselect :as multiselect]
             [board.state.access]
@@ -25,7 +26,7 @@
 
 (defn- editable-selection
   "Original: zMg.
-  TODO(port): measuring (guides), the object limit and pointer-busy checks."
+  TODO(port): measuring (guides) and the object limit."
   [object vk]
   (let [id (:item-id object)
         moving? (<sub :board.object.state.moving/moving-objects?)
@@ -37,7 +38,8 @@
        ^{:key "select-rect"} [sel/selection-outline object vk])
      (when (and (not moving?) (not input?))
        ^{:key "object-handles"} [sel/object-handles object vk :no-edges? text-input?])
-     ^{:key "quickadd"} [sel/quickadd* object vk]]))
+     (when-not (<sub :board.pointer.state.busy/pointer-busy?)
+       ^{:key "quickadd"} [sel/quickadd* object vk])]))
 
 (defn- object-selection
   "Original: BMg."

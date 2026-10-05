@@ -8,6 +8,9 @@
   (:require [board.clipboard.state :as clipboard]
             [board.canvas.pointer.views :as pointer]
             [board.grid.state]
+            [board.guides.model :as guides]
+            [board.guides.state.toggle]
+            [board.object.state.moving :as moving]
             [board.input.state :as input]
             [board.object.state.move :as move]
             [board.selection.state :as selection]
@@ -48,6 +51,16 @@
       (do (reset! moving-object-ids- ids)
           (move/will-move-objects db viewport-key ids :start-pos start-pos)))))
 
+(defn- snap-moving?
+  "Whether moving objects snap: up to 100, one of them snapping. Original: rOf."
+  [db]
+  (let [{:keys [selected-ids file-id]} (moving/fast-move db)
+        items (get-in db [:items file-id :woc :items])]
+    (and (<= (count selected-ids) 100)
+         (boolean (some #(when-let [o (get items %)]
+                           (guides/snap? o (get items (get-in o [:data :parent-object-id]))))
+                        selected-ids)))))
+
 (defn move-objects
   "Original: zOf/zge."
   [db {:keys [viewport-key start-pos start-page-xy moving-object-ids- move-registered?- update-during-move] :as ctx}
@@ -62,8 +75,8 @@
               db (if (seq @moving-object-ids-)
                    (-> (move/move-moving-objects db {:viewport-key viewport-key
                                                      :pos pos
-                                                     ;; TODO(port): no-snap (pN) and the >100 objects limit (rOf).
-                                                     :snap? true
+                                                     :snap? (and (not (flow/sub db :board.guides.state.toggle/no-snap?))
+                                                                 (snap-moving? db))
                                                      :axis-lock (when shift? (axis-lock start-pos pos))})
                        (flow/dispatch-next ::input/unset-input-object-id :quiet))
                    db)]

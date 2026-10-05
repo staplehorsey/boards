@@ -10,6 +10,7 @@
             [board.canvas.pointer.views :as pointer]
             [board.canvas.state.overlay :as overlay]
             [board.history.state]
+            [board.guides.views :as guides-views]
             [board.hover.views :as hover-views]
             [board.placeholder.state]
             [board.placeholder.views :as placeholder-views]
@@ -107,7 +108,7 @@
 (defn- layers
   "Original: aeh.
   TODO(port): connector overlays (ech), movement
-  overlays (WOf), videos (Ydh), guides (gbh, ibh),
+  overlays (WOf), videos (Ydh), measurement guides (ibh),
   image cropping (Hbh), the debug overlay (Iah), presentation highlights
   (Ach), deleted attachments (p$g) and the eraser (Vah)."
   [vk]
@@ -121,9 +122,8 @@
        ^{:key "selection"}
        [:g {:class (when (<sub :board.viewport.pan.state/pan-mode? vk) [(css "& *" {:pointer-events :none})])}
         [selection-views/selection-layer vk]])
-     ;; Stands in for the placement guides (gbh), drawn while placing.
-     (when (<sub :board.placeholder.state/visible-placeholder-object-in vk)
-       ^{:key "guides"} [:g {:pointer-events "none"}])
+     (when (and (<sub :board.state.access/readwrite? vk) (not history?))
+       ^{:key "guides"} [guides-views/guides-layer vk])
      ;; Stands in for the debug overlay (Iah → Hah → Eah).
      ^{:key "debug"} [:g [:g]]]))
 

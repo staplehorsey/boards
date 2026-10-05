@@ -50,7 +50,7 @@
   (let [grid-size (flow/sub db ::grid/grid-size vk)
         zoom (flow/sub db ::viewport/zoom vk)
         dist (max (* guides/snap-distance zoom) (/ grid-size 2))
-        points (when object (guides/object-snap-points (get-in object [:data :rect])))
+        points (when object (guides/rect-snap-points (get-in object [:data :rect])))
         r (guides/snap-rect (assoc pos :width 0 :height 0) dist points grid-size)]
     (select-keys r [:x :y])))
 

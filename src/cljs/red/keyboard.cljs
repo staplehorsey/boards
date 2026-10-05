@@ -5,7 +5,9 @@
   consumes the key (preventDefault). Original: red.keyboard
   (main.js:213500-213670, 445538-445560)."
   (:require [clojure.string :as str]
-            [red.platform :as platform]))
+            [reagent.core]
+            [red.platform :as platform]
+            [uni.flow :as flow]))
 
 (def ^:private modifier-names
   {"option" :alt "super" :meta "win" :meta "shift" :shift "alt" :alt "control" :ctrl "cmd" :meta "meta" :meta
@@ -114,3 +116,38 @@
 
 (defonce ^:private listener
   (.addEventListener js/window "keydown" (fn [^js e] (when (.-key e) (handle-keydown! e))) false))
+
+;; ---------------------------------------------------------------------------
+;; Keys held down. Original: yNc with its window keydown, keyup, blur and
+;; mousedown listeners (main.js:445547-445561).
+
+(defonce ^{:doc "Names of the keys held down. Original: yNc."} keys-down (reagent.core/atom #{}))
+
+(defn- clear-keys-down! [& _] (reset! keys-down #{}))
+
+(defonce ^:private keys-down-listeners
+  (let [defmod (if platform/mac? "cmd" "ctrl")]
+    (.addEventListener js/window "keydown" (fn [^js e] (swap! keys-down conj (key-name e))))
+    (.addEventListener js/window "keyup"
+                       (fn [^js e]
+                         ;; On a Mac, keys released while cmd is down send no keyup.
+                         (if (and platform/mac? (= "cmd" (key-name e)))
+                           (clear-keys-down!)
+                           (swap! keys-down disj (key-name e)))))
+    (.addEventListener js/window "blur" clear-keys-down!)
+    (.addEventListener js/window "mousedown"
+                       (fn [^js e]
+                         (when (and (contains? @keys-down defmod) (not (if platform/mac? (.-metaKey e) (.-ctrlKey e))))
+                           (swap! keys-down disj defmod))
+                         (when (and (contains? @keys-down "shift") (not (.-shiftKey e)))
+                           (swap! keys-down disj "shift"))))
+    true))
+
+(flow/reg-sub ::keys-down (fn [_] @keys-down))
+(flow/reg-sub ::key-down?
+              ;; Original: wNc; "defmod" is cmd on a Mac, else ctrl.
+              (fn [ks k]
+                (let [k (name k)]
+                  (contains? ks (if (= "defmod" k) (if platform/mac? "cmd" "ctrl") k))))
+              [::keys-down])
+(flow/reg-sub ::specific-keys-down? (fn [ks k] (= (set k) ks)) [::keys-down])
