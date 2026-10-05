@@ -72,28 +72,103 @@
   (fn [defs ctx _tag attrs children]
     (when draw-content? (draw/draw-children defs ctx attrs children))))
 
-(defn- avatar-tag
-  "An author avatar: its image clipped to a circle. Original: VMf.
-  TODO(port): drawing the avatar image (FMf); this only requests it."
-  [defs _ctx _tag attrs _children]
-  (flow/sub @flow/app-db :account.avatar.state/user-avatar (:user-id attrs))
-  defs)
+(defn avatar-gfx
+  "An avatar as hiccup: a colored circle with the initials, covered by the
+  photo when there is one. Under automation the color is fixed. Original: FMf."
+  [{:keys [photo-url initials color]} rect clip-id]
+  (let [color (if (.-webdriver js/navigator) "oklch(63% 0.232857 322)" color)
+        {:keys [x y width height] :as rect} (select-keys rect [:x :y :width :height])
+        circle {:cx (+ x (/ width 2)) :cy (+ y (/ height 2)) :r (/ (min width height) 2)}
+        r (max (* height 0.4) 6)]
+    (when (or color photo-url)
+      [:g
+       (when clip-id [:clipPath {:id clip-id} [:circle circle]])
+       [:circle (assoc circle :fill color)]
+       [:text {:font-size r :font-weight "500" :font-family "Dinsical, system-ui, sans-serif" :fill "#FFFFFF"
+               :text-anchor :middle}
+        [:tspan {:x (:cx circle) :y (+ (:cy circle) (/ r 3))} initials]]
+       (when photo-url
+         [:image (assoc rect :preserve-aspect-ratio "xMidYMid slice" :xlink-href photo-url
+                        :clip-path (when clip-id (str "url(#" clip-id ")")))])])))
 
-(defn default-tag-fns [object {:keys [draw-editor-canvas-content?]} _on-load]
+(defn- avatar-tag
+  "An author avatar: its image clipped to a circle. Original: VMf."
+  [on-load]
+  (fn [defs ^js ctx _tag {:keys [user-id x y width height]} _children]
+    (when-let [avatar (flow/sub @flow/app-db :account.avatar.state/user-avatar user-id)]
+      (let [r (/ (min width height) 2)]
+        (.save ctx)
+        (.beginPath ctx)
+        (.arc ctx (+ x (/ width 2)) (+ y (/ height 2)) r 0 (* 2 js/Math.PI))
+        (.clip ctx)
+        (draw/draw! ctx (avatar-gfx avatar {:x x :y y :width width :height height} nil) :on-load on-load)
+        (.restore ctx)
+        defs))))
+
+(defn default-tag-fns [object {:keys [draw-editor-canvas-content?]} on-load]
   (let [fns (if draw-editor-canvas-content? editor-tag-fns static-tag-fns)]
     (if (supports-rtf? object)
       ;; TODO(port): :ref-icon (RPf), :emoji (yPf).
       (assoc fns
              :g.content (content-tag draw-editor-canvas-content?)
-             :avatar avatar-tag)
+             :avatar (avatar-tag on-load))
       fns)))
 
 (defmulti object-tag-fns (fn [object & _] (object-type object)))
 (defmethod object-tag-fns :default [object deps _flags _scale on-load] (default-tag-fns object deps on-load))
 
-;; TODO(port): author names under stickies (yhi → whi).
+;; The baseline offset of a line of text without a line height: the original
+;; centers the font's content box (ascent + descent, as the browser lays out a
+;; span) on the line. Original: rQc with hOc/mQc.
+(defonce ^:private metrics-ctx (delay (.getContext (js/document.createElement "canvas") "2d")))
+(def ^:private baseline-offset
+  (memoize (fn [font]
+             (let [^js c @metrics-ctx
+                   _ (set! (.-font c) font)
+                   m (.measureText c "|MÉq")
+                   a (.-fontBoundingBoxAscent m)
+                   d (.-fontBoundingBoxDescent m)]
+               (- (js/Math.floor (/ (+ a d) 2)) d)))))
+
+(def ^:private author-font "normal 500 12px Dinsical, system-ui, sans-serif")
+
+(defn- display-name
+  "The name shown for a user: name, email or initials. Original: IG."
+  [{:keys [name email initials]}]
+  (some #(when-not (or (nil? %) (= "" %)) %) [name email initials]))
+
+(defn- draw-author-name!
+  "The author's name next to the avatar, clipped to the object and faded out
+  towards its right edge. Original: whi."
+  [^js ctx object {:keys [x y user-id avatar-padding avatar-size color-mapping] :as attrs} gradient-token]
+  (when-let [label (some-> (flow/sub @flow/app-db :account.avatar.state/user-avatar user-id) display-name)]
+    (let [{rx :x ry :y rw :width rh :height} (object-rect object)
+          right (+ rx rw)
+          color (fn [token] (or (when color-mapping (color-mapping token)) token))
+          fade {:x (- right avatar-padding) :y (- y avatar-padding) :width avatar-padding :height avatar-size}
+          gradient (.createLinearGradient ctx (:x fade) 0 (+ (:x fade) (:width fade)) 0)]
+      (.save ctx)
+      (.beginPath ctx)
+      (.rect ctx rx ry rw rh)
+      (.clip ctx)
+      (set! (.-font ctx) author-font)
+      (draw/set-fill! ctx (select-keys attrs [:fill :data-fill :color-mapping]))
+      (set! (.-textAlign ctx) "left")
+      (.fillText ctx label x (+ y (baseline-offset author-font)))
+      (.addColorStop gradient 0 (color (str gradient-token "/0")))
+      (.addColorStop gradient (/ (- right 5 (:x fade)) (:width fade)) (color gradient-token))
+      (.beginPath ctx)
+      (.rect ctx (:x fade) (:y fade) (:width fade) (:height fade))
+      (set! (.-fillStyle ctx) gradient)
+      (.fill ctx)
+      (.restore ctx))))
+
 (defmethod object-tag-fns :simple-note [object deps _flags _scale on-load]
-  (assoc (default-tag-fns object deps on-load) :author-name (fn [defs _ _ _ _] defs)))
+  (let [token (str "sticky-fill/" (name (get-in object [:data :style :color] :dark-purple)))]
+    (assoc (default-tag-fns object deps on-load)
+           :author-name (fn [defs ctx _ attrs _]
+                          (draw-author-name! ctx object attrs token)
+                          defs))))
 
 (defn- prepare! [^js ctx rect]
   ;; Sprites are drawn in rect-local coordinates. (The original also resizes
