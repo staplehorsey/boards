@@ -256,6 +256,11 @@
               (flow/dispatch ::mp/clear-presence)
               (reconnect-later!))))))
 
+(defn drop-connection!
+  "Closes the socket as a network failure would (it reconnects). For tests."
+  []
+  (some-> ^js (:socket @state) .close))
+
 (defn start!
   "Starts live sync for the store in `db` (just booted from `loaded`)."
   [db loaded]

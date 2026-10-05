@@ -122,6 +122,7 @@
 (defn install-test-hooks! []
   (set! js/window.__boards
         #js {:connected (fn [] (boolean (realtime/connected?)))
+             :dropConnection realtime/drop-connection!
              :workspaceId (fn [] (str (:active-workspace-id @flow/app-db)))
              :selectedId (fn [] (str (:items.state.select/selected-item-id @flow/app-db)))
              :objects (fn []
