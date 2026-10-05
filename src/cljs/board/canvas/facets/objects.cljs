@@ -18,7 +18,6 @@
 (defn remove-object-sprite! [^js sprite-layer object]
   (let [id (str (:item-id object))]
     (.removeSprite sprite-layer id)
-    ;; TODO(port): only objects supporting an overlay have the "-o" sprite.
     (.removeSprite sprite-layer (str id "-o"))))
 
 (defn draw-object-sprite!
@@ -43,8 +42,18 @@
                                 :hidden (boolean hidden)
                                 :animate (clj->js animate)
                                 :draw (fn [ctx] (draw/draw-object ctx object rect deps flags 1 redraw!))})
-      ;; TODO(port): the overlay sprite (draw-object-overlay, iRf) when draw-object-overlay?.
-      (.removeSprite sprite-layer (str id "-o")))
+      ;; The overlay sprite: above the object, below its children.
+      (if (draw/draw-object-overlay? object deps)
+        (.addOrReplaceSprite sprite-layer
+                             #js {:id (str id "-o")
+                                  :rect (clj->js sprite-rect)
+                                  :zIndex (clj->js (conj (vec (draw/order object)) -2147483648))
+                                  :parentId parent
+                                  :ignoreParentClip false
+                                  :hidden (boolean hidden)
+                                  :animate (clj->js animate)
+                                  :draw (fn [ctx] (draw/draw-object-overlay ctx object rect deps flags 1 redraw!))})
+        (.removeSprite sprite-layer (str id "-o"))))
     (remove-object-sprite! sprite-layer object)))
 
 (defn- group? [object] (= :group (draw/object-type object)))

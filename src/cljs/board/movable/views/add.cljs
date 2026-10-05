@@ -116,8 +116,10 @@
           added (get-in db [:items (:parent-id object) :woc :items id])
           db (-> (selection/select-object db vk added)
                  (undo/reg-checkpoint :operation :undo/add))
+          ;; Editing starts with the text in view.
           db (if (edit-on-add? added)
-               (input/set-input-object-id db id vk :force? true :first-edit? true)
+               (-> (viewport/scroll-object-into-view db vk added :text-rect? true)
+                   (input/set-input-object-id id vk :force? true :first-edit? true))
                db)]
       (-> (on-tool-used db active)
           (tool/unset-pri-tool)

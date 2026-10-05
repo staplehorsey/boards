@@ -6,6 +6,7 @@
   TODO(port): text objects' font scaling and the remaining per-type resize
   rules (M9e, W9e)."
   (:require [board.connector.model :as connector]
+            [board.frame.model :as frame]
             [board.grid.state]
             [board.guides.model :as guides]
             [board.guides.state :as guides-state]
@@ -57,6 +58,7 @@
   (fn [object] (get-in object [:data :object-type])))
 (defmethod min-size :default [_] nil)
 (defmethod min-size :simple-note [_] {:width 48 :height 48})
+(defmethod min-size :frame [object] (frame/min-size object))
 
 (defn- reroute-connectors
   "Re-routes the connectors attached to resized `object`. Original: O9e."

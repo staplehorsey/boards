@@ -10,7 +10,9 @@
             [board.connector.state]
             [board.connector.state.add]
             [board.flowchart.tools.state]
+            [board.frame.model]
             [board.frame.section.state]
+            [board.frame.state]
             [board.contextbar.views.controls]
             [board.freehand.state]
             [board.freehand.views.color]
@@ -676,7 +678,88 @@
       (for [[t info] board.flowchart.tools.state/shape-tools]
         ^{:key t} [shape-picker-item vk (assoc info :shape-type t)])]]))
 
-;; TODO(port): the wireframe frame picker (Nki).
+;; ---------------------------------------------------------------------------
+;; The wireframe frame picker
+
+(defn- unselect-tool-row
+  "The picker's unselect button. Original: G2f."
+  [{:keys [on-click tooltip]}]
+  [common.tooltip/tooltip {:tooltip (or tooltip "Unselect tool") :shortcut [["Esc"]] :alignment :right :distance 10
+                           :delay 500}
+   [:button {:class (cx (css :background-color (v :bg-subtle-elevated) :color (v :fg-base-elevated) :cursor :pointer
+                             :display :flex :align-items :center :flex-shrink 0 :height "32px" :padding-inline "12px")
+                        [(css "&:hover" {:background-color (v :bg-toolbar-raised-hover)})]
+                        [(css "&:active" {:background-color (v :bg-toolbar-raised-hover)})])
+             :on-click (or on-click #(flow/dispatch :board.tool.state/unselect-tool))}
+    [icon {:icon :close-16}]]])
+
+(defn- list-button
+  "A row of a toolbar list. Original: g3f."
+  [{:keys [class style focused? disabled? on-click]} & children]
+  (into [:button {:class (cx (css :display :flex :align-items :center :width "100%" :padding-block "6px"
+                                  :padding-inline "4px" :background-color (v :bg-menu-elevated)
+                                  :color (v :fg-base-elevated) :border-radius "4px" :height "32px")
+                             (if (and focused? (not disabled?))
+                               (css :border-color (v :border-toolbar-focus) :border-width "2px" :border-style :solid)
+                               (css :border-color "#0000" :border-width "2px" :border-style :solid))
+                             (css :outline-style :none)
+                             [(css "&:focus" {:border-color (v :border-toolbar-focus) :border-width "2px" :border-style :solid})]
+                             (if disabled?
+                               (css :cursor :default)
+                               (cx (css :cursor :pointer) [(css "&:hover" {:background-color (v :bg-menu-item-elevated-hover)})]))
+                             class)
+                  :style style
+                  :disabled (boolean disabled?)
+                  :on-click on-click}]
+        children))
+
+(def ^:private shortcut-chip-class
+  "Original: h3f."
+  (css :padding-block "2px" :padding-inline "3px" :min-width "20px" :height "20px" :display :flex
+       :align-items :center :justify-content :center :margin-left :auto :border-radius "1.5px"))
+
+(defn- list-item
+  "An icon, name and shortcut row. Original: i3f."
+  [{icon-key :icon :keys [name shortcut on-click focused? chip-opacity]}]
+  [list-button {:on-click on-click :focused? focused?}
+   [icon {:icon icon-key :class (css :flex-shrink 0 :margin-right "8px")}]
+   [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500
+                          :line-height 1 "us-86e79ae0")
+                     (css :color (v :fg-base-elevated) :white-space :nowrap :overflow :hidden :text-overflow :ellipsis))}
+    name]
+   (when shortcut
+     [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "12px" :font-weight 500
+                            :line-height 1 "us-07b906f9")
+                       shortcut-chip-class
+                       (css :background-color (v :bg-toolbar-shortcut) :color (v :fg-base-elevated)))
+            :style (when chip-opacity {:opacity chip-opacity})}
+      shortcut])])
+
+(defn- frame-picker
+  "The device frames to place, numbered 1-9. Original: Nki (Iki)."
+  [vk]
+  (r/with-let [modes {:kb-mode/wireframe-frame {:viewport-key vk}}
+               _ (flow/dispatch :app.keyboard.state/enter-mode modes)]
+    [:<>
+     [unselect-tool-row {}]
+     [scroll-column {:class (css :padding "8px")}
+      [:div {:class (css :display :grid :grid-template-rows "1fr" :row-gap "2px" :width "100%")}
+       (for [[i f] (map-indexed vector board.frame.model/picker-frames)]
+         ^{:key (:key f)}
+         [list-item {:icon (:icon f) :name (:name f) :shortcut (when (< i 9) (str (inc i)))
+                     :on-click #(flow/dispatch :board.frame.state/select-frame f :tracking/shortcut nil)}])]]]
+    (finally (leave-mode-later! modes))))
+
+;; Original: the [:tool :frame] toolbar-content* (main.js:506974). (The
+;; section tool, a frame tool too, comes with its frame chosen.)
+(defmethod toolbar-content* [:tool :frame] [vk toolbar-mode active-tool]
+  (if (or (<sub :board.frame.state/selected-frame) (= :section (:key active-tool)))
+    (toolbar-content* vk toolbar-mode nil)
+    [frame-picker vk]))
+
+;; Original: the [:tool :frame] toolbar width (main.js:506970).
+(defmethod toolbar/toolbar-width-for-key [:tool :frame] [{:keys [selected-frame]}]
+  (if selected-frame 44 220))
 
 (def ^:private fg-on-color "var(--us-fg-on-color-31249f46)")
 (def ^:private fg-base-elevated "var(--us-fg-base-elevated-88b39708)")
@@ -824,14 +907,6 @@
        (when (<sub :board.freehand.state/show-stroke-picker?) [stroke-picker])
        (when (<sub :board.freehand.state/show-color-picker?) [freehand-colors])]]]))
 
-;; A frame tool with its frame chosen (the section tool comes with one) shows
-;; the mode's toolbar; the original reads :board.frame.state/selected-frame
-;; (Imf) off the tool, which the section tool's select event sets.
-(defmethod toolbar-content* [:tool :frame] [vk toolbar-mode active-tool]
-  (if (= :section (:key active-tool))
-    (toolbar-content* vk toolbar-mode nil)
-    [:<> [unselect-tool-button] [scroll-column {}]]))
-
 ;; TODO(port): the notes, view and comment mode toolbars, and the icon and
 ;; add-menu tool toolbars.
 
@@ -900,7 +975,9 @@
                            :background-color (v :bg-menu-elevated)
                            :box-shadow "0 2px 8px 0 var(--shadow-toolbar-col), var(--bar-inset-hairline)"
                            :border-radius "10px"))
-           :style {:width (toolbar/toolbar-width {:toolbar-key key})
+           :style {:width (toolbar/toolbar-width {:toolbar-key key
+                                                  :selected-frame (or (<sub :board.frame.state/selected-frame)
+                                                                      (= :section (:key active-tool)))})
                    :overflow (name (toolbar-overflow toolbar-mode active-tool))}}
      [:div {:class (css :user-select :none :display :flex :flex-direction :column :flex 1 :min-height 0)}
       [toolbar-content* vk toolbar-mode active-tool]]]))

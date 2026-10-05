@@ -3,6 +3,7 @@
   hiccup (red.canvas.draw) with per-type tag functions. Original:
   board.canvas.draw (main.js:477600-477720, 279741-279801)."
   (:require [account.avatar.state]
+            [board.frame.model :as frame]
             [red.canvas.draw :as draw]
             [uni.flow :as flow]))
 
@@ -41,8 +42,23 @@
   object-type)
 (defmethod draw-object? :default [object] (or (some? (gfx object)) (some? (overlay-gfx object))))
 
-(defmulti draw-object-overlay? (fn [object _deps] (object-type object)))
+(defmulti draw-object-overlay?
+  "Whether the object draws an overlay sprite above it (and below its
+  children). Original: draw-object-overlay? (WXh)."
+  (fn [object _deps] (object-type object)))
 (defmethod draw-object-overlay? :default [object _] (some? (overlay-gfx object)))
+
+(defn- frame-overlay
+  "A device frame's overlay: its status bar and keyboard images and its
+  border (the label is drawn by the label layer). Original: cAh."
+  [object]
+  (let [[_ & kids] (overlay-gfx object)
+        images (seq (filter #(and (vector? %) (= :image (first %))) kids))
+        border (last kids)]
+    (when (or images border)
+      {:features images :border border})))
+
+(defmethod draw-object-overlay? :frame [object _] (some? (frame-overlay object)))
 
 (defmulti object-deps
   "Extra render inputs of an object (reactive)."
@@ -116,6 +132,56 @@
                 :on-load on-load
                 :tag-fns (object-tag-fns object deps flags scale on-load)
                 :color-mapping (:color-mapping flags))
+    ctx))
+
+(defmulti draw-object-overlay
+  "Draws an object's overlay into `ctx`. Original: draw-object-overlay (iRf)."
+  (fn [_ctx object & _] (object-type object)))
+
+(defmethod draw-object-overlay :default [ctx object rect deps flags scale on-load]
+  (when-let [g (overlay-gfx object)]
+    (prepare! ctx rect)
+    (draw/draw! ctx g :on-load on-load :tag-fns (object-tag-fns object deps flags scale on-load)
+                :color-mapping (:color-mapping flags))
+    ctx))
+
+(defn- rounded-rect!
+  "A rounded rect path, corners as paper.js draws them."
+  [^js ctx {:keys [x y width height]} r]
+  (let [k (* r 0.5522847498)
+        right (+ x width) bottom (+ y height)]
+    (doto ctx
+      (.beginPath)
+      (.moveTo (+ x r) y)
+      (.lineTo (- right r) y)
+      (.bezierCurveTo (+ (- right r) k) y right (- (+ y r) k) right (+ y r))
+      (.lineTo right (- bottom r))
+      (.bezierCurveTo right (+ (- bottom r) k) (+ (- right r) k) bottom (- right r) bottom)
+      (.lineTo (+ x r) bottom)
+      (.bezierCurveTo (- (+ x r) k) bottom x (+ (- bottom r) k) x (- bottom r))
+      (.lineTo x (+ y r))
+      (.bezierCurveTo x (- (+ y r) k) (- (+ x r) k) y (+ x r) y)
+      (.closePath))))
+
+;; A device frame: the images clipped to the screen (an iPhone 14's rounded
+;; one), then the device. Original: the :frame iRf with children-clip-path
+;; (kch).
+(defmethod draw-object-overlay :frame [ctx object rect _deps flags _scale on-load]
+  (when-let [{:keys [features border]} (frame-overlay object)]
+    (prepare! ctx rect)
+    (when features
+      (let [clip (when (= :iphone-14 (get-in object [:data :frame-type]))
+                   (let [r (frame/iphone-14-screen-radius)
+                         {:keys [x y width height]} (frame/content-rect object)]
+                     {:x (- x 2) :y (- y 2) :width (+ width 4) :height (+ height 4) :r r}))]
+        (when clip
+          (.save ctx)
+          (rounded-rect! ctx clip (min (:r clip) (:width clip) (:height clip)))
+          (.clip ctx))
+        (draw/draw! ctx (into [:g] features) :on-load on-load :color-mapping (:color-mapping flags))
+        (when clip (.restore ctx))))
+    (when border
+      (draw/draw! ctx border :on-load on-load :color-mapping (:color-mapping flags)))
     ctx))
 
 (defmethod draw-object :simple-note [ctx object rect deps flags scale on-load]

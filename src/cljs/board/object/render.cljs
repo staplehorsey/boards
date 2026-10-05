@@ -6,7 +6,8 @@
   output for plain paragraphs.
   TODO(port): mixed marks, lists, links, mentions, text autosize for
   stickies, the other shape types, and every other object type."
-  (:require [board.text.layout :as layout]
+  (:require [board.frame.model :as frame]
+            [board.text.layout :as layout]
             [clojure.string :as str]
             [geom.paper :as paper]
             [theme.model.token :as token]))
@@ -569,27 +570,227 @@
 ;; ---------------------------------------------------------------------------
 ;; Sections
 
-(defmethod render-object :frame [object {:keys [theme]}]
+;; Device frames: the screen's background (with the screen's corners on an
+;; iPhone 14), and over the frame's contents the status bar and keyboard
+;; images, the label and the device's border. Original: render-frame ($Zc,
+;; nQm), m0c with a_c, and render-frame-border (b_c).
+
+(defn- fill-attrs [theme tok color] (let [[t c] (color-of theme tok color)] {:data-fill t :fill c}))
+(defn- stroke-attrs [theme tok color] (let [[t c] (color-of theme tok color)] {:data-stroke t :stroke c}))
+
+(defn- frame-image
+  "One status bar or keyboard image, when the frame shows it. Original: a_c."
+  [object {:keys [key image-paths dark-image-paths image-sizes align]} dark?]
+  (let [v (get-in object [:data key])
+        k (if (frame/landscape? object) [:landscape v] v)
+        path (or (when dark? (get dark-image-paths k)) (get image-paths k))]
+    (when-let [href (some-> path frame/resource-url)]
+      (let [b (frame/content-rect object)
+            {:keys [width height]} (get image-sizes k)]
+        [:image {:x (:x b) :y (if (= :bottom align) (- (+ (:y b) (:height b)) height) (:y b))
+                 :width width :height height :xlink-href href}]))))
+
+(defn- device-transform
+  "Turned a quarter turn for landscape."
+  [object {:keys [x y height]}]
+  (if (frame/landscape? object)
+    (str "translate(" x " " (+ y height) ") rotate(-90)")
+    (str "translate(" x " " y ")")))
+
+(defn- device-dims
+  "[width height] of the device upright."
+  [object {:keys [width height]}]
+  (if (frame/landscape? object) [height width] [width height]))
+
+(defmulti frame-border
+  "The device drawn around a frame. Original: render-frame-border (b_c)."
+  (fn [object _theme _color] (frame/frame-type object)))
+(defmethod frame-border :default [_ _ _] nil)
+
+(defmethod frame-border :desktop [object theme color]
+  (let [{:keys [x y width] :as r} (get-in object [:data :rect])
+        c width]
+    [:g {:transform (str "translate(" x " " y ")")}
+     [:path (merge {:d (str "M0 4C0 2 2 0 4 0H" (- c 4) "C" (- c 2) " 0 " c " 2 " c " 4V36H0V4Z")}
+                   (fill-attrs theme :frame-device color))]
+     [:g (fill-attrs theme :frame-detail color)
+      [:circle {:cx 18 :cy 18 :r 6}]
+      [:circle {:cx 34 :cy 18 :r 6}]
+      [:circle {:cx 50 :cy 18 :r 6}]]]))
+
+(defmethod frame-border :iphone-14 [object theme color]
+  (let [r (get-in object [:data :rect])
+        [d g] (device-dims object r)
+        k (get-in frame/screen-insets [:iphone-14 :top])
+        m (- (frame/corner-radii :iphone-14) (/ k 2))]
+    [:g {:transform (device-transform object r)}
+     [:rect (merge {:x (/ k 2) :y (/ k 2) :width (- d k) :height (- g k) :fill :none :stroke-width k :rx m :ry m}
+                   (stroke-attrs theme :frame-device color))]
+     [:rect (merge {:x 158 :y 37 :width 124 :height 36 :rx 18} (fill-attrs theme :frame-device color))]
+     [:circle (merge {:cx 264 :cy 55 :r 14} (fill-attrs theme :frame-detail color))]
+     [:rect (merge {:x 162 :y 41 :width 84 :height 28 :rx 14} (fill-attrs theme :frame-detail color))]]))
+
+(defmethod frame-border :iphone-x [object theme color]
+  (let [r (get-in object [:data :rect])
+        [d g] (device-dims object r)]
+    [:g {:transform (device-transform object r)}
+     [:path (merge {:fill-rule :evenodd :clip-rule :evenodd
+                    :d (str "M64 0C29 0 0 29 0 64V" (- g 64) "C0 " (- g 29) " 29 " g " 64 " g "H" (- d 64) "C" (- d 29) " " g
+                            " " d " " (- g 29) " " d " " (- g 64) "V64C" d " 29 " (- d 29) " 0 " (- d 64) " 0H64ZM" (- d 130)
+                            " 54H" (- d 294) "C" (- d 307) " 54 " (- d 318) " 43 " (- d 318) " 28C" (- d 318) " 26 " (- d 320)
+                            " 24 " (- d 323) " 24H62C41 24 24 41 24 62V" (- g 62) "C24 " (- g 41) " 41 " (- g 24) " 62 "
+                            (- g 24) "H" (- d 62) "C" (- d 41) " " (- g 24) " " (- d 24) " " (- g 41) " " (- d 24) " "
+                            (- g 62) "V62C" (- d 24) " 41 " (- d 41) " 24 " (- d 62) " 24L" (- d 102) " 24C" (- d 105) " 24 "
+                            (- d 107) " 26 " (- d 107) " 29C" (- d 107) " 43 " (- d 118) " 54 " (- d 131) " 54Z")}
+                   (fill-attrs theme :frame-device color))]
+     [:path (merge {:transform (str "translate(" (- d 239) " 27)")
+                    :d "M76 4C76 7 74 9 71 9C69 9 67 7 67 4C67 2 69 0 71 0C74 0 76 2 76 4ZM3 1C2 1 0 3 0 4C0 6 2 8 3 8H49C51 8 53 6 53 4C53 3 51 1 49 1H3Z"}
+                   (fill-attrs theme :frame-detail color))]]))
+
+(defmethod frame-border :iphone-8 [object theme color]
+  (let [r (get-in object [:data :rect])
+        [d g] (device-dims object r)]
+    [:g {:transform (device-transform object r)}
+     [:path (merge {:fill-rule :evenodd :clip-rule :evenodd
+                    :d (str "M" (- d 76) " " g "C" (- d 7) " " g " " d " " (- g 59) " " d " " (- g 75) "V74C" d " 15 "
+                            (- d 40) " 0 " (- d 74) " 0H75C23 0 0 31 0 74V" (- g 75) "C0 " (- g 49) " 7 " g " 75 " g "H"
+                            (- d 76) "ZM" (- d 24) " 108H24V" (- g 112) "H" (- d 24) "V108Z")}
+                   (fill-attrs theme :frame-device color))]
+     [:circle (merge {:cx (- d 280) :cy 57 :r 7} (fill-attrs theme :frame-detail color))]
+     [:circle (merge {:cx (- d 212) :cy 29 :r 5} (fill-attrs theme :frame-detail color))]
+     [:rect (merge {:x (- d 250) :y 54 :width 76 :height 6 :rx 3 :ry 3} (fill-attrs theme :frame-detail color))]
+     [:circle (merge {:cx (- d 212) :cy (- g 63) :r 32 :fill :none :stroke-width 4} (stroke-attrs theme :frame-detail color))]]))
+
+(defmethod frame-border :ipad [object theme color]
+  (let [r (get-in object [:data :rect])
+        [d g] (device-dims object r)]
+    [:g {:transform (device-transform object r)}
+     [:path (merge {:fill-rule :evenodd :clip-rule :evenodd
+                    :d (str "M50 0C22 0 0 22 0 50V" (- g 50) "C0 " (- g 22) " 22 " g " 50 " g "H" (- d 50) "C" (- d 22) " " g
+                            " " d " " (- g 22) " " d " " (- g 50) "V50C" d " 22 " (- d 22) " 0 " (- d 50) " 0H50ZM" (- d 56)
+                            " 112H56V" (- g 112) "H" (- d 56) "V112Z")}
+                   (fill-attrs theme :frame-device color))]
+     [:circle (merge {:cx (- d 440) :cy 58 :r 7} (fill-attrs theme :frame-detail color))]
+     [:circle (merge {:cx (- d 440) :cy (- g 53) :r 26 :fill :none :stroke-width 4} (stroke-attrs theme :frame-detail color))]]))
+
+(defmethod frame-border :android [object theme color]
+  (let [r (get-in object [:data :rect])
+        [d g] (device-dims object r)]
+    [:g {:transform (device-transform object r)}
+     [:path (merge {:fill-rule :evenodd :clip-rule :evenodd
+                    :d (str "M5 23C0 33 0 45 0 69V" (- g 69) "C0 " (- g 45) " 0 " (- g 33) " 5 " (- g 23) "C9 " (- g 15) " 15 "
+                            (- g 9) " 23 " (- g 5) "C33 " g " 45 " g " 69 " g "H" (- d 69) "C" (- d 45) " " g " " (- d 33) " "
+                            g " " (- d 23) " " (- g 5) "C" (- d 15) " " (- g 9) " " (- d 9) " " (- g 15) " " (- d 5) " "
+                            (- g 23) "C" d " " (- g 33) " " d " " (- g 45) " " d " " (- g 69) "V69C" d " 45 " d " 33 " (- d 5)
+                            " 23C" (- d 9) " 15 " (- d 15) " 9 " (- d 23) " 5C" (- d 33) " 0 " (- d 45) " 0 " (- d 69)
+                            " 0H69C45 0 33 0 23 5C15 9 9 15 5 23ZM41 60C29 60 20 69 20 81V" (- g 73) "C20 " (- g 61) " 29 "
+                            (- g 52) " 41 " (- g 52) "H" (- d 41) "C" (- d 29) " " (- g 52) " " (- d 20) " " (- g 61) " "
+                            (- d 20) " " (- g 73) "V81C" (- d 20) " 69 " (- d 29) " 60 " (- d 41) " 60H41Z")}
+                   (fill-attrs theme :frame-device color))]
+     [:circle (merge {:cx (- d 342) :cy 37 :r 7} (fill-attrs theme :frame-detail color))]
+     [:rect (merge {:x (- d 274) :y 20 :width 148 :height 8 :rx 4 :ry 4} (fill-attrs theme :frame-detail color))]
+     [:rect (merge {:x (- d 274) :y (- g 24) :width 148 :height 8 :rx 4 :ry 4} (fill-attrs theme :frame-detail color))]]))
+
+(def ^:private watch-axes
+  "The coordinates each path command takes. Original: pZc (whose :h is
+  measured vertically)."
+  {:c [:x :y :x :y :x :y] :m [:x :y] :l [:x :y] :v [:y] :h [:y] :z []})
+
+(defn- stretched-path
+  "Path `commands` drawn for a device of `base` size stretched to `rect`:
+  coordinates in the first half keep their distance from the start, the rest
+  from the end. Original: rZc with qZc."
+  [base rect commands]
+  (apply str
+         (for [[cmd & nums] commands]
+           (str (str/upper-case (name cmd))
+                (str/join " " (map (fn [k axis]
+                                     (let [dim (if (= :x axis) :width :height)
+                                           m (get base dim) q (get rect dim)
+                                           v (if (< k (/ m 2)) k (- q (- m k)))]
+                                       (/ (js/Math.round (* v 100)) 100)))
+                                   nums (watch-axes cmd)))))))
+
+(def ^:private watch-outline
+  [[:m 63.0211 6.49537] [:c 66.0141 5.18041 76.9991 0.354153 121.528 0] [:l 122.745 0.00729162]
+   [:c 164.26 0.329351 175.781 5.672 177.875 6.78439] [:l 178.05 6.87729] [:c 183.702 9.87805 185.956 11.0747 187.419 20.411]
+   [:c 187.72 22.3344 188.02 24.8034 188.365 27.649] [:l 188.365 27.6501] [:v 27.6503]
+   [:c 189.713 38.7592 191.758 55.6066 197.321 68.1344] [:c 199.583 73.2289 203.48 77.7459 207.867 81.931]
+   [:c 208.731 82.7551 209.583 83.4763 210.411 84.1255] [:c 220.218 89.9542 228.202 98.4538 233.406 108.666]
+   [:c 240 121.608 240 138.55 240 172.433] [:v 258.833] [:c 240 292.716 240 309.658 233.406 322.599]
+   [:c 228.059 333.093 219.776 341.778 209.596 347.616] [:c 209.028 348.088 208.451 348.597 207.867 349.153]
+   [:c 203.48 353.339 199.583 357.855 197.321 362.95] [:c 191.86 375.247 189.945 391.116 188.542 402.741]
+   [:l 188.542 402.742] [:c 188.15 405.994 187.797 408.914 187.419 411.331] [:c 187.341 411.828 187.27 412.321 187.2 412.81]
+   [:c 185.708 423.189 184.511 431.516 122.746 431.995] [:l 121.528 432.002] [:c 55.7615 431.479 54.3237 423.248 52.7761 414.389]
+   [:c 52.7164 414.047 52.6566 413.704 52.5928 413.361] [:c 52.156 411.008 51.7277 407.412 51.2188 403.14] [:l 51.2188 403.14]
+   [:c 49.7295 390.635 47.5501 372.338 42.4452 362.45] [:c 39.9657 357.648 36.7838 353.092 32.0111 349.153]
+   [:c 30.9922 348.313 30.0542 347.569 29.1897 346.901] [:c 19.5651 341.08 11.7269 332.673 6.59411 322.599]
+   [:c 0 309.658 0 292.716 0 258.833] [:v 172.433] [:c 0 138.55 0 121.608 6.59411 108.666]
+   [:c 11.4987 99.0406 18.8735 90.9367 27.9165 85.1566] [:c 29.1135 84.2515 30.4698 83.2029 32.0111 81.931]
+   [:c 36.7838 77.9924 39.9657 73.4368 42.4452 68.6344] [:c 47.4976 58.8485 49.8435 40.5567 51.4028 28.3976] [:v 28.3976]
+   [:c 51.9574 24.0738 52.4124 20.5255 52.8544 18.411] [:c 54.5391 10.3502 57.5928 8.88029 63.0176 6.49691]
+   [:l 63.0211 6.49537] [:z]
+   [:m 28 158.4] [:c 28 139.358 28 129.837 31.7058 122.564] [:c 34.9655 116.167 40.1668 110.965 46.5643 107.706]
+   [:c 53.8373 104 63.3582 104 82.4 104] [:h 157.6] [:c 176.642 104 186.163 104 193.436 107.706]
+   [:c 199.833 110.965 205.035 116.167 208.294 122.564] [:c 212 129.837 212 139.358 212 158.4] [:v 273.6]
+   [:c 212 292.642 212 302.163 208.294 309.436] [:c 205.035 315.833 199.833 321.035 193.436 324.294]
+   [:c 186.163 328 176.642 328 157.6 328] [:h 82.4] [:c 63.3582 328 53.8373 328 46.5643 324.294]
+   [:c 40.1668 321.035 34.9655 315.833 31.7058 309.436] [:c 28 302.163 28 292.642 28 273.6] [:v 158.4] [:z]])
+
+(def ^:private watch-screen
+  [[:m 34.773 91.385] [:c 43.7773 86.5662 54.2019 84 78.8316 84] [:h 161.168] [:c 185.798 84 196.223 86.5662 205.227 91.385]
+   [:c 214.231 96.2037 219.804 101.283 224.62 110.293] [:c 229.436 119.303 232 130.233 232 154.879] [:v 277.121]
+   [:c 232 298.206 229.933 311.701 225.118 320.711] [:c 220.302 329.721 213.733 336.294 204.729 341.113]
+   [:c 195.725 345.932 185.798 348 161.168 348] [:h 78.8316] [:c 54.2019 348 44.275 345.932 35.2708 341.113]
+   [:c 26.2665 336.294 19.6977 329.721 14.8822 320.711] [:c 10.0667 311.701 8 298.189 8 277.121] [:v 154.879]
+   [:c 8 130.233 10.5645 119.303 15.38 110.293] [:c 20.1955 101.283 25.7688 96.2037 34.773 91.385] [:z]
+   [:m 31.7058 122.564] [:c 28 129.837 28 139.358 28 158.4] [:v 273.6] [:c 28 292.642 28 302.163 31.7058 309.436]
+   [:c 34.9655 315.833 40.1668 321.035 46.5643 324.294] [:c 53.8373 328 63.3582 328 82.4 328] [:h 157.6]
+   [:c 176.642 328 186.163 328 193.436 324.294] [:c 199.833 321.035 205.035 315.833 208.294 309.436]
+   [:c 212 302.163 212 292.642 212 273.6] [:v 158.4] [:c 212 139.358 212 129.837 208.294 122.564]
+   [:c 205.035 116.167 199.833 110.965 193.436 107.706] [:c 186.163 104 176.642 104 157.6 104] [:h 82.4]
+   [:c 63.3582 104 53.8373 104 46.5643 107.706] [:c 40.1668 110.965 34.9655 116.167 31.7058 122.564] [:z]])
+
+(defmethod frame-border :apple-watch [object theme color]
+  (let [{:keys [x y] :as r} (get-in object [:data :rect])
+        base (frame/frame-sizes :apple-watch)]
+    [:g {:transform (str "translate(" x " " y ")")}
+     [:path (merge {:d (stretched-path base r watch-outline) :fill-rule :evenodd} (fill-attrs theme :frame-device-alt color))]
+     [:path (merge {:d (stretched-path base r watch-screen) :fill-rule :evenodd} (fill-attrs theme :frame-device color))]]))
+
+(defn- frame-bg
+  "The screen's background. Original: frame-bg (nQm)."
+  [object theme color]
+  (merge (frame/content-rect object)
+         (when (= :iphone-14 (frame/frame-type object))
+           (let [c (frame/iphone-14-screen-radius)] {:rx c :ry c}))
+         (fill-attrs theme :frame-bg color)))
+
+(defmethod render-object :frame [object {:keys [theme dark-mode?]}]
   ;; A frame's name is its :text; the canvas draws it as the frame label
   ;; (KXh), so the label element's text stays empty.
-  ;; TODO(port): drawing the frame label, other frame types.
+  ;; TODO(port): plain frames filled with their color (ix).
   (let [{:keys [x y width height]} (get-in object [:data :rect])
-        color (get-in object [:data :style :color] :light-gray)
+        plain? (contains? #{nil :plain} (frame/frame-type object))
+        color (get-in object [:data :style :color] (if plain? :light-gray :white))
         [border-tok border] (color-of theme :frame-border color)
         [label-tok label] (color-of theme :bg :silver)
         name (get-in object [:data :text])
-        label-w (max 16 (if (seq name) (js/Math.ceil (layout/measure name 13)) 0))]
+        label-w (max 16 (if (seq name) (js/Math.ceil (layout/measure name 13)) 0))
+        content [:g.content
+                 [:g [:g [:g [:g nil nil
+                              [:text {:hover-props {} :data-fill label-tok :fill label}
+                               [:tspan {:x x :y (+ y 12.5) :font-family layout/font-family :font-size 13
+                                        :font-style :normal :font-weight :normal}
+                                ""]]]]]]]
+        images (filter :image-paths (get frame/frame-images (frame/frame-type object)))]
     (update object :data merge
-            {:gfx [:rect.border {:x x :y y :width width :height height :rx 3 :fill :none :stroke-width 2
-                                 :data-stroke border-tok :stroke border}]
-             :overlay-gfx [:g
-                           [:g.content
-                            [:g [:g [:g [:g nil nil
-                                         [:text {:hover-props {} :data-fill label-tok :fill label}
-                                          [:tspan {:x x :y (+ y 12.5) :font-family layout/font-family :font-size 13
-                                                   :font-style :normal :font-weight :normal}
-                                           ""]]]]]]]
-                           nil]
+            {:gfx (if plain?
+                    [:rect.border {:x x :y y :width width :height height :rx 3 :fill :none :stroke-width 2
+                                   :data-stroke border-tok :stroke border}]
+                    [:g [:rect (frame-bg object theme color)]])
+             :overlay-gfx (-> (into [:g] (map #(frame-image object % dark-mode?)) images)
+                              (conj content (frame-border object theme color)))
              :text-anchor {:x x :y (- y 16)}
              :text-rect {:x x :y (- y 16) :width label-w :height 16}})))
 

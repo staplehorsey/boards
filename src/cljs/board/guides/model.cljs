@@ -3,7 +3,8 @@
   centers and to equal spacings, else to the grid, and the guide lines that
   show it. Original: board.guides.model and the pure parts of
   board.guides.state.* (main.js:214900-215500, 430395-430410)."
-  (:require [geom.rect :as rect]))
+  (:require [board.frame.model :as frame]
+            [geom.rect :as rect]))
 
 (def snap-distance
   "Original: snap-mode-dist (o2c), 12 in every toolbar mode."
@@ -33,34 +34,11 @@
 (defmethod object-snap-points :default [object] (some-> (snapping-rect object) rect-snap-points))
 (defmethod object-snap-points :connector [_] nil)
 
-(def ^:private frame-insets
-  "The screen insets of device frames. Original: SHb."
-  {:iphone-14 {:left 20 :top 20 :right 20 :bottom 20}
-   :iphone-x {:left 24 :top 24 :right 24 :bottom 24}
-   :iphone-8 {:left 24 :top 108 :right 24 :bottom 112}
-   :desktop {:left 0 :top 36 :right 0 :bottom 0}
-   :ipad {:left 56 :top 112 :right 56 :bottom 112}
-   :android-tablet {:left 48 :top 132 :right 48 :bottom 132}
-   :android {:left 20 :top 60 :right 20 :bottom 52}
-   :apple-watch {:left 28 :top 104 :right 28 :bottom 104}})
-
-(defn frame-content-rect
-  "A frame's rect inside its device's insets (turned for landscape).
-  Original: UHb/THb."
-  [object]
-  (let [{:keys [left top right bottom] :or {left 0 top 0 right 0 bottom 0}}
-        (let [i (get frame-insets (get-in object [:data :frame-type]))]
-          (if (= :landscape (get-in object [:data :orientation] :portrait))
-            {:top (:right i) :right (:bottom i) :bottom (:left i) :left (:top i)}
-            i))
-        {:keys [x y width height]} (get-in object [:data :rect])]
-    {:x (+ x left) :y (+ y top) :width (- width left right) :height (- height top bottom)}))
-
 (defmethod object-snap-points :frame [object]
   ;; Its outer edges, the centers of its screen, and the screen's edges where
   ;; they differ from the outer ones.
   (let [b (get-in object [:data :rect])
-        a (frame-content-rect object)
+        a (frame/content-rect object)
         f js/Math.floor]
     (cond-> [{:x (f (rect/left b)) :rect b}
              {:x (f (rect/right b)) :rect b}
