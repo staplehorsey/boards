@@ -109,7 +109,8 @@
   :multiselect? toggles it in the selection. The entered group becomes the
   selected object's nearest group. Editing another object's text ends.
   Original: fN.
-  TODO(port): the route."
+  TODO(port): selecting an object that is playing stops it (playing-object-id,
+  Y_c); videos and timers are not ported."
   [db vk object & {:keys [multiselect? direct? enter-group?] :or {direct? true}}]
   (let [object (if (or direct? (nil? object)) object (indirect db vk object enter-group?))]
     (if-let [id (:item-id object)]

@@ -313,7 +313,8 @@
 
 (defn selection-layer
   "Original: vLg.
-  TODO(port): the input object's rendered version while editing."
+  The original shows the object as the editor renders it while it is edited
+  (mJ); the render copy here already follows the typing."
   [vk]
   (let [objects (<sub ::selection/selected-objects vk)
         n (count objects)]

@@ -195,7 +195,8 @@
                       (when first-run? (reset! first? false))
                       (when object
                         ;; (Frame labels have their own track, KXh.)
-                        ;; TODO(port): the current theme binding ($W.ZI) while drawing.
+                        ;; The original binds the object's theme ($W.ZI) while drawing; here the theme
+                        ;; travels in the render and draw deps instead.
                         (let [deps (when-not (draw/deleted? object) (assoc (draw/object-deps vk object :unicanvas? true) :viewport-key vk))]
                           (if (or (draw/deleted? object) (not (or (draw/draw-object? object) (group? object))))
                             (remove-object-sprite! sprite-layer object)

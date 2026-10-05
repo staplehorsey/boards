@@ -104,7 +104,9 @@
   "Original: xre."
   [controller ^js e]
   (send! controller {:type :release :button (.-button e) :pos (page-pos e) :shift? (.-shiftKey e)
-                     ;; TODO(port): the middle-button navigation target (vre).
+                     ;; TODO(port): blocked: the middle-button navigation target (vre) is a
+                     ;; link in the object's text (a new tab), and links to other pages
+                     ;; are not ported.
                      :target nil}
          e))
 

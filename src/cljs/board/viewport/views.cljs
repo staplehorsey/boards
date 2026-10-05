@@ -37,8 +37,8 @@
 (defn- object-layer
   "DOM over the canvas that moves with the board: the text editor of the
   object being edited. Original: x6h.
-  TODO(port): the other object layers (ROh, rRg, TRg, CRg: embeds, videos,
-  link previews, tables)."
+  TODO(port): blocked: the other object layers (ROh, rRg, TRg, CRg: embeds,
+  videos, link previews, tables), whose objects are not ported."
   [vk]
   [:div (merge {:class (cx (css :position :absolute :top 0 :left 0 :width "100%" :height "100%" "us-4f9e728c us-4275dd15")
                            (css :overflow :clip)
@@ -158,7 +158,7 @@
            :class (cx viewport-class (css :position :relative :flex-grow 1))
            :style {:background-color bg}
            "data-editor-scroll-mode" "board"}
-     ;; TODO(port): d1h (stats).
+     ;; d1h (stats) is a debug overlay the local app does not have.
      ^{:key "kb"} [:f> keyboard vk]
      ^{:key "in"} [interactive-objects-style]
      ^{:key "cn"} [canvas/canvas-container vk]
@@ -182,7 +182,8 @@
         ^{:key "uf"} [upload-form vk :file]
         ^{:key "ui"} [upload-form vk :image]])
      (when (api/server-mode?) ^{:key "mp"} [mp-views/broadcaster vk])
-     ;; TODO(port): yff (zoom), Jbh, gch, X_h,
-     ;; vRh, F2h, j6h (tour), Q0h.
+     ;; Jbh is the broadcaster above. TODO(port): blocked: yff (zoom, in the
+     ;; action bar here), gch, X_h (comments), vRh, F2h (voting), j6h (tour) and
+     ;; Q0h belong to features that are not ported.
      (when (<sub :board.present.api/presenting? vk)
        ^{:key "present"} [present-views/presenting vk])]))

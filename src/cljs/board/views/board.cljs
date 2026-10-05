@@ -69,7 +69,7 @@
       [content/surface {:on-scroll #(on-scroll vk %)}
        [viewport-views/viewport vk]
        [scrollbar-views/scrollbars vk]
-       ;; TODO(port): W1h (board overlays) and k6h (sidebar) for file-id.
+       ;; W1h is the scrollbars above. TODO(port): k6h (the sidebar of file-id).
        (do file-id nil)]
       ;; TODO(port): q7h.
       ]]))

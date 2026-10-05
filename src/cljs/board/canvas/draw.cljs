@@ -213,7 +213,9 @@
 (defn default-tag-fns [object {:keys [draw-editor-canvas-content?]} on-load]
   (let [fns (if draw-editor-canvas-content? editor-tag-fns static-tag-fns)]
     (if (supports-rtf? object)
-      ;; TODO(port): :ref-icon (RPf), :emoji (yPf).
+      ;; TODO(port): blocked: :ref-icon (RPf) belongs to references, which the text
+      ;; renderer does not make yet, and :emoji (yPf) needs the emoji data module
+      ;; (common.reactions.state.emoji loads none).
       (assoc fns
              :g.content (content-tag draw-editor-canvas-content?)
              :avatar (avatar-tag on-load))
@@ -436,7 +438,7 @@
                 :hover-id (:hover-id deps)
                 :tag-fns (object-tag-fns object deps flags scale on-load)
                 :color-mapping (:color-mapping flags))
-    ;; TODO(port): vote bubbles (l1g).
+    ;; TODO(port): blocked: vote bubbles (l1g) need voting, which is not ported.
     ctx))
 
 ;; The collapse button: a white circle ringed in the branch color, as wide
