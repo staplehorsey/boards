@@ -27,13 +27,17 @@
 (flow/reg-event ::will-set-input-object-id will-set-input-object-id)
 
 (defn unset-input-object-id
-  "Original: AM.
-  TODO(port): publishing the edit (RWc), did-finish-editing per type (DPm),
-  the text engine's cleanup (gWc)."
+  "Ends editing. Finishing the object (did-finish-editing: removing an empty
+  text, the edit's undo checkpoint) happens as its editor unmounts
+  (:board.editor.state/teardown). Original: AM.
+  TODO(port): telling collaborators the edit ended
+  (:board.multiplayer.state/notify-input-object, RWc)."
   [db & {:keys [reset-first-edit?]}]
-  (-> (assoc db ::root {})
-      (contextbar/set-first-edit? (not reset-first-edit?))
-      (contextbar/set-force-suboptions? false)))
+  (if (get-in db [::root :input-object-id])
+    (-> (assoc db ::root {})
+        (contextbar/set-first-edit? (not reset-first-edit?))
+        (contextbar/set-force-suboptions? false))
+    (assoc db ::root {})))
 
 (flow/reg-event ::unset-input-object-id unset-input-object-id)
 

@@ -7,6 +7,7 @@
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
             [board.group.object.state :as group-object]
+            [board.input.state :as input]
             [board.viewport-data.state :as data]
             [geom.rect :as rect]
             [items.state]
@@ -92,16 +93,21 @@
 (defn select-object
   "Selects `object` (with :direct? false, what a click on it selects); with
   :multiselect? toggles it in the selection. The entered group becomes the
-  selected object's nearest group. Original: fN.
-  TODO(port): leaving text input of another object, the route."
+  selected object's nearest group. Editing another object's text ends.
+  Original: fN."
   [db vk object & {:keys [multiselect? direct?] :or {direct? true}}]
   (let [object (if (or direct? (nil? object)) object (indirect db vk object))]
     (if-let [id (:item-id object)]
       (let [before (selected-object-ids db vk)
             ids (if (and multiselect? (not= before #{id}))
                   (if (contains? before id) (disj before id) (conj before id))
-                  #{id})]
+                  #{id})
+            db (if (or (flow/sub db :board.input.state/is-input-object-id? id vk)
+                       (flow/sub db :board.input.state/will-set-input-object-id? id vk))
+                 db
+                 (input/unset-input-object-id db))]
         (-> (set-selected-object-ids db vk ids)
+            (update-root vk dissoc :selected-anchor)
             (group-object/set-active-group-id
              vk (first (group-object/group-ids (get-in db [:items (:file-id vk) :woc :items]) object)))))
       (unselect-objects db vk))))
