@@ -13,6 +13,7 @@
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.color :as color]
+            [board.comment.state]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.flowchart.tools.state]
             [board.mindmap.state]
@@ -390,15 +391,15 @@
   [button {:on-click #(on-change (not show-author?)) :icon :author-20 :active? show-author?
            :tooltip (if show-author? "Hide author" "Show author")}])
 
-;; TODO(port): commenting on an object (eN / J5, :board.comment.*) and the
-;; object's existing comment threads.
+;; TODO(port): the comment tool (J5) and several threads on one object.
 (defn- comment-buttons
   "Original: nbn."
-  [_id _vk]
+  [id vk]
   [:div {:class "us-095ad1d2 us-70486abe"}
    [wide-divider]
    [button {:icon :comment-outline-20 :aria-label :comment :tooltip "Add comment"
-            :shortcut [c/mod-key c/alt-key "M"]}]])
+            :shortcut [c/mod-key c/alt-key "M"]
+            :on-click #(flow/dispatch :board.comment.state/start-comment vk id)}]])
 
 (defn- overflow-menu
   "The More button, opening the board's context menu. Original: aJg."
