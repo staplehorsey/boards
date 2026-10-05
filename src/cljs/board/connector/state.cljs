@@ -6,6 +6,7 @@
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
             [board.undo.state :as undo]
+            [board.viewport.state]
             [board.tool.state :as tool]
             [items.state :as items]
             [reagent.ratom]
