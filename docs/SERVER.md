@@ -133,6 +133,70 @@ picks the workspace (and its login branding).
 Changes made through MCP go through the same sync path, so open clients see
 an agent's edits live.
 
+## API
+
+All calls are `POST /api/<action>` with a JSON body `{"params": {...}}`.
+They answer the action's JSON, or `{"error", "message"}` with a 4xx/5xx
+status (401 when not logged in, 402 when the plan doesn't allow it). Keys are
+kebab-case, as in the client. Sessions use the `boards_session` cookie, and
+agents send `Authorization: Bearer <token>`.
+
+| Action | Params | Answer |
+|---|---|---|
+| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role}]}` |
+| `account.update-profile` | `name` | `{}` |
+| `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
+| `account.create-customer-portal-session` | `workspace-id` | `{url}` |
+| `workspace.create` / `update` / `delete` | `name` / `workspace-id, name` / `workspace-id` | `{workspace-id}` / `{}` |
+| `workspace.list-members` / `get-member-stats` | `workspace-id` | `[{user-id, email, name, role}]` / `{members, editors}` |
+| `workspace.invite` (`create-invitation`) | `workspace-id, email, role?` | `{invite-url}` |
+| `workspace.get-pending-invitations` / `revoke-invitation` / `accept-invitation` | `workspace-id` / `invitation-id` / `token` | |
+| `workspace.update-member` / `remove-member` | `workspace-id, user-id, role` / `workspace-id, user-id` | `{}` |
+| `workspace.get-plan-info` | `workspace-id` | `{billing, plan, status, members, max-members, plans}` |
+| `workspace.checkout` | `workspace-id, plan` (`solo`/`teams`) | `{url}` (Stripe Checkout) |
+| `workspace.create-domain` / `verify-domain` / `delete-domain` / `get-domain-info` | `workspace-id, domain, kind?` / `domain` | TXT record to add / `{verified}` |
+| `workspace.list-domain-joinable` / `join-by-domain` | — / `workspace-id` | |
+| `team.create` / `get-workspace-teams` / `get-team` / `update` / `delete` | | |
+| `team.add-members` / `update-member` / `remove-member` | `team-id, user-ids` / `team-id, user-id, role` | |
+| `items.sync` | `workspace-id, since?, items?, connection?` | `{stag, items: [item]}` |
+| `items.get-last-stag` / `items.get` / `items.list` | `workspace-id` / `item-id` / `parent-id` | |
+
+An item on the wire is `{item-id, workspace-id, parent-id, item-type, data,
+title, stag, created, updated, deleted}`, where `data` is the client's
+transit-JSON for the item's `:data` and `title` is a plain copy of its name
+for search. Writes send `{item-id, parent-id, item-type, data, title?,
+deleted?}`.
+
+### Live sync: `GET /api/events.sub?workspace-id=…` (WebSocket)
+
+- Server → client: `{"type":"hello","connection":uuid}`; `{"type":"items",
+  "stag":n,"items":[...],"origin":uuid|null}` for every commit in the
+  workspace (a client skips its own `origin`); `{"type":"presence",
+  "board-id","user-id","connection","state"}`; `{"type":"left",
+  "connection"}`; `{"type":"resync"}` (fell behind: call `items.sync` from
+  the last stag).
+- Client → server: `{"type":"write","items":[...]}` (answered
+  `{"type":"written","stag"}` or `{"type":"error","message"}`);
+  `{"type":"presence","board-id","state":{...}}`; `{"type":"ping"}`.
+
+### Other routes
+
+`GET /auth/login?next=&org=`, `GET /auth/callback`, `POST /auth/logout`,
+`GET /invite/{token}`, `GET /app-config`, `POST /stripe/webhook`,
+`GET /internal/tls-allowed?domain=` (Caddy), `POST /mcp`, `GET /healthz`.
+
+## Development
+
+```
+docker compose --env-file deploy/dev.env -f docker-compose.yml -f deploy/docker-compose.dev.yml up -d db zitadel
+cd server && DATABASE_URL=postgres://boards:devpassword@127.0.0.1:5434/boards \
+  ZITADEL_ISSUER=http://localhost:8081 ZITADEL_SERVICE_TOKEN_FILE=<pat.txt copied from the zitadel container> \
+  PUBLIC_URL=http://localhost:8099 BIND=127.0.0.1:8099 CLIENT_DIR=../target/next cargo run
+```
+
+`DEV_AUTH=1` additionally accepts an `x-dev-user: <email>` header in place of
+a login (tests only; never in production).
+
 ## Configuration
 
 Settings come from environment variables; `.env.example` lists them all:
