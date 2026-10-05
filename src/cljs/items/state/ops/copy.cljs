@@ -58,6 +58,17 @@
       (model/rename-item copy (str (model/item-label item) " (copy)"))
       copy)))
 
+;; Original: qtf :multipage (the title is the label, so rename-item's default applies).
+(defmethod new-item-copy :multipage [item parent db]
+  (let [copy (-> {:item-id (random-uuid) :parent-id (:item-id parent) :item-type :multipage :created (transit/now)
+                  :data (dissoc (:data item) :order) :access :readwrite :owned? (:owned? parent)}
+                 (with-backend-import (:item-id item))
+                 (update :data dissoc :import-password)
+                 (assoc :workspace-id (flow/sub db :items.state/item-head-workspace-id parent)))]
+    (if (= (:parent-id item) (:item-id parent))
+      (model/rename-item copy (str (model/item-label item) " (copy)"))
+      copy)))
+
 (defn- descendant-items
   "Every item below `item-id`, parents before children."
   [db item-id]

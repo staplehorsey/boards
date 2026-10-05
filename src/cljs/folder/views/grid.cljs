@@ -26,6 +26,7 @@
             [goog.date :as gdate]
             [goog.i18n.DateTimeFormat]
             [goog.i18n.TimeZone]
+            [multipage.state :as multipage]
             [items.dnd.accept :as dnd]
             [items.dnd.navitem.state]
             [items.explorer.state :as explorer]
@@ -594,16 +595,21 @@
   (let [id (:item-id item)
         _ (<sub :items.state/parent-children id)
         _ (<sub :color-mode.state/effective-color-mode)
+        _ (<sub :account.avatar.state/loaded-avatars)
         _ (board-out/refresh-thumbnail! id)]
     (when-let [url (:url (get @board-out/thumbnails id))]
       [:div {:class (css :background-size :cover "us-276da2af")
              :style {:background-image (str "url(" url ")") :padding-bottom "52.3333%"}}])))
 
 (defn- item-thumbnail
-  "The preview of an item in its card. Original: item-thumbnail*."
+  "The preview of an item in its card. Original: item-thumbnail*. A tabbed
+  folder shows its first page (multipage.views.thumbnail: thumbnail-item)."
   [item]
-  (when (and (= :file (:item-type item)) (= :board (get-in item [:data :file-type])))
-    [board-thumbnail item]))
+  (case (:item-type item)
+    :file (when (= :board (get-in item [:data :file-type])) [board-thumbnail item])
+    :multipage (when-let [id (first (<sub ::multipage/page-ids (:item-id item)))]
+                 [item-thumbnail (<sub :items.state/item id)])
+    nil))
 
 (defn- card-thumbnail
   "Original: vHh."

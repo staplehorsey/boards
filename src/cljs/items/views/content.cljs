@@ -111,7 +111,8 @@
 
 (defmethod wrap-in-parent-content? :default [_] false)
 (defmethod wrap-in-parent-content? :file [_] false)
-;; TODO(port): true for tabbed folders (:folder.state.tabbed-layout/display-folder-as-tabbed?).
+;; Tabbed folders are :multipage items (multipage.views), which wrap their pages;
+;; a folder's tabbed layout changes its type (folder.state.tabbed-layout).
 (defmethod wrap-in-parent-content? :folder [_] false)
 
 (def content-wrapper-class (str (gensym "content-wrapper")))

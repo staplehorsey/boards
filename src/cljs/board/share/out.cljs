@@ -5,10 +5,14 @@
   to twice the size and 512*512 pixels, in the current color mode.
 
   The objects are drawn from their stored :gfx like on the canvas
-  (board.canvas.draw), clipped to the frames around them (an iPhone frame's
-  rounded screen clips to its rect only). TODO(port): the watermark and background options of the export dialog."
-  (:require [board.canvas.draw :as draw]
+  (board.canvas.draw), clipped to the frames around them, on a canvas-colored
+  background (the content's bounds are the spatial index's, Sdc/Ndc).
+  TODO(port): the watermark and background options of the export dialog."
+  (:require [account.avatar.state]
+            [board.canvas.draw :as draw]
+            [board.frame.model :as frame]
             [board.group.state :as group]
+            [board.object.model :as object-model]
             [color-mode.state :as color-mode]
             [geom.rect :as rect]
             [items.state :as items]
@@ -43,11 +47,27 @@
        (filter #(and (= :object (:item-type %)) (not (draw/deleted? %)) (draw/draw-object? %)))
        (sort-by draw/order compare-orders)))
 
-(defn content-rect [objects]
-  (rect/bounding-rect (keep draw/object-rect objects)))
+(defn- spatial-rect
+  "The rect an object has in the board's spatial index: its full rect plus 5 on
+  every side, and a frame's reaching up by ten times the height of its label.
+  Original: spatial-index-rect (Ndc, main.js:438508, 472506)."
+  [object]
+  (when-let [r (object-model/full-rect object)]
+    (let [o (rect/outset r {:left 5 :top 5 :right 5 :bottom 5})]
+      (if-let [h (and (= :frame (draw/object-type object)) (:height (get-in object [:data :text-rect])))]
+        (let [top (- (:y (draw/object-rect object)) (* 10 h))]
+          (if (< top (:y o)) (assoc o :y top :height (- (+ (:y o) (:height o)) top)) o))
+        o))))
+
+(defn content-rect
+  "What the board's thumbnail covers before its margin: the index's bounds
+  (Sdc, main.js:205087, taken 5 in from the index rects), plus 1 (EK)."
+  [objects]
+  (when-let [b (rect/bounding-rect (keep spatial-rect objects))]
+    (rect/outset b {:left -4 :top -4 :right -4 :bottom -4})))
 
 (defn- draw-one! [ctx children object flags on-load]
-  (let [deps {:draw-editor-canvas-content? true}
+  (let [deps {:draw-editor-canvas-content? true :thumbnail? true}
         r (draw/object-rect object)
         relative? (boolean (and (nil? (draw/gfx object)) (draw/rgfx object) r))]
     (.save ctx)
@@ -56,6 +76,14 @@
       (.beginPath ctx)
       (.rect ctx x y width height)
       (.clip ctx))
+    ;; An iPhone frame also clips to its rounded screen (children-clip-path, kch).
+    (when-not (group/exempt-from-parent-clip? object)
+      (loop [o object seen #{}]
+        (when-let [p (get children (draw/parent-object-id o))]
+          (when-not (seen (:item-id p))
+            (when-let [d (and (= :frame (draw/object-type p)) (frame/children-clip-path p {:x 0 :y 0}))]
+              (.clip ctx (js/Path2D. d)))
+            (recur p (conj seen (:item-id p)))))))
     (when relative? (.translate ctx (:x r) (:y r)))
     (try
       (draw/draw-object ctx object {:x 0 :y 0} deps flags 1 on-load)
@@ -83,6 +111,10 @@
           (.scale ctx scale scale)
           (.translate ctx (- x) (- y))
           (when progress (progress 0))
+          ;; The board's canvas color behind the objects (GRc with the canvas data-fill).
+          (when color-mapping
+            (set! (.-fillStyle ctx) (color-mapping (token/token-str :canvas :canvas)))
+            (.fillRect ctx x y width height))
           (doseq [[i o] (map-indexed vector objects)]
             (draw-one! ctx children o flags on-load)
             (when progress (progress (/ (inc i) n))))
@@ -106,9 +138,11 @@
   (let [db @flow/app-db
         children (items/children db board-id)
         mode (flow/sub db ::color-mode/effective-color-mode)
-        {old-children :children old-mode :mode} (get @thumbnails board-id)]
+        ;; The authors' avatars load after the first draw.
+        avatars (:account.avatar.state/avatars db)
+        {old-children :children old-mode :mode old-avatars :avatars} (get @thumbnails board-id)]
     (when (and (not (contains? @busy board-id))
-               (not (and (identical? old-children children) (= old-mode mode))))
+               (not (and (identical? old-children children) (= old-mode mode) (identical? old-avatars avatars))))
       (swap! busy conj board-id)
       (js/setTimeout
        (fn []
@@ -123,7 +157,7 @@
                (.then (fn [blob]
                         (let [old (get-in @thumbnails [board-id :url])]
                           (swap! thumbnails assoc board-id
-                                 {:children children :mode mode :url (when blob (js/URL.createObjectURL blob))})
+                                 {:children children :mode mode :avatars avatars :url (when blob (js/URL.createObjectURL blob))})
                           (when old (js/URL.revokeObjectURL old)))))
                (.catch #(js/console.warn "Thumbnail unavailable" %))
                (.finally #(swap! busy disj board-id)))))
