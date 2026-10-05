@@ -1,0 +1,24 @@
+{
+	email {$ACME_EMAIL}
+	# Certificates for workspaces' custom domains, once the server says the
+	# domain is verified.
+	on_demand_tls {
+		ask http://boards:8080/internal/tls-allowed
+	}
+}
+
+{$AUTH_DOMAIN} {
+	reverse_proxy h2c://zitadel:8080
+}
+
+{$BOARDS_DOMAIN} {
+	reverse_proxy boards:8080
+}
+
+# Any other host: a workspace's custom domain.
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy boards:8080
+}

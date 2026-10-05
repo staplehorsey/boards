@@ -34,9 +34,7 @@ struct Discovery {
 async fn discovery(st: &AppState) -> ApiResult<(Discovery, &crate::config::Zitadel)> {
     let z = st.config.zitadel.as_ref().ok_or_else(|| ApiError::BadRequest("login isn't configured".into()))?;
     let url = format!("{}/.well-known/openid-configuration", z.issuer.trim_end_matches('/'));
-    let d = st
-        .http
-        .get(url)
+    let d = crate::zitadel::request(&st.http, z, reqwest::Method::GET, &url)
         .send()
         .await
         .map_err(|e| ApiError::Internal(e.into()))?
@@ -134,9 +132,7 @@ pub async fn callback(State(st): State<AppState>, headers: HeaderMap, Query(q): 
         return Err(ApiError::BadRequest("login state mismatch".into()));
     }
     let (d, z) = discovery(&st).await?;
-    let token: TokenResponse = st
-        .http
-        .post(&d.token_endpoint)
+    let token: TokenResponse = crate::zitadel::request(&st.http, z, reqwest::Method::POST, &d.token_endpoint)
         .basic_auth(&z.client_id, Some(&z.client_secret))
         .form(&[
             ("grant_type", "authorization_code"),
@@ -152,9 +148,7 @@ pub async fn callback(State(st): State<AppState>, headers: HeaderMap, Query(q): 
         .json()
         .await
         .map_err(|e| ApiError::Internal(e.into()))?;
-    let info: UserInfo = st
-        .http
-        .get(&d.userinfo_endpoint)
+    let info: UserInfo = crate::zitadel::request(&st.http, z, reqwest::Method::GET, &d.userinfo_endpoint)
         .bearer_auth(&token.access_token)
         .send()
         .await

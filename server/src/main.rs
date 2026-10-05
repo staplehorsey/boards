@@ -14,6 +14,7 @@ mod state;
 mod teams;
 mod transit;
 mod workspaces;
+mod zitadel;
 mod ws;
 
 use std::sync::Arc;
@@ -52,14 +53,26 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
-    let config = Config::from_env()?;
+    let mut config = Config::from_env()?;
     let db = sqlx::postgres::PgPoolOptions::new().max_connections(20).connect(&config.database_url).await?;
     sqlx::migrate!("./migrations").run(&db).await?;
+    let http = reqwest::Client::new();
+    // Zitadel may still be starting: retry setting up the login app.
+    for attempt in 1..=30 {
+        match zitadel::ensure_app(&db, &http, &mut config).await {
+            Ok(()) => break,
+            Err(e) if attempt < 30 => {
+                tracing::warn!(error = %e, "waiting for Zitadel");
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
     let state = AppState {
         db,
         config: Arc::new(config),
         hub: Arc::new(hub::Hub::default()),
-        http: reqwest::Client::new(),
+        http,
     };
     match std::env::args().nth(1).as_deref() {
         Some("stripe-setup") => return billing::setup(&state).await,

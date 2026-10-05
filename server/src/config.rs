@@ -19,6 +19,8 @@ pub struct Config {
 #[derive(Clone, Debug)]
 pub struct Zitadel {
     pub issuer: String,
+    /// Where the server reaches Zitadel, when not at the issuer (docker).
+    pub internal_url: Option<String>,
     pub client_id: String,
     pub client_secret: String,
     pub service_token: Option<String>,
@@ -38,15 +40,18 @@ fn var(name: &str) -> Option<String> {
 
 impl Config {
     pub fn from_env() -> Result<Self> {
-        let zitadel = match (var("ZITADEL_ISSUER"), var("ZITADEL_CLIENT_ID")) {
-            (Some(issuer), Some(client_id)) => Some(Zitadel {
-                issuer,
-                client_id,
-                client_secret: var("ZITADEL_CLIENT_SECRET").unwrap_or_default(),
-                service_token: var("ZITADEL_SERVICE_TOKEN"),
-            }),
-            _ => None,
-        };
+        // The service token may come from the PAT file Zitadel writes on
+        // first start.
+        let service_token = var("ZITADEL_SERVICE_TOKEN").or_else(|| {
+            var("ZITADEL_SERVICE_TOKEN_FILE").and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.trim().to_string())
+        });
+        let zitadel = var("ZITADEL_ISSUER").map(|issuer| Zitadel {
+            issuer,
+            internal_url: var("ZITADEL_INTERNAL_URL"),
+            client_id: var("ZITADEL_CLIENT_ID").unwrap_or_default(),
+            client_secret: var("ZITADEL_CLIENT_SECRET").unwrap_or_default(),
+            service_token,
+        });
         let stripe = var("STRIPE_SECRET_KEY").map(|secret_key| Stripe {
             secret_key,
             webhook_secret: var("STRIPE_WEBHOOK_SECRET"),

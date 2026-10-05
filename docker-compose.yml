@@ -1,0 +1,106 @@
+# Self-hosted Boards: `cp .env.example .env`, set BOARDS_DOMAIN and
+# AUTH_DOMAIN, then `docker compose up -d`. Caddy gets TLS certificates for
+# both domains, and for workspaces' verified custom domains, on demand.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: boards
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: boards
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./deploy/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boards"]
+      interval: 5s
+      retries: 20
+
+  zitadel:
+    image: ghcr.io/zitadel/zitadel:v4.19.4
+    restart: unless-stopped
+    command: start-from-init --masterkeyFromEnv --tlsMode external
+    environment:
+      ZITADEL_MASTERKEY: ${ZITADEL_MASTERKEY:?set a 32-character ZITADEL_MASTERKEY}
+      ZITADEL_EXTERNALDOMAIN: ${AUTH_DOMAIN:?set AUTH_DOMAIN}
+      ZITADEL_EXTERNALPORT: ${PUBLIC_PORT:-443}
+      ZITADEL_EXTERNALSECURE: ${PUBLIC_SECURE:-true}
+      ZITADEL_DATABASE_POSTGRES_HOST: db
+      ZITADEL_DATABASE_POSTGRES_PORT: 5432
+      ZITADEL_DATABASE_POSTGRES_DATABASE: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_USERNAME: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: ${POSTGRES_PASSWORD}
+      ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: disable
+      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: boards
+      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: ${POSTGRES_PASSWORD}
+      ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: disable
+      # The built-in login pages (no separate login container).
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: "false"
+      ZITADEL_FIRSTINSTANCE_ORG_NAME: Boards
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: ${ADMIN_EMAIL:?set ADMIN_EMAIL}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_ADDRESS: ${ADMIN_EMAIL}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_VERIFIED: "true"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "false"
+      # A service user whose token the server uses to set itself up.
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: boards-server
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: Boards server
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
+      ZITADEL_FIRSTINSTANCE_PATPATH: /zitadel-secrets/pat.txt
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: Login client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
+      ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH: /zitadel-secrets/login-client.pat
+    user: "0"
+    volumes:
+      - zitadel-secrets:/zitadel-secrets
+    depends_on:
+      db:
+        condition: service_healthy
+
+  boards:
+    image: ${BOARDS_IMAGE:-ghcr.io/staplehorsey/boards:latest}
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://boards:${POSTGRES_PASSWORD}@db:5432/boards
+      PUBLIC_URL: ${PUBLIC_SCHEME:-https}://${BOARDS_DOMAIN:?set BOARDS_DOMAIN}${PUBLIC_PORT_SUFFIX:-}
+      ZITADEL_ISSUER: ${PUBLIC_SCHEME:-https}://${AUTH_DOMAIN}${PUBLIC_PORT_SUFFIX:-}
+      ZITADEL_INTERNAL_URL: http://zitadel:8080
+      ZITADEL_SERVICE_TOKEN_FILE: /zitadel-secrets/pat.txt
+      BILLING: ${BILLING:-off}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_SOLO: ${STRIPE_PRICE_SOLO:-}
+      STRIPE_PRICE_TEAMS: ${STRIPE_PRICE_TEAMS:-}
+    volumes:
+      - zitadel-secrets:/zitadel-secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      zitadel:
+        condition: service_started
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      BOARDS_DOMAIN: ${BOARDS_DOMAIN}
+      AUTH_DOMAIN: ${AUTH_DOMAIN}
+      ACME_EMAIL: ${ADMIN_EMAIL}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      - boards
+      - zitadel
+
+volumes:
+  db:
+  zitadel-secrets:
+  caddy:

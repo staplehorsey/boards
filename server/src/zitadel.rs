@@ -1,0 +1,95 @@
+//! Talking to Zitadel from the server: calls go to `ZITADEL_INTERNAL_URL`
+//! (inside docker-compose) with the public issuer's host, which Zitadel uses
+//! to pick its instance.
+//!
+//! On first start with a service token (env or the PAT file Zitadel writes)
+//! and no client id, the server creates its project and OIDC web app in
+//! Zitadel and keeps the client id and secret in `settings`.
+
+use anyhow::{Context, Result};
+use serde_json::{json, Value};
+
+use crate::config::{Config, Zitadel};
+
+/// A request to Zitadel at `path` (absolute URL or issuer-relative).
+pub fn request(http: &reqwest::Client, z: &Zitadel, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
+    let issuer = url::Url::parse(&z.issuer).ok();
+    let mut target = url.to_string();
+    if let (Some(internal), Some(issuer)) = (&z.internal_url, &issuer) {
+        let public_base = issuer.origin().ascii_serialization();
+        if let Some(rest) = target.strip_prefix(&public_base) {
+            target = format!("{}{}", internal.trim_end_matches('/'), rest);
+        }
+    }
+    let mut req = http.request(method, target);
+    if z.internal_url.is_some() {
+        if let Some(host) = issuer.as_ref().and_then(|u| u.host_str().map(|h| match u.port() { Some(p) => format!("{h}:{p}"), None => h.to_string() })) {
+            req = req.header(reqwest::header::HOST, host);
+        }
+    }
+    req
+}
+
+async fn post(http: &reqwest::Client, z: &Zitadel, token: &str, path: &str, body: Value) -> Result<Value> {
+    let url = format!("{}{}", z.issuer.trim_end_matches('/'), path);
+    let res = request(http, z, reqwest::Method::POST, &url).bearer_auth(token).json(&body).send().await?;
+    let status = res.status();
+    let v: Value = res.json().await.unwrap_or(Value::Null);
+    anyhow::ensure!(status.is_success(), "zitadel {path}: {status} {v}");
+    Ok(v)
+}
+
+/// Fills in the client id and secret: from `settings`, or by creating the
+/// app in Zitadel.
+pub async fn ensure_app(db: &sqlx::PgPool, http: &reqwest::Client, config: &mut Config) -> Result<()> {
+    let Some(z) = config.zitadel.as_mut() else { return Ok(()) };
+    if !z.client_id.is_empty() {
+        return Ok(());
+    }
+    let saved: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM settings WHERE key LIKE 'zitadel.%'")
+        .fetch_all(db)
+        .await?;
+    let get = |k: &str| saved.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    if let (Some(id), Some(secret)) = (get("zitadel.client_id"), get("zitadel.client_secret")) {
+        z.client_id = id;
+        z.client_secret = secret;
+        return Ok(());
+    }
+    let token = z.service_token.clone().context("ZITADEL_CLIENT_ID or a ZITADEL_SERVICE_TOKEN is needed")?;
+    let public = config.public_url.trim_end_matches('/').to_string();
+    let dev = public.starts_with("http://");
+    let z2 = z.clone();
+    let project = post(http, &z2, &token, "/management/v1/projects", json!({ "name": "Boards" })).await?;
+    let project_id = project["id"].as_str().context("project id")?;
+    let app = post(
+        http,
+        &z2,
+        &token,
+        &format!("/management/v1/projects/{project_id}/apps/oidc"),
+        json!({
+            "name": "Boards",
+            "redirectUris": [format!("{public}/auth/callback")],
+            "postLogoutRedirectUris": [public.clone()],
+            "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
+            "grantTypes": ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"],
+            "appType": "OIDC_APP_TYPE_WEB",
+            "authMethodType": "OIDC_AUTH_METHOD_TYPE_BASIC",
+            "devMode": dev,
+            "accessTokenType": "OIDC_TOKEN_TYPE_BEARER",
+        }),
+    )
+    .await?;
+    let id = app["clientId"].as_str().context("client id")?.to_string();
+    let secret = app["clientSecret"].as_str().unwrap_or_default().to_string();
+    for (k, v) in [("zitadel.client_id", &id), ("zitadel.client_secret", &secret), ("zitadel.project_id", &project_id.to_string())] {
+        sqlx::query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+            .bind(k)
+            .bind(v)
+            .execute(db)
+            .await?;
+    }
+    tracing::info!(client_id = %id, "created the Boards app in Zitadel");
+    z.client_id = id;
+    z.client_secret = secret;
+    Ok(())
+}
