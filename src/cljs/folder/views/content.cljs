@@ -33,12 +33,29 @@
          :data-wc data-wc}
    (into [:<>] children)])
 
+(defonce ^:private pending-dispatch (atom nil))
+
+(defn- debounced-dispatch
+  "Dispatches `event` once no other call came within `ms`. Original: Sr."
+  [ms event]
+  (some-> @pending-dispatch js/clearTimeout)
+  (reset! pending-dispatch (js/setTimeout #(do (reset! pending-dispatch nil) (flow/dispatch event)) ms)))
+
 (defn- scroll-container
-  "Original: Fqi."
+  "Renders more items as the end comes near. Original: Fqi."
   [{:keys [class style on-scroll]} & children]
   (r/with-let [_ (flow/dispatch-sync ::explorer/reset-rendered-items)]
-    ;; TODO(port): loading more items near the ends (wai/xai, throttled by 50ms).
-    [:div {:class class :style style :on-scroll on-scroll}
+    [:div {:class class
+           :style style
+           :on-scroll (fn [^js e]
+                        (let [el (.-target e)
+                              height (.-height (.getBoundingClientRect el))
+                              left (/ (- (.-scrollHeight el) (+ (.-scrollTop el) height)) height)]
+                          ;; As in the original, fewer items are rendered only when
+                          ;; the scroll height drops below 0.3px, which never happens.
+                          (cond (< left 0.5) (debounced-dispatch 50 ::explorer/increase-rendered-items)
+                                (< (.-scrollHeight el) 0.3) (debounced-dispatch 50 ::explorer/decrease-rendered-items)))
+                        (when on-scroll (on-scroll e)))}
      (into [:<>] children)]))
 
 (defn- dnd-container
