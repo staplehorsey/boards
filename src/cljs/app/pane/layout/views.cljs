@@ -9,12 +9,15 @@
             [app.root.views :as root]
             [clojure.string]
             [debug.sidebar.state]
+            [items.model]
             [items.sync.state]
+            [items.url]
             [navbar.state]
             [navbar.views :as navbar]
             [red.platform :as platform]
             [red.props :as props]
             [red.react :as react]
+            [red.router]
             [uni.core :refer [css cx]]
             [uni.flow :as flow]))
 
@@ -64,8 +67,29 @@
                :data-pane-inactive (when-not active? "")}
          [pane/pane p {:active? active?}]]))]))
 
-;; TODO(port): HAg keeps the URL slug in sync with the active item's title.
-(defn- url-slug-updater [] nil)
+(defn- url-slug-updater*
+  "A second after the active item's title (or workspace) changes, rewrites
+  the URL's slug to match, if the URL is the item's. Original: HAg."
+  []
+  (let [item (flow/<sub ::layout/active-item)
+        slug (some-> item items.model/item-slug)
+        route (flow/<sub :items.url/labeled-route item)]
+    (react/use-effect
+     (fn []
+       (let [timer (js/setTimeout
+                    (fn []
+                      (when (and slug (= (items.model/short-id (:item-id item))
+                                         (items.url/short-id-from-slug (last (clojure.string/split js/location.pathname #"/")))))
+                        (let [path (red.router/path route)]
+                          (when (and path (not= path js/location.pathname))
+                            (try (js/history.replaceState (.-state js/history) nil path)
+                                 (catch :default e (js/console.error "Unable to update item slug for url." path e)))))))
+                    1000)]
+         #(js/clearTimeout timer)))
+     #js [(:item-id item) slug route])
+    nil))
+
+(defn- url-slug-updater [] [:f> url-slug-updater*])
 
 (defn- locked-or-content [& children]
   ;; Original CCg: shows a lock screen for locked workspaces (never locally).
