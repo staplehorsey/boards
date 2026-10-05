@@ -20,6 +20,7 @@
             [items.state.tree]
             [items.trash.state]
             [items.url]
+            [items.views.meta :as meta]
             [items.views.titlebar.actions-menu :as actions-menu]
             [items.views.titlebar.state :as state]
             [navbar.state]
@@ -157,13 +158,15 @@
 
 (defn- parent-crumb
   "A link to `parent`. Original: iCg."
-  [{:keys [parent class style hover-class tooltip-options]}]
+  [{:keys [parent class style hover-class tooltip-options tint?]}]
   (let [caps? (all-caps? parent)
         route (<sub :items.url/labeled-route parent)]
-    ;; TODO(port): the item icon (bCg) for non-section parents, the title color
-    ;; (nCe), pinlists, Trash and the template library titles.
+    ;; Pinlist titles (BOb), the template library and rich text titles (CBg)
+    ;; don't occur locally; sections show their name in capitals, without
+    ;; the icon (bCg) that the crumb leaves out for them.
     [common.tooltip/tooltip tooltip-options
-     [crumb {:title (model/item-label parent)
+     [crumb {:title (if (= :trash (:item-type parent)) "Trash" (meta/display-label parent))
+             :icon [meta/item-icon parent (when tint? {:class (css :opacity ".7")})]
              :container* link
              :container-props {:route route}
              :all-caps? caps?
@@ -171,7 +174,7 @@
                         (when caps? (css :color (v :fg-subtler)))
                         (or hover-class crumb-hover-class)
                         class)
-             :style style}]]))
+             :style (merge (when-not caps? {:color (meta/title-color parent (elevated/elevated?))}) style)}]]))
 
 (defn- parent-crumb-and-separator
   "Original: lCg."
@@ -179,7 +182,7 @@
   (when (crumb-parent? item)
     ;; TODO(port): logged-out visitors of a template see a Templates crumb (kCg).
     [:div {:class (css :align-items :center :display :flex :white-space :nowrap)}
-     [parent-crumb {:style style
+     [:f> parent-crumb {:style style
                     :parent item
                     :tooltip-options {:tooltip "Go to parent"
                                       :shortcut "defmod-escape"
@@ -285,8 +288,7 @@
 (defn- title-style
   "Original: uBg."
   [item]
-  ;; TODO(port): the item's title color (nCe).
-  (when-not (untitled? item) {:color "var(--us-fg-base-3a2db074)"}))
+  (when-not (untitled? item) {:color (meta/title-color item false)}))
 
 (defn- title-button
   "The title; click to rename. Original: MBg."

@@ -36,20 +36,8 @@
             [workspace.state.get]
             [workspace.state.section]))
 
-(def ^:private title-colors
-  {:base "var(--us-fg-base-3a2db074)" :base-elevated "var(--us-fg-base-elevated-88b39708)"
-   :subtler "var(--us-fg-subtler-5522f09d)" :subtler-elevated "var(--us-fg-subtler-elevated-3c229205)"})
-
-(defn- title-color
-  "Untitled items are dimmed. Original: nCe."
-  [item elevated?]
-  (let [dimmed? (clojure.string/blank? (model/item-label item))]
-    (title-colors (cond (and dimmed? elevated?) :subtler-elevated dimmed? :subtler elevated? :base-elevated :else :base))))
-
-(defn- display-label
-  "The label, or \"untitled\". Original: $W.jo."
-  [item]
-  (let [label (model/item-label item)] (if (clojure.string/blank? label) "untitled" label)))
+(def ^:private title-color meta/title-color)
+(def ^:private display-label meta/display-label)
 
 ;; ---------------------------------------------------------------------------
 ;; Drag-and-drop wrapper (original CCe)

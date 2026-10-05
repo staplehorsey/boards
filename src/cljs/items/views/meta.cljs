@@ -1,6 +1,8 @@
 (ns items.views.meta
   "Item icons shown in lists (original: items.views.meta, $W.hU/$W.yY)."
-  (:require [uni.core :refer [css cx]]))
+  (:require [clojure.string :as str]
+            [items.model :as model]
+            [uni.core :refer [css cx]]))
 
 (defmulti icon-name "The icon an item shows, by item type (nil: none)." :item-type)
 (defmethod icon-name :default [item] (get-in item [:data :icon]))
@@ -37,3 +39,24 @@
 (defmethod default-icon-name :folder [item] (or (get-in item [:data :icon-name]) "wx-boards-folder"))
 ;; Original: the file meta's :icon-name, else "file-text".
 (defmethod default-icon-name :file [item] (or (get-in item [:data :icon-name]) "file-text"))
+
+(def ^:private title-colors
+  "Original: bTe."
+  {:base "var(--us-fg-base-3a2db074)" :base-elevated "var(--us-fg-base-elevated-88b39708)"
+   :subtler "var(--us-fg-subtler-5522f09d)" :subtler-elevated "var(--us-fg-subtler-elevated-3c229205)"})
+
+(defn untitled?
+  "Original: $W.lRa."
+  [item]
+  (str/blank? (model/item-label item)))
+
+(defn title-color
+  "An item title's color: untitled items are dimmed. Original: nCe."
+  [item elevated?]
+  (let [dimmed? (untitled? item)]
+    (title-colors (cond (and dimmed? elevated?) :subtler-elevated dimmed? :subtler elevated? :base-elevated :else :base))))
+
+(defn display-label
+  "The label, or \"untitled\". Original: $W.jo."
+  [item]
+  (if (untitled? item) "untitled" (model/item-label item)))
