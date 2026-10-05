@@ -16,6 +16,7 @@
             [board.input.state]
             [board.object.state.lock]
             [board.object.model :as object-model]
+            [board.object.state.add :as object-add]
             [board.object.state.create]
             [board.quickadd.state :as quickadd]
             [board.object.state.move]
@@ -92,11 +93,21 @@
 
 ;; TODO(port): shortcuts whose handlers aren't ported yet: shift-/ (shortcut
 ;; help), i (import image), defmod-alt-m (comment),
-;; defmod-p (print), shift-ctrl-c (capture
-;; frame children), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c
+;; defmod-p (print), shift-alt-v / shift-alt-h (auto-layout), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
 ;; shortcuts' defmod-shift-c (copy as image, BGg) and the iPad
 ;; bindings.
+
+(flow/reg-event ::capture-frame-children
+                ;; The selected frames take the objects that lie in them and drop
+                ;; those that don't. Original: the shift-ctrl-c handler's X9e.
+                (fn [db vk]
+                  (reduce (fn [db o]
+                            (if (= :frame (get-in o [:data :object-type]))
+                              (object-add/sync-children db (get-in db [:items (:parent-id o) :woc :items (:item-id o)])
+                                                        :resizing? true)
+                              db))
+                          db (flow/sub db :board.selection.state/selected-objects vk))))
 
 (defonce ^:private nudge-timer (atom nil))
 
@@ -328,6 +339,10 @@
     {:shortcut "defmod-alt-shift-c" :title "Copy link to object"
      :handler (fn [{:keys [viewport-key]} _]
                 (flow/dispatch-sync :board.clipboard.state/copy-link-to-object viewport-key)
+                true)}
+    {:shortcut "shift-ctrl-c" :title "Capture frame children" :when :kb-pred/readwrite
+     :handler (fn [{:keys [viewport-key]} _]
+                (flow/dispatch-sync ::capture-frame-children viewport-key)
                 true)}
     {:shortcut "defmod-shift-d" :title "Save default style" :when :kb-pred/readwrite
      :handler save-default-style}
