@@ -13,7 +13,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Connectors](#connectors) | P1 | 12 |
 | [Mind maps](#mindmap) | P1 | 2 |
 | [Sections and frames](#frames) | P1 | 3 |
-| [Groups and indirect selection](#groups) | P1 | 2 |
+| [Groups and indirect selection](#groups) | P1 | 1 |
 | [Copy, paste and duplicate](#clipboard) | P1 | 3 |
 | [Resizing and rotation](#resize-rotate) | P1 | 2 |
 | [Moving objects](#move) | P1 | 7 |
@@ -30,7 +30,7 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Navbar](#navbar) | P2 | 9 |
 | [Titlebar and pane chrome](#titlebar) | P3 | 34 |
 | [Action bar, menus and app shell](#actionbar) | P3 | 23 |
-| [Presenting, comments and voting](#present-comments) | P3 | 10 |
+| [Presenting, comments and voting](#present-comments) | P3 | 11 |
 | [Needs a server, accounts or plans](#out-of-scope) | Out | 29 |
 | [Default styles and colors](#styles) | P2 | 4 |
 | [Everything else](#misc) | P3 | 28 |
@@ -99,12 +99,11 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 - [ ] `board/state/sync.cljs:23` the original also maintains the children index (aEc), handles deletions, local changes and rollbacks, upgrades, and remote-change hooks.
 
 <a id="groups"></a>
-## Groups and indirect selection (P1, 2)
+## Groups and indirect selection (P1, 1)
 
 Grouping, ungrouping, entering groups, active groups, clipping children.
 
 - [ ] `board/group/state.cljs:173` with one end tied, the active group (tM) comes first.
-- [ ] `board/hover/views.cljs:6` comment highlights (JMg) and hovering inside groups (NMg).
 
 <a id="clipboard"></a>
 ## Copy, paste and duplicate (P1, 3)
@@ -367,7 +366,7 @@ Zoom and help menus, history mode, tooltips popup, shortcut chips, snackbar, con
 - [ ] `red/router.cljs:4` the original builds a reitit router from the full route table
 
 <a id="present-comments"></a>
-## Presenting, comments and voting (P3, 10)
+## Presenting, comments and voting (P3, 11)
 
 Presentation mode, comment badges and threads, voting.
 
@@ -375,6 +374,7 @@ Presentation mode, comment badges and threads, voting.
 - [ ] `board/comment/views.cljs:38` hidden while presenting (:board.present.api/presenting?).
 - [ ] `board/contextbar/views/palette.cljs:370` commenting on an object (eN / J5, :board.comment.*) and the object's existing comment threads.
 - [ ] `board/hover/state.cljs:183` presenting (presenting isn't ported).
+- [ ] `board/hover/views.cljs:6` comment highlights (JMg).
 - [ ] `board/present/primary/views.cljs:9` presentation mode — :board.present.primary.state/sidebar-open?, open-sidebar/close-sidebar, and the :present-mode button-click tracking with the slide count.
 - [ ] `board/present/state.cljs:4` presenting (main.js:214688 B1c): the current slide's fill while presenting.
 - [ ] `board/simple_note/state.cljs:61` hidden while voting is in progress (:board.voting.*).
@@ -438,7 +438,7 @@ Unsorted.
 - [ ] `board/canvas/views/contextmenu.cljs:299` combining as a sequence diagram (JHg).
 - [ ] `board/canvas/views/overlay.cljs:101` the notes and tasks modes' canvas double click (adding a note or task).
 - [ ] `board/group/state.cljs:201` the original's update-object (TJ) parent syncing, which :adopt-only? stands in for.
-- [ ] `board/hover/views.cljs:59` the block of an object with blocks (fEd).
+- [ ] `board/hover/views.cljs:61` the block of an object with blocks (fEd).
 - [ ] `board/mindmap/canvas.cljs:28` the link button (J_g, Zmf).
 - [ ] `board/mindmap/layout.cljs:14` dragging nodes.
 - [ ] `board/mindmap/state.cljs:302` the vertical layout's own rules.

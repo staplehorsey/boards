@@ -3,7 +3,7 @@
   (RMg, PMg, object-hover** OMg) with the highlight path (R5) and the
   object's outline path (ADc/yDc); main.js:206628-206641, 309005-309024,
   489997-490038.
-  TODO(port): comment highlights (JMg) and hovering inside groups (NMg)."
+  TODO(port): comment highlights (JMg)."
   (:require [board.hover.state :as hover]
             [geom.paper :as paper]
             [uni.core :refer [css]]
@@ -13,6 +13,8 @@
             [board.object.state.transient]
             [board.object.state.moving]
             [board.group.state :as group]
+            [board.group.object.state :as group-object]
+            [items.state]
             [uni.flow :as flow :refer [<sub]]))
 
 (defn outline-path
@@ -105,6 +107,16 @@
                 :when d]
             ^{:key (str pid)} [highlight parent d]))))
 
+(defn- hover-target
+  "What a hover over `object` outlines: the outermost group it is in below
+  the entered group, as a click would select, else the object.
+  Original: NMg."
+  [vk object]
+  (let [items (<sub :items.state/parent-children (:file-id vk))
+        active (<sub :board.group.object.state/active-group-id vk)
+        groups (take-while #(not= active %) (group-object/group-ids items object))]
+    (or (some->> (last groups) (get items)) object)))
+
 (defn hover-layer
   "Original: RMg (its default, PMg)."
   [vk]
@@ -120,5 +132,5 @@
     [moving-parent-highlight vk]
 
     :else
-    (when-let [object (<sub ::hover/top-hover-object vk hover/not-group?)]
+    (when-let [object (some->> (<sub ::hover/top-hover-object vk hover/not-group?) (hover-target vk))]
       ^{:key (str (:item-id object))} [object-hover* vk object])))
