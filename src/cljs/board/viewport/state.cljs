@@ -386,6 +386,16 @@
 
 (flow/reg-event ::scroll-object-into-view scroll-object-into-view)
 
+;; Registered here, as the selection doesn't depend on the viewport.
+(defn scroll-selected-objects-into-view
+  "Pans so the selected objects are in view. Original: E0c."
+  [db vk]
+  (if-let [r (flow/sub db :board.selection.state/selected-objects-bounds vk)]
+    (scroll-rect-into-view db vk r)
+    db))
+
+(flow/reg-event :board.selection.state/scroll-selected-objects-into-view scroll-selected-objects-into-view)
+
 ;; ---------------------------------------------------------------------------
 ;; Animation (original red.animation: ease-in-out cubic by default)
 

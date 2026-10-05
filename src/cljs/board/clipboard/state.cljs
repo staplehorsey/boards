@@ -89,9 +89,9 @@
             db (-> (reduce object-add/add-object (selection/unselect-objects db vk) copies)
                    (reroute-copies (:file-id vk) copies))]
         ;; Undo goes back to the objects selected before.
-        ;; TODO(port): scrolling the copies into view (E0c).
         (-> (selection/set-selected-object-ids db vk (set (map (comp ids :item-id) top)))
-            (undo/reg-checkpoint :operation :undo/duplicate :selected-object-ids (set (map :item-id top)))))
+            (undo/reg-checkpoint :operation :undo/duplicate :selected-object-ids (set (map :item-id top)))
+            (viewport/scroll-selected-objects-into-view vk)))
       db)))
 
 (flow/reg-event ::duplicate-selected-objects duplicate-selected-objects)
