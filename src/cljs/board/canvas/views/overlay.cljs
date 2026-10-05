@@ -12,6 +12,7 @@
             [board.canvas.views.touch :as touch]
             [board.history.state]
             [board.group.object.state]
+            [board.freehand.state.eraser :as eraser]
             [board.guides.views :as guides-views]
             [board.hover.views :as hover-views]
             [board.placeholder.state]
@@ -151,7 +152,8 @@
        ^{:key "measurement-guides"} [guides-views/measurement-guides vk])
      ;; Stands in for the debug overlay (Iah → Hah → Eah).
      ^{:key "debug"} [:g [:g]]
-     ^{:key "present"} [present-views/highlight]]))
+     ^{:key "present"} [present-views/highlight]
+     ^{:key "eraser"} [eraser/eraser-circle vk]]))
 
 (defn- svg-layers
   "Original: ceh."

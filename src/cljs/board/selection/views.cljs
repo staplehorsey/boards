@@ -3,7 +3,7 @@
   an outline around several, and the drag-selection rect. Original:
   board.selection.views (vLg, uLg, BMg, zMg, AMg; main.js:308437-308950) and
   EOf/OOf (main.js:238560-238600)."
-  (:require [board.canvas.pointer.handle]
+  (:require [board.canvas.pointer.handle :as handle]
             [board.canvas.pointer.views]
             [board.connector.model :as connector]
             [board.connector.state :as connector-state]
@@ -104,32 +104,27 @@
 
 (defn- label-drag!
   "A press on a selected connector's label: dragging moves the label along
-  the line; a click edits it. Original: zLg's mouse handlers with cIh."
+  the line; a click edits it. The pointer runner owns the drag, so Escape
+  cancels it. Original: zLg's mouse handlers with cIh."
   [vk object ^js e]
   (when (zero? (.-button e))
     (.stopPropagation e)
     (let [id (:item-id object)
           db @flow/app-db
-          start (flow/sub db :board.viewport.state/window->board-pos vk {:x (.-pageX e) :y (.-pageY e)})
+          page-pos (fn [^js e] (flow/sub @flow/app-db :board.viewport.state/window->board-pos vk
+                                         {:x (.-pageX e) :y (.-pageY e)}))
+          start (page-pos e)
           anchor (get-in object [:data :text-anchor])
-          offset {:x (- (:x anchor) (:x start)) :y (- (:y anchor) (:y start))}
-          listeners (atom nil)
-          handle-id (random-uuid)]
-      (reset! listeners
-              {"mousemove" (fn [^js e]
-                             (let [pos (flow/sub @flow/app-db :board.viewport.state/window->board-pos vk
-                                                 {:x (.-pageX e) :y (.-pageY e)})]
-                               (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
-                                                   [connector-state/move-text-update vk id start offset pos] :quiet)))
-               "mouseup" (fn [^js e]
-                           (doseq [[t h] @listeners] (.removeEventListener js/window t h))
-                           (let [moved? (:board.connector.state/moving-text? @flow/app-db)]
-                             (flow/dispatch-sync :board.canvas.pointer.handle/finish vk handle-id
-                                                 [connector-state/move-text-finish id] nil)
-                             (flow/dispatch :board.canvas.pointer.views/stop-auto-pan vk)
-                             (when (and (not moved?) (zero? (.-button e)))
-                               (flow/dispatch :board.input.state/set-input-object-id id vk :force? true))))})
-      (doseq [[t h] @listeners] (.addEventListener js/window t h)))))
+          offset {:x (- (:x anchor) (:x start)) :y (- (:y anchor) (:y start))}]
+      (handle/start! vk e
+                     {:start [(fn [db] db)]
+                      :move (fn [^js e] [connector-state/move-text-update vk id start offset (page-pos e)])
+                      :finish [connector-state/move-text-finish id]
+                      :cancel [(fn [db] (dissoc db :board.connector.state/moving-text?))]
+                      :before-finish #(:board.connector.state/moving-text? @flow/app-db)
+                      :after-finish (fn [moved?]
+                                      (when-not moved?
+                                        (flow/dispatch :board.input.state/set-input-object-id id vk :force? true)))}))))
 
 (defn- label-handle
   "The outline of a selected connector's label, which drags it; none on a

@@ -195,7 +195,7 @@
         ^{:key "ii"} [image-input-el]
         ^{:key "uf"} [upload-form vk :file]
         ^{:key "ui"} [upload-form vk :image]])
-     (when (api/server-mode?) ^{:key "mp"} [mp-views/broadcaster vk])
+     ^{:key "mp"} [mp-views/broadcaster vk]
      ;; Jbh is the broadcaster above. TODO(port): blocked: yff (zoom, in the
      ;; action bar here), gch, X_h (comments), vRh, F2h (voting), j6h (tour) and
      ;; Q0h belong to features that are not ported.

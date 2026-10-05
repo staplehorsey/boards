@@ -6,7 +6,7 @@
   KBd, LBd, MGg, SGg, EBd) and board.connector.views.elbow (hoh, Mki, Qki).
   While the run moves, the connector is only drawn moved, from a copy in the
   render objects (RI); it is saved when the run is let go (UGg)."
-  (:require [board.canvas.pointer.handle]
+  (:require [board.canvas.pointer.handle :as handle]
             [board.canvas.pointer.views]
             [board.connector.model :as model]
             [board.connector.model.elbow :as elbow]
@@ -207,25 +207,22 @@
       ;; (HDh).
       (cond-> db (and moved? connector) (transient/upsert connector)))))
 
+(defn edge-drag-cancel
+  "Escape: the connector is drawn as saved again. Original: the cancel of hoh."
+  [db _vk id]
+  (let [connector (items/get-item db id)]
+    (cond-> (-> (dissoc db ::moving) (tool/unselect-sec-tool))
+      connector (transient/upsert connector))))
+
 (defn start-drag!
-  "A press on an edge handle. Original: hoh."
+  "A press on an edge handle. The pointer runner owns the drag, so Escape
+  cancels it. Original: hoh."
   [vk id index ^js e]
   (when (zero? (.-button e))
     (.stopPropagation e)
     (.preventDefault e)
-    (let [handle-id (random-uuid)
-          listeners (atom nil)
-          page (fn [^js e] {:x (.-pageX e) :y (.-pageY e)})]
-      (swap! flow/app-db assoc ::moving {:start (page e) :moved? false})
-      (reset! listeners
-              {"mousemove" (fn [^js e]
-                             (flow/dispatch-sync :board.canvas.pointer.handle/run-action vk handle-id
-                                                 [edge-drag-update vk id index (page e)] :quiet))
-               "mouseup" (fn [^js e]
-                           (when (zero? (.-button e))
-                             (doseq [[t h] @listeners] (.removeEventListener js/window t h))
-                             (flow/dispatch-sync :board.canvas.pointer.handle/finish vk handle-id
-                                                 [edge-drag-finish vk id] nil)
-                             ;; The handle machine ends its auto-pan on release (yVc).
-                             (flow/dispatch :board.canvas.pointer.views/stop-auto-pan vk)))})
-      (doseq [[t h] @listeners] (.addEventListener js/window t h)))))
+    (let [page (fn [^js e] {:x (.-pageX e) :y (.-pageY e)})]
+      (handle/start! vk e {:start [(fn [db start] (assoc db ::moving {:start start :moved? false})) (page e)]
+                           :move (fn [^js e] [edge-drag-update vk id index (page e)])
+                           :finish [edge-drag-finish vk id]
+                           :cancel [edge-drag-cancel vk id]}))))

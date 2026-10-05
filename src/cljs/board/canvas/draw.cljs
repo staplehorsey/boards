@@ -213,13 +213,55 @@
         (.restore ctx)
         defs))))
 
+;; A native emoji, drawn with the system's emoji font on a canvas and trimmed to
+;; its pixels, centered in a square. Original: PFg (as a blob URL).
+(def ^:private emoji-canvas
+  (memoize
+   (fn [emoji]
+     (try
+       (let [size 512
+             c (js/document.createElement "canvas")
+             _ (set! (.-width c) size)
+             _ (set! (.-height c) size)
+             ^js g (.getContext c "2d")]
+         (set! (.-font g) "256px 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji'")
+         (set! (.-textBaseline g) "middle")
+         (set! (.-textAlign g) "center")
+         (.fillText g emoji 256 256)
+         (let [data (.-data (.getImageData g 0 0 size size))
+               [x0 y0 x1 y1] (loop [i 3 x0 size y0 size x1 0 y1 0]
+                               (if (< i (.-length data))
+                                 (if (pos? (aget data i))
+                                   (let [p (quot i 4) x (rem p size) y (quot p size)]
+                                     (recur (+ i 4) (min x0 x) (min y0 y) (max x1 x) (max y1 y)))
+                                   (recur (+ i 4) x0 y0 x1 y1))
+                                 [x0 y0 x1 y1]))
+               w (inc (- x1 x0)) h (inc (- y1 y0))]
+           (when (and (pos? w) (pos? h))
+             (let [n (max w h)
+                   t (js/document.createElement "canvas")
+                   _ (set! (.-width t) n)
+                   _ (set! (.-height t) n)]
+               (.drawImage (.getContext t "2d") c x0 y0 w h (/ (- n w) 2) (/ (- n h) 2) w h)
+               t))))
+       (catch :default _ nil)))))
+
+(defn- emoji-tag
+  "An emoji: a native one as an image of the system's emoji font. (A custom
+  emoji, an id from the workspace, is not available locally.) Original: yPf."
+  [defs ^js ctx _tag {:keys [emoji-id x y width height]} _children]
+  (when (and (string? emoji-id) (not (.startsWith emoji-id "emoji-id-")))
+    (when-let [c (emoji-canvas emoji-id)]
+      (.drawImage ctx c (draw/num x) (draw/num y) (draw/num width) (draw/num height))))
+  defs)
+
 (defn default-tag-fns [object {:keys [draw-editor-canvas-content?]} on-load]
   (let [fns (if draw-editor-canvas-content? editor-tag-fns static-tag-fns)]
     (if (supports-rtf? object)
       ;; TODO(port): blocked: :ref-icon (RPf) belongs to references, which the text
-      ;; renderer does not make yet, and :emoji (yPf) needs the emoji data module
-      ;; (common.reactions.state.emoji loads none).
+      ;; renderer does not make yet.
       (assoc fns
+             :emoji emoji-tag
              :g.content (content-tag draw-editor-canvas-content?)
              :avatar (avatar-tag on-load))
       fns)))
