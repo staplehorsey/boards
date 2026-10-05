@@ -2,7 +2,8 @@
   "Comment badges on the board. Original: Z_h (main.js:342622) with the badge
   shadow filters (y_h, O_h, pQf).
   TODO(port): the badges and clusters themselves (Y_h, S_h) and comments."
-  (:require [board.viewport.state :as viewport]
+  (:require [board.present.api]
+            [board.viewport.state :as viewport]
             [uni.core :refer [css cx]]
             [uni.flow :refer [<sub]]))
 
@@ -35,8 +36,7 @@
 (defn comments-overlay
   "Original: Z_h."
   [vk]
-  ;; TODO(port): hidden while presenting (:board.present.api/presenting?).
-  (do vk
+  (when-not (<sub :board.present.api/presenting? vk)
     (let [zoom (<sub ::viewport/zoom vk)
           z #(* % zoom)]
       [:g {:class (cx (css :pointer-events :all) (css :user-select :none)) :data-wc "comments-overlay"}

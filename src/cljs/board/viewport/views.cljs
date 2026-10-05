@@ -172,12 +172,14 @@
      ^{:key "ab"} [actionbar/actionbar vk]
      (when (<sub :board.contextbar.api/show-contextbar? vk)
        ^{:key "cb"} [contextbar/contextbar vk])
+     ;; The image input and upload forms belong to the toolbar's tools.
      (when (<sub ::toolbar-api/show-toolbar? vk)
-       ^{:key "tb"} [toolbar/toolbar vk])
+       [:<>
+        ^{:key "tb"} [toolbar/toolbar vk]
+        ^{:key "ii"} [image-input-el]
+        ^{:key "uf"} [upload-form vk :file]
+        ^{:key "ui"} [upload-form vk :image]])
      (when (api/server-mode?) ^{:key "mp"} [mp-views/broadcaster vk])
-     ^{:key "ii"} [image-input-el]
-     ^{:key "uf"} [upload-form vk :file]
-     ^{:key "ui"} [upload-form vk :image]
      ;; TODO(port): yff (zoom), Jbh, gch, X_h,
      ;; vRh, F2h, j6h (tour), Q0h.
      (when (<sub :board.present.api/presenting? vk)
