@@ -51,6 +51,30 @@
   [items o]
   (:item-id (first (filter group? (ancestors-of items o)))))
 
+(defn- children-clip-rect
+  "The rect an object clips its children to. Original:
+  board.group.model/children-clip-rect (RMf): a frame's clip rect."
+  [o]
+  (when (= :frame (get-in o [:data :object-type])) (frame/clip-rect o)))
+
+(defn- intersection [a b]
+  (let [x (max (:x a) (:x b)) y (max (:y a) (:y b))]
+    {:x x :y y
+     :width (max 0 (- (min (+ (:x a) (:width a)) (+ (:x b) (:width b))) x))
+     :height (max 0 (- (min (+ (:y a) (:height a)) (+ (:y b) (:height b))) y))}))
+
+(defn object-clip-rect
+  "The part of the board where `o` shows: what its ancestors clip it to (nil
+  when nothing does). Original: object-clip-rect (pEc)."
+  [items o]
+  (when-not (exempt-from-parent-clip? o)
+    (loop [o o seen #{} acc nil]
+      (let [p (get items (parent-id o))]
+        (if (and p (not (seen (:item-id p))))
+          (let [c (children-clip-rect p)]
+            (recur p (conj seen (:item-id p)) (cond (and c acc) (intersection acc c) c c :else acc)))
+          acc)))))
+
 (defn absolute-order
   "An object's order within the whole board: its ancestors' orders first, so
   children sit just above their parents. Original: I7b."
@@ -123,8 +147,10 @@
         candidates (for [o (vals items)
                          :let [pr (get-in o [:data :rect])]
                          :when (and (not= own (:item-id o)) (not (:deleted o)) (auto-group? o) pr r
-                                    ;; Only objects it touches (the spatial index's query).
+                                    ;; Only objects it touches (the spatial index's query),
+                                    ;; where they show.
                                     (overlapping? pr r)
+                                    (if-let [c (object-clip-rect items o)] (overlapping? r c) true)
                                     ;; Not one of its own descendants.
                                     (not-any? #(= own (:item-id %)) (ancestors-of items o))
                                     (= group-id (nearest-group-id items o))

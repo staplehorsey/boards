@@ -29,16 +29,20 @@
 (defn objects-at
   "The objects of board `file-id` under board point `pos`, topmost first.
   (The hover subscription leaves out moving objects.)
+  Parts clipped away by a frame aren't hit (e2c).
   TODO(port): the original hit-tests sprites (spriteAtPoint) and per-type
-  hitboxes, skips hidden children, and grows small objects by a
-  zoom-dependent margin."
+  outlines (ADc), skips collapsed children (wEc), and grows small objects
+  by a zoom-dependent margin."
   [db file-id pos]
   (let [objects (get-in db [::transient/objects file-id])
         items (get-in db [:items file-id :woc :items])
         ;; Objects without an order yet (being added) are on top.
         key #(or (some-> (group/absolute-order items (or (get items (:item-id %)) %)) vec) [2147483647])]
     (->> (vals objects)
-         (filter #(hit? % pos))
+         (filter #(and (hit? % pos)
+                       (if-let [c (group/object-clip-rect items (or (get items (:item-id %)) %))]
+                         (rect/contains-point? c pos)
+                         true)))
          (sort-by key (comp - vindex/compare-keys)))))
 
 (defn top-object-at

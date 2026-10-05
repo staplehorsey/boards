@@ -7,6 +7,7 @@
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
             [board.group.object.state :as group-object]
+            [board.group.state :as group]
             [board.viewport-data.state :as data]
             [geom.rect :as rect]
             [items.state]
@@ -172,7 +173,8 @@
   when it touches one of the group's children, and then not those children;
   not the children of a selected frame, group, mind map or stack; nothing
   locked. Original: HOf's chain BK, f0c, h0c, i0c, j0c, l0c, e0c.
-  TODO(port): touching by outline rather than rect (BK), clip rects (g0c)."
+  TODO(port): touching by outline rather than rect (BK), and the lasso's
+  path (g0c with :path)."
   [db {:keys [file-id] :as vk} r]
   (let [items (get-in db [:items file-id :woc :items])
         objects (get-in db [::transient/objects file-id])
@@ -182,7 +184,11 @@
         touched (for [[_ o] objects
                       :let [or (get-in o [:data :rect])]
                       :when (and (= :object (:item-type o)) (not (:deleted o)) (rect/rect? or)
-                                 (rect/intersects? or r))]
+                                 (rect/intersects? or r)
+                                 ;; Only where it shows (g0c).
+                                 (if-let [c (group/object-clip-rect items o)]
+                                   (rect/intersects? c r)
+                                   true))]
                   o)
         g (group-object/active-group-id db vk)
         touched (if g (filter #(some #{g} (group-object/group-ids items %)) touched) touched)
