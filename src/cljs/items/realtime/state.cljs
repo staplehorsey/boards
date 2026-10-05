@@ -15,6 +15,7 @@
   (:require [app.api :as api]
             [app.snackbar.state]
             [app.transit]
+            [board.multiplayer.moves]
             [board.multiplayer.state :as mp]
             [board.object.state.upd :as upd]
             [board.state.sync :as board-sync]
@@ -294,10 +295,13 @@
       "resync" (sync-since!)
       "account" (flow/dispatch (keyword "account.state.events" "account-event") (aget msg "event")
                                (some-> (aget msg "workspace-id") uuid))
-      "presence" (flow/dispatch ::mp/set-presence (uuid (aget msg "board-id")) (aget msg "connection")
-                                (uuid (aget msg "user-id"))
-                                (js->clj (aget msg "state") :keywordize-keys true))
-      "left" (flow/dispatch ::mp/remove-connection (aget msg "connection"))
+      "presence" (do (flow/dispatch ::mp/set-presence (uuid (aget msg "board-id")) (aget msg "connection")
+                                    (uuid (aget msg "user-id"))
+                                    (js->clj (aget msg "state") :keywordize-keys true))
+                     ;; Their moves, if any, move the objects here too.
+                     (flow/dispatch :board.multiplayer.moves/sync))
+      "left" (do (flow/dispatch ::mp/remove-connection (aget msg "connection"))
+                 (flow/dispatch :board.multiplayer.moves/sync))
       "written" (do (written! (aget msg "stag"))
                     (when-let [limits (aget msg "limits")]
                       (flow/dispatch :workspace.state.get/set-limits (:workspace-id @state) (api/<-json-value limits))))
@@ -346,6 +350,7 @@
               (swap! state assoc :socket nil :connection nil)
               (requeue-inflight!)
               (flow/dispatch ::mp/clear-presence)
+              (flow/dispatch :board.multiplayer.moves/sync)
               (reconnect-later!))))))
 
 (defn drop-connection!
