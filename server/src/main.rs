@@ -4,12 +4,15 @@ mod api;
 mod auth;
 mod billing;
 mod config;
+mod domains;
 mod error;
 mod hub;
 mod items;
+mod mcp;
 mod oidc;
 mod state;
 mod teams;
+mod transit;
 mod workspaces;
 mod ws;
 
@@ -29,6 +32,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/events.sub", get(ws::subscribe))
         .route("/api/{action}", post(api::call))
         .route("/stripe/webhook", post(billing::webhook))
+        .route("/internal/tls-allowed", get(domains::tls_allowed))
+        .route("/app-config", get(domains::app_config))
+        .route("/mcp", post(mcp::handle))
         .route("/auth/login", get(oidc::login))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))

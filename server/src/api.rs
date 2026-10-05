@@ -12,7 +12,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::items::{self, ItemWrite};
 use crate::state::AppState;
 use crate::workspaces::{self as ws, Role};
-use crate::{billing, teams};
+use crate::{billing, domains, teams};
 
 #[derive(Deserialize, Default)]
 pub struct Call {
@@ -179,8 +179,15 @@ pub async fn call(
             json!({ "url": billing::portal(&st, w).await? })
         }
 
-        // ---- teams
+        a @ ("account.create-api-token" | "account.list-api-tokens" | "account.revoke-api-token") => {
+            crate::mcp::token_call(&st, &user, a, &p).await?
+        }
+
+        // ---- teams and domains
         a if a.starts_with("team.") => teams::call(&st, &user, a, &p).await?,
+        a @ ("workspace.create-domain" | "workspace.get-domain-info" | "workspace.verify-domain"
+            | "workspace.update-domain" | "workspace.delete-domain" | "workspace.list-domain-joinable"
+            | "workspace.join-by-domain") => domains::call(&st, &user, a, &p).await?,
 
         // ---- items
         "items.get-last-stag" => {
