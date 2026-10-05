@@ -15,7 +15,8 @@
   copies that would land out of view (g6f), the duplication step of a
   repeated duplicate (duplication-prev-bounds), connectors copied with only
   one end copied."
-  (:require [app.transit :as transit]
+  (:require [app.snackbar.state :as snackbar]
+            [app.transit :as transit]
             [clojure.string]
             [editor.core.model.nodes :as nodes]
             [editor.core.model.ser.mrkdwn :as mrkdwn]
@@ -287,14 +288,15 @@
 
 (defn copy-link-to-object
   "Writes the link to the single selected object's board to the clipboard.
-  Original: Amf (the labeled url ignores the object id it is given).
-  TODO(port): the \"Link copied to clipboard\" snackbar."
+  Original: Amf (the labeled url ignores the object id it is given)."
   [db vk]
-  (when-let [o (flow/sub db :board.selection.state/single-selected-object vk)]
-    (when-let [route (items.url/labeled-route (items.state/get-item db (:parent-id o))
-                                              {:workspace-key (flow/sub db :workspace.state.get/active-workspace-key)})]
-      (some-> js/navigator .-clipboard (.writeText (str js/location.origin (red.router/path route))))))
-  db)
+  (if-let [o (flow/sub db :board.selection.state/single-selected-object vk)]
+    (do (when-let [route (items.url/labeled-route (items.state/get-item db (:parent-id o))
+                                                  {:workspace-key (flow/sub db :workspace.state.get/active-workspace-key)})]
+          (some-> js/navigator .-clipboard (.writeText (str js/location.origin (red.router/path route)))))
+        (snackbar/show-snackbar db {:title "Link copied to clipboard" :icon :check-square-outline-20
+                                    :icon-color "oklch(73% 0.108778 184)"}))
+    db))
 
 (flow/reg-event ::copy-link-to-object copy-link-to-object)
 
