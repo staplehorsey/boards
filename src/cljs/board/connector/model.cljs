@@ -126,16 +126,6 @@
            [0 []]
            (partition 2 1 base))))
 
-(defn- midpoint
-  "The point halfway along `base`."
-  [base]
-  (let [total (reduce + (map (fn [[a b]] (seg-length a b)) (partition 2 1 base)))]
-    (loop [[[a b] & more] (partition 2 1 base) left (/ total 2)]
-      (let [l (seg-length a b)]
-        (if (or (<= left l) (empty? more))
-          (move-by a (dir a b) left)
-          (recur more (- left l)))))))
-
 (defn- unit [a b]
   (let [dx (- (:x b) (:x a)) dy (- (:y b) (:y a)) l (js/Math.hypot dx dy)]
     (if (zero? l) {:x 0 :y 0} {:x (/ dx l) :y (/ dy l)})))
@@ -534,7 +524,7 @@
         col (token/token->csscol :bg color theme :light)
         pts (fn [ps] (paper/path (map (fn [{:keys [x y]}] [x y]) ps) false))
         cont (->paper trimmed base)
-        anchored (assoc-in connector [:data :text-anchor] (midpoint trimmed))
+        anchored (assoc-in connector [:data :text-anchor] (text-anchor connector (paper->up cont)))
         lab (label anchored (paper->up cont) theme)
         line-d (if lab
                  (.toSVGPathData ^js (.trim ^js (.trim ^js (:path lab) (end-trim from-endpoint)) (- (end-trim to-endpoint))))
@@ -557,6 +547,16 @@
   (if (= :straight (get-in connector [:data :connector-type]))
     (route-straight connector from-object to-object theme)
     (route-elbow connector from-object to-object theme)))
+
+(defn path-length
+  "The length of stored path `p`."
+  [p]
+  (.-length ^js (paper->up p)))
+
+(defn point-at
+  "The point `offset` along stored path `p`."
+  [p offset]
+  (->pt (.getPointAt ^js (paper->up p) offset)))
 
 (defn nearest-offset
   "The offset along stored path `p` nearest `pos`. Original: dLg."

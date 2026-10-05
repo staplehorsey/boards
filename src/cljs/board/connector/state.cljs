@@ -5,6 +5,7 @@
             [board.object.model.default-style :as style-model]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
+            [board.undo.state :as undo]
             [board.tool.state :as tool]
             [items.state :as items]
             [reagent.ratom]
@@ -70,3 +71,38 @@
                     (model/reroute #(items/get-item db %) (flow/sub db :theme.state/theme (:parent-id o))))))))
 
 (flow/reg-event ::remove-connector-segment remove-connector-segment)
+
+(defn move-text-update
+  "Moves connector `id`'s label to where the pointer (`pos`, keeping the
+  grab `offset` from the label) is nearest along the line, once it went
+  10px (at the zoom) from `start`: kept as a length from the nearer end, or
+  a share of the length in the middle. Original: RHh."
+  [db vk id start offset pos]
+  (let [zoom (flow/sub db :board.viewport.state/zoom vk)
+        moving? (::moving-text? db)]
+    (if-not (or moving? (<= (* 10 zoom) (js/Math.abs (- (:x pos) (:x start))))
+                (<= (* 10 zoom) (js/Math.abs (- (:y pos) (:y start)))))
+      db
+      (let [o (items/get-item db id)
+            cont (get-in o [:data :cont-path])
+            len (model/path-length cont)
+            at (model/nearest-offset cont {:x (+ (:x pos) (:x offset)) :y (+ (:y pos) (:y offset))})
+            share (if (pos? len) (/ at len) 0.5)
+            anchor (cond (or (= share 0) (= share 1)) {:rel share}
+                         (<= share 0.3) {:abs at}
+                         (<= 0.7 share) {:abs (- at len)}
+                         :else {:rel share})]
+        (-> (assoc db ::moving-text? true)
+            (upd/update-object (-> (assoc-in o [:data :text-anchor] anchor)
+                                   (model/reroute #(items/get-item db %) (flow/sub db :theme.state/theme (:parent-id o))))))))))
+
+(flow/reg-event ::move-text-update move-text-update)
+
+(defn move-text-finish
+  "Original: UHh."
+  [db _id]
+  (let [moved? (::moving-text? db)]
+    (cond-> (dissoc db ::moving-text?)
+      moved? (undo/reg-checkpoint :operation :undo/move-label))))
+
+(flow/reg-event ::move-text-finish move-text-finish)
