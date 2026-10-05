@@ -1,0 +1,57 @@
+(ns search.state.combined-menu
+  "The global search popup and its search over the local library. Original:
+  search.state.combined-menu (open-global-search, set-search-text).
+
+  The original asks the server's index; locally it fails (\"Search failed.
+  Please try again.\"). Here the boards, folders and the text of objects are
+  searched in the library itself.
+
+      {::root {:open? bool :text string}}"
+  (:require [board.text.layout :as layout]
+            [clojure.string :as str]
+            [items.model :as model]
+            [items.state :as items]
+            [uni.flow :as flow]))
+
+(flow/reg-sub ::root ::root)
+(flow/reg-sub ::open? :open? [::root])
+(flow/reg-sub ::search-text #(or (:text %) "") [::root])
+
+(defn open-global-search [db] (assoc-in db [::root :open?] true))
+(defn close [db] (assoc-in db [::root :open?] false))
+(defn reset [db] (dissoc db ::root))
+(defn set-search-text [db text] (assoc-in db [::root :text] text))
+
+(flow/reg-event ::open-global-search open-global-search)
+(flow/reg-event ::close close)
+(flow/reg-event ::reset reset)
+(flow/reg-event ::set-search-text set-search-text)
+
+(defn- listed? [item] (and (not (items/deleted? item)) (not (items/removed? item))))
+
+(defn object-text
+  "The words typed into an object."
+  [object]
+  (->> (vals (get-in object [:data :content]))
+       (map layout/block-text)
+       (str/join " ")))
+
+(defn- includes? [s q] (and (string? s) (str/includes? (str/lower-case s) q)))
+
+(defn search
+  "Boards, folders and objects matching `text`: {:items [item] :objects
+  [{:object :board :text}]}, by the words they contain."
+  [db text]
+  (let [q (str/lower-case (str/trim (or text "")))]
+    (if (str/blank? q)
+      {:items [] :objects []}
+      (let [all (filter listed? (items/all-items db))]
+        {:items (vec (take 20 (filter #(and (#{:file :folder} (:item-type %)) (includes? (model/item-label %) q)) all)))
+         :objects (vec (take 20 (for [o all
+                                      :when (= :object (:item-type o))
+                                      :let [t (object-text o)
+                                            board (items/get-item db (:parent-id o))]
+                                      :when (and board (listed? board) (includes? t q))]
+                                  {:object o :board board :text t})))}))))
+
+(flow/reg-sub ::results (fn [db text] (search db text)))

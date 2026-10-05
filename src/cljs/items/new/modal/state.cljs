@@ -55,6 +55,7 @@
 ;; Options
 
 (defn- no-op [db & _] db)
+; TODO(server): "From template..." opens the template browser (template.browser.state), which needs the template service (lane G).
 ;; Docs have no editor yet (file.model :page), tabbed folders aren't ported,
 ;; and the template screen needs the template service: those options do nothing.
 (flow/reg-event ::new-doc no-op)

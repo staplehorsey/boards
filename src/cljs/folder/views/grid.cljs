@@ -16,6 +16,7 @@
             [common.link :refer [link]]
             [common.masked-text :refer [masked-text]]
             [color-mode.state]
+            [board.share.out :as board-out]
             [command.registry :as registry]
             [common.resize :as resize]
             [common.shortcut]
@@ -587,6 +588,23 @@
                                  :padding-right "16px" :padding-bottom "13px" :padding-left "8px"))}
     text]])
 
+(defn- board-thumbnail
+  "A board's objects as an image. Original: Tbi/Sbi."
+  [item]
+  (let [id (:item-id item)
+        _ (<sub :items.state/parent-children id)
+        _ (<sub :color-mode.state/effective-color-mode)
+        _ (board-out/refresh-thumbnail! id)]
+    (when-let [url (:url (get @board-out/thumbnails id))]
+      [:div {:class (css :background-size :cover "us-276da2af")
+             :style {:background-image (str "url(" url ")") :padding-bottom "52.3333%"}}])))
+
+(defn- item-thumbnail
+  "The preview of an item in its card. Original: item-thumbnail*."
+  [item]
+  (when (and (= :file (:item-type item)) (= :board (get-in item [:data :file-type])))
+    [board-thumbnail item]))
+
 (defn- card-thumbnail
   "Original: vHh."
   [child]
@@ -621,10 +639,7 @@
              [card-label {:text (let [label (model/item-label item)] (if (str/blank? label) "untitled" label))
                           :icon [meta/item-icon item]
                           :class (cx (if (str/blank? (model/item-label item)) "us-41de6933" "us-68b53c54") label-class)}]
-             ;; TODO(port): the board thumbnail (Tbi/Sbi): FRf draws the objects' :gfx (board.canvas.draw/draw-object)
-             ;; onto a canvas sized to the content plus 8, max 512*512 px, shown as a
-             ;; background-size:cover image (padding-bottom 52.3333%); not ported yet.
-             [card-thumbnail nil]]]
+             [card-thumbnail [item-thumbnail item]]]]
            after)]))
 
 (defn- grid-card
