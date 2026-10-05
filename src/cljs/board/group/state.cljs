@@ -7,6 +7,7 @@
   ADc, not rects), clip rects (pEc), occluding objects (kEc), and the
   per-type rules for links, mind maps, notes, tasks and connectors."
   (:require [board.frame.model :as frame]
+            [clojure.set]
             [uni.core.vindex :as vindex]))
 
 (defmulti auto-group?
@@ -112,11 +113,10 @@
         (overlapping? g d))
       :else (or (contained? g d) child-in-parent?))))
 
-(defn calc-parent-id
-  "The parent `object` belongs in among `items` (the board's objects):
-  the topmost object around it that takes children and takes it, else its
-  nearest group. Original: fHc / qEc."
-  [items object & {:as ctx}]
+(defn- containing-parent-id
+  "The topmost object around `object` that takes children and takes it,
+  else its nearest group. Original: rEc."
+  [items object ctx]
   (let [r (get-in object [:data :rect])
         group-id (nearest-group-id items object)
         own (:item-id object)
@@ -131,10 +131,39 @@
     (or (:item-id (first (sort-by #(absolute-order items %) (comp - vindex/compare-keys) candidates)))
         group-id)))
 
+(defn- common-parent-id
+  "The innermost object both `a` and `b` are, or lie, in. Original: X0d."
+  [items a b]
+  (let [chain #(into #{(:item-id %)} (map :item-id) (ancestors-of items %))
+        common (keep items (clojure.set/intersection (chain a) (chain b)))]
+    (:item-id (last (sort-by #(absolute-order items %) vindex/compare-keys common)))))
+
+(defn- connector-parent-id
+  "A connector belongs where both its ends are; one tied to a single object
+  (or none, or the same at both ends) is placed like any object, or keeps
+  its parent. Original: calc-parent-id :connector (main.js:456058).
+  TODO(port): with one end tied, the active group (tM) comes first."
+  [items o ctx]
+  (let [from (get items (get-in o [:data :from-id]))
+        to (get items (get-in o [:data :to-id]))]
+    (cond
+      (and (nil? from) (nil? to)) (parent-id o)
+      (and from (= (:item-id from) (:item-id to))) (parent-id o)
+      :else (or (when (and from to) (common-parent-id items from to))
+                (containing-parent-id items (update o :data dissoc :parent-object-id) ctx)))))
+
+(defn calc-parent-id
+  "The parent `object` belongs in among `items` (the board's objects).
+  `ctx` as for eligible-parent?. Original: calc-parent-id (fHc)."
+  [items object & {:as ctx}]
+  (if (connector? object)
+    (connector-parent-id items object ctx)
+    (containing-parent-id items object ctx)))
+
 (defn- keeps-parent?
   "Objects whose parent is part of their structure."
   [o]
-  (contains? #{:mindmap :connector :group} (get-in o [:data :object-type])))
+  (contains? #{:mindmap :group} (get-in o [:data :object-type])))
 
 (defn reparented
   "The objects of `ids` whose parent changes, with their new parents. With
@@ -144,9 +173,17 @@
   TODO(port): the original's update-object (TJ) parent syncing, which
   :adopt-only? stands in for."
   [items ids & {:keys [adopt-only?] :as ctx}]
-  (for [id ids
-        :let [o (get items id)]
-        :when (and o (not (:deleted o)) (not (keeps-parent? o)))
-        :let [p (apply calc-parent-id items o (mapcat identity (dissoc ctx :adopt-only?)))]
-        :when (and (not= p (parent-id o)) (or p (not adopt-only?)))]
-    (if p (assoc-in o [:data :parent-object-id] p) (update o :data dissoc :parent-object-id))))
+  (let [args (mapcat identity (dissoc ctx :adopt-only?))]
+    (second
+     (reduce (fn [[items out :as acc] id]
+               (let [o (get items id)
+                     p (when (and o (not (:deleted o)) (not (keeps-parent? o)))
+                         (apply calc-parent-id items o args))]
+                 (if (and o (not (:deleted o)) (not (keeps-parent? o))
+                          (not= p (parent-id o)) (or p (not adopt-only?)))
+                   (let [o (if p (assoc-in o [:data :parent-object-id] p) (update o :data dissoc :parent-object-id))]
+                     [(assoc items id o) (conj out o)])
+                   acc)))
+             [items []]
+             ;; Connectors last, once their ends have their parents.
+             (sort-by #(connector? (get items %)) ids)))))
