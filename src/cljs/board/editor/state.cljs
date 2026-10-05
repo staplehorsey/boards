@@ -17,6 +17,7 @@
             [board.placeholder.state :as placeholder]
             [editor.core.views.input :as input]
             [editor.link.plugin.insert-link.state :as insert-link]
+            [editor.spelling.state :as spelling]
             [items.state :as items]
             [uni.flow :as flow]))
 
@@ -73,7 +74,8 @@
 (defn initialize
   "Original: initialize."
   [db {:keys [item-id viewport-key]}]
-  (assoc db ::root {:object-id item-id :viewport-key viewport-key :text-before nil}))
+  (-> (assoc db ::root {:object-id item-id :viewport-key viewport-key :text-before nil})
+      (spelling/open item-id)))
 
 (flow/reg-event ::initialize initialize)
 
@@ -99,7 +101,7 @@
   undo checkpoint. Original: teardown."
   [db {:keys [item-id viewport-key]}]
   (let [object (get-in db [:items (:file-id viewport-key) :woc :items item-id])
-        db (-> (dissoc db ::root) (input/clear-history item-id) (insert-link/teardown item-id))]
+        db (-> (dissoc db ::root) (input/clear-history item-id) (insert-link/teardown item-id) (spelling/teardown item-id))]
     (cond
       (or (nil? object) (:deleted object)) db
       (and (delete-when-empty? object) (empty-text? object)) (del/delete-object db object)

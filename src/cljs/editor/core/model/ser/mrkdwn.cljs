@@ -51,4 +51,25 @@
   [text]
   (for [line (clojure.string/split (clojure.string/replace text #"\r\n?" "\n") #"\n" -1)
         :let [{:keys [text] :as b} (block-of line)]]
-    (-> b (dissoc :text) (assoc :leaves (inline-leaves text [])))))
+    (-> b (dissoc :text) (assoc :quote-level 0 :callout-level 0 :leaves (inline-leaves text [])))))
+
+(def ^:private markdown-hint #"(?m)[#*_`>|~\[]|^- |^ {0,3}-{3}|^\d+\. ")
+
+(def ^:private strong-markdown
+  "Any one of these means the text is markdown. Original: UVb."
+  [#"(?m)^#{1,3} " #"(?m)^```" #"(?m)^- \[[xX ]\] " #"(?m)^ {0,3}(?:[-*_]\s*){3,}$"
+   #"!\[[^\]]*\]\([^)]+\)" #"\[.+?\]\(https?://.+?\)" #"(?m)^\|(\s*:?-+:?\s*\|)+\s*$"])
+
+(def ^:private weak-markdown
+  "Two of these mean it. Original: VVb."
+  [#"\*\*.+?\*\*" #"__.+?__" #"(?:^|[^*])\*[^*\s].+?\*(?!\*)" #"(?:^|[^_])_[^_\s].+?_(?!_)"
+   #"(?m)^[*-] \S" #"(?m)^> " #"(?m)^\d+\. "])
+
+(defn markdown-text?
+  "Whether the plain text of a paste reads as markdown (so it is pasted as
+  such, not its HTML). Original: XVb."
+  [text]
+  (boolean
+    (and (re-find markdown-hint text)
+         (or (some #(re-find % text) strong-markdown)
+             (<= 2 (count (take 2 (filter #(re-find % text) weak-markdown))))))))
