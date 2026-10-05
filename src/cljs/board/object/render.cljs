@@ -3,11 +3,12 @@
   Original: the render-object multimethod ($W.eL) and its per-type renderers
   (sticky n2d, shape tUe, text …; main.js:461469, 469112, 469571), which lay
   text out with the original's text engine (zO/hicmap). This reproduces their
-  output for plain paragraphs.
-  TODO(port): mixed marks, lists, links, mentions, text autosize for
-  stickies, the other shape types, and every other object type."
+  output for paragraphs and lists of marked text.
+  TODO(port): links, mentions, the other shape types, and every other
+  object type."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
+            [editor.core.model.nodes :as nodes]
             [geom.paper :as paper]
             [theme.model.token :as token]))
 
@@ -23,80 +24,174 @@
   [object]
   (sort-by (comp str :idx val) (get-in object [:data :content])))
 
-(defn- text-line
-  "Original: the per-line hiccup of the text engine. A marked run sits in a
-  group with an id from its block's key.
-  TODO(port): several runs with different marks on a line, underline and
-  strike-through decorations."
-  [{:keys [text marks idx tag]} x y font-size [data-fill fill]]
-  (let [run [:g nil nil
+(defn- strike-through
+  "The line through a struck run, 2px thick across the middle of its line.
+  Original: NOm (board.editor.gfx.render)."
+  [x width line-top lh [data-fill fill]]
+  [:g nil [:rect {:class :line-through :x x :y (+ line-top (/ lh 2) 1) :width width :height 2
+                  :data-fill data-fill :fill fill :hover-props {}}]])
+
+(defn- rounded-rect-d
+  "SVG path data of a rect with corners of radius `r`, as the text engine
+  draws element backgrounds. Original: DZc (with its first corner a line)."
+  [x0 y0 x1 y1 r]
+  (let [p (fn [x y] (str x " " y " "))
+        h (/ r 2)]
+    (str "M " (p (- x1 r) y0) "L " (p x1 (+ y0 r))
+         "L " (p x1 (- y1 r)) "C " (p x1 (- y1 h)) " " (p (- x1 h) y1) " " (p (- x1 r) y1)
+         "L " (p (- x1 r) y1) "L " (p (+ x0 r) y1) "C " (p (+ x0 h) y1) " " (p x0 (- y1 h)) " " (p x0 (- y1 r))
+         "L " (p x0 (- y1 r)) "L " (p x0 (+ y0 r)) "C " (p x0 (+ y0 h)) " " (p (+ x0 h) y0) " " (p (+ x0 r) y0)
+         "L " (p (+ x0 r) y0) "L " (p (- x1 r) y0) "C " (p (- x1 h) y0) " " (p x1 (+ y0 h)) " " (p x1 (+ y0 r))
+         "L " (p x1 (+ y0 r)) "z")))
+
+(defn- color-name [tok] (second (str/split tok #"/")))
+
+(defn- run-background
+  "The box behind inline code (its border and its fill) or highlighted text.
+  Original: cUc, drawing the elements' CSS backgrounds (yD)."
+  [ms x width y font-size data-fill]
+  (cond
+    (contains? ms :code)
+    (let [c (* 0.85 font-size)
+          x1 (- (+ x width) 1)
+          y0 (- y (js/Math.round (* 0.9586 c)) 3)
+          y1 (+ y (js/Math.round (* 0.2614 c)) 3)
+          inner (rounded-rect-d (inc x) (inc y0) (dec x1) (dec y1) 1)]
+      [:g [:g [:path {:d (str (rounded-rect-d x y0 x1 y1 2) " " inner) :fill-rule :evenodd
+                      :data-fill (str "code-border/" (color-name data-fill)) :fill "oklch(0% 0 248 / 10%)"}]
+           [:path {:d inner :hover-props nil
+                   :data-fill (str "code-bg/" (color-name data-fill)) :fill "oklch(90% 0.014 248 / 50%)"}]]])
+    (contains? ms :highlight)
+    [:g [:g nil [:path {:d (rounded-rect-d x (- y (js/Math.round (* 0.8148 font-size))) (+ x width)
+                                           (+ y (js/Math.round (* 0.1852 font-size))) 0)
+                        :hover-props nil
+                        :data-fill (str "highlight-bg/" (color-name data-fill)) :fill "oklch(84% 0.141306 89 / 35%)"}]]]))
+
+(defn- run-gfx
+  "One run of text: its background, decorations and text, in a group for
+  each of its marks (the innermost mark's group outermost). Original: the
+  :text element-gfx (board.editor.gfx.render) and mark-container-fn (OOm).
+  TODO(port): links (:a)."
+  [{:keys [text marks ids width]} block-key x y line-top lh font-size [data-fill fill :as col]]
+  (let [ms (set (map nodes/mark-key marks))
+        run [:g (run-background ms x width y font-size data-fill)
+             (when (contains? ms :s) (strike-through x width line-top lh col))
              [:text {:hover-props {} :data-fill data-fill :fill fill}
-              [:tspan {:x x :y y :font-family layout/font-family :font-size font-size
-                       :font-style (if (contains? marks :i) :italic :normal)
-                       :font-weight (if (contains? marks :b) :bold :normal)}
+              [:tspan (if (contains? ms :code)
+                        {:x (+ x (:left layout/code-padding)) :y y :font-family layout/code-font-family :font-size (* font-size 0.85)
+                         :font-style :normal :font-weight :normal}
+                        {:x x :y y :font-family layout/font-family :font-size font-size
+                         :font-style (if (contains? ms :i) :italic :normal)
+                         :font-weight (if (contains? ms :b) :bold :normal)})
                text]]]]
-    [:g (cond (seq marks) [:g {:id (str (first (str/split (str idx) #"/")) "-1")} run]
-              (#{:ul :ol :checklist} tag) [:g run]
-              :else run)]))
+    (reduce (fn [g id] [:g {:id (str block-key "-" id)} g]) run ids)))
+
+(defn- text-line
+  "Original: the per-line hiccup of the text engine: the line's runs, each
+  marked run in groups with ids from its block's key."
+  [{:keys [runs idx tag]} x y line-top font-size fill]
+  (let [block-key (first (str/split (str idx) #"/"))
+        lh (layout/line-height font-size)]
+    (into [:g]
+          (map (fn [run]
+                 (let [g (run-gfx run block-key (+ x (:x run)) y line-top lh font-size fill)]
+                   (if (#{:ul :ol :checklist} tag) [:g g] g))))
+          runs)))
+
+(def ^:private list-tags #{:ul :ol :checklist})
 
 (defn- list-marker
-  "What goes before a list block's first line: a bullet, its number or a
-  checkbox (at 27px; scaled from it otherwise). Original: the list block
-  renderers of the text engine.
-  TODO(port): checked boxes, nested lists, sizes other than 27px exactly."
-  [{:keys [tag number]} x y lh base font-size [tok col]]
-  (let [k (/ font-size 27)]
+  "What goes before a list block's first line, `text-x` being where its
+  text starts: a bullet (round, hollow or square by nesting level), its
+  number or a checkbox. Original: Y1b (bullets), f2b (checkboxes) and the
+  ordered list counter of the text engine.
+  TODO(port): checked boxes."
+  [{:keys [tag number level]} text-x y font-size [tok col]]
+  (let [{:keys [lh spacing checkmark check-border check-radius]} (layout/size-metrics font-size)
+        base (layout/baseline font-size)]
     (case tag
-      :ul [:rect {:x (+ x (* k 18.5)) :y (+ y (/ lh 2) -3.5) :width 6 :height 6 :rx 3
-                  :data-fill tok :fill col :data-stroke tok :stroke col :stroke-width 1}]
+      :ul (let [b 6
+                attrs {:x (+ text-x (js/Math.round (* -0.5 (+ spacing b))) -0.5)
+                       :y (+ y (js/Math.round (* 0.5 (- lh b))) -0.5) :width b :height b
+                       :data-stroke tok :stroke col :stroke-width 1}]
+            [:rect (case (mod level 3)
+                     0 (assoc attrs :rx (/ b 2) :data-fill tok :fill col)
+                     1 (assoc attrs :rx (/ b 2) :fill "rgba(0,0,0,0)")
+                     (assoc attrs :rx nil :data-fill tok :fill col))])
       :ol [:text {:data-fill tok :fill col :font-family layout/font-family :font-size font-size :font-style :normal
-                  :font-weight :normal :text-anchor :end :x (+ x (* k 36)) :y (+ y base)}
+                  :font-weight :normal :text-anchor :end :x (- text-x 8) :y (+ y base)}
            (str (or number 1) ".")]
-      :checklist [:g
-                  [:rect {:fill "rgba(0,0,0,0)" :width 17 :height 17 :x (+ x (* k 13.5)) :y (+ y (* k 9.5))}]
-                  [:rect {:data-stroke (str "text/" (second (str/split tok #"/"))) :fill :none :height 19.5 :rx 2.75 :ry 2.75
-                          :stroke col :stroke-width 2.5 :width 19.5 :x (+ x (* k 12.25)) :y (+ y (* k 8.25))}]]
+      :checklist (let [x (- text-x (* 0.5 spacing) (* 0.5 checkmark))
+                       top (+ y (* 0.5 lh) (* -0.5 checkmark))]
+                   [:g
+                    [:rect {:fill "rgba(0,0,0,0)" :width (- checkmark (* 2 check-border)) :height (- checkmark (* 2 check-border))
+                            :x (+ x check-border) :y (+ top check-border)}]
+                    [:rect {:data-stroke (str "text/" (second (str/split tok #"/"))) :fill :none
+                            :height (- checkmark check-border) :width (- checkmark check-border)
+                            :rx (- check-radius (/ check-border 2)) :ry (- check-radius (/ check-border 2))
+                            :stroke col :stroke-width check-border
+                            :x (+ x (/ check-border 2)) :y (+ top (/ check-border 2))}]])
       nil)))
 
+(defn- group-items
+  "List items (with their :gfx) at nesting `level` and deeper: deeper runs
+  of items go in a group of their own, as the editor nests their lists."
+  [items level]
+  (loop [out [] items items]
+    (if-let [it (first items)]
+      (if (> (:level it) level)
+        (let [[deeper more] (split-with #(> (:level %) level) items)]
+          (recur (conj out (into [:g] (group-items deeper (inc level)))) more))
+        (recur (conj out (:gfx it)) (rest items)))
+      out)))
+
 (defn- text-gfx
-  "[:g.content …] for laid-out blocks: [[block-id lines] …]; `line-x` gives a
-  line's x, lines start at `top`."
+  "[:g.content …] for laid-out blocks (see `lay-out`); `line-x` gives a
+  line's x, lines start at `top`. Paragraphs are in a group each,
+  consecutive list blocks of one kind in one group, nested by level."
   [laid-out top font-size line-x fill]
   (let [lh (layout/line-height font-size)
-        base (layout/baseline font-size)]
-    ;; Each block in its own group (one block or several alike).
+        base (layout/baseline font-size)
+        items (second
+               (reduce (fn [[y out] {:keys [lines tag indent] :as b}]
+                         (let [lines-gfx (map-indexed (fn [i line]
+                                                        (text-line line (+ (line-x line) indent) (+ y (* i lh) base) (+ y (* i lh)) font-size fill))
+                                                      lines)]
+                           [(+ y (* lh (count lines)))
+                            (conj out (assoc b :gfx (if-let [m (list-marker b (+ (line-x (first lines)) indent) y font-size fill)]
+                                                      [:g m (into [:g] lines-gfx)]
+                                                      (into [:g] lines-gfx))))]))
+                       [top []]
+                       laid-out))]
     (into [:g.content]
-          (map (fn [block] [:g block]))
-           (second
-            (reduce (fn [[y out] [_ lines]]
-                      (let [indent (:indent (first lines) 0)
-                            lines-gfx (map-indexed (fn [i line]
-                                                     (text-line line (+ (line-x line) indent) (+ y (* i lh) base) font-size fill))
-                                                   lines)]
-                        [(+ y (* lh (count lines)))
-                         (conj out (if-let [m (list-marker (first lines) (line-x (first lines)) y lh base font-size fill)]
-                                     [:g m (into [:g] lines-gfx)]
-                                     (into [:g] lines-gfx)))]))
-                    [top []]
-                    laid-out)))))
+          (mapcat (fn [run]
+                    (if (list-tags (:tag (first run)))
+                      [(into [:g] (group-items run 0))]
+                      (map (fn [b] [:g (:gfx b)]) run))))
+          (partition-by (fn [b] (if (list-tags (:tag b)) (:tag b) (gensym))) items))))
 
-(defn- list-indent
-  "How far a list block's text is indented (44px at 27px, scaled).
-  TODO(port): the original's indent per font size and nesting level."
-  [font-size tag]
-  (if (#{:ul :ol :checklist} tag) (js/Math.round (* font-size (/ 44 27))) 0))
-
-(defn- lay-out [object font-size max-width]
-  (let [bs (blocks object)
-        ;; Numbered blocks count up through each run of them.
-        numbers (second (reduce (fn [[n out] [id b]]
-                                  (if (= :ol (:tag b)) [(inc n) (assoc out id (inc n))] [0 out]))
-                                [0 {}] bs))]
+(defn- lay-out
+  "The blocks of `object` laid out: [{:id :tag :level :indent :number
+  :lines}], :indent being how far the text is indented (in px). Numbered
+  blocks count up through each run of them at their level."
+  [object font-size max-width]
+  (let [spacing (:spacing (layout/size-metrics font-size))
+        bs (blocks object)
+        numbers (peek (reduce (fn [[counters prev out] [id b]]
+                                  (let [level (:indent b 0)]
+                                    (if (= :ol (:tag b))
+                                      (let [counters (if (= :ol (:tag prev)) counters [])
+                                            counters (vec (take (inc level) (concat counters (repeat 0))))
+                                            counters (update counters level inc)]
+                                        [counters b (assoc out id (nth counters level))])
+                                      [[] b out])))
+                                [[] nil {}] bs))]
     (for [[id block] bs
-          :let [indent (list-indent font-size (:tag block))]]
-      [id (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent :number (numbers id))
-                (layout/break-lines (layout/block-text block) font-size (some-> max-width (- indent))
-                                    (layout/block-marks block)))])))
+          :let [level (:indent block 0)
+                indent (* spacing (+ level (if (list-tags (:tag block)) 1 0)))]]
+      {:id id :tag (:tag block) :level level :indent indent :number (numbers id)
+       :lines (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent)
+                    (layout/lay-out-block (:content block) font-size (some-> max-width (- indent))))})))
 
 (defn- has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
 
@@ -109,25 +204,56 @@
 ;; ---------------------------------------------------------------------------
 ;; Sticky notes
 
-(def ^:private sticky-font-sizes {:l1 27 :l2 22})
+(def sticky-font-sizes {:xs 13 :s 15 :m 18 :l0 21 :l1 27 :l2 22})
 
-(defmethod render-object :simple-note [object {:keys [theme]}]
+(def ^:private sticky-sizes "Smallest first. Original: mxb." [:xs :s :m :l0 :l1 :l2])
+
+(defn- sticky-pad
+  "Padding grows with the note (6% of its width, 4 to 20px); an autosized
+  note pads as at 240px. Original: the :simple-note padding (mL)."
+  [object]
+  (-> (* 0.06 (if (get-in object [:data :autosize]) 240 (get-in object [:data :rect :width]))) js/Math.ceil (max 4) (min 20)))
+
+(defn- autosize-text
+  "`object` with the largest text size its text fits in at (from :l1, or
+  :l2 for a note 350px wide or more): a size smaller while the text runs
+  past the bottom of the note. Original: n2d with k2d."
+  [object]
+  (let [{:keys [width height]} (get-in object [:data :rect])
+        autosize? (get-in object [:data :autosize])
+        pad (sticky-pad object)
+        box-w (- (if autosize? 240 (max width 48)) (* 2 pad))
+        box-h (- (if autosize? 240 (max height 48)) (* 2 pad))
+        fits? (fn [size]
+                (let [fs (sticky-font-sizes size)
+                      lines (reduce + (map (comp count :lines) (lay-out object fs box-w)))]
+                  (<= (* lines (layout/line-height fs)) box-h)))
+        start (if (or autosize? (< width 350)) :l1 :l2)
+        size (loop [size start]
+               (let [smaller (last (take-while #(not= % size) sticky-sizes))]
+                 (if (and smaller (not (fits? size))) (recur smaller) size)))]
+    (assoc-in object [:data :style :font-size] size)))
+
+(declare render-sticky)
+
+(defmethod render-object :simple-note [object ctx]
+  (render-sticky (cond-> object (get-in object [:data :style :autosize-text?]) autosize-text) ctx))
+
+(defn- render-sticky [object {:keys [theme]}]
   (let [{:keys [x y width height] :as r} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :dark-purple)
         font-size (get sticky-font-sizes (get-in object [:data :style :font-size] :l1) 27)
         [fill-tok fill] (color-of theme :sticky-fill color)
         [_ outline :as outline-col] (color-of theme :sticky-outline color)
         text-col (color-of theme :sticky-text color)
-        ;; Padding grows with the note (6% of its width, 4 to 20px); an
-        ;; autosized note pads as at 240px. Original: the :simple-note padding (mL).
-        pad (-> (* 0.06 (if (get-in object [:data :autosize]) 240 width)) js/Math.ceil (max 4) (min 20))
+        pad (sticky-pad object)
         laid-out (lay-out object font-size (- width (* 2 pad)))
         lh (layout/line-height font-size)
         tx (+ x pad)
         ty (+ y pad)
         block-w (fn [lines] (+ (:indent (first lines) 0) (layout/text-width lines)))
-        text-rect {:x tx :y ty :width (reduce max 0 (map (comp block-w second) laid-out))
-                   :height (* lh (reduce + (map (comp count second) laid-out)))}
+        text-rect {:x tx :y ty :width (reduce max 0 (map (comp block-w :lines) laid-out))
+                   :height (* lh (reduce + (map (comp count :lines) laid-out)))}
         author (get-in object [:data :author-id])
         show-author? (and (get-in object [:data :style :show-author?]) author (has-text? object))]
     (-> object
@@ -135,19 +261,22 @@
         ;; A checklist block's box is a hitbox (clicking it checks the item).
         ;; TODO(port): checking items (the hitbox's click handler).
         (assoc-in [:data :hitboxes]
-                  (some->> (second (reduce (fn [[y out] [id lines]]
+                  (some->> (second (reduce (fn [[y out] {:keys [id lines tag indent]}]
                                              [(+ y (* lh (count lines)))
                                               (cond-> out
-                                                (= :checklist (:tag (first lines)))
-                                                (conj {:box {:x (+ tx 11) :y (+ y 7) :width 22 :height 22}
-                                                       :element {:block-id id :id nil :tag :checklist}}))])
+                                                (= :checklist tag)
+                                                (conj (let [{:keys [spacing checkmark]} (layout/size-metrics font-size)]
+                                                        {:box {:x (- (+ tx indent) (* 0.5 spacing) (* 0.5 checkmark))
+                                                               :y (- (+ y (* 0.5 lh)) (* 0.5 checkmark))
+                                                               :width checkmark :height checkmark}
+                                                         :element {:block-id id :id nil :tag :checklist}})))])
                                            [ty []] laid-out))
                            seq
                            (apply list)))
         (update-in [:data :content]
                    (fn [content]
                      (first
-                      (reduce (fn [[content y] [id lines]]
+                      (reduce (fn [[content y] {:keys [id lines]}]
                                 (let [h (* lh (count lines))
                                       indent (:indent (first lines) 0)
                                       r {:x tx :y y :width (block-w lines) :height h}]
@@ -482,7 +611,7 @@
         text-col (color-of theme :text color)
         box (shape-text-box object)
         laid-out (lay-out object shape-font-size (:width box))
-        lines (mapcat second laid-out)
+        lines (mapcat :lines laid-out)
         lh (layout/line-height shape-font-size)
         text-h (* lh (count lines))
         cx (+ x (/ width 2))
@@ -532,7 +661,7 @@
         color (get-in object [:data :style :color] :default)
         text-col (color-of theme :text-col color)
         laid-out (lay-out object text-font-size (when fixed? width))
-        lines (mapcat second laid-out)
+        lines (mapcat :lines laid-out)
         r {:x x :y y :width (if fixed? width (layout/text-width lines))
            :height (* (layout/line-height text-font-size) (count lines))}]
     (-> object
@@ -591,7 +720,7 @@
         {:keys [font-size px py]} (mindmap-level-style level)
         lh (layout/line-height font-size)
         laid-out (lay-out object font-size nil)
-        lines (mapcat second laid-out)
+        lines (mapcat :lines laid-out)
         tw (layout/text-width lines)
         th (* lh (max 1 (count lines)))
         w (+ tw (* 2 px))
@@ -608,8 +737,8 @@
     (-> object
         (update-in [:data :content]
                    (fn [content]
-                     (reduce (fn [content [id _]] (update content id assoc :rect local :text-rect local))
-                             content (filter (comp seq second) laid-out))))
+                     (reduce (fn [content {:keys [id]}] (update content id assoc :rect local :text-rect local))
+                             content (filter (comp seq :lines) laid-out))))
         (update :data merge
                 {:rect r
                  :text-rect {:x (+ x px) :y (+ y py) :width tw :height th}}

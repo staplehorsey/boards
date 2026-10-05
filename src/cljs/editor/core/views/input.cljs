@@ -1,10 +1,11 @@
 (ns editor.core.views.input
-  "Text input into the board text editor: inserting typed text, deleting and
-  splitting paragraphs at the caret. Each edit saves the object (re-rendered)
-  so the canvas shows it. Original: editor.core.views.input (the slate-style
-  input handling of the editor).
-  TODO(port): selections spanning text, marks, lists, IME composition, paste,
-  word deletion, undo inside the editor (editor.core.state.undo)."
+  "Text input into the board text editor: inserting typed and pasted text,
+  deleting characters, words and selections, and splitting paragraphs, all
+  keeping the marks of the text around them. Each edit saves the object
+  (re-rendered) so the canvas shows it. Original: editor.core.views.input
+  (the slate-style input handling of the editor).
+  TODO(port): IME composition."
+  (:refer-clojure :exclude [split-at])
   (:require [account.state.user]
             [clojure.string :as str]
             [editor.spelling.state]
@@ -12,6 +13,8 @@
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.text.layout :as layout]
+            [editor.core.model.nodes :as nodes]
+            [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
 (def ^:private frame-block-id
@@ -37,7 +40,9 @@
       (-> o (update :data dissoc :content) (assoc-in [:data :text] text)))
     o))
 
-(defn- object [db {:keys [file-id]} id] (editable (get-in db [:items file-id :woc :items id])))
+(defn object
+  "The object `id` as the editor sees it."
+  [db {:keys [file-id]} id] (editable (get-in db [:items file-id :woc :items id])))
 
 (defn- first-edit
   "What an object gains once it has text."
@@ -46,78 +51,196 @@
     (= :simple-note (get-in object [:data :object-type]))
     (update :data #(merge {:author-id user-id} %))))
 
-(defn save-content
-  "Saves `object` with block `block-id`'s text set to `text`."
-  [db vk object block-id text]
+(defn save-object
+  "Saves the edited `o` (as the editor sees it), rendered."
+  [db vk o]
   (let [user-id (flow/sub db :account.state.user/user-id)
-        o (cond-> (assoc-in object [:data :content block-id :content] (if (empty? text) [] [text]))
-            (and (seq text) (not (frame? object))) (first-edit user-id))
+        has-text? (some (comp seq layout/block-text val) (get-in o [:data :content]))
+        o (cond-> o (and has-text? (not (frame? o))) (first-edit user-id))
         o (stored o)]
     (-> (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
         ;; The spelling plugin's change hook checks the changed blocks once
         ;; typing pauses. Original: WQm :spelling.
-        (flow/dispatch-debounced 100 :editor.spelling.state/spellcheck-dirty-blocks (:item-id object)))))
+        (flow/dispatch-debounced 100 :editor.spelling.state/spellcheck-dirty-blocks (:item-id o)))))
+
+(defn save-content
+  "Saves `object` with block `block-id`'s text set to `text`."
+  [db vk object block-id text]
+  (save-object db vk (assoc-in object [:data :content block-id :content] (if (empty? text) [] [text]))))
+
+;; ---------------------------------------------------------------------------
+;; Positions: [block-id offset], offsets counting the characters of the
+;; block's text (a soft return is one).
+
+(defn sorted-blocks
+  "The blocks of `o` in document order: [[id block] …]."
+  [o]
+  (vec (sort-by (comp str :idx val) (get-in o [:data :content]))))
+
+(defn block-index [blocks id] (first (keep-indexed (fn [i [bid _]] (when (= bid id) i)) blocks)))
+
+(defn ordered
+  "[start end] of positions `a` and `b` in document order."
+  [o a b]
+  (let [blocks (sorted-blocks o)
+        k (fn [[id off]] [(or (block-index blocks id) -1) off])]
+    (if (pos? (compare (k a) (k b))) [b a] [a b])))
+
+(defn- block-content [o id] (get-in o [:data :content id :content] []))
+
+(defn delete-between
+  "`o` without the text from `start` to `end` (in order): the blocks between
+  them go, the end's block joins the start's."
+  [o [sid soff :as start] [eid eoff :as end]]
+  (if (= start end)
+    o
+    (if (= sid eid)
+      (update-in o [:data :content sid :content] nodes/delete-range soff eoff)
+      (let [blocks (sorted-blocks o)
+            i (block-index blocks sid)
+            j (block-index blocks eid)
+            [before _] (nodes/split-leaves (nodes/leaves (block-content o sid)) soff)
+            [_ after] (nodes/split-leaves (nodes/leaves (block-content o eid)) eoff)
+            gone (map first (subvec blocks (inc i) (inc j)))]
+        (-> o
+            (assoc-in [:data :content sid :content] (nodes/build (concat before after)))
+            (update-in [:data :content] #(apply dissoc % gone)))))))
+
+(defn insert-at
+  "`o` with `text` inserted at `pos`, marked `marks`."
+  [o [id off] text marks]
+  (update-in o [:data :content id :content] (fnil nodes/insert-text []) off text marks))
+
+(defn split-at
+  "`o` with block `id` split at `off`: the text after it moves to a new
+  block `new-id` of the same kind and indent."
+  [o [id off] new-id]
+  (let [blocks (sorted-blocks o)
+        i (block-index blocks id)
+        block (get-in o [:data :content id])
+        next-idx (some-> (get blocks (inc i)) val :idx)
+        [before after] (nodes/split-leaves (nodes/leaves (:content block)) off)]
+    (-> o
+        (assoc-in [:data :content id :content] (nodes/build before))
+        (assoc-in [:data :content new-id]
+                  (cond-> {:tag (:tag block :p) :idx (str-index/key-between (:idx block) next-idx)
+                           :content (nodes/build after)}
+                    (:indent block) (assoc :indent (:indent block)))))))
+
+(defn- word-start
+  "Where the word before `off` in `text` starts (spaces before the caret
+  go with it)."
+  [text off]
+  (let [before (subs text 0 off)]
+    (- off (count (re-find #"\S*\s*$" before)))))
+
+(defn- word-end [text off]
+  (+ off (count (re-find #"^\s*\S*" (subs text off)))))
+
+(defn- prev-pos
+  "The position one character (or `unit` :word) before `pos`: the end of
+  the block before at a block's start."
+  [o [id off] unit]
+  (let [text (nodes/text (block-content o id))]
+    (if (pos? off)
+      [id (case unit :word (word-start text off) :line 0 (dec off))]
+      (let [blocks (sorted-blocks o)
+            i (block-index blocks id)]
+        (if (and i (pos? i))
+          (let [[pid pb] (nth blocks (dec i))] [pid (count (nodes/text (:content pb)))])
+          [id off])))))
+
+(defn- next-pos
+  [o [id off] unit]
+  (let [text (nodes/text (block-content o id))]
+    (if (< off (count text))
+      [id (case unit :word (word-end text off) :line (count text) (inc off))]
+      (let [blocks (sorted-blocks o)
+            i (block-index blocks id)]
+        (if-let [[nid _] (get blocks (inc i))] [nid 0] [id off])))))
+
+;; ---------------------------------------------------------------------------
+;; Edits. Each saves the object and leaves where the caret goes in ::caret.
+
+(defn caret [db] (::caret db))
+
+(defn marks-for
+  "The marks typed text takes at `pos`: those toggled there (::pending-marks,
+  set by toggle-wrap-selection), else those of the text before it."
+  [db o [id off :as pos]]
+  (let [{p :pos marks :marks} (::pending-marks db)]
+    (if (= p pos) marks (nodes/marks-at (block-content o id) off))))
 
 (defn insert-replacement-text!
-  "Inserts `text` at `offset` in block `block-id` of the edited object. With
-  :replace-rest? the text replaces everything after the insertion point (a
-  selection to the end, such as all of the text). Original:
-  insert-replacement-text!.
-  TODO(port): replacing selections that end before the end of the text."
-  [db vk object-id block-id offset text & {:keys [replace-rest?]}]
+  "Replaces the selection from `anchor` to `focus` with `text` (a soft
+  return when \"\\n\"). Original: insert-replacement-text! (Uhg)."
+  [db vk object-id anchor focus text]
   (if-let [o (object db vk object-id)]
-    (let [current (layout/block-text (get-in o [:data :content block-id]))
-          offset (min offset (count current))
-          o (if replace-rest?
-              (let [idx (get-in o [:data :content block-id :idx])]
-                (update-in o [:data :content] #(into {} (remove (fn [[_ b]] (pos? (compare (:idx b) idx)))) %)))
-              o)]
-      (save-content db vk o block-id (str (subs current 0 offset) text (if replace-rest? "" (subs current offset)))))
+    (let [[start end] (ordered o anchor focus)
+          marks (marks-for db o start)
+          o (-> (delete-between o start end) (insert-at start text marks))]
+      (-> (save-object db vk o)
+          (dissoc ::pending-marks)
+          (assoc ::caret [(first start) (+ (second start) (count text))])))
     db))
 
 (flow/reg-event ::insert-replacement-text! insert-replacement-text!)
 
-(defn delete-backward!
-  "Deletes the character before the caret, joining paragraphs at a block start."
-  [db vk object-id block-id offset]
+(defn insert-text-blocks!
+  "Replaces the selection with `text`, a paragraph per line (pasting plain
+  text). Original: paste-plain-text (QKd)."
+  [db vk object-id anchor focus text]
   (if-let [o (object db vk object-id)]
-    (let [blocks (vec (sort-by (comp str :idx val) (get-in o [:data :content])))
-          i (first (keep-indexed (fn [i [id _]] (when (= id block-id) i)) blocks))
-          current (layout/block-text (get-in o [:data :content block-id]))]
-      (cond
-        (pos? offset)
-        (save-content db vk o block-id (str (subs current 0 (dec offset)) (subs current offset)))
-
-        (and i (pos? i))
-        (let [[prev-id prev] (nth blocks (dec i))
-              joined (str (layout/block-text prev) current)
-              o (update-in o [:data :content] dissoc block-id)]
-          (save-content db vk o prev-id joined))
-
-        :else db))
+    (let [[start end] (ordered o anchor focus)
+          marks (marks-for db o start)
+          [first-line & more] (str/split (str/replace text #"\r\n?" "\n") #"\n" -1)
+          o (-> (delete-between o start end) (insert-at start first-line marks))
+          [o pos] (reduce (fn [[o [id off]] line]
+                            (let [new-id (random-uuid)
+                                  o (-> (split-at o [id off] new-id) (insert-at [new-id 0] line marks))]
+                              [o [new-id (count line)]]))
+                          [o [(first start) (+ (second start) (count first-line))]]
+                          more)]
+      (-> (save-object db vk o) (dissoc ::pending-marks) (assoc ::caret pos)))
     db))
 
-(flow/reg-event ::delete-backward! delete-backward!)
+(flow/reg-event ::insert-text-blocks! insert-text-blocks!)
 
-(defn- idx-after
-  "An :idx sorting after `idx` (and before `next-idx`, when given)."
-  [idx next-idx]
-  (let [candidate (str idx "5")]
-    (if (and next-idx (>= (compare candidate next-idx) 0)) (str idx "0" "5") candidate)))
+(defn delete
+  "Deletes the selection from `anchor` to `focus`, or, when it is
+  collapsed, the character (`unit` :word: the word) before it (`direction`
+  :backward) or after it (:forward); at a block's edge the blocks join.
+  Original: delete (Vhg)."
+  [db vk object-id anchor focus direction unit]
+  (if-let [o (object db vk object-id)]
+    (let [[start end] (if (= anchor focus)
+                        (if (= :forward direction)
+                          [anchor (next-pos o anchor unit)]
+                          [(prev-pos o anchor unit) anchor])
+                        (ordered o anchor focus))]
+      (if (= start end)
+        db
+        (-> (save-object db vk (delete-between o start end))
+            (dissoc ::pending-marks)
+            (assoc ::caret start))))
+    db))
+
+(flow/reg-event ::delete delete)
 
 (defn insert-paragraph!
-  "Splits block `block-id` at `offset`. Returns the db; the new block's id is
-  `new-id`."
-  [db vk object-id block-id offset new-id]
+  "Replaces the selection from `anchor` to `focus` with a block break; the
+  new block's id is `new-id`."
+  [db vk object-id anchor focus new-id]
   (if-let [o (object db vk object-id)]
-    (let [blocks (vec (sort-by (comp str :idx val) (get-in o [:data :content])))
-          i (first (keep-indexed (fn [i [id _]] (when (= id block-id) i)) blocks))
-          block (get-in o [:data :content block-id])
-          current (layout/block-text block)
-          next-idx (some-> (get blocks (inc i)) val :idx)
-          tail (subs current (min offset (count current)))
-          o (assoc-in o [:data :content new-id] {:tag (:tag block :p) :idx (idx-after (:idx block) next-idx)
-                                                 :content (if (empty? tail) [] [tail])})]
-      (save-content db vk o block-id (subs current 0 (min offset (count current)))))
+    (let [[start end] (ordered o anchor focus)
+          [id _] start
+          block (get-in o [:data :content id])]
+      (if (and (= start end) (#{:ul :ol :checklist} (:tag block)) (empty? (nodes/text (:content block))))
+        ;; Enter on an empty list item takes it a level out, or out of the list.
+        (-> (save-object db vk (update-in o [:data :content id]
+                                          #(if (pos? (:indent % 0)) (update % :indent dec) (assoc % :tag :p))))
+            (assoc ::caret start))
+        (-> (save-object db vk (-> (delete-between o start end) (split-at start new-id)))
+            (dissoc ::pending-marks)
+            (assoc ::caret [new-id 0]))))
     db))
-

@@ -6,10 +6,11 @@
   its caret shows. Original: the fresh editor (VQg, main.js:310348) and the
   editor view ($W.lkg).
   TODO(port): the original editor's DOM (block metrics, synthetic cursor,
-  the scale ruler), rich text, the editor keyboard mode."
+  the scale ruler), the editor keyboard mode."
   (:require [board.editor.state :as editor]
             [board.input.state]
             [board.mindmap.state]
+            [board.object.render :as render]
             [board.text.layout :as layout]
             [board.text.state :as text-state]
             [board.viewport.state :as viewport]
@@ -21,7 +22,10 @@
             [editor.selection.dom]
             [editor.spelling.state]
             [editor.core.views.input :as input]
+            [editor.core.state.indent]
+            [editor.core.state.upd]
             [editor.selection.state]
+            [editor.core.model.nodes :as nodes]
             [items.state]
             [theme.model]
             [theme.state]
@@ -55,7 +59,8 @@
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         {tx :x ty :y text-h :height :or {text-h 36}} (get-in object [:data :text-rect])
         pad (if tx (- tx x) 15)]
-    {:font-size 27 :align :left :padding {:top (if ty (- ty y) pad) :right pad :left pad
+    {:font-size (get render/sticky-font-sizes (get-in object [:data :style :font-size] :l1) 27)
+     :align :left :padding {:top (if ty (- ty y) pad) :right pad :left pad
                                           :bottom (- height (if ty (- ty y) pad) text-h)}}))
 
 (defmethod text-style :frame [_] {:font-size 13 :align :left :padding {:top 2 :right 2 :bottom 2 :left 2}})
@@ -71,36 +76,61 @@
 
 (defn- px [n] (str n "px"))
 
-(defn- caret-position
-  "[block-id offset] of the DOM caret inside `content`."
+(defn- dom-position
+  "[block-id offset] of the DOM point (`node`, `offset`) inside `content`.
+  A point between blocks (the whole text selected) is at the start of the
+  block after it, or the end of the last one."
+  [^js content ^js node offset]
+  (when (and node (.contains content node))
+    (let [el (if (= 3 (.-nodeType node)) (.-parentElement node) node)
+          block (some-> el (.closest "[data-block-id]"))]
+      (if (and block (.contains content block))
+        (let [range (js/document.createRange)
+              placeholder? (.querySelector block "[style*=--placeholder-content]")]
+          (.selectNodeContents range block)
+          (.setEnd range node offset)
+          [(uuid (.getAttribute block "data-block-id")) (if placeholder? 0 (count (.toString range)))])
+        (let [blocks (array-seq (.querySelectorAll content "[data-block-id]"))
+              range (js/document.createRange)]
+          (.setStart range node offset)
+          (if-let [b (first (filter #(>= (.comparePoint range % 0) 0) blocks))]
+            [(uuid (.getAttribute b "data-block-id")) 0]
+            (when-let [b (last blocks)]
+              (let [r (js/document.createRange)]
+                (.selectNodeContents r b)
+                [(uuid (.getAttribute b "data-block-id"))
+                 (if (.querySelector b "[style*=--placeholder-content]") 0 (count (.toString r)))]))))))))
+
+(defn- dom-selection
+  "[anchor focus] of the DOM selection inside `content`."
   [^js content]
   (let [sel (js/window.getSelection)]
     (when (and sel (pos? (.-rangeCount sel)))
-      (let [node (.-anchorNode sel)
-            el (if (= 3 (.-nodeType node)) (.-parentElement node) node)
-            block (some-> el (.closest "[data-block-id]"))]
-        (when (and block (.contains content block))
-          (let [range (js/document.createRange)]
-            (.selectNodeContents range block)
-            (.setEnd range node (.-anchorOffset sel))
-            [(uuid (.getAttribute block "data-block-id")) (count (.toString range))]))))))
+      (let [a (dom-position content (.-anchorNode sel) (.-anchorOffset sel))
+            f (dom-position content (.-focusNode sel) (.-focusOffset sel))]
+        (when (and a f) [a f])))))
 
-(defn- place-caret!
-  "Puts the DOM caret at `offset` in block `block-id`."
+(defn- dom-point
+  "The DOM point at `offset` in block `block-id`."
   [^js content [block-id offset]]
   (when-let [block (.querySelector content (str "[data-block-id=\"" block-id "\"]"))]
-    (let [walker (js/document.createTreeWalker block js/NodeFilter.SHOW_TEXT)
-          sel (js/window.getSelection)
-          range (js/document.createRange)]
-      (loop [remaining offset]
+    (let [walker (js/document.createTreeWalker block js/NodeFilter.SHOW_TEXT)]
+      (loop [remaining offset last-node nil]
         (if-let [node (.nextNode walker)]
           (let [len (.-length (.-data node))]
             (if (<= remaining len)
-              (do (.setStart range node remaining) (.collapse range true))
-              (recur (- remaining len))))
-          (do (.selectNodeContents range block) (.collapse range false))))
-      (.removeAllRanges sel)
-      (.addRange sel range))))
+              [node remaining]
+              (recur (- remaining len) node)))
+          (if last-node [last-node (.-length (.-data last-node))] [block 0]))))))
+
+(defn- place-caret!
+  "Puts the DOM selection at `pos`: [block-id offset], or {:anchor :focus}."
+  [^js content pos]
+  (let [{:keys [anchor focus]} (if (map? pos) pos {:anchor pos :focus pos})
+        a (dom-point content anchor)
+        f (dom-point content focus)]
+    (when (and a f)
+      (.setBaseAndExtent (js/window.getSelection) (first a) (second a) (first f) (second f)))))
 
 (defn- last-position [object]
   (when-let [[id block] (last (sort-by (comp str :idx val) (get-in object [:data :content])))]
@@ -125,106 +155,246 @@
     (when (or (not= r rect-before) (#{:text :frame} (object-type object)))
       (flow/dispatch :editor.core.state.dimensions/update-dims object-id {:editor-rect r}))))
 
-(defn- first-position [object]
-  (when-let [[id _] (first (sort-by (comp str :idx val) (get-in object [:data :content])))]
-    [id 0]))
+(defn- selection-now
+  "[anchor focus] of the editor's selection: the one the last edit left
+  until it is rendered (the DOM selection lags behind it), else the DOM's."
+  [content pending-caret]
+  (if-let [p @pending-caret]
+    (if (map? p) [(:anchor p) (:focus p)] [p p])
+    (dom-selection content)))
+
+(defn- edited [vk object-id] (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id]))
+
+(defn- caret-after! [pending-caret]
+  (reset! pending-caret (input/caret @flow/app-db)))
 
 (defn- on-before-input [vk object-id content-ref pending-caret ^js e]
   (let [rect-before (object-rect vk object-id)
-        content (.-current content-ref)
-        ;; A selection (all of the text, as Enter selects it) is replaced.
-        ranged? (and (nil? @pending-caret) (not (.-isCollapsed (js/window.getSelection))))
-        ;; Until the last edit is rendered, the DOM caret lags behind it.
-        [block-id offset :as pos] (cond @pending-caret @pending-caret
-                                        ranged? (first-position (input/editable (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])))
-                                        :else (caret-position content))
-        input-type (.-inputType e)]
+        [anchor focus :as sel] (selection-now (.-current content-ref) pending-caret)
+        input-type (.-inputType e)
+        delete! (fn [direction unit]
+                  (flow/dispatch-sync ::input/delete vk object-id anchor focus direction unit)
+                  (caret-after! pending-caret)
+                  (remeasure! vk object-id rect-before))
+        insert! (fn [text]
+                  (flow/dispatch-sync :editor.core.state.hover/set-hover-block-id (first anchor))
+                  (flow/dispatch-sync ::input/insert-replacement-text! vk object-id anchor focus text)
+                  (caret-after! pending-caret)
+                  (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect (edited vk object-id)))
+                  (remeasure! vk object-id rect-before))]
     (.preventDefault e)
-    (when pos
+    (when sel
       (case input-type
-        "insertText"
-        (let [text (.-data e)]
-          (flow/dispatch-sync :editor.core.state.hover/set-hover-block-id block-id)
-          (flow/dispatch-sync ::input/insert-replacement-text! vk object-id block-id offset text :replace-rest? ranged?)
-          (reset! pending-caret [block-id (+ offset (count text))])
-          (flow/dispatch :editor.selection.state/scroll-to-cursor vk
-                         (caret-rect (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])))
+        "insertText" (insert! (.-data e))
+        ;; Shift-enter: a soft return inside the block.
+        "insertLineBreak" (insert! "\n")
+        "insertFromPaste"
+        (when-let [text (not-empty (some-> (.-dataTransfer e) (.getData "text/plain")))]
+          (flow/dispatch-sync ::input/insert-text-blocks! vk object-id anchor focus text)
+          (caret-after! pending-caret)
           (remeasure! vk object-id rect-before))
-
-        "deleteContentBackward"
-        (let [o (input/editable (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id]))
-              blocks (vec (sort-by (comp str :idx val) (get-in o [:data :content])))
-              i (first (keep-indexed (fn [i [id _]] (when (= id block-id) i)) blocks))]
-          (flow/dispatch-sync ::input/delete-backward! vk object-id block-id offset)
-          (remeasure! vk object-id rect-before)
-          (reset! pending-caret (cond
-                                  (pos? offset) [block-id (dec offset)]
-                                  (and i (pos? i)) (let [[prev-id prev] (nth blocks (dec i))]
-                                                     [prev-id (count (layout/block-text prev))])
-                                  :else pos)))
-
-        ("insertParagraph" "insertLineBreak")
+        "deleteContentBackward" (delete! :backward :char)
+        "deleteContentForward" (delete! :forward :char)
+        "deleteWordBackward" (delete! :backward :word)
+        "deleteWordForward" (delete! :forward :word)
+        ("deleteSoftLineBackward" "deleteHardLineBackward") (delete! :backward :line)
+        ("deleteSoftLineForward" "deleteHardLineForward") (delete! :forward :line)
+        ("deleteByCut" "deleteContent") (delete! :backward :char)
+        "insertParagraph"
         (let [new-id (random-uuid)]
-          (flow/dispatch-sync :editor.core.state.input/insert-new-line-at-focus vk object-id block-id offset new-id)
-          (reset! pending-caret [new-id 0]))
-
+          (flow/dispatch-sync :editor.core.state.input/insert-new-line-at-focus vk object-id anchor focus new-id)
+          (caret-after! pending-caret)
+          (remeasure! vk object-id rect-before))
         nil))))
 
-(defn- on-key-down [vk object ^js e]
-  (if (= "Escape" (.-key e))
-    (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
-        (when (editor/full-plugins? (object-type object))
-          (flow/dispatch :editor.core.state.focus/clear-focus)))
-    (do
-      ;; Tab stays in the editor (the original's editor takes it); on a mind
-      ;; map node, Tab adds a child and defmod-enter a sibling above.
-      ;; TODO(port): list indenting.
-      (when (= "Tab" (.-key e)) (.preventDefault e))
-      (when (= :mindmap (object-type object))
-        (cond
-            (and (= "Tab" (.-key e)) (not (.-shiftKey e)))
+(def ^:private mark-keys
+  "The editor's mark shortcuts. Original: the mark plugins' keybindings
+  (kKg: defmod-b, defmod-i, defmod-shift-x, defmod-shift-k, defmod-shift-h)."
+  {["b" false] :b ["i" false] :i ["x" true] :s ["k" true] :code ["h" true] :highlight})
+
+(defn- on-key-down [vk object content-ref pending-caret ^js e]
+  (let [key (.-key e)
+        mod? (or (.-metaKey e) (.-ctrlKey e))
+        sel #(selection-now (.-current content-ref) pending-caret)]
+    ;; The caret moves on in the DOM.
+    (when (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
+      (reset! pending-caret nil))
+    (if (= "Escape" key)
+      (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
+          (when (editor/full-plugins? (object-type object))
+            (flow/dispatch :editor.core.state.focus/clear-focus)))
+      (do
+        ;; Marks on the selection, or on what is typed next.
+        (when-let [mark (and mod? (not (.-altKey e)) (mark-keys [(.toLowerCase key) (.-shiftKey e)]))]
+          (.preventDefault e)
+          (when-let [[anchor focus] (sel)]
+            (flow/dispatch-sync :editor.core.state.upd/toggle-wrap-selection vk (:item-id object) mark anchor focus)
+            (when-let [c (input/caret @flow/app-db)]
+              (when (map? c) (reset! pending-caret c)))))
+        ;; Tab stays in the editor: it indents the selected blocks (shift-Tab
+        ;; dedents them); on a mind map node, Tab adds a child and
+        ;; defmod-enter a sibling above.
+        (when (= "Tab" key)
+          (.preventDefault e)
+          (when-not (= :mindmap (object-type object))
+            (when-let [[anchor focus] (sel)]
+              (flow/dispatch-sync (if (.-shiftKey e)
+                                    :editor.core.state.indent/dedent-selection
+                                    :editor.core.state.indent/indent-selection)
+                                  vk (:item-id object) anchor focus)
+              (caret-after! pending-caret))))
+        (when (= :mindmap (object-type object))
+          (cond
+            (and (= "Tab" key) (not (.-shiftKey e)))
             (flow/dispatch :board.mindmap.state/add-child-node vk (:item-id object))
-            (and (= "Tab" (.-key e)) (.-shiftKey e))
+            (and (= "Tab" key) (.-shiftKey e))
             (flow/dispatch :board.mindmap.state/select-parent vk (:item-id object))
-            (and (= "Enter" (.-key e)) (or (.-metaKey e) (.-ctrlKey e)))
+            (and (= "Enter" key) mod?)
             (do (.preventDefault e)
                 (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :before)
                 ;; The editor still takes the Enter (Qad), once the input has moved on.
                 (flow/dispatch :editor.core.state.input/insert-new-line-at-focus vk (:item-id object)))
             ;; Enter adds a sibling below, alt-enter a parent; shift-enter
             ;; breaks the line. Original: the mind map editor's enter binding.
-            (and (= "Enter" (.-key e)) (.-altKey e))
+            (and (= "Enter" key) (.-altKey e))
             (do (.preventDefault e)
                 (flow/dispatch :board.mindmap.state/add-parent-node vk (:item-id object)))
-            (and (= "Enter" (.-key e)) (not (.-shiftKey e)))
+            (and (= "Enter" key) (not (.-shiftKey e)))
             (do (.preventDefault e)
                 (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :after))))
-      ;; Keys belong to the editor, not the board's shortcuts.
-      (.stopPropagation e))))
+        ;; Keys belong to the editor, not the board's shortcuts.
+        (.stopPropagation e)))))
 
 (defn- editor-dom-id
   "Original: JD (the editor's id within its viewport)."
   [object vk]
   (str "board-" (:item-id object) "-" (:viewport-id vk)))
 
+(def ^:private mark-tags
+  "The element each mark is rendered as, with its class. Original: the mark
+  plugins' element renderers (yD)."
+  (into {} (for [[k tag] [[:b :b] [:i :i] [:s :s] [:code :code] [:highlight :mark] [:a :a]]]
+             [k [tag (str (gensym (name k)))]])))
+
+(def ^:private group-classes
+  (into {} (for [k [:ul :ol :checklist]] [k (str (gensym (str (name k) "-group")))])))
+(def ^:private counter-class (str (gensym "counter")))
+(def ^:private ind-class (str (gensym "ind")))
+(def ^:private checkbox-inner-class (str (gensym "inner")))
+
+(defn- inline-view
+  "A block's inline content: text in node spans, marks as their elements,
+  a soft return as a line break. Original: the node and element renderers
+  (editor.core.views.element)."
+  [eid nidx nodes]
+  (map-indexed
+   (fn [i node]
+     (cond
+       (string? node) ^{:key i} [:span {:class (str "node-" eid) :data-nidx nidx} node]
+       (= :soft-return (first node))
+       ^{:key i} [:span {:data-type "soft-return"} [:br]
+                  [:span {:class (str "node-" eid) :data-nidx nidx :data-noffset 1} "\u2060"]]
+       (nodes/element? node)
+       (let [[k attrs] (if (map? (second node)) [(first node) (second node)] [(first node) nil])
+             [tag cls] (get mark-tags k [:span nil])]
+         ^{:key i} [tag (cond-> {:class cls}
+                          (= :code k) (assoc :data-type "code")
+                          (:href attrs) (assoc :href (:href attrs)))
+                    (inline-view eid nidx (if attrs (drop 2 node) (rest node)))])
+       :else nil))
+   nodes))
+
+(defmulti placeholder-text
+  "What an empty object's editor shows. Original: placeholder-text (POm)."
+  (fn [object] (object-type object)))
+(defmethod placeholder-text :default [_] "Add text")
+(doseq [t [:mindmap :icon :code :w-annotation]] (defmethod placeholder-text t [_] nil))
+(defmethod placeholder-text :note [_] "Add title")
+(defmethod placeholder-text :task [_] "Add title")
+(defmethod placeholder-text :frame [object]
+  ;; Original: the frame model's placeholder (JFm).
+  (if (= :section (get-in object [:data :frame-type] :section)) "Section name" "Frame name"))
+
+(defn- block-content
+  "A block's content, or the placeholder when it is empty: the placeholder
+  text shows in the first block of a one-block text. Original:
+  block-placeholder-text (hUc) and the placeholder node (pig/kig)."
+  [object eid i n block]
+  (let [nidx (js/encodeURIComponent (str (:idx block)))]
+    (if (empty? (layout/block-text block))
+      ^{:key "placeholder"}
+      [:span {:class (str placeholder-class " node-" eid " " ph-cursor-start-class " us-9cf0b126 us-a7164f45")
+              :data-nidx nidx
+              :style {"--placeholder-content" (pr-str (or (when (and (zero? i) (<= n 1)) (placeholder-text object)) ""))}}
+       "\u2060"
+       [:span {:class "us-6065b53b us-e2682575 us-a0802395"} "\u202f"]]
+      (inline-view eid nidx (:content block)))))
+
+(defn- checkbox
+  "A checklist item's box. Original: the fancy checkbox of the checklist
+  plugin."
+  [font-size]
+  (let [{:keys [checkmark check-border check-radius spacing lh]} (layout/size-metrics font-size)]
+    [:span {:class (str "us-697757cf us-2f32db7d us-0335ac08 fancy-checkbox-box " checkbox-inner-class " us-29a0b051")
+            :content-editable false
+            :style {:border-radius (px check-radius) :height (px checkmark) :width (px checkmark)
+                    :background-color "rgba(0, 0, 0, 0)" :top (px (/ (- lh checkmark) 2))
+                    :margin-left (px (- (+ (/ spacing 2) (/ checkmark 2))))}}
+     [:div {:role "checkbox" :tab-index -1 :aria-checked false
+            :class "us-29a0b051 us-2c0f3c06 us-a7b331c0 us-601513f5 us-f3397aed us-6f897a9f us-98400f23 us-ddaf8b98 us-48532285 us-841f5e76 us-5c948fe0 us-089367ae"
+            :style {:border-width (px check-border) :height (px checkmark) :width (px checkmark)}}]]))
+
+(defn- block-view
+  "One block: a paragraph, or a list item with its counter or checkbox."
+  [object eid font-size i n [id block]]
+  (let [tag (:tag block :p)
+        level (:indent block 0)
+        spacing (:spacing (layout/size-metrics font-size))
+        list? (#{:ul :ol :checklist} tag)
+        pad (* spacing (+ level (if list? 1 0)))
+        attrs {:class (cx block-class (if list? (metrics-classes tag) p-class)) :data-block-id (str id)
+               :id (str "block-" eid "-" id)
+               :style (if (= :ol tag)
+                        {"--counter" (str "editor-indent" level) :padding-left (px pad)}
+                        {:padding-left (px pad)})}]
+    (case tag
+      (:ul :ol) ^{:key (str id)} [:li (assoc attrs :aria-level (inc level))
+                                  [:span {:aria-hidden true :class (str counter-class " " ind-class "-" level)}]
+                                  (block-content object eid i n block)]
+      :checklist ^{:key (str id)} [:li attrs
+                                   [:span {:class "us-697757cf us-4bff2973"}
+                                    [checkbox font-size]
+                                    (block-content object eid i n block)]]
+      ^{:key (str id)} [:p attrs (block-content object eid i n block)])))
+
+(defn- list-group
+  "Consecutive list items of one kind, deeper levels in lists of their own.
+  Original: the list group renderer (ul-group / ol-group)."
+  [tag level items render]
+  (into [(if (= :ol tag) :ol :ul)
+         (cond-> {:class (str block-class " " (group-classes tag) " us-b22999e9")}
+           (= :ol tag) (assoc :style {:counter-reset (str "editor-indent" level " 0")}))]
+        (loop [out [] items items]
+          (if-let [[_ b :as it] (first items)]
+            (if (> (:indent b 0) level)
+              (let [[deeper more] (split-with #(> (:indent (second %) 0) level) items)]
+                (recur (conj out ^{:key (str "g" (first (first deeper)))} (list-group tag (inc level) deeper render)) more))
+              (recur (conj out (render it)) (rest items)))
+            out))))
+
 (defn- blocks-view
-  "The paragraphs: text in a node span, an empty one as the placeholder.
-  Original: the block and node renderers (pig/kig placeholder, main.js:485861)."
-  [object eid]
-  (for [[id block] (sort-by (comp str :idx val) (get-in object [:data :content]))
-        :let [text (layout/block-text block)
-              nidx (js/encodeURIComponent (str (:idx block)))]]
-    ^{:key (str id)}
-    [:p {:class (cx block-class p-class) :data-block-id (str id) :id (str "block-" eid "-" id) :style {:padding-left 0}}
-     (if (empty? text)
-       ;; TODO(port): the placeholder text per object type and the text after it.
-       ^{:key "placeholder"}
-       [:span {:class (str placeholder-class " node-" eid " " ph-cursor-start-class " us-9cf0b126 us-a7164f45")
-               :data-nidx nidx
-               :style {"--placeholder-content" "\"Add text\""}}
-        "\u2060"
-        [:span {:class "us-6065b53b us-e2682575 us-a0802395"}]]
-       ^{:key "text"} [:span {:class (str "node-" eid) :data-nidx nidx} text])]))
+  "The blocks: paragraphs, and lists grouped as the editor nests them."
+  [object eid font-size]
+  (let [bs (vec (sort-by (comp str :idx val) (get-in object [:data :content])))
+        n (count bs)
+        index (into {} (map-indexed (fn [i [id _]] [id i]) bs))
+        render (fn [[id _ :as it]] (block-view object eid font-size (index id) n it))]
+    (mapcat (fn [run]
+              (let [tag (:tag (second (first run)))]
+                (if (#{:ul :ol :checklist} tag)
+                  [^{:key (str "g" (first (first run)))} (list-group tag 0 run render)]
+                  (map render run))))
+            (partition-by (fn [[_ b]] (if (#{:ul :ol :checklist} (:tag b)) (:tag b) (gensym))) bs))))
 
 (def ^:private theme-classes (atom {}))
 
@@ -419,7 +589,8 @@
                       :font-weight :normal :line-height (if frame? "16px" (px lh)) :text-align align}]
       [:<>
        [:div {:data-wc "fresh-editor"
-              :on-key-down (partial on-key-down vk object)
+              :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) %)
+              :on-mouse-down #(reset! (.-current pending-caret) nil)
               :class (css :position :absolute :top 0 :left 0 :cursor :text :transform-origin "0 0" :backface-visibility :hidden)
               :style {:transform (str "matrix3d(" scale ", 0, 0, 0, 0, " scale ", 0, 0, 0, 0, 1, 0, " x ", " y ", 0, 1)")}}
         [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class "   us-44a0e978")
@@ -456,7 +627,7 @@
                    :spell-check false
                    :style {:caret-color :transparent
                            :padding (str (px (:top padding)) " " (px (:right padding)) " " (px (:bottom padding)) " " (px (:left padding)))}}
-             (blocks-view object eid)]]
+             (blocks-view object eid font-size)]]
            [scale-ruler eid]
            [metrics content-cls (when frame? [:p])]
            [synthetic-cursor cursor]]]
