@@ -17,7 +17,8 @@ and configured. Data moves between all of them as `.boards` files.
 
 ### Desktop: "it's just an app"
 Install it and start drawing; no account, nothing to configure. Boards save
-on your computer. **File → Export** writes a `.boards` file and **File →
+on your computer. A short tour shows the way around, and **Help → Open the
+Sample Board** imports a board with one of every kind of object. **File → Export** writes a `.boards` file and **File →
 Import** opens one. **File → Connect to a server…** signs in to any Boards
 server and opens your workspaces there. Moving a board between your desktop
 and a server is export → import.

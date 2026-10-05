@@ -4,6 +4,56 @@ A local browser application restored from the supplied cached client (build `202
 
 This is a working restoration, **not a verified claim of complete feature parity**. The browser cache did not contain server implementation or original source maps. See [restoration/STATUS.md](restoration/STATUS.md) for verified behavior and remaining gaps.
 
+## Getting started
+
+Boards comes in four editions built from the same code: **Desktop**, **Personal**, **Team** and **Platform**. [docs/EDITIONS.md](docs/EDITIONS.md) explains who each one is for and what it includes. Boards move between all of them as `.boards` files.
+
+On the first visit a short tour points out the toolbar, export and import, and, on a server, workspace settings. In the desktop app and in a browser, you can then open the **sample board**, which has one of every kind of object: sticky notes, shapes, connectors, text, lists and checklists, sections, a mind map, drawing and an image. It's an ordinary `.boards` file ([public/s/samples/sample.boards](public/s/samples/sample.boards)). Opening it imports a copy, so you can change it however you like and open a fresh one later.
+
+### Desktop: "it's just an app"
+
+No account and no server. Boards are saved on your computer.
+
+```sh
+npm ci
+npm run desktop:start     # run from source
+npm run desktop:dist      # or build an installer: desktop/release/
+```
+
+`desktop:dist` builds for the OS you run it on: a `.dmg` and `.zip` on macOS, an NSIS installer on Windows, and an AppImage and `.deb` on Linux. Use `desktop:dist:mac`, `:win` or `:linux` to pick one. Builds aren't signed unless signing keys are set in the environment; see [desktop/electron-builder.yml](desktop/electron-builder.yml).
+
+- **Help → Open the Sample Board**, or **Take the Tour**.
+- **File → Export…** saves the open board or folder as a `.boards` file. **Export All Boards…** saves the whole library.
+- **File → Import…** (Cmd/Ctrl+O), double-clicking a `.boards` file, or dropping one on the window imports it as a copy.
+- **File → Connect to a Server…** opens a Personal, Team or Platform server in its own window. To move a board between your computer and a server, export it from one and import it into the other. Servers can't import yet; see Team below.
+
+`npm run desktop:test` runs the desktop unit tests and an end-to-end test that drives the real menus. On Linux without a display, it runs under `xvfb-run`.
+
+### In a browser, no install
+
+`npm ci && npm run next:build`, then serve `target/next`, `src/html` and `public` together (`npm run next:watch` does this on http://localhost:4180). Boards are saved in that browser. Right-click **My boards** in the sidebar to export everything, import a `.boards` file, open the sample board or take the tour again.
+
+### Personal: "my own Boards, anywhere"
+
+This is one server with built-in accounts. The first visit asks you to create the owner account. The server only needs Postgres; leave `ZITADEL_ISSUER` unset to use built-in accounts:
+
+```sh
+docker build -t boards .
+docker run -d -p 8080:8080 -v boards-data:/data \
+  -e DATABASE_URL=postgres://boards:secret@your-postgres:5432/boards \
+  -e PUBLIC_URL=https://boards.example.com -e STORAGE_DIR=/data/assets boards
+```
+
+Put it behind any HTTPS proxy. EDITIONS.md plans a single container with Postgres built in (`docker run … ghcr.io/staplehorsey/boards`), but that container doesn't exist yet. See [docs/SERVER.md](docs/SERVER.md) for every setting.
+
+### Team: "Boards for us"
+
+This is the same server. In **Settings → Members**, invite people by email or link, give them roles and sort them into teams. Turn on Google, Microsoft, OIDC or SAML sign-in in **Settings → Sign-in**. **Settings → Export & import** is where a whole workspace will move in or out as a `.boards` file. The page is there, but the server doesn't answer `workspace.export` or `workspace.import` yet, so on a server neither the sample board nor `.boards` imports work for now.
+
+### Platform: "Boards as a service I sell"
+
+`cp .env.example .env`, fill in the domains, admin account and secrets, then `docker compose up -d`. This runs Postgres, Zitadel (an organization per workspace, with SSO and MFA), the Boards server and Caddy (automatic TLS, including customers' custom domains). Set `BILLING=on` and the Stripe keys to sell the Solo and Teams plans. Details are in [Server and self-hosting](#server-and-self-hosting) below and in [docs/SERVER.md](docs/SERVER.md).
+
 ## Reimplementation in progress
 
 A human-editable ClojureScript rewrite lives in `src/cljs/`. It uses the original libraries (React 19.2.8, Reagent,
