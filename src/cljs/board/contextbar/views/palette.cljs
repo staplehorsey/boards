@@ -309,13 +309,15 @@
              ^{:key tag} [c/menu-item {:icon icon :title title :selected? (= tag current)
                                        :on-click (fn [] (reset! open? false) (reset! last-tag tag) (apply! tag))}])])]])))
 
-;; TODO(port): the link editor (:editor.link.plugin.insert-link.state/open)
-;; and mention search (:editor.ref.plugins.search-menu.state/open).
+;; TODO(port): mention search (:editor.ref.plugins.search-menu.state/open)
+;; lists the workspace's people and boards, which the local app has no
+;; service for; and the link menu for objects that aren't being edited.
 (defn link-button
-  "Original: zNg."
-  [_id _vk]
+  "Opens the editor's link menu on its selection. Original: zNg."
+  [id _vk]
   [:div {:class "us-4bff2973"}
-   [button {:icon :link-20 :tooltip "Add link" :shortcut [c/mod-key c/shift-key "U"] :with-subopts? true}]])
+   [button {:icon :link-20 :tooltip "Add link" :shortcut [c/mod-key c/shift-key "U"] :with-subopts? true
+            :on-click (fn [_] (some-> (editing-selection [id]) :open-link! (apply [])))}]])
 
 (defn mention-button
   "Original: CNg."

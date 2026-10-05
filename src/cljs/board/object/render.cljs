@@ -10,6 +10,7 @@
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
             [geom.paper :as paper]
+            [red.color]
             [theme.model.token :as token]))
 
 (defn object-type [object] (get-in object [:data :object-type]))
@@ -28,8 +29,8 @@
   "The line through a struck run, 2px thick across the middle of its line.
   Original: NOm (board.editor.gfx.render)."
   [x width line-top lh [data-fill fill]]
-  [:g nil [:rect {:class :line-through :x x :y (+ line-top (/ lh 2) 1) :width width :height 2
-                  :data-fill data-fill :fill fill :hover-props {}}]])
+  [:rect {:class :line-through :x x :y (+ line-top (/ lh 2) 1) :width width :height 2
+          :data-fill data-fill :fill fill :hover-props {}}])
 
 (defn- rounded-rect-d
   "SVG path data of a rect with corners of radius `r`, as the text engine
@@ -67,15 +68,34 @@
                         :hover-props nil
                         :data-fill (str "highlight-bg/" (color-name data-fill)) :fill "oklch(84% 0.141306 89 / 35%)"}]]]))
 
+(defn text-colors
+  "A text color [token css] with the colors of links in it: their text, and
+  their underline (and its hovered color). Original: the link mark style
+  (text at 70%, underline at 30%, 50% hovered, of the :text token)."
+  [theme color [tok css]]
+  (let [at (fn [a] [(str (token/token-str :text color) "/" a)
+                    (red.color/with-alpha (token/token->csscol :text color theme :light) a)])]
+    [tok css {:link (at 0.7) :underline (at 0.3) :underline-hover (at 0.5)}]))
+
+(defn- underline
+  "A link's underline, 2px thick under the baseline. Original: NOm."
+  [x width y {[utok ucol] :underline [htok hcol] :underline-hover}]
+  [:rect {:class :underline :x x :y (+ y 1) :width width :height 2 :data-fill utok :fill ucol
+          :hover-props {:data-fill htok :fill hcol}}])
+
 (defn- run-gfx
   "One run of text: its background, decorations and text, in a group for
-  each of its marks (the innermost mark's group outermost). Original: the
-  :text element-gfx (board.editor.gfx.render) and mark-container-fn (OOm).
-  TODO(port): links (:a)."
-  [{:keys [text marks ids width]} block-key x y line-top lh font-size [data-fill fill :as col]]
+  each of its marks (the innermost mark's group outermost; a link's is the
+  link). Original: the :text element-gfx (board.editor.gfx.render) and
+  mark-container-fn (OOm)."
+  [{:keys [text marks ids width]} block-key x y line-top lh font-size [data-fill fill links :as col]]
   (let [ms (set (map nodes/mark-key marks))
+        link? (and (contains? ms :a) links)
+        [data-fill fill] (if link? (:link links) [data-fill fill])
+        decorations (remove nil? [(when (contains? ms :s) (strike-through x width line-top lh col))
+                                  (when link? (underline x width y links))])
         run [:g (run-background ms x width y font-size data-fill)
-             (when (contains? ms :s) (strike-through x width line-top lh col))
+             (when (seq decorations) (into [:g nil] decorations))
              [:text {:hover-props {} :data-fill data-fill :fill fill}
               [:tspan (if (contains? ms :code)
                         {:x (+ x (:left layout/code-padding)) :y y :font-family layout/code-font-family :font-size (* font-size 0.85)
@@ -84,7 +104,11 @@
                          :font-style (if (contains? ms :i) :italic :normal)
                          :font-weight (if (contains? ms :b) :bold :normal)})
                text]]]]
-    (reduce (fn [g id] [:g {:id (str block-key "-" id)} g]) run ids)))
+    (reduce (fn [g [mark id]]
+              (if (= :a (nodes/mark-key mark))
+                [:a {:id (str block-key "-" id) :href (:href (second mark))} g]
+                [:g {:id (str block-key "-" id)} g]))
+            run (map vector marks ids))))
 
 (defn- text-line
   "Original: the per-line hiccup of the text engine: the line's runs, each
@@ -234,6 +258,23 @@
                  (if (and smaller (not (fits? size))) (recur smaller) size)))]
     (assoc-in object [:data :style :font-size] size)))
 
+(defn- link-hitboxes
+  "The boxes of the links on `lines` (starting at `x`, `top`): clicking
+  one opens it. Original: the :a element's hitbox of the text engine."
+  [lines x top font-size]
+  (let [base (layout/baseline font-size)
+        ascent (js/Math.round (* 0.8148 font-size))]
+    (second
+     (reduce (fn [[y out] {:keys [runs idx height]}]
+               [(+ y height)
+                (into out (for [{:keys [marks ids] :as run} runs
+                                :let [[link id] (some (fn [[m id]] (when (= :a (nodes/mark-key m)) [m id])) (map vector marks ids))]
+                                :when link]
+                            {:box {:x (+ x (:x run)) :y (- (+ y base) ascent) :width (:width run) :height font-size}
+                             :element {:id (str (first (str/split (str idx) #"/")) "-" id) :tag :a
+                                       :href (:href (second link))}}))])
+             [top []] lines))))
+
 (declare render-sticky)
 
 (defmethod render-object :simple-note [object ctx]
@@ -245,7 +286,7 @@
         font-size (get sticky-font-sizes (get-in object [:data :style :font-size] :l1) 27)
         [fill-tok fill] (color-of theme :sticky-fill color)
         [_ outline :as outline-col] (color-of theme :sticky-outline color)
-        text-col (color-of theme :sticky-text color)
+        text-col (text-colors theme color (color-of theme :sticky-text color))
         pad (sticky-pad object)
         laid-out (lay-out object font-size (- width (* 2 pad)))
         lh (layout/line-height font-size)
@@ -263,16 +304,19 @@
         (assoc-in [:data :hitboxes]
                   (some->> (second (reduce (fn [[y out] {:keys [id lines tag indent]}]
                                              [(+ y (layout/lines-height lines))
-                                              (cond-> out
-                                                (= :checklist tag)
-                                                (conj (let [{:keys [spacing checkmark]} (layout/size-metrics font-size)]
-                                                        {:box {:x (- (+ tx indent) (* 0.5 spacing) (* 0.5 checkmark))
-                                                               :y (- (+ y (* 0.5 lh)) (* 0.5 checkmark))
-                                                               :width checkmark :height checkmark}
-                                                         :element {:block-id id :id nil :tag :checklist}})))])
+                                              (-> out
+                                                  (cond->
+                                                    (= :checklist tag)
+                                                    (conj (let [{:keys [spacing checkmark]} (layout/size-metrics font-size)]
+                                                            {:box {:x (- (+ tx indent) (* 0.5 spacing) (* 0.5 checkmark))
+                                                                   :y (- (+ y (* 0.5 lh)) (* 0.5 checkmark))
+                                                                   :width checkmark :height checkmark}
+                                                             :element {:block-id id :id nil :tag :checklist}})))
+                                                  (into (link-hitboxes lines (+ tx indent) y font-size)))])
                                            [ty []] laid-out))
                            seq
-                           (apply list)))
+                           ;; Collected onto a list, the last first.
+                           (into ())))
         (update-in [:data :content]
                    (fn [content]
                      (first
@@ -766,7 +810,7 @@
         color (get-in object [:data :style :color] :white)
         [fill-tok fill] (color-of theme :fill-outline color)
         [stroke-tok stroke] (color-of theme :stroke-outline color)
-        text-col (color-of theme :text color)
+        text-col (text-colors theme color (color-of theme :text color))
         box (shape-text-box object)
         laid-out (lay-out object shape-font-size (:width box))
         lines (mapcat :lines laid-out)
@@ -817,7 +861,7 @@
   (let [{:keys [x y width]} (get-in object [:data :rect])
         fixed? (and (not (get-in object [:data :autosize])) (number? width))
         color (get-in object [:data :style :color] :default)
-        text-col (color-of theme :text-col color)
+        text-col (text-colors theme color (color-of theme :text-col color))
         laid-out (lay-out object text-font-size (when fixed? width))
         lines (mapcat :lines laid-out)
         r {:x x :y y :width (if fixed? width (layout/text-width lines))
@@ -885,7 +929,7 @@
         h (+ th (* 2 py))
         r {:x x :y y :width w :height h}
         [bg-tok bg] (color-of theme :bg :white)
-        text-col (color-of theme :text :white)
+        text-col (text-colors theme :white (color-of theme :text :white))
         local {:x px :y py :width tw :height th}
         ;; A vertical map centres its nodes' text.
         vertical? (= :vertical (or (get-in object [:data :style :layout]) (get-in object [:data :inherited-style :layout])))

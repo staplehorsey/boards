@@ -8,6 +8,7 @@
             [board.object.state.moving]
             [board.resize.state]
             [board.selection.state]
+            [editor.link.plugin.insert-link.state]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -43,7 +44,8 @@
     (when-not (or (<sub :board.object.state.moving/moving-objects?)
                   (<sub :board.object.state.moving/keyboard-moving?)
                   (<sub :board.resize.state/resizing? vk)
-                  (<sub :board.connector.state.move-anchor/moving-anchor))
+                  (<sub :board.connector.state.move-anchor/moving-anchor)
+                  (<sub :editor.link.plugin.insert-link.state/override-contextbar?))
       (if (not= ids @shown-ids)
         (do (some-> @timer js/clearTimeout)
             (reset! hidden? true)

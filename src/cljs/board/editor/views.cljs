@@ -25,6 +25,8 @@
             [editor.core.state.indent]
             [editor.core.state.undo]
             [editor.core.state.upd]
+            [editor.link.plugin.insert-link.state]
+            [common.icon]
             [editor.selection.move]
             [editor.selection.state]
             [editor.core.model.nodes :as nodes]
@@ -221,7 +223,7 @@
   (kKg: defmod-b, defmod-i, defmod-shift-x, defmod-shift-k, defmod-shift-h)."
   {["b" false] :b ["i" false] :i ["x" true] :s ["k" true] :code ["h" true] :highlight})
 
-(defn- on-key-down [vk object content-ref pending-caret ^js e]
+(defn- on-key-down [vk object content-ref pending-caret open-link! ^js e]
   (let [key (.-key e)
         mod? (or (.-metaKey e) (.-ctrlKey e))
         sel #(selection-now (.-current content-ref) pending-caret)]
@@ -242,6 +244,11 @@
           (when (editor/full-plugins? (object-type object))
             (flow/dispatch :editor.core.state.focus/clear-focus)))
       (do
+        ;; The link menu. Original: the insert-link plugin's keybinding.
+        (when (and mod? (.-shiftKey e) (= "u" (.toLowerCase key)))
+          (.preventDefault e)
+          (when-let [[anchor focus] (sel)]
+            (open-link! anchor focus)))
         ;; The editor's own undo history.
         (when (and mod? (= "z" (.toLowerCase key)))
           (.preventDefault e)
@@ -498,6 +505,86 @@
            :top (js/Math.floor (+ (* ratio (- (.-top r) (.-top b))) (/ (- (* ratio (.-height r)) font-size) 2)))
            :height font-size})))))
 
+(def ^:private loading-dot
+  [:path {:d "M0,9 L9,0 L18,9 L9,18 z"}])
+
+(defn- link-menu
+  "The link menu under the selection: a URL to link it to. Original: the
+  insert-link plugin's menu (editor.link.plugin.insert-link).
+  TODO(port): searching files and boards to link to (the results list
+  only shows it loading)."
+  [vk object-id {:keys [left top]} close!]
+  (identity
+    [:div {:class "us-095ad1d2 us-4c8942f4 us-fb929093 us-48e9448f us-29a0b051 us-35a2d29f"
+           :style {:left (px left) :height "501px" :top (px top) :width "300px"}}
+     [:div {:class "us-1dc007c5 us-5bf337e9 us-702cc24b us-6fad4030 us-095ad1d2 us-4c8942f4 us-4bff2973 us-7a44c297"}
+      [:div {:class "us-f24a24a4 us-4bff2973"}
+       [:div {:class "us-8a0c13ce us-4becb36e"}
+        [:input {:auto-complete "off" :max-length 512 :auto-capitalize "off" :placeholder "Enter a URL or search files\u2026"
+                 :class "us-bfb801ec us-37610ffd us-0f159064 us-085988c6 us-e51e4172 us-22e4953a us-5693fab4 us-886c9cf8"
+                 :spell-check false :data-fancy-input true :auto-correct "off" :type "search" :auto-focus true
+                 :on-key-down (fn [^js e]
+                                (.stopPropagation e)
+                                (case (.-key e)
+                                  "Enter" (do (.preventDefault e)
+                                              (flow/dispatch-sync :editor.link.plugin.insert-link.state/confirm vk object-id (.. e -target -value))
+                                              (close! true))
+                                  "Escape" (do (.preventDefault e)
+                                               (close! false)
+                                               (flow/dispatch-sync :editor.link.plugin.insert-link.state/cancel object-id))
+                                  nil))}]]
+       [:button {:tab-index -1 :type "button" :aria-description "Cancel"
+                 :class "us-0874e10e us-29a0b051 us-69ddd4de us-21b2f230 us-089367ae us-3965c3a6 us-095ad1d2 us-18c54492 us-53606eab us-a7f9494e us-fe7fd53a us-59efa634 us-dba73715 us-75801d75 us-7d9e7126"
+                 :on-mouse-down #(.preventDefault %)
+                 :on-click (fn [_]
+                             (close! false)
+                             (flow/dispatch-sync :editor.link.plugin.insert-link.state/cancel object-id))}
+        [:span {:class "us-28e93414"} "Cancel"]
+        [common.icon/icon {:icon :close-16 :class "us-013d0d63"}]]]
+      [:div {:class "us-24ea800e us-1f455b90 us-cb974c54"}
+       [:div {:class "us-095ad1d2 us-18c54492 us-53606eab us-4c8942f4 us-3440294c"}
+        [:div {:class "us-c81d7389 us-7230931e us-18c54492 us-095ad1d2 us-53606eab us-44a0e978 us-4286499f"
+               :aria-live "polite" :role "status" :aria-label "Loading\u2026" :style {:gap "4px"}}
+         (for [d ["0s" "0.33s" "0.67s"]]
+           ^{:key d} [:svg {:class "us-8c73a160" :fill "currentColor" :height 12 :width 12 :view-box "0 0 18 18"
+                            :preserve-aspect-ratio "xMidYMid" :style {:animation-delay d}}
+                      loading-dot])]]]]]))
+
+(def ^:private unfocused-class (str (gensym "unfocused")))
+
+(defn- round2 [v] (/ (js/Math.round (* v 100)) 100))
+
+(defn- selection-rects
+  "The rects of the text from `start` to `end`, in the editor's own
+  coordinates."
+  [^js base ^js content start end]
+  (let [a (dom-point content start) f (dom-point content end)]
+    (when (and base a f)
+      (let [range (js/document.createRange)
+            b (.getBoundingClientRect base)
+            ratio (if (pos? (.-width b)) (/ (.-offsetWidth base) (.-width b)) 1)]
+        (.setStart range (first a) (second a))
+        (.setEnd range (first f) (second f))
+        (for [^js r (array-seq (.getClientRects range))
+              :when (pos? (.-width r))]
+          {:left (round2 (* ratio (- (.-left r) (.-left b)))) :top (round2 (* ratio (- (.-top r) (.-top b))))
+           :width (round2 (* ratio (.-width r))) :height (round2 (* ratio (.-height r)))})))))
+
+(defn- selection-start-box
+  "Where the selection starting at `pos` is, in the editor's own
+  coordinates (`base`, the interactive box): the link menu opens under it."
+  [^js base ^js content pos]
+  (when-let [[node off] (and base content (dom-point content pos))]
+    (let [range (js/document.createRange)]
+      (.setStart range node off)
+      (.collapse range true)
+      (let [rects (.getClientRects range)
+            r (if (pos? (.-length rects)) (aget rects 0) (.getBoundingClientRect range))
+            b (.getBoundingClientRect base)
+            ratio (if (pos? (.-width b)) (/ (.-offsetWidth base) (.-width b)) 1)]
+        {:left (* ratio (- (.-left r) (.-left b)))
+         :top (+ (* ratio (- (.-top r) (.-top b))) (* ratio (.-height r)) -3)}))))
+
 (defn- checks-first?
   "Whether the page's first editor for `object` checks spelling before
   marking its blocks (not text objects and mind map nodes). See the mount
@@ -522,6 +609,21 @@
         interactive-ref (react/use-ref nil)
         [cursor set-cursor!] (react/use-state nil)
         [ime-version set-ime-version!] (react/use-state 0)
+        [link-box set-link-box!] (react/use-state nil)
+        open-link! (fn [anchor focus]
+                     (let [[start end] (input/ordered (input/editable (get-in @flow/app-db [:items (:file-id vk) :woc :items (:item-id object)]))
+                                                      anchor focus)]
+                       (flow/dispatch-sync :editor.link.plugin.insert-link.state/open (:item-id object) anchor focus)
+                       (set-link-box! (assoc (selection-start-box (.-current interactive-ref) (.-current content-ref) start)
+                                             :selection (selection-rects (.-current interactive-ref) (.-current content-ref) start end)))))
+        close-link! (fn [confirmed?]
+                      (set-link-box! nil)
+                      (when-let [el (.-current content-ref)]
+                        (.focus el)
+                        (if confirmed?
+                          (caret-after! (.-current pending-caret))
+                          (some->> (:last-selection (flow/sub @flow/app-db :editor.link.plugin.insert-link.state/menu (:item-id object)))
+                                   (place-caret! el)))))
         font-size (:font-size (text-style object))]
     (when-not (.-current mounted)
       ;; (Text objects and mind map nodes check after marking even then.)
@@ -582,6 +684,8 @@
                                              (assoc cur :anchor a :focus f))))))]
          (reset! selection-dom/current
                  {:object-id (:item-id object)
+                  :open-link! (fn [] (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
+                                       (open-link! a f)))
                   :edit! (fn [event]
                            (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
                              (apply flow/dispatch-sync (conj event a f))
@@ -644,11 +748,11 @@
                       :font-weight :normal :line-height (if frame? "16px" (px lh)) :text-align align}]
       [:<>
        [:div {:data-wc "fresh-editor"
-              :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) %)
+              :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
               :on-mouse-down #(reset! (.-current pending-caret) nil)
               :class (css :position :absolute :top 0 :left 0 :cursor :text :transform-origin "0 0" :backface-visibility :hidden)
               :style {:transform (str "matrix3d(" scale ", 0, 0, 0, 0, " scale ", 0, 0, 0, 0, 1, 0, " x ", " y ", 0, 1)")}}
-        [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class "   us-44a0e978")
+        [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class " " (when link-box unfocused-class) "  us-44a0e978")
                :data-wc "editor-board"
                :id (str "editor-" eid)
                :style (cond-> editor-board-style
@@ -686,9 +790,17 @@
              ^{:key ime-version} [:<> (blocks-view object eid font-size)]]]
            [scale-ruler eid]
            [metrics content-cls (when frame? [:p])]
-           [synthetic-cursor cursor]]]
+           ;; While the link menu has the focus, the selection shows instead of
+           ;; the caret.
+           [synthetic-cursor (when-not link-box cursor)]
+           (when-let [rects (seq (:selection link-box))]
+             [:div {:class "us-8b3060a4 us-2f32db7d" :style {:opacity 1}}
+              (for [[i {:keys [left top width height]}] (map-indexed vector rects)]
+                ^{:key i} [:span {:class "us-55767f28"
+                                  :style {:height (px height) :left (px left) :top (px top) :width (px width)}}])])]]
          [:div {:class (str content-cls " us-e2682575 us-29a0b051 us-4f9e728c us-4275dd15 us-2f32db7d")   :style layer-style}]]]
-       [:div {:class (str "utility-" eid " contextbar-theme-dark us-29a0b051") :style {:top (str y "px") :left (str x "px")}}]])))
+       [:div {:class (str "utility-" eid " contextbar-theme-dark us-29a0b051") :style {:top (str y "px") :left (str x "px")}}
+        (when link-box [link-menu vk (:item-id object) link-box close-link!])]])))
 
 (defn editor
   "The editor of the object being edited in viewport `vk`, if any."

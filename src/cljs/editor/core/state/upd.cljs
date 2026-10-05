@@ -5,7 +5,7 @@
             [editor.core.views.input :as input]
             [uni.flow :as flow]))
 
-(defn- segments
+(defn segments
   "The part of each block from `start` to `end`: [[id from to] …], `to`
   nil for the rest of the block (none when either block has gone)."
   [o [sid soff] [eid eoff]]

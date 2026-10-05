@@ -94,11 +94,14 @@
 
 (defn marks-at
   "The marks text typed at `offset` takes: those of the run before it (or,
-  at the start, after it)."
+  at the start, after it). A link doesn't go on past its end."
   [content offset]
   (let [ls (leaves content)
-        [before after] (split-leaves ls offset)]
-    (plain-marks (:marks (or (peek before) (first after))))))
+        [before after] (split-leaves ls offset)
+        after-marks (set (:marks (first after)))]
+    (if-let [b (peek before)]
+      (filterv #(or (not= :a (mark-key %)) (after-marks %)) (plain-marks (:marks b)))
+      (plain-marks (:marks (first after))))))
 
 (defn insert-text
   "`content` with `s` inserted at `offset`, marked `marks` (outermost
