@@ -16,6 +16,24 @@ npm run next:watch        # dev build at http://localhost:4180
 npm run parity            # score the rewrite against the reference build
 ```
 
+## Server and self-hosting
+
+`server/` is the open-source Rust backend: multi-tenant workspaces, members,
+teams, invitations, sharing, live collaboration, custom domains, Stripe
+billing (Solo and Teams plans) and an MCP endpoint for AI agents. Login is
+through Zitadel, a self-hostable open-source identity provider. See
+[docs/SERVER.md](docs/SERVER.md).
+
+Host it yourself:
+
+```sh
+cp .env.example .env      # set BOARDS_DOMAIN, AUTH_DOMAIN, ADMIN_EMAIL/PASSWORD and the secrets
+docker compose up -d      # Postgres, Zitadel, the Boards server and Caddy (automatic TLS)
+```
+
+Then open `https://$BOARDS_DOMAIN` and log in as the admin. Billing is off by
+default (`BILLING=off`).
+
 ## Run
 
 ```sh
