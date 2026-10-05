@@ -22,7 +22,8 @@
             [uni.flow :as flow]))
 
 (def ^:private margin 8)
-(def ^:private max-pixels (* 512 512))
+(def ^:private max-pixels-default (* 512 512))
+(def ^:private max-dimension 32767)
 (def ^:private max-scale 2)
 
 (defn set-image-progress
@@ -94,17 +95,27 @@
 
 (defn render-image
   "A promise of a PNG blob of the board's objects, or nil for an empty board.
-  `progress` is called with 0..1. Original: FRf."
-  [children {:keys [color-mapping progress on-load]}]
-  (let [objects (drawable-objects children)
-        content (content-rect objects)]
+  `progress` is called with 0..1. Original: FRf. Options: `:ids` limits it to
+  those objects (the selection, bounded by their own rects instead of the
+  index's), `:scale` and `:max-pixels` bound the image (the thumbnails' 2x
+  and 512*512, the export's size and 32767 by 32767 / 2^28 pixels, WQf), and
+  `:transparent?` leaves the canvas color out."
+  [children {:keys [color-mapping progress on-load ids scale max-pixels transparent?]
+             :or {scale max-scale max-pixels max-pixels-default}}]
+  (let [objects (cond->> (drawable-objects children)
+                  ids (filter #(contains? ids (:item-id %))))
+        content (if ids
+                  (rect/bounding-rect (keep object-model/full-rect objects))
+                  (content-rect objects))]
     (if-not content
       (js/Promise.resolve nil)
       (let [{:keys [x y width height]} (rect/outset content {:left margin :top margin :right margin :bottom margin})
-            scale (min max-scale (js/Math.sqrt (/ max-pixels (* width height))))
+            scale (max (js/Math.min scale (/ max-dimension width) (/ max-dimension height)
+                                    (js/Math.sqrt (/ max-pixels (* width height))))
+                       0)
             canvas (js/document.createElement "canvas")]
-        (set! (.-width canvas) (js/Math.max 1 (js/Math.ceil (* width scale))))
-        (set! (.-height canvas) (js/Math.max 1 (js/Math.ceil (* height scale))))
+        (set! (.-width canvas) (js/Math.max 1 (js/Math.round (* width scale))))
+        (set! (.-height canvas) (js/Math.max 1 (js/Math.round (* height scale))))
         (let [ctx (.getContext canvas "2d")
               n (count objects)
               flags {:color-mapping color-mapping}]
@@ -112,12 +123,13 @@
           (.translate ctx (- x) (- y))
           (when progress (progress 0))
           ;; The board's canvas color behind the objects (GRc with the canvas data-fill).
-          (when color-mapping
+          (when (and color-mapping (not transparent?))
             (set! (.-fillStyle ctx) (color-mapping (token/token-str :canvas :canvas)))
             (.fillRect ctx x y width height))
           (doseq [[i o] (map-indexed vector objects)]
             (draw-one! ctx children o flags on-load)
-            (when progress (progress (/ (inc i) n))))
+            (when progress (progress (/ (inc i) (max n 1)))))
+          (when progress (progress 1))
           (js/Promise. (fn [resolve _] (.toBlob canvas resolve "image/png"))))))))
 
 (defn color-mapping

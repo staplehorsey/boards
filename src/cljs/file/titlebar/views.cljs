@@ -4,6 +4,8 @@
   (:require [app.api]
             [common.icon :refer [icon]]
             [file.model :as file]
+            [items.share.state]
+            [items.share.views :as share-views]
             [items.state.select]
             [items.trash.state]
             [items.views.titlebar :as titlebar]
@@ -43,16 +45,20 @@
   (let [selected (<sub :items.state.select/item)
         ref (react/use-ref nil)]
     (when (or (nil? selected) (= :board (file/file-type selected)))
-      ;; TODO(port): the share/export menu (Vfi) via
-      ;; :items.share.state/show-share-menu {:initial-tab :export}, and its commands.
-      [titlebar/group-button {:tooltip "Export board or selection"
-                              :tooltip-delay 0
-                              :selected? false
-                              :data-wc "share-menu-button"
-                              :ref ref
-                              :on-click (fn [] nil)}
-       [icon {:icon :download-20}]
-       "Export"])))
+      ;; Original: the share menu (Vfi), opened with :items.share.state/show-share-menu
+      ;; {:initial-tab :export}; the local build's has the Export and Print tabs.
+      [:<>
+       [titlebar/group-button {:tooltip "Export board or selection"
+                               :tooltip-delay 0
+                               :selected? (boolean (<sub :items.share.state/open?))
+                               :data-wc "share-menu-button"
+                               :ref ref
+                               :on-click #(if (<sub :items.share.state/open?)
+                                         (flow/dispatch :items.share.state/hide-share-menu)
+                                         (flow/dispatch :items.share.state/show-share-menu {:initial-tab :export}))}
+        [icon {:icon :download-20}]
+        "Export"]
+       [share-views/share-menu]])))
 
 (defn- share
   "Original: ogi."
