@@ -3,6 +3,7 @@
   (main.js:214789-214820, 446425-446580)."
   (:require [board.group.state :as group]
             [board.input.state]
+            [board.object.state.moving :as moving]
             [board.object.state.transient :as transient]
             [board.selection.state]
             [board.state.access]
@@ -48,7 +49,10 @@
               (fn [db vk & [pred]]
                 (when-let [p @viewport/pointer-window-pos]
                   (when (flow/sub db ::viewport/pointer-over-canvas? vk)
-                    (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk p) pred)))))
+                    ;; Moving objects aren't hovered (KQm).
+                    (let [moving (or (flow/sub db ::moving/all-moving-object-ids) #{})]
+                      (top-object-at db (:file-id vk) (flow/sub db ::viewport/window->board-pos vk p)
+                                     (fn [o] (and (not (moving (:item-id o))) (or (nil? pred) (pred o))))))))))
 
 (flow/reg-sub ::top-hover-object-id (fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
 

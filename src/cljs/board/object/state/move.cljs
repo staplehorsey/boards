@@ -6,9 +6,10 @@
   446795-446900)."
   (:require [board.connector.model :as connector]
             [board.group.state :as group]
-            [board.grid.state :as grid]
             [board.guides.model :as guides]
+            [board.guides.state.snap :as snap]
             [board.object.model.move :as model]
+            [board.object.state.moving :as moving]
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
             [board.viewport.state :as viewport]
@@ -17,11 +18,7 @@
             [theme.state]
             [uni.flow :as flow]))
 
-(defn- moving [db] (::moving db))
-
-(flow/reg-sub ::moving ::moving)
-(flow/reg-sub ::moving-objects? (fn [m _] (boolean (seq (:all-ids m)))) [::moving])
-(flow/reg-sub ::moving-object-ids (fn [m _] (:all-ids m)) [::moving])
+(defn- moving [db] (moving/fast-move db))
 
 (defn- render-object [db file-id id]
   (or (get-in db [::transient/objects file-id id])
@@ -65,8 +62,9 @@
       db
       (let [bounds (rect/bounding-rect (map #(get-in % [:data :rect]) (vals top)))
             start-pos (or start-pos (select-keys bounds [:x :y]))]
-        (assoc db ::moving {:file-id file-id
+        (moving/set-fast-move db {:file-id file-id
                             :all-ids (set (keys objects))
+                            :selected-ids (set (keys top))
                             :start-objects objects
                             :start-bounds bounds
                             :start-pos start-pos
@@ -74,17 +72,6 @@
                             :delta {:x 0 :y 0}})))))
 
 (flow/reg-event ::will-move-objects will-move-objects)
-
-(defn- snap-points
-  "Edges and centers of the other objects in view. Original: j3c."
-  [db {:keys [file-id] :as vk} exclude]
-  (let [visible (flow/sub db ::viewport/visible-canvas-rect vk)]
-    (for [[id o] (get-in db [::transient/objects file-id])
-          :let [r (get-in o [:data :rect])]
-          :when (and (not (exclude id)) (not (:deleted o)) (rect/rect? r)
-                     (or (nil? visible) (rect/intersects? r visible)))
-          p (guides/object-snap-points r)]
-      p)))
 
 (defn- attached-connectors
   "Connectors attached to any of `ids` (and not moving themselves)."
@@ -116,19 +103,14 @@
     (let [moved (if delta
                   (merge start-bounds {:x (+ (:x start-bounds) (:x delta 0)) :y (+ (:y start-bounds) (:y delta 0))})
                   (merge start-bounds {:x (+ (:x pos) (:x pos-offset)) :y (+ (:y pos) (:y pos-offset))}))
-          zoom (flow/sub db ::viewport/zoom vk)
-          grid-size (flow/sub db ::grid/grid-size vk)
-          snapped (if snap?
-                    (guides/snap-rect moved (max (* guides/snap-distance zoom) (/ grid-size 2))
-                                      (snap-points db vk all-ids) grid-size)
-                    moved)
+          snapped (if snap? (snap/snap-rect db vk moved) moved)
           snapped (case axis-lock
                     :x (assoc snapped :x (:x moved))
                     :y (assoc snapped :y (:y moved))
                     snapped)
           delta {:x (- (:x snapped) (:x start-bounds)) :y (- (:y snapped) (:y start-bounds))}]
       (-> (place db m delta)
-          (assoc-in [::moving :delta] delta)))
+          (moving/set-fast-move (assoc m :delta delta))))
     db))
 
 (flow/reg-event ::move-moving-objects move-moving-objects)
@@ -138,7 +120,7 @@
   TODO(port): re-render per type (TJ) and broadcasting."
   [db vk & _]
   (if-let [{:keys [file-id start-objects delta all-ids]} (moving db)]
-    (let [db (dissoc db ::moving)]
+    (let [db (moving/clear-fast-move db)]
       (if (= delta {:x 0 :y 0})
         db
         (-> (reduce-kv (fn [db _ o]
@@ -179,7 +161,7 @@
   "Puts the objects back where they started."
   [db]
   (if-let [m (moving db)]
-    (-> (place db m {:x 0 :y 0}) (dissoc ::moving))
+    (-> (place db m {:x 0 :y 0}) moving/clear-fast-move)
     db))
 
 (flow/reg-event ::rollback rollback)

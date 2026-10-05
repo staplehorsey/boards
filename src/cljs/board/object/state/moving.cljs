@@ -1,13 +1,31 @@
 (ns board.object.state.moving
-  "Which objects are moving. Original: board.object.state.moving
-  (main.js:213005-213060, 444841-444920)."
-  (:require [board.object.state.move :as move]
+  "Which objects are moving: the state of a move, which
+  board.object.state.move starts, updates and ends. Original:
+  board.object.state.moving (main.js:213005-213100, 444841-444920)."
+  (:require [board.pointer.state.busy]
             [uni.flow :as flow]))
 
-(flow/reg-sub ::moving-object-ids (fn [ids _] ids) [::move/moving-object-ids])
-(flow/reg-sub ::moving-objects? (fn [m _] m) [::move/moving-objects?])
-(flow/reg-sub ::moving-locally? (fn [m _] m) [::move/moving-objects?])
-(flow/reg-sub ::moving-object-id? (fn [ids id] (contains? ids id)) [::move/moving-object-ids])
+(defn fast-move
+  "The move in progress: {:file-id :all-ids :selected-ids :start-objects
+  :start-bounds :start-pos :pos-offset :delta}. Original: YXc."
+  [db]
+  (::fast-move db))
+
+(defn set-fast-move [db m] (assoc db ::fast-move m))
+(defn clear-fast-move [db] (dissoc db ::fast-move))
+
+(flow/reg-sub ::fast-move fast-move)
+(flow/reg-sub ::all-moving-object-ids (fn [db] (:all-ids (fast-move db))))
+(flow/reg-sub ::moving-objects? (fn [db] (boolean (seq (:all-ids (fast-move db))))))
+(flow/reg-sub ::moving-locally? (fn [db] (boolean (seq (:all-ids (fast-move db))))))
+(flow/reg-sub ::moving-object-id? (fn [db id] (contains? (:all-ids (fast-move db)) id)))
+(flow/reg-sub ::move-delta (fn [db] (:delta (fast-move db))))
+
+(flow/reg-sub ::moving-objects-bounds
+              ;; Original: bYc.
+              (fn [db]
+                (when-let [{:keys [start-bounds delta]} (fast-move db)]
+                  (assoc start-bounds :x (+ (:x start-bounds) (:x delta)) :y (+ (:y start-bounds) (:y delta))))))
 
 (defn reset-fast-move
   "Original: wYc.
@@ -33,3 +51,5 @@
 ;; pointer counts as busy meanwhile).
 (flow/reg-sub ::keyboard-moving? (fn [db _] (boolean (seq (::moving-object-ids-set db)))))
 (flow/reg-event ::unset-moving-object-ids unset-moving-object-ids)
+
+(flow/reg-multi-sub-input :board.pointer.state.busy/busy-operations ::moving [::moving-objects?])

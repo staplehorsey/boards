@@ -4,7 +4,8 @@
   board.placeholder.state.pos (X1d, main.js:461355)."
   (:require [account.state.user]
             [board.grid.state :as grid]
-            [board.guides.model :as guides]
+            [board.guides.state.snap :as snap]
+            [board.guides.state.toggle]
             [board.object.state.default-style :as default-style]
             [board.object.state.transient :as transient]
             [board.placeholder.state :as placeholder]
@@ -122,9 +123,9 @@
 (defn select-placement-tool
   "Makes `tool-key` the active tool, with a placeholder of its new object.
   Original: the tools' select events ($5, A3, zZg) with sN."
-  [db tool-key & {:keys [visible?] :as opts}]
-  (let [db (apply tool/select-pri-tool db tool-key (mapcat identity (dissoc opts :visible? :shortcut)))
-        object (new-object db (tool/active-pri-tool db) (select/item-id db))]
+  [db tool-key & {:keys [visible? edit-object] :or {edit-object identity} :as opts}]
+  (let [db (apply tool/select-pri-tool db tool-key (mapcat identity (dissoc opts :visible? :shortcut :edit-object)))
+        object (some-> (new-object db (tool/active-pri-tool db) (select/item-id db)) edit-object)]
     (let [db (placeholder/update-placeholder-object db object :visible? (boolean visible?))
           vk (when visible? (flow/sub db ::viewport/focused-pane-viewport-key))
           pos (when vk (flow/sub db ::viewport/pointer-pos vk))]
@@ -144,24 +145,13 @@
   (let [r (get-in object [:data :rect])]
     (merge r {:x (:x pos) :y (- (:y pos) (/ (:height r) 2))})))
 
-(defn- snap-points [db {:keys [file-id] :as vk} exclude-id]
-  (let [visible (flow/sub db ::viewport/visible-canvas-rect vk)]
-    (for [[id o] (get-in db [::transient/objects file-id])
-          :let [r (get-in o [:data :rect])]
-          :when (and (not= id exclude-id) (not (:deleted o)) r
-                     (or (nil? visible) (and (< (:x r) (+ (:x visible) (:width visible)))
-                                             (< (:x visible) (+ (:x r) (:width r)))
-                                             (< (:y r) (+ (:y visible) (:height visible)))
-                                             (< (:y visible) (+ (:y r) (:height r))))))
-          p (guides/object-snap-points r)]
-      p)))
-
 (defn snap-rect
-  "Original: v4c (snap-rect-in-focused-pane)."
-  [db vk r exclude-id]
-  (let [zoom (flow/sub db ::viewport/zoom vk)
-        grid-size (flow/sub db ::grid/grid-size vk)]
-    (guides/snap-rect r (max (* guides/snap-distance zoom) (/ grid-size 2)) (snap-points db vk exclude-id) grid-size)))
+  "Snaps `r` to the objects and spacings in view, else the grid, unless `
+  is held. Original: v4c (snap-rect-in-focused-pane) behind pN."
+  [db vk r _exclude-id]
+  (if (flow/sub db :board.guides.state.toggle/no-snap?)
+    r
+    (snap/snap-rect db vk r)))
 
 (defn snap-point
   "Snaps a board point to snap lines, else to the grid. Original: M3c."
@@ -171,8 +161,7 @@
 
 (defn update-placeholder-pos
   "Moves the placeholder to board point `pos`; it shows while the pointer is
-  over the canvas overlay. Original: C1f.
-  TODO(port): no-snap (pN)."
+  over the canvas overlay. Original: C1f."
   [db vk pos over-canvas?]
   (if-let [object (placeholder/placeholder-object db)]
     (let [r (snap-rect db vk (position-placeholder object pos) (:item-id object))]

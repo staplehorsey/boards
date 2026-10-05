@@ -622,7 +622,18 @@
         ;; Braces have no fill (jUe's :no-fill?) and keep their center.
         brace? (#{:left-brace :right-brace} (get-in object [:data :shape-type]))
         ;; Text centers in its box (off the rect's center when padded).
-        text-cx (+ (:x box) (/ (:width box) 2))]
+        text-cx (+ (:x box) (/ (:width box) 2))
+        align (get-in object [:data :style :text-align] :center)
+        line-x (fn [center]
+                 (fn [{:keys [width]}]
+                   (case align
+                     :left (:x box)
+                     :right (- (+ (:x box) (:width box)) width)
+                     (- center (/ width 2)))))
+        content-x (case align
+                    :left (:x box)
+                    :right (- (+ (:x box) (:width box)) (js/Math.ceil widest))
+                    (- text-cx (/ (js/Math.ceil widest) 2)))]
     (-> object
         (cond-> brace? (assoc-in [:data :center] {:x cx :y (+ y (/ height 2))}))
         (as-> o (if-let [outline (outline-path o)]
@@ -631,7 +642,7 @@
         (assoc-in [:data :path] path)
         (assoc-in [:data :text-rect] (assoc box :y top :height text-h))
         (as-> o (if (has-text? o)
-                  (assoc-in o [:data :text-content-rect] {:x (- text-cx (/ (js/Math.ceil widest) 2)) :y top
+                  (assoc-in o [:data :text-content-rect] {:x content-x :y top
                                                           :width (js/Math.ceil widest) :height text-h})
                   (update o :data dissoc :text-content-rect)))
         (assoc-in [:data :gfx]
@@ -640,12 +651,12 @@
                       [:g
                        [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
                                :data-stroke tok :stroke col}]
-                       (text-gfx laid-out top shape-font-size (fn [{:keys [width]}] (- text-cx (/ width 2))) text-col)])
+                       (text-gfx laid-out top shape-font-size (line-x text-cx) text-col)])
                     [:g
                      [:path {:d d :data-fill fill-tok :fill fill}]
                      [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
                              :data-stroke stroke-tok :stroke stroke}]
-                     (text-gfx laid-out top shape-font-size (fn [{:keys [width]}] (- cx (/ width 2))) text-col)])))))
+                     (text-gfx laid-out top shape-font-size (line-x cx) text-col)])))))
 
 ;; ---------------------------------------------------------------------------
 ;; Text

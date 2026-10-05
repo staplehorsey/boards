@@ -11,3 +11,33 @@
   (defmethod supports-text? t [_] false))
 
 (defn locked? "Original: nx." [object] (boolean (get-in object [:data :locked])))
+
+(defn- swap-size
+  "`r` with its width and height swapped about its centre. Original: bZa."
+  [{:keys [x y width height] :as r}]
+  (assoc r :width height :height width :x (- (+ x (/ width 2)) (/ height 2)) :y (- (+ y (/ height 2)) (/ width 2))))
+
+(def ^:private ideal-size-types
+  "Object types that keep an ideal size. Original: the supports-ideal-size?
+  methods (Pwb) that are always true."
+  #{:simple-note :shape :w-group :w-input :code :w-dropdown :w-button})
+
+(defn fill-ideal-height
+  "An object whose ideal size has no height (a fixed-height one) gets its
+  rect's height there before turning. Original: GHc/DHc."
+  [object]
+  (let [ideal (get-in object [:data :ideal-size])]
+    (if (and (not (:height ideal)) (ideal-size-types (get-in object [:data :object-type])))
+      (update-in object [:data :ideal-size] merge {:height (get-in object [:data :rect :height])})
+      object)))
+
+(defn turned
+  "`object` a quarter turn clockwise (back to 0 after 270). Original: Wwb."
+  [object]
+  (let [angle (get-in object [:data :angle] 0)]
+    (cond-> (-> object
+                (update-in [:data :rect] swap-size)
+                (assoc-in [:data :angle] (if (<= 270 angle) 0 (+ 90 angle))))
+      (get-in object [:data :ideal-size])
+      (update-in [:data :ideal-size] (fn [{:keys [width height]}]
+                                       (cond-> nil height (assoc :width height) width (assoc :height width)))))))
