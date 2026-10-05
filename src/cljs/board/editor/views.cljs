@@ -5,8 +5,10 @@
   the canvas leaves the text of the object being edited to the editor, which
   shows it, with its own synthetic caret. Original: the fresh editor (VQg, main.js:310348) and the
   editor view ($W.lkg).
-  TODO(port): measuring blocks with the metrics samples (they are rendered,
-  not read), the editor's keyboard mode."
+  The blocks and the caret are measured from the DOM into the editor's
+  dimensions after each edit.
+  TODO(port): the metrics samples are rendered but not read (the DOM
+  measures replace them), and the editor's keyboard mode."
   (:require [board.editor.state :as editor]
             [board.input.state]
             [board.mindmap.state]
@@ -175,6 +177,28 @@
 (defn- object-rect [vk object-id]
   (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id :data :rect]))
 
+(defonce ^{:private true :doc "Editor id -> its content element, for measuring."} content-els (atom {}))
+
+(defn- local-rect
+  "`r` (a client rect) in the coordinates of `base`."
+  [^js base ^js r]
+  (let [b (.getBoundingClientRect base)]
+    {:x (- (.-left r) (.-left b)) :y (- (.-top r) (.-top b)) :width (.-width r) :height (.-height r)}))
+
+(defn- measure-blocks
+  "The rects of the blocks of the editor's content `el` and of its caret,
+  in the editor's coordinates. Original: the measures update-dims keeps
+  (block rects, cursor rect)."
+  [^js el]
+  (when el
+    (let [sel (js/window.getSelection)
+          caret (when (and sel (pos? (.-rangeCount sel)) (.-isCollapsed sel) (.contains el (.-anchorNode sel)))
+                  (let [rects (.getClientRects (.getRangeAt sel 0))]
+                    (when (pos? (.-length rects)) (local-rect el (aget rects 0)))))]
+      (cond-> {:block-rects (into {} (for [^js b (array-seq (.querySelectorAll el "[data-block-id]"))]
+                                       [(uuid (.getAttribute b "data-block-id")) (local-rect el (.getBoundingClientRect b))]))}
+        caret (assoc :caret-rect caret)))))
+
 (defn- remeasure!
   "The editor re-measures after the edit when it resized the
   object. A text object's editor is as wide as its text (trailing spaces
@@ -184,7 +208,8 @@
         object (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id])]
     ;; (A frame's label grows with its name.)
     (when (or (not= r rect-before) (#{:text :frame} (object-type object)))
-      (flow/dispatch :editor.core.state.dimensions/update-dims object-id {:editor-rect r}))))
+      (flow/dispatch :editor.core.state.dimensions/update-dims object-id
+                     (assoc (measure-blocks (get @content-els object-id)) :editor-rect r)))))
 
 (defn- selection-now
   "[anchor focus] of the editor's selection: the one the last edit left
@@ -827,9 +852,11 @@
              remark-frame (atom nil)]
          ;; The original editor's mount sequence: measure, focus, spellcheck.
          (flow/dispatch :editor.selection.state/set-first-click-has-happened editor-id false)
+         (swap! content-els assoc editor-id el)
          (flow/dispatch :editor.core.state.dimensions/update-dims editor-id
-                        {:editor-rect (some-> el .getBoundingClientRect (as-> r {:x (.-x r) :y (.-y r) :width (.-width r)
-                                                                                 :height (.-height r)}))})
+                        (assoc (measure-blocks el)
+                               :editor-rect (some-> el .getBoundingClientRect (as-> r {:x (.-x r) :y (.-y r) :width (.-width r)
+                                                                                       :height (.-height r)}))))
          (flow/dispatch :editor.plugin.hooks/on-first-measure editor-id)
          (when el
            (.focus el)
@@ -859,6 +886,7 @@
            (some-> @remark-frame js/cancelAnimationFrame)
            ;; The spelling plugin's pending check goes with the editor.
            (flow/cancel-debounced! :editor.spelling.state/spellcheck-dirty-blocks)
+           (swap! content-els dissoc editor-id)
            (flow/dispatch-sync ::editor/teardown props))))
      #js [(str (:item-id object))])
     ;; The synthetic caret follows the DOM selection.
