@@ -133,13 +133,19 @@
   (let [ls (remove #(= "\n" (:text %)) (slice content from to))]
     (and (seq ls) (every? #(has-mark? % mark) ls))))
 
-(defn- add-mark [leaf mark]
+(defn- common-prefix [a b]
+  (count (take-while true? (map = a b))))
+
+(defn- add-mark
+  "`leaf` marked `mark`. The mark opens where the selection starts: inside
+  the elements that are open there already (those the run `before` the
+  selection shares with this one), outside those that start with the
+  selection."
+  [leaf mark before]
   (if (has-mark? leaf mark)
     leaf
-    ;; The mark opens where the selection starts, inside what is already open
-    ;; there (a soft return stays innermost).
-    (update leaf :marks (fn [ms] (let [[outer sr] (split-with #(not= :soft-return %) ms)]
-                                   (vec (concat outer [mark] sr)))))))
+    (update leaf :marks (fn [ms] (let [n (common-prefix (plain-marks (:marks before)) ms)]
+                                   (vec (concat (take n ms) [mark] (drop n ms))))))))
 
 (defn- remove-mark [leaf mark]
   (update leaf :marks (fn [ms] (filterv #(not= mark (mark-key %)) ms))))
@@ -151,5 +157,5 @@
   (let [ls (leaves content)
         [before rest-ls] (split-leaves ls from)
         [middle after] (if to (split-leaves rest-ls (- to from)) [rest-ls []])
-        f (if on? #(add-mark % mark) #(remove-mark % mark))]
+        f (if on? #(add-mark % mark (peek before)) #(remove-mark % mark))]
     (build (concat before (map f middle) after))))

@@ -57,7 +57,7 @@
           y0 (- y (js/Math.round (* 0.9586 c)) 3)
           y1 (+ y (js/Math.round (* 0.2614 c)) 3)
           inner (rounded-rect-d (inc x) (inc y0) (dec x1) (dec y1) 1)]
-      [:g [:g [:path {:d (str (rounded-rect-d x y0 x1 y1 2) " " inner) :fill-rule :evenodd
+      [:g [:g [:path {:d (str (rounded-rect-d x y0 x1 y1 2) " " inner) :fill-rule "evenodd"
                       :data-fill (str "code-border/" (color-name data-fill)) :fill "oklch(0% 0 248 / 10%)"}]
            [:path {:d inner :hover-props nil
                    :data-fill (str "code-bg/" (color-name data-fill)) :fill "oklch(90% 0.014 248 / 50%)"}]]])
@@ -154,10 +154,11 @@
         base (layout/baseline font-size)
         items (second
                (reduce (fn [[y out] {:keys [lines tag indent] :as b}]
-                         (let [lines-gfx (map-indexed (fn [i line]
-                                                        (text-line line (+ (line-x line) indent) (+ y (* i lh) base) (+ y (* i lh)) font-size fill))
-                                                      lines)]
-                           [(+ y (* lh (count lines)))
+                         (let [tops (reductions + y (map :height lines))
+                               lines-gfx (map (fn [line line-top]
+                                                (text-line line (+ (line-x line) indent) (+ line-top base) line-top font-size fill))
+                                              lines tops)]
+                           [(+ y (layout/lines-height lines))
                             (conj out (assoc b :gfx (if-let [m (list-marker b (+ (line-x (first lines)) indent) y font-size fill)]
                                                       [:g m (into [:g] lines-gfx)]
                                                       (into [:g] lines-gfx))))]))
@@ -225,9 +226,8 @@
         box-w (- (if autosize? 240 (max width 48)) (* 2 pad))
         box-h (- (if autosize? 240 (max height 48)) (* 2 pad))
         fits? (fn [size]
-                (let [fs (sticky-font-sizes size)
-                      lines (reduce + (map (comp count :lines) (lay-out object fs box-w)))]
-                  (<= (* lines (layout/line-height fs)) box-h)))
+                (<= (reduce + (map (comp layout/lines-height :lines) (lay-out object (sticky-font-sizes size) box-w)))
+                    box-h))
         start (if (or autosize? (< width 350)) :l1 :l2)
         size (loop [size start]
                (let [smaller (last (take-while #(not= % size) sticky-sizes))]
@@ -253,7 +253,7 @@
         ty (+ y pad)
         block-w (fn [lines] (+ (:indent (first lines) 0) (layout/text-width lines)))
         text-rect {:x tx :y ty :width (reduce max 0 (map (comp block-w :lines) laid-out))
-                   :height (* lh (reduce + (map (comp count :lines) laid-out)))}
+                   :height (reduce + (map (comp layout/lines-height :lines) laid-out))}
         author (get-in object [:data :author-id])
         show-author? (and (get-in object [:data :style :show-author?]) author (has-text? object))]
     (-> object
@@ -262,7 +262,7 @@
         ;; TODO(port): checking items (the hitbox's click handler).
         (assoc-in [:data :hitboxes]
                   (some->> (second (reduce (fn [[y out] {:keys [id lines tag indent]}]
-                                             [(+ y (* lh (count lines)))
+                                             [(+ y (layout/lines-height lines))
                                               (cond-> out
                                                 (= :checklist tag)
                                                 (conj (let [{:keys [spacing checkmark]} (layout/size-metrics font-size)]
@@ -277,7 +277,7 @@
                    (fn [content]
                      (first
                       (reduce (fn [[content y] {:keys [id lines]}]
-                                (let [h (* lh (count lines))
+                                (let [h (layout/lines-height lines)
                                       indent (:indent (first lines) 0)
                                       r {:x tx :y y :width (block-w lines) :height h}]
                                   [(update content id assoc :rect r
@@ -613,7 +613,7 @@
         laid-out (lay-out object shape-font-size (:width box))
         lines (mapcat :lines laid-out)
         lh (layout/line-height shape-font-size)
-        text-h (* lh (count lines))
+        text-h (layout/lines-height lines)
         cx (+ x (/ width 2))
         top (shape-text-top object text-h)
         path (shape-path object)
@@ -663,7 +663,7 @@
         laid-out (lay-out object text-font-size (when fixed? width))
         lines (mapcat :lines laid-out)
         r {:x x :y y :width (if fixed? width (layout/text-width lines))
-           :height (* (layout/line-height text-font-size) (count lines))}]
+           :height (layout/lines-height lines)}]
     (-> object
         (assoc-in [:data :rect] r)
         (assoc-in [:data :text-rect] r)
@@ -722,7 +722,7 @@
         laid-out (lay-out object font-size nil)
         lines (mapcat :lines laid-out)
         tw (layout/text-width lines)
-        th (* lh (max 1 (count lines)))
+        th (max lh (layout/lines-height lines))
         w (+ tw (* 2 px))
         h (+ th (* 2 py))
         r {:x x :y y :width w :height h}

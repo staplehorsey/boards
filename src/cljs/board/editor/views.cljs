@@ -24,12 +24,15 @@
             [editor.core.views.input :as input]
             [editor.core.state.indent]
             [editor.core.state.upd]
+            [editor.selection.move]
             [editor.selection.state]
             [editor.core.model.nodes :as nodes]
             [items.state]
             [theme.model]
             [theme.state]
             [red.react :as react]
+            ["react-dom" :as react-dom]
+            [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -165,8 +168,12 @@
 
 (defn- edited [vk object-id] (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id]))
 
-(defn- caret-after! [pending-caret]
-  (reset! pending-caret (input/caret @flow/app-db)))
+(defn- caret-after!
+  "Takes the caret the last edit left, and renders the edit straight away so
+  the DOM selection the browser moves next is in the new text."
+  [pending-caret]
+  (reset! pending-caret (input/caret @flow/app-db))
+  (react-dom/flushSync r/flush))
 
 (defn- on-before-input [vk object-id content-ref pending-caret ^js e]
   (let [rect-before (object-rect vk object-id)
@@ -218,7 +225,16 @@
         sel #(selection-now (.-current content-ref) pending-caret)]
     ;; The caret moves on in the DOM.
     (when (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
-      (reset! pending-caret nil))
+      (reset! pending-caret nil)
+      ;; Original: the editor's arrow key bindings (keyboard-move).
+      (when-let [direction ({"ArrowLeft" :backward "ArrowRight" :forward "ArrowUp" :up "ArrowDown" :down} key)]
+        (let [block-id (first (second (sel)))]
+          (flow/dispatch :editor.selection.move/keyboard-move (:item-id object) direction
+                         (cond mod? :line-boundary (.-altKey e) :word (#{:up :down} direction) :line :else :character)
+                         (.-shiftKey e))
+          (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))
+          (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)
+          (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id))))
     (if (= "Escape" key)
       (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
           (when (editor/full-plugins? (object-type object))
@@ -229,8 +245,8 @@
           (.preventDefault e)
           (when-let [[anchor focus] (sel)]
             (flow/dispatch-sync :editor.core.state.upd/toggle-wrap-selection vk (:item-id object) mark anchor focus)
-            (when-let [c (input/caret @flow/app-db)]
-              (when (map? c) (reset! pending-caret c)))))
+            (when (map? (input/caret @flow/app-db))
+              (caret-after! pending-caret))))
         ;; Tab stays in the editor: it indents the selected blocks (shift-Tab
         ;; dedents them); on a mind map node, Tab adds a child and
         ;; defmod-enter a sibling above.

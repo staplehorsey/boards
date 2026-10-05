@@ -143,6 +143,21 @@
                     (recur lines from end (rest tokens)))))
         (conj lines [from pos])))))
 
+(defn- run-line-height
+  "A line's height: the line height of its font, or more for the box of
+  inline code reaching below it (its border and padding under the code
+  font's descent, and a pixel)."
+  [runs font-size]
+  (let [lh (line-height font-size)]
+    (if (some #(contains? (mark-set (:marks %)) :code) runs)
+      (max lh (+ (baseline font-size) (js/Math.round (* 0.2614 0.85 font-size)) 4))
+      lh)))
+
+(defn lines-height
+  "The height `lines` take up."
+  [lines]
+  (reduce + 0 (map :height lines)))
+
 (defn lay-out-block
   "The lines of `content` (a block's :content) at `font-size`, no wider
   than `max-width` (nil: no limit): [{:text :width :runs}], each run
@@ -153,14 +168,15 @@
                                [0 []] (nodes/leaves-with-ids content)))
         text (apply str (map :text leaves))]
     (if (empty? text)
-      [{:text "" :width 0 :runs [{:text "" :marks [] :ids [] :x 0 :width 0}]}]
+      [{:text "" :width 0 :height (line-height font-size) :runs [{:text "" :marks [] :ids [] :x 0 :width 0}]}]
       (mapv (fn [[from to]]
               (let [pieces (range-pieces leaves from to)
                     runs (second (reduce (fn [[x out] p]
                                            (let [w (measure-leaf (:text p) font-size (:marks p))]
                                              [(+ x w) (conj out (-> (select-keys p [:text :marks :ids]) (assoc :x x :width w)))]))
                                          [0 []] pieces))]
-                {:text (subs text from to) :runs runs :width (line-width runs font-size)}))
+                {:text (subs text from to) :runs runs :width (line-width runs font-size)
+                 :height (run-line-height runs font-size)}))
             (break-ranges leaves text font-size max-width)))))
 
 (defn break-lines
