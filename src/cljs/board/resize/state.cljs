@@ -6,6 +6,13 @@
   TODO(port): text objects' font scaling and the remaining per-type resize
   rules (M9e, W9e)."
   (:require [board.connector.model :as connector]
+            [board.grid.state]
+            [board.guides.model :as guides]
+            [board.guides.state :as guides-state]
+            [board.guides.state.alignment :as alignment]
+            [board.guides.state.spacing :as spacing]
+            [board.resize.state.info :as info]
+            [geom.rect :as rect]
             [board.pointer.state.busy]
             [board.freehand.model :as freehand]
             [board.object.state.move :as move]
@@ -85,22 +92,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Dragging a handle
 
-(defn- resized-sel-rect
-  "`sel-rect` with the edges `horiz`/`vert` names moved by `delta`, the moved
-  edges snapped to the grid, at least one grid step wide and tall."
-  [{:keys [x y width height]} horiz vert {dx :x dy :y} grid]
-  (let [snap #(* grid (js/Math.round (/ % grid)))
-        right (+ x width) bottom (+ y height)
-        [l r] (case horiz
-                :left [(min (snap (+ x dx)) (- right grid)) right]
-                :right [x (max (snap (+ right dx)) (+ x grid))]
-                [x right])
-        [t b] (case vert
-                :top [(min (snap (+ y dy)) (- bottom grid)) bottom]
-                :bottom [y (max (snap (+ bottom dy)) (+ y grid))]
-                [y bottom])]
-    {:x l :y t :width (- r l) :height (- b t)}))
-
 (defn- scale-rect
   "`r` (inside `from`) placed the same way inside `to`, on whole pixels (the
   corner rounded down, the size up)."
@@ -110,78 +101,141 @@
      :y (js/Math.floor (+ (:y to) (* sy (- (:y r) (:y from)))))
      :width (js/Math.ceil (- (* sx (:width r)) 1e-9)) :height (js/Math.ceil (- (* sy (:height r)) 1e-9))}))
 
-(flow/reg-sub ::resizing?
-              ;; Original: part of :board.pointer.state.busy/pointer-busy?.
-              (fn [db vk] (some? (get-in db [::root (:viewport-id vk)]))))
-
 ;; Original: U9e.
-(flow/reg-sub ::resizing-object? (fn [db] (boolean (seq (::root db)))))
+(flow/reg-sub ::resizing? (fn [db vk] (some? (info/resize-info db vk))))
+(flow/reg-sub ::resizing-object? (fn [db] (info/any-resize? db)))
 (flow/reg-multi-sub-input :board.pointer.state.busy/busy-operations ::resizing [::resizing-object?])
 
 (defn resize-start
-  "Original: j$e.
-  TODO(port): alignment and spacing snap points (guides), shift locking the
-  aspect, alt resizing symmetrically (resize-objects)."
-  [db {:keys [viewport-key objects] :as ctx}]
+  "Starts resizing `objects` by a handle (`horiz`/`vert` of `sel-rect`),
+  with the snap points around them. Original: j$e (and SNf's snap points)."
+  [db {:keys [viewport-key objects start-pos] :as ctx}]
   ;; Objects nested in the resized ones (a group's) scale with them.
   (let [file-id (:file-id viewport-key)
         nested (keep #(get-in db [:items file-id :woc :items %])
-                     (move/descendant-ids db file-id (map :item-id objects)))]
-    (assoc-in db [::root (:viewport-id viewport-key)] (assoc ctx :nested (vec nested)))))
+                     (move/descendant-ids db file-id (map :item-id objects)))
+        db (info/set-resize-info db viewport-key (assoc ctx :nested (vec nested) :prev-pos start-pos))]
+    (info/update-resize-info db viewport-key assoc
+                             :alignment-snap-points (vec (remove :center? (flow/sub db ::alignment/active-resize-snap-points viewport-key)))
+                             :spacing-snap-points (vec (flow/sub db ::spacing/active-snap-points viewport-key)))))
 
 (flow/reg-event ::resize-start resize-start)
 
-(defn- align-to
-  "`r`'s size placed against `orig` on the sides `horiz`/`vert` don't move."
-  [{:keys [width height]} orig horiz vert]
-  {:x (if (= :left horiz) (- (+ (:x orig) (:width orig)) width) (:x orig))
-   :y (if (= :top vert) (- (+ (:y orig) (:height orig)) height) (:y orig))
-   :width width :height height})
+(defn- opposite
+  "Original: Gq."
+  [side]
+  (case side :top :bottom :bottom :top :left :right :right :left side))
+
+(defn- align
+  "`r` placed against `b` by its `x-align`/`y-align` side. Original: Lq."
+  [r b x-align y-align]
+  (assoc r
+         :x (case x-align
+              :left (:x b)
+              :center (- (+ (:x b) (/ (:width b) 2)) (/ (:width r) 2))
+              :right (- (+ (:x b) (:width b)) (:width r))
+              (:x r))
+         :y (case y-align
+              :top (:y b)
+              :center (- (+ (:y b) (/ (:height b) 2)) (/ (:height r) 2))
+              :bottom (- (+ (:y b) (:height b)) (:height r))
+              (:y r))))
 
 (defn- keep-aspect
-  "`r` (resized from `orig`) at `orig`'s aspect ratio: by a corner, the side
-  that changed relatively less decides; by an edge, that edge's side.
-  Original: NZa."
+  "`r` (resized from `orig`) at `orig`'s aspect ratio: by an edge, that
+  edge's side decides; by a corner, the side that changed relatively less.
+  On whole pixels. Original: NZa with mZa."
   [r orig horiz vert {mw :width mh :height :or {mw 0 mh 0}}]
   (let [q (/ (:height orig) (:width orig))
         mw (if (pos? q) (max mw (/ mh q)) mw)
-        ;; Whole pixels: the width rounded up, the height following it. Original: mZa.
         whole (fn [{:keys [x y width]}]
                 (let [w (js/Math.ceil width)] {:x (js/Math.floor x) :y (js/Math.floor y) :width w :height (js/Math.ceil (* w q))}))]
     (whole
      (cond
-      (nil? horiz) (let [h (max mh (:height r)) w (max mw (/ h q))]
-                     (assoc r :width w :x (- (+ (:x orig) (/ (:width orig) 2)) (/ w 2)) :height (* w q)))
-      (nil? vert) (let [w (max mw (:width r)) h (* w q)]
-                    (assoc r :width w :height h :y (- (+ (:y orig) (/ (:height orig) 2)) (/ h 2))))
-      :else (let [w (max mw (:width r)) h (max mh (:height r))
-                  by-width? (cond (= h mh) false (= w mw) true
-                                  :else (< (/ (:width r) (:width orig)) (/ (:height r) (:height orig))))]
-              (align-to {:width (if by-width? w (max mw (/ h q))) :height (if by-width? (* w q) h)} orig horiz vert))))))
+       (and (= :center horiz) (not= :center vert))
+       (let [w (max mw (/ (:height r) q))]
+         (assoc r :width w :x (- (+ (:x r) (/ (:width r) 2)) (/ w 2))))
+
+       (and (= :center vert) (not= :center horiz))
+       (let [w (max mw (:width r)) h (* w q)]
+         (assoc r :width w :height h :y (- (+ (:y r) (/ (:height r) 2)) (/ h 2))))
+
+       :else
+       (let [w (max mw (:width r)) h (max mh (:height r))
+             by-width? (cond (= h mh) false (= w mw) true
+                             :else (< (/ (:width r) (:width orig)) (/ (:height r) (:height orig))))]
+         (align {:width (if by-width? w (max mw (/ h q))) :height (if by-width? (* w q) h)}
+                orig (opposite horiz) (opposite vert)))))))
+
+(defn resized-rect
+  "`rect` with the edges `horiz`/`vert` moved by `delta`; with a
+  :snap-distance the moved edges snap to the snap points, else to the grid;
+  :symmetric? (alt) moves the opposite edges too; :lock-aspect? keeps the
+  aspect ratio. Original: V9e."
+  [{:keys [rect horiz vert delta lock-aspect? min-size symmetric? snap-distance alignment-snap-points
+           spacing-snap-points grid-size]}]
+  (let [r (cond-> rect
+            (= :right horiz) (update :width + (:x delta))
+            (= :left horiz) (update :width - (:x delta))
+            (= :bottom vert) (update :height + (:y delta))
+            (= :top vert) (update :height - (:y delta)))
+        r (align (-> r (update :width max 0) (update :height max 0)) rect (opposite horiz) (opposite vert))
+        snap (fn [axis v] (guides/snap-coordinate axis v snap-distance alignment-snap-points spacing-snap-points grid-size))
+        r (if snap-distance
+            (let [right (+ (:x r) (:width r)) bottom (+ (:y r) (:height r))]
+              (cond-> r
+                (= :left horiz) (as-> r (let [x (snap :x (:x r))] (assoc r :x x :width (+ (:width r) (- (:x r) x)))))
+                (= :right horiz) (assoc :width (- (snap :x right) (:x r)))
+                (= :top vert) (as-> r (let [y (snap :y (:y r))] (assoc r :y y :height (+ (:height r) (- (:y r) y)))))
+                (= :bottom vert) (assoc :height (- (snap :y bottom) (:y r)))))
+            r)
+        r (if symmetric?
+            (align (-> r
+                       (assoc :width (- (* 2 (:width r)) (:width rect)) :height (- (* 2 (:height r)) (:height rect)))
+                       (update :width max 0) (update :height max 0))
+                   rect :center :center)
+            r)
+        locked (when (and lock-aspect? (pos? (:width rect)) (pos? (:height rect)))
+                 (keep-aspect r rect (if symmetric? :center horiz) (if symmetric? :center vert) min-size))]
+    (if (rect/rect? locked) locked r)))
 
 (defn resize-to
-  "Resizes the objects of the resize in viewport `vk` for board point `pos`;
-  with :lock-aspect? (shift held), or when every object keeps its aspect,
-  the selection keeps its aspect ratio."
-  [db vk pos grid & {shift? :lock-aspect?}]
-  (if-let [{:keys [objects nested sel-rect horiz vert start-pos]} (get-in db [::root (:viewport-id vk)])]
-    (let [delta {:x (- (:x pos) (:x start-pos)) :y (- (:y pos) (:y start-pos))}
-          new-sel (resized-sel-rect sel-rect horiz vert delta grid)
-          locked? (or shift? (every? lock-aspect? objects))
-          new-sel (if (and locked? (pos? (:width sel-rect)) (pos? (:height sel-rect)))
-                    (keep-aspect new-sel sel-rect horiz vert (when (= 1 (count objects)) (min-size (first objects))))
-                    new-sel)]
-      (reduce (fn [db object]
-                (resize-object db object (scale-rect (get-in object [:data :rect]) sel-rect new-sel)))
-              ;; (Children last: a group then fits around them.)
-              db (concat objects nested)))
+  "Resizes the objects of the resize in viewport `vk` for board point `pos`
+  (the last one when nil); with :lock-aspect? (shift held), or when every
+  object keeps its aspect, the selection keeps its aspect ratio; with
+  :symmetric? (alt) it resizes about its centre; with :snap? its moved edges
+  snap. Original: a$e/VVd."
+  [db vk pos & {shift? :lock-aspect? :keys [symmetric? snap?]}]
+  (if-let [{:keys [objects nested sel-rect horiz vert start-pos prev-pos alignment-snap-points spacing-snap-points]
+            :as resize-info} (info/resize-info db vk)]
+    (let [pos (or pos prev-pos)
+          min-size (reduce (fn [m o]
+                             (let [s (min-size o)]
+                               {:width (max (:width m) (:width s 0)) :height (max (:height m) (:height s 0))}))
+                           {:width 0 :height 0} objects)
+          new-sel (resized-rect (cond-> {:rect sel-rect :horiz horiz :vert vert
+                                         :delta {:x (- (:x pos) (:x start-pos)) :y (- (:y pos) (:y start-pos))}
+                                         :lock-aspect? (or shift? (every? lock-aspect? objects))
+                                         :min-size min-size :symmetric? symmetric?}
+                                  snap? (assoc :snap-distance (flow/sub db ::guides-state/snap-distance vk)
+                                               :alignment-snap-points alignment-snap-points
+                                               :spacing-snap-points spacing-snap-points
+                                               :grid-size (flow/sub db :board.grid.state/grid-size vk))))
+          db' (info/set-resize-info db vk (assoc resize-info :prev-pos pos :lock-aspect? shift?
+                                                 :symmetric? symmetric? :new-sel-rect new-sel))]
+      (if (= pos start-pos)
+        db
+        (reduce (fn [db object]
+                  (resize-object db object (scale-rect (get-in object [:data :rect]) sel-rect new-sel)))
+                ;; (Children last: a group then fits around them.)
+                db' (concat objects nested))))
     db))
 
 (defn resize-finish
   "Original: g$e."
   [db vk]
-  (if (get-in db [::root (:viewport-id vk)])
-    (-> (update db ::root dissoc (:viewport-id vk))
+  (if (info/resize-info db vk)
+    (-> (info/clear-resize-info db vk)
         (undo/reg-checkpoint :operation :undo/resize))
     db))
 
@@ -190,9 +244,9 @@
 (defn resize-cancel
   "Puts the objects back. Original: $Vd."
   [db vk]
-  (if-let [{:keys [objects nested]} (get-in db [::root (:viewport-id vk)])]
+  (if-let [{:keys [objects nested]} (info/resize-info db vk)]
     (-> (reduce (fn [db o] (reroute-connectors (upd/update-object db o) o)) db (concat objects nested))
-        (update ::root dissoc (:viewport-id vk)))
+        (info/clear-resize-info vk))
     db))
 
 (flow/reg-event ::resize-cancel resize-cancel)

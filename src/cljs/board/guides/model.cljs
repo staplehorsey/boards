@@ -106,7 +106,26 @@
               (cond-> p
                 x? (assoc :x (:x sp) :snapped-x? true)
                 y? (assoc :y (:y sp) :snapped-y? true))))
-          (assoc p :snapped-x? false :snapped-y? false) points))
+          p points))
+
+(defn- snap-point-or-grid
+  "snap-point, then on an axis that didn't snap, the grid. Original: K3c
+  with a grid size."
+  [p dist points grid]
+  (let [{:keys [snapped-x? snapped-y?] :as p} (snap-point p dist points)]
+    (cond-> p
+      (and (:x p) (not snapped-x?)) (update :x round-to-grid grid)
+      (and (:y p) (not snapped-y?)) (update :y round-to-grid grid))))
+
+(defn snap-coordinate
+  "Coordinate `v` on `axis` (:x or :y) snapped to `points`, else the grid,
+  then to `spacing-points`. Original: N3c, O3c."
+  [axis v dist points spacing-points grid]
+  (let [p (snap-point-or-grid {axis v} dist points grid)
+        p (if spacing-points
+            (snap-point-or-grid p dist spacing-points grid)
+            p)]
+    (get p axis)))
 
 (defn- best-adjustment
   "The smallest snap adjustment on `axis` among the candidates. Original: Q3c."

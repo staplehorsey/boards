@@ -2,7 +2,7 @@
   "Dragging a selection handle to resize. Original: board.resize.views
   (SNf, resize-move PNf; main.js:238347-238366)."
   (:require [board.canvas.pointer.views :as pointer]
-            [board.grid.state]
+            [board.guides.state.toggle]
             [board.resize.state :as state]
             [board.selection.state]
             [board.selection.views.multiselect :as multiselect]
@@ -12,12 +12,24 @@
 
 (defn resize-move
   "Original: PNf."
-  [db vk {:keys [page-xy shift?]}]
+  [db vk {:keys [page-xy shift? alt?]}]
   (state/resize-to db vk (flow/sub db ::viewport/window->board-pos vk page-xy)
-                   (flow/sub db :board.grid.state/grid-size vk)
-                   :lock-aspect? shift?))
+                   :snap? (not (flow/sub db :board.guides.state.toggle/no-snap?))
+                   :lock-aspect? shift? :symmetric? alt?))
 
 (flow/reg-event ::resize-move resize-move)
+
+(defn resize-modifier
+  "Shift or alt pressed or released during a resize resizes again from the
+  last position with just that modifier (unsnapped). Original: SNf's :key
+  handler (a$e without :pos)."
+  [db vk {:keys [key down?]}]
+  (case key
+    :shift (state/resize-to db vk nil :lock-aspect? down?)
+    :alt (state/resize-to db vk nil :symmetric? down?)
+    db))
+
+(flow/reg-event ::resize-modifier resize-modifier)
 
 (defn start-resize!
   "A press on a handle (`horiz`/`vert` of `sel-rect`). Original: SNf."
@@ -31,6 +43,7 @@
           registered (pointer/register-operation!
                       vk :resize e
                       {:move (fn [^js e _] (flow/dispatch ::resize-move vk (multiselect/event-info e)))
+                       :key (fn [_ arg] (flow/dispatch ::resize-modifier vk arg :quiet))
                        :finish (fn [_ _] (flow/dispatch ::state/resize-finish vk))
                        :cancel (fn [_ _] (flow/dispatch ::state/resize-cancel vk))})]
       (when registered

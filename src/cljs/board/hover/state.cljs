@@ -26,9 +26,10 @@
 
 (defn objects-at
   "The objects of board `file-id` under board point `pos`, topmost first.
+  (The hover subscription leaves out moving objects.)
   TODO(port): the original hit-tests sprites (spriteAtPoint) and per-type
-  hitboxes, skips hidden children and moving objects, and grows small objects
-  by a zoom-dependent margin."
+  hitboxes, skips hidden children, and grows small objects by a
+  zoom-dependent margin."
   [db file-id pos]
   (let [objects (get-in db [::transient/objects file-id])
         items (get-in db [:items file-id :woc :items])

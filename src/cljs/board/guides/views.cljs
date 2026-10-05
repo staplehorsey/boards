@@ -9,7 +9,7 @@
             [board.guides.state.toggle]
             [board.object.state.moving]
             [board.placeholder.state]
-            [board.resize.state]
+            [board.resize.state.info]
             [board.viewport.state]
             [uni.flow :refer [<sub]]))
 
@@ -53,7 +53,7 @@
   [vk]
   (when (and (or (<sub :board.object.state.moving/moving-objects?)
                  (some? (<sub :board.connector.state.move-anchor/moving-anchor))
-                 (<sub :board.resize.state/resizing? vk)
+                 (<sub :board.resize.state.info/resizing? vk)
                  (some? (<sub :board.placeholder.state/visible-placeholder-object-in vk)))
              (not (<sub :board.guides.state.toggle/hide-guides?))
              (not (<sub :board.guides.state.toggle/no-snap?)))
