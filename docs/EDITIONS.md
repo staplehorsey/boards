@@ -17,7 +17,8 @@ and configured. Data moves between all of them as `.boards` files.
 
 ### Desktop: "it's just an app"
 Install it and start drawing; no account, nothing to configure. Boards save
-on your computer. **File → Export** writes a `.boards` file and **File →
+on your computer. A short tour shows the way around, and **Help → Open the
+Sample Board** imports a board with one of every kind of object. **File → Export** writes a `.boards` file and **File →
 Import** opens one. **File → Connect to a server…** signs in to any Boards
 server and opens your workspaces there. Moving a board between your desktop
 and a server is export → import.
@@ -26,6 +27,8 @@ and a server is export → import.
 ```
 docker run -d -p 8080:8080 -v boards:/data -e PUBLIC_URL=http://my-server:8080 ghcr.io/staplehorsey/boards
 ```
+(The image isn't published yet: build it first with
+`docker build -t ghcr.io/staplehorsey/boards .` from this repository.)
 On the first visit, Boards asks you to create the owner account. That's it:
 Postgres runs inside the container (its data in `/data/postgres`, uploads in
 `/data/assets`), and there's no identity provider to set up. Put it behind

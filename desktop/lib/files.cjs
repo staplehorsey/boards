@@ -77,4 +77,15 @@ function normalizeServerUrl(input) {
   return url.href;
 }
 
-module.exports = {SCHEME, HOST, APP_ORIGIN, CSP, mimeType, resolveAppFile, boardsFilesIn, normalizeServerUrl};
+// The origin of a URL (string or URL), comparable with APP_ORIGIN. Node's URL
+// gives every non-web scheme the opaque origin "null", which would make
+// boards://app pages look foreign; here such URLs get scheme://host.
+function originOf(input) {
+  let url;
+  try { url = typeof input === 'string' ? new URL(input) : input; } catch { return null; }
+  if (!url) return null;
+  if (url.origin && url.origin !== 'null') return url.origin;
+  return url.host ? `${url.protocol}//${url.host}` : null;
+}
+
+module.exports = {SCHEME, HOST, APP_ORIGIN, CSP, mimeType, resolveAppFile, boardsFilesIn, normalizeServerUrl, originOf};

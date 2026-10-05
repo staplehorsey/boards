@@ -17,7 +17,8 @@ contextBridge.exposeInMainWorld('boardsDesktop', {
   openFile: () => ipcRenderer.invoke('boards:open-file'),
   showMessage: message => ipcRenderer.send('boards:show-message', String(message)),
   // `handler(command, payload)` runs the native menus' commands: new-board,
-  // import, export-library, export-current, open-file ({name, data}).
+  // import, export-library, export-current, open-sample, show-tour,
+  // open-file ({name, data}).
   onCommand: handler => { commandHandler = typeof handler === 'function' ? handler : null; },
   // The page is listening; files opened before now are delivered.
   ready: () => ipcRenderer.send('boards:ready')

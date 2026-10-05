@@ -13,6 +13,7 @@
             [local.library :as library]
             [local.portability :as portability]
             [local.service-worker :as service-worker]
+            [local.tour :as tour]
             [parity.probe :as probe]
             [reagent.dom.client :as rdc]
             [red.content-size :as content-size]
@@ -57,6 +58,7 @@
   (backups/install!)
   (portability/install!)
   (desktop/install!)
+  (tour/install!)
   (probe/mark-ready!))
 
 (defn- boot-local []
@@ -83,6 +85,7 @@
   (server/install-test-hooks!)
   (realtime/start! @flow/app-db items)
   (render!)
+  (tour/install!)
   (probe/mark-ready!))
 
 (defn- boot-server []
