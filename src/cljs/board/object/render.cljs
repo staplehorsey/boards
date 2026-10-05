@@ -541,6 +541,156 @@
                  [x (+ y ry)]]
                 false)))
 
+;; Stars and clouds go round an ellipse through spikes placed at random,
+;; kept on the object (:spikes) while its size gives the same number of
+;; them (:spikes-size).
+
+(defn- random-spikes
+  "`n` spikes: angles a turn apart with a random lean, each with a random
+  distance. Original: rUe / kUe (Math.random, angles first)."
+  [n]
+  (let [step (/ (* 2 js/Math.PI) n)
+        angles (mapv #(+ (* % step) (* (js/Math.random) (/ step 3))) (range n))]
+    ;; The last angle comes first.
+    (mapv (fn [angle] {:angle angle :dist (js/Math.random)})
+          (cons (peek angles) (pop angles)))))
+
+(defn- with-spikes
+  "`object` with spikes for its size. Original: the :star and :cloud
+  render-shape methods."
+  [object per]
+  (let [{:keys [width height] :as r} (get-in object [:data :rect])
+        n (+ 7 (js/Math.floor (/ (max width height) per)))]
+    (if (= n (get-in object [:data :spikes-size]))
+      object
+      (update object :data assoc :spikes-size n :spikes (random-spikes n)))))
+
+(defn- ellipse-at [{:keys [x y width height]}]
+  (let [cx (+ x (/ width 2)) cy (+ y (/ height 2)) rx (/ width 2) ry (/ height 2)]
+    (fn [t] [(+ (* rx (js/Math.cos t)) cx) (+ (* ry (js/Math.sin t)) cy)])))
+
+(defn- bulge
+  "The point a spike's side bulges out to between `v` and `b`: off the
+  middle of the chord, square to it, `k` of half its length. Original: the
+  inner step of sUe / lUe (Pq, wrb -90)."
+  [[vx vy] [bx by] k]
+  (let [hx (* (- bx vx) 0.5) hy (* (- by vy) 0.5)
+        ;; Turned -90°: (x, y) -> (y, -x).
+        nx (* hy k) ny (* (- hx) k)]
+    [(+ (+ vx hx) nx) (+ (+ vy hy) ny)]))
+
+(defn- r5p [[x y]] [(r5 x) (r5 y)])
+
+(defn- cubic-extent
+  "Min and max of a cubic's coordinate (p0 p1 p2 p3 along one axis)."
+  [p0 p1 p2 p3]
+  (let [a (+ p3 (* -3 p2) (* 3 p1) (- p0))
+        b (* 2 (+ p2 (* -2 p1) p0))
+        c (- p1 p0)
+        ;; Derivative / 3: a t^2 + b t + c (in the usual a,b,c of 3(...)).
+        a' (* 3 a) b' (* 3 b) c' (* 3 c)
+        ts (if (< (js/Math.abs a') 1e-12)
+             (if (< (js/Math.abs b') 1e-12) [] [(/ (- c') b')])
+             (let [d (- (* b' b') (* 4 a' c'))]
+               (if (neg? d) [] (let [sq (js/Math.sqrt d)] [(/ (+ (- b') sq) (* 2 a')) (/ (- (- b') sq) (* 2 a'))]))))
+        at (fn [t] (let [u (- 1 t)] (+ (* u u u p0) (* 3 u u t p1) (* 3 u t t p2) (* t t t p3))))
+        vs (concat [p0 p3] (map at (filter #(< 0 % 1) ts)))]
+    [(apply min vs) (apply max vs)]))
+
+(defn- segments-bounds
+  "Bounds of a closed run of [point handle-in handle-out] segments."
+  [segs]
+  (let [n (count segs)
+        curves (for [i (range n)
+                     :let [[[x0 y0] _ [ox oy]] (nth segs i)
+                           [[x1 y1] [ix iy] _] (nth segs (mod (inc i) n))]]
+                 [[x0 (+ x0 ox) (+ x1 ix) x1] [y0 (+ y0 oy) (+ y1 iy) y1]])
+        xs (mapcat #(apply cubic-extent (first %)) curves)
+        ys (mapcat #(apply cubic-extent (second %)) curves)
+        x (apply min xs) y (apply min ys)]
+    {:x x :y y :width (- (apply max xs) x) :height (- (apply max ys) y)}))
+
+(defn- fit-segments
+  "`segs` scaled and moved to fill `rect`. Original: setBounds of the
+  path library (Xqb)."
+  [segs rect]
+  (let [b (segments-bounds segs)
+        sx (if (zero? (:width b)) 1 (/ (:width rect) (:width b)))
+        sy (if (zero? (:height b)) 1 (/ (:height rect) (:height b)))
+        tx (- (:x rect) (* (:x b) sx))
+        ty (- (:y rect) (* (:y b) sy))]
+    (mapv (fn [[[x y] [ix iy] [ox oy]]]
+            [[(+ (* sx x) tx) (+ (* sy y) ty)] [(* sx ix) (* sy iy)] [(* sx ox) (* sy oy)]])
+          segs)))
+
+(defn- stored-segment
+  "A segment as the path keeps it: rounded, a bare point without handles."
+  [[p [ix iy :as hin] [ox oy :as hout]]]
+  (if (and (zero? ix) (zero? iy) (zero? ox) (zero? oy))
+    (r5p p)
+    [(r5p p) (r5p hin) (r5p hout)]))
+
+(defmethod shape-path :star [object]
+  ;; Original: sUe.
+  (let [r (get-in object [:data :rect])
+        on-ellipse (ellipse-at r)
+        k (if (small? r) [1.5 0.5] [0.9 0.3])
+        spikes (get-in object [:data :spikes])
+        q (on-ellipse (:angle (first spikes)))
+        points (second (reduce (fn [[v out] {:keys [angle dist]}]
+                                 (let [b (on-ellipse angle)]
+                                   [b (conj out (bulge v b (+ (first k) (* (second k) dist))) b)]))
+                               [q [q]]
+                               (concat (rest spikes) [(first spikes)])))]
+    (paper/path (mapv stored-segment (fit-segments (mapv (fn [p] [p [0 0] [0 0]]) points) r)) true)))
+
+(defn- arc-segments
+  "The arc from `a` through `b` to `c` as segments of at most 90°.
+  Original: dqb with the path library's arc (lpb)."
+  [[ax ay :as a] [bx by] [cx cy :as c]]
+  (let [d (* 2 (+ (* ax (- by cy)) (* bx (- cy ay)) (* cx (- ay by))))]
+    (if (<= (js/Math.abs d) 1e-12)
+      [[a [0 0] [0 0]] [c [0 0] [0 0]]]
+      (let [q (+ (* ax ax) (* ay ay)) r (+ (* bx bx) (* by by)) t (+ (* cx cx) (* cy cy))
+            ox (/ (+ (* q (- by cy)) (* r (- cy ay)) (* t (- ay by))) d)
+            oy (/ (+ (* q (- cx bx)) (* r (- ax cx)) (* t (- bx ax))) d)
+            radius (js/Math.hypot (- ax ox) (- ay oy))
+            ang (fn [x y] (js/Math.atan2 (- y oy) (- x ox)))
+            a0 (ang ax ay) a1 (ang bx by) a2 (ang cx cy)
+            tau (* 2 js/Math.PI)
+            ccw? (> (mod (- a1 a0) tau) (mod (- a2 a0) tau))
+            sweep (let [q (- a2 a0)
+                        q (if (and (not ccw?) (neg? q)) (mod q tau) q)
+                        q (if (and ccw? (pos? q)) (- (mod (- q) tau)) q)]
+                    (if (>= (js/Math.abs (- a2 a0)) tau) (if ccw? (- tau) tau) q))
+            n (js/Math.ceil (/ (js/Math.abs sweep) (/ js/Math.PI 2)))
+            step (/ sweep n)]
+        (vec (for [v (range (inc n))
+                   :let [y (+ a0 (* step v))
+                         rr (* (- radius) (js/Math.sin y))
+                         tt (* radius (js/Math.cos y))
+                         bb (* (/ 4 3) (js/Math.tan (/ step 4)))]]
+               [[(+ ox (* radius (js/Math.cos y))) (+ oy (* radius (js/Math.sin y)))]
+                (if (zero? v) [0 0] [(* (- rr) bb) (* (- tt) bb)])
+                (if (= v n) [0 0] [(* rr bb) (* tt bb)])]))))))
+
+(defmethod shape-path :cloud [object]
+  ;; Original: lUe.
+  (let [r (get-in object [:data :rect])
+        on-ellipse (ellipse-at r)
+        k (if (small? r) [0.5 0.5] [0.4 0.2])
+        spikes (get-in object [:data :spikes])
+        m (on-ellipse (:angle (first spikes)))
+        segs (second (reduce (fn [[v out] {:keys [angle dist]}]
+                               (let [b (on-ellipse angle)
+                                     arc (arc-segments v (bulge v b (+ (first k) (* (second k) dist))) b)]
+                                 [b (-> (pop out)
+                                        (conj (assoc (peek out) 2 (nth (first arc) 2)))
+                                        (into (rest arc)))]))
+                             [m [[m [0 0] [0 0]]]]
+                             (concat (rest spikes) [(first spikes)])))]
+    (paper/path (mapv stored-segment (fit-segments segs r)) true)))
+
 (defmulti outline-path
   "The closed outline a shape is hit-tested by, when it isn't its path.
   Original: the render-shape methods' :outline-path.
@@ -601,9 +751,17 @@
       :bottom (- (+ y height) text-h 4 bottom)
       (- (+ y (/ (+ height top (- bottom)) 2)) (/ text-h 2)))))
 
-(defmethod render-object :shape [object {:keys [theme]}]
-  ;; TODO(port): the star, cloud, divider, annotation and table shapes (their
-  ;; render-shape methods), and the hit-test outline paths (:outline-path).
+(declare render-shape)
+
+(defmethod render-object :shape [object ctx]
+  (render-shape (case (get-in object [:data :shape-type])
+                  :star (with-spikes object (if (small? (get-in object [:data :rect])) 50 30))
+                  :cloud (with-spikes object 50)
+                  object)
+                ctx))
+
+(defn- render-shape [object {:keys [theme]}]
+  ;; TODO(port): the hit-test outline paths (:outline-path) of most types.
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :white)
         [fill-tok fill] (color-of theme :fill-outline color)

@@ -347,9 +347,8 @@
     ;; Original: uTg.
     (concat (zoom-shortcuts) (clipboard-shortcuts)))})
 
-;; TODO(port): the other shape types (l divider, e table, j cloud, v star,
-;; a annotation) need their shape tool info (v2f) and paths,
-;; and x the icon picker.
+;; TODO(port): l divider, e table and a annotation are objects of their own
+;; (their sec-tools in v2f), and x the icon picker.
 (defmethod keyboard/mode-shortcuts :kb-mode/flowchart-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
@@ -373,6 +372,10 @@
      :handler [:board.flowchart.tools.state/select-shape-tool :hexagon :visible? true :shortcut "f"]}
     {:shortcut "y" :title "New cylinder"
      :handler [:board.flowchart.tools.state/select-shape-tool :cylinder :visible? true :shortcut "y"]}
+    {:shortcut "j" :title "New cloud"
+     :handler [:board.flowchart.tools.state/select-shape-tool :cloud :visible? true :shortcut "j"]}
+    {:shortcut "v" :title "New star"
+     :handler [:board.flowchart.tools.state/select-shape-tool :star :visible? true :shortcut "v"]}
     {:shortcut "m" :title "New mindmap"
      :handler [:board.mindmap.state/select-mindmap-tool :shortcut "m"]}
     {:shortcut "x" :title "Icon tool" :handler [:board.icon.state/select-icon-tool :shortcut "x"]}]})
