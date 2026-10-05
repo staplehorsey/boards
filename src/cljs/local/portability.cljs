@@ -118,7 +118,7 @@
   [item-id]
   (let [db @flow/app-db
         item (some->> item-id (items/get-item db))
-        title (if (#{nil :section :workspace} (:item-type item)) "My boards" (model/item-label item))
+        title (if (contains? #{nil :section :workspace} (:item-type item)) "My boards" (model/item-label item))
         exported (export-items db item-id)]
     (-> (referenced-assets exported)
         (.then (fn [assets]
