@@ -57,7 +57,19 @@ pub async fn call(
         // ---- workspaces
         "workspace.create" => {
             let name: String = param(&p, "name")?;
-            json!({ "workspace-id": ws::create(db, me, name.trim()).await? })
+            let w = ws::create(db, me, name.trim()).await?;
+            let subject: String = sqlx::query_scalar("SELECT idp_subject FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
+            crate::zitadel::create_org(&st, w, name.trim(), &subject).await;
+            json!({ "workspace-id": w })
+        }
+        "workspace.get-sso-info" => {
+            // Where an admin sets up the workspace's SSO and login policy.
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Admin).await?;
+            let org: Option<String> = sqlx::query_scalar("SELECT idp_org_id FROM workspaces WHERE workspace_id = $1").bind(w).fetch_one(db).await?;
+            let console = st.config.zitadel.as_ref().zip(org.as_ref())
+                .map(|(z, o)| format!("{}/ui/console/org?org={o}", z.issuer.trim_end_matches('/')));
+            json!({ "idp-org-id": org, "console-url": console })
         }
         "workspace.update" => {
             let w: Uuid = param(&p, "workspace-id")?;

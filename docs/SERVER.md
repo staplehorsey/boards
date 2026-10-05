@@ -95,6 +95,11 @@ every sync frame is checked against the resolved access.
   self-service sign-up), so sub-org invites, roles and SSO/MFA per org come
   from Zitadel. Membership and roles are mirrored into Postgres through
   Zitadel actions and webhooks, and on login.
+- **An organization per workspace:** creating a workspace creates a Zitadel
+  organization with the creator as its owner (`workspace.get-sso-info` links
+  to it in the Zitadel console), where an admin sets up that workspace's SSO
+  (Google, Microsoft, SAML, OIDC), MFA and login policy. A custom domain
+  logs people in through its workspace's organization.
 - **API tokens** (for agents, MCP and scripts) are issued by the server,
   scoped to a user and a workspace, and stored hashed.
 

@@ -167,7 +167,8 @@ pub async fn callback(State(st): State<AppState>, headers: HeaderMap, Query(q): 
     // A first login gets a personal workspace.
     if workspaces::list_for_user(&st.db, user).await?.is_empty() {
         let label = if name.is_empty() { "My workspace".to_string() } else { format!("{name}'s workspace") };
-        workspaces::create(&st.db, user, &label).await?;
+        let w = workspaces::create(&st.db, user, &label).await?;
+        crate::zitadel::create_org(&st, w, &label, &info.sub).await;
     }
     let session = auth::start_session(&st.db, user).await?;
     let next = url::form_urlencoded::parse(format!("n={next}").as_bytes())

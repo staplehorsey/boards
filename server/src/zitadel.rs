@@ -93,3 +93,41 @@ pub async fn ensure_app(db: &sqlx::PgPool, http: &reqwest::Client, config: &mut 
     z.client_secret = secret;
     Ok(())
 }
+
+/// Gives workspace `workspace` its own Zitadel organization, with the
+/// creator (`owner_subject`, their Zitadel user id) as org owner, so each
+/// workspace can set its own SSO, login policy and branding in Zitadel.
+/// Best effort: without a service token, or if Zitadel refuses, the
+/// workspace works without one.
+pub async fn create_org(st: &crate::state::AppState, workspace: uuid::Uuid, name: &str, owner_subject: &str) {
+    let Some(z) = st.config.zitadel.as_ref() else { return };
+    let Some(token) = z.service_token.as_deref() else { return };
+    let result: Result<String> = async {
+        let org = post(&st.http, z, token, "/management/v1/orgs", json!({ "name": format!("{name} ({})", &workspace.to_string()[..8]) })).await?;
+        let org_id = org["id"].as_str().context("org id")?.to_string();
+        if !owner_subject.starts_with("dev:") && !owner_subject.starts_with("invited:") {
+            let url = format!("{}/management/v1/orgs/me/members", z.issuer.trim_end_matches('/'));
+            let res = request(&st.http, z, reqwest::Method::POST, &url)
+                .bearer_auth(token)
+                .header("x-zitadel-orgid", &org_id)
+                .json(&json!({ "userId": owner_subject, "roles": ["ORG_OWNER"] }))
+                .send()
+                .await?;
+            if !res.status().is_success() {
+                tracing::warn!(status = %res.status(), "couldn't make the workspace owner an org owner in Zitadel");
+            }
+        }
+        Ok(org_id)
+    }
+    .await;
+    match result {
+        Ok(org_id) => {
+            let _ = sqlx::query("UPDATE workspaces SET idp_org_id = $2 WHERE workspace_id = $1")
+                .bind(workspace)
+                .bind(&org_id)
+                .execute(&st.db)
+                .await;
+        }
+        Err(e) => tracing::warn!(error = %e, "no Zitadel organization for the workspace"),
+    }
+}
