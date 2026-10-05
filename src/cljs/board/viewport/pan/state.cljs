@@ -1,7 +1,8 @@
 (ns board.viewport.pan.state
   "Quick pan mode (the Pan tool, or holding space). Original:
   board.viewport.pan.state (main.js:213785-213850, 445668-445690)."
-  (:require [board.tool.state]
+  (:require [board.history.state]
+            [board.tool.state]
             [red.hooks :as hooks]
             [uni.flow :as flow]))
 
@@ -35,10 +36,19 @@
 (flow/reg-sub ::transient-pan? (fn [root] (boolean (:transient-pan? root))) [::root])
 (flow/reg-sub ::touch-pan-mode? :touch-pan-mode? [::root])
 
-;; TODO(port): :force-pan-mode? (WMc) for a viewport.
+(flow/reg-sub ::force-pan-mode?
+              ;; An embedded viewport, and one in history mode, only pan.
+              ;; Original: WMc (also while presenting or cropping an image,
+              ;; neither ported).
+              (fn [history-mode? vk] (boolean (or (:embed? vk) history-mode?)))
+              (fn [vk] [:board.history.state/history-mode? (:pane-id vk)]))
+
 (flow/reg-sub ::pan-mode?
-              (fn [{:keys [quick-pan-mode? touch-pan-mode?]}] (or quick-pan-mode? touch-pan-mode?))
-              (fn [_vk] {:quick-pan-mode? [::quick-pan-mode?] :touch-pan-mode? [::touch-pan-mode?]}))
+              ;; Original: YMc.
+              (fn [{:keys [quick-pan-mode? touch-pan-mode? force-pan-mode?]}]
+                (boolean (or quick-pan-mode? touch-pan-mode? force-pan-mode?)))
+              (fn [vk] {:quick-pan-mode? [::quick-pan-mode?] :touch-pan-mode? [::touch-pan-mode?]
+                        :force-pan-mode? [::force-pan-mode? vk]}))
 
 ;; Choosing a tool leaves quick pan mode.
 (hooks/add-hook :board.tool.state/on-will-set-tool ::on-will-set-tool (fn [db & _] (end-quick-pan-mode db)))
