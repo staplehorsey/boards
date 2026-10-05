@@ -187,6 +187,15 @@ and answers the settings again:
 - Register `redirect-uri` with the provider (the OAuth client's redirect /
   callback URL).
 
+The app's **Settings → Sign-in** tab uses the same settings in a simpler
+shape, one provider per kind: `workspace.get-sign-in {workspace-id}` answers
+the settings above plus `password?`, `require-2fa?` and, on each provider,
+`provider` (its kind) and `enabled?`; `workspace.update-sign-in
+{workspace-id, password?, require-2fa?, providers: [{provider, enabled?,
+client-id, client-secret, issuer, metadata-url, …}]}` adds a provider of
+that kind, updates the one the workspace has (an empty secret keeps it), or
+removes it (`enabled? false`), and answers the settings again.
+
 **Built-in accounts:** the server runs the OpenID Connect flow itself:
 `/app-config` lists each provider under `sign-in.sso` with its `url`
 (`GET /auth/sso/{provider-id}?next=/path`); the provider sends people back to

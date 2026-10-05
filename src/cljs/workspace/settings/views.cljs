@@ -293,7 +293,7 @@
    [:div [:div {:style {:font-weight 500}} label]
     (when description [:div {:style {:color fg-subtle :font-size "13px"}} description])]])
 
-(def ^:private providers
+(def ^:private provider-kinds
   [["google" "Google" "People sign in with their Google account."]
    ["microsoft" "Microsoft" "People sign in with their Microsoft work or school account."]
    ["oidc" "Other single sign-on (OpenID Connect)" "Okta, Auth0, Keycloak, …"]
@@ -324,7 +324,8 @@
                open (r/atom nil)]
     (let [{:keys [providers] :as sign-in} (get-value :sign-in)
           by-provider (into {} (map (juxt :provider identity)) providers)
-          admin? (<sub :workspace.state.get/admin?)]
+          admin? (<sub :workspace.state.get/admin?)
+          opened @open]
       [:div
        [heading "Sign-in"]
        [hint "How people sign in to this workspace."]
@@ -339,7 +340,11 @@
                    :description "Everyone sets up an authenticator app or a security key."
                    :on-change #(settings/update-sign-in! {:require-2fa? %})}]
           [:div {:style {:margin-top "20px"}} [heading "Single sign-on"]]
-          (for [[id label description] providers
+          (when-let [uri (:redirect-uri sign-in)]
+            [hint "When you register Boards with the provider, use this redirect URL: "
+             [:code {:data-redirect-uri true :style {:user-select :all}} uri]])
+          (for [[id label description] provider-kinds
+                :when (or (nil? (:kinds sign-in)) (some #{id} (:kinds sign-in)) (get by-provider id))
                 :let [current (get by-provider id)]]
             ^{:key id}
             [:div {:style {:border-bottom (str "1px solid " border)}}
@@ -355,7 +360,7 @@
                            :aria-label (str "Turn off " label)} "Turn off"]
                   [button {:on-click #(swap! open (fn [o] (when-not (= o id) id))) :aria-label (str "Set up " label)}
                    "Set up"]))]
-             (when (= id @open) [provider-setup id current])])])])))
+             (when (= id opened) [provider-setup id current])])])])))
 
 ;; ---------------------------------------------------------------------------
 ;; Developers

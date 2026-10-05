@@ -200,12 +200,12 @@
 ;; ---------------------------------------------------------------------------
 ;; Sign-in
 ;;
-;; TODO(server): workspace.get-sign-in / workspace.update-sign-in are being
-;; added (docs/EDITIONS.md, "Workspace settings"). The shape used here:
-;; {password? bool, require-2fa? bool,
+;; workspace.get-sign-in / workspace.update-sign-in (docs/SERVER.md,
+;; "Sign-in settings"). The shape used here:
+;; {password? bool, require-2fa? bool, redirect-uri, kinds [...],
 ;;  providers [{provider "google"|"microsoft"|"oidc"|"saml", enabled? bool,
 ;;              client-id, client-secret, issuer, metadata-url}]}
-;; The server configures Zitadel (or its built-in accounts) from it.
+;; The server configures its built-in accounts (or Zitadel) from it.
 
 (defn load-sign-in! []
   (put! :sign-in-unsupported? false)
@@ -239,11 +239,10 @@
 ;; ---------------------------------------------------------------------------
 ;; Export & import (.boards files, docs/EDITIONS.md "Portability")
 ;;
-;; TODO(server): workspace.export / workspace.import are being added. Assumed
-;; here: workspace.export {workspace-id} answers the .boards file itself (or
-;; {url} to download it from); workspace.import takes the file as the request
-;; body (POST /api/workspace.import?workspace-id=…). Imported items then
-;; arrive over live sync like any other change.
+;; workspace.export {workspace-id} answers the .boards file itself (or {url}
+;; to download it from); workspace.import takes the file as the request body
+;; (POST /api/workspace.import?workspace-id=…). Imported items then arrive
+;; over live sync like any other change (docs/SERVER.md).
 
 (defn- download! [blob filename]
   (let [url (js/URL.createObjectURL blob)

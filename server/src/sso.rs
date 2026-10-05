@@ -109,7 +109,10 @@ pub async fn methods(st: &AppState, workspace: Option<Uuid>) -> Value {
 // ---- settings API
 
 pub fn handles(action: &str) -> bool {
-    matches!(action, "workspace.get-sign-in-settings" | "workspace.update-sign-in-settings")
+    matches!(
+        action,
+        "workspace.get-sign-in-settings" | "workspace.update-sign-in-settings" | "workspace.get-sign-in" | "workspace.update-sign-in"
+    )
 }
 
 fn get<T: serde::de::DeserializeOwned>(p: &Value, key: &str) -> ApiResult<T> {
@@ -175,6 +178,79 @@ async fn settings(st: &AppState, w: Uuid) -> ApiResult<Value> {
 }
 
 pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) -> ApiResult<Value> {
+    match action {
+        "workspace.get-sign-in" => {
+            let w: Uuid = get(p, "workspace-id")?;
+            ws::require(&st.db, w, user, Role::Admin).await?;
+            Ok(client_shape(settings(st, w).await?))
+        }
+        "workspace.update-sign-in" => update_client_shape(st, user, p).await,
+        _ => call_settings(st, user, action, p).await,
+    }
+}
+
+/// The settings as the client's Settings → Sign-in tab reads them
+/// (`workspace.get-sign-in`): `password?`, `require-2fa?`, and each provider
+/// with `provider` (its kind) and `enabled?`, besides the full settings.
+fn client_shape(mut v: Value) -> Value {
+    v["password?"] = v["password"].clone();
+    v["require-2fa?"] = v["require-2fa"].clone();
+    if let Some(list) = v["providers"].as_array_mut() {
+        for prov in list {
+            prov["provider"] = prov["kind"].clone();
+            prov["enabled?"] = json!(true);
+        }
+    }
+    v
+}
+
+/// `workspace.update-sign-in {workspace-id, password?, require-2fa?,
+/// providers: [{provider, enabled?, client-id, client-secret, issuer,
+/// metadata-url, name?, allowed-domains?}]}`: the client's shape, one
+/// provider per kind. A provider with `enabled? false` is removed; otherwise
+/// it's added, or updated when the workspace has one of that kind (an empty
+/// secret keeps the old one).
+async fn update_client_shape(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
+    let w: Uuid = get(p, "workspace-id")?;
+    let apply = |extra: Value| {
+        let mut params = json!({ "workspace-id": w });
+        if let (Some(o), Value::Object(e)) = (params.as_object_mut(), extra) {
+            o.extend(e);
+        }
+        params
+    };
+    for change in p.get("providers").and_then(Value::as_array).into_iter().flatten() {
+        let kind = text(change, "provider").or_else(|| text(change, "kind")).unwrap_or_default();
+        ws::require(&st.db, w, user, Role::Admin).await?;
+        let existing: Vec<Provider> = providers(st, w).await?.into_iter().filter(|x| x.kind == kind).collect();
+        let mut fields = serde_json::Map::new();
+        for k in ["name", "client-id", "client-secret", "issuer", "metadata-url", "metadata-xml", "allowed-domains"] {
+            if let Some(v) = change.get(k).filter(|v| !v.is_null()) {
+                fields.insert(k.into(), v.clone());
+            }
+        }
+        if change.get("enabled?").and_then(Value::as_bool) == Some(false) {
+            for x in existing {
+                call_settings(st, user, "workspace.update-sign-in-settings", &apply(json!({ "remove-provider": x.provider_id }))).await?;
+            }
+        } else if let Some(x) = existing.first() {
+            fields.insert("provider-id".into(), json!(x.provider_id));
+            call_settings(st, user, "workspace.update-sign-in-settings", &apply(json!({ "update-provider": fields }))).await?;
+        } else {
+            fields.insert("kind".into(), json!(kind));
+            call_settings(st, user, "workspace.update-sign-in-settings", &apply(json!({ "add-provider": fields }))).await?;
+        }
+    }
+    let mut rest = serde_json::Map::new();
+    for (from, to) in [("password?", "password"), ("password", "password"), ("require-2fa?", "require-2fa"), ("require-2fa", "require-2fa")] {
+        if let Some(b) = p.get(from).and_then(Value::as_bool) {
+            rest.insert(to.into(), json!(b));
+        }
+    }
+    Ok(client_shape(call_settings(st, user, "workspace.update-sign-in-settings", &apply(Value::Object(rest))).await?))
+}
+
+async fn call_settings(st: &AppState, user: &CurrentUser, action: &str, p: &Value) -> ApiResult<Value> {
     let w: Uuid = get(p, "workspace-id")?;
     ws::require(&st.db, w, user, Role::Admin).await?;
     if action == "workspace.get-sign-in-settings" {
