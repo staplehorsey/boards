@@ -5,6 +5,7 @@
             [board.actionbar.views :as actionbar]
             [board.canvas.views :as canvas]
             [board.canvas.views.overlay :as overlay]
+            [board.canvas.views.wheel :as wheel]
             [board.canvas.pointer.views :as pointer]
             [board.comment.views :as comment-views]
             [board.contextbar.api]
@@ -148,9 +149,11 @@
   ;; presenting (:board.present.api/presenting?) and image cropping
   ;; (:board.image.crop.state/editing-image?) hide parts of the chrome.
   (let [bg (token/theme-csscol file-id :canvas)]
-    ;; TODO(port): touch, wheel and gesture handlers (ZP: I$g, N$g, O$g, z$g, P$g).
+    ;; The wheel pans and zooms (z$g).
+    ;; TODO(port): touch and gesture handlers (ZP: I$g, N$g, O$g, P$g).
     ^{:key vk}
-    [:div {:class (cx viewport-class (css :position :relative :flex-grow 1))
+    [:div {:ref (wheel/wheel-ref vk)
+           :class (cx viewport-class (css :position :relative :flex-grow 1))
            :style {:background-color bg}
            "data-editor-scroll-mode" "board"}
      ;; TODO(port): d1h (stats).

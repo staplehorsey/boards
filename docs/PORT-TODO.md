@@ -21,10 +21,10 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Hit testing and hover](#hit-testing) | P2 | 6 |
 | [Selection details](#selection) | P2 | 10 |
 | [Placement and tools](#placement) | P2 | 6 |
-| [Toolbars and modes](#toolbars) | P2 | 16 |
+| [Toolbars and modes](#toolbars) | P2 | 15 |
 | [Context bar actions](#contextbar) | P2 | 10 |
 | [Keyboard shortcuts and commands](#keyboard) | P2 | 8 |
-| [Viewport, pan and zoom](#viewport) | P2 | 9 |
+| [Viewport, pan and zoom](#viewport) | P2 | 10 |
 | [Undo and document sync](#undo-sync) | P2 | 2 |
 | [Folder pages and the explorer](#folder) | P2 | 14 |
 | [Navbar](#navbar) | P2 | 9 |
@@ -188,7 +188,7 @@ Placeholder parents and outline, repeated placement, dragging tools from the too
 - [ ] `board/toolbar/add_menu/s.cljs:9` the add menu content ([:tool :add-menu] toolbar) and its search.
 
 <a id="toolbars"></a>
-## Toolbars and modes (P2, 16)
+## Toolbars and modes (P2, 15)
 
 Freehand toolbar, wireframe pickers, task cards and stacks, notes/view/comment modes, toolbar wheel handling, template tip.
 
@@ -201,11 +201,10 @@ Freehand toolbar, wireframe pickers, task cards and stacks, notes/view/comment m
 - [ ] `board/plan/task/state.cljs:4` task cards (object type :task) and placing them.
 - [ ] `board/selection/state.cljs:194` touching by outline rather than rect (BK), and the lasso's path (g0c with :path).
 - [ ] `board/toolbar/api.cljs:9` the original also shows the toolbar to commenters and sandbox editors (Zyd, main.js:232350); locally the owner can always edit.
-- [ ] `board/toolbar/views.cljs:294` wheel events stay in the toolbar instead of zooming the board (ZP).
-- [ ] `board/toolbar/views.cljs:424` render them (the :cloud and :star render-shape methods).
-- [ ] `board/toolbar/views.cljs:770` the tooltip anchors to the marker beside the picture (RV).
-- [ ] `board/toolbar/views.cljs:894` the toolbar's q, e, s and esc key handlers (f1).
-- [ ] `board/toolbar/views.cljs:910` the notes, view and comment mode toolbars, and the icon and add-menu tool toolbars.
+- [ ] `board/toolbar/views.cljs:428` render them (the :cloud and :star render-shape methods).
+- [ ] `board/toolbar/views.cljs:774` the tooltip anchors to the marker beside the picture (RV).
+- [ ] `board/toolbar/views.cljs:898` the toolbar's q, e, s and esc key handlers (f1).
+- [ ] `board/toolbar/views.cljs:914` the notes, view and comment mode toolbars, and the icon and add-menu tool toolbars.
 - [ ] `board/wireframe/element/state.cljs:4` the components picker toolbar ([:tool :element]) and placing wireframe elements.
 - [ ] `board/wireframe/icon/state.cljs:4` the icon picker toolbar ([:tool :w-icon]) and placing icons.
 
@@ -240,17 +239,18 @@ Remaining board shortcuts, global shortcuts, window clipboard events, the comman
 - [ ] `items/views/cmd.cljs:4` the command palette itself (DV registers each command).
 
 <a id="viewport"></a>
-## Viewport, pan and zoom (P2, 9)
+## Viewport, pan and zoom (P2, 10)
 
 Touch, wheel and gesture handlers, zoom menu, zoom to object, page scroll, middle-button navigation, force-pan, viewport layers.
 
 - [ ] `board/canvas/pointer/views.cljs:107` the middle-button navigation target (vre).
+- [ ] `board/canvas/views/wheel.cljs:7` the inverted zoom preference ([:user-prefs :invert-zoom]), presenting (which turns the wheel off, DKc).
 - [ ] `board/toolbar/views.cljs:167` touch dragging (b3f, c3f, $2f).
 - [ ] `board/viewport/state.cljs:495` dropping :object-id from the root view args and clearing the initial zoom object once used (TAc, Ieb).
-- [ ] `board/viewport/views.cljs:37` the other object layers (ROh, rRg, TRg, CRg: embeds, videos, link previews, tables).
-- [ ] `board/viewport/views.cljs:151` touch, wheel and gesture handlers (ZP: I$g, N$g, O$g, z$g, P$g).
-- [ ] `board/viewport/views.cljs:156` d1h (stats).
-- [ ] `board/viewport/views.cljs:178` yff (zoom), Jbh, gch, X_h, vRh, F2h, j6h (tour), $ch (presenting), Q0h.
+- [ ] `board/viewport/views.cljs:38` the other object layers (ROh, rRg, TRg, CRg: embeds, videos, link previews, tables).
+- [ ] `board/viewport/views.cljs:153` touch and gesture handlers (ZP: I$g, N$g, O$g, P$g).
+- [ ] `board/viewport/views.cljs:159` d1h (stats).
+- [ ] `board/viewport/views.cljs:181` yff (zoom), Jbh, gch, X_h, vRh, F2h, j6h (tour), $ch (presenting), Q0h.
 - [ ] `board/views/board.cljs:35` :board.viewport.state/check-to-zoom-to-object.
 - [ ] `board/views/board.cljs:51` on-scroll (y6h) keeps the viewport in place when the page scrolls.
 
@@ -357,7 +357,7 @@ Zoom and help menus, history mode, tooltips popup, shortcut chips, snackbar, con
 - [ ] `board/canvas/views.cljs:94` the loading view (aT).
 - [ ] `board/canvas/views.cljs:131` blur while viewing a restricted change in history mode.
 - [ ] `board/history/state.cljs:8` entering history mode and loading revisions (board.history.state.rev, whose root the original clears here; ::rev-root stands in for it).
-- [ ] `board/viewport/views.cljs:147` history mode (:board.history.state/history-mode? pane-id), presenting (:board.present.api/presenting?) and image cropping (:board.image.crop.state/editing-image?) hide parts of the chrome.
+- [ ] `board/viewport/views.cljs:148` history mode (:board.history.state/history-mode? pane-id), presenting (:board.present.api/presenting?) and image cropping (:board.image.crop.state/editing-image?) hide parts of the chrome.
 - [ ] `common/button.cljs:97` :href/:route render a router link ($W.nQ) instead of a <button>.
 - [ ] `common/clipboard/state.cljs:7` images, files and links from outside the app.
 - [ ] `common/reactions/state/emoji.cljs:8` the emoji data module and custom emojis.
@@ -378,7 +378,7 @@ Presentation mode, comment badges and threads, voting.
 - [ ] `board/present/primary/views.cljs:9` presentation mode — :board.present.primary.state/sidebar-open?, open-sidebar/close-sidebar, and the :present-mode button-click tracking with the slide count.
 - [ ] `board/present/state.cljs:4` presenting (main.js:214688 B1c): the current slide's fill while presenting.
 - [ ] `board/simple_note/state.cljs:61` hidden while voting is in progress (:board.voting.*).
-- [ ] `board/toolbar/views.cljs:408` the comment tool when the plan's object limit is reached.
+- [ ] `board/toolbar/views.cljs:412` the comment tool when the plan's object limit is reached.
 - [ ] `board/views/board.cljs:24` focuses the selected comment (:board.comment.state/focus-comment) once comments are ported; there is none to focus yet.
 - [ ] `items/state/access.cljs:16` :comment? comes from the item's sharing (Rhc, main.js:206863).
 
@@ -405,9 +405,9 @@ Server sync, account events, plan and object limits, sandboxes, desktop app, AI,
 - [ ] `board/template/state.cljs:12` the template browser dialog.
 - [ ] `board/toolbar/views.cljs:72` the plan-limit tooltip (N2f) when disabled by the object limit.
 - [ ] `board/toolbar/views.cljs:111` :workspace.state.get/object-limit-reached?
-- [ ] `board/toolbar/views.cljs:372` the tip itself (p3f), shown after the user first closes the templates sidebar.
-- [ ] `board/toolbar/views.cljs:389` hidden while editing in a sandbox (:file.state.sandbox/sandbox-edit?).
-- [ ] `board/viewport/views.cljs:50` adding the picked images and files (QRg, :board.attachment.state/add-file and add-files).
+- [ ] `board/toolbar/views.cljs:376` the tip itself (p3f), shown after the user first closes the templates sidebar.
+- [ ] `board/toolbar/views.cljs:393` hidden while editing in a sandbox (:file.state.sandbox/sandbox-edit?).
+- [ ] `board/viewport/views.cljs:51` adding the picked images and files (QRg, :board.attachment.state/add-file and add-files).
 - [ ] `board/views/board.cljs:62` :rebind-sub re-enters the modes when write access changes.
 - [ ] `items/state/access.cljs:9` the original also considers sandbox edits, mobile write permission and private teams (DG, main.js:206818).
 - [ ] `library/importer/state.cljs:5` imports (the local app has no import service, so there is nothing to refresh).

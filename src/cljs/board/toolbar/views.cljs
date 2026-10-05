@@ -291,9 +291,13 @@
 (defn- scroll-area
   "Original: W2f."
   [{:keys [container-style contents measure! scroll-el- class style]}]
-  ;; TODO(port): wheel events stay in the toolbar instead of zooming the board (ZP).
+  ;; Wheel events stay in the toolbar rather than panning the board (ZP).
   [resize/observer {:on-resize measure!}
-   [:div {:ref #(reset! scroll-el- %)
+   [:div {:ref (fn [^js el]
+                 (reset! scroll-el- el)
+                 (when (and el (not (.-boardsWheelStop el)))
+                   (set! (.-boardsWheelStop el) true)
+                   (.addEventListener el "wheel" #(.stopPropagation %) #js {:passive true})))
           :on-scroll measure!
           :class (cx (css :scrollbar-width :none :-ms-overflow-style :none "&::-webkit-scrollbar" {:width 0 :display :none}
                           "us-a1de7c0e")
