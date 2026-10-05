@@ -2,7 +2,8 @@
   "The file sidebar (comments, history, templates…), kept in the selected
   file's working copy. Original: file.sidebar.state (main.js:238221-238260,
   458986-459011)."
-  (:require [items.state.select :as select]
+  (:require [app.state]
+            [items.state.select :as select]
             [uni.flow :as flow]))
 
 (defn- woc-path [db] [:items (select/item-id db) :woc])
@@ -13,11 +14,10 @@
 (flow/reg-sub ::sidebar-open? (fn [s key] (= key (:key s))) [::sidebar])
 (flow/reg-sub ::sidebar-rect (fn [db] (:rect (sidebar db))))
 
-;; TODO(port): the user's saved sidebar width (:app.state/sidebar-width).
-(def default-width 360)
+;; The sidebar's own :min-width wins; otherwise the app's. Original: Wzd.
 (flow/reg-sub ::sidebar-width
-              (fn [s] (max (or (get-in s [:args :min-width]) 0) default-width))
-              [::sidebar])
+              (fn [{:keys [sidebar app-width]}] (or (get-in sidebar [:args :min-width]) app-width))
+              {:sidebar [::sidebar] :app-width [:app.state/sidebar-width]})
 
 (defn set-sidebar-rect [db rect]
   (if (sidebar db)
