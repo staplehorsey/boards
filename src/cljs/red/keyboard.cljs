@@ -62,14 +62,16 @@
 
 (defn- bind [state context keystring handler]
   (let [path (mapv parse-keystring (str/split keystring #" "))]
+    ;; Handlers collect in lists, so the latest bound runs first (as the
+    ;; original's conj onto nil does).
     (-> state
-        (update path (fnil conj []) handler)
-        (update-in [:contexts context path] (fnil conj []) handler))))
+        (update path conj handler)
+        (update-in [:contexts context path] conj handler))))
 
 (defn- unbind [state context]
   (reduce-kv (fn [state path handlers]
                (let [remove? (set handlers)]
-                 (update state path #(vec (remove remove? %)))))
+                 (update state path #(doall (remove remove? %)))))
              (update state :contexts dissoc context)
              (get-in state [:contexts context])))
 

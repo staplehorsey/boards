@@ -4,11 +4,15 @@
   (src/bootstrap.js).")
 
 (defn install!
-  "Promise resolved once /sw.js controls this page."
+  "Promise resolved once /sw.js controls this page. The desktop app serves
+  its files from disk and needs no offline cache."
   []
   (let [sw (.-serviceWorker js/navigator)]
-    (if-not sw
+    (cond
+      (.-boardsDesktop js/window) (js/Promise.resolve nil)
+      (not sw)
       (js/Promise.reject (js/Error. "Use a browser with service-worker support on HTTPS or localhost."))
+      :else
       (-> (.register sw "/sw.js")
           (.then (fn [_] (.-ready sw)))
           (.then (fn [_]

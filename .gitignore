@@ -16,3 +16,9 @@ restoration/e2e-*.html
 restoration/requests.ndjson
 target/
 .nightshift/
+
+# Desktop app
+desktop/node_modules/
+desktop/app/
+desktop/release/
+tests/desktop/out/

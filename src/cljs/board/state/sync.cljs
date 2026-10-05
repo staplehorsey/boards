@@ -1,7 +1,10 @@
 (ns board.state.sync
   "Bringing synced objects into a board. Original: the
   :board.state.sync/did-sync-board-items post-process hook (main.js:445107)."
-  (:require [board.object.state.transient :as transient]
+  (:require [board.object.render :as render]
+            [board.object.state.transient :as transient]
+            [board.placeholder.state :as placeholder]
+            [items.state :as items]
             [uni.core.vindex :as vindex]))
 
 (defn- object-index-path [board-id] [:items board-id :woc :object-index])
@@ -33,3 +36,40 @@
   (did-sync-board-items db board-id
                         (filter #(= :object (:item-type %)) (vals (get-in db [:items board-id :woc :items])))))
 
+;; ---------------------------------------------------------------------------
+;; Objects from the server
+
+(defn- rendered? [object] (some? (get-in object [:data :gfx])))
+
+(defn render-unrendered
+  "Renders the objects of `board-id` that came without :gfx (e.g. written by
+  an agent), so the canvas can draw them."
+  [db board-id]
+  (let [pending (remove #(or (:deleted %) (rendered? %) (not= :object (:item-type %)))
+                        (vals (get-in db [:items board-id :woc :items])))]
+    (if (empty? pending)
+      db
+      (let [ctx (placeholder/render-context db board-id)]
+        (reduce (fn [db object]
+                  (let [object (try (render/render-object object ctx)
+                                    (catch :default e (js/console.warn "Could not render object" e) object))]
+                    (items/upsert-item db object)))
+                db pending)))))
+
+(defn apply-remote-objects
+  "Objects of `board-id` changed by someone else: stored, rendered when they
+  came without :gfx, and put into (or taken out of) the render copy and the
+  z-order index."
+  [db board-id objects]
+  (let [db (reduce (fn [db object]
+                     (-> (items/upsert-item db object)
+                         (update-in (object-index-path board-id)
+                                    #(vindex/dissoc-id (or % (vindex/empty-index)) (:item-id object)))))
+                   db objects)
+        db (render-unrendered db board-id)]
+    (reduce (fn [db {:keys [item-id]}]
+              (let [object (items/get-item db item-id)]
+                (if (:deleted object)
+                  (transient/remove-object db object)
+                  (-> db (transient/upsert object) (index-object board-id object)))))
+            db objects)))

@@ -1,32 +1,39 @@
-// Zitadel mode still signs people in: /auth/login → Zitadel's login page →
-// /auth/callback → a session.
+// Logging in through Zitadel (no dev login): opening the app while logged
+// out goes to the identity provider, and the app opens after signing in.
+// Needs the development stack's Zitadel (deploy/dev.env) and a server whose
+// PUBLIC_URL is BOARDS_URL.
 //
-//   BOARDS_URL=http://localhost:8712 ZITADEL_USER=admin@boards.test \
-//   ZITADEL_PASSWORD='Admin-pass-123!' node tests/server/zitadel-login.mjs
-import assert from 'node:assert/strict';
-import {launchBrowser} from '../../parity/lib/harness.mjs';
+//   node tests/server/zitadel-login.mjs
+import {BASE, assert, ready, run, step} from './lib.mjs';
 
-const base = process.env.BOARDS_URL || 'http://localhost:8080';
-const browser = await launchBrowser();
-try {
-  const page = await (await browser.newContext()).newPage();
-  const config = await (await fetch(base + '/app-config')).json();
-  assert.equal(config.auth, 'zitadel');
-  await page.goto(base + config['login-url'] + '?next=/healthz');
-  await page.fill('#loginName', process.env.ZITADEL_USER);
-  await page.click('#submit-button');
-  await page.fill('#password', process.env.ZITADEL_PASSWORD);
-  await page.click('#submit-button');
-  for (let i = 0; i < 5 && !page.url().startsWith(base); i++) {
-    const skip = await page.$('#skip-button, button[name="skip"]');
-    if (skip) await skip.click();
-    await page.waitForTimeout(1000);
-  }
-  await page.waitForURL(u => u.toString().startsWith(base), {timeout: 15000});
-  const me = await page.evaluate(async () => (await fetch('/api/account.get-user', {method: 'POST'})).json());
-  assert.equal(me.email, process.env.ZITADEL_USER.toLowerCase());
-  assert.equal(me.auth, 'zitadel');
-  console.log('✓ zitadel login as', me.email, '— workspaces:', me.workspaces.map(w => w.name).join(', '));
-} finally {
-  await browser.close();
-}
+const USER = process.env.ZITADEL_USER || 'admin@boards.test';
+const PASSWORD = process.env.ZITADEL_PASSWORD || 'Admin-pass-123!';
+
+await run('zitadel login', async browser => {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+
+  await step('opening the app while logged out goes to the login page', async () => {
+    await page.goto(`${BASE}/`);
+    await page.waitForURL(url => url.port === '8081' || url.pathname.startsWith('/ui/'), {timeout: 20000});
+  });
+
+  await step('signing in opens the app', async () => {
+    const loginName = page.locator('input[name="loginName"], #loginName');
+    await loginName.fill(USER);
+    await page.locator('button[type="submit"], #submit-button').first().click();
+    await page.locator('input[type="password"]').fill(PASSWORD);
+    await page.locator('button[type="submit"], #submit-button').first().click();
+    // Zitadel may offer setting up 2FA: skip it.
+    for (let i = 0; i < 5 && !page.url().startsWith(BASE); i++) {
+      const skip = page.getByRole('button', {name: /skip/i});
+      if (await skip.isVisible().catch(() => false)) await skip.click();
+      await page.waitForTimeout(1000);
+    }
+    await page.waitForURL(url => url.href.startsWith(BASE), {timeout: 20000});
+    await ready(page);
+    const name = await page.getByRole('button', {name: 'Workspace menu'}).textContent();
+    assert.ok(name.length > 0);
+    console.log('    workspace:', name);
+  });
+});

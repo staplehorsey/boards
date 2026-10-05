@@ -46,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", get(oidc::login))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
+        .route("/auth/dev-login", get(oidc::dev_login))
         .route("/auth/setup", post(accounts::setup))
         .route("/auth/password", post(accounts::password))
         .route("/auth/invitation", post(accounts::invitation_info))

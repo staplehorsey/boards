@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::items::Item;
 
 #[derive(Clone, Debug, Serialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
+#[serde(tag = "type", rename_all = "kebab-case", rename_all_fields = "kebab-case")]
 pub enum Event {
     /// Items committed at `stag` (by `origin`, the writing connection, if any).
     Items { stag: i64, items: Vec<Item>, origin: Option<Uuid> },
@@ -42,5 +42,27 @@ impl Hub {
         if let Some(tx) = channels.get(&workspace) {
             let _ = tx.send(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Event;
+    use uuid::Uuid;
+
+    #[test]
+    fn events_use_the_documented_keys() {
+        let id = Uuid::nil();
+        let presence = serde_json::to_value(Event::Presence {
+            board_id: id,
+            user_id: id,
+            connection: id,
+            state: serde_json::json!({}),
+        })
+        .unwrap();
+        assert_eq!(presence["type"], "presence");
+        assert!(presence.get("board-id").is_some() && presence.get("user-id").is_some());
+        let left = serde_json::to_value(Event::Left { connection: id }).unwrap();
+        assert_eq!(left["type"], "left");
     }
 }

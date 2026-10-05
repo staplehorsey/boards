@@ -22,7 +22,8 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/local/') || url.pathname.startsWith('/api/')) return;
+  if (event.request.method !== 'GET' || url.pathname.startsWith('/local/') || url.pathname.startsWith('/api/') ||
+      url.pathname.startsWith('/auth/') || url.pathname.startsWith('/invite/') || url.pathname === '/app-config') return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {

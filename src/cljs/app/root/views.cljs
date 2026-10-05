@@ -5,7 +5,8 @@
             [app.root.state :as root]
             [reagent.core :as r]
             [uni.core :refer [css]]
-            [uni.flow :as flow]))
+            [uni.flow :as flow]
+            [workspace.settings.views :as settings]))
 
 (defn- set-full-window!
   "Pins <html> and <body> to the window (the app scrolls inside panes)."
@@ -45,7 +46,8 @@
   [:<>
    [main-view]
    [keyboard/mode-bindings]
-   [prefocus]])
+   [prefocus]
+   [settings/settings-layer]])
 
 (def ^:private app-error-boundary
   (r/create-class

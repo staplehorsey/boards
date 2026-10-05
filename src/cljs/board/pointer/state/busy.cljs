@@ -2,9 +2,9 @@
   "Whether a pointer operation is under way (selection chrome and bars hide
   meanwhile). Original: board.pointer.state.busy (U2, AXc; main.js:211706,
   443582-443600): a multi-sub whose inputs the operations' namespaces add.
-  Moving objects and resizing them are registered.
+  Moving objects, resizing them and measuring are registered.
   TODO(port): the selection rect (B0c), table resizing and dragging (vhf,
-  iof), measuring (cLg) and compound drags (KCh)."
+  iof) and compound drags (KCh)."
   (:require [uni.flow :as flow]))
 
 (flow/reg-multi-sub ::busy-operations

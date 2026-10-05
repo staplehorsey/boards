@@ -2,11 +2,11 @@
   "Grouping and ungrouping the selection. A group is an object of type
   :group whose children name it as their :parent-object-id; its rect follows
   its children. Original: board.group.state.upd (iEf, jEf, cEf;
-  main.js:276525-276620, 476221-476232).
-  TODO(port): grouping inside an active group, groups left with fewer than two
-  children ungrouping themselves (eEf, dEf), and the can-group? and lock
-  rules per type."
-  (:require [board.object.state.del :as del]
+  main.js:276525-276620, 476221-476232)."
+  (:require [clojure.set]
+            [board.group.object.state :as group-object]
+            [board.group.state :as group]
+            [board.object.state.del :as del]
             [board.object.state.upd :as upd]
             [board.selection.state :as selection]
             [board.undo.state :as undo]
@@ -37,14 +37,40 @@
          (filter #(and (= id (parent-object-id %)) (not (:deleted %))))
          (sort-by #(get-in % [:data :order]) (comp - vindex/compare-keys)))))
 
+(defn- descendant-ids
+  "`ids` and the ids of everything nested in them."
+  [items ids]
+  (let [by-parent (group-by parent-object-id (remove :deleted (vals items)))]
+    (loop [todo (vec ids) seen (set ids)]
+      (if-let [id (peek todo)]
+        (let [kids (remove (comp seen :item-id) (get by-parent id))]
+          (recur (into (pop todo) (map :item-id kids)) (into seen (map :item-id kids))))
+        seen))))
+
+(defn- connector? [o] (= :connector (get-in o [:data :object-type])))
+
 (defn groupable-selected-objects
-  "The selected objects, topmost first, when there are at least two.
-  Original: ZDf (L7b sorts them by their order in the board)."
+  "The selected objects, topmost first, when there are at least two that can
+  be grouped: none locked or ungroupable (can-group?), leaving out
+  connectors with an end outside the selection; inside an entered group,
+  not all of its children. Original: ZDf (L7b sorts them by their order in
+  the board)."
   [db vk]
   (let [items (objects db (:file-id vk))
-        selected (flow/sub db ::selection/selected-objects vk)]
-    (when (<= 2 (count selected))
-      (sort-by #(absolute-order items %) (comp - vindex/compare-keys) selected))))
+        selected (flow/sub db ::selection/selected-objects vk)
+        inside (descendant-ids items (map :item-id selected))
+        end-inside? (fn [id] (or (nil? id) (contains? inside id)))
+        os (when (every? #(and (group/can-group? %) (not (get-in % [:data :locked]))) selected)
+             (->> selected
+                  (remove #(and (connector? %)
+                                (not (and (end-inside? (get-in % [:data :from-id]))
+                                          (end-inside? (get-in % [:data :to-id]))))))
+                  (sort-by #(absolute-order items %) (comp - vindex/compare-keys))))
+        active (group-object/active-group-id db vk)]
+    (when (and (<= 2 (count os))
+               (or (nil? active)
+                   (not= (set (map :item-id os)) (set (map :item-id (children db (:file-id vk) active))))))
+      os)))
 
 (flow/reg-sub ::groupable-selected-objects (fn [db vk] (groupable-selected-objects db vk)))
 
@@ -80,13 +106,44 @@
                           ids (distinct (keep parent-object-id [object before]))]
                       (reduce #(sync-group-rect %1 board-id %2) db ids)))))
 
+(defn- release-children
+  "Gives the children of `group-ids` to the groups' parents and deletes the
+  groups. Returns [db released-children]. Original: dEf with aEf."
+  [db board-id group-ids]
+  (let [released (for [id group-ids
+                       :let [g (get (objects db board-id) id)]
+                       c (children db board-id id)]
+                   (if-let [p (parent-object-id g)]
+                     (assoc-in c [:data :parent-object-id] p)
+                     (update c :data dissoc :parent-object-id)))
+        db (reduce upd/update-object db released)]
+    [(del/delete-objects db (keep #(get (objects db board-id) %) group-ids)) released]))
+
+(defn- ungroup-small-groups
+  "Groups among `group-ids` left with fewer than two children ungroup
+  themselves. Original: eEf."
+  [db board-id group-ids]
+  (let [small (filter (fn [id]
+                        (let [g (get (objects db board-id) id)]
+                          (and g (not (:deleted g)) (< (count (children db board-id id)) 2))))
+                      group-ids)]
+    (if (seq small) (first (release-children db board-id small)) db)))
+
 (defn group-selected-objects
-  "Groups the selected objects: the group goes just above the topmost, its
-  children just above it in turn. Original: iEf."
+  "Groups the selected objects: the group goes just above the topmost, in the
+  objects' common parent, its members just above it in turn (each then in
+  the object it lies in); groups the members came from that are left with
+  fewer than two children ungroup. Original: iEf with fEf and eEf."
   [db vk]
   (if-let [os (seq (groupable-selected-objects db vk))]
     (let [board-id (:file-id vk)
-          parent (parent-object-id (first os))
+          items (objects db board-id)
+          old-groups (set (keep #(let [p (parent-object-id %)] (when (group? (get items p)) p)) os))
+          parent (let [chains (map (fn [o] (->> (iterate #(get items (parent-object-id %)) o)
+                                                rest (take-while some?) (map :item-id)))
+                                   os)
+                       common (apply clojure.set/intersection (map set chains))]
+                   (first (filter common (first chains))))
           k (vindex/key-after-key (index db board-id) (get-in (first os) [:data :order]))
           group {:item-id (random-uuid) :parent-id board-id :item-type :object
                  :data (cond-> {:object-type :group :order k :v 91
@@ -95,11 +152,13 @@
           ;; (Added as is: a group has no creation time or gfx.)
           db (upd/update-object db group)
           db (reduce (fn [db o]
-                       (let [o (get (objects db board-id) (:item-id o))]
-                         (upd/update-object db (-> o
-                                                   (assoc-in [:data :parent-object-id] (:item-id group))
-                                                   (assoc-in [:data :order] (vindex/key-after-key (index db board-id) k))))))
-                     db os)]
+                       (let [o (-> (get (objects db board-id) (:item-id o))
+                                   (assoc-in [:data :parent-object-id] (:item-id group)))
+                             p (group/calc-parent-id (objects db board-id) o)
+                             o (if p (assoc-in o [:data :parent-object-id] p) (update o :data dissoc :parent-object-id))]
+                         (upd/update-object db (assoc-in o [:data :order] (vindex/key-after-key (index db board-id) k)))))
+                     db os)
+          db (ungroup-small-groups db board-id old-groups)]
       (-> db
           (undo/reg-checkpoint :operation :undo/group)
           (selection/select-object vk (get (objects db board-id) (:item-id group)))))
@@ -111,27 +170,26 @@
   "Releases the children of `group-ids` to the groups' parents, deletes the
   groups and selects the children. Original: cEf."
   [db vk group-ids]
-  (let [board-id (:file-id vk)
-        selected-before (selection/selected-object-ids db vk)
-        released (for [id group-ids
-                       :let [g (get (objects db board-id) id)]
-                       c (children db board-id id)]
-                   (if-let [p (parent-object-id g)]
-                     (assoc-in c [:data :parent-object-id] p)
-                     (update c :data dissoc :parent-object-id)))
-        db (reduce upd/update-object db released)
-        db (del/delete-objects db (map #(get (objects db board-id) %) group-ids))]
+  (let [selected-before (selection/selected-object-ids db vk)
+        [db released] (release-children db (:file-id vk) group-ids)]
     (-> (selection/set-selected-object-ids db vk (map :item-id released))
         (undo/reg-checkpoint :selected-object-ids selected-before :operation :undo/ungroup))))
 
 (flow/reg-event ::ungroup-groups ungroup-groups)
 
 (defn ungroup-selected-objects
-  "Ungroups the selected groups. Original: jEf.
-  TODO(port): ungrouping the active group when nothing selected is a group,
-  and keeping the other selected objects selected."
+  "Ungroups the selected groups, keeping the other selected objects selected;
+  with no group selected, ungroups the entered group. Original: jEf."
   [db vk]
-  (let [groups (filter group? (flow/sub db ::selection/selected-objects vk))]
-    (if (seq groups) (ungroup-groups db vk (map :item-id groups)) db)))
+  (let [selected (flow/sub db ::selection/selected-objects vk)
+        groups (filter group? selected)
+        active (group-object/active-group-id db vk)]
+    (cond
+      (seq groups)
+      (let [db (ungroup-groups db vk (map :item-id groups))]
+        (selection/set-selected-object-ids db vk (concat (selection/selected-object-ids db vk)
+                                                         (map :item-id (remove group? selected)))))
+      active (ungroup-groups db vk [active])
+      :else db)))
 
 (flow/reg-event ::ungroup-selected-objects ungroup-selected-objects)

@@ -59,8 +59,8 @@ pub async fn ensure_app(db: &sqlx::PgPool, http: &reqwest::Client, config: &mut 
     let public = config.public_url.trim_end_matches('/').to_string();
     let dev = public.starts_with("http://");
     let z2 = z.clone();
-    // The project, or the one an earlier install made (a fresh database
-    // against an existing Zitadel).
+    // Another deployment (or an earlier database) may have made the project
+    // already: reuse it, and add this deployment's app to it.
     let project_id = match post(http, &z2, &token, "/management/v1/projects", json!({ "name": "Boards" })).await {
         Ok(project) => project["id"].as_str().context("project id")?.to_string(),
         Err(e) if e.to_string().contains("409") => {
