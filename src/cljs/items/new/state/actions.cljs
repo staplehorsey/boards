@@ -6,6 +6,7 @@
             [file.state.create :as create]
             [folder.state :as folder]
             [items.state :as items]
+            [items.state.ops :as ops]
             [uni.flow :as flow]))
 
 (def ^:private folder-names
@@ -40,6 +41,23 @@
   (new-container db opts new-folder-item))
 
 (flow/reg-event ::new-folder new-folder)
+
+(defn new-tabbed-folder-item
+  "A tabbed folder in `parent`, named at random. Original: N6d."
+  [parent]
+  {:item-id (random-uuid) :parent-id (:item-id parent) :item-type :multipage :created (app.transit/now)
+   :data {:title (rand-nth folder-names)} :access :readwrite :owned? (:owned? parent)})
+
+(defn new-tabbed-folder
+  "Creates a tabbed folder with its first page and opens it. Original: B4d."
+  [db {:keys [parent-id from replace-visit?]}]
+  (let [parent (flow/sub db ::items/item parent-id)
+        folder (new-tabbed-folder-item parent)
+        db (-> (ops/upsert-item db folder)
+               (items/init-items-parent folder))]
+    (create/create-file db (file/new-file folder :board {}) {:from from} {:replace-visit? replace-visit?})))
+
+(flow/reg-event ::new-tabbed-folder new-tabbed-folder)
 
 (defn new-file
   "Creates a file of `:file-type` in `:parent-id` and opens it. Original: w4d."

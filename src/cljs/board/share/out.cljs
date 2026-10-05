@@ -5,9 +5,10 @@
   to twice the size and 512*512 pixels, in the current color mode.
 
   The objects are drawn from their stored :gfx like on the canvas
-  (board.canvas.draw). TODO(port): frame clipping of children, and the
-  watermark and background options of the export dialog."
+  (board.canvas.draw), clipped to the frames around them (an iPhone frame's
+  rounded screen clips to its rect only). TODO(port): the watermark and background options of the export dialog."
   (:require [board.canvas.draw :as draw]
+            [board.group.state :as group]
             [color-mode.state :as color-mode]
             [geom.rect :as rect]
             [items.state :as items]
@@ -45,11 +46,16 @@
 (defn content-rect [objects]
   (rect/bounding-rect (keep draw/object-rect objects)))
 
-(defn- draw-one! [ctx object flags on-load]
+(defn- draw-one! [ctx children object flags on-load]
   (let [deps {:draw-editor-canvas-content? true}
         r (draw/object-rect object)
         relative? (boolean (and (nil? (draw/gfx object)) (draw/rgfx object) r))]
     (.save ctx)
+    ;; What the frames around the object clip it to (board.group.state/object-clip-rect).
+    (when-let [{:keys [x y width height]} (group/object-clip-rect children object)]
+      (.beginPath ctx)
+      (.rect ctx x y width height)
+      (.clip ctx))
     (when relative? (.translate ctx (:x r) (:y r)))
     (try
       (draw/draw-object ctx object {:x 0 :y 0} deps flags 1 on-load)
@@ -78,7 +84,7 @@
           (.translate ctx (- x) (- y))
           (when progress (progress 0))
           (doseq [[i o] (map-indexed vector objects)]
-            (draw-one! ctx o flags on-load)
+            (draw-one! ctx children o flags on-load)
             (when progress (progress (/ (inc i) n))))
           (js/Promise. (fn [resolve _] (.toBlob canvas resolve "image/png"))))))))
 

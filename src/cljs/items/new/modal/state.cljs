@@ -7,9 +7,10 @@
                :title string          ; what it is called, if chosen (ho)
                :selected-option-idx n}}  ; -1 is the location button
 
-  Only the base screen is ported; the template screen (template.browser.*)
-  needs the template service."
+  Only the base screen is ported; From template... opens board.template's
+  browser."
   (:require [app.root.state :as root]
+            [board.template.state]
             [items.new.state.actions]
             [items.state :as items]
             [items.state.access]
@@ -55,12 +56,11 @@
 ;; Options
 
 (defn- no-op [db & _] db)
-; TODO(server): "From template..." opens the template browser (template.browser.state), which needs the template service (lane G).
-;; Docs have no editor yet (file.model :page), tabbed folders aren't ported,
-;; and the template screen needs the template service: those options do nothing.
+;; Docs have no editor yet (file.model :page), so that option does nothing.
 (flow/reg-event ::new-doc no-op)
-(flow/reg-event ::new-tabbed-folder no-op)
-(flow/reg-event ::go-to-template-screen no-op)
+(flow/reg-event ::go-to-template-screen
+                ;; The template browser takes the modal's place; a template becomes a new board.
+                (fn [db & _] (root/set-modal-view db :board.template.state/template-dialog {})))
 
 (flow/reg-sub ::options
               ;; Original: abe. Separators come before Doc and Folder.
@@ -76,7 +76,7 @@
                            :event :items.new.state.actions/new-folder}
                           (when-not (= :multipage (:item-type location))
                             {:title "Tabbed folder" :kind :tabbed-folder :icon :folder-outline-tabbed-20 :shortcut "o"
-                             :event ::new-tabbed-folder})]))
+                             :event :items.new.state.actions/new-tabbed-folder})]))
               [::location])
 
 (flow/reg-sub ::selected-option-idx #(or (:selected-option-idx %) 0) [::root])
