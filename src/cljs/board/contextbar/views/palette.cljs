@@ -507,17 +507,18 @@
                 :shortcut [c/shift-key c/alt-key "H"] :disabled? disabled? :last? true
                 :on-click (layout :orientation/lr)}]])))
 
-;; TODO(port): combining as a sequence diagram (hJg) and the per-type allowed
-;; alignments (tHg).
+;; TODO(port): combining as a sequence diagram (hJg): the sequence diagram
+;; object (renderer, P8e generation) is not ported yet.
 (defn- arrange-buttons
-  "Group, layout and the align rows for several objects. Original: lJg."
+  "Group, layout and the align rows for several objects: a row keeps the
+  alignments at least two (three to distribute) of the objects take part in.
+  Original: lJg."
   [vk ids]
-  (let [n (count ids)
-        grid-n (count (filter align/distribute-grid? (<sub :board.selection.state/selected-objects vk)))
+  (let [objects (<sub :board.selection.state/selected-objects vk)
+        types (set (map #(get-in % [:data :object-type]) objects))
+        takers (fn [align] (count (filter #(align/takes-part? % types align) objects)))
         rows (keep (fn [row]
-                     (seq (filter #(let [n (if (= :distribute-grid (:align %)) grid-n n)]
-                                     (if (:distribute? %) (<= 3 n) (<= 2 n)))
-                                  row)))
+                     (seq (filter #(<= (if (:distribute? %) 3 2) (takers (:align %))) row)))
                    align-rows)]
     [:<>
      (when (<sub :board.group.state.upd/groupable-selected-objects vk)
