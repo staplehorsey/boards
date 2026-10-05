@@ -20,7 +20,10 @@
             [reagent.core :as r]
             [red.color]
             [board.viewport.state]
-            [board.hover.state]
+            [board.hover.state :as hover]
+            [board.state.access]
+            [clojure.string :as str]
+            [geom.rect :as rect]
             [uni.flow :refer [<sub]]))
 
 (defn- translate [rect {:keys [x y]}] (assoc rect :x (+ (:x rect) x) :y (+ (:y rect) y)))
@@ -87,29 +90,71 @@
   [zoom]
   (if (<= zoom 8) 1 (- 1 (/ (- zoom 8) 2))))
 
+;; Original: ERc, the control point offset of a rounded corner.
+(def ^:private corner-k (- 1 0.551784))
+
+(defn- grip-rounded-rect!
+  "Adds a rounded rect to the path. Original: FRc."
+  [^js ctx x y w h r]
+  (let [right (+ x w) bottom (+ y h) q (* r corner-k)]
+    (.moveTo ctx (+ x r) y)
+    (.lineTo ctx (- right r) y)
+    (.bezierCurveTo ctx (- right q) y right (+ y q) right (+ y r))
+    (.lineTo ctx right (- bottom r))
+    (.bezierCurveTo ctx right (- bottom q) (- right q) bottom (- right r) bottom)
+    (.lineTo ctx (+ x r) bottom)
+    (.bezierCurveTo ctx (+ x q) bottom x (- bottom q) x (- bottom r))
+    (.lineTo ctx x (+ y r))
+    (.bezierCurveTo ctx x (+ y q) (+ x q) y (+ x r) y)))
+
+(defn- draw-grip!
+  "Six dots (3 by 2) in the label's corner. Original: dAh."
+  [highlight? ^js ctx]
+  (set! (.-fillStyle ctx) (if highlight? "oklch(67% 0.184343 301)" "oklch(74% 0.024853 248)"))
+  (doseq [b (range 3) c (range 2)]
+    (grip-rounded-rect! ctx (* b 5) (+ (* c 5) 4) 3 3 0.75))
+  (.fill ctx))
+
 (defn- sync-frame-label!
   "A frame's name drawn above it, at a fixed size whatever the zoom; not
   while it is being edited. A frame outlined (hovered, or from the present
   panel) has a purple label; the slide being presented has none, and a
   presenting embed shows no section labels. Labels fade out when zoomed far
-  out. Original: KXh / HXh.
-  TODO(port): the grip drawn on hover (dAh)."
-  [^js label-layer object theme {:keys [editing? highlight? current-slide? hide-section-label? zoom]}]
+  out. A hovered frame without a name shows a grip in place of the name
+  (dAh). Original: KXh / HXh."
+  [^js label-layer object theme {:keys [editing? highlight? current-slide? hide-section-label? zoom grip?]}]
   (let [id (str (:item-id object))
         {:keys [x y width]} (get-in object [:data :rect])
         alpha (label-alpha (or zoom 1))
+        text (or (get-in object [:data :text]) "")
+        grip? (and grip? (not current-slide?) (not= alpha 0) (str/blank? text))
         color (cond current-slide? "transparent"
                     highlight? "oklch(67% 0.184343 301)"
                     :else (token/token->csscol :bg :silver theme :light))]
     (if (or (draw/deleted? object) editing? hide-section-label? (nil? x))
       (.removeScalingLabel label-layer id)
       (.addOrReplaceScalingLabel label-layer
-                                 #js {:id id :anchor #js {:x x :y y} :width width :staticHeight 14
+                                 #js {:id id :anchor #js {:x x :y y} :width width :staticHeight (if grip? 16 14)
                                       :font "normal normal 13px Dinsical, system-ui, sans-serif"
                                       :color (if (and (< alpha 1) (not current-slide?))
                                                (red.color/with-alpha color (max 0 alpha))
                                                color)
-                                      :text (or (get-in object [:data :text]) "")}))))
+                                      :draw (when grip? (partial draw-grip! highlight?))
+                                      :text text}))))
+
+(defn- grip-visible?
+  "Whether the pointer is near the frame (its rect with the top at the
+  label's, outset by 5), to show the grip. Original: Lmf."
+  [vk id object]
+  (let [pos (<sub :board.hover.state/pointer-pos-when-hover vk id)
+        r (get-in object [:data :rect])]
+    (boolean
+     (and pos (<sub :board.state.access/readwrite? vk) (rect/rect? r)
+          (rect/rect? (get-in object [:data :text-rect]))
+          (let [label (hover/frame-label-rect object (<sub :board.viewport.state/zoom vk))]
+            (rect/contains-point? (rect/outset (assoc r :y (:y label) :height (- (rect/bottom r) (:y label)))
+                                               {:left 5 :top 5 :right 5 :bottom 5})
+                                  pos))))))
 
 (defn- track-frame-label!
   "Keeps a frame's label current, apart from its sprite, as it also follows
@@ -128,7 +173,8 @@
                                           :hide-section-label? (and (:embed? vk)
                                                                     (<sub :board.present.api/presenting? vk)
                                                                     (some? (get-in object [:data :section])))
-                                          :zoom (<sub :board.viewport.state/zoom vk)}))))))
+                                          :zoom (<sub :board.viewport.state/zoom vk)
+                                          :grip? (grip-visible? vk id object)}))))))
 
 (defn- track-object!
   "Keeps object `id`'s sprite current. Calls `on-first-render` after the first pass."
