@@ -21,14 +21,16 @@
     (str (if (contains? marks :i) "italic " "") (if (contains? marks :b) "bold " "") font-size "px " font-family)))
 
 (defn measure
-  "Width of `text` at `font-size` (with `marks`) in 1/64px steps, the layout
-  unit of the original's measurements."
+  "Width of `text` at `font-size` (with `marks`): each word and each run of
+  spaces measured on its own in 1/64px steps, the layout unit of the
+  original's measurements, and added up."
   [text font-size & [marks]]
   (if (empty? text)
     0
     (let [^js c @ctx]
       (set! (.-font c) (font-css font-size marks))
-      (/ (js/Math.round (* 64 (.-width (.measureText c text)))) 64))))
+      (reduce + 0 (map #(/ (js/Math.round (* 64 (.-width (.measureText c %)))) 64)
+                       (re-seq #"\S+|\s+" text))))))
 
 (def ^:private board-text-sizes
   "The board text sizes by font size: line height, list indent spacing,

@@ -164,12 +164,19 @@
 
 (defn caret [db] (::caret db))
 
+(def ^:private mark-order [:b :i :s :code :highlight])
+
 (defn marks-for
   "The marks typed text takes at `pos`: those toggled there (::pending-marks,
-  set by toggle-wrap-selection), else those of the text before it."
+  set by toggle-wrap-selection), else those of the text before it; in an
+  empty block, the marks of all of the object's text (its :marks, as a
+  saved default style leaves them)."
   [db o [id off :as pos]]
-  (let [{p :pos marks :marks} (::pending-marks db)]
-    (if (= p pos) marks (nodes/marks-at (block-content o id) off))))
+  (let [{p :pos marks :marks} (::pending-marks db)
+        content (block-content o id)]
+    (cond (= p pos) marks
+          (empty? (nodes/text content)) (filterv (set (get-in o [:data :marks])) mark-order)
+          :else (nodes/marks-at content off))))
 
 (defn insert-replacement-text!
   "Replaces the selection from `anchor` to `focus` with `text` (a soft
