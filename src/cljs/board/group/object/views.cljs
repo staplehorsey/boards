@@ -5,14 +5,15 @@
             [board.selection.state]
             [items.state]
             [board.object.state.moving]
+            [board.resize.state]
             [board.viewport.state :as viewport]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
 (defn- active-group [vk]
   (when-let [id (<sub ::group-object/active-group-id vk)]
-    (when-not (<sub :board.object.state.moving/moving-objects?)
-      ;; TODO(port): hidden while resizing too (U9e).
+    (when-not (or (<sub :board.object.state.moving/moving-objects?)
+                  (<sub :board.resize.state/resizing-object?))
       (<sub :items.state/item (:file-id vk) id))))
 
 (defn active-group-rect

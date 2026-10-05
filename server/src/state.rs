@@ -1,0 +1,16 @@
+use std::sync::Arc;
+
+use sqlx::PgPool;
+
+use crate::config::Config;
+use crate::hub::Hub;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: PgPool,
+    pub config: Arc<Config>,
+    pub hub: Arc<Hub>,
+    pub http: reqwest::Client,
+    /// Sign-in attempts per client address.
+    pub limiter: Arc<crate::accounts::Limiter>,
+}

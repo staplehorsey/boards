@@ -10,6 +10,7 @@
             [board.canvas.pointer.views :as pointer]
             [board.canvas.state.overlay :as overlay]
             [board.history.state]
+            [board.group.object.state]
             [board.guides.views :as guides-views]
             [board.hover.views :as hover-views]
             [board.placeholder.state]
@@ -19,6 +20,7 @@
             [board.object.state.moving]
             [board.selection.views :as selection-views]
             [board.state.access]
+            [board.tool.state]
             [board.tool.views :as tool]
             [board.viewport.pan.state]
             [board.viewport.state :as viewport]
@@ -92,6 +94,22 @@
     (when-let [object (hover/active-top-hover-object @flow/app-db vk (page-pos e))]
       (events/on-mouse-up vk object e (board-pos vk e)))))
 
+(defn- on-double-click
+  "A double click on an object (groups aside) goes to it; otherwise the
+  canvas's double click leaves the entered group. Not with a freehand tool,
+  in pan mode or read-only. Original: teh, with seh's default.
+  TODO(port): the notes and tasks modes' canvas double click (adding a note
+  or task)."
+  [vk ^js e]
+  (let [db @flow/app-db]
+    (when (and (not (flow/sub db :board.tool.state/active-freehand-tool?))
+               (not (flow/sub db :board.viewport.pan.state/pan-mode? vk))
+               (flow/sub db :board.state.access/readwrite? vk))
+      (when-let [object (hover/active-top-hover-object db vk (page-pos e))]
+        (events/on-double-click vk object e))
+      (when-not (.isPropagationStopped e)
+        (flow/dispatch :board.group.object.state/exit-active-group vk)))))
+
 (defn- on-window-mouse-move
   "Original: keh."
   [vk ^js e]
@@ -111,7 +129,7 @@
 (defn- layers
   "Original: aeh.
   TODO(port): connector overlays (ech), movement
-  overlays (WOf), videos (Ydh), measurement guides (ibh),
+  overlays (WOf), videos (Ydh),
   image cropping (Hbh), the debug overlay (Iah), presentation highlights
   (Ach), deleted attachments (p$g) and the eraser (Vah)."
   [vk]
@@ -127,6 +145,8 @@
         [selection-views/selection-layer vk]])
      (when (and (<sub :board.state.access/readwrite? vk) (not history?))
        ^{:key "guides"} [guides-views/guides-layer vk])
+     (when-not history?
+       ^{:key "measurement-guides"} [guides-views/measurement-guides vk])
      ;; Stands in for the debug overlay (Iah → Hah → Eah).
      ^{:key "debug"} [:g [:g]]]))
 
@@ -176,6 +196,7 @@
     [:div {:on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)
            :on-mouse-down #(on-mouse-down controller vk %)
            :on-mouse-up #(on-mouse-up vk %)
+           :on-double-click #(on-double-click vk %)
            :on-context-menu #(on-context-menu vk %)
            :on-mouse-leave #(flow/dispatch ::on-mouse-leave' vk (event-info %))
            :data-wc "canvas-overlay"

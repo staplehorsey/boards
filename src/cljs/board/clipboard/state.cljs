@@ -5,17 +5,20 @@
   travel in its HTML as transit (qGg, rGg) and paste back at a step from
   where they were, a step further on each repeated paste, or in the middle
   of the view when that would be out of sight (Slf).
-  Plain text pastes as a text object, a paragraph per line, in the middle
-  of the view (Ylf).
-  Paste as Plain text puts the text where the menu was opened.
-  TODO(port): the other paste-as options, pasting rich text, markdown, images and other
-  apps' content, pasting into selected objects (wmf), theme color remapping, attachment
+  Text pastes as a text object, a block per line read as markdown, in the
+  middle of the view (Ylf). Paste as Plain text puts the text where the
+  menu was opened.
+  TODO(port): the other paste-as options, pasting rich text (HTML), a URL
+  as a link object, images and other apps' content, pasting into selected
+  objects (wmf), theme color remapping, attachment
   limits, frames and groups taking the copies (target-parent-id), placing
   copies that would land out of view (g6f), the duplication step of a
   repeated duplicate (duplication-prev-bounds), connectors copied with only
   one end copied."
   (:require [app.transit :as transit]
             [clojure.string]
+            [editor.core.model.nodes :as nodes]
+            [editor.core.model.ser.mrkdwn :as mrkdwn]
             [board.connector.model :as connector]
             [board.input.state]
             [board.movable.state.add :as movable-add]
@@ -234,12 +237,15 @@
 (flow/reg-event ::paste-objects paste-objects)
 
 (defn- text-blocks
-  "A paragraph block per line of `text`."
+  "A block per line of `text`, read as markdown (marks, links, list and
+  checklist items)."
   [text]
-  (second (reduce (fn [[prev blocks] line]
+  (second (reduce (fn [[prev blocks] {:keys [tag checked? leaves]}]
                     (let [k (str-index/key-between prev nil)]
-                      [k (assoc blocks (random-uuid) {:tag :p :idx k :content (if (empty? line) [] [line])})]))
-                  [nil {}] (clojure.string/split-lines text))))
+                      [k (assoc blocks (random-uuid)
+                                (cond-> {:tag tag :idx k :content (nodes/build leaves)}
+                                  (= :checklist tag) (assoc :checked? (boolean checked?))))]))
+                  [nil {}] (mrkdwn/parse-blocks (clojure.string/trim-newline text)))))
 
 (defn paste-text
   "Adds `text` as a text object, its top left at `pos` or the middle of the

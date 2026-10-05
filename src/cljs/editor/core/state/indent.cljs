@@ -30,7 +30,7 @@
                       (update-in o [:data :content id]
                                  #(assoc % :indent (-> (+ (:indent % 0) delta) (max 0) (min deepest)))))
                     o (selected-block-ids o anchor focus))]
-      (-> (input/save-object db vk o)
+      (-> (input/save-object (input/before-edit db (input/object db vk object-id) nil) vk o)
           (assoc ::input/caret (if (= anchor focus) anchor {:anchor anchor :focus focus}))))
     db))
 

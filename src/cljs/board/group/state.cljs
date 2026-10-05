@@ -6,7 +6,9 @@
   TODO(port): hit-testing by outline (the original tests the outlines,
   ADc, not rects), clip rects (pEc), occluding objects (kEc), and the
   per-type rules for links, mind maps, notes, tasks and connectors."
-  (:require [uni.core.vindex :as vindex]))
+  (:require [board.frame.model :as frame]
+            [clojure.set]
+            [uni.core.vindex :as vindex]))
 
 (defmulti auto-group?
   "Whether objects dropped inside this one become its children. Original:
@@ -15,6 +17,28 @@
 (defmethod auto-group? :default [_] false)
 (doseq [t [:frame :image :attachment :stack :simple-note :shape :w-shape]]
   (defmethod auto-group? t [_] true))
+
+(defmulti exempt-from-parent-clip?
+  "Whether the object draws outside the frame clipping it. Original:
+  board.group.model/exempt-from-parent-clip? (aYh)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod exempt-from-parent-clip? :default [_] false)
+(defmethod exempt-from-parent-clip? :w-annotation [_] true)
+
+(defmulti auto-group-drag-only?
+  "Whether an object only takes children dragged onto it. Original:
+  board.group.model/auto-group-drag-only? (d$e)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod auto-group-drag-only? :default [_] false)
+(doseq [t [:mindmap :stack]]
+  (defmethod auto-group-drag-only? t [_] true))
+
+(defmulti can-group?
+  "Whether an object can be in a group. Original: board.group.model/can-group? (YDf)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod can-group? :default [_] true)
+(doseq [t [:note :mindmap :stack :task]]
+  (defmethod can-group? t [_] false))
 
 (defn- parent-id [o] (get-in o [:data :parent-object-id]))
 (defn- group? [o] (= :group (get-in o [:data :object-type])))
@@ -26,6 +50,30 @@
   "The closest group `o` is in. Original: object-nearest-group-id (jEc)."
   [items o]
   (:item-id (first (filter group? (ancestors-of items o)))))
+
+(defn- children-clip-rect
+  "The rect an object clips its children to. Original:
+  board.group.model/children-clip-rect (RMf): a frame's clip rect."
+  [o]
+  (when (= :frame (get-in o [:data :object-type])) (frame/clip-rect o)))
+
+(defn- intersection [a b]
+  (let [x (max (:x a) (:x b)) y (max (:y a) (:y b))]
+    {:x x :y y
+     :width (max 0 (- (min (+ (:x a) (:width a)) (+ (:x b) (:width b))) x))
+     :height (max 0 (- (min (+ (:y a) (:height a)) (+ (:y b) (:height b))) y))}))
+
+(defn object-clip-rect
+  "The part of the board where `o` shows: what its ancestors clip it to (nil
+  when nothing does). Original: object-clip-rect (pEc)."
+  [items o]
+  (when-not (exempt-from-parent-clip? o)
+    (loop [o o seen #{} acc nil]
+      (let [p (get items (parent-id o))]
+        (if (and p (not (seen (:item-id p))))
+          (let [c (children-clip-rect p)]
+            (recur p (conj seen (:item-id p)) (cond (and c acc) (intersection acc c) c c :else acc)))
+          acc)))))
 
 (defn absolute-order
   "An object's order within the whole board: its ancestors' orders first, so
@@ -41,28 +89,109 @@
     (and (<= px (+ cx dx)) (<= py (+ cy dy))
          (<= (- (+ cx cw) dx) (+ px pw)) (<= (- (+ cy ch) dy) (+ py ph)))))
 
-(defn calc-parent-id
-  "The parent `object` belongs in among `items` (the board's objects).
-  Original: fHc / qEc."
-  [items object]
+(defn- rect-of [o] (get-in o [:data :rect]))
+(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
+(defn- connector? [o] (= :connector (get-in o [:data :object-type])))
+
+(defn- contained?
+  "Original: qZa."
+  [{cx :x cy :y cw :width ch :height} {px :x py :y pw :width ph :height}]
+  (and (>= cx px) (<= (+ cx cw) (+ px pw)) (>= cy py) (<= (+ cy ch) (+ py ph))))
+
+(defn- overlapping?
+  "Original: vZa."
+  [a b]
+  (not (or (> (:x a) (+ (:x b) (:width b))) (< (+ (:x a) (:width a)) (:x b))
+           (> (:y a) (+ (:y b) (:height b))) (< (+ (:y a) (:height a)) (:y b)))))
+
+(defn- point-in?
+  "Original: Tq."
+  [r {:keys [x y]}]
+  (and r x (<= (:x r) x (+ (:x r) (:width r))) (<= (:y r) y (+ (:y r) (:height r)))))
+
+(defmulti eligible-parent?
+  "Whether `parent` takes `child`. `ctx`: the moving objects' ids
+  (:direct-ids), the pointer while moving (:pointer-pos), and whether the
+  child is the placeholder (:placeholder?). Original: eligible-parent? (nEc)."
+  (fn [parent _child _ctx] (get-in parent [:data :object-type])))
+
+(defmethod eligible-parent? :default [parent child _]
+  (inside? (rect-of child) (rect-of parent)))
+
+;; A frame takes what lies within its clip rect (a device's screen); an
+;; object dragged by the pointer joins the frame the pointer is over, and
+;; stays in its frame while the pointer is off it.
+(defmethod eligible-parent? :frame [parent child {:keys [direct-ids pointer-pos placeholder?]}]
+  (let [d (or (frame/clip-rect parent) (rect-of parent))
+        g (rect-of child)
+        direct-ids (or direct-ids #{})
+        parent-moving? (contains? direct-ids (:item-id parent))
+        child-moving? (contains? direct-ids (:item-id child))
+        child-in-parent? (= (parent-id child) (:item-id parent))]
+    (cond
+      (frame? child) (and (not= (parent-id parent) (:item-id child)) (contained? g d))
+      (or (and (connector? child) (not child-moving?)) placeholder?) (contained? g d)
+      (and child-moving? (not parent-moving?))
+      (if pointer-pos
+        (or (point-in? d pointer-pos) (and child-in-parent? (not (point-in? g pointer-pos))))
+        (overlapping? g d))
+      :else (or (contained? g d) child-in-parent?))))
+
+(defn- containing-parent-id
+  "The topmost object around `object` that takes children and takes it,
+  else its nearest group. Original: rEc."
+  [items object ctx]
   (let [r (get-in object [:data :rect])
         group-id (nearest-group-id items object)
         own (:item-id object)
         candidates (for [o (vals items)
                          :let [pr (get-in o [:data :rect])]
                          :when (and (not= own (:item-id o)) (not (:deleted o)) (auto-group? o) pr r
+                                    ;; Only objects it touches (the spatial index's query),
+                                    ;; where they show.
+                                    (overlapping? pr r)
+                                    (if-let [c (object-clip-rect items o)] (overlapping? r c) true)
                                     ;; Not one of its own descendants.
                                     (not-any? #(= own (:item-id %)) (ancestors-of items o))
                                     (= group-id (nearest-group-id items o))
-                                    (inside? r pr))]
+                                    (eligible-parent? o object ctx))]
                      o)]
     (or (:item-id (first (sort-by #(absolute-order items %) (comp - vindex/compare-keys) candidates)))
         group-id)))
 
+(defn- common-parent-id
+  "The innermost object both `a` and `b` are, or lie, in. Original: X0d."
+  [items a b]
+  (let [chain #(into #{(:item-id %)} (map :item-id) (ancestors-of items %))
+        common (keep items (clojure.set/intersection (chain a) (chain b)))]
+    (:item-id (last (sort-by #(absolute-order items %) vindex/compare-keys common)))))
+
+(defn- connector-parent-id
+  "A connector belongs where both its ends are; one tied to a single object
+  (or none, or the same at both ends) is placed like any object, or keeps
+  its parent. Original: calc-parent-id :connector (main.js:456058).
+  TODO(port): with one end tied, the active group (tM) comes first."
+  [items o ctx]
+  (let [from (get items (get-in o [:data :from-id]))
+        to (get items (get-in o [:data :to-id]))]
+    (cond
+      (and (nil? from) (nil? to)) (parent-id o)
+      (and from (= (:item-id from) (:item-id to))) (parent-id o)
+      :else (or (when (and from to) (common-parent-id items from to))
+                (containing-parent-id items (update o :data dissoc :parent-object-id) ctx)))))
+
+(defn calc-parent-id
+  "The parent `object` belongs in among `items` (the board's objects).
+  `ctx` as for eligible-parent?. Original: calc-parent-id (fHc)."
+  [items object & {:as ctx}]
+  (if (connector? object)
+    (connector-parent-id items object ctx)
+    (containing-parent-id items object ctx)))
+
 (defn- keeps-parent?
   "Objects whose parent is part of their structure."
   [o]
-  (contains? #{:mindmap :connector :group} (get-in o [:data :object-type])))
+  (contains? #{:mindmap :group} (get-in o [:data :object-type])))
 
 (defn reparented
   "The objects of `ids` whose parent changes, with their new parents. With
@@ -71,10 +200,18 @@
   last).
   TODO(port): the original's update-object (TJ) parent syncing, which
   :adopt-only? stands in for."
-  [items ids & {:keys [adopt-only?]}]
-  (for [id ids
-        :let [o (get items id)]
-        :when (and o (not (:deleted o)) (not (keeps-parent? o)))
-        :let [p (calc-parent-id items o)]
-        :when (and (not= p (parent-id o)) (or p (not adopt-only?)))]
-    (if p (assoc-in o [:data :parent-object-id] p) (update o :data dissoc :parent-object-id))))
+  [items ids & {:keys [adopt-only?] :as ctx}]
+  (let [args (mapcat identity (dissoc ctx :adopt-only?))]
+    (second
+     (reduce (fn [[items out :as acc] id]
+               (let [o (get items id)
+                     p (when (and o (not (:deleted o)) (not (keeps-parent? o)))
+                         (apply calc-parent-id items o args))]
+                 (if (and o (not (:deleted o)) (not (keeps-parent? o))
+                          (not= p (parent-id o)) (or p (not adopt-only?)))
+                   (let [o (if p (assoc-in o [:data :parent-object-id] p) (update o :data dissoc :parent-object-id))]
+                     [(assoc items id o) (conj out o)])
+                   acc)))
+             [items []]
+             ;; Connectors last, once their ends have their parents.
+             (sort-by #(connector? (get items %)) ids)))))

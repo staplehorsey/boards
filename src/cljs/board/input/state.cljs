@@ -14,6 +14,11 @@
                 (and (some? id) (= id (:input-object-id root))
                      (or (nil? vk) (= (:viewport-id vk) (:viewport-id (:viewport-key root))))))
               [::root])
+(flow/reg-sub ::draw-editor-canvas-content?
+              ;; Original: zXc; the object being edited leaves its text to the
+              ;; editor.
+              (fn [{:keys [input?]} _id _vk] (not input?))
+              (fn [id vk] {:input? [::is-input-object-id? id vk]}))
 (flow/reg-sub ::will-set-input-object-id?
               (fn [{:keys [will-set-input-object-id will-set-viewport-id]} id vk]
                 (and (some? id) (= id will-set-input-object-id) (= will-set-viewport-id (:viewport-id vk))))

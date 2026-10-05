@@ -1,0 +1,85 @@
+# Who runs Boards, and how
+
+One codebase and one server binary. What you get depends on how it's packaged
+and configured. Data moves between all of them as `.boards` files.
+
+| | **Desktop** | **Personal** | **Team** | **Platform** |
+|---|---|---|---|---|
+| For | one person, on their computer | one person, on their server | a team, on its server | a host whose customers pay for workspaces |
+| Get it | download the app (macOS, Windows, Linux) | `docker run` one container | `docker run` one container (or compose) | `docker compose --profile platform up` |
+| Sign-in | none | built-in: one owner account | built-in accounts + invites; optional SSO | Zitadel: SSO, MFA, an organization per workspace |
+| Data | on disk, in the app | Postgres inside the container (`/data` volume) | same, or an external Postgres | external Postgres |
+| Billing | — | — | — | Stripe: Solo / Teams plans |
+| Custom domains | — | — | optional | per workspace, automatic TLS |
+| AI agents (MCP) | — | yes | yes | yes |
+
+## The story for each
+
+### Desktop: "it's just an app"
+Install it and start drawing; no account, nothing to configure. Boards save
+on your computer. **File → Export** writes a `.boards` file and **File →
+Import** opens one. **File → Connect to a server…** signs in to any Boards
+server and opens your workspaces there. Moving a board between your desktop
+and a server is export → import.
+
+### Personal: "my own Boards, anywhere"
+```
+docker run -d -p 8080:8080 -v boards:/data ghcr.io/staplehorsey/boards
+```
+On the first visit, Boards asks you to create the owner account. That's it:
+Postgres runs inside the container, and there's no identity provider to set
+up. Put it behind any HTTPS proxy, or set `DOMAIN=` to let Boards get its
+own certificate.
+
+### Team: "Boards for us"
+The same container. In **Settings → Members**, invite people by email or
+link, give them roles and sort them into teams. Turn on Google, Microsoft or
+any OIDC/SAML sign-in in **Settings → Sign-in**. Boards runs the identity
+provider for you when SSO is on, so you never touch it directly.
+
+### Platform: "Boards as a service I sell"
+`docker compose --profile platform up` adds Zitadel (each workspace is its
+own organization with its own SSO and MFA), Caddy (TLS for every customer's
+custom domain) and Stripe billing (Solo $2.99, Teams $299/month). The
+**Platform admin** page lists every workspace with its plan, usage and
+status, and can comp a plan, suspend a workspace or open it for support.
+Customers manage their own members, teams, SSO, domains and billing from
+their workspace's Settings, the same as Team users.
+
+## Workspace settings (every server edition)
+
+One place, in plain language, whatever runs underneath:
+
+- **General:** name, icon, leave or delete the workspace.
+- **Members:** list, invite (email or link), roles (Owner, Admin, Member,
+  Viewer), remove, pending invites.
+- **Teams:** create teams, add people, share boards with a team.
+- **Sign-in:** password sign-in on/off, Google / Microsoft / OIDC / SAML,
+  require 2FA. Boards configures Zitadel (or its built-in accounts) behind
+  the scenes.
+- **Domains:** a custom domain for the workspace, and "anyone with an
+  @acme.com email can join".
+- **Billing** (Platform): plan, upgrade, invoices and payment method (Stripe
+  portal).
+- **Developers:** API tokens, the MCP URL and a copy-paste config for
+  Claude and other agents.
+- **Export & import:** download the whole workspace as a `.boards` file, or
+  import one.
+
+## Portability: `.boards` files
+
+A `.boards` file is a zip:
+
+```
+manifest.json      format "boards/1", what's inside, exported-at, source
+items.ndjson       one item per line, as on the wire (data in transit-JSON)
+assets/<id>        uploaded files
+```
+
+- **Export** works for a board, a folder or a whole workspace, from every
+  edition. The desktop app, the server API (`workspace.export`) and the MCP
+  tool `export` all write the same format.
+- **Import** reads into any workspace. Ids are remapped, so importing twice
+  makes copies instead of clashing. Members and shares aren't carried over;
+  only content is.
+- The old local backup format (`boards-backup-v1`) imports too.

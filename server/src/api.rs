@@ -1,0 +1,268 @@
+//! `POST /api/<action>`: the client's service calls, by the original's action
+//! names. Bodies are JSON `{params}`; answers are the action's JSON body.
+
+use axum::extract::{Path, State};
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::auth::CurrentUser;
+use crate::error::{ApiError, ApiResult};
+use crate::items::{self, ItemWrite};
+use crate::state::AppState;
+use crate::workspaces::{self as ws, Role};
+use crate::{billing, domains, sharing, teams};
+
+#[derive(Deserialize, Default)]
+pub struct Call {
+    #[serde(default)]
+    pub params: Value,
+}
+
+fn param<T: serde::de::DeserializeOwned>(params: &Value, key: &str) -> ApiResult<T> {
+    serde_json::from_value(params.get(key).cloned().unwrap_or(Value::Null))
+        .map_err(|e| ApiError::BadRequest(format!("{key}: {e}")))
+}
+
+fn opt_param<T: serde::de::DeserializeOwned>(params: &Value, key: &str) -> ApiResult<Option<T>> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|e| ApiError::BadRequest(format!("{key}: {e}"))),
+    }
+}
+
+pub async fn call(
+    State(st): State<AppState>,
+    Path(action): Path<String>,
+    user: CurrentUser,
+    body: Option<Json<Call>>,
+) -> ApiResult<Json<Value>> {
+    let p = body.map(|b| b.0.params).unwrap_or(Value::Null);
+    let db = &st.db;
+    let me = user.user_id;
+    let out = match action.as_str() {
+        // ---- account
+        "account.get-user" => {
+            let (email, name): (String, String) =
+                sqlx::query_as("SELECT email, name FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
+            let mut out = json!({ "user-id": me, "email": email, "name": name, "workspaces": ws::list_for_user(db, me).await? });
+            if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
+                o.extend(extra);
+            }
+            out
+        }
+        "account.update-profile" => {
+            let name: String = param(&p, "name")?;
+            sqlx::query("UPDATE users SET name = $2 WHERE user_id = $1").bind(me).bind(name).execute(db).await?;
+            json!({})
+        }
+
+        // ---- workspaces
+        "workspace.create" => {
+            let name: String = param(&p, "name")?;
+            let w = ws::create(db, me, name.trim()).await?;
+            let subject: String = sqlx::query_scalar("SELECT idp_subject FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
+            crate::zitadel::create_org(&st, w, name.trim(), &subject).await;
+            json!({ "workspace-id": w })
+        }
+        "workspace.get-sso-info" => {
+            // Where an admin sets up the workspace's SSO and login policy.
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Admin).await?;
+            let org: Option<String> = sqlx::query_scalar("SELECT idp_org_id FROM workspaces WHERE workspace_id = $1").bind(w).fetch_one(db).await?;
+            let console = st.config.zitadel.as_ref().zip(org.as_ref())
+                .map(|(z, o)| format!("{}/ui/console/org?org={o}", z.issuer.trim_end_matches('/')));
+            json!({ "idp-org-id": org, "console-url": console })
+        }
+        "workspace.update" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Admin).await?;
+            let name: String = param(&p, "name")?;
+            sqlx::query("UPDATE workspaces SET name = $2 WHERE workspace_id = $1").bind(w).bind(name).execute(db).await?;
+            json!({})
+        }
+        "workspace.delete" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Owner).await?;
+            sqlx::query("UPDATE workspaces SET deleted = now() WHERE workspace_id = $1").bind(w).execute(db).await?;
+            json!({})
+        }
+        "workspace.list-members" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Viewer).await?;
+            json!(ws::members(db, w).await?)
+        }
+        "workspace.get-member-stats" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Viewer).await?;
+            let (members, editors): (i64, i64) = sqlx::query_as(
+                "SELECT count(*), count(*) FILTER (WHERE role <> 'viewer') FROM members WHERE workspace_id = $1",
+            )
+            .bind(w)
+            .fetch_one(db)
+            .await?;
+            json!({ "members": members, "editors": editors })
+        }
+        "workspace.invite" | "workspace.create-invitation" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Admin).await?;
+            billing::check_can_add_member(&st, w).await?;
+            let email: String = param(&p, "email")?;
+            let role = Role::parse(&opt_param::<String>(&p, "role")?.unwrap_or_else(|| "member".into()))?;
+            let token = ws::invite(db, w, me, &email, role).await?;
+            let url = format!("{}/invite/{}", st.config.public_url, token);
+            // With email set up, the invitation is also emailed.
+            let emailed = crate::mail::enabled(&st) && {
+                let (inviter, wname): (String, String) = sqlx::query_as(
+                    "SELECT u.name, w.name FROM users u, workspaces w WHERE u.user_id = $1 AND w.workspace_id = $2",
+                )
+                .bind(me)
+                .bind(w)
+                .fetch_one(db)
+                .await?;
+                crate::mail::send(&st, email.trim(), &format!("{inviter} invited you to {wname} on Boards"), &format!(
+                    "{inviter} invited you to the {wname} workspace on Boards.\n\nJoin here:\n{url}\n\nThe link works for 14 days."
+                )).await
+            };
+            json!({ "invite-url": url, "emailed": emailed })
+        }
+        "workspace.get-pending-invitations" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Admin).await?;
+            let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+                "SELECT invitation_id, email, role FROM invitations
+                 WHERE workspace_id = $1 AND accepted IS NULL AND revoked IS NULL ORDER BY created",
+            )
+            .bind(w)
+            .fetch_all(db)
+            .await?;
+            json!(rows.into_iter().map(|(id, email, role)| json!({"invitation-id": id, "email": email, "role": role})).collect::<Vec<_>>())
+        }
+        "workspace.revoke-invitation" => {
+            let id: Uuid = param(&p, "invitation-id")?;
+            let w: Uuid = sqlx::query_scalar("SELECT workspace_id FROM invitations WHERE invitation_id = $1")
+                .bind(id)
+                .fetch_optional(db)
+                .await?
+                .ok_or_else(|| ApiError::NotFound("invitation".into()))?;
+            ws::require(db, w, &user, Role::Admin).await?;
+            sqlx::query("UPDATE invitations SET revoked = now() WHERE invitation_id = $1").bind(id).execute(db).await?;
+            json!({})
+        }
+        "workspace.accept-invitation" => {
+            let token: String = param(&p, "token")?;
+            json!({ "workspace-id": ws::accept_invitation(db, &token, me).await? })
+        }
+        "workspace.update-member" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            let mine = ws::require(db, w, &user, Role::Admin).await?;
+            let target: Uuid = param(&p, "user-id")?;
+            let role = Role::parse(&param::<String>(&p, "role")?)?;
+            if role == Role::Owner && mine != Role::Owner {
+                return Err(ApiError::Forbidden("only the owner can hand over ownership".into()));
+            }
+            sqlx::query("UPDATE members SET role = $3 WHERE workspace_id = $1 AND user_id = $2")
+                .bind(w)
+                .bind(target)
+                .bind(role.as_str())
+                .execute(db)
+                .await?;
+            json!({})
+        }
+        "workspace.remove-member" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            let target: Uuid = param(&p, "user-id")?;
+            // Anyone may leave; admins may remove others (but not the owner).
+            if target != me {
+                ws::require(db, w, &user, Role::Admin).await?;
+            }
+            if ws::role(db, w, target).await? == Some(Role::Owner) {
+                return Err(ApiError::Forbidden("the owner can't be removed".into()));
+            }
+            sqlx::query("DELETE FROM members WHERE workspace_id = $1 AND user_id = $2").bind(w).bind(target).execute(db).await?;
+            json!({})
+        }
+        "workspace.bump-last-active" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            sqlx::query("UPDATE members SET last_active = now() WHERE workspace_id = $1 AND user_id = $2")
+                .bind(w)
+                .bind(me)
+                .execute(db)
+                .await?;
+            json!({})
+        }
+        "workspace.get-plan-info" | "workspace.get-subscription-status" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Viewer).await?;
+            billing::plan_info(&st, w).await?
+        }
+        "workspace.checkout" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Admin).await?;
+            let plan: String = param(&p, "plan")?;
+            json!({ "url": billing::checkout(&st, w, me, &plan).await? })
+        }
+        "account.create-customer-portal-session" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Admin).await?;
+            json!({ "url": billing::portal(&st, w).await? })
+        }
+
+        a @ ("account.create-api-token" | "account.list-api-tokens" | "account.revoke-api-token") => {
+            crate::mcp::token_call(&st, &user, a, &p).await?
+        }
+
+        a if crate::sso::handles(a) => crate::sso::call(&st, &user, a, &p).await?,
+        a if crate::accounts::handles(a) => crate::accounts::call(&st, &user, a, &p).await?,
+
+        "assets.presign" | "imager.presign-object-request" => crate::assets::presign(&st, &user, &p).await?,
+
+        // ---- teams and domains
+        a if a.starts_with("team.") => teams::call(&st, &user, a, &p).await?,
+        a @ ("workspace.create-domain" | "workspace.get-domain-info" | "workspace.verify-domain"
+            | "workspace.update-domain" | "workspace.delete-domain" | "workspace.list-domain-joinable"
+            | "workspace.join-by-domain") => domains::call(&st, &user, a, &p).await?,
+
+        // ---- items
+        "items.get-last-stag" => {
+            let w: Uuid = param(&p, "workspace-id")?;
+            ws::require(db, w, &user, Role::Viewer).await?;
+            json!({ "stag": items::since(db, w, i64::MAX).await?.1 })
+        }
+        "items.sync" => {
+            // Writes the client's changes (if any), then answers what changed
+            // after `since`.
+            let w: Uuid = param(&p, "workspace-id")?;
+            let since: i64 = opt_param(&p, "since")?.unwrap_or(0);
+            let writes: Vec<ItemWrite> = opt_param(&p, "items")?.unwrap_or_default();
+            let origin: Option<Uuid> = opt_param(&p, "connection")?;
+            if writes.is_empty() {
+                ws::require(db, w, &user, Role::Viewer).await?;
+            } else {
+                ws::require(db, w, &user, Role::Member).await?;
+                billing::check_writable(&st, w).await?;
+                items::write(db, &st.hub, w, me, writes, origin).await?;
+            }
+            let (changed, stag) = items::since(db, w, since).await?;
+            json!({ "stag": stag, "items": changed })
+        }
+        "items.get" => {
+            let id: Uuid = param(&p, "item-id")?;
+            let item = items::get(db, id).await?;
+            sharing::require_item(&st, &item, &user, Role::Viewer).await?;
+            json!(item)
+        }
+        "items.list" => {
+            let parent: Uuid = param(&p, "parent-id")?;
+            let item = items::get(db, parent).await?;
+            sharing::require_item(&st, &item, &user, Role::Viewer).await?;
+            json!(items::children(db, parent).await?)
+        }
+        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link"
+            | "items.list-shared-with-me" | "items.sync-shared") => sharing::call(&st, &user, a, &p).await?,
+
+        other => return Err(ApiError::UnknownAction(other.to_string())),
+    };
+    Ok(Json(out))
+}

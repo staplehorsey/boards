@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Connect to a server</title>
+<link rel="stylesheet" href="connect.css">
+</head>
+<body>
+<form id="form" novalidate>
+  <h1>Connect to a Boards server</h1>
+  <p class="hint">Enter the address of a Boards server. It opens in its own window, where you sign in.</p>
+  <input id="url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="boards.example.com" aria-label="Server address" autofocus>
+  <p id="error" class="error" role="alert" hidden>Enter an http or https address, like boards.example.com.</p>
+  <section id="recent-section" hidden>
+    <h2>Recent servers</h2>
+    <ul id="recent"></ul>
+  </section>
+  <div class="buttons">
+    <button type="button" id="cancel">Cancel</button>
+    <button type="submit" id="connect" class="primary">Connect</button>
+  </div>
+</form>
+<script src="connect.js"></script>
+</body>
+</html>
