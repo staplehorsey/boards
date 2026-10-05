@@ -381,7 +381,8 @@
   "A rect with corners of radius `r`, as paper.js builds it (Path.Rectangle
   with a radius)."
   [{:keys [x y width height]} r]
-  (let [h (r5 (* r kappa))]
+  (let [r (max 0 (min r (/ width 2) (/ height 2)))
+        h (r5 (* r kappa))]
     (paper/path [[[(+ x r) y] [(- h) 0] [0 0]]
                  [[(+ x width (- r)) y] [0 0] [h 0]]
                  [[(+ x width) (+ y r)] [0 (- h)] [0 0]]
@@ -797,7 +798,11 @@
 (defmethod shape-text-box :default [object]
   (let [{:keys [x width]} (get-in object [:data :rect])
         {:keys [left right] :or {left 0 right 0}} (content-padding object)]
-    {:x (+ x shape-padding left) :width (- width (* 2 shape-padding) left right)}))
+    ;; A shape too narrow for its padding has no room for text, at its center.
+    (let [w (- width (* 2 shape-padding) left right)]
+      (if (neg? w)
+        {:x (+ x (/ width 2)) :width 0}
+        {:x (+ x shape-padding left) :width w}))))
 
 (defmethod shape-text-box :diamond [object]
   (let [{:keys [x width]} (get-in object [:data :rect])]

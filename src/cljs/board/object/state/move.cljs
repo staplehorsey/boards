@@ -17,6 +17,7 @@
             [geom.rect :as rect]
             [red.hooks :as hooks]
             [theme.state]
+            [uni.core.vindex :as vindex]
             [uni.flow :as flow]))
 
 (defn- moving [db] (moving/fast-move db))
@@ -168,12 +169,16 @@
 
 (defmethod did-move-object :default [db _ _] db)
 
-(defn- did-move-objects [db {:keys [file-id direct-ids] :as m}]
-  (reduce (fn [db id]
-            (if-let [o (get-in db [:items file-id :woc :items id])]
-              (did-move-object db o m)
-              db))
-          db direct-ids))
+(defn- did-move-objects
+  "Each directly moved object's type acts on it, in the board's order (B9e
+  goes through them as K7b orders them)."
+  [db {:keys [file-id direct-ids] :as m}]
+  (let [items (get-in db [:items file-id :woc :items])]
+    (reduce (fn [db id]
+              (if-let [o (get-in db [:items file-id :woc :items id])]
+                (did-move-object db o m)
+                db))
+            db (sort-by #(some->> (get items %) (group/absolute-order items)) vindex/compare-keys direct-ids))))
 
 (defn- finish-move-objects*
   "Saves the moved objects; see finish-move-objects."

@@ -3,9 +3,9 @@
   c$e, Y9e; main.js:232855-232898).
   Aspect locking (lock-aspect?), minimum sizes (min-size) and nested
   objects scaling with their parent follow the original.
-  TODO(port): the remaining per-type resize rules (W9e: stickies' and
-  shapes' content, connectors, tables, annotations, actors) and keeping the
-  content's minimum size from the left or top (M9e)."
+  A connector in the resized selection scales with it (W9e).
+  TODO(port): the remaining per-type resize rules (W9e: tables, annotations,
+  actors) and keeping the content's minimum size from the left or top (M9e)."
   (:require [board.attachment.model :as attachment]
             [board.connector.model :as connector]
             [board.frame.model :as frame]
@@ -60,6 +60,8 @@
   (fn [object] (get-in object [:data :object-type])))
 (defmethod min-size :default [_] nil)
 (defmethod min-size :simple-note [_] {:width 48 :height 48})
+(defmethod min-size :shape [_] {:width 4 :height 4})
+(defmethod min-size :text [_] {:width 16 :height 16})
 (defmethod min-size :frame [object] (frame/min-size object))
 ;; Original: ux. A picture, a video's frame or a file's card.
 (defmethod min-size :attachment [object]
@@ -81,11 +83,32 @@
                 db))
             db items)))
 
+(defn- scale-connector
+  "Connector `c` inside selection rect `from` carried along when that becomes
+  `to`: its waypoints, elbow runs and free ends keep their place inside it
+  (an end attached to an object follows the object). Original: the :connector
+  W9e (b7b over the connector's own rect)."
+  [c from to]
+  (let [sx (if (pos? (:width from)) (/ (:width to) (:width from)) 1)
+        sy (if (pos? (:height from)) (/ (:height to) (:height from)) 1)
+        x (fn [v] (+ (:x to) (* sx (- v (:x from)))))
+        y (fn [v] (+ (:y to) (* sy (- v (:y from)))))
+        point (fn [p] (when p (-> p (update :x x) (update :y y))))
+        {:keys [from-id to-id]} (:data c)]
+    (-> c
+        (update :data (fn [d]
+                        (cond-> d
+                          (and (nil? from-id) (:from-pos d)) (update :from-pos point)
+                          (and (nil? to-id) (:to-pos d)) (update :to-pos point)
+                          (seq (:points d)) (update :points #(mapv point %))
+                          (seq (:edges d)) (update :edges (fn [es] (mapv (fn [e] (cond-> e (some? (:x e)) (update :x x) (some? (:y e)) (update :y y))) es))))))
+        (update-in [:data :rect] (fn [r] (when r (let [r (assoc r :x (x (:x r)) :y (y (:y r)))] (assoc r :width (* sx (:width r)) :height (* sy (:height r))))))))))
+
 (defn- resize-object
   "Original: Y9e."
-  [db object new-rect]
+  [db object new-rect & [prepare]]
   (if-let [current (get-in db [:items (:parent-id object) :woc :items (:item-id object)])]
-    (let [resized (-> current
+    (let [resized (-> (cond-> current prepare prepare)
                       (assoc-in [:data :rect] new-rect)
                       on-resize
                       (render/render-object (placeholder/render-context db (:parent-id object))))]
@@ -231,7 +254,8 @@
             (= :left horiz) (update :width - (:x delta))
             (= :bottom vert) (update :height + (:y delta))
             (= :top vert) (update :height - (:y delta)))
-        r (align (-> r (update :width max 0) (update :height max 0)) rect (opposite horiz) (opposite vert))
+        r (align (-> r (update :width max (:width min-size 0)) (update :height max (:height min-size 0)))
+                 rect (opposite horiz) (opposite vert))
         snap (fn [axis v] (guides/snap-coordinate axis v snap-distance alignment-snap-points spacing-snap-points grid-size))
         r (if snap-distance
             (let [right (+ (:x r) (:width r)) bottom (+ (:y r) (:height r))]
@@ -241,6 +265,9 @@
                 (= :top vert) (as-> r (let [y (snap :y (:y r))] (assoc r :y y :height (+ (:height r) (- (:y r) y)))))
                 (= :bottom vert) (assoc :height (- (snap :y bottom) (:y r)))))
             r)
+        ;; (Snapping may have moved an edge back into the other.)
+        r (align (-> r (update :width max (:width min-size 0)) (update :height max (:height min-size 0)))
+                 rect (opposite horiz) (opposite vert))
         r (if symmetric?
             (align (-> r
                        (assoc :width (- (* 2 (:width r)) (:width rect)) :height (- (* 2 (:height r)) (:height rect)))
@@ -279,7 +306,11 @@
       (if (= pos start-pos)
         db
         (reduce (fn [db object]
-                  (resize-object db object (scale-rect (get-in object [:data :rect]) sel-rect new-sel)))
+                  (if (= :connector (get-in object [:data :object-type]))
+                    (let [scaled (scale-connector object sel-rect new-sel)]
+                      ;; (From the object as the resize started, not as the last step left it.)
+                      (resize-object db object (get-in scaled [:data :rect]) (fn [_] scaled)))
+                    (resize-object db object (scale-rect (get-in object [:data :rect]) sel-rect new-sel))))
                 ;; (Children last: a group then fits around them.)
                 db' (concat objects nested))))
     db))

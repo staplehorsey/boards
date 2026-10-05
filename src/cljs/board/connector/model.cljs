@@ -9,6 +9,7 @@
   dashed connectors draw as the original's yBd, lBd and nBd."
   (:require ["/geom/unipath.js" :as unipath]
             [board.attachment.model :as attachment]
+            [board.object.outline :as outline]
             [board.connector.model.elbow :as elbow]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
@@ -286,7 +287,9 @@
   its rect around the text anchor, the path with the line cut around it,
   and its text gfx; nil without text. When the cut leaves only stubs, the
   label goes beside the path, which stays whole.
-  TODO(port): sibling connectors' labels (K$c), :bg-deco backgrounds (lBd)."
+  TODO(port): sibling connectors' labels (K$c): the line is also cut around the
+  labels of the other connectors at its two objects. Blocked on route/reroute
+  not being handed the board's connectors (only a lookup by id)."
   [connector ^js path theme]
   (when (render/has-text? connector)
     (let [{ax :x ay :y} (get-in connector [:data :text-anchor])
@@ -320,14 +323,9 @@
 ;; ---------------------------------------------------------------------------
 ;; Trimming at the attached objects. Original: SAd and its helpers.
 
-(defn- outline
+(def ^:private outline
   "The outline a connector is trimmed at. Original: ADc."
-  [object]
-  (let [{:keys [outline-path outline-rect path rect]} (:data object)]
-    (cond outline-path (paper->up outline-path)
-          outline-rect (unipath/Unipath.rectangle (clj->js outline-rect))
-          path (paper->up path)
-          :else (unipath/Unipath.rectangle (clj->js rect)))))
+  outline/outline)
 
 (defn- near-edge?
   "Whether the end at `rel` of `object` lies within 12 of its edges.

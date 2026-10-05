@@ -19,14 +19,19 @@
                      index))))))
 
 (defn did-sync-board-items
-  "Upserts each synced object into the render copy and the z-order index.
+  "Upserts each synced object into the render copy and the z-order index; a
+  deleted one leaves both.
   TODO(port): the original also maintains the children index (aEc), handles
-  deletions, local changes and rollbacks, upgrades, and remote-change hooks."
+  local changes and rollbacks, upgrades, and remote-change hooks."
   [db board-id objects]
   (let [db (update-in db (object-index-path board-id) #(or % (vindex/empty-index)))]
     (reduce (fn [db object]
               (if (:deleted object)
-                db
+                (-> db (transient/remove-object object)
+                    (update-in (object-index-path board-id)
+                               (fn [index] (if (and index (vindex/key-of index (:item-id object)))
+                                             (vindex/dissoc-id index (:item-id object))
+                                             index))))
                 (-> db (transient/upsert object) (index-object board-id object))))
             db objects)))
 

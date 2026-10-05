@@ -1,8 +1,8 @@
 (ns board.grid.state.snap-objects
   "Snapping objects to the grid: positions round to the nearest grid line,
   resizable sizes grow to the next one, children follow their parent.
-  Original: board.grid.state.snap-objects (gHg, eHg).
-  TODO(port): the per-type snap? rules (qOf: notes in task lists, mind maps, tasks in stacks)."
+  Original: board.grid.state.snap-objects (gHg, eHg), with the per-type
+  snap? rules (qOf)."
   (:require [board.connector.model :as connector]
             [board.grid.state :as grid]
             [board.movable.views.selection :as sel]
@@ -13,6 +13,15 @@
             [items.state :as items]
             [theme.state]
             [uni.flow :as flow]))
+
+;; Whether an object snaps to the grid, given the object it lies in.
+;; Original: snap? (qOf).
+(defmulti snap?
+  (fn [object _parent] (get-in object [:data :object-type])))
+(defmethod snap? :default [_ _] true)
+(defmethod snap? :mindmap [_ _] false)
+(defmethod snap? :note [_ parent] (not= :stack (get-in parent [:data :object-type])))
+(defmethod snap? :task [_ parent] (not= :stack (get-in parent [:data :object-type])))
 
 (defn- round-to
   "Original: lK."
@@ -98,9 +107,12 @@
             rect (get-in object [:data :rect])
             fixed? (get-in object [:data :autosize])
             moved (-> rect (update :x + (:x delta)) (update :y + (:y delta)))
-            snapped (cond-> (-> moved (update :x round-to g) (update :y round-to g))
-                      (and (not fixed?) (sel/resizable-width? object)) (update :width ceil-to g)
-                      (and (not fixed?) (sel/resizable-height? object)) (update :height ceil-to g))
+            parent (get-in db [:items parent-id :woc :items (get-in object [:data :parent-object-id])])
+            snapped (if (snap? object parent)
+                      (cond-> (-> moved (update :x round-to g) (update :y round-to g))
+                        (and (not fixed?) (sel/resizable-width? object)) (update :width ceil-to g)
+                        (and (not fixed?) (sel/resizable-height? object)) (update :height ceil-to g))
+                      moved)
             db (if (= snapped rect)
                  db
                  (upd/update-object db (render/render-object (assoc-in object [:data :rect] snapped)
