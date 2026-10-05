@@ -110,10 +110,14 @@
                         (let [deps (when-not (draw/deleted? object) (assoc (draw/object-deps vk object :unicanvas? true) :viewport-key vk))]
                           (if (or (draw/deleted? object) (not (or (draw/draw-object? object) (group? object))))
                             (remove-object-sprite! sprite-layer object)
-                            ;; TODO(port): the input object (being edited) draws without its
-                            ;; content; hidden objects (presenting, filters); movement deltas.
+                            ;; The object being edited draws without its text.
+                            ;; TODO(port): hidden objects (presenting, filters), movement
+                            ;; deltas (fast moves), the focused render while editing.
                             (draw-object-sprite! sprite-layer object
-                                                 {:deps (assoc deps :input? false :draw-editor-canvas-content? true)
+                                                 {:deps (assoc deps
+                                                               :input? (<sub :board.input.state/is-input-object-id? id vk)
+                                                               :draw-editor-canvas-content?
+                                                               (<sub :board.input.state/draw-editor-canvas-content? id vk))
                                                   :dirty-tracker dirty
                                                   :render-flags {}
                                                   :hidden false}))))
