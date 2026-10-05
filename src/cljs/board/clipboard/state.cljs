@@ -7,7 +7,8 @@
   of the view when that would be out of sight (Slf).
   Plain text pastes as a text object, a paragraph per line, in the middle
   of the view (Ylf).
-  TODO(port): paste-as, pasting rich text, markdown, images and other
+  Paste as Plain text puts the text where the menu was opened.
+  TODO(port): the other paste-as options, pasting rich text, markdown, images and other
   apps' content, pasting into selected objects (wmf), theme color remapping, attachment
   limits, frames and groups taking the copies (target-parent-id), placing
   copies that would land out of view (g6f), the duplication step of a
