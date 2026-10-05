@@ -2,7 +2,8 @@
   "Plain and styled buttons, and the expand/collapse triangle.
   Original: mX (main.js:456338), $W.TV/Nue/$W.WV/$W.LX (main.js:456355-456470),
   $W.gCe/aCe (main.js:247681-247688)."
-  (:require [common.elevated :as elevated]
+  (:require [common.link :as link]
+            [common.elevated :as elevated]
             [common.icon :as icon]
             [common.tooltip :refer [tooltip]]
             [reagent.core :as r]
@@ -85,21 +86,23 @@
 (defn- aria-attrs [aria]
   (into {} (map (fn [[k v]] [(keyword (str "aria-" (name k))) v])) aria))
 
-(defn- styled-button* [{:keys [disabled? selected? variant tint size style aria] :or {size :s variant :secondary}
-                        :as props}
+(defn- styled-button* [{:keys [disabled? selected? variant tint size style aria href route comp*]
+                         :or {size :s variant :secondary}
+                         :as props}
                        children]
   (let [tint (or tint (get default-tints variant :neutral))
         combo (cond-> [variant tint]
                 (elevated/elevated?) (conj :elevated)
                 selected? (conj :selected))
         style-class (or (get style-classes combo)
-                        (throw (ex-info "Unsupported button style combo" {:combo combo})))]
-    ;; TODO(port): :href/:route render a router link ($W.nQ) instead of a <button>.
-    (into [:button (r/merge-props {:class (cx style-class (get size-classes size)) :style style :disabled disabled?
-                                   :type :button}
-                                  (merge (aria-attrs aria)
-                                         (dissoc props :aria :selected? :disabled? :style :size :variant :tint :theme
-                                                 :hover-style :comp*)))]
+                        (throw (ex-info "Unsupported button style combo" {:combo combo})))
+        ;; With :href or :route, a router link. Original: $W.nQ.
+        tag (or comp* (if (or href route) link/link :button))]
+    (into [tag (r/merge-props (cond-> {:class (cx style-class (get size-classes size)) :style style :disabled disabled?}
+                                (= :button tag) (assoc :type :button))
+                              (merge (aria-attrs aria)
+                                     (dissoc props :aria :selected? :disabled? :style :size :variant :tint :theme
+                                             :hover-style :comp*)))]
           children)))
 
 (defn styled-button
