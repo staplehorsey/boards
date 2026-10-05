@@ -7,6 +7,7 @@
             [board.frame.model :as frame]
             [board.object.model :as object-model]
             [board.object.render :as render]
+            [board.connector.state.navigate]
             [geom.rect :as rect]
             [icon.state :as icon]
             [red.canvas.draw :as draw]
@@ -128,11 +129,16 @@
   "The cursor over `object` at board point `pos`, or nil for the default
   one. Original: board.canvas.draw/cursor (j$g).
   TODO(port): a mind map's collapse button (K_g), a note's link (qK), an
-  attachment's file link, a link's open button (zAh), a connector's label
-  while editable (qnh) and a stack's buttons (YAh)."
+  attachment's file link, a link's open button (zAh) and a stack's buttons
+  (YAh)."
   (fn [_vk object _pos] (object-type object)))
 (defmethod cursor :default [vk object pos]
   (when (supports-rtf? object) (editor-canvas/object-cursor vk object pos)))
+;; Original: the :connector j$g, with qnh.
+(defmethod cursor :connector [vk object pos]
+  (if (flow/sub @flow/app-db :board.connector.state.navigate/navigate-on-click? vk)
+    :pointer
+    (editor-canvas/object-cursor vk object pos)))
 
 (defmulti object-deps
   "Extra render inputs of an object (reactive)."

@@ -2,6 +2,8 @@
   "The canvas overlay's cursor and its optional overlay component. Original:
   board.canvas.state.overlay (main.js:317611-317660, 493222-493270)."
   (:require [board.canvas.draw :as draw]
+            [board.canvas.events :as events]
+            [board.history.state]
             [board.connector.state.move-anchor]
             [board.hover.state :as hover]
             [board.pointer.state.busy]
@@ -30,14 +32,34 @@
               (fn [{:keys [active-pri-tool active-sec-tool]}] (or (:cursor active-pri-tool) (:cursor active-sec-tool)))
               {:active-pri-tool [:board.tool.state/active-pri-tool] :active-sec-tool [:board.tool.state/active-sec-tool]})
 
+(flow/reg-sub ::can-click-through-pan?
+              ;; A press with the Pan tool (not while holding space, nor in
+              ;; history mode) on what is clickable in pan mode goes to the
+              ;; object. Original: a$g.
+              (fn [db vk]
+                (boolean
+                 (and (not (flow/sub db :board.viewport.pan.state/transient-pan?))
+                      (not (flow/sub db :board.history.state/history-mode? (:pane-id vk)))
+                      (when-let [p @viewport/pointer-window-pos]
+                        (when-let [object (flow/sub db :board.hover.state/top-hover-object vk)]
+                          (events/clickable-in-pan-mode? vk object (flow/sub db ::viewport/window->board-pos vk p))))))))
+
+(flow/reg-sub ::pan-on-press?
+              ;; Whether a press pans rather than going to the object under the
+              ;; pointer. Original: eNf (with its drag-selecting? input, FOf).
+              (fn [{:keys [pan-mode? can-click-through-pan?]}] (and pan-mode? (not can-click-through-pan?)))
+              (fn [vk] {:pan-mode? [:board.viewport.pan.state/pan-mode? vk]
+                        :can-click-through-pan? [::can-click-through-pan? vk]}))
+
 (flow/reg-sub ::pan-mouse-cursor
-              (fn [{:keys [panning? pan-mode? can-pan?]}]
+              ;; Original: g$g.
+              (fn [{:keys [panning? pan-mode? can-pan? can-click-through-pan?]}]
                 (cond panning? :grabbing
-                      ;; TODO(port): can-click-through-pan? (a$g).
-                      (and pan-mode? can-pan?) :grab))
+                      (and pan-mode? can-pan? (not can-click-through-pan?)) :grab))
               (fn [vk] {:panning? [:board.viewport.pan.state/start-pan]
                         :pan-mode? [:board.viewport.pan.state/pan-mode? vk]
-                        :can-pan? [:board.viewport.state/can-pan? vk]}))
+                        :can-pan? [:board.viewport.state/can-pan? vk]
+                        :can-click-through-pan? [::can-click-through-pan? vk]}))
 
 ;; The object's own cursor under the pointer, unless a pointer operation is
 ;; under way (l$g's j$g on the active top hover object, deh).

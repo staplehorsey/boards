@@ -6,6 +6,7 @@
   (eeh/neh, main.js:459168-459200) and their defaults $Of/aPf
   (main.js:238690-238716)."
   (:require [board.canvas.draw :as draw]
+            [board.connector.state.navigate :as navigate]
             [board.editor.canvas :as editor-canvas]
             [board.editor.state]
             [board.group.state :as group]
@@ -135,6 +136,17 @@
   [object pos]
   (editor-canvas/hitbox-collision object pos))
 
+(defmulti clickable-in-pan-mode?
+  "Whether a press on `object` at `pos` with the Pan tool goes to the object
+  rather than panning: on a link or a reference, and on connectors.
+  Original: board.canvas.events/clickable-in-pan-mode? ($9g).
+  TODO(port): a mind map's collapse button (K_g), a link's open button
+  (zAh), a stack's buttons (YAh), a note's link and a task's checkbox."
+  (fn [_vk object _pos] (object-type object)))
+(defmethod clickable-in-pan-mode? :default [_ object pos]
+  (contains? #{:ref :a} (get-in (hitbox-at object pos) [:element :tag])))
+(defmethod clickable-in-pan-mode? :connector [_ _ _] true)
+
 (defn- hitbox-under
   "The hitbox under `pos`, unless another pointer operation is under way."
   [object pos]
@@ -222,3 +234,11 @@
   (if (draw/supports-rtf? object) (rtf-mouse-down vk object e pos) (default-mouse-down vk object e pos)))
 (defmethod on-mouse-up :default [vk object e pos]
   (if (draw/supports-rtf? object) (rtf-mouse-up vk object e pos) (default-mouse-up vk object e pos)))
+
+;; Original: the :connector eeh. With cmd/ctrl held or in pan mode, a press
+;; follows the connector.
+;; TODO(port): a press on the label of a selected connector (tnh, wLg).
+(defmethod on-mouse-down :connector [vk object e pos]
+  (if (flow/sub @flow/app-db ::navigate/navigate-on-click? vk)
+    (flow/dispatch ::navigate/handle-nav-click vk object)
+    (default-mouse-down vk object e pos)))

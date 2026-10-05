@@ -74,7 +74,7 @@
   (flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)
   (flow/dispatch :board.object.state.moving/reset-fast-move)
   (let [db @flow/app-db]
-    (if (flow/sub db :board.viewport.pan.state/pan-mode? vk)
+    (if (flow/sub db ::overlay/pan-on-press? vk)
       (pointer/surface-press! controller e :pan-mode? true)
       (let [object (hover/active-top-hover-object db vk (page-pos e))
             input-id (flow/sub db :board.input.state/input-object-id)]
@@ -103,7 +103,7 @@
   [vk ^js e]
   (let [db @flow/app-db]
     (when (and (not (flow/sub db :board.tool.state/active-freehand-tool?))
-               (not (flow/sub db :board.viewport.pan.state/pan-mode? vk))
+               (not (flow/sub db ::overlay/pan-on-press? vk))
                (flow/sub db :board.state.access/readwrite? vk))
       (when-let [object (hover/active-top-hover-object db vk (page-pos e))]
         (events/on-double-click vk object e))
