@@ -5,8 +5,8 @@
   the canvas draws the text, so the editor's own text is transparent and only
   its caret shows. Original: the fresh editor (VQg, main.js:310348) and the
   editor view ($W.lkg).
-  TODO(port): the original editor's DOM (block metrics, synthetic cursor,
-  the scale ruler), the editor keyboard mode."
+  TODO(port): measuring blocks with the metrics samples (they are rendered,
+  not read), the editor's keyboard mode."
   (:require [board.editor.state :as editor]
             [board.input.state]
             [board.mindmap.state]

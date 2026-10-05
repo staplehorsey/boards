@@ -2,9 +2,10 @@
   "The text editor of the object being edited (board.input.state): set up
   when the editor mounts, finished when it unmounts. Original:
   board.editor.state (initialize, teardown).
-  TODO(port): the editor's own state (editor.core.*: blocks, selection,
-  marks, spellcheck, the editor undo stack) — the minimal editor keeps the
-  text in the object and the caret in the DOM."
+  The editor keeps its text in the object and its selection in the DOM;
+  its marks to type with and its undo history are in editor.core.views.input.
+  TODO(port): the original's own editor state (editor.core.*: its blocks
+  and selection as tokens, spellcheck results)."
   (:require [board.object.model :as model]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
