@@ -6,6 +6,7 @@
   TODO(port): comment highlights (JMg)."
   (:require [board.hover.state :as hover]
             [geom.paper :as paper]
+            [geom.rect :as rect]
             [uni.core :refer [css]]
             [board.tool.state]
             [board.viewport.state]
@@ -43,6 +44,21 @@
       [highlight object d])))
 
 (defn- object-hover* [vk object] (object-hover vk object))
+
+(defmethod object-hover :connector [vk object]
+  ;; The line, and its label's padded box when it has one. Original: the
+  ;; :connector OMg with P6b.
+  (when (<sub ::hover/hover-outline-visible? vk (:item-id object))
+    (let [{:keys [path text-rect style]} (:data object)
+          pad (if (and (not= :fill (:deco style)) (:bg-deco style)) [12 8] [4 2])
+          label (when (and (rect/rect? text-rect) (pos? (:width text-rect)))
+                  (let [[px py] pad {:keys [x y width height]} text-rect]
+                    {:x (- x px) :y (- y py) :width (+ width (* 2 px)) :height (+ height (* 2 py))}))]
+      [:<>
+       (when (paper/path? path) [highlight object (paper/path-data path 2)])
+       (when label
+         (let [{:keys [x y width height]} label]
+           [highlight object (str "M" x "," y "h" width "v" height "h" (- width) "z")]))])))
 
 (defmethod object-hover :frame [vk object]
   ;; A 2px purple rect, along with its highlighted label. Original: the

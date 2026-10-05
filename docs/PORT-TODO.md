@@ -438,7 +438,7 @@ Unsorted.
 - [ ] `board/canvas/views/contextmenu.cljs:299` combining as a sequence diagram (JHg).
 - [ ] `board/canvas/views/overlay.cljs:101` the notes and tasks modes' canvas double click (adding a note or task).
 - [ ] `board/group/state.cljs:201` the original's update-object (TJ) parent syncing, which :adopt-only? stands in for.
-- [ ] `board/hover/views.cljs:61` the block of an object with blocks (fEd).
+- [ ] `board/hover/views.cljs:77` the block of an object with blocks (fEd).
 - [ ] `board/mindmap/canvas.cljs:28` the link button (J_g, Zmf).
 - [ ] `board/mindmap/layout.cljs:14` dragging nodes.
 - [ ] `board/mindmap/state.cljs:302` the vertical layout's own rules.
