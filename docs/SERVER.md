@@ -245,6 +245,27 @@ In Zitadel mode (`ZITADEL_ISSUER` set, or `AUTH=zitadel`) none of the
 - **API tokens** (for agents, MCP and scripts) are issued by the server,
   scoped to a user and a workspace, and stored hashed.
 
+## Platform admin
+
+`PLATFORM_ADMINS` (comma-separated emails) names the people who run the
+deployment. `account.get-user` answers `platform-admin: true` for them, and
+the app's workspace menu links to `GET /admin`, a page of its own
+(`server/src/pages/admin.html`; others get a 403, the signed-out go to sign
+in). It lists every workspace and acts through these actions (403 for anyone
+else, and for API tokens):
+
+| Action | Params | Answer |
+|---|---|---|
+| `platform.list-workspaces` | — | `{workspaces: [{workspace-id, name, plan, plan-status, comped, suspended, suspended-reason, members, boards, owner-email, created, last-active, stripe-customer}], billing, plans}` |
+| `platform.comp-plan` | `workspace-id, plan` (`free`/`solo`/`teams`) | `{}`: the plan, active and free of charge; Stripe's webhooks leave a comped plan alone |
+| `platform.uncomp` | `workspace-id` | `{}`: Stripe sets the plan again from the next subscription event |
+| `platform.suspend` / `platform.unsuspend` | `workspace-id, reason?` / `workspace-id` | `{}` |
+
+A suspended workspace answers 403 `workspace-suspended` to every action,
+sync and socket of its members (open sockets close), and takes no writes.
+`account.get-user` lists it with `suspended: true`, and the app opens
+another workspace instead.
+
 ## Custom domains
 
 `workspace.create-domain` registers a domain for a workspace. Caddy's
@@ -292,7 +313,7 @@ agents send `Authorization: Bearer <token>`.
 
 | Action | Params | Answer |
 |---|---|---|
-| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role}]}` |
+| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended}], has-password, totp-enabled, platform-admin, auth}` |
 | `account.update-profile` | `name` | `{}` |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
 | `account.create-customer-portal-session` | `workspace-id` | `{url}` |
@@ -301,7 +322,7 @@ agents send `Authorization: Bearer <token>`.
 | `workspace.invite` (`create-invitation`) | `workspace-id, email, role?` | `{invite-url}` |
 | `workspace.get-pending-invitations` / `revoke-invitation` / `accept-invitation` | `workspace-id` / `invitation-id` / `token` | |
 | `workspace.update-member` / `remove-member` | `workspace-id, user-id, role` / `workspace-id, user-id` | `{}` |
-| `workspace.get-plan-info` | `workspace-id` | `{billing, plan, status, members, max-members, plans}` |
+| `workspace.get-plan-info` | `workspace-id` | `{billing, plan, status, comped, members, max-members, plans}` |
 | `workspace.checkout` | `workspace-id, plan` (`solo`/`teams`) | `{url}` (Stripe Checkout) |
 | `workspace.create-domain` / `verify-domain` / `delete-domain` / `get-domain-info` | `workspace-id, domain, kind?` / `domain` | TXT record to add / `{verified}` |
 | `workspace.list-domain-joinable` / `join-by-domain` | — / `workspace-id` | |
@@ -366,7 +387,8 @@ A guest (shared with, not a member) subscribes with `?item-id=` instead of
 `GET /invite/{token}` (joins, then opens `/?workspace=<id>`),
 `GET /share/{token}` (opens the shared item at `/?item=<id>`), `GET /app-config`,
 `POST /stripe/webhook`, `GET /internal/tls-allowed?domain=` (Caddy),
-`POST /mcp`, `GET /healthz`. With `DEV_AUTH=1` only:
+`POST /mcp`, `GET /healthz`, `GET /admin` (Platform admin), `GET /setup`
+(the sign-in page). With `DEV_AUTH=1` only:
 `GET /auth/dev-login?email=&name=&next=` logs in as `email` without Zitadel
 (the same user `x-dev-user: email` acts as).
 
@@ -409,6 +431,11 @@ cd server && DATABASE_URL=postgres://boards:devpassword@127.0.0.1:5434/boards \
   ZITADEL_ISSUER=http://localhost:8081 ZITADEL_SERVICE_TOKEN_FILE=<pat.txt copied from the zitadel container> \
   PUBLIC_URL=http://localhost:8099 BIND=127.0.0.1:8099 CLIENT_DIR=../target/next cargo run
 ```
+
+Browser tests: `BOARDS_URL=http://localhost:8099 npm run test:server` runs
+against that server (`DEV_AUTH=1`); `npm run test:server:builtin` against a
+server with `AUTH=builtin` and `PLATFORM_ADMINS=owner@example.com` (it
+creates that owner on a fresh database), e.g. the container.
 
 `DEV_AUTH=1` additionally accepts an `x-dev-user: <email>` header in place of
 a login, and enables `/auth/dev-login` (tests only; never in production).

@@ -38,16 +38,30 @@ impl Role {
 }
 
 /// `user`'s role in `workspace`, if a member.
+/// A suspended workspace (Platform admin) answers 403 `workspace-suspended`
+/// to everyone.
 pub async fn role(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult<Option<Role>> {
-    let r: Option<String> = sqlx::query_scalar(
-        "SELECT m.role FROM members m JOIN workspaces w USING (workspace_id)
+    let r: Option<(String, bool)> = sqlx::query_as(
+        "SELECT m.role, w.suspended IS NOT NULL FROM members m JOIN workspaces w USING (workspace_id)
          WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.deleted IS NULL",
     )
     .bind(workspace)
     .bind(user)
     .fetch_optional(db)
     .await?;
-    r.map(|r| Role::parse(&r)).transpose()
+    match r {
+        Some((_, true)) => Err(suspended()),
+        Some((r, false)) => Role::parse(&r).map(Some),
+        None => Ok(None),
+    }
+}
+
+pub fn suspended() -> ApiError {
+    ApiError::Coded(
+        axum::http::StatusCode::FORBIDDEN,
+        "workspace-suspended",
+        "This workspace is suspended. Contact the people who run this server.".into(),
+    )
 }
 
 /// Fails unless `user` has at least `min` in `workspace` (and, for a
@@ -71,11 +85,12 @@ pub struct WorkspaceInfo {
     pub plan: String,
     pub plan_status: String,
     pub role: String,
+    pub suspended: bool,
 }
 
 pub async fn list_for_user(db: &PgPool, user: Uuid) -> ApiResult<Vec<WorkspaceInfo>> {
     Ok(sqlx::query_as(
-        "SELECT w.workspace_id, w.name, w.plan, w.plan_status, m.role
+        "SELECT w.workspace_id, w.name, w.plan, w.plan_status, m.role, w.suspended IS NOT NULL AS suspended
          FROM workspaces w JOIN members m USING (workspace_id)
          WHERE m.user_id = $1 AND w.deleted IS NULL ORDER BY w.created",
     )

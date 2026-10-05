@@ -21,3 +21,8 @@ fn page(html: &'static str) -> Response {
 pub fn auth() -> Response {
     page(include_str!("pages/auth.html"))
 }
+
+/// `GET /admin` for platform admins (`platform::page` checks who's asking).
+pub fn admin() -> Response {
+    page(include_str!("pages/admin.html"))
+}

@@ -69,7 +69,7 @@ pub async fn write(
     }
     let mut tx = db.begin().await?;
     let last: i64 = sqlx::query_scalar(
-        "UPDATE workspaces SET last_stag = last_stag + $2 WHERE workspace_id = $1 AND deleted IS NULL RETURNING last_stag",
+        "UPDATE workspaces SET last_stag = last_stag + $2 WHERE workspace_id = $1 AND deleted IS NULL AND suspended IS NULL RETURNING last_stag",
     )
     .bind(workspace)
     .bind(items.len() as i64)

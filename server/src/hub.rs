@@ -19,6 +19,8 @@ pub enum Event {
     Presence { board_id: Uuid, user_id: Uuid, connection: Uuid, state: serde_json::Value },
     /// A connection left (its presence goes away).
     Left { connection: Uuid },
+    /// The workspace was closed (suspended): connections end.
+    Closed,
 }
 
 #[derive(Default)]

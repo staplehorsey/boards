@@ -14,6 +14,7 @@ mod mail;
 mod mcp;
 mod oidc;
 mod pages;
+mod platform;
 mod portability;
 mod sharing;
 mod sso;
@@ -49,6 +50,7 @@ pub fn router(state: AppState) -> Router {
         .route("/assets/{id}", get(assets::download).put(assets::upload))
         .route("/auth/login", get(oidc::login))
         .route("/setup", get(|| async { oidc::redirect("/auth/login") }))
+        .route("/admin", get(platform::page))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
         .route("/auth/dev-login", get(oidc::dev_login))

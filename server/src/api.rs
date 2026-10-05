@@ -213,6 +213,7 @@ pub async fn call(
             crate::mcp::token_call(&st, &user, a, &p).await?
         }
 
+        a if crate::platform::handles(a) => crate::platform::call(&st, &user, a, &p).await?,
         a if crate::sso::handles(a) => crate::sso::call(&st, &user, a, &p).await?,
         a if crate::accounts::handles(a) => crate::accounts::call(&st, &user, a, &p).await?,
 

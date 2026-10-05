@@ -47,8 +47,13 @@
         (js/history.replaceState nil "" (str js/location.pathname (when (seq q) (str "?" q)) js/location.hash))))
     (some-> id uuid)))
 
-(defn- pick-workspace [workspaces]
-  (let [ids (set (map :workspace-id workspaces))
+(defn- pick-workspace
+  "The workspace to open: one asked for, the host's, the last one, or the
+  first; never a suspended one (Platform admin) while another is open."
+  [workspaces]
+  (let [open (remove :suspended workspaces)
+        workspaces (if (seq open) open workspaces)
+        ids (set (map :workspace-id workspaces))
         candidates [(url-workspace-id)
                     (:workspace-id @api/server-config)
                     (some-> (storage-get workspace-key) uuid)]]

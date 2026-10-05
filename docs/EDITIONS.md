@@ -51,8 +51,10 @@ use an external Postgres instead of the one inside.
 `docker compose --profile platform up` adds Zitadel (each workspace is its
 own organization with its own SSO and MFA), Caddy (TLS for every customer's
 custom domain) and Stripe billing (Solo $2.99, Teams $299/month). The
-**Platform admin** page lists every workspace with its plan, usage and
-status, and can comp a plan, suspend a workspace or open it for support.
+**Platform admin** page (`/admin`, for the emails in `PLATFORM_ADMINS`)
+lists every workspace with its owner, plan, members, boards and status, and
+can comp a plan (Stripe then leaves it alone) or suspend a workspace (nobody
+can open it until it's unsuspended).
 Customers manage their own members, teams, SSO, domains and billing from
 their workspace's Settings, the same as Team users.
 
