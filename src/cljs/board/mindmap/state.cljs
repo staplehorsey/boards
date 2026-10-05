@@ -298,8 +298,7 @@
 (defn move-to-side
   "An arrow (`side` :left :right :top :bottom) on node `object`: back to its
   parent, to the sibling before or after, or to its first child that way.
-  Original: X0g.
-  TODO(port): the vertical layout's own rules."
+  A vertical layout swaps the sibling arrows for left and right. Original: X0g."
   [db vk object side]
   (let [board-id (:file-id vk)
         items (get-in db [:items board-id :woc :items])

@@ -42,7 +42,7 @@
   "Original: px (board.object.model)."
   (fn [object] (get-in object [:data :object-type])))
 (defmethod resizable-width? :default [_] true)
-(defmethod resizable-width? :text [_] false)
+(defmethod resizable-width? :text [_] true)
 
 (defmulti resizable-height?
   "Original: qx (board.object.model)."
@@ -60,12 +60,11 @@
   "Original: ux (board.object.model/min-size)."
   (fn [object] (get-in object [:data :object-type])))
 (defmethod min-size :default [_] {:width 12 :height 12})
+(defmethod min-size :text [_] {:width 16 :height 16})
 
 (defn add-move
-  "Sizes the placeholder while dragging from where the press was. Original: J1f.
-  TODO(port): text boxes. The original sizes a dragged-out text box's width
-  (px, min 16) and turns off its autosize, and the box also grows leftwards:
-  dragged from x 600 to 800 it ends up spanning 300 to 804."
+  "Sizes the placeholder while dragging from where the press was; a dragged-out
+  object isn't autosized. Original: J1f."
   [db vk start-page-pos start-rect {:keys [page-xy shift?]}]
   (let [moved? (or (>= (js/Math.abs (- (:x page-xy) (:x start-page-pos))) 4)
                    (>= (js/Math.abs (- (:y page-xy) (:y start-page-pos))) 4))
@@ -83,7 +82,9 @@
                      shift? width
                      :else (max dy min-h))]
         (-> (placeholder/set-placeholder-dragging db true)
-            (placeholder/update-placeholder-object (assoc-in object [:data :rect] (assoc r :width width :height height))
+            (placeholder/update-placeholder-object (-> object
+                                                       (assoc-in [:data :rect] (assoc r :width width :height height))
+                                                       (update :data dissoc :autosize))
                                                    :visible? true)))
       db)))
 

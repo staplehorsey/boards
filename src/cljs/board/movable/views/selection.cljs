@@ -446,8 +446,7 @@
 
 (defn- mindmap-quickadd
   "A node's add-child and add-sibling buttons. Original: A0g / q0g.
-  None on a collapsed node; a root gets one on each side.
-  TODO(port): laying out children on a root's left and top sides."
+  None on a collapsed node; a root gets one on each side."
   [object vk]
   (when-not (or (get-in object [:data :style :collapsed?]) (get-in object [:data :inherited-style :collapsed?]))
   (let [side (get-in object [:data :inherited-style :side])
