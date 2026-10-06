@@ -88,8 +88,14 @@ await run('crop', async browser => {
   await step('Square keeps the crop square while a handle is dragged', async () => {
     await page.keyboard.press('ControlOrMeta+a');
     await page.locator('[data-wc="crop-button"]').click();
+    const se = page.locator('[data-wc="crop-handle-se"]');
+    const before = await se.boundingBox();
     await page.locator('[data-wc="crop-square"]').click();
-    const box = await page.locator('[data-wc="crop-handle-se"]').boundingBox();
+    // Square takes the shorter side: the handle moves in before it is dragged.
+    await waitFor(async () => { const b = await se.boundingBox(); return b && (Math.abs(b.x - before.x) > 5 || Math.abs(b.y - before.y) > 5); },
+      {message: 'the square crop'});
+    await page.waitForTimeout(200);
+    const box = await se.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(box.x - 20, box.y - 50, {steps: 5});
