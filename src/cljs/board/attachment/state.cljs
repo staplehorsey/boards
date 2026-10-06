@@ -202,19 +202,20 @@
   (when-let [mib (get-in (flow/sub db :workspace.state.get/active-workspace) [:plan-features :attachment-size-limit])]
     (when (number? mib) (* mib 1024 1024))))
 
-(defn- upload!
-  "Reads `file`, stores its thumbnail, starts its upload and adds its object
-  (:initiated), then stores the file and completes it. Original: $W.uwd (with
-  the :on-ready, :on-progress and :on-error callbacks gVe gives it)."
-  [^js file {:keys [object-id replace? viewport-key] :as opts}]
+(defn upload-file!
+  "Reads `file`, stores its thumbnail, starts its upload, then stores the
+  file and completes it. `on-initiated` gets the attachment (:initiated) once
+  it has started, `on-completed` the same when the file is stored, and
+  `on-failed` the code of what went wrong. Original: $W.uwd (with the
+  :on-ready, :on-progress and :on-error callbacks gVe gives it)."
+  [^js file {:keys [on-initiated on-completed on-failed]}]
   (let [type (model/mime-type-of file)
         kind (model/mime-info type :category)
         attachment-id (random-uuid)
         info (case kind
                :image (upload/image-info file)
                :video (upload/video-info file)
-               (js/Promise.resolve nil))
-        inserted? (volatile! false)]
+               (js/Promise.resolve nil))]
     (flow/dispatch ::upload-state/upload-attachment attachment-id)
     (-> info
         (.then (fn [info]
@@ -232,21 +233,31 @@
                                                                     (cond-> {:natural-size (:natural-size info)}
                                                                       (contains? info :transparent?) (assoc :transparent? (:transparent? info))
                                                                       thumbnail-url (assoc :thumbnail-url thumbnail-url)))})]
-                                (if replace?
-                                  (flow/dispatch ::replace-attachment-object
-                                                 {:object-id object-id :attachment attachment :viewport-key viewport-key})
-                                  (flow/dispatch ::insert-attachment-object (-> opts (dissoc :file) (assoc :attachment attachment))))
-                                (vreset! inserted? true)
+                                (when on-initiated (on-initiated attachment))
                                 (-> (upload/upload-parts! file parts #(flow/dispatch ::upload-state/notify-progress attachment-id %))
                                     (.then #(upload/complete! attachment-id))
                                     (.then (fn [_]
-                                             (flow/dispatch ::update-attachment-object object-id (assoc attachment :state :completed))
+                                             (when on-completed (on-completed (assoc attachment :state :completed)))
                                              (flow/dispatch ::upload-state/finish-upload attachment-id))))))))))
         (.catch (fn [e]
                   (js/console.warn "Upload failed" e)
                   (flow/dispatch ::upload-state/finish-upload attachment-id)
-                  (fail! (upload/error-code e) file (when (and @inserted? (not replace?)) object-id))))
-        )))
+                  (when on-failed (on-failed (upload/error-code e))))))))
+
+(defn- upload!
+  "Uploads `file` and adds its object (:initiated) once it has started; the
+  object is :completed when the file is stored. Original: $W.uwd as gVe uses it."
+  [^js file {:keys [object-id replace? viewport-key] :as opts}]
+  (let [inserted? (volatile! false)]
+    (upload-file! file
+                  {:on-initiated (fn [attachment]
+                                   (if replace?
+                                     (flow/dispatch ::replace-attachment-object
+                                                    {:object-id object-id :attachment attachment :viewport-key viewport-key})
+                                     (flow/dispatch ::insert-attachment-object (-> opts (dissoc :file) (assoc :attachment attachment))))
+                                   (vreset! inserted? true))
+                   :on-completed #(flow/dispatch ::update-attachment-object object-id %)
+                   :on-failed (fn [code] (fail! code file (when (and @inserted? (not replace?)) object-id)))})))
 
 (defn add-file
   "Adds one picked file to the board: as a new object, or (with :object-id of

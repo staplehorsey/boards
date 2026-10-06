@@ -1,8 +1,11 @@
 (ns editor.core.model.ser.mrkdwn
   "Reading pasted markdown into blocks: list items, checklist items and
-  paragraphs, with bold, italic, strikethrough, inline code and links.
-  Headings and quotes become paragraphs (a board object's text has
-  neither). Original: the markdown paste of editor.core.model.ser (p0b)."
+  paragraphs, with bold, italic, strikethrough, inline code and links. With
+  :structure? headings (# is a heading 1, ## 2, the rest 3), quotes (a
+  :quote-level) and fenced code are read as such; without, headings and
+  quotes are paragraphs (a board's own paste of text). The editor keeps what
+  its target supports (editor.core.model.html/restrict). Original: the
+  markdown paste of editor.core.model.ser (p0b)."
   (:require [clojure.string]))
 
 (def ^:private inline-re
@@ -29,8 +32,9 @@
       (cond-> out (seq s) (conj {:text s :marks marks})))))
 
 (defn- block-of
-  "A line of markdown as a block: {:tag :indent :checked? :text}."
-  [line]
+  "A line of markdown as a block: {:tag :indent :checked? :text}; with
+  `structure?` also headings and quotes."
+  [line structure?]
   (let [spaces (count (re-find #"^\s*" line))
         indent (quot spaces 4)]
     (if-let [[_ mark text] (re-find #"^\s*[-*+] \[( |x|X)\] (.*)$" line)]
@@ -39,19 +43,39 @@
         {:tag :ul :indent indent :text text}
         (if-let [[_ text] (re-find #"^\s*\d+[.)] (.*)$" line)]
           {:tag :ol :indent indent :text text}
-          (if-let [[_ text] (re-find #"^#{1,6} (.*)$" line)]
-            {:tag :p :indent 0 :text text}
+          (if-let [[_ hashes text] (re-find #"^(#{1,6}) (.*)$" line)]
+            (if structure?
+              {:tag ({1 :h1 2 :h2} (count hashes) :h3) :indent 0 :text text}
+              {:tag :p :indent 0 :text text})
             (if-let [[_ text] (re-find #"^>\s?(.*)$" line)]
-              {:tag :p :indent 0 :text text}
+              (cond-> {:tag :p :indent 0 :text text} structure? (assoc :quote-level 1))
               {:tag :p :indent 0 :text line})))))))
+
+(defn- code-line [text syntax]
+  {:tag :code-block :indent 0 :syntax syntax :quote-level 0 :callout-level 0
+   :leaves (if (seq text) [{:text text :marks []}] [])})
 
 (defn parse-blocks
   "The blocks of pasted markdown `text`, one per line: [{:tag :indent
-  :checked? :leaves}] (leaves without marks of their own)."
-  [text]
-  (for [line (clojure.string/split (clojure.string/replace text #"\r\n?" "\n") #"\n" -1)
-        :let [{:keys [text] :as b} (block-of line)]]
-    (-> b (dissoc :text) (assoc :quote-level 0 :callout-level 0 :leaves (inline-leaves text [])))))
+  :checked? :leaves}] (leaves without marks of their own). `opts`:
+  :structure? reads headings, quotes and fenced code."
+  ([text] (parse-blocks text nil))
+  ([text {:keys [structure?]}]
+   (loop [out [] lines (clojure.string/split (clojure.string/replace text #"\r\n?" "\n") #"\n" -1) fence nil]
+     (if-let [line (first lines)]
+       (cond
+         ;; A line of fenced code is a code block; the fence lines make none.
+         (and structure? fence (re-find #"^\s*```\s*$" line)) (recur out (rest lines) nil)
+         (and structure? fence) (recur (conj out (code-line line (:syntax fence))) (rest lines) fence)
+         (and structure? (re-find #"^\s*```" line))
+         (let [lang (not-empty (clojure.string/trim (clojure.string/replace line #"^\s*```" "")))]
+           (recur out (rest lines) {:syntax (if lang (keyword (clojure.string/lower-case lang)) :auto)}))
+         :else
+         (let [{:keys [text quote-level] :as b} (block-of line structure?)]
+           (recur (conj out (-> b (dissoc :text)
+                                (assoc :quote-level (or quote-level 0) :callout-level 0 :leaves (inline-leaves text []))))
+                  (rest lines) fence)))
+       out))))
 
 (def ^:private markdown-hint #"(?m)[#*_`>|~\[]|^- |^ {0,3}-{3}|^\d+\. ")
 

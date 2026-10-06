@@ -455,7 +455,7 @@
                                                    #(if tag
                                                       ;; A new block of its own: only what the pasted block has.
                                                       (cond-> (merge (dissoc % :indent :checked? :quote-level :callout-level)
-                                                                     (select-keys block [:tag :indent :quote-level :callout-level]))
+                                                                     (select-keys block [:tag :indent :quote-level :callout-level :syntax]))
                                                         (= :checklist tag) (assoc :checked? (boolean checked?)))
                                                       %))
                                         (insert-leaves [new-id 0] leaves []))]
