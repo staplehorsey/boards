@@ -4,12 +4,8 @@
   Original: common.table.dims.state (start-resizing, update-resizing,
   stop-resizing) with common.table.resize.state/resize (main.js:500671)."
   (:require [board.object.state.transient :as transient]
-            [board.placeholder.state :as placeholder]
-            [board.object.render :as render]
             [board.pointer.state.busy]
-            [board.table.ops :as ops]
-            [board.object.state.upd :as upd]
-            [board.undo.state :as undo]
+            [common.table.state.undo]
             [items.state :as items]
             [uni.flow :as flow]))
 
@@ -25,24 +21,21 @@
     (assoc db ::resizing {:id id :col-id col-id :width (get-in table [:data :cols col-id :width])})))
 
 (defn update-resizing
-  "The column being resized is `width` wide (with `lock?`, shift, the table
-  keeps its size): the table's render copy shows it."
+  "The column being resized is to be `width` wide (with `lock?`, shift, the
+  table keeps its size); common.table.resize.state/resize shows it."
   [db width lock?]
-  (if-let [{:keys [id col-id] :as r} (::resizing db)]
-    (let [table (ops/resized (items/get-item db id) col-id width lock?)]
-      (-> (assoc db ::resizing (assoc r :to width :lock? lock?))
-          (transient/upsert (render/render-object table (placeholder/render-context db (:parent-id table))))))
+  (if-let [r (::resizing db)]
+    (assoc db ::resizing (assoc r :to width :lock? lock?))
     db))
 
 (defn stop-resizing
-  "Saves the resized column."
+  "The column is let go: what common.table.resize.state/track-resize-changes
+  kept is undoable, and an unchanged table is shown as it was."
   [db]
-  (if-let [{:keys [id col-id to lock? width]} (::resizing db)]
+  (if-let [{:keys [id changed?]} (::resizing db)]
     (let [db (dissoc db ::resizing)]
-      (if (and to (not= (max ops/min-column-width to) width))
-        (-> (upd/update-object db (ops/resized (items/get-item db id) col-id to lock?))
-            (ops/rendered id)
-            (undo/reg-checkpoint :operation :undo/resize-table-columns))
+      (if changed?
+        (flow/dispatch-next db :common.table.state.undo/reg-checkpoint :undo/resize-table-columns)
         (transient/upsert db (items/get-item db id))))
     db))
 

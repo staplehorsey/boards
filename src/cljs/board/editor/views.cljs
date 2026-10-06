@@ -32,6 +32,8 @@
             [editor.link.state :as link-state]
             [editor.plugin.behavior :as behavior]
             [editor.plugin.views :as plugin-views]
+            [editor.ref.plugins.search-menu.state :as search-state]
+            [editor.ref.plugins.search-menu.views :as search-views]
             [editor.slash.views :as slash-views]
             [editor.toggle.state]
             [editor.spelling.hover-menu.views :as spell-menu]
@@ -512,7 +514,7 @@
 (def ^:private mark-tags
   "The element each mark is rendered as, with its class. Original: the mark
   plugins' element renderers (yD)."
-  (into {} (for [[k tag] [[:b :b] [:i :i] [:s :s] [:code :code] [:highlight :mark] [:a :a] [:comment :span]]]
+  (into {} (for [[k tag] [[:b :b] [:i :i] [:s :s] [:code :code] [:highlight :mark] [:a :a] [:comment :span] [:ref :span]]]
              [k [tag (str (gensym (name k)))]])))
 
 (def ^:private group-classes
@@ -585,14 +587,23 @@
        (let [[k attrs] (if (map? (second node)) [(first node) (second node)] [(first node) nil])
              [tag cls] (get mark-tags k [:span nil])
              [children pos'] (inline-nodes eid nidx (if attrs (drop 2 node) (rest node)) pos mistakes tokens)]
-         [(conj out ^{:key i} (into [tag (cond-> {:class cls}
+         [(conj out (with-meta (into [tag (cond-> {:class cls}
                                            (= :code k) (assoc :data-type "code")
                                            (:href attrs) (assoc :href (:href attrs))
                                            ;; The text a comment is on: its click opens the thread.
+                                           ;; A mention: a chip of the name; an item's opens it.
+                                           (= :ref k) (assoc :data-wc "mention"
+                                                             :data-user-id (some-> (:user-id attrs) str)
+                                                             :data-team-id (some-> (:team-id attrs) str)
+                                                             :data-item-id (some-> (:item-id attrs) str)
+                                                             :style {:background "oklch(72% 0.154803 301 / 15%)" :border-radius "4px"
+                                                                     :color "oklch(55% 0.17 301)" :padding "0 2px"}
+                                                             :on-click (when (:item-id attrs)
+                                                                         (fn [_] (flow/dispatch (keyword "app.boot" "open-item") (:item-id attrs)))))
                                            (= :comment k) (assoc :data-comment-tag (str (:id attrs))
                                                                  :on-click (fn [_] (flow/dispatch :editor.blockument.comment.state/open-tag
                                                                                                   (:page attrs) (:id attrs)))))]
-                                    children))
+                                    children) {:key i}))
           pos'])
        :else [out pos]))
    [[] pos] (map-indexed vector nodes)))
@@ -750,6 +761,9 @@
         ;; In a doc a list's indent is the width its bullets are drawn for; the
         ;; indent of other blocks follows the line height.
         pad (if (and page? (not list?)) (page-lh units) (px (* spacing units)))
+        ;; What the object type's plugins add to the block's style (a wireframe
+        ;; component's text looks as drawn).
+        css (plugin-views/block-css-of (:item-id object) object id block)
         attrs {:class (cx block-class (if list? (metrics-classes tag) p-class)) :data-block-id (str id)
                :id (str "block-" eid "-" id)
                :style (if (= :ol tag)
@@ -757,7 +771,7 @@
                         {:padding-left pad})}]
     (case tag
       :title ^{:key (str id)} [:h1 (assoc attrs :class (str block-class " title")
-                                          :style page-title-style)
+                                          :style (merge page-title-style css))
                                (block-content object eid i n block mistakes)]
       (:h1 :h2 :h3)
       (let [[el size lh top bottom] (heading-styles tag)
@@ -817,10 +831,10 @@
                              page?
                              (update attrs :style merge page-block-style {:position :relative :padding-left pad})
                              :else (if-let [{:keys [left top width height]} (block-box object block)]
-                                     (update attrs :style merge {:position :absolute :left (px left) :top (px top)
+                                     (update attrs :style merge css {:position :absolute :left (px left) :top (px top)
                                                                  :width (px width) :height (px height) :white-space :pre
                                                                  :padding 0})
-                                     attrs))
+                                     (update attrs :style merge css)))
                         handle
                         (block-content object eid i n block mistakes)])))
 
@@ -835,7 +849,7 @@
           (if-let [[_ b :as it] (first items)]
             (if (> (:indent b 0) level)
               (let [[deeper more] (split-with #(> (:indent (second %) 0) level) items)]
-                (recur (conj out ^{:key (str "g" (first (first deeper)))} (list-group tag (inc level) deeper render)) more))
+                (recur (conj out (with-meta (list-group tag (inc level) deeper render) {:key (str "g" (first (first deeper)))})) more))
               (recur (conj out (render it)) (rest items)))
             out))))
 
@@ -850,6 +864,14 @@
         ;; The syntax tokens of the code blocks, with the mistakes of the blocks.
         underlined (cond-> underlined
                      (some (fn [[_ b]] (= :code-block (:tag b))) bs) (assoc ::tokens (render/code-line-tokens bs)))
+        ;; The @ that opened the search menu shows in its color meanwhile.
+        underlined (if-let [{:keys [editor-id block-id start trigger]} (<sub ::search-state/open)]
+                     (if (= editor-id (:item-id object))
+                       (update-in underlined [::tokens block-id]
+                                  (fn [ts] (vec (sort-by :start (conj (vec ts) {:start start :end (+ start (count trigger))
+                                                                                 :color "color-search-trigger"})))))
+                       underlined)
+                     underlined)
         page? (= :page (object-type object))
         ;; The blocks under a collapsed toggle (deeper than it) are hidden.
         bs (if page?
@@ -896,7 +918,7 @@
               (let [tag (:tag (second (first run)))]
                 (cond
                   (#{:ul :ol :checklist} tag)
-                  [^{:key (str "g" (first (first run)))} (list-group tag 0 run render)]
+                  [(with-meta (list-group tag 0 run render) {:key (str "g" (first (first run)))})]
                   (= :code-block tag)
                   [^{:key (str "g" (first (first run)))}
                    [:div {:class (str block-class " " (:code-block metrics-classes))
@@ -942,11 +964,15 @@
   [theme color]
   (into {} (for [[c css] (render/syntax-colors theme (or color :white))] [(str "--color-prs-" c) css])))
 
+(def ^:private search-trigger-color
+  "The @ that opened the search menu, until a pick."
+  "oklch(62% 0.03 248)")
+
 (def ^:private page-syntax-vars (syntax-vars (theme.model/resolve-theme nil) :white))
 
 (def ^:private editor-board-style
   "The editor's CSS variables (the boards themes share these values)."
-  (merge page-syntax-vars {"--color-code-line-number" "oklch(0% 0 248 / 30%)" "--color-code-border" "oklch(0% 0 248 / 10%)"
+  (merge page-syntax-vars {"--color-search-trigger" search-trigger-color"--color-code-line-number" "oklch(0% 0 248 / 30%)" "--color-code-border" "oklch(0% 0 248 / 10%)"
    "--color-text" "oklch(33% 0.029558 248)" "--color-code-line-divider" "oklch(0% 0 248 / 10%)"
    "--color-code-bg" "oklch(90% 0.014 248 / 50%)" :cursor :text "--ideal-text-width" "100%"
    "--color-placeholder" "rgba(41,55,68,0.3)" "--color-code-block-bg" "oklch(90% 0.014 248 / 50%)"
@@ -1502,6 +1528,7 @@
           (when-let [bar (when-not comment? @page-selection-bar)]
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
+          [search-views/menu]
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
@@ -1522,6 +1549,7 @@
           layer-style {:font-size (px font-size) :font-family layout/font-family :font-style :normal
                       :font-weight (if bold? :bold :normal) :line-height (if frame? "16px" (px lh)) :text-align align}]
       [:<>
+       [search-views/menu]
        [:div {:data-wc "fresh-editor"
               :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
               :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))

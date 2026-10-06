@@ -496,6 +496,24 @@
 
 (flow/reg-event ::insert-text-blocks! insert-text-blocks!)
 
+(def atomic-tags
+  "The blocks that are not text: a picture, a file, a card, a divider."
+  #{:divider :image :attachment :card})
+
+(defn- atomic-neighbour
+  "The id of the atomic block `direction` (:backward, :forward) of the caret at
+  `pos`, when it is at that edge of its block."
+  [o [id off] direction]
+  (let [blocks (sorted-blocks o)
+        i (block-index blocks id)
+        j (if (= :backward direction) (dec i) (inc i))
+        [nid nb] (nth blocks j nil)]
+    (when (and nid (pos? (count blocks)) (>= j 0)
+               (atomic-tags (:tag nb))
+               (not (atomic-tags (get-in o [:data :content id :tag])))
+               (if (= :backward direction) (zero? off) (= off (count (nodes/text (block-content o id))))))
+      nid)))
+
 (defn delete
   "Deletes the selection from `anchor` to `focus`, or, when it is
   collapsed, the character (`unit` :word: the word) before it (`direction`
@@ -503,6 +521,12 @@
   Original: delete (Vhg)."
   [db vk object-id anchor focus direction unit]
   (if-let [o (object db vk object-id)]
+    (if-let [neighbour (when (= anchor focus) (atomic-neighbour o anchor direction))]
+      ;; At the edge of a block next to a picture, card or divider: it goes, not joined.
+      (-> (before-edit db o :delete [anchor focus])
+          (save-object vk (update-in o [:data :content] dissoc neighbour))
+          (dissoc ::pending-marks)
+          (assoc ::caret anchor))
     (let [[start end] (if (= anchor focus)
                         (if (= :forward direction)
                           [anchor (next-pos o anchor unit)]
@@ -513,7 +537,7 @@
         (-> (before-edit db o :delete [anchor focus])
             (save-object vk (delete-between o start end))
             (dissoc ::pending-marks)
-            (assoc ::caret start))))
+            (assoc ::caret start)))))
     db))
 
 (flow/reg-event ::delete delete)
