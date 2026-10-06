@@ -183,16 +183,20 @@
 (defn- connector-parent-id
   "A connector belongs where both its ends are; one tied to a single object
   (or none, or the same at both ends) is placed like any object, or keeps
-  its parent. Original: calc-parent-id :connector (main.js:456058).
-  TODO(port): with one end tied, the active group (tM) comes first."
+  its parent. With only one end tied (or none), the group being entered
+  (`ctx`'s :active-group-id) comes first. Original: calc-parent-id :connector
+  (main.js:456058) with tM."
   [items o ctx]
   (let [from (get items (get-in o [:data :from-id]))
-        to (get items (get-in o [:data :to-id]))]
+        to (get items (get-in o [:data :to-id]))
+        active (when-let [id (:active-group-id ctx)]
+                 (let [g (get items id)] (when (and g (not (:deleted g))) id)))]
     (cond
       (and (nil? from) (nil? to)) (parent-id o)
       (and from (= (:item-id from) (:item-id to))) (parent-id o)
-      :else (or (when (and from to) (common-parent-id items from to))
-                (containing-parent-id items (update o :data dissoc :parent-object-id) ctx)))))
+      (and from to) (or (common-parent-id items from to)
+                        (containing-parent-id items (update o :data dissoc :parent-object-id) ctx))
+      :else (or active (containing-parent-id items (update o :data dissoc :parent-object-id) ctx)))))
 
 (defn calc-parent-id
   "The parent `object` belongs in among `items` (the board's objects).

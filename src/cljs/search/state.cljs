@@ -1,8 +1,8 @@
 (ns search.state
-  "The text typed into a search field. Original: search.state (BAc, IAc,
-  main.js:209700-209770, 441680-441705). The search itself, which asks the
-  server's index (init-search, FAc), isn't ported: the local host answers
-  none of it.
+  "Searching the workspace, and the text typed into a search field. Original:
+  search.state (BAc, IAc, main.js:209700-209770, 441680-441705).
+  TODO(server): the search itself is a request to the server's index
+  (items.search, init-search, FAc); with no server it always fails, and says so.
 
       {::root {:search-text string}}"
   (:require [uni.flow :as flow]))
@@ -22,3 +22,27 @@
   (dissoc db ::root))
 
 (flow/reg-event ::destroy-search destroy-search)
+
+(def failed-message "Search failed. Please try again.")
+
+(flow/reg-sub ::error (fn [db] (get db ::error)))
+
+(defn reset-search
+  "Forgets the last search and its failure."
+  [db]
+  (dissoc db ::error))
+
+(defn search-workspace-remote-error
+  "The search request failed. Original: search-workspace-remote-error."
+  [db]
+  (assoc db ::error failed-message))
+
+(flow/reg-event ::search-workspace-remote-error search-workspace-remote-error)
+
+(defn search
+  "Runs the search; `remote?` asks the server, which isn't there."
+  [db remote?]
+  (cond-> (reset-search db)
+    remote? (flow/dispatch-next ::search-workspace-remote-error)))
+
+(flow/reg-event ::search search)

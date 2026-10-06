@@ -36,6 +36,13 @@
   "(on-mouse-up vk object event board-pos)"
   (fn [_vk object _e _pos] (object-type object)))
 
+(defmulti on-click
+  "(on-click vk object event board-pos): a click on the object, by type (a
+  link opens). Original: geh."
+  (fn [_vk object _e _pos] (object-type object)))
+
+(defmethod on-click :default [_ _ _ _] nil)
+
 (defmulti on-double-click
   "(on-double-click vk object event): by default selects what a double click
   on the object selects, one group further in. Original: reh."

@@ -48,14 +48,18 @@
         (let [[start end] (input/ordered o anchor focus)
               o (reduce (fn [o [id from to]]
                           (update-in o [:data :content id :content] nodes/set-mark from to mark on?))
-                        o (segments o start end))]
+                        o (segments o start end))
+              ;; The object's :marks are the marks all of the selected text has
+              ;; (what a saved default style keeps). Original: iGb on add.
+              o (assoc-in o [:data :marks]
+                          (set (filter #(wrapped? db o % anchor focus) [:b :i :s :code :highlight])))]
           (-> (input/save-object (input/before-edit db (input/object db vk object-id) nil) vk o)
               (assoc ::input/caret {:anchor anchor :focus focus})))))
     db))
 
 (flow/reg-event ::toggle-wrap-selection toggle-wrap-selection)
 
-(defn- selected-block-ids [o anchor focus]
+(defn selected-block-ids [o anchor focus]
   (let [[start end] (input/ordered o anchor focus)]
     (map first (segments o start end))))
 

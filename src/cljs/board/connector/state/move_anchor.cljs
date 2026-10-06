@@ -48,7 +48,8 @@
                                   (:type ks) (get-in e [:object :data :object-type])))
         c (assoc connector :data data)]
     (model/route c (object-of db (:from-id data)) (object-of db (:to-id data))
-                 (flow/sub db :theme.state/theme (:file-id vk)))))
+                 (flow/sub db :theme.state/theme (:file-id vk))
+                 (model/items-siblings (get-in db [:items (:file-id vk) :woc :items])))))
 
 (defn- moved-waypoint
   "`connector` with waypoint `i` at `pos`. Original: update-connector-segment
@@ -57,7 +58,8 @@
   (let [data (:data connector)
         c (update-in connector [:data :points i] merge (select-keys pos [:x :y]))]
     (model/route c (object-of db (:from-id data)) (object-of db (:to-id data))
-                 (flow/sub db :theme.state/theme (:file-id vk)))))
+                 (flow/sub db :theme.state/theme (:file-id vk))
+                 (model/items-siblings (get-in db [:items (:file-id vk) :woc :items])))))
 
 (defn- with-new-waypoint
   "`connector` with a waypoint added at `pos`, in order along its path, and
@@ -92,7 +94,8 @@
                       (update connector :data assoc rel (cond-> (add/abs->rel p rect) (:locked? (get data rel)) (dissoc :a)) pos p))
                     (update-in connector [:data pos] add))))]
         (upd/update-object db (model/route c (object-of db (get-in c [:data :from-id])) (object-of db (get-in c [:data :to-id]))
-                                           (flow/sub db :theme.state/theme (:file-id vk))))))))
+                                           (flow/sub db :theme.state/theme (:file-id vk))
+                 (model/items-siblings (get-in db [:items (:file-id vk) :woc :items]))))))))
 
 (flow/reg-event ::update-connector-segment update-connector-segment)
 

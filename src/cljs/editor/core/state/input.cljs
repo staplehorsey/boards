@@ -10,7 +10,7 @@
   adding a mind map sibling) it does nothing. Original: Qad."
   ([db _vk _object-id] db)
   ([db vk object-id anchor focus new-id]
-   (if (= object-id (flow/sub db :board.input.state/input-object-id))
+   (if (or (:page? vk) (= object-id (flow/sub db :board.input.state/input-object-id)))
      (views-input/insert-paragraph! db vk object-id anchor focus new-id)
      db)))
 

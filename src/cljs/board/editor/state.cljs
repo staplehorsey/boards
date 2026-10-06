@@ -17,7 +17,11 @@
             [board.placeholder.state :as placeholder]
             [editor.core.views.input :as input]
             [editor.link.plugin.insert-link.state :as insert-link]
+            [board.editor.plugin :as board-plugin]
+            [board.editor.plugins :as plugins-ns]
             [editor.plugin.hooks :as hooks]
+            [editor.selection.plugin.contextbar.formatting.model :as formatting]
+            [editor.spelling.hover-menu.state :as hover-menu]
             [editor.smart-delimiters.plugin :as smart-delimiters]
             [editor.spelling.model :as spelling-model]
             [editor.spelling.state :as spelling]
@@ -46,12 +50,22 @@
 
 (defn plugin-list
   "The plugins an editor of `object-type` starts with, in the order their
-  hooks run: the spelling plugin and the smart delimiters. Original: t0d
-  (with KU/x0d adding the keyboard and emoji plugins of the full editor).
-  TODO(port): the boards, transparent, object type, board.editor.plugin,
-  contextbar formatting and hover menu plugins."
-  [_object-type]
-  [spelling-model/plugin smart-delimiters/plugin])
+  hooks run: the object type's own, the board editor's (shortcuts), the
+  spelling plugin and its hover menu, the smart delimiters and the
+  formatting context bar. Original: t0d (with KU/x0d adding those of the
+  full editor).
+  TODO(port): the boards plugin (its display content hook is covered by
+  the object being rendered on every save), the keyboard and emoji
+  plugins of the full editor. The transparent plugin is left out: the
+  editor shows its text."
+  [object-type]
+  (filterv some?
+           [(plugins-ns/make-object-type-plugin object-type)
+            board-plugin/plugin
+            spelling-model/plugin
+            hover-menu/plugin
+            smart-delimiters/plugin
+            formatting/plugin]))
 
 (defn soft-returns?
   "Whether shift-Enter breaks the line inside a block (a soft return) or,
@@ -109,6 +123,12 @@
 (defmethod on-finish-editing :frame [object]
   (if (empty-text? object) (update object :data dissoc :content) object))
 
+;; Runs once editing of an object ends and it is saved (a card copies its
+;; title to its task item).
+(defmulti after-finish-editing
+  (fn [_db object] (get-in object [:data :object-type])))
+(defmethod after-finish-editing :default [db _] db)
+
 (defn teardown
   "Finishes editing: an empty text object goes away, and the edit becomes an
   undo checkpoint. Original: teardown."
@@ -120,7 +140,8 @@
       (or (nil? object) (:deleted object)) db
       (and (delete-when-empty? object) (empty-text? object)) (del/delete-object db object)
       :else (let [finished (on-finish-editing object)
-                  db (if (= finished object) db (upd/update-object db finished))]
+                  db (if (= finished object) db (upd/update-object db finished))
+                  db (after-finish-editing db finished)]
               (undo/reg-checkpoint db :operation :undo/edit-text)))))
 
 (flow/reg-event ::teardown teardown)

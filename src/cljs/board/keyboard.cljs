@@ -4,17 +4,25 @@
   and the board keyboard predicates. Original: the xV methods at main.js:490986
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
+            [app.keyboard.views.help]
             [clojure.string :as str]
             [board.wireframe.icon.state]
             [board.connector.state]
             [board.connector.state.add]
             [board.connector.state.move-anchor]
             [board.layout.state]
+            [board.wireframe.element.model]
+            [board.wireframe.element.state]
             [board.group.object.state]
+            [board.link.state]
+            [board.plan.stack.state]
+            [board.plan.task.state]
             [board.text.state]
             [board.group.state.upd]
             [board.grid.state]
+            [board.image.state]
             [board.input.state]
+            [board.print.state]
             [board.object.state.lock]
             [board.object.model :as object-model]
             [board.object.state.add :as object-add]
@@ -92,8 +100,7 @@
     (flow/dispatch :board.toolbar.mode.state/switch-mode mode {:shortcut "shift-c"})
     true))
 
-;; TODO(port): shortcuts whose handlers aren't ported yet: shift-/ (shortcut
-;; help), i (import image), defmod-alt-m (comment),
+;; TODO(port): shortcuts whose handlers aren't ported yet: defmod-alt-m (comment),
 ;; defmod-p (print), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
 ;; shortcuts' defmod-shift-c (copy as image, BGg) and the iPad
@@ -323,15 +330,25 @@
 (defmethod keyboard/mode-shortcuts :kb-mode/board [_ _context]
   {:shortcuts
    (into
-   [{:shortcut "w" :title "Wireframe mode" :when :kb-pred/readwrite
+   [{:shortcut "shift-/" :title "Show keyboard shortcuts" :when :kb-pred/keyboard-shortcut-modal
+     :handler [:app.keyboard.views.help/toggle]}
+    {:shortcut "w" :title "Wireframe mode" :when :kb-pred/readwrite
      :handler [:board.toolbar.mode.state/switch-mode :wireframe {:shortcut "w"}]}
     {:shortcut "shift-c" :title "Card mode" :when :kb-pred/readwrite :handler card-mode}
     {:shortcut "q" :title "Diagram mode" :when :kb-pred/readwrite
      :handler [:board.toolbar.mode.state/switch-mode :flowchart {:shortcut "q"}]}
     {:shortcut "c" :title "Select connector tool" :when :kb-pred/readwrite
      :handler [:board.connector.state/select-connector-tool :shortcut "c"]}
+    {:shortcut "defmod-p" :title "Print board"
+     :handler (fn [{:keys [viewport-key]} ^js e]
+                (.preventDefault e)
+                (board.print.state/print-board! (:file-id viewport-key)))}
+    {:shortcut "i" :title "Import image" :when :kb-pred/readwrite
+     :handler (fn [{:keys [viewport-key]} _] (board.image.state/pick-image! viewport-key))}
     {:shortcut "t" :title "Select text tool" :when :kb-pred/readwrite
      :handler [:board.text.object.state/select-text-tool :shortcut "t"]}
+    {:shortcut "k" :title "Select link tool" :when :kb-pred/readwrite
+     :handler [:board.link.state/show-add-link :shortcut "k"]}
     {:shortcut "n" :title "Select sticky note tool" :when :kb-pred/readwrite
      :handler [:board.simple-note.state/select-simple-note-tool :visible? true :shortcut "n"]}
     {:shortcut "h" :title "Freehand pen" :when :kb-pred/readwrite
@@ -503,13 +520,26 @@
      :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/layout-related %2 %1))}]})
 
 ;; Original: the :kb-mode/wireframe-tool shortcuts (main.js:507254).
-;; TODO(port): the element tool (e), dividers (d, l), wireframe rectangles,
-;; ellipses, buttons, inputs, annotations, images and avatars (r o b p a g v).
+;; TODO(port): the components that board.wireframe.element.objects doesn't
+;; place yet (annotations, a: it needs the annotation object).
 (defmethod keyboard/mode-shortcuts :kb-mode/wireframe-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
-   [{:shortcut "f" :title "New frame" :handler [:board.wireframe.frame.state/select-frame-tool :shortcut "f"]}
-    {:shortcut "x" :title "Icon tool" :handler [:board.wireframe.icon.state/select-icon-tool :shortcut "x"]}]})
+   (into [{:shortcut "f" :title "New frame" :handler [:board.wireframe.frame.state/select-frame-tool :shortcut "f"]}
+          {:shortcut "x" :title "Icon tool" :handler [:board.wireframe.icon.state/select-icon-tool :shortcut "x"]}
+          {:shortcut "e" :title "Components" :handler [:board.wireframe.element.state/select-element-tool :shortcut "e"]}]
+         (for [{:keys [id name shortcut]} board.wireframe.element.model/elements
+               :when (and shortcut (board.wireframe.element.model/placeable id))]
+           {:shortcut shortcut :title name
+            :handler [:board.wireframe.element.state/select-element-tool :element id :shortcut shortcut]}))})
+
+;; Original: the :kb-mode/task-tool shortcuts (main.js:498846).
+;; TODO(port): x (icon).
+(defmethod keyboard/mode-shortcuts :kb-mode/task-tool [_ _context]
+  {:props {:when :kb-pred/readwrite}
+   :shortcuts
+   [{:shortcut "a" :title "Add card" :handler [:board.plan.task.state/select-task-tool :visible? true :shortcut "a"]}
+    {:shortcut "s" :title "Add stack" :handler [:board.plan.stack.state/select-stack-tool :visible? true :shortcut "s"]}]})
 
 ;; While the All tools menu is open, each item's one-key shortcut picks it.
 ;; Original: the :kb-mode/add-menu shortcuts (main.js:491398).

@@ -1,0 +1,190 @@
+(ns board.comment.state
+  "Comments on a board's objects. Original: board.comment.state and
+  board.comment.api.
+  A comment is an item of the board, an :item-type :comment with :data
+  {:attached-to-id :content :draft-content :published :rpos :user-id}. A
+  thread's first comment is attached to an object (or, with an :rpos, to a
+  point of the board); its replies are attached to that comment. Resolving a
+  thread puts a :resolved time on the first comment. Content is a list of
+  blocks: [[:p \"text\"]].
+  TODO(port): the comment tool and comments placed on the canvas by :rpos,
+  clusters of badges where threads overlap, emoji reactions, quoting and
+  copying a link to a comment, mentions, the comment sidebar, undo of
+  comments, and notifications (server)."
+  (:require [account.state.user]
+            [app.transit :as transit]
+            [clojure.string :as str]
+            [items.state :as items]
+            [board.selection.state :as selection]
+            [items.state.select]
+            [uni.flow :as flow]))
+
+(defn comment-item? [item] (= :comment (:item-type item)))
+
+(defn- published-ms [c]
+  (let [t (get-in c [:data :published])]
+    (if (and t (.-getTime ^js t)) (.getTime ^js t) 0)))
+
+(defn comments-in
+  "The live comments among `children` (a map of the board's items), oldest
+  first."
+  [children]
+  (->> (vals children)
+       (filter #(and (comment-item? %) (not (:deleted %))))
+       (sort-by (juxt published-ms (comp str :item-id)))))
+
+(defn threads-in
+  "The first comments of the threads: those attached to an object or a
+  point, not to a comment."
+  [children]
+  (let [all (comments-in children)
+        ids (set (map :item-id all))]
+    (remove #(contains? ids (get-in % [:data :attached-to-id])) all)))
+
+(defn replies-in
+  "The replies of the thread started by comment `root-id`, oldest first."
+  [children root-id]
+  (filter #(= root-id (get-in % [:data :attached-to-id])) (comments-in children)))
+
+(defn resolved? [root] (some? (get-in root [:data :resolved])))
+
+(defn thread-for-object-in
+  "The first thread on object `object-id`."
+  [children object-id]
+  (first (filter #(= object-id (get-in % [:data :attached-to-id])) (threads-in children))))
+
+;; What is open: {:object-id the object commented on, :thread-id its thread
+;; (nil while its first comment is being written), :reply? whether a reply
+;; is being written, :editing the comment being edited}.
+(flow/reg-sub ::open ::open)
+
+(flow/reg-sub ::children
+              (fn [children _vk] children)
+              (fn [vk] [:items.state/parent-children (:file-id vk)]))
+
+(flow/reg-sub ::threads (fn [children _vk] (vec (threads-in children))) (fn [vk] [::children vk]))
+
+(flow/reg-sub ::replies
+              (fn [children _vk root-id] (vec (replies-in children root-id)))
+              (fn [vk _] [::children vk]))
+
+(flow/reg-sub ::thread-for-object
+              (fn [children _vk object-id] (thread-for-object-in children object-id))
+              (fn [vk _] [::children vk]))
+
+(defn- text->content
+  "The blocks of comment text: a paragraph for each line."
+  [text]
+  (mapv (fn [line] [:p line]) (str/split text #"\n" -1)))
+
+(defn content->text
+  "The plain text of comment content."
+  [content]
+  (str/join "\n" (map (fn [[_ & nodes]] (apply str (filter string? nodes))) content)))
+
+(defn- new-comment [db board-id attached-to-id text & {:keys [root?]}]
+  (let [user-id (flow/sub db :account.state.user/user-id)
+        now (transit/now)]
+    {:item-id (random-uuid) :parent-id board-id :item-type :comment :access :readwrite :owned? true :created now
+     :data (cond-> {:attached-to-id attached-to-id :content (text->content text) :draft-content nil
+                    :published now :user-id user-id}
+             root? (assoc :rpos nil))}))
+
+(defn start-comment
+  "Opens the comment box of `object-id`: its thread, or a box for the first
+  comment of a new one. Original: the context bar's Add comment (eN)."
+  [db vk object-id]
+  (let [thread (thread-for-object-in (items/children db (:file-id vk)) object-id)]
+    (-> (selection/unselect-objects db vk)
+        (assoc ::open {:object-id object-id :thread-id (:item-id thread) :reply? (some? thread)}))))
+
+(flow/reg-event ::start-comment start-comment)
+
+(defn open-thread
+  "Opens the thread started by comment `root-id`."
+  [db root-id]
+  (let [root (items/get-item db root-id)]
+    (assoc db ::open {:object-id (get-in root [:data :attached-to-id]) :thread-id root-id :reply? false})))
+
+(flow/reg-event ::open-thread open-thread)
+
+(defn close
+  "Closes the comment box, dropping what was typed."
+  [db]
+  (dissoc db ::open))
+
+(flow/reg-event ::close close)
+
+(defn start-reply [db] (assoc-in db [::open :reply?] true))
+
+(flow/reg-event ::start-reply start-reply)
+
+(defn cancel
+  "Drops the reply or edit being written; the box of a first comment closes."
+  [db]
+  (if (get-in db [::open :thread-id])
+    (update db ::open assoc :reply? false :editing nil)
+    (close db)))
+
+(flow/reg-event ::cancel cancel)
+
+(defn start-edit [db comment-id] (assoc-in db [::open :editing] comment-id))
+
+(flow/reg-event ::start-edit start-edit)
+
+(defn send-comment
+  "Adds the first comment of a thread on the open object, or a reply to the
+  open thread. Original: the comment editor's save."
+  [db vk text]
+  (let [{:keys [object-id thread-id]} (::open db)
+        board-id (:file-id vk)]
+    (if (or (str/blank? text) (nil? object-id))
+      db
+      (let [c (if thread-id
+                (new-comment db board-id thread-id text)
+                (new-comment db board-id object-id text :root? true))]
+        (-> (items/upsert-item-and-sync db c)
+            (assoc ::open {:object-id object-id :thread-id (or thread-id (:item-id c)) :reply? false}))))))
+
+(flow/reg-event ::send send-comment)
+
+(defn edit-comment
+  [db comment-id text]
+  (let [c (items/get-item db comment-id)]
+    (if (or (nil? c) (str/blank? text))
+      db
+      (-> (items/upsert-item-and-sync db (assoc-in c [:data :content] (text->content text)))
+          (update ::open dissoc :editing)))))
+
+(flow/reg-event ::edit edit-comment)
+
+(defn resolve-thread [db root-id]
+  (if-let [root (items/get-item db root-id)]
+    (items/upsert-item-and-sync db (assoc-in root [:data :resolved] (transit/now)))
+    db))
+
+(flow/reg-event ::resolve resolve-thread)
+
+(defn reopen-thread [db root-id]
+  (if-let [root (items/get-item db root-id)]
+    (items/upsert-item-and-sync db (update root :data dissoc :resolved))
+    db))
+
+(flow/reg-event ::reopen reopen-thread)
+
+(defn delete-comment
+  "Deletes a comment; deleting a thread's first comment deletes the thread."
+  [db vk comment-id]
+  (let [c (items/get-item db comment-id)
+        replies (replies-in (items/children db (:file-id vk)) comment-id)
+        now (transit/now)
+        db (reduce (fn [db x] (items/upsert-item-and-sync db (assoc x :deleted now))) db (cons c replies))]
+    (if (= comment-id (get-in db [::open :thread-id]))
+      (close db)
+      db)))
+
+(flow/reg-event ::delete delete-comment)
+
+(flow/reg-sub ::object
+              (fn [children _board-id item-id] (get children item-id))
+              (fn [board-id _] [:items.state/parent-children board-id]))

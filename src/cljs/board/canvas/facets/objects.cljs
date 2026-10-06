@@ -8,6 +8,7 @@
             [board.canvas.facet :as facet]
             [board.canvas.facets.present]
             [board.frame.state]
+            [board.history.state :as history]
             [board.present.api]
             [board.present.primary.state]
             [board.present.state]
@@ -188,11 +189,19 @@
                   (fn []
                     @dirty
                     (let [first-run? @first?
-                          object (<sub ::transient/object file-id id)
+                          ;; In history mode the board shows the selected change's
+                          ;; objects in place of its own (hide-in-history-mode, CYh/yYh).
+                          pane-id (:pane-id vk)
+                          snapshot? (<sub ::history/hide-live-objects? pane-id)
+                          object (if snapshot?
+                                   (get (<sub ::history/selected-snapshot pane-id) id)
+                                   (<sub ::transient/object file-id id))
                           _mode (<sub ::color-mode/effective-color-mode)]
                       (when (and first-run? object (= :frame (draw/object-type object)) (:frame-label-layer instance))
                         (track-frame-label! f instance id))
                       (when first-run? (reset! first? false))
+                      (when (and snapshot? (nil? object))
+                        (remove-object-sprite! sprite-layer {:item-id id}))
                       (when object
                         ;; (Frame labels have their own track, KXh.)
                         ;; The original binds the object's theme ($W.ZI) while drawing; here the theme
@@ -230,7 +239,11 @@
         first? (atom true)]
     (facet/track! f :item-ids
                   (fn []
-                    (let [ids (<sub ::items/parent-children-ids file-id)
+                    (let [pane-id (:pane-id (facet/viewport-key instance))
+                          ids (cond-> (vec (<sub ::items/parent-children-ids file-id))
+                                ;; Objects the board no longer has, as the selected change shows them.
+                                (<sub ::history/hide-live-objects? pane-id)
+                                (into (keys (<sub ::history/selected-snapshot pane-id))))
                           tracked (:track @(:state- f))]
                       (if @first?
                         (do (reset! first? false) (render-all! ids f instance on-ready))

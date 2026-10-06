@@ -26,3 +26,12 @@
 
 (flow/reg-event ::reg-checkpoint
                 (fn [db _vk object-id & _] (input/reg-checkpoint db object-id)))
+
+(flow/reg-sub ::undoable?
+              ;; Whether the editor of `object-id` has an edit to undo.
+              (fn [db object-id]
+                (let [h (get-in db [::input/undo object-id])]
+                  (boolean (or (seq (:undo h)) (:dirty? h))))))
+
+(flow/reg-sub ::redoable?
+              (fn [db object-id] (boolean (seq (:redo (get-in db [::input/undo object-id]))))))

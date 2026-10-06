@@ -9,6 +9,8 @@
             [board.file]
             [board.connector.state.add]
             [board.keyboard]
+            [board.link.views]
+            [board.plan.task.views]
             [board.movable.views.add]
             [board.object.state.bounds]
             [board.object.state]
@@ -16,6 +18,7 @@
             [board.template.views]
             [board.viewport.state]
             [board.views.board]
+            [page.views]
             [color-mode.state]
             [command.views]
             [debug.sidebar.state]
@@ -27,5 +30,6 @@
             [items.views.content]
             [navbar.state]
             [red.color]
+            [search.state.link]
             [team.views.content]
             [theme.state.token]))

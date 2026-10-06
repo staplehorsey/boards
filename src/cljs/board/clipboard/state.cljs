@@ -71,7 +71,7 @@
         lookup #(get-in db [:items file-id :woc :items %])]
     (reduce (fn [db c]
               (if (= :connector (get-in c [:data :object-type]))
-                (upd/update-object db (connector/reroute (lookup (:item-id c)) lookup theme))
+                (upd/update-object db (connector/reroute (lookup (:item-id c)) lookup theme (connector/items-siblings (get-in db [:items file-id :woc :items]))))
                 db))
             db copies)))
 

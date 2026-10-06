@@ -147,7 +147,8 @@
                    ;; Add like this: the style of the connector it was picked on.
                    (::like-this db) (style-model/apply-default-style (::like-this db)))
                  (:object from) (:object to)
-                 (flow/sub db :theme.state/theme file-id))))
+                 (flow/sub db :theme.state/theme file-id)
+                 (model/items-siblings (get-in db [:items file-id :woc :items])))))
 
 (defn- show
   "The connector being drawn as the shown placeholder. Original: sN with

@@ -54,11 +54,10 @@
 (defn- error-layout
   "The frame of the not found and error pages. Original: oBi."
   [& children]
-  [:div {:class (css "us-687a0a88" "us-969368ba" "us-095ad1d2" "us-4c8942f4" "us-4b3942e6" "us-68b53c54" "us-4bff2973"
-                     "us-14d2eb58")}
-   [:div {:class (css "us-b8feaae0" "us-e99d3d96" "us-687a0a88" "us-095ad1d2" "us-53606eab" "us-568eba7c" "us-18c54492")}
-    [:div {:class (css "us-095ad1d2" "us-c028f38c")}
-     (into [:div {:class (css "us-095ad1d2" "us-4c8942f4" "us-18c54492")}] children)]]])
+  [:div {:class "us-687a0a88 us-969368ba us-095ad1d2 us-4c8942f4 us-4b3942e6 us-68b53c54 us-4bff2973 us-14d2eb58"}
+   [:div {:class "us-b8feaae0 us-e99d3d96 us-687a0a88 us-095ad1d2 us-53606eab us-568eba7c us-18c54492"}
+    [:div {:class "us-095ad1d2 us-c028f38c"}
+     (into [:div {:class "us-095ad1d2 us-4c8942f4 us-18c54492"}] children)]]])
 
 (defn- reload! [^js e]
   (.preventDefault e)
@@ -74,9 +73,9 @@
 ;; Original: jBi :not-found.
 (defmethod error* :not-found [_ & _]
   [error-layout
-   [:div {:class (css "us-095ad1d2" "us-4c8942f4" "us-18c54492")}
+   [:div {:class "us-095ad1d2 us-4c8942f4 us-18c54492"}
     [:img {:src (get error-image (<sub :color-mode.state/effective-color-mode) (:light error-image))
-           :class (css "us-5f0c97ae")}]
+           :class "us-5f0c97ae"}]
     [:div "Sorry, this page no longer exists."]]])
 
 ;; Original: jBi :uncaught-error, :sync/read-error, :sync/write-error and

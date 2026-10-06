@@ -20,7 +20,7 @@
   "Original: s_."
   "url('/s/images/cursor-crosshair_70cfe40f3b55d3f86ace156022a37b70.svg') 11 11, crosshair")
 
-(defn- block
+(defn block
   "A paragraph, empty without `text`. Original: the content made by Zxc
   (main.js:208889)."
   ([] (block nil))
@@ -122,11 +122,6 @@
   ;; A mind map root, which says "Mind map" until it is typed over (bof).
   ;; The saved default style (:style, :size, :icon-placement, :marks; not the
   ;; color or deco) is applied by new-object (checked against the original).
-  ;; TODO(port): the saved :marks stay empty when the text was made bold in
-  ;; the editor (Ctrl+B with all text selected, then Escape): the original's
-  ;; object then has :marks #{:b} (observed; toggle-wrap-selection, ZDm),
-  ;; ours keeps it empty, so the next mind map doesn't start bold. The fix is
-  ;; in editor.core.state.upd.
   {:object-type :mindmap
    :autosize true
    :content (block "Mind map")

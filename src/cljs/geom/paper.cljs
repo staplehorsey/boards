@@ -94,7 +94,9 @@
   "Path `p` turned `deg` degrees (clockwise on screen) about (cx, cy).
   Original: paper.js's rotate."
   [^Path p deg cx cy]
-  (let [r (/ (* deg js/Math.PI) 180) c (js/Math.cos r) s (js/Math.sin r)]
+  (let [r (/ (* deg js/Math.PI) 180)
+        ;; Quarter turns are exact, as paper.js's Matrix.rotate makes them.
+        [c s] (case (mod deg 360) 90 [0 1] 180 [-1 0] 270 [0 -1] [(js/Math.cos r) (js/Math.sin r)])]
     (if (= "CompoundPath" (.-kind p))
       (Path. (.-kind p) nil false (mapv #(rotate % deg cx cy) (.-children p)))
       (Path. (.-kind p) (mapv #(rotate-segment % c s cx cy) (.-segments p)) (.-closed? p) nil))))

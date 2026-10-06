@@ -1,12 +1,69 @@
 (ns board.wireframe.element.state
-  "The wireframe components tool. Original: main.js:469995 (pri-tool) and
-  :board.wireframe.element.state/select-element-tool.
-  TODO(port): the components picker toolbar ([:tool :element]) and placing
-  wireframe elements."
-  (:require [board.tool.state :as tool]
+  "The wireframe components tool: picked alone it shows the components
+  picker; picked with a component it places that. Original:
+  :board.wireframe.element.state/select-element-tool (z3, main.js:469906) and
+  the :element pri-tool (main.js:469995).
+  TODO(port): the components that board.wireframe.element.objects doesn't
+  place yet."
+  (:require [board.movable.state.add :as add]
+            [board.tool.state :as tool]
+            [board.wireframe.element.model :as model]
+            [board.wireframe.element.objects]
+            [clojure.string :as str]
             [uni.flow :as flow]))
 
 (defmethod tool/pri-tool :element [k]
-  {:key k :type :element :icon :obj-wireframe-objects-20 :tooltip "Components" :shortcut ["E"]})
+  (if (sequential? k)
+    (let [id (second k)
+          {:keys [name icon]} (model/by-id id)]
+      {:key k :type (model/placeable id) :element id :icon icon :tooltip name
+       :cursor add/crosshair-cursor :no-object-select? true})
+    {:key k :type :element :icon :obj-wireframe-objects-20 :tooltip "Components" :shortcut ["E"]}))
 
-(flow/reg-event ::select-element-tool (fn [db] (tool/select-pri-tool db :element)))
+(flow/reg-sub ::search-query (fn [db _] (::search-query db)))
+
+(flow/reg-sub ::filtered-elements
+              ;; Original: tTf with filtered-elements: the components whose name has the search words.
+              (fn [query _] (model/search query))
+              [::search-query])
+
+(flow/reg-sub ::focused-element (fn [db _] (::focused-element db)))
+
+(defn set-search-query
+  "Searching focuses the first component found. Original: u3m."
+  [db query]
+  (let [found (model/search query)]
+    (-> (assoc db ::search-query query)
+        (assoc ::focused-element (when-not (str/blank? query) (:id (first found)))))))
+(flow/reg-event ::search set-search-query)
+
+(defn move-focus
+  "Moves the focus to the next or previous component found. Original: h2f."
+  [db direction]
+  (let [ids (mapv :id (model/search (::search-query db)))
+        i (.indexOf ids (::focused-element db))
+        i (if (neg? i) 0 (max 0 (min (dec (count ids)) (+ i (if (#{:up :left} direction) -1 1)))))]
+    (assoc db ::focused-element (get ids i))))
+(flow/reg-event ::move-focus move-focus)
+
+(defn select-element-tool
+  "Picks the components tool; with an `element`, places that component.
+  Original: the select-element-tool event."
+  [db & {:keys [element shortcut]}]
+  (if (and element (model/placeable element))
+    ;; Picked from the keyboard it waits hidden for the pointer; picked from
+    ;; the picker it shows at once. The new object keeps which (z3's :visible?).
+    (let [visible? (nil? shortcut)]
+      (add/select-placement-tool db [:element element]
+                                 :visible? visible?
+                                 :edit-object #(assoc-in % [:data :visible?] visible?)))
+    (-> (dissoc db ::search-query ::focused-element)
+        (tool/select-pri-tool :element))))
+
+(flow/reg-event ::select-element-tool select-element-tool)
+
+(flow/reg-event ::select-focused
+                (fn [db]
+                  (if-let [id (::focused-element db)]
+                    (select-element-tool db :element id)
+                    db)))

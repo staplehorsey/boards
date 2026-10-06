@@ -1,15 +1,272 @@
 (ns board.history.state
-  "The board's time machine (history mode). Original: board.history.state
-  (main.js:265561-265570)."
-  (:require [uni.flow :as flow]))
+  "The board's time machine (history mode): the session of a pane that
+  looks at the board's past, its changes on a timeline, and the snapshot of
+  the board at the selected change. Original: board.history.state with its
+  .session, .rev (looking back from now) and .fwd (replaying from the start)
+  parts (main.js:265161-265480, 470100-470300).
 
-(flow/reg-sub ::history-mode? (fn [db pane-id] (boolean (get-in db [::history-mode pane-id]))))
+  The log of changes lives on the server. The original fetches it a page at
+  a time (items.list-log, 500 changes a page, from the newest backwards in
+  .rev) and builds each snapshot from the changed items it holds.
+  TODO(server): our server has no items.list-log (lane G). It should answer
+  {:item-id :before-ktag? :limit} with the board's changes, newest first:
+  [{:ktag n :time ms :user-id uuid :item <the changed item as saved>}]. Until
+  then fetching rejects, the session is :unavailable? and the panel says so.
+  The forward mode (.fwd: enter-fwd-history-mode, replay from the first
+  change) and restoring or forking a snapshot are not ported."
+  (:require [app.api :as api]
+            [app.pane.state]
+            [items.state]
+            [uni.flow :as flow]))
 
-;; TODO(port): entering history mode and loading revisions (board.history.state.rev,
-;; whose root the original clears here; ::rev-root stands in for it).
-(defn exit-history-mode [db pane-id]
-  (-> db
-      (update ::history-mode dissoc pane-id)
-      (dissoc ::rev-root)))
+(defn- session [db pane-id] (get-in db [::sessions pane-id]))
+
+(defn- update-session [db pane-id f & args]
+  (if (session db pane-id) (apply update-in db [::sessions pane-id] f args) db))
+
+;; ---------------------------------------------------------------------------
+;; The session (board.history.state.session)
+
+(flow/reg-sub ::sessions ::sessions)
+(flow/reg-sub ::session (fn [sessions pane-id] (get sessions pane-id)) [::sessions])
+
+(flow/reg-sub ::history-mode? (fn [session _] (some? session)) (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::reverse-mode? (fn [session _] (boolean (:reverse? session))) (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::unavailable? (fn [session _] (boolean (:unavailable? session))) (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::loading? (fn [session _] (boolean (:loading? session))) (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::playing? (fn [session _] (boolean (:playing? session))) (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::speed (fn [session _] (or (:speed session) 1)) (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::show-current-state? (fn [session _] (boolean (:show-current? session))) (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::changes (fn [session _] (:entries session)) (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::selected-ktag (fn [session _] (:selected session)) (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::hover-ktag (fn [session _] (:hover session)) (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::can-load-older-page? (fn [session _] (boolean (and session (:older? session) (not (:loading? session)))))
+              (fn [pane-id] [::session pane-id]))
+;; The log has no newer pages to load while looking back from now.
+(flow/reg-sub ::can-load-newer-page? (fn [_ _] false) (fn [pane-id] [::session pane-id]))
+
+(flow/reg-sub ::selected-change
+              (fn [{:keys [entries selected]} _] (some #(when (= selected (:ktag %)) %) entries))
+              (fn [pane-id] [::session pane-id]))
+
+(defn- index-of [entries ktag] (first (keep-indexed (fn [i e] (when (= ktag (:ktag e)) i)) entries)))
+
+(flow/reg-sub ::first-change-selected?
+              (fn [{:keys [entries selected]} _] (and (seq entries) (= selected (:ktag (first entries)))))
+              (fn [pane-id] [::session pane-id]))
+(flow/reg-sub ::last-change-selected?
+              (fn [{:keys [entries selected]} _] (and (seq entries) (= selected (:ktag (peek entries)))))
+              (fn [pane-id] [::session pane-id]))
+
+(def ^:private segment-gap-ms (* 60 1000))
+
+(defn timeline-segments
+  "The changes grouped into runs by one person within a minute of each
+  other: [{:ktags [..] :user-id :start :end}], oldest first. Original:
+  timeline-segments."
+  [entries]
+  (reduce (fn [segments {:keys [ktag time user-id]}]
+            (let [{:keys [end] :as last-segment} (peek segments)]
+              (if (and last-segment (= user-id (:user-id last-segment)) (<= (- time end) segment-gap-ms))
+                (conj (pop segments) (-> last-segment (update :ktags conj ktag) (assoc :end time)))
+                (conj segments {:ktags [ktag] :user-id user-id :start time :end time}))))
+          [] entries))
+
+(flow/reg-sub ::timeline-segments (fn [entries _] (timeline-segments entries)) (fn [pane-id] [::changes pane-id]))
+
+;; ---------------------------------------------------------------------------
+;; The snapshot at a change
+
+(defn snapshot
+  "The board's objects (by id) as they were at change `ktag`: `current` (the
+  objects now) with each object that a loaded change touched as of the
+  latest change at or before `ktag`, or gone when its first loaded change
+  is later and nothing older is left to load (`older?` false). Original: the
+  .rev snapshots (calc-next-rev-snapshot, snapshot-by-stag)."
+  [current entries ktag older?]
+  (let [by-id (group-by #(get-in % [:item :item-id]) entries)]
+    (reduce-kv (fn [objects id versions]
+                 (let [versions (sort-by :ktag versions)
+                       version (last (take-while #(<= (:ktag %) ktag) versions))]
+                   (cond
+                     version (assoc objects id (:item version))
+                     older? (assoc objects id (:item (first versions)))
+                     :else (dissoc objects id))))
+               current by-id)))
+
+(defn- board-object? [item] (= :object (:item-type item)))
+
+(flow/reg-sub ::selected-snapshot
+              ;; The selected change's objects, by id; nil without a selection.
+              (fn [{:keys [session objects]} _]
+                (when-let [ktag (:selected session)]
+                  (snapshot objects (:entries session) ktag (:older? session))))
+              (fn [pane-id]
+                {:session [::session pane-id]
+                 :objects [::current-objects pane-id]}))
+
+(flow/reg-sub ::current-objects
+              (fn [items _] (into {} (filter (comp board-object? val)) items))
+              (fn [pane-id] [:items.state/parent-children [:app.pane.state/pane-item-id pane-id]]))
+
+(flow/reg-sub ::sorted-snapshot-objects
+              ;; The snapshot's live objects in drawing order. Original: sorted-snapshot-objects.
+              (fn [objects _] (->> (vals objects) (remove :deleted) (sort-by #(or (:order %) (:item-id %) "")) vec))
+              (fn [pane-id] [::selected-snapshot pane-id]))
+
+(defn history-hides-live-objects?
+  "Whether the board shows the snapshot in place of its objects. Original:
+  hide-in-history-mode."
+  [db pane-id]
+  (let [s (session db pane-id)]
+    (boolean (and s (:selected s) (not (:show-current? s))))))
+
+(flow/reg-sub ::hide-live-objects? (fn [db pane-id] (history-hides-live-objects? db pane-id)))
+
+;; ---------------------------------------------------------------------------
+;; Entering and leaving
+
+(declare load-older-page)
+
+(defn enter-history-mode
+  "Opens a history session on the pane's board, looking back from now: the
+  newest changes are fetched and the last selected. Original: enter-history-mode
+  (dTh) with enter-rev-history-mode (IXe)."
+  [db pane-id]
+  (if (or (session db pane-id) (nil? (flow/sub db :app.pane.state/pane-item-id pane-id)))
+    db
+    (-> db
+        (assoc-in [::sessions pane-id] {:file-id (flow/sub db :app.pane.state/pane-item-id pane-id)
+                                        :reverse? true :entries [] :selected nil :hover nil :playing? false
+                                        :speed 1 :show-current? false :loading? false :older? true})
+        (load-older-page pane-id))))
+
+(flow/reg-event ::enter-history-mode enter-history-mode)
+
+(defn exit-history-mode
+  "Original: exit-history-mode."
+  [db pane-id]
+  (update db ::sessions dissoc pane-id))
 
 (flow/reg-event ::exit-history-mode exit-history-mode)
+
+;; ---------------------------------------------------------------------------
+;; Loading the log
+
+(def ^:private page-size 500)
+
+(defn log-page-loaded
+  "A page of the log arrived (newest first, as the server answers): the
+  changes join those held, oldest first; a short page means the log's start.
+  The first page selects the newest change. Original: fetch-log-page-res
+  (NXe/OWe)."
+  [db pane-id page]
+  (if-not (session db pane-id)
+    db
+    (let [first-page? (empty? (:entries (session db pane-id)))
+          db (update-session db pane-id
+                             (fn [s]
+                               (let [entries (->> (concat (:entries s) page)
+                                                  (reduce (fn [m e] (assoc m (:ktag e) e)) (sorted-map))
+                                                  vals vec)]
+                                 (assoc s :entries entries :loading? false :older? (>= (count page) page-size)))))]
+      (cond-> db
+        (and first-page? (seq page)) (update-session pane-id #(assoc % :selected (:ktag (peek (:entries %)))))))))
+
+(flow/reg-event ::log-page-loaded log-page-loaded)
+
+(defn log-unavailable
+  "The log could not be fetched."
+  [db pane-id]
+  (update-session db pane-id assoc :loading? false :unavailable? true :older? false))
+
+(flow/reg-event ::log-unavailable log-unavailable)
+
+(defn- fetch-log-page!
+  "Asks the server for the page of changes before `before-ktag`. Original: items.list-log."
+  [file-id before-ktag pane-id]
+  (-> (api/call! "items.list-log" (cond-> {:item-id file-id :limit page-size} before-ktag (assoc :before-ktag before-ktag)))
+      (.then (fn [page] (flow/dispatch ::log-page-loaded pane-id (vec page))))
+      (.catch (fn [_] (flow/dispatch ::log-unavailable pane-id)))))
+
+(defn load-older-page
+  "Fetches the page of changes before the oldest held. Original: load-older-page."
+  [db pane-id]
+  (let [{:keys [file-id entries loading? older?]} (session db pane-id)]
+    (if (and file-id older? (not loading?))
+      (do (fetch-log-page! file-id (:ktag (first entries)) pane-id)
+          (update-session db pane-id assoc :loading? true))
+      db)))
+
+(flow/reg-event ::load-older-page load-older-page)
+
+;; ---------------------------------------------------------------------------
+;; Selecting
+
+(defn select-change
+  "Selects the change `ktag` (stops playing at the end). Original: select-change."
+  [db pane-id ktag]
+  (update-session db pane-id assoc :selected ktag))
+
+(flow/reg-event ::select-change select-change)
+
+(defn- select-offset [db pane-id n]
+  (let [{:keys [entries selected]} (session db pane-id)
+        i (index-of entries selected)]
+    (if-let [target (and i (nth entries (+ i n) nil))]
+      (select-change db pane-id (:ktag target))
+      db)))
+
+(defn select-next-change [db pane-id] (select-offset db pane-id 1))
+(defn select-prev-change [db pane-id] (select-offset db pane-id -1))
+(defn select-first-change [db pane-id]
+  (if-let [e (first (:entries (session db pane-id)))] (select-change db pane-id (:ktag e)) db))
+(defn select-last-change [db pane-id]
+  (if-let [e (peek (:entries (session db pane-id)))] (select-change db pane-id (:ktag e)) db))
+
+(flow/reg-event ::select-next-change select-next-change)
+(flow/reg-event ::select-prev-change select-prev-change)
+(flow/reg-event ::select-first-change select-first-change)
+(flow/reg-event ::select-last-change select-last-change)
+
+(defn set-hover-ktag [db pane-id ktag] (update-session db pane-id assoc :hover ktag))
+(defn reset-hover [db pane-id] (update-session db pane-id assoc :hover nil))
+(flow/reg-event ::set-hover-ktag set-hover-ktag)
+(flow/reg-event ::reset-hover reset-hover)
+
+(defn set-show-current-state [db pane-id show?] (update-session db pane-id assoc :show-current? (boolean show?)))
+(flow/reg-event ::set-show-current-state set-show-current-state)
+
+;; ---------------------------------------------------------------------------
+;; Playing through the changes
+
+(defn set-playing
+  "Starts or stops stepping through the changes towards now, one per second
+  at speed 1. Original: set-playing, play-next-change."
+  [db pane-id playing?]
+  (let [s (session db pane-id)]
+    (cond
+      (nil? s) db
+      (and playing? (not (:playing? s)))
+      (-> (assoc-in db [::sessions pane-id :playing?] true)
+          (flow/dispatch-delayed (/ 1000 (or (:speed s) 1)) ::play-next-change pane-id))
+      :else (assoc-in db [::sessions pane-id :playing?] (boolean playing?)))))
+
+(defn play-next-change
+  "One step of playing: the next change is selected, and the next step
+  follows unless that was the last. Original: play-next-change."
+  [db pane-id]
+  (let [s (session db pane-id)]
+    (if-not (:playing? s)
+      db
+      (let [db (select-next-change db pane-id)
+            s (session db pane-id)]
+        (if (= (:selected s) (:ktag (peek (:entries s))))
+          (assoc-in db [::sessions pane-id :playing?] false)
+          (flow/dispatch-delayed db (/ 1000 (or (:speed s) 1)) ::play-next-change pane-id))))))
+
+(flow/reg-event ::set-playing set-playing)
+(flow/reg-event ::play-next-change play-next-change)
+
+(defn set-speed [db pane-id speed] (update-session db pane-id assoc :speed speed))
+(flow/reg-event ::set-speed set-speed)

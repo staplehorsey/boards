@@ -393,7 +393,7 @@
                  [[x (+ y r)] [0 0] [0 (- h)]]]
                 true)))
 
-(defn- ellipse-path
+(defn ellipse-path
   "An ellipse filling `rect`, from its right point clockwise (paper.js
   Path.Ellipse)."
   [{:keys [x y width height]}]
@@ -488,6 +488,21 @@
       (mapv (fn [[px py]] (let [dx (- px cx) dy (- py cy)] [(+ cx (- (* c dx) (* s dy))) (+ cy (* s dx) (* c dy))]))
             points))))
 
+(defn- turn-path
+  "`path`, drawn in the unturned rect, turned by `degrees` about its centre.
+  Original: Tqb."
+  [object path degrees]
+  (let [r (get-in object [:data :rect])
+        {:keys [x y width height]} (unturned r (angle-of object))]
+    (if (zero? (mod degrees 360))
+      path
+      (paper/rotate path degrees (+ x (/ width 2)) (+ y (/ height 2))))))
+
+(defn- unturned-object
+  "`object` with its rect the unturned one shapes are drawn in."
+  [object]
+  (update-in object [:data :rect] unturned (angle-of object)))
+
 (defn- turned-polygon
   "The rounded polygon of `points-fn` (given the unturned rect) turned by the
   shape's angle."
@@ -555,12 +570,25 @@
 (defmethod content-padding :default [_] nil)
 
 (defmethod content-padding :cylinder [object]
-  (let [g (* 2 (cylinder-ry (get-in object [:data :rect])))]
-    {:top g :bottom (round-to-grid (/ g 4) shape-grid)}))
+  (let [g (* 2 (cylinder-ry (get-in (unturned-object object) [:data :rect])))
+        k (round-to-grid (/ g 4) shape-grid)]
+    (case (mod (angle-of object) 360)
+      0 {:top g :bottom k}
+      90 {:right g :left k}
+      180 {:bottom g :top k}
+      270 {:left g :right k})))
 
-;; TODO(port): braces turned by the shape's angle pad another side.
-(defmethod content-padding :left-brace [object] {:right (* 2 (brace-size (get-in object [:data :rect])))})
-(defmethod content-padding :right-brace [object] {:left (* 2 (brace-size (get-in object [:data :rect])))})
+(defn- brace-side
+  "The side a brace opens towards: its base side (`base` 0 or 180 degrees)
+  turned by the shape's angle. Original: iUe."
+  [object base]
+  (case (mod (+ base (angle-of object)) 360) 0 :right 90 :bottom 180 :left 270 :top))
+
+(defn- brace-padding [object base]
+  {(brace-side object base) (* 2 (brace-size (get-in object [:data :rect])))})
+
+(defmethod content-padding :left-brace [object] (brace-padding object 0))
+(defmethod content-padding :right-brace [object] (brace-padding object 180))
 
 (defn- ellipse-point-reversed
   "`ellipse-point` with its handles running counterclockwise. Original: Prb
@@ -568,12 +596,13 @@
   [side c rx ry]
   (let [[p hin hout] (ellipse-point side c rx ry)] [p hout hin]))
 
-(defmethod shape-path :left-brace [object]
-  ;; Down the right edge from the top corner, in to the point at the middle
-  ;; and back out to the bottom corner. Original: jUe.
-  ;; TODO(port): turning by the shape's angle (Tqb).
-  (let [{:keys [x y width height] :as r} (get-in object [:data :rect])
-        b (brace-size r)
+(defn- brace-path
+  "Down the right edge from the top corner, in to the point at the middle and
+  back out to the bottom corner, in the unturned rect, then turned by the base
+  and the shape's angle. Original: jUe."
+  [object base]
+  (let [{:keys [x y width height]} (get-in (unturned-object object) [:data :rect])
+        b (brace-size (get-in object [:data :rect]))
         right (+ x width)
         t (- right b b)
         cy (+ y (/ height 2))
@@ -581,38 +610,44 @@
         r' [right (- (+ y height) b)]
         yv [t (- cy b)]
         bv [t (+ cy b)]]
-    (paper/path [(ellipse-point-reversed :top v b b)
-                 (ellipse-point-reversed :left v b b)
-                 (ellipse-point :right yv b b)
-                 (ellipse-point :bottom yv b b)
-                 [t cy]
-                 (ellipse-point :top bv b b)
-                 (ellipse-point :right bv b b)
-                 (ellipse-point-reversed :left r' b b)
-                 (ellipse-point-reversed :bottom r' b b)]
-                false)))
+    (turn-path object
+               (paper/path [(ellipse-point-reversed :top v b b)
+                            (ellipse-point-reversed :left v b b)
+                            (ellipse-point :right yv b b)
+                            (ellipse-point :bottom yv b b)
+                            [t cy]
+                            (ellipse-point :top bv b b)
+                            (ellipse-point :right bv b b)
+                            (ellipse-point-reversed :left r' b b)
+                            (ellipse-point-reversed :bottom r' b b)]
+                           false)
+               (+ base (angle-of object)))))
+
+(defmethod shape-path :left-brace [object] (brace-path object 0))
+(defmethod shape-path :right-brace [object] (brace-path object 180))
 
 (defmethod shape-path :cylinder [object]
   ;; The outline: the whole top ellipse, the right side, the bottom's front
   ;; half and the left side, left open. Original: the :cylinder render-shape
   ;; (pUe, mUe, nUe).
-  ;; TODO(port): the filled body path (:outline-path) and rotation.
-  (let [{:keys [x y width height]} (get-in object [:data :rect])
+  (let [{:keys [x y width height]} (get-in (unturned-object object) [:data :rect])
         rx (/ width 2)
         ry (cylinder-ry {:width width :height height})
         cx (+ x rx)
         top [cx (+ y ry)]
         bottom [cx (- (+ y height) ry)]]
-    (paper/path [(ellipse-point :right top rx ry)
-                 (ellipse-point :bottom top rx ry)
-                 (ellipse-point :left top rx ry)
-                 (ellipse-point :top top rx ry)
-                 (ellipse-point :right top rx ry)
-                 (ellipse-point :right bottom rx ry)
-                 (ellipse-point :bottom bottom rx ry)
-                 (ellipse-point :left bottom rx ry)
-                 [x (+ y ry)]]
-                false)))
+    (turn-path object
+               (paper/path [(ellipse-point :right top rx ry)
+                            (ellipse-point :bottom top rx ry)
+                            (ellipse-point :left top rx ry)
+                            (ellipse-point :top top rx ry)
+                            (ellipse-point :right top rx ry)
+                            (ellipse-point :right bottom rx ry)
+                            (ellipse-point :bottom bottom rx ry)
+                            (ellipse-point :left bottom rx ry)
+                            [x (+ y ry)]]
+                           false)
+               (angle-of object))))
 
 ;; Stars and clouds go round an ellipse through spikes placed at random,
 ;; kept on the object (:spikes) while its size gives the same number of
@@ -766,30 +801,56 @@
 
 (defmulti outline-path
   "The closed outline a shape is hit-tested by, when it isn't its path.
-  Original: the render-shape methods' :outline-path.
-  TODO(port): the bracket's (a paper.js union of its band and its text)."
+  Original: the render-shape methods' :outline-path."
   (fn [object] (get-in object [:data :shape-type])))
 (defmethod outline-path :default [_] nil)
 
 (defmethod outline-path :cylinder [object]
   ;; The whole body: the top cap's back half and the bottom cap's front half.
-  (let [{:keys [x y width height]} (get-in object [:data :rect])
+  (let [{:keys [x y width height]} (get-in (unturned-object object) [:data :rect])
         rx (/ width 2)
         ry (cylinder-ry {:width width :height height})
         cx (+ x rx)
         top [cx (+ y ry)]
         bottom [cx (- (+ y height) ry)]]
-    (paper/path [(ellipse-point :left top rx ry)
-                 (ellipse-point :top top rx ry)
-                 (ellipse-point :right top rx ry)
-                 (ellipse-point :right bottom rx ry)
-                 (ellipse-point :bottom bottom rx ry)
-                 (ellipse-point :left bottom rx ry)
-                 [x (+ y ry)]]
-                true)))
+    (turn-path object
+               (paper/path [(ellipse-point :left top rx ry)
+                            (ellipse-point :top top rx ry)
+                            (ellipse-point :right top rx ry)
+                            (ellipse-point :right bottom rx ry)
+                            (ellipse-point :bottom bottom rx ry)
+                            (ellipse-point :left bottom rx ry)
+                            [x (+ y ry)]]
+                           true)
+               (angle-of object))))
 
 (def ^:private shape-font-size 18)
 (def ^:private shape-padding 8)
+
+(defn- brace-outline
+  "The bracket's hit area: its band along the side it opens to, joined to the
+  text rect stretched to it. Original: jUe's :outline-path (a paper.js union
+  of the two, which also rounds the band's outer corners; this joins them
+  with straight corners)."
+  [object base]
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
+        ;; The text rect rounded outwards to whole units (Sq).
+        {tx :x ty :y tw :width th :height} (let [{:keys [x y width height]} (get-in object [:data :text-rect])]
+                                             {:x (js/Math.floor x) :y (js/Math.floor y)
+                                              :width (js/Math.ceil width) :height (js/Math.ceil height)})
+        b2 (* 2 (brace-size (get-in object [:data :rect])))
+        tr (+ tx tw) tb (+ ty th)
+        r (+ x width) bt (+ y height)]
+    (paper/path
+     (case (brace-side object base)
+       :right (let [bx (- r b2)] [[bx y] [r y] [r bt] [bx bt] [bx tb] [tx tb] [tx ty] [bx ty]])
+       :left (let [bx (+ x b2)] [[x y] [bx y] [bx ty] [tr ty] [tr tb] [bx tb] [bx bt] [x bt]])
+       :top (let [by (+ y b2)] [[x y] [r y] [r by] [tr by] [tr tb] [tx tb] [tx by] [x by]])
+       :bottom (let [by (- bt b2)] [[tx ty] [tr ty] [tr by] [r by] [r bt] [x bt] [x by] [tx by]]))
+     true)))
+
+(defmethod outline-path :left-brace [object] (brace-outline object 0))
+(defmethod outline-path :right-brace [object] (brace-outline object 180))
 
 (defmulti shape-text-box
   "The x and width text gets inside a shape."
@@ -838,7 +899,7 @@
                 ctx))
 
 (defn- render-shape [object {:keys [theme]}]
-  ;; TODO(port): the hit-test outline paths (:outline-path) of most types.
+  ;; Only braces and cylinders have an :outline-path; the rest are hit by their path.
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :white)
         [fill-tok fill] (color-of theme :fill-outline color)
@@ -872,6 +933,7 @@
                     (- text-cx (/ (js/Math.ceil widest) 2)))]
     (-> object
         (cond-> brace? (assoc-in [:data :center] {:x cx :y (+ y (/ height 2))}))
+        (assoc-in [:data :text-rect] (assoc box :y top :height text-h))
         (as-> o (if-let [outline (outline-path o)]
                   (assoc-in o [:data :outline-path] outline)
                   (update o :data dissoc :outline-path)))
@@ -892,7 +954,7 @@
                      [:path {:d d :data-fill fill-tok :fill fill}]
                      [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
                              :data-stroke stroke-tok :stroke stroke}]
-                     (text-gfx laid-out top shape-font-size (line-x cx) text-col)])))))
+                     (text-gfx laid-out top shape-font-size (line-x text-cx) text-col)])))))
 
 ;; ---------------------------------------------------------------------------
 ;; Dividers (lines)

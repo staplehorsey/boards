@@ -13,6 +13,9 @@
             [board.image.state :as image]
             [board.link.state]
             [board.mindmap.state]
+            [board.plan.stack.state]
+            [board.plan.task.state]
+            [board.voting.state]
             [board.simple-note.state]
             [board.template.state]
             [board.text.object.state]
@@ -133,7 +136,22 @@
                         :add-menu {:weight -500}
                         :on-click #(image/pick-image! (main-viewport-key))}))
 
-;; TODO(port): the timer, voting, table, sequence diagram, card, card stack
+;; The cards mode's tools are items of the menu too, without their shortcuts.
+(defmethod toolbar/toolbar-item :task [k]
+  (toolbar/tool-item k {:title "Card" :shortcut nil :add-menu {:weight 310}
+                        :on-click (dispatcher :board.plan.task.state/select-task-tool)}))
+
+(defmethod toolbar/toolbar-item :stack [k]
+  (toolbar/tool-item k {:title "Card stack" :shortcut nil :add-menu {:weight 320}
+                        :on-click (dispatcher :board.plan.stack.state/select-stack-tool)}))
+
+;; Voting opens the panel that starts a session (the session itself needs the
+;; server, see board.voting.state).
+(defmethod toolbar/toolbar-item :voting [k]
+  (toolbar/tool-item k {:title "Voting" :icon :thumbs-up-20 :add-menu {:weight -300}
+                        :on-click #(flow/dispatch :board.voting.state/open-start-panel)}))
+
+;; TODO(port): the timer, table, sequence diagram
 ;; and notes mode items, and the wireframe components (:element, with each
 ;; component as a child); their tools aren't ported.
 

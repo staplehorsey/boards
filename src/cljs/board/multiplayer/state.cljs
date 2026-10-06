@@ -94,7 +94,7 @@
 (defn- update-local [db file-id f & args]
   (if file-id (apply update-in db [::local file-id] f args) db))
 
-(flow/reg-sub ::local-presence (fn [local _ file-id] (get local file-id)) [::local])
+(flow/reg-sub ::local-presence (fn [local file-id] (get local file-id)) [::local])
 (flow/reg-sub ::local ::local)
 
 (defn notify-pointer-pos

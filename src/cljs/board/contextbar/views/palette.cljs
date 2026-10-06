@@ -9,11 +9,15 @@
             [clojure.set :as set]
             [board.connector.state]
             [board.contextbar.state]
+            [board.link.object :as link]
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.color :as color]
             [app.context-menu.views :as context-menu]
             [board.ai.state]
+            [board.comment.state]
+            [board.plan.stack.state]
+            [board.plan.task.state]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.flowchart.tools.state]
             [board.mindmap.state]
@@ -377,7 +381,7 @@
       text-color)))
 
 (defn- color-picker*
-  [ids vk {:keys [on-change colors fill-fn value-fn text-color?]}
+  [ids vk {:keys [on-change colors fill-fn value-fn text-color? tooltip set-fn]}
    {:keys [open? touched]}]
   (let [file-id (:file-id vk)
         theme (theme.model/resolve-theme (<sub :theme.state/theme file-id))
@@ -393,7 +397,7 @@
         snapshot (react/use-ref nil)
         style-key (if text-color? :text-color :color)]
     [:div {:class "us-4bff2973"}
-     [button {:aria-label :color :tooltip (when-not @open? (if text-color? "Text color" "Color")) :raw-contents? true :width 30 :with-subopts? true
+     [button {:aria-label :color :tooltip (when-not @open? (or tooltip (if text-color? "Text color" "Color"))) :raw-contents? true :width 30 :with-subopts? true
               :on-click #(c/show-popup! % open? color-popup-id :also-inside [color/context-menu-layer-id])}
       [:svg {:class "us-e2682575" :width 18 :height 18 :view-box "0 0 18 18"}
        [:circle {:cx 9 :cy 9 :r 8 :fill (fill-fn theme active) :stroke-width 1
@@ -406,7 +410,9 @@
                                         (filter #(color/disabled-color? object text-color? %) colors))
                      :on-close #(reset! open? false)
                      :on-change (fn [color]
-                                  (update-objects! ids :undo/set-color set-color color text-color?)
+                                  (if set-fn
+                                    (update-objects! ids :undo/set-color set-fn color)
+                                    (update-objects! ids :undo/set-color set-color color text-color?))
                                   (when on-change (on-change color)))
                      ;; The objects' colors before editing, restored when it is cancelled.
                      :on-edit-start (fn []
@@ -466,15 +472,15 @@
   [button {:on-click #(on-change (not show-author?)) :icon :author-20 :active? show-author?
            :tooltip (if show-author? "Hide author" "Show author")}])
 
-;; TODO(port): commenting on an object (eN / J5, :board.comment.*) and the
-;; object's existing comment threads.
+;; TODO(port): the comment tool (J5) and several threads on one object.
 (defn- comment-buttons
   "Original: nbn."
-  [_id _vk]
+  [id vk]
   [:div {:class "us-095ad1d2 us-70486abe"}
    [wide-divider]
    [button {:icon :comment-outline-20 :aria-label :comment :tooltip "Add comment"
-            :shortcut [c/mod-key c/alt-key "M"]}]])
+            :shortcut [c/mod-key c/alt-key "M"]
+            :on-click #(flow/dispatch :board.comment.state/start-comment vk id)}]])
 
 (defn- overflow-menu
   "The More button, opening the board's context menu. Original: aJg."
@@ -1104,6 +1110,152 @@
      [divider]
      [color-picker ids vk {}]
      [more-buttons ids vk]]))
+
+;; Edit link: a field with the link's address above the bar; Enter saves it,
+;; Escape or a click elsewhere closes it. Original: B0g (with qNg).
+;; TODO(port): the Remove link button for a link to an item (nNg).
+(defn- link-edit*
+  [ids vk]
+  (r/with-let [open? (r/atom false)
+               value (atom "")
+               initial (r/atom "")
+               focused (atom nil)
+               root (atom nil)
+               close! (fn [] (reset! open? false))
+               listener (fn [^js e]
+                          (when (and @open? @root (not (.contains @root (.-target e)))) (close!)))
+               _ (js/document.addEventListener "mousedown" listener true)]
+    (let [object (first (<sub ::objects ids vk))
+          url (get-in object [:data :url])
+          below? (< (:y (c/bar-pos)) 125)
+          save! (fn []
+                  (let [v (str/trim @value)]
+                    (when (and (not (str/blank? v)) (not= v url))
+                      (update-objects! ids nil (fn [o] (assoc-in o [:data :url] (link/normalize-url v)))))
+                    (close!)))]
+      [:div {:class "us-4bff2973" :ref #(reset! root %)}
+       [button {:icon :link-20 :tooltip (when-not @open? "Edit link") :active? true :with-subopts? true
+                :on-click (fn [^js e]
+                            (.stopPropagation e)
+                            (if @open? (close!) (do (reset! value (or url "")) (reset! initial (or url "")) (reset! focused nil) (reset! open? true))))}]
+       (when @open?
+         [c/popover {:arrow-pos (if below? :top :bottom)
+                     :class (str (if below? "us-bc7feefa" "us-edfd5303") " us-63afd5f5 us-63a23450 us-ee7f8558 us-e8150d53")}
+          [:div {:class "us-be5e3e02 us-095ad1d2"}
+           [:input {:class "us-ce76ce58 us-28dbf9bd us-59fa7508 us-2bec59a7 us-4286499f us-af8a5e27 us-ea8d8d88 us-5fdb58e1 us-0c22c8ff us-75801d75 us-bf33847e us-0874e10e us-3965c3a6"
+                    :placeholder "Enter link URL…" :spell-check false :default-value @initial
+                    :ref (fn [el] (when (and el (not= el @focused))
+                                    (reset! focused el)
+                                    (js/setTimeout #(do (.focus el) (.select el)))))
+                    :on-change #(reset! value (.. % -target -value))
+                    :on-key-down (fn [^js e]
+                                   (.stopPropagation e)
+                                   (case (.-key e)
+                                     "Enter" (do (.preventDefault e) (save!))
+                                     "Escape" (close!)
+                                     nil))}]
+           [:div {:class "us-29a0b051 us-2c0f3c06 us-21b2f230 us-9f326c17 us-089367ae"
+                  :on-click (fn [] (reset! value "") (some-> @root (.querySelector "input") (set! -value "")))}
+            [icon {:icon :search-clear-20 :color "var(--us-fg-base-elevated-88b39708)"
+                   :bg-shapes [:circle {:cx "50%" :cy "50%" :r 9
+                                        :style {:fill "var(--us-bg-menu-item-elevated-hover-33b16fac)"}}]}]]]])])
+    (finally (js/document.removeEventListener "mousedown" listener true))))
+
+(defn- link-edit [ids vk] [:f> link-edit* ids vk])
+
+;; A link's bar. Original: f7 :link (main.js:491236-491262).
+;; TODO(port): the link's text title (Add text), and taking a snapshot of the
+;; page; snapshots need the server.
+(defmethod options* :link [_ ids vk]
+  [frame {:ids ids :viewport-key vk}
+   [filter-selection ids vk]
+   [button {:icon :obj-text-20 :tooltip "Add text"}]
+   [divider]
+   [color-picker ids vk {:colors board.simple-note.state/colors
+                         :value-fn #(get-in % [:data :style :color] :default)}]
+   [wide-divider]
+   [:div {:class "us-4bff2973"} [button {:icon :snapshot-20 :tooltip "Take snapshot" :with-subopts? true}]]
+   [wide-divider]
+   [link-edit ids vk]
+   [more-buttons ids vk]])
+
+;; A card's bar. Original: f7 :task (main.js:498958).
+;; TODO(port): the bell and the assignee menu on the bar (the task page has
+;; them), and the tags editor (the original disables tags here too, for
+;; local boards).
+(def ^:private card-sizes
+  [{:size :xs :icon :text-xs-20 :tooltip "Smallest"} {:size :s :icon :text-small-20 :tooltip "Small"}
+   {:size :m :icon :text-medium-20 :tooltip "Medium"} {:size :l0 :icon :text-large-20 :tooltip "Large"}])
+
+(defn- card-size-controls [ids vk]
+  (let [current (selection-value ids vk #(get-in % [:data :size] :m))]
+    (into [group]
+          (for [{:keys [size icon tooltip]} card-sizes]
+            ^{:key size}
+            [button {:icon icon :tooltip tooltip :active? (= size current)
+                     :first? (= size :xs) :last? (= size :l0)
+                     :on-click #(flow/dispatch :board.text.state/set-text-size ids size)}]))))
+
+(defmethod options* :task [_ ids vk]
+  [frame {:ids ids :viewport-key vk}
+   [filter-selection ids vk]
+   (when (= 1 (count ids))
+     [:<>
+      [button {:icon :expand-20 :tooltip "Expand card" :shortcut [c/mod-key "Enter"]
+               :on-click #(some->> (selection-value ids vk (fn [o] (get-in o [:data :task-ref :item-id])))
+                                   (flow/dispatch :board.plan.task.state/open-page))}]
+      [wide-divider]])
+   ;; A card in a stack has the stack's size.
+   (when-not (some #(= :stack (get-in % [:data :group-type])) (<sub ::objects ids vk))
+     [:<> [card-size-controls ids vk] [divider]])
+   [color-picker ids vk {:colors board.simple-note.state/colors}]
+   [wide-divider]
+   [button {:icon :bell-20 :tooltip "Stop receiving notifications for comments" :active? true}]
+   [wide-divider]
+   [:div {:class "us-4bff2973"}
+    [group [button {:icon :avatar-outline-20 :with-subopts? true}]]]
+   [wide-divider]
+   [:div {:class "us-4bff2973"}
+    [button {:icon :tag-20 :with-subopts? true :disabled? true :force-tooltip? true
+             :tooltip "Unable to edit tags in tasks without editor access"}]]
+   [wide-divider]
+   [duplicate-button vk]
+   [wide-divider]
+   [overflow-menu vk]])
+
+;; Sorts the cards of the stack. Original: umh.
+(def ^:private sort-choices
+  [[:newest "Newest"] [:oldest "Oldest"] [:latest-comment "Latest comment"] [:most-comments "Most comments"]
+   [:most-votes "Most votes"]])
+
+(defn- sort-button [ids vk]
+  (r/with-let [open? (r/atom false)]
+    [:div {:class "us-4bff2973" :style {:position "relative"}}
+     [button {:icon :sort-descending-20 :tooltip (when-not @open? "Sort by") :on-click #(c/toggle-on-click % open?)}]
+     [c/menu {:visible? @open?}
+      (for [[k title] sort-choices]
+        ^{:key k}
+        [c/menu-item {:title title :on-click (fn []
+                                              (reset! open? false)
+                                              (doseq [id ids] (flow/dispatch :board.plan.stack.state/sort-cards vk id k)))}])]]))
+
+;; A stack's bar. Original: f7 :stack.
+;; TODO(port): showing the cards in the sidebar, and where the original
+;; keeps the default card color (here [:data :card-color]).
+(defmethod options* :stack [_ ids vk]
+  [frame {:ids ids :viewport-key vk}
+   [filter-selection ids vk]
+   [text-button ids vk]
+   [wide-divider]
+   [text-size ids vk {}]
+   [divider]
+   [color-picker ids vk {:colors (remove #{:white} board.simple-note.state/colors)
+                         :tooltip "Default card color"
+                         :value-fn #(get-in % [:data :card-color] :blue)
+                         :set-fn (fn [o color] (assoc-in o [:data :card-color] color))}]
+   [divider]
+   [sort-button ids vk]
+   [more-buttons ids vk]])
 
 (defmethod options* :connector [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]

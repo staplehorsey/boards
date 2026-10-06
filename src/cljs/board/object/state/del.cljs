@@ -42,8 +42,9 @@
 
 (defn delete-object
   "Original: VM.
-  TODO(port): group membership (f_c), the children index and frames'
-  children."
+  The children are found by scanning the board, not from the children index
+  (aEc), which the original keeps as a cache.
+  TODO(port): group membership (f_c)."
   [db {:keys [parent-id item-id]} & {:keys [exclude-ids cascade-delete-children?]}]
   (let [object (get-in db [:items parent-id :woc :items item-id])]
     (if (or (nil? object) (:deleted object))

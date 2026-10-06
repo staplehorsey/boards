@@ -1,6 +1,7 @@
 (ns board.connector.state
   "The connector tool. Original: COg and the :connector pri-tool (main.js:455964-456000)."
-  (:require [board.connector.model :as model]
+  (:require [board.connector.state.label]
+            [board.connector.model :as model]
             [board.connector.state.add :as add]
             [board.object.model.default-style :as style-model]
             [board.object.state.del :as del]
@@ -73,7 +74,7 @@
                           (assoc-in [:data :points] (vec (butlast points))))
                   (update-in o [:data :points]
                              (fn [ps] (into (subvec (vec ps) 0 segment) (subvec (vec ps) (inc segment))))))
-                    (model/reroute #(items/get-item db %) (flow/sub db :theme.state/theme (:parent-id o))))))))
+                    (model/reroute #(items/get-item db %) (flow/sub db :theme.state/theme (:parent-id o)) (model/items-siblings (get-in db [:items (:parent-id o) :woc :items]))))))))
 
 (flow/reg-event ::remove-connector-segment remove-connector-segment)
 
@@ -99,7 +100,7 @@
                          :else {:rel share})]
         (-> (assoc db ::moving-text? true)
             (upd/update-object (-> (assoc-in o [:data :text-anchor] anchor)
-                                   (model/reroute #(items/get-item db %) (flow/sub db :theme.state/theme (:parent-id o))))))))))
+                                   (model/reroute #(items/get-item db %) (flow/sub db :theme.state/theme (:parent-id o)) (model/items-siblings (get-in db [:items (:parent-id o) :woc :items]))))))))))
 
 (flow/reg-event ::move-text-update move-text-update)
 
