@@ -1016,22 +1016,25 @@
    :icon-grid-horiz-padding 6})
 
 (defn- icon-tool-picker
-  "Original: Pki.
-  TODO(port): picking an icon (:board.icon.state/select-icon): the grid is empty without the icon index (see icon.views), so there is nothing to pick."
-  [{:keys [appearance instance-id]}]
+  "Original: Pki (and RDf for the board's). Picking an icon makes it the object the tool places;
+  with touch the placeholder isn't shown until it is dragged."
+  [{:keys [appearance instance-id select-event]}]
   [:<>
    [unselect-tool-row {}]
    [icon-views/picker {:instance-id instance-id
                        :appearance (merge icon-picker-appearance appearance)
+                       :on-select (fn [icon-name & {:keys [touch?]}]
+                                    (flow/dispatch select-event icon-name (not touch?)))
                        :on-cancel #(flow/dispatch :board.tool.state/unselect-tool %)}]])
 
 ;; Original: the [:tool :icon] toolbar-content* (main.js:507030).
 (defmethod toolbar-content* [:tool :icon] [_ _ _]
-  [icon-tool-picker {:show-deco? true :instance-id :icon-picker/board-toolbar}])
+  [icon-tool-picker {:instance-id :icon-picker/board-toolbar :select-event :board.icon.state/select-icon}])
 
 ;; Original: the [:tool :w-icon] toolbar-content* (main.js:507106).
 (defmethod toolbar-content* [:tool :w-icon] [_ _ _]
-  [icon-tool-picker {:instance-id :icon-picker/wireframe-toolbar :appearance {:icon-deco? false}}])
+  [icon-tool-picker {:instance-id :icon-picker/wireframe-toolbar :appearance {:icon-deco? false}
+                     :select-event :board.wireframe.icon.state/select-icon}])
 
 ;; Original: the [:tool :frame] toolbar-content* (main.js:506974). (The
 ;; section tool, a frame tool too, comes with its frame chosen.)
