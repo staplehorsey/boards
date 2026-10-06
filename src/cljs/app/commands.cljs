@@ -6,7 +6,8 @@
   exist only with a server (`server-commands`): the local library has one workspace and no
   account, and the reference build shows none there. Preferences and Account settings open
   pages the local reference doesn't show, and the debug commands need the debug feature.
-  TODO(port): new docs (lane A) and the spelling settings (hEe)."
+  The new-item commands include Create new doc; the spelling commands (hEe) are
+  Check spelling, Spelling settings and a language each."
   (:require [app.api :as api]
             [app.pane.layout.state]
             [app.server :as server]
@@ -16,6 +17,9 @@
             [command.registry :as registry]
             [items.new.modal.state]
             [items.new.state.actions]
+            [editor.spelling.packs :as packs]
+            [editor.spelling.settings]
+            [editor.spelling.state :as spelling]
             [items.state :as items]
             [items.url]
             [red.router]
@@ -57,6 +61,8 @@
         parent-id (if container? (:item-id item) (:private-section-id (<sub :workspace.state.get/active-workspace)))]
     [{:id :new-board :title "Create new board" :icon :file-outline-board-20 :shortcut "alt-defmod-n"
       :category :workspace :on-invoke-event [:items.new.state.actions/new-board {:parent-id parent-id}]}
+     {:id :new-doc :title "Create new doc" :icon :file-doc-outline-2-20 :category :workspace
+      :on-invoke-event [:items.new.state.actions/new-doc {:parent-id parent-id}]}
      {:id :new-folder :title "Create new folder" :icon :folder-outline-20 :category :workspace
       :on-invoke-event [:items.new.state.actions/new-folder {:parent-id parent-id}]}
      {:id :new-tabbed-folder :title "Create new tabbed folder" :icon :folder-outline-tabbed-20 :category :workspace
@@ -64,6 +70,21 @@
      ;; Opens the template browser (lane G's dialog) like the modal's "From template…".
      {:id :new-from-template :title "Create new from template…" :icon :template-20 :category :workspace
       :on-invoke-event [:items.new.modal.state/go-to-template-screen {:parent-id parent-id}]}]))
+
+(defn- spelling-commands
+  "Check spelling, Spelling settings and a command to check in each language.
+  Original: hEe (XDe for the languages)."
+  []
+  (let [on? (<sub :editor.spelling.state/check-spelling?)
+        current (spelling/current-language)]
+    (into [{:id :check-spelling :title "Check spelling" :icon (when on? :check-2-20) :category :spelling
+            :on-invoke-event [:editor.spelling.state/set-check-spelling (not on?)]}
+           {:id :spelling-settings :title "Spelling settings" :icon :obj-sliders-vert-20 :category :spelling
+            :on-invoke-event [:editor.spelling.settings/open]}]
+          (when on?
+            (for [[code {:keys [name]}] (sort-by (comp :name val) packs/packs)]
+              {:id (keyword (str "spelling-language-" code)) :title name :icon (when (= code current) :check-2-20)
+               :category :spelling-language :on-invoke-event [:editor.spelling.state/set-language code]})))))
 
 (flow/reg-event ::go-to-item
                 ;; Opens an item (go up, Private, Trash). Original: the route events of Z7d, d8d and Keb.
@@ -122,7 +143,7 @@
 (defn- commands* []
   (let [current (<sub :color-mode.state/color-mode)
         options (<sub :color-mode.state/color-mode-options)]
-    [registry/commands (vec (concat help-commands (color-mode-commands current options) (navigation-commands) (new-item-commands)
+    [registry/commands (vec (concat help-commands (color-mode-commands current options) (navigation-commands) (new-item-commands) (spelling-commands)
                                   (when (<sub :app.api/server-mode?) (server-commands))))]))
 
 (defn app-commands [] [commands*])

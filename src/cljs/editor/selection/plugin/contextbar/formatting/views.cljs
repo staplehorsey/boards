@@ -15,6 +15,7 @@
             [items.state]
             [editor.core.state.focus]
             [editor.blockument.comment.state]
+            [editor.spelling.settings]
             [editor.core.state.indent]
             [editor.quote.state]
             [editor.core.views.input :as input]
@@ -22,7 +23,6 @@
             [editor.selection.plugin.contextbar.formatting.state :as state]
             [editor.slash.state :as slash]
             [editor.slash.views :as slash-views]
-            [editor.spelling.hover-menu.views :as spelling-menu]
             [common.clipboard.state]
             [reagent.core :as r]
             [uni.core :refer [cx]]
@@ -232,9 +232,8 @@
              [:div {:style {:height 1 :margin "6px 10px" :background "rgba(255,255,255,0.12)"}}]
              [c/menu-item {:icon :obj-sliders-vert-20 :title "Spelling settings"
                            :on-click (fn [^js e]
-                                       (let [el (.-currentTarget e)]
-                                         (flow/dispatch :editor.contextbar.state/close-current-menu)
-                                         (spelling-menu/show-languages! el)))}]]])]
+                                       (flow/dispatch :editor.contextbar.state/close-current-menu)
+                                       (flow/dispatch :editor.spelling.settings/open))}]]])]
         [wide-divider]
         [button {:icon :close-20 :tooltip "Deselect"
                  :on-click (fn []

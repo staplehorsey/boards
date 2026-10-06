@@ -35,9 +35,19 @@
   language-setting
   (atom (stored "boards.spelling.language")))
 
+(defonce ^{:doc "Whether blocks are spellchecked at all (the Check spelling setting, on by default).
+  Original: the check-spelling setting (tSd)."}
+  check-spelling-setting
+  (atom (not= "false" (stored "boards.spelling.enabled"))))
+
 (defonce ^{:doc "The words the user added to the dictionary. Original: user-dictionary (U5j)."}
   user-words
   (atom (try (set (js->clj (js/JSON.parse (or (stored "boards.spelling.words") "[]")))) (catch :default _ #{}))))
+
+(defn check-spelling?
+  "Whether blocks are spellchecked."
+  []
+  @check-spelling-setting)
 
 (defn current-language
   "The language blocks are checked in: the one chosen in the settings, else
@@ -146,11 +156,13 @@
   those in links, e-mail addresses and code, numbers, and words in capitals.
   Original: L5c."
   [dict block text]
+  ;; A code block is not checked (spellcheck-tag? is false for it).
   (let [excluded (concat (map (juxt first second) (matches email-source "i" text))
                          (map (juxt first second) (matches url-source "" text))
                          (code-ranges block))]
     (vec (for [[start end word] (matches word-source "u" text)
-               :when (and (> (count word) 1)
+               :when (and (not= :code-block (:tag block))
+                          (> (count word) 1)
                           (not (re-find #"\d" word))
                           (not (re-matches #"[A-Z]+(?:'?s)?" word))
                           (not (hunspell/spell? dict word))
@@ -172,27 +184,30 @@
         content (get-in object [:data :content])]
     (if-not (map? content)
       (update db ::root dissoc editor-id)
-      (if-let [dict (dictionary)]
+      (if-not (check-spelling?)
+        (assoc-in db [::root editor-id] {:blocks {}})
+        (if-let [dict (dictionary)]
         (let [{:keys [all-dirty? blocks todo]} (get-in db [::root editor-id])
               started (js/performance.now)
               pending (if all-dirty?
                         (set (keys content))
                         (into (or todo #{})
                               (for [[id block] content
-                                    :when (not= (layout/block-text block) (:text (get blocks id)))]
+                                    :when (or (not= (layout/block-text block) (:text (get blocks id)))
+                                              (not= (:tag block) (:tag (get blocks id))))]
                                 id)))]
           (loop [ids (filter pending (keys content))
                  blocks (select-keys blocks (keys content))]
             (if-let [[id & more] (seq ids)]
               (let [block (get content id)
                     text (layout/block-text block)
-                    blocks (assoc blocks id {:text text :mistakes (block-mistakes dict block text)})]
+                    blocks (assoc blocks id {:text text :tag (:tag block) :mistakes (block-mistakes dict block text)})]
                 (if (and (seq more) (> (- (js/performance.now) started) slice-ms))
                   (-> (assoc-in db [::root editor-id] {:blocks blocks :todo (set more)})
                       (flow/dispatch-next ::spellcheck-dirty-blocks editor-id))
                   (recur more blocks)))
               (assoc-in db [::root editor-id] {:blocks blocks}))))
-        (assoc-in db [::root editor-id :all-dirty?] true)))))
+        (assoc-in db [::root editor-id :all-dirty?] true))))))
 
 (flow/reg-event ::spellcheck-dirty-blocks spellcheck-dirty-blocks)
 
@@ -245,3 +260,16 @@
   (recheck-all db))
 
 (flow/reg-event ::set-language set-language)
+
+(flow/reg-sub ::check-spelling?
+              ;; Whether blocks are spellchecked (the setting; it is in the db once changed).
+              (fn [db _] (get db ::check-spelling? (check-spelling?))))
+
+(defn set-check-spelling
+  "Spellchecks blocks, or stops. Original: A_d (the check-spelling setting)."
+  [db on?]
+  (reset! check-spelling-setting (boolean on?))
+  (store! "boards.spelling.enabled" (str (boolean on?)))
+  (recheck-all (assoc db ::check-spelling? (boolean on?))))
+
+(flow/reg-event ::set-check-spelling set-check-spelling)

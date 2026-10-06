@@ -16,6 +16,7 @@
             [board.object.state]
             [board.present.primary.views]
             [board.template.views]
+            [editor.spelling.settings.views]
             [board.viewport.state]
             [board.views.board]
             [page.views]
