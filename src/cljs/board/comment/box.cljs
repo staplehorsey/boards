@@ -50,7 +50,7 @@
              [:svg {:x (+ cx* (k 10.25)) :y (+ cy* (k 10.25)) :width (k 9) :height (k 9) :overflow "visible"}
               [icon/icon {:icon (if (= status :pen) :pen-outline-12 :check-12) :width (k 9) :height (k 9) :color "#FFFFFF"}]]])]]))))
 
-(defn- avatar [user-id]
+(defn avatar [user-id]
   [:span {:class "us-697757cf us-2f32db7d us-9bf275d2 us-cdd54229 us-cd29fd7d"}
    [:span {:class "us-4bff2973 us-095ad1d2 us-53606eab us-18c54492 us-4a6deca1 us-d2af444c us-a3eef560"}
     [:span {:class "avatar-color-circle us-29a0b051 us-697757cf us-2c0f3c06 us-a7b331c0 us-4f9e728c us-4275dd15 us-638377f9 us-14d2eb58"
@@ -68,7 +68,7 @@
 (def ^:private text-style
   {:font-family "Dinsical, system-ui, sans-serif" :font-size 16 :line-height "22px" :color "oklch(1 0 248)"})
 
-(defn- composer
+(defn composer
   "A box for a comment: a text area with Comment and Cancel. Original: the
   comment editor (data-wc comment-editor)."
   [{:keys [user-id placeholder initial-text on-send on-cancel]}]
@@ -95,7 +95,7 @@
         [:button {:class "us-c12b5c7e us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558"
                   :type "button" :on-click on-cancel} "Cancel"]]]]]))
 
-(defn- comment-row
+(defn comment-row
   "One comment of a thread. Original: the comment container (data-crid)."
   [vk c root? resolved? editing?]
   (r/with-let [menu-open? (r/atom false)]

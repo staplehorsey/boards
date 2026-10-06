@@ -10,6 +10,7 @@
             [board.connector.state.add]
             [board.keyboard]
             [board.link.views]
+            [board.plan.task.views]
             [board.movable.views.add]
             [board.object.state.bounds]
             [board.object.state]

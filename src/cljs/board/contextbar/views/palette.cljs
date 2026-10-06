@@ -16,6 +16,8 @@
             [app.context-menu.views :as context-menu]
             [board.ai.state]
             [board.comment.state]
+            [board.plan.stack.state]
+            [board.plan.task.state]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.flowchart.tools.state]
             [board.mindmap.state]
@@ -1178,9 +1180,9 @@
    [more-buttons ids vk]])
 
 ;; A card's bar. Original: f7 :task (main.js:498958).
-;; TODO(port): Expand card opens the task page, the bell follows or
-;; unfollows the card's comments, the assignee menu and the tags editor
-;; (the original disables tags here too, for local boards).
+;; TODO(port): the bell and the assignee menu on the bar (the task page has
+;; them), and the tags editor (the original disables tags here too, for
+;; local boards).
 (def ^:private card-sizes
   [{:size :xs :icon :text-xs-20 :tooltip "Smallest"} {:size :s :icon :text-small-20 :tooltip "Small"}
    {:size :m :icon :text-medium-20 :tooltip "Medium"} {:size :l0 :icon :text-large-20 :tooltip "Large"}])
@@ -1199,7 +1201,9 @@
    [filter-selection ids vk]
    (when (= 1 (count ids))
      [:<>
-      [button {:icon :expand-20 :tooltip "Expand card" :shortcut [c/mod-key "Enter"]}]
+      [button {:icon :expand-20 :tooltip "Expand card" :shortcut [c/mod-key "Enter"]
+               :on-click #(some->> (selection-value ids vk (fn [o] (get-in o [:data :task-ref :item-id])))
+                                   (flow/dispatch :board.plan.task.state/open-page))}]
       [wide-divider]])
    ;; A card in a stack has the stack's size.
    (when-not (some #(= :stack (get-in % [:data :group-type])) (<sub ::objects ids vk))
@@ -1219,11 +1223,25 @@
    [wide-divider]
    [overflow-menu vk]])
 
+;; Sorts the cards of the stack. Original: umh.
+(def ^:private sort-choices
+  [[:newest "Newest"] [:oldest "Oldest"] [:latest-comment "Latest comment"] [:most-comments "Most comments"]
+   [:most-votes "Most votes"]])
+
+(defn- sort-button [ids vk]
+  (r/with-let [open? (r/atom false)]
+    [:div {:class "us-4bff2973" :style {:position "relative"}}
+     [button {:icon :sort-descending-20 :tooltip (when-not @open? "Sort by") :on-click #(c/toggle-on-click % open?)}]
+     [c/menu {:visible? @open?}
+      (for [[k title] sort-choices]
+        ^{:key k}
+        [c/menu-item {:title title :on-click (fn []
+                                              (reset! open? false)
+                                              (doseq [id ids] (flow/dispatch :board.plan.stack.state/sort-cards vk id k)))}])]]))
+
 ;; A stack's bar. Original: f7 :stack.
-;; TODO(port): the sort menu (Newest, Oldest, Latest comment, Most comments,
-;; Most votes), showing the cards in the sidebar, and where the original
-;; keeps the default card color (here [:data :card-color]); the comment
-;; button once comments are ported.
+;; TODO(port): showing the cards in the sidebar, and where the original
+;; keeps the default card color (here [:data :card-color]).
 (defmethod options* :stack [_ ids vk]
   [frame {:ids ids :viewport-key vk}
    [filter-selection ids vk]
@@ -1235,6 +1253,8 @@
                          :tooltip "Default card color"
                          :value-fn #(get-in % [:data :card-color] :blue)
                          :set-fn (fn [o color] (assoc-in o [:data :card-color] color))}]
+   [divider]
+   [sort-button ids vk]
    [more-buttons ids vk]])
 
 (defmethod options* :connector [_ ids vk]
