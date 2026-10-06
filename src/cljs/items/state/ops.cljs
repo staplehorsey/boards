@@ -20,7 +20,8 @@
   (if-let [item (flow/sub db ::items/item item-id)]
     (if-let [updated (apply f item args)]
       (-> (items/upsert-item-and-sync db updated)
-          (items.tree/index-item updated))
+          (items.tree/index-item updated)
+          (hooks/apply-hooks ::did-update-item updated item))
       (do (js/console.error "Updated item is nil" (str item-id)) db))
     (do (js/console.error "Item is not found in state" (str item-id)) db)))
 

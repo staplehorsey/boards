@@ -38,6 +38,7 @@
             [file.model :as file]
             [items.model :as model]
             [items.state :as items]
+            [items.state.ops]
             [red.hooks :as hooks]
             [uni.core.str-index :as str-index]
             [theme.model.token :as token]
@@ -318,3 +319,12 @@
   (if-let [id (get-in object [:data :task-ref :item-id])]
     (do (flow/dispatch ::open-page id) (.stopPropagation e) (.preventDefault e))
     ((get-method events/on-double-click :default) vk object e)))
+
+;; A task item changed through items.state.ops/update-item (as the task page
+;; does) shows on its card: its color.
+(hooks/add-hook :items.state.ops/did-update-item ::card-follows-item
+                (fn [db task before]
+                  (let [color (get-in task [:data :card-color])]
+                    (if (and (= :task (:item-type task)) color (not= color (get-in before [:data :card-color])))
+                      (update-card db (:item-id task) #(assoc-in % [:data :style :color] color))
+                      db))))
