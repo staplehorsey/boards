@@ -4,8 +4,10 @@
   else in its nearest group. Original: board.group.state (calc-parent-id fHc,
   qEc, eligible-parent? nEc) and board.object.state.upd/sync-parent (hHc).
   Parents that aren't rects take what lies in their outline (ADc).
-  TODO(port): clip rects (pEc), occluding objects (kEc), and the per-type
-  rules for links, mind maps, notes, tasks and connectors."
+  Clip rects (pEc) are honoured.
+  TODO(port): occluding objects (kEc: only :w-overlay, a wireframe type that
+  hides what lies under it from auto-grouping) and the per-type rules for
+  links, mind maps, notes and tasks."
   (:require [board.frame.model :as frame]
             [board.object.outline :as outline]
             [clojure.set]
