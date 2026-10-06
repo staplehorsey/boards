@@ -110,9 +110,14 @@
   not a paragraph (a quote)."
   [db id]
   (let [blocks (sort-by (comp str :idx val) (get-in db [:editor.core.views.input/drafts id :data :content]))]
-    (if (every? #(= :p (:tag (val %))) blocks)
+    (if (every? #(and (= :p (:tag (val %))) (nil? (:quote-level (val %)))) blocks)
       (input/draft-text db id)
-      (mapv (fn [[_ b]] [(:tag b) (layout/block-text b)]) blocks))))
+      (mapv (fn [[_ {:keys [tag quote-level] :as b}]]
+              (let [text (layout/block-text b)]
+                (cond-> [tag]
+                  quote-level (conj {:quote-level quote-level})
+                  (seq text) (conj text))))
+            blocks))))
 
 (defn composer
   "A box for a comment: a text area with Comment and Cancel. Original: the
@@ -124,7 +129,7 @@
                         (fn [db]
                           (cond-> (assoc-in (input/make-draft db draft-id initial-text) [:editor.core.views.input/drafts draft-id :data :placeholder] placeholder)
                             quote (assoc-in [:editor.core.views.input/drafts draft-id :data :content]
-                                            (assoc {} (random-uuid) {:tag :block-quote :idx "1" :content [quote]}
+                                            (assoc {} (random-uuid) {:tag :p :idx "1" :quote-level 1 :content [quote]}
                                                    (random-uuid) {:tag :p :idx "2" :content []})))))]
     (let [draft (<sub :editor.core.views.input/draft draft-id)
           text (input/draft-text @flow/app-db draft-id)]
@@ -215,13 +220,13 @@
     (str (.-origin js/location) "/" (when (seq words) (str words "-")) "comment-" short)))
 
 (defn- content-block [i [tag & nodes]]
-  (let [text (apply str (filter string? nodes))]
-    ^{:key i}
-    (if (= :block-quote tag)
-      [:blockquote {:style (merge text-style {:margin 0 :padding-left 8 :min-height 22 :white-space "pre-wrap"
+  (let [text (apply str (filter string? nodes))
+        quoted? (or (= :block-quote tag) (some #(and (map? %) (:quote-level %)) nodes))]
+    (if quoted?
+      [:blockquote {:key i :style (merge text-style {:margin 0 :padding-left 8 :min-height 22 :white-space "pre-wrap"
                                               :border-left "3px solid oklch(61% 0.148288 249)"})}
        text]
-      [:p {:style (merge text-style {:margin 0 :min-height 22 :white-space "pre-wrap"})} text])))
+      [:p {:key i :style (merge text-style {:margin 0 :min-height 22 :white-space "pre-wrap"})} text])))
 
 (defn comment-row
   "One comment of a thread. Original: the comment container (data-crid)."
@@ -266,19 +271,18 @@
                      :on-click #(swap! menu-open? not)}
             [icon/icon {:icon :more-20}]]
            (when @menu-open?
-             [:div {:class "us-b714648c us-3a729614 us-ff34a5d8 us-601513f5 us-d5509e48 us-c54f19f1 us-6f043981"
-                    :style {"--shortcut-bg-color" "var(--us-bg-shortcut-elevated-d8f0b109)" "--shortcut-color" "var(--us-fg-base-elevated-88b39708)"
-                            :position "absolute" :right 0 :top 28 :z-index 5}}
-              [menu/menu-item {:icon :link-20 :title (if @copied? "Link copied" "Copy link") :container* :button :container-props {:type :button}
+             [:div {:role "menu" :class "us-b714648c us-3a729614 us-ff34a5d8 us-601513f5 us-d5509e48 us-386e09a7 us-c54f19f1"
+                    :style {"--shortcut-bg-color" "var(--us-bg-shortcut-elevated-d8f0b109)" "--shortcut-color" "var(--us-fg-base-elevated-88b39708)"}}
+              [menu/menu-item {:icon :link-20 :title (if @copied? "Link copied" "Copy link") :container* :button :container-props {:type :button :role "menuitem"}
                                :on-click (fn []
                                            (some-> js/navigator .-clipboard (.writeText (comment-link vk id)))
                                            (reset! copied? true)
                                            (js/setTimeout #(do (reset! copied? false) (reset! menu-open? false)) 800))}]
-              [menu/menu-item {:icon :text-blockquote-20 :title "Quote reply" :container* :button :container-props {:type :button}
+              [menu/menu-item {:icon :text-blockquote-20 :title "Quote reply" :container* :button :container-props {:type :button :role "menuitem"}
                                :on-click (fn [] (reset! menu-open? false) (flow/dispatch ::state/start-quote id))}]
-              [menu/menu-item {:icon :pen-outline-20 :title "Edit" :container* :button :container-props {:type :button}
+              [menu/menu-item {:icon :pen-outline-20 :title "Edit" :container* :button :container-props {:type :button :role "menuitem"}
                                :on-click (fn [] (reset! menu-open? false) (flow/dispatch ::state/start-edit id))}]
-              [menu/menu-item {:icon :delete-outline-20 :title "Delete" :danger? true :container* :button :container-props {:type :button}
+              [menu/menu-item {:icon :delete-outline-20 :title "Delete" :danger? true :container* :button :container-props {:type :button :role "menuitem"}
                                :on-click (fn [] (reset! menu-open? false) (flow/dispatch ::state/delete vk id))}]])]]]
         (if editing?
           [composer {:user-id user-id :initial-text (state/content->text content)

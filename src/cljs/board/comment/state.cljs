@@ -80,7 +80,7 @@
   they are (a reply that quotes has a quote block)."
   [text]
   (if (string? text)
-    (mapv (fn [line] [:p line]) (str/split text #"\n" -1))
+    (mapv (fn [line] (if (seq line) [:p line] [:p])) (str/split text #"\n" -1))
     (vec text)))
 
 (defn content->text
