@@ -5,6 +5,7 @@
   (:require [board.canvas.draw :as draw]
             [board.canvas.facet :as facet]
             [board.mindmap.state.move]
+            [board.multiplayer.moves]
             [board.object.state.moving :as moving]
             [reagent.core :as r]
             [uni.flow :refer [<sub]]))
@@ -19,7 +20,8 @@
     (facet/track! f :movement
                   (fn []
                     @dirty
-                    (let [overlays (<sub ::moving/movement-overlays)
+                    (let [overlays (concat (<sub ::moving/movement-overlays)
+                                           (<sub :board.multiplayer.moves/movement-overlays))
                           ids (set (map (fn [[id _]] (str id "-m")) overlays))]
                       (doseq [id (remove ids @drawn)] (.removeSprite sprite-layer id))
                       (reset! drawn ids)
