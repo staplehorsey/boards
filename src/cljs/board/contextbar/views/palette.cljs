@@ -16,6 +16,7 @@
             [app.context-menu.views :as context-menu]
             [board.ai.state]
             [board.comment.state]
+            [board.plan.stack.panel-state]
             [board.plan.stack.state]
             [board.plan.task.state]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
@@ -1255,6 +1256,10 @@
                          :set-fn (fn [o color] (assoc-in o [:data :card-color] color))}]
    [divider]
    [sort-button ids vk]
+   [wide-divider]
+   (let [open? (= (first ids) (:stack-id (<sub :board.plan.stack.panel-state/panel)))]
+     [button {:icon :stack-sidebar-20 :tooltip (if open? "Hide sidebar" "Show cards in sidebar") :active? open?
+              :on-click #(flow/dispatch :board.plan.stack.panel-state/toggle-panel (first ids))}])
    [more-buttons ids vk]])
 
 (defmethod options* :connector [_ ids vk]
