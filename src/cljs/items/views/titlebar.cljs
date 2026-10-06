@@ -22,6 +22,7 @@
             [items.state.tree]
             [items.trash.state]
             [items.url]
+            [items.icon.views :as icon-views]
             [items.views.meta :as meta]
             [items.views.titlebar.actions-menu :as actions-menu]
             [items.views.titlebar.state :as state]
@@ -297,23 +298,29 @@
   [{:keys [icon-name size padding class style] :or {size 16 padding 2}}]
   [:span {:class (cx (css :display :flex :flex-shrink 0) class)
           :style (merge {:width (+ size padding padding) :height (+ size padding padding) :padding padding} style)}
-   ;; TODO(port): the chosen item icon (hXd) when the item has one.
+   ;; TODO(port): hXd draws the chosen icon from the icon library's index (see icon.state), which is
+   ;; not loaded locally in the original either, so nothing is drawn.
    (when icon-name nil)])
 
 (defn- changeable-icon
   "The item icon; opens the icon picker. Original: VBe."
-  [{:keys [hover-class class style]} glyph]
-  (r/with-let [open? (r/atom false)]
+  [{:keys [hover-class class style item-id]} glyph]
+  (r/with-let [open? (r/atom false)
+               toggle! (fn []
+                         (when-not @open? (icon-views/reset-picker!))
+                         (swap! open? not))]
     [hoverable {}
      [icon-box {:class (cx hover-class class) :style style}
+      ;; The command "Change icon..." (HWm), available while the icon is.
+      [registry/command {:id :change-icon :title "Change icon..." :icon :icons-20 :category :file :on-invoke-fn toggle!}]
       [tooltip {:tooltip (when-not @open? "Change icon") :alignment :bottom :distance 19}
        [:button {:class (css :cursor :pointer)
                  :aria-expanded @open?
                  :aria-haspopup :menu
                  :data-wc "changeable-item-icon"
-                 ;; TODO(port): the icon picker popup (TBe) and its command (HWm).
-                 :on-click (fn [] nil)}
-        glyph]]]]))
+                 :on-click toggle!}
+        glyph]]
+      (when @open? [icon-views/popup {:item-id item-id :on-close #(reset! open? false)}])]]))
 
 (defn item-icon
   "Original: $Be/XBe."
@@ -322,7 +329,7 @@
         glyph [item-icon-glyph (cond-> {:icon-name (get-in item [:data :icon]) :padding 6}
                                  (:size props) (assoc :size (:size props)))]]
     (if enabled?
-      [changeable-icon {:hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})]} glyph]
+      [changeable-icon {:item-id (:item-id item) :hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})]} glyph]
       [icon-box {:class (:class props) :style (:style props)} glyph])))
 
 ;; ---------------------------------------------------------------------------

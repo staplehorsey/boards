@@ -152,7 +152,8 @@
   file-type-menu-content* (Sfn)."
   (fn [{:keys [item]}] (file/file-type item)))
 
-;; TODO(port): the board's color theme actions (nhi, phi, shi).
+;; The board's color theme action (nhi) is theme.editor.views. TODO(port): hiding cursors for
+;; everyone (phi) and exporting tasks (shi) belong to multiplayer cursors and tasks (lane F).
 (defmethod file-type-menu-content* :default [_] nil)
 
 (defmulti item-type-menu-content*
