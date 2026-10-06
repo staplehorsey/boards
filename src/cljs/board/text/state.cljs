@@ -118,3 +118,17 @@
       (undo/reg-checkpoint)))
 
 (flow/reg-event ::set-block-tag set-block-tag)
+
+(defn rerender-code-blocks
+  "Draws the objects with code blocks again, once the highlighter is loaded.
+  Original: highlighter-loaded? (set-highlighter-loaded)."
+  [db]
+  (reduce (fn [db o]
+            (if (and (= :object (:item-type o))
+                     (some #(= :code-block (:tag %)) (vals (get-in o [:data :content]))))
+              (upd/update-object-f db (:item-id o)
+                                   #(render/render-object % (placeholder/render-context db (:parent-id %))))
+              db))
+          db (items/all-items db)))
+
+(flow/reg-event ::rerender-code-blocks rerender-code-blocks)

@@ -72,9 +72,14 @@
 (defn- first-edit
   "What an object gains once it has text."
   [object user-id]
-  (cond-> (update object :data #(merge {:only-block-tag :p :marks #{}} %))
-    (= :simple-note (get-in object [:data :object-type]))
-    (update :data #(merge {:author-id user-id} %))))
+  (let [object-type (get-in object [:data :object-type])]
+    (cond-> object
+      ;; A wireframe component's text, and a table's, carry no block tag or
+      ;; marks of their own (a cell's are in its row).
+      (not (or (str/starts-with? (name (or object-type :none)) "w-") (= :fresh-table object-type)))
+      (update :data #(merge {:only-block-tag :p :marks #{}} %))
+      (#{:simple-note :w-annotation} object-type)
+      (update :data #(merge {:author-id user-id} %)))))
 
 (defn save-object
   "Saves the edited `o` (as the editor sees it), rendered; a doc page is
@@ -158,9 +163,10 @@
     (-> o
         (assoc-in [:data :content id :content] (nodes/build before))
         (assoc-in [:data :content new-id]
-                  (cond-> {:tag (if (#{:title :h1 :h2 :h3} (:tag block)) :p (:tag block :p)) :idx (str-index/key-between (:idx block) next-idx)
+                  (cond-> {:tag (if (#{:title :h1 :h2 :h3 :togglelist} (:tag block)) :p (:tag block :p)) :idx (str-index/key-between (:idx block) next-idx)
                            :content (nodes/build after)}
-                    (and (:indent block) (not (#{:title :h1 :h2 :h3} (:tag block)))) (assoc :indent (:indent block))
+                    (and (:indent block) (not (#{:title :h1 :h2 :h3 :togglelist} (:tag block)))) (assoc :indent (:indent block))
+                    (= :togglelist (:tag block)) (assoc :indent (inc (:indent block 0)))
                     (and (= :code-block (:tag block)) (:syntax block)) (assoc :syntax (:syntax block))
                     (pos? (:quote-level block 0)) (assoc :quote-level (:quote-level block))
                     (pos? (:callout-level block 0)) (assoc :callout-level (:callout-level block)))))))
@@ -458,6 +464,17 @@
     db))
 
 (flow/reg-event ::insert-blocks! insert-blocks!)
+
+(defn toggle-collapsed
+  "Collapses or expands the toggle list item `block-id` of a doc page: the
+  blocks under it are hidden meanwhile."
+  [db page-id block-id]
+  (if-let [o (some-> (items/get-item db page-id) (assoc-in [:data :object-type] :page))]
+    (let [o (update-in o [:data :content block-id :collapsed?] not)]
+      (page/save db (update o :data dissoc :object-type)))
+    db))
+
+(flow/reg-event ::toggle-collapsed toggle-collapsed)
 
 (defn insert-text-blocks!
   "Replaces the selection with `text`, a paragraph per line (pasting plain

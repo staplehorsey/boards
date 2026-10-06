@@ -42,9 +42,15 @@
 (def by-shortcut (into {} (keep (fn [e] (when-let [s (:shortcut e)] [s e]))) elements))
 
 (def placeable
-  "The components that can be placed so far, with the object type each makes."
+  "The components that can be placed, with the object type each makes."
   {:rect :w-shape :ellipse :w-shape :image :w-shape :avatar :w-shape :video :w-shape
-   :button :w-button :input :w-input})
+   :button :w-button :link :w-button :tag :w-tag
+   :input :w-input :textarea :w-input :dropdown :w-dropdown
+   :checkbox :w-group :radio-button :w-group
+   :h-tabs :w-tabs :h-mobile-tabs :w-tabs :v-tabs :w-tabs :tooltip :w-tooltip :toggle :w-toggle
+   :slider :w-slider :progress-bar :w-slider :stars :w-slider
+   :divider :w-divider :annotation :w-annotation
+   :lorem-ipsum :w-lorem :block-font :w-lorem :overlay :w-overlay :map :w-pattern :table :fresh-table})
 
 (def ^:private keywords
   "The words that find components, in order, each with the components it
@@ -97,3 +103,9 @@
   "Whether a search finds a component."
   [{:keys [id]} query]
   (boolean (some #(= id (:id %)) (search query))))
+
+(defn tags
+  "The words that find component `id` in the add menu: the keywords that
+  stand for it. Original: i2f, read the other way."
+  [id]
+  (vec (keep (fn [[word ids]] (when (and (some #{id} ids) (not= "component" word)) word)) keywords)))

@@ -2,10 +2,15 @@
   "The app-wide commands of the command menu. Renders no DOM. Original: Nre
   (main.js:243985), qKe (main.js:244578), ane, and the help commands hre … mre
   (main.js:462409-462415).
-  TODO(port): new docs (lane A), Go to Teams, the Preferences, Account, Workspace and Manage
-  people pages (the reference build shows no page for them locally), Switch workspace and Log
-  out (one local workspace, no account), the debug commands and spelling settings (hEe)."
-  (:require [app.pane.layout.state]
+  The workspace commands (settings, people, billing, new workspace, Switch workspace, Log out)
+  exist only with a server (`server-commands`): the local library has one workspace and no
+  account, and the reference build shows none there. Preferences and Account settings open
+  pages the local reference doesn't show, and the debug commands need the debug feature.
+  TODO(port): new docs (lane A) and the spelling settings (hEe)."
+  (:require [app.api :as api]
+            [app.pane.layout.state]
+            [app.server :as server]
+            [workspace.settings.state]
             [color-mode.state]
             [command.cmd.help]
             [command.registry :as registry]
@@ -89,9 +94,35 @@
       :disabled? (nil? (:trash-id workspace))
       :on-invoke-event [::go-to-item (:trash-id workspace)]}]))
 
+(defn- server-commands
+  "The commands that need a server: the workspace's settings pages, Go to Teams, Create new
+  workspace, Log out and Switch workspace. Original: Nre (main.js:244010-244045)."
+  []
+  (let [active (<sub :workspace.state.get/active-workspace)
+        admin? (boolean (:admin active))
+        settings (fn [id title icon tab & {:as more}]
+                   (merge {:id id :title title :icon icon :category :workspace
+                           :on-invoke-event [:workspace.settings.state/open-settings tab]}
+                          more))]
+    (into [(settings :go-to-teams "Go to Teams" :team-20 :teams)
+           (settings :workspace-settings "Workspace settings" :settings-outline-20 :general :disabled? (not admin?))
+           (settings :invite-people "Invite people" :person-add-outline-20 :members :disabled? (not admin?))
+           (settings :manage-people "Manage people" :team-20 :members)
+           {:id :create-new-workspace :title "Create new workspace" :icon :add-20 :category :workspace
+            :on-invoke-event [:workspace.settings.state/open-settings :create]}
+           {:id :log-out :title "Log out" :icon :exit-right-20 :category :workspace :on-invoke-fn api/logout!}]
+          (concat
+           (when (<sub :app.api/billing?)
+             [(settings :billing "Billing" :credit-card-20 :billing :disabled? (not admin?))])
+           (for [{:keys [workspace-id name]} (<sub :workspace.state.get/workspaces)]
+             {:id (keyword (str "switch-ws-" workspace-id)) :title name :category :switch-workspace
+              :disabled? (= workspace-id (:workspace-id active))
+              :on-invoke-fn #(server/switch-workspace! workspace-id)})))))
+
 (defn- commands* []
   (let [current (<sub :color-mode.state/color-mode)
         options (<sub :color-mode.state/color-mode-options)]
-    [registry/commands (vec (concat help-commands (color-mode-commands current options) (navigation-commands) (new-item-commands)))]))
+    [registry/commands (vec (concat help-commands (color-mode-commands current options) (navigation-commands) (new-item-commands)
+                                  (when (<sub :app.api/server-mode?) (server-commands))))]))
 
 (defn app-commands [] [commands*])

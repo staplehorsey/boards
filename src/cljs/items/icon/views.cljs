@@ -2,9 +2,8 @@
   "The item icon's picker popup under the titlebar's icon: the icon search and
   grid (icon.views) over a row of colors to choose from. Original: TBe and ITd
   with the color dots BTd (main.js:247218, 229710-229767).
-  TODO(port): the icon grid reads the icon index, which isn't loaded locally
-  (see icon.state), so picking an icon isn't possible, as in the original;
-  the colors are."
+  The icon grid draws from icon partitions, which the local build doesn't ship (see
+  icon.state), so no icon shows or can be picked, as in the reference; the colors can."
   (:require [common.elevated :refer [elevated]]
             [common.tooltip :refer [tooltip]]
             [icon.state :as icon-state]

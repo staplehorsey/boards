@@ -72,6 +72,11 @@
 
 (defn segments-of [^Path p] (.-segments p))
 
+(defn children-of
+  "The paths a compound path is made of."
+  [^Path p]
+  (.-children p))
+
 (defn compound
   "A compound path of `children`. Original: paper.js's CompoundPath."
   [children]

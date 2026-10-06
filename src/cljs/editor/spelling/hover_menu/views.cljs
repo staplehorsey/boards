@@ -30,7 +30,8 @@
   "Closes the menu shortly, unless the pointer gets to it."
   []
   (cancel-close!)
-  (reset! close-timer (js/setTimeout close! 600)))
+  (when (some? (flow/sub @flow/app-db :editor.spelling.hover-menu.state/active-mistake))
+    (reset! close-timer (js/setTimeout close! 600))))
 
 (defn bar
   "The bar over the active mistake, if any: centred over the word, a button

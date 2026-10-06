@@ -4,11 +4,13 @@
   (sticky n2d, shape tUe, text …; main.js:461469, 469112, 469571), which lay
   text out with the original's text engine (zO/hicmap). This reproduces their
   output for paragraphs and lists of marked and linked text.
-  TODO(port): mentions, the divider, annotation and table shapes, and every
-  other object type."
+  The wireframe components, annotation and table render in
+  board.wireframe.element.* and board.table.render.
+  TODO(port): mentions and the divider shape, and every other object type."
   (:require ["/geom/unipath.js" :as unipath]
             [board.frame.model :as frame]
             [board.text.layout :as layout]
+            [board.text.syntax :as syntax]
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
             [geom.paper :as paper]
@@ -80,7 +82,9 @@
   [theme color [tok css] & {:keys [monochrome?]}]
   (let [at (fn [t a] [(str (token/token-str t color) (when a (str "/" a)))
                       (cond-> (token/token->csscol t color theme :light) a (red.color/with-alpha a))])]
-    [tok css (merge (if monochrome?
+    [tok css (merge {:syntax (into {} (for [c ["comment" "punctuation" "symbol" "string" "operator" "keyword" "function" "variable"]]
+                                        [c (at (keyword (str "syntax-" c)) nil)]))}
+                    (if monochrome?
                       {:link (at :text 0.7) :underline (at :text 0.3) :underline-hover (at :text 0.5)
                        :checkbox (at :text nil)}
                       {:link (at :text-link nil) :underline (at :text-link 0.35) :underline-hover (at :text-link 0.55)
@@ -100,10 +104,13 @@
   each of its marks (the innermost mark's group outermost; a link's is the
   link). Original: the :text element-gfx (board.editor.gfx.render) and
   mark-container-fn (OOm)."
-  [{:keys [text marks ids width]} block-key x y line-top lh font-size [data-fill fill links :as col] done?]
+  [{:keys [text marks ids width] :as run} block-key x y line-top lh font-size [data-fill fill links :as col] done?]
   (let [ms (set (map nodes/mark-key marks))
         link? (and (contains? ms :a) links)
-        [data-fill fill] (cond done? (:done-text links) link? (:link links) :else [data-fill fill])
+        [data-fill fill] (cond done? (:done-text links)
+                               link? (:link links)
+                               (:syntax run) (get-in links [:syntax (:syntax run)] [data-fill fill])
+                               :else [data-fill fill])
         decorations (remove nil? [(when (contains? ms :s) (strike-through x width line-top lh font-size [data-fill fill]))
                                   (when link? (underline x width y links))])
         run [:g (run-background ms x width y font-size data-fill)
@@ -247,6 +254,46 @@
                       :else (map (fn [b] [:g (:gfx b)]) run))))
           (partition-by (fn [b] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) items))))
 
+(defn- code-line-tokens
+  "The syntax tokens of each code block of `bs` ([[id block] …] in order):
+  {block-id [token …]}, the tokens of its line, found by highlighting the
+  text of each run of code blocks as one. Original: code-group-highlighting."
+  [bs]
+  (into {}
+        (mapcat (fn [run]
+                  (when (= :code-block (:tag (second (first run))))
+                    (let [text (str/join "\n" (map (comp layout/block-text second) run))
+                          syntax (:syntax (second (first run)) :auto)
+                          lines (syntax/tokens text syntax)]
+                      (when (= (count lines) (count run))
+                        (map (fn [[id _] ts] [id ts]) run lines))))))
+        (partition-by (fn [[_ b]] (if (= :code-block (:tag b)) :code (gensym))) bs)))
+
+(defn- highlighted-lines
+  "`lines` (the one line of a code block) with its runs split at the syntax
+  `tokens`: each token a run of its own, with the colors of its category, the
+  text between them default. Only for a block that did not wrap."
+  [lines tokens font-size]
+  (if (or (empty? tokens) (not= 1 (count lines)))
+    lines
+    (let [line (first lines)
+          text (:text line)
+          pieces (loop [pos 0 [t & more :as ts] tokens out []]
+                   (cond
+                     (and (nil? t) (< pos (count text))) (conj out {:text (subs text pos)})
+                     (nil? t) out
+                     (< pos (:start t)) (recur (:start t) ts (conj out {:text (subs text pos (:start t))}))
+                     :else (recur (:end t) more (conj out {:text (subs text (:start t) (min (:end t) (count text))) :token t}))))
+          [_ runs _] (reduce (fn [[x out n] {:keys [text token]}]
+                               (let [w (layout/measure text font-size)]
+                                 [(+ x w)
+                                  (conj out (cond-> {:text text :marks [] :ids [] :x x :width w}
+                                              token (assoc :marks [[:syntax]] :ids [n]
+                                                           :syntax (str/replace (:color token) "color-prs-" ""))))
+                                  (if token (inc n) n)]))
+                             [0 [] 1] pieces)]
+      [(assoc line :runs runs)])))
+
 (defn- pad-code-groups
   "`laid-out` with the first line of each run of code blocks given the top
   padding of their box and the last the bottom padding (in their heights)."
@@ -283,7 +330,8 @@
                                 [[] nil {}] bs))]
     (pad-code-groups
      (for [[id block] bs
-           :let [level (:indent block 0)
+           :let [tokens (get (code-line-tokens bs) id)
+                 level (:indent block 0)
                  tag (:tag block)
                  code? (= :code-block tag)
                  style (layout/block-style tag font-size)
@@ -296,8 +344,9 @@
                         ;; The room after a code line, inside its box.
                         code? (update :width + (:x layout/code-block-padding)))
                      (binding [layout/*style* style]
-                       (layout/lay-out-block (:content block) (:font-size style)
-                                             (some-> max-width (- indent (if code? (:x layout/code-block-padding) 0))))))}))))
+                       (cond-> (layout/lay-out-block (:content block) (:font-size style)
+                                                     (some-> max-width (- indent (if code? (:x layout/code-block-padding) 0))))
+                         tokens (highlighted-lines tokens (:font-size style)))))}))))
 
 (defn has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
 
@@ -433,7 +482,7 @@
 
 (defn- small? "Original: PTe." [{:keys [width height]}] (and (< width 40) (< height 40)))
 
-(defn- rounded-rect-path
+(defn rounded-rect-path
   "A rect with corners of radius `r`, as paper.js builds it (Path.Rectangle
   with a radius)."
   [{:keys [x y width height]} r]

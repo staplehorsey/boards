@@ -106,7 +106,8 @@
   "The text formatting commands (bold, italic, strikethrough, code,
   highlight, …) for the selected objects, or for the object being edited,
   which read each one's editor context. Original: k7h.
-  TODO(port): the commands; only the editor contexts are subscribed."
+  Only the editor contexts are subscribed here; the commands themselves are
+  board.views.cmd/text-commands."
   [vk]
   (let [ids (<sub :board.selection.state/selected-object-ids vk)
         single (when (= 1 (count ids)) (first ids))]

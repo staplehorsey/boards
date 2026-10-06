@@ -44,7 +44,8 @@
     [:left-brace {:tooltip "Bracket" :shortcut ["B"] :icon :obj-bracket-20 :rotatable? true}]
     [:cloud {:tooltip "Cloud" :shortcut ["J"] :icon :obj-cloud-20}]
     [:star {:tooltip "Star" :shortcut ["V"] :icon :obj-explosion-20}]
-    [:table {:tooltip "Table" :shortcut ["E"] :icon :obj-table-20 :special? true :add-menu? false}]]))
+    [:table {:tooltip "Table" :shortcut ["E"] :icon :obj-table-20 :special? true :add-menu? false
+             :sec-tool :table-add}]]))
 
 (def tool-info "Shape type → tool info. Original: v2f." (into {} shape-tools))
 
@@ -58,6 +59,16 @@
 ;; :sec-tool).
 (defmethod tool/pri-tool :w-divider-add [k]
   {:key k :type :w-divider :icon :divider-solid-20 :tooltip "Line" :cursor add/crosshair-cursor
+   :no-object-select? true})
+
+;; Annotations likewise: the tool places one, with its arrow at the pointer.
+;; And tables.
+(defmethod tool/pri-tool :table-add [k]
+  {:key k :type :fresh-table :icon :obj-table-20 :tooltip "Table" :cursor add/crosshair-cursor
+   :no-object-select? true})
+
+(defmethod tool/pri-tool :w-annotation-add [k]
+  {:key k :type :w-annotation :icon :obj-annotation-20 :tooltip "Annotation" :cursor add/crosshair-cursor
    :no-object-select? true})
 
 ;; Original: B2f, the saved default style of a shape type's objects.
@@ -86,7 +97,7 @@
 ;; local app sends usage events nowhere.
 (flow/reg-event ::select-shape-tool
                 (fn [db shape-type & {:as opts}]
-                  (if-let [sec-tool (#{:w-divider-add} (get-in tool-info [shape-type :sec-tool]))]
+                  (if-let [sec-tool (#{:w-divider-add :w-annotation-add :table-add} (get-in tool-info [shape-type :sec-tool]))]
                     ;; A special shape is an object of its own, placed by its own tool.
                     (add/select-placement-tool db sec-tool opts)
                     (let [q (or shape-type (flow/sub db ::selected-shape-type))

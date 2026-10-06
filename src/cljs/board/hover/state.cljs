@@ -90,7 +90,8 @@
 (defmulti hit-object?
   "Whether board point `pos` hits `object`. Original:
   board.hover.state/hit-object? (JQm).
-  TODO(port): wireframe annotations (cUg), sequence diagram actors ($7e) and crosses (w-cross)."
+  Annotations (cUg) are in board.wireframe.element.decor.
+  TODO(port): sequence diagram actors ($7e) and crosses (w-cross)."
   (fn [_items object _pos] (get-in object [:data :object-type])))
 
 (defmethod hit-object? :default [_ object pos] (outline-contains? object pos))

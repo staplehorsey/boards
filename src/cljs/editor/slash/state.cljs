@@ -26,7 +26,9 @@
    [:code-block "Code" :text-code-20 ["```"]]
    [:callout "Callout" :text-callout-20 nil]
    [:quote "Quote" :text-blockquote-20 ["Ctrl" ">"]]
-   [:togglelist "Toggle list" :text-list-toggle-20 nil]])
+   [:togglelist "Toggle list" :text-list-toggle-20 nil]
+   [:section-divider "Section divider" :divider-dashed-20 ["***"]]
+   [:line-divider "Line divider" :divider-solid-20 ["---"]]])
 
 (defn- page? [db editor-id]
   (= :page (get-in (items/get-item db editor-id) [:data :file-type])))
@@ -91,18 +93,28 @@
               block (get-in o [:data :content block-id])
               block (-> block
                         (assoc :content [])
-                        (dissoc :checked? :quote-level :callout-level)
+                        (dissoc :checked? :quote-level :callout-level :deco)
                         (merge (case kind
                                  :callout {:tag :p :callout-level 1}
                                  :quote {:tag :p :quote-level 1}
                                  :code-block {:tag :code-block :indent 0 :syntax :auto}
                                  (:h1 :h2 :h3) {:tag kind :indent 0}
                                  :checklist {:tag :checklist :checked? false}
+                                 :section-divider {:tag :divider}
+                                 :line-divider {:tag :divider :deco :line}
                                  {:tag kind})))
-              o (assoc-in o [:data :content block-id] block)]
+              o (assoc-in o [:data :content block-id] block)
+              divider? (= :divider (:tag block))
+              new-id (random-uuid)
+              ;; A divider has no text: the caret goes to a new paragraph after it.
+              o (if divider?
+                  (-> (input/split-at o [block-id 0] new-id)
+                      (assoc-in [:data :content new-id] (-> (get-in (input/split-at o [block-id 0] new-id) [:data :content new-id])
+                                                            (assoc :tag :p) (dissoc :deco))))
+                  o)]
           (-> (input/save-object db vk o)
               (dissoc ::open)
-              (assoc ::input/caret [block-id 0])))
+              (assoc ::input/caret [(if divider? new-id block-id) 0])))
         (dissoc db ::open)))
     db))
 

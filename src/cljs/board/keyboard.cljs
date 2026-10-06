@@ -11,6 +11,7 @@
             [board.connector.state.add]
             [board.connector.state.move-anchor]
             [board.layout.state]
+            [board.table.edit]
             [board.wireframe.element.model]
             [board.wireframe.element.state]
             [board.group.object.state]
@@ -217,7 +218,7 @@
 (defmulti on-enter-object
   "Enter on the single selected object. Original: qVg
   (board.views.keyboard/on-enter-object).
-  TODO(port): stacks and tables."
+  The methods below handle groups and tables."
   (fn [object _vk] (get-in object [:data :object-type])))
 
 ;; Enter on a group enters it.
@@ -226,6 +227,11 @@
     (flow/dispatch :board.selection.state/unselect-objects vk)
     (flow/dispatch :board.group.object.state/set-active-group-id vk (:item-id object))
     true))
+
+;; Enter on a table edits a cell.
+(defmethod on-enter-object :fresh-table [object vk]
+  (flow/dispatch-sync :board.table.edit/edit-first-cell vk (:item-id object))
+  true)
 
 (defmethod on-enter-object :default [object vk]
   ;; Original: pVg.
@@ -487,8 +493,8 @@
     ;; Original: uTg.
     (concat (zoom-shortcuts) (clipboard-shortcuts)))})
 
-;; TODO(port): e table and a annotation are objects of their own in the original
-;; (their sec-tools in v2f; here they pick the shape tool), and x the icon picker.
+;; e (a table) and a (an annotation) pick the shape tool's special tools, which
+;; place objects of their own (their sec-tools in v2f).
 (defmethod keyboard/mode-shortcuts :kb-mode/flowchart-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
@@ -587,8 +593,7 @@
      :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/layout-related %2 %1))}]})
 
 ;; Original: the :kb-mode/wireframe-tool shortcuts (main.js:507254).
-;; TODO(port): the components that board.wireframe.element.objects doesn't
-;; place yet (annotations, a: it needs the annotation object).
+;; Every placeable component has its shortcut from board.wireframe.element.model.
 (defmethod keyboard/mode-shortcuts :kb-mode/wireframe-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
@@ -598,7 +603,7 @@
          (for [{:keys [id name shortcut]} board.wireframe.element.model/elements
                :when (and shortcut (board.wireframe.element.model/placeable id))]
            {:shortcut shortcut :title name
-            :handler [:board.wireframe.element.state/select-element-tool :element id :shortcut shortcut]}))})
+            :handler [:board.wireframe.element.state/select-element id :shortcut shortcut]}))})
 
 ;; Original: the :kb-mode/task-tool shortcuts (main.js:498846).
 (defmethod keyboard/mode-shortcuts :kb-mode/task-tool [_ _context]
