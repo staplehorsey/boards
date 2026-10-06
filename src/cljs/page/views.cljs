@@ -8,6 +8,7 @@
   (:require [app.pane.views :as pane-views]
             [board.actionbar.views :as actionbar]
             [board.editor.views :as editor]
+            [editor.selection.plugin.contextbar.formatting.views]
             [editor.core.state.undo]
             [common.icon :refer [icon]]
             [file.titlebar.views :as file-titlebar]

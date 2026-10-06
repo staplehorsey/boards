@@ -3,6 +3,7 @@
   editor.core.state.upd."
   (:require [editor.core.model.nodes :as nodes]
             [editor.core.views.input :as input]
+            [editor.smart-delimiters.model :as smart]
             [uni.flow :as flow]))
 
 (defn segments
@@ -47,7 +48,13 @@
                                        (filterv #(not= mark (nodes/mark-key %)) current))}))
         (let [[start end] (input/ordered o anchor focus)
               o (reduce (fn [o [id from to]]
-                          (update-in o [:data :content id :content] nodes/set-mark from to mark on?))
+                          (update-in o [:data :content id :content]
+                                     (fn [c]
+                                       (let [c (nodes/set-mark c from to mark on?)]
+                                         ;; Code keeps its quotes straight.
+                                         (if (= :code mark)
+                                           ((if on? smart/straighten smart/curl) c from to)
+                                           c)))))
                         o (segments o start end))
               ;; The object's :marks are the marks all of the selected text has
               ;; (what a saved default style keeps). Original: iGb on add.
@@ -73,7 +80,12 @@
   "Makes the selected blocks `tag` blocks. Original: Vhd (Uhd)."
   [db vk object-id tag anchor focus]
   (if-let [o (input/object db vk object-id)]
-    (-> (input/save-object (input/before-edit db (input/object db vk object-id) nil) vk (let [o (reduce (fn [o id] (assoc-in o [:data :content id :tag] tag))
+    (-> (input/save-object (input/before-edit db (input/object db vk object-id) nil) vk (let [o (reduce (fn [o id] (update-in o [:data :content id]
+                                                                                         (fn [block]
+                                                                                           (cond-> (assoc block :tag tag)
+                                                                                             (#{:h1 :h2 :h3 :code-block} tag) (assoc :indent 0)
+                                                                                             (and (= :code-block tag) (nil? (:syntax block))) (assoc :syntax :auto)
+                                                                                             (and (= :checklist tag) (nil? (:checked? block))) (assoc :checked? false)))))
                                                  o (selected-block-ids o anchor focus))
                                        tags (set (map #(:tag (val %) :p) (get-in o [:data :content])))]
                                    ;; The tag all the blocks have.

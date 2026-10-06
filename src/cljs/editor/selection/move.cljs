@@ -76,3 +76,16 @@
     db))
 
 (flow/reg-event ::grow-selection grow-selection)
+
+(defn move-to-document-end
+  "The caret goes to the end of the text; with `extend?` the selection grows
+  to it from where it was. Original: YXl (HGd)."
+  [db vk object-id & [extend?]]
+  (let [end (some-> (input/object db vk object-id) input/end-position)
+        cur (input/caret db)]
+    (cond
+      (nil? end) db
+      extend? (input/set-caret db {:anchor (if (map? cur) (:anchor cur) (or cur end)) :focus end})
+      :else (input/set-caret db end))))
+
+(flow/reg-event ::move-to-document-end move-to-document-end)

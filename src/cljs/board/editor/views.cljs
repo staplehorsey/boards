@@ -25,6 +25,7 @@
             [editor.spelling.state]
             [editor.core.views.input :as input]
             [app.api :as api]
+            [board.contextbar.freeze :as bar-freeze]
             [editor.link.search :as search]
             [editor.link.state :as link-state]
             [editor.plugin.behavior :as behavior]
@@ -65,6 +66,12 @@
 (def ^:private metrics-classes
   "Original: the block type classes measured by the metrics list (main.js:228500)."
   (into {} (for [k [:ul :ol :checklist :h1 :h2 :h3 :code-block :quote-block :callout :togglelist]] [k (str (gensym (name k)))])))
+
+(defonce ^{:doc "The doc page's selection bar (editor.selection.plugin.contextbar.formatting.views/bar),
+  which registers itself: its controls are in the context bar's namespaces,
+  which need this one."}
+  page-selection-bar
+  (atom nil))
 
 (defn- object-type [object] (get-in object [:data :object-type]))
 
@@ -454,6 +461,7 @@
           (when-let [[anchor focus] (sel)]
             (open-link! anchor focus)))
         ;; Marks on the selection, or on what is typed next.
+        (when mod? (bar-freeze/unfreeze! (:file-id vk)))
         (when-let [mark (and mod? (not (.-altKey e)) (mark-keys [(.toLowerCase key) (.-shiftKey e)]))]
           (.preventDefault e)
           (when-let [[anchor focus] (sel)]
@@ -1114,33 +1122,50 @@
           (reset! (.-current pending-caret) {:anchor a :focus f}))))
     (react/use-effect
      (fn []
-       (flow/dispatch-sync ::editor/initialize props)
+       ;; (A comment draft's editor starts quietly.)
+       (if (:draft-id vk)
+         (swap! flow/app-db editor/initialize props)
+         (flow/dispatch-sync ::editor/initialize props))
        (let [el (.-current content-ref)
+             draft? (some? (:draft-id vk))
              remark-frame (atom nil)]
          ;; The original editor's mount sequence: measure, focus, spellcheck.
          ;; A doc's editor has the full plugins, with the emoji plugin.
          (when (or (:page? vk) (:draft-id vk)) (flow/dispatch :common.reactions.state.emoji/load-emojis))
          (flow/dispatch :editor.selection.state/set-first-click-has-happened editor-id false)
          (swap! content-els assoc editor-id el)
+         ;; A comment draft takes the keyboard before it measures, with its caret
+         ;; at the end of the text. Original: the draft editor's mount
+         ;; (set-dom-focus, move-to-document-end, engage-editor, scroll-to).
+         (when (and el draft?)
+           (.focus el)
+           (when-let [pos (last-position object)] (place-caret! el pos))
+           (flow/dispatch :editor.core.state.focus/set-dom-focus editor-id true)
+           (flow/dispatch :editor.selection.move/move-to-document-end vk editor-id)
+           (flow/dispatch :editor.core.state.focus/engage-editor editor-id)
+           (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false)
+           (flow/dispatch :editor.selection.state/scroll-to editor-id :cursor))
          (flow/dispatch :editor.core.state.dimensions/update-dims editor-id
                         (assoc (measure-blocks el)
                                :editor-rect (some-> el .getBoundingClientRect (as-> r {:x (.-x r) :y (.-y r) :width (.-width r)
                                                                                        :height (.-height r)}))))
          (flow/dispatch :editor.plugin.hooks/on-first-measure editor-id)
          (when el
-           (.focus el)
-           (if (= :all (flow/sub @flow/app-db :board.input.state/autoselect))
-             (doto (js/window.getSelection) (.selectAllChildren el))
-             (when-let [pos (last-position object)] (place-caret! el pos)))
-           (flow/dispatch :editor.core.state.focus/request-focus editor-id)
+           (when-not draft?
+             (.focus el)
+             (if (= :all (flow/sub @flow/app-db :board.input.state/autoselect))
+               (doto (js/window.getSelection) (.selectAllChildren el))
+               (when-let [pos (last-position object)] (place-caret! el pos)))
+             (flow/dispatch :editor.core.state.focus/request-focus editor-id))
            (if (= :first (.-current mounted))
              (do (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)
                  (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id))
              (do (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id)
                  (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)))
-           (flow/dispatch :editor.core.state.focus/set-dom-focus editor-id true)
-           (flow/dispatch :editor.selection.dom/sync-selection! editor-id)
-           (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false)
+           (when-not draft?
+             (flow/dispatch :editor.core.state.focus/set-dom-focus editor-id true)
+             (flow/dispatch :editor.selection.dom/sync-selection! editor-id)
+             (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false))
            ;; Once the editor has rendered again (after the context bar measures),
            ;; its blocks are checked again (and, in the page's first editor, marked
            ;; again first). In the original this is the spellcheck sub (G_d)
@@ -1186,6 +1211,7 @@
                   :open-link! (fn [] (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
                                        (open-link! a f)))
                   :edit! (fn [event]
+                           (bar-freeze/unfreeze! (:file-id vk))
                            (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
                              (apply flow/dispatch-sync (conj event a f))
                              (when (map? (input/caret @flow/app-db))
@@ -1274,7 +1300,13 @@
                       ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
                       "." content-cls "::selection{background-color:transparent}"
                       "." content-cls " ::selection{background:var(--native-selection-background)}"
-                      "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}")]
+                      "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}"
+                      ;; The colors of the editor's own context bar.
+                      ".contextbar-theme-pages{--button:oklch(61% 0.148288 249);--button-hover:oklch(65% 0.136676 249)"
+                      ";--background:oklch(33% 0.029558 248);--background-dark:#19242E;--selected:oklch(61% 0.148288 249)"
+                      ";--menu-separator:oklch(47% 0.032202 248 / 30%);--selected-hover:oklch(57% 0.147807 249)"
+                      ";--input-background:oklch(20% 0.0201 248);--menu-item-hover:oklch(47% 0.032202 248);--hover:oklch(20% 0.0201 248)"
+                      ";--subopts:oklch(76% 0.091986 249);--button-focus-ring:oklch(69% 0.119271 249)}")]
          [:div {:class (cx interactive-class (css :position :relative :min-height "100%"))
                 :data-wc "editor-interactive-content"}
           [:div {:class (cx interactive-dom-class (css :min-height "100%"))
@@ -1287,6 +1319,9 @@
             [:div {:class (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)
                    :ref #(set! (.-current content-ref) %)
                    :content-editable true
+                   ;; Back in the text after the bar let go of it: the editor has the keyboard again.
+                   :on-focus #(when (false? (flow/sub @flow/app-db :editor.core.state.focus/dom-focus? (:item-id object)))
+                                (flow/dispatch :editor.core.state.focus/set-dom-focus (:item-id object) true))
                    :suppress-content-editable-warning true
                    :data-slate-editor true
                    :id (str "content-" eid)
@@ -1309,6 +1344,8 @@
            [metrics content-cls nil]
            [synthetic-cursor cursor]]
           (when-not comment? [outline-dots object])
+          (when-let [bar (when-not comment? @page-selection-bar)]
+            [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])
     (let [r (editor-rect object)
@@ -1412,3 +1449,27 @@
       (when-let [object (<sub :items.state/item id)]
         (when-not (:deleted object)
           ^{:key (str id)} [:f> editor* vk (input/editable object)])))))
+
+(defn- readonly*
+  [comment-id children]
+  (let [ref (react/use-ref nil)]
+    ;; A saved comment's text is shown by a read-only editor, which measures
+    ;; itself when it is shown. Original: the read-only editor's mount
+    ;; (update-dims, then on-first-measure).
+    (react/use-effect
+     (fn []
+       (let [el (.-current ref)
+             r (some-> el .getBoundingClientRect)]
+         (flow/dispatch :editor.core.state.dimensions/update-dims comment-id
+                        (assoc (measure-blocks el)
+                               :editor-rect (when r {:x (.-x r) :y (.-y r) :width (.-width r) :height (.-height r)})))
+         (flow/dispatch :editor.plugin.hooks/on-first-measure comment-id)
+         #(swap! flow/app-db update :editor.core.state.dimensions/dims dissoc comment-id)))
+     #js [(str comment-id)])
+    (into [:div {:data-wc "readonly-container" :style {:cursor "text"} :ref ref}] children)))
+
+(defn readonly-container
+  "The read-only editor of the comment `comment-id`, showing `children` (its
+  blocks)."
+  [comment-id & children]
+  [:f> readonly* comment-id children])

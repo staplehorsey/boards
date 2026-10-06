@@ -6,6 +6,7 @@
   (the slate-style input handling of the editor)."
   (:refer-clojure :exclude [split-at])
   (:require [account.state.user]
+            [board.contextbar.freeze :as bar-freeze]
             [clojure.string :as str]
             [editor.spelling.state]
             [board.object.render :as render]
@@ -400,6 +401,7 @@
         handled
         (let [[start end] (ordered o anchor focus)
               marks (marks-for db o start)
+              db (cond-> db (and (:file-id vk) (not (:page? vk)) (not (:draft-id vk))) (bar-freeze/freeze (:file-id vk)))
               db (before-edit db o (if (= "\n" text) :shift-enter text) [anchor focus])
               o (-> o (delete-between start end) (insert-at start text marks))
               db (-> (save-object db vk o)

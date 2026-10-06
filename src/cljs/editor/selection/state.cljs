@@ -22,3 +22,15 @@
   (assoc-in db [::editors editor-id :first-click?] v))
 
 (flow/reg-event ::set-first-click-has-happened set-first-click-has-happened)
+
+(defn scroll-to
+  "Asks for the editor to scroll `to` (:cursor) once it has measured. The
+  request waits in the editor's state; the board has no scroller of its own
+  (the viewport pans for the caret, see scroll-to-cursor). Original: ERj
+  (gvd), which stores {:to … :position … :margin … :behavior …} as
+  :scroll-on-measure."
+  [db editor-id to & {:keys [position margin behavior]}]
+  (assoc-in db [::editors editor-id :scroll-on-measure]
+            {:to to :position position :margin margin :behavior behavior}))
+
+(flow/reg-event ::scroll-to scroll-to)

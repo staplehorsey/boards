@@ -4,10 +4,7 @@
   editor underlines. Original: editor.spelling.state (main.js:232064,
   455811-455842) and app.spellcheck (the dictionary of the language, loaded
   once an editor opens: main.js:231780-231905).
-  TODO(port): the user's own dictionary (add-user-word), the languages
-  setting (current-language is the browser's first), the hover menu with
-  suggestions, a frame's name (it has no blocks), and spellchecking in
-  slices (M_d stops after 3ms and goes on in the next event)."
+  TODO(port): a frame's name (it has no blocks)."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
@@ -159,23 +156,41 @@
                           (not (some (fn [[from to]] (and (<= from end) (>= to start))) excluded)))]
            {:start start :end end :text word}))))
 
+(def ^:private slice-ms
+  "How long one event checks blocks before the rest wait for the next one.
+  Original: M_d (more than 3 ms)."
+  3)
+
 (defn spellcheck-dirty-blocks
   "Checks the blocks of editor `editor-id` that changed since they were last
-  checked (all of them when marked dirty). Original: M_d."
+  checked (all of them when marked dirty). A check that takes more than
+  `slice-ms` leaves the blocks it hasn't reached to the next event (:todo).
+  Original: M_d."
   [db editor-id & _]
   (let [object (when (contains? (::root db) editor-id) (items/get-item db editor-id))
         content (get-in object [:data :content])]
     (if-not (map? content)
       (update db ::root dissoc editor-id)
       (if-let [dict (dictionary)]
-        (let [{:keys [all-dirty? blocks]} (get-in db [::root editor-id])
-              blocks (into {} (for [[id block] content
-                                    :let [text (layout/block-text block)
-                                          old (get blocks id)]]
-                                [id (if (and (not all-dirty?) (= text (:text old)))
-                                      old
-                                      {:text text :mistakes (block-mistakes dict block text)})]))]
-          (assoc-in db [::root editor-id] {:blocks blocks}))
+        (let [{:keys [all-dirty? blocks todo]} (get-in db [::root editor-id])
+              started (js/performance.now)
+              pending (if all-dirty?
+                        (set (keys content))
+                        (into (or todo #{})
+                              (for [[id block] content
+                                    :when (not= (layout/block-text block) (:text (get blocks id)))]
+                                id)))]
+          (loop [ids (filter pending (keys content))
+                 blocks (select-keys blocks (keys content))]
+            (if-let [[id & more] (seq ids)]
+              (let [block (get content id)
+                    text (layout/block-text block)
+                    blocks (assoc blocks id {:text text :mistakes (block-mistakes dict block text)})]
+                (if (and (seq more) (> (- (js/performance.now) started) slice-ms))
+                  (-> (assoc-in db [::root editor-id] {:blocks blocks :todo (set more)})
+                      (flow/dispatch-next ::spellcheck-dirty-blocks editor-id))
+                  (recur more blocks)))
+              (assoc-in db [::root editor-id] {:blocks blocks}))))
         (assoc-in db [::root editor-id :all-dirty?] true)))))
 
 (flow/reg-event ::spellcheck-dirty-blocks spellcheck-dirty-blocks)
