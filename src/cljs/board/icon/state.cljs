@@ -54,11 +54,13 @@
 (defn- uses-icons?
   "Whether an object draws icons from the library (an :icon-name in its data)."
   [object]
-  (letfn [(has? [x]
+  (letfn [(typed? [o] (some #(some? (:type %)) (vals (get-in o [:data :diagram :participants]))))
+          (has? [x]
             (cond (map? x) (or (some? (:icon-name x)) (some has? (vals (dissoc x :gfx :content :hitboxes :path))))
                   (sequential? x) (some has? x)
                   :else false))]
-    (boolean (has? (:data object)))))
+    ;; (A sequence diagram's participants of a type have its icon.)
+    (boolean (or (has? (:data object)) (typed? object)))))
 
 (defn rerender-icon-objects
   "Draws again the objects with icons, once the icon index has loaded and can say which

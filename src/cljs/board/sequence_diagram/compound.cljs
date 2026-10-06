@@ -40,7 +40,7 @@
 (defn actor-object
   "Participant `p` as the actor it is drawn as, alone at the origin. Original:
   A4f's participants (N_f with the participant's content, color and deco)."
-  [parent-id {:keys [identifier content style]}]
+  [parent-id {:keys [identifier content style type]}]
   {:item-id identifier :parent-id parent-id :item-type :object
    :data (cond-> {:object-type :sd-actor
                   :style (cond-> {:deco :outline :color (or (:color style) :whimsy-blue)}
@@ -48,7 +48,10 @@
                   :rect {:x 0 :y 0 :width model/default-width}
                   :stem-height model/default-stem-height
                   :content content}
-           (get-in style [:font-size]) (assoc-in [:style :font-size] (:font-size style)))})
+           (get-in style [:font-size]) (assoc-in [:style :font-size] (:font-size style))
+           ;; A type's icon, drawn filled (K8e: ZSa and sxb with :fill).
+           (diagram/type-icons type) (-> (assoc :icon-name (diagram/type-icons type))
+                                         (assoc-in [:style :icon-deco] :fill)))})
 
 (defn connector-object
   "Event `e` as the connector it is drawn as, between actors `from-id` and

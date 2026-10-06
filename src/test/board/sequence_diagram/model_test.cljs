@@ -67,3 +67,18 @@
   (is (= 16 (m/font-px (actor))))
   (is (= 26 (m/font-px (actor {:style {:font-size :l1}}))))
   (is (= 56 (m/min-width (actor)))))
+
+;; Original: u7e, v7e and C7e.
+(deftest an-icon-takes-room-beside-the-name
+  (let [plain (actor)
+        with-icon (actor {:icon-name "user"})
+        big (actor {:icon-name "user" :style {:font-size :l1}})
+        multicolor (actor {:icon-name "user" :style {:icon-deco :multicolor}})]
+    (is (= 0 (m/icon-room plain)))
+    (is (= 28 (m/icon-room with-icon)) "16px icon and a 12px space at the medium size")
+    (is (= 42 (m/icon-room big)) "26 and 16 at the larger size")
+    (is (= 32 (m/icon-room multicolor)) "a multicolor icon is four larger")
+    (is (= {:left 16 :top 13 :right 16 :bottom 13} (m/text-padding plain)))
+    (is (= {:left 44 :top 13 :right 16 :bottom 13} (m/text-padding with-icon)) "the name moves over for the icon")
+    (is (= (+ 24 32) (m/min-width plain)))
+    (is (= (+ 24 60) (m/min-width with-icon)))))

@@ -212,6 +212,15 @@
                                 (diagram/set-event-style o identifier :color color))))
       (checkpoint :undo/set-color)))
 
+(defn set-participant-type
+  "Participant `participant-id` of `type` (:participant, :actor, :database,
+  :boundary, :control, :queue or :collections): its icon beside its name.
+  Original: dGh's M6e."
+  [db id participant-id type]
+  (-> (update-diagram db id diagram/set-participant-type participant-id type)
+      (checkpoint :undo/set-participant-type)))
+
+(flow/reg-event ::set-participant-type set-participant-type)
 (flow/reg-event ::move-participant move-participant)
 (flow/reg-event ::shift-endpoint shift-endpoint)
 (flow/reg-event ::toggle-dashed toggle-dashed)
