@@ -39,4 +39,5 @@
 (flow/reg-sub ::item-or-parent-deleted?
               (fn [db item-id]
                 ;; Original: Cgc, over the item's ancestors.
-                (boolean (some :deleted (items.state.tree/item-hierarchy db item-id)))))
+                ;; (A deleted task is not in the trash: its page stays, with a banner.)
+                (boolean (some #(and (:deleted %) (not= :task (:item-type %))) (items.state.tree/item-hierarchy db item-id)))))
