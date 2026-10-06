@@ -4,7 +4,7 @@
   the cells' positions and gfx; its own gfx only places them, and the canvas
   draws them where :g.cells is. Original: the :fresh-table renderer (Haf,
   main.js:253440-253530) and the :g.cells tag (JMf, main.js:500935).
-  TODO(port): colors and styles of single cells, icons in cells."
+  TODO(port): icons in cells (they come from the icon index)."
   (:require [board.canvas.draw :as canvas-draw]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
