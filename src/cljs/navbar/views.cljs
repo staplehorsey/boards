@@ -24,6 +24,7 @@
             [items.trash.state]
             [items.url]
             [navbar.state :as navbar]
+            [items.share.navbar]
             [navbar.views.items :as items]
             [navbar.views.workspace :as workspace-views]
             [red.content-size]
@@ -218,11 +219,17 @@
 (defn- tree-content [workspace]
   [:<>
    ;; Inbox, recents and shared-with-me are hosted features, empty locally.
-   [:div {:class (css :display :flex :flex-direction :column :gap "2px")}]
+   [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
+    (when (app.api/server-mode?)
+      [items.share.navbar/shared-with-me :except (:shared-item-id workspace)])]
    ;; PUe (the favorites pinlist) and the star (xgi) need :logged-in? (Ev), which the local app never is;
    ;; favorites live in the server's pinlist item.
    (when-not (:guest workspace) [section {:workspace workspace}])
-   (when (:guest workspace) [:div {:class (css :flex 1)}])
+   ;; A guest's tree is what is shared with them: the shared board or folder.
+   (when (:guest workspace)
+     [:div {:class (css :display :flex :flex-direction :column :gap "2px" :flex 1)}
+      (when-let [root (flow/<sub :items.state/item (:shared-item-id workspace))]
+        [items/item-row {:item root :scrollbar-visible? false}])])
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
     ;; FSe (the "Templates & color themes" library folder, the workspace's library item DA) doesn't exist
     ;; locally: saved templates are an ordinary Templates folder (template.state) in the tree.

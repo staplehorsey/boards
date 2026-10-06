@@ -40,7 +40,9 @@
   (let [fresh (server/client-user body)
         old (:user db)
         active-id (:active-workspace-id db)
-        workspaces (mapv #(keep-local-parts (:workspaces old) %) (:workspaces fresh))
+        ;; A guest workspace (a shared item's) is not the account's: this page keeps it.
+        workspaces (into (mapv #(keep-local-parts (:workspaces old) %) (:workspaces fresh))
+                         (filter :guest (:workspaces old)))
         active-old (some #(when (= active-id (:workspace-id %)) %) (:workspaces old))
         active (some #(when (= active-id (:workspace-id %)) %) workspaces)
         db (assoc db :user (assoc fresh
