@@ -119,7 +119,40 @@
   "Adds `copies` to the board with the new head and row items of copied tables."
   [db copies items file-id]
   (let [[copies extra] (remap-tables copies items file-id)]
-    (reduce upd/update-object (reduce object-add/add-object db copies) extra)))
+    (-> (reduce upd/update-object (reduce object-add/add-object db copies) extra)
+        ;; Cards get task items of their own (see board.plan.task.state).
+        (hooks/apply-hooks ::did-add-copies copies file-id))))
+
+(defn- snap
+  "Rounds to whole board units: the original snaps (pPc) with the grid of no
+  viewport, which is 1."
+  [v]
+  (js/Math.round v))
+
+(def ^:private offset-when-pasting?
+  "The types whose copies land beside the originals, clear of other objects, and
+  not a step down and right. Original: offset-when-pasting? (Qlf)."
+  #{:frame :stack :note :task})
+
+(def ^:private beside-gap "Original: Ilf." 48)
+
+(defn- beside-delta
+  "How far to move `bounds` (the copies' bounding rect) to lie to the right of
+  where it is (a gap on), or in the middle of the view when it is out of sight;
+  then to the right of whatever lies in the way. Original: Jlf."
+  [db file-id bounds visible]
+  (let [objects (remove :deleted (vals (get-in db [:items file-id :woc :items])))
+        rects (keep #(when (get-in % [:data :rect]) (get-in % [:data :rect])) (filter #(= :object (:item-type %)) objects))
+        start (if (or (nil? visible) (rect/intersects? bounds visible))
+                (rect/translate bounds {:x (+ (:width bounds) beside-gap) :y 0})
+                {:x (snap (+ (:x visible) (/ (- (:width visible) (:width bounds)) 2)))
+                 :y (snap (+ (:y visible) (/ (- (:height visible) (:height bounds)) 2)))
+                 :width (:width bounds) :height (:height bounds)})]
+    (loop [cand start n 0]
+      (let [hit (filter #(rect/intersects? % cand) rects)]
+        (if (and (seq hit) (< n 50))
+          (recur (assoc cand :x (+ beside-gap (apply max (map #(+ (:x %) (:width %)) hit)))) (inc n))
+          {:x (- (:x cand) (:x bounds)) :y (- (:y cand) (:y bounds))})))))
 
 (defn- reroute-copies
   "Routes the copied connectors between the copies."
@@ -152,7 +185,11 @@
         objects (with-nested db (:file-id vk) top)]
     (if (seq top)
       (let [ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
-            copies (map #(copy-object % ids duplicate-step) objects)
+            delta (if (some #(offset-when-pasting? (get-in % [:data :object-type])) top)
+                    (beside-delta db (:file-id vk) (rect/bounding-rect (map #(get-in % [:data :rect]) top))
+                                  (flow/sub db ::viewport/visible-canvas-rect vk))
+                    duplicate-step)
+            copies (map #(copy-object % ids delta) objects)
             db (-> (add-copies (selection/unselect-objects db vk) copies (table-items-of db (:file-id vk) objects) (:file-id vk))
                    (reroute-copies (:file-id vk) copies))]
         ;; Undo goes back to the objects selected before.
@@ -248,12 +285,6 @@
   (let [ids (set (map :item-id objects))]
     (remove #(ids (get-in % [:data :parent-object-id])) objects)))
 
-(defn- snap
-  "Rounds to whole board units: the original snaps (pPc) with the grid of no
-  viewport, which is 1."
-  [v]
-  (js/Math.round v))
-
 (defn paste-objects
   "Adds copies of `objects` and selects them: a step down and right of the
   originals, or of the last paste of the same copy, or in the middle of the
@@ -277,6 +308,8 @@
                    duplicate-step)
             ;; Out of sight: the middle of the view, on the grid (g6f).
             delta (cond
+                    (and (not to-pos) (some #(offset-when-pasting? (get-in % [:data :object-type])) top))
+                    (beside-delta db file-id bounds visible)
                     ;; Pasted at a spot (the board menu's Paste): its top left there.
                     to-pos {:x (- (:x to-pos) (:x bounds)) :y (- (:y to-pos) (:y bounds))}
                     (or (nil? visible) (rect/intersects? (rect/translate bounds step) visible))

@@ -12,6 +12,7 @@
   following."
   (:require [account.state.user]
             [app.transit :as transit]
+            [board.clipboard.state :as clipboard]
             [board.comment.state :as comment-state]
             [board.contextbar.state.frame :as frame]
             [board.editor.state :as editor]
@@ -129,9 +130,11 @@
   (keep #(first (get-in % [:data :order])) (vals (items/children db container-id))))
 
 (defn- new-task [db object container-id order]
-  (let [user-id (flow/sub db :account.state.user/user-id)]
+  (let [user-id (flow/sub db :account.state.user/user-id)
+        ;; A copy of a card has no text of its own: it takes its source's title.
+        title (or (not-empty (title-of object)) (get-in object [:data :task-ref :title]) "")]
     {:item-id (random-uuid) :parent-id container-id :item-type :task :stag 0 :created (transit/now) :access :readwrite
-     :data {:archived? false :title (title-of object) :nodes (title-nodes (title-of object))
+     :data {:archived? false :title title :nodes (title-nodes title)
             :card-color (get-in object [:data :style :color])
             :description? false :follower-ids (set (keep identity [user-id]))
             :order [order]}}))
@@ -158,6 +161,16 @@
                                              :ref-type :task-container :statuses nil :icon-name nil
                                              :icon-color :dark-purple :item-slug (model/short-id container-id)}))))
       db)))
+
+;; Copying, pasting or duplicating a card gives the copy a task item of its own
+;; (a copy of the title and colour), so editing one leaves the other alone.
+(hooks/add-hook ::clipboard/did-add-copies ::attach-copied-tasks
+                (fn [db copies file-id]
+                  (reduce (fn [db c]
+                            (if (= :task (get-in c [:data :object-type]))
+                              (attach-task-item db file-id (:item-id c))
+                              db))
+                          db copies)))
 
 (defmethod placeholder/after-add-placeholder :task [db object]
   (attach-task-item db (:parent-id object) (:item-id object)))
