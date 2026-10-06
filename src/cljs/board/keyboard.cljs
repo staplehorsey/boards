@@ -5,6 +5,7 @@
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
             [app.keyboard.views.help]
+            [board.table.clipboard]
             [clojure.string :as str]
             [board.table.select]
             [board.wireframe.icon.state]
@@ -284,12 +285,18 @@
 (defn- copy!
   "Puts the selection on the clipboard. Original: rGg."
   [vk ^js e]
-  (when-let [{:keys [objects html text]} (board.clipboard.state/copy-payload @flow/app-db vk)]
-    (flow/dispatch :board.clipboard.state/save-copied-objects objects)
-    (.setData (.-clipboardData e) "text/html" html)
-    (when text (.setData (.-clipboardData e) "text/plain" text))
-    (.preventDefault e)
-    true))
+  (if-let [{:keys [html text]} (board.table.clipboard/payload @flow/app-db vk)]
+    ;; Selected cells of a table copy as their text and the table's columns.
+    (do (.setData (.-clipboardData e) "text/html" html)
+        (.setData (.-clipboardData e) "text/plain" text)
+        (.preventDefault e)
+        true)
+    (when-let [{:keys [objects html text]} (board.clipboard.state/copy-payload @flow/app-db vk)]
+      (flow/dispatch :board.clipboard.state/save-copied-objects objects)
+      (.setData (.-clipboardData e) "text/html" html)
+      (when text (.setData (.-clipboardData e) "text/plain" text))
+      (.preventDefault e)
+      true)))
 
 (defn- editable? [^js el]
   (and el (or (#{"INPUT" "TEXTAREA"} (.-tagName el)) (.-isContentEditable el))))
@@ -314,7 +321,11 @@
     :handler (fn [{:keys [viewport-key]} e] (copy! viewport-key e))}
    {:shortcut "cut" :type :window-event :title "Cut selection to clipboard" :when :kb-pred/readwrite
     :handler (fn [{:keys [viewport-key] :as ctx} e]
-               (when (copy! viewport-key e) (delete-selection ctx e)))}
+               (let [cells? (some? (board.table.clipboard/selected-cells @flow/app-db viewport-key))]
+                 (when (copy! viewport-key e)
+                   (if cells?
+                     (flow/dispatch :board.table.clipboard/clear viewport-key)
+                     (delete-selection ctx e)))))}
    {:shortcut "paste" :type :window-event :title "Paste from clipboard" :when :kb-pred/readwrite
     :handler (fn [{:keys [viewport-key]} e] (paste! viewport-key e))}
    {:shortcut "defmod-alt-v" :title "Paste style" :when :kb-pred/readwrite

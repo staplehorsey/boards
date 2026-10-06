@@ -15,7 +15,8 @@
   copies that would land out of view (g6f), the duplication step of a
   repeated duplicate (duplication-prev-bounds), connectors copied with only
   one end copied."
-  (:require [app.snackbar.state :as snackbar]
+  (:require [board.table.model :as table-model]
+            [app.snackbar.state :as snackbar]
             [app.transit :as transit]
             [clojure.string]
             [editor.core.model.nodes :as nodes]
@@ -363,11 +364,15 @@
 ;; object (through zQ).
 (hooks/add-hook :common.clipboard.state/paste ::paste-objects
                 (fn [db vk {:keys [html text pos]}]
+                  ;; Selected cells of a table take the paste themselves (board.table.clipboard).
+                  (if (let [ids (selection/selected-object-ids db vk)]
+                        (and (= 1 (count ids)) (get-in db [table-model/selection-key (first ids)])))
+                    db
                   (if-let [payload (read-payload html)]
                     (paste-objects db vk (assoc payload :to-pos pos))
                     (if (and (string? text) (not (clojure.string/blank? text)))
                       (paste-text db vk text pos)
-                      db))))
+                      db)))))
 
 (defmethod common.clipboard.state/paste-as-option [:board :plain-text] [_]
   ;; Original: the [:board :plain-text] xQ method, with Fmf.
