@@ -113,9 +113,14 @@ await run('.boards export and import', async browser => {
     const {items} = await api(page, 'items.sync', {'workspace-id': workspace, since: stag0});
     const copies = items.filter(i => i.title === 'Port test' && i['item-id'] !== board);
     assert.equal(copies.length, 2);
+    // Each copy gets a place of its own after its siblings (the client's tree
+    // index needs one), not the exported board's.
+    const orderOf = item => item.data.match(/"~:order",(\[[^\]]*\])/)?.[1];
+    const orders = copies.map(orderOf);
+    assert.ok(orders.every(Boolean), 'each copy has a place');
+    assert.notEqual(orders[0], orders[1], 'the copies take different places');
     for (const copy of copies) {
       assert.equal(copy['parent-id'], section);
-      assert.ok(!copy.data.includes('order'), 'the copy takes a fresh place');
       const kids = items.filter(i => i['parent-id'] === copy['item-id']);
       assert.equal(kids.length, 3);
       const find = type => kids.find(k => k.data.includes(`~:${type}`));
