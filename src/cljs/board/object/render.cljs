@@ -1106,8 +1106,8 @@
 
 (defmethod render-object :w-divider [object {:keys [theme]}]
   ;; A 2px line between two corners of the rect. Original: the :w-divider
-  ;; renderer of the wireframe components.
-  ;; TODO(port): its selection (endpoint handles, divider-endpoint-handle).
+  ;; renderer of the wireframe components. Its selection (the endpoint
+  ;; handles) is board.selection.views, board.wireframe.divider.endpoint.
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         {frx :rx fry :ry} (get-in object [:data :from-rel] {:rx 0 :ry 0})
         {trx :rx tRy :ry} (get-in object [:data :to-rel] {:rx 1 :ry 1})

@@ -5,6 +5,7 @@
             [board.canvas.events :as events]
             [board.history.state]
             [board.connector.state.move-anchor]
+            [board.wireframe.divider.endpoint]
             [board.hover.state :as hover]
             [board.pointer.state.busy]
             [board.tool.state]
@@ -74,8 +75,9 @@
 (flow/reg-sub ::mouse-cursor
               ;; Original: l$g; :move while dragging a connector's end, then the
               ;; hovered object's cursor (:pointer over a link or checkbox).
-              (fn [{:keys [pan-mouse-cursor tool-mouse-cursor moving-anchor object-mouse-cursor]}]
-                (or pan-mouse-cursor tool-mouse-cursor (when moving-anchor :move) object-mouse-cursor select-cursor))
+              (fn [{:keys [pan-mouse-cursor tool-mouse-cursor moving-anchor moving-divider object-mouse-cursor]}]
+                (or pan-mouse-cursor tool-mouse-cursor (when (or moving-anchor moving-divider) :move) object-mouse-cursor select-cursor))
               (fn [vk] {:pan-mouse-cursor [::pan-mouse-cursor vk] :tool-mouse-cursor [::tool-mouse-cursor]
                         :moving-anchor [:board.connector.state.move-anchor/moving-anchor]
+                        :moving-divider [:board.wireframe.divider.endpoint/moving]
                         :object-mouse-cursor [::object-mouse-cursor vk]}))

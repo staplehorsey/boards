@@ -185,11 +185,11 @@
   The size label (XNf) shows while the pointer is over the handles or a
   resize is under way.
   A double click on them sizes a single text, sticky or node to its content
-  again.
-  TODO(port): hidden handles."
+  again. :hidden-handles (a set; :top) leaves out the handles on the top edge."
   [opts]
   (r/with-let [hover? (r/atom false)]
-  (let [{:keys [viewport-key sel-rect width? height? no-edges? lock-aspect? offset-handles? objects]} opts
+  (let [{:keys [viewport-key sel-rect width? height? no-edges? lock-aspect? offset-handles? objects hidden-handles]} opts
+        hide-top? (contains? hidden-handles :top)
         zoom (<sub ::viewport/zoom viewport-key)
         hr (* zoom 4)
         {:keys [width height]} sel-rect
@@ -214,12 +214,12 @@
                                 :pos (point-at sel-rect horiz vert) :viewport-key viewport-key
                                 :on-double-click on-double-click})]
     [:g {:on-mouse-enter #(reset! hover? true) :on-mouse-leave #(reset! hover? false)}
-     (when edges-v? [:<> [edge-handle (props :center :top)] [edge-handle (props :center :bottom)]])
+     (when edges-v? [:<> (when-not hide-top? [edge-handle (props :center :top)]) [edge-handle (props :center :bottom)]])
      (when edges-h? [:<> [edge-handle (props :left :center)] [edge-handle (props :right :center)]])
      (when corners?
-       [:<> [corner-handle (props :left :top)] [corner-handle (props :right :top)]
+       [:<> (when-not hide-top? [corner-handle (props :left :top)]) (when-not hide-top? [corner-handle (props :right :top)])
         [corner-handle (props :right :bottom)] [corner-handle (props :left :bottom)]])
-     (when mid-v? [:<> [corner-handle (props :center :top)] [corner-handle (props :center :bottom)]])
+     (when mid-v? [:<> (when-not hide-top? [corner-handle (props :center :top)]) [corner-handle (props :center :bottom)]])
      (when mid-h?
        [:<> [corner-handle (cond-> (props :left :center) offset-handles? (update-in [:pos :x] - hr))]
         [corner-handle (cond-> (props :right :center) offset-handles? (update-in [:pos :x] + hr))]])
@@ -269,6 +269,12 @@
   object-type)
 (defmethod lock-aspect? :default [_] false)
 
+(defmulti hidden-handles
+  "The edges whose resize handles are left out (#{:top}). Original: Ebn."
+  object-type)
+(defmethod hidden-handles :default [_] #{})
+(defmethod hidden-handles :sequence-diagram [_] #{:top})
+
 (defn object-handles
   "Original: xMg."
   [object vk & {:keys [no-edges?]}]
@@ -279,6 +285,7 @@
             :viewport-key vk
             :lock-aspect? (lock-aspect? object)
             :offset-handles? (offset-handles? object)
+            :hidden-handles (hidden-handles object)
             :no-edges? no-edges?}])
 
 ;; ---------------------------------------------------------------------------

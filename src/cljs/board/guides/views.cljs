@@ -16,6 +16,7 @@
             [board.resize.state.info]
             [board.tool.state]
             [board.viewport.state]
+            [board.wireframe.divider.endpoint]
             [uni.flow :refer [<sub]]))
 
 (defn- line-attrs
@@ -58,6 +59,7 @@
   [vk]
   (when (and (or (<sub :board.object.state.moving/moving-objects?)
                  (some? (<sub :board.connector.state.move-anchor/moving-anchor))
+                 (some? (<sub :board.wireframe.divider.endpoint/moving))
                  (<sub :board.resize.state.info/resizing? vk)
                  (some? (<sub :board.placeholder.state/visible-placeholder-object-in vk))
                  ;; The connector tool over an object: where a connector would start.

@@ -120,6 +120,7 @@
                       ;; (Read by key: those namespaces require this one.)
                       anchor (get db (keyword "board.connector.state.move-anchor" "moving"))
                       run (get db (keyword "board.connector.state.move-edge" "moving"))
+                      divider-point (:point (get db (keyword "board.wireframe.divider.endpoint" "moving")))
                       moving-connector (fn [m] (when (:moved? m) (get-in db [:items (:file-id vk) :woc :items (:id m)])))
                       anchor-point (when-let [c (moving-connector anchor)]
                                      (let [d (:data c) seg (:segment anchor)]
@@ -137,6 +138,7 @@
                     preadd (model/point-guides (:points preadd) (assoc (:pos preadd) :universal? true))
 
                     anchor-point (model/point-guides points (assoc (select-keys anchor-point [:x :y]) :universal? true))
+                    divider-point (model/point-guides points (assoc (select-keys divider-point [:x :y]) :universal? true))
                     run-edge (model/point-guides points (assoc (select-keys run-edge [:x :y]) :universal? true))
 
                     edges (model/point-guides points (assoc edges :universal? true))
