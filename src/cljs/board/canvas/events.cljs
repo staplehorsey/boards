@@ -165,8 +165,8 @@
   rather than panning: on a link or a reference, and on connectors.
   Original: board.canvas.events/clickable-in-pan-mode? ($9g).
   A stack's buttons (YAh) are in board.plan.stack.canvas, a note's in
-  board.plan.note.canvas. TODO(port): a link's open button (zAh) and a task's
-  checkbox (the local cards have none)."
+  board.plan.note.canvas, a link's open button (zAh) in board.link.canvas.
+  TODO(port): a task's checkbox (the local cards have none)."
   (fn [_vk object _pos] (object-type object)))
 (defmethod clickable-in-pan-mode? :default [_ object pos]
   (contains? #{:ref :a} (get-in (hitbox-at object pos) [:element :tag])))

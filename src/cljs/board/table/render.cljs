@@ -2,9 +2,10 @@
   "How a table object draws: its columns and rows with the cells between,
   each cell a box with its text, the header row in silver. The object keeps
   the cells' positions and gfx; its own gfx only places them, and the canvas
-  draws them where :g.cells is. Original: the :fresh-table renderer (Haf,
-  main.js:253440-253530) and the :g.cells tag (JMf, main.js:500935).
-  TODO(port): icons in cells (they come from the icon index)."
+  draws them where :g.cells is. A cell can have an icon beside its text (at
+  its left or right; both sides of a centered text make room for it).
+  Original: the :fresh-table renderer (Haf, main.js:253440-253530), the
+  cells' paddings (gaf, haf) and the :g.cells tag (JMf, main.js:500935)."
   (:require [board.canvas.draw :as canvas-draw]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
@@ -40,10 +41,23 @@
   [col-id]
   {col-id {:tag :p :idx "12" :content []}})
 
+(def ^:private icon-size 16)
+
+(defn- paddings
+  "[left right] padding of a cell's text: `px`, and the icon's room (its size and a gap of
+  `px` + 1) on the side of its placement, on both sides when the text is centered.
+  Original: gaf."
+  [{:keys [px]} {:keys [icon-name icon-placement text-align]}]
+  (let [room (if icon-name (+ icon-size px 1) 0)
+        placement (or icon-placement :left)]
+    [(+ px (if (or (= :left placement) (= :center text-align)) room 0))
+     (+ px (if (or (= :right placement) (= :center text-align)) room 0))]))
+
 (defn- laid-out-cell
   "The cell's text at the column's width: {:laid-out :lines :width :height}."
-  [blocks col-width {:keys [font px]}]
-  (let [laid-out (render/lay-out {:data {:content blocks}} font (- col-width (* 2 px)))
+  [blocks col-width {:keys [font] :as metrics} cell]
+  (let [[left right] (paddings metrics cell)
+        laid-out (render/lay-out {:data {:content blocks}} font (- col-width left right))
         lines (mapcat :lines laid-out)]
     {:laid-out laid-out :width (layout/text-width lines) :height (layout/lines-height lines)}))
 
@@ -81,8 +95,23 @@
   [{:keys [fill? color]}]
   (+ (if fill? 1 0) (if (= :white color) 0 2)))
 
-(defn- cell-gfx [theme {:keys [fill? color alt?]} {:keys [laid-out]} width height {:keys [font px py]} align]
-  (let [[border-tok border] (kit/color-of theme (if fill? :table-cell-border :table-cell-outline-border) color)
+(defn- cell-icon
+  "The cell's icon, vertically centered, beside the text or (with none) at the room kept for it;
+  nil while the icon library hasn't loaded. Original: baf with Haf."
+  [{:keys [icon-name icon-placement]} {:keys [px]} width height empty? text-color id]
+  (when-let [match (render/match-icon icon-name icon-size :fill)]
+    (let [room (+ icon-size px 1)
+          gap (if empty? 0 (inc px))
+          x (if (= :right (or icon-placement :left))
+              (+ (- width px room) gap)
+              (- (+ px room) icon-size gap))]
+      (render/icon-gfx match {:x x :y (- (/ height 2) (/ icon-size 2)) :size icon-size :id id :color text-color}))))
+
+(defn- cell-gfx [theme {:keys [fill? color alt?]} {:keys [laid-out] text-width :width} width height {:keys [font px py] :as metrics} cell icon-id]
+  (let [align (:text-align cell)
+        [pad-left pad-right] (paddings metrics cell)
+        text-color (kit/color-of theme (if fill? :text-auto :text) color)
+        [border-tok border] (kit/color-of theme (if fill? :table-cell-border :table-cell-outline-border) color)
         [bg-tok bg] (kit/color-of theme (cond fill? :table-cell-bg alt? :table-cell-outline-bg-alt :else :table-cell-outline-bg) color)]
     [:g.cell
      [:g
@@ -91,11 +120,11 @@
      (render/text-gfx laid-out py font
                       (fn [line]
                         (case align
-                          :center (/ (- width (:width line 0)) 2)
-                          :right (- width px (:width line 0))
-                          px))
-                      (kit/color-of theme (if fill? :text-auto :text) color))
-     nil]))
+                          :center (+ pad-left (/ (- width pad-left pad-right (:width line 0)) 2))
+                          :right (- width pad-right (:width line 0))
+                          pad-left))
+                      text-color)
+     (cell-icon cell metrics width height (not (pos? text-width)) text-color icon-id)]))
 
 (def ^:private min-column-width 30)
 
@@ -141,7 +170,8 @@
                          [[row-id col-id] (laid-out-cell (if (= [row-id col-id] edit-cell)
                                                            content
                                                            (or (row-cells row col-id) (empty-blocks col-id)))
-                                                         (nth widths ci) metrics)]))
+                                                         (nth widths ci) metrics
+                                                         (some-> row (get-in [:data :cells col-id])))]))
         heights (mapv (fn [row-id]
                         (max (+ (* 2 py) line)
                              (+ (* 2 py)
@@ -162,7 +192,7 @@
                       [[row-id col-id]
                        (cond-> {:content-rect {:x px :y py
                                                :width (:width text) :height (:height text)}
-                                :gfx (cell-gfx theme look text w h metrics (:text-align cell))
+                                :gfx (cell-gfx theme look text w h metrics cell (str (:item-id object) "-" row-id "-" col-id))
                                 :hitboxes nil :ref-item-deps nil}
                          ;; Only the edited row's cells keep these while it is edited.
                          (and edit-cell (not= row-id (first edit-cell))) (dissoc :hitboxes :ref-item-deps)

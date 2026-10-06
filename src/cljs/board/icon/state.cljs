@@ -58,14 +58,16 @@
             (cond (map? x) (or (some? (:icon-name x)) (some has? (vals (dissoc x :gfx :content :hitboxes :path))))
                   (sequential? x) (some has? x)
                   :else false))]
-    (boolean (has? (:data object)))))
+    (boolean (or (has? (:data object))
+                 ;; A rating draws star icons.
+                 (= :stars (get-in object [:data :slider-type]))))))
 
 (defn rerender-icon-objects
   "Draws again the objects with icons, once the icon index has loaded and can say which
   partition each is in. Original: rerender-icon-objects (yYj), a did-load-index hook."
   [db & _]
   (reduce (fn [db o]
-            (if (and (= :object (:item-type o)) (uses-icons? o))
+            (if (and (= :object (:item-type o)) (or (uses-icons? o) (= :fresh-table (get-in o [:data :object-type]))))
               (upd/update-object-f db (:item-id o)
                                    #(render/render-object % (placeholder/render-context db (:parent-id %))))
               db))

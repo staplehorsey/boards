@@ -3,7 +3,7 @@
   (:w-group), tabs (:w-tabs), switches (:w-toggle), tooltips (:w-tooltip)
   and progress bars, sliders and star ratings (:w-slider). Original: the
   renderers of M3, J3, L3, F3 and H3 (main.js:505979-506930, 468437-468630).
-  TODO(port): the stars (the original draws them outside the stored gfx)."
+  The stars of a rating are star icons from the icon library."
   (:require [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
@@ -472,10 +472,23 @@
                           [:rect {:x x :y top :width pw :height track :rx radius :ry radius :data-fill fg-tok :fill fg}]
                           [:ellipse {:cx cx :cy (+ y r) :rx r :ry r :data-fill fg-tok :fill fg}]]
                       nil]))
-      ;; TODO(port): the stars; they are drawn outside the stored gfx.
+      ;; Five star icons, the first (pos * 5) in the slider's color and the rest in its
+      ;; track color. Nothing is drawn until the icon library has loaded.
+      ;; Original: render-slider on :stars (uji) with QZ.
       (let [size (kit/by-size star-size object)
-            w (+ (* 5 size) (* 4 (kit/by-size star-gap object)))]
-        (update object :data assoc :rect {:x x :y y :width w :height size} :gfx [:g nil nil])))))
+            step (+ size (kit/by-size star-gap object))
+            w (+ (* 5 size) (* 4 (kit/by-size star-gap object)))
+            filled (js/Math.floor (* pos 5))
+            match (render/match-icon "shape-star" size :fill)]
+        (update object :data assoc :rect {:x x :y y :width w :height size}
+                :gfx [:g (when match
+                           (into [:g]
+                                 (map (fn [i]
+                                        (render/icon-gfx match {:x (+ x (* i step)) :y y :size size
+                                                                :id (str (:item-id object) "-" i)
+                                                                :color (if (< i filled) [fg-tok fg] [bg-tok bg])})))
+                                 (range 5)))
+                      nil])))))
 
 (defmethod render/render-object :w-slider [object ctx]
   (kit/labelled object ctx {:index 2 :bold-word? true :label-text-rect? true

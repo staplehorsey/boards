@@ -22,6 +22,9 @@
             [board.group.object.views :as group-views]
             [board.history.state]
             [board.limit.views :as limit-views]
+            [board.link.player :as link-player]
+            [board.attachment.upload-overlay :as upload-overlay]
+            [board.video.views :as video-views]
             [board.multiplayer.views :as mp-views]
             [board.present.api]
             [board.present.views :as present-views]
@@ -45,10 +48,11 @@
 (def viewport-class (str (gensym "viewport")))
 
 (defn- object-layer
-  "DOM over the canvas that moves with the board: the text editor of the
-  object being edited. Original: x6h.
-  TODO(port): blocked: the other object layers (ROh, rRg, TRg, CRg: embeds,
-  videos, link previews, tables), whose objects are not ported."
+  "DOM over the canvas that moves with the board: the frame a video link plays in (HXg,
+  board.link.player), the text editor of the object being edited (rRg) and the players of video
+  attachments (Ydh, board.video.views). The original's table layer (ROh) is the table's own
+  (board.table.views), and its layers for images and files being uploaded (TRg, CRg) are the
+  progress overlays of board.attachment.upload-overlay. Original: x6h."
   [vk]
   [:div (merge {:class (cx (css :position :absolute :top 0 :left 0 :width "100%" :height "100%" "us-4f9e728c us-4275dd15")
                            (css :overflow :clip)
@@ -56,7 +60,13 @@
                            ;; "& > *" {:pointer-events :auto}
                            "us-6252d15d")}
                (canvas/surface-attrs vk))
-   [editor-views/editor vk]])
+   [editor-views/editor vk]
+   ;; A video link's player, over its card (the original's HXg).
+   [:f> link-player/player vk]
+   ;; The players of video attachments (Ydh).
+   [video-views/players vk]
+   ;; The rings of the files going up (CRg).
+   [upload-overlay/uploads vk]])
 
 (defonce ^{:doc "The hidden image input, for tools that pick an image. Original: ORg."} image-input (atom nil))
 

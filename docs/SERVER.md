@@ -56,7 +56,7 @@ One crate, `boards-server`, with a module per concern:
 | `assets` | uploads in parts and downloads |
 | `voting` | voting sessions and votes |
 | `notifications` | the inbox (mentions, replies, comments, assignments), board follows, who a comment can mention |
-| `links` | link.enrich, the page-title fetcher |
+| `links`, `snapshot` | link.enrich, the page-title fetcher; link.snapshot, page pictures from a headless Chromium |
 | `ai`, `ai_chat` | AI idea generation and the agent chat (Anthropic Messages API) |
 | `emojis`, `favorites`, `requests`, `task_export` | custom emojis, each user's favorites, requests for editor or item access, the tasks CSV |
 | `mcp` | the MCP endpoint (tools over the same store) |
@@ -478,6 +478,7 @@ agents send `Authorization: Bearer <token>`.
 | `voting.vote` | `board-id`, `object-id`, `delta` (1 or -1) | the session; member role or more; 409 `voting-not-running`, `no-votes-left`, `no-vote-there` |
 | `voting.end` | `board-id` | the ended session; the person who started it, or an admin (403 otherwise) |
 | `link.enrich` | `url`, `assets?` (also the icon and the og:image as data URIs, up to 64 KB and 400 KB) | `{url, title, description, icon, image}` of a public web page (the final URL after up to 3 redirects; null fields when it has none). 400 for anything not a public http(s) address: loopback, private, link-local and similar hosts are refused, checked again at each redirect, and the connection is pinned to the checked address |
+| `link.snapshot` | `url`, `width` (200-2048, default 1024), `height`? (100-4096; the whole page, up to 6000, without it), `scale`? (0.1-3, default 1), `mobile`? | `{image, width, height}`: a JPEG data URI (at most 600 KB; quality and scale come down to fit) of the page as a browser of that size shows it, `width` and `height` being the picture's pixels. The same rule as `link.enrich` for addresses (400 for anything not public); 501 `snapshots-unavailable` without a browser, 502 `link-unreachable` when the page does not load, 504 `snapshot-timeout` after 45 s. See "Page snapshots" |
 | `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
 | `ai.chat` | `workspace-id`, `board-id`?, `messages` (`[{role: user\|assistant, content}]`, up to 40) | `{message, tool-calls: [{name, input, error?}], stop}`: the chat (see "AI chat"); editor role or more; 501 `ai-disabled`, 502 `ai-unavailable` |
 | `emoji.list` / `create` / `delete` | `workspace-id` / `workspace-id, name, asset-id` / `workspace-id, emoji-ids` | `[{emoji-id, name, url, created-by}]` / `{emoji}` (name 2-32 of `a-z0-9_-`; 409 `emoji-name-taken`; the picture is an `assets.presign` upload of up to 512 KB) / `{deleted}` (admins any, members their own) |
@@ -811,7 +812,27 @@ Settings come from environment variables; `.env.example` lists them all:
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
 `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (AI ideas),
 `ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
-`LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich may fetch private addresses).
+`LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich and link.snapshot may fetch private addresses),
+`CHROMIUM_PATH` (the browser for page snapshots; else `chromium`, `chromium-browser` or `google-chrome` on the PATH).
+
+## Page snapshots
+
+A link's bar has a Take snapshot menu (Thumbnail, Desktop head, Desktop full, Mobile head, Mobile full): each is a
+`link.snapshot` call, and the picture becomes the link card's picture. The server loads the page in a headless
+Chromium (`server/src/snapshot.rs`), driven over the DevTools protocol, one at a time per two browsers.
+
+The server loads whatever address a user typed, so the browser is kept from the inside network: it starts in an
+empty profile, behind a proxy of the server's own (`--proxy-server`, with loopback no longer exempt from it) which
+resolves each host itself, refuses any with a non-public address (the rule of `link.enrich`) and connects to the
+address it checked. A page's own requests, redirects and rebinding names go through the same check; HTTPS is
+tunnelled (CONNECT), not opened. The browser is killed when the picture is taken or after 45 s.
+
+Snapshots are off unless the deployment opts in, because the browser renders strangers' pages and runs
+without Chromium's sandbox (a container lacks the privileges it needs): set `CHROMIUM_PATH`, or `SNAPSHOTS=1` to
+use the first Chromium on `PATH`. Otherwise the action answers 501 `snapshots-unavailable` and the link bar tells
+the person that the snapshot failed. Each person may take 10 a minute (429 `rate-limited`), at most two run at
+once, and WebRTC's UDP (which a proxy can't see) is turned off. `cargo test` runs the proxy's tests and, when a
+browser is configured, takes real snapshots of a local page.
 
 ## The container
 
