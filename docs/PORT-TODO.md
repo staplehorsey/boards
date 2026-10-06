@@ -61,7 +61,7 @@ Marks, lists, links, mentions, IME, paste, word deletion, editor undo, block met
 
 Straight and curved connectors, waypoints, routing, endpoints, labels, edge snapping, anchors, the selection view and preview.
 
-- [ ] `board/canvas/events.cljs:310` a press on the label of a selected connector (tnh, wLg).
+- [ ] `board/canvas/events.cljs:311` the shift-press of wLg that adds the connector to the selection.
 - [ ] `board/canvas/views/overlay.cljs:149` connector overlays (ech: other people's moving, selected and edited objects, which need presence from a server), videos (Ydh), image cropping (Hbh), the debug overlay (Iah), deleted attachments (p$g) and the eraser (Vah).
 - [ ] `board/connector/state/add.cljs:7` blocks inside objects (table cells), the preview arrow before the press (preadd-connector-move).
 - [ ] `board/editor/plugins.cljs:8` the object types' own plugins (connector labels, mind map nodes, tasks …) have no behaviour of their own here yet.
