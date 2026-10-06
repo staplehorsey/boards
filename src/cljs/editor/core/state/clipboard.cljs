@@ -30,9 +30,9 @@
   object type supports, and the emojis the :shortcodes: of the text are read
   with. Original: the supported tags the editor's config gives (PKd)."
   [db vk object-id]
-  (let [t (get-in (input/object db vk object-id) [:data :object-type])]
-    {:block-tags (editor/supported-block-tags t)
-     :inline-tags (editor/supported-inline-tags t)
+  (let [{:keys [block-tags inline-tags]} (editor/editor-config (get-in (input/object db vk object-id) [:data :object-type]))]
+    {:block-tags block-tags
+     :inline-tags inline-tags
      :emojis (flow/sub db :common.reactions.state.emoji/emojis)
      :aliases (flow/sub db :common.reactions.state.emoji/aliases)}))
 

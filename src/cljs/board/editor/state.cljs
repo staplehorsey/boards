@@ -4,8 +4,11 @@
   board.editor.state (initialize, teardown).
   The editor keeps its text in the object and its selection in the DOM;
   its marks to type with and its undo history are in editor.core.views.input.
-  TODO(port): the original's own editor state (editor.core.*: its blocks
-  and selection as tokens)."
+  TODO(port): the original's own editor state (editor.core.*): it keeps the
+  text as nodes (a character each, with an index) in blocks that are items of
+  their own under the doc, and the selection as positions in them; here the
+  text is the object's content (the blocks of the doc are in its file item) and
+  the selection is the DOM's."
   (:require [board.object.model :as model]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
@@ -19,6 +22,8 @@
             [editor.link.plugin.insert-link.state :as insert-link]
             [board.editor.plugin :as board-plugin]
             [board.editor.plugins :as plugins-ns]
+            [editor.emoji.model :as emoji-plugin]
+            [editor.keyboard.plugin :as keyboard-plugin]
             [editor.plugin.hooks :as hooks]
             [editor.slash.state :as slash]
             [editor.selection.plugin.contextbar.formatting.model :as formatting]
@@ -49,7 +54,9 @@
   identity)
 (defmethod plugins :default [_] :basic)
 (doseq [t [:simple-note :connector :shape :attachment :w-annotation :text :icon :mindmap :stack :sd-actor :image
-           :w-button :w-group :w-tabs :w-tag :w-icon :w-tooltip]]
+           :w-button :w-group :w-tabs :w-tag :w-icon :w-tooltip
+           ;; A doc's editor and a comment's have the full plugins too.
+           :page :comment]]
   (defmethod plugins t [_] :full))
 
 (defn full-plugins? [object-type] (= :full (plugins object-type)))
@@ -87,16 +94,57 @@
 (defmethod supported-block-tags :page [_]
   #{:ul :ol :checklist :h1 :h2 :h3 :p :code-block :title :togglelist :divider :quote :callout})
 
+(defmulti text-style
+  "Font and padding of an object's text box: the editor config's text style
+  (editor-context-args). Original: the text style of the editor's config."
+  (fn [object] (get-in object [:data :object-type])))
+
+(defmethod text-style :default [_] {:font-size 18 :padding {:top 0 :right 0 :bottom 0 :left 0} :align :left})
+
+(defmethod text-style :comment [_]
+  {:font-size 16 :line-height "22px" :padding {:top 7 :right 10 :bottom 7 :left 10} :align :left})
+
+(defmethod text-style :page [_]
+  ;; A doc page's text: 18px, padded 76px 65px in the page.
+  {:font-size 18 :padding {:top 76 :right 65 :bottom 76 :left 65} :align :left})
+
+(defmethod text-style :simple-note [object]
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
+        {tx :x ty :y text-h :height :or {text-h 36}} (get-in object [:data :text-rect])
+        pad (if tx (- tx x) 15)]
+    {:font-size (get render/sticky-font-sizes (get-in object [:data :style :font-size] :l1) 27)
+     :align :left :padding {:top (if ty (- ty y) pad) :right pad :left pad
+                                          :bottom (- height (if ty (- ty y) pad) text-h)}}))
+
+(defmethod text-style :frame [_] {:font-size 13 :align :left :padding {:top 2 :right 2 :bottom 2 :left 2}})
+
+(defmethod text-style :mindmap [object]
+  (let [{:keys [height]} (get-in object [:data :rect])]
+    {:font-size 27 :align :left :padding {:top 18 :right 20 :left 20 :bottom (- height 18 36)}}))
+
+(defmethod text-style :shape [object]
+  (let [{:keys [y height]} (get-in object [:data :rect])
+        {ty :y th :height} (get-in object [:data :text-rect])]
+    {:font-size 18 :align (get-in object [:data :style :text-align] :center)
+     :padding {:top (- ty y) :right 8 :left 8 :bottom (- (+ y height) ty th)}}))
+
+(defmethod text-style :connector [_]
+  ;; The label's padding (O6b).
+  {:font-size 18 :align :center :padding {:top 2 :right 4 :bottom 2 :left 4}})
+
 (defn plugin-list
   "The plugins an editor of `object-type` starts with, in the order their
   hooks run: the object type's own, the board editor's (shortcuts), the
   spelling plugin and its hover menu, the smart delimiters and the
   formatting context bar. Original: t0d (with KU/x0d adding those of the
   full editor).
-  TODO(port): the boards plugin (its display content hook is covered by
-  the object being rendered on every save), the keyboard and emoji
-  plugins of the full editor. The transparent plugin is left out: the
-  editor shows its text."
+  The boards plugin's display content hook is covered by the object being
+  rendered on every save, the transparent plugin is left out (the editor
+  shows its text), the markdown shortcuts are those of editor.core.views.input,
+  the syntax highlighting is board.text.syntax with the language menu of the
+  bar, and the link menu is the insert-link state.
+  TODO(port): the search menu plugin (mentions and refs to items, with its
+  people chips and previews) and the display-as menu of a ref."
   [object-type]
   (filterv some?
            [slash/plugin
@@ -105,7 +153,10 @@
             spelling-model/plugin
             hover-menu/plugin
             smart-delimiters/plugin
-            formatting/plugin]))
+            formatting/plugin
+            ;; The full editor's: the keyboard shortcuts and the emoji shortcodes.
+            (when (full-plugins? object-type) keyboard-plugin/plugin)
+            (when (full-plugins? object-type) emoji-plugin/plugin)]))
 
 (defn soft-returns?
   "Whether shift-Enter breaks the line inside a block (a soft return) or,
@@ -115,19 +166,31 @@
   [object-type]
   (not (#{:connector :attachment :icon :mindmap :image :w-dropdown :w-group} object-type)))
 
+(defn editor-config
+  "What the editor of an object type is configured with: the block tags and
+  the marks its text supports, whether a soft return breaks a line, and its
+  plugins' kind. Original: the editor's config (pO)."
+  [object-type]
+  {:block-tags (supported-block-tags object-type)
+   :inline-tags (supported-inline-tags object-type)
+   :soft-returns? (soft-returns? object-type)
+   :plugins (plugins object-type)})
+
 (flow/reg-sub ::editor-context
               ;; Building the context builds its plugins; the subscription is rebuilt
               ;; only when it's subscribed afresh or the object's type changes, while
               ;; event handlers (undo checkpoints) build it anew each time.
-              ;; TODO(port): the rest of the context (pO, editor-context-args: the
-              ;; editor's config and text style); its item, viewport and plugins are kept.
+              ;; The context: its item, viewport and plugins, and the editor's config
+              ;; (pO, editor-context-args): the tags its text supports. Its text style
+              ;; is text-style, which depends on the object.
               (fn [object-type id vk]
                 (when (and object-type (or (model/supports-text? {:data {:object-type object-type}})
                                          ;; A table's cell is edited as the table.
                                          (= :fresh-table object-type)))
                   (when (full-plugins? object-type)
                     (flow/dispatch :common.reactions.state.emoji/load-emojis))
-                  {:item-id id :viewport-key vk :plugins (plugin-list object-type)}))
+                  {:item-id id :viewport-key vk :plugins (plugin-list object-type)
+                   :config (editor-config object-type)}))
               (fn [id vk] [::object-type id vk]))
 
 (defn- build-selected-context
@@ -157,7 +220,9 @@
 (defn initialize
   "Original: initialize."
   [db {:keys [item-id viewport-key]}]
-  (hooks/install item-id (plugin-list (get-in db [:items (:file-id viewport-key) :woc :items item-id :data :object-type])))
+  (hooks/install item-id (plugin-list (cond (:page? viewport-key) :page
+                                            (:draft-id viewport-key) :comment
+                                            :else (get-in db [:items (:file-id viewport-key) :woc :items item-id :data :object-type]))))
   (let [path [:items (:file-id viewport-key) :woc :items item-id]
         object (get-in db path)
         prepared (when object (prepare-for-editing object))

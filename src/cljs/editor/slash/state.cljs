@@ -6,7 +6,11 @@
   (code, callout, quote, toggle list), files (image, video, file), dividers
   and links. Choosing a file item opens the file picker and the files come
   into the doc as its image and attachment blocks; the link item opens the
-  link menu."
+  link menu.
+  TODO(port): the items Table, Board, Doc, Folder (nested items shown as
+  cards), Embed, Template, Workspace link and Emoji: they need the doc's
+  table, card and embed blocks and the mention and emoji search menus
+  (editor.ref.plugins.search-menu), which the editor doesn't have."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.views.input :as input]

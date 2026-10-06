@@ -38,7 +38,6 @@
             [editor.core.state.indent]
             [common.clipboard.state]
             [editor.core.state.clipboard :as clipboard]
-            [editor.selection.plugin.contextbar.formatting.state]
             [editor.core.state.undo]
             [editor.core.state.upd]
             [editor.link.plugin.insert-link.state]
@@ -81,42 +80,10 @@
 
 (defn- object-type [object] (get-in object [:data :object-type]))
 
-(defmulti text-style
-  "Font and padding of an object's text box."
-  object-type)
-
-(defmethod text-style :default [_] {:font-size 18 :padding {:top 0 :right 0 :bottom 0 :left 0} :align :left})
-
-(defmethod text-style :comment [_]
-  {:font-size 16 :line-height "22px" :padding {:top 7 :right 10 :bottom 7 :left 10} :align :left})
-
-(defmethod text-style :page [_]
-  ;; A doc page's text: 18px, padded 76px 65px in the page.
-  {:font-size 18 :padding {:top 76 :right 65 :bottom 76 :left 65} :align :left})
-
-(defmethod text-style :simple-note [object]
-  (let [{:keys [x y width height]} (get-in object [:data :rect])
-        {tx :x ty :y text-h :height :or {text-h 36}} (get-in object [:data :text-rect])
-        pad (if tx (- tx x) 15)]
-    {:font-size (get render/sticky-font-sizes (get-in object [:data :style :font-size] :l1) 27)
-     :align :left :padding {:top (if ty (- ty y) pad) :right pad :left pad
-                                          :bottom (- height (if ty (- ty y) pad) text-h)}}))
-
-(defmethod text-style :frame [_] {:font-size 13 :align :left :padding {:top 2 :right 2 :bottom 2 :left 2}})
-
-(defmethod text-style :mindmap [object]
-  (let [{:keys [height]} (get-in object [:data :rect])]
-    {:font-size 27 :align :left :padding {:top 18 :right 20 :left 20 :bottom (- height 18 36)}}))
-
-(defmethod text-style :shape [object]
-  (let [{:keys [y height]} (get-in object [:data :rect])
-        {ty :y th :height} (get-in object [:data :text-rect])]
-    {:font-size 18 :align (get-in object [:data :style :text-align] :center)
-     :padding {:top (- ty y) :right 8 :left 8 :bottom (- (+ y height) ty th)}}))
-
-(defmethod text-style :connector [_]
-  ;; The label's padding (O6b).
-  {:font-size 18 :align :center :padding {:top 2 :right 4 :bottom 2 :left 4}})
+(def text-style
+  "Font and padding of an object's text box (the multimethod of
+  board.editor.state; the object types' namespaces add their methods here)."
+  editor/text-style)
 
 (defmulti block-box
   "Where a block of `object` sits in the editor, as {:left :top :width :height}
@@ -399,11 +366,6 @@
             (caret-after! pending-caret)
             (remeasure! vk object-id rect-before)))))))
 
-(def ^:private mark-keys
-  "The editor's mark shortcuts. Original: the mark plugins' keybindings
-  (kKg: defmod-b, defmod-i, defmod-shift-x, defmod-shift-k, defmod-shift-h)."
-  {["b" false] :b ["i" false] :i ["x" true] :s ["k" true] :code ["h" true] :highlight})
-
 (defn- open-spelling-menu!
   "Opens the menu of the misspelled word in `span` of the editor `editor-id`."
   [vk editor-id ^js span]
@@ -518,65 +480,27 @@
       (.preventDefault e)
       (when-let [[anchor focus] (sel)]
         (flow/dispatch :editor.blockument.comment.state/add-comment vk (:item-id object) anchor focus)))
-    ;; Copy as Markdown (mod shift C) and a link to the block (mod alt shift C).
-    (when (and (:page? vk) mod? (.-shiftKey e) (= "c" (.toLowerCase key)))
-      (.preventDefault e)
-      (when-let [[anchor focus] (sel)]
-        (flow/dispatch (if (.-altKey e)
-                         :editor.selection.plugin.contextbar.formatting.state/copy-link-to-block
-                         :editor.selection.plugin.contextbar.formatting.state/copy-as-markdown)
-                       vk (:item-id object) anchor focus)))
     (if (= "Escape" key)
-      (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
-          (when (editor/full-plugins? (object-type object))
-            (flow/dispatch :editor.core.state.focus/clear-focus)))
+      nil ; (The keyboard plugin lets go of the hover and of the focus.)
       (do
         ;; The link menu. Original: the insert-link plugin's keybinding.
         (when (and mod? (.-shiftKey e) (= "u" (.toLowerCase key)))
           (.preventDefault e)
           (when-let [[anchor focus] (sel)]
             (open-link! anchor focus)))
-        ;; Marks on the selection, or on what is typed next.
         (when mod? (bar-freeze/unfreeze! (:file-id vk)))
-        (when-let [mark (and mod? (not (.-altKey e)) (mark-keys [(.toLowerCase key) (.-shiftKey e)]))]
-          (.preventDefault e)
-          (when-let [[anchor focus] (sel)]
-            (flow/dispatch-sync :editor.core.state.upd/toggle-wrap-selection vk (:item-id object) mark anchor focus)
-            (when (map? (input/caret @flow/app-db))
-              (caret-after! pending-caret))))
         ;; Tab stays in the editor: it indents the selected blocks (shift-Tab
-        ;; dedents them); on a mind map node, Tab adds a child and
-        ;; defmod-enter a sibling above.
-        ;; (A plugin that took the key, a table's move to the next cell, has
-        ;; prevented its default already.)
+        ;; dedents them).
+        ;; (A plugin that took the key, a table's move to the next cell or a
+        ;; mind map node's new child, has prevented its default already.)
         (when (and (= "Tab" key) (not (.-defaultPrevented e)))
           (.preventDefault e)
-          (when-not (= :mindmap (object-type object))
-            (when-let [[anchor focus] (sel)]
-              (flow/dispatch-sync (if (.-shiftKey e)
-                                    :editor.core.state.indent/dedent-selection
-                                    :editor.core.state.indent/indent-selection)
-                                  vk (:item-id object) anchor focus)
-              (caret-after! pending-caret))))
-        (when (= :mindmap (object-type object))
-          (cond
-            (and (= "Tab" key) (not (.-shiftKey e)))
-            (flow/dispatch :board.mindmap.state/add-child-node vk (:item-id object))
-            (and (= "Tab" key) (.-shiftKey e))
-            (flow/dispatch :board.mindmap.state/select-parent vk (:item-id object))
-            (and (= "Enter" key) mod?)
-            (do (.preventDefault e)
-                (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :before)
-                ;; The editor still takes the Enter (Qad), once the input has moved on.
-                (flow/dispatch :editor.core.state.input/insert-new-line-at-focus vk (:item-id object)))
-            ;; Enter adds a sibling below, alt-enter a parent; shift-enter
-            ;; breaks the line. Original: the mind map editor's enter binding.
-            (and (= "Enter" key) (.-altKey e))
-            (do (.preventDefault e)
-                (flow/dispatch :board.mindmap.state/add-parent-node vk (:item-id object)))
-            (and (= "Enter" key) (not (.-shiftKey e)))
-            (do (.preventDefault e)
-                (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :after))))
+          (when-let [[anchor focus] (sel)]
+            (flow/dispatch-sync (if (.-shiftKey e)
+                                  :editor.core.state.indent/dedent-selection
+                                  :editor.core.state.indent/indent-selection)
+                                vk (:item-id object) anchor focus)
+            (caret-after! pending-caret)))
         ;; Keys belong to the editor, not the board's shortcuts.
         (.stopPropagation e)))))
 
@@ -1016,7 +940,7 @@
   "The CSS variables of the syntax colors (--color-prs-comment …) for text on
   `color` in `theme`, which the tokens of a code block's text use."
   [theme color]
-  (into {} (for [[c css] (render/syntax-colors theme color)] [(str "--color-prs-" c) css])))
+  (into {} (for [[c css] (render/syntax-colors theme (or color :white))] [(str "--color-prs-" c) css])))
 
 (def ^:private page-syntax-vars (syntax-vars (theme.model/resolve-theme nil) :white))
 
@@ -1259,7 +1183,7 @@
                           (caret-after! (.-current pending-caret))
                           (some->> (:last-selection (flow/sub @flow/app-db :editor.link.plugin.insert-link.state/menu (:item-id object)))
                                    (place-caret! el)))))
-        font-size (:font-size (text-style object))
+        font-size (:font-size (editor/text-style object))
         ;; Mistakes found in a block's text as it is now (ones of text since
         ;; changed are stale).
         spelled (<sub :editor.spelling.state/mistakes editor-id)
@@ -1570,7 +1494,7 @@
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
           scale (/ 1 (<sub ::viewport/zoom vk))
-          {:keys [font-size padding align bold? line-height theme-name]} (text-style object)
+          {:keys [font-size padding align bold? line-height theme-name]} (editor/text-style object)
           lh (or line-height (layout/line-height font-size))
           eid (editor-dom-id object vk)
           theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
