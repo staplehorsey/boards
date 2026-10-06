@@ -171,7 +171,9 @@
                    :tracking-name :time-machine
                    :left? true
                    :right? true
-                   ;; TODO(port): :board.history.state/enter-history-mode (pane-id).
+                   ;; TODO(server): :board.history.state/enter-history-mode (pane-id) loads the board's
+                   ;; revisions from the server (items.list-revisions); the reference build
+                   ;; itself errors on this click locally (a page error and an empty canvas).
                    :on-click (fn [] nil)}]])
 
 (defn- menu-switch
@@ -301,8 +303,8 @@
 (defn- board-action-bar
   "Original: iTh."
   [{:keys [file-id] :as vk}]
-  ;; TODO(port): history mode (:board.history.state/history-mode?) and image
-  ;; cropping hide most buttons; the history panel (PSh) shows for owners.
+  ;; TODO(server): history mode (:board.history.state/history-mode?) hides most buttons and
+  ;; shows the history panel (PSh) over server revisions. Image cropping likewise hides them.
   (let [mini? (<sub ::content-size/mini?)
         narrow? (pane-views/narrower-than? 525)
         narrower? (pane-views/narrower-than? 375)]
@@ -313,7 +315,7 @@
       ;; gallery; the user's own templates have no tips.
       (when-not narrower? [undo-redo vk])]
      (when (and (not mini?) (<sub :items.state.access/can-write-content? file-id))
-       ;; TODO(port): the original also requires :file.state.access/can-access-history?.
+       ;; The original also requires :file.state.access/can-access-history? (plan feature).
        [time-machine vk])
      [zoom vk]
      (when-not mini? [help])]))

@@ -134,7 +134,7 @@
                           #(js/window.removeEventListener "scroll" refresh! true)))
                       #js [active? refresh!])
     (react/use-effect (fn [] #(flow/dispatch ::viewport/set-canvas-ready vk false)) #js [vk])
-    ;; TODO(port): blur while viewing a restricted change in history mode.
+    ;; TODO(server): blur while viewing a restricted change in history mode (history needs the server).
     (let [loading* (or loading* [loading])
           opts (assoc opts
                       :loading* loading*

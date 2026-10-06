@@ -25,7 +25,7 @@
 
 (defn- close! [] (flow/dispatch ::share/hide-share-menu))
 
-(defn- print!
+(defn print!
   "Prints the board image in a hidden frame. Original: the Print tab (Kfi, Jfi)."
   []
   (close!)

@@ -2,9 +2,13 @@
   "The titlebar of a file (board or doc). Original: file.titlebar.views
   (Qgi/Lgi/Ogi, main.js:350057-350490 and 505494-505520)."
   (:require [app.api]
+            [command.registry :as registry]
             [common.icon :refer [icon]]
+            [common.tooltip :refer [tooltip]]
             [file.model :as file]
+            [items.model :as model]
             [items.share.state]
+            [items.state.ops]
             [items.share.views :as share-views]
             [items.state.select]
             [items.trash.state]
@@ -48,6 +52,11 @@
       ;; Original: the share menu (Vfi), opened with :items.share.state/show-share-menu
       ;; {:initial-tab :export}; the local build's has the Export and Print tabs.
       [:<>
+       ;; The commands the original registers beside the button (jgi-mgi, without Share and Embed).
+       [registry/command {:id :export-item :title "Export…" :icon :download-20 :category :file :shortcut "shift-defmod-e"
+                          :on-invoke-event [:items.share.state/show-share-menu {:initial-tab :export}]}]
+       [registry/command {:id :print-item :title "Print…" :icon :print-20 :category :file :shortcut "defmod-p"
+                          :on-invoke-fn share-views/print!}]
        [titlebar/group-button {:tooltip "Export board or selection"
                                :tooltip-delay 0
                                :selected? (boolean (<sub :items.share.state/open?))
@@ -60,13 +69,32 @@
         "Export"]
        [share-views/share-menu]])))
 
+(defn- restore-button
+  "Restores a trashed item. Original: pgi."
+  [{:keys [item]}]
+  [titlebar/group-button {:tooltip (str "Restore this " (model/item-type-name item))
+                          :on-click #(flow/dispatch :items.state.ops/restore-items [(:item-id item)])}
+   [icon {:icon :restore-20 :style {:margin-right "4px"}}]
+   "Restore"])
+
+(defn- deleted-chip
+  "Says the item is in the Trash. Original: egi (Xfi)."
+  [{:keys [item]}]
+  [titlebar/group
+   [tooltip {:tooltip (str "This " (model/item-type-name item) " is deleted") :alignment :bottom :distance 13}
+    [:div {:class "us-a7f9494e us-14f4df34 us-095ad1d2 us-18c54492 us-65cc9983 us-fb929093 us-ef80daba"}
+     [icon {:icon :delete-outline-16}]
+     [:div {:class "us-65b66b62 us-55dfc0f6"} "Deleted"]]]])
+
 (defn- share
   "Original: ogi."
   [{:keys [item]}]
-  ;; TODO(port): trashed items (egi) and limited access (cgi).
-  (when (and (<sub :app.api/logged-in?)
-             (not (<sub :items.trash.state/item-or-parent-removed? (:item-id item))))
-    [:f> export-button {:item item}]))
+  ;; TODO(port): limited access (cgi), view-only, locked and comment-only chips: items here are
+  ;; always editable (no sharing, no locking).
+  (when (<sub :app.api/logged-in?)
+    (if (<sub :items.trash.state/item-or-parent-removed? (:item-id item))
+      [:<> [restore-button {:item item}] [deleted-chip {:item item}]]
+      [:f> export-button {:item item}])))
 
 (defmulti file-type-actions*
   "Actions on the right for a file type. Original: file-type-actions* (Lfn)."

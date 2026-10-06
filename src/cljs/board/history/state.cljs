@@ -5,7 +5,7 @@
 
 (flow/reg-sub ::history-mode? (fn [db pane-id] (boolean (get-in db [::history-mode pane-id]))))
 
-;; TODO(port): entering history mode and loading revisions (board.history.state.rev,
+;; TODO(server): entering history mode and loading revisions (board.history.state.rev,
 ;; whose root the original clears here; ::rev-root stands in for it).
 (defn exit-history-mode [db pane-id]
   (-> db
