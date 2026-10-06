@@ -317,6 +317,10 @@ agents send `Authorization: Bearer <token>`.
 | `account.update-profile` | `name` | `{}` |
 | `account.update-user-data` | `data` (transit text of a nested map of settings) | `{}`: merged into the user's settings (`account.get-user` answers them as `data`, transit text); the user's other browsers hear it |
 | `items.list-log` | `item-id` (a board), `before-ktag`?, `limit`? (at most 500) | `[{ktag, time (ms), user-id, item}]`, newest first: the changes to the board's items (objects and the board), `item` as saved (its `stag` is the `ktag`). Written with every items write into `item_log`; read access to the board is enough |
+| `voting.start` | `board-id`, `votes-per-person`? (1-1000; none: unlimited), `duration-seconds`? (10-86400) | the session (below); member role or more; 409 `voting-in-progress` while one runs |
+| `voting.get` | `board-id` | the running session of the board, else the last that ended; null with none |
+| `voting.vote` | `board-id`, `object-id`, `delta` (1 or -1) | the session; member role or more; 409 `voting-not-running`, `no-votes-left`, `no-vote-there` |
+| `voting.end` | `board-id` | the ended session; the person who started it, or an admin (403 otherwise) |
 | `link.enrich` | `url` | `{url, title, description}` of a public web page (the final URL after up to 3 redirects; null fields when it has none). 400 for anything not a public http(s) address: loopback, private, link-local and similar hosts are refused, checked again at each redirect, and the connection is pinned to the checked address |
 | `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
 | `account.get-avatar` | `user-id`? | `{user-id, name, first-name, last-name, email}` of someone who shares a workspace with you (404 otherwise) |
@@ -393,6 +397,19 @@ upload files up to 10 MB / 1 GB in all. `plan-features` lists what the plan
 restricts (the client's local library has everything): Solo and free have no
 teams or private teams, Solo's storage is 10 GB. Teams restricts nothing. The
 `written` frame carries the workspace's current `limits`.
+
+### Voting
+
+One session runs at a time per board (tables `voting_sessions`, `votes`).
+A session answers `{session-id, started-by, votes-per-person, started, ends-at
+(ms, the timer, or null), running?, mine: {object-id: n}, votes-left}`; once it
+has ended (by `voting.end` or its timer) it also has `votes: {object-id:
+total}` and `votes-by-user: {user-id: {object-id: n}}`. Until then people see
+only their own votes. A start or an end is sent to everyone on the board as
+`{"type":"voting","board-id","session-id"}` and clients read the session again.
+In the page, the Voting panel starts a session, a bar over the board votes
+for the selected object, bubbles show the votes, and the results list the top
+five; card stacks sort by the last ended session's votes.
 
 ### Sharing in the client
 

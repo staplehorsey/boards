@@ -24,6 +24,7 @@ mod sso;
 mod state;
 mod teams;
 mod transit;
+mod voting;
 mod workspaces;
 mod zitadel;
 mod ws;

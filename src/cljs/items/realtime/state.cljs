@@ -317,6 +317,7 @@
       "resync" (sync-since!)
       "account" (flow/dispatch (keyword "account.state.events" "account-event") (aget msg "event")
                                (some-> (aget msg "workspace-id") uuid))
+      "voting" (flow/dispatch (keyword "board.voting.state" "session-changed") (uuid (aget msg "board-id")))
       "presence" (do (flow/dispatch ::mp/set-presence (uuid (aget msg "board-id")) (aget msg "connection")
                                     (uuid (aget msg "user-id"))
                                     (js->clj (aget msg "state") :keywordize-keys true))

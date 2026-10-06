@@ -48,8 +48,9 @@ await run('history', async browser => {
     const next = page.locator('[aria-label="Next change"]');
     assert.equal(await next.isDisabled(), true, 'the newest change is selected');
     let steps = 0;
-    while (!(await prev.isDisabled()) && steps < 50) {
-      await prev.click();
+    while (steps < 50) {
+      // At the first change the button turns off, so a click then times out.
+      if (!(await prev.click({timeout: 1500}).then(() => true, () => false))) break;
       steps++;
     }
     assert.ok(steps >= 3, `${steps} steps back`);

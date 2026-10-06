@@ -96,6 +96,7 @@ pub async fn call(
             let (first, last) = name.trim().split_once(char::is_whitespace).unwrap_or((name.trim(), ""));
             json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email })
         }
+        a @ ("voting.start" | "voting.get" | "voting.vote" | "voting.end") => crate::voting::call(&st, &user, a, &p).await?,
         "link.enrich" => {
             // The title and description of a public web page, for the link menu.
             let url: String = param(&p, "url")?;
