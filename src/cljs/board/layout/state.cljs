@@ -3,9 +3,10 @@
   algorithm): the Layout buttons, the commands and shift-alt-v / shift-alt-h.
   Original: board.layout.state (b6e :layout-objects, c6e
   :layout-selected-objects; main.js:268403-268425, z0e at 266444).
-  TODO(port): the objects' labels are measured at the default text size, and
-  position hints (use-position-hints?) and snap-to-grid are not used (the
-  original passes neither from here)."
+  The containers' labels are measured at the default text size (i_e: the
+  theme's default style, j_e), and position hints (use-position-hints?, E_f)
+  and snap-to-grid (f0f) are not used: b6e passes neither (only the Mermaid and
+  AI flowcharts do, and they size nodes from their own text, m_e)."
   (:require [board.connector.model :as connector]
             [board.layout.model :as model]
             [board.object.model :as object-model]
