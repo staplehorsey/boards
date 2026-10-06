@@ -23,6 +23,8 @@
             [items.state.tree]
             [items.trash.state]
             [items.url]
+            [icon.views :as icon-glyph]
+            [items.icon.state :as icon-state]
             [items.icon.views :as icon-views]
             [items.realtime.state :as realtime]
             [items.views.copy-move]
@@ -298,13 +300,13 @@
    (into [:<>] children)])
 
 (defn- item-icon-glyph
-  "Original: $W.hU."
-  [{:keys [icon-name size padding class style] :or {size 16 padding 2}}]
+  "Original: $W.hU (with hXd inside)."
+  [{:keys [icon-name color size padding class style] :or {size 16 padding 2}}]
   [:span {:class (cx (css :display :flex :flex-shrink 0) class)
           :style (merge {:width (+ size padding padding) :height (+ size padding padding) :padding padding} style)}
-   ;; hXd draws the chosen icon from the icon library's partitions (see icon.state), which the local
-   ;; build doesn't ship (the reference draws nothing either: scenarios 467 and 470).
-   (when icon-name nil)])
+   (when icon-name
+     [icon-glyph/glyph {:icon-name icon-name :size size :color color
+                        :class (css :display :block)}])])
 
 (defn- changeable-icon
   "The item icon; opens the icon picker. Original: VBe."
@@ -330,7 +332,7 @@
   "Original: $Be/XBe."
   [{:keys [item enabled?] :or {enabled? true} :as props}]
   (let [enabled? (and enabled? (<sub :items.state.access/can-edit-icon? (:item-id item)))
-        glyph [item-icon-glyph (cond-> {:icon-name (get-in item [:data :icon-name]) :padding 6}
+        glyph [item-icon-glyph (cond-> {:icon-name (get-in item [:data :icon-name]) :color (icon-state/item-color item) :padding 6}
                                  (:size props) (assoc :size (:size props)))]]
     (if enabled?
       [changeable-icon {:item-id (:item-id item) :hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})]} glyph]

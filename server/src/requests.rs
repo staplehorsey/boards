@@ -87,7 +87,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         "workspace.request-role-change" => {
             let w: Uuid = get(p, "workspace-id")?;
             let role = ws::require(db, w, user, Role::Viewer).await?;
-            if role > Role::Viewer {
+            if role >= Role::Member {
                 return Err(ApiError::Coded(StatusCode::BAD_REQUEST, "already-editor", "You can already edit in this workspace.".into()));
             }
             match p.get("role").and_then(Value::as_str).unwrap_or("editor") {

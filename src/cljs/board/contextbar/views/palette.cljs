@@ -4,6 +4,7 @@
   color, author and the duplicate/comment/more buttons.
   Original: options* (f7, main.js:489258) and the components around it."
   (:require [board.contextbar.freeze]
+            [board.movable.state.add :as add]
             [app.contextbar.views :as contextbar-views]
             [board.canvas.views.contextmenu]
             [board.contextbar.views.filter-selection]
@@ -57,7 +58,9 @@
             [editor.core.views.input :as editor-input]
             [editor.selection.dom :as selection-dom]
             [board.viewport.pan.state]
+            [common.button :refer [styled-button]]
             [common.icon :refer [icon]]
+            [common.segmented :refer [segmented]]
             [common.tooltip]
             [geom.rect]
             [items.state]
@@ -944,15 +947,16 @@
      [elevated {} [icon-views/picker (assoc props :appearance appearance)]]]))
 
 (defn- add-icon-button*
-  "Original: EJg (and vJg, its shift-x key)."
-  [{:keys [selected-icon-names default-search default-search-ignore deco show-deco? no-shortcut? on-show]}
+  "The button and its popup. `on-select` gets the picked icon's name. Original: EJg (and vJg, its shift-x key)."
+  [{:keys [selected-icon-names default-search default-search-ignore default-icons deco show-deco? no-shortcut?
+           on-show on-select footer]}
    open?]
   (let [bottom-placement? (< (:y (c/bar-pos)) 300)
         open! (fn [e]
                 (let [word (some-> default-search (str/split #" ") first str/lower-case not-empty)
                       word (when-not (contains? (set default-search-ignore) word) word)]
                   (flow/dispatch-sync :icon.state/reset-tool :icon-picker/contextbar
-                                      :selected-icon-names selected-icon-names :deco deco
+                                      :selected-icon-names selected-icon-names :deco deco :default-icons default-icons
                                       :max-recent-icons 6 :default-search word))
                 (c/show-popup! e open? icon-popup-id :on-show on-show))]
     [:div {:class "us-4bff2973"}
@@ -967,23 +971,99 @@
        [icon-popup {:instance-id :icon-picker/contextbar
                     :class (cx (css :left "-22px") (if bottom-placement? (css :top "43px") (css :bottom "43px")))
                     :appearance (assoc icon-picker-appearance :icon-deco? show-deco?)
-                    :on-cancel #(reset! open? false)}])]))
+                    :on-select (fn [icon-name & _]
+                                 (reset! open? false)
+                                 (on-select icon-name))
+                    :on-cancel #(reset! open? false)
+                    :footer (when footer (conj footer :popup-visible?- open?))}])]))
+
+(defn- icon-name-of [object] (get-in object [:data :icon-name]))
+
+(defn object-text
+  "The text of the one selected object, which the icon picker starts its search with; nil with
+  several. Original: kUg (the text of the object, wD)."
+  [ids]
+  (when (= 1 (count ids))
+    (some-> (items.state/get-item @flow/app-db (first ids)) render/text-of not-empty)))
+
+(defn- caption-of-icon
+  "An icon object's text, which follows the library's description of its icon. Original: wD."
+  [object]
+  (let [text (render/text-of object)]
+    (when-not (str/blank? text) text)))
+
+(defn pick-icon!
+  "Puts icon `icon-name` on each of `ids`: its :icon-name, the search that found it and, when the
+  bar offers it, the deco the picker was in (under :icon-deco on those that keep their deco for
+  something else). An icon object whose caption was its icon's description takes the new icon's
+  description (a caption with a size) in its place. Original: S0g's pick with zKg."
+  [ids icon-name {:keys [show-deco? use-icon-deco-key?]}]
+  (let [db @flow/app-db
+        search (flow/sub db :icon.state/search-query :icon-picker/contextbar)
+        deco (flow/sub db :icon.state/icon-deco :icon-picker/contextbar)
+        description (flow/sub db :icon.state/description icon-name)]
+    (flow/dispatch :icon.state/add-recent-icon icon-name)
+    (update-objects!
+     ids :undo/set-icon
+     (fn [o]
+       (let [old-description (flow/sub db :icon.state/description (icon-name-of o))
+             caption (caption-of-icon o)
+             follow? (and (= :icon (render/object-type o))
+                          (or (= old-description caption) (and (nil? old-description) (nil? caption))))]
+         (cond-> (-> o
+                     (assoc-in [:data :icon-name] icon-name)
+                     (assoc-in [:data :search] search))
+           show-deco? (assoc-in [:data :style (if use-icon-deco-key? :icon-deco :deco)] deco)
+           follow? (-> (assoc-in [:data :content] (add/block description))
+                       (assoc-in [:data :style :font-size] (if description :s :m)))))))))
+
+(defn- placement-menu
+  "Where an icon sits next to the text: left or right. Original: GJg."
+  [placement on-change]
+  [segmented {:options [{:label "L" :value :left :props {:data-wc "icon-placement-left" :aria-label "Icon left"}}
+                        {:label "R" :value :right :props {:data-wc "icon-placement-right" :aria-label "Icon right"}}]
+              :value placement :allow-none? true :variant :primary :tint :blue :size :xs :elevated? true
+              :on-change on-change
+              :class (cx "us-a6aa62a9" (css :width "64px") (css "&>button" {:padding-block 0}))}])
+
+(defn icon-footer
+  "The bottom of the icon popup: where the icon is next to the text (`placement-menu` replaces
+  the left and right choice) and a button to remove the icon. Original: U0g and vbn, with OJg."
+  [ids & {:keys [popup-visible?- hide-placement? placement-menu-view]}]
+  (let [vk (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key)
+        objects (<sub ::objects ids vk)
+        placement (single-value (map #(get-in % [:data :icon-placement]) objects))
+        show-remove? (boolean (some icon-name-of objects))
+        show-placement? (not hide-placement?)]
+    (when (or show-placement? show-remove?)
+      [:div {:class (cx (css :background-color (v :bg-menu-elevated) :padding-block "10px" :padding-inline "12px"
+                             :display :flex :justify-content :space-between :flex-shrink 0)
+                        (css :box-shadow "inset 0 1px 0 0 var(--border-subtle-elevated)"))}
+       (when show-placement?
+         (or placement-menu-view
+             [placement-menu placement #(update-objects! ids :undo/set-icon-placement assoc-in [:data :icon-placement] %)]))
+       (when show-remove?
+         [styled-button {:variant :flat :size :xs
+                        :on-click (fn []
+                                    (update-objects! ids :undo/remove-icon assoc-in [:data :icon-name] nil)
+                                    (when popup-visible?- (reset! popup-visible?- false)))}
+          "Remove"])])))
 
 (defn add-icon-button
-  "Adds an icon to the selected objects. Original: S0g (EJg).
-  TODO(port): picking an icon (zKg: :data :icon-name, the icon's deco and
-  the search, then :icon.state/add-recent-icon) and the footer with the
-  icon placement and Remove (U0g); without the icon index there's nothing
-  to pick locally."
-  [ids & {:keys [show-deco? use-icon-deco-key? default-search default-search-ignore] :or {show-deco? true}}]
+  "Adds an icon to the selected objects (or changes theirs). `:footer` is the popup's footer, with
+  `:popup-visible?-` conj'd on, e.g. `[icon-footer ids]`. Original: S0g (EJg)."
+  [ids & {:keys [show-deco? use-icon-deco-key? default-search default-search-ignore default-icons footer]
+          :or {show-deco? true} :as opts}]
   (r/with-let [open? (r/atom false)]
     (let [vk (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key)
           objects (<sub ::objects ids vk)
           deco-of (if use-icon-deco-key? #(get-in % [:data :style :icon-deco]) #(get-in % [:data :style :deco]))
           deco (if show-deco? (single-value (map deco-of objects)) :fill)]
-      [:f> add-icon-button* {:selected-icon-names (remove nil? (map #(get-in % [:data :icon-name]) objects))
+      [:f> add-icon-button* {:selected-icon-names (remove nil? (map icon-name-of objects))
                              :default-search default-search :default-search-ignore default-search-ignore
-                             :deco deco :show-deco? show-deco?}
+                             :default-icons default-icons :footer footer
+                             :deco deco :show-deco? show-deco?
+                             :on-select #(pick-icon! ids % opts)}
        open?])))
 
 (defn rotate-button
@@ -1080,10 +1160,50 @@
    [divider]
    [deco-controls ids vk {}]
    [divider]
-   [add-icon-button ids]
+   [add-icon-button ids :use-icon-deco-key? true :footer [icon-footer ids :hide-placement? true]]
    [divider]
    [rotate-button ids vk]
    [more-buttons ids vk]])
+
+;; An icon object's bar. Original: f7 of :icon (main.js:489708) with DKg (whether the picked icons
+;; take a color: they have a filled or outline style; and whether they have several styles).
+(defn- icons-styles
+  "[color? deco?] for the icons of `objects`: whether any has a glyph (g or o) style, and whether
+  any has more than one style. Original: DKg."
+  [objects]
+  (let [styles (for [o objects
+                     :let [versions (<sub :icon.state/icon-versions (icon-name-of o))]
+                     :when versions]
+                 (set (map #(subs % 0 1) versions)))]
+    [(boolean (some #(or (contains? % "g") (contains? % "o")) styles))
+     (boolean (some #(> (count %) 1) styles))]))
+
+(defn- icon-deco-controls
+  "Multicolor, fill and outline. Original: CKg (BKg, cGg, dGg)."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)
+        deco-of #(or (get-in % [:data :style :deco]) :multicolor)
+        all? (fn [d] (and (seq objects) (every? #(= d (deco-of %)) objects)))
+        set-deco! (fn [d] (update-objects! ids :undo/set-deco assoc-in [:data :style :deco] d))]
+    [group
+     [button {:icon :obj-style-multicolor-20 :tooltip "Multicolor" :active? (all? :multicolor) :first? true
+              :on-click #(set-deco! (if (all? :multicolor) nil :multicolor))}]
+     [button {:icon :obj-square-fill-20 :tooltip "Fill" :active? (all? :fill) :on-click #(set-deco! :fill)}]
+     [button {:icon :obj-style-transparent-20 :tooltip "Outline" :active? (all? :outline) :last? true
+              :on-click #(set-deco! :outline)}]]))
+
+(defmethod options* :icon [_ ids vk]
+  (let [[color? deco?] (icons-styles (<sub ::objects ids vk))]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     [text-size ids vk {}]
+     [wide-divider]
+     [add-icon-button ids]
+     [divider]
+     (when color? [:<> [color-picker ids vk {}] [divider]])
+     (when deco? [:<> [icon-deco-controls ids vk] [divider]])
+     [rotate-button ids vk]
+     [more-buttons ids vk]]))
 
 (def ^:private freehand-kinds
   "The stroke kinds, with their icon's line width. Original: PWg, QWg, jAh."
@@ -1270,9 +1390,9 @@
                                               (reset! open? false)
                                               (doseq [id ids] (flow/dispatch :board.plan.stack.state/sort-cards vk id k)))}])]]))
 
-;; A stack's bar. Original: f7 :stack.
-;; TODO(port): showing the cards in the sidebar, and where the original
-;; keeps the default card color (here [:data :card-color]).
+;; A stack's bar. Original: f7 :stack. The default card color is the stack's own
+;; color ([:data :style :color], read by Iyf when a card is added); the
+;; button that shows the cards in the sidebar is for one stack (wmh).
 (defmethod options* :stack [_ ids vk]
   [frame {:ids ids :viewport-key vk}
    [filter-selection ids vk]
@@ -1282,14 +1402,14 @@
    [divider]
    [color-picker ids vk {:colors (remove #{:white} board.simple-note.state/colors)
                          :tooltip "Default card color"
-                         :value-fn #(get-in % [:data :card-color] :blue)
-                         :set-fn (fn [o color] (assoc-in o [:data :card-color] color))}]
+                         :value-fn #(get-in % [:data :style :color] :blue)}]
    [divider]
    [sort-button ids vk]
    [wide-divider]
-   (let [open? (= (first ids) (:stack-id (<sub :board.plan.stack.panel-state/panel)))]
-     [button {:icon :stack-sidebar-20 :tooltip (if open? "Hide sidebar" "Show cards in sidebar") :active? open?
-              :on-click #(flow/dispatch :board.plan.stack.panel-state/toggle-panel (first ids))}])
+   (when (= 1 (count ids))
+     (let [open? (= (first ids) (:stack-id (<sub :board.plan.stack.panel-state/panel)))]
+       [button {:icon :stack-sidebar-20 :tooltip (if open? "Hide sidebar" "Show cards in sidebar") :active? open?
+                :on-click #(flow/dispatch :board.plan.stack.panel-state/toggle-panel (first ids))}]))
    [more-buttons ids vk]])
 
 (defmethod options* :connector [_ ids vk]
@@ -1429,7 +1549,8 @@
      ;; Original: V0g. The node's text is the default search, but not the
      ;; "Mind map" a new node starts with.
      [add-icon-button ids :use-icon-deco-key? true
-      :default-search (<sub :board.mindmap.state.contextbar/default-icon-search-text (first ids))]
+      :default-search (<sub :board.mindmap.state.contextbar/default-icon-search-text (first ids))
+      :footer [icon-footer ids :hide-placement? true]]
      ;; Only nodes with children collapse.
      (when (seq with-children) [:<> [divider] [collapse-button vk (<sub ::objects with-children vk)]])
      (when id [:<> [wide-divider] [generate-ideas-button id vk]])

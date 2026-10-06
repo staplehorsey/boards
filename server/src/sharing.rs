@@ -1,6 +1,6 @@
 //! Sharing boards and folders: with a person (by email; they become a guest
 //! if they aren't a member), a team, or anyone with the link. A share gives
-//! `viewer` or `member` (can edit) access to the item and everything inside
+//! `viewer`, `commenter` (comments only) or `member` (can edit) access to the item and everything inside
 //! it.
 //!
 //! Access to an item is the best of: the caller's workspace role, and any
@@ -92,8 +92,9 @@ fn get<T: serde::de::DeserializeOwned>(p: &Value, key: &str) -> ApiResult<T> {
 fn share_role(p: &Value) -> ApiResult<Role> {
     match p.get("role").and_then(Value::as_str).unwrap_or("viewer") {
         "viewer" => Ok(Role::Viewer),
+        "commenter" => Ok(Role::Commenter),
         "member" | "editor" => Ok(Role::Member),
-        other => Err(ApiError::BadRequest(format!("a share's role is viewer or editor, not {other}"))),
+        other => Err(ApiError::BadRequest(format!("a share's role is viewer, commenter or editor, not {other}"))),
     }
 }
 
@@ -201,7 +202,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .fetch_all(db)
             .await?;
             json!(rows.into_iter().map(|(id, kind, grantee, role, email, team, password)| json!({
-                "share-id": id, "kind": kind, "grantee-id": grantee, "role": if role == "member" { "editor" } else { "viewer" },
+                "share-id": id, "kind": kind, "grantee-id": grantee, "role": match role.as_str() { "member" => "editor", "commenter" => "commenter", _ => "viewer" },
                 "email": email, "team-name": team, "password?": password })).collect::<Vec<_>>())
         }
         "items.set-share-password" => {

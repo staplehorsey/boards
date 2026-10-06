@@ -18,12 +18,28 @@
             [clojure.string :as str]
             [common.comment.state.reactions]
             [common.comment.state.read-cursor]
+            [common.comment.state.recipients]
             [common.reactions.state]
             [items.state :as items]
             [items.state.ops :as ops]
+            [board.hover.state :as hover]
             [board.selection.state :as selection]
+            [board.tool.state :as tool]
+            [board.tool.views :as tool-views]
+            [board.viewport.state :as viewport]
             [items.state.select]
             [uni.flow :as flow]))
+
+(defn open-item-id
+  "What the open comment box is about: its thread, else its object."
+  [db]
+  (let [{:keys [thread-id object-id]} (::open db)]
+    (or thread-id object-id)))
+
+(defn- load-recipients
+  "Asks (next) for the recipients of the open comment."
+  [db]
+  (flow/dispatch-next db :common.comment.state.recipients/load-attached-to-recipients (open-item-id db)))
 
 (defn comment-item? [item] (= :comment (:item-type item)))
 
@@ -107,7 +123,8 @@
   [db vk object-id]
   (let [thread (thread-for-object-in (items/children db (:file-id vk)) object-id)]
     (-> (selection/unselect-objects db vk)
-        (assoc ::open {:object-id object-id :thread-id (:item-id thread) :reply? (some? thread)}))))
+        (assoc ::open {:object-id object-id :thread-id (:item-id thread) :reply? (some? thread)})
+        load-recipients)))
 
 (flow/reg-event ::start-comment start-comment)
 
@@ -123,6 +140,42 @@
       db)))
 
 (flow/reg-event ::toggle-badges toggle-badges)
+
+(defmethod tool/pri-tool :comment [k]
+  ;; Original: the tool description of :comment (wR). Always available (comments
+  ;; are no board objects, so the plan's object limit does not stop them).
+  {:key k :type :comment :icon :comment-outline-20 :tooltip "Add comment" :shortcut ["C"]
+   :always-available? true :no-object-select? true
+   :cursor "url('/s/images/cursor-comment_51d19d4d793b02f69350b82630a46e60.svg') 8 20, auto"})
+
+(declare start-free-comment)
+
+(defn add-or-select-comment
+  "Opens the comment on object `object-id`, or a box for the first one; with no
+  object, on the board point `pos`. Original: J5 (add-or-select-comment)."
+  [db vk object-id pos]
+  (if object-id (start-comment db vk object-id) (start-free-comment db vk pos)))
+
+(flow/reg-event ::add-or-select-comment add-or-select-comment)
+
+(defn comment-target
+  "The object a comment placed at board point `pos` goes on: the topmost object
+  there. Original: the comment tool's target (Q1j, set by p6 as the pointer moves)."
+  [db vk pos]
+  (:item-id (hover/top-object-at db (:file-id vk) pos (complement hover/group?))))
+
+(defmethod tool-views/tool-mouse-down :comment [_ vk ^js e]
+  ;; A press with the comment tool puts the tool away and opens a comment on the
+  ;; object under it, or at the point. Original: meh :comment.
+  (when (zero? (.-button e))
+    (let [db @flow/app-db
+          pos (flow/sub db ::viewport/window->board-pos vk {:x (.-pageX e) :y (.-pageY e)})
+          target (comment-target db vk pos)]
+      (flow/dispatch-sync :board.tool.state/unselect-tool)
+      (flow/dispatch :board.comment.state/add-or-select-comment vk target pos)
+      (.preventDefault e)
+      (.stopPropagation e)))
+  nil)
 
 (defn start-free-comment
   "Opens the box of a first comment placed at `pos` on the board, on no
@@ -140,7 +193,8 @@
     (-> db
         (assoc ::open {:object-id (get-in root [:data :attached-to-id]) :pos (get-in root [:data :pos])
                        :thread-id root-id :reply? false})
-        (flow/dispatch-next :common.comment.state.read-cursor/set-read-cursor (:parent-id root) root-id))))
+        (flow/dispatch-next :common.comment.state.read-cursor/set-read-cursor (:parent-id root) root-id)
+        load-recipients)))
 
 (flow/reg-event ::open-thread open-thread)
 
@@ -236,6 +290,11 @@
       db)))
 
 (flow/reg-event ::delete delete-comment)
+
+(flow/reg-sub ::replies
+              ;; The replies of the thread started by comment `root-id`, oldest first.
+              (fn [children _vk root-id] (vec (replies-in children root-id)))
+              (fn [vk _root-id] [::children vk]))
 
 (flow/reg-sub ::object
               (fn [children _board-id item-id] (get children item-id))

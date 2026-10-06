@@ -11,6 +11,7 @@
             [board.connector.state]
             [board.connector.state.add]
             [board.flowchart.tools.state]
+            [board.comment.state]
             [board.frame.model]
             [board.frame.section.state]
             [board.frame.state]
@@ -1016,22 +1017,25 @@
    :icon-grid-horiz-padding 6})
 
 (defn- icon-tool-picker
-  "Original: Pki.
-  TODO(port): picking an icon (:board.icon.state/select-icon): the grid is empty without the icon index (see icon.views), so there is nothing to pick."
-  [{:keys [appearance instance-id]}]
+  "Original: Pki (and RDf for the board's). Picking an icon makes it the object the tool places;
+  with touch the placeholder isn't shown until it is dragged."
+  [{:keys [appearance instance-id select-event]}]
   [:<>
    [unselect-tool-row {}]
    [icon-views/picker {:instance-id instance-id
                        :appearance (merge icon-picker-appearance appearance)
+                       :on-select (fn [icon-name & {:keys [touch?]}]
+                                    (flow/dispatch select-event icon-name (not touch?)))
                        :on-cancel #(flow/dispatch :board.tool.state/unselect-tool %)}]])
 
 ;; Original: the [:tool :icon] toolbar-content* (main.js:507030).
 (defmethod toolbar-content* [:tool :icon] [_ _ _]
-  [icon-tool-picker {:show-deco? true :instance-id :icon-picker/board-toolbar}])
+  [icon-tool-picker {:instance-id :icon-picker/board-toolbar :select-event :board.icon.state/select-icon}])
 
 ;; Original: the [:tool :w-icon] toolbar-content* (main.js:507106).
 (defmethod toolbar-content* [:tool :w-icon] [_ _ _]
-  [icon-tool-picker {:instance-id :icon-picker/wireframe-toolbar :appearance {:icon-deco? false}}])
+  [icon-tool-picker {:instance-id :icon-picker/wireframe-toolbar :appearance {:icon-deco? false}
+                     :select-event :board.wireframe.icon.state/select-icon}])
 
 ;; Original: the [:tool :frame] toolbar-content* (main.js:506974). (The
 ;; section tool, a frame tool too, comes with its frame chosen.)
@@ -1256,10 +1260,11 @@
 
 ;; What a commenter sees: Select and Pan, then the comment tool.
 ;; Original: S5 [:mode :comment].
-;; TODO(port): the comment tool (T5 :comment, :board.comment.*).
 (defmethod toolbar-content* [:mode :comment] [vk _ _]
   [scroll-column {:class (css :padding "5px")}
-   [select-and-pan vk]])
+   [select-and-pan vk]
+   [pri-tool-button vk :comment :class (css :margin-bottom "4px")
+    :on-click #(flow/dispatch ::tool/select-pri-tool :comment)]])
 
 ;; TODO(port): the notes mode toolbar (card tool and sidebar button, KZm),
 ;; which needs note cards (object type :note).

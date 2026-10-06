@@ -170,7 +170,11 @@
    [divider]
    [color-picker ids vk {}]
    [divider]
-   [palette/add-icon-button ids :show-deco? false]
+   ;; Original: S0g of k_ (505824).
+   [palette/add-icon-button ids :show-deco? false
+    :default-icons ["search" "play" "shopping-cart" "trash" "chevron-right" "download"]
+    :default-search (palette/object-text ids) :default-search-ignore #{"link" "button"}
+    :footer [palette/icon-footer ids]]
    [divider]
    [state-menu ids vk [[:normal "Normal"] [:disabled "Disabled"]]]
    [more-buttons ids vk]])
@@ -186,7 +190,10 @@
    [divider]
    [color-picker ids vk {}]
    [divider]
-   [palette/add-icon-button ids :show-deco? false]
+   ;; Original: S0g of I3 (506886).
+   [palette/add-icon-button ids :show-deco? false
+    :default-search (palette/object-text ids) :default-search-ignore #{"tag"}
+    :footer [palette/icon-footer ids]]
    [more-buttons ids vk]])
 
 (defn- editing-text? [ids vk]
@@ -200,7 +207,11 @@
    [size-stepper ids vk]
    [wide-divider]
    (when (= 1 (count ids)) [:<> [label-button ids vk] [divider]])
-   [palette/add-icon-button ids :show-deco? false]
+   ;; Original: S0g of o_ (506148).
+   [palette/add-icon-button ids :show-deco? false
+    :default-icons ["search" "mail" "phone" "user" "link" "lock"]
+    :default-search (palette/object-text ids)
+    :footer [palette/icon-footer ids]]
    [divider]
    [state-menu ids vk normal-states
     :extra [[menu-rule]
@@ -314,6 +325,19 @@
    [filter-selection ids vk]
    [more-buttons ids vk :separator? false]])
 
+(defmethod palette/options* :w-icon [_ ids vk]
+  ;; Original: f7 of :w-icon (main.js:507157).
+  [bar ids vk
+   [filter-selection ids vk]
+   [text-size ids vk {}]
+   [wide-divider]
+   [palette/add-icon-button ids :show-deco? false]
+   [divider]
+   [color-picker ids vk {}]
+   [divider]
+   [palette/rotate-button ids vk]
+   [more-buttons ids vk]])
+
 (defmethod palette/options* :w-shape [_ ids vk]
   [bar ids vk
    [filter-selection ids vk]
@@ -323,7 +347,10 @@
    [divider]
    [palette/deco-controls ids vk {}]
    [divider]
-   [palette/add-icon-button ids]
+   ;; Original: S0g of D3 (506402).
+   [palette/add-icon-button ids :show-deco? false
+    :default-icons ["image" "user" "circle-play" "chart-column" "chart-line" "square-plus"]
+    :footer [palette/icon-footer ids :hide-placement? true]]
    [more-buttons ids vk]])
 
 (defn- line-style-group
@@ -384,7 +411,11 @@
    [toggle-button {:ids ids :vk vk :path [:data :style :show-author?] :icon :author-20
                    :title "Show author" :active-title "Hide author" :remember? true}]
    [divider]
-   [palette/add-icon-button ids :show-deco? false]
+   ;; Original: S0g of h0 (490845).
+   [palette/add-icon-button ids :show-deco? false
+    :default-icons ["thumbs-up" "circle-question-mark" "triangle-alert" "info" "flag"]
+    :default-search (palette/object-text ids)
+    :footer [palette/icon-footer ids :hide-placement? true]]
    [divider]
    [color-picker ids vk {:value-fn #(get-in % [:data :style :color] :purple)
                          :on-change #(flow/dispatch ::remember-style ids :color %)}]

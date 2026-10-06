@@ -1,14 +1,15 @@
 (ns editor.core.model.html
-  "Reading pasted HTML into blocks: paragraphs, lists (with their nesting
-  and checkboxes) and text with bold, italic, strikethrough, code and
-  links. Headings and code blocks become paragraphs (a board object's text
-  has neither). Original: editor.core.model.html (the ops of a pasted DOM:
-  PYb walks it, Y9 reads each tag, LYb the formats a node adds) and QYb,
-  which keeps the ops the target supports.
-  TODO(port): Word's lists (MsoListParagraph), emoji shortcodes in the
-  text (KXb), and the marks and inline tags each object type supports
-  (the supported-tags of its config)."
-  (:require [clojure.string :as str]))
+  "Reading pasted HTML into blocks: paragraphs, headings, code blocks, lists
+  (with their nesting and checkboxes, and Word's lists) and text with bold,
+  italic, strikethrough, code and links. What the target supports decides what
+  is kept: a block its editor has no tag for becomes the nearest it has, and
+  a mark it doesn't support goes while its text stays. :shortcodes: of
+  emojis become the emojis. Original: editor.core.model.html (the ops of a
+  pasted DOM: PYb walks it, Y9 reads each tag, LYb the formats a node adds)
+  and QYb, which keeps the ops the target supports (NYb, MYb, with the
+  block tag conversions Ryb)."
+  (:require [clojure.string :as str]
+            [editor.core.model.emoji :as emoji]))
 
 (def ^:private skipped-tags
   "Original: tYb. Comments are skipped too (sYb)."
@@ -104,15 +105,17 @@
 (def ^:private url-re #"https?://[-\w/.~:\\/?#\[\]@!$&'()*+,;=%]+")
 
 (defn- node-text-ops
-  "Original: the text node of form->ops (Y9)."
-  [s ctx]
-  (let [ops-of (if (:new-lines? ctx)
+  "Original: the text node of form->ops (Y9). With `:emojis` the :shortcodes:
+  of the text are emojis."
+  [s ctx {:keys [emojis aliases]}]
+  (let [s (if (:link ctx) s (emoji/replace-shortcodes s emojis aliases))
+        ops-of (if (:new-lines? ctx)
                  (fn [s] (->> (str/split s #"\n") (mapcat #(text-ops % ctx)) (interpose [:enter]) vec))
                  (fn [s] (-> s
                              (str/replace #"(^\n+|\n+$)" "")
                              (str/replace #"\n" " ")
                              (str/replace #"­" "")
-                             (str/replace #"[  ]" " ")
+                             (str/replace #"[  ]" " ")
                              (text-ops ctx))))]
     (if (:link ctx)
       (ops-of s)
@@ -128,16 +131,45 @@
   [^js el]
   (.querySelector el "input[type=checkbox]"))
 
+(defn- word-list-paragraph?
+  "A paragraph of a list from Word: its class says so. Original: Y9 for :p
+  (the MsoListParagraph class)."
+  [^js el]
+  (str/includes? (or (.getAttribute el "class") "") "MsoListParagraph"))
+
+(defn- word-list-tag
+  "The kind of list a Word paragraph is in: numbered when the number Word
+  draws in front of it (the text of its span styled mso-list:Ignore) is one
+  (digits or letters, then a dot or bracket), else bulleted. Original: mYb
+  (with kYb)."
+  [^js el]
+  (let [spans (array-seq (.querySelectorAll el "span"))
+        mark (first (filter #(= "mso-list:Ignore" (.getAttribute ^js % "style")) spans))
+        texts (when mark (keep #(when (= 3 (.-nodeType ^js %)) (.-data ^js %)) (array-seq (.-childNodes mark))))]
+    (if (some #(re-find #"(?i)[\da-z]+[.)]" %) texts) :ol :ul)))
+
+(defn- word-list-indent
+  "The indent of a Word paragraph: its level, from its mso-list style, less
+  one. Original: Y9 for :p (vHm, /\\blevel(\\d+)\\b/)."
+  [^js el]
+  (when-let [level (some->> (style-value (.getAttribute el "style") "mso-list")
+                            (re-find #"(?i)\blevel(\d+)\b") second js/parseInt)]
+    (dec level)))
+
 (defn- element-ops
   "The ops an element makes on its own (before its children's). Original:
   the tags of form->ops (Y9)."
   [^js el ctx]
   (case (tag-of el)
-    :p (when-not (:parent-list ctx) [[:block {:tag :p}]])
+    :p (cond (word-list-paragraph? el)
+             [[:block (assoc-some {:tag (word-list-tag el)} :indent (word-list-indent el))]]
+             (not (:parent-list ctx)) [[:block {:tag :p}]])
     :div (when-not (:parent-list ctx) [[:block {:tag :p}]])
     :br [[:enter]]
-    (:h1 :h2 :h3 :h4 :h5 :h6) [[:block {:tag :p}]]
-    :pre [[:block {:tag :p}]]
+    :h1 [[:block {:tag :h1}]]
+    :h2 [[:block {:tag :h2}]]
+    (:h3 :h4 :h5 :h6) [[:block {:tag :h3}]]
+    :pre [[:block {:tag :code-block :syntax :auto}]]
     :li (let [box (checkbox el)]
           [[:block (cond-> {:tag (if box :checklist (:parent-list ctx :ul))}
                      (some? (indent-of el ctx)) (assoc :indent (indent-of el ctx))
@@ -146,12 +178,12 @@
 
 (defn- node-ops
   "Original: PYb."
-  [^js node ctx]
+  [^js node ctx opts]
   (if (= 3 (.-nodeType node))
-    (node-text-ops (.-wholeText node) ctx)
+    (node-text-ops (.-wholeText node) ctx opts)
     (let [ctx (node-format ctx node)]
       (concat (element-ops node ctx)
-              (mapcat #(node-ops % ctx) (remove skip? (array-seq (.-childNodes node))))))))
+              (mapcat #(node-ops % ctx opts) (remove skip? (array-seq (.-childNodes node))))))))
 
 (defn- ops->blocks
   "The blocks the ops make: [{:tag :indent :checked? :leaves}]. Text before
@@ -168,14 +200,79 @@
                 :text (update-in blocks [(dec (count blocks)) :leaves] into arg))))
           [] ops))
 
+;; ---------------------------------------------------------------------------
+;; What the target supports
+
+(def ^:private tag-conversions
+  "The tags a block falls back to, nearest first, when its own isn't
+  supported. Original: block-tag-conversions (Ryb: lists to the other list
+  and a paragraph, headings to the next level up, the rest to a paragraph)."
+  {:ul [:ol :p] :ol [:ul :p] :checklist [:ul :p]
+   :title [:h1 :p] :h1 [:p] :h2 [:h1 :p] :h3 [:h2 :h1 :p]})
+
+(defn- supported-tag
+  "The tag block `tag` is kept as when the target supports `supported` (nil:
+  everything), or nil when it has no tag for it. Original: NYb."
+  [tag supported]
+  (cond (nil? supported) tag
+        (contains? supported tag) tag
+        :else (some #(when (contains? supported %) %) (get tag-conversions tag [:p]))))
+
+(defn- supported-block
+  "`block` as the target keeps it: its tag converted, the indent and
+  checkbox that tag has no use for gone; nil when the target keeps none."
+  [{:keys [tag] :as block} supported]
+  (if (nil? tag)
+    block
+    (let [kept (supported-tag tag supported)]
+      (cond (nil? kept) nil
+            (= kept tag) block
+            :else (cond-> (assoc block :tag kept)
+                    (not (#{:ul :ol :checklist} kept)) (dissoc :indent :checked? :syntax))))))
+
+(defn- restrict-marks
+  "`leaves` with the marks the target doesn't support taken off. Original: MYb."
+  [leaves supported]
+  (if (nil? supported)
+    leaves
+    (mapv (fn [leaf]
+            (update leaf :marks (fn [ms] (filterv #(contains? supported (if (vector? %) (first %) %)) ms))))
+          leaves)))
+
+(defn restrict
+  "The blocks the target supports (`opts`: :block-tags and :inline-tags, nil
+  for all): a block it has no tag for goes, its text joining the block
+  before it; one with a quote or callout level loses it when it has no quotes
+  or callouts (:quote and :callout among its block tags). Original: QYb over
+  the ops (NYb)."
+  [blocks {:keys [block-tags inline-tags]}]
+  (if (and (nil? block-tags) (nil? inline-tags))
+    blocks
+    (reduce (fn [out block]
+              (let [block (-> (update block :leaves restrict-marks inline-tags)
+                              (cond-> (and block-tags (pos? (:quote-level block 0)) (not (contains? block-tags :quote)))
+                                (assoc :quote-level 0))
+                              (cond-> (and block-tags (pos? (:callout-level block 0)) (not (contains? block-tags :callout)))
+                                (assoc :callout-level 0)))]
+                (if-let [kept (supported-block block block-tags)]
+                  (conj out kept)
+                  (if (seq out)
+                    (conj (pop out) (update (peek out) :leaves into (:leaves block)))
+                    (conj out (dissoc block :tag))))))
+            [] blocks)))
+
 (defn parse-blocks
   "The blocks of pasted HTML `html` (see ops->blocks), or nil when it holds
-  none. Original: QYb over o4b."
-  [html]
-  (let [doc (.parseFromString (js/DOMParser.) html "text/html")
-        blocks (->> (array-seq (.. doc -body -childNodes))
-                    (remove skip?)
-                    (mapcat #(node-ops % {}))
-                    ops->blocks)]
-    (when (some #(or (:tag %) (seq (:leaves %))) blocks)
-      blocks)))
+  none. `opts`: :block-tags and :inline-tags, the sets of tags the target
+  supports (nil: all), and :emojis and :aliases, the emoji data that
+  :shortcodes: are read with. Original: QYb over o4b."
+  ([html] (parse-blocks html nil))
+  ([html opts]
+   (let [doc (.parseFromString (js/DOMParser.) html "text/html")
+         blocks (-> (->> (array-seq (.. doc -body -childNodes))
+                         (remove skip?)
+                         (mapcat #(node-ops % {} opts))
+                         ops->blocks)
+                    (restrict opts))]
+     (when (some #(or (:tag %) (seq (:leaves %))) blocks)
+       blocks))))
