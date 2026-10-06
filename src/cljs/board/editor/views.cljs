@@ -454,7 +454,9 @@
         ;; Tab stays in the editor: it indents the selected blocks (shift-Tab
         ;; dedents them); on a mind map node, Tab adds a child and
         ;; defmod-enter a sibling above.
-        (when (= "Tab" key)
+        ;; (A plugin that took the key, a table's move to the next cell, has
+        ;; prevented its default already.)
+        (when (and (= "Tab" key) (not (.-defaultPrevented e)))
           (.preventDefault e)
           (when-not (= :mindmap (object-type object))
             (when-let [[anchor focus] (sel)]
@@ -982,7 +984,8 @@
            (flow/cancel-debounced! :editor.spelling.state/spellcheck-dirty-blocks)
            (swap! content-els dissoc editor-id)
            (flow/dispatch-sync ::editor/teardown props))))
-     #js [(str (:item-id object))])
+     ;; A table's editor starts over when it moves to another cell.
+     #js [(str (:item-id object)) (str (get-in object [:data :edit-cell]))])
     ;; The synthetic caret follows the DOM selection.
     (react/use-effect
      (fn []
@@ -1064,7 +1067,8 @@
                 (.removeEventListener el "cut" cut)
                 (.removeEventListener el "compositionstart" start)
                 (.removeEventListener el "compositionend" end)))))
-     #js [(str (:item-id object))])
+     ;; A table's editor starts over when it moves to another cell.
+     #js [(str (:item-id object)) (str (get-in object [:data :edit-cell]))])
     (react/use-layout-effect
      (fn []
        (when-let [pos @(.-current pending-caret)]

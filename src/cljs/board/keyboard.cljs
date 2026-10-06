@@ -10,6 +10,7 @@
             [board.connector.state.add]
             [board.connector.state.move-anchor]
             [board.layout.state]
+            [board.table.edit]
             [board.wireframe.element.model]
             [board.wireframe.element.state]
             [board.group.object.state]
@@ -201,7 +202,7 @@
 (defmulti on-enter-object
   "Enter on the single selected object. Original: qVg
   (board.views.keyboard/on-enter-object).
-  TODO(port): stacks and tables."
+  TODO(port): stacks."
   (fn [object _vk] (get-in object [:data :object-type])))
 
 ;; Enter on a group enters it.
@@ -210,6 +211,11 @@
     (flow/dispatch :board.selection.state/unselect-objects vk)
     (flow/dispatch :board.group.object.state/set-active-group-id vk (:item-id object))
     true))
+
+;; Enter on a table edits a cell.
+(defmethod on-enter-object :fresh-table [object vk]
+  (flow/dispatch-sync :board.table.edit/edit-first-cell vk (:item-id object))
+  true)
 
 (defmethod on-enter-object :default [object vk]
   ;; Original: pVg.

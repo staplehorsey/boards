@@ -56,8 +56,9 @@
   [object user-id]
   (let [object-type (get-in object [:data :object-type])]
     (cond-> object
-      ;; A wireframe component's text carries no block tag or marks of its own.
-      (not (str/starts-with? (name (or object-type :none)) "w-"))
+      ;; A wireframe component's text, and a table's, carry no block tag or
+      ;; marks of their own (a cell's are in its row).
+      (not (or (str/starts-with? (name (or object-type :none)) "w-") (= :fresh-table object-type)))
       (update :data #(merge {:only-block-tag :p :marks #{}} %))
       (#{:simple-note :w-annotation} object-type)
       (update :data #(merge {:author-id user-id} %)))))

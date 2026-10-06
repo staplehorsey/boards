@@ -77,3 +77,33 @@
                   :head-style {:deco :outline} :order [1] :v 91})]
           (map (fn [[id k]] (item id :tb-row {:head-id head-id :idx k :order [1] :v 91}))
                (keys-for row-ids)))))
+
+(defn cell-rect
+  "The board rect of the cell of row `row-id` and column `col-id` of `table`."
+  [table row-id col-id]
+  (let [{:keys [x y]} (get-in table [:data :rect])
+        {cx :x width :width} (get-in table [:data :cols col-id])
+        {ry :y height :height} (get-in table [:data :rows row-id])]
+    {:x (+ x cx) :y (+ y ry) :width width :height height}))
+
+(defn cell-at
+  "[row-id col-id] of the cell of `table` at board point `pos`, if any."
+  [table {px :x py :y}]
+  (let [{:keys [x y]} (get-in table [:data :rect])
+        {:keys [cols rows]} (:data table)
+        hit (fn [by-id k size at]
+              (some (fn [[id v]] (when (and (<= (k v) (- at 0.5)) (< (- at 0.5) (+ (k v) (size v)))) id)) by-id))
+        col (hit cols :x :width (- px x))
+        row (hit rows :y :height (- py y))]
+    (when (and col row) [row col])))
+
+(defn next-cell
+  "The cell `step` (1 or -1) cells on in reading order from [row-id col-id],
+  or nil past either end."
+  [table [row-id col-id] step]
+  (let [{:keys [cols rows]} (:data table)
+        col-ids (ordered-ids cols :x)
+        row-ids (ordered-ids rows :y)
+        cells (vec (for [r row-ids c col-ids] [r c]))
+        i (first (keep-indexed (fn [i c] (when (= c [row-id col-id]) i)) cells))]
+    (when i (get cells (+ i step)))))

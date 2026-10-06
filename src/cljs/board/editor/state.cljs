@@ -82,7 +82,9 @@
               ;; TODO(port): the rest of the context (pO, editor-context-args: the
               ;; editor's config and text style); its item, viewport and plugins are kept.
               (fn [object-type id vk]
-                (when (and object-type (model/supports-text? {:data {:object-type object-type}}))
+                (when (and object-type (or (model/supports-text? {:data {:object-type object-type}})
+                                         ;; A table's cell is edited as the table.
+                                         (= :fresh-table object-type)))
                   (when (full-plugins? object-type)
                     (flow/dispatch :common.reactions.state.emoji/load-emojis))
                   {:item-id id :viewport-key vk :plugins (plugin-list object-type)}))

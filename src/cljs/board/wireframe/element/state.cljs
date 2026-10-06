@@ -9,6 +9,7 @@
             [board.tool.state :as tool]
             [board.wireframe.element.model :as model]
             [board.table.state]
+            [board.table.views]
             [board.wireframe.element.controls]
             [board.wireframe.element.decor]
             [board.wireframe.element.objects]
@@ -44,8 +45,8 @@
   "Moves the focus to the next or previous component found. Original: h2f."
   [db direction]
   (let [ids (mapv :id (model/search (::search-query db)))
-        i (.indexOf ids (::focused-element db))
-        i (if (neg? i) 0 (max 0 (min (dec (count ids)) (+ i (if (#{:up :left} direction) -1 1)))))]
+        at (first (keep-indexed (fn [i id] (when (= id (::focused-element db)) i)) ids))
+        i (if at (max 0 (min (dec (count ids)) (+ at (if (#{:up :left} direction) -1 1)))) 0)]
     (assoc db ::focused-element (get ids i))))
 (flow/reg-event ::move-focus move-focus)
 

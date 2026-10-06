@@ -44,6 +44,24 @@
                       (kit/color-of theme :text color))
      nil]))
 
+(def ^:private min-column-width 30)
+
+(defn- fit-widths
+  "The column `widths` when the table is `target` wide: the last column
+  takes the difference (the others give way once it is narrowest)."
+  [widths target adding?]
+  (let [n (count widths)
+        natural (+ (* 2 model/margin) (reduce + widths) (* model/gap (dec n)))
+        delta (- target natural)]
+    (if (or adding? (not (number? target)) (zero? delta))
+      widths
+      (loop [i (dec n) delta delta widths widths]
+        (if (or (neg? i) (zero? delta))
+          widths
+          (let [w (nth widths i)
+                nw (max min-column-width (+ w delta))]
+            (recur (dec i) (- delta (- nw w)) (assoc widths i nw))))))))
+
 (defn- placed-only
   "The table moved to its rect's position, its cells as they were."
   [object]
@@ -54,15 +72,19 @@
 
 (defn- render-table [object {:keys [theme lookup]}]
   (let [{:keys [x y]} (get-in object [:data :rect])
-        {:keys [cols rows head-id] :as data} (:data object)
+        {:keys [cols rows head-id edit-cell content] :as data} (:data object)
         col-ids (model/ordered-ids cols :x)
         row-ids (model/ordered-ids rows :y)
-        widths (mapv #(get-in cols [% :width]) col-ids)
+        widths (fit-widths (mapv #(get-in cols [% :width]) col-ids)
+                           (get-in object [:data :rect :width]) (:adding? data))
         ;; Each row is as high as its tallest cell needs.
         texts (into {} (for [[ri row-id] (map-indexed vector row-ids)
                              [ci col-id] (map-indexed vector col-ids)
                              :let [row (when lookup (lookup row-id))]]
-                         [[row-id col-id] (laid-out-cell (or (row-cells row col-id) (empty-blocks col-id)) (nth widths ci))]))
+                         [[row-id col-id] (laid-out-cell (if (= [row-id col-id] edit-cell)
+                                                           content
+                                                           (or (row-cells row col-id) (empty-blocks col-id)))
+                                                         (nth widths ci))]))
         heights (mapv (fn [row-id]
                         (max model/cell-height
                              (+ (* 2 model/cell-padding-y)
@@ -84,6 +106,8 @@
                                                :width (:width text) :height (:height text)}
                                 :gfx (cell-gfx theme color text w h)
                                 :hitboxes nil :ref-item-deps nil}
+                         ;; Only the edited row's cells keep these while it is edited.
+                         (and edit-cell (not= row-id (first edit-cell))) (dissoc :hitboxes :ref-item-deps)
                          header? (assoc :z-index 2))]))]
     (-> object
         (update :data assoc
@@ -99,14 +123,21 @@
     (render-table object ctx)))
 
 ;; The canvas draws each cell at its column and row, those with a z-index
-;; (the header) over the others. Original: JMf.
-(defn- cells-tag [object]
+;; (the header) over the others. The text of the cell being edited is left to
+;; the editor. Original: JMf.
+(defn- cells-tag [object tag-fns]
   (fn [defs ctx _tag attrs _children]
-    (let [{:keys [cols rows cells]} (:data object)
-          forms (for [[[row-id col-id] cell] (sort-by (comp #(:z-index % 0) val) cells)]
-                  [:g {:transform (str "translate(" (get-in cols [col-id :x]) " " (get-in rows [row-id :y]) ")")}
-                   (:gfx cell)])]
-      (draw/draw-children defs ctx attrs forms))))
+    (let [{:keys [cols rows cells edit-cell]} (:data object)]
+      (reduce (fn [defs [[row-id col-id :as k] cell]]
+                (let [draw-content? (not= k edit-cell)
+                      fns (assoc tag-fns :g.content
+                                 (fn [defs ctx _ attrs children]
+                                   (if draw-content? (draw/draw-children defs ctx attrs children) defs)))]
+                  (draw/draw-children defs ctx (assoc attrs :tag-fns fns)
+                                      [[:g {:transform (str "translate(" (get-in cols [col-id :x]) " " (get-in rows [row-id :y]) ")")}
+                                        (:gfx cell)]])))
+              defs (sort-by (comp #(:z-index % 0) val) cells)))))
 
 (defmethod canvas-draw/object-tag-fns :fresh-table [object deps _flags _scale on-load]
-  (assoc (canvas-draw/default-tag-fns object deps on-load) :g.cells (cells-tag object)))
+  (let [fns (canvas-draw/default-tag-fns object deps on-load)]
+    (assoc fns :g.cells (cells-tag object fns))))

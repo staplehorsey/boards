@@ -13,9 +13,13 @@
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.placeholder.views :as placeholder-views]
+            [board.table.edit]
             [board.table.model :as model]
             [board.table.render]
             [board.tool.views :as tool-views]
+            [board.undo.state :as undo]
+            [uni.core.str-index :as str-index]
+            [uni.flow :as flow]
             [items.state :as items]
             [red.hooks :as hooks]))
 
@@ -59,6 +63,62 @@
                   (or (= head-id (:item-id %))
                       (and (= :tb-row (:item-type %)) (= head-id (get-in % [:data :head-id])))))
             (vals (items/children db parent-id)))))
+
+(defn add-column
+  "Adds a column at the right of table `table-id`."
+  [db vk table-id]
+  (let [file-id (:file-id vk)
+        table (get-in db [:items file-id :woc :items table-id])
+        {:keys [head-id cols rect]} (:data table)
+        head (get-in db [:items file-id :woc :items head-id])
+        col-id (random-uuid)
+        last-idx (last (sort (keep :idx (vals (get-in head [:data :cols])))))
+        table (-> table
+                  (update :data assoc-in [:cols col-id] {:x (+ (:width rect) 2) :width model/column-width})
+                  (assoc-in [:data :rect :width] (+ (:width rect) model/column-width model/gap))
+                  (render/render-object (placeholder/render-context db file-id)))
+        db (cond-> db
+             head (upd/update-object (assoc-in head [:data :cols col-id]
+                                               {:idx (str-index/key-between last-idx nil) :width model/column-width})))]
+    (-> (upd/update-object db table)
+        (undo/reg-checkpoint :operation :undo/add-table-column))))
+
+(flow/reg-event ::add-column add-column)
+
+(defn add-row
+  "Adds a row at the bottom of table `table-id`."
+  [db vk table-id]
+  (let [file-id (:file-id vk)
+        table (get-in db [:items file-id :woc :items table-id])
+        {:keys [head-id rows rect]} (:data table)
+        row-id (random-uuid)
+        last-idx (last (sort (keep #(some-> (get-in db [:items file-id :woc :items %]) :data :idx) (keys rows))))
+        table (-> table
+                  (update :data assoc-in [:rows row-id] {:y (:height rect) :height model/cell-height})
+                  (render/render-object (placeholder/render-context db file-id)))
+        row {:item-id row-id :parent-id file-id :item-type :tb-row :access :readwrite :owned? true
+             :created (transit/now)
+             :data {:head-id head-id :idx (str-index/key-between last-idx nil) :order [1] :v 91}}]
+    (-> (upd/update-object db row)
+        (upd/update-object table)
+        (undo/reg-checkpoint :operation :undo/add-table-row))))
+
+(flow/reg-event ::add-row add-row)
+
+;; A table made wider or narrower keeps its columns' widths in its head.
+(hooks/add-hook :board.object.state.upd/did-modify-object-hook ::sync-head
+                (fn [db {:keys [parent-id] :as object} & _]
+                  (if (= :fresh-table (get-in object [:data :object-type]))
+                    (let [{:keys [head-id cols]} (:data object)
+                          head (get-in db [:items parent-id :woc :items head-id])
+                          widths (into {} (map (fn [[id c]] [id (:width c)])) cols)
+                          stored (into {} (map (fn [[id c]] [id (:width c)])) (get-in head [:data :cols]))]
+                      (if (and head (not (:adding? (:data object)))
+                               (= (set (keys widths)) (set (keys stored))) (not= widths stored))
+                        (upd/update-object db (update-in head [:data :cols]
+                                                         (fn [hc] (into {} (map (fn [[id c]] [id (assoc c :width (widths id))])) hc))))
+                        db))
+                    db)))
 
 (hooks/add-hook :board.object.state.del/on-object-deleted ::table
                 (fn [db object & _]
