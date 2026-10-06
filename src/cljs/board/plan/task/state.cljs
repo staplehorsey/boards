@@ -12,13 +12,18 @@
   following."
   (:require [account.state.user]
             [app.transit :as transit]
+            [board.comment.state :as comment-state]
             [board.contextbar.state.frame :as frame]
             [board.editor.state :as editor]
             [board.editor.views :as editor-views]
             [board.input.state]
             [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
+            [board.canvas.events :as events]
             [board.canvas.views.overlay :as overlay]
+            [board.object.state.del :as del]
+            [items.url :as url]
+            [red.router :as router]
             [board.group.object.state :as group-object]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
@@ -209,3 +214,106 @@
                             db (items/upsert-item-and-sync db task)]
                         (upd/update-object db (assoc-in object [:data :task-ref] (task-ref task))))
                       db))))
+
+;; ---------------------------------------------------------------------------
+;; The task page
+
+(defn- card-of
+  "The card object of task item `task-id` on its board."
+  [db task-id]
+  (let [task (items/get-item db task-id)
+        container (some->> (:parent-id task) (items/get-item db))
+        board-id (:parent-id container)]
+    (some #(when (and (= :task (get-in % [:data :object-type])) (= task-id (get-in % [:data :task-ref :item-id])) (not (:deleted %)))
+             %)
+          (vals (items/children db board-id)))))
+
+(defn- update-card [db task-id f]
+  (if-let [card (card-of db task-id)]
+    (let [ctx (placeholder/render-context db (:parent-id card))]
+      (upd/update-object db (render/render-object (f card) ctx)))
+    db))
+
+(flow/reg-sub ::threads
+              (fn [children _board-id task-id] (vec (filter #(= task-id (get-in % [:data :attached-to-id])) (comment-state/threads-in children))))
+              (fn [board-id _] [:items.state/parent-children board-id]))
+
+(defn set-title
+  "Renames the card from its page: the item, and the text on the board."
+  [db task-id title]
+  (if-let [task (items/get-item db task-id)]
+    (let [task (-> task (assoc-in [:data :title] title) (assoc-in [:data :nodes] (title-nodes title)))
+          db (items/upsert-item-and-sync db task)]
+      (update-card db task-id
+                   (fn [card]
+                     (-> card
+                         (assoc-in [:data :task-ref] (task-ref task))
+                         (assoc-in [:data :content] (if (seq title)
+                                                      {(or (ffirst (get-in card [:data :content])) (random-uuid))
+                                                       {:tag :p :idx (or (:idx (second (first (get-in card [:data :content])))) "12") :content [title]}}
+                                                      {}))))))
+    db))
+
+(flow/reg-event ::set-title set-title)
+
+(defn set-card-color [db task-id color]
+  (update-card db task-id #(assoc-in % [:data :style :color] color)))
+
+(flow/reg-event ::set-card-color set-card-color)
+
+(defn toggle-following [db task-id user-id]
+  (if-let [task (items/get-item db task-id)]
+    (let [fs (set (get-in task [:data :follower-ids]))
+          task (assoc-in task [:data :follower-ids] (if (contains? fs user-id) (disj fs user-id) (conj fs user-id)))
+          db (items/upsert-item-and-sync db task)]
+      (update-card db task-id #(assoc-in % [:data :task-ref] (task-ref task))))
+    db))
+
+(flow/reg-event ::toggle-following toggle-following)
+
+(defn assign [db task-id user-id]
+  (if-let [task (items/get-item db task-id)]
+    (let [task (assoc-in task [:data :assigned-to] user-id)
+          db (items/upsert-item-and-sync db task)]
+      (update-card db task-id #(assoc-in % [:data :task-ref] (task-ref task))))
+    db))
+
+(flow/reg-event ::assign assign)
+
+(defn start-thread
+  "A first comment on the task. Original: a comment attached to the task item."
+  [db vk task-id text]
+  (-> db
+      (assoc ::comment-state/open {:object-id task-id :thread-id nil :reply? false})
+      (comment-state/send-comment vk text)
+      (dissoc ::comment-state/open)))
+
+(flow/reg-event ::start-thread start-thread)
+
+(defn open-page
+  "Opens the page of task item `task-id`."
+  [db task-id]
+  (if-let [route (url/labeled-route (items/get-item db task-id) {})]
+    (router/go db route)
+    db))
+
+(flow/reg-event ::open-page open-page)
+
+(defn delete-task
+  "Deletes the card and its task item and goes back to the board."
+  [db task-id]
+  (let [task (items/get-item db task-id)
+        card (card-of db task-id)
+        board-id (:parent-id card)
+        db (cond-> db card (del/delete-object card))
+        db (cond-> db task (as-> d (items/upsert-item-and-sync d (assoc task :deleted (transit/now)))))]
+    (if-let [board (some->> board-id (items/get-item db))]
+      (router/go db (url/labeled-route board {}))
+      db)))
+
+(flow/reg-event ::delete-task delete-task)
+
+(defmethod events/on-double-click :task [vk object ^js e]
+  (if-let [id (get-in object [:data :task-ref :item-id])]
+    (do (flow/dispatch ::open-page id) (.stopPropagation e) (.preventDefault e))
+    ((get-method events/on-double-click :default) vk object e)))
