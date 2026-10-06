@@ -103,7 +103,7 @@
 ;; TODO(port): shortcuts whose handlers aren't ported yet: defmod-alt-m (comment),
 ;; defmod-p (print), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
-;; shortcuts' defmod-shift-c (copy as image, BGg) and the iPad
+;; shortcuts' iPad
 ;; bindings.
 
 (flow/reg-event ::capture-frame-children
@@ -363,6 +363,10 @@
     {:shortcut "defmod-shift-z" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
     {:shortcut "defmod-y" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
     {:shortcut "defmod-d" :title "Duplicate object" :when :kb-pred/readwrite :handler duplicate}
+    {:shortcut "defmod-shift-c" :title "Copy as image"
+     :handler (fn [{:keys [viewport-key]} _]
+                (board.print.state/copy-as-png! @flow/app-db viewport-key)
+                true)}
     {:shortcut "defmod-alt-shift-c" :title "Copy link to object"
      :handler (fn [{:keys [viewport-key]} _]
                 (flow/dispatch-sync :board.clipboard.state/copy-link-to-object viewport-key)

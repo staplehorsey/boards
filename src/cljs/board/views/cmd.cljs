@@ -3,7 +3,8 @@
   modes and tools, shapes, wireframe components and frames, object
   arrangement, editing and view. Original: the groups of S7h — h7h, p7h, C7h,
   g6h, R7h (main.js:344673-345113) — with their command maps."
-  (:require [board.attachment.state :as attachment]
+  (:require [board.print.state :as print-state]
+            [board.attachment.state :as attachment]
             [board.clipboard.state]
             [board.input.state]
             [editor.core.state.upd]
@@ -350,7 +351,7 @@
 
 (defn- edit-commands
   "Original: p7h (h0h … F0h, V5i).
-  TODO(port): copy as PNG/SVG (BGg, k0h, DGg) and as Mermaid (w9e)."
+  TODO(port): copy as Mermaid (w9e)."
   [vk]
   (let [undoable? (<sub :board.undo.checkpoint.state/undoable-changes?)
         redoable? (<sub :board.undo.checkpoint.state/redoable-changes?)
@@ -368,15 +369,17 @@
        {:id :board-edit-copy :title "Copy" :category :edit :icon :copy-20 :shortcut "defmod-c" :disabled? (not selection?)
         :on-invoke-fn #(js/document.execCommand "copy")}
        {:id :board-edit-copy-as-png :title "Copy as PNG" :category :edit :icon :copy-as-image-20
-        :shortcut "defmod-shift-c" :disabled? (not selection?) :on-invoke-fn (fn [] nil)}
+        :shortcut "defmod-shift-c" :disabled? (not selection?)
+        :on-invoke-fn #(print-state/copy-as-png! @flow/app-db vk)}
        {:id :board-edit-copy-as-png-with-background :title "Copy as PNG with background" :category :edit
-        :icon :copy-as-image-20 :disabled? (not selection?) :on-invoke-fn (fn [] nil)}
+        :icon :copy-as-image-20 :disabled? (not selection?)
+        :on-invoke-fn #(print-state/copy-as-png! @flow/app-db vk :background "#F0F4F7")}
        {:id :board-edit-copy-as-png-dark :title "Copy as PNG in dark mode" :category :edit :icon :copy-as-image-20
         :disabled? (not selection?) :on-invoke-fn (fn [] nil)}
        {:id :board-edit-copy-as-png-light :title "Copy as PNG in light mode" :category :edit :icon :copy-as-image-20
         :disabled? (not selection?) :on-invoke-fn (fn [] nil)}
        {:id :board-edit-copy-as-svg :title "Copy as SVG" :category :edit :icon :copy-as-svg-20 :hidden? false
-        :disabled? (not selection?) :on-invoke-fn (fn [] nil)}
+        :disabled? (not selection?) :on-invoke-fn #(print-state/copy-as-svg! @flow/app-db vk)}
        {:id :board-edit-copy-as-mermaid :title "Copy as Mermaid" :category :edit :icon :copy-as-mermaid-20 :hidden? true
         :on-invoke-fn (fn [] nil)}
        {:id :board-edit-copy-link-to-object :title "Copy link to object" :category :edit :icon :link-to-object-20

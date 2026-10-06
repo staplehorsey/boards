@@ -9,7 +9,8 @@
   table, image: they convert the clipboard's HTML through the editor's
   hiccup, MD), opening links and attachments (aIg),
   and adding comments (J5)."
-  (:require [app.context-menu.views :as context-menu]
+  (:require [board.print.state :as print-state]
+            [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c]
             [board.clipboard.state]
             [board.connector.state]
@@ -135,9 +136,9 @@
   (let [pos (<sub ::viewport/window->board-pos vk {:x left :y top})
         can-paste? (<sub :board.state.access/readwrite? vk)]
     [:<>
-     [menu-item {:title "Copy as image" :icon :copy-as-image-20 :on-click (fn [] nil)
+     [menu-item {:title "Copy as image" :icon :copy-as-image-20 :on-click #(print-state/copy-as-png! @flow/app-db vk)
                  :shortcut [c/mod-key c/shift-key "C"]}]
-     [menu-item {:title "Copy as SVG" :icon :copy-as-svg-20 :on-click (fn [] nil)}]
+     [menu-item {:title "Copy as SVG" :icon :copy-as-svg-20 :on-click #(print-state/copy-as-svg! @flow/app-db vk)}]
      [menu-item {:title "Copy link to board position" :icon :link-to-object-20 :on-click (fn [] nil)}]
      (when (and can-paste? (clipboard/can-read?)) [paste-item vk pos])
      [menu-separator]
@@ -165,11 +166,12 @@
    ;; Original: tGg / yGg, through the window's copy and cut events.
    [menu-item {:title "Copy" :icon :copy-20 :on-click #(js/document.execCommand "copy") :shortcut [c/mod-key "C"]}]
    [submenu {:title "Copy as…" :icon :copy-as-20 :menu-size :small :menu-layer-id context-menu/layer-id}
-    [menu-item {:title "PNG" :icon :copy-as-image-20 :on-click (fn [] nil) :shortcut [c/mod-key c/shift-key "C"]}]
-    [menu-item {:title "PNG with background" :icon :copy-as-image-20 :on-click (fn [] nil)}]
+    [menu-item {:title "PNG" :icon :copy-as-image-20 :on-click #(print-state/copy-as-png! @flow/app-db vk) :shortcut [c/mod-key c/shift-key "C"]}]
+    [menu-item {:title "PNG with background" :icon :copy-as-image-20
+                :on-click #(print-state/copy-as-png! @flow/app-db vk :background "#F0F4F7")}]
     [menu-item {:title "PNG in dark mode" :icon :copy-as-image-20 :on-click (fn [] nil)}]
     [menu-item {:title "PNG in light mode" :icon :copy-as-image-20 :on-click (fn [] nil)}]
-    [menu-item {:title "SVG" :icon :copy-as-svg-20 :on-click (fn [] nil)}]
+    [menu-item {:title "SVG" :icon :copy-as-svg-20 :on-click #(print-state/copy-as-svg! @flow/app-db vk)}]
     [menu-item {:title "Link to object" :icon :link-to-object-20
                 :on-click #(flow/dispatch-sync :board.clipboard.state/copy-link-to-object vk)
                 :shortcut [c/mod-key c/alt-key c/shift-key "C"]}]]
