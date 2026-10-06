@@ -82,13 +82,15 @@
   [content]
   (str/join "\n" (map (fn [[_ & nodes]] (apply str (filter string? nodes))) content)))
 
-(defn- new-comment [db board-id attached-to-id text & {:keys [root?]}]
+(defn- new-comment [db board-id attached-to-id text & {:keys [root? pos]}]
   (let [user-id (flow/sub db :account.state.user/user-id)
         now (transit/now)]
     {:item-id (random-uuid) :parent-id board-id :item-type :comment :access :readwrite :owned? true :created now
-     :data (cond-> {:attached-to-id attached-to-id :content (text->content text) :draft-content nil
+     :data (cond-> {:content (text->content text) :draft-content nil
                     :published now :user-id user-id}
-             root? (assoc :rpos nil))}))
+             attached-to-id (assoc :attached-to-id attached-to-id)
+             (and root? attached-to-id) (assoc :rpos nil)
+             pos (assoc :pos pos))}))
 
 (defn start-comment
   "Opens the comment box of `object-id`: its thread, or a box for the first
@@ -100,11 +102,21 @@
 
 (flow/reg-event ::start-comment start-comment)
 
+(defn start-free-comment
+  "Opens the box of a first comment placed at `pos` on the board, on no
+  object. Original: the comment tool's click and add-comment's shortcut."
+  [db vk pos]
+  (-> (selection/unselect-objects db vk)
+      (assoc ::open {:object-id nil :pos pos :thread-id nil :reply? false})))
+
+(flow/reg-event ::start-free-comment start-free-comment)
+
 (defn open-thread
   "Opens the thread started by comment `root-id`."
   [db root-id]
   (let [root (items/get-item db root-id)]
-    (assoc db ::open {:object-id (get-in root [:data :attached-to-id]) :thread-id root-id :reply? false})))
+    (assoc db ::open {:object-id (get-in root [:data :attached-to-id]) :pos (get-in root [:data :pos])
+                      :thread-id root-id :reply? false})))
 
 (flow/reg-event ::open-thread open-thread)
 
@@ -136,15 +148,15 @@
   "Adds the first comment of a thread on the open object, or a reply to the
   open thread. Original: the comment editor's save."
   [db vk text]
-  (let [{:keys [object-id thread-id]} (::open db)
+  (let [{:keys [object-id thread-id pos]} (::open db)
         board-id (:file-id vk)]
-    (if (or (str/blank? text) (nil? object-id))
+    (if (or (str/blank? text) (and (nil? object-id) (nil? pos)))
       db
       (let [c (if thread-id
                 (new-comment db board-id thread-id text)
-                (new-comment db board-id object-id text :root? true))]
+                (new-comment db board-id object-id text :root? true :pos (when-not object-id pos)))]
         (-> (items/upsert-item-and-sync db c)
-            (assoc ::open {:object-id object-id :thread-id (or thread-id (:item-id c)) :reply? false}))))))
+            (assoc ::open {:object-id object-id :pos pos :thread-id (or thread-id (:item-id c)) :reply? false}))))))
 
 (flow/reg-event ::send send-comment)
 

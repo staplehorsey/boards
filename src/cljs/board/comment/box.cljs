@@ -22,35 +22,66 @@
 (defn- initial [user-id]
   (or (some-> (<sub :account.avatar.state/user-avatar user-id) :initials) "L"))
 
+(defn anchor
+  "Where a thread's badge sits on the board: the top right of the object it is
+  on, or the point it was placed at. Original: O5b."
+  [object data]
+  (if object
+    (let [{:keys [x y width]} (get-in object [:data :rect])] {:x (+ x width) :y y})
+    (:pos data)))
+
+(defn- badge-at
+  "A badge centered at `at` showing `initial`, with a status mark."
+  [{:keys [x y]} zoom initial status {:keys [on-click key active?]}]
+  (let [cx* x
+        cy* y
+        k #(/ % zoom)
+        opacity (if active? 1 0.5)]
+    [:g (cond-> {:class (cx (css :cursor :pointer) "us-9174a1b2") :style {:filter "url(\"#badge-shadow-resting\")"}
+                 :on-mouse-down #(.stopPropagation %)}
+          on-click (assoc :on-click on-click)
+          key (assoc :key key))
+     [:g
+      [:g
+       [:circle {:cx cx* :cy cy* :r (k 19) :style {:fill "var(--us-bg-panel-de7da6f4)"}}]
+       [:g {:opacity opacity}
+        [:g [:circle {:cx cx* :cy cy* :r (k 16.15)}]
+         [:text {:x cx* :y (+ cy* (k 4.94)) :fill "#FFFFFF" :font-size (k 12.92) :font-weight 500 :text-anchor "middle"}
+          initial]]]]
+      (when status
+        [:g {:opacity opacity}
+         [:circle {:cx (+ cx* (k 14.25)) :cy (+ cy* (k 14.25)) :r (k 10.45) :style {:fill "var(--us-bg-actionbar-92bb404d)"}}]
+         [:circle {:cx (+ cx* (k 14.25)) :cy (+ cy* (k 14.25)) :r (k 8.45) :opacity 1 :fill "oklch(51% 0.255129 301)"}]
+         [:svg {:x (+ cx* (k 10.25)) :y (+ cy* (k 10.25)) :width (k 9) :height (k 9) :overflow "visible"}
+          [icon/icon {:icon (if (= status :pen) :pen-outline-12 :check-12) :width (k 9) :height (k 9) :color "#FFFFFF"}]]])]]))
+
 (defn badge
-  "A thread's badge at the top right of its object. Original: H_h."
+  "A thread's badge at its anchor. Original: H_h."
   [vk root zoom]
   (let [object (<sub ::state/object (:file-id vk) (get-in root [:data :attached-to-id]))
-        {:keys [x y width]} (get-in object [:data :rect])]
-    (when object
+        at (anchor object (:data root))]
+    (when at
       (let [open (<sub ::state/open)
-            cx* (+ x width)
-            cy* y
-            k #(/ % zoom)
             resolved? (state/resolved? root)
             composing? (and (= (:item-id root) (:thread-id open)) (or (:reply? open) (:editing open)))
             status (cond resolved? :check composing? :pen)]
-        [:g {:class (cx (css :cursor :pointer) "us-9174a1b2") :style {:filter "url(\"#badge-shadow-resting\")"}
-             :on-mouse-down #(.stopPropagation %)
-             :on-click (fn [^js e] (.stopPropagation e) (flow/dispatch ::state/open-thread (:item-id root)))}
-         [:g
-          [:g
-           [:circle {:cx cx* :cy cy* :r (k 19) :style {:fill "var(--us-bg-actionbar-92bb404d)"}}]
-           [:g {:opacity 1}
-            [:g [:circle {:cx cx* :cy cy* :r (k 16.15)}]
-             [:text {:x cx* :y (+ cy* (k 4.94)) :fill "#FFFFFF" :font-size (k 12.92) :font-weight 500 :text-anchor "middle"}
-              (initial (get-in root [:data :user-id]))]]]]
-          (when status
-            [:g
-             [:circle {:cx (+ cx* (k 14.25)) :cy (+ cy* (k 14.25)) :r (k 10.45) :style {:fill "var(--us-bg-actionbar-92bb404d)"}}]
-             [:circle {:cx (+ cx* (k 14.25)) :cy (+ cy* (k 14.25)) :r (k 8.45) :opacity 1 :fill "oklch(51% 0.255129 301)"}]
-             [:svg {:x (+ cx* (k 10.25)) :y (+ cy* (k 10.25)) :width (k 9) :height (k 9) :overflow "visible"}
-              [icon/icon {:icon (if (= status :pen) :pen-outline-12 :check-12) :width (k 9) :height (k 9) :color "#FFFFFF"}]]])]]))))
+        [badge-at at zoom (initial (get-in root [:data :user-id])) status
+         {:active? (= (:item-id root) (:thread-id open))
+          :on-click (fn [^js e]
+                      (.stopPropagation e)
+                      (if (= (:item-id root) (:thread-id open))
+                        (flow/dispatch ::state/close)
+                        (flow/dispatch ::state/open-thread (:item-id root))))}]))))
+
+(defn pending-badge
+  "The badge of a first comment being written, with its pen. Original: Y_h."
+  [vk zoom]
+  (let [{:keys [object-id thread-id pos]} (<sub ::state/open)]
+    (when-not thread-id
+      (let [object (when object-id (<sub ::state/object (:file-id vk) object-id))
+            at (anchor object {:pos pos})]
+        (when at
+          [badge-at at zoom (initial (<sub :account.state.user/user-id)) :pen {:active? true}])))))
 
 (defn avatar [user-id]
   [:span {:class "us-697757cf us-2f32db7d us-9bf275d2 us-cdd54229 us-cd29fd7d"}
@@ -154,12 +185,12 @@
   "The box of the open thread, or of a first comment being written, beside the
   object's badge. Original: X_h."
   [vk]
-  (when-let [{:keys [object-id thread-id reply? editing]} (<sub ::state/open)]
-    (let [object (<sub ::state/object (:file-id vk) object-id)
-          {:keys [x y width]} (get-in object [:data :rect])
-          pos (when object (<sub ::viewport/board->viewport-rect vk {:x (+ x width) :y y :width 0 :height 0}))
-          user-id (<sub :account.state.user/user-id)
-          root (when thread-id (<sub ::state/object (:file-id vk) thread-id))]
+  (when-let [{:keys [object-id thread-id reply? editing] free-pos :pos} (<sub ::state/open)]
+    (let [object (when object-id (<sub ::state/object (:file-id vk) object-id))
+          root (when thread-id (<sub ::state/object (:file-id vk) thread-id))
+          {:keys [x y]} (anchor object (if root (:data root) {:pos free-pos}))
+          pos (when (and x y) (<sub ::viewport/board->viewport-rect vk {:x x :y y :width 0 :height 0}))
+          user-id (<sub :account.state.user/user-id)]
       (when pos
         (let [replies (when root (<sub ::state/replies vk thread-id))
               resolved? (and root (state/resolved? root))]

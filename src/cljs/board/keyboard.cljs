@@ -45,6 +45,7 @@
             [board.mindmap.views.interactions]
             [board.simple-note.state :as simple-note]
             [board.clipboard.state]
+            [board.comment.state]
             [common.clipboard.state]
             [board.resize.state]
             [board.state.access]
@@ -339,6 +340,13 @@
      :handler [:board.toolbar.mode.state/switch-mode :flowchart {:shortcut "q"}]}
     {:shortcut "c" :title "Select connector tool" :when :kb-pred/readwrite
      :handler [:board.connector.state/select-connector-tool :shortcut "c"]}
+    {:shortcut "defmod-alt-m" :title "Add comment" :when :kb-pred/comment?
+     :handler (fn [{:keys [viewport-key]} ^js e]
+                (.preventDefault e)
+                ;; (Measured afresh: the canvas may have moved with the sidebar.)
+                (flow/dispatch-sync :board.viewport.state/refresh-viewport-rect viewport-key)
+                (when-let [pos (flow/sub @flow/app-db :board.viewport.state/pointer-pos viewport-key)]
+                  (flow/dispatch :board.comment.state/start-free-comment viewport-key pos)))}
     {:shortcut "defmod-p" :title "Print board"
      :handler (fn [{:keys [viewport-key]} ^js e]
                 (.preventDefault e)
