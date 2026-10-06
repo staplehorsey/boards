@@ -5,7 +5,7 @@
   A stack is a board object of type :stack; its cards are card objects with
   the stack as their :parent-object-id, in the order of their task items; in
   the notes mode (where there are no tasks) they are notes, in the order of
-  their :stack-order. The stack panel lists no notes (TODO(port)).
+  their :stack-order. The stack panel lists them too (board.plan.stack.views).
   A card being dragged shows where it would land (Ayf with xyf and vyf): the
   stack under the pointer keeps a slot for it, drawn as a placeholder, and the
   stack it left closes up. A stack resizes to whole rows (l7b); the plus and

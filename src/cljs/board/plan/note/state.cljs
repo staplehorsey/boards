@@ -5,10 +5,9 @@
   A note is a board object of type :note (board.plan.note.object): its title
   is the text it shows, its description the rest of its content. The modal
   (board.plan.note.views) edits both and holds its discussion.
-  TODO(port): notes in stacks (a stack in the notes mode adds tasks while
-  tasks are on, and has no notes' order), the stack panel's notes, voting
-  bubbles at a note's corner, and the assignee, checklist badges and the
-  unread comment count of the footer."
+  Notes in stacks are in board.plan.stack.state, the stack panel's notes in
+  board.plan.stack.views, the vote bubble at a note's corner in
+  board.voting.session and the footer's badges in board.plan.note.canvas."
   (:require [account.state.user]
             [board.canvas.views.overlay :as overlay]
             [board.comment.state :as comment-state]
@@ -31,6 +30,7 @@
             [board.plan.note.object :as object]
             [board.selection.state :as selection]
             [board.selection.views :as selection-views]
+            [board.text.layout :as layout]
             [board.text.state :as text]
             [board.tool.state :as tool]
             [board.tool.views :as tool-views]
@@ -254,6 +254,19 @@
 (defn set-description [db board-id id text]
   (update-note db board-id id #(object/with-description % text)))
 
+(defn set-description-blocks
+  "The description of the note as `blocks` ([[id block] …], the rich text its
+  modal's editor made); a description with no text is no description."
+  [db board-id id blocks]
+  (let [blank? (every? #(str/blank? (layout/block-text (val %))) blocks)
+        blocks (if (and blank? (seq blocks)) (take 1 blocks) blocks)
+        current (some-> (items/get-item db id) object/description-blocks)]
+    (if (= (map (fn [[_ b]] (select-keys b [:tag :content])) current)
+           (map (fn [[_ b]] (select-keys b [:tag :content])) blocks))
+      db
+      (-> (update-note db board-id id #(object/with-description-blocks % blocks))
+          (undo/reg-checkpoint :operation :undo/edit-text)))))
+
 (defn set-color
   "Colors the note, and the notes the tool places next."
   [db board-id id color]
@@ -277,6 +290,7 @@
 
 (flow/reg-event ::set-title set-title)
 (flow/reg-event ::set-description set-description)
+(flow/reg-event ::set-description-blocks set-description-blocks)
 (flow/reg-event ::set-color set-color)
 (flow/reg-event ::toggle-following toggle-following)
 (flow/reg-event ::set-following set-following)
