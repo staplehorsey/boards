@@ -4,6 +4,7 @@
   and the board keyboard predicates. Original: the xV methods at main.js:490986
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
+            [app.keyboard.views.help]
             [clojure.string :as str]
             [board.wireframe.icon.state]
             [board.connector.state]
@@ -97,8 +98,7 @@
     (flow/dispatch :board.toolbar.mode.state/switch-mode mode {:shortcut "shift-c"})
     true))
 
-;; TODO(port): shortcuts whose handlers aren't ported yet: shift-/ (shortcut
-;; help), defmod-alt-m (comment),
+;; TODO(port): shortcuts whose handlers aren't ported yet: defmod-alt-m (comment),
 ;; defmod-p (print), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
 ;; shortcuts' defmod-shift-c (copy as image, BGg) and the iPad
@@ -328,7 +328,9 @@
 (defmethod keyboard/mode-shortcuts :kb-mode/board [_ _context]
   {:shortcuts
    (into
-   [{:shortcut "w" :title "Wireframe mode" :when :kb-pred/readwrite
+   [{:shortcut "shift-/" :title "Show keyboard shortcuts" :when :kb-pred/keyboard-shortcut-modal
+     :handler [:app.keyboard.views.help/toggle]}
+    {:shortcut "w" :title "Wireframe mode" :when :kb-pred/readwrite
      :handler [:board.toolbar.mode.state/switch-mode :wireframe {:shortcut "w"}]}
     {:shortcut "shift-c" :title "Card mode" :when :kb-pred/readwrite :handler card-mode}
     {:shortcut "q" :title "Diagram mode" :when :kb-pred/readwrite
