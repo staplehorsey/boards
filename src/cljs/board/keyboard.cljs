@@ -140,8 +140,6 @@
     (flow/dispatch :board.toolbar.mode.state/switch-mode mode {:shortcut "shift-c"})
     true))
 
-;; TODO(port): c with comment access (the comment tool, the comment lane's).
-
 (flow/reg-event ::capture-frame-children
                 ;; The selected frames take the objects that lie in them and drop
                 ;; those that don't. Original: the shift-ctrl-c handler's X9e.
