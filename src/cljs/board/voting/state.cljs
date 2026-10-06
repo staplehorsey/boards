@@ -34,6 +34,11 @@
 
 (flow/reg-event ::open-start-panel open-start-panel)
 (flow/reg-event ::close-start-panel close-start-panel)
+(flow/reg-sub ::in-progress?
+              ;; Whether a session is running on the board. Original: :board.voting.state/in-progress?.
+              (fn [session _file-id] (boolean (:running? session)))
+              (fn [file-id] [::session file-id]))
+
 (flow/reg-event ::set-votes-per-person (fn [db n] (assoc-in db [::root :votes-per-person] n)))
 
 ;; ---------------------------------------------------------------------------
