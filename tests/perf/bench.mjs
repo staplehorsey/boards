@@ -118,6 +118,46 @@ const board = () => openBoard(env, {notes, columns: grid, zoom: grid * 260 > 520
   await page.context().close();
 }
 
+// A hub note with connectors to many others: dragging the hub re-routes them all.
+{
+  const links = 30;
+  const {page, screen} = await openBoard(env, {notes: 60, columns: 10, zoom: 0.25});
+  const note = i => ({x: 100 + (i % 10) * 260, y: 100 + Math.floor(i / 10) * 260});
+  await page.locator('[aria-description="Connector"]').first().click();
+  for (let i = 1; i <= links; i++) {
+    const a = note(0), b = note(i);
+    const from = await screen(a.x + 240, a.y + 120), to = await screen(b.x + 20, b.y + 120);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, {steps: 3});
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Escape');
+    await page.locator('[aria-description="Connector"]').first().click();
+  }
+  await page.keyboard.press('Escape');
+  const made = await page.evaluate(() => {
+    const c = $CLJS.cljs.core, kw = n => c.keyword(n), db = c.deref($CLJS.uni.flow.app_db);
+    const board = c.get(db, c.keyword('items.state.select', 'selected-item-id'));
+    return c.count(c.filter(o => c._EQ_(c.get_in(o, c.vector(kw('data'), kw('object-type'))), kw('connector')), c.vals(c.get_in(db, c.vector(kw('items'), board, kw('woc'), kw('items'))))));
+  });
+  results['connectors made for the hub test'] = made;
+  const hub = await screen(note(0).x + 120, note(0).y + 120);
+  await page.mouse.click(1300, 900);
+  await page.mouse.move(hub.x, hub.y);
+  await page.waitForTimeout(300);
+  await page.mouse.move(hub.x + 1, hub.y + 1);
+  await page.waitForTimeout(300);
+  await page.mouse.down();
+  const times = [];
+  await withProfile(page, 'dragging a hub with connectors', async () => {
+    for (let i = 1; i <= 20; i++) times.push(await timed(page, () => page.mouse.move(hub.x + i * 4, hub.y + i * 6)));
+  });
+  await page.mouse.up();
+  results[`drag a note with ${made} connectors, ms per move`] = median(times);
+  await page.context().close();
+}
+
 console.log(JSON.stringify(results, null, 2));
 await env.close();
 process.exit(0);
