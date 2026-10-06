@@ -142,7 +142,12 @@
 ;; ---------------------------------------------------------------------------
 ;; Teams
 
-(defn- team-detail [{:keys [team-id name members]}]
+(defn- private-checkbox [{:keys [checked? on-change label]}]
+  [:label {:style {:display :flex :align-items :center :gap "6px" :font-size "13px" :cursor :pointer}}
+   [:input {:type :checkbox :data-wc "team-private" :checked (boolean checked?) :on-change #(on-change (.. % -target -checked))}]
+   label])
+
+(defn- team-detail [{:keys [team-id name members] private? :private? admin? :admin?}]
   (r/with-let [adding (r/atom "")]
     (let [workspace-members (get-value :members)
           in-team (set (map :user-id members))
@@ -151,14 +156,20 @@
              :aria-label (str "Team " name)}
        [:div {:style {:display :flex :align-items :center :margin-bottom "8px"}}
         [:div {:style {:flex 1 :font-weight 600}} name]
-        [button {:on-click #(settings/delete-team! team-id) :tint :red} "Delete team"]]
+        (if admin?
+          [:<>
+           [private-checkbox {:checked? private? :label "Private: only its members see its boards"
+                              :on-change #(settings/update-team! team-id {:private? %})}]
+           [button {:on-click #(settings/delete-team! team-id) :tint :red} "Delete team"]]
+          [:span {:style {:color fg-subtle :font-size "13px"}} (if private? "Private team" "Open team")])]
        (for [{:keys [user-id role] :as m} members]
          ^{:key (str user-id)}
          [row [person m]
           [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}} role]
-          [button {:on-click #(settings/remove-team-member! team-id user-id) :aria-label (str "Remove " (:email m) " from team")}
-           "Remove"]])
-       (when (seq candidates)
+          (when admin?
+            [button {:on-click #(settings/remove-team-member! team-id user-id) :aria-label (str "Remove " (:email m) " from team")}
+             "Remove"])])
+       (when (and admin? (seq candidates))
          [:div {:style {:display :flex :gap "8px" :margin-top "10px"}}
           [:select {:value @adding :aria-label "Add to team" :style (assoc input-style :flex 1)
                     :on-change #(reset! adding (.. % -target -value))}
@@ -171,8 +182,9 @@
 
 (defn- teams-tab []
   (r/with-let [_ (do (settings/load-teams!) (settings/load-members!))
-               name (r/atom "")]
-    (let [submit #(do (settings/create-team! @name) (reset! name ""))
+               name (r/atom "")
+               private? (r/atom false)]
+    (let [submit #(do (settings/create-team! @name @private?) (reset! name "") (reset! private? false))
           open (get-value :team)]
       [:div
        [heading "Teams"]
@@ -181,10 +193,12 @@
         [text-input {:value @name :on-change #(reset! name %) :on-enter submit :placeholder "Team name"
                      :aria-label "Team name" :style (assoc input-style :flex 1)}]
         [primary {:on-click submit :disabled? (str/blank? @name)} "Create team"]]
-       (for [{:keys [team-id name member-count]} (get-value :teams)]
+       [:div {:style {:margin-bottom "12px"}}
+        [private-checkbox {:checked? @private? :label "Private team" :on-change #(reset! private? %)}]]
+       (for [{:keys [team-id name member-count] private? :private?} (get-value :teams)]
          ^{:key (str team-id)}
          [row
-          [:div {:style {:flex 1 :font-weight 500}} name]
+          [:div {:style {:flex 1 :font-weight 500}} name (when private? [:span {:style {:color fg-subtle :font-size "12px" :margin-left "8px"}} "Private"])]
           [:span {:style {:color fg-subtle :font-size "13px"}} (str member-count (if (= 1 member-count) " member" " members"))]
           [button {:on-click #(settings/load-team! team-id) :selected? (= team-id (:team-id open))} "Manage"]])
        (when open [team-detail open])])))

@@ -33,7 +33,9 @@
             [red.dom :as dom]
             [red.platform :as platform]
             [team.state.workspace-teams]
+            [team.views.icon]
             [theme.editor.state]
+            [workspace.settings.state]
             [workspace.views.viewer-upgrade :as viewer-upgrade]
             [red.react :as react]
             [red.router :as router]
@@ -202,6 +204,54 @@
      (when expanded?
        [section-children section-id props])]))
 
+(defn- team-section
+  "A team's section: its icon and name, with the section's items under it.
+  Original: KXe (GXe for the header with the team's icon, BXe for the rows)."
+  [{:keys [team scrollbar-visible?] :as props}]
+  (let [section-id (:section-id team)
+        item (flow/<sub :items.state/item section-id)
+        editor? (and (flow/<sub :workspace.state.get/editor?) (flow/<sub :items.state.access/can-write-content? section-id))
+        route (flow/<sub :items.url/best-route section-id)
+        expanded? (flow/<sub :workspace.state.section/section-expanded? section-id)]
+    (when item
+      [:div {:class (css :display :flex :flex-direction :column :gap "2px") :data-wc "team-section"}
+       [items/dnd-item {:context :navbar :could-accept-drop? editor? :draggable? false :item item
+                        :class (css :padding-block 0) :track-hover? true}
+        [items/section-header {:section-id section-id :scrollbar-visible? scrollbar-visible? :editor? editor?
+                               :on-context-menu #(app.context-menu.views/show! % [:navbar :section] {:item-id section-id})
+                               :route route
+                               :title (:name team)
+                               :icon [team.views.icon/glyph {:team team}]
+                               :action [items/create-child-button
+                                        {:data-wc "create-new-child"
+                                         :tooltip (str "Create new in " (:name team) " …")
+                                         :scrollbar-visible? scrollbar-visible?
+                                         :on-click #(flow/dispatch :items.new.state/show-new-item-modal {:context :navbar-section-title :location item})}]
+                               :top-level? true :expandable? true
+                               :tooltip (if (:private? team) "Private team: only its members see these items" "Open team")}]]
+       (when expanded?
+         [items/child-rows section-id {:policy {:owner {:user-id (flow/<sub :account.state.user/user-id)}}
+                                       :scrollbar-visible? (:scrollbar-visible? props)}])])))
+
+(defn- teams-section
+  "The teams the user can open, each with its section; shown once there are
+  some (a workspace without teams has none). \"Create team…\" opens the
+  workspace settings' teams. Original: tYe (the Teams header and its create
+  button) with KXe per team."
+  [props]
+  (let [teams (flow/<sub :team.state.workspace-teams/tree-teams)]
+    (when (seq teams)
+      [:div {:class (css :display :flex :flex-direction :column :gap "2px") :data-wc "teams-section"}
+       [items/section-header {:section-key :team-sections :top-level? true :expandable? true :title "Teams"
+                              :editor? true :tooltip "Teams in this workspace"
+                              :action [items/create-child-button
+                                       {:data-wc "create-team" :tooltip "Create team…"
+                                        :scrollbar-visible? (:scrollbar-visible? props)
+                                        :on-click #(flow/dispatch :workspace.settings.state/open-settings :teams)}]}]
+       (when (flow/<sub :workspace.state.section/section-expanded? :team-sections)
+         (for [team teams]
+           ^{:key (str (:team-id team))} [team-section (assoc props :team team)]))])))
+
 (defn- favorites-section
   "The user's favorites: a header and a row per item, shown once there are
   some. Original: PUe (the favorites pinlist's header and the rows NUe)."
@@ -266,6 +316,7 @@
    ;; PUe (the favorites pinlist) needs :logged-in? (Ev): a server's users have it.
    (when-not (:guest workspace) [favorites-section])
    (when-not (:guest workspace) [section {:workspace workspace}])
+   (when-not (:guest workspace) [teams-section {}])
    ;; A guest's tree is what is shared with them: the shared board or folder.
    (when (:guest workspace)
      [:div {:class (css :display :flex :flex-direction :column :gap "2px" :flex 1)}
@@ -297,8 +348,7 @@
   (r/with-let [at-top? (r/atom true)
                at-bottom? (r/atom true)]
     (let [section-id (:private-section-id workspace)
-          ;; The tree's team sections don't exist here (teams are groups to share with, without sections);
-          ;; reading the teams loads them, as in the original.
+          ;; Reading the teams loads them (the tree shows a section for each), as in the original.
           _teams (flow/<sub :team.state.workspace-teams/active-workspace-teams)
           track! (fn [^js el]
                    (swap! scroll-positions assoc section-id (.-scrollTop el))

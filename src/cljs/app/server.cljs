@@ -141,7 +141,8 @@
     (storage-set! workspace-key (str workspace-id))
     (-> (realtime/load-items workspace-id access)
         (.then (fn [items]
-                 (let [section (some #(when (= :section (:item-type %)) %) items)
+                 (let [;; My boards: the workspace's own section, not a team's (those carry their :team-id).
+                       section (some #(when (and (= :section (:item-type %)) (not (get-in % [:data :team-id]))) %) items)
                        trash (some #(when (= :trash (:item-type %)) %) items)
                        user (update user :workspaces
                                     (fn [wss] (mapv #(cond-> %

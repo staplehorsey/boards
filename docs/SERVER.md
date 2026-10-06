@@ -106,6 +106,29 @@ per-item version). The server stores items the same way:
   events and account events (see "Live sync" below). Items travel in the wire
   format (`data` as transit text).
 
+### Teams and their sections
+
+A team has a **section** in the item tree (an item of type `section` under the
+workspace item, its data `{"name", "team-id"}`, made by `team.create` and, for
+teams that existed before, by migration 0016), an `icon`, a `color` and a
+`private` flag. The client shows a section per team in the sidebar's Teams, with
+the team's icon, and the page of a team section has its name, the favorites
+star, the open or private badge, the members and, for an open team the caller
+isn't in, Join team. Renaming a team renames its section; deleting it deletes
+the section and everything in it.
+
+A **private** team's section, and everything inside it, belongs to its members
+(`teams::hidden_items`): the others (workspace admins too, until they add
+themselves) don't get it from `items.sync` or the live socket (items, presence
+and voting), can't read it with `items.get`, `items.list` or `items.list-log`,
+and can't write into it (`teams::check_writes`, for `items.sync` and the socket
+alike). A share still reaches people outside. `team.get-workspace-teams` lists a
+private team only to its members and the workspace's admins. Joining or leaving a
+private team (or making a team private or open) sends the people it concerns the
+account event `team-access`, and the page reads the workspace again. Not covered:
+the MCP and agent tools, search and `workspace.export` read the workspace as the
+caller's role does, not by team.
+
 ### Permissions
 
 The workspace role (`viewer`, `commenter`, `member`, `admin`, `owner`) sets
@@ -431,7 +454,10 @@ agents send `Authorization: Bearer <token>`.
 | `workspace.checkout` | `workspace-id, plan` (`solo`/`teams`) | `{url}` (Stripe Checkout) |
 | `workspace.create-domain` / `verify-domain` / `delete-domain` / `get-domain-info` | `workspace-id, domain, kind?` / `domain` | TXT record to add / `{verified}` |
 | `workspace.list-domain-joinable` / `join-by-domain` | — / `workspace-id` | |
-| `team.create` / `get-workspace-teams` / `get-team` / `update` / `delete` | | |
+| `team.create` | `workspace-id, name, icon?, color?, private?` (a private team needs the Teams plan) | `{team-id, section-id}` |
+| `team.get-workspace-teams` / `get-team` | `workspace-id` / `team-id` | `[{team-id, name, member-count, icon, color, private?, section-id, member?, admin?}]` (a team also has `members`) |
+| `team.update` / `delete` | `team-id, name?, icon?, color?, private?` / `team-id` | `{}` (team admins and workspace admins) |
+| `team.join` | `team-id` | `{}` (an open team) |
 | `team.add-members` / `update-member` / `remove-member` | `team-id, user-ids` / `team-id, user-id, role` | |
 | `items.sync` | `workspace-id, since?, items?, connection?` | `{stag, items: [item]}` |
 | `items.share` | `item-id` and `email` / `team-id` / neither (a link), `role` (`viewer`/`commenter`/`editor`) | `{share-id, url?}` |
@@ -487,7 +513,8 @@ Besides items, the socket carries `{"type":"account","event","workspace-id"?}`:
 `user` (your profile or settings changed), `workspaces` (you joined, left or
 changed role in a workspace, or one was renamed or changed plan), `members`
 (a workspace's members or roles changed) and `workspace` (its name, plan or
-status changed). The client reads `account.get-user` again (and the members).
+status changed), `teams` (a team was made, changed or deleted: the sidebar reads
+them again) and `team-access` (see "Teams and their sections"). The client reads `account.get-user` again (and the members).
 A socket whose user was removed from its workspace is closed after the event.
 
 ### Plans and limits
@@ -721,6 +748,8 @@ node tests/server/mcp.mjs            # an agent builds a board with every object
 node tests/server/notifications.mjs  # mentions, replies, assignments, the inbox actions, commenters, recipients and mention search
 node tests/server/comments.mjs       # the comment tool, clusters, the inbox, comment links, the comments panel, discussions
 node tests/server/mcp-shapes.mjs     # MCP writes the same data as the app, object type by object type
+node tests/server/team-sections.mjs   # team sections, icons, private teams hidden from non-members (items, socket, reads)
+node tests/server/team-sections-ui.mjs # the sidebar's Teams, the team page, the icon picker, Join team
 node tests/server/workspace.mjs      # invites, members, teams, domains, workspaces, logout (BILLING=off)
 node tests/server/billing.mjs        # with billing on and Stripe sandbox prices
 node tests/server/zitadel-login.mjs  # the real login through Zitadel

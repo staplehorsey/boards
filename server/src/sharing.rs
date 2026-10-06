@@ -55,7 +55,11 @@ pub async fn require_item(st: &AppState, item: &Item, user: &CurrentUser, min: R
     if user.token_workspace.is_some_and(|w| w != item.workspace_id) {
         return Err(ApiError::Forbidden("token is for another workspace".into()));
     }
-    let by_role = ws::role(&st.db, item.workspace_id, user.user_id).await?;
+    let mut by_role = ws::role(&st.db, item.workspace_id, user.user_id).await?;
+    // What's in a private team the user isn't in is theirs only by a share.
+    if by_role.is_some() && crate::teams::hidden_items(&st.db, item.workspace_id, user.user_id).await?.contains(&item.item_id) {
+        by_role = None;
+    }
     let by_share = shared_role(&st.db, item.item_id, user.user_id).await?;
     match by_role.max(by_share) {
         Some(r) if r >= min => Ok(r),

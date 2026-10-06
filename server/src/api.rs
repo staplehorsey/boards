@@ -341,11 +341,17 @@ pub async fn call(
             } else {
                 let role = ws::require(db, w, &user, Role::Commenter).await?;
                 items::check_writer(db, role, me, &writes).await?;
+                teams::check_writes(db, w, me, &writes).await?;
                 billing::check_writable(&st, w).await?;
                 billing::check_object_limit(&st, w, &writes).await?;
                 items::write(db, &st.hub, w, me, writes, origin).await?;
             }
-            let (changed, stag) = items::since(db, w, since).await?;
+            let (mut changed, stag) = items::since(db, w, since).await?;
+            // What's in a private team the user isn't in stays out of their copy.
+            let hidden = teams::hidden_items(db, w, me).await?;
+            if !hidden.is_empty() {
+                changed.retain(|i| !hidden.contains(&i.item_id));
+            }
             json!({ "stag": stag, "items": changed })
         }
         "items.list-log" => {

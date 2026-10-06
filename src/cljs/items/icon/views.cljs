@@ -16,24 +16,24 @@
 
 (def ^:private instance-id :icon-picker/item-icon)
 
-(defn- color-dot [{:keys [item-id color selected?]}]
+(defn- color-dot [{:keys [item-id color selected? on-color]}]
   [tooltip {:tooltip (theme/color-name theme/default-theme color) :alignment :top :distance 16}
    [:button {:type :button :role :radio :aria-checked (boolean selected?) :data-wc "icon-color"
              :aria-label (theme/color-name theme/default-theme color)
-             :on-click #(flow/dispatch :items.state.ops/update-item item-id state/set-color color)
+             :on-click #(if on-color (on-color color) (flow/dispatch :items.state.ops/update-item item-id state/set-color color))
              :style {:display :flex :align-items :center :justify-content :center :width "29px" :height "29px"
                      :border-style :none :background-color "#0000" :cursor :pointer}}
     [:span {:style {:display :block :width "18px" :height "18px" :border-radius "50%"
                     :background-color (theme/csscol theme/default-theme color)
                     :box-shadow (when selected? "0 0 0 2px var(--us-bg-menu-elevated-78ed26b8, #29353f), 0 0 0 4px #fff")}}]]])
 
-(defn- colors-row [item-id]
-  (let [selected (<sub ::state/item-color item-id)]
+(defn- colors-row [item-id {:keys [color on-color]}]
+  (let [selected (or color (<sub ::state/item-color item-id))]
     [:div {:role :radiogroup :aria-label "Choose a color"
            :style {:display :flex :align-items :center :justify-content :space-between :padding "8px 12px"
                    :box-sizing :border-box :height "46px"}}
      (for [c state/colors]
-       ^{:key c} [color-dot {:item-id item-id :color c :selected? (= c selected)}])]))
+       ^{:key c} [color-dot {:item-id item-id :color c :selected? (= c selected) :on-color on-color}])]))
 
 (defn- appearance
   "The picker's look for an icon in `color`. Original: aWd (over the defaults PVd)."
@@ -53,9 +53,11 @@
      :focused-icon-color "currentColor"}))
 
 (defn popup
-  "The popup of item `item-id`, under its icon."
-  [{:keys [item-id on-close]}]
-  (let [color (<sub ::state/item-color item-id)]
+  "The popup of item `item-id`, under its icon. Something else than the item
+  keeps the choice (a team's icon is the team's) when `:color` (the current
+  color) and `:on-icon` and `:on-color` (called with the choice) are given."
+  [{:keys [item-id on-close on-icon on-color] :as props}]
+  (let [color (or (:color props) (<sub ::state/item-color item-id))]
     [elevated {}
      [:div {:data-wc "select-icon-popup" :on-mouse-down #(.stopPropagation %)
             :style {:position :absolute :left 0 :top "34px" :z-index 20 :width "366px" :height "354px" :overflow :hidden
@@ -67,9 +69,11 @@
        [icon-views/picker {:instance-id instance-id
                            :appearance (appearance color)
                            :on-select (fn [icon-name & _]
-                                        (flow/dispatch :items.state.ops/update-item item-id state/set-icon-name icon-name))
+                                        (if on-icon
+                                          (on-icon icon-name)
+                                          (flow/dispatch :items.state.ops/update-item item-id state/set-icon-name icon-name)))
                            :on-cancel on-close
-                           :footer [colors-row item-id]}]]]]))
+                           :footer [colors-row item-id props]}]]]]))
 
 (defn reset-picker! []
   (flow/dispatch-sync ::icon-state/reset-tool instance-id))

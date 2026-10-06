@@ -1,16 +1,136 @@
 //! Teams: groups of members inside a workspace, which items can be shared
 //! with. Actions by the original's names (`team.*`).
+//!
+//! A team has a section in the workspace's item tree (its boards live there),
+//! an icon and a color. A private team's section, and everything inside it,
+//! is seen and written only by the team's members: `hidden_items` is what the
+//! sync, the live socket and the item reads leave out for everyone else.
+
+use std::collections::HashSet;
 
 use serde_json::{json, Value};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
+use crate::hub::Event;
+use crate::items::{self, ItemWrite};
 use crate::state::AppState;
 use crate::workspaces::{self as ws, Role};
 
 fn get<T: serde::de::DeserializeOwned>(p: &Value, key: &str) -> ApiResult<T> {
     serde_json::from_value(p.get(key).cloned().unwrap_or(Value::Null)).map_err(|e| ApiError::BadRequest(format!("{key}: {e}")))
+}
+
+/// The ids of the items `user` may not see in `workspace`: the sections of the
+/// private teams they aren't in, and everything inside them. Empty (and cheap)
+/// when the workspace has no private teams.
+pub async fn hidden_items(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult<HashSet<Uuid>> {
+    let roots: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT t.section_id FROM teams t
+         WHERE t.workspace_id = $1 AND t.private AND t.section_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = t.team_id AND tm.user_id = $2)",
+    )
+    .bind(workspace)
+    .bind(user)
+    .fetch_all(db)
+    .await?;
+    if roots.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "WITH RECURSIVE down(item_id, depth) AS (
+             SELECT item_id, 0 FROM items WHERE item_id = ANY($1)
+             UNION
+             SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)
+         SELECT item_id FROM down",
+    )
+    .bind(&roots)
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().chain(roots).collect())
+}
+
+/// Fails when `writes` touch an item `user` may not see, or put one into a
+/// private team's section they aren't in.
+pub async fn check_writes(db: &PgPool, workspace: Uuid, user: Uuid, writes: &[ItemWrite]) -> ApiResult<()> {
+    let hidden = hidden_items(db, workspace, user).await?;
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    if writes.iter().any(|w| hidden.contains(&w.item_id) || w.parent_id.is_some_and(|p| hidden.contains(&p))) {
+        return Err(ApiError::Forbidden("this belongs to a private team".into()));
+    }
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct TeamRow {
+    team_id: Uuid,
+    workspace_id: Uuid,
+    name: String,
+    icon: Option<String>,
+    color: Option<String>,
+    private: bool,
+    section_id: Option<Uuid>,
+}
+
+const TEAM_COLUMNS: &str = "team_id, workspace_id, name, icon, color, private, section_id";
+
+/// `role` is the caller's role in the team, `admin` whether they manage it (a team admin, or a workspace admin).
+fn team_json(row: &TeamRow, members: i64, role: Option<&str>, admin: bool) -> Value {
+    json!({ "team-id": row.team_id, "name": row.name, "member-count": members, "icon": row.icon, "color": row.color,
+            "private?": row.private, "section-id": row.section_id, "member?": role.is_some(), "admin?": admin || role == Some("admin") })
+}
+
+async fn team_row(db: &PgPool, team: Uuid) -> ApiResult<TeamRow> {
+    sqlx::query_as(&format!("SELECT {TEAM_COLUMNS} FROM teams WHERE team_id = $1"))
+        .bind(team)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("team".into()))
+}
+
+async fn team_role(db: &PgPool, team: Uuid, user: Uuid) -> ApiResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2")
+        .bind(team)
+        .bind(user)
+        .fetch_optional(db)
+        .await?)
+}
+
+/// A team's section item: named after the team, in the workspace's tree.
+fn section_write(section: Uuid, workspace: Uuid, team: Uuid, name: &str, deleted: bool) -> ItemWrite {
+    ItemWrite {
+        item_id: section,
+        parent_id: Some(workspace),
+        item_type: "section".into(),
+        data: json!({ "name": name, "team-id": team }).to_string(),
+        title: name.to_string(),
+        deleted,
+    }
+}
+
+/// Tells the workspace its teams changed and the `users` whose access to a
+/// private team's section did, who read it all again.
+fn announce(st: &AppState, w: Uuid, users: &[Uuid]) {
+    st.hub.publish(w, Event::Account { event: "teams".into(), workspace_id: Some(w) });
+    for u in users {
+        st.hub.publish(*u, Event::Account { event: "team-access".into(), workspace_id: Some(w) });
+    }
+}
+
+async fn team_users(db: &PgPool, team: Uuid) -> Vec<Uuid> {
+    sqlx::query_scalar("SELECT user_id FROM team_members WHERE team_id = $1").bind(team).fetch_all(db).await.unwrap_or_default()
+}
+
+async fn require_private_plan(st: &AppState, w: Uuid) -> ApiResult<()> {
+    let plan: String = sqlx::query_scalar("SELECT plan FROM workspaces WHERE workspace_id = $1").bind(w).fetch_one(&st.db).await?;
+    if crate::billing::plan_features(st.config.billing, &plan)["private-teams"] == json!(false) {
+        return Err(ApiError::Forbidden("private teams need the Teams plan".into()));
+    }
+    Ok(())
 }
 
 async fn team_workspace(st: &AppState, team: Uuid) -> ApiResult<Uuid> {
@@ -47,12 +167,23 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let w: Uuid = get(p, "workspace-id")?;
             ws::require(db, w, user, Role::Member).await?;
             let name: String = get(p, "name")?;
+            let private = p.get("private?").and_then(Value::as_bool).unwrap_or(false);
+            if private {
+                require_private_plan(st, w).await?;
+            }
+            let icon = p.get("icon").and_then(Value::as_str).map(str::to_string);
+            let color = p.get("color").and_then(Value::as_str).map(str::to_string);
             let team = Uuid::new_v4();
+            let section = Uuid::new_v4();
             let mut tx = db.begin().await?;
-            sqlx::query("INSERT INTO teams (team_id, workspace_id, name) VALUES ($1, $2, $3)")
+            sqlx::query("INSERT INTO teams (team_id, workspace_id, name, icon, color, private, section_id) VALUES ($1, $2, $3, $4, $5, $6, $7)")
                 .bind(team)
                 .bind(w)
                 .bind(name.trim())
+                .bind(icon)
+                .bind(color)
+                .bind(private)
+                .bind(section)
                 .execute(&mut *tx)
                 .await?;
             sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin')")
@@ -61,45 +192,103 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
-            json!({ "team-id": team })
+            if let Err(e) = items::write(db, &st.hub, w, user.user_id, vec![section_write(section, w, team, name.trim(), false)], None).await {
+                sqlx::query("DELETE FROM teams WHERE team_id = $1").bind(team).execute(db).await?;
+                return Err(e);
+            }
+            announce(st, w, &[]);
+            json!({ "team-id": team, "section-id": section })
         }
         "team.get-workspace-teams" => {
             let w: Uuid = get(p, "workspace-id")?;
             ws::require(db, w, user, Role::Viewer).await?;
-            let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
-                "SELECT t.team_id, t.name, count(tm.user_id) FROM teams t LEFT JOIN team_members tm USING (team_id)
-                 WHERE t.workspace_id = $1 GROUP BY t.team_id ORDER BY t.created",
-            )
-            .bind(w)
-            .fetch_all(db)
-            .await?;
-            json!(rows.into_iter().map(|(id, name, n)| json!({"team-id": id, "name": name, "member-count": n})).collect::<Vec<_>>())
+            let admin = ws::require(db, w, user, Role::Admin).await.is_ok();
+            let rows: Vec<TeamRow> = sqlx::query_as(&format!("SELECT {TEAM_COLUMNS} FROM teams WHERE workspace_id = $1 ORDER BY created"))
+                .bind(w)
+                .fetch_all(db)
+                .await?;
+            let mut out = vec![];
+            for r in rows {
+                let n: i64 = sqlx::query_scalar("SELECT count(*) FROM team_members WHERE team_id = $1").bind(r.team_id).fetch_one(db).await?;
+                let role = team_role(db, r.team_id, user.user_id).await?;
+                // A private team shows only to its members and to the workspace's admins, who manage it.
+                if r.private && role.is_none() && !admin {
+                    continue;
+                }
+                out.push(team_json(&r, n, role.as_deref(), admin));
+            }
+            json!(out)
         }
         "team.get-team" | "team.get-members" => {
             let team: Uuid = get(p, "team-id")?;
-            let w = team_workspace(st, team).await?;
-            ws::require(db, w, user, Role::Viewer).await?;
-            let name: String = sqlx::query_scalar("SELECT name FROM teams WHERE team_id = $1").bind(team).fetch_one(db).await?;
+            let row = team_row(db, team).await?;
+            ws::require(db, row.workspace_id, user, Role::Viewer).await?;
             let members: Vec<(Uuid, String, String, String)> = sqlx::query_as(
                 "SELECT u.user_id, u.email, u.name, tm.role FROM team_members tm JOIN users u USING (user_id) WHERE tm.team_id = $1",
             )
             .bind(team)
             .fetch_all(db)
             .await?;
-            json!({ "team-id": team, "name": name,
-                    "members": members.into_iter().map(|(id, email, name, role)| json!({"user-id": id, "email": email, "name": name, "role": role})).collect::<Vec<_>>() })
+            let role = members.iter().find(|m| m.0 == user.user_id).map(|m| m.3.clone());
+            let admin = ws::require(db, row.workspace_id, user, Role::Admin).await.is_ok();
+            if row.private && role.is_none() && !admin {
+                return Err(ApiError::Forbidden("this team is private".into()));
+            }
+            let mut out = team_json(&row, members.len() as i64, role.as_deref(), admin);
+            out["members"] = json!(members
+                .into_iter()
+                .map(|(id, email, name, role)| json!({"user-id": id, "email": email, "name": name, "role": role}))
+                .collect::<Vec<_>>());
+            out
         }
         "team.update" => {
             let team: Uuid = get(p, "team-id")?;
             require_team_admin(st, team, user).await?;
-            let name: String = get(p, "name")?;
-            sqlx::query("UPDATE teams SET name = $2 WHERE team_id = $1").bind(team).bind(name.trim()).execute(db).await?;
+            let row = team_row(db, team).await?;
+            let name = p.get("name").and_then(Value::as_str).map(|n| n.trim().to_string()).unwrap_or_else(|| row.name.clone());
+            let icon = if p.get("icon").is_some() { p["icon"].as_str().map(str::to_string) } else { row.icon.clone() };
+            let color = if p.get("color").is_some() { p["color"].as_str().map(str::to_string) } else { row.color.clone() };
+            let private = p.get("private?").and_then(Value::as_bool).unwrap_or(row.private);
+            if private && !row.private {
+                require_private_plan(st, row.workspace_id).await?;
+            }
+            sqlx::query("UPDATE teams SET name = $2, icon = $3, color = $4, private = $5 WHERE team_id = $1")
+                .bind(team)
+                .bind(&name)
+                .bind(icon)
+                .bind(color)
+                .bind(private)
+                .execute(db)
+                .await?;
+            // The section is named after the team.
+            if let (Some(section), true) = (row.section_id, name != row.name) {
+                items::write(db, &st.hub, row.workspace_id, user.user_id, vec![section_write(section, row.workspace_id, team, &name, false)], None)
+                    .await?;
+            }
+            // Making a team private (or open) changes who sees its section.
+            let users = if private != row.private { team_users(db, team).await } else { vec![] };
+            announce(st, row.workspace_id, &users);
             json!({})
         }
         "team.delete" => {
             let team: Uuid = get(p, "team-id")?;
             require_team_admin(st, team, user).await?;
+            let row = team_row(db, team).await?;
+            let users = team_users(db, team).await;
+            // The section and everything in it are deleted with the team (not left
+            // behind, visible, once the team no longer hides them).
+            if let Some(section) = row.section_id {
+                let mut writes: Vec<ItemWrite> = crate::sharing::subtree(db, section)
+                    .await?
+                    .into_iter()
+                    .filter(|i| i.item_id != section && i.deleted.is_none())
+                    .map(|i| ItemWrite { item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data: i.data, title: i.title, deleted: true })
+                    .collect();
+                writes.push(section_write(section, row.workspace_id, team, &row.name, true));
+                items::write(db, &st.hub, row.workspace_id, user.user_id, writes, None).await?;
+            }
             sqlx::query("DELETE FROM teams WHERE team_id = $1").bind(team).execute(db).await?;
+            announce(st, row.workspace_id, &if row.private { users } else { vec![] });
             json!({})
         }
         "team.add-members" => {
@@ -107,9 +296,9 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             require_team_admin(st, team, user).await?;
             let w = team_workspace(st, team).await?;
             let users: Vec<Uuid> = get(p, "user-ids")?;
-            for u in users {
+            for u in &users {
                 // Only workspace members can join a team.
-                if ws::role(db, w, u).await?.is_none() {
+                if ws::role(db, w, *u).await?.is_none() {
                     return Err(ApiError::BadRequest(format!("{u} isn't a member of the workspace")));
                 }
                 sqlx::query("INSERT INTO team_members (team_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
@@ -118,6 +307,24 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                     .execute(db)
                     .await?;
             }
+            let private = team_row(db, team).await?.private;
+            announce(st, w, &if private { users } else { vec![] });
+            json!({})
+        }
+        "team.join" => {
+            // Anyone in the workspace may join an open team; a private one takes its admins' word.
+            let team: Uuid = get(p, "team-id")?;
+            let row = team_row(db, team).await?;
+            ws::require(db, row.workspace_id, user, Role::Member).await?;
+            if row.private {
+                return Err(ApiError::Forbidden("a private team takes members by invitation".into()));
+            }
+            sqlx::query("INSERT INTO team_members (team_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                .bind(team)
+                .bind(user.user_id)
+                .execute(db)
+                .await?;
+            announce(st, row.workspace_id, &[]);
             json!({})
         }
         "team.update-member" => {
@@ -143,6 +350,8 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 require_team_admin(st, team, user).await?;
             }
             sqlx::query("DELETE FROM team_members WHERE team_id = $1 AND user_id = $2").bind(team).bind(target).execute(db).await?;
+            let row = team_row(db, team).await?;
+            announce(st, row.workspace_id, &if row.private { vec![target] } else { vec![] });
             json!({})
         }
         other => return Err(ApiError::UnknownAction(other.to_string())),
