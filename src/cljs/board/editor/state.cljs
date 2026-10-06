@@ -144,8 +144,11 @@
   shows its text), the markdown shortcuts are those of editor.core.views.input,
   the syntax highlighting is board.text.syntax with the language menu of the
   bar, and the link menu is the insert-link state.
-  TODO(port): the search menu plugin (mentions and refs to items, with its
-  people chips and previews) and the display-as menu of a ref."
+  The search menu plugin (mentions of people, teams, files and items, as
+  chips) is editor.ref.plugins.search-menu.
+  TODO(port): a ref to an item shown as a card or a preview and the display-as
+  menu that switches it: they need the doc's nest blocks (items of the doc
+  that sit in it), which come with the doc's storage as items."
   [object-type]
   (filterv some?
            [slash/plugin
