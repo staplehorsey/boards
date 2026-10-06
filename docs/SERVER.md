@@ -81,12 +81,12 @@ per-item version). The server stores items the same way:
   `password_resets`.
 - `shares` (a board or folder shared with a user, a team or a link, as viewer
   or editor; a link may have a password) and `share_visits` (who opened a link share).
-- `emojis`, `favorites`, `role_requests` and `access_requests` (migration `0013`).
+- `emojis`, `favorites`, `role_requests` and `access_requests` (migration `0014`).
 - `assets` (uploads: parts, size, state) and the files themselves under
   `STORAGE_DIR`.
 - `item_log` (every logged change to a board's objects and the board, for
   history mode; see "History retention") and `voting_sessions` and `votes`.
-- Migrations `0001` to `0013` run when the server starts (`sqlx::migrate!`).
+- Migrations `0001` to `0014` run when the server starts (`sqlx::migrate!`).
 
 ### Sync (`items.sync`, `/api/events.sub`)
 
