@@ -8,6 +8,7 @@
             [board.plan.stack.panel-state :as state]
             [board.plan.stack.state]
             [board.plan.task.object :as task]
+            [board.plan.task.state]
             [common.icon :as icon]
             [file.model :as file]
             [items.state]
