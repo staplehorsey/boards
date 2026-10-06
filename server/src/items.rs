@@ -107,6 +107,32 @@ pub async fn write(
         .bind(it.deleted)
         .fetch_one(&mut *tx)
         .await?;
+        // The board's log (history mode): objects and boards.
+        let board = match row.item_type.as_str() {
+            "object" => row.parent_id,
+            "file" => Some(row.item_id),
+            _ => None,
+        };
+        if let Some(board) = board {
+            sqlx::query(
+                "INSERT INTO item_log (workspace_id, ktag, board_id, item_id, parent_id, item_type, data, title, created, updated, deleted, user_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+            )
+            .bind(workspace)
+            .bind(row.stag)
+            .bind(board)
+            .bind(row.item_id)
+            .bind(row.parent_id)
+            .bind(&row.item_type)
+            .bind(&row.data)
+            .bind(&row.title)
+            .bind(row.created)
+            .bind(row.updated)
+            .bind(row.deleted)
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
+        }
         out.push(row);
     }
     tx.commit().await?;
@@ -152,4 +178,69 @@ pub async fn children(db: &PgPool, parent: Uuid) -> ApiResult<Vec<Item>> {
     .bind(parent)
     .fetch_all(db)
     .await?)
+}
+
+/// A page of the changes to board `board`: before `before` newest first, or
+/// with `forward` after `after` oldest first. Each is `{ktag, time, user-id,
+/// type, item-id, item, before}`: `time` in milliseconds, `item` the item as
+/// that change saved it (its `stag` is the change's `ktag`), `before` the item
+/// as the previous change to it left it (null when this change created it),
+/// and `type` "created", "updated" or "deleted".
+pub async fn list_log(
+    db: &PgPool,
+    board: Uuid,
+    before: Option<i64>,
+    after: Option<i64>,
+    forward: bool,
+    limit: i64,
+) -> ApiResult<Vec<serde_json::Value>> {
+    type Version = (i64, Option<Uuid>, Uuid, Option<Uuid>, String, String, String, DateTime<Utc>, DateTime<Utc>, Option<DateTime<Utc>>, Uuid);
+    let rows: Vec<Version> = sqlx::query_as(if forward {
+        "SELECT ktag, user_id, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id
+         FROM item_log WHERE board_id = $1 AND ($2::bigint IS NULL OR ktag > $2)
+         ORDER BY ktag ASC LIMIT $3"
+    } else {
+        "SELECT ktag, user_id, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id
+         FROM item_log WHERE board_id = $1 AND ($2::bigint IS NULL OR ktag < $2)
+         ORDER BY ktag DESC LIMIT $3"
+    })
+    .bind(board)
+    .bind(if forward { after } else { before })
+    .bind(limit)
+    .fetch_all(db)
+    .await?;
+    let item = |(ktag, _, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id): Version| Item {
+        item_id, workspace_id, parent_id, item_type, data, title, stag: ktag, created, updated, deleted,
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        // The version the previous change to the same item left.
+        let previous: Option<Version> = sqlx::query_as(
+            "SELECT ktag, user_id, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id
+             FROM item_log WHERE workspace_id = $1 AND item_id = $2 AND ktag < $3
+             ORDER BY ktag DESC LIMIT 1",
+        )
+        .bind(row.10)
+        .bind(row.2)
+        .bind(row.0)
+        .fetch_optional(db)
+        .await?;
+        let kind = if row.9.is_some() {
+            "deleted"
+        } else if previous.as_ref().is_none_or(|p| p.9.is_some()) {
+            "created"
+        } else {
+            "updated"
+        };
+        out.push(serde_json::json!({
+            "ktag": row.0,
+            "time": row.8.timestamp_millis(),
+            "user-id": row.1,
+            "type": kind,
+            "item-id": row.2,
+            "before": previous.map(item),
+            "item": item(row),
+        }));
+    }
+    Ok(out)
 }

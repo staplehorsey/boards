@@ -1,12 +1,21 @@
 (ns board.voting.state
   "Voting: the panel that starts a session. Original: board.voting.state and
   board.voting.views (E2h, the \"board-voting-views-start\" panel).
-  TODO(server): starting a session. In the reference the Start voting button
-  does nothing without the server (no request is made and the panel stays);
-  sessions (:voting-session), their participants and votes, the vote bubbles
-  on objects (l1g), the running session's controls and its results all need
-  the server."
-  (:require [board.tool.state :as tool]
+  Sessions are kept by our server (voting.start, voting.get, voting.vote,
+  voting.end; docs/SERVER.md, Voting): the original's Start voting button
+  makes no request without a server, so locally the button does nothing
+  and the panel stays. With a server it starts a session on the board;
+  everyone with edit access votes on objects (the bubbles of l1g, the bar's
+  Vote and Take back buttons for the selected object), sees only their own
+  votes until the session ends, and then the results.
+  TODO(port): the original's vote bubbles are drawn on hover of each object
+  (l1g); here every object with votes has its bubble, and voting is by the
+  bar's buttons on the selected object."
+  (:require [app.api :as api]
+            [app.snackbar.state]
+            [board.viewport.state]
+            [board.state.access]
+            [board.tool.state :as tool]
             [uni.flow :as flow]))
 
 (def counts "The choices of votes per person; nil is unlimited." [1 2 3 4 5 6 7 8 9 nil])
@@ -25,5 +34,67 @@
 (flow/reg-event ::close-start-panel close-start-panel)
 (flow/reg-event ::set-votes-per-person (fn [db n] (assoc-in db [::root :votes-per-person] n)))
 
-;; Start voting needs the server; see the namespace docstring.
-(flow/reg-event ::start-voting (fn [db] db))
+;; ---------------------------------------------------------------------------
+;; The board's session (the running one, else the last that ended)
+
+(flow/reg-sub ::session (fn [db file-id] (get-in db [::sessions file-id])))
+(flow/reg-sub ::dismissed? (fn [db file-id] (= (get-in db [::dismissed file-id]) (:session-id (get-in db [::sessions file-id])))))
+
+(defn- active-file-id [db] (:file-id (flow/sub db :board.viewport.state/backup-file-viewport-key)))
+
+(defn- call!
+  "Calls voting action `action` for the board; the answer is the session."
+  [file-id action params]
+  (-> (api/call! action (assoc params :board-id file-id))
+      (.then #(flow/dispatch ::session-loaded file-id %))
+      (.catch (fn [e]
+                (flow/dispatch :app.snackbar.state/show-error
+                               {:title (or (some-> e :body :message) "Voting failed")})
+                (flow/dispatch ::load-session file-id)))))
+
+(defn session-loaded [db file-id session]
+  (assoc-in db [::sessions file-id] (when (map? session) session)))
+
+(flow/reg-event ::session-loaded session-loaded)
+
+(defn load-session
+  "Reads the board's session from the server. Nothing without one."
+  [db file-id]
+  (when (api/server-mode?)
+    (-> (api/call! "voting.get" {:board-id file-id})
+        (.then #(flow/dispatch ::session-loaded file-id %))
+        (.catch (fn [_] nil))))
+  db)
+
+(flow/reg-event ::load-session load-session)
+
+(defn session-changed
+  "The server says a session started or ended on `board-id`."
+  [db board-id]
+  (load-session db board-id))
+
+(flow/reg-event ::session-changed session-changed)
+
+(defn start-voting
+  "Starts a session on the open board. Original: the Start voting button; it
+  needs the server."
+  [db]
+  (let [file-id (active-file-id db)]
+    (when (and (api/server-mode?) file-id)
+      (call! file-id "voting.start" (when-let [n (flow/sub db ::votes-per-person)] {:votes-per-person n})))
+    (if (and (api/server-mode?) file-id) (close-start-panel db) db)))
+
+(flow/reg-event ::start-voting start-voting)
+
+(defn vote
+  "Puts a vote (`delta` 1) on object `object-id`, or takes one back (-1)."
+  [db file-id object-id delta]
+  (call! file-id "voting.vote" {:object-id object-id :delta delta})
+  db)
+
+(flow/reg-event ::vote vote)
+
+(flow/reg-event ::end-voting (fn [db file-id] (call! file-id "voting.end" {}) db))
+
+(flow/reg-event ::dismiss (fn [db file-id]
+                            (assoc-in db [::dismissed file-id] (:session-id (get-in db [::sessions file-id])))))

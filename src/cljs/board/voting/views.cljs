@@ -1,6 +1,6 @@
 (ns board.voting.views
   "The panel that starts a voting session. Original: E2h (main.js:343616).
-  TODO(server): see board.voting.state."
+  The session's bar and the vote bubbles are board.voting.session."
   (:require [board.voting.state :as state]
             [common.icon :as icon]
             [uni.flow :as flow :refer [<sub]]))

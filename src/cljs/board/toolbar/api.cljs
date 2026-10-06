@@ -8,8 +8,8 @@
 
 ;; Writers see the full toolbar; commenters and viewers (of boards that aren't
 ;; removed) see the comment and view toolbars. Original: Zyd (main.js:232350).
-;; TODO(port): editing in a sandbox (:file.state.sandbox/sandbox-edit?) also
-;; shows it; there are no sandboxes locally.
+;; Editing in a sandbox (:file.state.sandbox/sandbox-edit?) also shows it in the
+;; original; there are no sandboxes here (our server has no anonymous editing).
 (flow/reg-sub ::show-toolbar?
               (fn [{:keys [writable? can-comment? view-only? removed? user-hide-toolbar? force-hide-toolbar?]} _]
                 (and (or writable? (and (or can-comment? view-only?) (not removed?)))

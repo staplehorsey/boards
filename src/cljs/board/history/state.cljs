@@ -8,13 +8,19 @@
   The log of changes lives on the server. The original fetches it a page at
   a time (items.list-log, 500 changes a page, from the newest backwards in
   .rev) and builds each snapshot from the changed items it holds.
-  TODO(server): our server has no items.list-log (lane G). It should answer
-  {:item-id :before-ktag? :limit} with the board's changes, newest first:
-  [{:ktag n :time ms :user-id uuid :item <the changed item as saved>}]. Until
-  then fetching rejects, the session is :unavailable? and the panel says so.
-  The forward mode (.fwd: enter-fwd-history-mode, replay from the first
-  change) and restoring or forking a snapshot are not ported."
+  Our server keeps the log in its item_log table, written with every items
+  write (docs/SERVER.md), and answers items.list-log {:item-id :limit
+  :before-ktag?} with the board's changes newest first, or with :forward?
+  true and :after-ktag? oldest first: [{:ktag n :time ms :user-id uuid :type
+  created|updated|deleted :item-id uuid :item <the item as the change saved
+  it> :before <as the previous change left it, nil when created>}] (the ktag
+  is the change's stag). Items arrive in the wire form and are read as
+  client items here. Looking back undoes the changes newer than the selected
+  one with their :before; replaying applies them from the start.
+  Without a server (the local app) fetching rejects, the session is
+  :unavailable? and the panel says so."
   (:require [app.api :as api]
+            [items.sync.wire :as wire]
             [app.pane.state]
             [items.state]
             [uni.flow :as flow]))
@@ -192,11 +198,27 @@
 
 (flow/reg-event ::log-unavailable log-unavailable)
 
+(defn- log-entry
+  "A change as the server answers it, with its item read as a client item."
+  [{:keys [item before user-id] :as entry}]
+  (let [read-item (fn [item]
+                    ;; The call answers ids already read as uuids; the wire form has strings.
+                    (when item
+                      (let [item (-> item (update :item-id str) (update :workspace-id str)
+                                     (update :parent-id #(some-> % str)))]
+                        (wire/wire->item (clj->js item) (uuid (:workspace-id item)) :read))))]
+    (assoc entry
+           :user-id (some-> user-id str uuid)
+           :type (some-> (:type entry) keyword)
+           :item-id (some-> (or (:item-id entry) (:item-id item)) str uuid)
+           :item (read-item item)
+           :before (read-item before))))
+
 (defn- fetch-log-page!
   "Asks the server for a page of the log. Original: items.list-log."
   [file-id params pane-id]
   (-> (api/call! "items.list-log" (merge {:item-id file-id :limit page-size} params))
-      (.then (fn [page] (flow/dispatch ::log-page-loaded pane-id (vec page))))
+      (.then (fn [page] (flow/dispatch ::log-page-loaded pane-id (mapv log-entry page))))
       (.catch (fn [_] (flow/dispatch ::log-unavailable pane-id)))))
 
 (defn load-next-page

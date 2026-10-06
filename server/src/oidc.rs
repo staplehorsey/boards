@@ -253,6 +253,7 @@ pub async fn dev_login(State(st): State<AppState>, Query(q): Query<DevLoginQuery
     }
     let name = q.name.clone().unwrap_or_else(|| q.email.clone());
     let user = auth::upsert_user(&st.db, &format!("dev:{}", q.email), &q.email, &name).await?;
+    crate::sharing::claim_placeholder_shares(&st.db, user, &q.email).await?;
     if workspaces::list_for_user(&st.db, user).await?.is_empty() {
         workspaces::create(&st.db, user, &format!("{name}'s workspace")).await?;
     }

@@ -10,6 +10,7 @@
             [board.canvas.pointer.views :as pointer]
             [board.comment.box :as comment-box]
             [board.plan.stack.views :as stack-views]
+            [board.voting.session :as voting-session]
             [board.voting.views :as voting-views]
             [board.comment.views :as comment-views]
             [board.contextbar.api]
@@ -54,7 +55,8 @@
 
 (defonce ^{:doc "The hidden image input, for tools that pick an image. Original: ORg."} image-input (atom nil))
 
-;; TODO(port): replacing the picture of an :image object (QRg, GRg).
+;; Replacing the picture of an :image object (QRg, GRg): our images are :attachment objects,
+;; replaced through board.attachment.state (the picked or dropped file replaces the selected one).
 (defn- image-input-el
   "Original: RRg."
   []
@@ -185,6 +187,7 @@
        ^{:key "co"}
        [overlay/svg-layer vk {:class (css :pointer-events :none)}
         [mp-views/cursors vk]
+        [voting-session/bubbles vk]
         (when-not (<sub :board.history.state/history-mode? (:pane-id vk))
           [comment-views/comments-overlay vk])])
      ^{:key "ac"} [group-views/exit-group-button vk]
@@ -192,6 +195,7 @@
      ^{:key "cm"} [comment-box/popover vk]
      ^{:key "vt"} [voting-views/start-panel vk]
      ^{:key "sp"} [stack-views/panel vk]
+     ^{:key "vb"} [voting-session/session-bar vk]
      (when (<sub :board.contextbar.api/show-contextbar? vk)
        ^{:key "cb"} [contextbar/contextbar vk])
      ;; The image input and upload forms belong to the toolbar's tools.

@@ -4,6 +4,7 @@
   (:require [app.api]
             [common.icon :refer [icon]]
             [file.model :as file]
+            [items.share.views]
             [items.state.select]
             [items.trash.state]
             [items.views.titlebar :as titlebar]
@@ -43,8 +44,8 @@
   (let [selected (<sub :items.state.select/item)
         ref (react/use-ref nil)]
     (when (or (nil? selected) (= :board (file/file-type selected)))
-      ;; TODO(port): the share/export menu (Vfi) via
-      ;; :items.share.state/show-share-menu {:initial-tab :export}, and its commands.
+      ;; The share menu (Vfi) is the Share button (items.share.views) in server mode; this export
+      ;; stays as the local host adapter restores it. TODO(port): the menu's export tab.
       [titlebar/group-button {:tooltip "Export board or selection"
                               :tooltip-delay 0
                               :selected? false
@@ -60,7 +61,9 @@
   ;; TODO(port): trashed items (egi) and limited access (cgi).
   (when (and (<sub :app.api/logged-in?)
              (not (<sub :items.trash.state/item-or-parent-removed? (:item-id item))))
-    [:f> export-button {:item item}]))
+    [:<>
+     [items.share.views/share-button {:item item}]
+     [:f> export-button {:item item}]]))
 
 (defmulti file-type-actions*
   "Actions on the right for a file type. Original: file-type-actions* (Lfn)."
@@ -92,7 +95,7 @@
   "Original: Ogi."
   [item]
   ;; TODO(port): templates (ugi), plan limits (Jgi), backlinks (Fhj) and the
-  ;; agent button (rdi); the log in buttons (hte) are for visitors.
+  ;; agent button (rdi); the log in buttons (hte) are for visitors, who never get a board here.
   [titlebar/right-side
    [viewers (:item-id item)]
    [share {:item item}]

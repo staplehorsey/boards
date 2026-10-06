@@ -264,6 +264,17 @@
       (.then #(import-bytes! (js/Uint8Array. %) parent-id))
       (.catch #(notify! (str "Could not import " (.-name file) ": " (.-message %))))))
 
+(defn importable-file?
+  "Whether `file` is one `import!` reads: a `.boards` file or a legacy backup."
+  [^js file]
+  (boolean (re-find #"(?i)\.(boards|json)$" (.-name file))))
+
+(defn import-files!
+  "Imports the importable ones of `files` (dropped on a folder) under `parent-id`."
+  [files parent-id]
+  (doseq [^js file (filter importable-file? files)]
+    (import-file! file parent-id)))
+
 (defonce ^:private chosen-parent (atom nil))
 
 (defonce ^:private input

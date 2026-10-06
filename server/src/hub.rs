@@ -21,6 +21,8 @@ pub enum Event {
     Left { connection: Uuid },
     /// The workspace was closed (suspended): connections end.
     Closed,
+    /// A voting session on a board started or ended (see voting).
+    Voting { board_id: Uuid, session_id: Uuid },
     /// Something about an account or workspace changed (see account_events).
     Account { event: String, workspace_id: Option<Uuid> },
 }
