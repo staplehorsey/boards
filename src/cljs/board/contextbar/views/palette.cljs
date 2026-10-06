@@ -50,6 +50,7 @@
             [board.selection.views.multiselect :as multiselect]
             [board.toolbar.views]
             [board.undo.state :as undo]
+            [board.plan.note.state]
             [board.simple-note.state]
             [board.text.layout]
             [board.text.state :as text]
@@ -1253,6 +1254,39 @@
    [duplicate-button vk]
    [wide-divider]
    [overflow-menu vk]])
+
+;; A note's bar: expand it (one selected), its size (none in a stack: a stack
+;; sets it), its color, whether the user follows it and who it is assigned to.
+;; Original: f7 :note (main.js:495429).
+(defmethod options* :note [_ ids vk]
+  (let [notes (<sub ::objects ids vk)
+        user-id (<sub :account.state.user/user-id)
+        board-id (:file-id vk)
+        following? (every? #(contains? (set (get-in % [:data :follower-ids])) user-id) notes)
+        assigned? (every? #(some? (get-in % [:data :assignee-id])) notes)]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     (when (= 1 (count ids))
+       [:<>
+        [button {:icon :expand-20 :tooltip "Expand card" :shortcut [c/mod-key "Enter"]
+                 :on-click #(flow/dispatch :board.plan.note.state/open-note-modal vk (first ids))}]
+        [wide-divider]])
+     (when-not (some #(get-in % [:data :parent-object-id]) notes)
+       [:<> [card-size-controls ids vk] [divider]])
+     [color-picker ids vk {:colors board.simple-note.state/colors
+                           :value-fn #(get-in % [:data :style :color] :blue)
+                           :on-change #(flow/dispatch :board.plan.note.state/set-last-color-choice %)}]
+     [wide-divider]
+     [button {:icon :bell-20 :active? following?
+              :tooltip (if following? "Stop receiving notifications for comments" "Receive notifications for comments")
+              :on-click #(doseq [id ids]
+                           (flow/dispatch :board.plan.note.state/set-following board-id id user-id (not following?)))}]
+     [wide-divider]
+     [:div {:class "us-4bff2973"}
+      [group [button {:icon :avatar-outline-20 :with-subopts? true :active? assigned?
+                      :tooltip (if assigned? "Unassign" "Assign to me")
+                      :on-click #(doseq [id ids] (flow/dispatch :board.plan.note.state/assign board-id id (when-not assigned? user-id)))}]]]
+     [more-buttons ids vk]]))
 
 ;; Sorts the cards of the stack. Original: umh.
 (def ^:private sort-choices

@@ -11,6 +11,7 @@
             [board.comment.box :as comment-box]
             [board.image.crop.state]
             [board.image.crop.views :as crop-views]
+            [board.plan.note.views :as note-views]
             [board.timer.views :as timer-views]
             [board.voting.session :as voting-session]
             [board.voting.views :as voting-views]
@@ -200,6 +201,7 @@
      (when-not (or (<sub :board.history.state/history-mode? (:pane-id vk))
                    (<sub :board.image.crop.state/editing-image?))
        ^{:key "tm"} [timer-views/timer vk])
+     ^{:key "note"} [note-views/modal vk]
      ^{:key "vt"} [voting-views/start-panel vk]
      ^{:key "vb"} [voting-session/session-bar vk]
      ^{:key "crop"} [crop-views/bar vk]
