@@ -84,7 +84,9 @@ Observed in the reference with `parity/explore.mjs`:
 | Multi-select (shift-click, drag marquee) and the selection outline | board.selection.* | 05, 17 | ported (no resize handles) |
 | The object under the pointer gets a hover outline (not when selected, edited, or with the freehand tool) | board.hover.views (RMg, OMg) | 09, 14, 16, 23 | ported (not inside groups) |
 | Hover highlights of a would-be parent while moving objects | board.object.state.moving/move-highlight-parent-ids | — | not started |
-| Presentation mode, time machine, comments, reactions, voting, timer | board.present.*, board.history.*, common.comment.* | — | out of scope for now (see §5 of REIMPLEMENTATION.md) |
+| Presentation mode, time machine, reactions, voting, timer | board.present.*, board.history.*, common.reactions.* | — | out of scope for now (see §5 of REIMPLEMENTATION.md) |
+| Comments: the comment tool (`c` for a commenter), badges and their clusters, the box of a thread (replies, edit, quote, resolve, reactions, links), the comments panel and its settings, discussions on cards and doc pages, mentions (data and server search), undo | board.comment.*, common.comment.* | 413, 414, 421–423, 425, 486; port-only 540–544; server tests comments.mjs | ported (the editor's @ menu is the mention search of the editor lane) |
+| The inbox: the unread count, the notification list and its actions, opening a notification, comment links | notifications.*, common.comment.state.recipients | server tests notifications.mjs, comments.mjs | ported with our server (mention, reply, comment on a followed task or board, assignment) |
 
 ## Library and chrome
 

@@ -3,6 +3,8 @@
   the linked, last selected, or first board (creating one if there is none).
   Mirrors the local host adapter of the reference build (src/bridge.js)."
   (:require [app.pane.layout.state :as layout]
+            [board.comment.state]
+            [notifications.state]
             [app.root.state :as root]
             [board.file]
             [board.state.sync :as board-sync]
@@ -33,15 +35,39 @@
         (-> (items/upsert-item-and-sync db container)
             (items/init-items-parent container))))))
 
+(declare open-item)
+
+(defn- thread-root
+  "The first comment of the thread `comment` is in."
+  [db comment]
+  (let [parent (items/get-item db (get-in comment [:data :attached-to-id]))]
+    (if (= :comment (:item-type parent)) parent comment)))
+
+(defn- open-comment
+  "A comment link (/<board>-comment-<id>) or a notification names a comment:
+  its board opens with its thread focused (a task's comments are on the
+  task's page). Original: the route of a comment (common.comment.state/url)
+  with focus-selected-item."
+  [db comment]
+  (let [root (thread-root db comment)
+        object (items/get-item db (get-in root [:data :attached-to-id]))]
+    (if (= :task (:item-type object))
+      (open-item db (:item-id object))
+      (-> (open-item db (:parent-id comment))
+          (flow/dispatch-next :board.comment.state/focus-thread (:item-id root))))))
+
 (defn open-item
-  "Shows item `item-id` in the pane layout and reveals the navbar."
+  "Shows item `item-id` in the pane layout and reveals the navbar. A comment
+  opens its board on the thread."
   [db item-id]
   (let [item (items/get-item db item-id)]
     (when-not item (throw (js/Error. "Board does not exist")))
-    (-> (root/set-root-view-id db ::layout/pane-layout)
-        (cond-> (board? item) (ensure-task-container item))
-        (layout/open-item-in-pane item-id {})
-        (navbar/show-navbar))))
+    (if (= :comment (:item-type item))
+      (open-comment db item)
+      (-> (root/set-root-view-id db (if (flow/sub db :notifications.state/active?) :inbox ::layout/pane-layout))
+          (cond-> (board? item) (ensure-task-container item))
+          (layout/open-item-in-pane item-id {})
+          (navbar/show-navbar)))))
 
 (flow/reg-event ::open-item open-item)
 

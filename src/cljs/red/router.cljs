@@ -10,6 +10,8 @@
 (def ^:private templates
   {:items.routes/->new-item "/new"
    :items.routes/->recent "/recent"
+   :notifications.routes/->inbox "/inbox"
+   :notifications.routes/->notification "/inbox/:notification-id"
    :items.routes/->item "/:item-slug"
    :items.routes/->item-with-workspace-key "/:workspace-key/:item-slug"
    :items.routes/->workspace-home "/:workspace-key"})
@@ -39,9 +41,12 @@
       1 (condp = (first segments)
           "new" (route :items.routes/->new-item {})
           "recent" (route :items.routes/->recent {})
+          "inbox" (route :notifications.routes/->inbox {})
           (route :items.routes/->item {:item-slug (decode (first segments))}))
-      2 (route :items.routes/->item-with-workspace-key
-               {:workspace-key (decode (first segments)) :item-slug (decode (second segments))})
+      2 (if (= "inbox" (first segments))
+          (route :notifications.routes/->notification {:notification-id (decode (second segments))})
+          (route :items.routes/->item-with-workspace-key
+                 {:workspace-key (decode (first segments)) :item-slug (decode (second segments))}))
       nil)))
 
 (flow/reg-sub ::current-route ::current-route)

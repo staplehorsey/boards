@@ -1,19 +1,23 @@
 (ns board.comment.box
   "The comment badges and the comment box. Original: Y_h/H_h (badges) and
   X_h (the box beside a badge).
-  TODO(port): clusters of badges (S_h), the rich text editor in the box (it
-  uses a plain text area here, as the editor is bound to board objects),
-  emoji reactions, quoting and copying links, and flipping the box at the
-  screen edge."
+  A badge shows the comments of its thread the user hasn't read as a number,
+  or a check once resolved, or a pen while a reply is written. Clusters of
+  badges are in board.comment.views.
+  TODO(port): the rich text editor in the box (it uses the comment editor of
+  board.editor.views, which is not bound to a comment's own content yet) and
+  flipping the box at the screen edge."
   (:require ["/emoji/emoji_mart.js" :as emoji-mart]
             [account.avatar.state]
             [common.comment.state.crud]
+            [common.ago :as ago]
             [common.comment.state.read-cursor]
             [common.comment.state.recipients :as recipients]
             [editor.core.state.focus]
             [board.editor.views :as editor-views]
             [editor.core.views.input :as input]
             [account.state.user]
+            [board.comment.model :as model]
             [board.comment.state :as state]
             [board.text.layout :as layout]
             [board.viewport.state :as viewport]
@@ -29,20 +33,16 @@
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
-(defn- initial [user-id]
+(defn initial [user-id]
   (or (some-> (<sub :account.avatar.state/service-avatar user-id) :initials) "L"))
 
-(defn anchor
-  "Where a thread's badge sits on the board: the top right of the object it is
-  on, or the point it was placed at. Original: O5b."
-  [object data]
-  (if object
-    (let [{:keys [x y width]} (get-in object [:data :rect])] {:x (+ x width) :y y})
-    (:pos data)))
+(def anchor
+  "Where a thread's badge sits on the board. Original: O5b."
+  state/anchor)
 
-(defn- badge-at
-  "A badge centered at `at` showing `initial`, with a status mark. It lights up
-  while the pointer is on it."
+(defn badge-at
+  "A badge centered at `at` showing `initial`, with a status mark (:check, :pen
+  or [:count n]). It lights up while the pointer is on it."
   [_at _zoom _initial _status _opts]
   (r/with-let [hover? (r/atom false)]
     (fn [{:keys [x y]} zoom initial status {:keys [on-click key active?]}]
@@ -67,19 +67,25 @@
         [:g {:opacity opacity}
          [:circle {:cx (+ cx* (k 14.25)) :cy (+ cy* (k 14.25)) :r (k 10.45) :style {:fill "var(--us-bg-actionbar-92bb404d)"}}]
          [:circle {:cx (+ cx* (k 14.25)) :cy (+ cy* (k 14.25)) :r (k 8.45) :opacity 1 :fill "oklch(51% 0.255129 301)"}]
-         [:svg {:x (+ cx* (k 10.25)) :y (+ cy* (k 10.25)) :width (k 9) :height (k 9) :overflow "visible"}
-          [icon/icon {:icon (if (= status :pen) :pen-outline-12 :check-12) :width (k 9) :height (k 9) :color "#FFFFFF"}]]])]]))))
+         (if (vector? status)
+           [:text {:x (+ cx* (k 14.25)) :y (+ cy* (k 14.25) (k 3.9)) :fill "#FFFFFF" :font-size (k 10.45) :font-weight 500
+                   :text-anchor "middle" :data-wc "comment-unread-count"}
+            (second status)]
+           [:svg {:x (+ cx* (k 10.25)) :y (+ cy* (k 10.25)) :width (k 9) :height (k 9) :overflow "visible"}
+            [icon/icon {:icon (if (= status :pen) :pen-outline-12 :check-12) :width (k 9) :height (k 9) :color "#FFFFFF"}]])])]]))))
 
-(defn badge
-  "A thread's badge at its anchor. Original: H_h."
-  [vk root zoom]
+(defn badge-for
+  "A thread's badge at `at`, its anchor when nil (a cluster that is open puts
+  its threads' badges in a column). Original: H_h."
+  [vk root zoom at-override]
   (let [object (<sub ::state/object (:file-id vk) (get-in root [:data :attached-to-id]))
-        at (anchor object (:data root))]
+        at (or at-override (anchor object (:data root)))]
     (when at
       (let [open (<sub ::state/open)
             resolved? (state/resolved? root)
             composing? (and (= (:item-id root) (:thread-id open)) (or (:reply? open) (:editing open)))
-            status (cond resolved? :check composing? :pen)]
+            unread (if (= (:item-id root) (:thread-id open)) 0 (<sub ::state/unread-count vk (:item-id root)))
+            status (cond resolved? :check composing? :pen (pos? unread) [:count unread])]
         [badge-at at zoom (initial (get-in root [:data :user-id])) status
          {:active? (= (:item-id root) (:thread-id open))
           :on-click (fn [^js e]
@@ -87,6 +93,11 @@
                       (if (= (:item-id root) (:thread-id open))
                         (flow/dispatch ::state/close)
                         (flow/dispatch ::state/open-thread (:item-id root))))}]))))
+
+(defn badge
+  "A thread's badge at its anchor. Original: H_h."
+  [vk root zoom]
+  [badge-for vk root zoom nil])
 
 (defn pending-badge
   "The badge of a first comment being written, with its pen. Original: Y_h."
@@ -105,29 +116,21 @@
             :style {:background-color "oklch(0.85 0.019119 248)"}}]
     [:span {:class "us-4bff2973 us-3a7d77d5 us-16a2eb64 us-51e6b99c us-3cab86ec us-438d3d57"} (initial user-id)]]])
 
-(defn- ago [t]
-  (let [ms (if (and t (.-getTime ^js t)) (- (js/Date.now) (.getTime ^js t)) 0)
-        m (js/Math.floor (/ ms 60000))]
-    (cond (< m 1) "moments ago"
-          (< m 60) (str m (if (= m 1) " minute ago" " minutes ago"))
-          (< m 1440) (let [h (js/Math.floor (/ m 60))] (str h (if (= h 1) " hour ago" " hours ago")))
-          :else (let [d (js/Math.floor (/ m 1440))] (str d (if (= d 1) " day ago" " days ago"))))))
-
 (def ^:private text-style
   {:font-family "Dinsical, system-ui, sans-serif" :font-size 16 :line-height "22px" :color "oklch(1 0 248)"})
 
 (defn- draft-value
   "What a draft says: its text, or its blocks when it has a block that is
-  not a paragraph (a quote)."
+  not a plain paragraph (a quote, or marks such as a mention's [:ref …]),
+  keeping each block's content."
   [db id]
   (let [blocks (sort-by (comp str :idx val) (get-in db [:editor.core.views.input/drafts id :data :content]))]
-    (if (every? #(and (= :p (:tag (val %))) (nil? (:quote-level (val %)))) blocks)
+    (if (every? #(and (= :p (:tag (val %))) (nil? (:quote-level (val %))) (every? string? (:content (val %)))) blocks)
       (input/draft-text db id)
-      (mapv (fn [[_ {:keys [tag quote-level] :as b}]]
-              (let [text (layout/block-text b)]
-                (cond-> [tag]
-                  quote-level (conj {:quote-level quote-level})
-                  (seq text) (conj text))))
+      (mapv (fn [[_ {:keys [tag quote-level content]}]]
+              (cond-> [tag]
+                quote-level (conj {:quote-level quote-level})
+                true (into (remove #(and (string? %) (empty? %)) content))))
             blocks))))
 
 (defn- save!
@@ -145,11 +148,11 @@
   (when-let [recipients (let [{:keys [thread-id object-id]} (<sub ::state/open)]
                           (<sub :common.comment.state.recipients/recipients (or thread-id object-id)))]
     (let [me (<sub :account.state.user/user-id)
-          ids (recipients/notified recipients me nil)
+          ids (model/notified recipients me nil)
           names (keep #(not-empty (some-> (<sub :account.avatar.state/service-avatar %) :name)) ids)]
       [:div {:class "us-5320e4c5" :data-wc "comment-notified"
              :style {:font-size 12 :line-height "16px" :margin-top 8 :overflow "hidden" :text-overflow "ellipsis" :white-space "nowrap"}}
-       (recipients/notified-text names (count ids))])))
+       (model/notified-text names (count ids))])))
 
 (defn composer
   "A box for a comment: a text area with Comment and Cancel. Original: the
@@ -248,14 +251,34 @@
                 (subs slug 0 (- (count slug) (inc (count (items.model/short-id (:item-id board)))))))]
     (str (.-origin js/location) "/" (when (seq words) (str words "-")) "comment-" short)))
 
+(defn- node->hiccup
+  "A node of comment content: text, or an element with marks: a mention
+  ([:ref {:user-id id} \"@Name\"]) shows as a chip, [:b], [:i], [:code] and
+  links as themselves."
+  [node]
+  (if (and (vector? node) (keyword? (first node)))
+    (let [[tag & more] node
+          attrs (when (map? (first more)) (first more))
+          children (map-indexed (fn [i n] ^{:key i} [node->hiccup n]) (if attrs (rest more) more))]
+      (case tag
+        :ref (into [:span {:data-wc "mention" :data-user-id (some-> (:user-id attrs) str) :data-team-id (some-> (:team-id attrs) str)
+                           :style {:color "oklch(72% 0.12 249)" :font-weight 500}}]
+                   children)
+        :b (into [:strong] children)
+        :i (into [:em] children)
+        :code (into [:code {:style {:font-family "monospace"}}] children)
+        :a (into [:a {:href (:href attrs) :target "_blank" :rel "noopener noreferrer" :style {:color "oklch(72% 0.12 249)"}}] children)
+        (into [:<>] children)))
+    node))
+
 (defn- content-block [i [tag & nodes]]
-  (let [text (apply str (filter string? nodes))
-        quoted? (or (= :block-quote tag) (some #(and (map? %) (:quote-level %)) nodes))]
+  (let [quoted? (or (= :block-quote tag) (some #(and (map? %) (:quote-level %)) nodes))
+        children (map-indexed (fn [j n] ^{:key j} [node->hiccup n]) (remove map? nodes))]
     (if quoted?
-      [:blockquote {:key i :style (merge text-style {:margin 0 :padding-left 8 :min-height 22 :white-space "pre-wrap"
-                                              :border-left "3px solid oklch(61% 0.148288 249)"})}
-       text]
-      [:p {:key i :style (merge text-style {:margin 0 :min-height 22 :white-space "pre-wrap"})} text])))
+      (into [:blockquote {:key i :style (merge text-style {:margin 0 :padding-left 8 :min-height 22 :white-space "pre-wrap"
+                                                           :border-left "3px solid oklch(61% 0.148288 249)"})}]
+            children)
+      (into [:p {:key i :style (merge text-style {:margin 0 :min-height 22 :white-space "pre-wrap"})}] children))))
 
 (defn comment-row
   "One comment of a thread. Original: the comment container (data-crid)."
@@ -276,7 +299,7 @@
         [:div {:class "us-095ad1d2 us-553c9dd1 us-306df279 us-18c54492 us-55dfc0f6"}
          [:div {:class "us-687a0a88 us-095ad1d2 us-013d0d63 us-1c68eee1 us-0c22c8ff us-14d2eb58"}
           [:span {:class "us-3cab86ec us-5320e4c5 us-14d2eb58 us-af45ab3d"} name]
-          [:time {:class "us-5320e4c5" :title (some-> published .toString)} (ago published)]]
+          [:time {:class "us-5320e4c5" :title (some-> published .toString)} (ago/ago published)]]
          [:div {:class "us-095ad1d2 us-4f63e36b"}
           (when (or @hover? picker-here? @menu-open?)
             [:div {:class "us-095ad1d2 us-4bff2973"}

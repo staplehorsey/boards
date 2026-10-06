@@ -55,6 +55,7 @@ One crate, `boards-server`, with a module per concern:
 | `billing` | Stripe, plans, object and upload limits |
 | `assets` | uploads in parts and downloads |
 | `voting` | voting sessions and votes |
+| `notifications` | the inbox (mentions, replies, comments, assignments), board follows, who a comment can mention |
 | `links` | link.enrich, the page-title fetcher |
 | `ai` | AI idea generation (Anthropic Messages API) |
 | `mcp` | the MCP endpoint (tools over the same store) |
@@ -84,7 +85,10 @@ per-item version). The server stores items the same way:
   `STORAGE_DIR`.
 - `item_log` (every logged change to a board's objects and the board, for
   history mode; see "History retention") and `voting_sessions` and `votes`.
-- Migrations `0001` to `0012` run when the server starts (`sqlx::migrate!`).
+- `notifications` (one row per person told of something: reason, actor, the
+  item, board, comment and thread it is about, read and deleted times) and
+  `board_follows` (boards whose comments a person gets all of).
+- Migrations `0001` to `0014` run when the server starts (`sqlx::migrate!`).
 
 ### Sync (`items.sync`, `/api/events.sub`)
 
@@ -102,9 +106,14 @@ per-item version). The server stores items the same way:
 
 ### Permissions
 
-The workspace role sets the baseline. A share on a board or folder (or on
-anything above it) widens access to a person, a team or "anyone with the
-link", as viewer or editor, for everything inside it (`sharing.rs`: the
+The workspace role (`viewer`, `commenter`, `member`, `admin`, `owner`) sets
+the baseline. A **commenter** reads like a viewer and writes comments (and the
+per-user items that keep what they have read), never another item type and
+only their own comments (`items::check_writer`, for `items.sync` and the live
+socket alike); the client gives them the comment tool (`c`) and comment-only
+access. A share on a board or folder (or on anything above it) widens access
+to a person, a team or "anyone with the link", as viewer, commenter or editor,
+for everything inside it (`sharing.rs`: the
 access to an item is the best of the caller's role and their shares). A
 person who is not a member is a guest: they read the shared item with
 `items.sync-shared` and follow it on `/api/events.sub?item-id=`, and what they
@@ -417,7 +426,14 @@ agents send `Authorization: Bearer <token>`.
 | `team.create` / `get-workspace-teams` / `get-team` / `update` / `delete` | | |
 | `team.add-members` / `update-member` / `remove-member` | `team-id, user-ids` / `team-id, user-id, role` | |
 | `items.sync` | `workspace-id, since?, items?, connection?` | `{stag, items: [item]}` |
-| `items.share` | `item-id` and `email` / `team-id` / neither (a link), `role` (`viewer`/`editor`) | `{share-id, url?}` |
+| `items.share` | `item-id` and `email` / `team-id` / neither (a link), `role` (`viewer`/`commenter`/`editor`) | `{share-id, url?}` |
+| `notifications.list` | `workspace-id`, `limit`? (1-200, default 100), `cursor`? (the `created` ms of the last one seen) | `{notifications: [{notification-id, notification-reason (mention, reply, comment, assignment), actors: [{user-id, name}], item-id, item-type, title, board-id, board-title, comment-id, thread-id, excerpt, created (ms), read, removed}], total-count, unread-count, has-more?, cursor}`, newest first, the caller's own |
+| `notifications.get` | `workspace-id`, `notification-ids` | the same, for those |
+| `notifications.set-read` | `workspace-id`, `notification-ids` or `all?`, `flag`? (false: unread) | `{total-count, unread-count}` |
+| `notifications.delete` / `undelete` | `workspace-id`, `notification-ids` (`delete` also `all?`) | `{total-count, unread-count}` |
+| `notifications.follow-board` / `get-followed-boards` | `board-id`, `flag`? / `workspace-id` | `{board-id, following?}` / `{board-ids}`: a followed board tells the person of every new comment |
+| `items.comments.recipients` | `item-id` (an object, a task, a page or a comment of a thread) | `{members: [{kind: user, user-id, name, email}], teams: [{kind: team, team-id, name, member-count}], participant-ids, notified-ids}`: who can be mentioned (a guest sees only the thread's people) and who a new comment there tells |
+| `items.list-mention-suggestions` | `item-id`, `search-text`, `limit`? (default 20), `self-first?` | `{suggestions: [member or team, as above]}`, those whose name or email matches, the best first (a prefix, then the thread's people) |
 | `items.list-shares` / `unshare` | `item-id` / `share-id` | |
 | `items.open-share-link` | `token` (from `/share/{token}`) | `{item-id}` |
 | `items.list-shared-with-me` / `items.sync-shared` | — / `item-id` | items shared with a guest / `{role, items}` (the subtree) |
@@ -499,6 +515,36 @@ only their own votes. A start or an end is sent to everyone on the board as
 In the page, the Voting panel starts a session, a bar over the board votes
 for the selected object, bubbles show the votes, and the results list the top
 five; card stacks sort by the last ended session's votes.
+
+### Comments, mentions and notifications
+
+Comments are `comment` items of a board (or doc page): `:content` (blocks of
+text), `:user-id`, `:attached-to-id` (an object, a task, the page, or the first
+comment of the thread for a reply), `:pos` (a free comment), `:resolved`. A
+**mention** is an element `[:ref {:user-id id} "@Name"]` (or `{:team-id id}`)
+in the content. As items are written (`items::write`, then
+`notifications::after_write`) the server makes notifications: each person
+named, or each member of a team named, is told of a **mention** (a person
+already told of a comment hears of a later edit only for a mention it adds);
+the first comment, and everyone who wrote in the thread, hear of a **reply**;
+the people following a task (`:follower-ids`) or a board (`board_follows`) hear
+of a **comment**; a person a task is assigned to (`:assigned-to`) hears of an
+**assignment**. Never the author, never twice for one comment, only members
+of the workspace. Everyone told hears `{"type":"account","event":
+"notifications","workspace-id"}` on their account channel and reads the inbox
+again.
+
+In the page: the inbox is the navbar's Inbox row (with the unread count) and
+`/inbox`: the notifications beside the open item, each saying who did what and
+where; opening one marks it read and shows the thread (a comment link,
+`/<board-slug>-comment-<id>`, opens the board with its thread focused); the
+header's menu marks all read or deletes all, and a row marks one unread or
+deletes it (with an Undo). The comments panel (the command "Show comments
+panel", or the Comments button of a doc page) lists the threads and has the
+user's settings for the board: show comments on the board, show resolved
+comments, and notifications for all comments. A card's page and a doc page have
+a discussion: threads written in place. Comments can be undone with the
+board's undo.
 
 ### Sharing in the client
 
@@ -606,6 +652,11 @@ The client (`src/cljs`) runs in one of two modes, chosen at boot
     in the client"); boards and folders have a Share dialog.
   - **History mode** (the time machine): the page reads `items.list-log` a
     page at a time and shows the board as it was at any change.
+  - **Comments and the inbox**: the comment tool, badges and their clusters,
+    the comments panel, discussions on cards and pages, mentions (the
+    search for them is `items.list-mention-suggestions`) and the Inbox (see
+    "Comments, mentions and notifications"); a commenter gets all of it with
+    the board read-only.
   - **Voting**: the Voting panel starts a session (`voting.*`); while it runs
     hovering an object shows a bubble to vote with, and a bar shows the votes
     left and the clock and ends it; the results list the top five.
@@ -647,6 +698,8 @@ server with `DEV_AUTH=1`; `BOARDS_URL` defaults to http://localhost:8099):
 ```
 node tests/server/collab.mjs         # two users: live edits, presence, reconnects, MCP edits
 node tests/server/mcp.mjs            # an agent builds a board with every object type, then it opens in the browser
+node tests/server/notifications.mjs  # mentions, replies, assignments, the inbox actions, commenters, recipients and mention search
+node tests/server/comments.mjs       # the comment tool, clusters, the inbox, comment links, the comments panel, discussions
 node tests/server/mcp-shapes.mjs     # MCP writes the same data as the app, object type by object type
 node tests/server/workspace.mjs      # invites, members, teams, domains, workspaces, logout (BILLING=off)
 node tests/server/billing.mjs        # with billing on and Stripe sandbox prices

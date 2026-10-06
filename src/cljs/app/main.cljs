@@ -13,6 +13,7 @@
             [local.library :as library]
             [local.portability :as portability]
             [local.service-worker :as service-worker]
+            [notifications.state]
             [local.tour :as tour]
             [parity.probe :as probe]
             [reagent.dom.client :as rdc]
@@ -83,6 +84,7 @@
   (flow/dispatch :account.state.events/init)
   (content-size/watch-viewport-size!)
   (load-workspace-data!)
+  (flow/dispatch :notifications.state/start)
   (server/watch-client-state!)
   (server/install-test-hooks!)
   (realtime/start! @flow/app-db items)

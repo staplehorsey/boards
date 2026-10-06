@@ -14,6 +14,7 @@
             [app.api :as api]
             [app.server :as server]
             [items.realtime.state :as realtime]
+            [notifications.state]
             [uni.flow :as flow]
             [workspace.settings.state :as settings]
             [workspace.state.members :as members]))
@@ -69,7 +70,10 @@
   "An account event (`event` a string) from the server. Original: the
   handler watch-account-events installs."
   [db event workspace-id]
-  (fetch-user!)
+  ;; New notifications only ask for the inbox.
+  (if (= "notifications" event)
+    (when (= workspace-id (:active-workspace-id db)) (flow/dispatch :notifications.state/fetch))
+    (fetch-user!))
   (when (and (= "members" event) (= workspace-id (:active-workspace-id db)))
     (flow/dispatch ::members-changed workspace-id))
   db)

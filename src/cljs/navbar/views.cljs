@@ -24,6 +24,7 @@
             [items.trash.state]
             [items.url]
             [navbar.state :as navbar]
+            [notifications.state]
             [items.share.navbar]
             [navbar.views.items :as items]
             [navbar.views.workspace :as workspace-views]
@@ -217,10 +218,31 @@
                                                (every? #(flow/sub db :items.state.access/can-delete? %) dragged-item-ids)))
                      :highlight* trash-drop-indicator}]))
 
+(defn- inbox-badge
+  "The number of unread notifications. Original: PYe."
+  [n]
+  [:div {:data-wc "inbox-badge"
+         :style {:display "flex" :align-items "center" :justify-content "center" :min-width 18 :height 18
+                 :padding "0 5px" :margin-left 8 :border-radius 9 :font-size 11 :font-weight 600
+                 :color "#FFFFFF" :background-color "oklch(51% 0.255129 301)"}}
+   (if (> n 50) "50+" n)])
+
+(defn- inbox-row
+  "The Inbox row with its unread count (server mode: the local app tells no
+  one anything). Original: SYe."
+  []
+  (let [unread (flow/<sub :notifications.state/unread-count)]
+    [items/link-row {:title [:div {:style {:display "flex" :align-items "center"}} "Inbox"
+                             (when (pos? unread) [inbox-badge unread])]
+                     :icon :inbox-20
+                     :route [:notifications.routes/->inbox {}]
+                     :selected? (flow/<sub :notifications.state/active?)}]))
+
 (defn- tree-content [workspace]
   [:<>
    ;; Inbox, recents and shared-with-me are hosted features, empty locally.
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
+    (when (and (app.api/server-mode?) (not (:guest workspace))) [inbox-row])
     (when (app.api/server-mode?)
       [items.share.navbar/shared-with-me :except (:shared-item-id workspace)])]
    ;; PUe (the favorites pinlist) and the star (xgi) need :logged-in? (Ev), which the local app never is;

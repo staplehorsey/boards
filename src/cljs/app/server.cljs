@@ -5,11 +5,13 @@
   (account.update-user-data); the selected board is kept in this browser."
   (:require [app.api :as api]
             [app.transit :as transit]
+            [board.comment.state :as comments]
             [board.multiplayer.state]
             [items.realtime.state :as realtime]
             [items.state :as items]
             [items.state.select]
             [local.library :as library]
+            [notifications.state]
             [uni.flow :as flow]))
 
 (def ^:private workspace-key "boards.server.workspace")
@@ -235,6 +237,25 @@
                                       :attachment (some-> (get-in o [:data :attachment]) (update :state name) (update :attachment-id str) clj->js)
                                       :crop (some-> (get-in o [:data :crop]) clj->js)
                                       :rect (clj->js (get-in o [:data :rect]))}))))
+             :comments (fn []
+                         (let [db @flow/app-db
+                               board-id (:items.state.select/selected-item-id db)]
+                           (clj->js (for [c (vals (get-in db [:items board-id :woc :items]))
+                                          :when (= :comment (:item-type c))]
+                                      {:id (str (:item-id c))
+                                       :text (comments/content->text (get-in c [:data :content]))
+                                       :userId (some-> (get-in c [:data :user-id]) str)
+                                       :attachedTo (some-> (get-in c [:data :attached-to-id]) str)
+                                       :resolved (some? (get-in c [:data :resolved]))
+                                       :deleted (boolean (:deleted c))
+                                       :pos (clj->js (get-in c [:data :pos]))}))))
+             :openComment (fn [] (some-> (::comments/open @flow/app-db) :thread-id str))
+             :notifications (fn []
+                              (let [root (:notifications.state/root @flow/app-db)]
+                                (clj->js {:unread (:unread-count root) :total (:total-count root)
+                                          :items (for [n (:notifications root)]
+                                                   {:id (str (:notification-id n)) :reason (:notification-reason n) :read (boolean (:read n))
+                                                    :text (:excerpt n)})})))
              :settings (fn [] (clj->js (get-in @flow/app-db [:user :data :settings])))
              :account (fn []
                         (let [db @flow/app-db
