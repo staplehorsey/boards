@@ -4,9 +4,10 @@
   button's add-button-clicked (Myf, Lyf, Kyf) and the cards' grid (F1).
   A stack is a board object of type :stack; its cards are card objects with
   the stack as their :parent-object-id, in the order of their task items.
-  TODO(port): the \"N more\"
-  button and the stack panel, resizing a stack to whole rows (l7b), and the
-  plus button's hover."
+  A card being dragged shows where it would land (Ayf with xyf and vyf): the
+  stack under the pointer keeps a slot for it, drawn as a placeholder, and the
+  stack it left closes up. A stack resizes to whole rows (l7b); the plus and
+  \"N more\" buttons are drawn by board.plan.stack.canvas."
   (:require [account.state.user]
             [board.voting.state]
             [board.comment.state :as comment-state]
@@ -16,6 +17,8 @@
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
             [board.object.state.move :as move]
+            [board.object.state.moving :as moving]
+            [board.object.state.transient :as transient]
             [board.object.state.add :as object-add]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
@@ -29,7 +32,9 @@
             [board.tool.views :as tool-views]
             [board.text.state :as text]
             [board.undo.state :as undo]
+            [board.viewport.state :as viewport]
             [items.state :as items]
+            [theme.state]
             [uni.flow :as flow]))
 
 (defmethod tool/pri-tool :stack [k]
@@ -119,7 +124,7 @@
       (let [size (object/stack-size stack)
             card (-> (add/new-object db {:type :task} board-id)
                      (update :data assoc :group-type :stack :stack-size size :parent-object-id stack-id)
-                     (assoc-in [:data :style :color] (get-in stack [:data :card-color] :blue))
+                     (assoc-in [:data :style :color] (get-in stack [:data :style :color] :blue))
                      (assoc-in [:data :rect] (object/card-rect stack 0)))
             id (:item-id card)
             db (-> (object-add/add-object db card)
@@ -169,8 +174,9 @@
 
 (flow/reg-event ::sort-cards sort-cards)
 
+
 ;; ---------------------------------------------------------------------------
-;; Moving cards: out of a stack, into one, or to another slot of the same one
+;; A card being dragged: the slot it would take
 
 (defn- contains-point? [r {:keys [x y]}]
   (and (<= (:x r) x (+ (:x r) (:width r))) (<= (:y r) y (+ (:y r) (:height r)))))
@@ -185,12 +191,123 @@
        last))
 
 (defn- slot-at
-  "The index of the slot of `stack`'s grid at point `p`."
-  [stack p]
+  "The index of the slot of `stack`'s grid at point `p`, at most `limit`
+  (the cards already there). Original: vyf."
+  [stack p limit]
   (let [{:keys [area cols rows card]} (object/grid stack)
         col (-> (/ (- (:x p) (:x area)) (+ (:width card) 12)) js/Math.floor (max 0) (min (dec cols)))
         row (-> (/ (- (:y p) (:y area)) (+ (:height card) 12)) js/Math.floor (max 0) (min (dec rows)))]
-    (+ (* row cols) col)))
+    (min (+ (* row cols) col) limit)))
+
+(defn- drag-pointer
+  "Where the pointer is in move `m`: the viewport's pointer, else the grab
+  point moved by the delta, else the center of the dragged card (`moved?`:
+  as it is saved after the move). Snapping moves the card but not the pointer."
+  [db m card & {:keys [moved?]}]
+  (cond
+    (and (:with-pointer? m) @viewport/pointer-window-pos)
+    (flow/sub db ::viewport/pointer-pos {:file-id (:file-id m)})
+    (:with-pointer? m)
+    {:x (+ (:x (:start-pos m)) (:x (:delta m))) :y (+ (:y (:start-pos m)) (:y (:delta m)))}
+    :else
+    (let [r (get-in card [:data :rect])
+          d (if moved? {:x 0 :y 0} (:delta m))]
+      {:x (+ (:x r) (:x d) (/ (:width r) 2)) :y (+ (:y r) (:y d) (/ (:height r) 2))})))
+
+(defn- target-slot
+  "Where card `card` dragged in move `m` would land: {:stack-id :index}, nil
+  outside every stack. The index counts the stack's other cards."
+  [db board-id m card]
+  (let [p (drag-pointer db m card)]
+    (when-let [stack (stack-at db board-id p)]
+      (let [others (remove #(= (:item-id card) (:item-id %)) (cards db board-id (:item-id stack)))]
+        {:stack-id (:item-id stack) :index (slot-at stack p (count others))}))))
+
+(defn- preview-stack
+  "Draws the cards of `stack-id` as they would sit while card `drag` moves:
+  without it, and with a slot kept where it would land. Only the render copies
+  change; the move saves the real layout."
+  [db board-id stack-id {:keys [card-id slot]}]
+  (let [stack (get-in db (items/item-path board-id stack-id))
+        others (remove #(= card-id (:item-id %)) (cards db board-id stack-id))
+        i (when (= stack-id (:stack-id slot)) (min (:index slot) (count others)))
+        ordered (if i (concat (take i others) [nil] (drop i others)) others)
+        ctx (placeholder/render-context db board-id)]
+    (reduce (fn [db [n card]]
+              (if-not card
+                db
+                (let [r (object/card-rect stack n)
+                      card (-> card
+                               (assoc-in [:data :rect] (or r (merge (get-in card [:data :rect]) (select-keys (object/card-rect stack 0) [:x :y]))))
+                               (assoc-in [:data :stack-size] (object/stack-size stack)))
+                      card (if r (update card :data dissoc :overflow?) (assoc-in card [:data :overflow?] true))]
+                  (transient/upsert db (render/render-object card ctx)))))
+            db (map-indexed vector ordered))))
+
+(defn- restore-stack
+  "Shows the cards of `stack-id` as saved."
+  [db board-id stack-id]
+  (reduce (fn [db card] (transient/upsert db card)) db (cards db board-id stack-id)))
+
+(defn- drag-card
+  "The move of card `card` now at `m`'s delta: shows where it would land."
+  [db board-id m card]
+  (let [slot (target-slot db board-id m card)
+        before (::card-drag db)
+        own (when (task-object/in-stack? card) (get-in card [:data :parent-object-id]))]
+    (if (and (= slot (:slot before)) (= (:card-id before) (:item-id card)))
+      db
+      (let [drag {:card-id (:item-id card) :slot slot}
+            touched (into (set (:touched before)) (keep identity [own (:stack-id slot) (get-in before [:slot :stack-id])]))
+            db (assoc db ::card-drag (assoc drag :touched touched))]
+        (reduce (fn [db id] (preview-stack db board-id id drag)) db touched)))))
+
+(defmethod moving/on-movement-updated :task [m card db]
+  ;; Only the cards dragged themselves, not those a moved stack carries.
+  (let [own (when (task-object/in-stack? card) (get-in card [:data :parent-object-id]))]
+    [m (if (and (contains? (:direct-ids m) (:item-id card)) (not (contains? (:direct-ids m) own)))
+         (drag-card db (:file-id m) m card)
+         db)]))
+
+(defmethod moving/moving-object :task [card m]
+  ;; A card dragged out of its stack is a loose card again (its width back to
+  ;; a card's), one dragged over a stack takes the stack's size.
+  (let [moved ((get-method moving/moving-object :default) card m)
+        db @flow/app-db
+        {:keys [card-id slot]} (::card-drag db)
+        file-id (:file-id m)
+        stack (some->> (:stack-id slot) (items/item-path file-id) (get-in db))
+        ctx {:theme (flow/sub db :theme.state/theme file-id)}]
+    (cond
+      (not= card-id (:item-id card)) moved
+      (and (task-object/in-stack? card) (nil? stack))
+      (render/render-object (-> moved (update :data dissoc :parent-object-id :stack-size) (assoc-in [:data :group-type] nil)) ctx)
+      (and stack (not (task-object/in-stack? card)))
+      (render/render-object (-> moved
+                                (update :data assoc :group-type :stack :stack-size (object/stack-size stack) :parent-object-id (:item-id stack))
+                                (assoc-in [:data :rect :width] (:width (object/card-sizes (object/stack-size stack)))))
+                            ctx)
+      :else moved)))
+
+(defn- end-card-drag
+  "Ends the preview: the stacks it touched show as saved."
+  [db board-id]
+  (if-let [{:keys [touched]} (::card-drag db)]
+    (reduce (fn [db id] (restore-stack db board-id id)) (dissoc db ::card-drag) touched)
+    db))
+
+(hooks/add-hook :board.object.state.move/did-rollback-hook ::end-card-drag
+                (fn [db {:keys [file-id]}] (end-card-drag db file-id)))
+
+(flow/reg-sub ::hover-slot
+              ;; The slot a dragged card would take in stack `stack-id`, for its placeholder.
+              (fn [db _vk stack-id]
+                (let [{:keys [slot]} (::card-drag db)]
+                  (when (and (flow/sub db ::moving/moving-objects?) (= stack-id (:stack-id slot)))
+                    (:index slot)))))
+
+;; ---------------------------------------------------------------------------
+;; Moving cards: out of a stack, into one, or to another slot of the same one
 
 (defn- set-orders
   "Gives the cards `ids` (in order) the task orders 0, 1, …"
@@ -227,19 +344,21 @@
         db (upd/update-object db (render/render-object card (placeholder/render-context db board-id)))]
     (layout-cards db board-id stack-id)))
 
-(defmethod move/did-move-object :task [db card {:keys [file-id direct-ids]}]
+(defmethod move/did-move-object :task [db card {:keys [file-id direct-ids] :as m}]
   (let [id (:item-id card)
         old-stack-id (when (task-object/in-stack? card) (get-in card [:data :parent-object-id]))
-        r (get-in card [:data :rect])
-        center {:x (+ (:x r) (/ (:width r) 2)) :y (+ (:y r) (/ (:height r) 2))}
-        target (stack-at db file-id center)]
+        db (end-card-drag db file-id)
+        others-in #(count (remove (fn [c] (= id (:item-id c))) (cards db file-id (:item-id %))))
+        pointer (drag-pointer db m card :moved? true)
+        target (stack-at db file-id pointer)]
     (cond
       ;; A stack moved with its cards leaves them be.
       (and old-stack-id (contains? (set direct-ids) old-stack-id)) db
-      target (if (= (:item-id target) old-stack-id)
-               (place-in-stack db file-id id target (slot-at target center))
-               (let [db (place-in-stack db file-id id target (slot-at target center))]
-                 (if old-stack-id (layout-cards db file-id old-stack-id) db)))
+      target (let [idx (slot-at target pointer (others-in target))]
+               (if (= (:item-id target) old-stack-id)
+                 (place-in-stack db file-id id target idx)
+                 (let [db (place-in-stack db file-id id target idx)]
+                   (if old-stack-id (layout-cards db file-id old-stack-id) db))))
       old-stack-id (leave-stack db file-id id)
       :else db)))
 

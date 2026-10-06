@@ -8,6 +8,7 @@
             [board.canvas.facet :as facet]
             [board.canvas.facets.present]
             [board.plan.stack.panel-state]
+            [board.plan.stack.state]
             [board.frame.state]
             [board.object.state.moving]
             [board.history.state :as history]
@@ -278,6 +279,12 @@
                                                                ;; The stack whose panel is open (its cards hide).
                                                                :stack-panel-open? (let [open (<sub :board.plan.stack.panel-state/open-stack-id)]
                                                                                     (and open (= open (:item-id object))))
+                                                               ;; Where the pointer is over a stack, for its buttons' hover look.
+                                                               :stack-pointer (when (= :stack (get-in object [:data :object-type]))
+                                                                                (<sub :board.hover.state/pointer-pos-when-hover vk id))
+                                                               ;; The slot a card being dragged would take in a stack.
+                                                               :stack-slot (when (= :stack (get-in object [:data :object-type]))
+                                                                             (<sub :board.plan.stack.state/hover-slot vk id))
                                                                :input? (<sub :board.input.state/is-input-object-id? id vk)
                                                                :draw-editor-canvas-content?
                                                                (<sub :board.input.state/draw-editor-canvas-content? id vk))

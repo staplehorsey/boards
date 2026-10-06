@@ -5,7 +5,9 @@
   The pen, marker, eraser and lasso are secondary tools under the :freehand
   tool; the toolbar picks between them and sets the stroke's color and deco.
   The eraser is in board.freehand.state.eraser.
-  TODO(port): shape detection and pressure."
+  A stroke is drawn at a constant width: the original takes no pointer pressure.
+  With Detect shapes on, a stroke that is nearly a rectangle, ellipse, line or
+  diamond becomes that shape (YPg with $Og and YOg)."
   (:require ["/geom/unipath.js" :as unipath]
             [board.freehand.state.eraser]
             [account.userevent.state :as userevent]
@@ -201,9 +203,13 @@
         :else
         (let [sec-type (flow/sub db :board.tool.state/active-sec-tool-type)
               index (get-in db [:items file-id :woc :object-index])
-              data (assoc (model/stroke-object-data points kind (flow/sub db ::active-color sec-type)
-                                                    (flow/sub db :theme.state/theme file-id)
-                                                    (when (= :freehand/pen sec-type) (flow/sub db ::active-deco sec-type)))
+              color (flow/sub db ::active-color sec-type)
+              theme (flow/sub db :theme.state/theme file-id)
+              deco (when (= :freehand/pen sec-type) (flow/sub db ::active-deco sec-type))
+              shape (when (flow/sub db ::detect-shapes?) (model/detect-shape path))
+              data (assoc (if shape
+                            (model/shape-object-data shape kind color theme deco)
+                            (model/stroke-object-data points kind color theme deco))
                           :order (vindex/key-at-end (or index (vindex/empty-index))))
               stroke {:item-id id :parent-id file-id :item-type :object :created (transit/now) :data data}]
           (-> (upd/update-object db stroke)
