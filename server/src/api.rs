@@ -96,6 +96,7 @@ pub async fn call(
             let (first, last) = name.trim().split_once(char::is_whitespace).unwrap_or((name.trim(), ""));
             json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email })
         }
+        a if crate::notifications::handles(a) => crate::notifications::call(&st, &user, a, &p).await?,
         a @ ("voting.start" | "voting.get" | "voting.vote" | "voting.end") => crate::voting::call(&st, &user, a, &p).await?,
         "link.enrich" => {
             // The title and description of a public web page, for the link menu.
@@ -183,7 +184,7 @@ pub async fn call(
             let w: Uuid = param(&p, "workspace-id")?;
             ws::require(db, w, &user, Role::Viewer).await?;
             let (members, editors): (i64, i64) = sqlx::query_as(
-                "SELECT count(*), count(*) FILTER (WHERE role <> 'viewer') FROM members WHERE workspace_id = $1",
+                "SELECT count(*), count(*) FILTER (WHERE role NOT IN ('viewer', 'commenter')) FROM members WHERE workspace_id = $1",
             )
             .bind(w)
             .fetch_one(db)
@@ -334,7 +335,8 @@ pub async fn call(
             if writes.is_empty() {
                 ws::require(db, w, &user, Role::Viewer).await?;
             } else {
-                ws::require(db, w, &user, Role::Member).await?;
+                let role = ws::require(db, w, &user, Role::Commenter).await?;
+                items::check_writer(db, role, me, &writes).await?;
                 billing::check_writable(&st, w).await?;
                 billing::check_object_limit(&st, w, &writes).await?;
                 items::write(db, &st.hub, w, me, writes, origin).await?;

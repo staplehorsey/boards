@@ -49,6 +49,34 @@ const WRITABLE_TYPES: &[&str] = &[
     "folder", "file", "object", "section", "trash", "task-container", "task", "multipage", "user-item", "comment", "template",
 ];
 
+/// Whether `role` may make `writes` in `workspace`: members and up write
+/// anything; a commenter only comments (their own comments, and the
+/// per-user items that keep what they have read); a viewer nothing.
+pub async fn check_writer(db: &PgPool, role: crate::workspaces::Role, user: Uuid, writes: &[ItemWrite]) -> ApiResult<()> {
+    use crate::workspaces::Role;
+    if role >= Role::Member {
+        return Ok(());
+    }
+    if role < Role::Commenter {
+        return Err(ApiError::Forbidden("viewers can't edit".into()));
+    }
+    for w in writes {
+        if !matches!(w.item_type.as_str(), "comment" | "user-item") {
+            return Err(ApiError::Forbidden("commenters can only comment".into()));
+        }
+        let existing: Option<(String, Option<Uuid>)> = sqlx::query_as("SELECT item_type, created_by FROM items WHERE item_id = $1")
+            .bind(w.item_id)
+            .fetch_optional(db)
+            .await?;
+        if let Some((ty, by)) = existing {
+            if ty != w.item_type || (ty == "comment" && by != Some(user)) {
+                return Err(ApiError::Forbidden("commenters can only change their own comments".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Writes `items` into `workspace` as `user`, each at the next stag, and
 /// publishes them. Returns the stored items.
 pub async fn write(
@@ -78,15 +106,19 @@ pub async fn write(
     .ok_or_else(|| ApiError::NotFound("workspace".into()))?;
     let first = last - items.len() as i64 + 1;
     let mut out = Vec::with_capacity(items.len());
+    // What each comment and task was before this write, for notifications.
+    let mut before: Vec<Option<(String, bool)>> = Vec::with_capacity(items.len());
     for (i, it) in items.into_iter().enumerate() {
         // An item can't move between workspaces.
-        let other: Option<Uuid> = sqlx::query_scalar("SELECT workspace_id FROM items WHERE item_id = $1")
-            .bind(it.item_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if other.is_some_and(|w| w != workspace) {
+        let other: Option<(Uuid, String, Option<DateTime<Utc>>)> =
+            sqlx::query_as("SELECT workspace_id, data, deleted FROM items WHERE item_id = $1")
+                .bind(it.item_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if other.as_ref().is_some_and(|(w, _, _)| *w != workspace) {
             return Err(ApiError::Forbidden("item belongs to another workspace".into()));
         }
+        before.push(other.map(|(_, data, deleted)| (data, deleted.is_none())));
         let row: Item = sqlx::query_as(
             "INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, deleted)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9 THEN now() END)
@@ -137,6 +169,12 @@ pub async fn write(
     }
     tx.commit().await?;
     hub.publish(workspace, Event::Items { stag: last, items: out.clone(), origin });
+    // Mentions, replies and assignments notify the people they name. A failure
+    // here must not fail the write that already committed.
+    let changes: Vec<(&Item, Option<&(String, bool)>)> = out.iter().zip(before.iter()).map(|(i, b)| (i, b.as_ref())).collect();
+    if let Err(e) = crate::notifications::after_write(db, hub, workspace, user, &changes).await {
+        eprintln!("notifications: {e}");
+    }
     Ok(out)
 }
 

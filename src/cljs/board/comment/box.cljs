@@ -9,6 +9,7 @@
             [account.avatar.state]
             [common.comment.state.crud]
             [common.comment.state.read-cursor]
+            [common.comment.state.recipients :as recipients]
             [editor.core.state.focus]
             [board.editor.views :as editor-views]
             [editor.core.views.input :as input]
@@ -137,11 +138,25 @@
   (flow/dispatch :editor.core.state.focus/set-dom-focus nil false)
   (flow/dispatch :common.comment.state.crud/save-comment vk text))
 
+(defn- notified-footer
+  "Who the comment will tell, under the editor, once the server has said.
+  Original: XSh."
+  []
+  (when-let [recipients (let [{:keys [thread-id object-id]} (<sub ::state/open)]
+                          (<sub :common.comment.state.recipients/recipients (or thread-id object-id)))]
+    (let [me (<sub :account.state.user/user-id)
+          ids (recipients/notified recipients me nil)
+          names (keep #(not-empty (some-> (<sub :account.avatar.state/service-avatar %) :name)) ids)]
+      [:div {:class "us-5320e4c5" :data-wc "comment-notified"
+             :style {:font-size 12 :line-height "16px" :margin-top 8 :overflow "hidden" :text-overflow "ellipsis" :white-space "nowrap"}}
+       (recipients/notified-text names (count ids))])))
+
 (defn composer
   "A box for a comment: a text area with Comment and Cancel. Original: the
   comment editor (data-wc comment-editor). `quote` is text it starts with,
-  quoted."
-  [{:keys [user-id placeholder initial-text on-send on-cancel quote]}]
+  quoted. With :light? it is on the doc page's light ground, not in the dark
+  box of a board's thread."
+  [{:keys [user-id placeholder initial-text on-send on-cancel quote light?]}]
   (r/with-let [draft-id (random-uuid)
                _ (swap! flow/app-db
                         (fn [db]
@@ -157,16 +172,19 @@
       [:div {:class "us-4bff2973 us-095ad1d2 us-4c8942f4" :data-wc "comment-editor"}
        [:div {:class "us-44a0e978" :style {:cursor "text" "--ideal-text-width" "100%"}}
         [:div {:class "us-4bff2973 us-44a0e978"}
-         [:div {:class "us-44a0e978 us-18555913 us-65cc9983 us-6af6dbd8 us-f91108c3 us-1d98c6ac us-e53ffa56 us-bf33847e us-70ba5c6d us-193fa91d us-d9b55880"
+         [:div {:class (str "us-44a0e978 us-18555913 us-65cc9983 us-6af6dbd8 us-f91108c3 us-1d98c6ac "
+                            (if light? "us-8cfe309c us-68b53c54" "us-e53ffa56 us-bf33847e")
+                            " us-70ba5c6d us-193fa91d us-d9b55880")
                 :on-key-down (fn [^js e]
                                (.stopPropagation e)
                                (when (= "Escape" (.-key e)) (on-cancel)))}
           (when draft [editor-views/comment-editor-view {:file-id nil} draft])]]]
+       [notified-footer]
        [:div {:class "us-095ad1d2 us-c90fa100"}
-        [:button {:class "us-14519753 us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558"
+        [:button {:class (str (if light? "us-cdfccf9e" "us-14519753") " us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558")
                   :type "button" :data-wc "comment-save-button" :disabled (str/blank? text)
                   :on-click #(on-send (draft-value @flow/app-db draft-id))} "Comment"]
-        [:button {:class "us-c12b5c7e us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558"
+        [:button {:class (str (if light? "us-f5d64737" "us-c12b5c7e") " us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558")
                   :type "button" :on-click on-cancel} "Cancel"]]]]])
     (finally (swap! flow/app-db input/drop-draft draft-id))))
 
@@ -243,8 +261,9 @@
       [:p {:key i :style (merge text-style {:margin 0 :min-height 22 :white-space "pre-wrap"})} text])))
 
 (defn comment-row
-  "One comment of a thread. Original: the comment container (data-crid)."
-  [vk c root? resolved? editing?]
+  "One comment of a thread. Original: the comment container (data-crid).
+  `light?`: on the doc page's light ground."
+  [vk c root? resolved? editing? & [light?]]
   (r/with-let [menu-open? (r/atom false)
                hover? (r/atom false)
                copied? (r/atom false)]
@@ -260,8 +279,8 @@
        [:div {:class "us-687a0a88 us-8a5ccbd4 us-4bff2973"}
         [:div {:class "us-095ad1d2 us-553c9dd1 us-306df279 us-18c54492 us-55dfc0f6"}
          [:div {:class "us-687a0a88 us-095ad1d2 us-013d0d63 us-1c68eee1 us-0c22c8ff us-14d2eb58"}
-          [:span {:class "us-3cab86ec us-5320e4c5 us-14d2eb58 us-af45ab3d"} name]
-          [:time {:class "us-5320e4c5" :title (some-> published .toString)} (ago published)]]
+          [:span {:class (str "us-3cab86ec us-5320e4c5 us-14d2eb58 us-af45ab3d" (when light? " us-68b53c54"))} name]
+          [:time {:class (str "us-5320e4c5" (when light? " us-41de6933")) :title (some-> published .toString)} (ago published)]]
          [:div {:class "us-095ad1d2 us-4f63e36b"}
           (when (or @hover? picker-here? @menu-open?)
             [:div {:class "us-095ad1d2 us-4bff2973"}
@@ -271,7 +290,7 @@
                                          (let [r (.getBoundingClientRect (.-currentTarget e))]
                                            (reset! tip {:x (+ (.-left r) (/ (.-width r) 2)) :y (.-top r)})))
                        :on-mouse-leave #(reset! tip nil)
-                       :class "us-089367ae us-5f796b66 us-2166b37c us-f24a24a4 us-5d95e691 us-31dca1a2 us-f9dcf407 us-013d0d63 us-87e7337f"
+                       :class (str "us-089367ae us-5f796b66 us-2166b37c us-f24a24a4 us-5d95e691 us-31dca1a2 us-f9dcf407 " (if light? "us-41de6933 us-b5adf7fe" "us-013d0d63 us-87e7337f"))
                        :on-click (fn [^js e]
                                    (let [r (.getBoundingClientRect (.-currentTarget e))]
                                      (flow/dispatch :common.reactions.state/fetch-custom-emojis)
@@ -283,11 +302,11 @@
             (if resolved?
               [:button {:class "us-c12b5c7e us-8ef96408 us-0ac7f555 us-7275de58 us-2166b37c" :type "button" :aria-label "Re-Open comment"
                         :on-click #(flow/dispatch ::state/reopen id)} "Re-Open"]
-              [:button {:class "us-089367ae us-013d0d63 us-87e7337f us-9f31f3bc us-a29ad855 us-2166b37c" :aria-label "Resolve"
+              [:button {:class (str "us-089367ae " (if light? "us-41de6933 us-b5adf7fe" "us-013d0d63 us-87e7337f") " us-9f31f3bc us-a29ad855 us-2166b37c") :aria-label "Resolve"
                         :title "Resolve" :on-click #(flow/dispatch :common.comment.state.crud/resolve-comment id)}
                [icon/icon {:icon :comment-resolve-20}]]))
           [:div {:class "us-095ad1d2" :style {:position "relative"}}
-           [:button {:class "us-089367ae us-0ac7f555 us-2166b37c us-013d0d63 us-87e7337f" :aria-label "More" :aria-haspopup "menu"
+           [:button {:class (str "us-089367ae us-0ac7f555 us-2166b37c " (if light? "us-41de6933 us-b5adf7fe" "us-013d0d63 us-87e7337f")) :aria-label "More" :aria-haspopup "menu"
                      :on-click #(swap! menu-open? not)}
             [icon/icon {:icon :more-20}]]
            (when @menu-open?
@@ -306,10 +325,10 @@
               [menu/menu-item {:icon :delete-outline-20 :title "Delete" :danger? true :container* :button :container-props {:type :button :role "menuitem"}
                                :on-click (fn [] (reset! menu-open? false) (flow/dispatch ::state/delete vk id))}]])]]]
         (if editing?
-          [composer {:user-id user-id :initial-text (state/content->text content)
+          [composer {:user-id user-id :initial-text (state/content->text content) :light? light?
                      :on-send #(flow/dispatch ::state/edit id %) :on-cancel #(flow/dispatch ::state/cancel)}]
           [:<>
-           [:div {:class "us-6af6dbd8 us-f91108c3 us-bf33847e us-ad2f9a1c us-9506cca6"}
+           [:div {:class (str "us-6af6dbd8 us-f91108c3 " (if light? "us-68b53c54" "us-bf33847e") " us-ad2f9a1c us-9506cca6")}
             [:div {:data-wc "readonly-container" :style {:cursor "text"}}
              (map-indexed content-block content)]]
            (when (and (empty? reactions) (or @hover? picker-here?))
@@ -331,7 +350,9 @@
           "Add reaction..."])
        (when picker-here? [emoji-picker])])))
 
-(defn- shell [x y & children]
+(defn shell
+  "The frame of a thread box, at `x` `y` of its container, with its pointer."
+  [x y & children]
   (into [:div {:class "us-29a0b051 us-3b218c0c us-6dcb5fee us-25f16f4b us-702cc24b"
                :style {:left x :top y :width 400 :transition "opacity 100ms"}
                :on-mouse-down #(.stopPropagation %)}
@@ -341,39 +362,48 @@
                          :transform "translate(-50%, -50%) rotate(45deg) rotate(90deg)"}}]]]
         children))
 
+(defn thread-content
+  "What the box holds: the thread of the open comment (its comments, and the
+  reply box), or the box of a first comment being written. `on-cancel` runs
+  when a first comment is given up (by default the box closes). Original: the
+  body of X_h, which the doc page's boxes share."
+  [vk {:keys [thread-id reply? editing] :as open} & [{:keys [placeholder on-cancel]}]]
+  (let [root (when thread-id (<sub ::state/object (:file-id vk) thread-id))
+        user-id (<sub :account.state.user/user-id)
+        replies (when root (<sub ::state/replies vk thread-id))
+        resolved? (and root (state/resolved? root))]
+    (if-not root
+      [:div {:class "us-ccf30e89"}
+       [composer {:user-id user-id :placeholder (or placeholder "Add a comment…")
+                  :on-send #(save! vk %) :on-cancel (or on-cancel #(flow/dispatch ::state/close))}]]
+      [:div {:class "us-0e086297 us-82a4c39c"}
+       [:div {:class "us-4bff2973"} [comment-row vk root true resolved? (= editing (:item-id root))]]
+       (when (seq replies)
+         [:<>
+          [:hr {:aria-hidden true :class "us-2f32db7d us-0874e10e us-0fa42ad8"}]
+          [:div {:class "us-095ad1d2 us-8153fe30 us-5c8c63af us-306df279 us-bd529c54" :style {:flex-direction "column"}}
+           (for [c replies]
+             ^{:key (:item-id c)} [comment-row vk c false resolved? (= editing (:item-id c))])]])
+       (when-not resolved?
+         (if reply?
+           [composer {:user-id user-id :placeholder "Reply…" :quote (:quote open)
+                      :on-send #(save! vk %) :on-cancel #(flow/dispatch ::state/cancel)}]
+           [:div {:class "us-095ad1d2 us-4a125309"}
+            [avatar user-id]
+            [:div {:class "us-687a0a88 us-8a5ccbd4"}
+             [:button {:class "us-65cc9983 us-6af6dbd8 us-6de7c6ef us-034b54e1 us-a7f9494e us-3cadfafb us-4286499f us-968353c9 us-1960f77e us-b4f60402"
+                       :on-click #(flow/dispatch ::state/start-reply)} "Reply…"]]]))])))
+
 (defn popover
   "The box of the open thread, or of a first comment being written, beside the
   object's badge. Original: X_h."
   [vk]
-  (when-let [{:keys [object-id thread-id reply? editing] free-pos :pos :as open} (<sub ::state/open)]
+  (when-let [{:keys [object-id thread-id] free-pos :pos :as open} (<sub ::state/open)]
     (let [object (when object-id (<sub ::state/object (:file-id vk) object-id))
           root (when thread-id (<sub ::state/object (:file-id vk) thread-id))
           {:keys [x y]} (anchor object (if root (:data root) {:pos free-pos}))
-          pos (when (and x y) (<sub ::viewport/board->viewport-rect vk {:x x :y y :width 0 :height 0}))
-          user-id (<sub :account.state.user/user-id)]
+          pos (when (and x y) (<sub ::viewport/board->viewport-rect vk {:x x :y y :width 0 :height 0}))]
       (when pos
-        (let [replies (when root (<sub ::state/replies vk thread-id))
-              resolved? (and root (state/resolved? root))]
-          ^{:key (str object-id thread-id)}
-          [shell (+ (:x pos) 30.5) (- (:y pos) 22)
-           (if-not root
-             [:div {:class "us-ccf30e89"}
-              [composer {:user-id user-id :placeholder "Add a comment…"
-                         :on-send #(save! vk %) :on-cancel #(flow/dispatch ::state/close)}]]
-             [:div {:class "us-0e086297 us-82a4c39c"}
-              [:div {:class "us-4bff2973"} [comment-row vk root true resolved? (= editing (:item-id root))]]
-              (when (seq replies)
-                [:<>
-                 [:hr {:aria-hidden true :class "us-2f32db7d us-0874e10e us-0fa42ad8"}]
-                 [:div {:class "us-095ad1d2 us-8153fe30 us-5c8c63af us-306df279 us-bd529c54" :style {:flex-direction "column"}}
-                  (for [c replies]
-                    ^{:key (:item-id c)} [comment-row vk c false resolved? (= editing (:item-id c))])]])
-              (when-not resolved?
-                (if reply?
-                  [composer {:user-id user-id :placeholder "Reply…" :quote (:quote open)
-                             :on-send #(save! vk %) :on-cancel #(flow/dispatch ::state/cancel)}]
-                  [:div {:class "us-095ad1d2 us-4a125309"}
-                   [avatar user-id]
-                   [:div {:class "us-687a0a88 us-8a5ccbd4"}
-                    [:button {:class "us-65cc9983 us-6af6dbd8 us-6de7c6ef us-034b54e1 us-a7f9494e us-3cadfafb us-4286499f us-968353c9 us-1960f77e us-b4f60402"
-                              :on-click #(flow/dispatch ::state/start-reply)} "Reply…"]]]))])])))))
+        ^{:key (str object-id thread-id)}
+        [shell (+ (:x pos) 30.5) (- (:y pos) 22)
+         [thread-content vk open]]))))

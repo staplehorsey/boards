@@ -49,6 +49,39 @@
 
 (defn full-plugins? [object-type] (= :full (plugins object-type)))
 
+(def ^:private all-marks
+  "The marks of the original's full set of inline tags (VD): bold, italic,
+  strikethrough, code, highlight and links (it adds emojis, mentions and the
+  soft return, which aren't marks)."
+  #{:b :i :s :code :highlight :a})
+
+(defmulti supported-inline-tags
+  "The marks the text of an object type supports (none for a type not listed).
+  Original: board.editor.context/supported-inline-tags (MU)."
+  identity)
+(defmethod supported-inline-tags :default [_] #{})
+(doseq [t [:connector :link :simple-note :shape :text :w-annotation :sd-actor :attachment :icon :mindmap :image
+           :w-icon :w-tooltip :w-button :w-dropdown :w-group :w-input :w-slider :w-tabs :w-tag :page]]
+  (defmethod supported-inline-tags t [_] all-marks))
+;; A stack's text has no bold or links.
+(defmethod supported-inline-tags :stack [_] #{:highlight :s :code :i})
+
+(def ^:private text-block-tags #{:ul :ol :checklist :h1 :h2 :h3 :p})
+
+(defmulti supported-block-tags
+  "The block tags the text of an object type supports (none for a type not
+  listed). Original: board.editor.context/supported-block-tags (JU)."
+  identity)
+(defmethod supported-block-tags :default [_] #{})
+(doseq [t [:connector :attachment :w-annotation :icon :mindmap :sd-actor :image :w-icon :w-tooltip]]
+  (defmethod supported-block-tags t [_] text-block-tags))
+(doseq [t [:simple-note :shape :text]]
+  (defmethod supported-block-tags t [_] (conj text-block-tags :code-block)))
+(defmethod supported-block-tags :code [_] #{:code-block})
+;; A doc has all of its blocks: the page editor's config lists every tag.
+(defmethod supported-block-tags :page [_]
+  #{:ul :ol :checklist :h1 :h2 :h3 :p :code-block :title :togglelist :divider :quote :callout})
+
 (defn plugin-list
   "The plugins an editor of `object-type` starts with, in the order their
   hooks run: the object type's own, the board editor's (shortcuts), the

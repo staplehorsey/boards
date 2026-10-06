@@ -245,10 +245,13 @@
             db (get-in db [:items file-id :woc :items]))))
 
 (defn rollback
-  "Puts the objects back where they started."
+  "Puts the objects back where they started; types that showed the move
+  elsewhere (a stack's slots) undo that through ::did-rollback-hook."
   [db]
   (if-let [m (moving db)]
-    (-> (place db (assoc m :delta {:x 0 :y 0})) moving/clear-fast-move)
+    (-> (place db (assoc m :delta {:x 0 :y 0}))
+        moving/clear-fast-move
+        (as-> db (hooks/apply-hooks db ::did-rollback-hook m)))
     db))
 
 (flow/reg-event ::rollback rollback)

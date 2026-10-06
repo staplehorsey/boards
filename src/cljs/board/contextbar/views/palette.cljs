@@ -1401,9 +1401,9 @@
                                               (reset! open? false)
                                               (doseq [id ids] (flow/dispatch :board.plan.stack.state/sort-cards vk id k)))}])]]))
 
-;; A stack's bar. Original: f7 :stack.
-;; TODO(port): showing the cards in the sidebar, and where the original
-;; keeps the default card color (here [:data :card-color]).
+;; A stack's bar. Original: f7 :stack. The default card color is the stack's own
+;; color ([:data :style :color], read by Iyf when a card is added); the
+;; button that shows the cards in the sidebar is for one stack (wmh).
 (defmethod options* :stack [_ ids vk]
   [frame {:ids ids :viewport-key vk}
    [filter-selection ids vk]
@@ -1413,14 +1413,14 @@
    [divider]
    [color-picker ids vk {:colors (remove #{:white} board.simple-note.state/colors)
                          :tooltip "Default card color"
-                         :value-fn #(get-in % [:data :card-color] :blue)
-                         :set-fn (fn [o color] (assoc-in o [:data :card-color] color))}]
+                         :value-fn #(get-in % [:data :style :color] :blue)}]
    [divider]
    [sort-button ids vk]
    [wide-divider]
-   (let [open? (= (first ids) (:stack-id (<sub :board.plan.stack.panel-state/panel)))]
-     [button {:icon :stack-sidebar-20 :tooltip (if open? "Hide sidebar" "Show cards in sidebar") :active? open?
-              :on-click #(flow/dispatch :board.plan.stack.panel-state/toggle-panel (first ids))}])
+   (when (= 1 (count ids))
+     (let [open? (= (first ids) (:stack-id (<sub :board.plan.stack.panel-state/panel)))]
+       [button {:icon :stack-sidebar-20 :tooltip (if open? "Hide sidebar" "Show cards in sidebar") :active? open?
+                :on-click #(flow/dispatch :board.plan.stack.panel-state/toggle-panel (first ids))}]))
    [more-buttons ids vk]])
 
 (defmethod options* :connector [_ ids vk]

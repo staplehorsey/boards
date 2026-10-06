@@ -11,6 +11,7 @@
             [board.connector.state]
             [board.connector.state.add]
             [board.flowchart.tools.state]
+            [board.comment.state]
             [board.frame.model]
             [board.frame.section.state]
             [board.frame.state]
@@ -1259,10 +1260,11 @@
 
 ;; What a commenter sees: Select and Pan, then the comment tool.
 ;; Original: S5 [:mode :comment].
-;; TODO(port): the comment tool (T5 :comment, :board.comment.*).
 (defmethod toolbar-content* [:mode :comment] [vk _ _]
   [scroll-column {:class (css :padding "5px")}
-   [select-and-pan vk]])
+   [select-and-pan vk]
+   [pri-tool-button vk :comment :class (css :margin-bottom "4px")
+    :on-click #(flow/dispatch ::tool/select-pri-tool :comment)]])
 
 ;; TODO(port): the notes mode toolbar (card tool and sidebar button, KZm),
 ;; which needs note cards (object type :note).
