@@ -29,7 +29,7 @@
 
 (declare put-remote!)
 
-(defn- put!
+(defn put!
   "A promise of `body` stored at `url`: a server's upload URL, or the
   browser's own store (no server, nor a service worker in the desktop app)."
   [url body content-type]

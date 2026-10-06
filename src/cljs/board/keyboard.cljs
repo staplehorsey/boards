@@ -29,6 +29,7 @@
             [board.object.state.align]
             [app.api]
             [red.clipboard]
+            [board.clipboard.image]
             [board.print.state]
             [search.state.combined-menu]
             [board.object.state.lock]
@@ -298,9 +299,10 @@
 (defn- copy!
   "Puts the selection on the clipboard. Original: rGg."
   [vk ^js e]
-  (when-let [{:keys [objects html text]} (board.clipboard.state/copy-payload @flow/app-db vk)]
+  (when-let [{:keys [objects html text file-id image-id]} (board.clipboard.state/copy-payload @flow/app-db vk)]
+    (flow/dispatch :board.clipboard.state/presign-imager-request file-id objects image-id)
     (flow/dispatch :board.clipboard.state/save-copied-objects objects)
-    (.setData (.-clipboardData e) "text/html" html)
+    (.setData (.-clipboardData e) "text/html" (board.clipboard.image/with-image html image-id))
     (when text (.setData (.-clipboardData e) "text/plain" text))
     (.preventDefault e)
     true))
@@ -335,9 +337,10 @@
   "Copies the selection through the clipboard API, for the iPad client whose copy
   events don't fire for key presses. Original: sGg."
   [vk]
-  (when-let [{:keys [objects html text]} (board.clipboard.state/copy-payload @flow/app-db vk)]
+  (when-let [{:keys [objects html text file-id image-id]} (board.clipboard.state/copy-payload @flow/app-db vk)]
+    (flow/dispatch :board.clipboard.state/presign-imager-request file-id objects image-id)
     (flow/dispatch :board.clipboard.state/save-copied-objects objects)
-    (write-clipboard! html text)
+    (write-clipboard! (board.clipboard.image/with-image html image-id) text)
     true))
 
 (defn- paste-with-clipboard!

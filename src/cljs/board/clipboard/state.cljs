@@ -296,7 +296,8 @@
          objects)))
 
 (defn copy-payload
-  "What copying the selection puts on the clipboard: {:objects :html :text},
+  "What copying the selection puts on the clipboard: {:objects :html :text}, and
+  the :image-id the picture of them is stored under (board.clipboard.image),
   nil with nothing to copy or while text is edited. Original: qGg."
   [db vk]
   (let [top (copyable-objects db vk)]
@@ -307,6 +308,8 @@
             data (transit/write (cond-> {:objects objects :table-items table-items :copy-id (str (random-uuid)) :file-id (:file-id vk)}
                                   (seq color-defs) (assoc :color-defs color-defs)))]
         {:objects objects
+         :file-id (:file-id vk)
+         :image-id (random-uuid)
          :html (str "<span " payload-attr "=\"" (gstring/htmlEscape data) "\"></span>")
          :text (not-empty (apply str (interpose "\n\n" (remove empty? (map object-text top)))))}))))
 
