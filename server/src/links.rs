@@ -215,6 +215,20 @@ async fn image_data_uri(base: &reqwest::Url, href: &str, max: usize, allow_priva
 
 /// The title and description of a public page; with `assets` also its icon
 /// and its picture (og:image) as data URIs.
+/// The first `max` bytes of a public web address, and its content type (for
+/// an agent adding an image by URL). The same rules as `enrich`.
+pub async fn fetch_bytes(url: &str, max: usize, allow_private: bool) -> ApiResult<(String, Vec<u8>)> {
+    let url = reqwest::Url::parse(url.trim()).map_err(|_| ApiError::BadRequest("url: not a web address".into()))?;
+    let got = fetch(&url, max + 1, allow_private).await?;
+    if !got.ok {
+        return Err(ApiError::BadRequest("that address didn't answer with a file".into()));
+    }
+    if got.body.len() > max {
+        return Err(ApiError::BadRequest("that file is too big".into()));
+    }
+    Ok((got.content_type.split(';').next().unwrap_or_default().trim().to_string(), got.body))
+}
+
 /// `allow_private` (`LINK_ENRICH_ALLOW_PRIVATE=1`, for tests against a local
 /// stub; never in production) lifts the public-address rule.
 pub async fn enrich(url: &str, assets: bool, allow_private: bool) -> ApiResult<Value> {

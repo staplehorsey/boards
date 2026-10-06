@@ -93,6 +93,33 @@ pub async fn initiate(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
     Ok(json!({ "attachment-id": id, "parts": urls }))
 }
 
+/// Stores a whole file made server-side (an agent's image): its asset, readable
+/// at `/assets/{id}`, within the workspace's upload limits.
+pub async fn store(st: &AppState, user: &CurrentUser, workspace: Uuid, content_type: &str, file_name: &str, bytes: &[u8]) -> ApiResult<Uuid> {
+    ws::require(&st.db, workspace, user, Role::Member).await?;
+    if bytes.len() > MAX_BYTES {
+        return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "files can be up to 64 MB".into()));
+    }
+    crate::billing::check_upload(st, workspace, bytes.len() as i64).await?;
+    let id = Uuid::new_v4();
+    let d = dir();
+    tokio::fs::create_dir_all(&d).await.map_err(|e| ApiError::Internal(e.into()))?;
+    tokio::fs::write(d.join(id.to_string()), bytes).await.map_err(|e| ApiError::Internal(e.into()))?;
+    sqlx::query(
+        "INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, file_name, num_parts, declared_size, size, completed)
+         VALUES ($1, $2, $3, $4, $5, 1, $6, $6, now())",
+    )
+    .bind(id)
+    .bind(workspace)
+    .bind(user.user_id)
+    .bind(content_type)
+    .bind(file_name)
+    .bind(bytes.len() as i64)
+    .execute(&st.db)
+    .await?;
+    Ok(id)
+}
+
 /// `attachment.complete-upload`: joins the parts into the file.
 pub async fn complete(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
     let id: Uuid = serde_json::from_value(p["attachment-id"].clone()).map_err(|e| ApiError::BadRequest(format!("attachment-id: {e}")))?;

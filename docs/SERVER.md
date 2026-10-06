@@ -313,19 +313,60 @@ picks the workspace (and its login branding).
 
 ## MCP
 
-`/mcp` (MCP over streamable HTTP; bearer API token) exposes these tools:
+`/mcp` (MCP over streamable HTTP; bearer API token) lets an agent do what a
+person does in the app, with every tool answering structured JSON. Every
+write goes through the same sync path as the client's (and the history log),
+so open clients see an agent's edits live and the data has exactly the shape
+the client writes: objects arrive without `:gfx` and the client draws them,
+connector routes and mind map layouts are computed there.
 
-- `list_workspaces`, `list_items` (folders and boards)
-- `get_board` (objects as structured JSON) and `search`
-- `create_board`, `create_folder`, `rename_item`, `move_item`, `delete_item`
-- `add_objects`, `update_objects` and `delete_objects` (stickies, shapes,
-  text, connectors, mind maps…)
-- `share_item`, `invite_member` and the team tools
-- `export` (`item_id` or `workspace_id` → a `.boards` file as
-  `file_base64`) and `import` (`workspace_id`, `file_base64`, `parent_id`?)
+- **Workspace and tree:** `list_workspaces`, `list_items` (folders, boards,
+  docs and tabbed folders), `search`, `create_board`, `create_folder`
+  (`tabbed: true` makes a tabbed folder whose boards are its tabs),
+  `rename_item`, `move_item`, `delete_item`, `list_members`, `invite_member`.
+  New boards, folders and docs get an `:order` after their siblings.
+- **Objects:** `add_objects`, `update_objects`, `delete_objects`, `get_board`
+  and `get_object`. `add_objects` takes a list of `{type, ...}`:
+  - `sticky`, `shape` (`shape`: rect, pill, ellipse, diamond, ...), `text`, `section`
+    and `frame` (`frame_type`: plain, desktop, iphone-14, ipad, ...): `x`, `y`, `width`,
+    `height`, `color`, `text`, or `blocks` for rich text. A block is a string
+    or `{tag, text | runs, checked}` with tags `p`, `h1`-`h3`, `ul`, `ol`,
+    `checklist`, `code-block`, `callout`, `quote`, `togglelist`; runs are
+    strings or `{text, bold, italic, underline, strike, code, highlight, href}`.
+  - `connector`: `from` and `to` (an object id or a `ref` made earlier in the
+    same call), with a `text` label.
+  - `mindmap` (a root with nested `children: [{text, children}]`) and
+    `mindmap_node` (branches under an existing node: `parent`).
+  - `stack` (`title`, `cards`) and `card` (`title`, `stack`; a card is a
+    `:task` object plus a `:task` item in the board's task container, made
+    for you). `link` (`url`; `enrich: true` fetches the page's title and
+    icon like the app) and `image` (a public `url`, or `data_base64`, stored as an
+    asset; optional `crop: {x, y, width, height}` as fractions).
+  - `ref` names an object so later ones in the call can point at it
+    (`from`, `to`, `parent`, `stack`). The answer lists the ids and
+    the refs.
+  - `update_objects` changes position, size, text, color, shape, a
+    connector's ends, a link's url, a crop, the frame holding an object, or
+    any data key through `patch`.
+- **Docs:** `create_doc`, `get_doc`, `update_doc` (title, blocks replaced or
+  appended with `append: true`): a `:page` file with its block map.
+- **Comments:** `add_comment` (on an `object_id`, at a point `x`, `y`, or a
+  reply with `thread_id`), `list_comments`, `resolve_thread` (and reopen),
+  `react_to_comment` (emoji, `add: false` to take it back), `delete_comment`.
+- **Voting:** `voting_start` (`votes_per_person`, `duration_seconds`),
+  `voting_vote` (`delta` 1 or -1), `voting_end`, `voting_results`.
+- **Copies and templates:** `copy_item`, `save_as_template`,
+  `list_templates`, `create_from_template`.
+- **Sharing and files:** `share_item` (a person, a team or an anyone-with-
+  the-link, as viewer or editor), `list_shares`, `unshare_item`, `export`
+  (`item_id` or `workspace_id` → a `.boards` file as `file_base64`) and
+  `import` (`workspace_id`, `file_base64`, `parent_id`?).
 
-Changes made through MCP go through the same sync path, so open clients see
-an agent's edits live.
+Not covered: freehand drawings and the wireframe/icon libraries (`get_object`
+and `update_objects` with `patch` still reach them). Tools check the
+caller's role and the plan (read-only after a lapse, object limits) like the
+app does. `tests/server/mcp.mjs` is an agent script that builds a board with
+one of everything, reads it back, and opens it in the browser.
 
 ## API
 
@@ -591,6 +632,7 @@ server with `DEV_AUTH=1`; `BOARDS_URL` defaults to http://localhost:8099):
 
 ```
 node tests/server/collab.mjs         # two users: live edits, presence, reconnects, MCP edits
+node tests/server/mcp.mjs            # an agent builds a board with every object type, then it opens in the browser
 node tests/server/workspace.mjs      # invites, members, teams, domains, workspaces, logout (BILLING=off)
 node tests/server/billing.mjs        # with billing on and Stripe sandbox prices
 node tests/server/zitadel-login.mjs  # the real login through Zitadel

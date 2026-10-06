@@ -141,6 +141,16 @@ pub fn encode_value(v: &Value, uuids: bool) -> Value {
         Value::Object(o) if o.len() == 1 && o.contains_key("#set") => {
             serde_json::json!(["~#set", encode_value(&o["#set"], uuids)])
         }
+        // A string kept as text even if it looks like a keyword or a UUID.
+        Value::Object(o) if o.len() == 1 && o.contains_key("#str") => {
+            let s = o["#str"].as_str().unwrap_or_default();
+            Value::String(if s.starts_with(['~', '^', '`']) { format!("~{s}") } else { s.to_string() })
+        }
+        // Any other tagged value ({"#DateTime": "2026-…Z"}), as decode gives it.
+        Value::Object(o) if o.len() == 1 && o.keys().next().is_some_and(|k| k.len() > 1 && k.starts_with('#')) => {
+            let (k, x) = o.iter().next().unwrap();
+            serde_json::json!([format!("~{k}"), encode_value(x, uuids)])
+        }
         Value::Object(o) => {
             let mut a = vec![Value::String("^ ".into())];
             for (k, x) in o {

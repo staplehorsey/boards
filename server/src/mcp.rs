@@ -31,44 +31,14 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 
 fn tools() -> Vec<Value> {
     let id = json!({"type": "string", "description": "a UUID"});
-    let object = json!({
-        "type": "object",
-        "properties": {
-            "type": {"type": "string", "enum": ["sticky", "shape", "text"], "description": "what to add"},
-            "x": {"type": "number"}, "y": {"type": "number"},
-            "width": {"type": "number"}, "height": {"type": "number"},
-            "text": {"type": "string", "description": "the object's text; newlines start paragraphs"},
-            "color": {"type": "string", "description": "yellow, blue, green, orange, purple, red, white, ..."},
-            "shape": {"type": "string", "description": "for shapes: rect, rounded, oval, diamond, triangle, ..."}
-        },
-        "required": ["type", "x", "y"]
-    });
-    let update = json!({
-        "type": "object",
-        "properties": {
-            "id": id, "x": {"type": "number"}, "y": {"type": "number"},
-            "width": {"type": "number"}, "height": {"type": "number"},
-            "text": {"type": "string"}, "color": {"type": "string"}
-        },
-        "required": ["id"]
-    });
-    vec![
+    let mut all = vec![
         tool("list_workspaces", "The workspaces you belong to, with your role and plan.", json!({}), &[]),
         tool("list_items", "Folders and boards in a workspace, or inside one folder.",
              json!({"workspace_id": id, "parent_id": id}), &["workspace_id"]),
         tool("search", "Find boards and folders by title.", json!({"workspace_id": id, "query": {"type": "string"}}), &["workspace_id", "query"]),
-        tool("get_board", "A board's objects (stickies, shapes, text, connectors, ...) with their position, size, text and style.",
-             json!({"board_id": id}), &["board_id"]),
-        tool("create_board", "Creates a board.", json!({"workspace_id": id, "parent_id": id, "title": {"type": "string"}}), &["workspace_id", "title"]),
-        tool("create_folder", "Creates a folder.", json!({"workspace_id": id, "parent_id": id, "title": {"type": "string"}}), &["workspace_id", "title"]),
         tool("rename_item", "Renames a board or folder.", json!({"item_id": id, "title": {"type": "string"}}), &["item_id", "title"]),
         tool("move_item", "Moves a board or folder into another folder.", json!({"item_id": id, "parent_id": id}), &["item_id", "parent_id"]),
         tool("delete_item", "Deletes a board, folder or object.", json!({"item_id": id}), &["item_id"]),
-        tool("add_objects", "Adds stickies, shapes or text to a board.",
-             json!({"board_id": id, "objects": {"type": "array", "items": object}}), &["board_id", "objects"]),
-        tool("update_objects", "Moves, resizes, recolors or retexts objects on a board.",
-             json!({"board_id": id, "objects": {"type": "array", "items": update}}), &["board_id", "objects"]),
-        tool("delete_objects", "Deletes objects from a board.", json!({"board_id": id, "ids": {"type": "array", "items": id}}), &["board_id", "ids"]),
         tool("list_members", "The members of a workspace and their roles.", json!({"workspace_id": id}), &["workspace_id"]),
         tool("invite_member", "Invites someone to a workspace by email.",
              json!({"workspace_id": id, "email": {"type": "string"}, "role": {"type": "string", "enum": ["viewer", "member", "admin"]}}),
@@ -78,7 +48,9 @@ fn tools() -> Vec<Value> {
         tool("import", "Imports a .boards file (base64) into a workspace as copies, under a folder (parent_id) or My boards.",
              json!({"workspace_id": id, "parent_id": id, "file_base64": {"type": "string", "description": "the .boards file, base64-encoded"}}),
              &["workspace_id", "file_base64"]),
-    ]
+    ];
+    all.extend(crate::agent_more::tools());
+    all
 }
 
 pub async fn handle(State(st): State<AppState>, user: CurrentUser, Json(req): Json<Value>) -> Response {
@@ -93,7 +65,7 @@ pub async fn handle(State(st): State<AppState>, user: CurrentUser, Json(req): Js
             "protocolVersion": PROTOCOL,
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "boards", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Boards: whiteboards in workspaces. Use list_workspaces, then list_items/get_board to find things; add_objects/update_objects to edit boards. Coordinates are board pixels; y grows down."
+            "instructions": "Boards: whiteboards in workspaces. Use list_workspaces, then list_items/get_board to find things; add_objects/update_objects/delete_objects edit boards (stickies, shapes, text, sections, frames, mind maps, connectors, links, stacks, cards, images), create_doc/update_doc edit docs, add_comment/list_comments handle comments, voting_* run voting, share_item shares, save_as_template/create_from_template use templates. Coordinates are board pixels; y grows down. Give objects a `ref` to refer to them (connectors, parents) later in the same call."
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
@@ -115,11 +87,11 @@ pub async fn handle(State(st): State<AppState>, user: CurrentUser, Json(req): Js
     Json(body).into_response()
 }
 
-fn arg<T: serde::de::DeserializeOwned>(a: &Value, key: &str) -> ApiResult<T> {
+pub(crate) fn arg<T: serde::de::DeserializeOwned>(a: &Value, key: &str) -> ApiResult<T> {
     serde_json::from_value(a.get(key).cloned().unwrap_or(Value::Null)).map_err(|e| ApiError::BadRequest(format!("{key}: {e}")))
 }
 
-fn opt_arg<T: serde::de::DeserializeOwned>(a: &Value, key: &str) -> ApiResult<Option<T>> {
+pub(crate) fn opt_arg<T: serde::de::DeserializeOwned>(a: &Value, key: &str) -> ApiResult<Option<T>> {
     match a.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|e| ApiError::BadRequest(format!("{key}: {e}"))),
@@ -127,108 +99,16 @@ fn opt_arg<T: serde::de::DeserializeOwned>(a: &Value, key: &str) -> ApiResult<Op
 }
 
 /// An item, checking `user` may at least view it (or edit, with `min`).
-async fn item_for(st: &AppState, user: &CurrentUser, id: Uuid, min: Role) -> ApiResult<Item> {
+pub(crate) async fn item_for(st: &AppState, user: &CurrentUser, id: Uuid, min: Role) -> ApiResult<Item> {
     let item = items::get(&st.db, id).await?;
     ws::require(&st.db, item.workspace_id, user, min).await?;
     Ok(item)
 }
 
-/// The text of an object's content blocks, a line per block.
-fn text_of(data: &Value) -> String {
-    let mut blocks: Vec<(String, String)> = data[":content"]
-        .as_object()
-        .map(|m| {
-            m.values()
-                .map(|b| {
-                    let idx = b[":idx"].as_str().unwrap_or_default().to_string();
-                    let text = b[":content"]
-                        .as_array()
-                        .map(|c| c.iter().map(run_text).collect::<String>())
-                        .unwrap_or_default();
-                    (idx, text)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    blocks.sort();
-    blocks.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n")
-}
-
-fn run_text(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Array(a) => a.iter().skip(1).map(run_text).collect(),
-        _ => String::new(),
-    }
-}
-
-fn blocks_of(text: &str) -> Value {
-    let mut m = serde_json::Map::new();
-    for (i, line) in text.split('\n').enumerate() {
-        let content = if line.is_empty() { json!([]) } else { json!([line]) };
-        m.insert(Uuid::new_v4().to_string(), json!({ ":tag": ":p", ":idx": format!("{}/agent/", 12 + i), ":content": content }));
-    }
-    Value::Object(m)
-}
-
-fn summarize(item: &Item) -> Value {
-    let d = transit::decode(&item.data);
-    let kind = match d[":object-type"].as_str().unwrap_or(&item.item_type).trim_start_matches(':') {
-        "simple-note" => "sticky".to_string(),
-        other => other.to_string(),
-    };
-    let r = &d[":rect"];
-    let mut o = json!({ "id": item.item_id, "type": kind, "text": text_of(&d),
-                        "x": r[":x"], "y": r[":y"], "width": r[":width"], "height": r[":height"] });
-    if let Some(c) = d[":style"][":color"].as_str() {
-        o["color"] = json!(c.trim_start_matches(':'));
-    }
-    if let Some(s) = d[":shape-type"].as_str() {
-        o["shape"] = json!(s.trim_start_matches(':'));
-    }
-    for (k, out) in [(":from-id", "from"), (":to-id", "to"), (":parent-object-id", "parent_object")] {
-        if let Some(v) = d[k].as_str() {
-            o[out] = json!(v);
-        }
-    }
-    o
-}
-
-async fn board_objects(st: &AppState, board: Uuid) -> ApiResult<Vec<Item>> {
-    Ok(items::children(&st.db, board).await?.into_iter().filter(|i| i.item_type == "object").collect())
-}
-
-fn new_object(kind: &str, o: &Value, order: i64) -> ApiResult<Value> {
-    let x = o["x"].as_f64().unwrap_or(0.0);
-    let y = o["y"].as_f64().unwrap_or(0.0);
-    let text = o["text"].as_str().unwrap_or_default();
-    let color = format!(":{}", o["color"].as_str().unwrap_or(match kind { "sticky" => "yellow", "shape" => "white", _ => "default" }));
-    let (object_type, w, h) = match kind {
-        "sticky" => (":simple-note", 240.0, 240.0),
-        "shape" => (":shape", 96.0, 72.0),
-        "text" => (":text", 0.0, 24.0),
-        other => return Err(ApiError::BadRequest(format!("can't add a {other}"))),
-    };
-    let mut d = json!({
-        ":object-type": object_type,
-        ":rect": { ":x": x, ":y": y, ":width": o["width"].as_f64().unwrap_or(w), ":height": o["height"].as_f64().unwrap_or(h) },
-        ":content": blocks_of(text),
-        ":style": { ":color": color },
-        ":order": [order],
-        ":v": 91,
-    });
-    match kind {
-        "shape" => d[":shape-type"] = json!(format!(":{}", o["shape"].as_str().unwrap_or("rect"))),
-        "text" => {
-            d[":autosize"] = json!(true);
-            d[":style"][":text-align"] = json!(":left");
-        }
-        _ => {}
-    }
-    Ok(d)
-}
-
 async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> ApiResult<Value> {
+    if let Some(v) = crate::agent_more::call(st, user, name, a).await? {
+        return Ok(v);
+    }
     let db = &st.db;
     let me = user.user_id;
     Ok(match name {
@@ -267,7 +147,7 @@ async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> 
             let query: Option<String> = opt_arg(a, "query")?;
             let rows: Vec<Item> = sqlx::query_as(
                 "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
-                 FROM items WHERE workspace_id = $1 AND deleted IS NULL AND item_type IN ('folder', 'file', 'section')
+                 FROM items WHERE workspace_id = $1 AND deleted IS NULL AND item_type IN ('folder', 'file', 'section', 'multipage')
                    AND ($2::uuid IS NULL OR parent_id = $2) AND ($3::text IS NULL OR title ILIKE '%' || $3 || '%')
                  ORDER BY updated DESC LIMIT 200",
             )
@@ -276,14 +156,10 @@ async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> 
             .bind(query)
             .fetch_all(db)
             .await?;
-            json!(rows.iter().map(|i| json!({"id": i.item_id, "type": if i.item_type == "file" { "board" } else { &i.item_type },
+            json!(rows.iter().map(|i| json!({"id": i.item_id, "type": match i.item_type.as_str() {
+                                                   "file" => if transit::decode(&i.data)[":file-type"].as_str() == Some(":page") { "doc" } else { "board" },
+                                                   "multipage" => "tabbed_folder", other => other },
                                                "title": i.title, "parent_id": i.parent_id, "updated": i.updated})).collect::<Vec<_>>())
-        }
-        "get_board" => {
-            let board: Uuid = arg(a, "board_id")?;
-            let item = item_for(st, user, board, Role::Viewer).await?;
-            let objects = board_objects(st, board).await?;
-            json!({ "id": board, "title": item.title, "objects": objects.iter().map(summarize).collect::<Vec<_>>() })
         }
         "create_board" | "create_folder" => {
             let w: Uuid = arg(a, "workspace_id")?;
@@ -298,16 +174,25 @@ async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> 
                     .await?,
             };
             let board = name == "create_board";
-            let data = if board {
-                json!({ ":file-type": ":board", ":title": title, ":font-family": "Dinsical" })
-            } else {
-                json!({ ":name": title })
-            };
+            let tabbed = !board && opt_arg::<bool>(a, "tabbed")?.unwrap_or(false);
             let id = Uuid::new_v4();
-            items::write(db, &st.hub, w, me, vec![ItemWrite {
-                item_id: id, parent_id: Some(parent), item_type: if board { "file" } else { "folder" }.into(),
-                data: transit::encode(&data), title: title.clone(), deleted: false,
-            }], None).await?;
+            let mut writes = vec![];
+            let (item_type, data) = if board {
+                // As a board is made in the app: its font and the id of its task container.
+                let container = Uuid::new_v4();
+                writes.push(ItemWrite { item_id: container, parent_id: Some(id), item_type: "task-container".into(),
+                    data: transit::encode(&json!({ ":from-snapshot": { ":item-id": id, ":stag": 0 } })), title: String::new(), deleted: false });
+                ("file", json!({ ":file-type": ":board", ":title": title, ":font-family": "Dinsical", ":task-container-id": container }))
+            } else if tabbed {
+                crate::agent_more::tabbed_folder(&title)
+            } else {
+                ("folder", json!({ ":name": title }))
+            };
+            let mut data = data;
+            data[":order"] = crate::agent_more::next_order(st, parent).await?;
+            writes.insert(0, ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(),
+                data: transit::encode(&data), title: title.clone(), deleted: false });
+            items::write(db, &st.hub, w, me, writes, None).await?;
             json!({ "id": id, "title": title })
         }
         "rename_item" | "move_item" | "delete_item" => {
@@ -336,78 +221,6 @@ async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> 
                 _ => w.deleted = true,
             }
             items::write(db, &st.hub, item.workspace_id, me, vec![w], None).await?;
-            json!({ "ok": true })
-        }
-        "add_objects" => {
-            let board: Uuid = arg(a, "board_id")?;
-            let b = item_for(st, user, board, Role::Member).await?;
-            billing::check_writable(st, b.workspace_id).await?;
-            let existing = board_objects(st, board).await?;
-            let mut order = existing.iter().filter_map(|i| transit::decode(&i.data)[":order"][0].as_i64()).max().unwrap_or(0);
-            let objs: Vec<Value> = arg(a, "objects")?;
-            let mut writes = vec![];
-            let mut ids = vec![];
-            for o in &objs {
-                order += 1;
-                let kind = o["type"].as_str().unwrap_or("sticky");
-                let id = Uuid::new_v4();
-                let data = new_object(kind, o, order)?;
-                writes.push(ItemWrite { item_id: id, parent_id: Some(board), item_type: "object".into(),
-                                        data: transit::encode(&data), title: String::new(), deleted: false });
-                ids.push(id);
-            }
-            billing::check_object_limit(st, b.workspace_id, &writes).await?;
-            items::write(db, &st.hub, b.workspace_id, me, writes, None).await?;
-            json!({ "ids": ids })
-        }
-        "update_objects" => {
-            let board: Uuid = arg(a, "board_id")?;
-            let b = item_for(st, user, board, Role::Member).await?;
-            billing::check_writable(st, b.workspace_id).await?;
-            let objs: Vec<Value> = arg(a, "objects")?;
-            let mut writes = vec![];
-            for o in &objs {
-                let id: Uuid = arg(o, "id")?;
-                let item = items::get(db, id).await?;
-                if item.parent_id != Some(board) {
-                    return Err(ApiError::BadRequest(format!("{id} isn't on this board")));
-                }
-                let mut d = transit::decode(&item.data);
-                for (k, key) in [("x", ":x"), ("y", ":y"), ("width", ":width"), ("height", ":height")] {
-                    if let Some(v) = o[k].as_f64() {
-                        d[":rect"][key] = json!(v);
-                    }
-                }
-                if let Some(t) = o["text"].as_str() {
-                    d[":content"] = blocks_of(t);
-                }
-                if let Some(c) = o["color"].as_str() {
-                    d[":style"][":color"] = json!(format!(":{c}"));
-                }
-                // The client redraws an object whose drawing is gone.
-                if let Some(m) = d.as_object_mut() {
-                    m.remove(":gfx");
-                }
-                writes.push(ItemWrite { item_id: id, parent_id: item.parent_id, item_type: item.item_type,
-                                        data: transit::encode(&d), title: item.title, deleted: false });
-            }
-            items::write(db, &st.hub, b.workspace_id, me, writes, None).await?;
-            json!({ "ok": true })
-        }
-        "delete_objects" => {
-            let board: Uuid = arg(a, "board_id")?;
-            let b = item_for(st, user, board, Role::Member).await?;
-            let ids: Vec<Uuid> = arg(a, "ids")?;
-            let mut writes = vec![];
-            for id in ids {
-                let item = items::get(db, id).await?;
-                if item.parent_id != Some(board) {
-                    return Err(ApiError::BadRequest(format!("{id} isn't on this board")));
-                }
-                writes.push(ItemWrite { item_id: id, parent_id: item.parent_id, item_type: item.item_type,
-                                        data: item.data, title: item.title, deleted: true });
-            }
-            items::write(db, &st.hub, b.workspace_id, me, writes, None).await?;
             json!({ "ok": true })
         }
         other => return Err(ApiError::BadRequest(format!("unknown tool {other}"))),
