@@ -761,6 +761,9 @@
         ;; In a doc a list's indent is the width its bullets are drawn for; the
         ;; indent of other blocks follows the line height.
         pad (if (and page? (not list?)) (page-lh units) (px (* spacing units)))
+        ;; What the object type's plugins add to the block's style (a wireframe
+        ;; component's text looks as drawn).
+        css (plugin-views/block-css-of (:item-id object) object id block)
         attrs {:class (cx block-class (if list? (metrics-classes tag) p-class)) :data-block-id (str id)
                :id (str "block-" eid "-" id)
                :style (if (= :ol tag)
@@ -768,7 +771,7 @@
                         {:padding-left pad})}]
     (case tag
       :title ^{:key (str id)} [:h1 (assoc attrs :class (str block-class " title")
-                                          :style page-title-style)
+                                          :style (merge page-title-style css))
                                (block-content object eid i n block mistakes)]
       (:h1 :h2 :h3)
       (let [[el size lh top bottom] (heading-styles tag)
@@ -828,10 +831,10 @@
                              page?
                              (update attrs :style merge page-block-style {:position :relative :padding-left pad})
                              :else (if-let [{:keys [left top width height]} (block-box object block)]
-                                     (update attrs :style merge {:position :absolute :left (px left) :top (px top)
+                                     (update attrs :style merge css {:position :absolute :left (px left) :top (px top)
                                                                  :width (px width) :height (px height) :white-space :pre
                                                                  :padding 0})
-                                     attrs))
+                                     (update attrs :style merge css)))
                         handle
                         (block-content object eid i n block mistakes)])))
 
