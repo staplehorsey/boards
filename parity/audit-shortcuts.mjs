@@ -35,7 +35,6 @@ const GENERATED = {'kb-mode/wireframe-tool': ['d', 'l', 'r', 'o', 'b', 'p', 'a',
 
 const KNOWN_GAPS = {
   'kb-mode/board': {
-    'defmod-alt-m': 'Add comment (comments)',
     'shift-alt-c': 'Toggle comment badges (comments)',
   },
   'kb-mode/note': {'defmod-enter': 'Expand card (cards)', 'shift-enter': 'Add card / Edit stack title (cards)'},
