@@ -5,11 +5,10 @@
   A card is a board object of type :task, with a :task item (its title) in
   the board's task container; the object keeps a copy of both in :task-ref
   and :task-container-ref.
-  TODO(port): the title is edited as the card's text and copied to the task
-  item as :title and :nodes made from it afresh; the original edits the
-  nodes, keeping the keys of the characters it did not touch, and keeps no
-  text in the card object. Also the task page, assignees, tags, due dates, comments and
-  following."
+  The title is edited as the card's text while the card is open, and the task
+  item's :nodes are then edited to match (`object/edit-nodes`): the characters not
+  touched keep their keys, as the original's node edits do; the card keeps no
+  text of its own afterwards."
   (:require [account.state.user]
             [app.transit :as transit]
             [board.clipboard.state :as clipboard]
@@ -102,17 +101,6 @@
        (map (comp layout/block-text val))
        (apply str)))
 
-(defn title-nodes
-  "The title as the task item keeps it: a sorted map from a key (in the
-  order of the characters, ending with this browser's site id) to each
-  character. Original: the task item's :nodes."
-  [title]
-  (when (seq title)
-    (second (reduce (fn [[prev nodes] ch]
-                      (let [k (str-index/key-between prev nil)]
-                        [k (assoc nodes k (str ch))]))
-                    [nil (sorted-map)] title))))
-
 (defn- task-ref
   "What the object keeps of its task item `task`."
   [task]
@@ -133,8 +121,8 @@
   (let [user-id (flow/sub db :account.state.user/user-id)
         ;; A copy of a card has no text of its own: it takes its source's title.
         title (or (not-empty (title-of object)) (get-in object [:data :task-ref :title]) "")]
-    {:item-id (random-uuid) :parent-id container-id :item-type :task :stag 0 :created (transit/now) :access :readwrite
-     :data {:archived? false :title title :nodes (title-nodes title)
+    {:item-id (random-uuid) :parent-id container-id :item-type :task :created (transit/now) :access :readwrite
+     :data {:title title :nodes (object/title-nodes title)
             :card-color (get-in object [:data :style :color])
             :description? false :follower-ids (set (keep identity [user-id]))
             :order [order]}}))
@@ -186,7 +174,7 @@
         ;; The card keeps no text of its own: it is the task item's title.
         bare #(update % :data dissoc :content :marks :only-block-tag)]
     (if-let [task (some->> task-id (items/get-item db))]
-      (let [task (-> task (assoc-in [:data :title] (title-of object)) (assoc-in [:data :nodes] (title-nodes (title-of object))))
+      (let [task (-> task (assoc-in [:data :nodes] (object/edit-nodes (get-in task [:data :nodes]) (get-in task [:data :title]) (title-of object))) (assoc-in [:data :title] (title-of object)))
             db (items/upsert-item-and-sync db task)
             ctx (placeholder/render-context db (:parent-id object))]
         (upd/update-object db (-> object bare (assoc-in [:data :task-ref] (task-ref task)) (render/render-object ctx))))
@@ -298,7 +286,7 @@
   "Renames the card from its page: the item, and the text on the board."
   [db task-id title]
   (if-let [task (items/get-item db task-id)]
-    (let [task (-> task (assoc-in [:data :title] title) (assoc-in [:data :nodes] (title-nodes title)))
+    (let [task (-> task (assoc-in [:data :nodes] (object/edit-nodes (get-in task [:data :nodes]) (get-in task [:data :title]) title)) (assoc-in [:data :title] title))
           db (items/upsert-item-and-sync db task)]
       (update-card db task-id
                    (fn [card]

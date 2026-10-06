@@ -8,11 +8,13 @@
             [board.movable.state.add :as add]
             [app.contextbar.views :as contextbar-views]
             [board.canvas.views.contextmenu]
+            [board.contextbar.views.assignee :as assignee]
             [board.contextbar.views.filter-selection]
             [clojure.set :as set]
             [board.connector.state]
             [board.contextbar.state]
             [board.link.object :as link]
+            [board.link.state :as link-state]
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.color :as color]
@@ -1076,7 +1078,7 @@
            follow? (-> (assoc-in [:data :content] (add/block description))
                        (assoc-in [:data :style :font-size] (if description :s :m)))))))))
 
-(defn- placement-menu
+(defn placement-menu
   "Where an icon sits next to the text: left or right. Original: GJg."
   [placement on-change]
   [segmented {:options [{:label "L" :value :left :props {:data-wc "icon-placement-left" :aria-label "Icon left"}}
@@ -1088,11 +1090,16 @@
 (defn icon-footer
   "The bottom of the icon popup: where the icon is next to the text (`placement-menu` replaces
   the left and right choice) and a button to remove the icon. Original: U0g and vbn, with OJg."
-  [ids & {:keys [popup-visible?- hide-placement? placement-menu-view block-ids]}]
+  [ids & {:keys [popup-visible?- hide-placement? placement-menu-view block-ids
+                 on-placement on-remove placement show-remove? override?]}]
   (let [vk (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key)
         objects (<sub ::objects ids vk)
-        placement (single-value (map #(get-in % [:data :icon-placement]) objects))
-        show-remove? (boolean (if (seq block-ids) (seq (block-icon-names objects block-ids)) (some icon-name-of objects)))
+        ;; `override?`: the icon is not the object's own (a table's cells have theirs); the
+        ;; caller says where it sits, whether to offer removing it and how.
+        placement (if override? placement (single-value (map #(get-in % [:data :icon-placement]) objects)))
+        show-remove? (boolean (if override?
+                                show-remove?
+                                (if (seq block-ids) (seq (block-icon-names objects block-ids)) (some icon-name-of objects))))
         show-placement? (not hide-placement?)]
     (when (or show-placement? show-remove?)
       [:div {:class (cx (css :background-color (v :bg-menu-elevated) :padding-block "10px" :padding-inline "12px"
@@ -1100,32 +1107,35 @@
                         (css :box-shadow "inset 0 1px 0 0 var(--border-subtle-elevated)"))}
        (when show-placement?
          (or placement-menu-view
-             [placement-menu placement #(update-objects! ids :undo/set-icon-placement assoc-in [:data :icon-placement] %)]))
+             [placement-menu placement (or on-placement #(update-objects! ids :undo/set-icon-placement assoc-in [:data :icon-placement] %))]))
        (when show-remove?
          [styled-button {:variant :flat :size :xs
                         :on-click (fn []
-                                    (update-objects! ids :undo/remove-icon
-                                                     (fn [o] (if (seq block-ids)
-                                                               (reduce #(assoc-in %1 [:data :content %2 :icon-name] nil) o block-ids)
-                                                               (assoc-in o [:data :icon-name] nil))))
+                                    (if on-remove
+                                      (on-remove)
+                                      (update-objects! ids :undo/remove-icon
+                                                       (fn [o] (if (seq block-ids)
+                                                                 (reduce #(assoc-in %1 [:data :content %2 :icon-name] nil) o block-ids)
+                                                                 (assoc-in o [:data :icon-name] nil)))))
                                     (when popup-visible?- (reset! popup-visible?- false)))}
           "Remove"])])))
 
 (defn add-icon-button
   "Adds an icon to the selected objects (or changes theirs). `:footer` is the popup's footer, with
   `:popup-visible?-` conj'd on, e.g. `[icon-footer ids]`. Original: S0g (EJg)."
-  [ids & {:keys [show-deco? use-icon-deco-key? default-search default-search-ignore default-icons footer block-ids]
+  [ids & {:keys [show-deco? use-icon-deco-key? default-search default-search-ignore default-icons footer block-ids
+                 icon-names on-pick]
           :or {show-deco? true} :as opts}]
   (r/with-let [open? (r/atom false)]
     (let [vk (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key)
           objects (<sub ::objects ids vk)
           deco-of (if use-icon-deco-key? #(get-in % [:data :style :icon-deco]) #(get-in % [:data :style :deco]))
           deco (if show-deco? (single-value (map deco-of objects)) :fill)]
-      [:f> add-icon-button* {:selected-icon-names (if (seq block-ids) (block-icon-names objects block-ids) (remove nil? (map icon-name-of objects)))
+      [:f> add-icon-button* {:selected-icon-names (or icon-names (if (seq block-ids) (block-icon-names objects block-ids) (remove nil? (map icon-name-of objects))))
                              :default-search default-search :default-search-ignore default-search-ignore
                              :default-icons default-icons :footer footer
                              :deco deco :show-deco? show-deco?
-                             :on-select #(pick-icon! ids % opts)}
+                             :on-select (or on-pick #(pick-icon! ids % opts))}
        open?])))
 
 (defn rotate-button
@@ -1313,8 +1323,8 @@
      [more-buttons ids vk]]))
 
 ;; Edit link: a field with the link's address above the bar; Enter saves it,
-;; Escape or a click elsewhere closes it. Original: B0g (with qNg).
-;; TODO(port): the Remove link button for a link to an item (nNg).
+;; Escape or a click elsewhere closes it. Original: B0g (with zXg).
+;; (The Remove link button (nNg, in qNg) is in the editor's link menu, for linked text: editor.link.plugin.insert-link.)
 (defn- link-edit*
   [ids vk & [{:keys [tooltip active?] :or {tooltip "Edit link" active? true}}]]
   (r/with-let [open? (r/atom false)
@@ -1332,7 +1342,11 @@
           save! (fn []
                   (let [v (str/trim @value)]
                     (when (and (not (str/blank? v)) (not= v url))
-                      (update-objects! ids nil (fn [o] (assoc-in o [:data :url] (link/normalize-url v)))))
+                      (update-objects! ids nil (fn [o] (assoc-in o [:data :url] (link/normalize-url v))))
+                      ;; The page's title and picture are asked for again, a snapshot taken again.
+                      (doseq [id ids]
+                        (flow/dispatch :board.link.state/enrich (:file-id vk) id)
+                        (flow/dispatch :board.link.state/refresh-snapshot (:file-id vk) id)))
                     (close!)))]
       [:div {:class "us-4bff2973" :ref #(reset! root %)}
        [button {:icon :link-20 :tooltip (when-not @open? tooltip) :active? active? :with-subopts? true
@@ -1365,25 +1379,49 @@
 (defn- link-edit [ids vk & [opts]] [:f> link-edit* ids vk opts])
 
 ;; A link's bar. Original: f7 :link (main.js:491236-491262).
-;; TODO(port): the link's text title (Add text), and taking a snapshot of the
-;; page; snapshots need the server.
+;; The snapshot button is in this file's :link bar too. Original: f7 :link with q_.
+(defn- snapshot-button
+  "The picture of the link's page, in a menu of sizes: Thumbnail, the top of the page or all of it,
+  as a desktop or as a phone; and Remove snapshot when there is one. Original: TXg with QXg."
+  [id vk]
+  (r/with-let [open? (r/atom false)]
+    (let [object (first (<sub ::objects [id] vk))
+          busy? (<sub :board.link.state/busy? id)
+          snapshot (get-in object [:data :snapshot])]
+      [:div {:class "us-4bff2973"}
+       [button {:icon :snapshot-20 :tooltip (when-not @open? "Take snapshot") :with-subopts? true
+                :active? (boolean snapshot) :disabled? busy?
+                :on-click #(c/toggle-on-click % open?)}]
+       [c/menu {:visible? @open?}
+        (for [[label icon request] link-state/snapshot-sizes]
+          ^{:key label}
+          [c/menu-item {:icon icon :title label :selected? (= request (:request snapshot))
+                        :on-click (fn [_]
+                                    (reset! open? false)
+                                    (flow/dispatch :board.link.state/take-snapshot (:file-id vk) id request))}])
+        (when snapshot
+          [c/menu-item {:icon :snapshot-remove-20 :title "Remove snapshot"
+                        :on-click (fn [_]
+                                    (reset! open? false)
+                                    (flow/dispatch :board.link.state/remove-snapshot (:file-id vk) id))}])]])))
+
 (defmethod options* :link [_ ids vk]
-  [frame {:ids ids :viewport-key vk}
-   [filter-selection ids vk]
-   [button {:icon :obj-text-20 :tooltip "Add text"}]
-   [divider]
-   [color-picker ids vk {:colors board.simple-note.state/colors
-                         :value-fn #(get-in % [:data :style :color] :default)}]
-   [wide-divider]
-   [:div {:class "us-4bff2973"} [button {:icon :snapshot-20 :tooltip "Take snapshot" :with-subopts? true}]]
-   [wide-divider]
-   [link-edit ids vk]
-   [more-buttons ids vk]])
+  (let [id (when (= 1 (count ids)) (first ids))]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     [text-button ids vk]
+     [divider]
+     [color-picker ids vk {:colors board.simple-note.state/colors
+                           :value-fn #(get-in % [:data :style :color] :default)}]
+     [wide-divider]
+     (when id [snapshot-button id vk])
+     [wide-divider]
+     [link-edit ids vk]
+     [more-buttons ids vk]]))
 
 ;; A card's bar. Original: f7 :task (main.js:498958).
-;; TODO(port): the bell and the assignee menu on the bar (the task page has
-;; them), and the tags editor (the original disables tags here too, for
-;; local boards).
+;; The bell, the assignee menu and the tags button (disabled, as in the
+;; original for boards without editors).
 (def ^:private card-sizes
   [{:size :xs :icon :text-xs-20 :tooltip "Smallest"} {:size :s :icon :text-small-20 :tooltip "Small"}
    {:size :m :icon :text-medium-20 :tooltip "Medium"} {:size :l0 :icon :text-large-20 :tooltip "Large"}])
@@ -1418,13 +1456,10 @@
               :tooltip (if following? "Stop receiving notifications for comments" "Receive notifications for comments")
               :on-click #(doseq [t task-ids] (flow/dispatch :board.plan.task.state/set-following t user-id (not following?)))}])
    [wide-divider]
-   [:div {:class "us-4bff2973"}
-    (let [user-id (<sub :account.state.user/user-id)
-          task-ids (keep #(get-in % [:data :task-ref :item-id]) (<sub ::objects ids vk))
-          assigned? (every? #(some? (get-in % [:data :task-ref :assigned-to])) (<sub ::objects ids vk))]
-      [group [button {:icon :avatar-outline-20 :with-subopts? true :active? assigned?
-                      :tooltip (if assigned? "Unassign" "Assign to me")
-                      :on-click #(doseq [t task-ids] (flow/dispatch :board.plan.task.state/assign t (when-not assigned? user-id)))}]])]
+   (let [task-ids (keep #(get-in % [:data :task-ref :item-id]) (<sub ::objects ids vk))
+         assigned (distinct (keep #(get-in % [:data :task-ref :assigned-to]) (<sub ::objects ids vk)))]
+     [assignee/assignee-button {:board-id (:file-id vk) :assigned assigned
+                                :on-assign (fn [user-id] (doseq [t task-ids] (flow/dispatch :board.plan.task.state/assign t user-id)))}])
    [wide-divider]
    [:div {:class "us-4bff2973"}
     [button {:icon :tag-20 :with-subopts? true :disabled? true :force-tooltip? true

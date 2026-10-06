@@ -966,6 +966,7 @@
 
 (def ^:private shape-font-size 18)
 (def ^:private shape-padding 8)
+(def ^:private shape-icon-min "The smallest icon of a shape (the medium text size's). Original: zTe." 16)
 
 (defn- brace-outline
   "The bracket's hit area: its band along the side it opens to, joined to the
@@ -1063,7 +1064,19 @@
         lh (layout/line-height shape-font-size)
         text-h (layout/lines-height lines)
         cx (+ x (/ width 2))
-        top (shape-text-top object text-h)
+        icon-name (get-in object [:data :icon-name])
+        icon-only? (and icon-name (not (has-text? object)))
+        ;; A shape's icon sits over its text, the two as one block; with no text it is
+        ;; in the box. Original: YTe, ATe, xTe, zTe and WTe.
+        icon-size (when icon-name
+                    (let [inset (text-inset-vertical object)
+                          {:keys [top bottom] :or {top 0 bottom 0}} (content-padding object)
+                          avail (- height (* 2 inset) top bottom)
+                          room (if icon-only? (- avail 2) (- avail text-h 4 1))]
+                      (max (min room (max (js/Math.floor (/ (min width height) 3)) shape-icon-min)) shape-icon-min)))
+        icon-block (when (and icon-name (not icon-only?)) (+ icon-size 1 4))
+        block-top (shape-text-top object (+ text-h (or icon-block 0)))
+        top (+ block-top (or icon-block 0))
         path (shape-path object)
         d (path-d path)
         widest (reduce max 0 (map :width lines))
@@ -1081,8 +1094,26 @@
         content-x (case align
                     :left (:x box)
                     :right (- (+ (:x box) (:width box)) (js/Math.ceil widest))
-                    (- text-cx (/ (js/Math.ceil widest) 2)))]
+                    (- text-cx (/ (js/Math.ceil widest) 2)))
+        icon-rect (when icon-name
+                    (let [[ax aw] (if icon-only? [(:x box) (:width box)] [content-x (js/Math.ceil widest)])
+                          ix (case align :left ax :right (- (+ ax aw) icon-size) (- (+ ax (/ aw 2)) (/ icon-size 2)))
+                          inset (text-inset-vertical object)
+                          {ptop :top pbottom :bottom :or {ptop 0 pbottom 0}} (content-padding object)
+                          iy (if icon-only?
+                               (case (get-in object [:data :style :vertical-align])
+                                 :top (+ y inset ptop)
+                                 :bottom (- (+ y height) inset pbottom icon-size)
+                                 (- (+ y (/ (+ height ptop (- pbottom)) 2)) (/ icon-size 2)))
+                               (+ block-top 1))]
+                      {:x ix :y iy :width icon-size :height icon-size}))
+        icon-match (when icon-name (match-icon icon-name icon-size (get-in object [:data :style :icon-deco] :fill)))
+        icon-el (when icon-match
+                  (icon-gfx icon-match {:x (:x icon-rect) :y (:y icon-rect) :size icon-size :id (:item-id object)
+                                        :color (color-of theme :text color)}))]
     (-> object
+        (cond-> icon-rect (assoc-in [:data :icon-rect] icon-rect)
+                (not icon-rect) (update :data dissoc :icon-rect))
         (cond-> brace? (assoc-in [:data :center] {:x cx :y (+ y (/ height 2))}))
         (assoc-in [:data :text-rect] (assoc box :y top :height text-h))
         (as-> o (if-let [outline (outline-path o)]
@@ -1100,20 +1131,22 @@
                       [:g
                        [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
                                :data-stroke tok :stroke col}]
-                       (text-gfx laid-out top shape-font-size (line-x text-cx) text-col)])
+                       (text-gfx laid-out top shape-font-size (line-x text-cx) text-col)
+                       icon-el])
                     [:g
                      [:path {:d d :data-fill fill-tok :fill fill}]
                      [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
                              :data-stroke stroke-tok :stroke stroke}]
-                     (text-gfx laid-out top shape-font-size (line-x text-cx) text-col)])))))
+                     (text-gfx laid-out top shape-font-size (line-x text-cx) text-col)
+                     icon-el])))))
 
 ;; ---------------------------------------------------------------------------
 ;; Dividers (lines)
 
 (defmethod render-object :w-divider [object {:keys [theme]}]
   ;; A 2px line between two corners of the rect. Original: the :w-divider
-  ;; renderer of the wireframe components.
-  ;; TODO(port): its selection (endpoint handles, divider-endpoint-handle).
+  ;; renderer of the wireframe components. Its selection (the endpoint
+  ;; handles) is board.selection.views, board.wireframe.divider.endpoint.
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         {frx :rx fry :ry} (get-in object [:data :from-rel] {:rx 0 :ry 0})
         {trx :rx tRy :ry} (get-in object [:data :to-rel] {:rx 1 :ry 1})
@@ -1413,8 +1446,9 @@
   ;; The node's size and text. A child's branch line (the second element of
   ;; its :g.mindmap) and every node's :container-rect come from the map's
   ;; layout (board.mindmap.layout), which runs after a node changes.
-  ;; TODO(port): node colors and decorations other than the root's box, and
-  ;; icons (they need the icon index).
+  ;; A node's icon (its :icon-name, at the :left or :right of the text) takes room
+  ;; in the padding. Original: the :mindmap renderer (Enf with ynf) and its
+  ;; padding (mL on :mindmap, Hte, bue).
   (let [{:keys [x y]} (get-in object [:data :rect])
         level (get-in object [:data :level] 0)
         {:keys [font-size px py]} (mindmap-level-style level)
@@ -1426,19 +1460,29 @@
         url (let [u (get-in object [:data :url])] (when (and (string? u) (not (str/blank? u))) u))
         ;; A link adds its 20px button (and 5 of room after any text) to the
         ;; right padding. Original: mL on :mindmap.
-        link-room (if url (+ 20 (if (pos? tw) 5 0)) 0)
-        w (+ tw (* 2 px) link-room)
+        icon-name (get-in object [:data :icon-name])
+        icon-size (if (zero? level) 24 16)
+        icon-place (get-in object [:data :icon-placement] :left)
+        icon-match (when icon-name (match-icon icon-name icon-size (get-in object [:data :style :icon-deco] :fill)))
+        icon-room (if icon-name (+ icon-size (if (pos? tw) (if (zero? level) 14 7) 0)) 0)
+        link-room (if url (+ 20 (if (or (pos? tw) icon-name) 5 0)) 0)
+        pad-left (+ px (if (= :left icon-place) icon-room 0))
+        pad-right (+ px (if (= :right icon-place) icon-room 0) link-room)
+        w (+ tw pad-left pad-right)
         h (+ th (* 2 py))
         r {:x x :y y :width w :height h}
         [bg-tok bg] (color-of theme :bg :white)
         text-col (text-colors theme :white (color-of theme :text :white))
-        local {:x px :y py :width tw :height th}
+        local {:x pad-left :y py :width tw :height th}
         ;; A vertical map centres its nodes' text.
         vertical? (= :vertical (or (get-in object [:data :style :layout]) (get-in object [:data :inherited-style :layout])))
         content-gfx (text-gfx laid-out py font-size
-                              (if vertical? (fn [{:keys [width]}] (/ (- w width) 2)) (constantly px))
+                              (if vertical? (fn [{:keys [width]}] (+ pad-left (/ (- w pad-left pad-right width) 2))) (constantly pad-left))
                               text-col)
         ;; The link button, centered 20px in from the right edge. Original: znf with Zmf.
+        icon-gfx* (when icon-match
+                    (icon-gfx icon-match {:x (if (= :left icon-place) px (- w px icon-size)) :y (/ (- h icon-size) 2)
+                                          :size icon-size :id (:item-id object) :color (color-of theme :text :white)}))
         link-color (or (get-in object [:data :style :color]) (get-in object [:data :inherited-style :color]) :default)
         [_ link-fill] (if (= :yellow link-color) [nil "#DBA603"] (color-of theme :bg link-color))
         link-gfx (when url
@@ -1455,11 +1499,11 @@
                              content (filter (comp seq :lines) laid-out))))
         (update :data merge
                 {:rect r
-                 :text-rect {:x (+ x px) :y (+ y py) :width tw :height th}}
+                 :text-rect {:x (+ x pad-left) :y (+ y py) :width tw :height th}}
                 (if (zero? level)
                   {:container-rect (or (get-in object [:data :container-rect]) r)
                    :rgfx [:g nil
                           [:rect {:x 0 :y 0 :width w :height h :rx 6 :ry 6 :data-fill bg-tok :fill bg}]
-                          nil link-gfx
+                          icon-gfx* link-gfx
                           content-gfx]}
-                  {:rgfx [:g.mindmap (get-in object [:data :rgfx 1]) (get-in object [:data :rgfx 2]) nil link-gfx content-gfx]})))))
+                  {:rgfx [:g.mindmap (get-in object [:data :rgfx 1]) (get-in object [:data :rgfx 2]) icon-gfx* link-gfx content-gfx]})))))

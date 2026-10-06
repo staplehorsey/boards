@@ -3,9 +3,11 @@
   release. The ends attach to the objects under them. Original:
   board.connector.state.add (BEd, nOg, W7e; main.js:220353-220400,
   449066-449131) and the connector tool's mouse handler (main.js:490287).
-  Escape while drawing cancels it.
-  TODO(port): blocks inside objects (table cells), the preview arrow before
-  the press (preadd-connector-move)."
+  Escape while drawing cancels it. A connector attaches to a block of an
+  object, a table's cell, rather than to the whole object (:from-block-id,
+  :to-block-id). Before the press, the pointer over an object shows where the
+  connector would start (preadd-connector-move: the guides of its snapped
+  point)."
   (:require [board.group.state :as group]
             [app.transit :as transit]
             [board.connector.model :as model]
@@ -91,10 +93,14 @@
 (defmethod object-rel :default [pos object] (abs->rel pos (get-in object [:data :rect])))
 
 (defn end
-  "An end at `pos`, attached to `object` if any. Original: sEd."
+  "An end at `pos`, attached to `object` if any, or to its block at `pos`
+  (the object comes with the block's rect). Original: sEd."
   [pos object]
   (if object
-    {:pos pos :object object :rel (object-rel pos object)}
+    (let [block (or (:block-id object) (model/block-id-at object pos))
+          o (if (:block-id object) object (model/block-object object block))]
+      (cond-> {:pos pos :object o :rel (object-rel pos o)}
+        (:block-id o) (assoc :block-id (:block-id o))))
     {:pos pos}))
 
 (defn near-object
@@ -155,8 +161,10 @@
                       :to-pos (:pos to)}
                (:object from) (assoc :from-id (:item-id (:object from)) :from-rel (:rel from)
                                      :from-object-type (get-in from [:object :data :object-type]))
+               (:block-id from) (assoc :from-block-id (:block-id from))
                (:object to) (assoc :to-id (:item-id (:object to)) :to-rel (:rel to)
                                    :to-object-type (get-in to [:object :data :object-type]))
+               (:block-id to) (assoc :to-block-id (:block-id to))
                from-internal? (assoc :from-internal? true)
                to-internal? (assoc :to-internal? true)
                (connector-parent db vk (:object from) (:object to))
@@ -176,16 +184,38 @@
   [db vk nc]
   (placeholder/update-placeholder-object db (preview db vk nc) :visible? true))
 
+(defn preadd-connector-move
+  "The pointer moves with the connector tool and no connector yet: over an
+  object, where the connector would start (snapped to its block's points),
+  shown by the guides through it. Original: preadd-connector-move."
+  [db vk {:keys [page-xy]}]
+  (if (::new-connector db)
+    db
+    (let [pos (flow/sub db ::viewport/window->board-pos vk page-xy)
+          object (near-object db vk pos nil)
+          block (some-> object (model/block-object (model/block-id-at object pos)))]
+      (if block
+        (assoc db ::preadd {:pos (select-keys (snap-start db vk pos block) [:x :y])
+                            :points (guides/object-snap-points block)})
+        (dissoc db ::preadd)))))
+
+(defn- preadd-leave [db & _] (dissoc db ::preadd))
+
+(defmethod tool-views/tool-mouse-move :connector [db _ vk info] (preadd-connector-move db vk info))
+(defmethod tool-views/tool-mouse-leave :connector [db _ _ _] (preadd-leave db))
+
 (defn add-connector-start
   "A press with the connector tool: the connector starts there, attached to
   the object pressed on (or near), both ends inside it for now. Original:
   BEd."
   [db vk {:keys [start-pos from-object]}]
-  (let [from (end (snap-start db vk start-pos from-object) from-object)
+  (let [from-object (some-> from-object (model/block-object (model/block-id-at from-object start-pos)))
+        from (end (snap-start db vk start-pos from-object) from-object)
         nc {:id (random-uuid) :from from :to {:pos start-pos} :last-pos start-pos
             :viewport-key vk :connector-type (flow/sub db ::user-connector-mode)
             :from-internal? (boolean from-object) :to-internal? (boolean from-object)}]
     (-> (assoc db ::new-connector nc)
+        (dissoc ::preadd)
         (show vk nc))))
 
 (flow/reg-event ::add-connector-start add-connector-start)

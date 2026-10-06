@@ -119,9 +119,9 @@
 (defmulti cursor
   "The cursor over `object` at board point `pos`, or nil for the default
   one. Original: board.canvas.draw/cursor (j$g).
-  A note's (qK) is in board.plan.note.canvas.
-  TODO(port): a link's open button (zAh), a stack's buttons (YAh) and a video
-  attachment's play button (g8b: the video player isn't ported)."
+  A note's (qK) is in board.plan.note.canvas, a stack's buttons' (YAh) in
+  board.plan.stack.canvas, a link's open button's (zAh) in board.link.canvas
+  and a video attachment's play button's (g8b) in board.attachment.canvas."
   (fn [_vk object _pos] (object-type object)))
 (defmethod cursor :default [vk object pos]
   (when (supports-rtf? object) (editor-canvas/object-cursor vk object pos)))

@@ -40,28 +40,27 @@
 (flow/reg-event ::suggestions-request-error suggestions-request-error)
 
 (defn suggestions-request
-  "Asks for the people and teams `search-text` matches. Original: Ajd."
+  "Asks for the people and teams `search-text` matches. Without a server the
+  request fails, as the reference's does offline. Original: Ajd."
   [db item-id search-text & {:keys [self-first?]}]
-  (when (api/server-mode?)
+  (if (api/server-mode?)
     (-> (api/call! "items.list-mention-suggestions"
                    (cond-> {:item-id item-id :search-text search-text :limit 20}
                      self-first? (assoc :self-first? true)))
         (.then #(flow/dispatch ::suggestions-request-success item-id search-text %))
-        (.catch (fn [_] (flow/dispatch ::suggestions-request-error item-id search-text)))))
+        (.catch (fn [_] (flow/dispatch ::suggestions-request-error item-id search-text))))
+    (js/setTimeout #(flow/dispatch ::suggestions-request-error item-id search-text)))
   db)
 
 (flow/reg-event ::suggestions-request suggestions-request)
 
-(defonce ^:private timers (atom {}))
-
 (defn set-search-text
   "The text typed after the @ in item `item-id` changed: its suggestions are
-  asked for (after a short wait while it keeps changing). Original: Cjd."
+  asked for after 100ms (every change asks, the answers of older texts are
+  dropped). Original: Cjd."
   [db item-id search-text & {:keys [self-first?]}]
-  (some-> (get @timers item-id) js/clearTimeout)
-  (swap! timers assoc item-id
-         (js/setTimeout #(flow/dispatch ::suggestions-request item-id search-text :self-first? self-first?)
-                        request-delay-ms))
+  (js/setTimeout #(flow/dispatch ::suggestions-request item-id search-text :self-first? self-first?)
+                 request-delay-ms)
   (update-in db [::root item-id] assoc :search-text search-text :loaded? false))
 
 (flow/reg-event ::set-search-text set-search-text)
@@ -69,7 +68,6 @@
 (defn clear-results
   "The mention menu closed. Original: Djd."
   [db item-id]
-  (some-> (get @timers item-id) js/clearTimeout)
   (update db ::root dissoc item-id))
 
 (flow/reg-event ::clear-results clear-results)

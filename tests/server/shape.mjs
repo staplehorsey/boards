@@ -7,7 +7,7 @@
 
 const RENDERED = new Set([
   ':gfx', ':rgfx', ':overlay-gfx', ':hitboxes', ':path', ':baseline-path', ':cont-path', ':untrimmed-path', ':text-rect', ':text-content-rect',
-  ':text-anchor', ':ideal-size', ':edges', ':container-rect', ':points', ':from-pos', ':to-pos', ':rect', ':ref-item-deps', ':idx', ':outline-rect', ':connector-rect', ':arrow-position', ':collision-path', ':number-text-rect',
+  ':text-anchor', ':ideal-size', ':edges', ':container-rect', ':points', ':from-pos', ':to-pos', ':rect', ':ref-item-deps', ':idx', ':outline-rect', ':connector-rect', ':arrow-position', ':collision-path', ':number-text-rect', ':positions',
 ]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-/;
 // Values that differ legitimately between two objects made the same way.

@@ -108,8 +108,10 @@
   "Selects `object` (with :direct? false, what a click on it selects); with
   :multiselect? toggles it in the selection. The entered group becomes the
   selected object's nearest group. Editing another object's text ends.
-  Original: fN.
-  TODO(port): the route."
+  Original: fN. The original also reads :keep-route? (never used) and
+  clears a :playing-object-id at the db root (Y_c); nothing sets that key
+  there (the playing link lives under board.link.state/root), so it has no
+  effect and is not reproduced."
   [db vk object & {:keys [multiselect? direct? enter-group?] :or {direct? true}}]
   (let [object (if (or direct? (nil? object)) object (indirect db vk object enter-group?))]
     (if-let [id (:item-id object)]

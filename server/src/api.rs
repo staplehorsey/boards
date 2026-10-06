@@ -107,6 +107,15 @@ pub async fn call(
             let url: String = param(&p, "url")?;
             crate::links::enrich(&url, opt_param::<bool>(&p, "assets?")?.unwrap_or(false), st.config.link_allow_private).await?
         }
+        "link.snapshot" => {
+            // A picture of a public web page (a headless browser; docs/SERVER.md, "Page snapshots").
+            // Each starts a browser: a few a minute per person.
+            if !st.limiter.allow(&format!("snapshot:{}", user.user_id), 10, std::time::Duration::from_secs(60)) {
+                return Err(ApiError::Coded(axum::http::StatusCode::TOO_MANY_REQUESTS, "rate-limited", "Too many snapshots. Wait a minute.".into()));
+            }
+            let shot = crate::snapshot::snapshot(crate::snapshot::request_from(&p)?, st.config.link_allow_private).await?;
+            crate::snapshot::answer(&shot)
+        }
         "ai.generate-ideas" => {
             // Sticky note ideas for `topic`, not repeating the `existing` notes (off without ANTHROPIC_API_KEY).
             let w: Uuid = param(&p, "workspace-id")?;

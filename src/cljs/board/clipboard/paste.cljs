@@ -217,7 +217,10 @@
   "Pastes what the clipboard holds that is not the board's own objects. Original:
   the :board paste-handler (osd)."
   [db vk {:keys [html text pos files] :as clipboard-data}]
-  (if-not (flow/sub db :board.state.access/readwrite? vk)
+  (if (or (not (flow/sub db :board.state.access/readwrite? vk))
+          ;; Selected cells of a table take the paste themselves (board.table.clipboard).
+          (let [ids (flow/sub db :board.selection.state/selected-object-ids vk)]
+            (and (= 1 (count ids)) (get-in db [table-model/selection-key (first ids)]))))
     db
     (paste* db vk clipboard-data)))
 

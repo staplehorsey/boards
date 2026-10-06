@@ -5,8 +5,8 @@
   with what columns and rows can do (sort, remove, equal widths). Original:
   the table's f7 method (Uvj, iTi, JSi and fTi; main.js:335501, 500762) and
   the cell bar (GSi, gQi, xSi, TRi, BSi).
-  TODO(port): the icon button of a cell's bar picks nothing yet (an icon in
-  the cell), like the other bars' (see palette/add-icon-button)."
+  The icon button of a cell's bar gives the selected cells an icon (shown
+  beside their text, board.table.render), on the left or the right."
   (:require [board.contextbar.state :as contextbar-state]
             [board.contextbar.views.controls :as c :refer [divider wide-divider group button]]
             [board.contextbar.views.palette :as palette :refer [frame text-size color-picker more-buttons selection-value]]
@@ -155,7 +155,17 @@
       [button {:icon :obj-style-transparent-20 :tooltip "Outline" :last? true :active? (= deco :outline)
                :on-click #(flow/dispatch ::format/set-cell-style id :deco :outline)}]]
      [wide-divider]
-     [palette/add-icon-button ids :show-deco? false]
+     (let [cells (format/cells-of @flow/app-db id)
+           names (distinct (keep :icon-name cells))
+           placement (same (map :icon-placement cells))]
+       [palette/add-icon-button ids
+        :show-deco? false
+        :icon-names names
+        :on-pick #(flow/dispatch ::format/set-cell-icon id %)
+        :footer [palette/icon-footer ids
+                 :override? true :placement placement :show-remove? (boolean (seq names))
+                 :on-placement #(flow/dispatch ::format/set-cell-icon-placement id %)
+                 :on-remove #(flow/dispatch ::format/remove-cell-icon id)]])
      (cond
        columns?
        [:<>

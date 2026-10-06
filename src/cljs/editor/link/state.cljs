@@ -24,6 +24,58 @@
 
 (defn- link-mark [href] [:a {:href href :enrich-status :enriched}])
 
+(defn- link-href [leaf]
+  (some #(when (= :a (nodes/mark-key %)) (:href (second %))) (:marks leaf)))
+
+(defn href-at
+  "The address the text from `anchor` to `focus` is linked to (the first link in
+  it; at a caret, the link it is in), or nil. Original: the link menu's initial url."
+  [o anchor focus]
+  (if (= anchor focus)
+    (let [[id off] anchor
+          content (get-in o [:data :content id :content])
+          [before after] (nodes/split-leaves (nodes/leaves content) off)]
+      (or (some-> (peek before) link-href) (some-> (first after) link-href)))
+    (let [[start end] (input/ordered o anchor focus)]
+      (some (fn [[id from to]]
+              (some link-href (nodes/slice (get-in o [:data :content id :content]) from to)))
+            (upd/segments o start end)))))
+
+(defn- link-run
+  "[from to] of the run of text around `off` in `content` linked to one address."
+  [content off]
+  (let [spans (second (reduce (fn [[at out] leaf]
+                                (let [n (count (:text leaf))]
+                                  [(+ at n) (conj out {:from at :to (+ at n) :href (link-href leaf)})]))
+                              [0 []] (nodes/leaves content)))
+        i (or (first (keep-indexed (fn [i {:keys [from to href]}] (when (and href (< from off) (<= off to)) i)) spans))
+              (first (keep-indexed (fn [i {:keys [from to href]}] (when (and href (<= from off) (< off to)) i)) spans)))]
+    (when i
+      (let [{:keys [href]} (nth spans i)
+            same? #(= href (:href (nth spans %)))
+            lo (loop [j i] (if (and (pos? j) (same? (dec j))) (recur (dec j)) j))
+            hi (loop [j i] (if (and (< (inc j) (count spans)) (same? (inc j))) (recur (inc j)) j))]
+        [(:from (nth spans lo)) (:to (nth spans hi))]))))
+
+(defn remove-link
+  "The text from `anchor` to `focus` without its link (at a caret, the link the
+  caret is in). Original: the link menu's Remove link, which sets the link to nil."
+  [db vk object-id anchor focus]
+  (if-let [o (input/object db vk object-id)]
+    (let [db (input/before-edit db o nil)
+          unlink (fn [o id from to] (update-in o [:data :content id :content] #(nodes/set-mark % from to :a false)))
+          o (if (= anchor focus)
+              (let [[id off] anchor]
+                (if-let [[from to] (link-run (get-in o [:data :content id :content]) off)]
+                  (unlink o id from to)
+                  o))
+              (let [[start end] (input/ordered o anchor focus)]
+                (reduce (fn [o [id from to]] (unlink o id from to)) o (upd/segments o start end))))]
+      (input/save-object db vk o))
+    db))
+
+(flow/reg-event ::remove-link remove-link)
+
 (defn insert-link
   "Links the selection from `anchor` to `focus` to `href`, or, at a caret,
   inserts `href` as linked text; the caret ends after it. Original:

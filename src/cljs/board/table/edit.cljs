@@ -113,9 +113,12 @@
     (model/cell-rect object row-id col-id)))
 
 (defmethod editor-views/text-style :fresh-table [object]
-  (let [{:keys [font px py]} (table-render/cell-metrics object)]
+  (let [{:keys [font py] :as metrics} (table-render/cell-metrics object)
+        [row-id col-id] (get-in object [:data :edit-cell])
+        cell (some-> (item @flow/app-db (:parent-id object) row-id) (get-in [:data :cells col-id]))
+        [left right] (table-render/cell-pads object cell metrics)]
     {:font-size font :align :left
-     :padding {:top py :right px :bottom py :left px}}))
+     :padding {:top py :right right :bottom py :left left}}))
 
 (defmethod editor-views/placeholder-text :fresh-table [_] nil)
 

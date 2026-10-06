@@ -28,7 +28,7 @@ fn object_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "type": {"type": "string", "enum": ["sticky", "shape", "text", "section", "frame", "mindmap", "mindmap_node", "connector", "link", "stack", "card", "image", "freehand", "wireframe"],
+            "type": {"type": "string", "enum": ["sticky", "shape", "text", "section", "frame", "mindmap", "mindmap_node", "connector", "link", "stack", "card", "image", "freehand", "wireframe", "sequence_diagram"],
                      "description": "what to add. freehand: a pen stroke through points. wireframe: a component (element)"},
             "element": {"type": "string", "description": "wireframe: rect, ellipse, image, avatar, video, button, link, tag, input, textarea, dropdown, checkbox, radio-button, h-tabs, h-mobile-tabs, v-tabs, tooltip, toggle, slider, progress-bar, stars, divider, annotation, lorem-ipsum, block-font, overlay, map"},
             "points": {"type": "array", "description": "freehand: the stroke's points, each [x, y] or {x, y}"},
@@ -46,6 +46,8 @@ fn object_schema() -> Value {
             "align": {"type": "string", "description": "text: left, center, right"},
             "frame_type": {"type": "string", "description": "frame: plain, desktop, iphone-14, iphone-x, iphone-8, android, android-tablet, ipad, apple-watch"},
             "parent": {"type": "string", "description": "a frame or section (id or ref) the object sits in"},
+            "participants": {"type": "array", "description": "sequence_diagram: the participants, left to right, each a name or {name, color}"},
+            "events": {"type": "array", "description": "sequence_diagram: the messages, top to bottom, each {from, to, text, dashed, head: arrow|none|...}; from and to are participant names (or positions from 0)"},
             "children": {"type": "array", "description": "mindmap, mindmap_node: the branches, each {text, color?, children: [...]}"},
             "layout": {"type": "string", "description": "mindmap: horizontal or vertical"},
             "from": {"description": "connector: the object (id or ref) it starts at, or {x, y}"},
@@ -425,6 +427,56 @@ fn plain(v: &Value) -> Value {
     json!(v.as_str().map(|s| s.trim_start_matches(':')))
 }
 
+/// The entries of a map of `{:order …}` values, in order (an order is a vector
+/// of integers, compared as the client's index keys are).
+fn in_order(m: &Value) -> Vec<Value> {
+    let mut v: Vec<Value> = m.as_object().map(|o| o.values().cloned().collect()).unwrap_or_default();
+    v.sort_by_key(|e| e[":order"].as_array().map(|a| a.iter().map(|n| n.as_i64().unwrap_or(0)).collect::<Vec<_>>()).unwrap_or_default());
+    v
+}
+
+/// A sequence diagram described as one: its participants in order (left to
+/// right), then its events in order (top to bottom), each with the names of its
+/// ends and its label, dashed or not. `text` is the diagram as the client's
+/// plain text has it: the participants, then `from -> to: label` per event.
+fn describe_sequence_diagram(d: &Value) -> Value {
+    let diagram = &d[":diagram"];
+    let participants = in_order(&diagram[":participants"]);
+    let name_of = |id: &Value| -> String {
+        participants.iter().find(|p| p[":identifier"] == *id).map(|p| agent::text_of(&p[":content"])).unwrap_or_default()
+    };
+    let ps: Vec<Value> = participants
+        .iter()
+        .enumerate()
+        .map(|(i, p)| json!({ "id": p[":identifier"], "position": i, "name": agent::text_of(&p[":content"]),
+                              "color": p[":style"][":color"].as_str().map(|c| c.trim_start_matches(':')) }))
+        .collect();
+    let es: Vec<Value> = in_order(&diagram[":events"])
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let style = &e[":style"];
+            let mut o = json!({ "id": e[":identifier"], "position": i, "from": e[":from"], "to": e[":to"],
+                                "from_name": name_of(&e[":from"]), "to_name": name_of(&e[":to"]),
+                                "label": agent::text_of(&e[":content"]), "dashed": style[":deco"].as_str() == Some(":dashes") });
+            if let Some(h) = style[":head"].as_str() {
+                o["head"] = json!(h.trim_start_matches(':'));
+            }
+            if let Some(t) = style[":tail"].as_str() {
+                o["tail"] = json!(t.trim_start_matches(':'));
+            }
+            o
+        })
+        .collect();
+    let mut lines: Vec<String> = ps.iter().map(|p| p["name"].as_str().unwrap_or("").to_string()).collect();
+    for e in &es {
+        let label = e["label"].as_str().unwrap_or("");
+        lines.push(format!("{} {} {}{}", e["from_name"].as_str().unwrap_or(""), if e["dashed"] == json!(true) { "-->" } else { "->" },
+                           e["to_name"].as_str().unwrap_or(""), if label.is_empty() { String::new() } else { format!(": {label}") }));
+    }
+    json!({ "participants": ps, "events": es, "text": lines.join("\n") })
+}
+
 pub fn summarize(item: &Item, details: bool) -> Value {
     let d = transit::decode(&item.data);
     let raw_kind = d[":object-type"].as_str().unwrap_or(&item.item_type).trim_start_matches(':').to_string();
@@ -434,12 +486,14 @@ pub fn summarize(item: &Item, details: bool) -> Value {
         "attachment" if d[":attachment"][":mime-type"].as_str().is_some_and(|m| m.starts_with("image/")) => "image".to_string(),
         "attachment" => "file".to_string(),
         "frame" if d[":section"].as_bool() == Some(true) => "section".to_string(),
+        "sequence-diagram" => "sequence_diagram".to_string(),
         "mindmap" if d[":is-root?"].as_bool() == Some(true) => "mindmap".to_string(),
         "mindmap" => "mindmap_node".to_string(),
         other => other.to_string(),
     };
     let r = &d[":rect"];
-    let mut o = json!({ "id": item.item_id, "type": kind, "text": if d[":object-type"].as_str() == Some(":frame") { d[":text"].as_str().unwrap_or("").to_string() } else if d[":object-type"].as_str() == Some(":task") { d[":task-ref"][":title"].as_str().unwrap_or("").to_string() } else { agent::text_of(&d[":content"]) },
+    let diagram = (raw_kind == "sequence-diagram").then(|| describe_sequence_diagram(&d));
+    let mut o = json!({ "id": item.item_id, "type": kind, "text": if let Some(t) = diagram.as_ref().map(|x| x["text"].as_str().unwrap_or("").to_string()) { t } else if d[":object-type"].as_str() == Some(":frame") { d[":text"].as_str().unwrap_or("").to_string() } else if d[":object-type"].as_str() == Some(":task") { d[":task-ref"][":title"].as_str().unwrap_or("").to_string() } else { agent::text_of(&d[":content"]) },
                         "x": r[":x"], "y": r[":y"], "width": r[":width"], "height": r[":height"] });
     if let Some(c) = d[":style"][":color"].as_str() {
         o["color"] = json!(c.trim_start_matches(':'));
@@ -452,6 +506,10 @@ pub fn summarize(item: &Item, details: bool) -> Value {
     }
     if !d[":parent-object-id"].is_null() {
         o["parent_object"] = d[":parent-object-id"].clone();
+    }
+    if let Some(x) = diagram {
+        o["participants"] = x["participants"].clone();
+        o["events"] = x["events"].clone();
     }
     match raw_kind.as_str() {
         "connector" => {

@@ -13,7 +13,8 @@
   board.clipboard.paste's.
   TODO(port): other apps' content: Miro, Figma, Lucidchart and Excalidraw
   clipboards (the original's nsd :board method)."
-  (:require [app.snackbar.state :as snackbar]
+  (:require [board.table.model :as table-model]
+            [app.snackbar.state :as snackbar]
             [app.transit :as transit]
             [clojure.string]
             [editor.core.model.nodes :as nodes]
@@ -433,9 +434,13 @@
 ;; Board objects on the clipboard paste as objects; the rest is board.clipboard.paste's.
 (hooks/add-hook :common.clipboard.state/paste ::paste-objects
                 (fn [db vk {:keys [html pos]}]
-                  (if-let [payload (read-payload html)]
-                    (paste-objects db vk (assoc payload :to-pos pos))
-                    db)))
+                  ;; Selected cells of a table take the paste themselves (board.table.clipboard).
+                  (if (let [ids (selection/selected-object-ids db vk)]
+                        (and (= 1 (count ids)) (get-in db [table-model/selection-key (first ids)])))
+                    db
+                    (if-let [payload (read-payload html)]
+                      (paste-objects db vk (assoc payload :to-pos pos))
+                      db))))
 
 (defn copy-link-to-object
   "Writes the link to the single selected object's board to the clipboard.

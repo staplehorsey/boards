@@ -13,8 +13,7 @@
               (fn [db _] (boolean (seq (::menus db)))))
 
 (defn open
-  "Opens the link menu on the selection from `anchor` to `focus`.
-  Original: ES."
+  "Opens the link menu on the selection from `anchor` to `focus`. Original: ES."
   [db object-id anchor focus]
   (assoc-in db [::menus object-id] {:last-selection {:anchor anchor :focus focus}}))
 
@@ -43,3 +42,12 @@
       (link/insert-link vk object-id (link/normalize-href url) anchor focus))))
 
 (flow/reg-event ::confirm confirm)
+
+(defn remove-link
+  "Takes the link off the menu's selection. Original: the menu's Remove link (gNd with nil)."
+  [db vk object-id]
+  (let [{:keys [anchor focus]} (get-in db [::menus object-id :last-selection])]
+    (cond-> (teardown db object-id)
+      anchor (link/remove-link vk object-id anchor focus))))
+
+(flow/reg-event ::remove-link remove-link)

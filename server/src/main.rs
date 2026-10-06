@@ -29,6 +29,7 @@ mod platform;
 mod portability;
 mod requests;
 mod sharing;
+mod snapshot;
 mod sso;
 mod state;
 mod task_export;

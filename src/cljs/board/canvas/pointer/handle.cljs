@@ -40,8 +40,9 @@
   "Starts a drag on a handle for the press `e`: runs the `start` action, then
   `(move dom-event)` (an action or nil) for each move, the `finish` action on
   release and the `cancel` action on Escape. Returns whether the drag took the
-  pointer. Original: PHh."
-  [vk ^js e {:keys [start move finish cancel before-finish after-finish] :as _handle}]
+  pointer; no-start-checkpoint? leaves out the undo point before it starts.
+  Original: PHh."
+  [vk ^js e {:keys [start move finish cancel before-finish after-finish no-start-checkpoint?] :as _handle}]
   (let [handle-id (random-uuid)
         selected (flow/sub @flow/app-db :board.selection.state/selected-object-ids vk)
         registered (pointer/register-operation!
@@ -55,6 +56,6 @@
                                 (when after-finish (after-finish context))))
                      :cancel (fn [_ _] (flow/dispatch-sync ::cancel vk handle-id cancel selected))})]
     (when registered
-      (flow/dispatch-sync :board.undo.state/reg-checkpoint)
+      (when-not no-start-checkpoint? (flow/dispatch-sync :board.undo.state/reg-checkpoint))
       (flow/dispatch-sync ::run-action vk handle-id start))
     registered))

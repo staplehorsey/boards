@@ -24,6 +24,7 @@
             [board.state.access]
             [board.tool.state]
             [board.viewport.state]
+            [board.wireframe.divider.endpoint :as divider-endpoint]
             [geom.paper :as paper]
             [geom.rect :as rect]
             [red.platform :as platform]
@@ -70,6 +71,42 @@
   (fn [_vk object] (get-in object [:data :object-type])))
 
 (defmethod object-selection* :default [vk object] [object-selection object vk])
+
+;; ---------------------------------------------------------------------------
+;; A selected wireframe line: the line in the selection color and a handle at
+;; each end, which moves that end (board.wireframe.divider.endpoint); the
+;; chrome is not drawn while an end is dragged.
+;; Original: the :w-divider object-selection* (main.js:490930) with bVg.
+
+(defn- endpoint-handle
+  "The handle of one end of a selected line. Original: bVg with wNf."
+  [vk object end zoom]
+  (let [{:keys [x y]} (divider-endpoint/end-point object end)]
+    [:g {:pointer-events :auto :class "us-0133cae6 us-71f2c6f5 us-830c48f3" :style {:transform (str "scale(" zoom ")")}}
+     [:g {:class (str "us-9750bd04 " "us-61648c9c" " us-1b2cd455")
+          :data-wc "divider-endpoint-handle"
+          :on-mouse-down #(divider-endpoint/start-drag! vk object end %)
+          :cursor "grab"}
+      [:circle {:cx x :cy y :r 12}]]
+     [:circle {:cx x :cy y :r 4 :stroke-width 1.5 :pointer-events :none
+               :class "us-504e8cd5 us-361ddafe us-8b0761e5 us-41b3b48d us-a7477c9a us-9a4bade6 us-741e396d"}]]))
+
+(defmethod object-selection* :w-divider [vk object]
+  (let [zoom (<sub :board.viewport.state/zoom vk)
+        locked? (or (get-in object [:data :locked]) (not (<sub :board.state.access/readwrite? vk)))
+        gfx (get-in object [:data :gfx])
+        [_ line] (when (vector? gfx) gfx)]
+    ;; Nothing is drawn while an end is dragged.
+    (when-not (<sub ::divider-endpoint/moving)
+    [:g
+     [:g {:on-mouse-down (when-not locked? #(multiselect/start-object-move! object vk %))}
+      (when line
+        [:line (assoc (second line) :fill :none :stroke "oklch(67% 0.184343 301)" :stroke-width 2
+                      :stroke-linecap :round :stroke-linejoin :round :data-stroke nil)])]
+     (when-not locked?
+       [:<>
+        [endpoint-handle vk object :from zoom]
+        [endpoint-handle vk object :to zoom]])])))
 
 ;; ---------------------------------------------------------------------------
 ;; A selected connector: dashed lines from its ends' anchors to where it
@@ -180,16 +217,14 @@
 (defn- edge-handle
   "A handle in the middle of one straight run of an elbow connector.
   Original: zNf.
-  Dragging it moves the run (hoh). TODO(port): double-click pins it (WGg, with
-  PBd/OBd): in the reference a double click on the runs of a plain elbow
-  connector changes nothing, so it needs a connector whose end has an
-  endpoint object (DBd) to compare against."
-  [{:keys [x y]} horizontal? zoom & [on-mouse-down]]
+  Dragging it moves the run (hoh). A double click lets a pinned run go, or
+  swaps the anchor axis of the end it leaves from (WGg, with PBd/OBd)."
+  [{:keys [x y]} horizontal? zoom & [on-mouse-down on-double-click]]
   (let [w (* zoom (if horizontal? 12 6))
         h (* zoom (if horizontal? 6 12))]
     [:g {:pointer-events :auto :class "us-6fe3ce62 us-bef2df86 us-a8913578 us-e4299483 us-e7fd34f5 us-d4c511e7"
          :data-wc "connector-edge-handle" :style {:cursor (if horizontal? "ns-resize" "ew-resize")}
-         :on-mouse-down on-mouse-down}
+         :on-mouse-down on-mouse-down :on-double-click on-double-click}
      [:circle {:cx x :cy y :r (* 12 zoom) :class "us-61648c9c us-1b2cd455"}]
      [:rect {:class "edge-handle" :x (- x (/ w 2)) :y (- y (/ h 2)) :width w :height h :rx zoom :ry zoom
              :stroke-width 1.5 :vector-effect :non-scaling-stroke :pointer-events :none}]]))
@@ -238,7 +273,11 @@
     (into [:<>]
           (map-indexed (fn [j [i pos horizontal?]]
                          ^{:key j} [edge-handle pos horizontal? zoom
-                                    #(move-edge/start-drag! vk (:item-id object) i %)])
+                                    #(move-edge/start-drag! vk (:item-id object) i %)
+                                    (when (move-edge/run-toggleable? object i)
+                                      (fn [^js e]
+                                        (.stopPropagation e)
+                                        (flow/dispatch ::move-edge/toggle-run vk (:item-id object) i)))])
                        spots))))
 
 (defmethod object-selection* :connector [vk object]
@@ -357,3 +396,10 @@
 ;; here because board.selection.state can't require board.tool.state (cycle).
 (hooks/add-hook :board.tool.state/on-will-set-tool :board.selection.state/on-will-set-tool
                 (fn [db vk tool] (if (and tool vk) (selection/unselect-objects db vk) db)))
+
+(flow/reg-sub ::any-selection-rect-active?
+              ;; Original: B0c over the viewports.
+              (fn [db] (boolean (some #(flow/sub db :board.selection.state/selection-rect-active? %)
+                                      (flow/sub db :board.viewport.state/all-viewport-keys)))))
+;; Dragging out a selection rect keeps the pointer busy.
+(flow/reg-multi-sub-input :board.pointer.state.busy/busy-operations ::selection-rect [::any-selection-rect-active?])

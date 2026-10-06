@@ -2,10 +2,10 @@
   "The wireframe components that stand for content: placeholder text
   (:w-lorem, as words or as blocks), overlays (:w-overlay), maps
   (:w-pattern, a pattern of streets) and annotations (:w-annotation, a note
-  with an arrow). Original: the renderers of K3, E3, p_ and h0
-  (main.js:506181-506330, 351292-351470, 257870-257990, 469383).
-  TODO(port): an overlay's placement over frames (K1f), the Text
-  component's size and alignment choices, and a map's :style."
+  with an arrow; it can have an icon in a square before its text). Original:
+  the renderers of K3, E3, p_ and h0 (main.js:506181-506330, 351292-351470,
+  257870-257990, 469383).
+  The Text component offers every text size."
   (:require [board.canvas.draw :as canvas-draw]
             [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
@@ -14,6 +14,7 @@
             [board.object.render :as render]
             [board.resize.state :as resize]
             [board.text.layout :as layout]
+            [board.text.state :as text]
             [board.tool.views :as tool-views]
             [board.wireframe.annotation.state]
             [board.wireframe.divider.state]
@@ -28,6 +29,9 @@
 ;; ---------------------------------------------------------------------------
 ;; New objects
 
+;; The Text component takes every text size (its list is $xm: smallest to 8XL).
+(defmethod text/supported-text-sizes :w-lorem [_] [:xs :s :m :l0 :l1 :l2 :l3 :l4 :l5 :l6 :l7 :l8])
+
 (defmethod add/new-object-data :w-lorem [{:keys [element]} _]
   (cond-> {:object-type :w-lorem :style {:font-size :m :text-align :left :vertical-align :top}
            :rect {:width 300 :height 100} :v 91}
@@ -35,6 +39,9 @@
 
 (defmethod add/new-object-data :w-overlay [_ _]
   {:object-type :w-overlay :rect {:width 240 :height 168} :original-rect {:width 240 :height 168} :v 91})
+
+;; An overlay is dragged out from the press, over what it covers (a frame, say).
+(defmethod add-views/starts-at-press? :w-overlay [_] true)
 
 (defmethod add/new-object-data :w-pattern [_ _]
   {:object-type :w-pattern :rect {:width 240 :height 168} :v 91})
@@ -180,9 +187,12 @@
   (let [{:keys [x y width height] :as rect} (get-in object [:data :rect])
         id (str (:item-id object))
         {:keys [extra height-k]} (let [{:keys [extra height]} (pattern-sizes rect)] {:extra extra :height-k height})
-        [bg-tok bg] (kit/color-of theme :wf-pattern-bg :default)
-        [fg-tok fg] (kit/color-of theme :wf-pattern-fg :default)
+        ;; The map's colors follow its style's color. Original: fJ(gZl, lJ) with xlj.
+        color (get-in object [:data :style :color] :default)
+        [bg-tok bg] (kit/color-of theme :wf-pattern-bg color)
+        [fg-tok] (kit/color-of theme :wf-pattern-fg color)
         clip (str "url(#" id "-clip)")
+        ;; (The streets' css color is the light one whatever the theme: the token maps it.)
         fill {:data-fill fg-tok :fill "oklch(96% 0.00537 248)"}]
     (assoc-in object [:data :gfx]
               [:g [:defs [:clipPath {:id (str id "-clip")} [:rect rect]]]
@@ -203,7 +213,7 @@
           {:keys [extra] extra-height :height} (pattern-sizes r)
           cols (js/Math.ceil (/ (+ width extra) tile-size))
           rows (js/Math.ceil (/ extra-height tile-size))
-          fg {:data-fill "wf-pattern-fg/default" :fill "oklch(96% 0.00537 248)"}
+          fg (select-keys (get-in gfx [2 3 1 1 2 1 1]) [:data-fill :fill])
           clip-id (str (:item-id object) "-clip")]
       (.translate ctx (- (:x rect)) (- (:y rect)))
       (draw/draw! ctx
@@ -295,12 +305,16 @@
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         autosize? (get-in object [:data :autosize])
         color (get-in object [:data :style :color] :purple)
-        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object (if autosize? 216 (max 1 (- width 24))))
+        ;; An icon takes a 50px square before the text (the icon, 24px, in its middle).
+        ;; Original: QTg, RTg and PTg (with MTg, JTg).
+        icon-name (get-in object [:data :icon-name])
+        left-pad (if icon-name 50 12)
+        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object (if autosize? (- 240 left-pad 12) (max 1 (- width left-pad 12))))
         ;; A numbered annotation has its number in a 50px strip before the text.
         number (when (get-in object [:data :annotation-number?]) (get-in object [:data :annotation-number]))
         number-w (when number (binding [layout/*style* {:bold? true}] (layout/measure (str number) 27)))
         w (cond number (if autosize? (if (zero? text-w) 50 (+ 50 text-w 12)) (max 50 width))
-                autosize? (max 50 (+ text-w 24))
+                autosize? (max 50 (+ text-w left-pad 12))
                 :else (max 50 width))
         h (if autosize? (max 50 (+ text-h 26)) (max 50 height (+ text-h 26)))
         ;; Typing grows the box to the left and about its middle: the arrow's
@@ -310,11 +324,14 @@
         rect {:x x :y y :width w :height h}
         anchor [(+ x w 20) (+ y (/ h 2))]
         {:keys [start shaft-end head collision-path]} (arrow-geometry rect anchor)
-        text-box {:x (if number (- (+ x w) 12 text-w) (+ x 12)) :y (+ y 13) :width text-w :height text-h}
+        text-box {:x (if number (- (+ x w) 12 text-w) (+ x left-pad)) :y (+ y 13) :width text-w :height text-h}
         fill? (= :fill (get-in object [:data :style :deco]))
         [stroke-tok stroke] (kit/color-of theme (if fill? :bg :stroke-outline) color)
         [fill-tok fill] (kit/color-of theme (if fill? :bg :fill-outline) color)
-        [text-tok text-fill] (kit/color-of theme (if fill? :text-auto :text) color)]
+        [text-tok text-fill] (kit/color-of theme (if fill? :text-auto :text) color)
+        icon-el (when-let [match (and icon-name (not number) (render/match-icon icon-name 24 :fill))]
+                  (render/icon-gfx match {:x (+ x 13) :y (+ y (/ (- 50 24) 2)) :size 24 :id (:item-id object)
+                                          :color [text-tok text-fill]}))]
     (-> object
         (kit/with-block-rects laid-out text-box text-box)
         (update :data assoc
@@ -334,7 +351,7 @@
                                  :x (+ x 25) :y (+ y (/ h 2) 9)}
                           (str number)])
                        nil nil]
-                      nil
+                      icon-el
                       (render/text-gfx laid-out (:y text-box) kit/font-size (constantly (:x text-box))
                                        (kit/color-of theme (if fill? :text-auto :text) color))]))))
 
