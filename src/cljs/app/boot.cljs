@@ -137,7 +137,7 @@
   containers (so children have somewhere to go), then everything else.
   Objects that came without :gfx are rendered."
   [db items]
-  (let [container? #(#{:section :trash :folder :file} (:item-type %))
+  (let [container? #(#{:section :trash :folder :file :multipage} (:item-type %))
         workspace? #(= :workspace (:item-type %))
         containers (filter container? items)
         db (as-> db db

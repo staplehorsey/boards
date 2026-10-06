@@ -5,6 +5,7 @@
             [board.object.state.transient :as transient]
             [board.placeholder.state :as placeholder]
             [items.state :as items]
+            [red.hooks :as hooks]
             [uni.core.vindex :as vindex]))
 
 (defn- object-index-path [board-id] [:items board-id :woc :object-index])
@@ -45,7 +46,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Objects from the server
 
-(defn- rendered? [object] (some? (get-in object [:data :gfx])))
+(defn- rendered? [object] (some? (or (get-in object [:data :gfx]) (get-in object [:data :rgfx]))))
 
 (defn render-unrendered
   "Renders the objects of `board-id` that came without :gfx (e.g. written by
@@ -56,11 +57,13 @@
     (if (empty? pending)
       db
       (let [ctx (placeholder/render-context db board-id)]
-        (reduce (fn [db object]
-                  (let [object (try (render/render-object object ctx)
-                                    (catch :default e (js/console.warn "Could not render object" e) object))]
-                    (items/upsert-item db object)))
-                db pending)))))
+        (-> (reduce (fn [db object]
+                      (let [object (try (render/render-object object ctx)
+                                        (catch :default e (js/console.warn "Could not render object" e) object))]
+                        (items/upsert-item db object)))
+                    db pending)
+            ;; Hooks: a mind map an agent wrote is laid out (board.mindmap.layout).
+            (as-> db (hooks/apply-hooks db ::did-render-unrendered board-id pending)))))))
 
 (defn apply-remote-objects
   "Objects of `board-id` changed by someone else: stored, rendered when they

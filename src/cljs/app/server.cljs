@@ -222,7 +222,7 @@
                                       :type (some-> (get-in o [:data :object-type]) name)
                                       :text (apply str (texts (get-in o [:data :content])))
                                       :deleted (boolean (:deleted o))
-                                      :rendered (some? (get-in o [:data :gfx]))
+                                      :rendered (some? (or (get-in o [:data :gfx]) (get-in o [:data :rgfx])))
                                       :link (when (= :link (get-in o [:data :object-type]))
                                               #js {:title (get-in o [:data :enrich-title]) :icon (get-in o [:data :icon-url])
                                                    :url (get-in o [:data :url])})
