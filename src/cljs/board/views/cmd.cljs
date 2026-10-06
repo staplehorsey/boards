@@ -13,6 +13,8 @@
             [board.flowchart.tools.state :as shape-tools]
             [board.group.object.state]
             [board.group.state.upd]
+            [board.sequence-diagram.compound.tool]
+            [workspace.state.get]
             [board.grid.state]
             [board.history.state]
             [board.icon.state]
@@ -109,6 +111,10 @@
    ;; The voting tool opens the panel that starts a session (board.voting.state).
    :voting {:id :tool-voting :title "Voting" :icon :thumbs-up-20 :category :tools :when :kb-pred/readwrite
             :on-invoke-event [:board.voting.state/open-start-panel]}
+   ;; Original: Z6h; shown with the workspace's sequence diagram feature.
+   :sequence-diagram {:id :tool-sequence-diagram :title "Sequence diagram" :icon :obj-sequence-diagram-20 :category :tools
+                      :when :kb-pred/readwrite
+                      :on-invoke-event [:board.sequence-diagram.compound.tool/select-sequence-diagram-tool]}
    :table {:id :tool-table :title "Table" :icon :obj-table-20 :category :tools :shortcut "E" :when :kb-pred/readwrite
            :on-invoke-event [:board.flowchart.tools.state/select-shape-tool :table :visible? true]}
    :template {:id :tool-template :title "Template" :icon :template-20 :category :tools :shortcut "defmod-alt-T"
@@ -257,6 +263,7 @@
   [{:keys [file-id] :as vk}]
   (let [tasks? (<sub :task.features/tasks-in-boards? file-id)
         notes? (<sub :task.features/notes-in-boards?)
+        sequence-diagrams? (<sub :workspace.state.get/feature? :sequence-diagram-objects)
         t tool-commands]
     (commands
      (concat
@@ -271,7 +278,7 @@
        (assoc (:task t) :hidden? (not tasks?))
        (:timer t)
        (:voting t)
-       ;; TODO(port): the sequence diagram (Z6h, a workspace feature), once ported.
+       (assoc (:sequence-diagram t) :hidden? (not sequence-diagrams?))
        (:table t)
        (:template t)]
       (rest (upload-commands vk))

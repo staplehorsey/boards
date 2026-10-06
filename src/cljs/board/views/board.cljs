@@ -91,7 +91,7 @@
   (r/with-let [;; :rebind-sub rebinds the modes' shortcuts when write access changes
                ;; (app.keyboard.views/mode-bindings).
                modes (into {} (for [m [:kb-mode/board :kb-mode/mindmap :kb-mode/flowchart :kb-mode/note
-                                       :kb-mode/simple-note :kb-mode/task]]
+                                       :kb-mode/simple-note :kb-mode/task :kb-mode/sequence-diagram]]
                                 [m {:viewport-key vk :rebind-sub [:items.state.access/can-write-content? (:file-id vk)]}]))
                _ (flow/dispatch ::keyboard/enter-mode modes)]
     [:<> [:f> zoom-to-initial-object vk] [board-view vk]]

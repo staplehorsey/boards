@@ -19,6 +19,10 @@
             [board.link.state]
             [board.plan.stack.state]
             [board.plan.task.state]
+            [board.compound.selection]
+            [board.sequence-diagram.compound.state]
+            [board.sequence-diagram.diagram :as diagram]
+            [items.state :as items-state]
             [board.text.state]
             [board.group.state.upd]
             [board.grid.state]
@@ -688,6 +692,87 @@
                             (flow/dispatch :board.input.state/set-input-object-id (:item-id stack) vk
                                            :autoselect :all :force? true)
                             true))}]})
+
+;; A selected sequence diagram's selected part: Enter edits it (or selects the
+;; first), the arrows walk the parts, Shift-arrows move them, Alt-arrows add a
+;; participant or shift an event's first end, Cmd-arrows its second, - dashes
+;; an event and F flips it. None of them work while its text is edited.
+;; Original: the :kb-mode/sequence-diagram shortcuts (main.js:499196-499251).
+(defn- sd-action
+  "A handler of the selected sequence diagram: (f viewport-key diagram-id sub)
+  gives the event to dispatch, or nil when the key isn't for the diagram;
+  `sub` is its selected part (nil when none)."
+  [f]
+  (let [handler (for-single :sequence-diagram
+                            (fn [object vk]
+                              (let [id (:item-id object)
+                                    sub (flow/sub @flow/app-db :board.compound.selection/selected-sub-object id)]
+                                (when-let [event (f vk id sub)]
+                                  (apply flow/dispatch event)
+                                  true))))]
+    (fn [ctx e]
+      (when-not (flow/sub @flow/app-db :board.input.state/input-active?)
+        (handler ctx e)))))
+
+(defn- sd-sub-action
+  "As `sd-action` for keys that only apply to a selected part, one of `types`."
+  [types f]
+  (sd-action (fn [vk id sub]
+               (when (and sub (types (:sub-object-type sub)))
+                 (f vk id sub)))))
+
+(def ^:private sd "board.sequence-diagram.compound.state")
+
+(defn- sd-event [name] (keyword sd name))
+
+(defmethod keyboard/mode-shortcuts :kb-mode/sequence-diagram [_ _context]
+  (let [parts #{:participant :event}
+        arrow (fn [k dir]
+                {:shortcut k :title (str "Select " (name dir))
+                 :handler (sd-sub-action parts (fn [_ id _] [(sd-event "navigate") id dir]))})
+        shift-arrow (fn [k dir title]
+                      {:shortcut (str "shift-" k) :title title
+                       :handler (sd-sub-action parts
+                                               (fn [_ id {:keys [sub-object-type]}]
+                                                 (when (or (= :event sub-object-type) (#{:left :right} dir))
+                                                   [(sd-event "move-selected-part") id dir])))})
+        delete (fn [k] {:shortcut k :title "Delete"
+                        :handler (sd-sub-action parts (fn [_ id sub] [(sd-event "delete-part") id sub]))})
+        shift-end (fn [k title which dir]
+                    {:shortcut k :title title
+                     :handler (sd-sub-action #{:event} (fn [_ id {:keys [identifier]}] [(sd-event "shift-endpoint") id identifier which dir]))})
+        add-or-shift (fn [k title dir]
+                       {:shortcut k :title title
+                        :handler (sd-sub-action parts
+                                                (fn [vk id {:keys [sub-object-type identifier]}]
+                                                  (if (= :event sub-object-type)
+                                                    [(sd-event "shift-endpoint") id identifier :left dir]
+                                                    [(sd-event "add-participant-beside") vk id identifier dir])))})]
+    ;; Over the board's own keys (the original's :z-index 1 of each).
+    {:props {:when :kb-pred/readwrite :z-index 1}
+     :shortcuts
+     [{:shortcut "enter" :title "Edit text"
+       :handler (sd-action (fn [vk id sub]
+                             (when (or sub (diagram/first-sub-object (items-state/get-item @flow/app-db id)))
+                               [(sd-event "edit-selected") vk id])))}
+      {:shortcut "esc" :title "Clear selection"
+       :handler (sd-sub-action parts (fn [_ id _] [(sd-event "clear-selection") id]))}
+      (delete "backspace") (delete "delete")
+      (arrow "up" :up) (arrow "down" :down) (arrow "left" :left) (arrow "right" :right)
+      {:shortcut "defmod-enter" :title "Add event"
+       :handler (sd-sub-action parts (fn [vk id _] [(sd-event "add-after-selected") vk id]))}
+      (shift-arrow "up" :up "Move event up")
+      (shift-arrow "down" :down "Move event down")
+      (shift-arrow "left" :left "Slide event left")
+      (shift-arrow "right" :right "Slide event right")
+      (add-or-shift "alt-left" "Shift first endpoint / Add participant left" :left)
+      (add-or-shift "alt-right" "Shift first endpoint / Add participant right" :right)
+      (shift-end "defmod-left" "Shift right endpoint left" :right :left)
+      (shift-end "defmod-right" "Shift right endpoint right" :right :right)
+      {:shortcut "-" :title "Toggle dashed"
+       :handler (sd-sub-action #{:event} (fn [_ id {:keys [identifier]}] [(sd-event "toggle-dashed") id identifier]))}
+      {:shortcut "f" :title "Flip endpoints"
+       :handler (sd-sub-action #{:event} (fn [_ id {:keys [identifier]}] [(sd-event "flip-event") id identifier]))}]}))
 
 ;; While the All tools menu is open, each item's one-key shortcut picks it.
 ;; Original: the :kb-mode/add-menu shortcuts (main.js:491398).

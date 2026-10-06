@@ -3,12 +3,12 @@
   c$e, Y9e; main.js:232855-232898).
   Aspect locking (lock-aspect?), minimum sizes (min-size) and nested
   objects scaling with their parent follow the original.
-  A connector in the resized selection scales with it (W9e).
+  A connector in the resized selection scales with it (W9e); so does an
+  actor's lifeline, which `adjust-resized` keeps below its connectors
+  (board.sequence-diagram.state).
   Wireframe components, annotations and tables have their on-resize methods
   in their own namespaces (board.wireframe.element.*, board.table.render).
-  TODO(port): the rule of W9e for actors (a height that clears their
-  connectors' labels) and keeping the content's minimum size from the left or
-  top (M9e); the sequence diagram is feature-gated off in the reference."
+  TODO(port): keeping the content's minimum size from the left or top (M9e)."
   (:require [board.attachment.model :as attachment]
             [board.connector.model :as connector]
             [board.frame.model :as frame]
@@ -107,14 +107,23 @@
                           (seq (:edges d)) (update :edges (fn [es] (mapv (fn [e] (cond-> e (some? (:x e)) (update :x x) (some? (:y e)) (update :y y))) es))))))
         (update-in [:data :rect] (fn [r] (when r (let [r (assoc r :x (x (:x r)) :y (y (:y r)))] (assoc r :width (* sx (:width r)) :height (* sy (:height r))))))))))
 
+(defmulti adjust-resized
+  "`resized` (an object after on-resize and rendering) adjusted by what
+  surrounds it: `ctx` is the resize's {:objects :sel-rect :new-sel-rect}
+  (when it has one) and `initial` the object as it started. Original: the
+  parts of W9e that read the db (an actor's lifeline, Y7e)."
+  (fn [_db resized _initial _ctx] (get-in resized [:data :object-type])))
+(defmethod adjust-resized :default [_ resized _ _] resized)
+
 (defn- resize-object
   "Original: Y9e."
-  [db object new-rect & [prepare]]
+  [db object new-rect & [prepare ctx]]
   (if-let [current (get-in db [:items (:parent-id object) :woc :items (:item-id object)])]
     (let [resized (-> (cond-> current prepare prepare)
                       (assoc-in [:data :rect] new-rect)
                       on-resize
-                      (render/render-object (placeholder/render-context db (:parent-id object))))]
+                      (render/render-object (placeholder/render-context db (:parent-id object)))
+                      (as-> r (adjust-resized db r object ctx)))]
       (if (= resized current)
         db
         (-> (upd/update-object db resized)
@@ -313,7 +322,8 @@
                     (let [scaled (scale-connector object sel-rect new-sel)]
                       ;; (From the object as the resize started, not as the last step left it.)
                       (resize-object db object (get-in scaled [:data :rect]) (fn [_] scaled)))
-                    (resize-object db object (scale-rect (get-in object [:data :rect]) sel-rect new-sel))))
+                    (resize-object db object (scale-rect (get-in object [:data :rect]) sel-rect new-sel) nil
+                                   {:objects objects :sel-rect sel-rect :new-sel-rect new-sel})))
                 ;; (Children last: a group then fits around them.)
                 db' (concat objects nested))))
     db))

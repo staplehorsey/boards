@@ -52,6 +52,10 @@
             [board.toolbar.views]
             [board.undo.state :as undo]
             [board.plan.note.state]
+            [board.compound.selection]
+            [board.sequence-diagram.compound.combine]
+            [board.sequence-diagram.compound.state]
+            [board.sequence-diagram.diagram :as diagram]
             [board.simple-note.state]
             [board.text.layout]
             [board.text.state :as text]
@@ -542,8 +546,6 @@
                 :shortcut [c/shift-key c/alt-key "H"] :disabled? disabled? :last? true
                 :on-click (layout :orientation/lr)}]])))
 
-;; TODO(port): combining as a sequence diagram (hJg): the sequence diagram
-;; object (renderer, P8e generation) is not ported yet.
 (defn- arrange-buttons
   "Group, layout and the align rows for several objects: a row keeps the
   alignments at least two (three to distribute) of the objects take part in.
@@ -556,6 +558,12 @@
                      (seq (filter #(<= (if (:distribute? %) 3 2) (takers (:align %))) row)))
                    align-rows)]
     [:<>
+     ;; Two or more actors become one sequence diagram. Original: hJg.
+     (when (<sub :board.sequence-diagram.compound.combine/can-combine-as-sd? vk)
+       [:<>
+        [button {:on-click #(flow/dispatch :board.sequence-diagram.compound.combine/combine-selected-as-sd vk)
+                 :tooltip "Combine as Sequence Diagram" :icon :obj-sequence-diagram-20}]
+        [wide-divider]])
      (when (<sub :board.group.state.upd/groupable-selected-objects vk)
        [:<>
         [button {:on-click #(flow/dispatch :board.group.state.upd/group-selected-objects vk)
@@ -1418,6 +1426,76 @@
                       :tooltip (if assigned? "Unassign" "Assign to me")
                       :on-click #(doseq [id ids] (flow/dispatch :board.plan.note.state/assign board-id id (when-not assigned? user-id)))}]]]
      [more-buttons ids vk]]))
+
+;; ---------------------------------------------------------------------------
+;; Sequence diagrams. Original: f7 :sequence-diagram (XCh with hEh, and xEh and
+;; DEh for a selected participant and event).
+
+(def ^:private part-colors
+  [[:dark-purple "Purple"] [:blue "Blue"] [:green "Green"] [:orange "Orange"] [:red "Red"] [:whimsy-blue "Light blue"]
+   [:light-gray "Gray"]])
+
+(defn- part-color-button
+  "A button opening the colors a participant or event can have. Original:
+  mEh (a participant's color picker)."
+  [id sub]
+  (r/with-let [open? (r/atom false)]
+    [:div {:class "us-4bff2973" :style {:position "relative"}}
+     [button {:icon :obj-style-multicolor-20 :tooltip (when-not @open? (if (= :participant (:sub-object-type sub)) "Participant color" "Event color"))
+              :on-click #(c/toggle-on-click % open?)}]
+     [c/menu {:visible? @open?}
+      (for [[color title] part-colors]
+        ^{:key color}
+        [c/menu-item {:title title :on-click (fn []
+                                               (reset! open? false)
+                                               (flow/dispatch :board.sequence-diagram.compound.state/set-part-color id sub color))}])]]))
+
+(defn- edit-part-button [id vk]
+  [button {:icon :text-24 :tooltip "Edit text" :shortcut ["Enter"]
+           :on-click #(flow/dispatch :board.sequence-diagram.compound.state/edit-selected vk id)}])
+
+(defn- delete-part-button [id sub]
+  [button {:icon :delete-outline-20 :tooltip "Delete" :shortcut ["Delete"]
+           :on-click #(flow/dispatch :board.sequence-diagram.compound.state/delete-part id sub)}])
+
+(defmethod options* :sequence-diagram [_ ids vk]
+  (let [id (when (= 1 (count ids)) (first ids))
+        sub (when id (<sub :board.compound.selection/selected-sub-object id))]
+    (case (:sub-object-type sub)
+      :participant
+      [frame {:ids ids :viewport-key vk}
+       [edit-part-button id vk]
+       [wide-divider]
+       [part-color-button id sub]
+       [wide-divider]
+       [group
+        [button {:icon :arrow-left-16 :tooltip "Add participant left" :shortcut [c/alt-key "←"] :in-group? true :first? true
+                 :on-click #(flow/dispatch :board.sequence-diagram.compound.state/add-participant-beside vk id (:identifier sub) :left)}]
+        [button {:icon :arrow-right-16 :tooltip "Add participant right" :shortcut [c/alt-key "→"] :in-group? true :last? true
+                 :on-click #(flow/dispatch :board.sequence-diagram.compound.state/add-participant-beside vk id (:identifier sub) :right)}]]
+       [wide-divider]
+       [delete-part-button id sub]]
+
+      :event
+      [frame {:ids ids :viewport-key vk}
+       [edit-part-button id vk]
+       [wide-divider]
+       [part-color-button id sub]
+       [wide-divider]
+       [button {:icon :obj-style-transparent-dashed-20 :tooltip "Toggle dashed line" :shortcut ["-"]
+                :active? (= :dashes (get-in (diagram/event (first (<sub ::objects ids vk)) (:identifier sub)) [:style :deco]))
+                :on-click #(flow/dispatch :board.sequence-diagram.compound.state/toggle-dashed id (:identifier sub))}]
+       [button {:icon :flip-horizontal-20 :tooltip "Flip endpoints" :shortcut ["F"]
+                :on-click #(flow/dispatch :board.sequence-diagram.compound.state/flip-event id (:identifier sub))}]
+       [wide-divider]
+       [delete-part-button id sub]]
+
+      ;; The diagram: split back into actors and connectors.
+      [frame {:ids ids :viewport-key vk}
+       [filter-selection ids vk]
+       [button {:icon :obj-ungroup-20 :tooltip "Split"
+                :on-click #(flow/dispatch :board.sequence-diagram.compound.combine/split-selected vk)}]
+       [more-buttons ids vk]])))
 
 ;; Sorts the cards of the stack. Original: umh.
 (def ^:private sort-choices
