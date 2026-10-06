@@ -33,7 +33,7 @@ FROM debian:bookworm-slim
 RUN mkdir -p /etc/postgresql-common \
  && echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf \
  && apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates postgresql-15 \
+ && apt-get install -y --no-install-recommends ca-certificates postgresql-15 chromium fonts-liberation fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
 COPY --from=server /src/target/release/boards-server /usr/local/bin/boards-server

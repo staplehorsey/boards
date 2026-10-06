@@ -55,7 +55,7 @@ One crate, `boards-server`, with a module per concern:
 | `billing` | Stripe, plans, object and upload limits |
 | `assets` | uploads in parts and downloads |
 | `voting` | voting sessions and votes |
-| `links` | link.enrich, the page-title fetcher |
+| `links`, `snapshot` | link.enrich, the page-title fetcher; link.snapshot, page pictures from a headless Chromium |
 | `ai` | AI idea generation (Anthropic Messages API) |
 | `mcp` | the MCP endpoint (tools over the same store) |
 | `mail`, `pages` | email, the server-rendered pages |
@@ -401,6 +401,7 @@ agents send `Authorization: Bearer <token>`.
 | `voting.vote` | `board-id`, `object-id`, `delta` (1 or -1) | the session; member role or more; 409 `voting-not-running`, `no-votes-left`, `no-vote-there` |
 | `voting.end` | `board-id` | the ended session; the person who started it, or an admin (403 otherwise) |
 | `link.enrich` | `url`, `assets?` (also the icon and the og:image as data URIs, up to 64 KB and 400 KB) | `{url, title, description, icon, image}` of a public web page (the final URL after up to 3 redirects; null fields when it has none). 400 for anything not a public http(s) address: loopback, private, link-local and similar hosts are refused, checked again at each redirect, and the connection is pinned to the checked address |
+| `link.snapshot` | `url`, `width` (200-2048, default 1024), `height`? (100-4096; the whole page, up to 6000, without it), `scale`? (0.1-3, default 1), `mobile`? | `{image, width, height}`: a JPEG data URI (at most 600 KB; quality and scale come down to fit) of the page as a browser of that size shows it, `width` and `height` being the picture's pixels. The same rule as `link.enrich` for addresses (400 for anything not public); 501 `snapshots-unavailable` without a browser, 502 `link-unreachable` when the page does not load, 504 `snapshot-timeout` after 45 s. See "Page snapshots" |
 | `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
 | `account.get-avatar` | `user-id`? | `{user-id, name, first-name, last-name, email}` of someone who shares a workspace with you (404 otherwise) |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
@@ -664,7 +665,24 @@ Settings come from environment variables; `.env.example` lists them all:
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
 `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (AI ideas),
 `ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
-`LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich may fetch private addresses).
+`LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich and link.snapshot may fetch private addresses),
+`CHROMIUM_PATH` (the browser for page snapshots; else `chromium`, `chromium-browser` or `google-chrome` on the PATH).
+
+## Page snapshots
+
+A link's bar has a Take snapshot menu (Thumbnail, Desktop head, Desktop full, Mobile head, Mobile full): each is a
+`link.snapshot` call, and the picture becomes the link card's picture. The server loads the page in a headless
+Chromium (`server/src/snapshot.rs`), driven over the DevTools protocol, one at a time per two browsers.
+
+The server loads whatever address a user typed, so the browser is kept from the inside network: it starts in an
+empty profile, behind a proxy of the server's own (`--proxy-server`, with loopback no longer exempt from it) which
+resolves each host itself, refuses any with a non-public address (the rule of `link.enrich`) and connects to the
+address it checked. A page's own requests, redirects and rebinding names go through the same check; HTTPS is
+tunnelled (CONNECT), not opened. The browser is killed when the picture is taken or after 45 s.
+
+The Docker image has Chromium (`apt-get install chromium`). Without one (a bare `cargo run`, a slim image) the
+action answers 501 `snapshots-unavailable` and the link bar tells the person that the snapshot failed. `cargo test`
+runs the proxy's tests and, when a browser is found (`CHROMIUM_PATH`), takes real snapshots of a local page.
 
 ## The container
 

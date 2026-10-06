@@ -18,7 +18,7 @@ use crate::error::{ApiError, ApiResult};
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_REDIRECTS: usize = 3;
 
-fn public(ip: IpAddr) -> bool {
+pub(crate) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
             let o = v.octets();

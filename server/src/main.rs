@@ -25,6 +25,7 @@ mod pages;
 mod platform;
 mod portability;
 mod sharing;
+mod snapshot;
 mod sso;
 mod state;
 mod teams;
