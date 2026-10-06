@@ -31,16 +31,16 @@
    [:div {:class (css :display :flex :align-items :center :flex 1 :min-width 0 :width 0)}
     [titlebar/title {:item item :shrink? true}]
     [titlebar/more {:item item}]
-    ;; TODO(port): the favorites star (xgi), shown with a favorites pinlist.
-    ;; The sync indicator (n3h) is hidden in the local app; the host reports
-    ;; saves instead.
+    ;; The favorites star (xgi) shows only with the workspace's favorites pinlist, an item the local
+    ;; library never creates (the reference shows none either). The sync indicator (n3h) is hidden in
+    ;; the local app; the host reports saves instead.
     ]])
 
 (defn- viewers
   "Other people viewing the file, and the connection status. Original: aei."
   [_item-id]
-  ;; TODO(port): viewer avatars and the follow menu; the local app has no
-  ;; other viewers, so only the (empty) slot renders.
+  ;; TODO(server): viewer avatars and the follow menu need the realtime presence of other
+  ;; viewers; the local app has none, so only the (empty) slot renders.
   [titlebar/group nil])
 
 (defn- export-button
@@ -126,8 +126,9 @@
 (defn- right-side
   "Original: Ogi."
   [item]
-  ;; TODO(port): templates (ugi), plan limits (Jgi), backlinks (Fhj) and the
-  ;; agent button (rdi); the log in buttons (hte) are for visitors.
+  ;; The original also has the template banner (ugi: logged-in, mini layouts only), plan limits (Jgi),
+  ;; backlinks (Fhj, the server's link index) and the agent button (rdi): none shows in the
+  ;; reference locally; the log in buttons (hte) are for visitors.
   [titlebar/right-side
    [viewers (:item-id item)]
    [share {:item item}]
@@ -142,7 +143,8 @@
                   {})
    [left-side item]
    [right-side item]
-   ;; TODO(port): dims the bar while cropping an image (Pgi).
+   ;; TODO(port): Pgi dims the bar while an image is cropped, with image cropping
+   ;; (board.image.crop, not ported: see board.image.state).
    ])
 
 (defmulti titlebar*

@@ -5,12 +5,13 @@
             [uni.core :refer [css cx]]))
 
 (defmulti icon-name "The icon an item shows, by item type (nil: none)." :item-type)
-(defmethod icon-name :default [item] (get-in item [:data :icon]))
+(defmethod icon-name :default [item] (get-in item [:data :icon-name]))
 
 (defmulti icon-color "The icon color, by item type." :item-type)
-(defmethod icon-color :default [item] (get-in item [:data :icon-color]))
+(defmethod icon-color :default [item] (get-in item [:data :color]))
 
-;; TODO(port): rendering a chosen icon (hXd, icon library + emoji).
+;; TODO(port): rendering a chosen icon (hXd, icon library + emoji): it draws from the icon index,
+;; which isn't loaded locally, so nothing is drawn, as in the original (see icon.state).
 (defn- icon-glyph [_] nil)
 
 (defn icon-frame
