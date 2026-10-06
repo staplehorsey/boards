@@ -5,14 +5,19 @@
   bottom (to add a column or row). Original: the table's selection outline
   (data-wc \"table-selection-outline\") and its grip bars, which the original
   draws with its table's DOM (common.table.*).
-  TODO(port): dragging the grips to move columns and rows, resizing columns
-  from the lines between them, and the hover state of the strips."
+  Dragging a grip moves its columns or rows (a line shows where they would
+  land), a line between two columns resizes the one before it (shift keeps the
+  table's size), and the line between two grips shows a plus that inserts one.
+  Original: common.table.reorder.*, resize.* and insert.* (main.js:384555-387963)."
   (:require [board.contextbar.state.frame :as frame]
             [board.selection.views :as selection-views]
             [board.table.ops]
+            [common.table.dims.state :as dims-state]
+            [common.table.reorder.state :as reorder]
             [board.table.select :as select]
             [board.table.state]
             [board.viewport.state :as viewport]
+            [reagent.core :as r]
             [uni.flow :as flow :refer [<sub]]))
 
 (def ^:private purple "var(--us-fg-accent-purple-4f1c4388)")
@@ -32,23 +37,30 @@
 
 (defn- strip
   "A white bar round the outer box `{:x :y :width :height}`, with the
-  children drawn in it."
+  children drawn in it (after an optional map of the pointer handlers
+  :on-move and :on-leave)."
   [vk {:keys [x y width height]} & children]
-  (into [:g {:on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk false :quiet)
-             :on-mouse-leave #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)}
+  (into [:g (merge {:on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk false :quiet)
+                    :on-mouse-leave #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)}
+                   (when (map? (first children))
+                     (let [{:keys [on-move on-leave]} (first children)]
+                       {:on-mouse-move on-move
+                        :on-mouse-leave (fn [e] (flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet) (on-leave e))})))
          [:rect {:x (+ x 0.5) :y (+ y 0.5) :width (dec width) :height (dec height) :rx 4 :ry 4
                  :fill "var(--us-bg-raised-fb5336af)" :stroke "rgb(224,231,236)" :stroke-width 1
                  :style {:filter "drop-shadow(0 1.5px 2.5px rgba(0,0,0,0.05))"}}]]
-        children))
+        (if (map? (first children)) (rest children) children)))
+
+(declare suppress-click?)
 
 (defn- grip
-  "A button over `box` that `on-click` presses, selected or not; `icon` draws
-  at its center."
-  [{:keys [x y width height]} selected? on-click icon]
+  "A button over `box` that `on-click` presses, selected or not (`on-down` takes
+  the press first, to drag the grip); `icon` draws at its center."
+  [{:keys [x y width height]} selected? on-click icon & [on-down]]
   (let [cx (+ x (/ width 2)) cy (+ y (/ height 2))]
     [:g {:cursor :pointer
-         :on-mouse-down (fn [^js e] (.stopPropagation e))
-         :on-click (fn [^js e] (.stopPropagation e) (on-click e))}
+         :on-mouse-down (fn [^js e] (if on-down (on-down e) (.stopPropagation e)))
+         :on-click (fn [^js e] (.stopPropagation e) (when-not @suppress-click? (on-click e)))}
      [:rect {:x x :y y :width width :height height :rx 3 :ry 3
              :fill (if selected? purple "rgba(0,0,0,0)")}]
      (when icon
@@ -76,8 +88,107 @@
        :on-click (fn [^js e] (.stopPropagation e) (on-click))}
    [strip vk box [plus-icon (+ x (/ width 2)) (+ y (/ height 2))]]])
 
+(defn- board-pos [vk ^js e]
+  (flow/sub @flow/app-db ::viewport/window->board-pos vk {:x (.-pageX e) :y (.-pageY e)}))
+
+(defn- window-drag!
+  "Runs `move` for each pointer move and `up` once at the release."
+  [move up]
+  (let [m (fn [^js e] (move e))
+        u (fn u [^js e]
+            (.removeEventListener js/window "mousemove" m)
+            (.removeEventListener js/window "mouseup" u)
+            (up e))]
+    (.addEventListener js/window "mousemove" m)
+    (.addEventListener js/window "mouseup" u)))
+
+(defn- resize-handle
+  "The line between a column and the next, which resizes the column when it
+  is pulled. Original: the resize handles (common.table.resize)."
+  [vk table col-id x]
+  (r/with-let [hover? (r/atom false)]
+    (let [{ty :y th :height} (get-in table [:data :rect])
+          id (:item-id table)
+          resizing? (= col-id (:col-id (<sub ::dims-state/resize-state)))
+          on? (or @hover? resizing?)]
+      [:g {:cursor "ew-resize"
+           :on-mouse-enter #(reset! hover? true) :on-mouse-leave #(reset! hover? false)
+           :on-mouse-down (fn [^js e]
+                            (when (zero? (.-button e))
+                              (.stopPropagation e) (.preventDefault e)
+                              (let [start (:x (board-pos vk e))
+                                    width (get-in table [:data :cols col-id :width])]
+                                (flow/dispatch-sync ::dims-state/start-resizing id col-id)
+                                (window-drag! (fn [^js ev]
+                                                (flow/dispatch-sync ::dims-state/update-resizing (+ width (- (:x (board-pos vk ev)) start)) (.-shiftKey ev)))
+                                              (fn [_] (flow/dispatch-sync ::dims-state/stop-resizing))))))}
+       [:rect {:x (- x 4) :y (- ty 1) :width 8 :height (+ th 2) :fill "rgba(0,0,0,0)"}]
+       (when on?
+         [:rect {:x (- x 1) :y (- ty 1) :width 2 :height (+ th 2) :fill purple :pointer-events :none}])])))
+
+(defn- insert-plus
+  "The plus on the line between two grips that puts a column or row there."
+  [{:keys [x y]} on-click]
+  [:g {:cursor :pointer
+       :on-mouse-down (fn [^js e] (.stopPropagation e))
+       :on-click (fn [^js e] (.stopPropagation e) (on-click))}
+   [:circle {:cx x :cy y :r 9 :fill "var(--us-bg-raised-fb5336af)" :stroke "rgb(224,231,236)" :stroke-width 1
+             :style {:filter "drop-shadow(0 1.5px 2.5px rgba(0,0,0,0.1))"}}]
+   [plus-icon x y]])
+
+(defn- drop-line
+  "Where grips being moved would land: a line along the table with a dot at its start."
+  [{:keys [x y width height]} kind at]
+  (if (= :cols kind)
+    [:g {:pointer-events :none}
+     [:line {:x1 at :x2 at :y1 y :y2 (+ y height) :stroke purple :stroke-width 2}]
+     [:circle {:cx at :cy y :r 5 :fill "#fff" :stroke purple :stroke-width 2}]]
+    [:g {:pointer-events :none}
+     [:line {:y1 at :y2 at :x1 x :x2 (+ x width) :stroke purple :stroke-width 2}]
+     [:circle {:cy at :cx x :r 5 :fill "#fff" :stroke purple :stroke-width 2}]]))
+
+(defonce ^:private suppress-click? (atom false))
+
+(defn- grip-drag!
+  "A press on a grip: released where it was it selects (the grip's click), moved
+  on it takes the selected columns or rows (this one's first, if it was not
+  selected) and drops them where the pointer lets go."
+  [vk table kind i sel ^js e]
+  (when (zero? (.-button e))
+    (.stopPropagation e)
+    (let [id (:item-id table)
+          start (board-pos vk e)
+          dragging? (atom false)
+          {:keys [x y]} (get-in table [:data :rect])
+          [row-ids col-ids] (select/dims table)
+          all (if (= :cols kind) col-ids row-ids)
+          {:keys [r0 r1 c0 c1]} (select/bounds sel)
+          [lo hi] (if (= :cols kind) [c0 c1] [r0 r1])
+          taken? (and (= kind (:kind sel)) (<= lo i hi))
+          [lo hi] (if taken? [lo hi] [i i])
+          moved (subvec all lo (inc hi))]
+      (window-drag!
+       (fn [^js ev]
+         (let [p (board-pos vk ev)
+               d (js/Math.hypot (- (:x p) (:x start)) (- (:y p) (:y start)))]
+           (when (and (not @dragging?) (< 3 d))
+             (reset! dragging? true)
+             (when-not taken?
+               (flow/dispatch-sync ::select/select id (if (= :cols kind) [0 i] [i 0]) (if (= :cols kind) [(dec (count row-ids)) i] [i (dec (count col-ids))]) kind))
+             (flow/dispatch-sync ::reorder/set-dragged-ids id kind moved))
+           (when @dragging?
+             (flow/dispatch-sync ::reorder/set-drop-target-from-window-coords p))))
+       (fn [_]
+         (if @dragging?
+           (do (flow/dispatch-sync ::reorder/drag-end)
+               ;; The click that follows a drag is not a press of the grip.
+               (js/setTimeout #(reset! suppress-click? false) 0)
+               (reset! suppress-click? true))
+           nil))))))
+
 (defn- grips [vk table sel]
-  (let [{:keys [x y width height]} (get-in table [:data :rect])
+  (r/with-let [hover-col (r/atom nil) hover-row (r/atom nil)]
+   (let [{:keys [x y width height]} (get-in table [:data :rect])
         id (:item-id table)
         [row-ids col-ids] (select/dims table)
         {:keys [r0 r1 c0 c1]} (select/bounds sel)
@@ -96,6 +207,8 @@
         row-box (fn [i] (let [{ry :y rh :height} (get-in table [:data :rows (nth row-ids i)])]
                           {:y (+ y ry -2) :height (+ rh 4)}))
         ;; The selected columns (or rows) are one button between the first and last.
+        col-line (fn [i] (if (zero? i) x (+ x (get-in table [:data :cols (nth col-ids i) :x]) -1)))
+        row-line (fn [i] (if (zero? i) y (+ y (get-in table [:data :rows (nth row-ids i) :y]) -1)))
         col-union (when cols-sel?
                     (let [a (col-box c0) b (col-box c1)]
                       {:x (:x a) :width (- (+ (:x b) (:width b)) (:x a))}))
@@ -104,42 +217,71 @@
                       {:y (:y a) :height (- (+ (:y b) (:height b)) (:y a))}))]
     [:g {:data-wc "table-grips"}
      [strip vk top
+      {:on-move (fn [^js e]
+                  (let [p (board-pos vk e)]
+                    (reset! hover-col (first (filter #(< (js/Math.abs (- (:x p) (col-line %))) 8) (range nc))))))
+       :on-leave (fn [_] (reset! hover-col nil))}
       (for [i (range nc)
             :when (not (and cols-sel? (<= c0 i c1)))]
         ^{:key i}
         [grip (assoc (col-box i) :y (inc (:y top)) :height 18)
-         false #(take-in :cols [0 i] [(dec nr) i] %) (bars-icon true)])
+         false #(take-in :cols [0 i] [(dec nr) i] %) (bars-icon true) #(grip-drag! vk table :cols i sel %)])
       (when col-union
         ^{:key :selected}
         [grip (assoc col-union :y (inc (:y top)) :height 18)
-         true #(take-in :cols [0 c0] [(dec nr) c1] %) (if all? dash-icon (bars-icon true))])]
+         true #(take-in :cols [0 c0] [(dec nr) c1] %) (if all? dash-icon (bars-icon true)) #(grip-drag! vk table :cols c0 sel %)])
+      ;; The plus on the line between two grips the pointer is at.
+      (when-let [i @hover-col]
+        [insert-plus {:x (col-line i) :y (:y top)} #(flow/dispatch :board.table.ops/insert-column id i)])]
      [strip vk left
+      {:on-move (fn [^js e]
+                  (let [p (board-pos vk e)]
+                    (reset! hover-row (first (filter #(< (js/Math.abs (- (:y p) (row-line %))) 8) (range nr))))))
+       :on-leave (fn [_] (reset! hover-row nil))}
       (for [i (range nr)
             :when (not (and rows-sel? (<= r0 i r1)))]
         ^{:key i}
         [grip (assoc (row-box i) :x (inc (:x left)) :width 18)
-         false #(take-in :rows [i 0] [i (dec nc)] %) (if (zero? i) one-bar-icon (bars-icon false))])
+         false #(take-in :rows [i 0] [i (dec nc)] %) (if (zero? i) one-bar-icon (bars-icon false)) #(grip-drag! vk table :rows i sel %)])
       (when row-union
         ^{:key :selected}
         [grip (assoc row-union :x (inc (:x left)) :width 18)
          true #(take-in :rows [r0 0] [r1 (dec nc)] %)
          (cond (and (zero? r0) (zero? r1)) one-bar-icon
                all? nil
-               :else (bars-icon false))])
+               :else (bars-icon false))
+         #(grip-drag! vk table :rows r0 sel %)])
+      (when-let [i @hover-row]
+        [insert-plus {:x (:x left) :y (row-line i)} #(flow/dispatch :board.table.ops/insert-row id i)])
       (when (and all? (pos? nr))
         ;; The header's grip shows through the merged button.
         (let [b (row-box 0)]
           ^{:key :header-icon}
           [:g {:fill "#fff" :pointer-events :none}
            (one-bar-icon (+ (:x left) 10) (+ (:y b) (/ (:height b) 2)))]))]
+     (when-let [{:keys [kind target ids]} (<sub ::reorder/dnd vk id)]
+       (when target
+         (let [others (vec (remove (set ids) (if (= :cols kind) col-ids row-ids)))
+               [k pos size origin] (if (= :cols kind) [:cols :x :width x] [:rows :y :height y])
+               at (if (zero? target)
+                    (- (+ origin (get-in table [:data k (first others) pos])) 1)
+                    (let [c (nth others (dec target))]
+                      (+ origin (get-in table [:data k c pos]) (get-in table [:data k c size]) 1)))]
+           [drop-line {:x x :y y :width width :height height} kind at])))
      [plus-strip vk {:x (+ x width 12) :y (dec y) :width 20 :height (+ height 2)}
       #(flow/dispatch :board.table.ops/add-column vk id)]
      [plus-strip vk {:x (dec x) :y (+ y height 12) :width (+ width 2) :height 20}
-      #(flow/dispatch :board.table.ops/add-row vk id)]]))
+      #(flow/dispatch :board.table.ops/add-row vk id)]])))
 
 (defmethod selection-views/object-selection* :fresh-table [vk object]
   (let [sel (<sub ::select/selection vk (:item-id object))]
     [:<>
+     ;; The lines between columns resize the one before.
+     (let [{:keys [x]} (get-in object [:data :rect])
+           [_ col-ids] (select/dims object)]
+       (for [col-id (butlast col-ids)]
+         (let [{cx :x w :width} (get-in object [:data :cols col-id])]
+           ^{:key col-id} [resize-handle vk object col-id (+ x cx w 1)])))
      [outline (if sel
                 (select/rect object sel)
                 (let [{:keys [x y width height]} (get-in object [:data :rect])]

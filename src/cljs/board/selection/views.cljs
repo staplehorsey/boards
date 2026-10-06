@@ -341,3 +341,10 @@
 ;; here because board.selection.state can't require board.tool.state (cycle).
 (hooks/add-hook :board.tool.state/on-will-set-tool :board.selection.state/on-will-set-tool
                 (fn [db vk tool] (if (and tool vk) (selection/unselect-objects db vk) db)))
+
+(flow/reg-sub ::any-selection-rect-active?
+              ;; Original: B0c over the viewports.
+              (fn [db] (boolean (some #(flow/sub db :board.selection.state/selection-rect-active? %)
+                                      (flow/sub db :board.viewport.state/all-viewport-keys)))))
+;; Dragging out a selection rect keeps the pointer busy.
+(flow/reg-multi-sub-input :board.pointer.state.busy/busy-operations ::selection-rect [::any-selection-rect-active?])
