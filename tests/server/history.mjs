@@ -35,6 +35,33 @@ await run('history', async browser => {
     assert.equal(older[0].ktag, ktags[2]);
   });
 
+  await step('entries say what happened: type, item-id, and the version before', async () => {
+    const log = await api(page, 'items.list-log', {'item-id': boardId, limit: 500});
+    const notes = log.filter(e => e.item['item-type'] === 'object');
+    assert.equal(notes.length >= 3, true);
+    // Each sticky was created once: no earlier version.
+    for (const e of notes.filter(e => e.type === 'created')) {
+      assert.equal(e.before, null);
+      assert.equal(e['item-id'], e.item['item-id']);
+    }
+    assert.ok(notes.some(e => e.type === 'created'));
+    // An edit has the version it replaced.
+    const [first] = notes.filter(e => e.type === 'created').slice(-1);
+    assert.ok(first.item.data, 'the item as saved');
+    for (const e of log.filter(e => e.type === 'updated')) {
+      assert.ok(e.before && e.before.stag < e.ktag, 'an update has an older version');
+      assert.equal(e.before['item-id'], e['item-id']);
+    }
+  });
+
+  await step('the log pages forward, oldest first, from a ktag', async () => {
+    const all = await api(page, 'items.list-log', {'item-id': boardId, 'forward?': true, limit: 500});
+    const ktags = all.map(e => e.ktag);
+    assert.deepEqual(ktags, [...ktags].sort((a, b) => a - b), 'oldest first');
+    const rest = await api(page, 'items.list-log', {'item-id': boardId, 'forward?': true, 'after-ktag': ktags[0], limit: 2});
+    assert.deepEqual(rest.map(e => e.ktag), ktags.slice(1, 3));
+  });
+
   await step('someone the board is not shared with can\'t read its history', async () => {
     const bob = await login(browser, 'Bob');
     await assert.rejects(api(bob.page, 'items.list-log', {'item-id': boardId}), /403/);

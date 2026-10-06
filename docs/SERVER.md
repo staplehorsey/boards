@@ -316,7 +316,7 @@ agents send `Authorization: Bearer <token>`.
 | `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended, limits, plan-features}], has-password, totp-enabled, platform-admin, auth, ai?}` |
 | `account.update-profile` | `name` | `{}` |
 | `account.update-user-data` | `data` (transit text of a nested map of settings) | `{}`: merged into the user's settings (`account.get-user` answers them as `data`, transit text); the user's other browsers hear it |
-| `items.list-log` | `item-id` (a board), `before-ktag`?, `limit`? (at most 500) | `[{ktag, time (ms), user-id, item}]`, newest first: the changes to the board's items (objects and the board), `item` as saved (its `stag` is the `ktag`). Written with every items write into `item_log`; read access to the board is enough |
+| `items.list-log` | `item-id` (a board), `before-ktag`?, `limit`? (at most 500), `forward?`, `after-ktag`? | `[{ktag, time (ms), user-id, type (created, updated, deleted), item-id, before, item}]`, newest first (or with `forward?` oldest first after `after-ktag`): the changes to the board's items (objects and the board), `item` as saved (its `stag` is the `ktag`), `before` the item's previous logged version (null when created). Written with every items write into `item_log` (kept as described under History retention); read access to the board is enough |
 | `voting.start` | `board-id`, `votes-per-person`? (1-1000; none: unlimited), `duration-seconds`? (10-86400) | the session (below); member role or more; 409 `voting-in-progress` while one runs |
 | `voting.get` | `board-id` | the running session of the board, else the last that ended; null with none |
 | `voting.vote` | `board-id`, `object-id`, `delta` (1 or -1) | the session; member role or more; 409 `voting-not-running`, `no-votes-left`, `no-vote-there` |
@@ -397,6 +397,16 @@ upload files up to 10 MB / 1 GB in all. `plan-features` lists what the plan
 restricts (the client's local library has everything): Solo and free have no
 teams or private teams, Solo's storage is 10 GB. Teams restricts nothing. The
 `written` frame carries the workspace's current `limits`.
+
+### History retention
+
+The change log (`item_log`) grows with every edit, so the server forgets old
+history: every `ITEM_LOG_RETENTION_DAYS` (default 90; `0` keeps everything)
+it deletes, hourly, the changes older than that which a newer change of the
+same item has replaced, and the old tombstones of deleted items. The newest
+version of every live item is always kept, so a board's time machine can still
+show it as it was at the start of the window (older changes simply are not
+there). Only history is forgotten, never an item.
 
 ### Voting
 
@@ -544,7 +554,8 @@ Settings come from environment variables; `.env.example` lists them all:
 `SMTP_FROM`, `PLATFORM_ADMINS`, `STRIPE_SECRET_KEY`,
 `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
-`ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (AI ideas).
+`ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (AI ideas),
+`ITEM_LOG_RETENTION_DAYS` (history kept; default 90).
 
 ## The container
 
