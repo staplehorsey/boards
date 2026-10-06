@@ -58,7 +58,7 @@ const board = () => openBoard(env, {notes, columns: grid, zoom: grid * 260 > 520
   await page.mouse.click(1300, 900);
   await page.keyboard.press('ControlOrMeta+a');
   await page.waitForTimeout(500);
-  const from = await screen(100 + 130, 100 + 130);
+  const from = await screen(100 + 4 * 260 + 130, 100 + 3 * 260 + 130);
   await page.mouse.move(from.x, from.y);
   await page.waitForTimeout(300);
   await page.mouse.move(from.x + 1, from.y + 1);
@@ -68,6 +68,12 @@ const board = () => openBoard(env, {notes, columns: grid, zoom: grid * 260 > 520
   await withProfile(page, 'dragging all notes', async () => {
     for (let i = 1; i <= 20; i++) times.push(await timed(page, () => page.mouse.move(from.x + i * 6, from.y + i * 3)));
   });
+  // The drag must really be a move of every note (a fast move over 100).
+  const moving = await page.evaluate(() => {
+    const c = $CLJS.cljs.core, m = c.get(c.deref($CLJS.uni.flow.app_db), c.keyword('board.object.state.moving', 'fast-move'));
+    return m ? c.count(c.get(m, c.keyword('all-ids'))) : 0;
+  });
+  if (moving < Math.min(notes, 30)) throw new Error(`the drag moved ${moving} objects, not ${notes}`);
   await page.mouse.up();
   results[`drag ${notes} notes, ms per move`] = median(times);
   await page.context().close();
@@ -101,7 +107,7 @@ const board = () => openBoard(env, {notes, columns: grid, zoom: grid * 260 > 520
 // Typing in a note on the big board.
 {
   const {page, screen} = await board();
-  const at = await screen(100 + 130, 100 + 130);
+  const at = await screen(100 + 4 * 260 + 130, 100 + 3 * 260 + 130);
   await page.mouse.dblclick(at.x, at.y);
   await page.waitForTimeout(800);
   const times = [];

@@ -154,6 +154,33 @@
         (overlapping? g d))
       :else (or (contained? g d) child-in-parent?))))
 
+(def ^:private cell-size 512)
+
+(defn candidate-index
+  "A grid of the objects that take children (and are not deleted), by the
+  cells their rects touch, so finding the ones around a rect does not scan
+  the board. Pass it to calc-parent-id as :index when asking for many
+  objects of one board (the original's spatial index query)."
+  [items]
+  (reduce (fn [cells o]
+            (let [{:keys [x y width height]} (get-in o [:data :rect])]
+              (if (and (number? x) (not (:deleted o)) (auto-group? o))
+                (reduce (fn [cells cell] (update cells cell (fnil conj []) o))
+                        cells
+                        (for [i (range (js/Math.floor (/ x cell-size)) (inc (js/Math.floor (/ (+ x width) cell-size))))
+                              j (range (js/Math.floor (/ y cell-size)) (inc (js/Math.floor (/ (+ y height) cell-size))))]
+                          [i j]))
+                cells)))
+          {} (vals items)))
+
+(defn- indexed-candidates
+  "The objects of `index` whose cells the rect `r` touches, each once."
+  [index {:keys [x y width height]}]
+  (distinct (for [i (range (js/Math.floor (/ x cell-size)) (inc (js/Math.floor (/ (+ x width) cell-size))))
+                  j (range (js/Math.floor (/ y cell-size)) (inc (js/Math.floor (/ (+ y height) cell-size))))
+                  o (get index [i j])]
+              o)))
+
 (defn- containing-parent-id
   "The topmost object around `object` that takes children and takes it,
   else its nearest group. Original: rEc."
@@ -161,7 +188,7 @@
   (let [r (get-in object [:data :rect])
         group-id (nearest-group-id items object)
         own (:item-id object)
-        candidates (for [o (vals items)
+        candidates (for [o (if-let [index (:index ctx)] (when r (keep #(get items (:item-id %)) (indexed-candidates index r))) (vals items))
                          :let [pr (get-in o [:data :rect])]
                          :when (and (not= own (:item-id o)) (not (:deleted o)) (auto-group? o) pr r
                                     ;; Only objects it touches (the spatial index's query),
@@ -222,7 +249,7 @@
   TODO(port): the original's update-object (TJ) parent syncing, which
   :adopt-only? stands in for."
   [items ids & {:keys [adopt-only?] :as ctx}]
-  (let [args (mapcat identity (dissoc ctx :adopt-only?))]
+  (let [args (mapcat identity (assoc (dissoc ctx :adopt-only?) :index (or (:index ctx) (candidate-index items))))]
     (second
      (reduce (fn [[items out :as acc] id]
                (let [o (get items id)

@@ -59,12 +59,28 @@
           #js [rect d]
           rect)))))
 
+(defn- sprite-rect
+  "Where an object's sprite is, in board coordinates."
+  [object rect]
+  (if (draw/rgfx object) (translate rect (draw/object-rect object)) rect))
+
+(defn- move-object-sprite!
+  "Moves the sprite(s) of `object` to where it is `delta` away, without
+  drawing it again. This is a fast move's job (many objects moving: the
+  sprites only move, f5c's :movements). Original: moveSpriteTo."
+  [^js sprite-layer object delta]
+  (when-let [rect (draw/draw-rect object)]
+    (let [{:keys [x y]} (translate (sprite-rect object rect) delta)
+          id (str (:item-id object))]
+      (.moveSpriteTo sprite-layer id #js {:x x :y y})
+      (.moveSpriteTo sprite-layer (str id "-o") #js {:x x :y y}))))
+
 (defn draw-object-sprite!
   "Adds or replaces the sprite(s) of `object`. Original: $W.bYh."
   [^js sprite-layer object {:keys [deps dirty-tracker animate render-flags hidden movement-delta]}]
   (if-let [rect (draw/draw-rect object)]
     (let [id (str (:item-id object))
-          sprite-rect (cond-> (if (draw/rgfx object) (translate rect (draw/object-rect object)) rect)
+          sprite-rect (cond-> (sprite-rect object rect)
                         movement-delta (translate movement-delta))
           redraw! (if dirty-tracker #(swap! dirty-tracker inc) identity)
           flags (assoc render-flags :skip-canvas-resize? true)
@@ -213,6 +229,9 @@
                       (when (and snapshot? (nil? object))
                         (remove-object-sprite! sprite-layer {:item-id id}))
                       (when object
+                        (if-let [delta (<sub :board.object.state.moving/movement-delta id)]
+                          ;; A fast move: the sprite only moves.
+                          (move-object-sprite! sprite-layer object delta)
                         ;; (Frame labels have their own track, KXh.)
                         ;; The original binds the object's theme ($W.ZI) while drawing; here the theme
                         ;; travels in the render and draw deps instead.
@@ -231,9 +250,8 @@
                                                                (<sub :board.input.state/draw-editor-canvas-content? id vk))
                                                   :dirty-tracker dirty
                                                   :render-flags {}
-                                                  :movement-delta (<sub :board.object.state.moving/movement-delta id)
                                                   :hidden (or (<sub :board.canvas.facets.present/hide-object-id? vk id)
-                                                              (<sub :board.group.state/hidden-object? object))}))))
+                                                              (<sub :board.group.state/hidden-object? object))})))))
                       (when (and first-run? on-first-render) (on-first-render)))))))
 
 (defn- render-all!
