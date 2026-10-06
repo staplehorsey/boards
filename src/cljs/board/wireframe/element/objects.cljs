@@ -11,6 +11,7 @@
   (:require [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
+            [board.resize.state :as resize]
             [board.tool.views :as tool-views]
             [board.wireframe.element.kit :as kit]
             [geom.paper :as paper]))
@@ -65,6 +66,19 @@
 (doseq [t [:w-button :w-tag :w-input :w-dropdown]]
   (defmethod add-views/edit-on-add? t [_] true))
 
+;; A resized component keeps the size it was resized to, no longer sized to
+;; its content. Original: the resize rules of W9e (m7b).
+(defn- resized-width [object]
+  (-> object
+      (update :data dissoc :autosize)
+      (assoc-in [:data :ideal-size :width] (get-in object [:data :rect :width]))))
+
+(defmethod resize/on-resize :w-button [object] (resized-width object))
+(defmethod resize/on-resize :w-dropdown [object] (resized-width object))
+(defmethod resize/on-resize :w-input [object]
+  (cond-> (resized-width object)
+    (get-in object [:data :multiline]) (assoc-in [:data :ideal-size :height] (get-in object [:data :rect :height]))))
+
 (doseq [t [:w-shape :w-button :w-tag :w-input :w-dropdown]]
   (defmethod tool-views/tool-mouse-move t [db _ vk info] (add-views/update-placeholder-pos db vk info))
   (defmethod tool-views/tool-mouse-leave t [db _ _ _] (add-views/preadd-leave-canvas db))
@@ -99,14 +113,17 @@
 (defmethod render/render-object :w-button [object {:keys [theme]}]
   ;; A button is as wide as its text and 36 more, 40 high; a link is as wide
   ;; as its text and underlined. Original: k_.
-  (let [{:keys [x y]} (get-in object [:data :rect])
+  (let [{:keys [x y] rect-w :width} (get-in object [:data :rect])
         {:keys [color deco] :or {color :default deco :fill}} (get-in object [:data :style])
         link? (= :underline deco)
         {:keys [laid-out width height]} (kit/laid-out-text object nil)
-        w (if link? width (+ width 36))
+        ;; Sized to its text, unless it was resized: then as wide as its rect.
+        w (if (or (get-in object [:data :autosize]) (nil? rect-w))
+            (if link? width (+ width 36))
+            (max rect-w (if link? width (+ width 36))))
         h (if link? height 40)
         top (+ y (/ (- h height) 2))
-        text-rect {:x (if link? x (+ x 18)) :y top :width width :height height}
+        text-rect {:x (+ x (/ (- w width) 2)) :y top :width width :height height}
         rect {:x x :y y :width w :height h}
         text-col (kit/color-of theme (if link? :text-col :text-auto) color)
         content (render/text-gfx laid-out top kit/font-size (centered-x (:x text-rect) width) text-col)
@@ -119,7 +136,7 @@
                 :rect rect
                 :text-rect text-rect
                 :gfx (if link?
-                       [:g nil [:rect {:x x :y (+ y h -2) :width w :height 2 :data-fill ul-tok :fill ul}] nil content]
+                       [:g nil [:rect {:x (:x text-rect) :y (+ y h -2) :width width :height 2 :data-fill ul-tok :fill ul}] nil content]
                        [:g nil
                         [:rect {:x (dec x) :y (dec y) :width (+ w 2) :height (+ h 2) :rx 4 :ry 4 :data-fill bg-tok :fill bg}]
                         nil content])))))
@@ -173,13 +190,12 @@
         ideal-h (get-in object [:data :ideal-size :height] 40)
         h (if multiline? (max ideal-h (+ text-h 16)) height)
         rect {:x x :y y :width width :height h}
-        ;; With no text, the box is as wide as the input less its margins and
-        ;; one line high.
+        ;; With no text, the box is 152 wide (and the text 126) and one line high.
         text-box (if empty?
-                   {:x (+ x 13) :y (+ y 8) :width (- width 66) :height 24}
+                   {:x (+ x 13) :y (+ y 8) :width 126 :height 24}
                    {:x (+ x 13) :y (+ y (if multiline? 8 (/ (- h text-h) 2))) :width text-w :height text-h})
         box (if empty?
-              {:x x :y y :width (- width 40) :height 40}
+              {:x x :y y :width 152 :height 40}
               {:x x :y y :width (+ text-w 26) :height h})
         ;; Typed text is drawn in the placeholder color, unless the input is
         ;; marked filled.

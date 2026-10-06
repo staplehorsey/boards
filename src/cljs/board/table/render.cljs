@@ -7,6 +7,7 @@
   TODO(port): the other head styles (header column, striped rows), cell
   fills and colors, icons in cells."
   (:require [board.canvas.draw :as canvas-draw]
+            [board.object.model.move :as move-model]
             [board.object.render :as render]
             [board.table.model :as model]
             [board.text.layout :as layout]
@@ -62,7 +63,7 @@
                 nw (max min-column-width (+ w delta))]
             (recur (dec i) (- delta (- nw w)) (assoc widths i nw))))))))
 
-(defn- placed-only
+(defn placed-only
   "The table moved to its rect's position, its cells as they were."
   [object]
   (let [{:keys [x y width height]} (get-in object [:data :rect])]
@@ -141,3 +142,7 @@
 (defmethod canvas-draw/object-tag-fns :fresh-table [object deps _flags _scale on-load]
   (let [fns (canvas-draw/default-tag-fns object deps on-load)]
     (assoc fns :g.cells (cells-tag object fns))))
+
+;; Moving a table moves where its gfx places the cells.
+(defmethod move-model/translate-object :fresh-table [object delta]
+  (placed-only ((get-method move-model/translate-object :default) object delta)))

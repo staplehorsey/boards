@@ -9,6 +9,7 @@
   (:require [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
+            [board.resize.state :as resize]
             [board.tool.views :as tool-views]
             [board.wireframe.element.kit :as kit]
             [board.wireframe.element.objects :as objects]))
@@ -73,12 +74,16 @@
 
 (defmethod render/render-object :w-group [object {:keys [theme]}]
   ;; A 16px box (round for a radio button) and the text 24px on; 32 high.
-  (let [{:keys [x y]} (get-in object [:data :rect])
+  (let [{:keys [x y] rect-w :width} (get-in object [:data :rect])
         radio? (= :radio-button (get-in object [:data :group-type]))
         color (get-in object [:data :style :color] :default)
         {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object nil)
-        w (+ text-w 28)
+        natural (+ text-w 28)
+        w (if (or (get-in object [:data :autosize]) (nil? rect-w)) natural (max rect-w 28))
         rect {:x x :y y :width w :height 32}
+        ;; The text keeps the box it takes, which the object's :text-rect and
+        ;; its block's :rect are, however wide the object is.
+        fit {:x x :y y :width natural :height 32}
         text-box {:x (+ x 24) :y (+ y 4) :width text-w :height text-h}
         [bg-tok bg] (kit/color-of theme :wf-element-bg :white)
         [border-tok border] (kit/alpha-color-of theme :wf-element-border color 0.6)
@@ -90,10 +95,10 @@
                      :data-stroke border-tok :stroke border}]
              nil]]
     (-> object
-        (kit/with-block-rects laid-out rect text-box)
+        (kit/with-block-rects laid-out fit text-box)
         (kit/ensure-ideal-width w)
         (update :data assoc
-                :rect rect :text-rect rect
+                :rect rect :text-rect fit
                 :gfx [:g [:g (if radio? box (conj box nil))]
                       (render/text-gfx laid-out (:y text-box) kit/font-size (constantly (:x text-box))
                                        (kit/color-of theme :text color))]))))
@@ -102,21 +107,22 @@
   ;; A tab is its text with 10px around it, 48 high, the selected one marked
   ;; by a bar under it; vertical tabs have the bar at their left, mobile
   ;; tabs a smaller text over an icon.
-  (let [{:keys [x y]} (get-in object [:data :rect])
+  (let [{:keys [x y] rect-w :width} (get-in object [:data :rect])
         {:keys [direction size] :or {direction :horizontal size :m}} (:data object)
         vertical? (= :vertical direction)
         mobile? (= :s size)
         color (get-in object [:data :style :color] :default)
         font-size (if mobile? 15 kit/font-size)
         {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object font-size nil)
-        w (cond vertical? (+ text-w 29) mobile? (+ text-w 17) :else (+ text-w 20))
+        natural (cond vertical? (+ text-w 29) mobile? (+ text-w 17) :else (+ text-w 20))
+        w (if (or (get-in object [:data :autosize]) (nil? rect-w)) natural (max rect-w natural))
         h (cond vertical? 44 mobile? 58 :else 48)
         rect {:x x :y y :width w :height h}
-        text-box {:x (cond vertical? (+ x 19) mobile? (+ x (/ (- w text-w) 2)) :else (+ x 10))
+        text-box {:x (cond vertical? (+ x 19) :else (+ x (/ (- w text-w) 2)))
                   :y (+ y (if mobile? 29 10)) :width text-w :height text-h}
         bar (cond vertical? {:x x :y y :width 4 :height h}
-                  mobile? {:x (+ x 8) :y (+ y 54) :width (inc text-w) :height 4}
-                  :else {:x (+ x 10) :y (+ y 44) :width text-w :height 4})
+                  mobile? {:x (+ x 8) :y (+ y 54) :width (- w 16) :height 4}
+                  :else {:x (+ x 10) :y (+ y 44) :width (- w 20) :height 4})
         [tok col] (kit/color-of theme :text-col color)]
     (-> object
         (kit/with-block-rects laid-out rect text-box)
@@ -128,11 +134,11 @@
 
 (defmethod render/render-object :w-tooltip [object {:keys [theme]}]
   ;; A rounded box with an arrow down from near its left; the text is 15px.
-  (let [{:keys [x y]} (get-in object [:data :rect])
+  (let [{:keys [x y] rect-w :width} (get-in object [:data :rect])
         font-size 15
         arrow-dist (get-in object [:data :arrow-dist] 16)
         {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object font-size nil)
-        w (+ text-w 24)
+        w (if (or (get-in object [:data :autosize]) (nil? rect-w)) (+ text-w 24) (max rect-w 24))
         rect {:x x :y y :width w :height 38}
         text-box {:x (+ x 12) :y (+ y 6) :width text-w :height text-h}
         [bg-tok bg] (kit/color-of theme :bg :default)]
@@ -199,3 +205,16 @@
                     nil])
       ;; TODO(port): the stars; they are drawn outside the stored gfx.
       (update object :data assoc :rect {:x x :y y :width 96 :height 16} :gfx [:g nil nil]))))
+
+;; Resized, they keep the width they were given and are no longer sized to
+;; their text. Original: the resize rules of W9e.
+(defn- resized-width [object]
+  (-> object
+      (update :data dissoc :autosize)
+      (assoc-in [:data :ideal-size :width] (get-in object [:data :rect :width]))))
+
+(defmethod resize/on-resize :w-group [object] (resized-width object))
+(defmethod resize/on-resize :w-tabs [object] (resized-width object))
+(defmethod resize/on-resize :w-tooltip [object] (update object :data dissoc :autosize))
+(defmethod resize/on-resize :w-slider [object]
+  (assoc-in object [:data :ideal-size :width] (get-in object [:data :rect :width])))

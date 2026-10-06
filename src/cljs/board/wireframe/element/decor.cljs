@@ -9,7 +9,10 @@
   (:require [board.canvas.draw :as canvas-draw]
             [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
+            [board.hover.state :as hover]
+            [board.object.model.move :as move-model]
             [board.object.render :as render]
+            [board.resize.state :as resize]
             [board.text.layout :as layout]
             [board.tool.views :as tool-views]
             [board.wireframe.annotation.state]
@@ -19,6 +22,7 @@
             [board.wireframe.element.objects :as objects]
             [geom.paper :as paper]
             [clojure.string :as str]
+            [geom.rect :as rect]
             [red.canvas.draw :as draw]))
 
 ;; ---------------------------------------------------------------------------
@@ -257,43 +261,50 @@
                          [(+ (first base) (* 6 (js/Math.cos a))) (+ (second base) (* 6 (js/Math.sin a)))]))]
     [tip (side 80) (side -80)]))
 
+(defn- arrow-geometry
+  "The arrow's parts for a box `rect` and the tip `anchor`: the shaft's ends,
+  the head's points and the collision path."
+  [rect anchor]
+  (let [start (shaft-start rect anchor)
+        shaft-end (point-along anchor start -12)
+        head (arrow-head anchor start)
+        xs (map first head) ys (map second head)
+        hx (- (apply min xs) 3) hy (- (apply min ys) 3)
+        hw (+ (- (apply max xs) (apply min xs)) 6) hh (+ (- (apply max ys) (apply min ys)) 6)
+        corner (fn [px py] [(r5 px) (r5 py)])]
+    {:start start :shaft-end shaft-end :head head
+     :collision-path (paper/compound
+                      [(render/rounded-rect-path rect 3)
+                       (paper/path [start anchor] false)
+                       (paper/path [(corner hx hy) (corner (+ hx hw) hy) (corner (+ hx hw) (+ hy hh)) (corner hx (+ hy hh))]
+                                   true)])}))
+
 (defn- points-d [points]
   (apply str (map-indexed (fn [i [x y]] (str (if (zero? i) "M" "L") x "," y " ")) points)))
 
 (defmethod render/render-object :w-annotation [object {:keys [theme]}]
   (let [{:keys [x y width height]} (get-in object [:data :rect])
+        autosize? (get-in object [:data :autosize])
         color (get-in object [:data :style :color] :purple)
-        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object 216)
-        w (max 50 (+ text-w 24))
-        h (max 50 (+ text-h 26))
+        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object (if autosize? 216 (max 1 (- width 24))))
+        w (if autosize? (max 50 (+ text-w 24)) (max 50 width))
+        h (if autosize? (max 50 (+ text-h 26)) (max 50 height (+ text-h 26)))
         ;; Typing grows the box to the left and about its middle: the arrow's
         ;; tip stays.
         x (+ x (- width w))
         y (+ y (/ (- height h) 2))
         rect {:x x :y y :width w :height h}
         anchor [(+ x w 20) (+ y (/ h 2))]
-        start (shaft-start rect anchor)
-        shaft-end (point-along anchor start -12)
-        [tip :as head] (arrow-head anchor start)
+        {:keys [start shaft-end head collision-path]} (arrow-geometry rect anchor)
         text-box {:x (+ x 12) :y (+ y 13) :width text-w :height text-h}
         [stroke-tok stroke] (kit/color-of theme :stroke-outline color)
-        [fill-tok fill] (kit/color-of theme :fill-outline color)
-        xs (map first head) ys (map second head)
-        head-box {:x (- (apply min xs) 3) :y (- (apply min ys) 3)
-                  :width (+ (- (apply max xs) (apply min xs)) 6) :height (+ (- (apply max ys) (apply min ys)) 6)}
-        {hx :x hy :y hw :width hh :height} head-box
-        corner (fn [px py] [(r5 px) (r5 py)])]
+        [fill-tok fill] (kit/color-of theme :fill-outline color)]
     (-> object
         (kit/with-block-rects laid-out text-box text-box)
         (update :data assoc
                 :rect rect :text-rect text-box :number-text-rect {:width 0 :height 24}
                 :arrow-position {:x (first anchor) :y (second anchor)}
-                :collision-path (paper/compound
-                                 [(render/rounded-rect-path rect 3)
-                                  (paper/path [start anchor] false)
-                                  (paper/path [(corner hx hy) (corner (+ hx hw) hy) (corner (+ hx hw) (+ hy hh))
-                                               (corner hx (+ hy hh))]
-                                              true)])
+                :collision-path collision-path
                 :gfx [:g
                       [:g
                        [:g {:data-fill stroke-tok :data-stroke stroke-tok :fill stroke :stroke stroke}
@@ -305,3 +316,40 @@
                       nil
                       (render/text-gfx laid-out (:y text-box) kit/font-size (constantly (:x text-box))
                                        (kit/color-of theme :text color))]))))
+
+;; A resized annotation keeps its size, no longer sized to its text.
+(defmethod resize/on-resize :w-annotation [object] (update object :data dissoc :autosize))
+
+;; Moving an annotation takes its arrow with it.
+(defmethod move-model/translate-object :w-annotation [object {dx :x dy :y :as delta}]
+  (let [moved ((get-method move-model/translate-object :default) object delta)
+        {:keys [rect arrow-position]} (:data moved)]
+    (if (and rect arrow-position (get-in moved [:data :gfx]))
+      ;; The arrow is worked out again at its new place, as the original's
+      ;; render after a move does, rather than moved with its rounded numbers.
+      (let [{:keys [start shaft-end head collision-path]}
+            (arrow-geometry rect [(+ (:x arrow-position) dx) (+ (:y arrow-position) dy)])]
+        (-> moved
+            (update-in [:data :arrow-position] #(hash-map :x (+ (:x %) dx) :y (+ (:y %) dy)))
+            (assoc-in [:data :collision-path] collision-path)
+            (assoc-in [:data :gfx 1 1 2 1 :d] (points-d [start shaft-end]))
+            (assoc-in [:data :gfx 1 1 3 1 :d] (str (points-d head) " z"))))
+      moved)))
+
+;; An annotation is hit on its box, near its arrow's shaft, or on its head.
+;; Original: cUg with bUg.
+(defn- distance-to-segment [[ax ay] [bx by] [px py]]
+  (let [[nx ny] (nearest-on-segment [ax ay] [bx by] [px py])]
+    (js/Math.hypot (- px nx) (- py ny))))
+
+(defmethod hover/hit-object? :w-annotation [_ object {px :x py :y :as pos}]
+  (let [{:keys [rect collision-path]} (:data object)
+        [_ line head] (some-> collision-path paper/children-of)
+        [start end] (some-> line paper/segments-of)
+        head-points (some-> head paper/segments-of)]
+    (boolean
+     (or (some-> rect (rect/contains-point? pos))
+         (and start end (<= (distance-to-segment start end [px py]) 6))
+         (when (seq head-points)
+           (let [xs (map first head-points) ys (map second head-points)]
+             (and (<= (apply min xs) px (apply max xs)) (<= (apply min ys) py (apply max ys)))))))))
