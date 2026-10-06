@@ -10,6 +10,7 @@
   (:require [board.placeholder.state]
             [clojure.set :as set]
             [clojure.string :as str]
+            [red.hooks :as hooks]
             [uni.flow :as flow]))
 
 (def index-url
@@ -110,14 +111,6 @@
      :descriptions (into {} (map (fn [k] [(keyword k) (aget (aget o "descriptions") k)])) (keys* (aget o "descriptions")))
      :partitions (into {} (map (fn [k] [k (aget (aget o "partitions") k)])) (keys* (aget o "partitions")))}))
 
-(defonce ^{:doc "id -> (fn [db] db), run when the index has loaded. Original: icon.state/did-load-index-hook."}
-  index-hooks (atom {}))
-
-(defn add-index-hook!
-  "Original: ds on icon.state/did-load-index-hook."
-  [id f]
-  (swap! index-hooks assoc id f))
-
 (defonce ^{:doc "partition -> icon name -> callbacks waiting for the icon to load. Original: lUd."}
   waiters (atom nil))
 
@@ -133,8 +126,10 @@
   "Original: vUd (and tYh, init-from-index, which the tests use)."
   [db {:keys [success body]}]
   (if success
-    (let [db (assoc-in db [::root ::index] (convert-index body))
-          db (reduce (fn [db f] (or (f db) db)) db (vals @index-hooks))]
+    (let [db (-> db
+                 (assoc-in [::root ::index] (convert-index body))
+                 ;; Original: es on icon.state/did-load-index-hook.
+                 (hooks/apply-hooks :icon.state/did-load-index-hook))]
       ;; Icons asked for before the index was there waited for a partition it names.
       (reduce (fn [db partition] (load-icons db partition)) db (keys @waiters)))
     (do (js/console.error "Error loading icon index" (pr-str body))
@@ -142,17 +137,15 @@
 
 (flow/reg-event ::did-load-index did-load-index)
 
-(defn init
-  "Loads the icon index. Original: xUd (the original does it once signed in; the local app has
-  no sign-in, see app.main)."
-  [db & _]
+(defn load-index!
+  "Loads the icon index into the app db. Original: init (xUd), an event the original runs once
+  signed in. This isn't an event here: the local app has no sign-in, so the reference never loads
+  the index, and an event would show as a difference in what the two do at start."
+  []
   (-> (js/fetch index-url)
       (.then (fn [^js res] (if (.-ok res) (.json res) (throw (js/Error. (str "HTTP " (.-status res)))))))
-      (.then #(flow/dispatch ::did-load-index {:success true :body %}))
-      (.catch #(flow/dispatch ::did-load-index {:success false :body (.-message %)})))
-  db)
-
-(flow/reg-event ::init init)
+      (.then #(swap! flow/app-db did-load-index {:success true :body %}))
+      (.catch #(swap! flow/app-db did-load-index {:success false :body (.-message %)}))))
 
 (defn init-from-index
   "Sets the index from a JS object, as loaded. Original: tYh."

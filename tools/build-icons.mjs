@@ -137,18 +137,19 @@ for (const n of names) {
 }
 
 // Names the original's boards and this app use that Lucide spells differently.
-const extraAliases = {
-  'wx-trash': 'trash-2', 'wx-boards-folder': 'folder', 'wx-boards-folder-tabbed': 'folders',
-  todo: 'square-check-big', 'file-text': 'file-text', lock: 'lock',
-  star: 'star', heart: 'heart', 'user-circle': 'circle-user', 'avatar': 'user', 'video': 'video', 'image': 'image',
-  play: 'play', 'play-button': 'circle-play', 'image-placeholder': 'image', 'user': 'user'
-};
+const originalNames = JSON.parse(fs.readFileSync(path.join(root, 'tools/icons/original-names.json'), 'utf8'));
+delete originalNames._about;
 const aliases = {};
 for (const n of names) for (const a of meta.icons[n].a || []) if (!meta.icons[a] || !nodes[a]) aliases[a] = n;
-for (const [a, n] of Object.entries(extraAliases)) if (!names.includes(a) && names.includes(n)) aliases[a] = n;
+for (const [a, target] of Object.entries(originalNames)) {
+  const n = names.includes(target) ? target : aliases[target]; // a Lucide alias stands for its icon
+  if (!n) throw new Error(`original-names.json: no Lucide icon ${target} for ${a}`);
+  if (!names.includes(a) && !aliases[a]) aliases[a] = n;
+}
 
-const title = (n) => n.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
-const descriptions = Object.fromEntries(names.map((n) => [n, title(n)]));
+// The original has descriptions only for its architecture-diagram icons, which a placed icon
+// takes as its caption; none of Lucide's need one.
+const descriptions = {};
 const icons = Object.fromEntries(names.map((n) => [n, ['c24-0', 'g24-0', 'o24-0']]));
 
 const index = {
