@@ -676,14 +676,22 @@
                                           :style page-title-style)
                                (block-content object eid i n block mistakes)]
       (:h1 :h2 :h3)
-      (let [[el size lh top bottom] (heading-styles tag)]
-        ^{:key (str id)} [el (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)"
-                                                  :margin (str top " auto " bottom)
-                                                  :font-size size :font-weight 700 :line-height lh :padding-left 0})
+      (let [[el size lh top bottom] (heading-styles tag)
+            f (layout/heading-factors tag)
+            lhb (layout/line-height font-size)]
+        ^{:key (str id)} [el (assoc attrs :style (if page?
+                                                  {:position :relative :max-width "var(--ideal-text-width)"
+                                                   :margin (str top " auto " bottom)
+                                                   :font-size size :font-weight 700 :line-height lh :padding-left 0}
+                                                  {:font-size (px (* f font-size)) :font-weight 700 :line-height (px (* f lhb))
+                                                   :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
       :code-block ^{:key (str id)}
-      [:div (assoc attrs :style {:position :relative :font-family "ui-monospace, monospace" :white-space "pre-wrap"
-                                 :padding "0 8px" :min-height "26px" :font-size "15px" :line-height "26px"})
+      [:div (assoc attrs :style (if page?
+                                  {:position :relative :font-family "ui-monospace, monospace" :white-space "pre-wrap"
+                                   :padding "0 8px" :min-height "26px" :font-size "15px" :line-height "26px"}
+                                  {:font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
+                                   :font-size (px (* 0.85 font-size)) :line-height (px (layout/line-height font-size))}))
        handle (block-content object eid i n block mistakes)]
       (:ul :ol) ^{:key (str id)} [:li (assoc attrs :aria-level (inc level))
                                   [:span {:aria-hidden true :class (str counter-class " " ind-class "-" level)}]
@@ -728,8 +736,11 @@
                   (= :code-block tag)
                   [^{:key (str "g" (first (first run)))}
                    [:div {:class (str block-class " " (:code-block metrics-classes))
-                          :style {:max-width "var(--ideal-text-width)" :margin "17.16px auto 0" :padding "8px 0"
-                                  :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"}}
+                          :style (if (= :page (object-type object))
+                                   {:max-width "var(--ideal-text-width)" :margin "17.16px auto 0" :padding "8px 0"
+                                    :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"}
+                                   {:padding "8px 0" :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"
+                                    :border "1px solid oklch(0% 0 248 / 10%)" :box-sizing "border-box" :width "fit-content"})}
                     (map render run)]]
                   :else (map render run))))
             (partition-by (fn [[_ b]] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) bs))))

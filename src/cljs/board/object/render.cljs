@@ -112,12 +112,17 @@
              (cond done? (into [:g (strike-through x width line-top lh font-size [data-fill fill])] decorations)
                    (seq decorations) (into [:g nil] decorations))
              [:text {:hover-props {} :data-fill data-fill :fill fill}
-              [:tspan (if (contains? ms :code)
+              [:tspan (cond
+                        (:mono? layout/*style*)
+                        {:x x :y y :font-family layout/code-font-family :font-size font-size
+                         :font-style :normal :font-weight :normal}
+                        (contains? ms :code)
                         {:x (+ x (:left layout/code-padding)) :y y :font-family layout/code-font-family :font-size (* font-size 0.85)
                          :font-style :normal :font-weight :normal}
+                        :else
                         {:x x :y y :font-family layout/font-family :font-size font-size
                          :font-style (if (contains? ms :i) :italic :normal)
-                         :font-weight (if (contains? ms :b) :bold :normal)})
+                         :font-weight (if (or (contains? ms :b) (:bold? layout/*style*)) :bold :normal)})
                text]]]]
     (reduce (fn [g [mark id]]
               (if (= :a (nodes/mark-key mark))
@@ -131,7 +136,7 @@
   a group of their own)."
   [{:keys [runs idx tag checked?]} x y line-top font-size fill]
   (let [block-key (str idx)
-        lh (layout/line-height font-size)
+        lh (or (:lh layout/*style*) (layout/line-height font-size))
         runs-gfx (map #(run-gfx % block-key (+ x (:x %)) y line-top lh font-size fill (and (= :checklist tag) checked?)) runs)]
     (if (#{:ul :ol :checklist} tag)
       [:g (into [:g] runs-gfx)]
@@ -199,26 +204,66 @@
   line's x, lines start at `top`. Paragraphs are in a group each,
   consecutive list blocks of one kind in one group, nested by level."
   [laid-out top font-size line-x fill]
-  (let [lh (layout/line-height font-size)
-        base (layout/baseline font-size)
-        items (second
-               (reduce (fn [[y out] {:keys [lines tag indent] :as b}]
+  (let [items (second
+               (reduce (fn [[y out] {:keys [lines tag indent style] :as b}]
                          (let [tops (reductions + y (map :height lines))
-                               lines-gfx (map (fn [line line-top]
-                                                (text-line line (+ (line-x line) indent) (+ line-top base) line-top font-size fill))
-                                              lines tops)]
+                               bfs (or (:font-size style) font-size)
+                               base (layout/style-baseline (or style (layout/block-style tag font-size)) bfs)
+                               lines-gfx (binding [layout/*style* style]
+                                           (doall
+                                            (map (fn [line line-top]
+                                                   (text-line line (+ (line-x line) indent) (+ line-top (:pad-top line 0) base)
+                                                              line-top bfs fill))
+                                                 lines tops)))]
                            [(+ y (layout/lines-height lines))
-                            (conj out (assoc b :gfx (if-let [m (list-marker b (+ (line-x (first lines)) indent) y font-size fill)]
-                                                      [:g m (into [:g] lines-gfx)]
-                                                      (into [:g] lines-gfx))))]))
+                            (conj out (assoc b :top y
+                                             :gfx (let [g (if-let [m (list-marker b (+ (line-x (first lines)) indent) y font-size fill)]
+                                                            [:g m (into [:g] lines-gfx)]
+                                                            (into [:g] lines-gfx))]
+                                                    ;; Headings and code lines sit one or two groups deeper.
+                                                    (case tag
+                                                      (:h1 :h2 :h3) [:g g]
+                                                      :code-block [:g nil [:g g]]
+                                                      g))))]))
                        [top []]
-                       laid-out))]
+                       laid-out))
+        code-box (fn [run]
+                   ;; A run of code blocks in one box. Original: the code block
+                   ;; group's background (code-bg, code-border).
+                   (let [first-line (first (:lines (first run)))
+                         x (line-x first-line)
+                         w (+ (:x layout/code-block-padding)
+                              (js/Math.ceil (reduce max 0 (mapcat #(map :width (:lines %)) run))))
+                         h (reduce + 0 (mapcat #(map :height (:lines %)) run))]
+                     (into [:g [:rect {:x (+ x 0.5) :y (+ (:top (first run)) 0.5) :width (dec w) :height (dec h) :rx 3.5 :ry 3.5
+                                       :data-fill "code-bg/default" :fill "oklch(90% 0.014 248 / 50%)"
+                                       :data-stroke "code-border/default" :stroke "oklch(0% 0 248 / 10%)" :stroke-width 1}]]
+                           (map :gfx run))))]
     (into [:g.content]
           (mapcat (fn [run]
-                    (if (list-tags (:tag (first run)))
-                      [(into [:g] (group-items run 0))]
-                      (map (fn [b] [:g (:gfx b)]) run))))
-          (partition-by (fn [b] (if (list-tags (:tag b)) (:tag b) (gensym))) items))))
+                    (cond
+                      (list-tags (:tag (first run))) [(into [:g] (group-items run 0))]
+                      (= :code-block (:tag (first run))) [(code-box run)]
+                      :else (map (fn [b] [:g (:gfx b)]) run))))
+          (partition-by (fn [b] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) items))))
+
+(defn- pad-code-groups
+  "`laid-out` with the first line of each run of code blocks given the top
+  padding of their box and the last the bottom padding (in their heights)."
+  [laid-out]
+  (let [v (vec laid-out)
+        code? #(= :code-block (:tag %))
+        pad (:y layout/code-block-padding)]
+    (vec (map-indexed
+          (fn [i b]
+            (if-not (code? b)
+              b
+              (cond-> b
+                (not (and (pos? i) (code? (v (dec i)))))
+                (update-in [:lines 0] #(-> % (update :height + pad) (assoc :pad-top pad)))
+                (not (and (< (inc i) (count v)) (code? (v (inc i)))))
+                (update-in [:lines (dec (count (:lines b)))] #(update % :height + pad)))))
+          v))))
 
 (defn lay-out
   "The blocks of `object` laid out: [{:id :tag :level :indent :number
@@ -236,12 +281,23 @@
                                         [counters b (assoc out id (nth counters level))])
                                       [[] b out])))
                                 [[] nil {}] bs))]
-    (for [[id block] bs
-          :let [level (:indent block 0)
-                indent (* spacing (+ level (if (list-tags (:tag block)) 1 0)))]]
-      {:id id :tag (:tag block) :level level :indent indent :number (numbers id) :checked? (:checked? block)
-       :lines (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent :checked? (:checked? block))
-                    (layout/lay-out-block (:content block) font-size (some-> max-width (- indent))))})))
+    (pad-code-groups
+     (for [[id block] bs
+           :let [level (:indent block 0)
+                 tag (:tag block)
+                 code? (= :code-block tag)
+                 style (layout/block-style tag font-size)
+                 indent (if code?
+                          (:x layout/code-block-padding)
+                          (* spacing (+ level (if (list-tags tag) 1 0))))]]
+       {:id id :tag tag :level level :indent indent :number (numbers id) :checked? (:checked? block)
+        :style style
+        :lines (mapv #(cond-> (assoc % :idx (:idx block) :tag tag :indent indent :checked? (:checked? block) :style style)
+                        ;; The room after a code line, inside its box.
+                        code? (update :width + (:x layout/code-block-padding)))
+                     (binding [layout/*style* style]
+                       (layout/lay-out-block (:content block) (:font-size style)
+                                             (some-> max-width (- indent (if code? (:x layout/code-block-padding) 0))))))}))))
 
 (defn has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
 

@@ -160,7 +160,8 @@
         (assoc-in [:data :content new-id]
                   (cond-> {:tag (if (#{:title :h1 :h2 :h3} (:tag block)) :p (:tag block :p)) :idx (str-index/key-between (:idx block) next-idx)
                            :content (nodes/build after)}
-                    (:indent block) (assoc :indent (:indent block)))))))
+                    (and (:indent block) (not (#{:title :h1 :h2 :h3} (:tag block)))) (assoc :indent (:indent block))
+                    (and (= :code-block (:tag block)) (:syntax block)) (assoc :syntax (:syntax block)))))))
 
 (defn- word-start
   "Where the word before `off` in `text` starts (spaces before the caret
@@ -365,6 +366,8 @@
         o (-> o
               (assoc-in [:data :content id :content] [])
               (assoc-in [:data :content id :tag] tag)
+              (cond-> (#{:h1 :h2 :h3 :code-block} tag) (assoc-in [:data :content id :indent] 0))
+              (cond-> (= :code-block tag) (assoc-in [:data :content id :syntax] :auto))
               (cond-> (= :checklist tag) (assoc-in [:data :content id :checked?] false)))]
     (-> (save-object db vk o)
         (dissoc ::pending-marks)
@@ -378,7 +381,7 @@
   (Uhg), the transform-keyboard-input and on-insert-nodes-at-focus hooks."
   [db vk object-id anchor focus text]
   (if-let [o (object db vk object-id)]
-    (if-let [tag (when (and (:page? vk) (= anchor focus)) (shortcut-tag o anchor text))]
+    (if-let [tag (when (= anchor focus) (shortcut-tag o anchor text))]
       (apply-shortcut db vk o anchor tag)
     (let [{handled :db :keys [handled?]}
           (hooks/run hooks/transform-keyboard-input {:db db :text text} object-id vk anchor focus)]
