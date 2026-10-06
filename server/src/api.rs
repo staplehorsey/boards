@@ -100,7 +100,7 @@ pub async fn call(
         "link.enrich" => {
             // The title and description of a public web page, for the link menu.
             let url: String = param(&p, "url")?;
-            crate::links::enrich(&url).await?
+            crate::links::enrich(&url, opt_param::<bool>(&p, "assets?")?.unwrap_or(false), st.config.link_allow_private).await?
         }
         "ai.generate-ideas" => {
             // Sticky note ideas for `topic`, not repeating the `existing` notes (off without ANTHROPIC_API_KEY).

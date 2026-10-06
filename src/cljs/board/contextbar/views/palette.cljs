@@ -20,6 +20,7 @@
             [board.plan.stack.panel-state]
             [board.plan.stack.state]
             [board.plan.task.state]
+            [board.image.crop.state :as crop-state]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.flowchart.tools.state]
             [board.mindmap.state]
@@ -1362,6 +1363,18 @@
   [vk ids]
   [button {:on-click #(flow/dispatch :board.group.state.upd/ungroup-groups vk ids)
            :tooltip "Ungroup" :shortcut [c/mod-key c/shift-key "G"] :icon :obj-ungroup-20}])
+
+(defmethod options* :attachment [_ ids vk]
+  ;; An image can be cropped (editor.image.crop.state, board.image.crop).
+  (let [id (when (= 1 (count ids)) (first ids))
+        object (when id (<sub :items.state/item (:file-id vk) id))]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     (when (and object (crop-state/croppable? object))
+       [:<> [button {:icon :crop-freeform-20 :tooltip "Crop" :data-wc "crop-button"
+                     :on-click #(flow/dispatch :board.image.crop.state/start-crop vk id)}]
+        [divider]])
+     [more-buttons ids vk]]))
 
 (defmethod options* :group [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]

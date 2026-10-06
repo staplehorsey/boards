@@ -5,6 +5,7 @@
   bubbles) and the running session's controls."
   (:require [app.api]
             [board.clipboard.state :as clipboard]
+            [board.hover.state]
             [board.selection.state]
             [board.state.access]
             [board.viewport.state]
@@ -100,22 +101,60 @@
         (when (and session (or (:running? session) (not dismissed?)))
           ^{:key (:session-id session)} [bar-contents vk session])))))
 
+(defn- bubble
+  "One bubble at the top right corner of an object: its votes, drawn in the
+  voting accent. While voting runs, the hovered object's bubble votes when
+  clicked and a smaller one beside it takes a vote back."
+  [file-id id n {:keys [x y width]} scale {:keys [can-vote? can-unvote? on-enter on-leave]}]
+  (let [r (* 11 scale)]
+    [:g {:transform (str "translate(" (+ x width) " " y ")")}
+     [:g (cond-> {:data-wc "vote-bubble"}
+           can-vote? (assoc :pointer-events :all :cursor :pointer
+                            :on-mouse-enter on-enter :on-mouse-leave on-leave
+                            :on-mouse-down #(.stopPropagation %)
+                            :on-click (fn [^js e] (.stopPropagation e) (flow/dispatch ::state/vote file-id id 1))))
+      [:circle {:r r :fill "#6c4cf0" :stroke "#fff" :stroke-width scale}]
+      [:text {:text-anchor :middle :dominant-baseline :central :fill "#fff" :font-weight 600 :pointer-events :none
+              :font-size (* 12 scale) :font-family "Dinsical, system-ui, sans-serif"}
+       (if (and can-vote? (zero? n)) "+" (str n))]]
+     (when can-unvote?
+       [:g {:data-wc "vote-bubble-minus" :transform (str "translate(" (- (* 26 scale)) " 0)")
+            :pointer-events :all :cursor :pointer
+            :on-mouse-enter on-enter :on-mouse-leave on-leave
+            :on-mouse-down #(.stopPropagation %)
+            :on-click (fn [^js e] (.stopPropagation e) (flow/dispatch ::state/vote file-id id -1))}
+        [:circle {:r (* 9 scale) :fill "#fff" :stroke "#6c4cf0" :stroke-width scale}]
+        [:text {:text-anchor :middle :dominant-baseline :central :fill "#6c4cf0" :font-weight 700 :pointer-events :none
+                :font-size (* 13 scale) :font-family "Dinsical, system-ui, sans-serif"}
+         "\u2212"]])]))
+
 (defn bubbles
-  "A bubble with the votes on each voted object, at its top right corner (in
-  the board's SVG layer). Original: l1g."
+  "The votes on objects as bubbles at their top right corners (in the board's
+  SVG layer). While voting runs, hovering an object shows its bubble, and
+  clicking it puts a vote on the object, as in the original. Original: l1g."
   [{:keys [file-id] :as vk}]
   (when (app.api/server-mode?)
-    (when-let [session (<sub ::state/session file-id)]
-      (let [scale (<sub :board.viewport.state/zoom vk)
-            r (* 11 scale)]
-        (into [:g {:pointer-events :none :data-wc "vote-bubbles"}]
-              (for [[id n] (votes-shown session)
-                    :let [o (<sub :items.state/item file-id id)
-                          {:keys [x y width]} (when (and o (not (:deleted o))) (get-in o [:data :rect]))]
-                    :when x]
-                ^{:key (str id)}
-                [:g {:transform (str "translate(" (+ x width) " " y ")")}
-                 [:circle {:r r :fill "#6c4cf0" :stroke "#fff" :stroke-width scale}]
-                 [:text {:text-anchor :middle :dominant-baseline :central :fill "#fff" :font-weight 600
-                         :font-size (* 12 scale) :font-family "Dinsical, system-ui, sans-serif"}
-                  (str n)]]))))))
+    (r/with-let [stuck (r/atom nil)]
+      (when-let [session (<sub ::state/session file-id)]
+        (let [scale (<sub :board.viewport.state/zoom vk)
+              shown (votes-shown session)
+              running? (:running? session)
+              can-vote? (and running? (<sub :board.state.access/readwrite? vk)
+                             (not= 0 (:votes-left session)))
+              hovered (when running? (<sub :board.hover.state/top-hover-object-id vk))
+              ;; The bubble stays while the pointer is on it, though it leaves the object.
+              hover-id (or hovered @stuck)
+              ids (cond-> (set (keys shown)) hover-id (conj hover-id))]
+          (into [:g {:data-wc "vote-bubbles" :pointer-events :none}]
+                (for [id ids
+                      :let [o (<sub :items.state/item file-id id)
+                            rect (when (and o (not (:deleted o)) (= :object (:item-type o))) (get-in o [:data :rect]))
+                            n (get shown id 0)
+                            hovering? (= id hover-id)]
+                      :when (and rect (or (pos? n) (and hovering? can-vote?)))]
+                  ^{:key (str id)}
+                  [bubble file-id id n rect scale
+                   {:can-vote? (and can-vote? hovering?)
+                    :can-unvote? (and running? hovering? (pos? n))
+                    :on-enter #(reset! stuck id)
+                    :on-leave #(reset! stuck nil)}])))))))

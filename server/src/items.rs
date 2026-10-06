@@ -140,6 +140,31 @@ pub async fn write(
     Ok(out)
 }
 
+/// Forgets the history older than `days`: every change superseded by a newer
+/// one of the same item, and the old tombstones of deleted items. The newest
+/// version of each live item is always kept, so a board's history still
+/// starts from a complete state. Returns the rows removed.
+pub async fn purge_log(db: &PgPool, days: u32) -> ApiResult<u64> {
+    let cutoff = Utc::now() - chrono::Duration::days(days as i64);
+    let mut removed = 0;
+    for sql in [
+        "DELETE FROM item_log WHERE ctid IN (
+             SELECT l.ctid FROM item_log l WHERE l.updated < $1 AND EXISTS (
+                 SELECT 1 FROM item_log n WHERE n.workspace_id = l.workspace_id AND n.item_id = l.item_id AND n.ktag > l.ktag)
+             LIMIT 5000)",
+        "DELETE FROM item_log WHERE ctid IN (SELECT ctid FROM item_log WHERE updated < $1 AND deleted IS NOT NULL LIMIT 5000)",
+    ] {
+        loop {
+            let n = sqlx::query(sql).bind(cutoff).execute(db).await?.rows_affected();
+            removed += n;
+            if n < 5000 {
+                break;
+            }
+        }
+    }
+    Ok(removed)
+}
+
 /// The items of `workspace` changed after `since`, and the current stag.
 pub async fn since(db: &PgPool, workspace: Uuid, since: i64) -> ApiResult<(Vec<Item>, i64)> {
     let last: i64 = sqlx::query_scalar("SELECT last_stag FROM workspaces WHERE workspace_id = $1")
@@ -243,4 +268,33 @@ pub async fn list_log(
         }));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs a database (DATABASE_URL, migrated); skipped without one.
+    #[tokio::test]
+    async fn the_log_keeps_the_newest_version_and_forgets_old_ones() {
+        let Ok(url) = std::env::var("DATABASE_URL") else { return };
+        let db = sqlx::PgPool::connect(&url).await.unwrap();
+        let (w, board, object, gone) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        sqlx::query("INSERT INTO workspaces (workspace_id, name) VALUES ($1, 'log test')").bind(w).execute(&db).await.unwrap();
+        let old = Utc::now() - chrono::Duration::days(100);
+        let recent = Utc::now() - chrono::Duration::days(1);
+        // object: two old versions and one recent; gone: an old version, then an old tombstone.
+        for (ktag, item, at, deleted) in [(1, object, old, false), (2, object, old, false), (3, object, recent, false),
+                                          (4, gone, old, false), (5, gone, old, true)] {
+            sqlx::query("INSERT INTO item_log (workspace_id, ktag, board_id, item_id, parent_id, item_type, data, created, updated, deleted)
+                         VALUES ($1, $2, $3, $4, $3, 'object', '{}', $5, $5, CASE WHEN $6 THEN $5 END)")
+                .bind(w).bind(ktag as i64).bind(board).bind(item).bind(at).bind(deleted)
+                .execute(&db).await.unwrap();
+        }
+        let removed = purge_log(&db, 30).await.unwrap();
+        assert!(removed >= 3);
+        let left: Vec<i64> = sqlx::query_scalar("SELECT ktag FROM item_log WHERE workspace_id = $1 ORDER BY ktag").bind(w).fetch_all(&db).await.unwrap();
+        assert_eq!(left, vec![3], "the newest version of the live item stays");
+        sqlx::query("DELETE FROM workspaces WHERE workspace_id = $1").bind(w).execute(&db).await.unwrap();
+    }
 }
