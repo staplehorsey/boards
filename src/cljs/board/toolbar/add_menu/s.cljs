@@ -15,6 +15,7 @@
             [board.mindmap.state]
             [board.plan.stack.state]
             [board.plan.task.state]
+            [board.timer.state]
             [board.voting.state]
             [board.simple-note.state]
             [board.template.state]
@@ -186,8 +187,13 @@
     (toolbar/tool-item k {:title "Card stack" :add-menu {:weight 320} :shortcut-mode #{:tasks}
                           :on-click (dispatcher :board.plan.stack.state/select-stack-tool :visible? true)})))
 
-;; TODO(port): the timer and notes mode items; their tools
-;; aren't ported (the sequence diagram is off in the reference).
+;; Timer: its tool opens the setup panel (board.timer.state). Original: the
+;; :timer toolbar-item (main.js:501189).
+(defmethod toolbar/toolbar-item :timer [k]
+  (toolbar/tool-item k {:title "Timer" :icon :timer-20 :add-menu {:weight -490}
+                        :on-click (dispatcher :board.timer.state/select-timer-tool)}))
+
+;; TODO(port): the notes mode item and the sequence diagram's.
 
 (defn items
   "Every tool's item with an :add-menu entry, its :add-menu merged in.

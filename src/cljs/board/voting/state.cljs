@@ -17,6 +17,9 @@
             [board.tool.state :as tool]
             [uni.flow :as flow]))
 
+(defmethod tool/pri-tool :voting [k]
+  {:key k :type :voting :icon :thumbs-up-20 :tooltip "Voting" :always-available? true})
+
 (def counts "The choices of votes per person; nil is unlimited." [1 2 3 4 5 6 7 8 9 nil])
 
 (flow/reg-sub ::root ::root)
