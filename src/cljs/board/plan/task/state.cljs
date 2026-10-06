@@ -27,6 +27,7 @@
             [board.group.object.state :as group-object]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
+            [board.object.render :as render]
             [board.plan.task.object :as object]
             [board.selection.views :as selection-views]
             [board.text.layout :as layout]
