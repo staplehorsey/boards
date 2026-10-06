@@ -97,13 +97,26 @@
 
 (flow/reg-sub ::all-guides
               ;; Original: B3c.
-              ;; TODO(port): a moving connector anchor's (z3c) and edge's guides.
+              ;; A moving connector anchor's (z3c) and elbow run's guides come first.
               (fn [db vk]
                 (let [points (flow/sub db ::active-snap-points vk)
+                      ;; (Read by key: those namespaces require this one.)
+                      anchor (get db (keyword "board.connector.state.move-anchor" "moving"))
+                      run (get db (keyword "board.connector.state.move-edge" "moving"))
+                      moving-connector (fn [m] (when (:moved? m) (get-in db [:items (:file-id vk) :woc :items (:id m)])))
+                      anchor-point (when-let [c (moving-connector anchor)]
+                                     (let [d (:data c) seg (:segment anchor)]
+                                       (cond (= :from seg) (:from-pos d)
+                                             (= :to seg) (:to-pos d)
+                                             (number? seg) (get (:points d) seg))))
+                      run-edge (when (moving-connector run) (:edge run))
                       object (flow/sub db ::placeholder/visible-placeholder-object-in vk)
                       bounds (flow/sub db ::moving/moving-objects-bounds)
                       edges (flow/sub db ::resize-info/resize-edges vk)]
                   (cond
+                    anchor-point (model/point-guides points (assoc (select-keys anchor-point [:x :y]) :universal? true))
+                    run-edge (model/point-guides points (assoc (select-keys run-edge [:x :y]) :universal? true))
+
                     edges (model/point-guides points (assoc edges :universal? true))
 
                     (and (flow/sub db :board.tool.state/active-pri-tool) object)
