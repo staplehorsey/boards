@@ -1019,7 +1019,7 @@
              remark-frame (atom nil)]
          ;; The original editor's mount sequence: measure, focus, spellcheck.
          ;; A doc's editor has the full plugins, with the emoji plugin.
-         (when (:page? vk) (flow/dispatch :common.reactions.state.emoji/load-emojis))
+         (when (or (:page? vk) (:draft-id vk)) (flow/dispatch :common.reactions.state.emoji/load-emojis))
          (flow/dispatch :editor.selection.state/set-first-click-has-happened editor-id false)
          (swap! content-els assoc editor-id el)
          (flow/dispatch :editor.core.state.dimensions/update-dims editor-id
@@ -1056,7 +1056,10 @@
            ;; The spelling plugin's pending check goes with the editor.
            (flow/cancel-debounced! :editor.spelling.state/spellcheck-dirty-blocks)
            (swap! content-els dissoc editor-id)
-           (flow/dispatch-sync ::editor/teardown props))))
+           ;; (A comment draft's editor goes quietly.)
+           (if (:draft-id vk)
+             (swap! flow/app-db editor/teardown props)
+             (flow/dispatch-sync ::editor/teardown props)))))
      #js [(str (:item-id object))])
     ;; The synthetic caret follows the DOM selection.
     (react/use-effect
