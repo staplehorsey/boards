@@ -6,8 +6,9 @@
   the board's task container; the object keeps a copy of both in :task-ref
   and :task-container-ref.
   TODO(port): the title is edited as the card's text and copied to the task
-  item as plain :title; the original edits the task item's character nodes
-  (:nodes). Also the task page, assignees, tags, due dates, comments and
+  item as :title and :nodes made from it afresh; the original edits the
+  nodes, keeping the keys of the characters it did not touch, and keeps no
+  text in the card object. Also the task page, assignees, tags, due dates, comments and
   following."
   (:require [account.state.user]
             [app.transit :as transit]
@@ -31,6 +32,8 @@
             [file.model :as file]
             [items.model :as model]
             [items.state :as items]
+            [red.hooks :as hooks]
+            [uni.core.str-index :as str-index]
             [theme.model.token :as token]
             [theme.state]
             [uni.flow :as flow :refer [<sub]]))
@@ -73,15 +76,26 @@
        (map (comp layout/block-text val))
        (apply str)))
 
+(defn title-nodes
+  "The title as the task item keeps it: a sorted map from a key (in the
+  order of the characters, ending with this browser's site id) to each
+  character. Original: the task item's :nodes."
+  [title]
+  (when (seq title)
+    (second (reduce (fn [[prev nodes] ch]
+                      (let [k (str-index/key-between prev nil)]
+                        [k (assoc nodes k (str ch))]))
+                    [nil (sorted-map)] title))))
+
 (defn- task-ref
   "What the object keeps of its task item `task`."
   [task]
-  (let [{:keys [title card-color follower-ids archived?]} (:data task)]
+  (let [{:keys [title card-color follower-ids archived? nodes]} (:data task)]
     {:item-id (:item-id task) :parent-id (:parent-id task) :ref-type :task
      :item-slug (model/item-slug task) :title title :card-color card-color :icon-color :silver :icon-name :todo
      :embeddable? true :deleted? false :archived? (boolean archived?) :description? false
      :followers follower-ids :comments nil :assigned-to nil :completion nil :status {}
-     :updated-from nil :stag nil
+     :updated-from nil :stag nil :nodes nodes :created (:created task)
      :thumbnail-path (str "/thumbnail?item-id=" (model/short-id (:item-id task)) "&version-id=")}))
 
 (defn- sibling-orders
@@ -92,7 +106,8 @@
 (defn- new-task [db object container-id order]
   (let [user-id (flow/sub db :account.state.user/user-id)]
     {:item-id (random-uuid) :parent-id container-id :item-type :task :stag 0 :created (transit/now) :access :readwrite
-     :data {:archived? false :title (title-of object) :card-color (get-in object [:data :style :color])
+     :data {:archived? false :title (title-of object) :nodes (title-nodes (title-of object))
+            :card-color (get-in object [:data :style :color])
             :description? false :follower-ids (set (keep identity [user-id]))
             :order [order]}}))
 
@@ -125,7 +140,7 @@
 (defmethod editor/after-finish-editing :task [db object]
   (let [task-id (get-in object [:data :task-ref :item-id])]
     (if-let [task (some->> task-id (items/get-item db))]
-      (let [task (assoc-in task [:data :title] (title-of object))
+      (let [task (-> task (assoc-in [:data :title] (title-of object)) (assoc-in [:data :nodes] (title-nodes (title-of object))))
             db (items/upsert-item-and-sync db task)]
         (upd/update-object db (assoc-in object [:data :task-ref] (task-ref task))))
       db)))
@@ -180,3 +195,17 @@
     (if (and r stack-rect (not (< 60 (- (:y r) (:y stack-rect)))))
       (update r :y - 34)
       r)))
+
+;; A card's color is its task item's too: choosing one on the board changes
+;; the item (and the copy the object keeps of it).
+(hooks/add-hook :board.object.state.upd/did-modify-object-hook ::sync-color
+                (fn [db object before]
+                  (let [color (get-in object [:data :style :color])
+                        task-id (get-in object [:data :task-ref :item-id])
+                        task (when task-id (items/get-item db task-id))]
+                    (if (and before (not (:deleted object)) (= :task (get-in object [:data :object-type]))
+                             task color (not= color (get-in task [:data :card-color])))
+                      (let [task (assoc-in task [:data :card-color] color)
+                            db (items/upsert-item-and-sync db task)]
+                        (upd/update-object db (assoc-in object [:data :task-ref] (task-ref task))))
+                      db))))

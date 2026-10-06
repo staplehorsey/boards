@@ -4,19 +4,22 @@
   button's add-button-clicked (Myf, Lyf, Kyf) and the cards' grid (F1).
   A stack is a board object of type :stack; its cards are card objects with
   the stack as their :parent-object-id, in the order of their task items.
-  TODO(port): moving cards between stacks and sorting them, the \"N more\"
+  TODO(port): the \"N more\"
   button and the stack panel, resizing a stack to whole rows (l7b), and the
   plus button's hover."
   (:require [account.state.user]
+            [board.comment.state :as comment-state]
             [board.editor.views :as editor-views]
             [board.input.state :as input]
             [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
+            [board.object.state.move :as move]
             [board.object.state.add :as object-add]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.plan.stack.object :as object]
+            [board.plan.task.object :as task-object]
             [board.plan.task.state :as task]
             [board.selection.state :as selection]
             [board.tool.state :as tool]
@@ -119,3 +122,111 @@
             (input/set-input-object-id id vk :force? true :first-edit? true))))))
 
 (flow/reg-event ::add-button-clicked add-card)
+
+(defn- comment-times
+  "The times of the comments on card object `card-id`: its threads and their
+  replies."
+  [children card-id]
+  (let [roots (filter #(= card-id (get-in % [:data :attached-to-id])) (comment-state/threads-in children))
+        all (concat roots (mapcat #(comment-state/replies-in children (:item-id %)) roots))]
+    (keep #(some-> (get-in % [:data :published]) .getTime) all)))
+
+(defn sort-cards
+  "Puts the cards of stack `stack-id` in the order `how`: :newest, :oldest,
+  :latest-comment, :most-comments or :most-votes, by giving their task items
+  new orders. Original: Hyf.
+  TODO(server): votes come from voting sessions, so :most-votes keeps the
+  order the cards have."
+  [db vk stack-id how]
+  (let [board-id (:file-id vk)
+        children (items/children db board-id)
+        cards (cards db board-id stack-id)
+        created #(or (some-> (get-in (items/get-item db (get-in % [:data :task-ref :item-id])) [:created]) .getTime) 0)
+        sorted (case how
+                 :newest (sort-by created > cards)
+                 :oldest (sort-by created cards)
+                 :latest-comment (sort-by #(- (or (apply max (cons 0 (comment-times children (:item-id %)))) 0)) cards)
+                 :most-comments (sort-by #(- (count (comment-times children (:item-id %)))) cards)
+                 cards)
+        db (reduce (fn [db [i card]]
+                     (if-let [task (items/get-item db (get-in card [:data :task-ref :item-id]))]
+                       (items/upsert-item-and-sync db (assoc-in task [:data :order] [i]))
+                       db))
+                   db (map-indexed vector sorted))]
+    (layout-cards db board-id stack-id)))
+
+(flow/reg-event ::sort-cards sort-cards)
+
+;; ---------------------------------------------------------------------------
+;; Moving cards: out of a stack, into one, or to another slot of the same one
+
+(defn- contains-point? [r {:keys [x y]}]
+  (and (<= (:x r) x (+ (:x r) (:width r))) (<= (:y r) y (+ (:y r) (:height r)))))
+
+(defn- stack-at
+  "The stack whose rect holds `p`, the one on top when several do."
+  [db board-id p]
+  (->> (vals (items/children db board-id))
+       (filter #(and (not (:deleted %)) (= :stack (get-in % [:data :object-type]))
+                     (contains-point? (get-in % [:data :rect]) p)))
+       (sort-by #(get-in % [:data :order]) compare)
+       last))
+
+(defn- slot-at
+  "The index of the slot of `stack`'s grid at point `p`."
+  [stack p]
+  (let [{:keys [area cols rows card]} (object/grid stack)
+        col (-> (/ (- (:x p) (:x area)) (+ (:width card) 12)) js/Math.floor (max 0) (min (dec cols)))
+        row (-> (/ (- (:y p) (:y area)) (+ (:height card) 12)) js/Math.floor (max 0) (min (dec rows)))]
+    (+ (* row cols) col)))
+
+(defn- set-orders
+  "Gives the cards `ids` (in order) the task orders 0, 1, …"
+  [db ids]
+  (reduce (fn [db [i id]]
+            (let [card (items/get-item db id)]
+              (if-let [task (items/get-item db (get-in card [:data :task-ref :item-id]))]
+                (items/upsert-item-and-sync db (assoc-in task [:data :order] [i]))
+                db)))
+          db (map-indexed vector ids)))
+
+(defn- place-in-stack
+  "Puts card `card-id` in `stack` at slot `idx` among the stack's other cards."
+  [db board-id card-id stack idx]
+  (let [others (map :item-id (remove #(= card-id (:item-id %)) (cards db board-id (:item-id stack))))
+        idx (min idx (count others))
+        ids (concat (take idx others) [card-id] (drop idx others))
+        card (get-in db (items/item-path board-id card-id))
+        card (-> card
+                 (update :data assoc :group-type :stack :stack-size (object/stack-size stack)
+                         :parent-object-id (:item-id stack)))
+        db (upd/update-object db (render/render-object card (placeholder/render-context db board-id)))]
+    (-> (set-orders db ids)
+        (layout-cards board-id (:item-id stack)))))
+
+(defn- leave-stack
+  "Makes card `card-id` an ordinary card where it was dropped."
+  [db board-id card-id]
+  (let [card (get-in db (items/item-path board-id card-id))
+        stack-id (get-in card [:data :parent-object-id])
+        card (-> card
+                 (update :data dissoc :parent-object-id :stack-size)
+                 (assoc-in [:data :group-type] nil))
+        db (upd/update-object db (render/render-object card (placeholder/render-context db board-id)))]
+    (layout-cards db board-id stack-id)))
+
+(defmethod move/did-move-object :task [db card {:keys [file-id direct-ids]}]
+  (let [id (:item-id card)
+        old-stack-id (when (task-object/in-stack? card) (get-in card [:data :parent-object-id]))
+        r (get-in card [:data :rect])
+        center {:x (+ (:x r) (/ (:width r) 2)) :y (+ (:y r) (/ (:height r) 2))}
+        target (stack-at db file-id center)]
+    (cond
+      ;; A stack moved with its cards leaves them be.
+      (and old-stack-id (contains? (set direct-ids) old-stack-id)) db
+      target (if (= (:item-id target) old-stack-id)
+               (place-in-stack db file-id id target (slot-at target center))
+               (let [db (place-in-stack db file-id id target (slot-at target center))]
+                 (if old-stack-id (layout-cards db file-id old-stack-id) db)))
+      old-stack-id (leave-stack db file-id id)
+      :else db)))

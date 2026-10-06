@@ -16,6 +16,7 @@
             [app.context-menu.views :as context-menu]
             [board.ai.state]
             [board.comment.state]
+            [board.plan.stack.state]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [board.flowchart.tools.state]
             [board.mindmap.state]
@@ -1219,11 +1220,25 @@
    [wide-divider]
    [overflow-menu vk]])
 
+;; Sorts the cards of the stack. Original: umh.
+(def ^:private sort-choices
+  [[:newest "Newest"] [:oldest "Oldest"] [:latest-comment "Latest comment"] [:most-comments "Most comments"]
+   [:most-votes "Most votes"]])
+
+(defn- sort-button [ids vk]
+  (r/with-let [open? (r/atom false)]
+    [:div {:class "us-4bff2973" :style {:position "relative"}}
+     [button {:icon :sort-descending-20 :tooltip (when-not @open? "Sort by") :on-click #(c/toggle-on-click % open?)}]
+     [c/menu {:visible? @open?}
+      (for [[k title] sort-choices]
+        ^{:key k}
+        [c/menu-item {:title title :on-click (fn []
+                                              (reset! open? false)
+                                              (doseq [id ids] (flow/dispatch :board.plan.stack.state/sort-cards vk id k)))}])]]))
+
 ;; A stack's bar. Original: f7 :stack.
-;; TODO(port): the sort menu (Newest, Oldest, Latest comment, Most comments,
-;; Most votes), showing the cards in the sidebar, and where the original
-;; keeps the default card color (here [:data :card-color]); the comment
-;; button once comments are ported.
+;; TODO(port): showing the cards in the sidebar, and where the original
+;; keeps the default card color (here [:data :card-color]).
 (defmethod options* :stack [_ ids vk]
   [frame {:ids ids :viewport-key vk}
    [filter-selection ids vk]
@@ -1235,6 +1250,8 @@
                          :tooltip "Default card color"
                          :value-fn #(get-in % [:data :card-color] :blue)
                          :set-fn (fn [o color] (assoc-in o [:data :card-color] color))}]
+   [divider]
+   [sort-button ids vk]
    [more-buttons ids vk]])
 
 (defmethod options* :connector [_ ids vk]
