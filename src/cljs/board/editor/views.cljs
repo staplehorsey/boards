@@ -34,6 +34,7 @@
             [editor.core.state.upd]
             [editor.link.plugin.insert-link.state]
             [common.icon]
+            [common.reactions.state.emoji]
             [editor.selection.move :as move]
             [editor.selection.state]
             [editor.core.model.nodes :as nodes]
@@ -617,10 +618,49 @@
   {:max-width "var(--ideal-text-width)" :margin "0 auto 20.8px" :font-size "39.6px" :font-weight 700
    :line-height "41.6px" :padding-left 0})
 
+(def ^:private heading-styles
+  "The doc's headings: element, font size, line height, top and bottom
+  margin. Measured from the original's page."
+  {:h1 [:h2 "30.6px" "33.8px" "33.8px" "4px"]
+   :h2 [:h3 "24.3px" "29.38px" "17.16px" "0px"]
+   :h3 [:h4 "19.8px" "26px" "20.8px" "0px"]})
+
+(def ^:private handle-icons
+  {:p :text-paragraph-20 :h1 :text-h1-20 :h2 :text-h2-20 :h3 :text-h3-20 :code-block :text-code-20
+   :ul :text-list-unordered-20 :ol :text-list-ordered-20 :checklist :text-checklist-20})
+
+(defn- block-handle
+  "The block's handle, left of the hovered block of a doc. Original: the
+  block button plugin (page.block-button)."
+  [tag]
+  [:span {:content-editable false :data-wc "block-handle"
+          :style {:position :absolute :left "-28px" :top "3px" :width "20px" :height "20px" :user-select :none
+                  :color "oklch(62% 0.03 248)" :pointer-events :none}}
+   [common.icon/icon {:icon (handle-icons tag :text-paragraph-20)}]])
+
+(defn- outline-dots
+  "The page's outline: a mark for the title and each heading, the current
+  one (the last at or before the block with the caret) highlighted.
+  Original: page.outline."
+  [object]
+  (let [content (get-in object [:data :content])
+        heads (filter (fn [[_ b]] (#{:title :h1 :h2 :h3} (:tag b)))
+                      (sort-by (comp str :idx val) content))
+        current (first heads)]
+    [:div {:data-wc "page-outline" :style {:position :absolute :left "16px" :top "79px" :width "8px"}}
+     (for [[i [id _]] (map-indexed vector heads)]
+       ^{:key (str id)}
+       [:div {:style (merge {:position :absolute :top (str (* 28 i) "px") :left 0 :height "2px" :border-radius "1px"}
+                            (if (= id (first current))
+                              {:width "8px" :background "rgb(26,125,204)"}
+                              {:width "2px" :background "oklch(75% 0.02 248)"}))}])]))
+
 (defn- block-view
   "One block: a paragraph, or a list item with its counter or checkbox."
   [object eid font-size underlined i n [id block]]
   (let [tag (:tag block :p)
+        page? (= :page (object-type object))
+        handle (when (and page? (= id (<sub :editor.core.state.hover/hover-block-id))) [block-handle tag])
         mistakes (get underlined id)
         level (:indent block 0)
         spacing (:spacing (layout/size-metrics font-size))
@@ -635,6 +675,16 @@
       :title ^{:key (str id)} [:h1 (assoc attrs :class (str block-class " title")
                                           :style page-title-style)
                                (block-content object eid i n block mistakes)]
+      (:h1 :h2 :h3)
+      (let [[el size lh top bottom] (heading-styles tag)]
+        ^{:key (str id)} [el (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)"
+                                                  :margin (str top " auto " bottom)
+                                                  :font-size size :font-weight 700 :line-height lh :padding-left 0})
+                          handle (block-content object eid i n block mistakes)])
+      :code-block ^{:key (str id)}
+      [:div (assoc attrs :style {:position :relative :font-family "ui-monospace, monospace" :white-space "pre-wrap"
+                                 :padding "0 8px" :min-height "26px" :font-size "15px" :line-height "26px"})
+       handle (block-content object eid i n block mistakes)]
       (:ul :ol) ^{:key (str id)} [:li (assoc attrs :aria-level (inc level))
                                   [:span {:aria-hidden true :class (str counter-class " " ind-class "-" level)}]
                                   (block-content object eid i n block mistakes)]
@@ -642,9 +692,10 @@
                                    [:span {:class "us-697757cf us-4bff2973"}
                                     [checkbox font-size]
                                     (block-content object eid i n block mistakes)]]
-      ^{:key (str id)} [:p (if (= :page (object-type object))
-                             (update attrs :style merge page-block-style)
+      ^{:key (str id)} [:p (if page?
+                             (update attrs :style merge page-block-style {:position :relative})
                              attrs)
+                        handle
                         (block-content object eid i n block mistakes)])))
 
 (defn- list-group
@@ -671,10 +722,17 @@
         render (fn [[id _ :as it]] (block-view object eid font-size underlined (index id) n it))]
     (mapcat (fn [run]
               (let [tag (:tag (second (first run)))]
-                (if (#{:ul :ol :checklist} tag)
+                (cond
+                  (#{:ul :ol :checklist} tag)
                   [^{:key (str "g" (first (first run)))} (list-group tag 0 run render)]
-                  (map render run))))
-            (partition-by (fn [[_ b]] (if (#{:ul :ol :checklist} (:tag b)) (:tag b) (gensym))) bs))))
+                  (= :code-block tag)
+                  [^{:key (str "g" (first (first run)))}
+                   [:div {:class (str block-class " " (:code-block metrics-classes))
+                          :style {:max-width "var(--ideal-text-width)" :margin "17.16px auto 0" :padding "8px 0"
+                                  :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"}}
+                    (map render run)]]
+                  :else (map render run))))
+            (partition-by (fn [[_ b]] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) bs))))
 
 (def ^:private theme-classes (atom {}))
 
@@ -949,6 +1007,8 @@
        (let [el (.-current content-ref)
              remark-frame (atom nil)]
          ;; The original editor's mount sequence: measure, focus, spellcheck.
+         ;; A doc's editor has the full plugins, with the emoji plugin.
+         (when (:page? vk) (flow/dispatch :common.reactions.state.emoji/load-emojis))
          (flow/dispatch :editor.selection.state/set-first-click-has-happened editor-id false)
          (swap! content-els assoc editor-id el)
          (flow/dispatch :editor.core.state.dimensions/update-dims editor-id
@@ -1130,6 +1190,7 @@
            [scale-ruler eid]
            [metrics content-cls nil]
            [synthetic-cursor cursor]]
+          (when-not comment? [outline-dots object])
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
