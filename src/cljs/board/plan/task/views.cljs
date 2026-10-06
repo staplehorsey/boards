@@ -63,7 +63,8 @@
          [icon/icon {:icon :check-square-fill-20 :width 15 :height 14
                      :class "us-353e2295 us-74dc83da us-92cab5c4 us-b7dcbe7c us-29a0b051 us-a68f1f9f us-c967222a"}])]
       ;; Favorites live on the server; without one the star does nothing, as in the
-      ;; original run offline. TODO(server): add and remove favorites.
+      ;; original run offline. TODO(server): add and remove favorites: lane M's items.state.pinlist
+      ;; (toggle-favorite, item-in-favorites?) is not on this branch yet; wire the star to it once merged.
       [field-button {:label "Add to favorites"}
        [icon/icon {:icon :obj-star-outline-20}]]
       [:div {:class "us-4bff2973"}
