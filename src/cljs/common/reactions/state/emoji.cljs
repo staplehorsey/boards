@@ -50,3 +50,12 @@
         (assoc-in db [::root :load-state] :loading))))
 
 (flow/reg-event ::load-emojis load-emojis)
+
+;; The skin tone picked in the emoji picker. Original: Cqd (kept in the user's
+;; preferences there).
+(flow/reg-sub ::skin-tone (fn [db _] (get-in db [::root :skin])))
+
+(defn set-skin-tone [db skin]
+  (if skin (assoc-in db [::root :skin] skin) (update db ::root dissoc :skin)))
+
+(flow/reg-event ::set-skin-tone set-skin-tone)
