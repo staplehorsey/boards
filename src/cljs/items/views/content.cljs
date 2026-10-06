@@ -26,8 +26,9 @@
   "Full-pane message for an error key (:not-found, :item-deleted, …)."
   (fn [error & _] error))
 
-;; TODO(port): the password required and forbidden error pages (jBi methods,
-;; main.js:512115, 512322-512371), which need accounts and sharing.
+;; TODO(server): the password required and forbidden error pages (jBi methods, main.js:512115,
+;; 512322-512371): link passwords and the server's access refusal (the request-access page) have
+;; no server action yet; a refused item shows the not-found page.
 (defmethod error* :default [_ & _] nil)
 
 (def ^:private error-image
@@ -137,9 +138,8 @@
 (defn- favicon
   "Shows the item's icon as the page icon while its pane is active.
   Original: OBe/NBe (items.views.meta/favicon and favicon-color).
-  TODO(port): the icon index (match-icon) and rendering the icon into the
-  favicon link; without the index the icon has no partition, so this only
-  asks the icon library for it, as the original does."
+  The icon has no partition locally (see icon.state), so this only asks the
+  icon library for it, as the original does, and the favicon stays the default."
   [item-id]
   (when (not (false? (:active? (react/use-context pane-views/pane-context))))
     (when-let [item (<sub ::items/item item-id)]

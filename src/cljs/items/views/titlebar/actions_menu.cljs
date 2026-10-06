@@ -8,7 +8,9 @@
             [app.snackbar.state]
             [app.views.snacks :as snacks]
             [board.contextbar.views.controls :as controls]
+            [board.multiplayer.api]
             [clojure.string :as str]
+            [common.avatar :as avatar]
             [common.menu :refer [menu-item menu-separator]]
             [common.shortcut]
             [file.model :as file]
@@ -152,9 +154,27 @@
   file-type-menu-content* (Sfn)."
   (fn [{:keys [item]}] (file/file-type item)))
 
-;; The board's color theme action (nhi) is theme.editor.views. TODO(port): hiding cursors for
-;; everyone (phi) and exporting tasks (shi) belong to multiplayer cursors and tasks (lane F).
+;; The board's color theme action (nhi) is theme.editor.views, with `hide-cursors-entry` (phi).
+;; TODO(server): exporting tasks (shi, qhi) downloads /api/task-export.fetch, a server action.
 (defmethod file-type-menu-content* :default [_] nil)
+
+;; The board's setting hides the others' cursors for everyone. Original: pWc's input from KWc.
+(flow/reg-sub ::hide-cursors-for-everyone? (fn [item] (boolean (get-in item [:data :hide-cursors?])))
+              (fn [file-id] [:items.state/item file-id]))
+(flow/reg-multi-sub-input :board.multiplayer.api/force-hide-cursors? ::hide-cursors-for-everyone
+                          (fn [vk] [::hide-cursors-for-everyone? (:file-id vk)]))
+
+(defn hide-cursors-entry
+  "Hide or show everyone's cursors on the board, kept as the board's :hide-cursors? (the
+  multiplayer module then hides them for all viewers). Shown to people who can edit a board
+  that other people can open, so with a server only. Original: phi (IWc, KWc, LWc)."
+  [{:keys [item]}]
+  (when (and (<sub :app.api/server-mode?) (= :readwrite (:access item)))
+    (let [hidden? (boolean (get-in item [:data :hide-cursors?]))]
+      [menu-item {:title [[:<> (if hidden? "Show cursors" "Hide cursors") [:span {:class "us-0667affb"} " (for everyone)"]]]
+                  :icon :multiplayer-cursor-outline-20
+                  :on-click #(flow/dispatch :items.state.ops/update-item (:item-id item)
+                                            (fn [item] (assoc-in item [:data :hide-cursors?] (not hidden?))))}])))
 
 (defmulti item-type-menu-content*
   "The actions for an item type. Original: item-type-menu-content* (H3h)."
@@ -301,7 +321,7 @@
       [:div {:class (cx (css :display :block :border-radius "3px") (css :text-align :left :color (v :fg-base-elevated)))}
        [label {:class (css :padding-top "5px" :padding-inline "10px" :padding-bottom "2px")} label-text]
        [:div {:class (css :display :flex :align-items :center :padding-inline "10px" :padding-bottom "10px")}
-        ;; TODO(port): the avatar ($W.KT).
+        [avatar/avatar {:avatar avatar :size 28 :class "us-f24a24a4"}]
         [:div {:class (css :display :flex :flex-direction :column :overflow :hidden)}
          [:div {:class (css :margin-left "10px" :overflow :hidden :text-overflow :ellipsis)} (:name avatar)]
          [timestamp t]]]])))

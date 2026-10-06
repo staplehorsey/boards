@@ -5,6 +5,7 @@
             [command.registry :as registry]
             [common.icon :refer [icon]]
             [common.tooltip :refer [tooltip]]
+            [board.image.crop.editing :as crop-editing]
             [file.model :as file]
             [items.export.state]
             [items.export.views :as export-views]
@@ -54,6 +55,7 @@
       ;; Original: the share menu (Vfi), opened with {:initial-tab :export}; here the Export
       ;; dialog (items.export.*) sits beside lane G's Share button.
       [:<>
+       [kb/bindings {"defmod-shift-e" #(do (flow/dispatch :items.export.state/show-export-menu {:initial-tab :export}) true)}]
        ;; The commands the original registers beside the button (jgi-mgi, without Share and Embed).
        [registry/command {:id :export-item :title "Export…" :icon :download-20 :category :file :shortcut "shift-defmod-e"
                           :on-invoke-event [:items.export.state/show-export-menu {:initial-tab :export}]}]
@@ -88,13 +90,34 @@
      [icon {:icon :delete-outline-16}]
      [:div {:class "us-65b66b62 us-55dfc0f6"} "Deleted"]]]])
 
+(defn- limited-chip
+  "Says what someone with limited access can do in place of the Share button: the View or
+  Comment chip. Original: cgi, with Zfi and bgi (Xfi). The Locked chip ($fi) is for locked
+  files, which the app has no way to lock (TODO(port): file locking)."
+  [{:keys [item]}]
+  (let [view? (not= :comment (:access item))
+        thing (str "this " (model/item-type-name item))]
+    [titlebar/group
+     [tooltip {:tooltip (if view? (str "You can only view " thing ".") (str "You can only comment on " thing))
+               :alignment :bottom :distance 13}
+      [:div {:class "us-a7f9494e us-14f4df34 us-095ad1d2 us-18c54492 us-65cc9983 us-fb929093"}
+       [icon {:icon (if view? :eye-16 :comment-outline-16) :color "var(--us-fg-subtler-5522f09d)"}]
+       [:div {:class "us-65b66b62 us-55dfc0f6"} (if view? "View" "Comment")]]]]))
+
 (defn- share
   "Original: ogi."
   [{:keys [item]}]
-  ;; TODO(port): limited access (cgi), view-only, locked and comment-only chips.
   (when (<sub :app.api/logged-in?)
-    (if (<sub :items.trash.state/item-or-parent-removed? (:item-id item))
+    (cond
+      (<sub :items.trash.state/item-or-parent-removed? (:item-id item))
       [:<> [restore-button {:item item}] [deleted-chip {:item item}]]
+
+      ;; Limited access (tgc): the chip replaces the Share button. Export stays, as the local host
+      ;; adapter restores it beside the share menu.
+      (contains? #{:read :view :comment} (:access item))
+      [:<> [limited-chip {:item item}] [:f> export-button {:item item}]]
+
+      :else
       [:<>
        [items.share.views/share-button {:item item}]
        [:f> export-button {:item item}]])))
@@ -145,9 +168,9 @@
                   {})
    [left-side item]
    [right-side item]
-   ;; TODO(port): Pgi dims the bar while an image is cropped, with image cropping
-   ;; (board.image.crop, not ported: see board.image.state).
-   ])
+   ;; Pgi: dims the bar while an image is cropped.
+   (when (<sub ::crop-editing/editing)
+     [:div {:class "us-29a0b051 us-2c0f3c06 us-a7b331c0 us-4286499f us-44a0e978 us-30a742ee"}])])
 
 (defmulti titlebar*
   "Original: file.titlebar.views/titlebar*."

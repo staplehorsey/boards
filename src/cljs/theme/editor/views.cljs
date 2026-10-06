@@ -135,6 +135,8 @@
 (defmethod root-views/modal-view* ::state/dialog [_ args] [edit-dialog* args])
 
 ;; The board menu's entry. Original: nhi (file-type-menu-content* :board).
-(defmethod actions-menu/file-type-menu-content* :board [{:keys [item]}]
-  [menu-item {:title "Edit color theme..." :icon :theme-20
-                           :on-click #(flow/dispatch :theme.editor.state/show-theme-editor (:item-id item))}])
+(defmethod actions-menu/file-type-menu-content* :board [{:keys [item] :as props}]
+  [:<>
+   [menu-item {:title "Edit color theme..." :icon :theme-20
+               :on-click #(flow/dispatch :theme.editor.state/show-theme-editor (:item-id item))}]
+   [actions-menu/hide-cursors-entry props]])

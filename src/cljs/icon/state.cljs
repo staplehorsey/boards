@@ -1,9 +1,9 @@
 (ns icon.state
   "The icon library: icon SVGs come in partitions (JSON files) loaded on
   demand. Original: icon.state (main.js:229940-230040, 455080-455160).
-  TODO(port): the icon index (match-icon, search) and the partition table
-  (nUd); no partition file ships with the local app, so a request for one
-  only records nothing, as the original does for an unknown partition."
+  The local app ships the icon index (icons_<hash>.json) but none of the partition files
+  the table nUd names, so a request for one records nothing and no icon draws, as in the
+  reference (scenarios 467 and 470)."
   (:require [board.placeholder.state]
             [clojure.string :as str]
             [uni.flow :as flow]))
