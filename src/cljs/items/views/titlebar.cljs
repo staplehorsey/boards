@@ -18,6 +18,7 @@
             [items.model :as model]
             [items.state :as items]
             [items.state.access]
+            [items.state.pinlist :as pinlist]
             [items.state.rename]
             [items.state.tree]
             [items.trash.state]
@@ -25,6 +26,7 @@
             [icon.views :as icon-glyph]
             [items.icon.state :as icon-state]
             [items.icon.views :as icon-views]
+            [items.realtime.state :as realtime]
             [items.views.copy-move]
             [items.views.meta :as meta]
             [items.views.titlebar.actions-menu :as actions-menu]
@@ -579,6 +581,52 @@
                                                         :close-menu #(reset! open- false)
                                                         :toggle-get-info toggle-info}]
           ^{:key "info"} [actions-menu/info-panel {:item item}])])]))
+
+(defn sync-indicator
+  "A turning arrows icon next to the title while changes are being saved for
+  more than a second (with a server; the local library saves at once).
+  Original: n3h with m3h (the saving state of Yac, delayed by 1 s)."
+  []
+  (r/with-let [shown? (r/atom false)
+               since (atom nil)
+               timer (js/setInterval
+                      (fn []
+                        (if (realtime/saving?)
+                          (do (when-not @since (reset! since (js/Date.now)))
+                              (when (>= (- (js/Date.now) @since) 1000) (reset! shown? true)))
+                          (do (reset! since nil) (reset! shown? false))))
+                      200)]
+    (when (and @shown? (app.api/server-mode?))
+      [tooltip {:tooltip "Saving…" :alignment :bottom :distance 19}
+       [:div {:class (css :display :flex :align-items :center :justify-content :center :width "28px" :height "28px"
+                          :color (v :fg-subtle) :flex-shrink 0)
+              :role :status :aria-label "Saving…" :data-wc "sync-indicator"}
+        [icon {:icon :refresh-16 :class "us-5f13f730"}]]])
+    (finally (js/clearInterval timer))))
+
+(defn favorite-star
+  "The star next to an item's title: it puts the item among the favorites, or
+  takes it out. It shows for signed-in users of a server, for items that are
+  not in the Trash, and registers the command :toggle-favorite beside it.
+  Original: xgi with wgi (the pinlist's add and remove)."
+  [{:keys [item]}]
+  (let [item-id (:item-id item)]
+    (when (<sub :items.state.pinlist/can-favorite? item-id)
+      (let [in? (<sub :items.state.pinlist/item-in-favorites? item-id)
+            label (str (if in? "Remove from " "Add to ") pinlist/title)
+            toggle #(flow/dispatch :items.state.pinlist/toggle-favorite item-id)]
+        [:<>
+         [registry/command {:id :toggle-favorite :title label :icon (if in? :obj-star-fill-20 :obj-star-outline-20)
+                            :category :file :on-invoke-fn toggle}]
+         [tooltip {:tooltip label :alignment :bottom :distance 19}
+          [:button {:type :button :aria-label label :aria-pressed (boolean in?) :data-wc "favorite-star"
+                    :on-click toggle
+                    :class (cx (if in? (css :color (v :fg-accent-orange)) (css :color (v :fg-subtlest)))
+                               (css :border-radius "4px" :cursor :pointer :width "28px" :height "28px" :padding 0
+                                    :display :flex :justify-content :center :align-items :center :flex-shrink 0
+                                    :margin-left "2px")
+                               [(css "&:hover" {:color (v :fg-accent-orange-hover)})])}
+           [icon {:icon (if in? :obj-star-fill-20 :obj-star-outline-20)}]]]]))))
 
 (defn more
   "Original: V3h."

@@ -283,7 +283,7 @@
                       :else (map (fn [b] [:g (:gfx b)]) run))))
           (partition-by (fn [b] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) items))))
 
-(defn- code-line-tokens
+(defn code-line-tokens
   "The syntax tokens of each code block of `bs` ([[id block] …] in order):
   {block-id [token …]}, the tokens of its line, found by highlighting the
   text of each run of code blocks as one. Original: code-group-highlighting."
@@ -297,6 +297,12 @@
                       (when (= (count lines) (count run))
                         (map (fn [[id _] ts] [id ts]) run lines))))))
         (partition-by (fn [[_ b]] (if (= :code-block (:tag b)) :code (gensym))) bs)))
+
+(defn syntax-colors
+  "The css color of each syntax category for text drawn on `color` in `theme`:
+  {\"symbol\" css …}."
+  [theme color]
+  (into {} (for [[c [_ css]] (:syntax (nth (text-colors theme color ["text" "text"]) 2))] [c css])))
 
 (defn- highlighted-lines
   "`lines` (the one line of a code block) with its runs split at the syntax

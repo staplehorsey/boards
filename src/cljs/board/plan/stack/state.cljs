@@ -3,7 +3,9 @@
   main.js:474069 and :board.plan.stack.state/select-stack-tool, with the plus
   button's add-button-clicked (Myf, Lyf, Kyf) and the cards' grid (F1).
   A stack is a board object of type :stack; its cards are card objects with
-  the stack as their :parent-object-id, in the order of their task items.
+  the stack as their :parent-object-id, in the order of their task items; in
+  the notes mode (where there are no tasks) they are notes, in the order of
+  their :stack-order. The stack panel lists them too (board.plan.stack.views).
   A card being dragged shows where it would land (Ayf with xyf and vyf): the
   stack under the pointer keeps a slot for it, drawn as a placeholder, and the
   stack it left closes up. A stack resizes to whole rows (l7b); the plus and
@@ -25,6 +27,7 @@
             [board.resize.state :as resize]
             [red.hooks :as hooks]
             [board.plan.stack.object :as object]
+            [board.plan.note.object :as note-object]
             [board.plan.task.object :as task-object]
             [board.plan.task.state :as task]
             [board.selection.state :as selection]
@@ -34,6 +37,7 @@
             [board.undo.state :as undo]
             [board.viewport.state :as viewport]
             [items.state :as items]
+            [task.features]
             [theme.state]
             [uni.flow :as flow]))
 
@@ -75,15 +79,23 @@
 
 (defmethod editor-views/placeholder-text :stack [_] "Add title")
 
+(defn- card-order
+  "Where a card is among its stack's: its task item's order, a note's own.
+  Original: qyf sorts the notes by the order of the objects."
+  [db o]
+  (if (= :note (get-in o [:data :object-type]))
+    (or (get-in o [:data :stack-order]) 0)
+    (let [t (some->> (get-in o [:data :task-ref :item-id]) (items/get-item db))]
+      (or (first (get-in t [:data :order])) 0))))
+
 (defn cards
-  "The card objects in stack `stack-id` of board `board-id`, in order. The
-  order is that of their task items. Original: qyf."
+  "The card objects (tasks or notes) in stack `stack-id` of board `board-id`,
+  in order. Original: qyf."
   [db board-id stack-id]
   (->> (vals (items/children db board-id))
        (filter #(and (not (:deleted %)) (= stack-id (get-in % [:data :parent-object-id]))
-                     (= :task (get-in % [:data :object-type]))))
-       (sort-by (fn [o] (let [t (some->> (get-in o [:data :task-ref :item-id]) (items/get-item db))]
-                          (or (first (get-in t [:data :order])) 0))))))
+                     (contains? #{:task :note} (get-in % [:data :object-type]))))
+       (sort-by #(card-order db %))))
 
 (defn layout-cards
   "Puts the cards of stack `stack-id` in its grid, one slot each in order.
@@ -107,8 +119,24 @@
             db (map-indexed vector (cards db board-id stack-id)))))
 
 (defn- empty-title? [db card]
-  (let [t (some->> (get-in card [:data :task-ref :item-id]) (items/get-item db))]
-    (empty? (get-in t [:data :title]))))
+  (if (= :note (get-in card [:data :object-type]))
+    (note-object/empty-note? card)
+    (let [t (some->> (get-in card [:data :task-ref :item-id]) (items/get-item db))]
+      (empty? (get-in t [:data :title])))))
+
+(defn- new-card
+  "A new card for stack `stack`: a note when the board has no tasks (the
+  notes mode), else a task card. Original: Lyf's choice."
+  [db board-id stack top-order]
+  (let [size (object/stack-size stack)
+        notes? (and (not (flow/sub db :task.features/tasks-in-boards? board-id))
+                    (flow/sub db :task.features/notes-in-boards?))
+        card (-> (add/new-object db {:type (if notes? :note :task)} board-id)
+                 (update :data assoc :group-type :stack :stack-size size :parent-object-id (:item-id stack))
+                 (assoc-in [:data :style :color] (get-in stack [:data :style :color] :blue))
+                 (assoc-in [:data :rect] (object/card-rect stack 0)))]
+    (cond-> card
+      notes? (assoc-in [:data :stack-order] (dec top-order)))))
 
 (defn add-card
   "Adds a card at the top of the stack, selects it and opens it for its
@@ -121,21 +149,22 @@
     (if (or (nil? stack)
             (and top (empty-title? db top) (flow/sub db ::input/is-input-object-id? (:item-id top) vk)))
       db
-      (let [size (object/stack-size stack)
-            card (-> (add/new-object db {:type :task} board-id)
-                     (update :data assoc :group-type :stack :stack-size size :parent-object-id stack-id)
-                     (assoc-in [:data :style :color] (get-in stack [:data :style :color] :blue))
-                     (assoc-in [:data :rect] (object/card-rect stack 0)))
+      (let [card (new-card db board-id stack (if top (card-order db top) 0))
             id (:item-id card)
-            db (-> (object-add/add-object db card)
-                   (task/attach-task-item board-id id :order :first)
-                   (layout-cards board-id stack-id))
+            note? (= :note (get-in card [:data :object-type]))
+            db (cond-> (object-add/add-object db card)
+                 (not note?) (task/attach-task-item board-id id :order :first)
+                 true (layout-cards board-id stack-id))
             added (get-in db (items/item-path board-id id))]
         (-> (selection/select-object db vk added)
             (undo/reg-checkpoint :operation :undo/add)
             (input/set-input-object-id id vk :force? true :first-edit? true))))))
 
 (flow/reg-event ::add-button-clicked add-card)
+
+(flow/reg-event ::add-note-to-stack
+                ;; A note at the top of the stack, opened for its title. Original: Jyf.
+                (fn [db vk stack-id] (add-card db vk stack-id)))
 
 (defn- comment-times
   "The times of the comments on card object `card-id`: its threads and their
@@ -144,6 +173,8 @@
   (let [roots (filter #(= card-id (get-in % [:data :attached-to-id])) (comment-state/threads-in children))
         all (concat roots (mapcat #(comment-state/replies-in children (:item-id %)) roots))]
     (keep #(some-> (get-in % [:data :published]) .getTime) all)))
+
+(declare set-orders)
 
 (defn sort-cards
   "Puts the cards of stack `stack-id` in the order `how`: :newest, :oldest,
@@ -155,7 +186,12 @@
   (let [board-id (:file-id vk)
         children (items/children db board-id)
         cards (cards db board-id stack-id)
-        created #(or (some-> (get-in (items/get-item db (get-in % [:data :task-ref :item-id])) [:created]) .getTime) 0)
+        created #(or (some-> (get-in (if (= :note (get-in % [:data :object-type]))
+                                       %
+                                       (items/get-item db (get-in % [:data :task-ref :item-id])))
+                                     [:created])
+                             .getTime)
+                     0)
         sorted (case how
                  :newest (sort-by created > cards)
                  :oldest (sort-by created cards)
@@ -165,11 +201,7 @@
                                    votes (when-not (:running? session) (:votes session))]
                                (sort-by #(- (get votes (keyword (str (:item-id %))) 0)) cards))
                  cards)
-        db (reduce (fn [db [i card]]
-                     (if-let [task (items/get-item db (get-in card [:data :task-ref :item-id]))]
-                       (items/upsert-item-and-sync db (assoc-in task [:data :order] [i]))
-                       db))
-                   db (map-indexed vector sorted))]
+        db (set-orders db (map :item-id sorted))]
     (layout-cards db board-id stack-id)))
 
 (flow/reg-event ::sort-cards sort-cards)
@@ -310,13 +342,16 @@
 ;; Moving cards: out of a stack, into one, or to another slot of the same one
 
 (defn- set-orders
-  "Gives the cards `ids` (in order) the task orders 0, 1, …"
+  "Gives the cards `ids` (in order) the orders 0, 1, … (their task items'; a
+  note's own)."
   [db ids]
   (reduce (fn [db [i id]]
             (let [card (items/get-item db id)]
-              (if-let [task (items/get-item db (get-in card [:data :task-ref :item-id]))]
-                (items/upsert-item-and-sync db (assoc-in task [:data :order] [i]))
-                db)))
+              (if (= :note (get-in card [:data :object-type]))
+                (upd/update-object db (assoc-in card [:data :stack-order] i))
+                (if-let [task (items/get-item db (get-in card [:data :task-ref :item-id]))]
+                  (items/upsert-item-and-sync db (assoc-in task [:data :order] [i]))
+                  db))))
           db (map-indexed vector ids)))
 
 (defn- place-in-stack
@@ -344,7 +379,7 @@
         db (upd/update-object db (render/render-object card (placeholder/render-context db board-id)))]
     (layout-cards db board-id stack-id)))
 
-(defmethod move/did-move-object :task [db card {:keys [file-id direct-ids] :as m}]
+(defn- did-move-card [db card {:keys [file-id direct-ids] :as m}]
   (let [id (:item-id card)
         old-stack-id (when (task-object/in-stack? card) (get-in card [:data :parent-object-id]))
         db (end-card-drag db file-id)
@@ -361,6 +396,10 @@
                    (if old-stack-id (layout-cards db file-id old-stack-id) db))))
       old-stack-id (leave-stack db file-id id)
       :else db)))
+
+(defmethod move/did-move-object :task [db card opts] (did-move-card db card opts))
+;; Original: QQm :note, which only lets a note leave the stack it was moved out of.
+(defmethod move/did-move-object :note [db card opts] (did-move-card db card opts))
 
 ;; ---------------------------------------------------------------------------
 ;; Resizing a stack: it is as high as a whole number of rows of cards, and its

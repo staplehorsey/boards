@@ -12,6 +12,7 @@
             [board.object.model :as object-model]
             [board.object.render :as render]
             [board.connector.state.navigate]
+            [common.reactions.state]
             [geom.rect :as rect]
             [icon.state :as icon]
             [red.canvas.draw :as draw]
@@ -118,9 +119,9 @@
 (defmulti cursor
   "The cursor over `object` at board point `pos`, or nil for the default
   one. Original: board.canvas.draw/cursor (j$g).
-  TODO(port): a note's link (qK), a link's open button (zAh), a stack's
-  buttons (YAh) and a video attachment's play button (g8b: the video player
-  isn't ported)."
+  A note's (qK) is in board.plan.note.canvas.
+  TODO(port): a link's open button (zAh), a stack's buttons (YAh) and a video
+  attachment's play button (g8b: the video player isn't ported)."
   (fn [_vk object _pos] (object-type object)))
 (defmethod cursor :default [vk object pos]
   (when (supports-rtf? object) (editor-canvas/object-cursor vk object pos)))
@@ -254,13 +255,20 @@
        (catch :default _ nil)))))
 
 (defn- emoji-tag
-  "An emoji: a native one as an image of the system's emoji font. (A custom
-  emoji, an id from the workspace, is not available locally.) Original: yPf."
-  [defs ^js ctx _tag {:keys [emoji-id x y width height]} _children]
-  (when (and (string? emoji-id) (not (.startsWith emoji-id "emoji-id-")))
-    (when-let [c (emoji-canvas emoji-id)]
-      (.drawImage ctx c (draw/num x) (draw/num y) (draw/num width) (draw/num height))))
-  defs)
+  "An emoji: a native one as an image of the system's emoji font, a custom
+  one (an id of the workspace's, `emoji-id-<uuid>`) as its picture, drawn
+  once it has loaded. Original: yPf."
+  [on-load]
+  (fn [defs ^js ctx _tag {:keys [emoji-id x y width height]} _children]
+    (when (string? emoji-id)
+      (if (.startsWith emoji-id "emoji-id-")
+        (when-let [url (flow/sub @flow/app-db :common.reactions.state/custom-emoji-url emoji-id)]
+          (draw/draw! ctx [:image {:x x :y y :width width :height height :xlink-href url
+                                   :preserve-aspect-ratio "xMidYMid meet"}]
+                      :on-load on-load))
+        (when-let [c (emoji-canvas emoji-id)]
+          (.drawImage ctx c (draw/num x) (draw/num y) (draw/num width) (draw/num height)))))
+    defs))
 
 (defn default-tag-fns [object {:keys [draw-editor-canvas-content? thumbnail?]} on-load]
   (let [fns (if draw-editor-canvas-content? editor-tag-fns static-tag-fns)]
@@ -268,7 +276,7 @@
       ;; TODO(port): blocked: :ref-icon (RPf) belongs to references, which the text
       ;; renderer does not make yet.
       (assoc fns
-             :emoji emoji-tag
+             :emoji (emoji-tag on-load)
              :g.content (content-tag draw-editor-canvas-content?)
              :avatar (avatar-tag on-load thumbnail?))
       fns)))

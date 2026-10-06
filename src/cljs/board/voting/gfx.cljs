@@ -4,7 +4,8 @@
   share of the most voted object's votes. Original: board.voting.gfx
   (vote-rect-padding bqf, the bubble's rect cqf) and l1g, which the note,
   task and simple-note draws call (main.js:313987, 472964-472985, 473212)."
-  (:require [theme.model.token :as token]))
+  (:require [board.plan.note.object :as note]
+            [theme.model.token :as token]))
 
 (def ^:private paddings
   "The room kept at the right and the bottom by the text size. Original: JZm
@@ -26,10 +27,12 @@
   "The bubble's circle {:cx :cy :r}: a 40 by 40 box held to the right and the
   bottom of the object's rect inside its padding. Original: cqf with yYa."
   [object]
-  (let [{:keys [x y width height]} (get-in object [:data :rect])
-        {:keys [right bottom]} (padding object)
-        r (/ box 2)]
-    {:cx (- (+ x width) right r) :cy (- (+ y height) bottom r) :r r}))
+  (if (= :note (get-in object [:data :object-type]))
+    (note/vote-circle object)
+    (let [{:keys [x y width height]} (get-in object [:data :rect])
+          {:keys [right bottom]} (padding object)
+          r (/ box 2)]
+      {:cx (- (+ x width) right r) :cy (- (+ y height) bottom r) :r r})))
 
 (defn- color-of [object] (or (get-in object [:data :style :color]) :default))
 

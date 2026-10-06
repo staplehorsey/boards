@@ -7,6 +7,7 @@
             [board.input.state]
             [board.group.object.state]
             [board.mindmap.gfx :as mindmap-gfx]
+            [board.object.model :as object-model]
             [board.object.state.moving :as moving]
             [board.present.api]
             [board.resize.state.info]
@@ -90,8 +91,9 @@
 (defmulti hit-object?
   "Whether board point `pos` hits `object`. Original:
   board.hover.state/hit-object? (JQm).
-  Annotations (cUg) are in board.wireframe.element.decor.
-  TODO(port): sequence diagram actors ($7e) and crosses (w-cross)."
+  Annotations (cUg) are in board.wireframe.element.decor; sequence diagram
+  actors ($7e) in board.sequence-diagram.actor.
+  TODO(port): crosses (w-cross)."
   (fn [_items object _pos] (get-in object [:data :object-type])))
 
 (defmethod hit-object? :default [_ object pos] (outline-contains? object pos))
@@ -158,7 +160,9 @@
   test ahead of the real one, after the spatial index has found the objects
   around the pointer."
   [object {:keys [x y]}]
-  (let [r (get-in object [:data :rect])
+  (let [r (if (= :sd-actor (get-in object [:data :object-type]))
+            (object-model/full-rect object)
+            (get-in object [:data :rect]))
         margin (hover-margin)]
     (or (not (map? r))
         (and (<= (- (:x r) margin) x (+ (:x r) (:width r) margin))
@@ -209,7 +213,10 @@
   ([db file-id pos pred] (first (cond->> (objects-at db file-id pos) pred (filter pred)))))
 
 (defn- near? [object {:keys [x y]}]
-  (let [r (get-in object [:data :rect])]
+  ;; (An actor's lifeline hangs below its box: LQm is its own test, $7e.)
+  (let [r (if (= :sd-actor (get-in object [:data :object-type]))
+            (object-model/full-rect object)
+            (get-in object [:data :rect]))]
     (and (not (:deleted object))
          (rect/rect? r)
          (<= (- (:x r) 5) x (+ (:x r) (:width r) 5))

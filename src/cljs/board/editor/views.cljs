@@ -6,9 +6,10 @@
   shows it, with its own synthetic caret. Original: the fresh editor (VQg, main.js:310348) and the
   editor view ($W.lkg).
   The blocks and the caret are measured from the DOM into the editor's
-  dimensions after each edit.
-  TODO(port): the metrics samples are rendered but not read (the DOM
-  measures replace them), and the editor's keyboard mode."
+  dimensions after each edit, with the font metrics of the hidden samples
+  of each block type (the :block-metrics of the dims, read from the metrics
+  list). The editor draws no keyboard mode of its own: its keys are those of
+  its plugins (editor.plugin.behavior) and the board's modes stay entered."
   (:require [board.attachment.model :as attachment-model]
             [board.editor.state :as editor]
             [board.input.state]
@@ -17,7 +18,7 @@
             [board.text.layout :as layout]
             [board.text.state :as text-state]
             [board.viewport.state :as viewport]
-            [editor.core.state.dimensions]
+            [editor.core.state.dimensions :as dimensions]
             [editor.core.state.focus]
             [editor.core.state.input]
             [editor.core.state.hover]
@@ -79,42 +80,10 @@
 
 (defn- object-type [object] (get-in object [:data :object-type]))
 
-(defmulti text-style
-  "Font and padding of an object's text box."
-  object-type)
-
-(defmethod text-style :default [_] {:font-size 18 :padding {:top 0 :right 0 :bottom 0 :left 0} :align :left})
-
-(defmethod text-style :comment [_]
-  {:font-size 16 :line-height "22px" :padding {:top 7 :right 10 :bottom 7 :left 10} :align :left})
-
-(defmethod text-style :page [_]
-  ;; A doc page's text: 18px, padded 76px 65px in the page.
-  {:font-size 18 :padding {:top 76 :right 65 :bottom 76 :left 65} :align :left})
-
-(defmethod text-style :simple-note [object]
-  (let [{:keys [x y width height]} (get-in object [:data :rect])
-        {tx :x ty :y text-h :height :or {text-h 36}} (get-in object [:data :text-rect])
-        pad (if tx (- tx x) 15)]
-    {:font-size (get render/sticky-font-sizes (get-in object [:data :style :font-size] :l1) 27)
-     :align :left :padding {:top (if ty (- ty y) pad) :right pad :left pad
-                                          :bottom (- height (if ty (- ty y) pad) text-h)}}))
-
-(defmethod text-style :frame [_] {:font-size 13 :align :left :padding {:top 2 :right 2 :bottom 2 :left 2}})
-
-(defmethod text-style :mindmap [object]
-  (let [{:keys [height]} (get-in object [:data :rect])]
-    {:font-size 27 :align :left :padding {:top 18 :right 20 :left 20 :bottom (- height 18 36)}}))
-
-(defmethod text-style :shape [object]
-  (let [{:keys [y height]} (get-in object [:data :rect])
-        {ty :y th :height} (get-in object [:data :text-rect])]
-    {:font-size 18 :align (get-in object [:data :style :text-align] :center)
-     :padding {:top (- ty y) :right 8 :left 8 :bottom (- (+ y height) ty th)}}))
-
-(defmethod text-style :connector [_]
-  ;; The label's padding (O6b).
-  {:font-size 18 :align :center :padding {:top 2 :right 4 :bottom 2 :left 4}})
+(def text-style
+  "Font and padding of an object's text box (the multimethod of
+  board.editor.state; the object types' namespaces add their methods here)."
+  editor/text-style)
 
 (defmulti block-box
   "Where a block of `object` sits in the editor, as {:left :top :width :height}
@@ -220,19 +189,59 @@
   (let [b (.getBoundingClientRect base)]
     {:x (- (.-left r) (.-left b)) :y (- (.-top r) (.-top b)) :width (.-width r) :height (.-height r)}))
 
+(defn- point-rects
+  "The rects (in the editor's coordinates) of the collapsed range at `node`
+  and `offset`: the caret at one end of the selection."
+  [^js el ^js node offset]
+  (let [r (js/document.createRange)]
+    (.setStart r node offset)
+    (.collapse r true)
+    (let [rects (array-seq (.getClientRects r))]
+      (mapv #(local-rect el %) (if (seq rects) rects [(.getBoundingClientRect r)])))))
+
+(defn- measure-samples
+  "The font metrics of each block type from the hidden samples (a span reading
+  \":ul metrics\" …) next to the editor's content `el`: {tag {:font-size :line-height :font-family :font-weight :height}}."
+  [^js el]
+  (when-let [^js box (.closest el "[data-wc=editor-interactive-content]")]
+    (into {}
+          (for [^js span (array-seq (.querySelectorAll box "[aria-hidden] > * > span"))
+                :let [[_ k] (re-matches #":(\S+) metrics" (.-textContent span))
+                      s (.-parentElement span)
+                      cs (js/getComputedStyle s)]
+                :when k]
+            [(keyword k)
+             {:font-size (js/parseFloat (.-fontSize cs)) :line-height (js/parseFloat (.-lineHeight cs))
+              :font-family (.-fontFamily cs) :font-weight (.-fontWeight cs)
+              :height (.-height (.getBoundingClientRect s))}]))))
+
 (defn- measure-blocks
-  "The rects of the blocks of the editor's content `el` and of its caret,
-  in the editor's coordinates. Original: the measures update-dims keeps
-  (block rects, cursor rect)."
+  "The rects of the blocks of the editor's content `el`, of its caret and of
+  the selection, in the editor's coordinates, and how the focus reads and
+  the editor is scaled. Original: the measures update-dims keeps
+  (block rects, cursor rect, selection rects, cursor anchor and focus rects,
+  content rect, orientation, scale)."
   [^js el]
   (when el
     (let [sel (js/window.getSelection)
-          caret (when (and sel (pos? (.-rangeCount sel)) (.-isCollapsed sel) (.contains el (.-anchorNode sel)))
+          inside? (and sel (pos? (.-rangeCount sel)) (.contains el (.-anchorNode sel)) (.contains el (.-focusNode sel)))
+          caret (when (and inside? (.-isCollapsed sel))
                   (let [rects (.getClientRects (.getRangeAt sel 0))]
-                    (when (pos? (.-length rects)) (local-rect el (aget rects 0)))))]
+                    (when (pos? (.-length rects)) (local-rect el (aget rects 0)))))
+          focus-block (when inside? (some-> (.-focusNode sel) (as-> n (if (= 1 (.-nodeType n)) n (.-parentElement n))) (.closest "[data-block-id]")))
+          width (.-offsetWidth el)]
       (cond-> {:block-rects (into {} (for [^js b (array-seq (.querySelectorAll el "[data-block-id]"))]
-                                       [(uuid (.getAttribute b "data-block-id")) (local-rect el (.getBoundingClientRect b))]))}
-        caret (assoc :caret-rect caret)))))
+                                       [(uuid (.getAttribute b "data-block-id")) (local-rect el (.getBoundingClientRect b))]))
+               :content-rect (local-rect el (.getBoundingClientRect el))
+               :block-metrics (measure-samples el)
+               :inner-content-width (.-clientWidth el)}
+        (pos? width) (assoc :scale (/ (.-width (.getBoundingClientRect el)) width))
+        caret (assoc :caret-rect caret)
+        (and inside? (not (.-isCollapsed sel)))
+        (assoc :selection-rects (mapv #(local-rect el %) (array-seq (.getClientRects (.getRangeAt sel 0)))))
+        inside? (assoc :cursor-anchor-rects (point-rects el (.-anchorNode sel) (.-anchorOffset sel))
+                       :cursor-focus-rects (point-rects el (.-focusNode sel) (.-focusOffset sel)))
+        focus-block (assoc :measured-orientation (move/text-orientation (.-textContent focus-block)))))))
 
 (defn- remeasure!
   "The editor re-measures after the edit when it resized the
@@ -357,11 +366,6 @@
             (caret-after! pending-caret)
             (remeasure! vk object-id rect-before)))))))
 
-(def ^:private mark-keys
-  "The editor's mark shortcuts. Original: the mark plugins' keybindings
-  (kKg: defmod-b, defmod-i, defmod-shift-x, defmod-shift-k, defmod-shift-h)."
-  {["b" false] :b ["i" false] :i ["x" true] :s ["k" true] :code ["h" true] :highlight})
-
 (defn- open-spelling-menu!
   "Opens the menu of the misspelled word in `span` of the editor `editor-id`."
   [vk editor-id ^js span]
@@ -477,56 +481,26 @@
       (when-let [[anchor focus] (sel)]
         (flow/dispatch :editor.blockument.comment.state/add-comment vk (:item-id object) anchor focus)))
     (if (= "Escape" key)
-      (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
-          (when (editor/full-plugins? (object-type object))
-            (flow/dispatch :editor.core.state.focus/clear-focus)))
+      nil ; (The keyboard plugin lets go of the hover and of the focus.)
       (do
         ;; The link menu. Original: the insert-link plugin's keybinding.
         (when (and mod? (.-shiftKey e) (= "u" (.toLowerCase key)))
           (.preventDefault e)
           (when-let [[anchor focus] (sel)]
             (open-link! anchor focus)))
-        ;; Marks on the selection, or on what is typed next.
         (when mod? (bar-freeze/unfreeze! (:file-id vk)))
-        (when-let [mark (and mod? (not (.-altKey e)) (mark-keys [(.toLowerCase key) (.-shiftKey e)]))]
-          (.preventDefault e)
-          (when-let [[anchor focus] (sel)]
-            (flow/dispatch-sync :editor.core.state.upd/toggle-wrap-selection vk (:item-id object) mark anchor focus)
-            (when (map? (input/caret @flow/app-db))
-              (caret-after! pending-caret))))
         ;; Tab stays in the editor: it indents the selected blocks (shift-Tab
-        ;; dedents them); on a mind map node, Tab adds a child and
-        ;; defmod-enter a sibling above.
-        ;; (A plugin that took the key, a table's move to the next cell, has
-        ;; prevented its default already.)
+        ;; dedents them).
+        ;; (A plugin that took the key, a table's move to the next cell or a
+        ;; mind map node's new child, has prevented its default already.)
         (when (and (= "Tab" key) (not (.-defaultPrevented e)))
           (.preventDefault e)
-          (when-not (= :mindmap (object-type object))
-            (when-let [[anchor focus] (sel)]
-              (flow/dispatch-sync (if (.-shiftKey e)
-                                    :editor.core.state.indent/dedent-selection
-                                    :editor.core.state.indent/indent-selection)
-                                  vk (:item-id object) anchor focus)
-              (caret-after! pending-caret))))
-        (when (= :mindmap (object-type object))
-          (cond
-            (and (= "Tab" key) (not (.-shiftKey e)))
-            (flow/dispatch :board.mindmap.state/add-child-node vk (:item-id object))
-            (and (= "Tab" key) (.-shiftKey e))
-            (flow/dispatch :board.mindmap.state/select-parent vk (:item-id object))
-            (and (= "Enter" key) mod?)
-            (do (.preventDefault e)
-                (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :before)
-                ;; The editor still takes the Enter (Qad), once the input has moved on.
-                (flow/dispatch :editor.core.state.input/insert-new-line-at-focus vk (:item-id object)))
-            ;; Enter adds a sibling below, alt-enter a parent; shift-enter
-            ;; breaks the line. Original: the mind map editor's enter binding.
-            (and (= "Enter" key) (.-altKey e))
-            (do (.preventDefault e)
-                (flow/dispatch :board.mindmap.state/add-parent-node vk (:item-id object)))
-            (and (= "Enter" key) (not (.-shiftKey e)))
-            (do (.preventDefault e)
-                (flow/dispatch :board.mindmap.state/add-sibling vk (:item-id object) :after))))
+          (when-let [[anchor focus] (sel)]
+            (flow/dispatch-sync (if (.-shiftKey e)
+                                  :editor.core.state.indent/dedent-selection
+                                  :editor.core.state.indent/indent-selection)
+                                vk (:item-id object) anchor focus)
+            (caret-after! pending-caret)))
         ;; Keys belong to the editor, not the board's shortcuts.
         (.stopPropagation e)))))
 
@@ -555,35 +529,54 @@
 
 (defn- text-view
   "The text node `text` (at `pos` in its block) in node spans, those of the
-  words `mistakes` finds in their spell spans. Original: the spelling
-  plugin's mistake elements (spell) around the nodes."
-  [eid nidx text pos mistakes]
+  words `mistakes` finds in their spell spans, and those of a code block's
+  syntax `tokens` in the color of their category. Original: the spelling
+  plugin's mistake elements (spell) around the nodes, and the syntax
+  highlighting of code blocks."
+  [eid nidx text pos mistakes tokens]
   (let [text-end (+ pos (count text))
         hits (filter #(and (< (:start %) text-end) (> (:end %) pos)) mistakes)
-        node (fn [s] [:span {:class (str "node-" eid) :data-nidx nidx} s])]
+        node (fn [s from]
+               ;; `s` starts at `from` in the block: split by the tokens in it.
+               (let [to (+ from (count s))
+                     ts (filter #(and (< (:start %) to) (> (:end %) from)) tokens)]
+                 (if (empty? ts)
+                   [:span {:class (str "node-" eid) :data-nidx nidx} s]
+                   (into [:<>]
+                         (loop [out [] at from ts ts]
+                           (if-let [{:keys [start end color]} (first ts)]
+                             (let [a (max start from) b (min end to)]
+                               (recur (cond-> out
+                                        (< at a) (conj ^{:key at} [:span {:class (str "node-" eid) :data-nidx nidx} (subs s (- at from) (- a from))])
+                                        true (conj ^{:key a} [:span {:class (str "node-" eid) :data-nidx nidx
+                                                                     :style {:color (str "var(--" color ")")}}
+                                                              (subs s (- a from) (- b from))]))
+                                      b (rest ts)))
+                             (cond-> out
+                               (< at to) (conj ^{:key at} [:span {:class (str "node-" eid) :data-nidx nidx} (subs s (- at from))]))))))))]
     (if (empty? hits)
-      (node text)
+      (node text pos)
       (into [:<>]
             (loop [out [] at pos hits hits]
               (if-let [{:keys [start end]} (first hits)]
                 (let [from (max start pos)
                       to (min end text-end)]
                   (recur (cond-> out
-                           (< at from) (conj (with-meta (node (subs text (- at pos) (- from pos))) {:key at}))
+                           (< at from) (conj (with-meta (node (subs text (- at pos) (- from pos)) at) {:key at}))
                            true (conj ^{:key from} [:span {:class (str spell-class " " squiggle-classes)
                                                           :data-spell-start from :data-spell-end to}
-                                                    (node (subs text (- from pos) (- to pos)))]))
+                                                    (node (subs text (- from pos) (- to pos)) from)]))
                          to (rest hits)))
                 (cond-> out
-                  (< at text-end) (conj (with-meta (node (subs text (- at pos))) {:key at})))))))))
+                  (< at text-end) (conj (with-meta (node (subs text (- at pos)) at) {:key at})))))))))
 
 (defn- inline-nodes
   "The views of `nodes` and where in the block's text they end, from `pos`."
-  [eid nidx nodes pos mistakes]
+  [eid nidx nodes pos mistakes tokens]
   (reduce
    (fn [[out pos] [i node]]
      (cond
-       (string? node) [(conj out (with-meta (text-view eid nidx node pos mistakes) {:key i})) (+ pos (count node))]
+       (string? node) [(conj out (with-meta (text-view eid nidx node pos mistakes tokens) {:key i})) (+ pos (count node))]
        (= :soft-return (first node))
        [(conj out ^{:key i} [:span {:data-type "soft-return"} [:br]
                              [:span {:class (str "node-" eid) :data-nidx nidx :data-noffset 1} "\u2060"]])
@@ -591,7 +584,7 @@
        (nodes/element? node)
        (let [[k attrs] (if (map? (second node)) [(first node) (second node)] [(first node) nil])
              [tag cls] (get mark-tags k [:span nil])
-             [children pos'] (inline-nodes eid nidx (if attrs (drop 2 node) (rest node)) pos mistakes)]
+             [children pos'] (inline-nodes eid nidx (if attrs (drop 2 node) (rest node)) pos mistakes tokens)]
          [(conj out ^{:key i} (into [tag (cond-> {:class cls}
                                            (= :code k) (assoc :data-type "code")
                                            (:href attrs) (assoc :href (:href attrs))
@@ -608,8 +601,8 @@
   "A block's inline content: text in node spans, marks as their elements,
   a soft return as a line break. Original: the node and element renderers
   (editor.core.views.element)."
-  [eid nidx nodes mistakes]
-  (seq (first (inline-nodes eid nidx nodes 0 mistakes))))
+  [eid nidx nodes mistakes tokens]
+  (seq (first (inline-nodes eid nidx nodes 0 mistakes tokens))))
 
 (defmulti placeholder-text
   "What an empty object's editor shows. Original: placeholder-text (POm)."
@@ -639,7 +632,7 @@
                                                           ""))}}
        "\u2060"
        [:span {:class "us-6065b53b us-e2682575 us-a0802395"} "\u202f"]]
-      (inline-view eid nidx (:content block) mistakes))))
+      (inline-view eid nidx (:content block) mistakes (:syntax-tokens block)))))
 
 (defn- checkbox
   "A checklist item's box. Original: the fancy checkbox of the checklist
@@ -725,8 +718,9 @@
   file is its name and what is known of it. Original: the image block (the
   figure of data-wc image-block) and the attachment block of a doc."
   [attrs {:keys [attachment]}]
-  (let [{:keys [thumbnail-url file-name]} attachment
-        [w h] (attachment-model/natural-size attachment)
+  (let [{:keys [file-name]} attachment
+        thumbnail-url (get-in attachment [:metadata :thumbnail-url])
+        {w :width h :height} (attachment-model/natural-size attachment)
         image? (= :image (attachment-model/kind attachment))]
     [:figure (assoc attrs :content-editable false
                     :style {:position :relative :margin (str (page-lh 0.66) " auto 0") :padding 0
@@ -748,6 +742,7 @@
         page? (= :page (object-type object))
         handle (when (and page? (= id (<sub :editor.core.state.hover/hover-block-id))) [block-handle tag])
         mistakes (get underlined id)
+        block (cond-> block (get-in underlined [::tokens id]) (assoc :syntax-tokens (get-in underlined [::tokens id])))
         level (:indent block 0)
         spacing (if page? 26 (:spacing (layout/size-metrics font-size)))
         list? (#{:ul :ol :checklist} tag)
@@ -852,6 +847,9 @@
   a box and a bar of their own."
   [object eid font-size underlined]
   (let [bs (vec (sort-by (comp str :idx val) (get-in object [:data :content])))
+        ;; The syntax tokens of the code blocks, with the mistakes of the blocks.
+        underlined (cond-> underlined
+                     (some (fn [[_ b]] (= :code-block (:tag b))) bs) (assoc ::tokens (render/code-line-tokens bs)))
         page? (= :page (object-type object))
         ;; The blocks under a collapsed toggle (deeper than it) are hidden.
         bs (if page?
@@ -938,13 +936,21 @@
 (doseq [t [:text :mindmap :icon :image :attachment :task]]
   (defmethod theme-variant t [_ _] "default"))
 
+(defn- syntax-vars
+  "The CSS variables of the syntax colors (--color-prs-comment …) for text on
+  `color` in `theme`, which the tokens of a code block's text use."
+  [theme color]
+  (into {} (for [[c css] (render/syntax-colors theme (or color :white))] [(str "--color-prs-" c) css])))
+
+(def ^:private page-syntax-vars (syntax-vars (theme.model/resolve-theme nil) :white))
+
 (def ^:private editor-board-style
   "The editor's CSS variables (the boards themes share these values)."
-  {"--color-code-line-number" "oklch(0% 0 248 / 30%)" "--color-code-border" "oklch(0% 0 248 / 10%)"
+  (merge page-syntax-vars {"--color-code-line-number" "oklch(0% 0 248 / 30%)" "--color-code-border" "oklch(0% 0 248 / 10%)"
    "--color-text" "oklch(33% 0.029558 248)" "--color-code-line-divider" "oklch(0% 0 248 / 10%)"
    "--color-code-bg" "oklch(90% 0.014 248 / 50%)" :cursor :text "--ideal-text-width" "100%"
    "--color-placeholder" "rgba(41,55,68,0.3)" "--color-code-block-bg" "oklch(90% 0.014 248 / 50%)"
-   "--white-space-placeholder" :nowrap})
+   "--white-space-placeholder" :nowrap}))
 
 (defn- text-fill
   "The color the object's text is drawn in (the :fill of the first :text in
@@ -1177,7 +1183,7 @@
                           (caret-after! (.-current pending-caret))
                           (some->> (:last-selection (flow/sub @flow/app-db :editor.link.plugin.insert-link.state/menu (:item-id object)))
                                    (place-caret! el)))))
-        font-size (:font-size (text-style object))
+        font-size (:font-size (editor/text-style object))
         ;; Mistakes found in a block's text as it is now (ones of text since
         ;; changed are stale).
         spelled (<sub :editor.spelling.state/mistakes editor-id)
@@ -1311,6 +1317,13 @@
                             (reset! typed-at nil)
                             (set-spell-version! inc))
                           (swap! flow/app-db (fn [db] (hooks/run hooks/on-selection-changed-hook db (:item-id object))))
+                          ;; The selection's measures follow it (selection rects, the
+                          ;; rects of its ends, how the focus reads).
+                          (let [m (merge {:selection-rects nil :cursor-anchor-rects nil :cursor-focus-rects nil}
+                                         (select-keys (measure-blocks (.-current content-ref))
+                                                      [:selection-rects :cursor-anchor-rects :cursor-focus-rects :measured-orientation]))]
+                            (when (not= m (select-keys (get-in @flow/app-db [:editor.core.state.dimensions/dims (:item-id object)]) (keys m)))
+                              (swap! flow/app-db dimensions/update-dims (:item-id object) m)))
                           (swap! selection-dom/current
                                  (fn [cur] (if (and (= (:anchor cur) a) (= (:focus cur) f))
                                              cur
@@ -1481,7 +1494,7 @@
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
           scale (/ 1 (<sub ::viewport/zoom vk))
-          {:keys [font-size padding align bold? line-height theme-name]} (text-style object)
+          {:keys [font-size padding align bold? line-height theme-name]} (editor/text-style object)
           lh (or line-height (layout/line-height font-size))
           eid (editor-dom-id object vk)
           theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
@@ -1505,7 +1518,7 @@
         [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class " " (when link-box unfocused-class) "  us-44a0e978")
                :data-wc "editor-board"
                :id (str "editor-" eid)
-               :style (cond-> editor-board-style
+               :style (cond-> (merge editor-board-style (syntax-vars theme (get-in object [:data :style :color])))
                         (and (not frame?) (text-fill object)) (assoc "--color-text" (text-fill object))
                         frame? (assoc "--color-text" "oklch(62% 0.03 248)" "--color-placeholder" "rgba(121,136,151,0.3)"))}
          ;; The theme's text rules. The canvas leaves the text of the object

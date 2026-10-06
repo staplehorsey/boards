@@ -32,7 +32,11 @@
    :user-offboarding true :time-machine-history-limit unlimited :non-admins true :editable-themes true
    :allow-saml true :editor-public-files true :template-limit unlimited :shared-boards-limit unlimited
    :item-limit unlimited :attachment-size-limit 64 :admin-only-default-theme-edit true :domain-lockdown true
-   :disable-public-file-access-setting true :private-teams true})
+   :disable-public-file-access-setting true :private-teams true
+   ;; Notes in boards (the cards of the notes mode, which a template falls back to
+   ;; when it has no tasks) and compound sequence diagram objects: workspace
+   ;; features of the original, enabled here.
+   :notes-in-boards true :sequence-diagram-objects true})
 
 (defn- workspace []
   {:workspace-id workspace-id :name "My boards" :editor true :private-section-id folder-id

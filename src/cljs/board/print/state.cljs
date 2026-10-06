@@ -3,8 +3,14 @@
   a hidden iframe, which is printed. Original: KRf with IRf (the iframe) and
   JRf (fonts, the markup, window.print), the SVG from the static board
   renderer $Qf (main.js:280044-280335).
-  TODO(port): image attachments' presigned urls, and the board's view
-  options (comment badges and the like) the original's renderer takes."
+  The renderer's options: `:ids` (the original's :object-ids, with their
+  children), `:pad` (:padding) and `:background?` (the page color #F0F4F7 behind
+  the objects, the original's :background? option; printing uses none).
+  Pictures: an attachment's image is drawn from its thumbnail url (the
+  original's presigned download url, a signed link to the stored file; here the
+  app's own /assets or /local/assets url). `inline-images` reads them into the
+  markup as data urls, so a printed page or a PNG drawn from the SVG (which may
+  not load anything) does not depend on loading them, and printing waits for them."
   (:require [app.snackbar.state]
             [board.group.state :as group]
             [board.selection.state]
@@ -49,7 +55,7 @@
   "The markup of the SVG of the objects of board `board-id` (or just `ids`
   and their children) as drawn now, in their order, with `pad` around them.
   Original: $Qf."
-  [db board-id & {:keys [ids pad] :or {pad padding}}]
+  [db board-id & {:keys [ids pad background?] :or {pad padding}}]
   (let [items (get-in db [:items board-id :woc :items])
         wanted (when ids
                  (loop [todo (vec ids) seen #{}]
@@ -72,7 +78,48 @@
     (server/render-to-static-markup
      (into [:svg {:xmlns "http://www.w3.org/2000/svg" :width "100%" :height "100%"
                   :viewBox (str/join " " [x y width height])}]
-           (keep object-svg) objects))))
+           (concat (when background?
+                     [[:rect {:x x :y y :width width :height height :fill "#F0F4F7"}]])
+                   (keep object-svg objects))))))
+
+(def ^:private image-href #"(?:xlink:href|href)=\"([^\"]+)\"")
+
+(defn- blob->data-url [^js blob]
+  (js/Promise. (fn [resolve reject]
+                 (let [reader (js/FileReader.)]
+                   (set! (.-onload reader) #(resolve (.-result reader)))
+                   (set! (.-onerror reader) reject)
+                   (.readAsDataURL reader blob)))))
+
+(defn- data-url-of
+  "A promise of `url`'s picture as a data url (the url itself when it can't
+  be read: the picture then shows as the browser manages)."
+  [url]
+  (-> (js/fetch url #js {:credentials "same-origin"})
+      (.then (fn [^js res] (if (.-ok res) (.blob res) (throw (js/Error. (str "HTTP " (.-status res)))))))
+      (.then blob->data-url)
+      (.catch (fn [_] url))))
+
+(defn picture-urls
+  "The addresses of the pictures `markup` draws: its hrefs that are not
+  data urls or references within it."
+  [markup]
+  (->> (re-seq image-href markup)
+       (map second)
+       (remove #(or (str/starts-with? % "data:") (str/starts-with? % "#")))
+       distinct))
+
+(defn inline-images
+  "A promise of `markup` with the pictures it draws read into it as data urls."
+  [markup]
+  (let [urls (picture-urls markup)]
+    (if (empty? urls)
+      (js/Promise.resolve markup)
+      (-> (js/Promise.all (clj->js (map data-url-of urls)))
+          (.then (fn [results]
+                   (reduce (fn [m [url data]] (str/replace m (str "\"" url "\"") (str "\"" data "\"")))
+                           markup
+                           (map vector urls (array-seq results)))))))))
 
 (defn- fresh-iframe!
   "A hidden iframe at the end of the body, replacing the last. Original: IRf."
@@ -96,8 +143,11 @@
     (set! (.-innerHTML (.-head doc))
           (str "<link rel='stylesheet' href='" fonts-css "'><style>text{white-space:pre}</style>"))
     (set! (.-innerHTML (.-body doc)) markup)
-    (-> (.-ready js/document.fonts)
-        (.then (fn [] (some-> (.-contentWindow frame) .print))))
+    ;; Printing waits for the fonts and the pictures. Original: JRf (kDe loads the fonts first).
+    (-> (js/Promise.all #js [(.-ready js/document.fonts) (inline-images markup)])
+        (.then (fn [results]
+                 (set! (.-innerHTML (.-body doc)) (aget results 1))
+                 (some-> (.-contentWindow frame) .print))))
     true))
 
 (defn- snackbar! [m] (flow/dispatch :app.snackbar.state/show-snackbar m))
@@ -143,7 +193,10 @@
                              (.catch #(snackbar! {:id id :title "Couldn't copy as image, please try again"
                                                   :icon :alert-triangle-20 :icon-color "oklch(70% 0.1776 16)"}))))
                        "image/png"))))
-    (set! (.-src img)
-          (str "data:image/svg+xml;charset=utf-8,"
-               (js/encodeURIComponent (str/replace markup "<svg " (str "<svg width=\"" w "\" height=\"" h "\" ")))))
+    ;; An SVG drawn as a picture loads nothing of its own: its pictures go in as data urls.
+    (-> (inline-images markup)
+        (.then (fn [inlined]
+                 (set! (.-src img)
+                       (str "data:image/svg+xml;charset=utf-8,"
+                            (js/encodeURIComponent (str/replace inlined "<svg " (str "<svg width=\"" w "\" height=\"" h "\" "))))))))
     nil))

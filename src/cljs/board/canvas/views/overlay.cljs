@@ -106,7 +106,8 @@
       (events/on-click vk object e (board-pos vk e)))))
 
 ;; The toolbar modes that add something at a double click on empty canvas (a
-;; card in the cards mode). Returns true when it did. Original: seh.
+;; card in the cards mode, a note in the notes mode). Returns true when it did.
+;; Original: seh.
 (defmulti canvas-double-click
   (fn [vk _e] (flow/sub @flow/app-db :board.toolbar.mode.state/toolbar-mode-for vk)))
 (defmethod canvas-double-click :default [_ _] nil)
@@ -114,8 +115,7 @@
 (defn- on-double-click
   "A double click on an object (groups aside) goes to it; otherwise the
   canvas's double click leaves the entered group. Not with a freehand tool,
-  in pan mode or read-only. Original: teh, with seh's default.
-  TODO(port): the notes mode's canvas double click (adding a note)."
+  in pan mode or read-only. Original: teh, with seh's default."
   [vk ^js e]
   (let [db @flow/app-db]
     (when (and (not (flow/sub db :board.tool.state/active-freehand-tool?))
@@ -146,15 +146,15 @@
 (defn- layers
   "Original: aeh.
   The movement overlays (WOf) are sprites, see board.canvas.facets.movement.
-  TODO(port): connector overlays (ech: other people's moving, selected and
-  edited objects, which need presence from a server), videos (Ydh), image
-  cropping (Hbh), the debug overlay (Iah), deleted attachments (p$g) and the
-  eraser (Vah)."
+  Other people's moving, selected and edited objects (ech) are drawn with their
+  cursors by board.multiplayer.views/cursors (board.viewport.views).
+  TODO(port): videos (Ydh), image cropping (Hbh), the debug overlay (Iah) and
+  deleted attachments (p$g)."
   [vk]
   (let [history? (<sub :board.history.state/history-mode? (:pane-id vk))]
     [:<>
      ^{:key "placeholder"} [placeholder-views/placeholder-chrome vk]
-     ;; Stands in for the connector layers (ech).
+     ;; The connector layers (ech) are board.multiplayer.views/cursors.
      ^{:key "connectors"} [:g]
      ^{:key "hover"} [hover-views/hover-layer vk]
      (when-not history?
@@ -201,8 +201,10 @@
 
 (defn overlay
   "Original: Ieh.
-  TODO(port): drag and drop, paste, double click (teh),
-  clicks on objects (heh/geh), hidden in restricted history."
+  The press, click and double click on objects (feh, heh, oeh, teh) are here, and
+  the layers show for a restricted change as for any other (it only blurs).
+  TODO(port): drag and drop and paste on the canvas (weh, xeh, yeh, zeh, Aeh,
+  Beh, Ceh: files and the clipboard)."
   [vk active?]
   (let [controller (pointer/use-controller vk active?)
         el (react/use-ref nil)]

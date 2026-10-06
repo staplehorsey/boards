@@ -18,6 +18,7 @@
             [items.realtime.state :as realtime]
             [items.state]
             [geom.rect :as rect]
+            [red.react :as react]
             [reagent.core :as r]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -167,6 +168,45 @@
       nil)
     (finally (flow/dispatch ::mp/notify-pointer-pos file-id (:viewport-id vk) nil))))
 
+(defn- follow-controller
+  "While following someone, moves this view where theirs is, and stops
+  following when the person leaves or this view is moved by hand (it no longer
+  is where the last followed view put it). Renders nothing. Original: the
+  follow state Ckc/Ikc and the viewport messages of the followed connection."
+  [{:keys [file-id] :as vk}]
+  (let [connection (<sub ::mp/following file-id)
+        user (when connection (<sub ::mp/file-user file-id connection))
+        view (:view user)
+        zoom (<sub ::viewport/zoom vk)
+        offset (<sub ::viewport/stage-offset vk)
+        applied (react/use-ref nil)]
+    ;; The followed view changed: go there.
+    (react/use-effect
+     (fn []
+       (when (and connection view)
+         (flow/dispatch-sync ::viewport/zoom-to-rect vk view :no-pad? true :following? true)
+         (set! (.-current applied) {:zoom (flow/sub @flow/app-db ::viewport/zoom vk)
+                                    :offset (flow/sub @flow/app-db ::viewport/stage-offset vk)}))
+       js/undefined)
+     #js [connection (pr-str view)])
+    ;; The followed person left.
+    (react/use-effect
+     (fn []
+       (when (and connection (nil? user)) (flow/dispatch ::mp/unfollow file-id))
+       js/undefined)
+     #js [connection (some? user)])
+    ;; This view was moved by hand.
+    (react/use-effect
+     (fn []
+       (let [{z :zoom o :offset} (.-current applied)]
+         (when (and connection z (or (not= z zoom) (not= o offset)))
+           (set! (.-current applied) nil)
+           (flow/dispatch ::mp/unfollow file-id)))
+       js/undefined)
+     #js [zoom (pr-str offset)])
+    (when-not connection (set! (.-current applied) nil))
+    nil))
+
 (defn- presence-sender
   "Sends the local presence to the server whenever it, or the selection,
   changes. A component of its own, so that its changes do not make the
@@ -174,11 +214,13 @@
   [{:keys [file-id] :as vk}]
   (let [selection (<sub :board.selection.state/selected-object-ids vk)
         user (<sub :account.state.user/user)
-        local (<sub ::mp/local-presence file-id)]
+        local (<sub ::mp/local-presence file-id)
+        view (some-> (<sub ::viewport/visible-canvas-rect vk) (select-keys [:x :y :width :height]))]
     (when (api/server-mode?)
       (realtime/send-presence! file-id (cond-> {:pos (:pos local)
                                                :selection (mapv str selection)
-                                               :name (or (not-empty (:name user)) (:email user))}
+                                               :name (or (not-empty (:name user)) (:email user))
+                                               :view (some->> view (into {} (map (fn [[k v]] [k (js/Math.round v)]))))}
                                         (:input-object local) (assoc :input-object (str (:input-object local)))
                                         (:moving local) (assoc :moving (:moving local))
                                         (:selection-rect local) (assoc :selection-rect (:selection-rect local)))))
@@ -189,4 +231,4 @@
   object, moves and selection rect on the board. Renders nothing.
   Original: Jbh/Ibh (notify-pointer-pos)."
   [vk]
-  [:<> [pointer-notifier vk] [presence-sender vk]])
+  [:<> [pointer-notifier vk] [presence-sender vk] [:f> follow-controller vk]])

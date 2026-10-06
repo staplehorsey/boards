@@ -2,7 +2,8 @@
   "Where the context bar sits: the selection's rect (plus rects it must not
   cover) and the bar's measured width, turned into a screen position above
   (or, without room, below) the selection. Original: main.js:461297-461355."
-  (:require [board.connector.model.dangling :as dangling]
+  (:require [board.compound.selection]
+            [board.connector.model.dangling :as dangling]
             [board.object.state.moving]
             [board.object.state.transient]
             [board.quickadd.state]
@@ -80,10 +81,12 @@
 (defmethod contextbar-collision-rects :default [_] nil)
 
 (flow/reg-sub ::get-contextbar-alignment-rect
-              (fn [{:keys [zoom mode only-selected? writable? zoomed-in? moving? attached]} object _vk]
+              (fn [{:keys [zoom mode only-selected? writable? zoomed-in? moving? attached selected-sub-object]} object _vk]
                 (contextbar-alignment-rect
                  object {:zoom zoom :quickadd-visible? (quickadd-visible? object mode)
                          :only-selected? only-selected?
+                         ;; The selected participant or event of a sequence diagram.
+                         :selected-sub-object selected-sub-object
                          ;; Whether the loose end's button shows. Original: qMg.
                          :dangling-button? (boolean (and writable? zoomed-in? only-selected? (not moving?)
                                                          (= :flowchart mode) attached
@@ -91,6 +94,7 @@
               (fn [object vk] {:zoom [:board.viewport.state/zoom vk]
                                :mode [:board.toolbar.mode.state/toolbar-mode-for vk]
                                :only-selected? [:board.selection.state/selected-only-object-id? vk (:item-id object)]
+                               :selected-sub-object [:board.compound.selection/selected-sub-object (:item-id object)]
                                :writable? [:board.state.access/readwrite? vk]
                                :zoomed-in? [:board.quickadd.state/over-zoom-threshold? vk]
                                :moving? [:board.object.state.moving/moving-objects?]

@@ -1,13 +1,21 @@
 (ns editor.slash.state
   "The block menu a doc offers when \"/\" is typed in an empty block: the
   block types to turn it into, narrowed by what is typed after the slash.
-  Original: the insert-block (slash menu) plugin of the page editor.
-  TODO(port): tables, embeds, boards and the other items below Toggle list
-  in the original's menu."
+  Original: the insert-block (slash menu) plugin of the page editor. Its
+  items are in groups: the block types, the lists, the blocks to put in
+  (code, callout, quote, toggle list), files (image, video, file), dividers
+  and links. Choosing a file item opens the file picker and the files come
+  into the doc as its image and attachment blocks; the link item opens the
+  link menu.
+  TODO(port): the items Table, Board, Doc, Folder (nested items shown as
+  cards), Embed, Template, Workspace link and Emoji: they need the doc's
+  table, card and embed blocks and the mention and emoji search menus
+  (editor.ref.plugins.search-menu), which the editor doesn't have."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.views.input :as input]
             [editor.plugin.behavior :as behavior]
+            [editor.link.plugin.insert-link.state]
             [editor.plugin.hooks :as hooks]
             [items.state :as items]
             [uni.flow :as flow]))
@@ -30,6 +38,34 @@
    [:section-divider "Section divider" :divider-dashed-20 ["***"]]
    [:line-divider "Line divider" :divider-solid-20 ["---"]]])
 
+(def actions
+  "The menu's items that are not blocks: [id title icon shortcut]. Image, Video
+  and File pick files; External link opens the link menu."
+  [[:image "Image" :image-outline-20 nil]
+   [:video "Video" :obj-video-20 nil]
+   [:file "File" :paperclip-20 nil]
+   [:external-link "External link" :link-20 ["Ctrl" "Shift" "U"]]])
+
+(def groups
+  "The items of the menu by group, in the order of the menu (a rule between
+  groups)."
+  [[:p :h1 :h2 :h3]
+   [:ul :ol :checklist]
+   [:code-block :callout :quote :togglelist]
+   [:image :video :file]
+   [:section-divider :line-divider]
+   [:external-link]])
+
+(def menu-items
+  "[id title icon shortcut group] of every item of the menu, in order."
+  (let [by-id (into {} (map (juxt first identity)) (concat kinds actions))]
+    (vec (mapcat (fn [i ids] (map #(conj (by-id %) i) ids)) (range) groups))))
+
+(def menu
+  "What the menu is made of: the :block-kinds that turn the block into a block
+  type (they are also the block types of the board's bar menus)."
+  {:block-kinds [:p :h1 :h2 :h3 :ul :ol :checklist :code-block]})
+
 (defn- page? [db editor-id]
   (= :page (get-in (items/get-item db editor-id) [:data :file-type])))
 
@@ -40,7 +76,7 @@
   "The kinds whose title has `query`."
   [query]
   (let [q (str/lower-case (or query ""))]
-    (filterv (fn [[_ title]] (str/includes? (str/lower-case title) q)) kinds)))
+    (filterv (fn [[_ title]] (str/includes? (str/lower-case title) q)) menu-items)))
 
 (flow/reg-sub ::open (fn [db] (::open db)))
 
@@ -81,13 +117,42 @@
 
 (flow/reg-event ::move move)
 
+(def ^:private file-accepts
+  "What the file picker of each file item offers."
+  {:image "image/*" :video "video/*" :file ""})
+
+(defn pick-files!
+  "Opens the file picker; the files picked come into the doc `editor-id` at
+  `block-id` (an empty paragraph)."
+  [vk editor-id block-id kind]
+  (let [^js input (js/document.createElement "input")]
+    (set! (.-type input) "file")
+    (set! (.-multiple input) true)
+    (when (seq (file-accepts kind)) (set! (.-accept input) (file-accepts kind)))
+    (.addEventListener input "change"
+                       (fn [_]
+                         (when (pos? (.. input -files -length))
+                           (flow/dispatch (keyword "editor.core.state.clipboard" "paste-attachments") vk editor-id
+                                          [block-id 0] [block-id 0] (vec (array-seq (.-files input)))))))
+    (.click input)))
+
 (defn choose
   "Turns the menu's block into the kind `kind-id` (the selected one when
-  nil), its slash text gone."
+  nil), its slash text gone; a file item opens the file picker, the link item
+  the link menu."
   [db vk kind-id]
   (if-let [{:keys [editor-id block-id selected] :as open} (::open db)]
     (let [kind (or kind-id (first (nth (matches (query-of db open)) selected nil)))
           o (input/object db vk editor-id)]
+      (cond
+        (and kind o (#{:image :video :file :external-link} kind))
+        (let [o (assoc-in o [:data :content block-id :content] [])
+              db (input/before-edit db o nil [[block-id 1] [block-id 1]])]
+          (when (not= :external-link kind) (js/setTimeout #(pick-files! vk editor-id block-id kind) 0))
+          (cond-> (-> (input/save-object db vk o) (dissoc ::open) (assoc ::input/caret [block-id 0]))
+            (= :external-link kind) (as-> db (flow/call-event db :editor.link.plugin.insert-link.state/open editor-id [block-id 0] [block-id 0]))))
+
+        :else
       (if (and kind o)
         (let [db (input/before-edit db o nil [[block-id 1] [block-id 1]])
               block (get-in o [:data :content block-id])
@@ -115,7 +180,7 @@
           (-> (input/save-object db vk o)
               (dissoc ::open)
               (assoc ::input/caret [(if divider? new-id block-id) 0])))
-        (dissoc db ::open)))
+        (dissoc db ::open))))
     db))
 
 (flow/reg-event ::choose choose)

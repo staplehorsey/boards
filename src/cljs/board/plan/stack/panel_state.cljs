@@ -33,8 +33,11 @@
               (fn [{:keys [children tasks]} _board-id stack-id _container-id]
                 (->> (vals children)
                      (filter #(and (not (:deleted %)) (= stack-id (get-in % [:data :parent-object-id]))
-                                   (= :task (get-in % [:data :object-type]))))
-                     (sort-by #(or (first (get-in (get tasks (get-in % [:data :task-ref :item-id])) [:data :order])) 0))
+                                   (#{:task :note} (get-in % [:data :object-type]))))
+                     ;; Cards by their task items' order, notes (which have no task item) by their own.
+                     (sort-by #(if (= :note (get-in % [:data :object-type]))
+                                 (or (get-in % [:data :stack-order]) 0)
+                                 (or (first (get-in (get tasks (get-in % [:data :task-ref :item-id])) [:data :order])) 0)))
                      vec))
               (fn [board-id _ container-id]
                 {:children [:items.state/parent-children board-id]

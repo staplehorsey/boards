@@ -1,5 +1,6 @@
 (ns red.platform
-  "Facts about the host, fixed at startup.")
+  "Facts about the host, fixed at startup. (Loadable under node too, which the
+  unit tests run in.)")
 
 (def desktop-app?
   "Running inside the desktop (Electron) shell."

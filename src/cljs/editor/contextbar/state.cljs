@@ -5,6 +5,10 @@
 
 (flow/reg-sub ::current-menu (fn [db] (::current-menu db)))
 
+(flow/reg-sub ::contextbar?
+              ;; Whether an editor is showing a context bar of its own. Original: nMh.
+              (fn [db] (boolean (seq (::usages db)))))
+
 (defn add-usage
   "A bar is shown for editor `editor-id`. Original: add-usage."
   [db editor-id]

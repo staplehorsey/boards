@@ -180,13 +180,20 @@
            [:circle {:cx (:x pos) :cy (:y pos) :r (* zoom 1.5) :pointer-events :none
                      :class (if @hover? (css :fill (v :handle-bg)) (css :fill (v :handle-border)))}])]))))
 
+(defmulti hidden-handles
+  "The sides of a selected object whose resize handles are left out (:top,
+  :bottom, :left, :right). Original: hidden-handles (Ebn)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod hidden-handles :default [_] #{})
+;; A sequence diagram grows down, not up.
+(defmethod hidden-handles :sequence-diagram [_] #{:top})
+
 (defn handles
   "Edge strips and corner handles around `sel-rect`. Original: eOf.
   The size label (XNf) shows while the pointer is over the handles or a
   resize is under way.
   A double click on them sizes a single text, sticky or node to its content
-  again.
-  TODO(port): hidden handles."
+  again; a side in the object's `hidden-handles` has no edge or middle handle."
   [opts]
   (r/with-let [hover? (r/atom false)]
   (let [{:keys [viewport-key sel-rect width? height? no-edges? lock-aspect? offset-handles? objects]} opts
@@ -200,6 +207,7 @@
         mid-v? (and height? (or no-edges? (not both?)) (not lock-aspect?) (> height (* 2 hr)))
         mid-h? (and width? (or no-edges? (not both?)) (not lock-aspect?) (or (> width (* 2 hr)) offset-handles?))
         single (when (= 1 (count objects)) (first objects))
+        hidden (if single (hidden-handles single) #{})
         ;; Original: da.
         on-double-click (when (and single (board.resize.state/can-autosize? single)
                                    (not (get-in single [:data :autosize])))
@@ -214,12 +222,15 @@
                                 :pos (point-at sel-rect horiz vert) :viewport-key viewport-key
                                 :on-double-click on-double-click})]
     [:g {:on-mouse-enter #(reset! hover? true) :on-mouse-leave #(reset! hover? false)}
-     (when edges-v? [:<> [edge-handle (props :center :top)] [edge-handle (props :center :bottom)]])
-     (when edges-h? [:<> [edge-handle (props :left :center)] [edge-handle (props :right :center)]])
+     (when edges-v? [:<> (when-not (hidden :top) [edge-handle (props :center :top)])
+                     (when-not (hidden :bottom) [edge-handle (props :center :bottom)])])
+     (when edges-h? [:<> (when-not (hidden :left) [edge-handle (props :left :center)])
+                     (when-not (hidden :right) [edge-handle (props :right :center)])])
      (when corners?
        [:<> [corner-handle (props :left :top)] [corner-handle (props :right :top)]
         [corner-handle (props :right :bottom)] [corner-handle (props :left :bottom)]])
-     (when mid-v? [:<> [corner-handle (props :center :top)] [corner-handle (props :center :bottom)]])
+     (when mid-v? [:<> (when-not (hidden :top) [corner-handle (props :center :top)])
+                   (when-not (hidden :bottom) [corner-handle (props :center :bottom)])])
      (when mid-h?
        [:<> [corner-handle (cond-> (props :left :center) offset-handles? (update-in [:pos :x] - hr))]
         [corner-handle (cond-> (props :right :center) offset-handles? (update-in [:pos :x] + hr))]])
@@ -543,7 +554,8 @@
 (defmethod quickadd* :mindmap [object vk] [mindmap-quickadd object vk])
 
 (defmethod quickadd* :simple-note [object vk]
-  ;; TODO(port): only when the notes feature allows (s3d).
-  [sticky-quickadd object vk])
+  ;; Not while a voting session runs. Original: s3d.
+  (when (<sub :board.simple-note.state/show-quickadd? (:file-id vk))
+    [sticky-quickadd object vk]))
 
 (defn supports-text? [object] (draw/supports-rtf? object))

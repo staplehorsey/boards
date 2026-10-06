@@ -70,32 +70,3 @@
   (request-for db item-id))
 
 (flow/reg-event ::load-reply-recipients load-reply-recipients)
-
-(defn notified
-  "The ids of the people a comment tells, from the recipients (the server's
-  answer), besides the user and the people the comment mentions."
-  [recipients user-id mentioned-ids]
-  (->> (concat (:notified-ids recipients) mentioned-ids)
-       (remove #(= % user-id))
-       distinct
-       vec))
-
-(defn names
-  "The names of `ids` among the recipients' members."
-  [recipients ids]
-  (let [by-id (into {} (map (juxt :user-id :name)) (:members recipients))]
-    (keep by-id ids)))
-
-(defn notified-text
-  "What the composer says of who is told: \"No one\", their names (when `n`
-  of them are known and up to three) or a count, then \"will be notified\".
-  Original: XSh."
-  [names n]
-  (str (cond (zero? n) "No one"
-             (and (<= n 3) (= n (count names)))
-             (case n
-               1 (first names)
-               2 (str (first names) " and " (second names))
-               (str (first names) ", " (second names) " and " (nth names 2)))
-             :else (str n (if (= 1 n) " person" " people")))
-       " will be notified"))

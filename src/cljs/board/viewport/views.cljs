@@ -9,7 +9,10 @@
             [board.canvas.views.touch :as touch]
             [board.canvas.pointer.views :as pointer]
             [board.comment.box :as comment-box]
+            [board.image.crop.state]
             [board.image.crop.views :as crop-views]
+            [board.plan.note.views :as note-views]
+            [board.timer.views :as timer-views]
             [board.voting.session :as voting-session]
             [board.voting.views :as voting-views]
             [board.comment.views :as comment-views]
@@ -197,6 +200,11 @@
      ^{:key "ac"} [group-views/exit-group-button vk]
      ^{:key "ab"} [actionbar/actionbar vk]
      ^{:key "cm"} [comment-box/popover vk]
+     ;; The timer is hidden in history mode and while cropping an image (C6h).
+     (when-not (or (<sub :board.history.state/history-mode? (:pane-id vk))
+                   (<sub :board.image.crop.state/editing-image?))
+       ^{:key "tm"} [timer-views/timer vk])
+     ^{:key "note"} [note-views/modal vk]
      ^{:key "vt"} [voting-views/start-panel vk]
      ^{:key "vb"} [voting-session/session-bar vk]
      ^{:key "crop"} [crop-views/bar vk]
@@ -214,8 +222,8 @@
      ;; session bar (vt, vb), yff the zoom mode overlay (zm). j6h shows the tour of an
      ;; announcement, and the original registers none (onboarding.tour.views/tour-view** has
      ;; only its nil default).
-     ;; TODO(port): gch (the Following badge, which needs following another viewer) and vRh
-     ;; (the timer tool, not ported).
+     ;; vRh (the timer) is ^{:key "tm"} above.
+     ;; TODO(port): gch (the Following badge, which needs following another viewer).
      (when (<sub :board.present.api/presenting? vk)
        ^{:key "present"} [present-views/presenting vk])
      ^{:key "lm"} [limit-views/limit-callout file-id]]))

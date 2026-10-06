@@ -46,7 +46,7 @@ pub struct ItemWrite {
 
 /// Item types a client may write into a workspace.
 const WRITABLE_TYPES: &[&str] = &[
-    "folder", "file", "object", "section", "trash", "task-container", "task", "multipage", "user-item", "comment", "template",
+    "folder", "file", "object", "section", "trash", "task-container", "task", "multipage", "user-item", "comment", "template", "timer", "theme",
 ];
 
 /// Whether `role` may make `writes` in `workspace`: members and up write
@@ -80,6 +80,21 @@ pub async fn check_writer(db: &PgPool, role: crate::workspaces::Role, user: Uuid
 /// Writes `items` into `workspace` as `user`, each at the next stag, and
 /// publishes them. Returns the stored items.
 pub async fn write(
+    db: &PgPool,
+    hub: &Hub,
+    workspace: Uuid,
+    user: Uuid,
+    items: Vec<ItemWrite>,
+    origin: Option<Uuid>,
+) -> ApiResult<Vec<Item>> {
+    // Nobody writes what's in a private team they aren't in (the app, the socket, MCP and the agent alike).
+    crate::teams::check_writes(db, workspace, user, &items).await?;
+    write_unchecked(db, hub, workspace, user, items, origin).await
+}
+
+/// `write` without the private-team check: for the server's own changes to a
+/// team's section (a team admin who isn't a member still renames or deletes the team).
+pub async fn write_unchecked(
     db: &PgPool,
     hub: &Hub,
     workspace: Uuid,

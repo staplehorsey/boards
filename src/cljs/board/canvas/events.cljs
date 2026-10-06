@@ -164,8 +164,8 @@
   "Whether a press on `object` at `pos` with the Pan tool goes to the object
   rather than panning: on a link or a reference, and on connectors.
   Original: board.canvas.events/clickable-in-pan-mode? ($9g).
-  A stack's buttons (YAh) are in board.plan.stack.canvas. TODO(port): a link's
-  open button (zAh), a note's link (notes are unreachable locally) and a task's
+  A stack's buttons (YAh) are in board.plan.stack.canvas, a note's in
+  board.plan.note.canvas. TODO(port): a link's open button (zAh) and a task's
   checkbox (the local cards have none)."
   (fn [_vk object _pos] (object-type object)))
 (defmethod clickable-in-pan-mode? :default [_ object pos]
@@ -308,8 +308,8 @@
 ;; Original: the :connector eeh. With cmd/ctrl held or in pan mode, a press
 ;; follows the connector.
 ;; A press on the label of a selected connector starts editing it (tnh, wLg; the
-;; same events as the original's). TODO(port): the shift-press of wLg that adds
-;; the connector to the selection.
+;; same events as the original's), and a shift-press there adds the connector to
+;; the selection (wLg, board.selection.views/label-drag!).
 (defmethod on-mouse-down :connector [vk object e pos]
   (if (flow/sub @flow/app-db ::navigate/navigate-on-click? vk)
     (flow/dispatch ::navigate/handle-nav-click vk object)
