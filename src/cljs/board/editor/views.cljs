@@ -794,8 +794,9 @@
   file is its name and what is known of it. Original: the image block (the
   figure of data-wc image-block) and the attachment block of a doc."
   [attrs {:keys [attachment]}]
-  (let [{:keys [thumbnail-url file-name]} attachment
-        [w h] (attachment-model/natural-size attachment)
+  (let [{:keys [file-name]} attachment
+        thumbnail-url (get-in attachment [:metadata :thumbnail-url])
+        {w :width h :height} (attachment-model/natural-size attachment)
         image? (= :image (attachment-model/kind attachment))]
     [:figure (assoc attrs :content-editable false
                     :style {:position :relative :margin (str (page-lh 0.66) " auto 0") :padding 0
