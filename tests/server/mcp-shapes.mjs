@@ -53,7 +53,7 @@ await run('mcp shapes', async browser => {
       assert.equal(mcp[i].data[':object-type'], o.data[':object-type'], `${label} #${i}: the kind of object`);
       for (const p of shapeDiff(o.data, mcp[i].data)) problems.push(`${o.data[':object-type']}: ${p}`);
     });
-    assert.deepEqual(problems, [], `${label}: MCP's data differs from the app's`);
+    assert.ok(!problems.length, `${label}: MCP's data differs from the app's:\n  ${problems.join('\n  ')}`);
   };
 
   await step('sticky, shape, text, section, mind map with a branch and a connector', async () => {
@@ -219,7 +219,7 @@ await run('mcp shapes', async browser => {
     problems.push(...shapeDiff(await get(folder.id), await get(mFolder)).map(p => `folder: ${p}`));
     problems.push(...shapeDiff(await get(tabbed.id), await get(mTabbed)).map(p => `tabbed folder: ${p}`));
     problems.push(...shapeDiff(await get(kids[0].id), await get(mKids[0].id)).map(p => `its page: ${p}`));
-    assert.deepEqual(problems, [], 'MCP\'s items differ from the app\'s');
+    assert.ok(!problems.length, `MCP's items differ from the app's:\n  ${problems.join('\n  ')}`);
   });
 
   // The wireframe components: [name in the picker (or the key), spec for MCP].

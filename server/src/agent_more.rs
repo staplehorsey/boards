@@ -291,7 +291,9 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
                 }
             }
             if kind == "task" {
+                // A card's text is its task item's title; it has no blocks.
                 let title = agent::text_of(&d[":content"]);
+                d.as_object_mut().map(|m| m.remove(":content"));
                 update_task_title(st, &mut d, &title, &mut writes).await?;
             }
         }
@@ -437,7 +439,7 @@ pub fn summarize(item: &Item, details: bool) -> Value {
         other => other.to_string(),
     };
     let r = &d[":rect"];
-    let mut o = json!({ "id": item.item_id, "type": kind, "text": if d[":object-type"].as_str() == Some(":frame") { d[":text"].as_str().unwrap_or("").to_string() } else { agent::text_of(&d[":content"]) },
+    let mut o = json!({ "id": item.item_id, "type": kind, "text": if d[":object-type"].as_str() == Some(":frame") { d[":text"].as_str().unwrap_or("").to_string() } else if d[":object-type"].as_str() == Some(":task") { d[":task-ref"][":title"].as_str().unwrap_or("").to_string() } else { agent::text_of(&d[":content"]) },
                         "x": r[":x"], "y": r[":y"], "width": r[":width"], "height": r[":height"] });
     if let Some(c) = d[":style"][":color"].as_str() {
         o["color"] = json!(c.trim_start_matches(':'));

@@ -392,7 +392,7 @@ fn make_card(o: &Value, ctx: &mut Ctx, stack: Option<(Uuid, &Value)>, index: usi
     d[":size"] = json!(kw(&size));
     d[":style"] = json!({ ":color": color });
     d[":group-type"] = Value::Null;
-    d[":content"] = content_of(&json!(title), OBJECT_TAGS)?;
+    // The card's text is its task item's title (:task-ref), not blocks of its own.
     let id = Uuid::new_v4();
     if let Some((stack_id, s)) = stack {
         d[":group-type"] = json!(":stack");
@@ -1163,7 +1163,7 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
         match t.as_str() {
             ":simple-note" if has_text => first_edit(&mut m.data, Some(ctx.user)),
             ":shape" | ":text" if has_text => first_edit(&mut m.data, None),
-            ":mindmap" | ":stack" | ":task" => first_edit(&mut m.data, None),
+            ":mindmap" | ":stack" => first_edit(&mut m.data, None),
             _ => {}
         }
     }
