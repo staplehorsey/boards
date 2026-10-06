@@ -6,6 +6,8 @@
   emoji reactions, quoting and copying links, and flipping the box at the
   screen edge."
   (:require [account.avatar.state]
+            [board.editor.views :as editor-views]
+            [editor.core.views.input :as input]
             [account.state.user]
             [board.comment.state :as state]
             [board.viewport.state :as viewport]
@@ -72,28 +74,28 @@
   "A box for a comment: a text area with Comment and Cancel. Original: the
   comment editor (data-wc comment-editor)."
   [{:keys [user-id placeholder initial-text on-send on-cancel]}]
-  (r/with-let [text (r/atom (or initial-text ""))]
+  (r/with-let [draft-id (random-uuid)
+               _ (swap! flow/app-db (fn [db] (assoc-in (input/make-draft db draft-id initial-text) [:editor.core.views.input/drafts draft-id :data :placeholder] placeholder)))]
+    (let [draft (<sub :editor.core.views.input/draft draft-id)
+          text (input/draft-text @flow/app-db draft-id)]
     [:div {:class "us-095ad1d2 us-4a125309"}
      [avatar user-id]
      [:div {:class "us-687a0a88 us-8a5ccbd4"}
       [:div {:class "us-4bff2973 us-095ad1d2 us-4c8942f4" :data-wc "comment-editor"}
        [:div {:class "us-44a0e978" :style {:cursor "text" "--ideal-text-width" "100%"}}
         [:div {:class "us-4bff2973 us-44a0e978"}
-         [:div {:class "us-44a0e978 us-18555913 us-65cc9983 us-6af6dbd8 us-f91108c3 us-1d98c6ac us-e53ffa56 us-bf33847e us-70ba5c6d us-193fa91d us-d9b55880"}
-          [:textarea {:rows 2 :placeholder placeholder :default-value @text
-                      :ref (fn [^js el] (when el (js/setTimeout #(.focus el))))
-                      :on-change #(reset! text (.. % -target -value))
-                      :on-key-down (fn [^js e]
-                                     (.stopPropagation e)
-                                     (when (= "Escape" (.-key e)) (on-cancel)))
-                      :style (merge text-style {:display "block" :width "100%" :box-sizing "border-box" :padding "7px 10px"
-                                                :background "transparent" :border 0 :outline 0 :resize "none"})}]]]]
+         [:div {:class "us-44a0e978 us-18555913 us-65cc9983 us-6af6dbd8 us-f91108c3 us-1d98c6ac us-e53ffa56 us-bf33847e us-70ba5c6d us-193fa91d us-d9b55880"
+                :on-key-down (fn [^js e]
+                               (.stopPropagation e)
+                               (when (= "Escape" (.-key e)) (on-cancel)))}
+          (when draft [editor-views/comment-editor-view {:file-id nil} draft])]]]
        [:div {:class "us-095ad1d2 us-c90fa100"}
         [:button {:class "us-14519753 us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558"
-                  :type "button" :data-wc "comment-save-button" :disabled (str/blank? @text)
-                  :on-click #(on-send @text)} "Comment"]
+                  :type "button" :data-wc "comment-save-button" :disabled (str/blank? text)
+                  :on-click #(on-send (input/draft-text @flow/app-db draft-id))} "Comment"]
         [:button {:class "us-c12b5c7e us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558"
-                  :type "button" :on-click on-cancel} "Cancel"]]]]]))
+                  :type "button" :on-click on-cancel} "Cancel"]]]]])
+    (finally (swap! flow/app-db input/drop-draft draft-id))))
 
 (defn comment-row
   "One comment of a thread. Original: the comment container (data-crid)."
