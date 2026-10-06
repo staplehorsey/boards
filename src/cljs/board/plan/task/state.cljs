@@ -235,11 +235,15 @@
 (def ^:private card-gap "How far a card added beside another sits from it. Original: Qxf." 24)
 
 (flow/reg-event ::add-card-beside
-                ;; A card to the right of card `id`, in its color. Original: Rxf.
-                (fn [db vk id]
+                ;; A card to the right of card `id` (or below it with `:bottom`), in its
+                ;; color. Original: Rxf.
+                (fn [db vk id & [direction]]
                   (when-let [card (get-in db (items/item-path (:file-id vk) id))]
-                    (let [{:keys [x y width]} (get-in card [:data :rect])]
-                      (add-card-on-board db vk {:x (+ x width card-gap) :y y} (get-in card [:data :style :color]))))))
+                    (let [{:keys [x y width height]} (get-in card [:data :rect])
+                          pos (if (= :bottom direction)
+                                {:x x :y (+ y height card-gap)}
+                                {:x (+ x width card-gap) :y y})]
+                      (add-card-on-board db vk pos (get-in card [:data :style :color]))))))
 
 (defmethod overlay/canvas-double-click :tasks [vk ^js e]
   (when-not (group-object/active-group-id @flow/app-db vk)
