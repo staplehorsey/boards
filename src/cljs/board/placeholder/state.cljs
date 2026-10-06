@@ -4,6 +4,7 @@
   {:placeholder-object o :placeholder-visible? b :placeholder-dragging? b}.
   Original: board.placeholder.state (main.js:214842-214900, 446574-446650)."
   (:require [account.state.user]
+            [board.connector.model :as connector]
             [app.transit :as transit]
             [board.group.object.state :as group-object]
             [board.group.state :as group]
@@ -58,7 +59,9 @@
   {:theme (flow/sub db :theme.state/theme board-id)
    :user-id (flow/sub db :account.state.user/user-id)
    ;; Connectors re-route against the objects they join.
-   :lookup #(get-in db [:items board-id :woc :items %])})
+   :lookup #(get-in db [:items board-id :woc :items %])
+   ;; and cut their lines around the labels of the others at their objects.
+   :siblings (connector/items-siblings (get-in db [:items board-id :woc :items]))})
 
 (defn- positioned? [object]
   (let [{:keys [x y]} (get-in object [:data :rect])]

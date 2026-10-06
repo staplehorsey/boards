@@ -4,6 +4,7 @@
   and the board keyboard predicates. Original: the xV methods at main.js:490986
   and 491476, uVg (esc), the kb-pred registry (r8d)."
   (:require [app.keyboard.state :as keyboard]
+            [app.keyboard.views.help]
             [clojure.string :as str]
             [board.wireframe.icon.state]
             [board.connector.state]
@@ -21,6 +22,7 @@
             [board.grid.state]
             [board.image.state]
             [board.input.state]
+            [board.print.state]
             [board.object.state.lock]
             [board.object.model :as object-model]
             [board.object.state.add :as object-add]
@@ -98,8 +100,7 @@
     (flow/dispatch :board.toolbar.mode.state/switch-mode mode {:shortcut "shift-c"})
     true))
 
-;; TODO(port): shortcuts whose handlers aren't ported yet: shift-/ (shortcut
-;; help), defmod-alt-m (comment),
+;; TODO(port): shortcuts whose handlers aren't ported yet: defmod-alt-m (comment),
 ;; defmod-p (print), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
 ;; shortcuts' defmod-shift-c (copy as image, BGg) and the iPad
@@ -329,13 +330,19 @@
 (defmethod keyboard/mode-shortcuts :kb-mode/board [_ _context]
   {:shortcuts
    (into
-   [{:shortcut "w" :title "Wireframe mode" :when :kb-pred/readwrite
+   [{:shortcut "shift-/" :title "Show keyboard shortcuts" :when :kb-pred/keyboard-shortcut-modal
+     :handler [:app.keyboard.views.help/toggle]}
+    {:shortcut "w" :title "Wireframe mode" :when :kb-pred/readwrite
      :handler [:board.toolbar.mode.state/switch-mode :wireframe {:shortcut "w"}]}
     {:shortcut "shift-c" :title "Card mode" :when :kb-pred/readwrite :handler card-mode}
     {:shortcut "q" :title "Diagram mode" :when :kb-pred/readwrite
      :handler [:board.toolbar.mode.state/switch-mode :flowchart {:shortcut "q"}]}
     {:shortcut "c" :title "Select connector tool" :when :kb-pred/readwrite
      :handler [:board.connector.state/select-connector-tool :shortcut "c"]}
+    {:shortcut "defmod-p" :title "Print board"
+     :handler (fn [{:keys [viewport-key]} ^js e]
+                (.preventDefault e)
+                (board.print.state/print-board! (:file-id viewport-key)))}
     {:shortcut "i" :title "Import image" :when :kb-pred/readwrite
      :handler (fn [{:keys [viewport-key]} _] (board.image.state/pick-image! viewport-key))}
     {:shortcut "t" :title "Select text tool" :when :kb-pred/readwrite

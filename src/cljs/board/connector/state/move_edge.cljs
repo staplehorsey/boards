@@ -32,7 +32,8 @@
 (defn- reroute [db vk connector]
   (let [data (:data connector)]
     (model/route connector (object-of db (:from-id data)) (object-of db (:to-id data))
-                 (flow/sub db :theme.state/theme (:file-id vk)))))
+                 (flow/sub db :theme.state/theme (:file-id vk))
+                 (model/items-siblings (get-in db [:items (:file-id vk) :woc :items])))))
 
 (defn- router
   "The runs `connector` routes to with `edges`. Original: KGg."

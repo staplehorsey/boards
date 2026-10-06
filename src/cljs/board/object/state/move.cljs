@@ -121,7 +121,7 @@
   [db file-id ids save]
   (let [theme (flow/sub db :theme.state/theme file-id)
         lookup #(get-in db [::transient/objects file-id %])]
-    (reduce (fn [db c] (save db (connector/reroute c lookup theme)))
+    (reduce (fn [db c] (save db (connector/reroute c lookup theme (connector/items-siblings (get-in db [::transient/objects file-id])))))
             db (attached-connectors db file-id ids))))
 
 (defn- place
@@ -199,7 +199,7 @@
                            lookup #(get-in db [:items file-id :woc :items %])]
                        (reduce (fn [db id]
                                  (let [c (lookup id)]
-                                   (if (connector? c) (upd/update-object db (connector/reroute c lookup theme)) db)))
+                                   (if (connector? c) (upd/update-object db (connector/reroute c lookup theme (connector/items-siblings (get-in db [:items file-id :woc :items])))) db)))
                                db (keys start-objects))))
             (did-move-objects m))))
     db))
@@ -233,7 +233,7 @@
               (if (and (= :connector (get-in c [:data :object-type])) (not (:deleted c))
                        (not (contains? ids (:item-id c)))
                        (some #(connector/attached? c %) ids))
-                (upd/update-object db (connector/reroute c lookup theme))
+                (upd/update-object db (connector/reroute c lookup theme (connector/items-siblings (get-in db [:items file-id :woc :items]))))
                 db))
             db (get-in db [:items file-id :woc :items]))))
 
