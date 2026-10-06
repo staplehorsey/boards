@@ -22,7 +22,7 @@
 
 (defn- close! [] (flow/dispatch :app.root.state/close-modal))
 
-(def ^:private roles [["viewer" "Can view"] ["editor" "Can edit"]])
+(def ^:private roles [["viewer" "Can view"] ["commenter" "Can comment"] ["editor" "Can edit"]])
 
 (defn- role-select [value on-change & [label]]
   (into [:select {:value value :aria-label (or label "Access") :style {:font "inherit" :padding "6px"}

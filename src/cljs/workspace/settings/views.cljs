@@ -51,7 +51,7 @@
   [:select {:value value :disabled disabled? :aria-label aria-label
             :style (assoc input-style :height "28px" :padding "0 6px")
             :on-change #(on-change (.. % -target -value))}
-   (for [[v label] (or options [["admin" "Admin"] ["member" "Member"] ["viewer" "Viewer"]])]
+   (for [[v label] (or options [["admin" "Admin"] ["member" "Member"] ["commenter" "Commenter"] ["viewer" "Viewer"]])]
      ^{:key v} [:option {:value v} label])])
 
 (defn- button [props & children]
@@ -111,7 +111,7 @@
           [person m]
           (if (and admin? (not= role "owner") (not= user-id me))
             [role-select {:value role :aria-label (str "Role of " (:email m))
-                          :options (cond-> [["admin" "Admin"] ["member" "Member"] ["viewer" "Viewer"]]
+                          :options (cond-> [["admin" "Admin"] ["member" "Member"] ["commenter" "Commenter"] ["viewer" "Viewer"]]
                                      (= my-role "owner") (conj ["owner" "Owner"]))
                           :on-change #(settings/update-member! user-id %)}]
             [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}}
