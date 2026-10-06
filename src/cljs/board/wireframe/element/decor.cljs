@@ -297,8 +297,9 @@
         anchor [(+ x w 20) (+ y (/ h 2))]
         {:keys [start shaft-end head collision-path]} (arrow-geometry rect anchor)
         text-box {:x (+ x 12) :y (+ y 13) :width text-w :height text-h}
-        [stroke-tok stroke] (kit/color-of theme :stroke-outline color)
-        [fill-tok fill] (kit/color-of theme :fill-outline color)]
+        fill? (= :fill (get-in object [:data :style :deco]))
+        [stroke-tok stroke] (kit/color-of theme (if fill? :bg :stroke-outline) color)
+        [fill-tok fill] (kit/color-of theme (if fill? :bg :fill-outline) color)]
     (-> object
         (kit/with-block-rects laid-out text-box text-box)
         (update :data assoc
@@ -310,12 +311,12 @@
                        [:g {:data-fill stroke-tok :data-stroke stroke-tok :fill stroke :stroke stroke}
                         [:path {:d (points-d [start shaft-end]) :stroke-width 4 :stroke-linecap "square"}]
                         [:path {:d (str (points-d head) " z") :stroke-width 3 :stroke-linejoin "round"}]]
-                       [:rect (assoc rect :rx 3 :ry 3 :data-fill fill-tok :fill fill :data-stroke stroke-tok :stroke stroke
-                                     :stroke-width 4)]
+                       [:rect (cond-> (assoc rect :rx 3 :ry 3 :data-fill fill-tok :fill fill)
+                                (not fill?) (assoc :data-stroke stroke-tok :stroke stroke :stroke-width 4))]
                        nil nil nil]
                       nil
                       (render/text-gfx laid-out (:y text-box) kit/font-size (constantly (:x text-box))
-                                       (kit/color-of theme :text color))]))))
+                                       (kit/color-of theme (if fill? :text-auto :text) color))]))))
 
 ;; A resized annotation keeps its size, no longer sized to its text.
 (defmethod resize/on-resize :w-annotation [object] (update object :data dissoc :autosize))

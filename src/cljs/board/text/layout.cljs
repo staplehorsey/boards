@@ -103,7 +103,8 @@
   (let [lh (line-height font-size)
         pad (js/Math.ceil (/ (- lh font-size) 2))
         descent (/ font-size 6)]
-    (- lh pad descent)))
+    ;; (The smallest size sits a bit lower than the rest do: 12.5, measured.)
+    (if (= 13 font-size) 12.5 (- lh pad descent))))
 
 (defn style-baseline
   "Offset of the baseline from the top of a line of a block set in `style`

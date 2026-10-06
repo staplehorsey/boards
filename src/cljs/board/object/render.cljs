@@ -1078,8 +1078,7 @@
 (defmethod render-object :w-divider [object {:keys [theme]}]
   ;; A 2px line between two corners of the rect. Original: the :w-divider
   ;; renderer of the wireframe components.
-  ;; TODO(port): its selection (endpoint handles, divider-endpoint-handle)
-  ;; and context bar (outline, dash, color).
+  ;; TODO(port): its selection (endpoint handles, divider-endpoint-handle).
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         {frx :rx fry :ry} (get-in object [:data :from-rel] {:rx 0 :ry 0})
         {trx :rx tRy :ry} (get-in object [:data :to-rel] {:rx 1 :ry 1})
@@ -1088,7 +1087,9 @@
         [tok col] (color-of theme :stroke-outline-no-fill (get-in object [:data :style :color] :silver))]
     (update object :data assoc
             :path (paper/path [[x1 y1] [x2 y2]] false)
-            :gfx [:g [:line {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :stroke-width 2 :data-stroke tok :stroke col}]])))
+            :gfx [:g [:line (cond-> {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :stroke-width 2 :data-stroke tok :stroke col}
+                              (= :dashes (get-in object [:data :style :deco]))
+                              (assoc :stroke-dasharray "8, 8" :stroke-dashoffset 0))]])))
 
 ;; ---------------------------------------------------------------------------
 ;; Text

@@ -9,10 +9,12 @@
   (:require [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
+            [board.text.state :as text]
             [board.resize.state :as resize]
             [board.tool.views :as tool-views]
             [board.wireframe.element.kit :as kit]
-            [board.wireframe.element.objects :as objects]))
+            [board.wireframe.element.objects :as objects]
+            [clojure.string :as str]))
 
 ;; ---------------------------------------------------------------------------
 ;; New objects
@@ -69,100 +71,232 @@
 ;; ---------------------------------------------------------------------------
 ;; Drawing
 
-(defn- first-block-id [object]
-  (some-> (get-in object [:data :content]) (->> (sort-by (comp str :idx val)) ffirst) str))
+(def ^:private group-padding
+  "A checkbox's space around its text, [left top right bottom], by size. Original: hii."
+  {:xs [18 2 4 2] :s [20 2 4 2] :m [24 4 4 4] :l0 [31 6 4 6] :l1 [36 8 4 8] :l2 [42 10 4 10]})
+
+(def ^:private box-size "Original: jii." {:xs 10 :s 12 :m 16 :l0 20 :l1 24 :l2 28})
+(def ^:private box-offset "How far down the box sits. Original: kii." {:xs 5 :s 6 :m 8 :l0 9 :l1 14 :l2 20})
+(def ^:private box-radius "A checkbox's corner radius. Original: qii." {:xs 1.5 :s 2 :m 2.5 :l0 3 :l1 3.5 :l2 4})
+(def ^:private dot-radius "A radio button's dot. Original: sii." {:xs 2 :s 3 :m 4 :l0 5 :l1 6 :l2 7})
+
+(defn- block-state [object id] (get-in object [:data :content id :state] :normal))
+
+(defn- check-points
+  "A mark inside a box `size` wide, from points as fractions of it."
+  [size points]
+  (str/join " " (mapcat (fn [[px py]] [(* size px) (* size py)]) points)))
+
+(defn- item-gfx
+  "One option's box: a checkbox or a radio button in its state. Original:
+  rii and tii (oii, pii)."
+  [theme object id {:keys [x y]} color]
+  (let [radio? (= :radio-button (get-in object [:data :group-type]))
+        state (block-state object id)
+        size (kit/by-size box-size object)
+        top (+ y (kit/by-size box-offset object))
+        box {:x x :y top :width size :height size}
+        checked? (contains? #{:selected :indeterminate} state)
+        on? (contains? #{:selected :disabled-selected} state)
+        outer (if radio? (/ size 2) (kit/by-size box-radius object))
+        inner (dec outer)
+        [fill-tok fill] (case state
+                          (:selected :indeterminate) (kit/color-of theme :bg color)
+                          :disabled (kit/alpha-color-of theme :wf-disabled-element-bg :default 0.4)
+                          :disabled-selected (kit/alpha-color-of theme :wf-element-border :default 0.4)
+                          (kit/color-of theme :wf-element-bg :white))
+        [stroke-tok stroke] (case state
+                              (:focused :selected :indeterminate) (kit/color-of theme :bg color)
+                              :error (kit/color-of theme :bg :red)
+                              (:disabled :disabled-selected) (kit/alpha-color-of theme :wf-element-border :default 0.4)
+                              (kit/alpha-color-of theme :wf-element-border :default 0.6))
+        [outer-fill-tok outer-fill] (when checked? (kit/color-of theme :bg color))
+        [mark-tok mark] (kit/color-of theme (if (= :selected state) :text-auto :wf-disabled-text) color)
+        [dash-tok dash] (kit/color-of theme :text-auto color)
+        line-attrs {:stroke-width 2 :stroke-linecap :round :stroke-linejoin :round :fill :none}]
+    (cond-> [:g {:key (str id)}
+             [:rect {:x (inc x) :y (inc top) :width (- size 2) :height (- size 2) :rx inner :ry inner
+                     :data-fill fill-tok :fill fill}]
+             [:rect (merge {:x x :y top :width size :height size :rx outer :ry outer :stroke-width 2
+                            :data-stroke stroke-tok :stroke stroke}
+                           (if checked? {:data-fill outer-fill-tok :fill outer-fill} {:fill :none}))]]
+      (and radio? on?)
+      (conj [:ellipse {:cx (+ x (/ size 2)) :cy (+ top (/ size 2)) :rx (kit/by-size dot-radius object)
+                       :ry (kit/by-size dot-radius object)
+                       :data-fill mark-tok :fill mark}])
+      (not radio?)
+      (into [(when on?
+               [:svg box [:polyline (merge line-attrs {:points (check-points size [[0.72 0.3] [0.425 0.675] [0.28 0.55]])
+                                                       :data-stroke mark-tok :stroke mark})]])
+             (when (= :indeterminate state)
+               [:svg box [:polyline (merge line-attrs {:points (check-points size [[0.3125 0.5] [0.6875 0.5]])
+                                                       :data-stroke dash-tok :stroke dash})]])])
+      (and radio? (not on?)) (conj nil))))
 
 (defmethod render/render-object :w-group [object {:keys [theme]}]
-  ;; A 16px box (round for a radio button) and the text 24px on; 32 high.
+  ;; Each option is a box and its text, the box in the object's color.
+  ;; Original: M3's renderer (xii, vii).
   (let [{:keys [x y] rect-w :width} (get-in object [:data :rect])
-        radio? (= :radio-button (get-in object [:data :group-type]))
         color (get-in object [:data :style :color] :default)
-        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object nil)
-        natural (+ text-w 28)
-        w (if (or (get-in object [:data :autosize]) (nil? rect-w)) natural (max rect-w 28))
-        rect {:x x :y y :width w :height 32}
+        px (kit/text-size object)
+        [pl pt pr pb] (kit/by-size group-padding object)
+        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object px nil)
+        natural (+ text-w pl pr)
+        w (if (or (get-in object [:data :autosize]) (nil? rect-w)) natural (max rect-w natural))
+        h (+ text-h pt pb)
+        rect {:x x :y y :width w :height h}
         ;; The text keeps the box it takes, which the object's :text-rect and
         ;; its block's :rect are, however wide the object is.
-        fit {:x x :y y :width natural :height 32}
-        text-box {:x (+ x 24) :y (+ y 4) :width text-w :height text-h}
-        [bg-tok bg] (kit/color-of theme :wf-element-bg :white)
-        [border-tok border] (kit/alpha-color-of theme :wf-element-border color 0.6)
-        r (if radio? 7 1.5)
-        key (first-block-id object)
-        box [:g {:key key}
-             [:rect {:x (inc x) :y (+ y 9) :width 14 :height 14 :rx r :ry r :data-fill bg-tok :fill bg}]
-             [:rect {:x x :y (+ y 8) :width 16 :height 16 :rx (+ r 1) :ry (+ r 1) :fill :none :stroke-width 2
-                     :data-stroke border-tok :stroke border}]
-             nil]]
+        fit {:x x :y y :width natural :height h}
+        text-box {:x (+ x pl) :y (+ y pt) :width text-w :height text-h}
+        ids (map key (sort-by (comp str :idx val) (get-in object [:data :content])))
+        disabled? (contains? #{:disabled :disabled-selected} (block-state object (first ids)))]
     (-> object
         (kit/with-block-rects laid-out fit text-box)
         (kit/ensure-ideal-width w)
         (update :data assoc
                 :rect rect :text-rect fit
-                :gfx [:g [:g (if radio? box (conj box nil))]
-                      (render/text-gfx laid-out (:y text-box) kit/font-size (constantly (:x text-box))
-                                       (kit/color-of theme :text color))]))))
+                :gfx [:g (into [:g] (map #(item-gfx theme object % fit color)) ids)
+                      (render/text-gfx laid-out (:y text-box) px (constantly (:x text-box))
+                                       (kit/color-of theme (if disabled? :wf-disabled-text :text) color))]))))
+
+(def ^:private tab-padding
+  "A tab's space left and right of its text and above and below it, by size.
+  Original: Tji (Uji)."
+  {:xs 6 :s 8 :m 10 :l0 10 :l1 12 :l2 14})
+
+(def ^:private vertical-tab-left
+  "The room a vertical tab keeps for its bar and icon, by size. Original: Rji."
+  {:xs 12 :s 15 :m 15 :l0 15 :l1 21 :l2 27})
+
+(defn- tab-state [object id]
+  (get-in object [:data :content id :state] :normal))
 
 (defmethod render/render-object :w-tabs [object {:keys [theme]}]
-  ;; A tab is its text with 10px around it, 48 high, the selected one marked
-  ;; by a bar under it; vertical tabs have the bar at their left, mobile
-  ;; tabs a smaller text over an icon.
+  ;; A tab is its text with padding around it, the selected one marked by a
+  ;; bar under it; vertical tabs have the bar at their left, mobile tabs a
+  ;; smaller text over an icon. Original: J3's renderer (gki, eki).
   (let [{:keys [x y] rect-w :width} (get-in object [:data :rect])
-        {:keys [direction size] :or {direction :horizontal size :m}} (:data object)
+        direction (get-in object [:data :direction] :horizontal)
         vertical? (= :vertical direction)
-        mobile? (= :s size)
+        mobile? (= :top (get-in object [:data :icon-placement]))
         color (get-in object [:data :style :color] :default)
-        font-size (if mobile? 15 kit/font-size)
-        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object font-size nil)
-        natural (cond vertical? (+ text-w 29) mobile? (+ text-w 17) :else (+ text-w 20))
-        w (if (or (get-in object [:data :autosize]) (nil? rect-w)) natural (max rect-w natural))
-        h (cond vertical? 44 mobile? 58 :else 48)
+        px (kit/text-size object)
+        pad (kit/by-size tab-padding object)
+        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object px nil)
+        left (cond vertical? (+ 4 (kit/by-size vertical-tab-left object)) :else pad)
+        natural (+ text-w left pad)
+        mobile-natural (+ text-w 17)
+        w (cond mobile? (if (or (get-in object [:data :autosize]) (nil? rect-w)) mobile-natural (max rect-w mobile-natural))
+                :else (if (or (get-in object [:data :autosize]) (nil? rect-w)) natural (max rect-w natural)))
+        h (cond mobile? 58 vertical? (+ pad text-h pad) :else (+ pad text-h 4 pad))
         rect {:x x :y y :width w :height h}
-        text-box {:x (cond vertical? (+ x 19) :else (+ x (/ (- w text-w) 2)))
-                  :y (+ y (if mobile? 29 10)) :width text-w :height text-h}
+        text-box {:x (cond vertical? (+ x left) mobile? (+ x (/ (- w text-w) 2)) :else (+ x (/ (- w text-w) 2)))
+                  :y (+ y (if mobile? 29 pad)) :width text-w :height text-h}
+        selected? (= :selected (tab-state object (first (map key (sort-by (comp str :idx val) (get-in object [:data :content]))))))
         bar (cond vertical? {:x x :y y :width 4 :height h}
                   mobile? {:x (+ x 8) :y (+ y 54) :width (- w 16) :height 4}
-                  :else {:x (+ x 10) :y (+ y 44) :width (- w 20) :height 4})
-        [tok col] (kit/color-of theme :text-col color)]
+                  :else {:x (+ x pad) :y (+ y (- h 4)) :width (- w (* 2 pad)) :height 4})
+        [tok col] (kit/color-of theme :text-col color)
+        text-col (case (tab-state object (first (map key (sort-by (comp str :idx val) (get-in object [:data :content])))))
+                   :disabled (kit/color-of theme :wf-disabled-text :white)
+                   :selected [tok col]
+                   (kit/color-of theme :text :white))]
     (-> object
         (kit/with-block-rects laid-out rect text-box)
         (cond-> (not vertical?) (kit/ensure-ideal-width w))
         (update :data assoc
                 :rect rect :text-rect rect
-                :gfx [:g [:g [:g {:data-fill tok :fill col} [:rect bar] nil]]
-                      (render/text-gfx laid-out (:y text-box) font-size (constantly (:x text-box)) [tok col])]))))
+                :gfx [:g [:g [:g {:data-fill tok :fill col} (when selected? [:rect bar]) nil]]
+                      (render/text-gfx laid-out (:y text-box) px (constantly (:x text-box)) text-col)]))))
+
+(def ^:private tooltip-padding
+  "A tooltip's space around its text, [across down], by size. Original: Jgn."
+  {:xs [6 4] :s [12 6] :m [18 8] :l0 [24 10] :l1 [30 12] :l2 [36 14]})
+
+(def ^:private arrow-length "How far the arrow reaches out. Original: Xki." {:xs 4 :s 6 :m 8 :l0 10 :l1 12 :l2 14})
+(def ^:private tooltip-radius "Original: $ki." {:xs 2 :s 3 :m 3 :l0 3 :l1 4 :l2 5})
+
+(defn- arrow-points
+  "The arrow's points for `placement`, `k` long. Original: Wki."
+  [placement k]
+  (case placement
+    :top (str "0 " k " " k " 0 " (* 2 k) " " k)
+    :right (str "0 0 " k " " k " 0 " (* 2 k))
+    :bottom (str "0 0 " (* 2 k) " 0 " k " " k)
+    :left (str "0 " k " " k " 0 " k " " (* 2 k))))
 
 (defmethod render/render-object :w-tooltip [object {:keys [theme]}]
-  ;; A rounded box with an arrow down from near its left; the text is 15px.
+  ;; A rounded box with an arrow out of one side, near its start. Original:
+  ;; F3's renderer (ali, Zki).
   (let [{:keys [x y] rect-w :width} (get-in object [:data :rect])
-        font-size 15
+        placement (get-in object [:data :arrow-placement] :bottom)
         arrow-dist (get-in object [:data :arrow-dist] 16)
-        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object font-size nil)
-        w (if (or (get-in object [:data :autosize]) (nil? rect-w)) (+ text-w 24) (max rect-w 24))
-        rect {:x x :y y :width w :height 38}
-        text-box {:x (+ x 12) :y (+ y 6) :width text-w :height text-h}
-        [bg-tok bg] (kit/color-of theme :bg :default)]
+        px (kit/text-size object)
+        k (kit/by-size arrow-length object)
+        [across down] (kit/by-size tooltip-padding object)
+        pad-left (+ across (if (= :left placement) k 0)) pad-right (+ across (if (= :right placement) k 0))
+        pad-top (+ down (if (= :top placement) k 0)) pad-bottom (+ down (if (= :bottom placement) k 0))
+        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object px nil)
+        natural (+ text-w pad-left pad-right)
+        w (if (or (get-in object [:data :autosize]) (nil? rect-w)) natural (max rect-w natural))
+        h (+ text-h pad-top pad-bottom)
+        rect {:x x :y y :width w :height h}
+        text-box {:x (+ x pad-left) :y (+ y pad-top) :width text-w :height text-h}
+        ;; The box is the rect less the side the arrow is on.
+        body (case placement
+               :top {:x x :y (+ y k) :width w :height (- h k)}
+               :bottom {:x x :y y :width w :height (- h k)}
+               :left {:x (+ x k) :y y :width (- w k) :height h}
+               :right {:x x :y y :width (- w k) :height h})
+        vertical-side? (contains? #{:top :bottom} placement)
+        along (min (max (* 2 k) arrow-dist) (- (if vertical-side? w h) (* 2 k)))
+        [ax ay] (case placement
+                  :top [(+ x along) y]
+                  :bottom [(+ x along) (+ y h)]
+                  :left [x (+ y along)]
+                  :right [(+ x w) (+ y along)])
+        [tx ty] (case placement
+                  :top [(- ax k 1) ay]
+                  (:right :bottom) [(- ax k 1) (- ay k 1)]
+                  :left [ax (- ay k 1)])
+        [bg-tok bg] (kit/color-of theme :bg :default)
+        radius (kit/by-size tooltip-radius object)]
     (-> object
         (kit/with-block-rects laid-out text-box text-box)
         (update :data assoc
                 :rect rect :text-rect text-box
                 :gfx [:g [:g {:data-fill bg-tok :fill bg}
-                          [:rect {:x x :y y :width w :height 32 :rx 3 :ry 3}]
-                          [:polyline {:points "0 0 14 0 7 7" :transform (str "translate(" (+ x arrow-dist -7) " " (+ y 31) ")")}]]
-                      (render/text-gfx laid-out (:y text-box) font-size (constantly (:x text-box))
+                          [:rect (assoc body :rx radius :ry radius)]
+                          [:polyline {:points (arrow-points placement (inc k)) :transform (str "translate(" tx " " ty ")")}]]
+                      (render/text-gfx laid-out (:y text-box) px (constantly (:x text-box))
                                        (kit/color-of theme :text-auto :default))]))))
+
+(def ^:private toggle-size
+  "A switch's width and height by size. Original: Hgn."
+  {:xs [32 20] :s [40 24] :m [48 28] :l0 [56 32] :l1 [64 36] :l2 [72 40]})
 
 (defmethod render/render-object :w-toggle [object {:keys [theme]}]
   (let [{:keys [x y]} (get-in object [:data :rect])
-        on? (= :selected (get-in object [:data :state]))
+        [w h] (kit/by-size toggle-size object)
+        state (get-in object [:data :state] :selected)
+        on? (contains? #{:selected :disabled-selected} state)
+        disabled? (contains? #{:disabled :disabled-selected} state)
         color (get-in object [:data :style :color] :default)
-        [bg-tok bg] (if on? (kit/color-of theme :bg color) (kit/color-of theme :wf-toggle-off-bg :default))
-        [tr-tok tr] (kit/color-of theme (if on? :wf-toggle-tracker-bg :wf-toggle-off-tracker-bg) :default)]
+        r (/ h 2)
+        [bg-tok bg] (if (contains? #{:unselected :disabled} state)
+                      (kit/color-of theme :wf-toggle-off-bg color)
+                      (kit/color-of theme :bg color))
+        [back-tok back] (kit/color-of theme :wf-element-bg color)
+        [tr-tok tr] (kit/color-of theme (if on? :wf-toggle-tracker-bg :wf-toggle-off-tracker-bg) :default)
+        box {:x x :y y :width w :height h}]
     (update object :data assoc
-            :rect {:x x :y y :width 48 :height 28}
-            :gfx [:g nil
-                  [:rect {:x x :y y :width 48 :height 28 :rx 14 :ry 14 :fill-opacity 1 :data-fill bg-tok :fill bg}]
-                  [:ellipse {:cx (+ x (if on? 34 14)) :cy (+ y 14) :rx 11 :ry 11 :fill-opacity 1 :data-fill tr-tok :fill tr}]])))
+            :rect box
+            :gfx [:g
+                  (when disabled? [:rect (assoc box :rx r :ry r :data-fill back-tok :fill back)])
+                  [:rect (assoc box :rx r :ry r :fill-opacity (if disabled? 0.5 1) :data-fill bg-tok :fill bg)]
+                  [:ellipse {:cx (if on? (- (+ x w) r) (+ x r)) :cy (+ y r) :rx (- r 3) :ry (- r 3)
+                             :fill-opacity (if disabled? 0.4 1) :data-fill tr-tok :fill tr}]])))
 
 (defn- num [n]
   (let [r (/ (js/Math.round (* n 100000)) 100000)]
@@ -170,15 +304,24 @@
 
 (defn- progress-path
   "The filled left part of a progress bar `pw` wide and `h` high from
-  (x, y), rounded at its left end: paper.js's path data."
-  [x y pw h]
-  (let [s (- pw 3)]
+  (x, y), rounded at its left end by `r`: paper.js's path data."
+  [x y pw h r]
+  (let [s (- pw r)
+        k (* r 0.5522847498)
+        m (- r k)]
     (str "M" (num (+ x pw)) "," (num (+ y h))
          "c" (num (- (/ s 2))) ",0 " (num (- s)) ",0 " (num (- s)) ",0"
-         "c-1.65685,0 -3,-1.34315 -3,-3"
-         "v" (num (- 6 h))
-         "c0,-1.65685 1.34315,-3 3,-3"
+         "c" (num (- k)) ",0 " (num (- r)) "," (num (- m)) " " (num (- r)) "," (num (- r))
+         "v" (num (- (* 2 r) h))
+         "c0," (num (- k)) " " (num m) "," (num (- r)) " " (num r) "," (num (- r))
          "c0,0 " (num (/ s 2)) ",0 " (num s) ",0")))
+
+(def ^:private knob-size "A slider's knob. Original: sji." {:xs 12 :s 15 :m 18 :l0 21 :l1 24 :l2 27})
+(def ^:private track-thickness "Original: tgn." {:xs 2 :s 3 :m 6 :l0 9 :l1 12 :l2 15})
+(def ^:private track-radius "Original: sgn." {:xs 1 :s 2 :m 3 :l0 3 :l1 4 :l2 5})
+(def ^:private progress-height "Original: ugn." {:xs 3 :s 6 :m 16 :l0 32 :l1 48 :l2 64})
+(def ^:private star-size "Original: oji." {:xs 12 :s 14 :m 16 :l0 18 :l1 24 :l2 32})
+(def ^:private star-gap "Original: pji." {:xs 2 :s 3 :m 4 :l0 6 :l1 8 :l2 10})
 
 (defmethod render/render-object :w-slider [object {:keys [theme]}]
   (let [{:keys [x y width]} (get-in object [:data :rect])
@@ -186,25 +329,34 @@
         color (or color :default)
         [bg-tok bg] (kit/color-of theme :wf-slider-bg color)
         [fg-tok fg] (kit/color-of theme :wf-slider-fg color)
-        pw (* pos width)]
+        radius (kit/by-size track-radius object)
+        pw (js/Math.round (* pos width))]
     (case slider-type
       :progress
-      (update object :data assoc
-              :rect {:x x :y y :width width :height 16}
-              :gfx [:g [:g
-                        [:rect {:x x :y y :width width :height 16 :rx 3 :ry 3 :data-fill bg-tok :fill bg}]
-                        [:path {:d (progress-path x y pw 16) :data-fill fg-tok :fill fg}]]
-                    nil])
+      (let [h (kit/by-size progress-height object)]
+        (update object :data assoc
+                :rect {:x x :y y :width width :height h}
+                :gfx [:g [:g
+                          [:rect {:x x :y y :width width :height h :rx radius :ry radius :data-fill bg-tok :fill bg}]
+                          [:path {:d (progress-path x y pw h radius) :data-fill fg-tok :fill fg}]]
+                      nil]))
       :slider
-      (update object :data assoc
-              :rect {:x x :y y :width width :height 18}
-              :gfx [:g [:g
-                        [:rect {:x x :y (+ y 6) :width width :height 6 :rx 3 :ry 3 :data-fill bg-tok :fill bg}]
-                        [:rect {:x x :y (+ y 6) :width pw :height 6 :rx 3 :ry 3 :data-fill fg-tok :fill fg}]
-                        [:ellipse {:cx (+ x pw) :cy (+ y 9) :rx 9 :ry 9 :data-fill fg-tok :fill fg}]]
-                    nil])
+      (let [knob (kit/by-size knob-size object)
+            r (/ knob 2)
+            track (kit/by-size track-thickness object)
+            top (+ y (/ (- knob track) 2))
+            cx (min (max (+ x pw) (+ x r)) (- (+ x width) r))]
+        (update object :data assoc
+                :rect {:x x :y y :width width :height knob}
+                :gfx [:g [:g
+                          [:rect {:x x :y top :width width :height track :rx radius :ry radius :data-fill bg-tok :fill bg}]
+                          [:rect {:x x :y top :width pw :height track :rx radius :ry radius :data-fill fg-tok :fill fg}]
+                          [:ellipse {:cx cx :cy (+ y r) :rx r :ry r :data-fill fg-tok :fill fg}]]
+                      nil]))
       ;; TODO(port): the stars; they are drawn outside the stored gfx.
-      (update object :data assoc :rect {:x x :y y :width 96 :height 16} :gfx [:g nil nil]))))
+      (let [size (kit/by-size star-size object)
+            w (+ (* 5 size) (* 4 (kit/by-size star-gap object)))]
+        (update object :data assoc :rect {:x x :y y :width w :height size} :gfx [:g nil nil])))))
 
 ;; Resized, they keep the width they were given and are no longer sized to
 ;; their text. Original: the resize rules of W9e.
@@ -218,3 +370,6 @@
 (defmethod resize/on-resize :w-tooltip [object] (update object :data dissoc :autosize))
 (defmethod resize/on-resize :w-slider [object]
   (assoc-in object [:data :ideal-size :width] (get-in object [:data :rect :width])))
+
+;; A tooltip's sizes stop below the largest.
+(defmethod text/supported-text-sizes :w-tooltip [_] [:xs :s :m :l0 :l1])
