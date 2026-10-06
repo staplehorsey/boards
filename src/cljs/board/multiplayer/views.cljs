@@ -6,6 +6,7 @@
   cursor) and Jbh/Ibh (the pointer broadcaster), main.js:318729-319030.
   The objects themselves follow another person's move (board.multiplayer.moves)."
   (:require [account.state.user]
+            [common.avatar :as avatar]
             [app.api :as api]
             [board.multiplayer.api :as mp-api]
             [board.multiplayer.moves]
@@ -225,6 +226,23 @@
                                         (:moving local) (assoc :moving (:moving local))
                                         (:selection-rect local) (assoc :selection-rect (:selection-rect local)))))
     nil))
+
+(defn following-badge
+  "While following someone, a pill at the top of the board with \"Following\", their
+  avatar and their name, in their color. Original: gch (Following badge;
+  main.js:319053); the original hides it while another overlay says so (Ekc)."
+  [{:keys [file-id]}]
+  (when-let [connection (<sub ::mp/following file-id)]
+    (when-let [{:keys [name color initials] :as user} (<sub ::mp/file-user file-id connection)]
+      [:div {:data-wc "following-badge"
+             :style {:position :absolute :left "50%" :top 12 :transform "translateX(-50%)" :z-index 5
+                     :display :flex :align-items :center :gap 6 :padding "4px 10px 4px 6px"
+                     :border-radius 14 :font-size 12 :font-weight 700 :color "#fff" :pointer-events :none
+                     :background-color (or color "#6c4cf0")}}
+       [:span "Following"]
+       [:span {:style {:margin "0 2px" :box-shadow "0 0 0 1px rgba(255, 255, 255, 0.5)" :border-radius 10}}
+        [avatar/avatar {:avatar {:color color :initials initials :name name} :size 20}]]
+       [:span (or name "Anonymous")]])))
 
 (defn broadcaster
   "Shares this client's pointer (while over the canvas), selection, edited
