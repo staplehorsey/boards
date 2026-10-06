@@ -57,12 +57,35 @@
                                 (or (nil? read-ms) (> (published-ms c) read-ms))))
                    (cons root replies)))))
 
+(defn target-id
+  "The object a comment's :attached-to-id is on: the id itself, or for a part
+  of a compound object (a sequence diagram's participant or event) the first
+  of its [object-id part-id]. Original: MCh makes the pair, UCh and TCh read it."
+  [attached-to-id]
+  (if (vector? attached-to-id) (first attached-to-id) attached-to-id))
+
+(defmulti sub-object-anchor
+  "Where a thread's badge sits on part `part-id` of compound `object`, or nil
+  when it has no such part. Original: sub-object-comment-position (TCh)."
+  (fn [object _part-id] (get-in object [:data :object-type])))
+(defmethod sub-object-anchor :default [_ _] nil)
+
+(defmulti sub-object-target
+  "What a comment placed at board point `pos` on compound `object` is
+  attached to when `pos` is on one of its parts: [object-id part-id]; nil
+  otherwise. Original: the comment target of a :sequence-diagram (mbn, OCh)."
+  (fn [object _pos] (get-in object [:data :object-type])))
+(defmethod sub-object-target :default [_ _] nil)
+
 (defn anchor
   "Where a thread's badge sits on the board: the top right of the object it is
-  on, or the point it was placed at. Original: O5b."
+  on (of the part, when `data`'s :attached-to-id is a part), or the point it
+  was placed at. Original: O5b."
   [object data]
   (if object
-    (let [{:keys [x y width]} (get-in object [:data :rect])] {:x (+ x width) :y y})
+    (if (vector? (:attached-to-id data))
+      (sub-object-anchor object (second (:attached-to-id data)))
+      (let [{:keys [x y width]} (get-in object [:data :rect])] {:x (+ x width) :y y}))
     (:pos data)))
 
 (defn- node-text [node]

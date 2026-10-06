@@ -54,6 +54,7 @@
             [board.plan.note.state]
             [board.compound.selection]
             [board.sequence-diagram.compound.combine]
+            [board.sequence-diagram.compound.comment.state]
             [board.sequence-diagram.compound.state]
             [board.sequence-diagram.diagram :as diagram]
             [board.simple-note.state]
@@ -1526,6 +1527,14 @@
   [button {:icon :text-24 :tooltip "Edit text" :shortcut ["Enter"]
            :on-click #(flow/dispatch :board.sequence-diagram.compound.state/edit-selected vk id)}])
 
+(defn- comment-part-button
+  "Add comment on the part, or View comment once it has one. Original: iEh."
+  [id sub vk]
+  (let [commented? (<sub :board.sequence-diagram.compound.comment.state/sub-object-comment? (:file-id vk) id (:identifier sub))]
+    [button {:icon :comment-outline-20 :aria-label :comment :tooltip (if commented? "View comment" "Add comment")
+             :active? commented?
+             :on-click #(flow/dispatch :board.sequence-diagram.compound.comment.state/comment-part vk id (:identifier sub))}]))
+
 (defn- delete-part-button [id sub]
   [button {:icon :delete-outline-20 :tooltip "Delete" :shortcut ["Delete"]
            :on-click #(flow/dispatch :board.sequence-diagram.compound.state/delete-part id sub)}])
@@ -1548,6 +1557,7 @@
         [button {:icon :arrow-right-16 :tooltip "Add participant right" :shortcut [c/alt-key "→"] :in-group? true :last? true
                  :on-click #(flow/dispatch :board.sequence-diagram.compound.state/add-participant-beside vk id (:identifier sub) :right)}]]
        [wide-divider]
+       [comment-part-button id sub vk]
        [delete-part-button id sub]]
 
       :event
@@ -1562,6 +1572,7 @@
        [button {:icon :flip-horizontal-20 :tooltip "Flip endpoints" :shortcut ["F"]
                 :on-click #(flow/dispatch :board.sequence-diagram.compound.state/flip-event id (:identifier sub))}]
        [wide-divider]
+       [comment-part-button id sub vk]
        [delete-part-button id sub]]
 
       ;; The diagram: split back into actors and connectors.
