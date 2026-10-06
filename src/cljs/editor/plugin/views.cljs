@@ -19,3 +19,17 @@
   "The CSS rules of the plugins of editor `editor-id`."
   [editor-id]
   (keep plugin-css (hooks/plugins editor-id)))
+
+(defn- decls [m]
+  (apply str (for [[k v] m] (str (name k) ":" v ";"))))
+
+(defn rules->css
+  "CSS text for plugin rules `[selector decls-or-nested-rules ...]` under
+  class `scope`; a selector starting with & is the scope itself."
+  [scope rules]
+  (letfn [(render [prefix [sel & more]]
+            (let [sel' (if (clojure.string/starts-with? sel "&") (str prefix (subs sel 1)) (str prefix " " sel))]
+              (apply str
+                     (for [x more]
+                       (if (map? x) (str sel' "{" (decls x) "}") (render sel' x))))))]
+    (apply str (map #(render (str "." scope) %) rules))))

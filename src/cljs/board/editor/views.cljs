@@ -28,7 +28,9 @@
             [editor.link.search :as search]
             [editor.link.state :as link-state]
             [editor.plugin.behavior :as behavior]
+            [editor.plugin.views :as plugin-views]
             [editor.slash.views :as slash-views]
+            [editor.toggle.state]
             [editor.spelling.hover-menu.views :as spell-menu]
             [editor.core.state.indent]
             [common.clipboard.state]
@@ -666,7 +668,7 @@
         handle (when (and page? (= id (<sub :editor.core.state.hover/hover-block-id))) [block-handle tag])
         mistakes (get underlined id)
         level (:indent block 0)
-        spacing (:spacing (layout/size-metrics font-size))
+        spacing (if (= :page (object-type object)) 26 (:spacing (layout/size-metrics font-size)))
         list? (#{:ul :ol :checklist} tag)
         pad (* spacing (+ level (if list? 1 0)))
         attrs {:class (cx block-class (if list? (metrics-classes tag) p-class)) :data-block-id (str id)
@@ -689,10 +691,30 @@
                                                   {:font-size (px (* f font-size)) :font-weight 700 :line-height (px (* f lhb))
                                                    :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
+      :divider ^{:key (str id)}
+      [:div (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)" :margin "26px auto"
+                                 :height "16px" :padding-left 0 :color "oklch(0.75 0.015 248)"})
+       (if (= :line (:deco block))
+         [:svg {:width "100%" :height 16 :role "separator"} [:rect {:y "50%" :height 1 :width "100%" :fill "currentColor"}]]
+         [:svg {:width 28 :height 16 :role "separator" :style {:display :block :margin "0 auto"}}
+          [:path {:transform "translate(0, 5)" :fill "currentColor"
+                  :d "M22.15 3.364a.515.515 0 010-.728L24.637.151a.515.515 0 01.728 0l2.485 2.485a.515.515 0 010 .728l-2.485 2.485a.515.515 0 01-.728 0l-2.485-2.485zM11.15 3.364a.515.515 0 010-.728L13.637.151a.515.515 0 01.728 0l2.485 2.485a.515.515 0 010 .728l-2.485 2.485a.515.515 0 01-.728 0l-2.485-2.485zM.15 3.364a.515.515 0 010-.728L2.637.151a.515.515 0 01.728 0l2.485 2.485a.515.515 0 010 .728L3.364 5.849a.515.515 0 01-.728 0L.151 3.364z"}]])]
       :togglelist ^{:key (str id)}
-      [:p (update attrs :style merge page-block-style {:position :relative :padding-left "42px"})
-       [:span {:content-editable false :aria-hidden true
-               :style {:position :absolute :left "28px" :top "9px" :font-size "10px" :user-select :none}} "\u25BE"]
+      [:li (update attrs :style merge {:position :relative :max-width "var(--ideal-text-width)" :margin "17.16px auto 0"
+                                       :padding-left (px (+ pad 26))})
+       [:div {:content-editable false :style {:position :absolute :left (px (+ pad 3)) :top 0 :width "20px" :height "26px"
+                                              :display :flex :align-items :center :justify-content :center}}
+        [:button {:type "button" :aria-expanded (not (:collapsed? block)) :aria-description (if (:collapsed? block) "Expand" "Collapse")
+                  :on-mouse-down #(.preventDefault %)
+                  :on-click (fn [_]
+                              (flow/dispatch :editor.core.state.hover/set-hover-block-id id)
+                              (flow/dispatch :editor.core.state.hover/set-hover-closest-block-id id)
+                              (flow/dispatch :editor.toggle.state/toggle-block-id (:item-id object) id))
+                  :style {:width "16px" :height "16px" :border 0 :background :none :cursor :pointer :padding 0
+                          :color "rgb(26,125,204)" :display :flex :align-items :center :justify-content :center}}
+         [:svg {:width 5 :height 9 :fill "currentColor"
+                :style {:transform (if (:collapsed? block) "none" "rotate(90deg)")}}
+          [:path {:d "M4.7962 4.9004C5.0679 4.6892 5.0679 4.3108 4.7962 4.0996L0.97649 1.13032C0.59428 0.83321 0 1.07691 0 1.53075V7.4693C0 7.9231 0.59428 8.1668 0.97649 7.8697L4.7962 4.9004Z"}]]]]
        handle (block-content object eid i n block mistakes)]
       :code-block ^{:key (str id)}
       [:div (assoc attrs :style (if page?
@@ -713,7 +735,7 @@
                              (update attrs :style merge {:position :relative :margin 0
                                                          :padding-left (if (pos? (:quote-level block 0)) "16px" 0)})
                              page?
-                             (update attrs :style merge page-block-style {:position :relative})
+                             (update attrs :style merge page-block-style {:position :relative :padding-left (px pad)})
                              :else attrs)
                         handle
                         (block-content object eid i n block mistakes)])))
@@ -741,7 +763,17 @@
   a box and a bar of their own."
   [object eid font-size underlined]
   (let [bs (vec (sort-by (comp str :idx val) (get-in object [:data :content])))
-        page? (= :page (object-type object))]
+        page? (= :page (object-type object))
+        ;; The blocks under a collapsed toggle (deeper than it) are hidden.
+        bs (if page?
+             (second (reduce (fn [[hide-below out] [_ b :as it]]
+                               (let [level (:indent b 0)]
+                                 (cond
+                                   (and hide-below (> level hide-below)) [hide-below out]
+                                   (and (= :togglelist (:tag b)) (:collapsed? b)) [level (conj out it)]
+                                   :else [nil (conj out it)])))
+                             [nil []] bs))
+             bs)]
     (if-not page?
       (flat-blocks-view object eid font-size underlined bs (count bs) (into {} (map-indexed (fn [i [id _]] [id i]) bs)))
       (let [n (count bs)
@@ -1230,6 +1262,8 @@
                :class (str theme-cls " contextbar-theme-pages " drop-zone-class " us-44a0e978")
                :style (assoc editor-board-style "--ideal-text-width" "700px" "--color-placeholder" "oklch(62% 0.03 248)"
                              "--color-text" "oklch(33% 0.029558 248)")}
+         ;; The rules the editor's plugins add (plugin-css).
+         [:style (plugin-views/rules->css theme-cls (plugin-views/css-of (:item-id object)))]
          [:style (str "." content-cls "{color:var(--color-text)"
                       ";white-space:pre-wrap;overflow-wrap:break-word"
                       ";--color-spelling-underline:oklch(60% 0.1775 16);--color-spelling-bg:oklch(60% 0.1775 16 / 10%)"
