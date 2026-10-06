@@ -33,12 +33,18 @@
   skip-render and ignore-dep options."
   [db {:keys [parent-id item-id] :as object} & _]
   (let [before (get-in db (items/item-path parent-id item-id))]
-    (-> db
-        (items/upsert-item-and-sync object)
-        (transient/upsert object)
-        (update-index object)
-        (track/reg-change before object)
-        (hooks/apply-hooks ::did-modify-object-hook object before))))
+    (if (#{:tb-head :tb-row} (:item-type object))
+      ;; A table's head and rows are items of the board but not objects: they
+      ;; draw nothing and have no place in the stack.
+      (-> db
+          (items/upsert-item-and-sync object)
+          (track/reg-change before object))
+      (-> db
+          (items/upsert-item-and-sync object)
+          (transient/upsert object)
+          (update-index object)
+          (track/reg-change before object)
+          (hooks/apply-hooks ::did-modify-object-hook object before)))))
 
 (flow/reg-event ::update-object update-object)
 

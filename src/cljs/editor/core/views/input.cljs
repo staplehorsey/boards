@@ -72,9 +72,14 @@
 (defn- first-edit
   "What an object gains once it has text."
   [object user-id]
-  (cond-> (update object :data #(merge {:only-block-tag :p :marks #{}} %))
-    (= :simple-note (get-in object [:data :object-type]))
-    (update :data #(merge {:author-id user-id} %))))
+  (let [object-type (get-in object [:data :object-type])]
+    (cond-> object
+      ;; A wireframe component's text, and a table's, carry no block tag or
+      ;; marks of their own (a cell's are in its row).
+      (not (or (str/starts-with? (name (or object-type :none)) "w-") (= :fresh-table object-type)))
+      (update :data #(merge {:only-block-tag :p :marks #{}} %))
+      (#{:simple-note :w-annotation} object-type)
+      (update :data #(merge {:author-id user-id} %)))))
 
 (defn save-object
   "Saves the edited `o` (as the editor sees it), rendered; a doc page is

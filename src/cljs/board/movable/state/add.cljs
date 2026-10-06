@@ -183,12 +183,21 @@
   (let [r (snap-rect db vk (assoc p :width 0 :height 0) exclude-id)]
     (select-keys r [:x :y])))
 
+(defmulti snapped-placeholder-rect
+  "The placeholder's rect with the pointer at board point `pos`, snapped:
+  by its edges, or for a type with a point to place (an annotation's arrow)
+  by that point."
+  (fn [_db _vk object _pos] (get-in object [:data :object-type])))
+
+(defmethod snapped-placeholder-rect :default [db vk object pos]
+  (snap-rect db vk (position-placeholder object pos) (:item-id object)))
+
 (defn update-placeholder-pos
   "Moves the placeholder to board point `pos`; it shows while the pointer is
   over the canvas overlay. Original: C1f."
   [db vk pos over-canvas?]
   (if-let [object (placeholder/placeholder-object db)]
-    (let [r (snap-rect db vk (position-placeholder object pos) (:item-id object))
+    (let [r (snapped-placeholder-rect db vk object pos)
           object (assoc-in object [:data :rect] r)]
       (-> (resize/set-resizing-object db object)
           (placeholder/update-placeholder-object object :visible? over-canvas?)))

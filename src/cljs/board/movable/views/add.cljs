@@ -62,6 +62,12 @@
 (defmethod min-size :default [_] {:width 12 :height 12})
 (defmethod min-size :text [_] {:width 16 :height 16})
 
+(defmulti on-add-move
+  "The placeholder as it is dragged out to its size: a table counts its
+  rows and columns."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod on-add-move :default [object] object)
+
 (defn add-move
   "Sizes the placeholder while dragging from where the press was; a dragged-out
   object isn't autosized. Original: J1f."
@@ -84,7 +90,8 @@
         (-> (placeholder/set-placeholder-dragging db true)
             (placeholder/update-placeholder-object (-> object
                                                        (assoc-in [:data :rect] (assoc r :width width :height height))
-                                                       (update :data dissoc :autosize))
+                                                       (update :data dissoc :autosize)
+                                                       on-add-move)
                                                    :visible? true)))
       db)))
 
@@ -143,6 +150,19 @@
 
 (flow/reg-event ::add-finish add-finish)
 
+(defmulti start-event
+  "The event a press dispatches as it starts placing an object of this type,
+  if the type has one of its own (an annotation: board.wireframe.annotation
+  .state/add-start)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod start-event :default [_] nil)
+
+(defmulti finish-event
+  "The event that adds the placeholder on the release: add-finish unless the
+  type has one of its own."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod finish-event :default [_] ::add-finish)
+
 (defn start-placement!
   "A press with a placement tool. Original: x3."
   [vk ^js e]
@@ -154,6 +174,7 @@
       (when-not (number? (get-in object [:data :rect :x]))
         (flow/dispatch-sync ::update-placeholder-pos vk {:page-xy (page-pos e) :target (.-target e)}))
       (reset! pressed? true)
+      (when-let [event (start-event object)] (flow/dispatch-sync event vk))
       (let [start (page-pos e)
             start-rect (get-in (placeholder/placeholder-object @flow/app-db) [:data :rect])
             listeners (atom nil)
@@ -163,7 +184,7 @@
             on-up (fn [^js e]
                     (when (zero? (.-button e))
                       (reset! pressed? false)
-                      (flow/dispatch-sync ::add-finish vk)
+                      (flow/dispatch-sync (finish-event (placeholder/placeholder-object @flow/app-db)) vk)
                       (doseq [[t h] @listeners] (.removeEventListener js/window t h))))]
         (reset! listeners {"mousemove" on-move "mouseup" on-up})
         (doseq [[t h] @listeners] (.addEventListener js/window t h))

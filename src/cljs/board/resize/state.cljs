@@ -4,11 +4,11 @@
   Aspect locking (lock-aspect?), minimum sizes (min-size) and nested
   objects scaling with their parent follow the original.
   A connector in the resized selection scales with it (W9e).
-  TODO(port): the remaining per-type resize rules of W9e (annotations keep
-  their pointer anchors, actors a height that clears their connectors' labels;
-  tables have none beyond the generic mapping) and keeping the content's
-  minimum size from the left or top (M9e). Both need the wireframe and
-  sequence diagram types to be creatable to check against."
+  Wireframe components, annotations and tables have their on-resize methods
+  in their own namespaces (board.wireframe.element.*, board.table.render).
+  TODO(port): the rule of W9e for actors (a height that clears their
+  connectors' labels) and keeping the content's minimum size from the left or
+  top (M9e); the sequence diagram is feature-gated off in the reference."
   (:require [board.attachment.model :as attachment]
             [board.connector.model :as connector]
             [board.frame.model :as frame]

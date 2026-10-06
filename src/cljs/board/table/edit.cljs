@@ -1,0 +1,123 @@
+(ns board.table.edit
+  "Editing the text of a table's cells. A cell is edited as the table object
+  with that cell's blocks as its :content (and :edit-cell naming the cell),
+  which the editor draws over the cell; each save of the table writes the
+  blocks into the cell's row item, and the row grows with its text.
+  Original: the table's cell editing (board.table.* with the :tb-row cells;
+  the editor's blocks are those of the cell).
+  TODO(port): selecting cells, rows and columns, and formatting a cell."
+  (:require [board.canvas.events :as events]
+            [board.editor.plugins :as editor-plugins]
+            [board.editor.state :as editor-state]
+            [board.editor.views :as editor-views]
+            [board.input.state :as input]
+            [board.object.render :as render]
+            [board.object.state.upd :as upd]
+            [board.placeholder.state :as placeholder]
+            [board.table.model :as model]
+            [board.table.render :as table-render]
+            [board.text.layout :as layout]
+            [board.viewport.state :as viewport]
+            [editor.plugin.behavior :as behavior]
+            [red.hooks :as hooks]
+            [uni.core.str-index :as str-index]
+            [uni.flow :as flow]))
+
+(defn- item [db file-id id] (get-in db [:items file-id :woc :items id]))
+
+(defn start-edit
+  "Starts editing the cell of row `row-id` and column `col-id` of table
+  `table-id`."
+  [db vk table-id row-id col-id & {:keys [click-pos]}]
+  (let [file-id (:file-id vk)
+        table (item db file-id table-id)
+        blocks (or (table-render/row-cells (item db file-id row-id) col-id)
+                   {col-id {:tag :p :idx (str-index/key-between nil nil) :content []}})
+        table (-> table
+                  (update :data assoc :edit-cell [row-id col-id] :content blocks)
+                  (render/render-object (placeholder/render-context db file-id)))]
+    (-> (upd/update-object db table)
+        (input/set-input-object-id table-id vk :force? true :click-pos click-pos))))
+
+(flow/reg-event ::start-edit start-edit)
+
+(defn edit-first-cell
+  "Enter on a selected table: edits the cell last edited, else the first
+  below the header."
+  [db vk table-id]
+  (let [table (item db (:file-id vk) table-id)
+        [row-id col-id] (or (get-in db [::last-edit table-id])
+                            (let [{:keys [cols rows]} (:data table)
+                                  row-ids (model/ordered-ids rows :y)]
+                              [(or (second row-ids) (first row-ids)) (first (model/ordered-ids cols :x))]))]
+    (start-edit db vk table-id row-id col-id)))
+
+(flow/reg-event ::edit-first-cell edit-first-cell)
+
+(defn move-cell
+  "Edits the cell `step` cells on from the one being edited."
+  [db vk table-id step]
+  (let [table (item db (:file-id vk) table-id)
+        cell (get-in table [:data :edit-cell])]
+    (if-let [[row-id col-id] (when cell (model/next-cell table cell step))]
+      (start-edit db vk table-id row-id col-id)
+      db)))
+
+(flow/reg-event ::move-cell move-cell)
+
+;; Each save of the table while a cell is edited writes the cell's blocks and
+;; its row's height to the row item.
+(hooks/add-hook :board.object.state.upd/did-modify-object-hook ::save-cell
+                (fn [db {:keys [parent-id] :as object} & _]
+                  (let [{:keys [object-type edit-cell content rows]} (:data object)]
+                    (if (and (= :fresh-table object-type) edit-cell)
+                      (let [[row-id col-id] edit-cell
+                            row (item db parent-id row-id)
+                            stored (get-in row [:data :cells col-id :blocks])
+                            text? (some (comp seq layout/block-text) (vals content))]
+                        (if (and row (not= stored content) (or stored text?))
+                          (upd/update-object db (-> row
+                                                    (assoc-in [:data :cells col-id] {:blocks content :marks #{}})
+                                                    (assoc-in [:data :height] (get-in rows [row-id :height]))))
+                          db))
+                      db))))
+
+;; When editing ends the table is as it was, and remembers the cell for Enter;
+;; moving to another cell is not the end.
+(defmethod editor-state/after-finish-editing :fresh-table [db {:keys [item-id parent-id]}]
+  (if (flow/sub db :board.input.state/is-input-object-id? item-id nil)
+    db
+    (let [cell (get-in (item db parent-id item-id) [:data :edit-cell])]
+      (cond-> (upd/update-object-f db item-id update :data dissoc :edit-cell :content)
+        cell (assoc-in [::last-edit item-id] cell)))))
+
+;; The editor is drawn over the cell.
+(defmethod editor-views/editor-rect :fresh-table [object]
+  (let [[row-id col-id] (get-in object [:data :edit-cell])]
+    (model/cell-rect object row-id col-id)))
+
+(defmethod editor-views/text-style :fresh-table [_]
+  {:font-size 18 :align :left
+   :padding {:top model/cell-padding-y :right model/cell-padding-x :bottom model/cell-padding-y :left model/cell-padding-x}})
+
+(defmethod editor-views/placeholder-text :fresh-table [_] nil)
+
+;; Tab goes to the next cell, shift-Tab to the one before.
+(defmethod editor-plugins/make-object-type-plugin :fresh-table [_] {:id :board.table.edit/plugin})
+
+(defmethod behavior/on-key-down-shared [:board.table.edit/plugin "tab"]
+  [_ {:keys [vk editor-id]} ^js e]
+  (.preventDefault e)
+  (flow/dispatch-sync ::move-cell vk editor-id (if (.-shiftKey e) -1 1))
+  true)
+
+;; A double click on a cell edits it; a click is not enough.
+(defmethod events/on-double-click :fresh-table [vk object ^js e]
+  (let [db @flow/app-db
+        pos (flow/sub db ::viewport/window->board-pos vk {:x (.-pageX e) :y (.-pageY e)})]
+    (if-let [[row-id col-id] (model/cell-at object pos)]
+      (do (flow/dispatch-sync ::start-edit vk (:item-id object) row-id col-id :click-pos pos)
+          (.stopPropagation e))
+      ((get-method events/on-double-click :default) vk object e))))
+
+(defmethod events/mouse-inside-text-rect? :fresh-table [_ _ _] nil)
