@@ -19,6 +19,7 @@ mod items;
 mod links;
 mod mail;
 mod mcp;
+mod notifications;
 mod oidc;
 mod pages;
 mod platform;

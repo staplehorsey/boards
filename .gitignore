@@ -9,6 +9,7 @@
 dist/
 node_modules/
 parity/out/
+parity/out-port-only/
 public/generated/
 restoration/*.png
 restoration/browser-*.json

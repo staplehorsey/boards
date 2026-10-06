@@ -3,8 +3,7 @@
   (:w-group), tabs (:w-tabs), switches (:w-toggle), tooltips (:w-tooltip)
   and progress bars, sliders and star ratings (:w-slider). Original: the
   renderers of M3, J3, L3, F3 and H3 (main.js:505979-506930, 468437-468630).
-  TODO(port): a tab's icon (it comes from the icon index) and the stars (the
-  original draws them outside the stored gfx)."
+  TODO(port): the stars (the original draws them outside the stored gfx)."
   (:require [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
@@ -210,25 +209,56 @@
   "The room a vertical tab keeps for its bar and icon, by size. Original: Rji."
   {:xs 12 :s 15 :m 15 :l0 15 :l1 21 :l2 27})
 
+(def ^:private tab-icon-size-top
+  "A tab's icon size when the icons are over the text (mobile tabs), by size. Original: Mji."
+  {:xs 20 :s 24 :m 24 :l0 24 :l1 32 :l2 40})
+
+(def ^:private tab-icon-gap-top
+  "The space between a tab's icon and the text under it, by size. Original: Pji."
+  {:xs 4 :s 5 :m 5 :l0 5 :l1 7 :l2 9})
+
+(def ^:private tab-icon-gap-horizontal
+  "The space between a tab's icon and its text in a row of tabs, by size. Original: Qji."
+  {:xs 6 :s 8 :m 8 :l0 10 :l1 14 :l2 18})
+
 (defn- tab-state [object id]
   (get-in object [:data :content id :state] :normal))
 
 (defmethod render/render-object :w-tabs [object {:keys [theme]}]
   ;; A tab is its text with padding around it, the selected one marked by a
   ;; bar under it; vertical tabs have the bar at their left, mobile tabs a
-  ;; smaller text over an icon. Tabs lie side by side, or one under another.
-  ;; Original: J3's renderer (gki, eki).
+  ;; smaller text under an icon. A tab can have an icon at the left or right
+  ;; of its text, or over it. Tabs lie side by side, or one under another.
+  ;; Original: J3's renderer (gki, eki, cki, $ji).
   (let [{:keys [x y] rect-w :width} (get-in object [:data :rect])
         direction (get-in object [:data :direction] :horizontal)
         vertical? (= :vertical direction)
         mobile? (= :top (get-in object [:data :icon-placement]))
+        ;; A vertical row of tabs has its icons at a side.
+        placement (let [p (get-in object [:data :icon-placement] :left)] (if (and vertical? (= :top p)) :left p))
         color (get-in object [:data :style :color] :default)
         px (kit/text-size object)
         pad (kit/by-size tab-padding object)
-        items (kit/block-items object px)
+        items (mapv (fn [item] (assoc item :icon-name (get-in object [:data :content (:id item) :icon-name])))
+                    (kit/block-items object px))
+        any-icon? (boolean (some :icon-name items))
+        ;; Icons over the text only when the tabs have some.
+        icons-top? (and mobile? any-icon?)
+        icon-size (if icons-top? (kit/by-size tab-icon-size-top object) (kit/by-size kit/icon-sizes object))
+        icon-gap (cond icons-top? (kit/by-size tab-icon-gap-top object)
+                       vertical? (kit/by-size vertical-tab-left object)
+                       :else (kit/by-size tab-icon-gap-horizontal object))
+        icon-room? (fn [{:keys [icon-name]}] (if vertical? any-icon? (or icons-top? (some? icon-name))))
+        left-base (if vertical?
+                    (+ 4 (if (#{:top :left} placement) (kit/by-size vertical-tab-left object) pad))
+                    pad)
+        right-base (if (and vertical? (#{:top :right} placement)) (kit/by-size vertical-tab-left object) pad)
+        paddings (fn [item]
+                   (let [room (if (icon-room? item) (+ icon-size icon-gap) 0)]
+                     [(+ left-base (if (= :left placement) room 0)) (+ right-base (if (= :right placement) room 0))]))
         text-h (reduce max 0 (map :height items))
-        left (cond vertical? (+ 4 (kit/by-size vertical-tab-left object)) :else pad)
-        natural-of (fn [{:keys [width]}] (if mobile? (+ width 17) (+ width left pad)))
+        natural-of (fn [{:keys [width] :as item}]
+                     (if mobile? (+ width 17) (let [[l r] (paddings item)] (+ width l r))))
         h (cond mobile? 58 vertical? (+ pad text-h pad) :else (+ pad text-h 4 pad))
         autosize? (or (get-in object [:data :autosize]) (nil? rect-w))
         naturals (mapv natural-of items)
@@ -250,8 +280,24 @@
                  (cond vertical? {:x x :y y :width 4 :height h}
                        mobile? {:x (+ x 8) :y (+ y 54) :width (- w 16) :height 4}
                        :else {:x (+ x pad) :y (+ y (- h 4)) :width (- w (* 2 pad)) :height 4}))
-        text-x (fn [{:keys [x w width]}] (cond vertical? (+ x left) :else (+ x (/ (- w width) 2))))
+        ;; The text is centered between the paddings, which leave room for the icon.
+        text-x (fn [{:keys [x w width] :as tab}]
+                 (let [[l r] (paddings tab)]
+                   (cond vertical? (+ x l)
+                         mobile? (+ x (/ (- w width) 2))
+                         :else (+ x l (/ (- w l r width) 2)))))
         text-y (fn [{:keys [y]}] (+ y (if mobile? 29 pad)))
+        icon-of (fn [{:keys [icon-name width height] :as tab}]
+                  (when (and icon-name (render/match-icon icon-name icon-size :fill))
+                    (let [match (render/match-icon icon-name icon-size :fill)
+                          [ix iy] (cond icons-top? [(+ (:x tab) (/ (- (:w tab) icon-size) 2)) (:y tab)]
+                                        (= :right placement) [(+ (text-x tab) width icon-gap) (+ (text-y tab) (/ (- height icon-size) 2))]
+                                        :else [(- (text-x tab) icon-gap icon-size) (+ (text-y tab) (/ (- height icon-size) 2))])
+                          disabled? (= :disabled (state-of-tab tab))]
+                      (render/icon-gfx match {:x ix :y iy :size icon-size :id (str (:item-id object) "-" (:id tab))
+                                              :color (if disabled?
+                                                       (kit/color-of theme :wf-disabled-text :default)
+                                                       [tok col])}))))
         n (count items)]
     (-> object
         (kit/set-block-rects (into {} (map (fn [{:keys [id x y w width height] :as tab}]
@@ -265,7 +311,7 @@
                 :gfx [:g (into [:g]
                                (map (fn [tab]
                                       [:g {:data-fill tok :fill col}
-                                       (when (= :selected (state-of-tab tab)) [:rect (bar-of tab)]) nil]))
+                                       (when (= :selected (state-of-tab tab)) [:rect (bar-of tab)]) (icon-of tab)]))
                                tabs)
                       (kit/text-groups px (map (fn [{:keys [laid-out] :as tab}]
                                                  {:laid-out laid-out :x (text-x tab) :y (text-y tab)

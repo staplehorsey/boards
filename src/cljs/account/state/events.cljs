@@ -58,8 +58,8 @@
           db)
 
       ;; A new role: what the user can edit in the open workspace changes.
-      (not= (boolean (:editor active-old)) (boolean (:editor active)))
-      (realtime/set-access db (if (:editor active) :readwrite :read))
+      (not= (:role active-old) (:role active))
+      (realtime/set-access db (server/workspace-access active))
 
       :else db)))
 

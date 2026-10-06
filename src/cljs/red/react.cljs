@@ -11,7 +11,7 @@
 (defn provider
   "[provider {:context ctx :value v} & children]"
   [{:keys [context value]} & children]
-  (into [:r> (.-Provider context) #js {:value value}] children))
+  (into [:r> (.-Provider ^js context) #js {:value value}] children))
 
 (defn use-state [initial] (react/useState initial))
 (defn use-memo [f deps] (react/useMemo f deps))

@@ -96,6 +96,10 @@
     (flow/sub @flow/app-db :board.viewport.pan.state/persistent-quick-pan?)
     (do (flow/dispatch :board.viewport.pan.state/end-quick-pan-mode) true)
 
+    ;; An open comment closes (deselect-comment, Ywd).
+    (flow/sub @flow/app-db :board.comment.state/open)
+    (do (flow/dispatch :board.comment.state/close) true)
+
     (input-active?)
     (do (flow/dispatch :board.input.state/unset-input-object-id) true)
 
@@ -442,6 +446,9 @@
      :handler [:board.toolbar.mode.state/switch-mode :flowchart {:shortcut "q"}]}
     {:shortcut "c" :title "Select connector tool" :when :kb-pred/readwrite
      :handler [:board.connector.state/select-connector-tool :shortcut "c"]}
+    ;; Without write access, c picks the comment tool (with it, c is the connector's).
+    {:shortcut "c" :title "Comment tool" :when [:and [:not :kb-pred/readwrite] :kb-pred/comment?]
+     :handler [:board.tool.state/select-pri-tool :comment :shortcut "c"]}
     {:shortcut "defmod-alt-m" :title "Add comment" :when :kb-pred/comment?
      :handler (fn [{:keys [viewport-key]} ^js e]
                 (.preventDefault e)

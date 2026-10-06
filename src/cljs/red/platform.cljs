@@ -3,7 +3,7 @@
 
 (def desktop-app?
   "Running inside the desktop (Electron) shell."
-  (some? (.-electronApi js/window)))
+  (and (exists? js/window) (some? (.-electronApi js/window))))
 
 (defn- matches-device? [kind]
   (let [ua (.-userAgent js/navigator)]
@@ -16,7 +16,7 @@
 
 (def touch?
   "A touch-capable device (touch events follow with emulated mouse events)."
-  (or (exists? js/window.ontouchstart) (pos? (.-maxTouchPoints js/navigator))))
+  (or (and (exists? js/window) (exists? js/window.ontouchstart)) (pos? (.-maxTouchPoints js/navigator))))
 
 ;; Apple platforms use Command for defmod shortcuts. Original: $W.nr.
 (def mac? (boolean (re-find #"Mac|iPhone|iPad" (.-platform js/navigator))))
