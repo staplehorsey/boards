@@ -675,6 +675,41 @@
                                             (flow/dispatch :board.simple-note.state/set-last-color-choice color)
                                             (flow/dispatch-sync :board.simple-note.state/select-simple-note-tool :visible? false))}])]])))
 
+(defn- card-icon
+  "A card in `color`. Original: Amh."
+  [{:keys [color theme width class style] :or {width 28}}]
+  [:svg {:width width :view-box "0 0 40 24" :style style
+         :class (cx (css :filter "drop-shadow(0 4px 4px #00000040)") class)}
+   [:rect {:width 40 :height 24 :rx 2 :fill (theme.model/csscol theme color)}]
+   [:g {:opacity 0.4}
+    [:rect {:x 5 :y 5 :width 9 :height 4 :rx 1 :fill "#FFFFFF"}]
+    [:rect {:x 16 :y 5 :width 5 :height 4 :rx 1 :fill "#FFFFFF"}]
+    [:rect {:x 23 :y 5 :width 8 :height 4 :rx 1 :fill "#FFFFFF"}]]])
+
+(defn- card-color-swatch
+  "Original: Cmh."
+  [{:keys [on-click color active? theme]}]
+  [swatch-button {:tooltip (:name (theme.model/theme-color theme color)) :active? active? :on-click on-click
+                  :class (css :width "36px" :height "28px")}
+   [draggable-tool {:on-select-tool on-click :tool-key (keyword "task" (name color))}
+    [card-icon {:color color :theme theme :class (css :cursor :pointer :filter :none)}]]])
+
+;; Original: the [:tool :task] toolbar-content* (main.js:499009).
+(defmethod toolbar-content* [:tool :task] [vk toolbar-mode _]
+  (if (<sub ::toolbar/tool-dragging? :task)
+    (toolbar-content* vk toolbar-mode nil)
+    (let [theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
+          active (<sub :board.plan.task.state/active-color)]
+      [:<>
+       [unselect-tool-button]
+       [scroll-column {:class (css :padding-bottom "2px")}
+        (for [color (<sub :board.plan.task.state/tool-colors (:file-id vk))]
+          ^{:key color}
+          [card-color-swatch {:color color :theme theme :active? (= active color)
+                              :on-click (fn []
+                                          (flow/dispatch :board.plan.task.state/set-last-color color)
+                                          (flow/dispatch-sync :board.plan.task.state/select-task-tool :visible? false))}])]])))
+
 ;; Tools with their own toolbar replace the mode's toolbar while active.
 
 (def ^:private mode-active-colors
