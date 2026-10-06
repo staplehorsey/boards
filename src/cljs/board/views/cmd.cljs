@@ -291,10 +291,8 @@
    [:highlight "Highlight" :text-highlight-20 [c/mod-key c/shift-key "H"]]])
 
 (def ^:private editable-blocks
-  "The block types the local editor can lay out and draw.
-  TODO(port): headings and code blocks (the original lists them wherever the
-  object allows, e1b); they stay disabled here."
-  #{:p :ul :ol :checklist})
+  "The block types the local editor can lay out and draw."
+  #{:p :h1 :h2 :h3 :ul :ol :checklist :code-block})
 
 (defn- text-commands
   "The text commands on the selection: text size, alignment, block types,

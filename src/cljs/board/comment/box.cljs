@@ -6,6 +6,8 @@
   emoji reactions, quoting and copying links, and flipping the box at the
   screen edge."
   (:require [account.avatar.state]
+            [common.comment.state.crud]
+            [editor.core.state.focus]
             [board.editor.views :as editor-views]
             [editor.core.views.input :as input]
             [account.state.user]
@@ -69,6 +71,14 @@
 
 (def ^:private text-style
   {:font-family "Dinsical, system-ui, sans-serif" :font-size 16 :line-height "22px" :color "oklch(1 0 248)"})
+
+(defn- save!
+  "Saves a comment written in the box: the editor lets go of the focus, then
+  the comment is saved. Original: the comment editor's save."
+  [vk text]
+  (flow/dispatch :editor.core.state.focus/clear-focus)
+  (flow/dispatch :editor.core.state.focus/set-dom-focus nil false)
+  (flow/dispatch :common.comment.state.crud/save-comment vk text))
 
 (defn composer
   "A box for a comment: a text area with Comment and Cancel. Original: the
@@ -168,7 +178,7 @@
            (if-not root
              [:div {:class "us-ccf30e89"}
               [composer {:user-id user-id :placeholder "Add a comment…"
-                         :on-send #(flow/dispatch ::state/send vk %) :on-cancel #(flow/dispatch ::state/close)}]]
+                         :on-send #(save! vk %) :on-cancel #(flow/dispatch ::state/close)}]]
              [:div {:class "us-0e086297 us-82a4c39c"}
               [:div {:class "us-4bff2973"} [comment-row vk root true resolved? (= editing (:item-id root))]]
               (when (seq replies)
@@ -180,7 +190,7 @@
               (when-not resolved?
                 (if reply?
                   [composer {:user-id user-id :placeholder "Reply…"
-                             :on-send #(flow/dispatch ::state/send vk %) :on-cancel #(flow/dispatch ::state/cancel)}]
+                             :on-send #(save! vk %) :on-cancel #(flow/dispatch ::state/cancel)}]
                   [:div {:class "us-095ad1d2 us-4a125309"}
                    [avatar user-id]
                    [:div {:class "us-687a0a88 us-8a5ccbd4"}
