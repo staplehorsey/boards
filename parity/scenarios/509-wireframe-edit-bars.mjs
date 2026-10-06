@@ -67,5 +67,16 @@ export default {
     await page.mouse.move(1000, 900);
     await rest(page);
     await checkpoint('tab-selected');
+    // The dot at the end of the tabs, while they are edited, adds one.
+    await page.keyboard.press('Enter');
+    await settle();
+    await page.mouse.click(407, 724);
+    await settle();
+    await page.keyboard.type('More');
+    await page.keyboard.press('Escape');
+    await settle();
+    await page.mouse.move(1000, 900);
+    await rest(page);
+    await checkpoint('option-added');
   }
 };
