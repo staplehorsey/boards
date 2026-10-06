@@ -1,13 +1,27 @@
 (ns board.plan.stack.panel-state
   "The stack panel's state: every card of a stack in a sidebar, the ones past
   the stack's slots too. Original: Jqf (the stack sidebar)."
-  (:require [items.state]
+  (:require [board.group.state :as group]
+            [items.state]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::panel ::panel)
 
-(defn open-panel [db stack-id] (assoc db ::panel {:stack-id stack-id}))
-(defn close-panel [db] (dissoc db ::panel))
+(defn close-panel
+  "Closes the panel; the stack shows its cards again (show-children, vEc)."
+  [db]
+  (if-let [stack-id (get-in db [::panel :stack-id])]
+    (cond-> (dissoc db ::panel)
+      (flow/sub db :items.state/item stack-id) (group/show-children (flow/sub db :items.state/item stack-id)))
+    db))
+
+(defn open-panel
+  "Opens the panel on a stack; the stack hides its cards on the canvas while
+  it lists them (hide-children, uEc)."
+  [db stack-id]
+  (let [db (close-panel db)]
+    (cond-> (assoc db ::panel {:stack-id stack-id})
+      (flow/sub db :items.state/item stack-id) (group/hide-children (flow/sub db :items.state/item stack-id)))))
 (defn toggle-panel [db stack-id]
   (if (= stack-id (get-in db [::panel :stack-id])) (close-panel db) (open-panel db stack-id)))
 

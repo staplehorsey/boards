@@ -1,8 +1,8 @@
 (ns board.plan.stack.views
   "The stack panel: a sidebar listing every card of a stack, with a plus
   button to add one. Original: the stack sidebar (Jqf).
-  TODO(port): the card filter, dragging cards in the list, the stack hiding
-  its cards while the panel is open, and the viewport making room for it."
+  TODO(port): the card filter, dragging cards in the list, and the viewport
+  making room for it. (The stack hides its cards while the panel is open.)"
   (:require [board.comment.state]
             [board.plan.stack.object :as object]
             [board.plan.stack.panel-state :as state]
