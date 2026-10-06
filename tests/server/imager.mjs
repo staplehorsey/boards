@@ -22,10 +22,14 @@ await run('imager', async browser => {
   });
 
   await step('the image is read back at /assets/{key} as a PNG', async () => {
-    const res = await fetch(`${BASE}/assets/${key}`);
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get('content-type'), 'image/png');
-    assert.ok(Buffer.from(await res.arrayBuffer()).equals(bytes));
+    // Files are read by those who may read them: the signed-in member (the page that pastes it).
+    const got = await alice.page.evaluate(async k => {
+      const res = await fetch(`/assets/${k}`);
+      return {status: res.status, type: res.headers.get('content-type'), bytes: [...new Uint8Array(await res.arrayBuffer())]};
+    }, key);
+    assert.equal(got.status, 200);
+    assert.equal(got.type, 'image/png');
+    assert.ok(Buffer.from(got.bytes).equals(bytes));
   });
 
   await step('a request without a key still gets an id of its own', async () => {

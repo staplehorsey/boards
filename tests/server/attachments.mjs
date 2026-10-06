@@ -36,12 +36,15 @@ await run('attachments', async browser => {
     assert.ok(image.rendered);
     const thumbnail = image.attachment.metadata['thumbnail-url'];
     assert.match(thumbnail, /\/assets\/[0-9a-f-]{36}$/);
-    const res = await fetch(thumbnail.startsWith('http') ? thumbnail : BASE + thumbnail);
-    assert.equal(res.status, 200);
-    assert.ok((await res.arrayBuffer()).byteLength > 100, 'the thumbnail has bytes');
+    // Files are read as the person signed in, who may read the board they belong to.
+    const res = await alice.page.request.get(thumbnail.startsWith('http') ? thumbnail : BASE + thumbnail);
+    assert.equal(res.status(), 200);
+    assert.ok((await res.body()).byteLength > 100, 'the thumbnail has bytes');
     // Uploaded files are never run as pages.
-    assert.match(res.headers.get('content-security-policy'), /sandbox/);
-    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(res.headers()['content-security-policy'], /sandbox/);
+    assert.equal(res.headers()['x-content-type-options'], 'nosniff');
+    // Not by someone with no access.
+    assert.equal((await fetch(thumbnail.startsWith('http') ? thumbnail : BASE + thumbnail)).status, 404);
   });
 
   await step('a file of two parts is joined and can be downloaded', async () => {
@@ -53,9 +56,9 @@ await run('attachments', async browser => {
       (await attachments(alice.page)).find(o => o.attachment['file-name'] === 'big.bin' && o.attachment.state === 'completed'),
     {timeout: 30000, message: 'big.bin, completed'});
     const {url} = await api(alice.page, 'attachment.download', {'attachment-id': file.attachment['attachment-id'], 'workspace-id': await alice.page.evaluate(() => window.__boards.workspaceId())});
-    const res = await fetch(url);
-    assert.equal(res.status, 200);
-    const got = Buffer.from(await res.arrayBuffer());
+    const res = await alice.page.request.get(url);
+    assert.equal(res.status(), 200);
+    const got = Buffer.from(await res.body());
     assert.equal(got.length, big.length);
     assert.ok(got.equals(big), 'the joined file is the file');
   });

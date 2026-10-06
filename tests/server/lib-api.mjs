@@ -70,8 +70,8 @@ export function boardWrite({id = uuid(), parent, title = 'Board', container = uu
     data: transit({'file-type': ':board', title, 'task-container-id': container})}};
 }
 
-export async function uploadPng(me, workspaceId, bytes = tinyPng) {
-  const {'asset-id': id, 'upload-url': url} = await me.call('assets.presign', {'workspace-id': workspaceId, 'content-type': 'image/png'});
+export async function uploadPng(me, workspaceId, bytes = tinyPng, itemId) {
+  const {'asset-id': id, 'upload-url': url} = await me.call('assets.presign', {'workspace-id': workspaceId, 'content-type': 'image/png', ...(itemId ? {'item-id': itemId} : {})});
   await me.put(url, bytes, 'image/png');
   return id;
 }

@@ -38,6 +38,26 @@ fn workspace_of(p: &Value) -> ApiResult<Uuid> {
     serde_json::from_value(p["workspace-id"].clone()).map_err(|e| ApiError::BadRequest(format!("workspace-id: {e}")))
 }
 
+/// The item an upload is for (`item-id`, optional): the board, doc or item it
+/// is put into, whose access decides who reads the file. An item that exists
+/// must be in the workspace and one the caller may edit; one that is not
+/// stored yet (the first write of a new board is on its way) is taken as named.
+async fn owning_item(st: &AppState, user: &CurrentUser, w: Uuid, p: &Value) -> ApiResult<Option<Uuid>> {
+    let Some(id) = p.get("item-id").filter(|v| !v.is_null()) else { return Ok(None) };
+    let id: Uuid = serde_json::from_value(id.clone()).map_err(|e| ApiError::BadRequest(format!("item-id: {e}")))?;
+    match crate::items::get(&st.db, id).await {
+        Ok(item) => {
+            if item.workspace_id != w {
+                return Err(ApiError::BadRequest("item-id is in another workspace".into()));
+            }
+            crate::sharing::require_item(st, &item, user, Role::Member).await?;
+        }
+        Err(ApiError::NotFound(_)) => {}
+        Err(e) => return Err(e),
+    }
+    Ok(Some(id))
+}
+
 pub async fn presign(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
     let w = workspace_of(p)?;
     ws::require(&st.db, w, user, Role::Member).await?;
@@ -48,13 +68,15 @@ pub async fn presign(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<
         Some(id) => (id, "image/png"),
         None => (Uuid::new_v4(), p["content-type"].as_str().unwrap_or("application/octet-stream")),
     };
+    let item = owning_item(st, user, w, p).await?;
     let token = new_secret();
-    sqlx::query("INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, upload_hash) VALUES ($1, $2, $3, $4, $5)")
+    sqlx::query("INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, upload_hash, item_id) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(id)
         .bind(w)
         .bind(user.user_id)
         .bind(content_type)
         .bind(hash_secret(&token))
+        .bind(item)
         .execute(&st.db)
         .await?;
     let base = &st.config.public_url;
@@ -74,10 +96,11 @@ pub async fn initiate(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
         return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "content-length limit exceeded".into()));
     }
     crate::billing::check_upload(st, w, size).await?;
+    let item = owning_item(st, user, w, p).await?;
     let token = new_secret();
     let n = sqlx::query(
-        "INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, upload_hash, file_name, num_parts, declared_size)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (asset_id) DO NOTHING",
+        "INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, upload_hash, file_name, num_parts, declared_size, item_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (asset_id) DO NOTHING",
     )
     .bind(id)
     .bind(w)
@@ -87,6 +110,7 @@ pub async fn initiate(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
     .bind(file_name)
     .bind(parts)
     .bind(size)
+    .bind(item)
     .execute(&st.db)
     .await?
     .rows_affected();
@@ -100,7 +124,7 @@ pub async fn initiate(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
 
 /// Stores a whole file made server-side (an agent's image): its asset, readable
 /// at `/assets/{id}`, within the workspace's upload limits.
-pub async fn store(st: &AppState, user: &CurrentUser, workspace: Uuid, content_type: &str, file_name: &str, bytes: &[u8]) -> ApiResult<Uuid> {
+pub async fn store(st: &AppState, user: &CurrentUser, workspace: Uuid, item: Option<Uuid>, content_type: &str, file_name: &str, bytes: &[u8]) -> ApiResult<Uuid> {
     ws::require(&st.db, workspace, user, Role::Member).await?;
     if bytes.len() > MAX_BYTES {
         return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "files can be up to 64 MB".into()));
@@ -111,8 +135,8 @@ pub async fn store(st: &AppState, user: &CurrentUser, workspace: Uuid, content_t
     tokio::fs::create_dir_all(&d).await.map_err(|e| ApiError::Internal(e.into()))?;
     tokio::fs::write(d.join(id.to_string()), bytes).await.map_err(|e| ApiError::Internal(e.into()))?;
     sqlx::query(
-        "INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, file_name, num_parts, declared_size, size, completed)
-         VALUES ($1, $2, $3, $4, $5, 1, $6, $6, now())",
+        "INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, file_name, num_parts, declared_size, size, completed, item_id)
+         VALUES ($1, $2, $3, $4, $5, 1, $6, $6, now(), $7)",
     )
     .bind(id)
     .bind(workspace)
@@ -120,6 +144,7 @@ pub async fn store(st: &AppState, user: &CurrentUser, workspace: Uuid, content_t
     .bind(content_type)
     .bind(file_name)
     .bind(bytes.len() as i64)
+    .bind(item)
     .execute(&st.db)
     .await?;
     Ok(id)
@@ -161,17 +186,75 @@ pub async fn complete(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
     Ok(json!({}))
 }
 
+/// Whether `user` (nobody, when signed out) may read asset `id`: anyone when it
+/// has link access; else someone who can read the item it belongs to (a role,
+/// a share or a share link, not what a private team hides), or, for a file with
+/// no item, a member of its workspace. A file that isn't there, or isn't theirs,
+/// is the same answer: not found.
+pub async fn can_read(st: &AppState, user: Option<&CurrentUser>, id: Uuid) -> ApiResult<bool> {
+    let row: Option<(Uuid, Option<Uuid>, bool)> =
+        sqlx::query_as("SELECT workspace_id, item_id, link_access FROM assets WHERE asset_id = $1 AND completed IS NOT NULL")
+            .bind(id)
+            .fetch_optional(&st.db)
+            .await?;
+    let Some((w, item, link)) = row else { return Ok(false) };
+    if link {
+        return Ok(true);
+    }
+    let Some(user) = user else { return Ok(false) };
+    if let Some(item) = item {
+        if let Ok(item) = crate::items::get(&st.db, item).await {
+            return Ok(crate::sharing::require_item(st, &item, user, Role::Viewer).await.is_ok());
+        }
+    }
+    Ok(ws::require(&st.db, w, user, Role::Viewer).await.is_ok())
+}
+
 /// `attachment.download`: where to read an attachment from.
 pub async fn download_url(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
     let id: Uuid = serde_json::from_value(p["attachment-id"].clone()).map_err(|e| ApiError::BadRequest(format!("attachment-id: {e}")))?;
-    let (w, name): (Uuid, Option<String>) =
-        sqlx::query_as("SELECT workspace_id, file_name FROM assets WHERE asset_id = $1 AND completed IS NOT NULL")
+    if !can_read(st, Some(user), id).await? {
+        return Err(ApiError::NotFound("file".into()));
+    }
+    let name: Option<String> = sqlx::query_scalar("SELECT file_name FROM assets WHERE asset_id = $1").bind(id).fetch_one(&st.db).await?;
+    Ok(json!({ "url": format!("{}/assets/{id}", st.config.public_url), "file-name": name }))
+}
+
+/// `assets.get-link-access {asset-id}` and `assets.set-link-access {asset-id
+/// | asset-ids, on}`: whether anyone with the address may read the file(s), for
+/// those who may edit the item they belong to. Answers `{link-access}`.
+pub async fn link_access(st: &AppState, user: &CurrentUser, set: bool, p: &Value) -> ApiResult<Value> {
+    let ids: Vec<Uuid> = match p.get("asset-ids") {
+        Some(v) => serde_json::from_value(v.clone()).map_err(|e| ApiError::BadRequest(format!("asset-ids: {e}")))?,
+        None => vec![serde_json::from_value(p["asset-id"].clone()).map_err(|e| ApiError::BadRequest(format!("asset-id: {e}")))?],
+    };
+    if ids.is_empty() || ids.len() > 20 {
+        return Err(ApiError::BadRequest("one to twenty asset-ids".into()));
+    }
+    let on = p["on"].as_bool().unwrap_or(false);
+    let min = if set { Role::Member } else { Role::Viewer };
+    let mut state = false;
+    for id in &ids {
+        let row: Option<(Uuid, Option<Uuid>, bool)> = sqlx::query_as("SELECT workspace_id, item_id, link_access FROM assets WHERE asset_id = $1")
             .bind(id)
             .fetch_optional(&st.db)
-            .await?
-            .ok_or_else(|| ApiError::NotFound("file".into()))?;
-    ws::require(&st.db, w, user, Role::Viewer).await?;
-    Ok(json!({ "url": format!("{}/assets/{id}", st.config.public_url), "file-name": name }))
+            .await?;
+        let not_found = || ApiError::NotFound("file".into());
+        let (w, item, link) = row.ok_or_else(not_found)?;
+        // Only a file that belongs to an item can be shared by link, by someone who can edit that item.
+        let item = item.ok_or_else(not_found)?;
+        let item = crate::items::get(&st.db, item).await.map_err(|_| not_found())?;
+        if item.workspace_id != w {
+            return Err(not_found());
+        }
+        crate::sharing::require_item(st, &item, user, min).await.map_err(|_| not_found())?;
+        state = link;
+        if set {
+            sqlx::query("UPDATE assets SET link_access = $2 WHERE asset_id = $1").bind(id).bind(on).execute(&st.db).await?;
+            state = on;
+        }
+    }
+    Ok(json!({ "link-access": state }))
 }
 
 #[derive(Deserialize)]
@@ -214,13 +297,16 @@ pub async fn upload(State(st): State<AppState>, Path(id): Path<Uuid>, Query(q): 
     Ok(StatusCode::OK)
 }
 
-/// `GET /assets/{id}`
-pub async fn download(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let ct: String = sqlx::query_scalar("SELECT content_type FROM assets WHERE asset_id = $1 AND completed IS NOT NULL")
+/// `GET /assets/{id}`: readable by whoever may read what it belongs to
+/// (`can_read`), or by anyone when it has link access.
+pub async fn download(State(st): State<AppState>, user: Option<CurrentUser>, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    if !can_read(&st, user.as_ref(), id).await? {
+        return Err(ApiError::NotFound("file".into()));
+    }
+    let ct: String = sqlx::query_scalar("SELECT content_type FROM assets WHERE asset_id = $1")
         .bind(id)
-        .fetch_optional(&st.db)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("file".into()))?;
+        .fetch_one(&st.db)
+        .await?;
     let bytes = tokio::fs::read(dir().join(id.to_string())).await.map_err(|_| ApiError::NotFound("file".into()))?;
     // Uploads are the users' files, served from the app's own origin: never
     // let one run as a page (an SVG or HTML file opened directly).

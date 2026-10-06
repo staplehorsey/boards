@@ -3,7 +3,8 @@
   the controls they share: text size, formatting, block type, link, mention,
   color, author and the duplicate/comment/more buttons.
   Original: options* (f7, main.js:489258) and the components around it."
-  (:require [board.contextbar.freeze]
+  (:require [board.attachment.access :as access]
+            [board.contextbar.freeze]
             [board.movable.state.add :as add]
             [app.contextbar.views :as contextbar-views]
             [board.canvas.views.contextmenu]
@@ -1674,6 +1675,7 @@
        [:<> [button {:icon :crop-freeform-20 :tooltip "Crop" :data-wc "crop-button"
                      :on-click #(flow/dispatch :board.image.crop.state/start-crop vk id)}]
         [divider]])
+     (when object [:<> [access/link-access-button object] [divider]])
      [more-buttons ids vk]]))
 
 (defmethod options* :group [_ ids vk]

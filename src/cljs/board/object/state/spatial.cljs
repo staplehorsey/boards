@@ -4,7 +4,8 @@
   testing every object of the board. It is kept up to date as objects are added,
   moved and removed (board.object.state.transient). Original: the spatial index
   BK of update-object (TJ), with Ndc (an object's rect in it) and Pdc/Odc (adds
-  and removals), which the hover queries.")
+  and removals), which the hover queries."
+  (:require [board.object.model :as object-model]))
 
 (def ^:private cell-size 256)
 (def ^:private max-cells
@@ -19,7 +20,9 @@
 (defn- where
   "The cells an object touches, :always for a large one or one without a rect."
   [object]
-  (let [{:keys [x y width height] :as r} (get-in object [:data :rect])]
+  (let [{:keys [x y width height] :as r} (if (= :sd-actor (get-in object [:data :object-type]))
+                                          (object-model/full-rect object)
+                                          (get-in object [:data :rect]))]
     (if (and (map? r) (number? x) (number? y) (number? width) (number? height))
       (let [x0 (cell x) x1 (cell (+ x width)) y0 (cell y) y1 (cell (+ y height))]
         (if (> (* (inc (- x1 x0)) (inc (- y1 y0))) max-cells)

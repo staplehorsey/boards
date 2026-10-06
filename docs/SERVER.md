@@ -136,11 +136,30 @@ the workspace's admins. Joining or leaving a private team (or making a team
 private or open) sends the people it concerns the account event `team-access`,
 and the page reads the workspace again. The server's own changes to a team's
 section (`team.update`, `team.delete`) use `items::write_unchecked`, so a
-workspace admin outside the team can still rename or delete it. Not guarded
-by team: uploaded assets (read by id, unguessable), the platform admin's counts,
-and the agent's placement lookups by id (agent.rs, agent_more.rs), which read a
-hidden parent's data only to place an object there, and then `items::write`
-refuses.
+workspace admin outside the team can still rename or delete it. What an
+agent or tool names by id (`mcp::lookup`, `item_for`: an object, a thread, a
+parent, a stack, a task, a template) is looked up the same way: an item that is
+hidden, in another workspace or missing answers alike, `404 item`, with nothing
+of it. Not guarded by team: the platform admin's counts.
+
+### Uploaded files
+
+`GET /assets/{id}` follows the access to what the file belongs to, as in a
+drive. Each asset records its `item_id`, the board, doc or item it was uploaded
+into (the client sends `item-id` with `assets.presign` and
+`attachment.initiate-upload`: the open item; the agent's images and an
+import's files take their board or root). Whoever can read that item reads the
+file (`sharing::require_item`: a workspace role, a share, a share-link visitor,
+and not what a private team hides). A file with no item (emojis, files from
+before `item_id`) is read by the workspace's members. Anyone else, signed in
+or not, gets `404`, the same as for a file that is not there. Uploading into an
+item needs edit access to it (403). When `link_access` is on, anyone with the
+address reads the file. `assets.set-link-access {asset-id | asset-ids, on}`
+(editors of the item; `404` otherwise) turns it on or off, `assets.get-link-access
+{asset-id | asset-ids}` reads it; both answer `{link-access}`. The attachment's
+context bar has the switch, "Anyone with the link" (an attachment's thumbnail
+is turned with it). Turning it off takes effect at once, apart from copies the
+browser has cached.
 
 ### Permissions
 
@@ -484,9 +503,10 @@ agents send `Authorization: Bearer <token>`.
 | `items.list-shares` / `unshare` | `item-id` / `share-id` | |
 | `items.open-share-link` | `token` (from `/share/{token}`) | `{item-id}` |
 | `items.list-shared-with-me` / `items.sync-shared` | — / `item-id` | items shared with a guest / `{role, items}` (the subtree) |
-| `assets.presign` (`bucket.presign`, `imager.presign-object-request`) | `workspace-id, content-type` | `{asset-id, upload-url, url}`: PUT the file to `upload-url` (once), show it from `url` |
+| `assets.presign` (`bucket.presign`, `imager.presign-object-request`) | `workspace-id, content-type, item-id?` | `{asset-id, upload-url, url}`: PUT the file to `upload-url` (once), show it from `url` |
 | `attachment.initiate-upload` | `workspace-id, attachment-id, content-type, file-name, file-size, num-of-parts` | `{attachment-id, parts: [{part-number, url}]}`: PUT each part (up to 10 MiB) to its `url`; 413 `attachment-size-limit` when the file is over the plan's limit, 402 `attachment-storage-limit` when the workspace's storage is full |
 | `attachment.complete-upload` | `attachment-id` | `{}`: joins the parts into the file (400 when one is missing) |
+| `assets.get-link-access` / `assets.set-link-access` | `asset-id` or `asset-ids` (up to 20) / the same and `on` | `{link-access}` (see "Uploaded files") |
 | `attachment.download` | `attachment-id` | `{url, file-name}`: the file is at `GET /assets/{attachment-id}` (served sandboxed, never as a page) |
 | `items.get-last-stag` / `items.get` / `items.list` | `workspace-id` / `item-id` / `parent-id` | |
 | `workspace.export` | `item-id` (a board or folder) or `workspace-id` (in the body's params or the query) | the `.boards` file (`application/zip`, with a file name) |
@@ -761,6 +781,7 @@ node tests/server/mcp.mjs            # an agent builds a board with every object
 node tests/server/notifications.mjs  # mentions, replies, assignments, the inbox actions, commenters, recipients and mention search
 node tests/server/comments.mjs       # the comment tool, clusters, the inbox, comment links, the comments panel, discussions
 node tests/server/mcp-shapes.mjs     # MCP writes the same data as the app, object type by object type
+node tests/server/asset-access.mjs    # who reads an uploaded file: members, share links, private teams, anyone with the link; agent lookups of hidden ids
 node tests/server/team-sections.mjs   # team sections, icons, private teams hidden from non-members (items, socket, reads)
 node tests/server/team-sections-ui.mjs # the sidebar's Teams, the team page, the icon picker, Join team
 node tests/server/workspace.mjs      # invites, members, teams, domains, workspaces, logout (BILLING=off)

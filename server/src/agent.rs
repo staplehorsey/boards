@@ -759,7 +759,7 @@ async fn make_connector(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState) -
         let p = match ctx.placed.get(&id) {
             Some(p) => p.clone(),
             None => {
-                let item = items::get(&st.db, id).await?;
+                let item = crate::mcp::lookup(st, ctx.workspace, ctx.user, id).await?;
                 if item.parent_id != Some(ctx.board.item_id) {
                     return Err(ApiError::BadRequest(format!("{id} isn't on this board")));
                 }
@@ -1046,7 +1046,7 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
             let pdata = match pdata {
                 Some(d) => d,
                 None => {
-                    let item = items::get(&st.db, parent).await?;
+                    let item = crate::mcp::lookup(st, ctx.workspace, ctx.user, parent).await?;
                     if item.parent_id != Some(ctx.board.item_id) {
                         return Err(ApiError::BadRequest(format!("{parent} isn't on this board")));
                     }
@@ -1124,7 +1124,7 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
                 let sd_ = match ctx.placed.get(&stack_id) {
                     Some(p) => p.data.clone(),
                     None => {
-                        let item = items::get(&st.db, stack_id).await?;
+                        let item = crate::mcp::lookup(st, ctx.workspace, ctx.user, stack_id).await?;
                         if item.parent_id != Some(ctx.board.item_id) {
                             return Err(ApiError::BadRequest(format!("{stack_id} isn't on this board")));
                         }
@@ -1147,7 +1147,7 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
             }
         }
         "image" => {
-            let (asset, mime, name, size, natural, url, transparent) = crate::agent_more::store_image(st, user, ctx.workspace, o).await?;
+            let (asset, mime, name, size, natural, url, transparent) = crate::agent_more::store_image(st, user, ctx.workspace, ctx.board.item_id, o).await?;
             let d = image_object(ctx, o, asset, &mime, &name, size, natural, &url, transparent);
             out.push(Made { id: asset_object_id(o), data: d });
         }

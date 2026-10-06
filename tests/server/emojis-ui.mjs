@@ -25,7 +25,7 @@ await run('custom emojis UI', async browser => {
   await step('a picture and a name add an emoji', async () => {
     await dialog(page).getByLabel('Emoji picture').setInputFiles({name: 'Party Parrot.png', mimeType: 'image/png', buffer: tinyPng});
     // The name is taken from the file's.
-    assert.equal(await dialog(page).getByLabel('Emoji name').inputValue(), 'party-parrot');
+    await waitFor(async () => (await dialog(page).getByLabel('Emoji name').inputValue()) === 'party-parrot', {message: 'the name from the file'});
     await dialog(page).getByLabel('Emoji name').fill('Bad Name!');
     await waitFor(() => dialog(page).getByRole('button', {name: 'Add emoji'}).isDisabled(), {message: 'a disabled button'});
     await dialog(page).getByLabel('Emoji name').fill('party-parrot');
