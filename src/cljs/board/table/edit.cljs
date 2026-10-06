@@ -96,9 +96,10 @@
   (let [[row-id col-id] (get-in object [:data :edit-cell])]
     (model/cell-rect object row-id col-id)))
 
-(defmethod editor-views/text-style :fresh-table [_]
-  {:font-size 18 :align :left
-   :padding {:top model/cell-padding-y :right model/cell-padding-x :bottom model/cell-padding-y :left model/cell-padding-x}})
+(defmethod editor-views/text-style :fresh-table [object]
+  (let [{:keys [font px py]} (table-render/cell-metrics object)]
+    {:font-size font :align :left
+     :padding {:top py :right px :bottom py :left px}}))
 
 (defmethod editor-views/placeholder-text :fresh-table [_] nil)
 

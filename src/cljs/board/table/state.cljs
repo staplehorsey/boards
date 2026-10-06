@@ -4,7 +4,7 @@
   Original: the table's new object and add events (Y6h's tool, AKi and the
   :tb-head/:tb-row items; main.js:499900-500000).
   TODO(port): copying and pasting a table (the items are copied with it),
-  and the table's own context bar."
+  and the bar of a selected cell."
   (:require [app.transit :as transit]
             [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
@@ -14,8 +14,9 @@
             [board.placeholder.state :as placeholder]
             [board.placeholder.views :as placeholder-views]
             [board.table.edit]
+            [board.table.style]
             [board.table.model :as model]
-            [board.table.render]
+            [board.table.render :as render-table]
             [board.tool.views :as tool-views]
             [board.undo.state :as undo]
             [uni.core.str-index :as str-index]
@@ -94,7 +95,7 @@
         row-id (random-uuid)
         last-idx (last (sort (keep #(some-> (get-in db [:items file-id :woc :items %]) :data :idx) (keys rows))))
         table (-> table
-                  (update :data assoc-in [:rows row-id] {:y (:height rect) :height model/cell-height})
+                  (update :data assoc-in [:rows row-id] {:y (:height rect) :height (let [{:keys [py line]} (render-table/cell-metrics table)] (+ (* 2 py) line))})
                   (render/render-object (placeholder/render-context db file-id)))
         row {:item-id row-id :parent-id file-id :item-type :tb-row :access :readwrite :owned? true
              :created (transit/now)

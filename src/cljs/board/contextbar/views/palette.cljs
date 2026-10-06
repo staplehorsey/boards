@@ -389,7 +389,7 @@
       text-color)))
 
 (defn- color-picker*
-  [ids vk {:keys [on-change colors fill-fn value-fn text-color? tooltip set-fn]}
+  [ids vk {:keys [on-change colors fill-fn value-fn text-color? tooltip set-fn on-select]}
    {:keys [open? touched]}]
   (let [file-id (:file-id vk)
         theme (theme.model/resolve-theme (<sub :theme.state/theme file-id))
@@ -401,7 +401,14 @@
                        #(text-color-value theme %)
                        #(get-in % [:data :style :color])))
         active (selection-value ids vk value-fn)
-        below? (< (:y (c/bar-pos)) 125)
+        ;; The palette opens away from the object: below a bar that sits below
+        ;; it, and below any bar near the top edge.
+        bar-y (:y (c/bar-pos))
+        object-rect (<sub ::frame/contextbar-object-rect vk)
+        object-top (when object-rect
+                     (/ (- (:y object-rect) (:y (<sub :board.viewport.state/stage-offset vk)))
+                        (<sub :board.viewport.state/zoom vk)))
+        below? (or (< bar-y 125) (and object-top (> bar-y object-top)))
         snapshot (react/use-ref nil)
         style-key (if text-color? :text-color :color)]
     [:div {:class "us-4bff2973"}
@@ -418,9 +425,10 @@
                                         (filter #(color/disabled-color? object text-color? %) colors))
                      :on-close #(reset! open? false)
                      :on-change (fn [color]
-                                  (if set-fn
-                                    (update-objects! ids :undo/set-color set-fn color)
-                                    (update-objects! ids :undo/set-color set-color color text-color?))
+                                  (cond
+                                    on-select (on-select ids color)
+                                    set-fn (update-objects! ids :undo/set-color set-fn color)
+                                    :else (update-objects! ids :undo/set-color set-color color text-color?))
                                   (when on-change (on-change color)))
                      ;; The objects' colors before editing, restored when it is cancelled.
                      :on-edit-start (fn []
@@ -429,7 +437,7 @@
                                                   (flow/sub @flow/app-db ::objects ids vk))))
                      :on-edit-cancel (fn []
                                        (let [ctx (placeholder/render-context @flow/app-db file-id)]
-                                         (doseq [[id color] (.-current snapshot)]
+                                         (doseq [[id color] (when-not on-select (.-current snapshot))]
                                            (flow/dispatch ::upd/update-object-f id (rendered set-color ctx) color text-color?)))
                                        (set! (.-current snapshot) nil))
                      :on-color-create (fn [base]

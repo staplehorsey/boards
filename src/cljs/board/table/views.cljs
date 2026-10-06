@@ -1,21 +1,31 @@
 (ns board.table.views
-  "What a selected table shows over the canvas: a button at its right to add
-  a column and one under it to add a row. Original: the table's
-  add-column and add-row buttons (board.table.* views).
+  "What a selected table shows over the canvas: a thin outline round it that
+  tints the cells. Original: the table's selection outline (data-wc
+  \"table-selection-outline\"), which the original draws with its table's DOM.
   TODO(port): the bars of grips along the top and left (to select, move and
   resize columns and rows, and their menus)."
-  (:require [board.movable.views.selection :as selection]
-            [board.table.state]
-            [uni.flow :as flow]))
+  (:require [board.contextbar.state.frame :as frame]
+            [board.selection.views :as selection-views]
+            [board.table.state]))
 
-(defmethod selection/quickadd* :fresh-table [object vk]
-  (let [{:keys [x y width height]} (get-in object [:data :rect])
-        id (:item-id object)
-        button (fn [k center event]
-                 ^{:key k}
-                 [selection/overlay-button {:viewport-key vk :center center :icon :add-20
-                                            :on-mouse-down (fn [^js e] (.preventDefault e) (.stopPropagation e))
-                                            :on-click #(flow/dispatch event vk id)}])]
-    [:g
-     (button :column {:x (+ x width 18) :y (+ y (/ height 2))} :board.table.state/add-column)
-     (button :row {:x (+ x (/ width 2)) :y (+ y height 18)} :board.table.state/add-row)]))
+(def ^:private selected-color "var(--us-selection-rect-875f4407)")
+
+(defn- table-outline
+  "The outline of `rect`, a pixel and a half wide just outside the cells, over
+  a tint of the selection color."
+  [{:keys [x y width height]}]
+  (let [w 1.5]
+    [:g {:data-wc "table-selection-outline"}
+     [:rect {:x (- x 1) :y (- y 1) :width (+ width 2) :height (+ height 2) :rx 2 :ry 2
+             :fill "color-mix(in srgb,var(--us-selection-rect-875f4407) 3%,transparent)" :stroke :none
+             :pointer-events :none}]
+     [:rect {:x (+ (- x 1) (/ w 2)) :y (+ (- y 1) (/ w 2)) :width (- (+ width 2) w) :height (- (+ height 2) w) :rx 2 :ry 2
+             :fill :none :stroke selected-color :stroke-width w :pointer-events :none}]]))
+
+(defmethod selection-views/object-selection* :fresh-table [vk object]
+  [table-outline (get-in object [:data :rect])])
+
+;; The bar of grips along the table's top, which the context bar stays clear of.
+(defmethod frame/contextbar-collision-rects :fresh-table [object]
+  (let [{:keys [x y width]} (get-in object [:data :rect])]
+    [{:x x :y (- y 30) :width width :height 30}]))
