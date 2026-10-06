@@ -10,17 +10,21 @@
             [editor.core.views.input :as input]
             [account.state.user]
             [board.comment.state :as state]
+            [board.text.layout :as layout]
             [board.viewport.state :as viewport]
             [clojure.string :as str]
+            [common.comment.state.reactions :as reactions]
+            [common.reactions.state]
             [common.icon :as icon]
             [common.menu :as menu]
+            [items.model]
             [items.state]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
 (defn- initial [user-id]
-  (or (some-> (<sub :account.avatar.state/user-avatar user-id) :initials) "L"))
+  (or (some-> (<sub :account.avatar.state/service-avatar user-id) :initials) "L"))
 
 (defn anchor
   "Where a thread's badge sits on the board: the top right of the object it is
@@ -101,12 +105,27 @@
 (def ^:private text-style
   {:font-family "Dinsical, system-ui, sans-serif" :font-size 16 :line-height "22px" :color "oklch(1 0 248)"})
 
+(defn- draft-value
+  "What a draft says: its text, or its blocks when it has a block that is
+  not a paragraph (a quote)."
+  [db id]
+  (let [blocks (sort-by (comp str :idx val) (get-in db [:editor.core.views.input/drafts id :data :content]))]
+    (if (every? #(= :p (:tag (val %))) blocks)
+      (input/draft-text db id)
+      (mapv (fn [[_ b]] [(:tag b) (layout/block-text b)]) blocks))))
+
 (defn composer
   "A box for a comment: a text area with Comment and Cancel. Original: the
-  comment editor (data-wc comment-editor)."
-  [{:keys [user-id placeholder initial-text on-send on-cancel]}]
+  comment editor (data-wc comment-editor). `quote` is text it starts with,
+  quoted."
+  [{:keys [user-id placeholder initial-text on-send on-cancel quote]}]
   (r/with-let [draft-id (random-uuid)
-               _ (swap! flow/app-db (fn [db] (assoc-in (input/make-draft db draft-id initial-text) [:editor.core.views.input/drafts draft-id :data :placeholder] placeholder)))]
+               _ (swap! flow/app-db
+                        (fn [db]
+                          (cond-> (assoc-in (input/make-draft db draft-id initial-text) [:editor.core.views.input/drafts draft-id :data :placeholder] placeholder)
+                            quote (assoc-in [:editor.core.views.input/drafts draft-id :data :content]
+                                            (assoc {} (random-uuid) {:tag :block-quote :idx "1" :content [quote]}
+                                                   (random-uuid) {:tag :p :idx "2" :content []})))))]
     (let [draft (<sub :editor.core.views.input/draft draft-id)
           text (input/draft-text @flow/app-db draft-id)]
     [:div {:class "us-095ad1d2 us-4a125309"}
@@ -123,19 +142,101 @@
        [:div {:class "us-095ad1d2 us-c90fa100"}
         [:button {:class "us-14519753 us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558"
                   :type "button" :data-wc "comment-save-button" :disabled (str/blank? text)
-                  :on-click #(on-send (input/draft-text @flow/app-db draft-id))} "Comment"]
+                  :on-click #(on-send (draft-value @flow/app-db draft-id))} "Comment"]
         [:button {:class "us-c12b5c7e us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558"
                   :type "button" :on-click on-cancel} "Cancel"]]]]])
     (finally (swap! flow/app-db input/drop-draft draft-id))))
 
+;; The open emoji picker: {:comment-id c :rect the add button's rect}.
+(defonce ^:private picker (r/atom nil))
+
+(def ^:private emoji-font {:font-family "\"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", sans-serif"})
+
+(def ^:private frequent ["👍" "😀" "😘" "😍" "😆" "😜" "😅" "😂"])
+
+(def ^:private smileys
+  ["😀" "😃" "😄" "😁" "😆" "😅" "🤣" "😂" "🙂" "🙃" "🫠" "😉" "😊" "😇" "🥰" "😍" "🤩" "😘" "😗" "☺️" "😚" "😙" "🥲" "😋"])
+
+(def ^:private tabs ["🕒" "😀" "🌿" "🍔" "⚽" "✈️" "💡" "♡" "⚑"])
+
+(defn- emoji-picker
+  "The emoji picker of the comment `comment-id`, below its add button.
+  Original: emoji-mart's picker (em-emoji-picker) in a menu."
+  []
+  (when-let [{:keys [rect comment-id]} @picker]
+    (let [pick (fn [emoji]
+                 (reset! picker nil)
+                 (flow/dispatch :common.comment.state.reactions/add-reaction comment-id emoji))
+          label {:style {:position "absolute" :left 12 :font-size 15 :color "rgba(255,255,255,0.75)" :line-height "20px"}}
+          cell (fn [emoji x y]
+                 ^{:key (str emoji x y)}
+                 [:button {:type "button" :on-click #(pick emoji)
+                           :style (merge emoji-font {:position "absolute" :left x :top y :width 30 :height 30 :border 0 :padding 0
+                                                     :background "transparent" :font-size 22 :cursor "pointer" :line-height "30px"})}
+                  emoji])]
+      [:<>
+       [:div {:style {:position "fixed" :inset 0 :z-index 9998} :on-mouse-down (fn [^js e] (.stopPropagation e) (reset! picker nil))}]
+       [:div {:role "menu" :id "emoji-picker" :on-mouse-down #(.stopPropagation %)
+              :class "us-e3b9d6d2 us-25f16f4b us-14d2eb58 us-cb974c54"
+              :style {:position "fixed" :left (- (+ (:x rect) (/ (:width rect) 2)) 165.5) :top (+ (:y rect) (:height rect) 10)
+                      :width 331 :height 316 :overflow "hidden" :box-sizing "border-box"
+                      :background-color "var(--background,oklch(33% 0.029558 248))" :z-index 9999 :border-radius 8
+                      :box-shadow "0 4px 12px rgba(0,0,0,0.3)"}}
+        (for [[i t] (map-indexed vector tabs)]
+          ^{:key i}
+          [:div {:style (merge emoji-font {:position "absolute" :left (+ 9.5 (* i 35.2)) :top 7 :width 28 :height 28 :border-radius 4
+                                           :text-align "center" :line-height "28px" :font-size 14
+                                           :background (when (zero? i) "oklch(51% 0.255129 301)")
+                                           :filter (if (zero? i) "grayscale(1) brightness(3)" "grayscale(1) brightness(1.8)")})} t])
+        [:div {:style {:position "absolute" :left 8.5 :top 42 :width 314 :height 34 :border-radius 4 :box-sizing "border-box"
+                       :background "rgba(0,0,0,0.18)" :color "rgba(255,255,255,0.6)" :font-size 16 :line-height "34px" :padding-left 8}}
+         "Search emoji"]
+        [:div {:style {:position "absolute" :left 0 :top 86 :width 331 :height 218 :overflow "hidden"}}
+         [:div (update label :style assoc :top 4) "Frequently used"]
+         (for [[i e] (map-indexed vector frequent)] (cell e (+ 8.5 (* i 40)) 28))
+         [:div (update label :style assoc :top 74) "Smileys & People"]
+         (for [[i e] (map-indexed vector smileys)] (cell e (+ 8.5 (* (mod i 8) 40)) (+ 98 (* 30 (quot i 8)))))]
+        [:div {:style {:position "absolute" :left 0 :top 274 :width 331 :height 42 :box-sizing "border-box"
+                       :border-top "1px solid rgba(255,255,255,0.08)" :background "var(--background,oklch(33% 0.029558 248))"
+                       :color "rgba(255,255,255,0.75)" :font-size 13 :line-height "40px" :padding-left 8.5}}
+         "Default skintone"
+         (for [[i e] (map-indexed vector ["✋" "🖐🏻" "🖐🏼" "🖐🏽" "🖐🏾" "🖐🏿"])]
+           ^{:key i}
+           [:div {:style (merge emoji-font {:position "absolute" :left (+ 156 (* i 28)) :top 6 :width 28 :height 28 :border-radius 4 :font-size 18
+                                            :text-align "center" :line-height "28px"
+                                            :background (when (zero? i) "oklch(51% 0.255129 301)")})} e])]]])))
+
+(defn- comment-link [vk id]
+  (let [board (flow/sub @flow/app-db :items.state/item (:file-id vk))
+        slug (items.model/item-slug board)
+        short (items.model/short-id id)
+        words (when (and slug (> (count slug) (inc (count (items.model/short-id (:item-id board))))))
+                (subs slug 0 (- (count slug) (inc (count (items.model/short-id (:item-id board)))))))]
+    (str (.-origin js/location) "/" (when (seq words) (str words "-")) "comment-" short)))
+
+(defn- content-block [i [tag & nodes]]
+  (let [text (apply str (filter string? nodes))]
+    ^{:key i}
+    (if (= :block-quote tag)
+      [:blockquote {:style (merge text-style {:margin 0 :padding-left 8 :min-height 22 :white-space "pre-wrap"
+                                              :border-left "3px solid oklch(61% 0.148288 249)"})}
+       text]
+      [:p {:style (merge text-style {:margin 0 :min-height 22 :white-space "pre-wrap"})} text])))
+
 (defn comment-row
   "One comment of a thread. Original: the comment container (data-crid)."
   [vk c root? resolved? editing?]
-  (r/with-let [menu-open? (r/atom false)]
+  (r/with-let [menu-open? (r/atom false)
+               hover? (r/atom false)
+               copied? (r/atom false)]
     (let [{:keys [user-id content published]} (:data c)
           id (:item-id c)
-          name (or (some-> (<sub :account.avatar.state/user-avatar user-id) :name) "Local user")]
-      [:div {:class "comment us-095ad1d2 us-12408bdf" :data-wc "comment-container" :data-crid (str id) :tab-index 0}
+          me (<sub :account.state.user/user-id)
+          picker-here? (= id (:comment-id @picker))
+          reactions (reactions/reactions c me)
+          name (or (not-empty (some-> (<sub :account.avatar.state/service-avatar user-id) :name)) "Local user")]
+      [:div {:class "comment us-095ad1d2 us-12408bdf" :data-wc "comment-container" :data-crid (str id) :tab-index 0
+             :on-mouse-enter #(reset! hover? true) :on-mouse-leave #(reset! hover? false)}
        [avatar user-id]
        [:div {:class "us-687a0a88 us-8a5ccbd4 us-4bff2973"}
         [:div {:class "us-095ad1d2 us-553c9dd1 us-306df279 us-18c54492 us-55dfc0f6"}
@@ -143,6 +244,16 @@
           [:span {:class "us-3cab86ec us-5320e4c5 us-14d2eb58 us-af45ab3d"} name]
           [:time {:class "us-5320e4c5" :title (some-> published .toString)} (ago published)]]
          [:div {:class "us-095ad1d2 us-4f63e36b"}
+          (when (or @hover? picker-here? @menu-open?)
+            [:div {:class "us-095ad1d2 us-4bff2973"}
+             [:button {:aria-expanded (boolean picker-here?) :aria-description "Add reaction..." :aria-label "Add emoji reaction"
+                       :aria-haspopup "menu" :id (str "add-reaction-button-" id)
+                       :class "us-089367ae us-5f796b66 us-2166b37c us-f24a24a4 us-5d95e691 us-31dca1a2 us-f9dcf407 us-013d0d63 us-87e7337f"
+                       :on-click (fn [^js e]
+                                   (let [r (.getBoundingClientRect (.-currentTarget e))]
+                                     (flow/dispatch :common.reactions.state/fetch-custom-emojis)
+                                     (reset! picker {:comment-id id :rect {:x (.-left r) :y (.-top r) :width (.-width r) :height (.-height r)}})))}
+              [icon/icon {:icon :smiley-20}]]])
           (when root?
             (if resolved?
               [:button {:class "us-c12b5c7e us-8ef96408 us-0ac7f555 us-7275de58 us-2166b37c" :type "button" :aria-label "Re-Open comment"
@@ -158,6 +269,13 @@
              [:div {:class "us-b714648c us-3a729614 us-ff34a5d8 us-601513f5 us-d5509e48 us-c54f19f1 us-6f043981"
                     :style {"--shortcut-bg-color" "var(--us-bg-shortcut-elevated-d8f0b109)" "--shortcut-color" "var(--us-fg-base-elevated-88b39708)"
                             :position "absolute" :right 0 :top 28 :z-index 5}}
+              [menu/menu-item {:icon :link-20 :title (if @copied? "Link copied" "Copy link") :container* :button :container-props {:type :button}
+                               :on-click (fn []
+                                           (some-> js/navigator .-clipboard (.writeText (comment-link vk id)))
+                                           (reset! copied? true)
+                                           (js/setTimeout #(do (reset! copied? false) (reset! menu-open? false)) 800))}]
+              [menu/menu-item {:icon :text-blockquote-20 :title "Quote reply" :container* :button :container-props {:type :button}
+                               :on-click (fn [] (reset! menu-open? false) (flow/dispatch ::state/start-quote id))}]
               [menu/menu-item {:icon :pen-outline-20 :title "Edit" :container* :button :container-props {:type :button}
                                :on-click (fn [] (reset! menu-open? false) (flow/dispatch ::state/start-edit id))}]
               [menu/menu-item {:icon :delete-outline-20 :title "Delete" :danger? true :container* :button :container-props {:type :button}
@@ -165,11 +283,23 @@
         (if editing?
           [composer {:user-id user-id :initial-text (state/content->text content)
                      :on-send #(flow/dispatch ::state/edit id %) :on-cancel #(flow/dispatch ::state/cancel)}]
-          [:div {:class "us-6af6dbd8 us-f91108c3 us-bf33847e us-ad2f9a1c us-9506cca6"}
-           [:div {:data-wc "readonly-container" :style {:cursor "text"}}
-            (for [[i [_ & nodes]] (map-indexed vector content)]
-              ^{:key i} [:p {:style (merge text-style {:margin 0 :min-height 22 :white-space "pre-wrap"})}
-                         (apply str (filter string? nodes))])]])]])))
+          [:<>
+           [:div {:class "us-6af6dbd8 us-f91108c3 us-bf33847e us-ad2f9a1c us-9506cca6"}
+            [:div {:data-wc "readonly-container" :style {:cursor "text"}}
+             (map-indexed content-block content)]]
+           (when (and (empty? reactions) (or @hover? picker-here?))
+             [:div {:style {:height 13}}])
+           (when (seq reactions)
+             [:div {:style {:display "flex" :gap 4 :margin-top 8 :margin-bottom 4 :flex-wrap "wrap"}}
+              (for [[emoji n mine?] reactions]
+                ^{:key emoji}
+                [:button {:type "button"
+                          :on-click #(flow/dispatch (if mine? :common.comment.state.reactions/remove-reaction :common.comment.state.reactions/add-reaction) id emoji)
+                          :style (merge emoji-font {:height 24 :padding "0 6px" :border-radius 3 :background "transparent" :cursor "pointer"
+                                                    :border (str "1px solid " (if mine? "oklch(51% 0.255129 301)" "rgba(255,255,255,0.2)"))
+                                                    :color "oklch(1 0 248)" :font-size 14 :display "flex" :align-items "center" :gap 6})}
+                 emoji [:span {:style {:font-size 12 :font-family "Dinsical, system-ui, sans-serif"}} n]])])])]
+       (when picker-here? [emoji-picker])])))
 
 (defn- shell [x y & children]
   (into [:div {:class "us-29a0b051 us-3b218c0c us-6dcb5fee us-25f16f4b us-702cc24b"
@@ -185,7 +315,7 @@
   "The box of the open thread, or of a first comment being written, beside the
   object's badge. Original: X_h."
   [vk]
-  (when-let [{:keys [object-id thread-id reply? editing] free-pos :pos} (<sub ::state/open)]
+  (when-let [{:keys [object-id thread-id reply? editing] free-pos :pos :as open} (<sub ::state/open)]
     (let [object (when object-id (<sub ::state/object (:file-id vk) object-id))
           root (when thread-id (<sub ::state/object (:file-id vk) thread-id))
           {:keys [x y]} (anchor object (if root (:data root) {:pos free-pos}))
@@ -210,7 +340,7 @@
                     ^{:key (:item-id c)} [comment-row vk c false resolved? (= editing (:item-id c))])]])
               (when-not resolved?
                 (if reply?
-                  [composer {:user-id user-id :placeholder "Reply…"
+                  [composer {:user-id user-id :placeholder "Reply…" :quote (:quote open)
                              :on-send #(flow/dispatch ::state/send vk %) :on-cancel #(flow/dispatch ::state/cancel)}]
                   [:div {:class "us-095ad1d2 us-4a125309"}
                    [avatar user-id]
