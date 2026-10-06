@@ -37,11 +37,13 @@
   "Adds a copy of the objects of template `template-id` to the board of
   viewport `vk`, and closes the browser."
   [db template-id vk]
-  (let [objects (->> (vals (items/children db template-id))
-                     (filter #(and (= :object (:item-type %)) (not (:deleted %)))))
+  (let [children (remove :deleted (vals (items/children db template-id)))
+        objects (filter #(= :object (:item-type %)) children)
+        ;; A table's head and rows are items of the template of their own.
+        table-items (filterv #(#{:tb-head :tb-row} (:item-type %)) children)
         db (root/close-modal db)]
     (if (and (seq objects) vk (flow/sub db :board.state.access/readwrite? vk))
-      (clipboard/paste-objects db vk {:objects (vec objects) :copy-id (str (random-uuid))})
+      (clipboard/paste-objects db vk {:objects (vec objects) :table-items table-items :copy-id (str (random-uuid))})
       db)))
 
 (flow/reg-event ::insert-template insert-template)
