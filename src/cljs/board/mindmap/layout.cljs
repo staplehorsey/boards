@@ -383,3 +383,17 @@
                   (if (and (not *laying-out*) (= :mindmap (get-in object [:data :object-type])))
                     (relayout db (:parent-id object) object)
                     db)))
+
+;; Mind maps that came without a drawing (an agent wrote them, or another app)
+;; are laid out once they are drawn.
+(hooks/add-hook (keyword "board.state.sync" "did-render-unrendered") ::relayout-new
+                (fn [db board-id objects]
+                  (reduce (fn [db root-id]
+                            (if-let [o (get-in db [:items board-id :woc :items root-id])]
+                              (relayout db board-id o)
+                              db))
+                          db
+                          (distinct (keep (fn [o]
+                                            (when (= :mindmap (get-in o [:data :object-type]))
+                                              (:item-id (root-of (mindmap-nodes db board-id) o))))
+                                          objects)))))

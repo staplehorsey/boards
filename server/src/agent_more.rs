@@ -1,0 +1,1062 @@
+//! The rest of what an agent can do over MCP (see `agent.rs` for objects):
+//! reading and editing every kind of object, comments, voting, docs, tabbed
+//! folders, templates and copies, sharing, and images by URL or data.
+
+use std::collections::HashMap;
+
+use base64::Engine;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::agent::{self, kw, Ctx, Made, Placed};
+use crate::auth::CurrentUser;
+use crate::billing;
+use crate::error::{ApiError, ApiResult};
+use crate::items::{self, Item, ItemWrite};
+use crate::mcp::{arg, item_for, opt_arg};
+use crate::state::AppState;
+use crate::transit;
+use crate::workspaces::{self as ws, Role};
+
+fn id_prop() -> Value {
+    json!({"type": "string", "description": "a UUID"})
+}
+
+/// The schema of an object spec for add_objects.
+fn object_schema() -> Value {
+    let id = id_prop();
+    json!({
+        "type": "object",
+        "properties": {
+            "type": {"type": "string", "enum": ["sticky", "shape", "text", "section", "frame", "mindmap", "mindmap_node", "connector", "link", "stack", "card", "image"],
+                     "description": "what to add"},
+            "ref": {"type": "string", "description": "a name later objects of this call (connectors, parents) can use for this one"},
+            "x": {"type": "number"}, "y": {"type": "number"},
+            "width": {"type": "number"}, "height": {"type": "number"},
+            "text": {"type": "string", "description": "text; newlines start paragraphs. A stack's or card's title; a mind map's root text"},
+            "blocks": {"type": "array", "description": "rich text instead of text: strings, or {tag: p|ul|ol|checklist, text | runs: [string | {text, bold, italic, underline, strike, code, highlight, href}], checked}"},
+            "color": {"type": "string", "description": "yellow, blue, green, orange, purple, red, white, silver, light-gray, default, ... (a card color for a stack's cards)"},
+            "shape": {"type": "string", "description": "shape: rect, pill, ellipse, diamond, parallelogram, flipped-parallelogram, trapezoid, triangle, hexagon, cylinder, sd-actor, code, annotation, divider, cross, left-brace, cloud, star, table"},
+            "deco": {"type": "string", "description": "shape: outline or fill"},
+            "align": {"type": "string", "description": "text: left, center, right"},
+            "frame_type": {"type": "string", "description": "frame: plain, desktop, iphone-14, iphone-x, iphone-8, android, android-tablet, ipad, apple-watch"},
+            "parent": {"type": "string", "description": "a frame or section (id or ref) the object sits in"},
+            "children": {"type": "array", "description": "mindmap, mindmap_node: the branches, each {text, color?, children: [...]}"},
+            "layout": {"type": "string", "description": "mindmap: horizontal or vertical"},
+            "from": {"description": "connector: the object (id or ref) it starts at, or {x, y}"},
+            "to": {"description": "connector: the object (id or ref) it ends at, or {x, y}"},
+            "from_side": {"type": "string", "description": "connector: auto, left, right, top, bottom, center"},
+            "to_side": {"type": "string"},
+            "connector_type": {"type": "string", "description": "connector: elbow or straight"},
+            "to_endpoint": {"type": "string", "description": "connector: arrow, none, ..."},
+            "from_endpoint": {"type": "string"},
+            "url": {"type": "string", "description": "link: the address (its page title and icon are read unless enrich is false); image: a public web address of a png, jpeg, gif or webp"},
+            "title": {"type": "string", "description": "link: a title of your own; stack, card: the title"},
+            "enrich": {"type": "boolean"},
+            "cards": {"type": "array", "description": "stack: its cards, each a title or {title, color}"},
+            "stack": {"type": "string", "description": "card: a stack (id or ref) to put it in"},
+            "size": {"type": "string", "description": "stack, card: xs, s, m or l0"},
+            "data_base64": {"type": "string", "description": "image: the file, base64-encoded"},
+            "file_name": {"type": "string"},
+            "crop": {"type": "object", "description": "image: the part shown, as fractions of the picture {x, y, width, height}"},
+            "parent_id": id
+        },
+        "required": ["type"]
+    })
+}
+
+fn update_schema() -> Value {
+    let id = id_prop();
+    json!({
+        "type": "object",
+        "properties": {
+            "id": id, "x": {"type": "number"}, "y": {"type": "number"}, "width": {"type": "number"}, "height": {"type": "number"},
+            "text": {"type": "string", "description": "new text (a card's or stack's title)"},
+            "blocks": {"type": "array", "description": "new rich text, as in add_objects"},
+            "color": {"type": "string"}, "shape": {"type": "string"}, "deco": {"type": "string"}, "align": {"type": "string"},
+            "parent": {"description": "a frame or section the object sits in; null takes it out"},
+            "from": {"description": "connector: a new start (id, or {x, y})"}, "to": {"description": "connector: a new end"},
+            "from_side": {"type": "string"}, "to_side": {"type": "string"}, "connector_type": {"type": "string"},
+            "to_endpoint": {"type": "string"}, "from_endpoint": {"type": "string"},
+            "url": {"type": "string", "description": "link: a new address"}, "title": {"type": "string", "description": "link: its title"},
+            "crop": {"description": "image: {x, y, width, height} as fractions of the picture; null shows all of it"},
+            "patch": {"type": "object", "description": "anything else: keys of the object's data (as get_object shows them, without the colon) to set; null removes one"}
+        },
+        "required": ["id"]
+    })
+}
+
+pub fn tools() -> Vec<Value> {
+    let id = id_prop();
+    let t = |name: &str, desc: &str, props: Value, req: &[&str]| {
+        json!({ "name": name, "description": desc, "inputSchema": { "type": "object", "properties": props, "required": req } })
+    };
+    vec![
+        t("add_objects", "Adds objects to a board: stickies, shapes, text (with lists, checklists and marks), sections and frames, mind maps (root and branches), connectors between objects (with labels), links (with their page's title and icon), card stacks and cards, and images (by URL or data). Objects may name themselves with `ref` so connectors and parents later in the list can use them. Answers the ids and the refs.",
+          json!({"board_id": id, "objects": {"type": "array", "items": object_schema()}}), &["board_id", "objects"]),
+        t("update_objects", "Changes objects on a board: position, size, text, color, shape, a connector's ends, a link's address, an image's crop, which frame holds it, or any data key (patch).",
+          json!({"board_id": id, "objects": {"type": "array", "items": update_schema()}}), &["board_id", "objects"]),
+        t("get_board", "A board's objects with their position, size, text, style and what is particular to their type (shape, connector ends, mind map level, card title, link address, image crop, ...). Add details: true for each object's full data.",
+          json!({"board_id": id, "details": {"type": "boolean"}}), &["board_id"]),
+        t("get_object", "One object (or any item) with its full data, as the client stores it (keys have a colon).", json!({"item_id": id}), &["item_id"]),
+        t("delete_objects", "Deletes objects from a board (a stack takes its cards, a mind map node its branches).",
+          json!({"board_id": id, "ids": {"type": "array", "items": id}}), &["board_id", "ids"]),
+        t("create_board", "Creates a board.", json!({"workspace_id": id, "parent_id": id, "title": {"type": "string"}}), &["workspace_id", "title"]),
+        t("create_folder", "Creates a folder, or a tabbed folder (tabbed: true) whose boards are tabs.",
+          json!({"workspace_id": id, "parent_id": id, "title": {"type": "string"}, "tabbed": {"type": "boolean"}}), &["workspace_id", "title"]),
+        t("create_doc", "Creates a doc (a page): a title and blocks of text. Block tags: p, h1, h2, h3, ul, ol, checklist, code-block, callout, quote, togglelist; a block is a string or {tag, text | runs, checked}.",
+          json!({"workspace_id": id, "parent_id": id, "title": {"type": "string"}, "blocks": {"type": "array"}}), &["workspace_id", "title"]),
+        t("get_doc", "A doc's title and blocks.", json!({"doc_id": id}), &["doc_id"]),
+        t("update_doc", "Changes a doc: its title, and its blocks (replaced, or appended with append: true).",
+          json!({"doc_id": id, "title": {"type": "string"}, "blocks": {"type": "array"}, "append": {"type": "boolean"}}), &["doc_id"]),
+        t("add_comment", "Comments on an object (object_id), or at a point of the board (x, y), or replies in a thread (thread_id, the first comment's id).",
+          json!({"board_id": id, "text": {"type": "string"}, "object_id": id, "thread_id": id, "x": {"type": "number"}, "y": {"type": "number"}}), &["board_id", "text"]),
+        t("list_comments", "A board's comment threads: the first comment, its object, replies, reactions, and whether it is resolved.", json!({"board_id": id}), &["board_id"]),
+        t("resolve_thread", "Resolves a comment thread, or reopens it (resolved: false).", json!({"comment_id": id, "resolved": {"type": "boolean"}}), &["comment_id"]),
+        t("react_to_comment", "Adds your emoji reaction to a comment, or takes it away (add: false).",
+          json!({"comment_id": id, "emoji": {"type": "string"}, "add": {"type": "boolean"}}), &["comment_id", "emoji"]),
+        t("delete_comment", "Deletes a comment (a first comment takes its replies).", json!({"comment_id": id}), &["comment_id"]),
+        t("voting_start", "Starts a voting session on a board: votes_per_person (none: unlimited), duration_seconds (a timer).",
+          json!({"board_id": id, "votes_per_person": {"type": "integer"}, "duration_seconds": {"type": "integer"}}), &["board_id"]),
+        t("voting_vote", "Puts a vote on an object of a board being voted on (delta 1), or takes one of yours back (-1).",
+          json!({"board_id": id, "object_id": id, "delta": {"type": "integer"}}), &["board_id", "object_id"]),
+        t("voting_end", "Ends the board's voting session.", json!({"board_id": id}), &["board_id"]),
+        t("voting_results", "The board's running voting session (your own votes) or the last that ended (totals and who voted what).", json!({"board_id": id}), &["board_id"]),
+        t("copy_item", "Copies a board, doc or folder with everything in it into a folder (parent_id) or My boards.",
+          json!({"item_id": id, "parent_id": id, "title": {"type": "string"}}), &["item_id"]),
+        t("save_as_template", "Saves a copy of a board as a template (in the workspace's Templates folder).", json!({"board_id": id}), &["board_id"]),
+        t("list_templates", "The workspace's templates.", json!({"workspace_id": id}), &["workspace_id"]),
+        t("create_from_template", "Makes a new board from a template.",
+          json!({"template_id": id, "parent_id": id, "title": {"type": "string"}}), &["template_id"]),
+        t("share_item", "Shares a board or folder with a person (email), a team (team_id), or anyone with a link (neither), as viewer or editor. Answers the link when there is one.",
+          json!({"item_id": id, "email": {"type": "string"}, "team_id": id, "role": {"type": "string", "enum": ["viewer", "editor"]}}), &["item_id"]),
+        t("list_shares", "Who a board or folder is shared with.", json!({"item_id": id}), &["item_id"]),
+        t("unshare_item", "Removes a share.", json!({"share_id": id}), &["share_id"]),
+    ]
+}
+
+// ---------------------------------------------------------------------------
+
+/// The `:order` a new tree item (board, folder, doc) gets among its siblings,
+/// as the app does: after the last one. Items without it collide in the
+/// client's tree index.
+pub async fn next_order(st: &AppState, parent: Uuid) -> ApiResult<Value> {
+    let n = items::children(&st.db, parent).await?.iter()
+        .filter(|i| i.item_type != "object" && i.item_type != "comment")
+        .map(|i| order_of(&transit::decode(&i.data))).max().unwrap_or(0);
+    Ok(json!([n + 1]))
+}
+
+fn order_of(d: &Value) -> i64 {
+    d[":order"][0].as_i64().unwrap_or(0)
+}
+
+/// Starts a context for editing `board`: the next z-order, the task container
+/// and the other settings objects need.
+async fn context(st: &AppState, user: &CurrentUser, board: Item) -> ApiResult<Ctx> {
+    let existing = items::children(&st.db, board.item_id).await?;
+    let order = existing.iter().filter(|i| i.item_type == "object").map(|i| order_of(&transit::decode(&i.data))).max().unwrap_or(0);
+    let bd = transit::decode(&board.data);
+    let container = bd[":task-container-id"].as_str().and_then(|s| Uuid::parse_str(s).ok());
+    let task_order = match container {
+        Some(c) => items::children(&st.db, c).await?.iter().filter_map(|t| transit::decode(&t.data)[":order"][0].as_i64()).max().unwrap_or(0),
+        None => 0,
+    };
+    Ok(Ctx {
+        workspace: board.workspace_id,
+        user: user.user_id,
+        order,
+        refs: HashMap::new(),
+        placed: HashMap::new(),
+        extra: vec![],
+        task_container: container,
+        task_order,
+        board_data_changed: None,
+        allow_private_links: st.config.link_allow_private,
+        board,
+    })
+}
+
+/// Gives the board its task container (cards live in it) if it has none.
+async fn ensure_container(st: &AppState, ctx: &mut Ctx) -> ApiResult<()> {
+    let bd = transit::decode(&ctx.board.data);
+    let id = match ctx.task_container {
+        Some(id) => id,
+        None => Uuid::new_v4(),
+    };
+    ctx.task_container = Some(id);
+    let missing = items::get(&st.db, id).await.is_err();
+    if bd[":task-container-id"].is_null() {
+        let mut nd = bd.clone();
+        nd[":task-container-id"] = json!(id);
+        ctx.board_data_changed = Some(nd);
+    }
+    if missing {
+        let data = json!({ ":from-snapshot": { ":item-id": ctx.board.item_id, ":stag": ctx.board.stag } });
+        ctx.extra.push(ItemWrite { item_id: id, parent_id: Some(ctx.board.item_id), item_type: "task-container".into(),
+                                   data: transit::encode(&data), title: String::new(), deleted: false });
+    }
+    Ok(())
+}
+
+fn placed_of(d: &Value) -> Placed {
+    let r = &d[":rect"];
+    Placed {
+        data: d.clone(),
+        kind: d[":object-type"].as_str().unwrap_or(":shape").to_string(),
+        rect: (r[":x"].as_f64().unwrap_or(0.0), r[":y"].as_f64().unwrap_or(0.0), r[":width"].as_f64().unwrap_or(0.0), r[":height"].as_f64().unwrap_or(0.0)),
+    }
+}
+
+async fn add_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let board: Uuid = arg(a, "board_id")?;
+    let b = item_for(st, user, board, Role::Member).await?;
+    billing::check_writable(st, b.workspace_id).await?;
+    let objs: Vec<Value> = arg(a, "objects")?;
+    let mut ctx = context(st, user, b.clone()).await?;
+    if objs.iter().any(|o| matches!(o["type"].as_str(), Some("card") | Some("stack"))) {
+        ensure_container(st, &mut ctx).await?;
+    }
+    let mut writes: Vec<ItemWrite> = vec![];
+    let mut made_ids = vec![];
+    let mut refs = serde_json::Map::new();
+    for o in &objs {
+        let made: Vec<Made> = agent::build(o, &mut ctx, st, user).await?;
+        for (i, m) in made.iter().enumerate() {
+            ctx.placed.insert(m.id, placed_of(&m.data));
+            if i == 0 {
+                if let Some(name) = o["ref"].as_str() {
+                    ctx.refs.insert(name.to_string(), m.id);
+                    refs.insert(name.to_string(), json!(m.id));
+                }
+            }
+            writes.push(ItemWrite { item_id: m.id, parent_id: Some(board), item_type: "object".into(), data: transit::encode(&m.data), title: String::new(), deleted: false });
+        }
+        made_ids.push(json!({ "id": made.first().map(|m| m.id), "type": o["type"], "ids": made.iter().map(|m| m.id).collect::<Vec<_>>() }));
+    }
+    let mut all: Vec<ItemWrite> = vec![];
+    if let Some(nd) = ctx.board_data_changed.take() {
+        all.push(ItemWrite { item_id: b.item_id, parent_id: b.parent_id, item_type: b.item_type.clone(), data: transit::encode(&nd), title: b.title.clone(), deleted: false });
+    }
+    all.append(&mut ctx.extra);
+    all.extend(writes);
+    billing::check_object_limit(st, b.workspace_id, &all).await?;
+    items::write(&st.db, &st.hub, b.workspace_id, user.user_id, all, None).await?;
+    Ok(json!({ "objects": made_ids, "ids": made_ids.iter().filter_map(|m| m["id"].as_str().map(|s| json!(s))).collect::<Vec<_>>(), "refs": refs }))
+}
+
+// ---------------------------------------------------------------------------
+// Updating
+
+fn set_rect_fields(d: &mut Value, o: &Value) {
+    for (k, key) in [("x", ":x"), ("y", ":y"), ("width", ":width"), ("height", ":height")] {
+        if let Some(v) = o[k].as_f64() {
+            d[":rect"][key] = json!(v);
+        }
+    }
+}
+
+async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let board: Uuid = arg(a, "board_id")?;
+    let b = item_for(st, user, board, Role::Member).await?;
+    billing::check_writable(st, b.workspace_id).await?;
+    let objs: Vec<Value> = arg(a, "objects")?;
+    let mut ctx = context(st, user, b.clone()).await?;
+    let mut writes = vec![];
+    for o in &objs {
+        let id: Uuid = arg(o, "id")?;
+        let item = items::get(&st.db, id).await?;
+        if item.parent_id != Some(board) {
+            return Err(ApiError::BadRequest(format!("{id} isn't on this board")));
+        }
+        let mut d = transit::decode(&item.data);
+        let kind = d[":object-type"].as_str().unwrap_or("").trim_start_matches(':').to_string();
+        set_rect_fields(&mut d, o);
+        if !o["blocks"].is_null() || o["text"].is_string() {
+            let spec = if !o["blocks"].is_null() { &o["blocks"] } else { &o["text"] };
+            d[":content"] = agent::content_of(spec, &["p", "ul", "ol", "checklist"])?;
+            if kind == "task" {
+                let title = agent::text_of(&d[":content"]);
+                update_task_title(st, &mut d, &title, &mut writes).await?;
+            }
+        }
+        if let Some(c) = o["color"].as_str() {
+            if kind == "stack" {
+                d[":card-color"] = json!(kw(c));
+            } else {
+                d[":style"][":color"] = json!(kw(c));
+            }
+        }
+        if let Some(s) = o["shape"].as_str() {
+            d[":shape-type"] = json!(kw(s));
+        }
+        if let Some(s) = o["deco"].as_str() {
+            d[":style"][":deco"] = json!(kw(s));
+        }
+        if let Some(s) = o["align"].as_str() {
+            d[":style"][":text-align"] = json!(kw(s));
+        }
+        if o.get("parent").is_some() {
+            if o["parent"].is_null() {
+                d.as_object_mut().map(|m| m.remove(":parent-object-id"));
+            } else {
+                d[":parent-object-id"] = json!(ctx.resolve(&o["parent"])?);
+            }
+        }
+        for (k, key) in [("connector_type", ":connector-type"), ("to_endpoint", ":to-endpoint"), ("from_endpoint", ":from-endpoint")] {
+            if let Some(s) = o[k].as_str() {
+                d[key] = json!(kw(s));
+            }
+        }
+        if kind == "connector" && (o.get("from").is_some() || o.get("to").is_some() || o["from_side"].is_string() || o["to_side"].is_string()) {
+            // The ends again: the new ones, else the ones it has.
+            let mut spec = o.clone();
+            for (k, idk) in [("from", ":from-id"), ("to", ":to-id")] {
+                if spec.get(k).is_none() {
+                    spec[k] = if d[idk].is_null() {
+                        json!({ "x": d[if k == "from" { ":from-pos" } else { ":to-pos" }][":x"], "y": d[if k == "from" { ":from-pos" } else { ":to-pos" }][":y"] })
+                    } else {
+                        d[idk].clone()
+                    };
+                }
+            }
+            spec["type"] = json!("connector");
+            let made = agent::build(&spec, &mut ctx, st, user).await?;
+            let m = &made[0].data;
+            for key in [":from-id", ":from-rel", ":from-object-type", ":from-pos", ":to-id", ":to-rel", ":to-object-type", ":to-pos", ":rect"] {
+                match m.get(key) {
+                    Some(v) => d[key] = v.clone(),
+                    None => {
+                        d.as_object_mut().map(|mm| mm.remove(key));
+                    }
+                }
+            }
+        }
+        if kind == "link" {
+            if let Some(u) = o["url"].as_str() {
+                d[":url"] = json!(agent::normalize_url(u));
+            }
+            if let Some(t) = o["title"].as_str() {
+                d[":enrich-title"] = json!(t);
+            }
+        }
+        if kind == "attachment" && o.get("crop").is_some() {
+            if o["crop"].is_null() {
+                d.as_object_mut().map(|m| m.remove(":crop"));
+            } else {
+                let c = agent::crop_value(&o["crop"]);
+                // The rect is the cropped part: it keeps its width and takes the crop's shape.
+                let nat = &d[":attachment"][":metadata"][":natural-size"];
+                if let (Some(nw), Some(nh)) = (nat[":width"].as_f64(), nat[":height"].as_f64()) {
+                    let w = d[":rect"][":width"].as_f64().unwrap_or(nw);
+                    let h = w * (c[":height"].as_f64().unwrap() * nh) / (c[":width"].as_f64().unwrap() * nw);
+                    d[":rect"][":height"] = json!(h);
+                    d[":size"] = json!({ ":width": w, ":height": h });
+                }
+                d[":crop"] = c;
+            }
+        }
+        if let Some(p) = o["patch"].as_object() {
+            for (k, v) in p {
+                if v.is_null() {
+                    d.as_object_mut().map(|m| m.remove(&kw(k)));
+                } else {
+                    d[&kw(k)] = v.clone();
+                }
+            }
+        }
+        // The client draws an object whose drawing is gone.
+        if let Some(m) = d.as_object_mut() {
+            m.remove(":gfx");
+        }
+        writes.push(ItemWrite { item_id: id, parent_id: item.parent_id, item_type: item.item_type, data: transit::encode(&d), title: item.title, deleted: false });
+    }
+    writes.append(&mut ctx.extra);
+    items::write(&st.db, &st.hub, b.workspace_id, user.user_id, writes, None).await?;
+    Ok(json!({ "ok": true }))
+}
+
+/// A card's new title goes to its task item and the card's reference to it.
+async fn update_task_title(st: &AppState, d: &mut Value, title: &str, writes: &mut Vec<ItemWrite>) -> ApiResult<()> {
+    let Some(task_id) = d[":task-ref"][":item-id"].as_str().and_then(|s| Uuid::parse_str(s).ok()) else { return Ok(()) };
+    let task = items::get(&st.db, task_id).await?;
+    let mut td = transit::decode(&task.data);
+    td[":title"] = json!(title);
+    td[":nodes"] = title_nodes(title);
+    writes.push(ItemWrite { item_id: task_id, parent_id: task.parent_id, item_type: task.item_type, data: transit::encode(&td), title: title.to_string(), deleted: false });
+    d[":task-ref"][":title"] = json!(title);
+    d[":task-ref"][":nodes"] = title_nodes(title);
+    d[":task-ref"][":item-slug"] = json!(agent::item_slug(title, task_id));
+    Ok(())
+}
+
+fn title_nodes(title: &str) -> Value {
+    if title.is_empty() {
+        return Value::Null;
+    }
+    let mut m = serde_json::Map::new();
+    for (i, ch) in title.chars().enumerate() {
+        m.insert(agent::idx_key(i), json!(ch.to_string()));
+    }
+    json!({ "#AVLMap": Value::Object(m) })
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+
+fn plain(v: &Value) -> Value {
+    json!(v.as_str().map(|s| s.trim_start_matches(':')))
+}
+
+pub fn summarize(item: &Item, details: bool) -> Value {
+    let d = transit::decode(&item.data);
+    let raw_kind = d[":object-type"].as_str().unwrap_or(&item.item_type).trim_start_matches(':').to_string();
+    let kind = match raw_kind.as_str() {
+        "simple-note" => "sticky".to_string(),
+        "task" => "card".to_string(),
+        "attachment" if d[":attachment"][":mime-type"].as_str().is_some_and(|m| m.starts_with("image/")) => "image".to_string(),
+        "attachment" => "file".to_string(),
+        "frame" if d[":section"].as_bool() == Some(true) => "section".to_string(),
+        "mindmap" if d[":is-root?"].as_bool() == Some(true) => "mindmap".to_string(),
+        "mindmap" => "mindmap_node".to_string(),
+        other => other.to_string(),
+    };
+    let r = &d[":rect"];
+    let mut o = json!({ "id": item.item_id, "type": kind, "text": agent::text_of(&d[":content"]),
+                        "x": r[":x"], "y": r[":y"], "width": r[":width"], "height": r[":height"] });
+    if let Some(c) = d[":style"][":color"].as_str() {
+        o["color"] = json!(c.trim_start_matches(':'));
+    }
+    if !d[":shape-type"].is_null() {
+        o["shape"] = plain(&d[":shape-type"]);
+    }
+    if !d[":style"][":deco"].is_null() {
+        o["deco"] = plain(&d[":style"][":deco"]);
+    }
+    if !d[":parent-object-id"].is_null() {
+        o["parent_object"] = d[":parent-object-id"].clone();
+    }
+    match raw_kind.as_str() {
+        "connector" => {
+            o["from"] = d[":from-id"].clone();
+            o["to"] = d[":to-id"].clone();
+            o["connector_type"] = plain(&d[":connector-type"]);
+            o["to_endpoint"] = plain(&d[":to-endpoint"]);
+            if !d[":from-endpoint"].is_null() {
+                o["from_endpoint"] = plain(&d[":from-endpoint"]);
+            }
+            if !d[":from-pos"].is_null() {
+                o["from_pos"] = json!({ "x": d[":from-pos"][":x"], "y": d[":from-pos"][":y"] });
+                o["to_pos"] = json!({ "x": d[":to-pos"][":x"], "y": d[":to-pos"][":y"] });
+            }
+        }
+        "mindmap" => {
+            o["level"] = d[":level"].clone();
+            o["parent"] = d[":parent-object-id"].clone();
+        }
+        "task" => {
+            o["title"] = d[":task-ref"][":title"].clone();
+            o["size"] = plain(&d[":size"]);
+            o["task_item"] = d[":task-ref"][":item-id"].clone();
+            if d[":group-type"].as_str() == Some(":stack") {
+                o["stack"] = d[":parent-object-id"].clone();
+            }
+        }
+        "stack" => {
+            o["size"] = plain(&d[":size"]);
+            if !d[":card-color"].is_null() {
+                o["card_color"] = plain(&d[":card-color"]);
+            }
+        }
+        "link" => {
+            o["url"] = d[":url"].clone();
+            o["title"] = d[":enrich-title"].clone();
+            o["has_icon"] = json!(!d[":icon-url"].is_null());
+            o["has_image"] = json!(!d[":enrich-image"].is_null());
+        }
+        "attachment" => {
+            let at = &d[":attachment"];
+            o["file_name"] = at[":file-name"].clone();
+            o["mime_type"] = at[":mime-type"].clone();
+            o["natural_size"] = json!({ "width": at[":metadata"][":natural-size"][":width"], "height": at[":metadata"][":natural-size"][":height"] });
+            o["url"] = at[":metadata"][":thumbnail-url"].clone();
+            if !d[":crop"].is_null() {
+                o["crop"] = json!({ "x": d[":crop"][":x"], "y": d[":crop"][":y"], "width": d[":crop"][":width"], "height": d[":crop"][":height"] });
+            }
+        }
+        "frame" => {
+            o["frame_type"] = plain(&d[":frame-type"]);
+        }
+        _ => {}
+    }
+    if details {
+        o["data"] = d;
+    }
+    o
+}
+
+async fn get_board(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let board: Uuid = arg(a, "board_id")?;
+    let item = item_for(st, user, board, Role::Viewer).await?;
+    let details = opt_arg::<bool>(a, "details")?.unwrap_or(false);
+    let mut objects: Vec<Item> = items::children(&st.db, board).await?.into_iter().filter(|i| i.item_type == "object").collect();
+    objects.sort_by_key(|i| order_of(&transit::decode(&i.data)));
+    Ok(json!({ "id": board, "title": item.title, "objects": objects.iter().map(|i| summarize(i, details)).collect::<Vec<_>>() }))
+}
+
+async fn get_object(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let id: Uuid = arg(a, "item_id")?;
+    let item = item_for(st, user, id, Role::Viewer).await?;
+    Ok(json!({ "id": item.item_id, "parent_id": item.parent_id, "item_type": item.item_type, "title": item.title,
+               "deleted": item.deleted.is_some(), "data": transit::decode(&item.data) }))
+}
+
+async fn delete_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let board: Uuid = arg(a, "board_id")?;
+    let b = item_for(st, user, board, Role::Member).await?;
+    billing::check_writable(st, b.workspace_id).await?;
+    let ids: Vec<Uuid> = arg(a, "ids")?;
+    let all = items::children(&st.db, board).await?;
+    let mut doomed: Vec<Uuid> = ids.clone();
+    for id in &ids {
+        let item = items::get(&st.db, *id).await?;
+        if item.parent_id != Some(board) {
+            return Err(ApiError::BadRequest(format!("{id} isn't on this board")));
+        }
+    }
+    // What hangs from them: a stack's cards, a node's branches, what a frame holds.
+    let mut i = 0;
+    while i < doomed.len() {
+        let me = doomed[i].to_string();
+        for c in &all {
+            if transit::decode(&c.data)[":parent-object-id"].as_str() == Some(&me) && !doomed.contains(&c.item_id) {
+                doomed.push(c.item_id);
+            }
+        }
+        i += 1;
+    }
+    let mut writes = vec![];
+    for id in &doomed {
+        let Some(item) = all.iter().find(|c| c.item_id == *id) else { continue };
+        let d = transit::decode(&item.data);
+        // A card's task item goes with it.
+        if let Some(t) = d[":task-ref"][":item-id"].as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+            if let Ok(task) = items::get(&st.db, t).await {
+                writes.push(ItemWrite { item_id: t, parent_id: task.parent_id, item_type: task.item_type, data: task.data, title: task.title, deleted: true });
+            }
+        }
+        writes.push(ItemWrite { item_id: *id, parent_id: item.parent_id, item_type: item.item_type.clone(), data: item.data.clone(), title: item.title.clone(), deleted: true });
+    }
+    items::write(&st.db, &st.hub, b.workspace_id, user.user_id, writes, None).await?;
+    Ok(json!({ "ok": true, "deleted": doomed }))
+}
+
+// ---------------------------------------------------------------------------
+// Images
+
+/// The bytes of an image from a URL or base64 data, stored as an asset in
+/// the workspace: its id, type, name, size, natural size and URL.
+pub async fn store_image(st: &AppState, user: &CurrentUser, workspace: Uuid, o: &Value) -> ApiResult<(Uuid, String, String, usize, (u32, u32), String)> {
+    let (bytes, name) = if let Some(url) = o["url"].as_str() {
+        let (_, bytes) = crate::links::fetch_bytes(url, 20 * 1024 * 1024, st.config.link_allow_private).await?;
+        let name = o["file_name"].as_str().map(String::from).unwrap_or_else(|| url.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("image").split('?').next().unwrap_or("image").to_string());
+        (bytes, name)
+    } else if let Some(data) = o["data_base64"].as_str() {
+        let data = data.split_once(',').filter(|(h, _)| h.starts_with("data:")).map(|(_, d)| d).unwrap_or(data);
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| ApiError::BadRequest(format!("data_base64: {e}")))?;
+        (bytes, o["file_name"].as_str().unwrap_or("image").to_string())
+    } else {
+        return Err(ApiError::BadRequest("an image needs a url or data_base64".into()));
+    };
+    let natural = agent::image_size(&bytes).ok_or_else(|| ApiError::BadRequest("that isn't a png, jpeg, gif or webp image".into()))?;
+    if natural.0 > 8192 || natural.1 > 8192 || natural.0 == 0 || natural.1 == 0 {
+        return Err(ApiError::BadRequest("images up to 8192 px a side are supported".into()));
+    }
+    let mime = match &bytes[..4.min(bytes.len())] {
+        [0x89, b'P', b'N', b'G'] => "image/png",
+        [0xff, 0xd8, ..] => "image/jpeg",
+        [b'G', b'I', b'F', _] => "image/gif",
+        _ => "image/webp",
+    };
+    let ext = mime.trim_start_matches("image/");
+    let name = if name.contains('.') { name } else { format!("{name}.{ext}") };
+    let asset = crate::assets::store(st, user, workspace, mime, &name, &bytes).await?;
+    let url = format!("{}/assets/{asset}", st.config.public_url);
+    Ok((asset, mime.to_string(), name, bytes.len(), natural, url))
+}
+
+// ---------------------------------------------------------------------------
+// Docs, folders
+
+async fn parent_or_section(st: &AppState, w: Uuid, a: &Value) -> ApiResult<Uuid> {
+    Ok(match opt_arg::<Uuid>(a, "parent_id")? {
+        Some(p) => p,
+        None => sqlx::query_scalar("SELECT item_id FROM items WHERE workspace_id = $1 AND item_type = 'section' ORDER BY created LIMIT 1")
+            .bind(w)
+            .fetch_one(&st.db)
+            .await?,
+    })
+}
+
+const DOC_TAGS: &[&str] = &["p", "h1", "h2", "h3", "ul", "ol", "checklist", "code-block", "callout", "quote", "togglelist"];
+
+/// A doc's content: the title block (first), the given blocks, and an empty
+/// paragraph at the end, as the page editor keeps it.
+fn doc_content(title: &str, blocks: &Value, start: usize) -> ApiResult<Value> {
+    let mut all = vec![];
+    if start == 0 {
+        all.push(json!({ "tag": "title", "text": title }));
+    }
+    all.extend(blocks.as_array().cloned().unwrap_or_default());
+    let n = all.len();
+    let _ = n;
+    let mut m = serde_json::Map::new();
+    for (i, s) in all.iter().enumerate() {
+        let is_title = start == 0 && i == 0;
+        let spec = if is_title { json!({ "tag": "p", "text": title }) } else { s.clone() };
+        let c = agent::content_of(&json!([spec]), DOC_TAGS)?;
+        let (_, mut b) = c.as_object().and_then(|o| o.iter().next().map(|(k, v)| (k.clone(), v.clone()))).unwrap();
+        b[":idx"] = json!(agent::idx_key(start + i));
+        if is_title {
+            b[":tag"] = json!(":title");
+        }
+        m.insert(Uuid::new_v4().to_string(), b);
+    }
+    Ok(Value::Object(m))
+}
+
+fn sorted_blocks(content: &Value) -> Vec<(String, String, Value)> {
+    let mut v: Vec<(String, String, Value)> = content.as_object().map(|m| m.iter().map(|(k, b)| (b[":idx"].as_str().unwrap_or_default().to_string(), k.clone(), b.clone())).collect()).unwrap_or_default();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
+
+async fn create_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let w: Uuid = arg(a, "workspace_id")?;
+    ws::require(&st.db, w, user, Role::Member).await?;
+    billing::check_writable(st, w).await?;
+    let title: String = arg(a, "title")?;
+    let parent = parent_or_section(st, w, a).await?;
+    let blocks = a.get("blocks").cloned().unwrap_or(json!([]));
+    let mut content = doc_content(&title, &blocks, 0)?;
+    // The page always ends with an empty paragraph.
+    let n = content.as_object().map(|m| m.len()).unwrap_or(1);
+    let last_text = sorted_blocks(&content).last().map(|(_, _, b)| agent::text_of(&json!({"x": b}))).unwrap_or_default();
+    if n > 1 && !last_text.is_empty() {
+        let tail = agent::content_of(&json!(""), &["p"])?;
+        let (k, mut b) = tail.as_object().unwrap().iter().next().map(|(k, v)| (k.clone(), v.clone())).unwrap();
+        b[":idx"] = json!(agent::idx_key(n));
+        content[&k] = b;
+    }
+    let id = Uuid::new_v4();
+    let data = json!({ ":title": title, ":file-type": ":page", ":content": content, ":order": next_order(st, parent).await? });
+    items::write(&st.db, &st.hub, w, user.user_id, vec![ItemWrite { item_id: id, parent_id: Some(parent), item_type: "file".into(),
+        data: transit::encode(&data), title: title.clone(), deleted: false }], None).await?;
+    Ok(json!({ "id": id, "title": title }))
+}
+
+fn doc_blocks_json(content: &Value) -> Vec<Value> {
+    sorted_blocks(content)
+        .into_iter()
+        .map(|(_, id, b)| {
+            let mut o = json!({ "id": id, "tag": b[":tag"].as_str().unwrap_or(":p").trim_start_matches(':'),
+                                "text": agent::text_of(&json!({ "x": b })) });
+            if !b[":checked?"].is_null() {
+                o["checked"] = b[":checked?"].clone();
+            }
+            o
+        })
+        .collect()
+}
+
+async fn get_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let id: Uuid = arg(a, "doc_id")?;
+    let item = item_for(st, user, id, Role::Viewer).await?;
+    let d = transit::decode(&item.data);
+    if d[":file-type"].as_str() != Some(":page") {
+        return Err(ApiError::BadRequest("that isn't a doc".into()));
+    }
+    Ok(json!({ "id": id, "title": d[":title"], "blocks": doc_blocks_json(&d[":content"]) }))
+}
+
+async fn update_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let id: Uuid = arg(a, "doc_id")?;
+    let item = item_for(st, user, id, Role::Member).await?;
+    billing::check_writable(st, item.workspace_id).await?;
+    let mut d = transit::decode(&item.data);
+    if d[":file-type"].as_str() != Some(":page") {
+        return Err(ApiError::BadRequest("that isn't a doc".into()));
+    }
+    let title = opt_arg::<String>(a, "title")?.unwrap_or_else(|| d[":title"].as_str().unwrap_or_default().to_string());
+    let append = opt_arg::<bool>(a, "append")?.unwrap_or(false);
+    if let Some(blocks) = a.get("blocks").filter(|b| !b.is_null()) {
+        if append {
+            let existing = sorted_blocks(&d[":content"]);
+            // New blocks go before the trailing empty paragraph, which stays the last.
+            let mut content = d[":content"].clone();
+            let tail = existing.last().filter(|(_, _, b)| agent::text_of(&json!({ "x": b })).is_empty() && existing.len() > 1).cloned();
+            let start = existing.len() - usize::from(tail.is_some());
+            let added = doc_content(&title, blocks, start.max(1))?;
+            for (k, v) in added.as_object().unwrap() {
+                content[k] = v.clone();
+            }
+            if let Some((_, tid, mut tb)) = tail {
+                tb[":idx"] = json!(agent::idx_key(start + added.as_object().unwrap().len()));
+                content[&tid] = tb;
+            }
+            d[":content"] = content;
+        } else {
+            let mut content = doc_content(&title, blocks, 0)?;
+            let n = content.as_object().map(|m| m.len()).unwrap_or(1);
+            let tail = agent::content_of(&json!(""), &["p"])?;
+            let (k, mut b) = tail.as_object().unwrap().iter().next().map(|(k, v)| (k.clone(), v.clone())).unwrap();
+            b[":idx"] = json!(agent::idx_key(n));
+            content[&k] = b;
+            d[":content"] = content;
+        }
+    } else if a.get("title").is_some() {
+        // Only the title: the first block.
+        if let Some((_, tid, mut tb)) = sorted_blocks(&d[":content"]).into_iter().next() {
+            tb[":content"] = if title.is_empty() { json!([]) } else { json!([agent::text_value(&title)]) };
+            d[":content"][&tid] = tb;
+        }
+    }
+    d[":title"] = json!(title);
+    items::write(&st.db, &st.hub, item.workspace_id, user.user_id, vec![ItemWrite { item_id: id, parent_id: item.parent_id, item_type: item.item_type,
+        data: transit::encode(&d), title: title.clone(), deleted: false }], None).await?;
+    Ok(json!({ "ok": true, "blocks": doc_blocks_json(&d[":content"]).len() }))
+}
+
+// ---------------------------------------------------------------------------
+// Comments
+
+fn comment_content(text: &str) -> Value {
+    json!(text.split('\n').map(|l| if l.is_empty() { json!([":p"]) } else { json!([":p", agent::text_value(l)]) }).collect::<Vec<_>>())
+}
+
+fn comment_text(content: &Value) -> String {
+    content.as_array().map(|ps| ps.iter().map(|p| p.as_array().map(|n| n.iter().skip(1).map(|x| x.as_str().map(String::from).or_else(|| x["#str"].as_str().map(String::from)).unwrap_or_default()).collect::<String>()).unwrap_or_default()).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+}
+
+async fn comment_item(st: &AppState, user: &CurrentUser, id: Uuid, min: Role) -> ApiResult<Item> {
+    let item = item_for(st, user, id, min).await?;
+    if item.item_type != "comment" {
+        return Err(ApiError::BadRequest("that isn't a comment".into()));
+    }
+    Ok(item)
+}
+
+async fn write_one(st: &AppState, user: &CurrentUser, item: &Item, d: &Value, deleted: bool) -> ApiResult<()> {
+    items::write(&st.db, &st.hub, item.workspace_id, user.user_id, vec![ItemWrite { item_id: item.item_id, parent_id: item.parent_id,
+        item_type: item.item_type.clone(), data: transit::encode(d), title: item.title.clone(), deleted }], None).await?;
+    Ok(())
+}
+
+async fn add_comment(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let board: Uuid = arg(a, "board_id")?;
+    let b = item_for(st, user, board, Role::Member).await?;
+    billing::check_writable(st, b.workspace_id).await?;
+    let text: String = arg(a, "text")?;
+    let mut d = json!({ ":content": comment_content(&text), ":draft-content": null, ":published": agent::now_value(), ":user-id": user.user_id });
+    if let Some(thread) = opt_arg::<Uuid>(a, "thread_id")? {
+        let root = items::get(&st.db, thread).await?;
+        if root.item_type != "comment" || root.parent_id != Some(board) {
+            return Err(ApiError::BadRequest("thread_id is the first comment of a thread on this board".into()));
+        }
+        d[":attached-to-id"] = json!(thread);
+    } else if let Some(obj) = opt_arg::<Uuid>(a, "object_id")? {
+        let o = items::get(&st.db, obj).await?;
+        if o.parent_id != Some(board) || o.item_type != "object" {
+            return Err(ApiError::BadRequest("object_id isn't an object of this board".into()));
+        }
+        d[":attached-to-id"] = json!(obj);
+        d[":rpos"] = Value::Null;
+    } else {
+        d[":pos"] = json!({ ":x": a["x"].as_f64().unwrap_or(0.0), ":y": a["y"].as_f64().unwrap_or(0.0) });
+    }
+    let id = Uuid::new_v4();
+    items::write(&st.db, &st.hub, b.workspace_id, user.user_id, vec![ItemWrite { item_id: id, parent_id: Some(board), item_type: "comment".into(),
+        data: transit::encode(&d), title: String::new(), deleted: false }], None).await?;
+    Ok(json!({ "id": id }))
+}
+
+fn reactions_json(d: &Value) -> Value {
+    let mut out = vec![];
+    if let Some(m) = d[":reactions"][":user-reactions"].as_object() {
+        let mut counts: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for (u, set) in m {
+            let emojis = set["#set"].as_array().cloned().unwrap_or_default();
+            for e in emojis {
+                if let Some(e) = e.as_str() {
+                    counts.entry(e.to_string()).or_default().push(u.clone());
+                }
+            }
+        }
+        for (e, users) in counts {
+            out.push(json!({ "emoji": e, "count": users.len(), "users": users }));
+        }
+    }
+    json!(out)
+}
+
+async fn list_comments(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let board: Uuid = arg(a, "board_id")?;
+    item_for(st, user, board, Role::Viewer).await?;
+    let all: Vec<Item> = items::children(&st.db, board).await?.into_iter().filter(|i| i.item_type == "comment").collect();
+    let decoded: Vec<(Item, Value)> = all.into_iter().map(|i| { let d = transit::decode(&i.data); (i, d) }).collect();
+    let ids: Vec<String> = decoded.iter().map(|(i, _)| i.item_id.to_string()).collect();
+    let one = |i: &Item, d: &Value| json!({ "id": i.item_id, "text": comment_text(&d[":content"]), "user_id": d[":user-id"],
+                                             "published": d[":published"]["#DateTime"], "reactions": reactions_json(d) });
+    let mut threads = vec![];
+    for (i, d) in &decoded {
+        let attached = d[":attached-to-id"].as_str();
+        if attached.is_some_and(|a| ids.contains(&a.to_string())) {
+            continue;
+        }
+        let mut t = one(i, d);
+        t["object_id"] = d[":attached-to-id"].clone();
+        if !d[":pos"].is_null() {
+            t["pos"] = json!({ "x": d[":pos"][":x"], "y": d[":pos"][":y"] });
+        }
+        t["resolved"] = json!(!d[":resolved"].is_null());
+        let me = i.item_id.to_string();
+        let mut replies: Vec<&(Item, Value)> = decoded.iter().filter(|(_, rd)| rd[":attached-to-id"].as_str() == Some(&me)).collect();
+        replies.sort_by(|x, y| x.1[":published"]["#DateTime"].as_str().cmp(&y.1[":published"]["#DateTime"].as_str()));
+        t["replies"] = json!(replies.iter().map(|(ri, rd)| one(ri, rd)).collect::<Vec<_>>());
+        threads.push(t);
+    }
+    Ok(json!({ "threads": threads }))
+}
+
+async fn resolve_thread(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let id: Uuid = arg(a, "comment_id")?;
+    let item = comment_item(st, user, id, Role::Member).await?;
+    let mut d = transit::decode(&item.data);
+    if opt_arg::<bool>(a, "resolved")?.unwrap_or(true) {
+        d[":resolved"] = agent::now_value();
+    } else {
+        d.as_object_mut().map(|m| m.remove(":resolved"));
+    }
+    write_one(st, user, &item, &d, false).await?;
+    Ok(json!({ "ok": true }))
+}
+
+async fn react(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let id: Uuid = arg(a, "comment_id")?;
+    let emoji: String = arg(a, "emoji")?;
+    let add = opt_arg::<bool>(a, "add")?.unwrap_or(true);
+    let item = comment_item(st, user, id, Role::Member).await?;
+    let mut d = transit::decode(&item.data);
+    let me = user.user_id.to_string();
+    let mut mine: Vec<Value> = d[":reactions"][":user-reactions"][&me]["#set"].as_array().cloned().unwrap_or_default();
+    mine.retain(|e| e.as_str() != Some(&emoji));
+    if add {
+        mine.push(json!(emoji));
+    }
+    if mine.is_empty() {
+        if let Some(m) = d[":reactions"][":user-reactions"].as_object_mut() {
+            m.remove(&me);
+        }
+    } else {
+        d[":reactions"][":user-reactions"][&me] = json!({ "#set": mine });
+    }
+    let any = d[":reactions"][":user-reactions"].as_object().is_some_and(|m| m.values().any(|s| s["#set"].as_array().is_some_and(|a| a.iter().any(|e| e.as_str() == Some(&emoji)))));
+    if any {
+        if d[":reactions"][":reacted-at"][&emoji].is_null() {
+            d[":reactions"][":reacted-at"][&emoji] = agent::now_value();
+        }
+    } else if let Some(m) = d[":reactions"][":reacted-at"].as_object_mut() {
+        m.remove(&emoji);
+    }
+    write_one(st, user, &item, &d, false).await?;
+    Ok(json!({ "reactions": reactions_json(&d) }))
+}
+
+async fn delete_comment(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
+    let id: Uuid = arg(a, "comment_id")?;
+    let item = comment_item(st, user, id, Role::Member).await?;
+    let me = id.to_string();
+    let mut writes = vec![ItemWrite { item_id: id, parent_id: item.parent_id, item_type: "comment".into(), data: item.data.clone(), title: item.title.clone(), deleted: true }];
+    for r in items::children(&st.db, item.parent_id.unwrap_or(id)).await? {
+        if r.item_type == "comment" && transit::decode(&r.data)[":attached-to-id"].as_str() == Some(&me) {
+            writes.push(ItemWrite { item_id: r.item_id, parent_id: r.parent_id, item_type: "comment".into(), data: r.data, title: r.title, deleted: true });
+        }
+    }
+    items::write(&st.db, &st.hub, item.workspace_id, user.user_id, writes, None).await?;
+    Ok(json!({ "ok": true }))
+}
+
+// ---------------------------------------------------------------------------
+// Copies and templates
+
+/// Copies `root` and everything under it into `parent`, with new ids (every
+/// reference to an item inside the copy follows). `edit` changes the copy's root data.
+async fn copy_tree(st: &AppState, user: &CurrentUser, root: &Item, parent: Uuid, title: Option<&str>, template: Option<bool>) -> ApiResult<Uuid> {
+    let mut all = vec![root.clone()];
+    let mut i = 0;
+    while i < all.len() {
+        let kids = items::children(&st.db, all[i].item_id).await?;
+        all.extend(kids);
+        i += 1;
+    }
+    let map: HashMap<Uuid, Uuid> = all.iter().map(|i| (i.item_id, Uuid::new_v4())).collect();
+    let mut writes = vec![];
+    for it in &all {
+        let remapped = transit::remap_str(&it.data, &map);
+        let is_root = it.item_id == root.item_id;
+        let mut data = remapped;
+        let mut item_title = it.title.clone();
+        if is_root {
+            let mut d = transit::decode(&data);
+            if let Some(t) = title {
+                let key = if it.item_type == "file" { ":title" } else { ":name" };
+                d[key] = json!(t);
+                item_title = t.to_string();
+            }
+            match template {
+                Some(true) => d[":template?"] = json!(true),
+                Some(false) => {
+                    d.as_object_mut().map(|m| m.remove(":template?"));
+                }
+                None => {}
+            }
+            d.as_object_mut().map(|m| m.remove(":password"));
+            d[":order"] = next_order(st, parent).await?;
+            data = transit::encode(&d);
+        }
+        writes.push(ItemWrite { item_id: map[&it.item_id], parent_id: if is_root { Some(parent) } else { it.parent_id.and_then(|p| map.get(&p).copied()) },
+            item_type: it.item_type.clone(), data, title: item_title, deleted: false });
+    }
+    billing::check_object_limit(st, root.workspace_id, &writes).await?;
+    // Batches, so a big board is not one huge write.
+    for chunk in writes.chunks(500) {
+        items::write(&st.db, &st.hub, root.workspace_id, user.user_id, chunk.to_vec(), None).await?;
+    }
+    Ok(map[&root.item_id])
+}
+
+async fn templates_folder(st: &AppState, user: &CurrentUser, w: Uuid) -> ApiResult<Uuid> {
+    let section = parent_or_section(st, w, &json!({})).await?;
+    for f in items::children(&st.db, section).await? {
+        if f.item_type == "folder" && transit::decode(&f.data)[":templates-folder?"].as_bool() == Some(true) {
+            return Ok(f.item_id);
+        }
+    }
+    let id = Uuid::new_v4();
+    let data = json!({ ":name": "Templates", ":templates-folder?": true, ":order": next_order(st, section).await? });
+    items::write(&st.db, &st.hub, w, user.user_id, vec![ItemWrite { item_id: id, parent_id: Some(section), item_type: "folder".into(),
+        data: transit::encode(&data), title: "Templates".into(), deleted: false }], None).await?;
+    Ok(id)
+}
+
+// ---------------------------------------------------------------------------
+
+pub async fn call(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> ApiResult<Option<Value>> {
+    Ok(Some(match name {
+        "add_objects" => add_objects(st, user, a).await?,
+        "update_objects" => update_objects(st, user, a).await?,
+        "get_board" => get_board(st, user, a).await?,
+        "get_object" => get_object(st, user, a).await?,
+        "delete_objects" => delete_objects(st, user, a).await?,
+        "create_doc" => create_doc(st, user, a).await?,
+        "get_doc" => get_doc(st, user, a).await?,
+        "update_doc" => update_doc(st, user, a).await?,
+        "add_comment" => add_comment(st, user, a).await?,
+        "list_comments" => list_comments(st, user, a).await?,
+        "resolve_thread" => resolve_thread(st, user, a).await?,
+        "react_to_comment" => react(st, user, a).await?,
+        "delete_comment" => delete_comment(st, user, a).await?,
+        "voting_start" | "voting_vote" | "voting_end" | "voting_results" => {
+            let board: Uuid = arg(a, "board_id")?;
+            let action = match name { "voting_start" => "voting.start", "voting_vote" => "voting.vote", "voting_end" => "voting.end", _ => "voting.get" };
+            let mut p = json!({ "board-id": board });
+            for (k, key) in [("votes_per_person", "votes-per-person"), ("duration_seconds", "duration-seconds"), ("object_id", "object-id")] {
+                if !a[k].is_null() {
+                    p[key] = a[k].clone();
+                }
+            }
+            if name == "voting_vote" {
+                p["delta"] = a["delta"].clone();
+                if p["delta"].is_null() {
+                    p["delta"] = json!(1);
+                }
+            }
+            crate::voting::call(st, user, action, &p).await?
+        }
+        "copy_item" => {
+            let id: Uuid = arg(a, "item_id")?;
+            let item = item_for(st, user, id, Role::Member).await?;
+            billing::check_writable(st, item.workspace_id).await?;
+            let parent = match opt_arg::<Uuid>(a, "parent_id")? {
+                Some(p) => {
+                    let pi = item_for(st, user, p, Role::Member).await?;
+                    if pi.workspace_id != item.workspace_id {
+                        return Err(ApiError::BadRequest("can't copy between workspaces".into()));
+                    }
+                    p
+                }
+                None => parent_or_section(st, item.workspace_id, &json!({})).await?,
+            };
+            let title = opt_arg::<String>(a, "title")?;
+            let copy = copy_tree(st, user, &item, parent, title.as_deref(), None).await?;
+            json!({ "id": copy })
+        }
+        "save_as_template" => {
+            let id: Uuid = arg(a, "board_id")?;
+            let item = item_for(st, user, id, Role::Member).await?;
+            if transit::decode(&item.data)[":file-type"].as_str() != Some(":board") {
+                return Err(ApiError::BadRequest("only boards can be templates".into()));
+            }
+            billing::check_writable(st, item.workspace_id).await?;
+            let folder = templates_folder(st, user, item.workspace_id).await?;
+            let copy = copy_tree(st, user, &item, folder, None, Some(true)).await?;
+            json!({ "id": copy, "folder_id": folder })
+        }
+        "list_templates" => {
+            let w: Uuid = arg(a, "workspace_id")?;
+            ws::require(&st.db, w, user, Role::Viewer).await?;
+            let rows: Vec<Item> = sqlx::query_as(
+                "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+                 FROM items WHERE workspace_id = $1 AND item_type = 'file' AND deleted IS NULL AND data LIKE '%template?%' ORDER BY title",
+            )
+            .bind(w)
+            .fetch_all(&st.db)
+            .await?;
+            json!(rows.iter().filter(|i| transit::decode(&i.data)[":template?"].as_bool() == Some(true)).map(|i| json!({ "id": i.item_id, "title": i.title })).collect::<Vec<_>>())
+        }
+        "create_from_template" => {
+            let id: Uuid = arg(a, "template_id")?;
+            let item = item_for(st, user, id, Role::Member).await?;
+            if transit::decode(&item.data)[":template?"].as_bool() != Some(true) {
+                return Err(ApiError::BadRequest("that isn't a template".into()));
+            }
+            billing::check_writable(st, item.workspace_id).await?;
+            let parent = match opt_arg::<Uuid>(a, "parent_id")? {
+                Some(p) => p,
+                None => parent_or_section(st, item.workspace_id, &json!({})).await?,
+            };
+            let title = opt_arg::<String>(a, "title")?;
+            let copy = copy_tree(st, user, &item, parent, title.as_deref(), Some(false)).await?;
+            json!({ "id": copy })
+        }
+        "share_item" => {
+            let mut p = json!({ "item-id": a["item_id"] });
+            if !a["email"].is_null() {
+                p["email"] = a["email"].clone();
+            }
+            if !a["team_id"].is_null() {
+                p["team-id"] = a["team_id"].clone();
+            }
+            p["role"] = a.get("role").cloned().unwrap_or(json!("viewer"));
+            crate::sharing::call(st, user, "items.share", &p).await?
+        }
+        "list_shares" => crate::sharing::call(st, user, "items.list-shares", &json!({ "item-id": a["item_id"] })).await?,
+        "unshare_item" => crate::sharing::call(st, user, "items.unshare", &json!({ "share-id": a["share_id"] })).await?,
+        _ => return Ok(None),
+    }))
+}
+
+/// Folders and boards for create_*: a tabbed folder is a :multipage item.
+pub fn tabbed_folder(title: &str) -> (&'static str, Value) {
+    ("multipage", json!({ ":name": title }))
+}

@@ -1,6 +1,8 @@
 //! boards-server: the open-source backend for Boards. See docs/SERVER.md.
 
 mod account_events;
+mod agent;
+mod agent_more;
 mod ai;
 mod accounts;
 mod api;

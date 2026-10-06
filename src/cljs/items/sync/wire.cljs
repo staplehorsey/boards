@@ -25,7 +25,7 @@
   [s]
   (when (string? s) (transit/parse-date-time (str/replace s #"(\.\d{3})\d+" "$1"))))
 
-(def ^:private tree-types #{:workspace :section :trash :folder :file})
+(def ^:private tree-types #{:workspace :section :trash :folder :file :multipage})
 
 (defn wire->item
   "The client's item for wire item `w` (a JS object), in workspace
@@ -41,7 +41,7 @@
              :data (decode-data (aget w "data"))}
       (#{:workspace :section :trash} item-type) (assoc :workspace-id workspace-id)
       (tree-types item-type) (assoc :access access)
-      (#{:workspace :section :folder :file} item-type) (assoc :owned? true)
+      (#{:workspace :section :folder :file :multipage} item-type) (assoc :owned? true)
       (and created (#{:file :folder :object} item-type)) (assoc :created (parse-time created))
       deleted (assoc :deleted (parse-time deleted)))))
 
@@ -50,7 +50,7 @@
 
 (def writable-types
   "Item types the server accepts from clients."
-  #{:folder :file :object :section :trash :task-container :comment :template})
+  #{:folder :file :object :section :trash :task-container :task :multipage :comment :template})
 
 (defn item->wire
   "The write for `item`: {item-id, parent-id, item-type, data, title, deleted}."

@@ -46,7 +46,7 @@ pub struct ItemWrite {
 
 /// Item types a client may write into a workspace.
 const WRITABLE_TYPES: &[&str] = &[
-    "folder", "file", "object", "section", "trash", "task-container", "user-item", "comment", "template",
+    "folder", "file", "object", "section", "trash", "task-container", "task", "multipage", "user-item", "comment", "template",
 ];
 
 /// Writes `items` into `workspace` as `user`, each at the next stag, and

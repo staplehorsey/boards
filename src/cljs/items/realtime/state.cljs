@@ -161,7 +161,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Applying others' changes
 
-(def ^:private container-types #{:workspace :section :trash :folder :file})
+(def ^:private container-types #{:workspace :section :trash :folder :file :multipage})
 
 (defn- move-out
   "Takes `existing` out of its old parent when `item` moved elsewhere."
@@ -184,7 +184,7 @@
           (update-in (items.tree/index-path (:parent-id item)) #(some-> % (vindex/dissoc-id (:item-id item))))
           (items.tree/index-item item))
       (catch :default e
-        (js/console.warn "Could not place item" (str (:item-id item)) e)
+        (js/console.warn "Could not place item" (str (:item-id item)) (str (:item-type item) " order " (pr-str (get-in item [:data :order]))) e)
         db))))
 
 (defn- keep-local

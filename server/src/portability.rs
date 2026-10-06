@@ -598,9 +598,23 @@ pub async fn import(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, 
         .filter(|i| roots.contains(&i.item_id))
         .map(|i| json!({ "item-id": i.item_id, "item-type": i.item_type, "title": i.title }))
         .collect();
+    // The imported roots go after what is already in the folder, so the app's
+    // tree index never sees two siblings without an order.
+    let mut next = crate::agent_more::next_order(st, parent).await?[0].as_i64().unwrap_or(1);
     let writes = items
         .into_iter()
-        .map(|i| ItemWrite { item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data: i.data, title: i.title, deleted: false })
+        .map(|i| {
+            let mut data = i.data;
+            if roots.contains(&i.item_id) {
+                let mut d = crate::transit::decode(&data);
+                if d.is_object() && d.get(":order").map_or(true, |o| o.is_null()) {
+                    d[":order"] = json!([next]);
+                    next += 1;
+                    data = crate::transit::encode(&d);
+                }
+            }
+            ItemWrite { item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data, title: i.title, deleted: false }
+        })
         .collect();
     items::write(db, &st.hub, workspace, user.user_id, writes, None).await?;
     Ok(json!({ "title": title, "items": count, "assets": assets.len(), "parent-id": parent, "roots": root_info }))
