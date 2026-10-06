@@ -7,6 +7,7 @@
             [board.group.state :as group]
             [board.canvas.facet :as facet]
             [board.canvas.facets.present]
+            [board.plan.stack.panel-state]
             [board.frame.state]
             [board.object.state.moving]
             [board.history.state :as history]
@@ -217,6 +218,9 @@
                             ;; TODO(port): the focused render while editing.
                             (draw-object-sprite! sprite-layer object
                                                  {:deps (assoc deps
+                                                               ;; The stack whose panel is open (its cards hide).
+                                                               :stack-panel-open? (let [open (<sub :board.plan.stack.panel-state/open-stack-id)]
+                                                                                    (and open (= open (:item-id object))))
                                                                :input? (<sub :board.input.state/is-input-object-id? id vk)
                                                                :draw-editor-canvas-content?
                                                                (<sub :board.input.state/draw-editor-canvas-content? id vk))

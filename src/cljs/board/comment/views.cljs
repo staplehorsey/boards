@@ -45,4 +45,5 @@
        [badge-defs z]
        (for [root (<sub :board.comment.state/threads vk)]
          ^{:key (:item-id root)} [box/badge vk root zoom])
+       [box/pending-badge vk zoom]
        [cluster-defs z]])))

@@ -7,13 +7,16 @@
   point of the board); its replies are attached to that comment. Resolving a
   thread puts a :resolved time on the first comment. Content is a list of
   blocks: [[:p \"text\"]].
-  TODO(port): the comment tool and comments placed on the canvas by :rpos,
-  clusters of badges where threads overlap, emoji reactions, quoting and
-  copying a link to a comment, mentions, the comment sidebar, undo of
-  comments, and notifications (server)."
+  A comment placed on no object has a :pos. Reactions are
+  {:reacted-at {emoji time} :user-reactions {user-id #{emoji}}}.
+  TODO(port): clusters of badges where threads overlap, mentions, the comment
+  sidebar, undo of comments, and notifications (server)."
   (:require [account.state.user]
             [app.transit :as transit]
             [clojure.string :as str]
+            [common.comment.state.reactions]
+            [common.comment.state.read-cursor]
+            [common.reactions.state]
             [items.state :as items]
             [board.selection.state :as selection]
             [items.state.select]
@@ -73,22 +76,27 @@
               (fn [vk _] [::children vk]))
 
 (defn- text->content
-  "The blocks of comment text: a paragraph for each line."
+  "The blocks of comment text: a paragraph for each line; blocks given as
+  they are (a reply that quotes has a quote block)."
   [text]
-  (mapv (fn [line] [:p line]) (str/split text #"\n" -1)))
+  (if (string? text)
+    (mapv (fn [line] (if (seq line) [:p line] [:p])) (str/split text #"\n" -1))
+    (vec text)))
 
 (defn content->text
   "The plain text of comment content."
   [content]
   (str/join "\n" (map (fn [[_ & nodes]] (apply str (filter string? nodes))) content)))
 
-(defn- new-comment [db board-id attached-to-id text & {:keys [root?]}]
+(defn- new-comment [db board-id attached-to-id text & {:keys [root? pos]}]
   (let [user-id (flow/sub db :account.state.user/user-id)
         now (transit/now)]
     {:item-id (random-uuid) :parent-id board-id :item-type :comment :access :readwrite :owned? true :created now
-     :data (cond-> {:attached-to-id attached-to-id :content (text->content text) :draft-content nil
+     :data (cond-> {:content (text->content text) :draft-content nil
                     :published now :user-id user-id}
-             root? (assoc :rpos nil))}))
+             attached-to-id (assoc :attached-to-id attached-to-id)
+             (and root? attached-to-id) (assoc :rpos nil)
+             pos (assoc :pos pos))}))
 
 (defn start-comment
   "Opens the comment box of `object-id`: its thread, or a box for the first
@@ -100,11 +108,23 @@
 
 (flow/reg-event ::start-comment start-comment)
 
+(defn start-free-comment
+  "Opens the box of a first comment placed at `pos` on the board, on no
+  object. Original: the comment tool's click and add-comment's shortcut."
+  [db vk pos]
+  (-> (selection/unselect-objects db vk)
+      (assoc ::open {:object-id nil :pos pos :thread-id nil :reply? false})))
+
+(flow/reg-event ::start-free-comment start-free-comment)
+
 (defn open-thread
   "Opens the thread started by comment `root-id`."
   [db root-id]
   (let [root (items/get-item db root-id)]
-    (assoc db ::open {:object-id (get-in root [:data :attached-to-id]) :thread-id root-id :reply? false})))
+    (-> db
+        (assoc ::open {:object-id (get-in root [:data :attached-to-id]) :pos (get-in root [:data :pos])
+                       :thread-id root-id :reply? false})
+        (flow/dispatch-next :common.comment.state.read-cursor/set-read-cursor (:parent-id root) root-id))))
 
 (flow/reg-event ::open-thread open-thread)
 
@@ -123,35 +143,51 @@
   "Drops the reply or edit being written; the box of a first comment closes."
   [db]
   (if (get-in db [::open :thread-id])
-    (update db ::open assoc :reply? false :editing nil)
+    (update db ::open assoc :reply? false :editing nil :quote nil)
     (close db)))
 
 (flow/reg-event ::cancel cancel)
+
+(defn start-quote
+  "Opens the reply box of the open thread with `comment-id`'s text quoted.
+  Original: the comment menu's Quote reply."
+  [db comment-id]
+  (if-let [c (items/get-item db comment-id)]
+    (update db ::open assoc :reply? true :editing nil :quote (content->text (get-in c [:data :content])))
+    db))
+
+(flow/reg-event ::start-quote start-quote)
 
 (defn start-edit [db comment-id] (assoc-in db [::open :editing] comment-id))
 
 (flow/reg-event ::start-edit start-edit)
 
+(defn- blank-content? [content]
+  (if (string? content)
+    (str/blank? content)
+    (str/blank? (content->text content))))
+
 (defn send-comment
   "Adds the first comment of a thread on the open object, or a reply to the
   open thread. Original: the comment editor's save."
   [db vk text]
-  (let [{:keys [object-id thread-id]} (::open db)
+  (let [{:keys [object-id thread-id pos]} (::open db)
         board-id (:file-id vk)]
-    (if (or (str/blank? text) (nil? object-id))
+    (if (or (blank-content? text) (and (nil? object-id) (nil? pos)))
       db
       (let [c (if thread-id
                 (new-comment db board-id thread-id text)
-                (new-comment db board-id object-id text :root? true))]
-        (-> (items/upsert-item-and-sync db c)
-            (assoc ::open {:object-id object-id :thread-id (or thread-id (:item-id c)) :reply? false}))))))
+                (new-comment db board-id object-id text :root? true :pos (when-not object-id pos)))]
+        (cond-> (-> (items/upsert-item-and-sync db c)
+                    (assoc ::open {:object-id object-id :pos pos :thread-id (or thread-id (:item-id c)) :reply? false}))
+          (not thread-id) (flow/dispatch-next :common.comment.state.read-cursor/set-read-cursor board-id (:item-id c)))))))
 
 (flow/reg-event ::send send-comment)
 
 (defn edit-comment
   [db comment-id text]
   (let [c (items/get-item db comment-id)]
-    (if (or (nil? c) (str/blank? text))
+    (if (or (nil? c) (blank-content? text))
       db
       (-> (items/upsert-item-and-sync db (assoc-in c [:data :content] (text->content text)))
           (update ::open dissoc :editing)))))

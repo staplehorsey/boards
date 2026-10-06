@@ -39,3 +39,7 @@
               (fn [board-id _ container-id]
                 {:children [:items.state/parent-children board-id]
                  :tasks [:items.state/parent-children container-id]}))
+
+(flow/reg-sub ::open-stack-id
+              (fn [panel _] (:stack-id panel))
+              (fn [_] [::panel]))

@@ -2,9 +2,10 @@
   "The page of a card (its task item): the title, the discussion, and a
   column of fields (link, notifications, assignee, color). Original: the
   task view (data-wc task-view) with task-fields.
-  TODO(port): the description (rich text; it needs the editor keyed by
-  something other than a board object), due dates, tags, favorites, and
-  replying in the discussion's threads from this page."
+  The original shows the title and description editors only for tasks whose
+  document is loaded (Jjh, gated on a subscription that the local app never
+  satisfies), so they and the tag and due date fields are not drawn here.
+  TODO(port): replying in the discussion's threads from this page."
   (:require [account.state.user]
             [board.comment.box :as box]
             [board.comment.state :as comments]
@@ -25,7 +26,7 @@
    :red :orange :yellow])
 
 (defn- field-button [{:keys [label href on-click]} & children]
-  (let [props {:aria-description label :aria-label label
+  (let [props {:aria-description label
                :class "us-18c54492 us-854b0364 us-571392bc us-68b53c54 us-089367ae us-095ad1d2 us-53606eab us-4bff2973 us-7d5ebb66"
                :style {:background-color "var(--us-bg-raised-fb5336af)" :border "1px solid rgba(15, 23, 31, 0.06)"
                        :box-shadow "rgba(15, 23, 31, 0.06) 0px 2px 3px" :height 40 :width 50}}]
@@ -61,6 +62,10 @@
        (when following?
          [icon/icon {:icon :check-square-fill-20 :width 15 :height 14
                      :class "us-353e2295 us-74dc83da us-92cab5c4 us-b7dcbe7c us-29a0b051 us-a68f1f9f us-c967222a"}])]
+      ;; Favorites live on the server; without one the star does nothing, as in the
+      ;; original run offline. TODO(server): add and remove favorites.
+      [field-button {:label "Add to favorites"}
+       [icon/icon {:icon :obj-star-outline-20}]]
       [:div {:class "us-4bff2973"}
        [field-button {:label "Delete task" :on-click #(flow/dispatch ::state/delete-task id)}
         [icon/icon {:icon :delete-outline-20}]]]]
@@ -83,25 +88,29 @@
           user-id (<sub :account.state.user/user-id)
           vk {:file-id board-id}
           threads (<sub ::state/threads board-id id)]
-      [:div {:class "us-095ad1d2 us-201f068d" :style {:flex-direction "column"}}
-       [:div {:class "us-d2d58098 us-3cab86ec us-e0a3e778 us-1c68eee1 us-2f32db7d us-e99d3d96 us-aaf4226e"} "Discussion"]
-       (for [root threads]
-         ^{:key (:item-id root)}
-         [:div {:style {:margin-bottom 12}}
-          [box/comment-row vk root true (comments/resolved? root) false]
-          (for [c (<sub ::comments/replies vk (:item-id root))]
-            ^{:key (:item-id c)} [box/comment-row vk c false (comments/resolved? root) false])])
-       (if @composing?
-         [box/composer {:user-id user-id :placeholder "Start a new thread…"
-                        :on-send (fn [text]
-                                   (flow/dispatch ::state/start-thread vk id text)
-                                   (reset! composing? false))
-                        :on-cancel #(reset! composing? false)}]
-         [:div {:class "us-095ad1d2 us-4a125309"}
-          [box/avatar user-id]
-          [:div {:class "us-687a0a88 us-8a5ccbd4"}
-           [:button {:class "us-65cc9983 us-6af6dbd8 us-6de7c6ef us-034b54e1 us-a7f9494e us-3cadfafb us-4286499f us-968353c9 us-5a744908 us-d4360c54"
-                     :on-click #(reset! composing? true)} "Start a new thread…"]]])])))
+      [:<>
+       [:div {:class "us-a603c1c2 us-68b53c54"}
+        [:div {:class "us-095ad1d2 us-201f068d"}
+         [icon/icon {:icon :comment-fill-2-12 :height 11 :class "us-88260d98"}]
+         [:div {:class "us-d2d58098 us-3cab86ec us-e0a3e778 us-1c68eee1 us-2f32db7d us-e99d3d96 us-aaf4226e"} "Discussion"]]]
+       [:div {:class "us-4bff2973 us-bd090929"}
+        (for [root threads]
+          ^{:key (:item-id root)}
+          [:div {:style {:margin-bottom 12}}
+           [box/comment-row vk root true (comments/resolved? root) false]
+           (for [c (<sub ::comments/replies vk (:item-id root))]
+             ^{:key (:item-id c)} [box/comment-row vk c false (comments/resolved? root) false])])
+        (if @composing?
+          [box/composer {:user-id user-id :placeholder "Start a new thread…"
+                         :on-send (fn [text]
+                                    (flow/dispatch ::state/start-thread vk id text)
+                                    (reset! composing? false))
+                         :on-cancel #(reset! composing? false)}]
+          [:div {:class "us-095ad1d2 us-4a125309"}
+           [box/avatar user-id]
+           [:div {:class "us-687a0a88 us-8a5ccbd4"}
+            [:button {:class "us-65cc9983 us-6af6dbd8 us-6de7c6ef us-034b54e1 us-a7f9494e us-3cadfafb us-4286499f us-968353c9 us-5a744908 us-d4360c54"
+                      :on-click #(reset! composing? true)} "Start a new thread…"]]])]])))
 
 (defn- title-field [task]
   (r/with-let [draft (r/atom nil)]
@@ -116,15 +125,16 @@
 (defn page [task]
   (let [container (<sub :items.state/item (:parent-id task))
         board-id (:parent-id container)]
-    [:div {:class "us-44a0e978"}
-     [:div {:data-wc "task-view"
-            :class "us-70486abe us-095ad1d2 us-a7164f45 us-4bff2973 us-e876de3c us-4286499f us-5fceb550 us-53606eab"
-            :style {:background "var(--us-bg-page-b93984ee)"}}
-      [:div {:class "us-095ad1d2 us-4c8942f4 us-c54375ed us-969368ba us-8a5ccbd4" :style {:width 800}}
-       [:div {:class "us-4bff2973 us-44a0e978"}
+    [:div {:class "us-095ad1d2 us-687a0a88 us-4c8942f4 viewport24 us-29a0b051 us-2c0f3c06 us-a7b331c0 us-4f9e728c us-4275dd15 us-7a44c297 us-214c9520 us-188b6835 us-81a6dee4 us-39d5c7d0 us-b8888cf2"}
+     [:div {:class "us-44a0e978"}
+      [:div {:data-wc "task-view"
+             :class "us-70486abe us-095ad1d2 us-a7164f45 us-4bff2973 us-e876de3c us-4286499f us-5fceb550 us-53606eab"
+             :style {:background "var(--us-bg-page-b93984ee)"}}
+       [:div {:class "us-095ad1d2 us-4c8942f4 us-c54375ed us-969368ba us-8a5ccbd4" :style {:width 800}}
+        [:div {:class "us-4bff2973 us-44a0e978"} [title-field task]]
         [:div {:class "us-ae439469" :style {:margin-left 50 :margin-right 50 :margin-bottom 50}}
-         [title-field task]
-         [discussion task board-id]]]]
-      [fields task board-id]]]))
+         [discussion task board-id]]]
+       [:div {:class "us-dfd90de8 us-1eb654e6 us-61bb2c20"}]
+       [fields task board-id]]]]))
 
 (defmethod content/content* :task [item _opts] [page item])

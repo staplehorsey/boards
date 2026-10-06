@@ -24,6 +24,7 @@
             [board.movable.views.add]
             [board.object.render :as render]
             [board.plan.stack.canvas]
+            [board.plan.task.canvas]
             [board.plan.stack.state]
             [board.plan.task.state]
             [board.wireframe.element.state]
