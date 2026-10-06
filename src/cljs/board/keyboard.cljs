@@ -27,7 +27,9 @@
             [board.image.state]
             [board.input.state]
             [board.object.state.align]
+            [app.api]
             [board.print.state]
+            [search.state.combined-menu]
             [board.object.state.lock]
             [board.object.model :as object-model]
             [board.object.state.add :as object-add]
@@ -405,6 +407,13 @@
      :handler (fn [{:keys [viewport-key]} _]
                 (flow/dispatch :board.comment.state/toggle-badges (:file-id viewport-key) :show-snackbar? true)
                 true)}
+    ;; Original: the file-find command's shortcut (g6h/aPd).
+    {:shortcut "defmod-f" :title "Search in this board"
+     :handler (fn [{:keys [viewport-key]} ^js e]
+                (when (flow/sub @flow/app-db :app.api/logged-in?)
+                  (.preventDefault e)
+                  (flow/dispatch :search.state.combined-menu/open-file-search (:file-id viewport-key))
+                  true))}
     {:shortcut "defmod-p" :title "Print board"
      :handler (fn [{:keys [viewport-key]} ^js e]
                 (.preventDefault e)

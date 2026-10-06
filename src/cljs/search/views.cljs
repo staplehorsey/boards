@@ -8,6 +8,7 @@
             [common.fancy-input :refer [fancy-input]]
             [common.icon :refer [icon]]
             [items.model :as model]
+            [items.state]
             [items.views.meta :as meta]
             [items.url]
             [red.keyboard.views :as kb]
@@ -38,12 +39,12 @@
   (flow/dispatch :red.router/go @(flow/subscribe :items.url/labeled-route item))
   (close!))
 
-(defn- row [{:keys [item title detail]}]
+(defn- row [{:keys [item title detail on-click]}]
   [:button {:type :button
             :class (css :display :flex :align-items :center :width "100%" :min-height "32px" :padding-inline "14px"
                         :color (v :fg-base-elevated) :text-align :left
                         "&:hover" {:background-color (v :bg-menu-item-elevated-hover)})
-            :on-click #(open! item)}
+            :on-click (or on-click #(open! item))}
    [meta/item-icon item {:class (css :margin-right "8px")}]
    [:span {:class (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 500 :line-height 1
                        :overflow :hidden :text-overflow :ellipsis :white-space :nowrap)}
@@ -53,7 +54,7 @@
                          :text-overflow :ellipsis :white-space :nowrap)}
       detail])])
 
-(defn- results [text]
+(defn- results [text scope]
   (let [{:keys [items objects]} (<sub ::menu/results text)]
     [:div {:class (css :overscroll-behavior :contain :overflow-y :auto)}
      (cond
@@ -65,12 +66,17 @@
           [:<> [heading "Boards and folders"]
            (for [i items] ^{:key (:item-id i)} [row {:item i :title (model/item-label i)}])])
         (when (seq objects)
-          [:<> [heading "On boards"]
+          [:<> [heading (if scope (str "In this " (model/item-type-name scope)) "On boards")]
            (for [{:keys [object board text]} objects]
-             ^{:key (:item-id object)} [row {:item board :title text :detail (model/item-label board)}])])])]))
+             ^{:key (:item-id object)}
+             [row (if scope
+                    {:item board :title text :on-click #(flow/dispatch ::menu/go-to-object object)}
+                    {:item board :title text :detail (model/item-label board)})])])])]))
 
 (defn- popup []
-  (let [text (<sub ::menu/search-text)]
+  (let [text (<sub ::menu/search-text)
+        ;; The file a search is limited to (Search in this board…, file-find).
+        scope (when-let [id (<sub ::menu/scope-id)] (<sub :items.state/item id))]
     [:div {:id "search-views-popup"
            :class (css :position :fixed :top "43px" :right "20px" :width "400px" :max-width "calc(100% - 16px)" :z-index 900)}
      [kb/bindings {"esc" #(do (close!) true)}]
@@ -78,7 +84,8 @@
              :class (css :background-color (v :bg-raised-elevated) :border-radius "10px" :display :flex
                          :flex-direction :column :min-height 0 :box-shadow (v :shadow-subtle-elevated) :overflow :visible)}
       [:div {:class (css :position :relative)}
-       [fancy-input {:variant :search :auto-focus true :max-length 512 :placeholder "Search workspace"
+       [fancy-input {:variant :search :auto-focus true :max-length 512
+                     :placeholder (if scope (str "Search in this " (model/item-type-name scope)) "Search workspace")
                      :aria-label "search text" :type :search :auto-complete "off" :spell-check false
                      :value text
                      ;; Letters are the field's, not the board's tool keys.
@@ -101,8 +108,8 @@
                               :align-items :center :display :flex :padding-block "4px" :padding-inline "8px"
                               :border-radius "4px" :white-space :nowrap :color (v :fg-base-elevated)
                               :background-color (v :bg-menu-item-elevated-hover) :box-shadow (v :shadow-subtler-elevated))}
-         "Workspace"]]]
-      [results text]]]))
+         (if scope (str/capitalize (model/item-type-name scope)) "Workspace")]]]
+      [results text scope]]]))
 
 (defn search-popup
   "Shown while the global search is open."

@@ -6,8 +6,14 @@
   Please try again.\"). Here the boards, folders and the text of objects are
   searched in the library itself.
 
-      {::root {:open? bool :text string}}"
-  (:require [board.text.layout :as layout]
+      {::root {:open? bool :text string :scope-id item-id}}
+
+  :scope-id narrows the search to the objects of one file (the command
+  \"Search in this board…\", Original: file-find, aPd); without it the
+  workspace is searched."
+  (:require [board.selection.state]
+            [board.text.layout :as layout]
+            [board.viewport.state]
             [clojure.string :as str]
             [items.model :as model]
             [items.state :as items]
@@ -17,12 +23,21 @@
 (flow/reg-sub ::open? :open? [::root])
 (flow/reg-sub ::search-text #(or (:text %) "") [::root])
 
+(flow/reg-sub ::scope-id :scope-id [::root])
+
 (defn open-global-search [db] (assoc-in db [::root :open?] true))
+
+(defn open-file-search
+  "Opens the search over the objects of file `file-id`. Original: aPd."
+  [db file-id]
+  (update db ::root assoc :open? true :scope-id file-id :text ""))
+
 (defn close [db] (assoc-in db [::root :open?] false))
 (defn reset [db] (dissoc db ::root))
 (defn set-search-text [db text] (assoc-in db [::root :text] text))
 
 (flow/reg-event ::open-global-search open-global-search)
+(flow/reg-event ::open-file-search open-file-search)
 (flow/reg-event ::close close)
 (flow/reg-event ::reset reset)
 (flow/reg-event ::set-search-text set-search-text)
@@ -40,13 +55,17 @@
 
 (defn search
   "Boards, folders and objects matching `text`: {:items [item] :objects
-  [{:object :board :text}]}, by the words they contain."
-  [db text]
+  [{:object :board :text}]}, by the words they contain. In a file's scope
+  (`scope-id`) only that file's objects are searched."
+  [db text scope-id]
   (let [q (str/lower-case (str/trim (or text "")))]
     (if (str/blank? q)
       {:items [] :objects []}
-      (let [all (filter listed? (items/all-items db))]
-        {:items (vec (take 20 (filter #(and (#{:file :folder} (:item-type %)) (includes? (model/item-label %) q)) all)))
+      (let [all (filter listed? (items/all-items db))
+            all (if scope-id (filter #(= scope-id (:parent-id %)) all) all)]
+        {:items (if scope-id
+                  []
+                  (vec (take 20 (filter #(and (#{:file :folder} (:item-type %)) (includes? (model/item-label %) q)) all))))
          :objects (vec (take 20 (for [o all
                                       :when (= :object (:item-type o))
                                       :let [t (object-text o)
@@ -54,4 +73,18 @@
                                       :when (and board (listed? board) (includes? t q))]
                                   {:object o :board board :text t})))}))))
 
-(flow/reg-sub ::results (fn [db text] (search db text)))
+(flow/reg-sub ::results
+              (fn [db text] (search db text (get-in db [::root :scope-id]))))
+
+(flow/reg-event ::go-to-object
+                ;; Selects `object` of the open board and brings it into view: the click on a result
+                ;; of a file's search.
+                (fn [db object]
+                  (let [vk (flow/sub db :board.viewport.state/backup-file-viewport-key)]
+                    (if (and vk (= (:file-id vk) (:parent-id object)))
+                      (-> db
+                          (close)
+                          (reset)
+                          (as-> db (flow/dispatch-next db :board.selection.state/select-object vk object))
+                          (as-> db (flow/dispatch-next db :board.viewport.state/zoom-to-object-ids vk [(:item-id object)])))
+                      db))))
