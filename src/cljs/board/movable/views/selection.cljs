@@ -228,7 +228,7 @@
      (when edges-h? [:<> (when-not (hidden :left) [edge-handle (props :left :center)])
                      (when-not (hidden :right) [edge-handle (props :right :center)])])
      (when corners?
-       [:<> [corner-handle (props :left :top)] [corner-handle (props :right :top)]
+       [:<> (when-not (hidden :top) [corner-handle (props :left :top)]) (when-not (hidden :top) [corner-handle (props :right :top)])
         [corner-handle (props :right :bottom)] [corner-handle (props :left :bottom)]])
      (when mid-v? [:<> (when-not (hidden :top) [corner-handle (props :center :top)])
                    (when-not (hidden :bottom) [corner-handle (props :center :bottom)])])

@@ -7,7 +7,8 @@
   (geom/unipath.js).
   The elbow router is board.connector.model.elbow; thick (:fill deco) and
   dashed connectors draw as the original's yBd, lBd and nBd."
-  (:require ["/geom/unipath.js" :as unipath]
+  (:require [board.table.model :as table-model]
+            ["/geom/unipath.js" :as unipath]
             [board.attachment.model :as attachment]
             [board.link.object :as link]
             [board.object.outline :as outline]
@@ -557,7 +558,7 @@
         connector (cond-> connector
                     (and from-id from-rel fc) (assoc-in [:data :from-pos] (select-keys fc [:x :y]))
                     (and to-id to-rel tc) (assoc-in [:data :to-pos] (select-keys tc [:x :y])))
-        routed (elbow/routed-edges connector {:from-object from-object :to-object to-object
+        routed (elbow/routed-edges connector {:from-object (or (:block-whole from-object) from-object) :to-object (or (:block-whole to-object) to-object)
                                               :from-center fc :to-center tc}
                                    trim-at?)
         {base :points edges :edges} (elbow/baseline routed fc tc)
@@ -647,6 +648,26 @@
       (concat ends
               (remove (fn [m] (some #(<= (js/Math.hypot (- (:x %) (:x m)) (- (:y %) (:y m))) r) ends)) mids)))))
 
+(defn block-id-at
+  "The block of `object` at board point `pos` that connectors attach to
+  instead of the object (a table's cell, [row-id col-id]), if it has blocks."
+  [object pos]
+  (when (= :fresh-table (get-in object [:data :object-type]))
+    (table-model/cell-at object pos)))
+
+(defn block-object
+  "`object` as its block `block-id`: the same object with the block's rect,
+  its :block-id and the whole object as :block-whole (the elbow's runs go by it,
+  the end and the trimming by the block). Without a block (or one that is gone) the object."
+  [object block-id]
+  (if (and object block-id (= :fresh-table (get-in object [:data :object-type])))
+    (let [[row col] block-id
+          rect (table-model/cell-rect object row col)]
+      (if (every? number? (vals rect))
+        (-> object (assoc :block-id block-id :block-whole object) (assoc-in [:data :rect] rect))
+        object))
+    object))
+
 (defn attached?
   "Whether `connector` is attached to object `id`."
   [connector id]
@@ -658,9 +679,9 @@
   gives an object by id); `siblings` as for `route`."
   ([connector lookup theme] (reroute connector lookup theme nil))
   ([connector lookup theme siblings]
-  (let [{:keys [from-id to-id from-rel to-rel]} (:data connector)
-        from (when from-id (lookup from-id))
-        to (when to-id (lookup to-id))
+  (let [{:keys [from-id to-id from-rel to-rel from-block-id to-block-id]} (:data connector)
+        from (when from-id (block-object (lookup from-id) from-block-id))
+        to (when to-id (block-object (lookup to-id) to-block-id))
         from-rect (get-in from [:data :rect])
         to-rect (get-in to [:data :rect])
         c (cond-> connector

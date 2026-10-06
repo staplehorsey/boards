@@ -3,6 +3,7 @@
   the selection settles and hides while the pointer is busy (dragging).
   Original: f0h / e0h / c0h (main.js:342668-342718)."
   (:require [board.connector.state.move-anchor]
+            [board.wireframe.divider.endpoint]
             [board.contextbar.state :as state]
             [board.contextbar.views.palette :as palette]
             [board.table.contextbar]
@@ -52,6 +53,7 @@
                   (<sub :board.resize.state/resizing? vk)
                   ;; (Dragging a connector end hides the bar too.)
                   (<sub :board.connector.state.move-anchor/moving-anchor)
+                  (<sub :board.wireframe.divider.endpoint/moving)
                   (<sub :editor.link.plugin.insert-link.state/override-contextbar?)
                   (<sub :editor.spelling.hover-menu.state/override-contextbar?))
       (if (not= ids @shown-ids)

@@ -150,3 +150,15 @@
      :width (- (+ (:x last-cell) (:width last-cell)) (:x first-cell))
      :height (- (+ (:y last-cell) (:height last-cell)) (:y first-cell))}))
 
+
+(defn drop-target
+  "The place the grips would take among the others, for the pointer at board
+  point `pos`: how many of the other columns or rows lie before it
+  (get-drop-target)."
+  [table {:keys [kind ids]} pos]
+  (let [{:keys [x y]} (get-in table [:data :rect])
+        [k at origin] (if (= :cols kind) [:cols (:x pos) x] [:rows (:y pos) y])
+        others (remove (set ids) (ordered-ids (get-in table [:data k]) (if (= :cols kind) :x :y)))
+        mid (fn [cid] (let [c (get-in table [:data k cid])]
+                        (+ origin (if (= :cols kind) (+ (:x c) (/ (:width c) 2)) (+ (:y c) (/ (:height c) 2))))))]
+    (count (filter #(< (mid %) at) others))))

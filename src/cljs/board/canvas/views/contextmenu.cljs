@@ -304,11 +304,10 @@
 
 (defn- table-menu
   "The menu of a table's selected cells: the clipboard, and rows and columns
-  to insert beside them. Original: vVi (lVi, uVi).
-  TODO(port): copying, cutting and pasting the cells themselves (their
-  items copy the whole table until the table's clipboard is ported), and
-  the menu of a selected row or column."
-  [vk {:keys [item-id] :as _table} {:keys [left top]} sel]
+  to insert beside them; for selected whole columns or rows, those to insert
+  and a Remove. Copying, cutting and pasting work on the cells themselves
+  (board.table.clipboard). Original: vVi (lVi, uVi)."
+  [vk {:keys [item-id] :as table} {:keys [left top]} sel]
   (let [pos (<sub ::viewport/window->board-pos vk {:x left :y top})
         {:keys [r0 r1 c0 c1]} (table-select/bounds sel)
         insert (fn [event index] #(flow/dispatch event item-id index))]
@@ -325,10 +324,30 @@
                                               (flow/dispatch :common.clipboard.state/handle-paste vk (assoc data :pos pos)))))
                                    (.catch (fn [_] nil)))))}]
      [menu-separator]
-     [menu-item {:title "Insert row above" :icon :table-insert-row-above-20 :on-click (insert :board.table.ops/insert-row r0)}]
-     [menu-item {:title "Insert row below" :icon :table-insert-row-below-20 :on-click (insert :board.table.ops/insert-row (inc r1))}]
-     [menu-item {:title "Insert column left" :icon :table-insert-col-left-20 :on-click (insert :board.table.ops/insert-column c0)}]
-     [menu-item {:title "Insert column right" :icon :table-insert-col-right-20 :on-click (insert :board.table.ops/insert-column (inc c1))}]]))
+     (case (:kind sel)
+       :cols
+       (let [{:keys [cols]} (table-select/selected-ids table sel)]
+         [:<>
+          [menu-item {:title "Insert column left" :icon :table-insert-col-left-20 :on-click (insert :board.table.ops/insert-column c0)}]
+          [menu-item {:title "Insert column right" :icon :table-insert-col-right-20 :on-click (insert :board.table.ops/insert-column (inc c1))}]
+          [menu-separator]
+          [menu-item {:title (if (< 1 (count cols)) "Remove columns" "Remove column") :icon :delete-outline-20
+                      :shortcut [c/mod-key "Delete"]
+                      :on-click #(flow/dispatch :board.table.ops/remove-columns item-id cols)}]])
+       :rows
+       (let [{:keys [rows]} (table-select/selected-ids table sel)]
+         [:<>
+          [menu-item {:title "Insert row above" :icon :table-insert-row-above-20 :on-click (insert :board.table.ops/insert-row r0)}]
+          [menu-item {:title "Insert row below" :icon :table-insert-row-below-20 :on-click (insert :board.table.ops/insert-row (inc r1))}]
+          [menu-separator]
+          [menu-item {:title (if (< 1 (count rows)) "Remove rows" "Remove row") :icon :delete-outline-20
+                      :shortcut [c/mod-key "Delete"]
+                      :on-click #(flow/dispatch :board.table.ops/remove-rows item-id rows)}]])
+       [:<>
+        [menu-item {:title "Insert row above" :icon :table-insert-row-above-20 :on-click (insert :board.table.ops/insert-row r0)}]
+        [menu-item {:title "Insert row below" :icon :table-insert-row-below-20 :on-click (insert :board.table.ops/insert-row (inc r1))}]
+        [menu-item {:title "Insert column left" :icon :table-insert-col-left-20 :on-click (insert :board.table.ops/insert-column c0)}]
+        [menu-item {:title "Insert column right" :icon :table-insert-col-right-20 :on-click (insert :board.table.ops/insert-column (inc c1))}]])]))
 
 (defn- direction-item [title icon shortcut on-click]
   [menu-item {:title title :icon icon :shortcut shortcut :on-click on-click}])

@@ -2,11 +2,18 @@
   "Card objects (object type :task): a card on a board, drawn as a rounded
   tile with its title. Original: the :task renderer ysf with wsf, rsf, Arf,
   w1, Grf and Mrf (main.js:271791, 271769, 256300-256440).
-  TODO(port): the footer (assignee, tags, due date, badges, the bell), the
-  archived and deleted stamps, card images and the stack layout (a card in a
-  stack is drawn by the stack)."
+  The footer shows the bell and the assignee.
+  TODO(port): blocked on task data the port does not have: the footer's tags,
+  due date, and the comment, description, embed and checklist badges read
+  what a task item keeps for them (tags and due dates, a description with
+  checklists, comment counts), and the task page has no editors for those
+  yet; nothing creates that data, and the reference offline cannot either
+  (its tags button is disabled), so there is nothing to compare a drawing
+  against. The DELETED and ARCHIVED stamps (ssf) wait on archiving, which
+  has no UI here, and the card images on cards holding images."
   (:require [board.object.render :as render]
             [items.model :as model]
+            [uni.core.str-index :as str-index]
             [theme.model.token :as token]))
 
 (def sizes
@@ -58,6 +65,44 @@
   (if (seq (get-in object [:data :content]))
     object
     (assoc-in object [:data :content] (or (title-content (get-in object [:data :task-ref :title])) {}))))
+
+(defn title-nodes
+  "The title as the task item keeps it: a sorted map from a key (in the
+  order of the characters, ending with this browser's site id) to each
+  character. Original: the task item's :nodes."
+  [title]
+  (when (seq title)
+    (second (reduce (fn [[prev nodes] ch]
+                      (let [k (str-index/key-between prev nil)]
+                        [k (assoc nodes k (str ch))]))
+                    [nil (sorted-map)] title))))
+
+(defn edit-nodes
+  "The nodes of a title edited from `old` to `new`: the keys of the characters
+  before and after the edit stay, those of the characters taken out go, and the
+  ones put in take keys between their neighbours'. Nodes that do not spell
+  `old` are made afresh. Original: the edits of the task item's :nodes."
+  [nodes old new]
+  (let [ks (vec (keys nodes))
+        chars (mapv #(str (get nodes %)) ks)]
+    (cond
+      (= old new) (or nodes (title-nodes new))
+      (not= (apply str chars) old) (title-nodes new)
+      :else
+      (let [o (vec old) n (vec new)
+            pre (count (take-while true? (map = o n)))
+            rest-o (- (count o) pre) rest-n (- (count n) pre)
+            suf (count (take-while true? (map = (rseq (subvec o pre)) (rseq (subvec n pre)))))
+            suf (min suf rest-o rest-n)
+            left (when (pos? pre) (nth ks (dec pre)))
+            right (when (< (+ pre (- rest-o suf)) (count ks)) (nth ks (+ pre (- rest-o suf))))
+            inserted (subvec n pre (- (count n) suf))
+            fresh (rest (reductions (fn [prev _] (str-index/key-between prev right)) left inserted))
+            kept (concat (take pre ks) (drop (+ pre (- rest-o suf)) ks))]
+        (when (seq n)
+          (into (sorted-map)
+                (concat (map (fn [k] [k (get nodes k)]) kept)
+                        (map vector fresh (map str inserted)))))))))
 
 (defn card-color [object] (get-in object [:data :style :color] :blue))
 

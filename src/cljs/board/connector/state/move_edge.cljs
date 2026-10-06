@@ -215,6 +215,75 @@
     (cond-> (-> (dissoc db ::moving) (tool/unselect-sec-tool))
       connector (transient/upsert connector))))
 
+;; ---------------------------------------------------------------------------
+;; Double click on a run's handle. Original: OBd, PBd, WGg with NBd, MBd, DBd.
+
+(defn- run-span
+  "How far the runs beside run `b` of `edges` lie apart across its axis.
+  Original: MBd."
+  [edges b]
+  (let [axis (if (some? (:x (get edges b))) :y :x)
+        before (get-in edges [(dec b) axis])
+        after (get-in edges [(inc b) axis])]
+    (if (and (number? before) (number? after)) (js/Math.abs (- after before)) 0)))
+
+(defn- unpin-run
+  "Lets the pinned run `b` of `edges` go, with the pinned runs that go with it
+  (the group beside it with the shorter spans). Original: NBd."
+  [edges b]
+  (let [c (vec edges)
+        lo (loop [m b] (if (and (pos? m) (elbow/pinned? (get c (dec m)))) (recur (dec m)) m))
+        hi (loop [m b] (if (and (< (inc m) (count c)) (elbow/pinned? (get c (inc m)))) (recur (inc m)) m))
+        before (transduce (map #(run-span c %)) + 0 (range lo b))
+        after (transduce (map #(run-span c %)) + 0 (range (inc b) (inc hi)))
+        [from to] (if (or (< before after) (and (= before after) (< (- b lo) (- hi b)))) [lo b] [b hi])]
+    (reduce (fn [m i] (update m i auto)) c (range from (inc to)))))
+
+(defn- end-run
+  "Which end, :from or :to, run `i` of `data` leaves from, when that end
+  has an anchor axis it can swap. Original: DBd."
+  [{:keys [edges from-rel to-rel]} i]
+  (let [adjustable? (fn [rel] (and (some? (:a rel)) (not (:locked? rel))))]
+    (cond (and (= i 0) (adjustable? from-rel)) :from
+          (and (= i (dec (count edges))) (adjustable? to-rel)) :to)))
+
+(defn run-toggleable?
+  "Whether a double click on run `i` of `connector` does something: it is
+  pinned, or it leaves from an end whose anchor axis can swap. Original: OBd."
+  [connector i]
+  (let [data (:data connector)
+        run (get (vec (:edges data)) i)]
+    (boolean (and run (or (elbow/pinned? run) (end-run data i))))))
+
+(defn toggle-run
+  "`connector` with run `i` let go if pinned, or its end's anchor axis
+  swapped. Original: PBd."
+  [connector i]
+  (let [data (:data connector)
+        edges (vec (:edges data))
+        run (get edges i)
+        swap {:x :y :y :x}]
+    (cond
+      (nil? run) connector
+      (elbow/pinned? run) (assoc-in connector [:data :edges] (unpin-run edges i))
+      :else
+      (case (end-run data i)
+        :from (update connector :data #(-> % (update-in [:from-rel :a] swap) (dissoc :from-internal?)))
+        :to (update connector :data #(-> % (update-in [:to-rel :a] swap) (dissoc :to-internal?)))
+        connector))))
+
+(defn toggle-run-event
+  "Original: WGg."
+  [db vk id i]
+  (let [connector (items/get-item db id)
+        c (some-> connector (toggle-run i))]
+    (if (and c (not= c connector))
+      (-> (upd/update-object db (reroute db vk c))
+          (undo/reg-checkpoint :selected-object-ids #{id} :operation :undo/remove-edge))
+      db)))
+
+(flow/reg-event ::toggle-run toggle-run-event)
+
 (defn start-drag!
   "A press on an edge handle. The pointer runner owns the drag, so Escape
   cancels it. Original: hoh."

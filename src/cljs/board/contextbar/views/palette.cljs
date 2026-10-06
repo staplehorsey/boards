@@ -8,6 +8,7 @@
             [board.movable.state.add :as add]
             [app.contextbar.views :as contextbar-views]
             [board.canvas.views.contextmenu]
+            [board.contextbar.views.assignee :as assignee]
             [board.contextbar.views.filter-selection]
             [clojure.set :as set]
             [board.connector.state]
@@ -1089,11 +1090,16 @@
 (defn icon-footer
   "The bottom of the icon popup: where the icon is next to the text (`placement-menu` replaces
   the left and right choice) and a button to remove the icon. Original: U0g and vbn, with OJg."
-  [ids & {:keys [popup-visible?- hide-placement? placement-menu-view block-ids]}]
+  [ids & {:keys [popup-visible?- hide-placement? placement-menu-view block-ids
+                 on-placement on-remove placement show-remove? override?]}]
   (let [vk (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key)
         objects (<sub ::objects ids vk)
-        placement (single-value (map #(get-in % [:data :icon-placement]) objects))
-        show-remove? (boolean (if (seq block-ids) (seq (block-icon-names objects block-ids)) (some icon-name-of objects)))
+        ;; `override?`: the icon is not the object's own (a table's cells have theirs); the
+        ;; caller says where it sits, whether to offer removing it and how.
+        placement (if override? placement (single-value (map #(get-in % [:data :icon-placement]) objects)))
+        show-remove? (boolean (if override?
+                                show-remove?
+                                (if (seq block-ids) (seq (block-icon-names objects block-ids)) (some icon-name-of objects))))
         show-placement? (not hide-placement?)]
     (when (or show-placement? show-remove?)
       [:div {:class (cx (css :background-color (v :bg-menu-elevated) :padding-block "10px" :padding-inline "12px"
@@ -1101,14 +1107,16 @@
                         (css :box-shadow "inset 0 1px 0 0 var(--border-subtle-elevated)"))}
        (when show-placement?
          (or placement-menu-view
-             [placement-menu placement #(update-objects! ids :undo/set-icon-placement assoc-in [:data :icon-placement] %)]))
+             [placement-menu placement (or on-placement #(update-objects! ids :undo/set-icon-placement assoc-in [:data :icon-placement] %))]))
        (when show-remove?
          [styled-button {:variant :flat :size :xs
                         :on-click (fn []
-                                    (update-objects! ids :undo/remove-icon
-                                                     (fn [o] (if (seq block-ids)
-                                                               (reduce #(assoc-in %1 [:data :content %2 :icon-name] nil) o block-ids)
-                                                               (assoc-in o [:data :icon-name] nil))))
+                                    (if on-remove
+                                      (on-remove)
+                                      (update-objects! ids :undo/remove-icon
+                                                       (fn [o] (if (seq block-ids)
+                                                                 (reduce #(assoc-in %1 [:data :content %2 :icon-name] nil) o block-ids)
+                                                                 (assoc-in o [:data :icon-name] nil)))))
                                     (when popup-visible?- (reset! popup-visible?- false)))}
           "Remove"])])))
 
@@ -1412,9 +1420,8 @@
      [more-buttons ids vk]]))
 
 ;; A card's bar. Original: f7 :task (main.js:498958).
-;; TODO(port): the bell and the assignee menu on the bar (the task page has
-;; them), and the tags editor (the original disables tags here too, for
-;; local boards).
+;; The bell, the assignee menu and the tags button (disabled, as in the
+;; original for boards without editors).
 (def ^:private card-sizes
   [{:size :xs :icon :text-xs-20 :tooltip "Smallest"} {:size :s :icon :text-small-20 :tooltip "Small"}
    {:size :m :icon :text-medium-20 :tooltip "Medium"} {:size :l0 :icon :text-large-20 :tooltip "Large"}])
@@ -1449,13 +1456,10 @@
               :tooltip (if following? "Stop receiving notifications for comments" "Receive notifications for comments")
               :on-click #(doseq [t task-ids] (flow/dispatch :board.plan.task.state/set-following t user-id (not following?)))}])
    [wide-divider]
-   [:div {:class "us-4bff2973"}
-    (let [user-id (<sub :account.state.user/user-id)
-          task-ids (keep #(get-in % [:data :task-ref :item-id]) (<sub ::objects ids vk))
-          assigned? (every? #(some? (get-in % [:data :task-ref :assigned-to])) (<sub ::objects ids vk))]
-      [group [button {:icon :avatar-outline-20 :with-subopts? true :active? assigned?
-                      :tooltip (if assigned? "Unassign" "Assign to me")
-                      :on-click #(doseq [t task-ids] (flow/dispatch :board.plan.task.state/assign t (when-not assigned? user-id)))}]])]
+   (let [task-ids (keep #(get-in % [:data :task-ref :item-id]) (<sub ::objects ids vk))
+         assigned (distinct (keep #(get-in % [:data :task-ref :assigned-to]) (<sub ::objects ids vk)))]
+     [assignee/assignee-button {:board-id (:file-id vk) :assigned assigned
+                                :on-assign (fn [user-id] (doseq [t task-ids] (flow/dispatch :board.plan.task.state/assign t user-id)))}])
    [wide-divider]
    [:div {:class "us-4bff2973"}
     [button {:icon :tag-20 :with-subopts? true :disabled? true :force-tooltip? true

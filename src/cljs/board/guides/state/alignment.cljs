@@ -3,6 +3,7 @@
   alignment guides they show. Original: board.guides.state.alignment (j3c,
   B3c, D3c; main.js:214901-215020, 446648-446664)."
   (:require [board.group.object.state :as group-object]
+            [board.group.state]
             [board.object.state.transient :as transient]
             [board.guides.model :as model]
             [board.guides.state.toggle]
@@ -88,6 +89,8 @@
                                  (not (contains? selected id))
                                  (not (contains? moving-ids id))
                                  (not= active-group id)
+                                 ;; Objects the canvas hides (a stack's cards while its panel lists them) are not there to align to.
+                                 (not (and (get-in o [:data :parent-object-id]) (flow/sub db :board.group.state/hidden-object? o)))
                                  (or (not frame-selected?) (frame? o) (not (in-frame? items o))))))
                   (mapcat (fn [[_ o]]
                             (let [r (get-in o [:data :rect])]
@@ -102,7 +105,8 @@
                      [(flow/sub db :board.guides.state.toggle/hide-guides?) (get-in db [:items file-id :woc :items]) (get-in db [::transient/objects file-id])
                       (flow/sub db ::resize-info/resizing? vk) (flow/sub db ::selected-object-ids vk (flow/sub db ::resize-info/resizing? vk))
                       (flow/sub db ::moving/all-moving-object-ids) (group-object/active-group-id db vk)
-                      (flow/sub db ::viewport/visible-canvas-rect vk) (flow/sub db :board.hover.state/top-hover-object vk frame?)])
+                      (flow/sub db ::viewport/visible-canvas-rect vk) (flow/sub db :board.hover.state/top-hover-object vk frame?)
+                      (flow/sub db :board.group.state/board-hidden-children file-id)])
                    (fn [db vk] (active-snap-points db vk :resizing? (flow/sub db ::resize-info/resizing? vk))))
 (flow/reg-sub ::active-resize-snap-points (fn [db vk] (active-snap-points db vk :resizing? true)))
 (flow/reg-sub ::focused-pane-active-snap-points
@@ -116,6 +120,7 @@
                       ;; (Read by key: those namespaces require this one.)
                       anchor (get db (keyword "board.connector.state.move-anchor" "moving"))
                       run (get db (keyword "board.connector.state.move-edge" "moving"))
+                      divider-point (:point (get db (keyword "board.wireframe.divider.endpoint" "moving")))
                       moving-connector (fn [m] (when (:moved? m) (get-in db [:items (:file-id vk) :woc :items (:id m)])))
                       anchor-point (when-let [c (moving-connector anchor)]
                                      (let [d (:data c) seg (:segment anchor)]
@@ -123,11 +128,17 @@
                                              (= :to seg) (:to-pos d)
                                              (number? seg) (get (:points d) seg))))
                       run-edge (when (moving-connector run) (:edge run))
+                      ;; The connector tool over an object: where a connector would start.
+                      preadd (when (= :connector (:type (flow/sub db :board.tool.state/active-pri-tool)))
+                               (get db (keyword "board.connector.state.add" "preadd")))
                       object (flow/sub db ::placeholder/visible-placeholder-object-in vk)
                       bounds (flow/sub db ::moving/moving-objects-bounds)
                       edges (flow/sub db ::resize-info/resize-edges vk)]
                   (cond
+                    preadd (model/point-guides (:points preadd) (assoc (:pos preadd) :universal? true))
+
                     anchor-point (model/point-guides points (assoc (select-keys anchor-point [:x :y]) :universal? true))
+                    divider-point (model/point-guides points (assoc (select-keys divider-point [:x :y]) :universal? true))
                     run-edge (model/point-guides points (assoc (select-keys run-edge [:x :y]) :universal? true))
 
                     edges (model/point-guides points (assoc edges :universal? true))

@@ -18,7 +18,7 @@
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
-(defn- rendered
+(defn rendered
   "Table `id` drawn again from its items."
   [db id]
   (upd/update-object-f db id (fn [o] (render/render-object o (placeholder/render-context db (:parent-id o))))))
@@ -183,3 +183,87 @@
                 (fn [db vk id]
                   (let [n (count (get-in (items/get-item db id) [:data :rows]))]
                     (-> (table-state/add-row db vk id) (select/select id [n 0] [n 0] :cells)))))
+
+;; ---------------------------------------------------------------------------
+;; Moving columns and rows by their grips, and resizing columns by the lines
+;; between them. Original: common.table.reorder.* and common.table.resize.*
+;; (reorder-columns b5j, dnd-root c_j, resize E_j; main.js:467213, 467850,
+;; 500671).
+
+(defn- moved-order
+  "The ids `all` with the block `moved` (adjacent ones, in order) put back
+  at place `target` among the others; nil when that leaves the order as it is."
+  [all moved target]
+  (let [gone (set moved)
+        others (vec (remove gone all))
+        order (vec (concat (take target others) moved (drop target others)))]
+    (when (not= order (vec all)) order)))
+
+(defn- reindexed
+  "Gives the items of `ids` (in the new order, `old` the order they had) idx
+  keys that sort in that order, changing only those of the moved block.
+  `idx-of` and `set-idx` read and write an id's key."
+  [db order moved idx-of set-idx]
+  (let [moved? (set moved)
+        n (count order)
+        start (first (keep-indexed (fn [i id] (when (moved? id) i)) order))
+        before (when (pos? start) (idx-of db (nth order (dec start))))
+        after (let [j (+ start (count moved))] (when (< j n) (idx-of db (nth order j))))]
+    (second (reduce (fn [[prev db] id]
+                      (let [k (str-index/key-between prev after)]
+                        [k (set-idx db id k)]))
+                    [before db] moved))))
+
+(defn move-columns
+  "The columns `col-ids` (adjacent, in order) of table `id` put at place `target`
+  among the other columns. Their cells are selected after."
+  [db id col-ids target]
+  (let [table (items/get-item db id)
+        {:keys [head-id cols]} (:data table)
+        all (model/ordered-ids cols :x)]
+    (if-let [order (moved-order all col-ids target)]
+      (let [head (items/get-item db head-id)
+            db (reindexed db order col-ids
+                          (fn [db c] (get-in (items/get-item db head-id) [:data :cols c :idx]))
+                          (fn [db c k] (upd/update-object db (assoc-in (items/get-item db head-id) [:data :cols c :idx] k))))
+            table (reduce (fn [t [i c]] (assoc-in t [:data :cols c :x] i)) table (map-indexed vector order))
+            at (model/index-of order (first col-ids))
+            nr (count (get-in table [:data :rows]))]
+        (-> (upd/update-object db table)
+            (rendered id)
+            (select/select id [0 at] [(dec nr) (+ at (dec (count col-ids)))] :cols)
+            (undo/reg-checkpoint :operation :undo/reorder-table-columns)))
+      db)))
+
+(defn move-rows
+  "The rows `row-ids` (adjacent, in order) of table `id` put at place `target`
+  among the other rows. Their cells are selected after."
+  [db id row-ids target]
+  (let [table (items/get-item db id)
+        all (model/ordered-ids (get-in table [:data :rows]) :y)]
+    (if-let [order (moved-order all row-ids target)]
+      (let [db (reindexed db order row-ids
+                          (fn [db r] (get-in (items/get-item db r) [:data :idx]))
+                          (fn [db r k] (upd/update-object db (assoc-in (items/get-item db r) [:data :idx] k))))
+            table (reduce (fn [t [i r]] (assoc-in t [:data :rows r :y] i)) table (map-indexed vector order))
+            at (model/index-of order (first row-ids))
+            nc (count (get-in table [:data :cols]))]
+        (-> (upd/update-object db table)
+            (rendered id)
+            (select/select id [at 0] [(+ at (dec (count row-ids))) (dec nc)] :rows)
+            (undo/reg-checkpoint :operation :undo/reorder-table-rows)))
+      db)))
+
+(flow/reg-event ::move-columns move-columns)
+(flow/reg-event ::move-rows move-rows)
+
+(def min-column-width 30)
+
+(defn resized
+  "Table `table` with column `col-id` `width` wide: the table grows with it,
+  or with `lock?` keeps its size (the last column gives way, as it renders)."
+  [table col-id width lock?]
+  (let [old (get-in table [:data :cols col-id :width])
+        width (max min-column-width width)]
+    (cond-> (assoc-in table [:data :cols col-id :width] width)
+      (not lock?) (update-in [:data :rect :width] + (- width old)))))
