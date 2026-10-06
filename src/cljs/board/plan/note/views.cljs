@@ -5,9 +5,9 @@
   assignee, color). Original: the note modal of board.plan.note
   (board.plan.note.state/modal, expanded-note and its views).
   The description is edited in the board's rich text editor (the original's
-  board.plan.note.editor.*); the title in a text field.
-  TODO(port): the font scale and text width options of the description's
-  editor."
+  board.plan.note.editor.*); the title in a text field. The description's
+  text size and column width are the user's note text options
+  (board.plan.note.editor.state.text-options), changed with mod = and mod -."
   (:require [account.state.user]
             [board.comment.box :as box]
             [board.comment.state :as comments]
@@ -15,11 +15,13 @@
             [editor.core.state.focus]
             [editor.core.views.input :as input]
             [board.plan.note.canvas]
+            [board.plan.note.editor.state.text-options :as text-options]
             [board.plan.note.object :as object]
             [board.plan.note.state :as state]
             [common.dialog :refer [dialog]]
             [common.icon :as icon]
             [items.state]
+            [red.keyboard.views :as kb]
             [reagent.core :as r]
             [theme.model]
             [theme.state]
@@ -175,18 +177,19 @@
                  save! (fn []
                          (flow/dispatch ::state/set-description-blocks board-id note-id
                                         (description-blocks-of @flow/app-db draft-id)))]
-      (let [draft (<sub :editor.core.views.input/draft draft-id)]
+      (let [draft (<sub :editor.core.views.input/draft draft-id)
+            metrics (<sub ::text-options/metrics)]
         [:div {:data-wc "note-description" :class "us-44a0e978"
                :style {:cursor "text" :min-height 80 "--ideal-text-width" "100%"
                        "--color-text" "oklch(33% 0.029558 248)" "--color-placeholder" "oklch(62% 0.03 248)"
-                       :font-family "Dinsical, system-ui, sans-serif" :font-size 16}
+                       :font-family "Dinsical, system-ui, sans-serif" :font-size (:font-size metrics)}
                :on-blur (fn [^js e]
                           ;; (Leaving for another part of the field is not leaving it.)
                           (when-not (.contains (.-currentTarget e) (.-relatedTarget e))
                             (save!)
                             (flow/dispatch :editor.core.state.focus/clear-focus)))
                :on-key-down (fn [^js e] (.stopPropagation e))}
-         (when draft [editor-views/comment-editor-view {:file-id nil :page? true} draft])])
+         (when draft [editor-views/comment-editor-view {:file-id nil :page? true :text-options :note} draft])])
       (finally
         (save!)
         (swap! flow/app-db input/drop-draft draft-id)))))
@@ -195,17 +198,23 @@
   "The expanded note's modal, over the board `vk`, while one is open for it.
   Original: the :board.plan.note.state/modal."
   [{:keys [file-id]}]
-  (let [{:keys [note-id] modal-file :file-id} (<sub ::state/modal)]
+  (let [{:keys [note-id] modal-file :file-id} (<sub ::state/modal)
+        {:keys [ideal-text-width]} (<sub ::text-options/metrics)]
     (when (and note-id (= modal-file file-id))
       (when-let [note (<sub :items.state/item file-id note-id)]
         (let [editable? (<sub ::state/expanded-note-editable? file-id)]
           [dialog {:on-close #(flow/dispatch ::state/close-note-modal) :aria-labelledby "note-title"}
            [:div {:data-wc "note-view" :role "document"
                   :class "us-095ad1d2 us-a7164f45 us-4bff2973 us-e876de3c us-53606eab"
-                  :style {:background "var(--us-bg-page-b93984ee)" :border-radius 6 :max-width 900 :width "100%"
+                  :style {:background "var(--us-bg-page-b93984ee)" :border-radius 6 :max-width "calc(100vw - 40px)" :width "auto"
                           :box-shadow "0 8px 32px rgba(0,0,0,.25)"}
                   :on-mouse-down #(.stopPropagation %)}
-            [:div {:class "us-095ad1d2 us-4c8942f4 us-c54375ed us-969368ba us-8a5ccbd4" :style {:width 600}}
+            ;; (The text size and width: mod = larger, mod - smaller. Original: g3g.)
+            [kb/bindings {"defmod-=" #(do (flow/dispatch ::text-options/scale-up) true)
+                          "defmod-+" #(do (flow/dispatch ::text-options/scale-up) true)
+                          "defmod--" #(do (flow/dispatch ::text-options/scale-down) true)}]
+            [:div {:class "us-095ad1d2 us-4c8942f4 us-c54375ed us-969368ba us-8a5ccbd4"
+                   :style {:width (+ 60 ideal-text-width) :max-width "calc(100vw - 340px)"}}
              [:div {:id "note-title" :style {:padding "24px 30px 0"}} [title-field file-id note editable?]]
              [:div {:style {:padding "6px 30px 16px"}} [description-field file-id note editable?]]
              [:div {:class "us-ae439469" :style {:margin "0 30px 30px"}} [discussion file-id note]]]
