@@ -63,6 +63,7 @@
             [board.text.layout]
             [board.text.state :as text]
             [editor.core.state.upd :as editor-upd]
+            [editor.core.model.nodes :as editor-nodes]
             [editor.core.views.input :as editor-input]
             [editor.code-block.state :as code-block]
             [editor.ref.plugins.search-menu.state :as search-state]
@@ -404,18 +405,45 @@
        ;; In a code block: its language (cOg).
        [code-language ids vk]])))
 
-;; (The link menu for objects that aren't being edited is link-edit.)
+;; (An object that is not being edited has its editor opened first, by link-button.)
 (declare link-edit)
 
+(defn- text-linked?
+  "Whether any of `object`'s text is a link."
+  [object]
+  (boolean (some (fn [[_ block]]
+                   (some #(some (fn [m] (= :a (editor-nodes/mark-key m))) (:marks %))
+                         (editor-nodes/leaves (:content block))))
+                 (get-in object [:data :content]))))
+
+(defn- open-link-menu-when-editing!
+  "Opens the editor's link menu on the object's selection once its editor is
+  up (it takes a moment to mount). Original: PEd, which waits for the editor
+  and then ES."
+  [id]
+  (let [tries (atom 0)]
+    (letfn [(try! []
+              (if-let [open! (some-> (editing-selection [id]) :open-link!)]
+                (open!)
+                (when (< (swap! tries inc) 60) (js/setTimeout try! 50))))]
+      (js/setTimeout try! 50))))
+
 (defn link-button
-  "Opens the editor's link menu on its selection; outside the editor, the
-  menu of the whole object's link. Original: zNg."
+  "Opens the editor's link menu on its selection; outside the editor, it starts
+  editing the object with all of its text selected and opens the menu on that.
+  Original: zNg."
   [id vk]
-  (if (editing-selection [id])
+  (let [editing? (editing-selection [id])
+        object (first (<sub ::objects [id] vk))]
     [:div {:class "us-4bff2973"}
-     [button {:icon :link-20 :tooltip "Add link" :shortcut [c/mod-key c/shift-key "U"] :with-subopts? true
-              :on-click (fn [_] (some-> (editing-selection [id]) :open-link! (apply [])))}]]
-    [link-edit [id] vk {:tooltip "Add link" :active? (some? (get-in (first (<sub ::objects [id] vk)) [:data :url]))}]))
+     [button {:icon :link-20 :tooltip (when-not editing? (if (text-linked? object) "Edit link" "Add link"))
+              :shortcut (when-not editing? [c/mod-key c/shift-key "U"]) :with-subopts? true
+              :active? (and (not editing?) (text-linked? object))
+              :on-click (fn [_]
+                          (if editing?
+                            (some-> (editing-selection [id]) :open-link! (apply []))
+                            (do (flow/dispatch-sync :board.input.state/set-input-object-id id vk :force? true :autoselect :all)
+                                (open-link-menu-when-editing! id))))}]]))
 
 (defn mention-button
   "Types an @ at the selection, which opens the mention menu there; an object

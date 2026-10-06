@@ -1,14 +1,24 @@
 (ns board.plan.task.canvas
-  "A card on the canvas: its footer (the bell and the assignee) is drawn over
-  it. Original: the footer of the :task renderer (Kdn)."
+  "A card on the canvas: its footer (badges, assignee) and stamp are drawn
+  over it. Original: the footer of the :task renderer (Kdn)."
   (:require [account.avatar.state]
             [account.state.user]
             [board.canvas.draw :as draw]
+            [board.plan.note.canvas :as note-canvas]
+            [board.text.layout :as layout]
+            [items.state]
             [board.plan.task.object :as object]
             [board.voting.gfx :as vote-gfx]
             [red.canvas.draw :as canvas-draw]
             [theme.state]
-            [uni.flow :as flow]))
+            [uni.flow :as flow :refer [<sub]]))
+
+(defmethod draw/object-deps :task [vk object & _]
+  ;; The unread comments of the card's task's most unread thread, nil when the
+  ;; task has no threads. Original: rRf, with the unread count of the task (Ate).
+  (merge ((get-method draw/object-deps :default) vk object)
+         (when-let [task-id (get-in object [:data :task-ref :item-id])]
+           {:unread (note-canvas/unread-comment-count vk (<sub :items.state/parent-children (:file-id vk)) task-id)})))
 
 (defmethod draw/draw-object :task [ctx object rect deps flags scale on-load]
   (let [drawn ((get-method draw/draw-object :default) ctx object rect deps flags scale on-load)]
@@ -17,6 +27,8 @@
             board-id (:file-id (:viewport-key deps))
             footer (object/footer-gfx object {:theme (flow/sub db :theme.state/theme board-id)
                                               :user-id (flow/sub db :account.state.user/user-id)
+                                              :unread (:unread deps)
+                                              :measure layout/measure
                                               :initials #(some-> (flow/sub db :account.avatar.state/user-avatar %) :initials)})]
         (canvas-draw/draw! ctx footer :color-mapping (:color-mapping flags) :on-load on-load)))
     ;; The votes on it, last. Original: l1g.

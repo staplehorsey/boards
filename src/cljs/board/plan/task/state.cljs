@@ -10,6 +10,7 @@
   touched keep their keys, as the original's node edits do; the card keeps no
   text of its own afterwards."
   (:require [account.state.user]
+            [clojure.string :as str]
             [app.transit :as transit]
             [board.clipboard.state :as clipboard]
             [board.comment.state :as comment-state]
@@ -101,14 +102,24 @@
        (map (comp layout/block-text val))
        (apply str)))
 
+(defn- tags-of
+  "The tags of `task` that are still there: [{:item-id :label :icon-name}]."
+  [db task]
+  (vec (keep (fn [id]
+               (when-let [t (items/get-item db id)]
+                 (when-not (:deleted t)
+                   {:item-id id :label (get-in t [:data :label]) :icon-name (get-in t [:data :icon-name])})))
+             (get-in task [:data :tag-ids]))))
+
 (defn- task-ref
   "What the object keeps of its task item `task`."
-  [task]
-  (let [{:keys [title card-color follower-ids archived? nodes]} (:data task)]
+  [db task]
+  (let [{:keys [title card-color follower-ids archived? nodes description]} (:data task)]
     {:item-id (:item-id task) :parent-id (:parent-id task) :ref-type :task
      :item-slug (model/item-slug task) :title title :card-color card-color :icon-color :silver :icon-name :todo
-     :embeddable? true :deleted? false :archived? (boolean archived?) :description? false
-     :followers follower-ids :comments nil :assigned-to nil :completion nil :status {}
+     :embeddable? true :deleted? (boolean (:deleted task)) :archived? (boolean archived?)
+     :description? (object/description? description) :tags (tags-of db task) :completion (object/completion description)
+     :followers follower-ids :comments nil :assigned-to (get-in task [:data :assigned-to]) :status {}
      :updated-from nil :stag nil :nodes nodes :created (:created task)
      :thumbnail-path (str "/thumbnail?item-id=" (model/short-id (:item-id task)) "&version-id=")}))
 
@@ -143,7 +154,7 @@
             task (new-task db object container-id n)
             db (items/upsert-item-and-sync db task)]
         (upd/update-object db (-> object
-                                  (assoc-in [:data :task-ref] (task-ref task))
+                                  (assoc-in [:data :task-ref] (task-ref db task))
                                   (assoc-in [:data :task-container-ref]
                                             {:item-id container-id :parent-id board-id :title nil :nodes nil
                                              :ref-type :task-container :statuses nil :icon-name nil
@@ -177,7 +188,7 @@
       (let [task (-> task (assoc-in [:data :nodes] (object/edit-nodes (get-in task [:data :nodes]) (get-in task [:data :title]) (title-of object))) (assoc-in [:data :title] (title-of object)))
             db (items/upsert-item-and-sync db task)
             ctx (placeholder/render-context db (:parent-id object))]
-        (upd/update-object db (-> object bare (assoc-in [:data :task-ref] (task-ref task)) (render/render-object ctx))))
+        (upd/update-object db (-> object bare (assoc-in [:data :task-ref] (task-ref db task)) (render/render-object ctx))))
       db)))
 
 ;; Editing a card's title: the text sits inside the card's paddings.
@@ -260,7 +271,7 @@
                              task color (not= color (get-in task [:data :card-color])))
                       (let [task (assoc-in task [:data :card-color] color)
                             db (items/upsert-item-and-sync db task)]
-                        (upd/update-object db (assoc-in object [:data :task-ref] (task-ref task))))
+                        (upd/update-object db (assoc-in object [:data :task-ref] (task-ref db task))))
                       db))))
 
 ;; ---------------------------------------------------------------------------
@@ -295,7 +306,7 @@
       (update-card db task-id
                    (fn [card]
                      (-> card
-                         (assoc-in [:data :task-ref] (task-ref task))
+                         (assoc-in [:data :task-ref] (task-ref db task))
                          (update :data dissoc :content :marks :only-block-tag)))))
     db))
 
@@ -311,7 +322,7 @@
     (let [fs (set (get-in task [:data :follower-ids]))
           task (assoc-in task [:data :follower-ids] (if (contains? fs user-id) (disj fs user-id) (conj fs user-id)))
           db (items/upsert-item-and-sync db task)]
-      (update-card db task-id #(assoc-in % [:data :task-ref] (task-ref task))))
+      (update-card db task-id #(assoc-in % [:data :task-ref] (task-ref db task))))
     db))
 
 (flow/reg-event ::toggle-following toggle-following)
@@ -320,7 +331,7 @@
   (if-let [task (items/get-item db task-id)]
     (let [task (assoc-in task [:data :assigned-to] user-id)
           db (items/upsert-item-and-sync db task)]
-      (update-card db task-id #(assoc-in % [:data :task-ref] (task-ref task))))
+      (update-card db task-id #(assoc-in % [:data :task-ref] (task-ref db task))))
     db))
 
 (flow/reg-event ::assign assign)
@@ -331,6 +342,83 @@
   (comment-state/comment-on db vk task-id text))
 
 (flow/reg-event ::start-thread start-thread)
+
+;; ---------------------------------------------------------------------------
+;; The description, the tags and the archive state of a task.
+
+(defn- refresh-card [db task-id task]
+  (update-card db task-id #(assoc-in % [:data :task-ref] (task-ref db task))))
+
+(flow/reg-event ::refresh-card
+                ;; The card shows what its task item is now (its tags, checklist, deleted
+                ;; and archived state), as after the task changed somewhere else.
+                (fn [db task-id]
+                  (if-let [task (items/get-item db task-id)] (refresh-card db task-id task) db)))
+
+(defn set-description-blocks
+  "Saves the description (the blocks [[id block] …] of the page's editor) and
+  what the card shows of it: that it has one and its checklist's progress."
+  [db task-id blocks]
+  (if-let [task (items/get-item db task-id)]
+    (let [description (into {} blocks)]
+      (if (= description (get-in task [:data :description] {}))
+        db
+        (let [task (assoc-in task [:data :description] description)
+              db (items/upsert-item-and-sync db task)]
+          (refresh-card db task-id task))))
+    db))
+
+(flow/reg-event ::set-description-blocks set-description-blocks)
+
+(defn- tag-named [db container-id label]
+  (let [wanted (str/lower-case label)]
+    (some #(when (and (= :tag (:item-type %)) (not (:deleted %)) (= wanted (str/lower-case (str (get-in % [:data :label])))))
+             %)
+          (vals (items/children db container-id)))))
+
+(defn add-tag
+  "Gives the task the tag called `label`, made first if the board has none by
+  that name. Tags are items of the task container; a task keeps their ids."
+  [db task-id label]
+  (let [label (str/trim (str label))
+        task (items/get-item db task-id)]
+    (if (or (str/blank? label) (nil? task))
+      db
+      (let [container-id (:parent-id task)
+            tag (or (tag-named db container-id label)
+                    {:item-id (random-uuid) :parent-id container-id :item-type :tag :created (transit/now)
+                     :access :readwrite :data {:label label}})
+            id (:item-id tag)]
+        (if (some #{id} (get-in task [:data :tag-ids]))
+          db
+          (let [db (items/upsert-item-and-sync db tag)
+                task (update-in task [:data :tag-ids] (fnil conj []) id)
+                db (items/upsert-item-and-sync db task)]
+            (refresh-card db task-id task)))))))
+
+(flow/reg-event ::add-tag add-tag)
+
+(defn remove-tag
+  "Takes the tag off the task."
+  [db task-id tag-id]
+  (if-let [task (items/get-item db task-id)]
+    (let [task (update-in task [:data :tag-ids] #(vec (remove #{tag-id} %)))
+          db (items/upsert-item-and-sync db task)]
+      (refresh-card db task-id task))
+    db))
+
+(flow/reg-event ::remove-tag remove-tag)
+
+(defn set-archived
+  "Archives the task or brings it back; its card shows the stamp."
+  [db task-id archived?]
+  (if-let [task (items/get-item db task-id)]
+    (let [task (assoc-in task [:data :archived?] (boolean archived?))
+          db (items/upsert-item-and-sync db task)]
+      (refresh-card db task-id task))
+    db))
+
+(flow/reg-event ::set-archived set-archived)
 
 (defn open-page
   "Opens the page of task item `task-id`."
@@ -352,17 +440,24 @@
                     (if (and (:deleted? ref) (:item-id ref)) (open-page db (:item-id ref)) db))))
 
 (defn delete-task
-  "Deletes the card and its task item and goes back to the board."
+  "Deletes the task item, which its page then says (with Restore). The card
+  keeps what it showed of it, as in the original run offline (its ref is
+  updated when the task item is updated through update-item)."
   [db task-id]
-  (let [task (items/get-item db task-id)
-        card (card-of db task-id)
-        board-id (:parent-id card)
-        db (cond-> db card (del/delete-object card))
-        db (cond-> db task (as-> d (items/upsert-item-and-sync d (assoc task :deleted (transit/now)))))]
-    (if-let [board (some->> board-id (items/get-item db))]
-      (router/go db (url/labeled-route board {}))
-      db)))
+  (if-let [task (items/get-item db task-id)]
+    (items/upsert-item-and-sync db (assoc task :deleted (transit/now)))
+    db))
 
+(defn restore-task
+  "Brings the deleted task item back, and its card shows it again."
+  [db task-id]
+  (if-let [task (items/get-item db task-id)]
+    (let [task (dissoc task :deleted)
+          db (items/upsert-item-and-sync db task)]
+      (update-card db task-id #(assoc-in % [:data :task-ref] (task-ref db task))))
+    db))
+
+(flow/reg-event ::restore-task restore-task)
 (flow/reg-event ::delete-task delete-task)
 
 (defmethod events/on-double-click :task [vk object ^js e]
@@ -374,10 +469,16 @@
 ;; does) shows on its card: its color.
 (hooks/add-hook :items.state.ops/did-update-item ::card-follows-item
                 (fn [db task before]
-                  (let [color (get-in task [:data :card-color])]
-                    (if (and (= :task (:item-type task)) color (not= color (get-in before [:data :card-color])))
-                      (update-card db (:item-id task) #(assoc-in % [:data :style :color] color))
-                      db))))
+                  (if (= :task (:item-type task))
+                    (let [color (get-in task [:data :card-color])
+                          db (if (and color (not= color (get-in before [:data :card-color])))
+                               (update-card db (:item-id task) #(assoc-in % [:data :style :color] color))
+                               db)]
+                      ;; (A task deleted or restored, archived or tagged elsewhere shows so on its card.)
+                      (if (not= (boolean (:deleted task)) (boolean (:deleted before)))
+                        (refresh-card db (:item-id task) task)
+                        db))
+                    db)))
 
 (defn set-following
   "Follows or unfollows the task's comments. Original: the bell."
