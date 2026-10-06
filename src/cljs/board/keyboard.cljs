@@ -402,6 +402,10 @@
      :handler (auto-layout :orientation/td)}
     {:shortcut "shift-alt-h" :title "Auto-layout left to right" :when :kb-pred/readwrite
      :handler (auto-layout :orientation/lr)}
+    {:shortcut "]" :title "Bring to front" :when :kb-pred/readwrite :handler (reorder :top)}
+    {:shortcut "[" :title "Send to back" :when :kb-pred/readwrite :handler (reorder :bottom)}
+    {:shortcut "defmod-]" :title "Bring forward" :when :kb-pred/readwrite :handler (reorder :up)}
+    {:shortcut "defmod-[" :title "Send backward" :when :kb-pred/readwrite :handler (reorder :down)}
     {:shortcut "alt-]" :title "Bring to front" :when :kb-pred/readwrite :handler (reorder :top)}
     {:shortcut "alt-[" :title "Send to back" :when :kb-pred/readwrite :handler (reorder :bottom)}
     {:shortcut "defmod-alt-]" :title "Bring forward" :when :kb-pred/readwrite :handler (reorder :up)}
