@@ -30,6 +30,11 @@
    [:section-divider "Section divider" :divider-dashed-20 ["***"]]
    [:line-divider "Line divider" :divider-solid-20 ["---"]]])
 
+(def menu
+  "What the menu is made of: the :block-kinds that turn the block into a block
+  type (they are also the block types of the board's bar menus)."
+  {:block-kinds [:p :h1 :h2 :h3 :ul :ol :checklist :code-block]})
+
 (defn- page? [db editor-id]
   (= :page (get-in (items/get-item db editor-id) [:data :file-type])))
 

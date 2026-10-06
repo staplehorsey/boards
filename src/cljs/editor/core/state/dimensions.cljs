@@ -16,6 +16,12 @@
               ;; How much the editor is scaled on screen (the board's zoom). Original: the
               ;; scale of the editor's measured rect against its own width.
               (fn [db editor-id] (or (get-in db [::dims editor-id :scale]) 1)))
+(flow/reg-sub ::block-metrics
+              ;; The font metrics of each block type's hidden sample. Original: Ldd (block-metrics).
+              (fn [db editor-id] (get-in db [::dims editor-id :block-metrics])))
+(flow/reg-sub ::block-font-metrics
+              ;; The font metrics of block type `tag`. Original: block-font-metrics.
+              (fn [db editor-id tag] (get-in db [::dims editor-id :block-metrics tag])))
 (flow/reg-sub ::measured-editor (fn [db editor-id] (some? (get-in db [::dims editor-id]))))
 
 (defn update-dims

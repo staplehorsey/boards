@@ -6,9 +6,10 @@
   shows it, with its own synthetic caret. Original: the fresh editor (VQg, main.js:310348) and the
   editor view ($W.lkg).
   The blocks and the caret are measured from the DOM into the editor's
-  dimensions after each edit.
-  TODO(port): the metrics samples are rendered but not read (the DOM
-  measures replace them), and the editor's keyboard mode."
+  dimensions after each edit, with the font metrics of the hidden samples
+  of each block type (the :block-metrics of the dims, read from the metrics
+  list). The editor draws no keyboard mode of its own: its keys are those of
+  its plugins (editor.plugin.behavior) and the board's modes stay entered."
   (:require [board.attachment.model :as attachment-model]
             [board.editor.state :as editor]
             [board.input.state]
@@ -231,6 +232,22 @@
     (let [rects (array-seq (.getClientRects r))]
       (mapv #(local-rect el %) (if (seq rects) rects [(.getBoundingClientRect r)])))))
 
+(defn- measure-samples
+  "The font metrics of each block type from the hidden samples (a span reading
+  \":ul metrics\" …) next to the editor's content `el`: {tag {:font-size :line-height :font-family :font-weight :height}}."
+  [^js el]
+  (when-let [^js box (.closest el "[data-wc=editor-interactive-content]")]
+    (into {}
+          (for [^js span (array-seq (.querySelectorAll box "[aria-hidden] > * > span"))
+                :let [[_ k] (re-matches #":(\S+) metrics" (.-textContent span))
+                      s (.-parentElement span)
+                      cs (js/getComputedStyle s)]
+                :when k]
+            [(keyword k)
+             {:font-size (js/parseFloat (.-fontSize cs)) :line-height (js/parseFloat (.-lineHeight cs))
+              :font-family (.-fontFamily cs) :font-weight (.-fontWeight cs)
+              :height (.-height (.getBoundingClientRect s))}]))))
+
 (defn- measure-blocks
   "The rects of the blocks of the editor's content `el`, of its caret and of
   the selection, in the editor's coordinates, and how the focus reads and
@@ -249,6 +266,7 @@
       (cond-> {:block-rects (into {} (for [^js b (array-seq (.querySelectorAll el "[data-block-id]"))]
                                        [(uuid (.getAttribute b "data-block-id")) (local-rect el (.getBoundingClientRect b))]))
                :content-rect (local-rect el (.getBoundingClientRect el))
+               :block-metrics (measure-samples el)
                :inner-content-width (.-clientWidth el)}
         (pos? width) (assoc :scale (/ (.-width (.getBoundingClientRect el)) width))
         caret (assoc :caret-rect caret)
@@ -587,35 +605,54 @@
 
 (defn- text-view
   "The text node `text` (at `pos` in its block) in node spans, those of the
-  words `mistakes` finds in their spell spans. Original: the spelling
-  plugin's mistake elements (spell) around the nodes."
-  [eid nidx text pos mistakes]
+  words `mistakes` finds in their spell spans, and those of a code block's
+  syntax `tokens` in the color of their category. Original: the spelling
+  plugin's mistake elements (spell) around the nodes, and the syntax
+  highlighting of code blocks."
+  [eid nidx text pos mistakes tokens]
   (let [text-end (+ pos (count text))
         hits (filter #(and (< (:start %) text-end) (> (:end %) pos)) mistakes)
-        node (fn [s] [:span {:class (str "node-" eid) :data-nidx nidx} s])]
+        node (fn [s from]
+               ;; `s` starts at `from` in the block: split by the tokens in it.
+               (let [to (+ from (count s))
+                     ts (filter #(and (< (:start %) to) (> (:end %) from)) tokens)]
+                 (if (empty? ts)
+                   [:span {:class (str "node-" eid) :data-nidx nidx} s]
+                   (into [:<>]
+                         (loop [out [] at from ts ts]
+                           (if-let [{:keys [start end color]} (first ts)]
+                             (let [a (max start from) b (min end to)]
+                               (recur (cond-> out
+                                        (< at a) (conj ^{:key at} [:span {:class (str "node-" eid) :data-nidx nidx} (subs s (- at from) (- a from))])
+                                        true (conj ^{:key a} [:span {:class (str "node-" eid) :data-nidx nidx
+                                                                     :style {:color (str "var(--" color ")")}}
+                                                              (subs s (- a from) (- b from))]))
+                                      b (rest ts)))
+                             (cond-> out
+                               (< at to) (conj ^{:key at} [:span {:class (str "node-" eid) :data-nidx nidx} (subs s (- at from))]))))))))]
     (if (empty? hits)
-      (node text)
+      (node text pos)
       (into [:<>]
             (loop [out [] at pos hits hits]
               (if-let [{:keys [start end]} (first hits)]
                 (let [from (max start pos)
                       to (min end text-end)]
                   (recur (cond-> out
-                           (< at from) (conj (with-meta (node (subs text (- at pos) (- from pos))) {:key at}))
+                           (< at from) (conj (with-meta (node (subs text (- at pos) (- from pos)) at) {:key at}))
                            true (conj ^{:key from} [:span {:class (str spell-class " " squiggle-classes)
                                                           :data-spell-start from :data-spell-end to}
-                                                    (node (subs text (- from pos) (- to pos)))]))
+                                                    (node (subs text (- from pos) (- to pos)) from)]))
                          to (rest hits)))
                 (cond-> out
-                  (< at text-end) (conj (with-meta (node (subs text (- at pos))) {:key at})))))))))
+                  (< at text-end) (conj (with-meta (node (subs text (- at pos)) at) {:key at})))))))))
 
 (defn- inline-nodes
   "The views of `nodes` and where in the block's text they end, from `pos`."
-  [eid nidx nodes pos mistakes]
+  [eid nidx nodes pos mistakes tokens]
   (reduce
    (fn [[out pos] [i node]]
      (cond
-       (string? node) [(conj out (with-meta (text-view eid nidx node pos mistakes) {:key i})) (+ pos (count node))]
+       (string? node) [(conj out (with-meta (text-view eid nidx node pos mistakes tokens) {:key i})) (+ pos (count node))]
        (= :soft-return (first node))
        [(conj out ^{:key i} [:span {:data-type "soft-return"} [:br]
                              [:span {:class (str "node-" eid) :data-nidx nidx :data-noffset 1} "\u2060"]])
@@ -623,7 +660,7 @@
        (nodes/element? node)
        (let [[k attrs] (if (map? (second node)) [(first node) (second node)] [(first node) nil])
              [tag cls] (get mark-tags k [:span nil])
-             [children pos'] (inline-nodes eid nidx (if attrs (drop 2 node) (rest node)) pos mistakes)]
+             [children pos'] (inline-nodes eid nidx (if attrs (drop 2 node) (rest node)) pos mistakes tokens)]
          [(conj out ^{:key i} (into [tag (cond-> {:class cls}
                                            (= :code k) (assoc :data-type "code")
                                            (:href attrs) (assoc :href (:href attrs))
@@ -640,8 +677,8 @@
   "A block's inline content: text in node spans, marks as their elements,
   a soft return as a line break. Original: the node and element renderers
   (editor.core.views.element)."
-  [eid nidx nodes mistakes]
-  (seq (first (inline-nodes eid nidx nodes 0 mistakes))))
+  [eid nidx nodes mistakes tokens]
+  (seq (first (inline-nodes eid nidx nodes 0 mistakes tokens))))
 
 (defmulti placeholder-text
   "What an empty object's editor shows. Original: placeholder-text (POm)."
@@ -671,7 +708,7 @@
                                                           ""))}}
        "\u2060"
        [:span {:class "us-6065b53b us-e2682575 us-a0802395"} "\u202f"]]
-      (inline-view eid nidx (:content block) mistakes))))
+      (inline-view eid nidx (:content block) mistakes (:syntax-tokens block)))))
 
 (defn- checkbox
   "A checklist item's box. Original: the fancy checkbox of the checklist
@@ -780,6 +817,7 @@
         page? (= :page (object-type object))
         handle (when (and page? (= id (<sub :editor.core.state.hover/hover-block-id))) [block-handle tag])
         mistakes (get underlined id)
+        block (cond-> block (get-in underlined [::tokens id]) (assoc :syntax-tokens (get-in underlined [::tokens id])))
         level (:indent block 0)
         spacing (if page? 26 (:spacing (layout/size-metrics font-size)))
         list? (#{:ul :ol :checklist} tag)
@@ -884,6 +922,9 @@
   a box and a bar of their own."
   [object eid font-size underlined]
   (let [bs (vec (sort-by (comp str :idx val) (get-in object [:data :content])))
+        ;; The syntax tokens of the code blocks, with the mistakes of the blocks.
+        underlined (cond-> underlined
+                     (some (fn [[_ b]] (= :code-block (:tag b))) bs) (assoc ::tokens (render/code-line-tokens bs)))
         page? (= :page (object-type object))
         ;; The blocks under a collapsed toggle (deeper than it) are hidden.
         bs (if page?
@@ -970,13 +1011,21 @@
 (doseq [t [:text :mindmap :icon :image :attachment :task]]
   (defmethod theme-variant t [_ _] "default"))
 
+(defn- syntax-vars
+  "The CSS variables of the syntax colors (--color-prs-comment …) for text on
+  `color` in `theme`, which the tokens of a code block's text use."
+  [theme color]
+  (into {} (for [[c css] (render/syntax-colors theme color)] [(str "--color-prs-" c) css])))
+
+(def ^:private page-syntax-vars (syntax-vars (theme.model/resolve-theme nil) :white))
+
 (def ^:private editor-board-style
   "The editor's CSS variables (the boards themes share these values)."
-  {"--color-code-line-number" "oklch(0% 0 248 / 30%)" "--color-code-border" "oklch(0% 0 248 / 10%)"
+  (merge page-syntax-vars {"--color-code-line-number" "oklch(0% 0 248 / 30%)" "--color-code-border" "oklch(0% 0 248 / 10%)"
    "--color-text" "oklch(33% 0.029558 248)" "--color-code-line-divider" "oklch(0% 0 248 / 10%)"
    "--color-code-bg" "oklch(90% 0.014 248 / 50%)" :cursor :text "--ideal-text-width" "100%"
    "--color-placeholder" "rgba(41,55,68,0.3)" "--color-code-block-bg" "oklch(90% 0.014 248 / 50%)"
-   "--white-space-placeholder" :nowrap})
+   "--white-space-placeholder" :nowrap}))
 
 (defn- text-fill
   "The color the object's text is drawn in (the :fill of the first :text in
@@ -1544,7 +1593,7 @@
         [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class " " (when link-box unfocused-class) "  us-44a0e978")
                :data-wc "editor-board"
                :id (str "editor-" eid)
-               :style (cond-> editor-board-style
+               :style (cond-> (merge editor-board-style (syntax-vars theme (get-in object [:data :style :color])))
                         (and (not frame?) (text-fill object)) (assoc "--color-text" (text-fill object))
                         frame? (assoc "--color-text" "oklch(62% 0.03 248)" "--color-placeholder" "rgba(121,136,151,0.3)"))}
          ;; The theme's text rules. The canvas leaves the text of the object
