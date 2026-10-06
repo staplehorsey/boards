@@ -4,8 +4,9 @@
   (sticky n2d, shape tUe, text …; main.js:461469, 469112, 469571), which lay
   text out with the original's text engine (zO/hicmap). This reproduces their
   output for paragraphs and lists of marked and linked text.
-  TODO(port): mentions, the divider, annotation and table shapes, and every
-  other object type."
+  The wireframe components, annotation and table render in
+  board.wireframe.element.* and board.table.render.
+  TODO(port): mentions and the divider shape, and every other object type."
   (:require ["/geom/unipath.js" :as unipath]
             [board.frame.model :as frame]
             [board.text.layout :as layout]

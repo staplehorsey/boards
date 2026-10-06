@@ -4,8 +4,8 @@
   (draw-start, draw-move, draw-finish; main.js:490290-490400).
   The pen, marker, eraser and lasso are secondary tools under the :freehand
   tool; the toolbar picks between them and sets the stroke's color and deco.
-  TODO(port): the eraser (it cuts strokes with path boolean operations),
-  shape detection, pressure."
+  The eraser is in board.freehand.state.eraser.
+  TODO(port): shape detection and pressure."
   (:require ["/geom/unipath.js" :as unipath]
             [board.freehand.state.eraser]
             [account.userevent.state :as userevent]

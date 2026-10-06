@@ -202,7 +202,7 @@
 (defmulti on-enter-object
   "Enter on the single selected object. Original: qVg
   (board.views.keyboard/on-enter-object).
-  TODO(port): stacks."
+  The methods below handle groups and tables."
   (fn [object _vk] (get-in object [:data :object-type])))
 
 ;; Enter on a group enters it.
@@ -519,8 +519,7 @@
      :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/layout-related %2 %1))}]})
 
 ;; Original: the :kb-mode/wireframe-tool shortcuts (main.js:507254).
-;; TODO(port): the components that board.wireframe.element.objects doesn't
-;; place yet (annotations, a: it needs the annotation object).
+;; Every placeable component has its shortcut from board.wireframe.element.model.
 (defmethod keyboard/mode-shortcuts :kb-mode/wireframe-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts

@@ -177,8 +177,8 @@
     (toolbar/tool-item k {:title "Card stack" :add-menu {:weight 320} :shortcut-mode #{:tasks}
                           :on-click (dispatcher :board.plan.stack.state/select-stack-tool :visible? true)})))
 
-;; TODO(port): the timer, voting, sequence diagram and notes mode items;
-;; their tools aren't ported.
+;; TODO(port): the timer, voting and notes mode items; their tools
+;; aren't ported (the sequence diagram is off in the reference).
 
 (defn items
   "Every tool's item with an :add-menu entry, its :add-menu merged in.

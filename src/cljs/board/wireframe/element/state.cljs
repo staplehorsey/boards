@@ -3,8 +3,10 @@
   picker; picked with a component it places that. Original:
   :board.wireframe.element.state/select-element-tool (z3, main.js:469906) and
   the :element pri-tool (main.js:469995).
-  TODO(port): the components that board.wireframe.element.objects doesn't
-  place yet."
+  Every listed component is placeable (see board.wireframe.element.objects,
+  controls and decor, and board.table.state for the table). Not placeable:
+  stars (the original draws them outside the stored gfx) and icons
+  (board.wireframe.icon.state)."
   (:require [board.movable.state.add :as add]
             [board.tool.state :as tool]
             [board.wireframe.element.model :as model]
