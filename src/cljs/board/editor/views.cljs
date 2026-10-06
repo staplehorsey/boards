@@ -68,6 +68,9 @@
 
 (defmethod text-style :default [_] {:font-size 18 :padding {:top 0 :right 0 :bottom 0 :left 0} :align :left})
 
+(defmethod text-style :comment [_]
+  {:font-size 16 :line-height "22px" :padding {:top 7 :right 10 :bottom 7 :left 10} :align :left})
+
 (defmethod text-style :page [_]
   ;; A doc page's text: 18px, padded 76px 65px in the page.
   {:font-size 18 :padding {:top 76 :right 65 :bottom 76 :left 65} :align :left})
@@ -568,6 +571,7 @@
 (defmethod placeholder-text :default [_] "Add text")
 (doseq [t [:mindmap :icon :code :w-annotation :page]] (defmethod placeholder-text t [_] nil))
 (defmethod placeholder-text :note [_] "Add title")
+(defmethod placeholder-text :comment [object] (get-in object [:data :placeholder]))
 (defmethod placeholder-text :task [_] "Add title")
 (defmethod placeholder-text :frame [object]
   ;; Original: the frame model's placeholder (JFm).
@@ -1073,12 +1077,13 @@
        js/undefined)
      ;; After every render.
      js/undefined)
-    (if (:page? vk)
-      (let [theme-cls "theme-pages-pages-light"
+    (if (or (:page? vk) (:draft-id vk))
+      (let [comment? (:draft-id vk)
+            theme-cls "theme-pages-pages-light"
             content-cls (str theme-cls "-content")
             eid (str "page-" (:item-id object))
-            only-title? (<= (count (get-in object [:data :content])) 1)]
-        [:div {:data-wc "editor-page"
+            only-title? (and (not comment?) (<= (count (get-in object [:data :content])) 1))]
+        [:div {:data-wc (if comment? "editor-comment" "editor-page")
                :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
                :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))
                :id (str "editor-" eid)
@@ -1098,7 +1103,7 @@
                  :data-wc "editor-interactive-content-wrapper"
                  :id (str "interactive-" eid)
                  :ref #(set! (.-current interactive-ref) %)
-                 :style {:line-height "26px" :font-style :normal :font-size "18px" :font-weight :normal
+                 :style {:line-height (if comment? "22px" "26px") :font-style :normal :font-size (if comment? "16px" "18px") :font-weight :normal
                          :font-family layout/font-family}}
            [:div {:class (css :min-height "100%")}
             [:div {:class (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)
@@ -1108,7 +1113,9 @@
                    :data-slate-editor true
                    :id (str "content-" eid)
                    :spell-check false
-                   :style {:caret-color :transparent :padding "76px 65px" :min-height "calc(100vh - 100px)"}}
+                   :style (if comment?
+                           {:caret-color :transparent :padding "7px 10px" :min-height "44px"}
+                           {:caret-color :transparent :padding "76px 65px" :min-height "calc(100vh - 100px)"})}
              ^{:key ime-version} [:<> (blocks-view object eid font-size underlined)]]
             (when only-title?
               [:div {:class "page-empty-hint" :content-editable false
@@ -1210,6 +1217,12 @@
   own viewport key (`vk` with :page?)."
   [vk item]
   ^{:key (str (:item-id item))} [:f> editor* vk (assoc-in item [:data :object-type] :page)])
+
+(defn comment-editor-view
+  "The editor of the comment draft `draft` (see editor.core.views.input/draft),
+  in a viewport key of `vk` with :draft-id."
+  [vk draft]
+  ^{:key (str (:item-id draft))} [:f> editor* (assoc vk :draft-id (:item-id draft)) draft])
 
 (defn editor
   "The editor of the object being edited in viewport `vk`, if any."

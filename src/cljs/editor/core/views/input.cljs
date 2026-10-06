@@ -46,10 +46,28 @@
   "The object `id` as the editor sees it: an object of the board of the
   viewport `vk`, or, in a doc page's editor (`:page?` in `vk`), the page
   itself, whose blocks are its content."
-  [db {:keys [file-id page?]} id]
-  (if page?
-    (some-> (items/get-item db id) (assoc-in [:data :object-type] :page))
-    (editable (get-in db [:items file-id :woc :items id]))))
+  [db {:keys [file-id page? draft-id]} id]
+  (cond
+    draft-id (get-in db [::drafts draft-id])
+    page? (some-> (items/get-item db id) (assoc-in [:data :object-type] :page))
+    :else (editable (get-in db [:items file-id :woc :items id]))))
+
+(flow/reg-sub ::draft (fn [db id] (get-in db [::drafts id])))
+
+(defn make-draft
+  "A comment draft: an editor content of its own (not an item), one block
+  per line of `text`, keyed by `id`."
+  [db id text]
+  (assoc-in db [::drafts id]
+            {:item-id id :data {:object-type :comment
+                                :content (into {} (map-indexed (fn [i line] [(random-uuid) {:tag :p :idx (str (inc i)) :content (if (seq line) [line] [])}])
+                                                               (clojure.string/split (or text "") #"\n" -1)))}}))
+
+(defn draft-text [db id]
+  (let [blocks (sort-by (comp str :idx val) (get-in db [::drafts id :data :content]))]
+    (clojure.string/join "\n" (map (comp layout/block-text val) blocks))))
+
+(defn drop-draft [db id] (update db ::drafts dissoc id))
 
 (defn- first-edit
   "What an object gains once it has text."
@@ -62,10 +80,14 @@
   "Saves the edited `o` (as the editor sees it), rendered; a doc page is
   saved as it is."
   [db vk o]
-  (if (:page? vk)
+  (cond
+    (:draft-id vk)
+    (hooks/run hooks/on-content-changed-hook (assoc-in db [::drafts (:draft-id vk)] o) (:item-id o))
+    (:page? vk)
     (hooks/run hooks/on-content-changed-hook
                (page/save db (update o :data dissoc :object-type))
                (:item-id o))
+    :else
     (let [user-id (flow/sub db :account.state.user/user-id)
           has-text? (some (comp seq layout/block-text val) (get-in o [:data :content]))
           o (cond-> o (and has-text? (not (frame? o))) (first-edit user-id))
