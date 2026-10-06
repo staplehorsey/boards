@@ -247,6 +247,19 @@
                                  (:dirty? h) (update :undo (fnil conj []) (:base h))))
       db)))
 
+(defonce ^{:doc "(fn [db redo?]) that undoes or redoes the board's last checkpoint (registered by
+  board.editor.state, which has the board's undo)."}
+  board-undo-fn (atom nil))
+
+(defn reg-board-checkpoint
+  "A board change made while editing is a history entry of the editor's own:
+  undoing past it undoes the board's checkpoint (the :input-undo? of the
+  board's undo). Original: ERm of board.undo.state/reg-checkpoint."
+  [db id]
+  (let [h (history db id)
+        h (if (:dirty? h) (-> h (update :undo (fnil conj []) (:base h)) (assoc :dirty? false)) h)]
+    (assoc-in db [::undo id] (-> h (update :undo (fnil conj []) {:board-undo? true}) (assoc :redo [] :prev nil)))))
+
 (defn reg-checkpoint
   "Ends the history entry being made: the edits since it started are undone
   together. Original: editor.core.state.undo/reg-checkpoint (SO)."
@@ -271,14 +284,17 @@
           h (history db object-id)
           h (if (:dirty? h) (-> h (update :undo (fnil conj []) (:base h)) (assoc :dirty? false)) h)
           [from to] (if redo? [:redo :undo] [:undo :redo])]
-      (if-let [{target :content [anchor focus] :selection} (peek (get h from))]
-        (let [o (assoc-in o [:data :content] target)]
+      (if-let [{target :content [anchor focus] :selection board-undo? :board-undo?} (peek (get h from))]
+        (if board-undo?
+          (cond-> (assoc-in db [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:board-undo? true}) (assoc :prev nil)))
+            @board-undo-fn (@board-undo-fn redo?))
+          (let [o (assoc-in o [:data :content] target)]
           (-> (save-object db vk o)
               (assoc-in [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:content content}) (assoc :prev nil)))
               (dissoc ::pending-marks)
               (assoc ::caret (cond (nil? anchor) (end-position o)
                                    (= anchor focus) anchor
-                                   :else {:anchor anchor :focus focus}))))
+                                   :else {:anchor anchor :focus focus})))))
         (assoc-in db [::undo object-id] h)))
     db))
 

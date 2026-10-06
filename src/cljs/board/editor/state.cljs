@@ -32,6 +32,11 @@
 (flow/reg-sub ::root ::root)
 (flow/reg-sub ::editing (fn [root _] root) [::root])
 
+(flow/reg-sub ::board-contextbar?
+              ;; Whether the open text editor is one of a board's objects, whose bar the board draws
+              ;; (the board-contextbar flag of the editor's config, iWc).
+              (fn [root _] (some? root)) [::root])
+
 (flow/reg-sub ::object-type
               (fn [items id _vk] (some-> (get items id) (get-in [:data :object-type])))
               (fn [_id vk] [:items.state/parent-children (:file-id vk)]))
@@ -133,6 +138,15 @@
     (flow/sub db ::editor-context id vk)))
 
 (swap! undo/commit-hooks assoc ::editor-context build-selected-context)
+
+;; A board change made while a text editor is open is a history entry of the
+;; editor's own, so its undo goes on to undo the change. Original: qR's ERm.
+(reset! input/board-undo-fn (fn [db redo?] (undo/undo db :redo? redo? :input-undo? true)))
+(swap! undo/checkpoint-hooks assoc ::editor-checkpoint
+       (fn [db _board-id redo?]
+         (if-let [id (when-not redo? (get-in db [::root :object-id]))]
+           (input/reg-board-checkpoint db id)
+           db)))
 
 (defmulti prepare-for-editing
   "The object as the editor starts on it: one that keeps its text elsewhere
