@@ -64,6 +64,63 @@
       (cond-> (get-in object [:data :from-id]) (update-in [:data :from-id] #(get ids % %)))
       (cond-> (get-in object [:data :to-id]) (update-in [:data :to-id] #(get ids % %)))))
 
+(defn- table-items-of
+  "The head and row items of the tables among `objects`, in board `file-id`."
+  [db file-id objects]
+  (let [heads (set (keep #(when (= :fresh-table (get-in % [:data :object-type])) (get-in % [:data :head-id])) objects))
+        all (vals (get-in db [:items file-id :woc :items]))]
+    (vec (filter #(and (not (:deleted %))
+                       (or (and (= :tb-head (:item-type %)) (heads (:item-id %)))
+                           (and (= :tb-row (:item-type %)) (heads (get-in % [:data :head-id])))))
+                 all))))
+
+(defn- remap-table
+  "A copy of table object `table` with a head, columns and rows of its own,
+  and the copies of its head and row items out of `items` (those of the table
+  copied) for board `file-id`: [table' items']."
+  [table items file-id]
+  (let [head-id (get-in table [:data :head-id])
+        head' (random-uuid)
+        mine (filter #(or (= head-id (:item-id %)) (= head-id (get-in % [:data :head-id]))) items)
+        col-ids (keys (get-in table [:data :cols]))
+        row-ids (keys (get-in table [:data :rows]))
+        col-map (zipmap col-ids (repeatedly random-uuid))
+        row-map (zipmap row-ids (repeatedly random-uuid))
+        rename (fn [m ids] (into {} (map (fn [[k v]] [(get ids k k) v])) m))
+        table' (-> table
+                   (assoc-in [:data :head-id] head')
+                   (update-in [:data :cols] rename col-map)
+                   (update-in [:data :rows] rename row-map)
+                   (cond-> (get-in table [:data :cells])
+                     (update-in [:data :cells] (fn [cells] (into {} (map (fn [[[r c] v]] [[(get row-map r r) (get col-map c c)] v])) cells))))
+                   (update :data dissoc :edit-cell))
+        item' (fn [item]
+                (let [head? (= :tb-head (:item-type item))]
+                  (-> item
+                      (assoc :item-id (if head? head' (get row-map (:item-id item) (random-uuid)))
+                             :parent-id file-id)
+                      (dissoc :deleted)
+                      (cond-> head? (update-in [:data :cols] rename col-map))
+                      (cond-> (not head?) (assoc-in [:data :head-id] head'))
+                      (cond-> (get-in item [:data :cells]) (update-in [:data :cells] rename col-map)))))]
+    [table' (mapv item' mine)]))
+
+(defn- remap-tables
+  "`copies` with each table given a head, columns and rows of its own:
+  [copies' new-items]."
+  [copies items file-id]
+  (reduce (fn [[out extra] c]
+            (if (= :fresh-table (get-in c [:data :object-type]))
+              (let [[c' its] (remap-table c items file-id)] [(conj out c') (into extra its)])
+              [(conj out c) extra]))
+          [[] []] copies))
+
+(defn- add-copies
+  "Adds `copies` to the board with the new head and row items of copied tables."
+  [db copies items file-id]
+  (let [[copies extra] (remap-tables copies items file-id)]
+    (reduce upd/update-object (reduce object-add/add-object db copies) extra)))
+
 (defn- reroute-copies
   "Routes the copied connectors between the copies."
   [db file-id copies]
@@ -96,7 +153,7 @@
     (if (seq top)
       (let [ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
             copies (map #(copy-object % ids duplicate-step) objects)
-            db (-> (reduce object-add/add-object (selection/unselect-objects db vk) copies)
+            db (-> (add-copies (selection/unselect-objects db vk) copies (table-items-of db (:file-id vk) objects) (:file-id vk))
                    (reroute-copies (:file-id vk) copies))]
         ;; Undo goes back to the objects selected before.
         (-> (selection/set-selected-object-ids db vk (set (map (comp ids :item-id) top)))
@@ -118,7 +175,7 @@
     (if (seq top)
       (let [ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
             copies (map #(copy-object % ids {:x 0 :y 0}) objects)
-            db (-> (reduce object-add/add-object db copies)
+            db (-> (add-copies db copies (table-items-of db file-id objects) file-id)
                    (reroute-copies file-id copies))]
         (selection/set-selected-object-ids db vk (set (map (comp ids :item-id) top))))
       db)))
@@ -172,7 +229,8 @@
   (let [top (copyable-objects db vk)]
     (when (and (seq top) (not (flow/sub db :board.input.state/input-active?)))
       (let [objects (vec (with-nested db (:file-id vk) top))
-            data (transit/write {:objects objects :copy-id (str (random-uuid)) :file-id (:file-id vk)})]
+            table-items (table-items-of db (:file-id vk) objects)
+            data (transit/write {:objects objects :table-items table-items :copy-id (str (random-uuid)) :file-id (:file-id vk)})]
         {:objects objects
          :html (str "<span " payload-attr "=\"" (gstring/htmlEscape data) "\"></span>")
          :text (not-empty (apply str (interpose "\n\n" (remove empty? (map object-text top)))))}))))
@@ -199,7 +257,7 @@
   "Adds copies of `objects` and selects them: a step down and right of the
   originals, or of the last paste of the same copy, or in the middle of the
   view when that would be out of sight. Original: Vlf / Slf."
-  [db vk {:keys [objects copy-id to-pos]}]
+  [db vk {:keys [objects copy-id to-pos table-items]}]
   (let [file-id (:file-id vk)
         objects (remove :deleted objects)
         top (top-level objects)
@@ -227,7 +285,7 @@
                      :y (- (snap (+ (:y visible) (/ (- (:height visible) (:height bounds)) 2))) (:y bounds))})
             ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
             copies (map #(-> (copy-object % ids delta) (assoc :parent-id file-id)) objects)
-            db (-> (reduce object-add/add-object (selection/unselect-objects db vk) copies)
+            db (-> (add-copies (selection/unselect-objects db vk) copies table-items file-id)
                    (reroute-copies file-id copies))
             new-top (set (map (comp ids :item-id) top))]
         (-> (selection/set-selected-object-ids db vk new-top)
