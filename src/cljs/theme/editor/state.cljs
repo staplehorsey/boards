@@ -13,7 +13,11 @@
   (:require [app.root.state :as root]
             [app.snackbar.state]
             [app.transit :as transit]
+            [file.model :as file]
             [items.model :as items-model]
+            [items.state.tree :as tree]
+            [items.url]
+            [red.router]
             [items.state :as items]
             [items.state.ops :as ops]
             [board.object.state.render :as render]
@@ -132,7 +136,8 @@
   [db]
   (or (some->> (library-folder db) (vector db))
       (let [folder {:item-id (random-uuid) :parent-id (:active-workspace-id db) :item-type :folder :created (transit/now)
-                    :data {:title "Templates & color themes" :folder-type :library}}
+                    :access :readwrite :owned? true
+                    :data {:name "Templates & color themes" :title "Templates & color themes" :folder-type :library}}
             db (-> (ops/upsert-item db folder) (items/init-items-parent folder))]
         [db (items/get-item db (:item-id folder))])))
 
@@ -167,3 +172,30 @@
         (render/render-objects-with-colors board-id keys []))))
 
 (flow/reg-event ::apply-library-theme apply-library-theme)
+
+(defn new-color-theme
+  "Adds a theme named \"New color theme\" (the default colors) to the library
+  folder `library-id`. Original: the library bar's New color theme (Loi)."
+  [db library-id]
+  (let [data (assoc (explicit-theme nil) :library? true :title "New color theme")]
+    (ops/upsert-item db {:item-id (random-uuid) :parent-id library-id :item-type :theme :created (transit/now) :data data})))
+
+(flow/reg-event ::new-color-theme new-color-theme)
+
+(defn new-template
+  "Adds an empty board flagged as a template to the library folder `library-id`
+  and opens it. Original: the library bar's New template (Koi, Hoi)."
+  [db library-id]
+  (let [parent (items/get-item db library-id)
+        board (-> (file/new-file parent :board {:title "New template"})
+                  (assoc :stag 0)
+                  (assoc-in [:data :template?] true)
+                  (tree/with-default-order parent db))
+        db (-> (ops/upsert-item db board)
+               (items/init-items-parent board)
+               (tree/index-item board))]
+    (flow/dispatch-next db :red.router/go (flow/sub db :items.url/labeled-route board))))
+
+(flow/reg-event ::new-template new-template)
+
+(flow/reg-sub ::library-folder (fn [db] (library-folder db)))

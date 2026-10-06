@@ -22,7 +22,9 @@
             [reagent.core :as r]
             [red.content-size]
             [red.keyboard.views :as kb]
+            [red.platform :as platform]
             [red.react :as react]
+            [theme.editor.state]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -114,11 +116,43 @@
                               (flow/dispatch ::multiselect/delete-selected-items item-id pane-id)
                               true)}]))
 
+(defn- library-bar
+  "The template library folder's bar: New template and New color theme. (The
+  original's third button, Browse Boards templates, opens the hosted gallery.)
+  Original: Ooi with Koi and Loi."
+  [item]
+  (let [button (fn [title wc event]
+                 [:button {:type :button :data-wc wc :on-click #(flow/dispatch event (:item-id item))
+                           :style {:padding "8px 14px" :border-radius "6px" :cursor :pointer :font "inherit" :font-weight 500
+                                   :border "1px solid var(--us-border-base-1a2a8605)"
+                                   :background "var(--us-bg-base-4315fdef)" :color "var(--us-fg-base-3a2db074)"}}
+                  title])]
+    [:div {:data-wc "library-bar" :style {:display :flex :gap "8px" :padding "16px 24px 0"}}
+     (when (<sub :items.state.access/can-write-content? (:item-id item))
+       [:<>
+        [button "New template" "library-new-template" :theme.editor.state/new-template]
+        [button "New color theme" "library-new-theme" :theme.editor.state/new-color-theme]])]))
+
+(defn- mobile-notice
+  "Says what phones can do. Original: the notice of api shown on mobile."
+  []
+  [:div {:data-wc "mobile-notice"
+         :style {:margin "16px 24px 0" :padding "12px 16px" :border-radius "6px" :font-size "14px"
+                 :background "var(--us-bg-subtle-2de10dc3)" :color "var(--us-fg-base-3a2db074)"}}
+   "Boards offers a limited view/comment-only functionality on mobile. "
+   "Full editing experience is available in desktop browsers."])
+
+(defn- notices
+  "What sits above a folder's items: the template library bar (for that folder),
+  the mobile notice, and Empty trash (items.trash.views, for the trash). Original: api."
+  [item]
+  [:<>
+   (when (= :library (get-in item [:data :folder-type])) [library-bar item])
+   (when platform/mobile? [mobile-notice])])
+
 (defn- folder-content
   "Original: IPi."
   [{:keys [item multiselect-top]}]
-  ;; TODO(port): the notices (api) are the template library bar, the mobile notice and Empty trash
-  ;; (done in items.trash.views); none shows on desktop locally.
   (let [item-id (:item-id item)
         pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
         _ (react/use-effect (fn [] (multiselect-views/set-offset! pane-id multiselect-top) js/undefined) #js [pane-id])
@@ -128,6 +162,7 @@
      [scroll-container {:class (css :display :flex :flex-direction :column :position :absolute :top 0 :left 0
                                     :width "100%" :height "100%" :overflow :auto "us-4f9e728c us-4275dd15")
                        :on-scroll (fn [e] (multiselect-views/set-offset! pane-id (- multiselect-top (.. e -target -scrollTop))))}
+      [notices item]
       [create/create-row item-id]
       [:div {:class (css :display :flex :flex 1 :flex-direction :column :height :max-content :position :relative)}
        [dnd-container {:item item}

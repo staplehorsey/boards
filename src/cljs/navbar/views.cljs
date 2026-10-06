@@ -32,6 +32,7 @@
             [red.dom :as dom]
             [red.platform :as platform]
             [team.state.workspace-teams]
+            [theme.editor.state]
             [workspace.views.viewer-upgrade :as viewer-upgrade]
             [red.react :as react]
             [red.router :as router]
@@ -249,8 +250,10 @@
       (when-let [root (flow/<sub :items.state/item (:shared-item-id workspace))]
         [items/item-row {:item root :scrollbar-visible? false}])])
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
-    ;; FSe (the "Templates & color themes" library folder, the workspace's library item DA) doesn't exist
-    ;; locally: saved templates are an ordinary Templates folder (template.state) in the tree.
+    ;; FSe: the "Templates & color themes" library folder, once a custom theme has made it.
+    ;; Saved templates are also an ordinary Templates folder (template.state) in the tree.
+    (when-let [library (flow/<sub :theme.editor.state/library-folder)]
+      [items/link-row {:folder library :title "Templates & color themes" :icon :template-20}])
     [trash-row]]])
 
 (defonce ^:private scroll-positions (atom {}))
