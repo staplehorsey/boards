@@ -12,6 +12,7 @@
             [board.connector.state]
             [board.contextbar.state]
             [board.link.object :as link]
+            [board.link.state :as link-state]
             [clojure.string :as str]
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.color :as color]
@@ -1285,7 +1286,11 @@
           save! (fn []
                   (let [v (str/trim @value)]
                     (when (and (not (str/blank? v)) (not= v url))
-                      (update-objects! ids nil (fn [o] (assoc-in o [:data :url] (link/normalize-url v)))))
+                      (update-objects! ids nil (fn [o] (assoc-in o [:data :url] (link/normalize-url v))))
+                      ;; The page's title and picture are asked for again, a snapshot taken again.
+                      (doseq [id ids]
+                        (flow/dispatch :board.link.state/enrich (:file-id vk) id)
+                        (flow/dispatch :board.link.state/refresh-snapshot (:file-id vk) id)))
                     (close!)))]
       [:div {:class "us-4bff2973" :ref #(reset! root %)}
        [button {:icon :link-20 :tooltip (when-not @open? tooltip) :active? active? :with-subopts? true
@@ -1319,18 +1324,44 @@
 
 ;; A link's bar. Original: f7 :link (main.js:491236-491262).
 ;; The snapshot button is in this file's :link bar too. Original: f7 :link with q_.
+(defn- snapshot-button
+  "The picture of the link's page, in a menu of sizes: Thumbnail, the top of the page or all of it,
+  as a desktop or as a phone; and Remove snapshot when there is one. Original: TXg with QXg."
+  [id vk]
+  (r/with-let [open? (r/atom false)]
+    (let [object (first (<sub ::objects [id] vk))
+          busy? (<sub :board.link.state/busy? id)
+          snapshot (get-in object [:data :snapshot])]
+      [:div {:class "us-4bff2973"}
+       [button {:icon :snapshot-20 :tooltip (when-not @open? "Take snapshot") :with-subopts? true
+                :active? (boolean snapshot) :disabled? busy?
+                :on-click #(c/toggle-on-click % open?)}]
+       [c/menu {:visible? @open?}
+        (for [[label icon request] link-state/snapshot-sizes]
+          ^{:key label}
+          [c/menu-item {:icon icon :title label :selected? (= request (:request snapshot))
+                        :on-click (fn [_]
+                                    (reset! open? false)
+                                    (flow/dispatch :board.link.state/take-snapshot (:file-id vk) id request))}])
+        (when snapshot
+          [c/menu-item {:icon :snapshot-remove-20 :title "Remove snapshot"
+                        :on-click (fn [_]
+                                    (reset! open? false)
+                                    (flow/dispatch :board.link.state/remove-snapshot (:file-id vk) id))}])]])))
+
 (defmethod options* :link [_ ids vk]
-  [frame {:ids ids :viewport-key vk}
-   [filter-selection ids vk]
-   [text-button ids vk]
-   [divider]
-   [color-picker ids vk {:colors board.simple-note.state/colors
-                         :value-fn #(get-in % [:data :style :color] :default)}]
-   [wide-divider]
-   [:div {:class "us-4bff2973"} [button {:icon :snapshot-20 :tooltip "Take snapshot" :with-subopts? true}]]
-   [wide-divider]
-   [link-edit ids vk]
-   [more-buttons ids vk]])
+  (let [id (when (= 1 (count ids)) (first ids))]
+    [frame {:ids ids :viewport-key vk}
+     [filter-selection ids vk]
+     [text-button ids vk]
+     [divider]
+     [color-picker ids vk {:colors board.simple-note.state/colors
+                           :value-fn #(get-in % [:data :style :color] :default)}]
+     [wide-divider]
+     (when id [snapshot-button id vk])
+     [wide-divider]
+     [link-edit ids vk]
+     [more-buttons ids vk]]))
 
 ;; A card's bar. Original: f7 :task (main.js:498958).
 ;; TODO(port): the bell and the assignee menu on the bar (the task page has

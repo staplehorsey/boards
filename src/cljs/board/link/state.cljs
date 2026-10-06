@@ -9,9 +9,11 @@
             [board.movable.state.add :as add]
             [items.state :as items]
             [red.hooks :as hooks]
+            [app.snackbar.state :as snackbar]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
+            [board.undo.state :as undo]
             [board.undo.track.state :as track]
             [clojure.string :as str]
             [board.tool.state :as tool]
@@ -100,3 +102,154 @@
       db)))
 
 (hooks/add-hook :board.input.state/did-set-input-object-id ::ensure-text-block ensure-text-block)
+
+;; ---------------------------------------------------------------------------
+;; Playing a video link: the card's play button puts its video in a frame over the card
+;; (board.link.player). Original: board.link.state/play (wZe), stop (xZe) and
+;; playing-object (zZe).
+
+(flow/reg-sub ::playing-object-id (fn [db _] (get-in db [::root :playing-object-id])))
+
+(flow/reg-sub ::playing-object
+              ;; The object being played, while there is one that has not been deleted.
+              (fn [{:keys [id items]} _vk]
+                (when-let [o (and id (get items id))]
+                  (when-not (get-in o [:data :deleted]) o)))
+              (fn [vk] {:id [::playing-object-id] :items [:items.state/parent-children (:file-id vk)]}))
+
+(defn play
+  "Plays the video of link `id` on its card."
+  [db id]
+  (assoc-in db [::root :playing-object-id] id))
+
+(flow/reg-event ::play play)
+
+(defn stop
+  "Puts the video away; the card shows its picture again."
+  [db & _]
+  (update db ::root dissoc :playing-object-id))
+
+(flow/reg-event ::stop stop)
+
+;; ---------------------------------------------------------------------------
+;; What a link is busy with (the server's answer awaited): the bar's snapshot button waits.
+
+(flow/reg-sub ::busy (fn [db _] (get-in db [::root :busy] #{})))
+(flow/reg-sub ::busy? (fn [busy id] (contains? busy id)) [::busy])
+
+(defn busy
+  "Marks link `id` busy (or, with `on?` false, not)."
+  [db id on?]
+  (update-in db [::root :busy] (fnil (if on? conj disj) #{}) id))
+
+;; ---------------------------------------------------------------------------
+;; Page snapshots: a picture of the page, taken by the server's browser (link.snapshot,
+;; docs/SERVER.md "Page snapshots"), becomes the card's picture. Original:
+;; board.link.state/take-snapshot (q_), take-snapshot-success (zYm), take-snapshot-failed (VZe),
+;; remove-snapshot (UZe) and refresh-snapshot (XZe).
+
+(def snapshot-sizes
+  "What the bar's snapshot menu offers: [label icon request]. A request without :height takes
+  the whole page. Original: QXg."
+  [["Thumbnail" :snapshot-thumbnail-20 {:width 1024 :height 1024 :scale 0.25}]
+   ["Desktop head" :snapshot-desktop-head-20 {:width 1024 :height 768 :scale 2}]
+   ["Desktop full" :snapshot-desktop-full-20 {:width 1024 :scale 2}]
+   ["Mobile head" :snapshot-mobile-head-20 {:width 375 :height 667 :scale 2 :mobile? true}]
+   ["Mobile full" :snapshot-mobile-full-20 {:width 375 :scale 2 :mobile? true}]])
+
+(def ^:private max-card-width "The widest a snapshot's card starts out." 800)
+
+(defn- object-of [db file-id id] (get-in db [:items file-id :woc :items id]))
+
+(defn snapshot-params
+  "The request that took `object`'s snapshot (kept in it), or nil."
+  [object]
+  (:request (get-in object [:data :snapshot])))
+
+(defn- finish
+  "Saves what `update-fn` makes of link `id`, rendered, as an edit that can be undone."
+  [db file-id id update-fn operation]
+  (if-let [object (object-of db file-id id)]
+    (if (get-in object [:data :deleted])
+      db
+      (let [object (render/render-object (update-fn object) (placeholder/render-context db file-id))]
+        (-> (upd/update-object db object)
+            (undo/reg-checkpoint :operation operation))))
+    db))
+
+(defn take-snapshot
+  "Asks the server for a picture of link `id`'s page, as `request` ({:width :height :scale :mobile?};
+  the whole page without :height). The picture is the card's, shaped as it came."
+  [db file-id id request]
+  (let [object (object-of db file-id id)
+        url (get-in object [:data :url])]
+    (cond
+      (not (and object (some? url))) db
+      (not (api/server-mode?))
+      (snackbar/show-error db {:title "Page snapshots need the Boards server."})
+      :else
+      (do (-> (api/call! "link.snapshot" (cond-> {:url (link/normalize-url url) :width (:width request) :scale (:scale request)}
+                                           (:height request) (assoc :height (:height request))
+                                           (:mobile? request) (assoc :mobile true)))
+              (.then (fn [{:keys [image width height]}]
+                       (flow/dispatch ::snapshot-taken file-id id request {:image image :width width :height height})))
+              (.catch (fn [e] (flow/dispatch ::snapshot-failed file-id id e))))
+          (busy db id true)))))
+
+(flow/reg-event ::take-snapshot take-snapshot)
+
+(defn snapshot-taken
+  "The picture came: the card shows it, as big as it is in pixels of the screen (at most
+  `max-card-width` wide)."
+  [db file-id id request {:keys [image width height]}]
+  (let [db (busy db id false)
+        screen (max 1 (:scale request 1))
+        w (/ width screen) h (/ height screen)
+        k (min 1 (/ max-card-width w))
+        size {:width (js/Math.round (* w k)) :height (js/Math.round (* h k))}]
+    (if-let [image (link/safe-data-uri image link/max-snapshot-chars)]
+      (finish db file-id id
+              (fn [o] (-> o
+                          (assoc-in [:data :enrich-image] image)
+                          (assoc-in [:data :size] size)
+                          (assoc-in [:data :snapshot] {:request request})
+                          ;; The card has the picture's width and the frame round it.
+                          (update-in [:data :rect] assoc :width (+ (:width size) 16))))
+              :undo/take-snapshot)
+      (snackbar/show-error db {:title "The snapshot could not be used."}))))
+
+(flow/reg-event ::snapshot-taken snapshot-taken)
+
+(defn snapshot-failed
+  "The server could not picture the page. Original: take-snapshot-failed."
+  [db _file-id id e]
+  (let [body (:body e)
+        title (case (:error body)
+                "snapshots-unavailable" "This server cannot take page snapshots."
+                "link-unreachable" "That page didn't load."
+                "bad-request" "That isn't a public web address."
+                "The snapshot could not be taken.")]
+    (snackbar/show-error (busy db id false) {:title title})))
+
+(flow/reg-event ::snapshot-failed snapshot-failed)
+
+(defn remove-snapshot
+  "Takes the card's picture and its size away: the link is a plain one again. Original: UZe."
+  [db file-id id]
+  (finish db file-id id
+          (fn [o] (-> o
+                      (update :data dissoc :enrich-image :size :snapshot)
+                      (update-in [:data :rect] dissoc :width :height)))
+          :undo/remove-snapshot))
+
+(flow/reg-event ::remove-snapshot remove-snapshot)
+
+(defn refresh-snapshot
+  "Takes link `id`'s snapshot again, at the size it was, if it has one (its address changed).
+  Original: refresh-snapshot (XZe)."
+  [db file-id id]
+  (if-let [request (snapshot-params (object-of db file-id id))]
+    (take-snapshot db file-id id request)
+    db))
+
+(flow/reg-event ::refresh-snapshot refresh-snapshot)

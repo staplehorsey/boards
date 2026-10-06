@@ -203,6 +203,6 @@
   Original: wwd (attachment.download)."
   [attachment-id]
   (-> (api/service! "attachment.download" (merge {:attachment-id attachment-id} (workspace-params)))
-      (.then :url)))
+      (.then (fn [body] (:url body)))))
 
 (defn error-code [e] (->error-code e))

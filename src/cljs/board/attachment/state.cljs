@@ -11,6 +11,7 @@
   initiated (state :initiated); it is :completed when the file is stored."
   (:require [app.snackbar.state :as snackbar]
                         [board.attachment.model :as model]
+            [board.attachment.canvas]
             [board.attachment.render]
             [board.attachment.upload :as upload]
             [common.attachment.state :as upload-state]

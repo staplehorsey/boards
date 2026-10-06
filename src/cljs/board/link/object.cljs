@@ -4,15 +4,19 @@
   and its renderer (pZe/oZe/gZe/jZe/dZe, main.js:240590-240790).
   The page's title comes from the server's link.enrich (IZe; docs/SERVER.md),
   which the editor's link menu uses; a link object here still shows its
-  address and the fallback icon, and embeds (video providers) are not
-  ported. With a server, a new link asks link.enrich (board.link.state/enrich)
-  for the page's title and icon, kept in the object (:enrich-title,
-  :icon-url, data URIs) and shown instead of the address and fallback icon.
-  The page's picture (:enrich-image, og:image) is kept too; the card
-  that shows it (nZe) is a card (280 wide: the picture over the icon and the
-  title). Data URIs that are too long, or not pictures, are ignored.
+  address and the fallback icon. With a server, a new link asks link.enrich
+  (board.link.state/enrich) for the page's title and icon, kept in the object
+  (:enrich-title, :icon-url, data URIs) and shown instead of the address and
+  fallback icon. The page's picture (:enrich-image, og:image, or a snapshot of
+  the page) is kept too; a link with one is a card (nZe): the picture, as big
+  as its :size, in a frame with the title under it. A link to a video of
+  YouTube, Vimeo or Loom (board.link.embed) has the video's size and a play
+  button (board.link.canvas) which plays it in the card. Data URIs that are
+  too long, or not pictures, are ignored.
   A link can have a text of its own (the bar's Add text), shown instead of its address."
-  (:require [board.object.render :as render]
+  (:require [board.link.embed :as embed]
+            [board.object.play-button :as play]
+            [board.object.render :as render]
             [board.text.layout :as layout]
             [clojure.string :as str]
             [red.color :as color]
@@ -36,10 +40,11 @@
   (get-in object [:data :link-type]))
 
 (defn web-link?
-  "Whether the link goes to an address (a web page or an email), not to an
-  item. Original: HEc."
+  "Whether the link goes to an address (a web page, an email or a video), not
+  to an item. Original: HEc."
   [object]
-  (contains? #{:web :mailto} (link-type object)))
+  (let [t (link-type object)]
+    (or (contains? #{:web :mailto} t) (some? (embed/provider-name t)))))
 
 (defn url [object] (get-in object [:data :url]))
 
@@ -98,17 +103,48 @@
 (defn- icon-of [object]
   (or (safe-data-uri (get-in object [:data :icon-url]) max-icon-chars) (origin-url fallback-icon)))
 
-(defn- image-of [object] (safe-data-uri (get-in object [:data :enrich-image]) max-image-chars))
+(def max-snapshot-chars "The longest data URI kept for a page's snapshot (600 KB, as base64)." 820000)
+
+(defn- image-of
+  [object]
+  (safe-data-uri (get-in object [:data :enrich-image])
+                 (if (get-in object [:data :snapshot]) max-snapshot-chars max-image-chars)))
+
+(def ^:private card-pad
+  "The frame round a card's picture. Original: kZe."
+  8)
+
+(def default-picture
+  "The size of a card's picture before it has one of its own."
+  {:width 264 :height 147})
+
+(def ^:private min-card-width 120)
+
+(defn picture-size
+  "The natural size of the card's picture, which its shape follows. Original: t7b."
+  [object]
+  (let [{:keys [width height] :as size} (get-in object [:data :size])]
+    (if (and (number? width) (number? height) (pos? width) (pos? height)) size default-picture)))
 
 (defn card?
-  "Whether the link is a card with the page's picture. Original: BEc (a link's thumbnail)."
+  "Whether the link is a card: it has a picture to show. Original: BEc (a link's thumbnail)."
   [object]
   (some? (image-of object)))
 
-(def card-width "The width of a link card, which shows the page's picture. Original: nZe." 280)
-(def ^:private card-image-height 147)
-(def ^:private card-footer-height 44)
-(def ^:private card-height (+ card-image-height card-footer-height))
+(defn embed-url
+  "The address of the player the card plays its video in, without its scheme, or nil."
+  [object]
+  (get-in object [:data :play-url]))
+
+(defn playable?
+  "Whether the card has a video to play (it needs its picture, which is what the play button is on)."
+  [object]
+  (boolean (and (card? object) (embed/playable-url? (embed-url object)))))
+
+(defn play-button
+  "Where the card's play button is. Original: g8b."
+  [object]
+  (play/rect object))
 
 (defn- fit-text
   "`text` cut with an ellipsis to fit `avail` pixels at the link's font size."
@@ -119,36 +155,54 @@
         t
         (recur (str (str/trimr (subs (str/replace t #"…$" "") 0 (max 1 (- (count (str/replace t #"…$" "")) 2)))) "…"))))))
 
+(defn card-layout
+  "Where the parts of the card are: its rect (the frame, the picture and the text under it),
+  the picture's rect and the text's. A card keeps the width it has (resized), else its picture's
+  width and the frame; the picture's shape follows :size. Original: nZe with lZe."
+  [object]
+  (let [{:keys [x y width]} (get-in object [:data :rect])
+        {pw :width ph :height} (picture-size object)
+        w (if (and (number? width) (>= width min-card-width)) width (+ pw (* 2 card-pad)))
+        iw (- w (* 2 card-pad))
+        ih (js/Math.round (* iw (/ ph pw)))
+        lh (layout/line-height font-size)
+        text-x (+ x 10)
+        text-w (- w 20)
+        own? (render/has-text? object)
+        laid-out (when own? (render/lay-out object font-size text-w))
+        th (if own? (max lh (layout/lines-height (mapcat :lines laid-out))) lh)
+        text-y (+ y card-pad ih 4)]
+    {:rect {:x x :y y :width w :height (+ card-pad ih 4 th 4 card-pad)}
+     :picture {:x (+ x card-pad) :y (+ y card-pad) :width iw :height ih}
+     :text {:x text-x :y text-y :width text-w :height th}
+     :laid-out laid-out}))
+
 (defn- card-gfx
-  "A link with the page's picture: the picture over a footer with the icon and
-  the title, as a card. Original: nZe."
-  [object image theme]
-  (let [{:keys [x y]} (get-in object [:data :rect])
+  "A link with a picture: the picture in a frame with the title (or the link's own text) under it.
+  Original: nZe."
+  [object image theme {:keys [rect picture text laid-out]}]
+  (let [{:keys [x y width height]} rect
         id (str (:item-id object))
         clip-id (str "link-card-" id)
-        [bg-tok bg] [(token/token-str :attachment-bg :default) (token/token->csscol :attachment-bg :default theme :light)]
-        [border-tok border] [(token/token-str :attachment-border :default) (token/token->csscol :attachment-border :default theme :light)]
+        [bg-tok bg] [(token/token-str :link-card-bg :default) (token/token->csscol :link-card-bg :default theme :light)]
+        [div-tok div] [(token/token-str :link-card-divider :default) (token/token->csscol :link-card-divider :default theme :light)]
         color (get-in object [:data :style :color] :default)
         tok (token/token-str :text-col color)
         col (token/token->csscol :text-col color theme :light)
-        text-x (+ x 12 icon-size 10)
-        title (fit-text (display-text object) (- card-width 24 icon-size 10))
-        baseline (+ y card-image-height (/ (- card-footer-height (layout/line-height font-size)) 2)
-                    (layout/baseline font-size))]
+        baseline (+ (:y text) (layout/baseline font-size))]
     [:g
-     [:clipPath {:id clip-id} [:rect {:x x :y y :width card-width :height card-height :rx 8 :ry 8}]]
-     [:rect {:x x :y y :width card-width :height card-height :rx 8 :ry 8
-             :data-fill bg-tok :fill bg :data-stroke border-tok :stroke border}]
+     [:clipPath {:id clip-id} [:rect picture]]
+     [:rect {:x x :y y :width width :height height :rx 3 :ry 3 :data-fill bg-tok :fill bg
+             :data-stroke div-tok :stroke div :stroke-width 1}]
      [:g {:clip-path (str "url(#" clip-id ")")}
-      [:image {:class "p" :x x :y y :width card-width :height card-image-height :xlink-href image
-               :preserve-aspect-ratio "xMidYMid slice"}]]
-     [:image {:class "i" :x (+ x 12) :y (+ y card-image-height (/ (- card-footer-height icon-size) 2))
-              :width icon-size :height icon-size :xlink-href (icon-of object)}]
+      [:image (assoc picture :class "p" :xlink-href image :preserve-aspect-ratio "xMidYMid slice")]]
      [:a {:class "_link" :xlink-href (url object) :target "_blank" :rel "noopener noreferrer" :cursor :pointer}
-      [:text {:data-fill tok :fill col}
-       [:tspan {:x text-x :y baseline :font-family layout/font-family :font-size font-size
-                :font-style :normal :font-weight :normal}
-        title]]]]))
+      (if laid-out
+        (render/text-gfx laid-out (:y text) font-size (constantly (:x text)) [tok col])
+        [:text {:data-fill tok :fill col}
+         [:tspan {:x (:x text) :y baseline :font-family layout/font-family :font-size font-size
+                  :font-style :normal :font-weight :normal}
+          (fit-text (display-text object) (:width text))]])]]))
 
 (defn- link-gfx
   "The icon and the text (the address, or the link's own text) of a link to the
@@ -178,22 +232,33 @@
 
 (declare render-line-link)
 
+(defn- with-embed
+  "The link as an embed, if its address is a video: it takes the video's size and the player's
+  address, and its type is the provider's. Original: tZe's WEc branch."
+  [object]
+  (if-let [{:keys [type play-url size]} (when (web-link? object) (embed/video-embed (url object)))]
+    (update object :data assoc :link-type type :play-url play-url :size size :lock-aspect true)
+    (cond-> object
+      (embed/provider-name (link-type object)) (update :data assoc :link-type :web)
+      true (update :data dissoc :play-url))))
+
 (defmethod render/render-object :link [object {:keys [theme] :as context}]
-  (if-let [image (image-of object)]
-    (let [{:keys [x y]} (get-in object [:data :rect])
-          rect {:x x :y y :width card-width :height card-height}]
-      (-> object
-          (assoc-in [:data :rect] rect)
-          (assoc-in [:data :text-anchor] {:x (+ x 12 icon-size) :y (+ y card-image-height (/ card-footer-height 2))})
-          (assoc-in [:data :text-rect] {:x (+ x 12 icon-size 10) :y (+ y card-image-height 10)
-                                        :width (- card-width 24 icon-size 10) :height (- card-footer-height 20)})
-          (assoc-in [:data :outline-rect] rect)
-          (update-in [:data :style] #(merge {:text-align :left :vertical-align :center} %))
-          (assoc-in [:data :gfx] (card-gfx object image theme))))
-    (render-line-link object context)))
+  (let [object (with-embed object)]
+    (if-let [image (image-of object)]
+      (let [{:keys [rect text] :as layout} (card-layout object)]
+        (-> object
+            (assoc-in [:data :rect] rect)
+            (assoc-in [:data :text-anchor] {:x (+ (:x text) 2) :y (+ (:y text) (/ (:height text) 2))})
+            (assoc-in [:data :text-rect] text)
+            (assoc-in [:data :outline-rect] rect)
+            (assoc-in [:data :lock-aspect] true)
+            (update-in [:data :style] #(merge {:text-align :left :vertical-align :center} %))
+            (assoc-in [:data :gfx] (card-gfx object image theme layout))))
+      (render-line-link object context))))
 
 (defn- render-line-link [object {:keys [theme]}]
-  (let [{:keys [x y]} (get-in object [:data :rect])
+  (let [object (update-in object [:data :rect] #(merge % {:width icon-size :height icon-size}))
+        {:keys [x y]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :default)
         ;; A link with a text of its own shows it instead of its address.
         own? (render/has-text? object)

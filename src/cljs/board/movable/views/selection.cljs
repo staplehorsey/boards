@@ -4,6 +4,7 @@
   vMg; main.js:308437-308950, 489908-489960) and the handles eOf/tNf/VNf
   (main.js:238120-238400)."
   (:require [board.attachment.model :as attachment]
+            [board.link.object :as link]
             [board.canvas.draw :as draw]
             [board.input.state]
             [board.mindmap.state]
@@ -228,9 +229,10 @@
 
 (defmulti resizable-width?
   "Original: px (board.object.model).
-  A link resizes only as an embed or with an image (XEc), which need the server."
+  A link resizes only as a card, with a picture or as a video (XEc)."
   object-type)
 (defmethod resizable-width? :default [_] false)
+(defmethod resizable-width? :link [o] (link/card? o))
 (doseq [t [:image :attachment :group :text :icon :w-annotation :w-icon :stack :simple-note :shape :w-group
            :w-shape :w-tooltip :freehand :code :sd-actor :w-dropdown :w-divider :w-button :w-cross :w-lorem
            :w-overlay :w-pattern :w-input]]
@@ -247,6 +249,7 @@
   Links as for width; attachments only when they show an image or video (xF)."
   object-type)
 (defmethod resizable-height? :default [_] false)
+(defmethod resizable-height? :link [o] (link/card? o))
 (doseq [t [:frame :image :group :icon :w-icon :stack :simple-note :shape :w-shape :freehand
            :sequence-diagram :w-divider :w-cross :w-lorem :w-overlay :w-pattern]]
   (defmethod resizable-height? t [_] true))
@@ -268,6 +271,7 @@
   "Original: k7b."
   object-type)
 (defmethod lock-aspect? :default [_] false)
+(defmethod lock-aspect? :link [o] (link/card? o))
 
 (defn object-handles
   "Original: xMg."
