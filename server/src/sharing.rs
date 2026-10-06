@@ -7,6 +7,7 @@
 //! share on the item or an ancestor that reaches them (directly, through a
 //! team, or through a link they've opened).
 
+use axum::http::StatusCode;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -166,26 +167,32 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .await?;
                 json!({ "share-id": share_id })
             } else {
-                // A link share.
+                // A link share, optionally behind a password.
                 let secret = new_secret();
+                let password = match p.get("password").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    Some(pw) => Some(crate::accounts::hash_password(pw).await?),
+                    None => None,
+                };
                 sqlx::query(
-                    "INSERT INTO shares (share_id, item_id, grantee_kind, link_hash, role, created_by) VALUES ($1, $2, 'link', $3, $4, $5)",
+                    "INSERT INTO shares (share_id, item_id, grantee_kind, link_hash, role, created_by, password_hash)
+                     VALUES ($1, $2, 'link', $3, $4, $5, $6)",
                 )
                 .bind(share_id)
                 .bind(item.item_id)
                 .bind(hash_secret(&secret))
                 .bind(role.as_str())
                 .bind(me)
+                .bind(&password)
                 .execute(db)
                 .await?;
-                json!({ "share-id": share_id, "url": format!("{}/share/{}", st.config.public_url, secret) })
+                json!({ "share-id": share_id, "url": format!("{}/share/{}", st.config.public_url, secret), "password?": password.is_some() })
             }
         }
         "items.list-shares" => {
             let item = items::get(db, get(p, "item-id")?).await?;
             require_item(st, &item, user, Role::Viewer).await?;
-            let rows: Vec<(Uuid, String, Option<Uuid>, String, Option<String>, Option<String>)> = sqlx::query_as(
-                "SELECT s.share_id, s.grantee_kind, s.grantee_id, s.role, u.email, t.name FROM shares s
+            let rows: Vec<(Uuid, String, Option<Uuid>, String, Option<String>, Option<String>, bool)> = sqlx::query_as(
+                "SELECT s.share_id, s.grantee_kind, s.grantee_id, s.role, u.email, t.name, s.password_hash IS NOT NULL FROM shares s
                  LEFT JOIN users u ON s.grantee_kind = 'user' AND u.user_id = s.grantee_id
                  LEFT JOIN teams t ON s.grantee_kind = 'team' AND t.team_id = s.grantee_id
                  WHERE s.item_id = $1 ORDER BY s.created",
@@ -193,9 +200,31 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .bind(item.item_id)
             .fetch_all(db)
             .await?;
-            json!(rows.into_iter().map(|(id, kind, grantee, role, email, team)| json!({
+            json!(rows.into_iter().map(|(id, kind, grantee, role, email, team, password)| json!({
                 "share-id": id, "kind": kind, "grantee-id": grantee, "role": if role == "member" { "editor" } else { "viewer" },
-                "email": email, "team-name": team })).collect::<Vec<_>>())
+                "email": email, "team-name": team, "password?": password })).collect::<Vec<_>>())
+        }
+        "items.set-share-password" => {
+            // Puts a password on a link share, or (without `password`) takes it off.
+            // People who unlocked it with the old password have to enter the new one.
+            let share: Uuid = get(p, "share-id")?;
+            let (item_id, kind): (Uuid, String) = sqlx::query_as("SELECT item_id, grantee_kind FROM shares WHERE share_id = $1")
+                .bind(share)
+                .fetch_optional(db)
+                .await?
+                .ok_or_else(|| ApiError::NotFound("share".into()))?;
+            if kind != "link" {
+                return Err(ApiError::BadRequest("only link shares have a password".into()));
+            }
+            let item = items::get(db, item_id).await?;
+            require_item(st, &item, user, Role::Member).await?;
+            let password = match p.get("password").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                Some(pw) => Some(crate::accounts::hash_password(pw).await?),
+                None => None,
+            };
+            sqlx::query("UPDATE shares SET password_hash = $2 WHERE share_id = $1").bind(share).bind(&password).execute(db).await?;
+            sqlx::query("DELETE FROM share_visits WHERE share_id = $1").bind(share).execute(db).await?;
+            json!({ "password?": password.is_some() })
         }
         "items.unshare" => {
             let share: Uuid = get(p, "share-id")?;
@@ -211,12 +240,33 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         "items.open-share-link" => {
             // Records that the caller opened a link share; answers the item.
+            // A link with a password asks for it once from each person (423
+            // `password-required`, or `wrong-password` for a bad one).
             let secret: String = get(p, "token")?;
-            let (share, item_id): (Uuid, Uuid) = sqlx::query_as("SELECT share_id, item_id FROM shares WHERE link_hash = $1")
-                .bind(hash_secret(&secret))
-                .fetch_optional(db)
-                .await?
-                .ok_or_else(|| ApiError::NotFound("this link no longer works".into()))?;
+            let (share, item_id, password): (Uuid, Uuid, Option<String>) =
+                sqlx::query_as("SELECT share_id, item_id, password_hash FROM shares WHERE link_hash = $1")
+                    .bind(hash_secret(&secret))
+                    .fetch_optional(db)
+                    .await?
+                    .ok_or_else(|| ApiError::NotFound("this link no longer works".into()))?;
+            if let Some(hash) = password {
+                let unlocked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM share_visits WHERE share_id = $1 AND user_id = $2)")
+                    .bind(share)
+                    .bind(me)
+                    .fetch_one(db)
+                    .await?;
+                if !unlocked {
+                    let Some(given) = p.get("password").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                        return Err(ApiError::Coded(StatusCode::LOCKED, "password-required", "This link is password protected.".into()));
+                    };
+                    if !st.limiter.allow(&format!("share-password:{share}:{me}"), 10, std::time::Duration::from_secs(600)) {
+                        return Err(ApiError::Coded(StatusCode::TOO_MANY_REQUESTS, "rate-limited", "Too many tries. Wait a few minutes.".into()));
+                    }
+                    if !crate::accounts::verify_password(given, Some(hash)).await {
+                        return Err(ApiError::Coded(StatusCode::LOCKED, "wrong-password", "That password isn't right.".into()));
+                    }
+                }
+            }
             sqlx::query("INSERT INTO share_visits (share_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
                 .bind(share)
                 .bind(me)

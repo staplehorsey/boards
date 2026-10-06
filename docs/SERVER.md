@@ -56,7 +56,8 @@ One crate, `boards-server`, with a module per concern:
 | `assets` | uploads in parts and downloads |
 | `voting` | voting sessions and votes |
 | `links` | link.enrich, the page-title fetcher |
-| `ai` | AI idea generation (Anthropic Messages API) |
+| `ai`, `ai_chat` | AI idea generation and the agent chat (Anthropic Messages API) |
+| `emojis`, `favorites`, `requests`, `task_export` | custom emojis, each user's favorites, requests for editor or item access, the tasks CSV |
 | `mcp` | the MCP endpoint (tools over the same store) |
 | `mail`, `pages` | email, the server-rendered pages |
 
@@ -79,12 +80,13 @@ per-item version). The server stores items the same way:
   `stripe_events` (webhook idempotency), `settings`, `sso_providers`,
   `password_resets`.
 - `shares` (a board or folder shared with a user, a team or a link, as viewer
-  or editor) and `share_visits` (who opened a link share).
+  or editor; a link may have a password) and `share_visits` (who opened a link share).
+- `emojis`, `favorites`, `role_requests` and `access_requests` (migration `0013`).
 - `assets` (uploads: parts, size, state) and the files themselves under
   `STORAGE_DIR`.
 - `item_log` (every logged change to a board's objects and the board, for
   history mode; see "History retention") and `voting_sessions` and `votes`.
-- Migrations `0001` to `0012` run when the server starts (`sqlx::migrate!`).
+- Migrations `0001` to `0013` run when the server starts (`sqlx::migrate!`).
 
 ### Sync (`items.sync`, `/api/events.sub`)
 
@@ -402,6 +404,12 @@ agents send `Authorization: Bearer <token>`.
 | `voting.end` | `board-id` | the ended session; the person who started it, or an admin (403 otherwise) |
 | `link.enrich` | `url`, `assets?` (also the icon and the og:image as data URIs, up to 64 KB and 400 KB) | `{url, title, description, icon, image}` of a public web page (the final URL after up to 3 redirects; null fields when it has none). 400 for anything not a public http(s) address: loopback, private, link-local and similar hosts are refused, checked again at each redirect, and the connection is pinned to the checked address |
 | `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
+| `ai.chat` | `workspace-id`, `board-id`?, `messages` (`[{role: user\|assistant, content}]`, up to 40) | `{message, tool-calls: [{name, input, error?}], stop}`: the chat (see "AI chat"); editor role or more; 501 `ai-disabled`, 502 `ai-unavailable` |
+| `emoji.list` / `create` / `delete` | `workspace-id` / `workspace-id, name, asset-id` / `workspace-id, emoji-ids` | `[{emoji-id, name, url, created-by}]` / `{emoji}` (name 2-32 of `a-z0-9_-`; 409 `emoji-name-taken`; the picture is an `assets.presign` upload of up to 512 KB) / `{deleted}` (admins any, members their own) |
+| `favorites.list` / `add` / `remove` / `reorder` | `workspace-id` / `+ item-id` / `+ item-id` / `+ item-id, before-id?` | `{items: [{item-id, idx}]}`: the caller's own pinlist, in order |
+| `workspace.request-role-change` | `workspace-id`, `role`? (`editor`) | `{}`: a viewer asks the admins for editor access (400 `already-editor`); `workspace.get-role-request` → `{requested}`; admins: `workspace.list-role-requests` → `[{user-id, name, email, role, created}]` and `workspace.resolve-role-request {workspace-id, user-id, approve}` |
+| `items.get-access-info` / `request-access` / `list-access-requests` / `resolve-access-request` | `item-id` / `item-id, message?` (250 chars) / `item-id` / `request-id, approve, role?` | `{has-access, owners, requested}` / `{}` / `[{request-id, user-id, name, email, message, created}]` / `{}` (approving shares the item with the person) |
+| `items.set-share-password` | `share-id`, `password`? (none: off) | `{password?}`; link shares take a `password` in `items.share` too, and `items.list-shares` says `password?`. `items.open-share-link {token, password?}` answers 423 `password-required` / `wrong-password` until unlocked (once per person) |
 | `account.get-avatar` | `user-id`? | `{user-id, name, first-name, last-name, email}` of someone who shares a workspace with you (404 otherwise) |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
 | `account.create-customer-portal-session` | `workspace-id` | `{url}` |
@@ -548,7 +556,19 @@ makes a new board from it.
 A guest (shared with, not a member) subscribes with `?item-id=` instead of
 `?workspace-id=` and hears and writes only inside that item.
 
+### AI chat
+
+`ai.chat` (the app's agent panel, `defmod-.`) is Claude (`claude-sonnet-5-5`, Messages API with the same
+`ANTHROPIC_API_KEY` as the ideas) with the MCP endpoint's tools, run as the caller. The server sends the
+conversation and the tools, runs the tool calls the model asks for (up to 8 rounds) and answers the final text with the
+calls it made. It can read and edit boards and docs, comments, voting and templates; it cannot delete items or objects,
+invite, share, import or export. Without the key `account.get-user` says `ai?: false` and the panel shows as unavailable.
+
 ### Other routes
+
+`GET /api/task-export.fetch?workspace-id=&project-id=&include-comments=` answers a board's tasks as a CSV file (read access to the
+board is enough): `Title, Status, Assignee, Due date, Tags, Followers, Created, Updated, Link`, plus `Comments` with
+`include-comments=true`.
 
 `GET /auth/login?next=&org=`, `GET /auth/callback`, `POST /auth/logout`,
 `GET /invite/{token}` (joins, then opens `/?workspace=<id>`),

@@ -6,6 +6,7 @@ mod account_events;
 mod agent;
 mod agent_more;
 mod ai;
+mod ai_chat;
 mod accounts;
 mod api;
 mod assets;
@@ -13,7 +14,9 @@ mod auth;
 mod billing;
 mod config;
 mod domains;
+mod emojis;
 mod error;
+mod favorites;
 mod hub;
 mod items;
 mod links;
@@ -23,9 +26,11 @@ mod oidc;
 mod pages;
 mod platform;
 mod portability;
+mod requests;
 mod sharing;
 mod sso;
 mod state;
+mod task_export;
 mod teams;
 mod transit;
 mod voting;
@@ -50,6 +55,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/events.sub", get(ws::subscribe))
         .route("/api/workspace.export", post(portability::export_route))
         .route("/api/workspace.import", post(portability::import_route).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
+        .route("/api/task-export.fetch", get(task_export::fetch))
         .route("/api/{action}", post(api::call))
         .route("/stripe/webhook", post(billing::webhook))
         .route("/internal/tls-allowed", get(domains::tls_allowed))
