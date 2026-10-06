@@ -979,6 +979,11 @@
 
 (defn- icon-name-of [object] (get-in object [:data :icon-name]))
 
+(defn- block-icon-names
+  "The icons of the blocks `block-ids` (the tabs of tabs, say) of `objects`."
+  [objects block-ids]
+  (for [o objects, bid block-ids :let [n (get-in o [:data :content bid :icon-name])] :when n] n))
+
 (defn object-text
   "The text of the one selected object, which the icon picker starts its search with; nil with
   several. Original: kUg (the text of the object, wD)."
@@ -997,7 +1002,7 @@
   bar offers it, the deco the picker was in (under :icon-deco on those that keep their deco for
   something else). An icon object whose caption was its icon's description takes the new icon's
   description (a caption with a size) in its place. Original: S0g's pick with zKg."
-  [ids icon-name {:keys [show-deco? use-icon-deco-key?]}]
+  [ids icon-name {:keys [show-deco? use-icon-deco-key? block-ids]}]
   (let [db @flow/app-db
         search (flow/sub db :icon.state/search-query :icon-picker/contextbar)
         deco (flow/sub db :icon.state/icon-deco :icon-picker/contextbar)
@@ -1010,9 +1015,12 @@
              caption (caption-of-icon o)
              follow? (and (= :icon (render/object-type o))
                           (or (= old-description caption) (and (nil? old-description) (nil? caption))))]
-         (cond-> (-> o
-                     (assoc-in [:data :icon-name] icon-name)
-                     (assoc-in [:data :search] search))
+         (cond-> (if (seq block-ids)
+                   ;; The icon of some of the blocks (tabs) of the object.
+                   (reduce #(assoc-in %1 [:data :content %2 :icon-name] icon-name) o block-ids)
+                   (-> o
+                       (assoc-in [:data :icon-name] icon-name)
+                       (assoc-in [:data :search] search)))
            show-deco? (assoc-in [:data :style (if use-icon-deco-key? :icon-deco :deco)] deco)
            follow? (-> (assoc-in [:data :content] (add/block description))
                        (assoc-in [:data :style :font-size] (if description :s :m)))))))))
@@ -1029,11 +1037,11 @@
 (defn icon-footer
   "The bottom of the icon popup: where the icon is next to the text (`placement-menu` replaces
   the left and right choice) and a button to remove the icon. Original: U0g and vbn, with OJg."
-  [ids & {:keys [popup-visible?- hide-placement? placement-menu-view]}]
+  [ids & {:keys [popup-visible?- hide-placement? placement-menu-view block-ids]}]
   (let [vk (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key)
         objects (<sub ::objects ids vk)
         placement (single-value (map #(get-in % [:data :icon-placement]) objects))
-        show-remove? (boolean (some icon-name-of objects))
+        show-remove? (boolean (if (seq block-ids) (seq (block-icon-names objects block-ids)) (some icon-name-of objects)))
         show-placement? (not hide-placement?)]
     (when (or show-placement? show-remove?)
       [:div {:class (cx (css :background-color (v :bg-menu-elevated) :padding-block "10px" :padding-inline "12px"
@@ -1045,21 +1053,24 @@
        (when show-remove?
          [styled-button {:variant :flat :size :xs
                         :on-click (fn []
-                                    (update-objects! ids :undo/remove-icon assoc-in [:data :icon-name] nil)
+                                    (update-objects! ids :undo/remove-icon
+                                                     (fn [o] (if (seq block-ids)
+                                                               (reduce #(assoc-in %1 [:data :content %2 :icon-name] nil) o block-ids)
+                                                               (assoc-in o [:data :icon-name] nil))))
                                     (when popup-visible?- (reset! popup-visible?- false)))}
           "Remove"])])))
 
 (defn add-icon-button
   "Adds an icon to the selected objects (or changes theirs). `:footer` is the popup's footer, with
   `:popup-visible?-` conj'd on, e.g. `[icon-footer ids]`. Original: S0g (EJg)."
-  [ids & {:keys [show-deco? use-icon-deco-key? default-search default-search-ignore default-icons footer]
+  [ids & {:keys [show-deco? use-icon-deco-key? default-search default-search-ignore default-icons footer block-ids]
           :or {show-deco? true} :as opts}]
   (r/with-let [open? (r/atom false)]
     (let [vk (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key)
           objects (<sub ::objects ids vk)
           deco-of (if use-icon-deco-key? #(get-in % [:data :style :icon-deco]) #(get-in % [:data :style :deco]))
           deco (if show-deco? (single-value (map deco-of objects)) :fill)]
-      [:f> add-icon-button* {:selected-icon-names (remove nil? (map icon-name-of objects))
+      [:f> add-icon-button* {:selected-icon-names (if (seq block-ids) (block-icon-names objects block-ids) (remove nil? (map icon-name-of objects)))
                              :default-search default-search :default-search-ignore default-search-ignore
                              :default-icons default-icons :footer footer
                              :deco deco :show-deco? show-deco?

@@ -4,15 +4,14 @@
   (:w-tag), and text inputs, text areas and dropdowns (:w-input,
   :w-dropdown): their new objects and how they draw. Original: the wireframe
   element catalog $Se (main.js:465895) and the renderers of D3, k_, I3, o_
-  and t_ (main.js:505697-506900).
-  TODO(port): the icon of images, avatars and videos (it comes from the icon
-  index)."
+  and t_ (main.js:505697-506900)."
   (:require [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
             [board.resize.state :as resize]
             [board.tool.views :as tool-views]
             [board.wireframe.element.kit :as kit]
+            [theme.model]
             [geom.paper :as paper]))
 
 ;; ---------------------------------------------------------------------------
@@ -86,6 +85,26 @@
 ;; ---------------------------------------------------------------------------
 ;; Drawing
 
+(defn- shape-icon-rect
+  "Where a rect or ellipse's icon goes: centered, a third of the smaller side but at least 16
+  (and no bigger than that side). Original: mji."
+  [{:keys [x y width height]}]
+  (let [side (min width height)
+        size (min (max (js/Math.round (/ side 3)) 16) side)]
+    {:x (js/Math.floor (- (+ x (/ width 2)) (/ size 2))) :y (js/Math.floor (- (+ y (/ height 2)) (/ size 2)))
+     :width size :height size}))
+
+(defn- shape-icon
+  "The icon of a rect or ellipse (an image, an avatar or a video component has one), or nil
+  while the icon index isn't loaded. Original: the icon part of D3's renderer (QZ)."
+  [object theme outline?]
+  (when-let [icon-name (get-in object [:data :icon-name])]
+    (let [{:keys [x y width] :as r} (shape-icon-rect (get-in object [:data :rect]))
+          color (get-in object [:data :style :color] :white)]
+      (when-let [match (render/match-icon icon-name width :fill)]
+        (render/icon-gfx match {:x x :y y :size width :id (:item-id object)
+                                :color (kit/color-of theme (if outline? :wf-shape-outline-icon :wf-shape-icon) color)})))))
+
 (defmethod render/render-object :w-shape [object {:keys [theme]}]
   (let [{:keys [x y width height] :as r} (get-in object [:data :rect])
         {:keys [deco color no-fill?] :or {deco :outline color :white}} (get-in object [:data :style])
@@ -109,7 +128,7 @@
                     ellipse? (render/ellipse-path r)
                     pill? (render/rounded-rect-path r radius)
                     :else (paper/path [[x y] [(+ x width) y] [(+ x width) (+ y height)] [x (+ y height)]] true))
-            :gfx [:g shape nil])))
+            :gfx [:g shape (shape-icon object theme outline?)])))
 
 (defn- centered-x
   "Where a line starts to be centered in a box at `x` of width `w`."
@@ -119,6 +138,10 @@
 (def ^:private button-padding
   "A button's space each side of its text, [across, down], by size. Original: ngn."
   {:xs [6 4] :s [12 6] :m [18 8] :l0 [24 10] :l1 [30 12] :l2 [36 14]})
+
+(def ^:private button-icon-margin
+  "The space between a button's icon and its text, by size. Original: Fhi."
+  {:xs 8 :s 10 :m 10 :l0 10 :l1 14 :l2 18})
 
 (def ^:private button-radius
   "Original: Ehi."
@@ -136,14 +159,19 @@
         px (kit/text-size object)
         {:keys [laid-out width height]} (kit/laid-out-text object px nil)
         [across down] (if link? [0 0] (kit/by-size button-padding object))
-        natural (+ width (* 2 across))
+        icon (kit/icon-of object button-icon-margin)
+        text-empty? (not (render/has-text? object))
+        [pad-l pad-r] (kit/icon-paddings icon across down (kit/line-height object) text-empty?)
+        natural (+ width pad-l pad-r)
         ;; Sized to its text, unless it was resized: then as wide as its rect.
         w (if (or (get-in object [:data :autosize]) (nil? rect-w)) natural (max rect-w natural))
         h (+ height (* 2 down))
         top (+ y (/ (- h height) 2))
-        text-rect {:x (+ x (/ (- w width) 2)) :y top :width width :height height}
+        ;; The text is centered between the paddings, which leave room for the icon.
+        text-rect {:x (+ x pad-l (/ (- w pad-l pad-r width) 2)) :y top :width width :height height}
         rect {:x x :y y :width w :height h}
         text-col (kit/color-of theme (if (or link? outline?) :text-col :text-auto) color)
+        icon-el (when icon (kit/icon-gfx object icon text-rect (- (+ y (/ h 2)) (/ (:size icon) 2)) text-col text-empty?))
         content (render/text-gfx laid-out top px (centered-x (:x text-rect) width) text-col)
         radius (kit/by-size button-radius object)
         [bg-tok bg] (kit/color-of theme :bg color)
@@ -158,7 +186,7 @@
                 :text-rect text-rect
                 :gfx (cond
                        link?
-                       [:g dim [:rect {:x (:x text-rect) :y (+ y h -2) :width width :height 2 :data-fill ul-tok :fill ul}] nil content]
+                       [:g dim [:rect {:x (:x text-rect) :y (+ y h -2) :width width :height 2 :data-fill ul-tok :fill ul}] icon-el content]
                        outline?
                        [:g dim
                         [:g
@@ -166,12 +194,16 @@
                                  :data-fill fill-tok :fill fill}]
                          [:rect {:x x :y y :width w :height h :rx radius :ry radius :fill :none :stroke-width 2
                                  :data-stroke stroke-tok :stroke stroke}]]
-                        nil content]
+                        icon-el content]
                        :else
                        [:g dim
                         [:rect {:x (dec x) :y (dec y) :width (+ w 2) :height (+ h 2) :rx (inc radius) :ry (inc radius)
                                 :data-fill bg-tok :fill bg}]
-                        nil content])))))
+                        icon-el content])))))
+
+(def ^:private tag-icon-margin
+  "The space between a tag's icon and its text, by size. Original: wki."
+  {:xs 4 :s 5 :m 5 :l0 5 :l1 7 :l2 9})
 
 (def ^:private tag-padding
   "A tag's space each side of its text, [across, down], by size. Original: uki."
@@ -186,14 +218,18 @@
         px (kit/text-size object)
         {:keys [laid-out width height]} (kit/laid-out-text object px nil)
         [across down] (kit/by-size tag-padding object)
-        w (+ width (* 2 across))
+        icon (kit/icon-of object tag-icon-margin)
+        text-empty? (not (render/has-text? object))
+        [pad-l pad-r] (kit/icon-paddings icon across down (kit/line-height object) text-empty?)
+        w (+ width pad-l pad-r)
         h (+ height (* 2 down))
-        text-rect {:x (+ x across) :y (+ y down) :width width :height height}
+        text-rect {:x (+ x pad-l) :y (+ y down) :width width :height height}
         [bg-tok bg] (kit/color-of theme :bg color)
         [fill-tok fill] (kit/color-of theme :wf-element-bg color)
         [stroke-tok stroke] (kit/color-of theme :wf-colored-element-border color)
         text-col (kit/color-of theme (if outline? :text-col :text-auto) color)
-        content (render/text-gfx laid-out (:y text-rect) px (centered-x (:x text-rect) width) text-col)]
+        content (render/text-gfx laid-out (:y text-rect) px (centered-x (:x text-rect) width) text-col)
+        icon-el (when icon (kit/icon-gfx object icon text-rect (- (+ y (/ h 2)) (/ (:size icon) 2)) text-col text-empty?))]
     (-> object
         (kit/with-block-rects laid-out text-rect text-rect)
         (update :data assoc
@@ -206,11 +242,11 @@
                                  :data-fill fill-tok :fill fill}]
                          [:rect {:x x :y y :width w :height h :rx (/ h 2) :ry (/ h 2) :fill :none :stroke-width 2
                                  :data-stroke stroke-tok :stroke stroke}]]
-                        nil content]
+                        icon-el content]
                        [:g
                         [:rect {:x (dec x) :y (dec y) :width (+ w 2) :height (+ h 2) :rx (/ (+ h 2) 2) :ry (/ (+ h 2) 2)
                                 :data-fill bg-tok :fill bg}]
-                        nil content])))))
+                        icon-el content])))))
 
 ;; A text input: a white box with a border; a text area also has a grip at
 ;; its corner and grows with its text; a dropdown has a chevron.
@@ -281,30 +317,50 @@
       [:rect.caret {:x (if (get-in object [:data :filled]) (+ x width) x) :y y :width 1 :height (- height 2)
                     :data-fill tok :fill col}])))
 
+(def ^:private input-icon-margin
+  "The space between an input's icon and its text, by size. Original: Qyf."
+  {:xs 8 :s 10 :m 10 :l0 10 :l1 14 :l2 18})
+
+(defn- input-icon
+  "An input's icon, in its padding at the side it is placed (silver, light gray when disabled),
+  centered on the first line of the text. Original: bzf with Wyf."
+  [object icon theme {:keys [x y width]} across text-top]
+  (when icon
+    (when-let [match (render/match-icon (:name icon) (:size icon) :fill)]
+      (let [color (if (= :disabled (state-of object :normal)) :light-gray :silver)
+            ix (if (= :right (:placement icon)) (- (+ x width) across (:size icon)) (+ x across))
+            iy (js/Math.ceil (+ text-top (/ (- (kit/line-height object) (:size icon)) 2)))]
+        (render/icon-gfx match {:x ix :y iy :size (:size icon) :id (:item-id object)
+                                :color [nil (theme.model/csscol theme color)]})))))
+
 (defn- render-input [object {:keys [theme]}]
   (let [{:keys [x y width]} (get-in object [:data :rect])
         multiline? (get-in object [:data :multiline])
         px (kit/text-size object)
         [across down] (kit/by-size field-padding object)
+        icon (kit/icon-of object input-icon-margin)
+        ;; The icon and the space after it are in the padding of its side.
+        [pad-l pad-r] (kit/icon-paddings icon across down (kit/line-height object) false)
+        pads (+ pad-l pad-r)
         {:keys [laid-out empty?] text-w :width text-h :height}
-        (kit/laid-out-text object px (when multiline? (- width (* 2 across))))
+        (kit/laid-out-text object px (when multiline? (- width pads)))
         empty-w (let [w (if (get-in object [:data :filled])
                           (js/Math.round (* 77 (/ px 18)))
                           (kit/by-size empty-text-width object))]
-                  (if (and multiline? (> w (- width (* 2 across)))) 0 w))
+                  (if (and multiline? (> w (- width pads))) 0 w))
         text-w (if empty? empty-w text-w)
         text-h (if empty? (kit/line-height object) text-h)
         ideal-w (get-in object [:data :ideal-size :width] width)
         ideal-h (get-in object [:data :ideal-size :height] (+ (kit/line-height object) (* 2 down)))
         ;; A one-line input widens to hold its text, a text area keeps its width
         ;; and grows with its text.
-        w (if multiline? width (max ideal-w (+ text-w (* 2 across))))
+        w (if multiline? width (max ideal-w (+ text-w pads)))
         h (if multiline? (max ideal-h (+ text-h (* 2 down))) (+ text-h (* 2 down)))
         rect {:x x :y y :width w :height h}
-        text-box {:x (+ x across) :y (+ y (if multiline? down (/ (- h text-h) 2))) :width text-w :height text-h}
+        text-box {:x (+ x pad-l) :y (+ y (if multiline? down (/ (- h text-h) 2))) :width text-w :height text-h}
         box (if multiline?
-              {:x x :y y :width (+ text-w (* 2 across)) :height (+ (kit/line-height object) (* 2 down))}
-              {:x x :y y :width (+ text-w (* 2 across)) :height h})
+              {:x x :y y :width (+ text-w pads) :height (+ (kit/line-height object) (* 2 down))}
+              {:x x :y y :width (+ text-w pads) :height h})
         text-col (text-color theme object)]
     (-> object
         (kit/with-block-rects laid-out box text-box)
@@ -313,7 +369,7 @@
                 :text-rect box
                 :gfx [:g (box-gfx theme object rect)
                       (when multiline? (grip-gfx theme rect))
-                      nil
+                      (input-icon object icon theme rect across (:y text-box))
                       (when-not empty?
                         (render/text-gfx laid-out (:y text-box) px (constantly (:x text-box)) text-col))
                       (caret-gfx theme object text-box)]))))

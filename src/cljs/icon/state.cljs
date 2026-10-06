@@ -31,6 +31,7 @@
 (flow/reg-sub ::index (fn [root & _] (::index root)) [::root])
 (flow/reg-sub ::index-loaded? (fn [index & _] (some? index)) [::index])
 (flow/reg-sub ::icons (fn [index & _] (:icons index)) [::index])
+(flow/reg-sub ::aliases (fn [index & _] (:aliases index)) [::index])
 (flow/reg-sub ::partition-urls (fn [index & _] (:partitions index)) [::index])
 (flow/reg-sub ::set-index (fn [index & _] (:set-index index)) [::index])
 (flow/reg-sub ::sets (fn [index & _] (:sets index)) [::index])
@@ -106,6 +107,7 @@
      :sets sets
      :tags (into {} (map (fn [k] [k (set (array-seq (aget (aget o "tags") k)))])) (keys* (aget o "tags")))
      :icons icons
+     :aliases (into {} (map (fn [k] [(keyword k) (keyword (aget aliases k))])) (when aliases (keys* aliases)))
      :group-labels (into {} (map (fn [k] [(keyword k) (aget (aget o "group-labels") k)])) (keys* (aget o "group-labels")))
      :grouped-sets (vec (array-seq (aget o "grouped-sets")))
      :descriptions (into {} (map (fn [k] [(keyword k) (aget (aget o "descriptions") k)])) (keys* (aget o "descriptions")))
@@ -180,10 +182,17 @@
                             nil))))
               (fn [_partition] {:partitions [::partitions] :urls [::partition-urls]}))
 
+(defn- svg-of
+  "The hiccup of icon `icon-name` in a partition's `svgs`. A partition has each icon under its
+  own name; the names Lucide knows the icon by otherwise (the index's aliases) find it too."
+  [svgs aliases icon-name]
+  (let [k (keyword icon-name)]
+    (or (get svgs k) (get svgs (get aliases k)))))
+
 (flow/reg-sub ::icon-svg
               ;; Original: $W.kUd.
-              (fn [svgs _partition icon-name] (get svgs (keyword icon-name)))
-              (fn [partition _icon-name] [::partition-svgs partition]))
+              (fn [{:keys [svgs aliases]} _partition icon-name] (svg-of svgs aliases icon-name))
+              (fn [partition _icon-name] {:svgs [::partition-svgs partition] :aliases [::aliases]}))
 
 (defn- hiccup
   "The JSON form of an icon (a tag name first, an object of attributes) as hiccup."
@@ -308,14 +317,14 @@
 
 (flow/reg-sub ::rendered
               ;; An <svg> of the icon, or nil while it isn't loaded. Original: NVd.
-              (fn [{:keys [match svgs]} icon-name {:keys [size deco] :or {size 16 deco :multicolor} :as opts}]
+              (fn [{:keys [match svgs aliases]} icon-name {:keys [size deco] :or {size 16 deco :multicolor} :as opts}]
                 (when (and match svgs)
-                  (when-let [g (get svgs (keyword icon-name))]
+                  (when-let [g (svg-of svgs aliases icon-name)]
                     (svg-hiccup (assoc opts :g g :source-size (:source-size match) :icon-name icon-name
                                        :size size :deco deco)))))
               (fn [icon-name {:keys [size deco] :or {size 16 deco :multicolor}}]
                 (let [match [::match-icon icon-name {:size size :deco deco}]]
-                  {:match match :svgs [::partition-svgs [::flow/lift :partition match]]})))
+                  {:match match :svgs [::partition-svgs [::flow/lift :partition match]] :aliases [::aliases]})))
 
 ;; ---------------------------------------------------------------------------
 ;; Search
