@@ -37,6 +37,7 @@
             [common.clipboard.state]
             [items.state]
             [items.url]
+            [items.url.opts]
             [red.router]
             [workspace.state.get]
             [red.hooks :as hooks]
@@ -455,6 +456,23 @@
     db))
 
 (flow/reg-event ::copy-link-to-object copy-link-to-object)
+
+(defn copy-link-to-position
+  "Writes the link to the board's current view to the clipboard: the board's
+  address and, after an @, the view rect (items.url.opts). Original: the Copy
+  link to board position item (UIg: the board's url and the :vw option)."
+  [db {:keys [file-id] :as vk}]
+  (let [route (items.url/labeled-route (items.state/get-item db file-id)
+                                       {:workspace-key (flow/sub db :workspace.state.get/active-workspace-key)})
+        view (flow/sub db :board.viewport.state/visible-canvas-rect vk)
+        opts (items.url.opts/encode {:vw (select-keys view [:x :y :width :height])})]
+    (when route
+      (some-> js/navigator .-clipboard
+              (.writeText (str js/location.origin (red.router/path route) (when opts (str "@" opts))))))
+    (snackbar/show-snackbar db {:title "Link copied to clipboard" :icon :check-square-outline-20
+                                :icon-color "oklch(73% 0.108778 184)"})))
+
+(flow/reg-event ::copy-link-to-position copy-link-to-position)
 
 (flow/reg-sub ::can-copy-link-to-object?
               ;; Whether a single object is selected. Original: zmf.

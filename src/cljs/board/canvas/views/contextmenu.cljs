@@ -4,10 +4,9 @@
   IIg, SOg, POg, QOg, IOg, zOg; main.js:282345-282420, 307450-307524).
   Without edit access a selection's menu is Copy and Copy as… (LIg, NIg).
   The sequence diagram's menu of a selected part (HGg) is `sub-object-menu`.
+  Copy link to board position (UIg) writes the view after an @ (items.url.opts).
   TODO(port): combining as a sequence diagram (JHg), the Set as Template Tip
-  item (CIg); Copy link to board position
-  (UIg), which needs the item URL options (a view rect after an @ in the
-  route, items.model.url) that nothing opens a link with yet."
+  item (CIg)."
   (:require [board.attachment.model :as attachment]
             [board.attachment.upload :as upload]
             [board.comment.state]
@@ -157,7 +156,7 @@
                  :shortcut [c/mod-key c/shift-key "C"]}]
      (when (svg-clipboard?)
        [menu-item {:title "Copy as SVG" :icon :copy-as-svg-20 :on-click #(print-state/copy-as-svg! @flow/app-db vk)}])
-     [menu-item {:title "Copy link to board position" :icon :link-to-object-20 :on-click (fn [] nil)}]
+     [menu-item {:title "Copy link to board position" :icon :link-to-object-20 :on-click #(flow/dispatch :board.clipboard.state/copy-link-to-position vk)}]
      (when (and can-paste? (clipboard/can-read?)) [paste-item vk pos])
      [menu-separator]
      (when (and (<sub :items.state.access/can-comment? (:file-id vk)) (not (:embed? vk)))

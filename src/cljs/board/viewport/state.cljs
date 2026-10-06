@@ -501,18 +501,26 @@
 
 (flow/reg-event ::check-to-zoom-to-object check-to-zoom-to-object)
 
+(defn set-linked-view
+  "The view rect a link to a board position opens board `file-id` at, nil for none."
+  [db file-id view]
+  (assoc-in db [:items file-id :woc ::linked-view] view))
+
 (defn zoom-to-initial-rect
   "Where a board opens: an object it was opened at, a given initial rect, the
   remembered zoom and offset, or else fitted to its content (zoom 1-10)."
   [db {:keys [file-id store-viewport?] :as vk}]
   (let [object-id (or (flow/sub db :board.object.state/initial-zoom-object file-id) (:zoom-object-id vk))
         object-rect (objects-rect db vk [object-id])
-        r (or object-rect (:initial-rect vk) (flow/sub db ::constrain-viewport-rect vk))
+        ;; The view a link to a board position names (items.url).
+        linked-view (get-in db [:items file-id :woc ::linked-view])
+        r (or object-rect linked-view (:initial-rect vk) (flow/sub db ::constrain-viewport-rect vk))
         stored (when store-viewport? (:data (flow/sub db ::user-items/file-user-item file-id)))
         db (if r (zoom-to-rect db vk r :no-pad? (not object-rect) :reset-zoom? true) db)
         ;; The object is used up. (The original also drops :object-id from the
         ;; root view args, Ieb; the route here keeps no such args.)
         db (if object-rect (clear-initial-zoom-object db file-id) db)
+        db (if linked-view (update-in db [:items file-id :woc] dissoc ::linked-view) db)
         db (if r
              db
              (let [{:keys [zoom offset]} stored]
