@@ -4,9 +4,8 @@
   formatting (bold, italic and more marks, alignment, color, fill or outline)
   with what columns and rows can do (sort, remove, equal widths). Original:
   the table's f7 method (Uvj, iTi, JSi and fTi; main.js:335501, 500762) and
-  the cell bar (GSi, gQi, xSi, TRi, BSi).
-  TODO(port): the icon button of a cell's bar picks nothing yet (an icon in
-  the cell), like the other bars' (see palette/add-icon-button)."
+  the cell bar (GSi, gQi, xSi, TRi, BSi); its icon button gives the cells an
+  icon beside their text."
   (:require [board.contextbar.state :as contextbar-state]
             [board.contextbar.views.controls :as c :refer [divider wide-divider group button]]
             [board.contextbar.views.palette :as palette :refer [frame text-size color-picker more-buttons selection-value]]
@@ -14,6 +13,7 @@
             [board.table.ops]
             [board.table.select :as select]
             [board.table.style :as style]
+            [common.button :refer [styled-button]]
             [common.table.head.state.deco]
             [common.table.state.undo]
             [items.state :as items]
@@ -114,6 +114,30 @@
    [:center :text-align-center-20 "Center horizontally" "ctx-bar-align-center"]
    [:right :text-align-right-20 "Align to right" "ctx-bar-align-right"]])
 
+(defn- cell-icon-footer
+  "The bottom of the icon popup: left or right of the text, and Remove."
+  [id names placement & {:keys [popup-visible?-]}]
+  [:div {:style {:display :flex :justify-content :space-between :flex-shrink 0 :padding "10px 12px"
+                 :background-color "var(--bg-menu-elevated)" :box-shadow "inset 0 1px 0 0 var(--border-subtle-elevated)"}}
+   [palette/placement-menu placement #(flow/dispatch ::format/set-cell-icon-placement id %)]
+   (when (seq names)
+     [styled-button {:variant :flat :size :xs
+                     :on-click (fn []
+                                 (flow/dispatch ::format/set-cell-icon id nil)
+                                 (when popup-visible?- (reset! popup-visible?- false)))}
+      "Remove"])])
+
+(defn- cell-icon-button
+  "The icon of the selected cells: picked here, placed left or right of the text, or removed."
+  [id table sel]
+  (let [db @flow/app-db
+        names (distinct (remove nil? (cell-values db table sel (fn [_ _ cell] (:icon-name cell)))))
+        placement (same (cell-values db table sel (fn [_ _ cell] (:icon-placement cell))))]
+    [palette/add-icon-button [id] :show-deco? false
+     :icon-names names
+     :on-pick #(flow/dispatch ::format/set-cell-icon id %)
+     :footer [cell-icon-footer id names placement]]))
+
 (defn- cell-bar [ids vk sel]
   (let [id (first ids)
         db @flow/app-db
@@ -155,7 +179,7 @@
       [button {:icon :obj-style-transparent-20 :tooltip "Outline" :last? true :active? (= deco :outline)
                :on-click #(flow/dispatch ::format/set-cell-style id :deco :outline)}]]
      [wide-divider]
-     [palette/add-icon-button ids :show-deco? false]
+     [cell-icon-button id table sel]
      (cond
        columns?
        [:<>

@@ -73,6 +73,17 @@
                   (-> (update-cells db id (fn [_ _ cell] (if (nil? v) (dissoc cell k) (assoc cell k v))))
                       (undo/reg-checkpoint :operation :undo/set-table-cell-style))))
 
+(flow/reg-event ::set-cell-icon
+                ;; The icon of the selected cells (nil takes it off), and where it sits by the text.
+                (fn [db id icon-name]
+                  (-> (update-cells db id (fn [_ _ cell] (if icon-name (assoc cell :icon-name icon-name) (dissoc cell :icon-name))))
+                      (undo/reg-checkpoint :operation (if icon-name :undo/set-table-cell-icon :undo/remove-table-cell-icon)))))
+
+(flow/reg-event ::set-cell-icon-placement
+                (fn [db id placement]
+                  (-> (update-cells db id (fn [_ _ cell] (if placement (assoc cell :icon-placement placement) (dissoc cell :icon-placement))))
+                      (undo/reg-checkpoint :operation :undo/set-icon-placement))))
+
 (defn marked?
   "Whether every selected cell of table `id` has `mark`."
   [db id mark]

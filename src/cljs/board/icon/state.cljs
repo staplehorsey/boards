@@ -65,7 +65,7 @@
   partition each is in. Original: rerender-icon-objects (yYj), a did-load-index hook."
   [db & _]
   (reduce (fn [db o]
-            (if (and (= :object (:item-type o)) (uses-icons? o))
+            (if (and (= :object (:item-type o)) (or (uses-icons? o) (= :fresh-table (get-in o [:data :object-type]))))
               (upd/update-object-f db (:item-id o)
                                    #(render/render-object % (placeholder/render-context db (:parent-id %))))
               db))

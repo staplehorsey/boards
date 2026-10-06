@@ -1026,7 +1026,7 @@
            follow? (-> (assoc-in [:data :content] (add/block description))
                        (assoc-in [:data :style :font-size] (if description :s :m)))))))))
 
-(defn- placement-menu
+(defn placement-menu
   "Where an icon sits next to the text: left or right. Original: GJg."
   [placement on-change]
   [segmented {:options [{:label "L" :value :left :props {:data-wc "icon-placement-left" :aria-label "Icon left"}}
@@ -1064,18 +1064,19 @@
 (defn add-icon-button
   "Adds an icon to the selected objects (or changes theirs). `:footer` is the popup's footer, with
   `:popup-visible?-` conj'd on, e.g. `[icon-footer ids]`. Original: S0g (EJg)."
-  [ids & {:keys [show-deco? use-icon-deco-key? default-search default-search-ignore default-icons footer block-ids]
+  [ids & {:keys [show-deco? use-icon-deco-key? default-search default-search-ignore default-icons footer block-ids
+                 icon-names on-pick]
           :or {show-deco? true} :as opts}]
   (r/with-let [open? (r/atom false)]
     (let [vk (flow/sub @flow/app-db :board.viewport.main.state/selected-file-viewport-key)
           objects (<sub ::objects ids vk)
           deco-of (if use-icon-deco-key? #(get-in % [:data :style :icon-deco]) #(get-in % [:data :style :deco]))
           deco (if show-deco? (single-value (map deco-of objects)) :fill)]
-      [:f> add-icon-button* {:selected-icon-names (if (seq block-ids) (block-icon-names objects block-ids) (remove nil? (map icon-name-of objects)))
+      [:f> add-icon-button* {:selected-icon-names (or icon-names (if (seq block-ids) (block-icon-names objects block-ids) (remove nil? (map icon-name-of objects))))
                              :default-search default-search :default-search-ignore default-search-ignore
                              :default-icons default-icons :footer footer
                              :deco deco :show-deco? show-deco?
-                             :on-select #(pick-icon! ids % opts)}
+                             :on-select (or on-pick #(pick-icon! ids % opts))}
        open?])))
 
 (defn rotate-button
