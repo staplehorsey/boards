@@ -621,8 +621,8 @@
 
 (defn- shape-picker
   "The grid of shapes. Original: TKg."
-  [{:keys [selected-shape-type angle on-click bottom-placement?]}]
-  (let [shapes picker-shapes
+  [{:keys [selected-shape-type angle on-click bottom-placement? shapes]}]
+  (let [shapes (or shapes picker-shapes)
         cols (min 4 (count shapes))]
     [c/popover {:visible? true :arrow-pos (if bottom-placement? :top :bottom)
                 :class (cx (if bottom-placement? "us-bc7feefa" "us-edfd5303") "us-63afd5f5 us-e8150d53")}
@@ -637,8 +637,9 @@
           [board.toolbar.views/shape-icon {:shape-type t :color "currentColor"}]]])]]))
 
 (defn change-shape-button
-  "The shape button and its picker. Original: wbn."
-  [ids vk]
+  "The shape button and its picker, offering `:shapes` (default: all that
+  aren't special). Original: wbn."
+  [ids vk & {:keys [shapes]}]
   (r/with-let [open? (r/atom false)]
     (let [pos (c/bar-pos)
           objects (<sub ::objects ids vk)
@@ -648,6 +649,7 @@
                 :tooltip (when-not @open? "Change shape")}]
        (when @open?
          [shape-picker {:selected-shape-type (common :shape-type)
+                        :shapes shapes
                         :angle (or (common :angle) 0)
                         :on-click (fn [t e]
                                     (set-object-values! ids [:data :shape-type] t)
