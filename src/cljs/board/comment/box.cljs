@@ -9,6 +9,7 @@
             [account.avatar.state]
             [common.comment.state.crud]
             [common.comment.state.read-cursor]
+            [common.comment.state.recipients :as recipients]
             [editor.core.state.focus]
             [board.editor.views :as editor-views]
             [editor.core.views.input :as input]
@@ -137,6 +138,19 @@
   (flow/dispatch :editor.core.state.focus/set-dom-focus nil false)
   (flow/dispatch :common.comment.state.crud/save-comment vk text))
 
+(defn- notified-footer
+  "Who the comment will tell, under the editor, once the server has said.
+  Original: XSh."
+  []
+  (when-let [recipients (let [{:keys [thread-id object-id]} (<sub ::state/open)]
+                          (<sub :common.comment.state.recipients/recipients (or thread-id object-id)))]
+    (let [me (<sub :account.state.user/user-id)
+          ids (recipients/notified recipients me nil)
+          names (keep #(not-empty (some-> (<sub :account.avatar.state/service-avatar %) :name)) ids)]
+      [:div {:class "us-5320e4c5" :data-wc "comment-notified"
+             :style {:font-size 12 :line-height "16px" :margin-top 8 :overflow "hidden" :text-overflow "ellipsis" :white-space "nowrap"}}
+       (recipients/notified-text names (count ids))])))
+
 (defn composer
   "A box for a comment: a text area with Comment and Cancel. Original: the
   comment editor (data-wc comment-editor). `quote` is text it starts with,
@@ -165,6 +179,7 @@
                                (.stopPropagation e)
                                (when (= "Escape" (.-key e)) (on-cancel)))}
           (when draft [editor-views/comment-editor-view {:file-id nil} draft])]]]
+       [notified-footer]
        [:div {:class "us-095ad1d2 us-c90fa100"}
         [:button {:class (str (if light? "us-cdfccf9e" "us-14519753") " us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558")
                   :type "button" :data-wc "comment-save-button" :disabled (str/blank? text)

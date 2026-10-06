@@ -25,12 +25,18 @@
   (str "boards.server.preferences." user-id))
 (defn- selected-key [workspace-id] (str "boards.server.selected." workspace-id))
 
+;; What a workspace's role lets the user do with its items: :readwrite, :comment
+;; (a commenter: read, and comment) or :read.
+(defn workspace-access [{:keys [editor commenter]}]
+  (cond editor :readwrite commenter :comment :else :read))
+
 (defn client-workspace
   "A server workspace ({workspace-id name plan plan-status role}) as the
   client keeps it under the user's :workspaces."
   [index {:keys [role] :as ws}]
   (assoc ws
-         :editor (not= "viewer" role)
+         :editor (not (contains? #{"viewer" "commenter"} role))
+         :commenter (= "commenter" role)
          :admin (contains? #{"admin" "owner"} role)
          :guest false
          :added (js/Date. index)
@@ -120,16 +126,16 @@
   "The workspace of a shared item, as a guest has it: no My boards, no
   Trash, and the right to edit only if the share gives it. Original: a
   workspace with :guest true."
-  [workspace-id editor? shared-item-id]
-  {:workspace-id workspace-id :name "Shared with you" :guest true :editor editor? :admin false
+  [workspace-id role shared-item-id]
+  {:workspace-id workspace-id :name "Shared with you" :guest true :editor (= "member" role) :commenter (= "commenter" role) :admin false
    :shared-item-id shared-item-id
-   :added (js/Date. 0) :plan-features library/plan-features :data {} :role (if editor? "member" "viewer")})
+   :added (js/Date. 0) :plan-features library/plan-features :data {} :role role})
 
 (defn- load-workspace
   "The boot data for member workspace `workspace-id` of `user`."
   [user workspace-id selected-id]
   (let [workspace (some #(when (= workspace-id (:workspace-id %)) %) (:workspaces user))
-        access (if (:editor workspace) :readwrite :read)]
+        access (workspace-access workspace)]
     (storage-set! workspace-key (str workspace-id))
     (-> (realtime/load-items workspace-id access)
         (.then (fn [items]
@@ -151,7 +157,7 @@
   "The boot data for a shared item the user is a guest of (not a member of its
   workspace): the shared item and what is in it, in a guest workspace."
   [user {:keys [role workspace-id items]} item-id]
-  (let [workspace (guest-workspace workspace-id (= "member" role) item-id)
+  (let [workspace (guest-workspace workspace-id role item-id)
         user (update user :workspaces conj workspace)]
     {:user user :workspace-id workspace-id :items items :guest? true
      :preferences (settings-of user) :selected-id item-id}))

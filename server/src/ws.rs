@@ -156,9 +156,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                 let reply = match serde_json::from_str::<ClientMsg>(&text) {
                     Ok(ClientMsg::Write { items: writes }) => {
                         let result = async {
-                            if role < Role::Member {
-                                return Err(crate::error::ApiError::Forbidden("viewers can't edit".into()));
-                            }
+                            items::check_writer(&st.db, role, user, &writes).await?;
                             if let Some(r) = root {
                                 for w in &writes {
                                     if !inside(&st, r, w.item_id, w.parent_id).await {
