@@ -12,6 +12,8 @@ use crate::error::{ApiError, ApiResult};
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Viewer,
+    /// Reads, and writes comments only (the original's comment-only access).
+    Commenter,
     Member,
     Admin,
     Owner,
@@ -21,6 +23,7 @@ impl Role {
     pub fn parse(s: &str) -> ApiResult<Role> {
         match s {
             "viewer" => Ok(Role::Viewer),
+            "commenter" => Ok(Role::Commenter),
             "member" => Ok(Role::Member),
             "admin" => Ok(Role::Admin),
             "owner" => Ok(Role::Owner),
@@ -30,6 +33,7 @@ impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
             Role::Viewer => "viewer",
+            Role::Commenter => "commenter",
             Role::Member => "member",
             Role::Admin => "admin",
             Role::Owner => "owner",
