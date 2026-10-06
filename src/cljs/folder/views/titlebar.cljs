@@ -23,8 +23,8 @@
     (when (and (= :readwrite (:access item))
                (not (<sub :items.trash.state/item-or-parent-removed? (:item-id item))))
       [titlebar/more {:item item}])
-    ;; TODO(port): the favorites star (xgi) is shown only with a hosted account (Ev), so never locally.
-    ]])
+    ;; The favorites star (xgi) shows for signed-in users of a server (Ev), never locally.
+    [titlebar/favorite-star {:item item}]]])
 
 (defn- right-side
   "Original: wyi. Templates (ugi), backlinks (Fhj), plan limits (Jgi), the

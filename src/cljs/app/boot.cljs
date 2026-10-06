@@ -3,6 +3,8 @@
   the linked, last selected, or first board (creating one if there is none).
   Mirrors the local host adapter of the reference build (src/bridge.js)."
   (:require [app.pane.layout.state :as layout]
+            [board.comment.state]
+            [notifications.state]
             [app.root.state :as root]
             [board.file]
             [board.state.sync :as board-sync]
@@ -12,6 +14,7 @@
             [items.model :as model]
             [items.model.tree :as tree]
             [items.state :as items]
+            [items.state.errors :as items.errors]
             [items.state.tree :as items.tree]
             [items.state.user-items :as user-items]
             [local.library :as library]
@@ -33,15 +36,39 @@
         (-> (items/upsert-item-and-sync db container)
             (items/init-items-parent container))))))
 
+(declare open-item)
+
+(defn- thread-root
+  "The first comment of the thread `comment` is in."
+  [db comment]
+  (let [parent (items/get-item db (get-in comment [:data :attached-to-id]))]
+    (if (= :comment (:item-type parent)) parent comment)))
+
+(defn- open-comment
+  "A comment link (/<board>-comment-<id>) or a notification names a comment:
+  its board opens with its thread focused (a task's comments are on the
+  task's page). Original: the route of a comment (common.comment.state/url)
+  with focus-selected-item."
+  [db comment]
+  (let [root (thread-root db comment)
+        object (items/get-item db (get-in root [:data :attached-to-id]))]
+    (if (= :task (:item-type object))
+      (open-item db (:item-id object))
+      (-> (open-item db (:parent-id comment))
+          (flow/dispatch-next :board.comment.state/focus-thread (:item-id root))))))
+
 (defn open-item
-  "Shows item `item-id` in the pane layout and reveals the navbar."
+  "Shows item `item-id` in the pane layout and reveals the navbar. A comment
+  opens its board on the thread."
   [db item-id]
   (let [item (items/get-item db item-id)]
     (when-not item (throw (js/Error. "Board does not exist")))
-    (-> (root/set-root-view-id db ::layout/pane-layout)
-        (cond-> (board? item) (ensure-task-container item))
-        (layout/open-item-in-pane item-id {})
-        (navbar/show-navbar))))
+    (if (= :comment (:item-type item))
+      (open-comment db item)
+      (-> (root/set-root-view-id db (if (flow/sub db :notifications.state/active?) :inbox ::layout/pane-layout))
+          (cond-> (board? item) (ensure-task-container item))
+          (layout/open-item-in-pane item-id {})
+          (navbar/show-navbar)))))
 
 (flow/reg-event ::open-item open-item)
 
@@ -161,7 +188,7 @@
   "Boots from a server workspace: `user` as the client keeps it (with its
   :workspaces), the active `workspace-id`, its `items` from items.sync and
   the user's saved `preferences` (nil the first time)."
-  [db {:keys [user workspace-id items preferences selected-id]}]
+  [db {:keys [user workspace-id items preferences selected-id item-error]}]
   (let [section-id (:private-section-id (some #(when (= workspace-id (:workspace-id %)) %) (:workspaces user)))
         db (-> db
                (assoc :logged-in? true
@@ -172,6 +199,13 @@
                (load-server-items items)
                (with-section-policy workspace-id (:user-id user))
                (rebuild-order-indexes))]
-    (open-initial db selected-id)))
+    (if item-error
+      ;; An item the user was sent to can't be opened (no access, or it needs a link's
+      ;; password): its pane shows why. Original: the item loading error pages (jBi).
+      (-> (items.errors/set-item-error db (:item-id item-error) (:error item-error) (:details item-error))
+          (root/set-root-view-id ::layout/pane-layout)
+          (layout/open-item-in-pane (:item-id item-error) {})
+          (navbar/show-navbar))
+      (open-initial db selected-id))))
 
 (flow/reg-event ::boot-server boot-server)

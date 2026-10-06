@@ -48,6 +48,13 @@
 (defonce ^:private flush-timer (atom nil))
 
 (defn connection-id [] (:connection @state))
+
+(defn saving?
+  "Whether changes are waiting to be written or not yet acknowledged.
+  Original: Yac (the sync indicator n3h shows it)."
+  []
+  (let [{:keys [pending inflight]} @state]
+    (boolean (or (seq pending) (seq inflight)))))
 (defn connected? [] (some-> ^js (:socket @state) .-readyState (= 1)))
 
 ;; ---------------------------------------------------------------------------
@@ -91,6 +98,7 @@
     (assoc known-item :deleted true)))
 
 (declare flush!)
+(declare resend-presence!)
 
 (defn- schedule-flush! []
   (when-not @flush-timer
@@ -262,8 +270,8 @@
                      (.catch (fn [_] #js {}))
                      (.then (fn [^js body]
                               (when (= "totp-setup-required" (.-error body)) (api/go-to-2fa-setup!))
-                              (throw (js/Error. (str "items.sync: " (.-status res)))))))
-                 :else (throw (js/Error. (str "items.sync: " (.-status res)))))))))
+                              (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))
+                 :else (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))))
 
 (defn load-items
   "All items of `workspace-id` (items.sync from 0), as client items;
@@ -312,7 +320,10 @@
 (defn- on-message [^js e]
   (let [^js msg (js/JSON.parse (.-data e))]
     (case (.-type msg)
-      "hello" (swap! state assoc :connection (aget msg "connection"))
+      "hello" (do (swap! state assoc :connection (aget msg "connection"))
+                  ;; The presence this client has (the board it is on), for the others to see: a
+                  ;; board opened before the socket was, or before it reconnected, said nothing yet.
+                  (resend-presence!))
       "items" (do (note-stag! (aget msg "stag"))
                   (when-not (= (aget msg "origin") (:connection @state))
                     (flow/dispatch ::apply-remote-items (aget msg "items"))))
@@ -403,6 +414,12 @@
     (swap! presence assoc :timer nil)
     (when (and latest (not= latest sent) (send! (assoc latest :type "presence")))
       (swap! presence assoc :sent latest))))
+
+(defn- resend-presence!
+  "Sends the latest presence again over the new connection."
+  []
+  (swap! presence assoc :sent nil)
+  (when (:latest @presence) (send-presence-now!)))
 
 (defn send-presence!
   "Shares this client's state on `board-id`: {:pos :selection :name}.

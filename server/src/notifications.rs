@@ -34,7 +34,8 @@ pub fn handles(action: &str) -> bool {
     matches!(
         action,
         "notifications.list" | "notifications.get" | "notifications.set-read" | "notifications.delete"
-            | "notifications.undelete" | "items.comments.recipients" | "items.list-mention-suggestions"
+            | "notifications.undelete" | "notifications.follow-board" | "notifications.get-followed-boards"
+            | "items.comments.recipients" | "items.list-mention-suggestions"
     )
 }
 
@@ -285,6 +286,16 @@ async fn comment_drafts(
             }
         }
     }
+    // The people who follow the board get every new comment (a reply or a task's
+    // comment that already told them keeps its one notification).
+    if let Some(b) = board {
+        let followers: Vec<Uuid> = sqlx::query_scalar("SELECT user_id FROM board_follows WHERE board_id = $1").bind(b).fetch_all(db).await?;
+        for u in followers {
+            if !mentioned.contains(&u) && !out.iter().any(|d| d.user == u && d.comment == Some(item.item_id)) {
+                out.push(draft(u, "comment"));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -433,6 +444,34 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .await?;
             let (total, unread) = counts(db, w, me).await?;
             json!({ "total-count": total, "unread-count": unread })
+        }
+        "notifications.follow-board" => {
+            // `flag` false stops following (the comments panel's switch).
+            let board: Uuid = get(p, "board-id")?;
+            let item = items::get(db, board).await?;
+            if item.item_type != "file" {
+                return Err(ApiError::BadRequest("a board".into()));
+            }
+            ws::require(db, item.workspace_id, user, Role::Viewer).await?;
+            let follow = opt::<bool>(p, "flag")?.unwrap_or(true);
+            if follow {
+                sqlx::query("INSERT INTO board_follows (board_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(board).bind(me).execute(db).await?;
+            } else {
+                sqlx::query("DELETE FROM board_follows WHERE board_id = $1 AND user_id = $2").bind(board).bind(me).execute(db).await?;
+            }
+            json!({ "board-id": board, "following?": follow })
+        }
+        "notifications.get-followed-boards" => {
+            let w: Uuid = get(p, "workspace-id")?;
+            ws::require(db, w, user, Role::Viewer).await?;
+            let ids: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT f.board_id FROM board_follows f JOIN items i ON i.item_id = f.board_id WHERE f.user_id = $1 AND i.workspace_id = $2 AND i.deleted IS NULL",
+            )
+            .bind(me)
+            .bind(w)
+            .fetch_all(db)
+            .await?;
+            json!({ "board-ids": ids })
         }
         "items.comments.recipients" => {
             // Who a comment on `item-id` (an object, a task, or a comment of

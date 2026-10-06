@@ -55,6 +55,8 @@
 ;; ---------------------------------------------------------------------------
 ;; Members and invitations
 
+(declare load-role-requests!)
+
 (defn load-members! []
   (let [w (workspace-id @flow/app-db)]
     (flow/dispatch :workspace.state.members/load-members w)
@@ -62,7 +64,23 @@
     (when (flow/sub @flow/app-db :workspace.state.get/admin?)
       (-> (api/call! "workspace.get-pending-invitations" {:workspace-id w})
           (.then #(put! :invitations %))
-          ignore))))
+          ignore)
+      (load-role-requests!))))
+
+(defn load-role-requests!
+  "Reads the viewers' requests for editor access (admins)."
+  []
+  (when (flow/sub @flow/app-db :workspace.state.get/admin?)
+    (-> (api/call! "workspace.list-role-requests" {:workspace-id (workspace-id @flow/app-db)})
+        (.then #(put! :role-requests %))
+        ignore)))
+
+(defn resolve-role-request!
+  "Approves (makes the viewer an editor) or denies the request of `user-id`."
+  [user-id approve?]
+  (-> (call "workspace.resolve-role-request" {:workspace-id (workspace-id @flow/app-db) :user-id user-id :approve approve?})
+      (.then (fn [_] (load-role-requests!) (load-members!)))
+      ignore))
 
 (defn invite! [email role]
   (when-not (str/blank? email)

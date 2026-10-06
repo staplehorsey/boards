@@ -29,7 +29,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
             "inputSchema": { "type": "object", "properties": properties, "required": required } })
 }
 
-fn tools() -> Vec<Value> {
+pub(crate) fn tools() -> Vec<Value> {
     let id = json!({"type": "string", "description": "a UUID"});
     let mut all = vec![
         tool("list_workspaces", "The workspaces you belong to, with your role and plan.", json!({}), &[]),
@@ -105,7 +105,7 @@ pub(crate) async fn item_for(st: &AppState, user: &CurrentUser, id: Uuid, min: R
     Ok(item)
 }
 
-async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> ApiResult<Value> {
+pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> ApiResult<Value> {
     if let Some(v) = crate::agent_more::call(st, user, name, a).await? {
         return Ok(v);
     }

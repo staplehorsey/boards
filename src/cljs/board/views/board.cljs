@@ -6,8 +6,9 @@
             [board.plan.stack.panel-state :as stack-panel]
             [app.keyboard.state :as keyboard]
             [app.pane.views :as pane-views]
+            [board.comment.sidebar :as comment-sidebar]
+            [board.comment.state :as comments]
             [board.canvas.state]
-            [board.comment.state]
             [debug.sidebar.state]
             [board.editor.state]
             [board.history.state :as history]
@@ -31,9 +32,9 @@
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
-;; TODO(server): focuses the comment a link names (/<board>-comment-<id>); the local
-;; library does not keep boards across a reload, so a comment link has nothing to open.
-(flow/reg-event ::focus-selected-item (fn [db _vk] db))
+;; Focuses the comment that is selected when the board opens (a comment link,
+;; /<board>-comment-<id>, a notification, names it). Original: D6h.
+(flow/reg-event ::focus-selected-item (fn [db vk] (comments/focus-selected db vk)))
 
 (defn- zoom-to-initial-object
   "Zooms to the object a link pointed at once the canvas is ready. Original: V7h."
@@ -72,15 +73,16 @@
     [react/provider {:context viewport-views/viewport-key-context :value vk}
      [:div {:class (cx (css :display :flex :height "100%" :width "100%") (css :flex-direction :column))}
       [content/surface (cond-> {:on-scroll #(on-scroll vk %)}
-                         ;; The stack panel takes room from the viewport.
-                         (<sub ::stack-panel/panel) (assoc :style {:padding-right 360}))
+                         ;; The stack panel and the comments panel take room from the viewport.
+                         (or (<sub ::stack-panel/panel) (<sub ::comments/panel-open? file-id)) (assoc :style {:padding-right 360}))
        [viewport-views/viewport vk]
        [scrollbar-views/scrollbars vk]
        ;; W1h is the scrollbars above. k6h watches the task containers the board's cards refer to
        ;; (task.state.index/referenced-task-container-ids), asking the server for items it has not
        ;; sent yet; the app holds every item of the workspace (locally, the whole library), so there
-       ;; is nothing to fetch.
-       [stack-views/panel vk]]
+       ;; is nothing to fetch. It also holds the comments panel.
+       [stack-views/panel vk]
+       [comment-sidebar/panel vk]]
       ;; q7h is the sandbox's "Start exploring your ideas" template promotion: it shows only in the
       ;; hosted service's anonymous sandbox (Uyg), which this app doesn't have.
       ]]))
@@ -138,13 +140,30 @@
                                            [:board.present.primary.state/open-sidebar])}]]))
 
 (defn- comment-commands
-  "Original: G7h's Show/Hide comments on board.
-  TODO(port): the comments panel, resolved comments and notifications."
+  "The comments panel, the comments on the board, the resolved comments and
+  the notifications for all comments. Original: G7h (the last two only with
+  comment access)."
   [vk]
-  (let [hidden? (<sub :board.comment.state/badges-hidden? (:file-id vk))]
-    [registry/command {:id :board-comments-on-board :title (if hidden? "Show comments on board" "Hide comments on board")
-                       :category :view :icon :comment-outline-20 :shortcut "shift-alt-c"
-                       :on-invoke-event [:board.comment.state/toggle-badges (:file-id vk) :show-snackbar? true]}]))
+  (let [file-id (:file-id vk)
+        panel? (<sub :board.comment.state/panel-open? file-id)
+        hidden? (<sub :board.comment.state/badges-hidden? file-id)
+        can-comment? (<sub :items.state.access/can-comment? file-id)
+        resolved? (<sub :board.comment.state/show-resolved? file-id)
+        following? (<sub :board.comment.state/following? file-id)]
+    [:<>
+     [registry/command {:id :file-comments :title (if panel? "Hide comments panel" "Show comments panel")
+                        :category :view :icon :comment-outline-20
+                        :on-invoke-event [:board.comment.state/toggle-panel file-id]}]
+     [registry/command {:id :board-comments-on-board :title (if hidden? "Show comments on board" "Hide comments on board")
+                        :category :view :icon :comment-outline-20 :shortcut "shift-alt-c"
+                        :on-invoke-event [:board.comment.state/toggle-badges file-id :show-snackbar? true]}]
+     [registry/command {:id :file-comments-resolved :title (if resolved? "Hide resolved comments" "Show resolved comments")
+                        :category :view :icon :comment-resolve-20 :hidden? (not can-comment?)
+                        :on-invoke-event [:board.comment.state/set-show-resolved file-id (not resolved?)]}]
+     [registry/command {:id :file-comments-notifications
+                        :title (if following? "Disable comment notifications" "Enable comment notifications")
+                        :category :view :hidden? (not can-comment?)
+                        :on-invoke-event [:board.comment.state/set-following file-id (not following?)]}]]))
 
 (defn- debug-commands
   "Show or hide the canvas stats, a staff command (the debug feature). Original: N7h.

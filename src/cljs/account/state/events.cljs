@@ -12,8 +12,11 @@
   members. The local app has no server and nothing to hear."
   (:require [account.state.user :as user]
             [app.api :as api]
+            [common.reactions.state]
             [app.server :as server]
             [items.realtime.state :as realtime]
+            [notifications.state]
+            [items.state.pinlist]
             [uni.flow :as flow]
             [workspace.settings.state :as settings]
             [workspace.state.members :as members]))
@@ -69,9 +72,21 @@
   "An account event (`event` a string) from the server. Original: the
   handler watch-account-events installs."
   [db event workspace-id]
-  (fetch-user!)
+  ;; New notifications only ask for the inbox.
+  (if (= "notifications" event)
+    (when (= workspace-id (:active-workspace-id db)) (flow/dispatch :notifications.state/fetch))
+    (fetch-user!))
   (when (and (= "members" event) (= workspace-id (:active-workspace-id db)))
     (flow/dispatch ::members-changed workspace-id))
+  ;; A viewer asked for editor access: the admins' open Members tab shows it.
+  (when (and (= "role-requests" event) (= workspace-id (:active-workspace-id db)) (flow/sub db ::settings/open?))
+    (settings/load-role-requests!))
+  ;; The user's favorites changed in another browser.
+  (when (and (= "favorites" event) (= workspace-id (:active-workspace-id db)))
+    (flow/dispatch :items.state.pinlist/load-favorites))
+  ;; The workspace's custom emojis changed.
+  (when (and (= "emojis" event) (= workspace-id (:active-workspace-id db)))
+    (flow/dispatch :common.reactions.state/fetch-custom-emojis true))
   db)
 
 (flow/reg-event ::account-event handle-event)

@@ -129,6 +129,25 @@ await run('notifications', async browser => {
     assert.equal(told[0]['item-id'], task);
   });
 
+  await step('following a board tells the follower of each new comment', async () => {
+    await api(dave.page, 'notifications.follow-board', {'board-id': boardId});
+    assert.deepEqual((await api(dave.page, 'notifications.get-followed-boards', {'workspace-id': workspaceId}))['board-ids'], [boardId]);
+    const before = (await list(dave)).notifications.length;
+    const id = crypto.randomUUID();
+    await write(alice.page, workspaceId, [text(id, boardId, aliceId, objectId, [[':p', 'Anyone seen this?']])]);
+    const n = (await waitFor(async () => {
+      const l = (await list(dave)).notifications;
+      return l.length === before + 1 ? l : null;
+    }, {message: 'follower told'}))[0];
+    assert.equal(n['notification-reason'], 'comment');
+    assert.equal(n['comment-id'], id);
+    await api(dave.page, 'notifications.follow-board', {'board-id': boardId, flag: false});
+    assert.deepEqual((await api(dave.page, 'notifications.get-followed-boards', {'workspace-id': workspaceId}))['board-ids'], []);
+    await write(alice.page, workspaceId, [text(crypto.randomUUID(), boardId, aliceId, objectId, [[':p', 'Never mind']])]);
+    await new Promise(r => setTimeout(r, 400));
+    assert.equal((await list(dave)).notifications.length, before + 1, 'no more after unfollowing');
+  });
+
   await step('the inbox marks read, unread and everything, deletes and brings back', async () => {
     const all = await list(bob);
     const [first, second] = all.notifications;

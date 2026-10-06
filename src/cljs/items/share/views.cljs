@@ -72,16 +72,24 @@
            "Share"]]]))))
 
 (defn- link-form [item-id]
-  (r/with-let [role (r/atom "viewer")]
+  (r/with-let [role (r/atom "viewer") password (r/atom "")]
     (let [url (<sub ::state/new-link)]
       [section "Link"
        [:div {:style {:opacity 0.7 :font-size "13px"}}
         "Anyone with the link can open this once they log in."]
        [row
         [role-select @role #(reset! role %) "Link access"]
+        [:input {:type :password :placeholder "Password (optional)" :aria-label "Link password" :value @password
+                 :data-wc :share-link-password :auto-complete "new-password"
+                 :style {:flex 1 :padding "8px" :font "inherit" :min-width 0}
+                 :on-change #(reset! password (.. % -target -value))}]
         [button/styled-button {:variant :secondary :size :s :data-wc :share-create-link
-                               :on-click #(flow/dispatch ::state/create-link item-id @role)}
+                               :disabled? (and (seq @password) (< (count @password) 8))
+                               :on-click #(do (flow/dispatch ::state/create-link item-id @role @password)
+                                              (reset! password ""))}
          "Create link"]]
+       (when (and (seq @password) (< (count @password) 8))
+         [:div {:style {:opacity 0.7 :font-size "13px"}} "A password has at least 8 characters."])
        (when url
          [row
           [:input {:type :text :read-only true :value url :aria-label "Share link" :data-wc :share-link
@@ -97,6 +105,32 @@
     "link" "Anyone with a link"
     kind))
 
+(defn- link-password-buttons
+  "Set a new password on a link share, or take its password off."
+  [item-id {:keys [share-id password?]}]
+  (r/with-let [editing? (r/atom false) password (r/atom "")]
+    (let [save! #(when (>= (count @password) 8)
+                   (flow/dispatch ::state/set-share-password item-id share-id @password)
+                   (reset! password "")
+                   (reset! editing? false))]
+      (if @editing?
+        [:<>
+         [:input {:type :password :placeholder "New password" :aria-label "New link password" :value @password
+                  :data-wc :share-new-password :auto-focus true :auto-complete "new-password"
+                  :style {:width "130px" :padding "4px" :font "inherit"}
+                  :on-change #(reset! password (.. % -target -value))
+                  :on-key-down #(case (.-key %) "Enter" (save!) "Escape" (do (.stopPropagation %) (reset! editing? false)) nil)}]
+         [button/styled-button {:variant :secondary :size :s :data-wc :share-save-password
+                                :disabled? (< (count @password) 8) :on-click save!}
+          "Save"]]
+        [:<>
+         [button/styled-button {:variant :flat :size :s :data-wc :share-set-password :on-click #(reset! editing? true)}
+          (if password? "Change password" "Add password")]
+         (when password?
+           [button/styled-button {:variant :flat :size :s :data-wc :share-remove-password
+                                  :on-click #(flow/dispatch ::state/set-share-password item-id share-id nil)}
+            "Remove password"])]))))
+
 (defn- shares-list [item-id]
   (let [shares (<sub ::state/shares item-id)]
     (when (seq shares)
@@ -107,11 +141,35 @@
                [:li {:data-wc :share-row
                      :style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
                              :border-bottom "1px solid rgba(128,128,128,.25)"}}
-                [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}} (share-label s)]
+                [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}} (share-label s)
+                 (when (:password? s) [:span {:data-wc :share-has-password :style {:opacity 0.7}} " (password protected)"])]
                 [:span {:style {:opacity 0.7}} (if (= "editor" role) "Can edit" "Can view")]
+                (when (= "link" (:kind s))
+                  [link-password-buttons item-id s])
                 [button/styled-button {:variant :flat :size :s :data-wc :share-remove
                                        :on-click #(flow/dispatch ::state/unshare item-id share-id)}
                  "Remove"]]))])))
+
+(defn- access-requests [item-id]
+  (let [requests (<sub ::state/access-requests item-id)]
+    (when (seq requests)
+      [section "Requests for access"
+       (into [:ul {:style {:list-style :none :margin 0 :padding 0} :data-wc :access-requests}]
+             (for [{:keys [request-id name email message]} requests]
+               ^{:key request-id}
+               [:li {:style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
+                             :border-bottom "1px solid rgba(128,128,128,.25)"}}
+                [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}}
+                 (or (not-empty name) email) (when (seq message) [:span {:style {:opacity 0.7}} (str ": " message)])]
+                [button/styled-button {:variant :secondary :size :s :aria {:label (str "Allow " email " to view")}
+                                       :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id true "viewer")}
+                 "Can view"]
+                [button/styled-button {:variant :secondary :size :s :aria {:label (str "Allow " email " to edit")}
+                                       :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id true "editor")}
+                 "Can edit"]
+                [button/styled-button {:variant :flat :size :s :aria {:label (str "Deny " email)}
+                                       :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id false nil)}
+                 "Deny"]]))])))
 
 (defn- share-dialog [{:keys [item-id]}]
   (let [item (<sub :items.state/item item-id)
@@ -131,6 +189,7 @@
       [team-form item-id]
       [link-form item-id]
       (when error [:div {:role :alert :data-wc :share-error :style {:color "crimson"}} error])
+      [access-requests item-id]
       [shares-list item-id]]]))
 
 (defmethod root-views/modal-view* state/modal-id [_ args] [share-dialog args])

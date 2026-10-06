@@ -11,6 +11,8 @@
 
 (def modal-id ::share-dialog)
 
+(declare load-access-requests)
+
 ;; ---------------------------------------------------------------------------
 ;; The shares of an item
 
@@ -37,7 +39,8 @@
   [db item-id & _]
   (-> (dissoc db ::error ::new-link)
       (root/set-modal-view modal-id {:item-id item-id})
-      (load-shares item-id)))
+      (load-shares item-id)
+      (load-access-requests item-id)))
 
 (flow/reg-event ::show-share-menu show-share-menu)
 
@@ -63,9 +66,18 @@
                   (share! db item-id "items.share" {:item-id item-id :team-id team-id :role role})))
 
 (flow/reg-event ::create-link
-                (fn [db item-id role]
-                  (share! db item-id "items.share" {:item-id item-id :role role}
+                ;; A link may have a password (items.share's `password`): people enter it once.
+                (fn [db item-id role & [password]]
+                  (share! db item-id "items.share" (cond-> {:item-id item-id :role role}
+                                                    (seq password) (assoc :password password))
                           :on-success #(flow/dispatch ::link-made (:url %)))))
+
+;; Puts a password on a link share, or (without one) takes it off. Original: the share
+;; menu's password field (the :share-with-password plan feature).
+(flow/reg-event ::set-share-password
+                (fn [db item-id share-id password]
+                  (share! db item-id "items.set-share-password"
+                          (cond-> {:share-id share-id} (seq password) (assoc :password password)))))
 
 (flow/reg-event ::link-made (fn [db url] (assoc db ::new-link url)))
 
@@ -89,3 +101,24 @@
 
 (flow/reg-event ::load-shared-with-me load-shared-with-me)
 (flow/reg-event ::shared-loaded (fn [db items] (assoc db ::shared-with-me (vec items))))
+
+;; ---------------------------------------------------------------------------
+;; Requests for access to the item (items.request-access), answered by its editors
+
+(flow/reg-sub ::access-requests (fn [db item-id] (get-in db [::access-requests item-id])))
+
+(defn load-access-requests [db item-id]
+  (-> (api/service! "items.list-access-requests" {:item-id item-id})
+      (.then #(flow/dispatch ::access-requests-loaded item-id %))
+      (.catch (fn [_] nil)))
+  db)
+
+(flow/reg-event ::load-access-requests load-access-requests)
+(flow/reg-event ::access-requests-loaded (fn [db item-id requests] (assoc-in db [::access-requests item-id] (vec requests))))
+
+(flow/reg-event ::resolve-access-request
+                ;; Approving shares the item with the person, as a viewer or an editor.
+                (fn [db item-id request-id approve? role]
+                  (share! db item-id "items.resolve-access-request"
+                          (cond-> {:request-id request-id :approve approve?} (and approve? role) (assoc :role role))
+                          :on-success #(flow/dispatch ::load-access-requests item-id))))
