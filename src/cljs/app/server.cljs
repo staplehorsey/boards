@@ -156,36 +156,66 @@
     {:user user :workspace-id workspace-id :items items :guest? true
      :preferences (settings-of user) :selected-id item-id}))
 
+(defn- url-share-token
+  "?share=<token> is where a link share with a password sends people (the server
+  redirects /share/<token> there until it is unlocked); it is taken off the URL."
+  []
+  (let [params (js/URLSearchParams. js/location.search)
+        token (.get params "share")]
+    (when token
+      (.delete params "share")
+      (let [q (str params)]
+        (js/history.replaceState nil "" (str js/location.pathname (when (seq q) (str "?" q)) js/location.hash))))
+    (not-empty token)))
+
 (defn load!
   "Resolves with what app.boot/boot-server needs, or rejects (a 401 has
   already gone to the login page). With ?item= the shared item opens: in its
-  workspace for a member, else as a guest of it (items.sync-shared)."
+  workspace for a member, else as a guest of it (items.sync-shared). An item
+  the user can't open (no access, or a link's password to enter) opens the
+  user's own workspace with that item's pane showing why (:item-error)."
   []
   (-> (api/call! "account.get-user" {})
       (.then ensure-workspace)
       (.then (fn [user]
                (let [user (client-user user)
                      asked (url-item-id)
+                     share-token (url-share-token)
                      ;; A reload while a guest: the URL no longer has ?item=.
-                     remembered (when (nil? asked) (some-> (storage-get guest-key) uuid))
+                     remembered (when (and (nil? asked) (nil? share-token)) (some-> (storage-get guest-key) uuid))
                      item-id (or asked remembered)
-                     open-own (fn []
+                     open-own (fn [selected error]
                                 (forget-guest!)
-                                (load-workspace user (pick-workspace (:workspaces user)) asked))]
-                 (if-not item-id
-                   (open-own)
-                   (-> (realtime/load-shared-items item-id)
-                       (.then (fn [{:keys [workspace-id] :as shared}]
-                                (cond
-                                  (some #(= workspace-id (:workspace-id %)) (:workspaces user))
-                                  (if remembered (open-own) (do (forget-guest!) (load-workspace user workspace-id item-id)))
+                                (-> (load-workspace user (pick-workspace (:workspaces user)) selected)
+                                    (.then #(cond-> % error (assoc :item-error error)))))
+                     open-shared (fn [item-id]
+                                   (-> (realtime/load-shared-items item-id)
+                                       (.then (fn [{:keys [workspace-id] :as shared}]
+                                                (cond
+                                                  (some #(= workspace-id (:workspace-id %)) (:workspaces user))
+                                                  (if remembered (open-own nil nil) (do (forget-guest!) (load-workspace user workspace-id item-id)))
 
-                                  :else
-                                  (do (storage-set! guest-key (str item-id))
-                                      (load-guest user shared item-id)))))
-                       (.catch (fn [e]
-                                 (js/console.warn "Opening the shared item failed" e)
-                                 (open-own))))))))))
+                                                  :else
+                                                  (do (storage-set! guest-key (str item-id))
+                                                      (load-guest user shared item-id)))))
+                                       (.catch (fn [e]
+                                                 (js/console.warn "Opening the shared item failed" e)
+                                                 (case (.-status e)
+                                                   403 (open-own nil {:item-id item-id :error :forbidden})
+                                                   404 (open-own nil {:item-id item-id :error :not-found})
+                                                   (open-own asked nil))))))]
+                 (cond
+                   ;; A link share: its item opens, once its password (if it has one) is known.
+                   share-token
+                   (.then (api/call! "items.open-share-link" {:token share-token})
+                          (fn [{:keys [item-id]}] (open-shared item-id))
+                          (fn [e]
+                            (open-own nil {:item-id (random-uuid)
+                                           :error (if (= 423 (:status e)) :password-required :not-found)
+                                           :details {:share-token share-token}})))
+
+                   item-id (open-shared item-id)
+                   :else (open-own asked nil)))))))
 
 (defn watch-client-state!
   "Keeps the selected board in this browser."

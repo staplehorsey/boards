@@ -267,8 +267,8 @@
                      (.catch (fn [_] #js {}))
                      (.then (fn [^js body]
                               (when (= "totp-setup-required" (.-error body)) (api/go-to-2fa-setup!))
-                              (throw (js/Error. (str "items.sync: " (.-status res)))))))
-                 :else (throw (js/Error. (str "items.sync: " (.-status res)))))))))
+                              (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))
+                 :else (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))))
 
 (defn load-items
   "All items of `workspace-id` (items.sync from 0), as client items;

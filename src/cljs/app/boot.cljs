@@ -12,6 +12,7 @@
             [items.model :as model]
             [items.model.tree :as tree]
             [items.state :as items]
+            [items.state.errors :as items.errors]
             [items.state.tree :as items.tree]
             [items.state.user-items :as user-items]
             [local.library :as library]
@@ -161,7 +162,7 @@
   "Boots from a server workspace: `user` as the client keeps it (with its
   :workspaces), the active `workspace-id`, its `items` from items.sync and
   the user's saved `preferences` (nil the first time)."
-  [db {:keys [user workspace-id items preferences selected-id]}]
+  [db {:keys [user workspace-id items preferences selected-id item-error]}]
   (let [section-id (:private-section-id (some #(when (= workspace-id (:workspace-id %)) %) (:workspaces user)))
         db (-> db
                (assoc :logged-in? true
@@ -172,6 +173,13 @@
                (load-server-items items)
                (with-section-policy workspace-id (:user-id user))
                (rebuild-order-indexes))]
-    (open-initial db selected-id)))
+    (if item-error
+      ;; An item the user was sent to can't be opened (no access, or it needs a link's
+      ;; password): its pane shows why. Original: the item loading error pages (jBi).
+      (-> (items.errors/set-item-error db (:item-id item-error) (:error item-error) (:details item-error))
+          (root/set-root-view-id ::layout/pane-layout)
+          (layout/open-item-in-pane (:item-id item-error) {})
+          (navbar/show-navbar))
+      (open-initial db selected-id))))
 
 (flow/reg-event ::boot-server boot-server)
