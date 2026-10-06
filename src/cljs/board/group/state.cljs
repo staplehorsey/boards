@@ -4,10 +4,9 @@
   else in its nearest group. Original: board.group.state (calc-parent-id fHc,
   qEc, eligible-parent? nEc) and board.object.state.upd/sync-parent (hHc).
   Parents that aren't rects take what lies in their outline (ADc).
-  Clip rects (pEc) are honoured.
-  TODO(port): occluding objects (kEc: only :w-overlay, a wireframe type that
-  hides what lies under it from auto-grouping) and the per-type rules for
-  links, mind maps, notes and tasks."
+  Clip rects (pEc) are honoured. An occluding object (kEc: only :w-overlay)
+  hides what lies under it from auto-grouping, frames aside (lEc).
+  TODO(port): the per-type rules for links, mind maps, notes and tasks."
   (:require [board.frame.model :as frame]
             [uni.flow :as flow]
             [board.object.outline :as outline]
@@ -21,6 +20,15 @@
 (defmethod auto-group? :default [_] false)
 (doseq [t [:frame :image :attachment :stack :simple-note :shape :w-shape]]
   (defmethod auto-group? t [_] true))
+
+(defmulti occludes-auto-grouping?
+  "Whether an object hides what lies under it from taking children (the frames
+  under it still do). Original: board.group.model/occludes-auto-grouping? (kEc)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod occludes-auto-grouping? :default [_] false)
+(defmethod occludes-auto-grouping? :w-overlay [_] true)
+
+(defn- candidate? [o] (or (auto-group? o) (occludes-auto-grouping? o)))
 
 (defmulti exempt-from-parent-clip?
   "Whether the object draws outside the frame clipping it. Original:
@@ -170,7 +178,7 @@
   [items]
   (reduce (fn [cells o]
             (let [{:keys [x y width height]} (get-in o [:data :rect])]
-              (if (and (number? x) (not (:deleted o)) (auto-group? o))
+              (if (and (number? x) (not (:deleted o)) (candidate? o))
                 (reduce (fn [cells cell] (update cells cell (fnil conj []) o))
                         cells
                         (for [i (range (js/Math.floor (/ x cell-size)) (inc (js/Math.floor (/ (+ x width) cell-size))))
@@ -196,17 +204,20 @@
         own (:item-id object)
         candidates (for [o (if-let [index (:index ctx)] (when r (keep #(get items (:item-id %)) (indexed-candidates index r))) (vals items))
                          :let [pr (get-in o [:data :rect])]
-                         :when (and (not= own (:item-id o)) (not (:deleted o)) (auto-group? o) pr r
+                         :when (and (not= own (:item-id o)) (not (:deleted o)) (candidate? o) pr r
                                     ;; Only objects it touches (the spatial index's query),
                                     ;; where they show.
                                     (overlapping? pr r)
                                     (if-let [c (object-clip-rect items o)] (overlapping? r c) true)
                                     ;; Not one of its own descendants.
                                     (not-any? #(= own (:item-id %)) (ancestors-of items o))
-                                    (= group-id (nearest-group-id items o))
-                                    (eligible-parent? o object ctx))]
-                     o)]
-    (or (:item-id (first (sort-by #(absolute-order items %) (comp - vindex/compare-keys) candidates)))
+                                    (= group-id (nearest-group-id items o)))]
+                     o)
+        ;; Topmost first; an occluder hides what is under it but frames (lEc).
+        ordered (sort-by #(absolute-order items %) (comp - vindex/compare-keys) candidates)
+        [above below] (split-with (complement occludes-auto-grouping?) ordered)
+        visible (concat above (filter frame? below))]
+    (or (:item-id (first (filter #(and (auto-group? %) (eligible-parent? % object ctx)) visible)))
         group-id)))
 
 (defn- common-parent-id

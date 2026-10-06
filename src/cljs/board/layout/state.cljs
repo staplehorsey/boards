@@ -3,9 +3,9 @@
   algorithm): the Layout buttons, the commands and shift-alt-v / shift-alt-h.
   Original: board.layout.state (b6e :layout-objects, c6e
   :layout-selected-objects; main.js:268403-268425, z0e at 266444).
-  TODO(port): the objects' labels are measured at the default text size, and
-  position hints (use-position-hints?) and snap-to-grid are not used (the
-  original passes neither from here)."
+  The original passes neither position hints nor snap-to-grid from here.
+  TODO(port): the objects' labels are measured at the default text size (the
+  original measures them in the shape font of the board's theme, j_e)."
   (:require [board.connector.model :as connector]
             [board.layout.model :as model]
             [board.object.model :as object-model]
