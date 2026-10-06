@@ -24,7 +24,9 @@
             [editor.selection.dom :as selection-dom]
             [editor.spelling.state]
             [editor.core.views.input :as input]
+            [app.api :as api]
             [editor.link.search :as search]
+            [editor.link.state :as link-state]
             [editor.core.state.indent]
             [common.clipboard.state]
             [editor.core.state.clipboard :as clipboard]
@@ -684,12 +686,30 @@
   insert-link plugin's menu (editor.link.plugin.insert-link). What is typed
   also searches the boards and their texts (editor.link.search) for one to
   link to; the results list shows it loading until something is found.
-  TODO(server): the server's index (search.state) and link enrichment."
+  With a server, a typed web address also lists the title of its page (the
+  link service's enrich, link.enrich), as the first result.
+  TODO(server): the server's index (search.state)."
   [_vk _object-id _box _close!]
   (let [query (r/atom "")
-        active (r/atom nil)]
+        active (r/atom nil)
+        page (r/atom nil)
+        timer (atom nil)
+        enrich-later! (fn [q]
+                        (some-> @timer js/clearTimeout)
+                        (reset! page nil)
+                        (when (and (api/server-mode?) (link-state/url-like? q))
+                          (reset! timer
+                                  (js/setTimeout
+                                   (fn []
+                                     (let [url (link-state/normalize-href q)]
+                                       (-> (api/service! "link.enrich" {:url url})
+                                           (.then (fn [{:keys [title]}]
+                                                    (when (and title (= q @query))
+                                                      (reset! page {:kind :page :label title :url url}))))
+                                           (.catch (fn [_] nil)))))
+                                   500))))]
     (fn [vk object-id {:keys [left top]} close!]
-     (let [results (search/search @flow/app-db @query)
+     (let [results (into (if @page [@page] []) (search/search @flow/app-db @query))
            link! (fn [url]
                    (flow/dispatch-sync :editor.link.plugin.insert-link.state/confirm vk object-id url)
                    (close! true))]
@@ -701,7 +721,8 @@
         [:input {:auto-complete "off" :max-length 512 :auto-capitalize "off" :placeholder "Enter a URL or search files\u2026"
                  :class "us-bfb801ec us-37610ffd us-0f159064 us-085988c6 us-e51e4172 us-22e4953a us-5693fab4 us-886c9cf8"
                  :spell-check false :data-fancy-input true :auto-correct "off" :type "search" :auto-focus true
-                 :on-change (fn [^js e] (reset! query (.. e -target -value)) (reset! active nil))
+                 :on-change (fn [^js e] (reset! query (.. e -target -value)) (reset! active nil)
+                              (enrich-later! (.. e -target -value)))
                  :on-key-down (fn [^js e]
                                 (.stopPropagation e)
                                 (case (.-key e)

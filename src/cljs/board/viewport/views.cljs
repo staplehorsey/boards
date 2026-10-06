@@ -51,7 +51,8 @@
 
 (defonce ^{:doc "The hidden image input, for tools that pick an image. Original: ORg."} image-input (atom nil))
 
-;; TODO(port): replacing the picture of an :image object (QRg, GRg).
+;; Replacing the picture of an :image object (QRg, GRg): our images are :attachment objects,
+;; replaced through board.attachment.state (the picked or dropped file replaces the selected one).
 (defn- image-input-el
   "Original: RRg."
   []

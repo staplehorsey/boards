@@ -316,6 +316,7 @@ agents send `Authorization: Bearer <token>`.
 | `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended, limits, plan-features}], has-password, totp-enabled, platform-admin, auth, ai?}` |
 | `account.update-profile` | `name` | `{}` |
 | `account.update-user-data` | `data` (transit text of a nested map of settings) | `{}`: merged into the user's settings (`account.get-user` answers them as `data`, transit text); the user's other browsers hear it |
+| `link.enrich` | `url` | `{url, title, description}` of a public web page (the final URL after up to 3 redirects; null fields when it has none). 400 for anything not a public http(s) address: loopback, private, link-local and similar hosts are refused, checked again at each redirect, and the connection is pinned to the checked address |
 | `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
 | `account.get-avatar` | `user-id`? | `{user-id, name, first-name, last-name, email}` of someone who shares a workspace with you (404 otherwise) |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
@@ -391,6 +392,19 @@ upload files up to 10 MB / 1 GB in all. `plan-features` lists what the plan
 restricts (the client's local library has everything): Solo and free have no
 teams or private teams, Solo's storage is 10 GB. Teams restricts nothing. The
 `written` frame carries the workspace's current `limits`.
+
+### Sharing in the client
+
+`/?item=<id>` (where `/share/{token}` and share emails lead) opens the shared
+board or folder. A member of its workspace gets it in their workspace; anyone
+else is a guest: the page reads it with `items.sync-shared`, follows it on
+`/api/events.sub?item-id=`, and shows a "Shared with you" workspace whose tree
+is the shared item, read-only for a viewer and editable for an editor (a
+role change applies on the next load). A reload while a guest stays there
+until the user switches workspace. Boards and folders have a Share button
+(people by email, workspace teams, links, remove) and the navbar lists what
+other workspaces shared with the user (`items.list-shared-with-me`). Share
+links log people in first, so there are no logged-out visitors.
 
 ### AI
 

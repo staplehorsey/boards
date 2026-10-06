@@ -96,6 +96,11 @@ pub async fn call(
             let (first, last) = name.trim().split_once(char::is_whitespace).unwrap_or((name.trim(), ""));
             json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email })
         }
+        "link.enrich" => {
+            // The title and description of a public web page, for the link menu.
+            let url: String = param(&p, "url")?;
+            crate::links::enrich(&url).await?
+        }
         "ai.generate-ideas" => {
             // Sticky note ideas for `topic`, not repeating the `existing` notes (off without ANTHROPIC_API_KEY).
             let w: Uuid = param(&p, "workspace-id")?;

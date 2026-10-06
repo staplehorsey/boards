@@ -12,6 +12,7 @@ mod domains;
 mod error;
 mod hub;
 mod items;
+mod links;
 mod mail;
 mod mcp;
 mod oidc;
