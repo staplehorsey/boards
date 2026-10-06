@@ -2,7 +2,8 @@
   "The board canvas: its container (sizing, viewport registration) and the
   <canvas> with its Unicanvas renderer and facets. Original: pZh, mZh, kZh
   (main.js:341745-341900)."
-  (:require [common.loader :as loader]
+  (:require [board.history.state]
+            [common.loader :as loader]
             ["/red/canvas/index.js" :as unicanvas]
             [workspace.state.integrations]
             [app.pane.views :as pane-views]
@@ -135,8 +136,8 @@
                           #(js/window.removeEventListener "scroll" refresh! true)))
                       #js [active? refresh!])
     (react/use-effect (fn [] #(flow/dispatch ::viewport/set-canvas-ready vk false)) #js [vk])
-    ;; TODO(port): blur while viewing a restricted change in history mode.
-    (let [loading* (or loading* [loading])
+    (let [restricted? (<sub :board.history.state/restricted-change? (:pane-id vk))
+          loading* (or loading* [loading])
           opts (assoc opts
                       :loading* loading*
                       :on-ready on-ready
@@ -144,6 +145,8 @@
                       :canvas-style {:display (when-not ready? :none)})]
       [:div (merge {:id (str "canvas-container-" (:viewport-id vk))
                     :class (cx (css :position :absolute :inset 0 :width "100%" :height "100%"))
+                    ;; A change older than the plan's history shows blurred.
+                    :style (when restricted? {:filter "blur(12px)"})
                     :ref #(set! (.-current el) %)}
                    (surface-attrs vk))
        (if (<sub ::viewport/viewport-rect-ready? vk)
