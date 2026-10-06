@@ -152,7 +152,8 @@
   file-type-menu-content* (Sfn)."
   (fn [{:keys [item]}] (file/file-type item)))
 
-;; TODO(port): the board's color theme actions (nhi, phi, shi).
+;; The board's color theme action (nhi) is theme.editor.views. TODO(port): hiding cursors for
+;; everyone (phi) and exporting tasks (shi) belong to multiplayer cursors and tasks (lane F).
 (defmethod file-type-menu-content* :default [_] nil)
 
 (defmulti item-type-menu-content*
@@ -251,8 +252,8 @@
 
 (defn actions-menu
   "The menu stack, starting with the item's actions. Original: O3h."
-  [{:keys [id item active? close-menu toggle-get-info class style]}]
-  (r/with-let [menus (r/atom [{:type (:item-type item)}])]
+  [{:keys [id item active? close-menu toggle-get-info class style initial-menu]}]
+  (r/with-let [menus (r/atom (cond-> [{:type (:item-type item)}] initial-menu (conj initial-menu)))]
     (let [menu (peek @menus)]
       [:div {:id id}
        ^{:key (:type menu)}

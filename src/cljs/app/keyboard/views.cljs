@@ -23,8 +23,8 @@
   "The app-wide shortcuts every frame binds. Renders no DOM. Original: Qie.
   defmod-shift-f12 and defmod-shift-y only act with the debug feature, which the
   local app lacks.
-  TODO(port): defmod-. (the AI chat, which needs the server) and defmod-,
-  (the workspace settings route)."
+  TODO(server): defmod-. (the AI chat). defmod-, opens the workspace settings, which the reference
+  build shows no page for locally."
   []
   [kb/bindings
    {"defmod-alt-`" new-item!

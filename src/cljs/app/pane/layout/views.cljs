@@ -49,7 +49,9 @@
      [navbar/navbar-and-toggle]
      [navbar/toggle-shortcut]
      [navbar/toggle-command]
-     ;; TODO(port): Dyh (search/combined menu, Fue) and AAg (image lightbox).
+     ;; Dyh mounts the search popup (Fue); here the titlebar's search button mounts it (search.views).
+     ;; AAg (the image lightbox, app.lightbox.state/expand-image) is opened by expanding an image in
+     ;; comments, which lane F's comments bring.
      [sync-status]
      [:div {:class (css :display :flex :flex-direction :column :flex 1 :position :relative :background-color (v :bg-canvas))}
       (into [:<>] children)]]))

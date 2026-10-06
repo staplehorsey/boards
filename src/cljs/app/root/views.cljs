@@ -1,7 +1,11 @@
 (ns app.root.views
   "The application root. Original: VXa mount, Vre (error boundary), Qre (shell),
   Mqe (root view switch) — main.js:488016, 244039, 244035, 243877."
-  (:require [common.loader :as loader]
+  (:require [clojure.string :as str]
+            [common.loader :as loader]
+            [items.model]
+            [items.state.select]
+            [red.react :as react]
             [app.keyboard.views :as keyboard]
             [app.root.state :as root]
             [app.commands :as commands]
@@ -36,7 +40,7 @@
   (let [view-id (flow/<sub ::root/root-view-id)
         args (flow/<sub ::root/root-view-args)]
     (if view-id
-      ;; TODO(port): cDe (subscription/billing banners) renders nothing locally.
+      ;; cDe (subscription/billing banners) renders nothing locally: no plan, no billing.
       (into [root-view view-id] args)
       ^{:key "loading"} [loading])))
 
@@ -68,11 +72,22 @@
   (when-let [id (flow/<sub ::root/modal-view-id)]
     ^{:key id} [modal {:modal-view-id id :class class :style style}]))
 
-;; TODO(port): shell pieces that render no DOM at boot but register behavior:
-;; ine (color-mode cookie), Ike/Hke (account), page title,
-;; Fce, ghe, RDe, lGe, eRd (window blur).
+;; The shell's other pieces render no DOM and only register behavior the local app has no use for:
+;; ine (the color-mode cookie), Ike/Hke (account sessions), Fce, ghe, RDe, lGe (hosted services) and
+;; eRd (window blur tracking for presence).
+(defn- page-title
+  "The browser tab's title: the open item's name, else \"Boards\". Original: Gqd with
+  E0a (set the title) and Tqe (what it is); the page-title-prefix meta tag is for hosted builds."
+  []
+  (let [item (flow/<sub :items.state.select/item)
+        title (let [label (some-> item items.model/item-label str/trim)]
+                (if (seq label) label "Boards"))]
+    (react/use-effect (fn [] (set! js/document.title title) js/undefined) #js [title])
+    nil))
+
 (defn- shell []
   [:<>
+   [:f> page-title]
    [main-view]
    [keyboard/mode-bindings]
    [commands/app-commands]
