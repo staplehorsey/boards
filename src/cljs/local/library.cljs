@@ -132,7 +132,8 @@
                        (step))))
                   (.finally #(reset! flushing nil))))))
 
-(defn pending? [] (some? @pending))
+(declare persist-timer)
+(defn pending? [] (or (some? @pending) (some? @persist-timer)))
 (defn current-revision [] @revision)
 (defn- flush-pending! [] (flush!))
 
@@ -152,6 +153,32 @@
           (js/clearTimeout @save-timer)
           (reset! save-timer (js/setTimeout flush-pending! 250)))))))
 
+(defonce ^:private persist-timer (atom nil))
+(defonce ^:private dirty-since (atom nil))
+
+(def ^:private quiet-ms 300)
+(def ^:private longest-wait-ms 3000)
+
+(defn- persist-now! []
+  (js/clearTimeout @persist-timer)
+  (reset! persist-timer nil)
+  (reset! dirty-since nil)
+  (persist! @flow/app-db))
+
+(defn- schedule-persist!
+  "Saves once changes have stopped for a moment (or three seconds after the
+  first of a run of them): turning the whole library into a snapshot takes
+  time that dragging, panning and typing should not pay at every step."
+  []
+  (js/clearTimeout @persist-timer)
+  (let [now (js/Date.now)
+        since (or @dirty-since (reset! dirty-since now))]
+    (reset! persist-timer (js/setTimeout persist-now! (if (> (- now since) longest-wait-ms) 0 quiet-ms)))))
+
+(defn- persist-and-flush! []
+  (when @persist-timer (persist-now!))
+  (flush-pending!))
+
 (defn watch-persistence! []
   (add-watch flow/app-db ::persist
              (fn [_ _ old new]
@@ -159,9 +186,9 @@
                          (not= (:user old) (:user new))
                          (not= (:items old) (:items new))
                          (not= (:items.state.select/selected-item-id old) (:items.state.select/selected-item-id new)))
-                 (persist! new))))
-  (.addEventListener js/window "visibilitychange" #(when (= "hidden" js/document.visibilityState) (flush-pending!)))
-  (.addEventListener js/window "pagehide" flush-pending!)
+                 (schedule-persist!))))
+  (.addEventListener js/window "visibilitychange" #(when (= "hidden" js/document.visibilityState) (persist-and-flush!)))
+  (.addEventListener js/window "pagehide" persist-and-flush!)
   (.addEventListener js/window "online" flush-pending!))
 
 ;; ---------------------------------------------------------------------------

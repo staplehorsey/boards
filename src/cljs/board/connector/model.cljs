@@ -362,7 +362,7 @@
           split (without-rect path {:x (- (:x r) left) :y (- (:y r) top)
                                     :width (+ w left right) :height (+ h top bottom)})
           parts (.subpaths ^js split)
-          stub? #(< (.-length ^js %) 10)
+          stub? #(or (nil? %) (< (.-length ^js %) 10)) ; nothing left of the line is no line either
           [r path] (if (and (stub? (first parts)) (stub? (last parts)))
                      (let [b (bounds path)]
                        [(if (< (:height b) (:width b))

@@ -495,7 +495,8 @@
                 :hover-id (:hover-id deps)
                 :tag-fns (object-tag-fns object deps flags scale on-load)
                 :color-mapping (:color-mapping flags))
-    ;; TODO(port): blocked: vote bubbles (l1g) need voting, which is not ported.
+    ;; TODO(port): vote bubbles (l1g) are drawn on the sprite in the original; here
+    ;; board.voting.session draws them as an overlay over the canvas (server mode).
     ctx))
 
 ;; The collapse button: a white circle ringed in the branch color, as wide

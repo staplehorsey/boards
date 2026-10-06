@@ -47,8 +47,14 @@
 (defn- parent-id [o] (get-in o [:data :parent-object-id]))
 (defn- group? [o] (= :group (get-in o [:data :object-type])))
 
-(defn- ancestors-of [items o]
-  (take-while some? (rest (iterate #(get items (parent-id %)) o))))
+(defn- ancestors-of
+  "The objects `o` is in, nearest first (a loop, not a lazy chain: it runs for
+  every object on every pointer move of a drag)."
+  [items o]
+  (loop [p (get items (parent-id o)) acc [] n 0]
+    (if (and p (< n 100))
+      (recur (get items (parent-id p)) (conj acc p) (inc n))
+      acc)))
 
 (defn nearest-group-id
   "The closest group `o` is in. Original: object-nearest-group-id (jEc)."

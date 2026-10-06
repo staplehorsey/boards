@@ -72,7 +72,10 @@
                    (not= (set (map :item-id os)) (set (map :item-id (children db (:file-id vk) active))))))
       os)))
 
-(flow/reg-sub ::groupable-selected-objects (fn [db vk] (groupable-selected-objects db vk)))
+(flow/reg-memo-sub ::groupable-selected-objects
+                   (fn [db vk] [(objects db (:file-id vk)) (flow/sub db ::selection/selected-objects vk)
+                                (group-object/active-group-id db vk)])
+                   (fn [db vk] (groupable-selected-objects db vk)))
 
 (flow/reg-sub ::can-group-selected?
               ;; Original: $Df.

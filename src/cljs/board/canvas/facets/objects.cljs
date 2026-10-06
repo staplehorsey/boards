@@ -14,6 +14,7 @@
             [board.present.api]
             [board.present.primary.state]
             [board.present.state]
+            [board.object.model.move :as move-model]
             [board.object.state.transient :as transient]
             [color-mode.state :as color-mode]
             [board.input.state]
@@ -216,6 +217,30 @@
                                           :zoom (<sub :board.viewport.state/zoom vk)
                                           :grip? (grip-visible? vk id object)}))))))
 
+(defn- translation
+  "How far `object` is from `before`, when it is the very same object moved
+  (translate-object gives it from `before`), else nil."
+  [before object]
+  (when (and before (not= before object))
+    (let [a (get-in before [:data :rect]) b (get-in object [:data :rect])]
+      (when (and (map? a) (map? b))
+        (let [d {:x (- (:x b) (:x a)) :y (- (:y b) (:y a))}]
+          (when (and (not (and (zero? (:x d)) (zero? (:y d))))
+                     (= object (move-model/translate-object before d)))
+            d))))))
+
+(defn- draw-or-move!
+  "Draws `object`'s sprite, or, when it is only the object last drawn moved
+  (a few objects dragged), moves the sprite, which is much less work than
+  recording it again. `last-draw` remembers what was drawn."
+  [sprite-layer object last-draw opts]
+  (let [shared (dissoc opts :dirty-tracker)
+        prev @last-draw]
+    (if (and (translation (:object prev) object) (= shared (:opts prev)))
+      (move-object-sprite! sprite-layer object {:x 0 :y 0})
+      (draw-object-sprite! sprite-layer object opts))
+    (vreset! last-draw {:object object :opts shared})))
+
 (defn- track-object!
   "Keeps object `id`'s sprite current. Calls `on-first-render` after the first pass."
   [f instance id on-first-render]
@@ -223,6 +248,7 @@
         file-id (:file-id vk)
         sprite-layer (:sprite-layer instance)
         dirty (r/atom 0)
+        last-draw (volatile! nil)
         first? (atom true)]
     (facet/track! f id
                   (fn []
@@ -250,13 +276,14 @@
                         ;; travels in the render and draw deps instead.
                         (let [deps (when-not (draw/deleted? object) (assoc (draw/object-deps vk object :unicanvas? true) :viewport-key vk))]
                           (if (or (draw/deleted? object) (not (or (draw/draw-object? object) (group? object))))
-                            (remove-object-sprite! sprite-layer object)
+                            (do (vreset! last-draw nil)
+                                (remove-object-sprite! sprite-layer object))
                             ;; The object being edited draws without its text.
                             ;; Objects a presentation leaves out are hidden.
                             ;; Objects whose group's children are hidden elsewhere are hidden
                             ;; (yEc); a fast move moves the sprites by a delta.
                             ;; TODO(port): the focused render while editing.
-                            (draw-object-sprite! sprite-layer object
+                            (draw-or-move! sprite-layer object last-draw
                                                  {:deps (assoc deps
                                                                ;; The stack whose panel is open (its cards hide).
                                                                :stack-panel-open? (let [open (<sub :board.plan.stack.panel-state/open-stack-id)]

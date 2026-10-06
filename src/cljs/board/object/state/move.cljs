@@ -192,7 +192,10 @@
       (if (= delta {:x 0 :y 0})
         db
         (-> (reduce-kv (fn [db _ o]
-                         (let [db (move-object db o delta m)
+                         ;; The object as it is saved now: a change that arrived during the
+                         ;; move (a remote edit) is kept, not written over by the copy
+                         ;; taken when the move began.
+                         (let [db (move-object db (or (get-in db [:items file-id :woc :items (:item-id o)]) o) delta m)
                                moved (get-in db [:items file-id :woc :items (:item-id o)])]
                            (hooks/apply-hooks db ::on-object-moved-hook moved delta vk)))
                        db start-objects)
