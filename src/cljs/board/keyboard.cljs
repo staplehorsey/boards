@@ -22,6 +22,7 @@
             [board.grid.state]
             [board.image.state]
             [board.input.state]
+            [board.object.state.align]
             [board.print.state]
             [board.object.state.lock]
             [board.object.model :as object-model]
@@ -103,7 +104,7 @@
 ;; TODO(port): shortcuts whose handlers aren't ported yet: defmod-alt-m (comment),
 ;; defmod-p (print), shift-alt-c
 ;; (comment badges), c with comment access (comment tool), and the clipboard
-;; shortcuts' defmod-shift-c (copy as image, BGg) and the iPad
+;; shortcuts' iPad
 ;; bindings.
 
 (flow/reg-event ::capture-frame-children
@@ -116,6 +117,20 @@
                                                         :resizing? true)
                               db))
                           db (flow/sub db :board.selection.state/selected-objects vk))))
+
+(defn- align
+  "The alignment shortcuts (the Align commands'): two or more objects align
+  to each other, one in a parent within it. Original: I5 through the
+  commands of cSg and its siblings."
+  [how]
+  (fn [{:keys [viewport-key]} _e]
+    (let [db @flow/app-db
+          objects (flow/sub db :board.selection.state/selected-objects viewport-key)]
+      (when (and (not (input-active?))
+                 (or (< 1 (count objects))
+                     (and (= 1 (count objects)) (get-in (first objects) [:data :parent-object-id]))))
+        (flow/dispatch-sync :board.object.state.align/align-selected-objects viewport-key how)
+        true))))
 
 (defonce ^:private nudge-timer (atom nil))
 
@@ -363,6 +378,16 @@
     {:shortcut "defmod-shift-z" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
     {:shortcut "defmod-y" :title "Redo" :when :kb-pred/readwrite :handler [:board.undo.state/redo]}
     {:shortcut "defmod-d" :title "Duplicate object" :when :kb-pred/readwrite :handler duplicate}
+    {:shortcut "alt-a" :title "Align left" :when :kb-pred/readwrite :handler (align :align-left)}
+    {:shortcut "alt-h" :title "Center horizontally" :when :kb-pred/readwrite :handler (align :align-center)}
+    {:shortcut "alt-d" :title "Align right" :when :kb-pred/readwrite :handler (align :align-right)}
+    {:shortcut "alt-w" :title "Align top" :when :kb-pred/readwrite :handler (align :align-v-top)}
+    {:shortcut "alt-v" :title "Center vertically" :when :kb-pred/readwrite :handler (align :align-v-center)}
+    {:shortcut "alt-s" :title "Align bottom" :when :kb-pred/readwrite :handler (align :align-v-bottom)}
+    {:shortcut "defmod-shift-c" :title "Copy as image"
+     :handler (fn [{:keys [viewport-key]} _]
+                (board.print.state/copy-as-png! @flow/app-db viewport-key)
+                true)}
     {:shortcut "defmod-alt-shift-c" :title "Copy link to object"
      :handler (fn [{:keys [viewport-key]} _]
                 (flow/dispatch-sync :board.clipboard.state/copy-link-to-object viewport-key)
@@ -377,6 +402,10 @@
      :handler (auto-layout :orientation/td)}
     {:shortcut "shift-alt-h" :title "Auto-layout left to right" :when :kb-pred/readwrite
      :handler (auto-layout :orientation/lr)}
+    {:shortcut "]" :title "Bring to front" :when :kb-pred/readwrite :handler (reorder :top)}
+    {:shortcut "[" :title "Send to back" :when :kb-pred/readwrite :handler (reorder :bottom)}
+    {:shortcut "defmod-]" :title "Bring forward" :when :kb-pred/readwrite :handler (reorder :up)}
+    {:shortcut "defmod-[" :title "Send backward" :when :kb-pred/readwrite :handler (reorder :down)}
     {:shortcut "alt-]" :title "Bring to front" :when :kb-pred/readwrite :handler (reorder :top)}
     {:shortcut "alt-[" :title "Send to back" :when :kb-pred/readwrite :handler (reorder :bottom)}
     {:shortcut "defmod-alt-]" :title "Bring forward" :when :kb-pred/readwrite :handler (reorder :up)}

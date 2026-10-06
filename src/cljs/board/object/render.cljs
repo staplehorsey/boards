@@ -1317,8 +1317,8 @@
   ;; The node's size and text. A child's branch line (the second element of
   ;; its :g.mindmap) and every node's :container-rect come from the map's
   ;; layout (board.mindmap.layout), which runs after a node changes.
-  ;; TODO(port): node colors and decorations other than the root's box, icons,
-  ;; links, vertical layouts and left sides.
+  ;; TODO(port): node colors and decorations other than the root's box, and
+  ;; icons (they need the icon index).
   (let [{:keys [x y]} (get-in object [:data :rect])
         level (get-in object [:data :level] 0)
         {:keys [font-size px py]} (mindmap-level-style level)
@@ -1327,7 +1327,11 @@
         lines (mapcat :lines laid-out)
         tw (layout/text-width lines)
         th (max lh (layout/lines-height lines))
-        w (+ tw (* 2 px))
+        url (let [u (get-in object [:data :url])] (when (and (string? u) (not (str/blank? u))) u))
+        ;; A link adds its 20px button (and 5 of room after any text) to the
+        ;; right padding. Original: mL on :mindmap.
+        link-room (if url (+ 20 (if (pos? tw) 5 0)) 0)
+        w (+ tw (* 2 px) link-room)
         h (+ th (* 2 py))
         r {:x x :y y :width w :height h}
         [bg-tok bg] (color-of theme :bg :white)
@@ -1337,7 +1341,17 @@
         vertical? (= :vertical (or (get-in object [:data :style :layout]) (get-in object [:data :inherited-style :layout])))
         content-gfx (text-gfx laid-out py font-size
                               (if vertical? (fn [{:keys [width]}] (/ (- w width) 2)) (constantly px))
-                              text-col)]
+                              text-col)
+        ;; The link button, centered 20px in from the right edge. Original: znf with Zmf.
+        link-color (or (get-in object [:data :style :color]) (get-in object [:data :inherited-style :color]) :default)
+        [_ link-fill] (if (= :yellow link-color) [nil "#DBA603"] (color-of theme :bg link-color))
+        link-gfx (when url
+                   (let [cx (- w px 10) cy (/ h 2)]
+                     [:a {:xlink-href url :target "_blank" :rel "noopener noreferrer"}
+                      [:circle {:cx cx :cy cy :r 9.5 :fill "#FFFFFF" :stroke-width 1 :stroke "oklch(92% 0.011467 248)"}]
+                      [:svg {:x (- cx 10) :y (- cy 10) :width 20 :height 20 :fill link-fill}
+                       [:path {:d "M11.5 8H13a2 2 0 110 4h-1.5v2H13a4 4 0 000-8h-1.5v2zM8.5 8V6H7a4 4 0 100 8h1.5v-2H7a2 2 0 110-4h1.5z"}]
+                       [:path {:d "M8 9h4v2H8V9z"}]]]))]
     (-> object
         (update-in [:data :content]
                    (fn [content]
@@ -1350,6 +1364,6 @@
                   {:container-rect (or (get-in object [:data :container-rect]) r)
                    :rgfx [:g nil
                           [:rect {:x 0 :y 0 :width w :height h :rx 6 :ry 6 :data-fill bg-tok :fill bg}]
-                          nil nil
+                          nil link-gfx
                           content-gfx]}
-                  {:rgfx [:g.mindmap (get-in object [:data :rgfx 1]) (get-in object [:data :rgfx 2]) nil nil content-gfx]})))))
+                  {:rgfx [:g.mindmap (get-in object [:data :rgfx 1]) (get-in object [:data :rgfx 2]) nil link-gfx content-gfx]})))))

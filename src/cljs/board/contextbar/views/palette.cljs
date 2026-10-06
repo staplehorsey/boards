@@ -353,12 +353,17 @@
 ;; TODO(port): mention search (:editor.ref.plugins.search-menu.state/open)
 ;; lists the workspace's people and boards, which the local app has no
 ;; service for; and the link menu for objects that aren't being edited.
+(declare link-edit)
+
 (defn link-button
-  "Opens the editor's link menu on its selection. Original: zNg."
-  [id _vk]
-  [:div {:class "us-4bff2973"}
-   [button {:icon :link-20 :tooltip "Add link" :shortcut [c/mod-key c/shift-key "U"] :with-subopts? true
-            :on-click (fn [_] (some-> (editing-selection [id]) :open-link! (apply [])))}]])
+  "Opens the editor's link menu on its selection; outside the editor, the
+  menu of the whole object's link. Original: zNg."
+  [id vk]
+  (if (editing-selection [id])
+    [:div {:class "us-4bff2973"}
+     [button {:icon :link-20 :tooltip "Add link" :shortcut [c/mod-key c/shift-key "U"] :with-subopts? true
+              :on-click (fn [_] (some-> (editing-selection [id]) :open-link! (apply [])))}]]
+    [link-edit [id] vk {:tooltip "Add link" :active? (some? (get-in (first (<sub ::objects [id] vk)) [:data :url]))}]))
 
 (defn mention-button
   "Original: CNg."
@@ -1118,7 +1123,7 @@
 ;; Escape or a click elsewhere closes it. Original: B0g (with qNg).
 ;; TODO(port): the Remove link button for a link to an item (nNg).
 (defn- link-edit*
-  [ids vk]
+  [ids vk & [{:keys [tooltip active?] :or {tooltip "Edit link" active? true}}]]
   (r/with-let [open? (r/atom false)
                value (atom "")
                initial (r/atom "")
@@ -1137,7 +1142,7 @@
                       (update-objects! ids nil (fn [o] (assoc-in o [:data :url] (link/normalize-url v)))))
                     (close!)))]
       [:div {:class "us-4bff2973" :ref #(reset! root %)}
-       [button {:icon :link-20 :tooltip (when-not @open? "Edit link") :active? true :with-subopts? true
+       [button {:icon :link-20 :tooltip (when-not @open? tooltip) :active? active? :with-subopts? true
                 :on-click (fn [^js e]
                             (.stopPropagation e)
                             (if @open? (close!) (do (reset! value (or url "")) (reset! initial (or url "")) (reset! focused nil) (reset! open? true))))}]
@@ -1164,7 +1169,7 @@
                                         :style {:fill "var(--us-bg-menu-item-elevated-hover-33b16fac)"}}]}]]]])])
     (finally (js/document.removeEventListener "mousedown" listener true))))
 
-(defn- link-edit [ids vk] [:f> link-edit* ids vk])
+(defn- link-edit [ids vk & [opts]] [:f> link-edit* ids vk opts])
 
 ;; A link's bar. Original: f7 :link (main.js:491236-491262).
 ;; TODO(port): the link's text title (Add text), and taking a snapshot of the

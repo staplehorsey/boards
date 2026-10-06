@@ -5,7 +5,9 @@
   renderer $Qf (main.js:280044-280335).
   TODO(port): image attachments' presigned urls, and the board's view
   options (comment badges and the like) the original's renderer takes."
-  (:require [board.group.state :as group]
+  (:require [app.snackbar.state]
+            [board.group.state :as group]
+            [board.selection.state]
             [board.object.state.transient :as transient]
             [clojure.string :as str]
             [geom.rect :as rect]
@@ -44,19 +46,29 @@
       rgfx [:g {:transform (str "translate(" (:x rect) " " (:y rect) ")")} (plain rgfx)])))
 
 (defn board-svg
-  "The markup of the SVG of the objects of board `board-id` as drawn now, in
-  their order, with room around them. Original: $Qf."
-  [db board-id]
+  "The markup of the SVG of the objects of board `board-id` (or just `ids`
+  and their children) as drawn now, in their order, with `pad` around them.
+  Original: $Qf."
+  [db board-id & {:keys [ids pad] :or {pad padding}}]
   (let [items (get-in db [:items board-id :woc :items])
+        wanted (when ids
+                 (loop [todo (vec ids) seen #{}]
+                   (if-let [id (peek todo)]
+                     (if (seen id)
+                       (recur (pop todo) seen)
+                       (recur (into (pop todo) (keep #(when (= id (get-in % [:data :parent-object-id])) (:item-id %)) (vals items)))
+                              (conj seen id)))
+                     seen)))
         objects (->> (vals (get-in db [::transient/objects board-id]))
                      (remove :deleted)
+                     (filter #(or (nil? wanted) (contains? wanted (:item-id %))))
                      (filter #(or (get-in % [:data :gfx]) (get-in % [:data :rgfx])))
                      (sort-by #(group/absolute-order items %) vindex/compare-keys))
         bounds (or (rect/bounding-rect (keep #(get-in % [:data :rect]) objects))
                    {:x 0 :y 0 :width 0 :height 0})
         {:keys [x y width height]} (-> bounds
-                                       (update :x - padding) (update :y - padding)
-                                       (update :width + (* 2 padding)) (update :height + (* 2 padding)))]
+                                       (update :x - pad) (update :y - pad)
+                                       (update :width + (* 2 pad)) (update :height + (* 2 pad)))]
     (server/render-to-static-markup
      (into [:svg {:xmlns "http://www.w3.org/2000/svg" :width "100%" :height "100%"
                   :viewBox (str/join " " [x y width height])}]
@@ -87,3 +99,51 @@
     (-> (.-ready js/document.fonts)
         (.then (fn [] (some-> (.-contentWindow frame) .print))))
     true))
+
+(defn- snackbar! [m] (flow/dispatch :app.snackbar.state/show-snackbar m))
+
+(defn- selected-ids [db vk] (seq (flow/sub db :board.selection.state/selected-object-ids vk)))
+
+(defn copy-as-svg!
+  "Copies the selected objects (or all) as SVG text. Original: DGg."
+  [db vk]
+  (let [markup (board-svg db (:file-id vk) :ids (selected-ids db vk) :pad 8)
+        id (random-uuid)]
+    (snackbar! {:id id :title "Copying as SVG..." :icon :check-square-outline-20 :duration nil})
+    (-> (.writeText js/navigator.clipboard markup)
+        (.then #(snackbar! {:id id :title "Copied as SVG" :icon :check-square-outline-20
+                            :icon-color "oklch(73% 0.108778 184)"}))
+        (.catch #(snackbar! {:id id :title "Couldn't copy as SVG, please try again" :icon :alert-triangle-20
+                             :icon-color "oklch(70% 0.1776 16)"})))
+    nil))
+
+(defn copy-as-png!
+  "Copies the selected objects (or all) as a PNG image drawn from their SVG,
+  on `background` (a css color) or transparent. Original: BGg."
+  [db vk & {:keys [background]}]
+  (let [markup (board-svg db (:file-id vk) :ids (selected-ids db vk) :pad 8)
+        [_ _ w h] (map js/parseFloat (str/split (second (re-find #"viewBox=\"([^\"]*)\"" markup)) #" "))
+        img (js/Image.)
+        id (random-uuid)]
+    (snackbar! {:id id :title "Copying as image..." :icon :check-square-outline-20 :duration nil})
+    (set! (.-onload img)
+          (fn []
+            (let [scale 2
+                  canvas (js/document.createElement "canvas")
+                  ^js ctx (.getContext canvas "2d")]
+              (set! (.-width canvas) (* scale (js/Math.ceil w)))
+              (set! (.-height canvas) (* scale (js/Math.ceil h)))
+              (when background (set! (.-fillStyle ctx) background) (.fillRect ctx 0 0 (.-width canvas) (.-height canvas)))
+              (.drawImage ctx img 0 0 (.-width canvas) (.-height canvas))
+              (.toBlob canvas
+                       (fn [blob]
+                         (-> (.write js/navigator.clipboard #js [(js/ClipboardItem. #js {"image/png" blob})])
+                             (.then #(snackbar! {:id id :title "Copied as image" :icon :check-square-outline-20
+                                                 :icon-color "oklch(73% 0.108778 184)"}))
+                             (.catch #(snackbar! {:id id :title "Couldn't copy as image, please try again"
+                                                  :icon :alert-triangle-20 :icon-color "oklch(70% 0.1776 16)"}))))
+                       "image/png"))))
+    (set! (.-src img)
+          (str "data:image/svg+xml;charset=utf-8,"
+               (js/encodeURIComponent (str/replace markup "<svg " (str "<svg width=\"" w "\" height=\"" h "\" ")))))
+    nil))
