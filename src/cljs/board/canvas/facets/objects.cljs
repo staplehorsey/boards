@@ -231,6 +231,34 @@
                      ids)))
       (.then (fn [] (.then (.predraw ^js (facet/uc instance)) #(when on-ready (on-ready)))))))
 
+(defn- sync-ghosts!
+  "With the current state shown beside a past one, the objects that differ
+  from the snapshot draw faintly where they are now. Original: vYh's
+  current-state layer (the :history ghosts)."
+  [instance drawn]
+  (let [vk (facet/viewport-key instance)
+        pane-id (:pane-id vk)
+        ^js layer (:sprite-layer instance)
+        snapshot (when (<sub ::history/hide-live-objects? pane-id) (<sub ::history/selected-snapshot pane-id))
+        live (when (and snapshot (<sub ::history/show-current-state? pane-id)) (<sub ::history/current-objects pane-id))
+        ghosts (into {} (filter (fn [[id o]] (and (not (:deleted o)) (not= o (get snapshot id))))) live)
+        ids (into #{} (map (fn [[id _]] (str id "-g"))) ghosts)]
+    (doseq [id (remove ids @drawn)] (.removeSprite layer id))
+    (reset! drawn ids)
+    (doseq [[id object] ghosts
+            :let [rect (draw/draw-rect object)]
+            :when rect]
+      (let [sprite-rect (if (draw/rgfx object) (translate rect (draw/object-rect object)) rect)
+            deps (assoc (draw/object-deps vk object :unicanvas? true) :viewport-key vk)]
+        (.addOrReplaceSprite layer
+                             #js {:id (str id "-g")
+                                  :rect (clj->js sprite-rect)
+                                  :zIndex (clj->js (conj (vec (draw/order object)) 2147483646))
+                                  :ignoreParentClip true
+                                  :draw (fn [^js ctx]
+                                          (set! (.-globalAlpha ctx) 0.4)
+                                          (draw/draw-object ctx object rect deps {:skip-canvas-resize? true} 1 identity))})))))
+
 (defn add
   "Original: lYh."
   [instance on-ready]
@@ -249,4 +277,6 @@
                         (do (reset! first? false) (render-all! ids f instance on-ready))
                         (doseq [id ids :when (not (contains? tracked id))]
                           (track-object! f instance id nil))))))
+    (let [drawn (atom #{})]
+      (facet/track! f :history-ghosts (fn [] (sync-ghosts! instance drawn))))
     (facet/add-facet instance f)))
