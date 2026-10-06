@@ -209,7 +209,7 @@
 (defmethod clipboard/paste-as-option [:editor :markdown] [_]
   ;; Original: the [:editor :markdown] xQ method ("Markdown"): the text of the
   ;; clipboard, read as markdown.
-  {:title "Markdown" :icon :copy-as-markdown-20
+  {:title "Markdown" :icon :markdown-20
    :can-paste-as? (fn [{:keys [text]} ctx] (and (editor-ctx? ctx) (string? text) (not (str/blank? text))))
    :handler (fn [db {:keys [text]} {:keys [viewport-key editor-id anchor focus]}]
               (paste-text db viewport-key editor-id anchor focus text))})

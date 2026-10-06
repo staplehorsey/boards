@@ -33,6 +33,14 @@
   (when (some? (flow/sub @flow/app-db :editor.spelling.hover-menu.state/active-mistake))
     (reset! close-timer (js/setTimeout close! 600))))
 
+(defn show-languages!
+  "Opens the spelling settings (the languages) beside element `el`."
+  [^js el]
+  (let [r (.getBoundingClientRect el)]
+    (flow/dispatch :app.context-menu.state/show-context-menu ::languages
+                   {:rect {:x (.-x r) :y (.-y r) :width (.-width r) :height (.-height r)}
+                    :position :bottom-right :vertical-distance 4})))
+
 (defn bar
   "The bar over the active mistake, if any: centred over the word, a button
   for each suggestion, then adding the word and the languages. Original: awi."
@@ -62,11 +70,8 @@
                                 (flow/dispatch :editor.spelling.state/add-user-word editor-id text))}]
          [c/button {:icon :obj-sliders-vert-20 :tooltip "Settings"
                     :on-click (fn [e]
-                                (let [r (.getBoundingClientRect (.-currentTarget e))]
-                                  (close!)
-                                  (flow/dispatch :app.context-menu.state/show-context-menu ::languages
-                                                 {:rect {:x (.-x r) :y (.-y r) :width (.-width r) :height (.-height r)}
-                                                  :position :bottom-right :vertical-distance 4})))}]]]])))
+                                (close!)
+                                (show-languages! (.-currentTarget e)))}]]]])))
 
 (defmethod context-menu/context-menu* ::languages
   [_]

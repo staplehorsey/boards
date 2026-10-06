@@ -52,6 +52,30 @@
   [id]
   (when id (base58 (vec (crypt/hexToByteArray (str/replace (str id) "-" ""))))))
 
+(def ^:private anchor-prefix
+  "The bytes a block anchor starts with (the original's, read off the links it
+  makes)."
+  [0xe6 0xca 0xf7 0xcd 0xdb 0x61 0xc3 0xd9 0x10])
+
+(defn block-anchor
+  "The anchor of block `block-id` in a link to it (after the @): base58 of a
+  fixed prefix and the block's uuid. Original: the anchor of the block link
+  (KLd's route)."
+  [block-id]
+  (base58 (into anchor-prefix (crypt/hexToByteArray (str/replace (str block-id) "-" "")))))
+
+(def ^:private alphabet-index (into {} (map-indexed (fn [i c] [c i])) base58-alphabet))
+
+(defn anchor-block-id
+  "The uuid of the block `anchor` (of block-anchor) is of, or nil."
+  [anchor]
+  (when (and (string? anchor) (every? alphabet-index anchor))
+    (let [n (reduce (fn [n c] (+ (* n (js/BigInt 58)) (js/BigInt (alphabet-index c)))) (js/BigInt 0) anchor)
+          hex (.padStart (.toString n 16) 32 "0")
+          hex (subs hex (- (count hex) 32))]
+      (when (= (count anchor) 35)
+        (uuid (str (subs hex 0 8) "-" (subs hex 8 12) "-" (subs hex 12 16) "-" (subs hex 16 20) "-" (subs hex 20)))))))
+
 (defn- slug-words [label]
   (when label
     (->> (str/split (-> (str/lower-case label) (.normalize "NFD") (str/replace #"[̀-ͯ]" ""))

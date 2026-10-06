@@ -17,7 +17,7 @@
             [board.text.layout :as layout]
             [board.text.state :as text-state]
             [board.viewport.state :as viewport]
-            [editor.core.state.dimensions]
+            [editor.core.state.dimensions :as dimensions]
             [editor.core.state.focus]
             [editor.core.state.input]
             [editor.core.state.hover]
@@ -37,6 +37,7 @@
             [editor.core.state.indent]
             [common.clipboard.state]
             [editor.core.state.clipboard :as clipboard]
+            [editor.selection.plugin.contextbar.formatting.state]
             [editor.core.state.undo]
             [editor.core.state.upd]
             [editor.link.plugin.insert-link.state]
@@ -220,19 +221,42 @@
   (let [b (.getBoundingClientRect base)]
     {:x (- (.-left r) (.-left b)) :y (- (.-top r) (.-top b)) :width (.-width r) :height (.-height r)}))
 
+(defn- point-rects
+  "The rects (in the editor's coordinates) of the collapsed range at `node`
+  and `offset`: the caret at one end of the selection."
+  [^js el ^js node offset]
+  (let [r (js/document.createRange)]
+    (.setStart r node offset)
+    (.collapse r true)
+    (let [rects (array-seq (.getClientRects r))]
+      (mapv #(local-rect el %) (if (seq rects) rects [(.getBoundingClientRect r)])))))
+
 (defn- measure-blocks
-  "The rects of the blocks of the editor's content `el` and of its caret,
-  in the editor's coordinates. Original: the measures update-dims keeps
-  (block rects, cursor rect)."
+  "The rects of the blocks of the editor's content `el`, of its caret and of
+  the selection, in the editor's coordinates, and how the focus reads and
+  the editor is scaled. Original: the measures update-dims keeps
+  (block rects, cursor rect, selection rects, cursor anchor and focus rects,
+  content rect, orientation, scale)."
   [^js el]
   (when el
     (let [sel (js/window.getSelection)
-          caret (when (and sel (pos? (.-rangeCount sel)) (.-isCollapsed sel) (.contains el (.-anchorNode sel)))
+          inside? (and sel (pos? (.-rangeCount sel)) (.contains el (.-anchorNode sel)) (.contains el (.-focusNode sel)))
+          caret (when (and inside? (.-isCollapsed sel))
                   (let [rects (.getClientRects (.getRangeAt sel 0))]
-                    (when (pos? (.-length rects)) (local-rect el (aget rects 0)))))]
+                    (when (pos? (.-length rects)) (local-rect el (aget rects 0)))))
+          focus-block (when inside? (some-> (.-focusNode sel) (as-> n (if (= 1 (.-nodeType n)) n (.-parentElement n))) (.closest "[data-block-id]")))
+          width (.-offsetWidth el)]
       (cond-> {:block-rects (into {} (for [^js b (array-seq (.querySelectorAll el "[data-block-id]"))]
-                                       [(uuid (.getAttribute b "data-block-id")) (local-rect el (.getBoundingClientRect b))]))}
-        caret (assoc :caret-rect caret)))))
+                                       [(uuid (.getAttribute b "data-block-id")) (local-rect el (.getBoundingClientRect b))]))
+               :content-rect (local-rect el (.getBoundingClientRect el))
+               :inner-content-width (.-clientWidth el)}
+        (pos? width) (assoc :scale (/ (.-width (.getBoundingClientRect el)) width))
+        caret (assoc :caret-rect caret)
+        (and inside? (not (.-isCollapsed sel)))
+        (assoc :selection-rects (mapv #(local-rect el %) (array-seq (.getClientRects (.getRangeAt sel 0)))))
+        inside? (assoc :cursor-anchor-rects (point-rects el (.-anchorNode sel) (.-anchorOffset sel))
+                       :cursor-focus-rects (point-rects el (.-focusNode sel) (.-focusOffset sel)))
+        focus-block (assoc :measured-orientation (move/text-orientation (.-textContent focus-block)))))))
 
 (defn- remeasure!
   "The editor re-measures after the edit when it resized the
@@ -476,6 +500,14 @@
       (.preventDefault e)
       (when-let [[anchor focus] (sel)]
         (flow/dispatch :editor.blockument.comment.state/add-comment vk (:item-id object) anchor focus)))
+    ;; Copy as Markdown (mod shift C) and a link to the block (mod alt shift C).
+    (when (and (:page? vk) mod? (.-shiftKey e) (= "c" (.toLowerCase key)))
+      (.preventDefault e)
+      (when-let [[anchor focus] (sel)]
+        (flow/dispatch (if (.-altKey e)
+                         :editor.selection.plugin.contextbar.formatting.state/copy-link-to-block
+                         :editor.selection.plugin.contextbar.formatting.state/copy-as-markdown)
+                       vk (:item-id object) anchor focus)))
     (if (= "Escape" key)
       (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
           (when (editor/full-plugins? (object-type object))
@@ -1311,6 +1343,13 @@
                             (reset! typed-at nil)
                             (set-spell-version! inc))
                           (swap! flow/app-db (fn [db] (hooks/run hooks/on-selection-changed-hook db (:item-id object))))
+                          ;; The selection's measures follow it (selection rects, the
+                          ;; rects of its ends, how the focus reads).
+                          (let [m (merge {:selection-rects nil :cursor-anchor-rects nil :cursor-focus-rects nil}
+                                         (select-keys (measure-blocks (.-current content-ref))
+                                                      [:selection-rects :cursor-anchor-rects :cursor-focus-rects :measured-orientation]))]
+                            (when (not= m (select-keys (get-in @flow/app-db [:editor.core.state.dimensions/dims (:item-id object)]) (keys m)))
+                              (swap! flow/app-db dimensions/update-dims (:item-id object) m)))
                           (swap! selection-dom/current
                                  (fn [cur] (if (and (= (:anchor cur) a) (= (:focus cur) f))
                                              cur

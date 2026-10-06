@@ -27,10 +27,27 @@
   "Registered by app.boot, which requires this namespace."
   (keyword "app.boot" "open-item"))
 
-(defn short-id-from-slug [slug] (last (clojure.string/split (or slug "") #"-")))
+(defn short-id-from-slug
+  "The short id a slug ends with (before the @ of a link to a block in it)."
+  [slug]
+  (last (clojure.string/split (first (clojure.string/split (or slug "") #"@")) #"-")))
+
+(defn anchor-from-slug
+  "The block the slug's link is to (after its @), if any."
+  [slug]
+  (some-> (second (clojure.string/split (or slug "") #"@")) model/anchor-block-id))
 
 ;; Opening an item route selects the item whose short id ends the slug.
 (defmethod router/go-route :items.routes/->item [db [_ {:keys [item-slug]}]]
   (let [short-id (short-id-from-slug item-slug)
         item (some #(when (= short-id (model/short-id (:item-id %))) %) (items.state/all-items db))]
-    (if item (flow/dispatch-next db open-item-event (:item-id item)) db)))
+    (if item
+      ;; A link to a block in the item: the page scrolls to it once it shows
+      ;; (page.views).
+      (-> (assoc db ::anchor-block-id (anchor-from-slug item-slug))
+          (flow/dispatch-next open-item-event (:item-id item)))
+      db)))
+
+(flow/reg-sub ::anchor-block-id (fn [db _] (::anchor-block-id db)))
+
+(flow/reg-event ::clear-anchor-block-id (fn [db] (dissoc db ::anchor-block-id)))
