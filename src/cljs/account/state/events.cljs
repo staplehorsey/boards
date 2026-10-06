@@ -74,6 +74,9 @@
   (fetch-user!)
   (when (and (= "members" event) (= workspace-id (:active-workspace-id db)))
     (flow/dispatch ::members-changed workspace-id))
+  ;; A viewer asked for editor access: the admins' open Members tab shows it.
+  (when (and (= "role-requests" event) (= workspace-id (:active-workspace-id db)) (flow/sub db ::settings/open?))
+    (settings/load-role-requests!))
   ;; The user's favorites changed in another browser.
   (when (and (= "favorites" event) (= workspace-id (:active-workspace-id db)))
     (flow/dispatch :items.state.pinlist/load-favorites))

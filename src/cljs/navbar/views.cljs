@@ -32,6 +32,7 @@
             [red.dom :as dom]
             [red.platform :as platform]
             [team.state.workspace-teams]
+            [workspace.views.viewer-upgrade :as viewer-upgrade]
             [red.react :as react]
             [red.router :as router]
             [reagent.core :as r]
@@ -115,9 +116,10 @@
           modal-open? (flow/<sub :items.new.modal.state/modal-open?)]
       (when (or editor? (and viewer? can-request?))
         [:<>
-         ;; TODO(server): Mse (the viewer upgrade menu) asks for editor access (workspace.request-role-change, which
-         ;; the server lacks). The create-new commands (qKe) are app.commands.
-         [:div {:class (css :position :relative :flex-shrink 0 :margin-left "8px" :z-index 1)}
+         ;; A viewer's button is disabled and shows Mse (the viewer upgrade menu) on hover, which asks the
+         ;; workspace's admins for editor access (workspace.request-role-change). The create-new commands
+         ;; (qKe) are app.commands.
+         [(if editor? :div viewer-upgrade/hover-card) {:class (css :position :relative :flex-shrink 0 :margin-left "8px" :z-index 1)}
           [tooltip (when (and editor? (not modal-open?))
                      {:tooltip "Create new…" :shortcut "alt-defmod-n" :alignment :bottom :distance 12 :delay :long})
            [hoverable {:hover- hover}

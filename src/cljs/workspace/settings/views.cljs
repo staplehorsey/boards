@@ -105,6 +105,16 @@
           my-role (:role (<sub :workspace.state.get/active-workspace))]
       [:div
        (when admin? [invite-form])
+       (when (and admin? (seq (get-value :role-requests)))
+         [:div {:style {:margin-bottom "20px"} :data-wc "role-requests"}
+          [heading "Editor access requests"]
+          (for [{:keys [user-id name email] :as r} (get-value :role-requests)]
+            ^{:key (str user-id)}
+            [row
+             [person r]
+             [:span {:style {:color fg-subtle :font-size "13px"}} "wants to be an editor"]
+             [primary {:on-click #(settings/resolve-role-request! user-id true) :aria-label (str "Approve " email)} "Approve"]
+             [button {:on-click #(settings/resolve-role-request! user-id false) :aria-label (str "Deny " email)} "Deny"]])])
        [heading "Members"]
        (for [{:keys [user-id role] :as m} (get-value :members)]
          ^{:key (str user-id)}

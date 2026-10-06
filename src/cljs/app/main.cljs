@@ -22,6 +22,7 @@
             [workspace.state.members]
             [items.state.pinlist]
             [items.state.select]
+            [workspace.state.role-request]
             [library.importer.state]
             [uni.flow :as flow]))
 
@@ -83,6 +84,7 @@
   (flow/dispatch-sync ::boot/boot-server loaded)
   (flow/dispatch :account.state.events/init)
   (flow/dispatch :items.state.pinlist/load-favorites)
+  (flow/dispatch :workspace.state.role-request/load-request)
   (content-size/watch-viewport-size!)
   (load-workspace-data!)
   (server/watch-client-state!)
