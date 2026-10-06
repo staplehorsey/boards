@@ -45,7 +45,7 @@
 (defn- block-texts [object]
   (->> (get-in object [:data :content]) (sort-by (comp str :idx val)) (map (comp layout/block-text val))))
 
-(defn- label-lines
+(defn label-lines
   "The non-blank lines of a connector's or frame's text, nil without.
   Original: D0e."
   [object]
@@ -163,7 +163,8 @@
                                (keep (fn [c]
                                        (when-let [d (edge-desc c names)]
                                          (assoc d :container (common-parent (get-in c [:data :from-id])
-                                                                            (get-in c [:data :to-id]) parents))))
+                                                                            (get-in c [:data :to-id]) parents)
+                                                  :connector c)))
                                      conns))
         counter (volatile! 0)
         level (fn level [container base]
@@ -177,7 +178,10 @@
                                      (fn [i o]
                                        (let [full (object-model/full-rect o)]
                                          (cond-> {:id (names (:item-id o)) :object o :index (+ base i)
-                                                  :width (:width full) :height (:height full)}
+                                                  :width (:width full) :height (:height full)
+                                                  :label (label-lines o)
+                                                  :shape (or (get-in o [:data :shape-type]) :rect)
+                                                  :rotation (or (get-in o [:data :angle]) 0)}
                                            (containers (:item-id o))
                                            (assoc :children (level (:item-id o) (+ base i 1))))))
                                      ordered))

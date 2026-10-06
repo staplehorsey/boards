@@ -2,14 +2,17 @@
   "The board's context menu. Original: context-menu*
   :board.canvas.views.contextmenu/board (main.js:489067) and its parts (ZIg,
   IIg, SOg, POg, QOg, IOg, zOg; main.js:282345-282420, 307450-307524).
-  TODO(port): the read-only menus (LIg, NIg), the sequence diagram menu
-  (HGg), copying as an image, SVG or a link to the board position (BGg,
-  AGg, DGg, UIg), the Paste as options
-  other than plain text (markdown, bulleted list, sticky notes, cards,
-  table, image: they convert the clipboard's HTML through the editor's
-  hiccup, MD), opening links and attachments (aIg),
-  and adding comments (J5)."
-  (:require [board.print.state :as print-state]
+  Without edit access a selection's menu is Copy and Copy as… (LIg, NIg).
+  TODO(port): the sequence diagram menu (HGg, combining as a sequence diagram
+  JHg) and the Set as Template Tip item (CIg); Copy link to board position
+  (UIg), which needs the item URL options (a view rect after an @ in the
+  route, items.model.url) that nothing opens a link with yet."
+  (:require [board.attachment.model :as attachment]
+            [board.attachment.upload :as upload]
+            [board.comment.state]
+            [board.mermaid.export :as mermaid]
+            [board.print.state :as print-state]
+            [board.share.copy-as :as copy-as]
             [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c]
             [board.clipboard.state]
@@ -133,20 +136,28 @@
                                 (.catch (fn [_] nil)))))}]
    [paste-as-menu {:type :board :viewport-key vk :pos pos}]])
 
+(defn- svg-clipboard?
+  "Whether the browser can put an SVG on the clipboard. Original: eLd."
+  []
+  (boolean (and (exists? js/ClipboardItem) (fn? (.-supports js/ClipboardItem))
+                (.supports js/ClipboardItem "image/svg+xml"))))
+
 (defn- board-menu
   "The menu on the empty board. Original: ZIg."
   [vk {:keys [left top]}]
   (let [pos (<sub ::viewport/window->board-pos vk {:x left :y top})
         can-paste? (<sub :board.state.access/readwrite? vk)]
     [:<>
-     [menu-item {:title "Copy as image" :icon :copy-as-image-20 :on-click #(print-state/copy-as-png! @flow/app-db vk)
+     [menu-item {:title "Copy as image" :icon :copy-as-image-20 :on-click #(copy-as/copy-as-image! @flow/app-db vk)
                  :shortcut [c/mod-key c/shift-key "C"]}]
-     [menu-item {:title "Copy as SVG" :icon :copy-as-svg-20 :on-click #(print-state/copy-as-svg! @flow/app-db vk)}]
+     (when (svg-clipboard?)
+       [menu-item {:title "Copy as SVG" :icon :copy-as-svg-20 :on-click #(print-state/copy-as-svg! @flow/app-db vk)}])
      [menu-item {:title "Copy link to board position" :icon :link-to-object-20 :on-click (fn [] nil)}]
      (when (and can-paste? (clipboard/can-read?)) [paste-item vk pos])
      [menu-separator]
      (when (and (<sub :items.state.access/can-comment? (:file-id vk)) (not (:embed? vk)))
-       [menu-item {:title "Add comment" :icon :comment-outline-20 :on-click (fn [] nil)
+       [menu-item {:title "Add comment" :icon :comment-outline-20
+                   :on-click #(flow/dispatch :board.comment.state/add-or-select-comment vk nil pos)
                    :shortcut [c/mod-key c/alt-key "M"]}])
      [menu-separator]
      [menu-item {:title "Zoom in" :icon :zoom-in-20 :shortcut ["="]
@@ -162,22 +173,42 @@
 ;; ---------------------------------------------------------------------------
 ;; Selected objects
 
+(defn- copy-as-menu
+  "Copy as…: the pictures, the Mermaid text and the link. Original: YHg."
+  [vk]
+  [submenu {:title "Copy as…" :icon :copy-as-20 :menu-size :small :menu-layer-id context-menu/layer-id}
+   [menu-item {:title "PNG" :icon :copy-as-image-20 :on-click #(copy-as/copy-as-image! @flow/app-db vk)
+               :shortcut [c/mod-key c/shift-key "C"]}]
+   [menu-item {:title "PNG with background" :icon :copy-as-image-20
+               :on-click #(copy-as/copy-as-image! @flow/app-db vk :transparent? false)}]
+   [menu-item {:title "PNG in dark mode" :icon :copy-as-image-20
+               :on-click #(copy-as/copy-as-image! @flow/app-db vk :transparent? false :mode :dark)}]
+   [menu-item {:title "PNG in light mode" :icon :copy-as-image-20
+               :on-click #(copy-as/copy-as-image! @flow/app-db vk :transparent? false :mode :light)}]
+   (when (svg-clipboard?)
+     [menu-item {:title "SVG" :icon :copy-as-svg-20 :on-click #(print-state/copy-as-svg! @flow/app-db vk)}])
+   (when (mermaid/can-export? @flow/app-db vk)
+     [menu-item {:title "Mermaid" :icon :copy-as-mermaid-20 :on-click #(mermaid/copy-as-mermaid! @flow/app-db vk)}])
+   (when (<sub :board.clipboard.state/can-copy-link-to-object? vk)
+     [menu-item {:title "Link to object" :icon :link-to-object-20
+                 :on-click #(flow/dispatch-sync :board.clipboard.state/copy-link-to-object vk)
+                 :shortcut [c/mod-key c/alt-key c/shift-key "C"]}])])
+
+(defn- read-only-items
+  "Copy and Copy as…, all that is left of the selection's menu without edit
+  access. Original: $Hg."
+  [vk]
+  [:<>
+   [menu-item {:title "Copy" :icon :copy-20 :on-click #(js/document.execCommand "copy") :shortcut [c/mod-key "C"]}]
+   [copy-as-menu vk]])
+
 (defn- copy-items
-  "Copy, Copy as…, Cut and Delete. Original: ZHg, YHg."
+  "Copy, Copy as…, Cut and Delete. Original: ZHg."
   [vk]
   [:<>
    ;; Original: tGg / yGg, through the window's copy and cut events.
    [menu-item {:title "Copy" :icon :copy-20 :on-click #(js/document.execCommand "copy") :shortcut [c/mod-key "C"]}]
-   [submenu {:title "Copy as…" :icon :copy-as-20 :menu-size :small :menu-layer-id context-menu/layer-id}
-    [menu-item {:title "PNG" :icon :copy-as-image-20 :on-click #(print-state/copy-as-png! @flow/app-db vk) :shortcut [c/mod-key c/shift-key "C"]}]
-    [menu-item {:title "PNG with background" :icon :copy-as-image-20
-                :on-click #(print-state/copy-as-png! @flow/app-db vk :background "#F0F4F7")}]
-    [menu-item {:title "PNG in dark mode" :icon :copy-as-image-20 :on-click (fn [] nil)}]
-    [menu-item {:title "PNG in light mode" :icon :copy-as-image-20 :on-click (fn [] nil)}]
-    [menu-item {:title "SVG" :icon :copy-as-svg-20 :on-click #(print-state/copy-as-svg! @flow/app-db vk)}]
-    [menu-item {:title "Link to object" :icon :link-to-object-20
-                :on-click #(flow/dispatch-sync :board.clipboard.state/copy-link-to-object vk)
-                :shortcut [c/mod-key c/alt-key c/shift-key "C"]}]]
+   [copy-as-menu vk]
    [menu-item {:title "Cut" :icon :cut-20 :on-click #(js/document.execCommand "cut") :shortcut [c/mod-key "X"]}]
    [menu-item {:title "Delete" :icon :delete-outline-20 :danger? true :shortcut ["Delete"]
                :on-click (fn []
@@ -279,15 +310,54 @@
                                                    (assoc-in board [:data :thumbnail-object-id] item-id))
                                                  (assoc-in [:data :version-id] (random-uuid)))))}]]))
 
+(defn- save-as!
+  "Downloads `url` as file `name`."
+  [url name]
+  (let [a (js/document.createElement "a")]
+    (set! (.-href a) url)
+    (set! (.-download a) (or name "file"))
+    (js/document.body.appendChild a)
+    (.click a)
+    (.remove a)))
+
+(defn- open-items
+  "Downloading and opening a file, opening a link, for an attachment or an object
+  with an address. Original: aIg."
+  [object]
+  (if (= :attachment (get-in object [:data :object-type]))
+    (let [att (attachment/attachment object)
+          ready? (= :completed (:state att))
+          id (:attachment-id att)
+          with-url (fn [f] (fn [] (-> (upload/download-url id) (.then f) (.catch #(js/console.warn "Could not get the file" %)))))]
+      [:<>
+       [menu-separator]
+       [menu-item {:title "Download file" :icon :download-20 :disabled? (not ready?)
+                   :on-click (with-url #(save-as! % (:file-name att)))}]
+       [menu-item {:title "Open in new tab" :icon :exit-right-up-20 :disabled? (not ready?)
+                   :on-click (with-url #(js/window.open % "_blank" "noopener,noreferrer"))}]])
+    (when-let [url (get-in object [:data :url])]
+      [:<>
+       [menu-separator]
+       [menu-item {:title "Open in new tab" :icon :exit-right-up-20
+                   :on-click #(js/window.open url "_blank" "noopener,noreferrer")}]])))
+
+(defn- comment-target?
+  "Whether comments go on this kind of object. Original: valid-comment-target?."
+  [object]
+  (not (#{:note :task} (get-in object [:data :object-type]))))
+
 (defn- object-menu
   "The menu for one selected object. Original: KIg."
   [vk {:keys [item-id] :as object} {:keys [left top]}]
   (let [pos (<sub ::viewport/window->board-pos vk {:x left :y top})]
     [:<>
      [copy-items vk]
-     [menu-separator]
-     [menu-item {:title "Add comment" :icon :comment-outline-20 :on-click (fn [] pos nil)
-                 :shortcut [c/mod-key c/alt-key "M"]}]
+     [open-items object]
+     (when (comment-target? object)
+       [:<>
+        [menu-separator]
+        [menu-item {:title "Add comment" :icon :comment-outline-20 :shortcut [c/mod-key c/alt-key "M"]
+                    :on-click #(flow/dispatch :board.comment.state/add-or-select-comment vk item-id pos)}]])
      [style-items vk]
      [menu-separator]
      [arrange-menu vk]
@@ -355,14 +425,19 @@
                                          :operation :undo/delete))}])
 
 (defmethod context-menu/context-menu* ::board [{:keys [pos props]}]
-  ;; Original: context-menu* ::board (by access and selection size).
+  ;; Original: context-menu* ::board (by access and selection size). Without edit
+  ;; access a selection's menu is Copy and Copy as… (LIg, NIg).
   (let [vk (:viewport-key props)
         objects (<sub :board.selection.state/selected-objects vk)
-        anchor (<sub :board.selection.state/selected-connector-anchor vk)]
+        anchor (<sub :board.selection.state/selected-connector-anchor vk)
+        writer? (<sub :board.state.access/readwrite? vk)]
     (case (count objects)
       0 [board-menu vk pos]
-      1 (let [table-sel (<sub :board.table.select/selection vk (:item-id (first objects)))]
-          (cond anchor [anchor-menu vk (first objects) anchor]
-                table-sel [table-menu vk (first objects) pos table-sel]
-                :else [object-menu vk (first objects) pos]))
-      [objects-menu vk objects])))
+      (if-not writer?
+        [read-only-items vk]
+        (if (= 1 (count objects))
+          (let [table-sel (<sub :board.table.select/selection vk (:item-id (first objects)))]
+            (cond anchor [anchor-menu vk (first objects) anchor]
+                  table-sel [table-menu vk (first objects) pos table-sel]
+                  :else [object-menu vk (first objects) pos]))
+          [objects-menu vk objects])))))

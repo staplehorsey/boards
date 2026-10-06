@@ -31,6 +31,7 @@
             [red.clipboard]
             [board.clipboard.image]
             [board.print.state]
+            [board.share.copy-as]
             [search.state.combined-menu]
             [board.object.state.lock]
             [board.object.model :as object-model]
@@ -507,7 +508,7 @@
     {:shortcut "alt-s" :title "Align bottom" :when :kb-pred/readwrite :handler (align :align-v-bottom)}
     {:shortcut "defmod-shift-c" :title "Copy as image"
      :handler (fn [{:keys [viewport-key]} _]
-                (board.print.state/copy-as-png! @flow/app-db viewport-key)
+                (board.share.copy-as/copy-as-image! @flow/app-db viewport-key)
                 true)}
     {:shortcut "defmod-alt-shift-c" :title "Copy link to object"
      :handler (fn [{:keys [viewport-key]} _]
