@@ -1,7 +1,7 @@
 (ns board.object.state.align
   "Aligning and distributing the selected objects. Original:
   board.object.state.align (I5, sHg, hHg, mHg, lHg; main.js:307053-307167).
-  TODO(port): aligning a single object inside its parent."
+  A single object aligns within its parent."
   (:require [board.object.model :as object-model]
             [board.object.state.move :as move]
             [board.selection.state :as selection]
@@ -124,7 +124,9 @@
         objects (filter #(takes-part? % types align) selected)
         rects (keep #(some-> (alignment-rect %) (assoc :id (:item-id %))) objects)]
     (if (seq rects)
-      (let [b (bounds rects)
+      (let [parent (when (= 1 (count rects))
+                     (get-in db [:items (:file-id vk) :woc :items (get-in (first objects) [:data :parent-object-id])]))
+            b (bounds (or (some-> parent alignment-rect vector) rects))
             moved (cond (= :distribute-grid align) (distribute-grid rects b)
                         (distributions align) (distributed rects b align)
                         :else (map #(aligned % b align) rects))
