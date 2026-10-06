@@ -28,3 +28,19 @@
         inside (note :in 2100 10 50 50)
         items (into {} (map (juxt :item-id identity)) [wide inside])]
     (is (= :wide (group/calc-parent-id items inside :index (group/candidate-index items))))))
+
+(defn- shape [id type x y w h order]
+  {:item-id id :parent-id :board :item-type :object
+   :data {:object-type type :rect {:x x :y y :width w :height h} :order [order]}})
+
+(deftest an-overlay-hides-what-is-under-it-from-taking-children-but-frames
+  (let [child (shape :child :text 120 120 20 20 9)
+        note (shape :note :simple-note 0 0 400 400 1)
+        overlay (shape :overlay :w-overlay 50 50 300 300 2)
+        items (fn [& os] (into {} (map (juxt :item-id identity)) (conj os child)))]
+    (is (= :note (group/calc-parent-id (items note) child)) "alone, the note takes it")
+    (is (nil? (group/calc-parent-id (items note overlay) child)) "an overlay above the note hides it")
+    (is (= :frame (group/calc-parent-id (items note overlay (shape :frame :frame 0 0 400 400 0)) child))
+        "a frame under the overlay still takes it")
+    (is (= :note (group/calc-parent-id (items note (shape :overlay :w-overlay 50 50 300 300 0)) child))
+        "an overlay under the note leaves it")))
