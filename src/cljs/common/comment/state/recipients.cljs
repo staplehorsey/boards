@@ -19,3 +19,10 @@
   (flow/call-event db ::recipients-request-fail))
 
 (flow/reg-event ::load-attached-to-recipients load-attached-to-recipients)
+
+(defn load-reply-recipients
+  "Asks for the recipients of the reply being written: the request fails here too."
+  [db & _]
+  (flow/call-event db ::recipients-request-fail))
+
+(flow/reg-event ::load-reply-recipients load-reply-recipients)

@@ -8,6 +8,7 @@
   (:require ["/emoji/emoji_mart.js" :as emoji-mart]
             [account.avatar.state]
             [common.comment.state.crud]
+            [common.comment.state.read-cursor]
             [editor.core.state.focus]
             [board.editor.views :as editor-views]
             [editor.core.views.input :as input]
@@ -278,7 +279,7 @@
               [:button {:class "us-c12b5c7e us-8ef96408 us-0ac7f555 us-7275de58 us-2166b37c" :type "button" :aria-label "Re-Open comment"
                         :on-click #(flow/dispatch ::state/reopen id)} "Re-Open"]
               [:button {:class "us-089367ae us-013d0d63 us-87e7337f us-9f31f3bc us-a29ad855 us-2166b37c" :aria-label "Resolve"
-                        :title "Resolve" :on-click #(flow/dispatch ::state/resolve id)}
+                        :title "Resolve" :on-click #(flow/dispatch :common.comment.state.crud/resolve-comment id)}
                [icon/icon {:icon :comment-resolve-20}]]))
           [:div {:class "us-095ad1d2" :style {:position "relative"}}
            [:button {:class "us-089367ae us-0ac7f555 us-2166b37c us-013d0d63 us-87e7337f" :aria-label "More" :aria-haspopup "menu"
@@ -293,7 +294,8 @@
                                            (reset! copied? true)
                                            (js/setTimeout #(do (reset! copied? false) (reset! menu-open? false)) 800))}]
               [menu/menu-item {:icon :text-blockquote-20 :title "Quote reply" :container* :button :container-props {:type :button :role "menuitem"}
-                               :on-click (fn [] (reset! menu-open? false) (flow/dispatch ::state/start-quote id))}]
+                               :on-click (fn [] (reset! menu-open? false) (flow/dispatch :common.comment.state.read-cursor/set-read-cursor (:file-id vk) (if root? id (get-in c [:data :attached-to-id])))
+                                            (flow/dispatch :common.comment.state.crud/add-comment-with-props id))}]
               [menu/menu-item {:icon :pen-outline-20 :title "Edit" :container* :button :container-props {:type :button :role "menuitem"}
                                :on-click (fn [] (reset! menu-open? false) (flow/dispatch ::state/start-edit id))}]
               [menu/menu-item {:icon :delete-outline-20 :title "Delete" :danger? true :container* :button :container-props {:type :button :role "menuitem"}
