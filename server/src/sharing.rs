@@ -19,7 +19,7 @@ use crate::state::AppState;
 use crate::workspaces::{self as ws, Role};
 
 /// The ids of `item` and its ancestors, nearest first.
-async fn lineage(db: &PgPool, item: Uuid) -> ApiResult<Vec<Uuid>> {
+pub(crate) async fn lineage(db: &PgPool, item: Uuid) -> ApiResult<Vec<Uuid>> {
     Ok(sqlx::query_scalar(
         "WITH RECURSIVE up(item_id, parent_id, depth) AS (
              SELECT item_id, parent_id, 0 FROM items WHERE item_id = $1

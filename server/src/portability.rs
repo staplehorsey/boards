@@ -447,6 +447,9 @@ pub async fn export(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, 
     .bind(w)
     .fetch_all(db)
     .await?;
+    // Not what's in a private team the caller isn't in.
+    let hidden = crate::teams::hidden_items(db, w, user.user_id).await?;
+    let all: Vec<Item> = all.into_iter().filter(|i| !hidden.contains(&i.item_id)).collect();
     let mut children: HashMap<Uuid, Vec<&Item>> = HashMap::new();
     for it in &all {
         if let Some(p) = it.parent_id {

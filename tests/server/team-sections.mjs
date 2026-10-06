@@ -4,7 +4,7 @@
 //
 //   BOARDS_URL=http://localhost:8697 node tests/server/team-sections.mjs
 import WebSocket from 'ws';
-import {assert, boardWrite, join, rejects, run, step, user, BASE} from './lib-api.mjs';
+import {assert, boardWrite, join, rejects, run, step, transit, user, uuid, BASE} from './lib-api.mjs';
 
 let W;
 const sync = (me, w, since = 0) => me.call('items.sync', {'workspace-id': w, since});
@@ -98,6 +98,52 @@ await run('team sections', async () => {
     await bob.call('team.remove-member', {'team-id': secret, 'user-id': bobId});
     assert.ok(!ids(await sync(bob, w)).includes(board));
     await rejects(bob.call('items.get', {'item-id': board}), 403);
+  });
+
+  await step('MCP, the agent, export, task export, favorites and notifications show a non-member nothing of it', async () => {
+    const aliceId = await idOf(alice), bobId = await idOf(bob);
+    const mcp = async (me, name, args) => {
+      const res = await fetch(`${BASE}/mcp`, {method: 'POST',
+        headers: {'content-type': 'application/json', 'x-dev-user': me.email},
+        body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}})});
+      return (await res.json()).result;
+    };
+    // Alice (a member) sees the board through MCP; Bob (not in the team) does not.
+    const listed = r => (r.structuredContent ?? []).map(i => i.id);
+    assert.ok(listed(await mcp(alice, 'list_items', {workspace_id: w})).includes(board));
+    assert.ok(!listed(await mcp(bob, 'list_items', {workspace_id: w})).includes(board));
+    assert.ok(!listed(await mcp(bob, 'list_items', {workspace_id: w, parent_id: secretSection})).length);
+    assert.ok(!listed(await mcp(bob, 'search', {workspace_id: w, query: 'Plans'})).includes(board));
+    assert.ok(listed(await mcp(alice, 'search', {workspace_id: w, query: 'Plans'})).includes(board));
+    for (const [name, args] of [['get_board', {board_id: board}],
+                                ['add_objects', {board_id: board, objects: [{type: 'sticky', text: 'x', x: 0, y: 0}]}],
+                                ['add_comment', {board_id: board, text: 'hi'}],
+                                ['create_board', {workspace_id: w, title: 'Sneaky', parent_id: secretSection}]]) {
+      const r = await mcp(bob, name, args);
+      assert.ok(r.isError, `${name} should fail for a non-member`);
+    }
+    assert.ok(!(await mcp(alice, 'get_board', {board_id: board})).isError);
+    // Exporting the workspace leaves it out.
+    const count = async me => (await mcp(me, 'export', {workspace_id: w})).structuredContent.items;
+    assert.ok(await count(alice) > await count(bob));
+    // Task export of the board.
+    assert.equal((await bob.get(`/api/task-export.fetch?workspace-id=${w}&project-id=${board}`)).status, 403);
+    assert.equal((await alice.get(`/api/task-export.fetch?workspace-id=${w}&project-id=${board}`)).status, 200);
+    // A comment mentioning Bob there tells nobody who can't see it.
+    const u = id => `~u${id}`;
+    const comment = {'item-id': uuid(), 'parent-id': board, 'item-type': 'comment', title: '',
+      data: transit({content: [[':p', 'Hi ', [':ref', {'user-id': u(bobId)}, '@Bob']]], 'user-id': u(aliceId), 'attached-to-id': u(board)})};
+    await alice.write(w, [comment]);
+    const inbox = await bob.call('notifications.list', {'workspace-id': w});
+    assert.ok(!JSON.stringify(inbox).includes(board));
+    // Its mention suggestions are its members only, and no team.
+    const sugg = await alice.call('items.list-mention-suggestions', {'item-id': board, 'search-text': ''});
+    assert.ok(sugg.suggestions.every(s => s.kind === 'user' && s['user-id'] === aliceId), JSON.stringify(sugg));
+    await rejects(bob.call('items.list-mention-suggestions', {'item-id': board, 'search-text': ''}), 403);
+    // A favorite from before he left is no longer listed, and he can't add it.
+    await rejects(bob.call('favorites.add', {'workspace-id': w, 'item-id': board}), 403);
+    await alice.call('favorites.add', {'workspace-id': w, 'item-id': board});
+    assert.ok((await alice.call('favorites.list', {'workspace-id': w})).items.some(i => i['item-id'] === board));
   });
 
   await step('anyone in the workspace may join an open team, not a private one', async () => {

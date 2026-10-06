@@ -1039,6 +1039,8 @@ pub async fn call(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> A
             .bind(w)
             .fetch_all(&st.db)
             .await?;
+            let hidden = crate::teams::hidden_items(&st.db, w, user.user_id).await?;
+            let rows: Vec<Item> = rows.into_iter().filter(|i| !hidden.contains(&i.item_id)).collect();
             json!(rows.iter().filter(|i| transit::decode(&i.data)[":template?"].as_bool() == Some(true)).map(|i| json!({ "id": i.item_id, "title": i.title })).collect::<Vec<_>>())
         }
         "create_from_template" => {

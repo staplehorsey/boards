@@ -87,6 +87,21 @@ pub async fn write(
     items: Vec<ItemWrite>,
     origin: Option<Uuid>,
 ) -> ApiResult<Vec<Item>> {
+    // Nobody writes what's in a private team they aren't in (the app, the socket, MCP and the agent alike).
+    crate::teams::check_writes(db, workspace, user, &items).await?;
+    write_unchecked(db, hub, workspace, user, items, origin).await
+}
+
+/// `write` without the private-team check: for the server's own changes to a
+/// team's section (a team admin who isn't a member still renames or deletes the team).
+pub async fn write_unchecked(
+    db: &PgPool,
+    hub: &Hub,
+    workspace: Uuid,
+    user: Uuid,
+    items: Vec<ItemWrite>,
+    origin: Option<Uuid>,
+) -> ApiResult<Vec<Item>> {
     if items.is_empty() {
         return Ok(vec![]);
     }

@@ -121,13 +121,26 @@ A **private** team's section, and everything inside it, belongs to its members
 (`teams::hidden_items`): the others (workspace admins too, until they add
 themselves) don't get it from `items.sync` or the live socket (items, presence
 and voting), can't read it with `items.get`, `items.list` or `items.list-log`,
-and can't write into it (`teams::check_writes`, for `items.sync` and the socket
-alike). A share still reaches people outside. `team.get-workspace-teams` lists a
-private team only to its members and the workspace's admins. Joining or leaving a
-private team (or making a team private or open) sends the people it concerns the
-account event `team-access`, and the page reads the workspace again. Not covered:
-the MCP and agent tools, search and `workspace.export` read the workspace as the
-caller's role does, not by team.
+and can't write into it: `items::write` itself refuses (`teams::check_writes`),
+so the app, the socket, MCP and the AI chat alike. `sharing::require_item` and
+the MCP's `item_for` treat those items as absent, so `items.get`, `items.list`,
+`items.list-log`, `get_board` and every board tool, task export, voting,
+favorites and comments refuse them. The lists leave them out: `items.sync`, the
+socket (items, presence, voting), MCP `list_items`/`search`/`list_templates`,
+`workspace.export` and the `export` tool, the inbox (`notifications.list`/`get`
+and the counts), followed boards and `favorites.list`. A share still reaches
+people outside. Comments there tell only the team's members
+(`teams::private_audience`), and their mention suggestions are those members and
+no team. `team.get-workspace-teams` lists a private team only to its members and
+the workspace's admins. Joining or leaving a private team (or making a team
+private or open) sends the people it concerns the account event `team-access`,
+and the page reads the workspace again. The server's own changes to a team's
+section (`team.update`, `team.delete`) use `items::write_unchecked`, so a
+workspace admin outside the team can still rename or delete it. Not guarded
+by team: uploaded assets (read by id, unguessable), the platform admin's counts,
+and the agent's placement lookups by id (agent.rs, agent_more.rs), which read a
+hidden parent's data only to place an object there, and then `items::write`
+refuses.
 
 ### Permissions
 

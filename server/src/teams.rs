@@ -52,6 +52,18 @@ pub async fn hidden_items(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult
     Ok(ids.into_iter().chain(roots).collect())
 }
 
+/// The people who may see `item` when it lies inside a private team's section:
+/// that team's members. None when it doesn't.
+pub async fn private_audience(db: &PgPool, item: Uuid) -> ApiResult<Option<HashSet<Uuid>>> {
+    let lineage = crate::sharing::lineage(db, item).await?;
+    let team: Option<Uuid> = sqlx::query_scalar("SELECT team_id FROM teams WHERE private AND section_id = ANY($1)")
+        .bind(&lineage)
+        .fetch_optional(db)
+        .await?;
+    let Some(team) = team else { return Ok(None) };
+    Ok(Some(team_users(db, team).await.into_iter().collect()))
+}
+
 /// Fails when `writes` touch an item `user` may not see, or put one into a
 /// private team's section they aren't in.
 pub async fn check_writes(db: &PgPool, workspace: Uuid, user: Uuid, writes: &[ItemWrite]) -> ApiResult<()> {
@@ -192,7 +204,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
-            if let Err(e) = items::write(db, &st.hub, w, user.user_id, vec![section_write(section, w, team, name.trim(), false)], None).await {
+            if let Err(e) = items::write_unchecked(db, &st.hub, w, user.user_id, vec![section_write(section, w, team, name.trim(), false)], None).await {
                 sqlx::query("DELETE FROM teams WHERE team_id = $1").bind(team).execute(db).await?;
                 return Err(e);
             }
@@ -262,7 +274,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .await?;
             // The section is named after the team.
             if let (Some(section), true) = (row.section_id, name != row.name) {
-                items::write(db, &st.hub, row.workspace_id, user.user_id, vec![section_write(section, row.workspace_id, team, &name, false)], None)
+                items::write_unchecked(db, &st.hub, row.workspace_id, user.user_id, vec![section_write(section, row.workspace_id, team, &name, false)], None)
                     .await?;
             }
             // Making a team private (or open) changes who sees its section.
@@ -285,7 +297,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                     .map(|i| ItemWrite { item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data: i.data, title: i.title, deleted: true })
                     .collect();
                 writes.push(section_write(section, row.workspace_id, team, &row.name, true));
-                items::write(db, &st.hub, row.workspace_id, user.user_id, writes, None).await?;
+                items::write_unchecked(db, &st.hub, row.workspace_id, user.user_id, writes, None).await?;
             }
             sqlx::query("DELETE FROM teams WHERE team_id = $1").bind(team).execute(db).await?;
             announce(st, row.workspace_id, &if row.private { users } else { vec![] });

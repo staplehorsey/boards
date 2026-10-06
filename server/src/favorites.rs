@@ -37,7 +37,9 @@ pub async fn list(st: &AppState, w: Uuid, user: Uuid) -> ApiResult<Value> {
         .bind(user)
         .fetch_all(&st.db)
         .await?;
-    Ok(json!({ "items": rows.into_iter().map(|(id, idx)| json!({ "item-id": id, "idx": idx })).collect::<Vec<_>>() }))
+    // Not what's in a private team the user has left.
+    let hidden = crate::teams::hidden_items(&st.db, w, user).await?;
+    Ok(json!({ "items": rows.into_iter().filter(|(id, _)| !hidden.contains(id)).map(|(id, idx)| json!({ "item-id": id, "idx": idx })).collect::<Vec<_>>() }))
 }
 
 pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) -> ApiResult<Value> {

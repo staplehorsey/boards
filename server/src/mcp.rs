@@ -102,6 +102,10 @@ pub(crate) fn opt_arg<T: serde::de::DeserializeOwned>(a: &Value, key: &str) -> A
 pub(crate) async fn item_for(st: &AppState, user: &CurrentUser, id: Uuid, min: Role) -> ApiResult<Item> {
     let item = items::get(&st.db, id).await?;
     ws::require(&st.db, item.workspace_id, user, min).await?;
+    // What's in a private team the user isn't in doesn't exist for them.
+    if crate::teams::hidden_items(&st.db, item.workspace_id, user.user_id).await?.contains(&item.item_id) {
+        return Err(ApiError::NotFound("item".into()));
+    }
     Ok(item)
 }
 
@@ -156,6 +160,8 @@ pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: 
             .bind(query)
             .fetch_all(db)
             .await?;
+            let hidden = crate::teams::hidden_items(db, w, me).await?;
+            let rows: Vec<Item> = rows.into_iter().filter(|i| !hidden.contains(&i.item_id)).collect();
             json!(rows.iter().map(|i| json!({"id": i.item_id, "type": match i.item_type.as_str() {
                                                    "file" => if transit::decode(&i.data)[":file-type"].as_str() == Some(":page") { "doc" } else { "board" },
                                                    "multipage" => "tabbed_folder", other => other },
