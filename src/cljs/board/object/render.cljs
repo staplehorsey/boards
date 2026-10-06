@@ -922,8 +922,19 @@
         {:x (+ x shape-padding left) :width w}))))
 
 (defmethod shape-text-box :diamond [object]
-  (let [{:keys [x width]} (get-in object [:data :rect])]
-    {:x (+ x (/ width 4)) :width (/ width 2)}))
+  (let [{:keys [x width]} (get-in object [:data :rect])
+        inset (js/Math.round (/ width 4))]
+    {:x (+ x inset) :width (- width (* 2 inset))}))
+
+(defn- text-inset-vertical
+  "How far a shape keeps its text from its top and bottom edges: 4, a diamond
+  a quarter of its height. Original: the text padding mL (:uT, the shape
+  object type), 4 either side but for the diamond's round(height / 4), which
+  ZTe/YTe place the text by."
+  [object]
+  (if (= :diamond (get-in object [:data :shape-type]))
+    (js/Math.round (/ (get-in object [:data :rect :height]) 4))
+    4))
 
 (defn- parallelogram-text-box [object angle]
   (let [{:keys [x width] :as r} (get-in object [:data :rect])
@@ -934,15 +945,15 @@
 (defmethod shape-text-box :flipped-parallelogram [object] (parallelogram-text-box object 108.435))
 
 (defn- shape-text-top
-  "Where text `text-h` tall starts in a shape, by its vertical alignment.
-  TODO(port): the original's insets for :top and :bottom per shape type (only
-  the triangle's bottom inset is checked)."
+  "Where text `text-h` tall starts in a shape, by its vertical alignment,
+  inside the shape's text inset and its content padding."
   [object text-h]
   (let [{:keys [y height]} (get-in object [:data :rect])
-        {:keys [top bottom] :or {top 0 bottom 0}} (content-padding object)]
+        {:keys [top bottom] :or {top 0 bottom 0}} (content-padding object)
+        inset (text-inset-vertical object)]
     (case (get-in object [:data :style :vertical-align])
-      :top (+ y 4 top)
-      :bottom (- (+ y height) text-h 4 bottom)
+      :top (+ y inset top)
+      :bottom (- (+ y height) text-h inset bottom)
       (- (+ y (/ (+ height top (- bottom)) 2)) (/ text-h 2)))))
 
 (declare render-shape)
