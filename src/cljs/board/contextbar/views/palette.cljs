@@ -1324,7 +1324,11 @@
 
 ;; Edit link: a field with the link's address above the bar; Enter saves it,
 ;; Escape or a click elsewhere closes it. Original: B0g (with qNg).
-;; TODO(port): the Remove link button for a link to an item (nNg).
+;; TODO(port): blocked: the Remove link button (nNg) is part of the link menu
+;; of links to items (qNg, with the field "Enter a URL or search files…"
+;; that searches the workspace's files and boards, tNg/wNg), a menu this bar
+;; does not have: it offers only the address field. It needs that file search
+;; wired to the bar; the address field itself matches the reference.
 (defn- link-edit*
   [ids vk & [{:keys [tooltip active?] :or {tooltip "Edit link" active? true}}]]
   (r/with-let [open? (r/atom false)
