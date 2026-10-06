@@ -5,6 +5,8 @@ export default {
   fixture: 'basic',
   async run({page, checkpoint, settle}) {
     await page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
+    await page.waitForTimeout(1500);
+    await page.mouse.move(792, 348);
     await page.mouse.click(792, 348); // Fixture shape
     await settle();
     await page.waitForTimeout(600);

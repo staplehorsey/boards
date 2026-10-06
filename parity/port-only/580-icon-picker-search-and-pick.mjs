@@ -14,7 +14,12 @@ export default {
     await checkpoint('categories');
     // Searching lists icons that draw.
     await page.keyboard.type('star');
-    await page.waitForTimeout(900);
+    // The partitions load on first use: wait for the results to draw.
+    await page.waitForFunction(() => {
+      const b = [...document.querySelectorAll('[data-wc=select-icon-popup] [data-wc=icon-button]')];
+      return b.length >= 3 && b.every(e => e.querySelector('svg path, svg polygon, svg circle, svg rect, svg line'));
+    }, null, {timeout: 8000}).catch(() => {});
+    await page.waitForTimeout(500);
     const found = await buttons.count();
     if (found < 3) throw new Error('expected icons for "star", got ' + found);
     const drawn = await buttons.evaluateAll(els => els.filter(e => e.querySelector('svg path, svg polygon, svg circle, svg rect, svg line')).length);
@@ -24,11 +29,13 @@ export default {
     await checkpoint('search');
     // The first result is focused; the arrow keys move on, Enter picks.
     await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(300);
     await page.keyboard.press('Enter');
     await page.waitForTimeout(600);
     await page.keyboard.press('Escape');
     await settle();
-    const glyph = await page.locator('[data-wc=changeable-item-icon] svg path, [data-wc=changeable-item-icon] svg polygon').count();
+    // The icon's partition loads on first use, so give it a moment to draw.
+    const glyph = await page.waitForFunction(() => document.querySelector('[data-wc=changeable-item-icon] svg path, [data-wc=changeable-item-icon] svg polygon'), null, {timeout: 6000}).then(() => 1, () => 0);
     if (!glyph) throw new Error('the titlebar icon is not drawn after picking');
     await checkpoint('picked');
   }
