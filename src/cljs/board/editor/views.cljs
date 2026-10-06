@@ -67,6 +67,12 @@
   "Original: the block type classes measured by the metrics list (main.js:228500)."
   (into {} (for [k [:ul :ol :checklist :h1 :h2 :h3 :code-block :quote-block :callout :togglelist]] [k (str (gensym (name k)))])))
 
+(defonce ^{:doc "The doc page's selection bar (editor.selection.plugin.contextbar.formatting.views/bar),
+  which registers itself: its controls are in the context bar's namespaces,
+  which need this one."}
+  page-selection-bar
+  (atom nil))
+
 (defn- object-type [object] (get-in object [:data :object-type]))
 
 (defmulti text-style
@@ -1294,7 +1300,13 @@
                       ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
                       "." content-cls "::selection{background-color:transparent}"
                       "." content-cls " ::selection{background:var(--native-selection-background)}"
-                      "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}")]
+                      "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}"
+                      ;; The colors of the editor's own context bar.
+                      ".contextbar-theme-pages{--button:oklch(61% 0.148288 249);--button-hover:oklch(65% 0.136676 249)"
+                      ";--background:oklch(33% 0.029558 248);--background-dark:#19242E;--selected:oklch(61% 0.148288 249)"
+                      ";--menu-separator:oklch(47% 0.032202 248 / 30%);--selected-hover:oklch(57% 0.147807 249)"
+                      ";--input-background:oklch(20% 0.0201 248);--menu-item-hover:oklch(47% 0.032202 248);--hover:oklch(20% 0.0201 248)"
+                      ";--subopts:oklch(76% 0.091986 249);--button-focus-ring:oklch(69% 0.119271 249)}")]
          [:div {:class (cx interactive-class (css :position :relative :min-height "100%"))
                 :data-wc "editor-interactive-content"}
           [:div {:class (cx interactive-dom-class (css :min-height "100%"))
@@ -1307,6 +1319,9 @@
             [:div {:class (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)
                    :ref #(set! (.-current content-ref) %)
                    :content-editable true
+                   ;; Back in the text after the bar let go of it: the editor has the keyboard again.
+                   :on-focus #(when (false? (flow/sub @flow/app-db :editor.core.state.focus/dom-focus? (:item-id object)))
+                                (flow/dispatch :editor.core.state.focus/set-dom-focus (:item-id object) true))
                    :suppress-content-editable-warning true
                    :data-slate-editor true
                    :id (str "content-" eid)
@@ -1329,6 +1344,8 @@
            [metrics content-cls nil]
            [synthetic-cursor cursor]]
           (when-not comment? [outline-dots object])
+          (when-let [bar (when-not comment? @page-selection-bar)]
+            [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])
     (let [r (editor-rect object)

@@ -7,6 +7,8 @@
 (flow/reg-event ::request-focus (fn [db editor-id] (assoc db ::focused-editor-id editor-id)))
 (flow/reg-event ::clear-focus (fn [db & _] (dissoc db ::focused-editor-id)))
 
+(flow/reg-sub ::dom-focus? (fn [db editor-id] (get-in db [::editors editor-id :dom-focus?])))
+
 (defn set-dom-focus
   "Original: d8c (plugins' on-focus hooks run when focused)."
   [db editor-id focused?]
