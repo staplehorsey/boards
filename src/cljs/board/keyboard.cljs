@@ -21,6 +21,8 @@
             [board.text.state]
             [board.group.state.upd]
             [board.grid.state]
+            [board.image.crop.state :as crop]
+            [board.image.crop.editing :as crop-editing]
             [board.image.state]
             [board.input.state]
             [board.object.state.align]
@@ -103,11 +105,8 @@
     (flow/dispatch :board.toolbar.mode.state/switch-mode mode {:shortcut "shift-c"})
     true))
 
-;; TODO(port): shortcuts whose handlers aren't ported yet: defmod-alt-m (comment),
-;; defmod-p (print), shift-alt-c
-;; (comment badges), c with comment access (comment tool), and the clipboard
-;; shortcuts' iPad
-;; bindings.
+;; TODO(port): c with comment access (comment tool), and the clipboard
+;; shortcuts' iPad bindings.
 
 (flow/reg-event ::capture-frame-children
                 ;; The selected frames take the objects that lie in them and drop
@@ -330,12 +329,14 @@
 
 (defn- zoom-shortcuts
   "Zooming in, out, to 100%, to the content or selection, and to the levels
-  on 3-9. Original: uTg."
-  []
+  on 3-9; `modal?` ones keep working while a modal mode is on. Original: uTg."
+  [& [modal?]]
   (let [on (fn [event & args]
              (fn [{:keys [viewport-key]} _] (apply flow/dispatch event viewport-key args) true))
         level (fn [n] (/ (js/Math.round (* 100 (/ 10 n))) 100))]
-    (into [{:shortcut "=" :title "Zoom in" :handler (on :board.viewport.state/zoom-in)}
+    (map #(cond-> % modal? (assoc :modal? true))
+         (into
+          [{:shortcut "=" :title "Zoom in" :handler (on :board.viewport.state/zoom-in)}
            {:shortcut "+" :title "Zoom in" :handler (on :board.viewport.state/zoom-in)}
            {:shortcut "-" :title "Zoom out" :handler (on :board.viewport.state/zoom-out)}
            {:shortcut "0" :title "Reset zoom" :handler (on :board.selection.state/reset-zoom)}
@@ -347,7 +348,27 @@
            {:shortcut "2" :title "Zoom to selection" :handler (on :board.selection.state/zoom-to-selection)}]
           (for [n (range 3 10)]
             {:shortcut (str n) :title (str "Zoom " (int (* 100 (level n))) "%")
-             :handler (on :board.viewport.state/update-zoom (level n))}))))
+             :handler (on :board.viewport.state/update-zoom (level n))})))))
+
+;; Cropping an image: only these keys work (the zoom ones, Escape closes, Enter
+;; applies). The arrows nudge the crop rect (Shift for 10).
+;; Original: the :kb-mode/image-edit shortcuts (main.js:493434).
+(defmethod keyboard/mode-shortcuts :kb-mode/image-edit [_ _context]
+  (let [nudge (fn [dx dy step]
+                (fn [_ _]
+                  (let [{:keys [rect]} (flow/sub @flow/app-db ::crop-editing/editing)]
+                    (flow/dispatch-sync ::crop/set-rect (assoc rect :x (+ (:x rect) (* step dx)) :y (+ (:y rect) (* step dy))))
+                    true)))]
+    {:shortcuts
+     (into (vec (zoom-shortcuts true))
+           (concat
+            [{:shortcut "esc" :title "Close editing" :modal? true
+              :handler (fn [_ _] (flow/dispatch-sync ::crop/close-editing-image) true)}
+             {:shortcut "enter" :title "Apply crop" :modal? true
+              :handler (fn [_ _] (flow/dispatch-sync ::crop/apply-crop) true)}]
+            (for [[k dx dy] [["left" -1 0] ["right" 1 0] ["up" 0 -1] ["down" 0 1]]
+                  [prefix step] [["" 1] ["shift-" 10]]]
+              {:shortcut (str prefix k) :modal? true :handler (nudge dx dy step)})))}))
 
 (defmethod keyboard/mode-shortcuts :kb-mode/board [_ _context]
   {:shortcuts
@@ -364,10 +385,19 @@
     {:shortcut "defmod-alt-m" :title "Add comment" :when :kb-pred/comment?
      :handler (fn [{:keys [viewport-key]} ^js e]
                 (.preventDefault e)
-                ;; (Measured afresh: the canvas may have moved with the sidebar.)
-                (flow/dispatch-sync :board.viewport.state/refresh-viewport-rect viewport-key)
-                (when-let [pos (flow/sub @flow/app-db :board.viewport.state/pointer-pos viewport-key)]
-                  (flow/dispatch :board.comment.state/start-free-comment viewport-key pos)))}
+                ;; With one object selected it comments on that; else it places a
+                ;; comment at the pointer. Original: zVg.
+                (if-let [id (flow/sub @flow/app-db :board.selection.state/single-selected-object-id viewport-key)]
+                  (flow/dispatch :board.comment.state/start-comment viewport-key id)
+                  (do
+                    ;; (Measured afresh: the canvas may have moved with the sidebar.)
+                    (flow/dispatch-sync :board.viewport.state/refresh-viewport-rect viewport-key)
+                    (when-let [pos (flow/sub @flow/app-db :board.viewport.state/pointer-pos viewport-key)]
+                      (flow/dispatch :board.comment.state/start-free-comment viewport-key pos)))))}
+    {:shortcut "shift-alt-c" :title "Toggle comment badges"
+     :handler (fn [{:keys [viewport-key]} _]
+                (flow/dispatch :board.comment.state/toggle-badges (:file-id viewport-key) :show-snackbar? true)
+                true)}
     {:shortcut "defmod-p" :title "Print board"
      :handler (fn [{:keys [viewport-key]} ^js e]
                 (.preventDefault e)
@@ -582,6 +612,25 @@
    [{:shortcut "a" :title "Add card" :handler [:board.plan.task.state/select-task-tool :visible? true :shortcut "a"]}
     {:shortcut "s" :title "Add stack" :handler [:board.plan.stack.state/select-stack-tool :visible? true :shortcut "s"]}
     {:shortcut "x" :title "Icon" :handler [:board.icon.state/select-icon-tool :shortcut "x"]}]})
+
+;; A selected card: ctrl-enter opens it, shift-enter adds one after it (to its stack
+;; when it is in one). Original: the :kb-mode/task shortcuts (main.js:498849).
+(defmethod keyboard/mode-shortcuts :kb-mode/task [_ _context]
+  {:props {:when :kb-pred/readwrite}
+   :shortcuts
+   [{:shortcut "defmod-enter" :title "Expand task"
+     :handler (for-single :task
+                          (fn [object _vk]
+                            (when-let [task-id (get-in object [:data :task-ref :item-id])]
+                              (flow/dispatch :board.plan.task.state/visit-task-object task-id)
+                              true)))}
+    {:shortcut "shift-enter" :title "Add task"
+     :handler (for-single :task
+                          (fn [object vk]
+                            (if-let [stack-id (get-in object [:data :parent-object-id])]
+                              (flow/dispatch :board.plan.stack.state/add-button-clicked vk stack-id)
+                              (flow/dispatch :board.plan.task.state/add-card-beside vk (:item-id object)))
+                            true))}]})
 
 ;; While the All tools menu is open, each item's one-key shortcut picks it.
 ;; Original: the :kb-mode/add-menu shortcuts (main.js:491398).

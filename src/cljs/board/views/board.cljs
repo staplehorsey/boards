@@ -6,6 +6,7 @@
             [board.plan.stack.panel-state :as stack-panel]
             [app.keyboard.state :as keyboard]
             [app.pane.views :as pane-views]
+            [board.comment.state]
             [board.editor.state]
             [board.history.state :as history]
             [board.input.state]
@@ -130,14 +131,23 @@
                                            [:board.present.primary.state/close-sidebar]
                                            [:board.present.primary.state/open-sidebar])}]]))
 
+(defn- comment-commands
+  "Original: G7h's Show/Hide comments on board.
+  TODO(port): the comments panel, resolved comments and notifications."
+  [vk]
+  (let [hidden? (<sub :board.comment.state/badges-hidden? (:file-id vk))]
+    [registry/command {:id :board-comments-on-board :title (if hidden? "Show comments on board" "Hide comments on board")
+                       :category :view :icon :comment-outline-20 :shortcut "shift-alt-c"
+                       :on-invoke-event [:board.comment.state/toggle-badges (:file-id vk) :show-snackbar? true]}]))
+
 (defn- commands
   "A board's commands. Original: S7h.
-  TODO(port): the comment (G7h) and debug (N7h) commands."
+  TODO(port): the debug (N7h) commands."
   [item]
   (let [pane (:pane (react/use-context pane-views/pane-context))
         vk (when pane (<sub ::viewport/viewport-key-for-pane-id (:pane-id pane)))]
     (when vk
-      [:<> [text-commands vk] [board-cmd/board-commands item vk] [present-commands vk]])))
+      [:<> [text-commands vk] [board-cmd/board-commands item vk] [present-commands vk] [comment-commands vk]])))
 
 (defmethod cmd/file-commands* :board [item] [:f> commands item])
 

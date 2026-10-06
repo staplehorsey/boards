@@ -34,15 +34,13 @@ export function chord(s) {
 const GENERATED = {'kb-mode/wireframe-tool': ['d', 'l', 'r', 'o', 'b', 'p', 'a', 'g', 'v']};
 
 const KNOWN_GAPS = {
-  'kb-mode/board': {
-    'shift-alt-c': 'Toggle comment badges (comments)',
-  },
-  'kb-mode/note': {'defmod-enter': 'Expand card (cards)', 'shift-enter': 'Add card / Edit stack title (cards)'},
-  'kb-mode/task': {'defmod-enter': 'Expand task', 'shift-enter': 'Add task'},
-  'kb-mode/image-edit': {'*': 'image crop'},
-  'kb-mode/notes-tool': {'*': 'notes tool'},
+  // The notes feature has no note objects in the port yet: the note mode (Expand
+  // card, Add card, Edit stack title) and its tool mode go with them.
+  'kb-mode/note': {'*': 'note objects (notes feature)'},
+  'kb-mode/notes-tool': {'*': 'note objects (notes feature)'},
   'kb-mode/sequence-diagram': {'*': 'sequence diagrams'},
-  'kb-mode/popup': {'*': 'popups'},
+  // Defined (Close popup on esc) but never entered anywhere in the original.
+  'kb-mode/popup': {'*': 'never entered by the original'},
 };
 
 const main = (await readFile(path.join(ROOT, 'src/recovered/main.js'), 'utf8')).split('\n');

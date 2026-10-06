@@ -41,6 +41,7 @@
             [items.state.ops]
             [red.hooks :as hooks]
             [uni.core.str-index :as str-index]
+            [theme.model :as theme-model]
             [theme.model.token :as token]
             [theme.state]
             [uni.flow :as flow :refer [<sub]]))
@@ -51,11 +52,29 @@
 
 (flow/reg-event ::select-task-tool (fn [db & {:as opts}] (add/select-placement-tool db :task opts)))
 
-(defmethod add/new-object-data :task [_ _]
+(def card-colors
+  "The colors the card tool offers, before the theme's custom ones. Original: $Eg."
+  [:blue :whimsy-blue :dark-purple :purple :green :dark-green :brown :pale-red :red :orange :yellow])
+
+(flow/reg-sub ::last-color ::last-color)
+(flow/reg-sub ::active-color (fn [color] (or color :blue)) [::last-color])
+(flow/reg-sub ::tool-colors
+              ;; The card tool's swatches: the colors then the theme's custom ones.
+              (fn [ordered] (into card-colors (remove (set theme-model/picker-colors)) ordered))
+              (fn [file-id] [:theme.state/picker-colors-ordered file-id]))
+
+(defn set-last-color
+  "The color the card tool places cards in. Original: Jxf (:last-color)."
+  [db color]
+  (assoc db ::last-color color))
+
+(flow/reg-event ::set-last-color set-last-color)
+
+(defmethod add/new-object-data :task [_ db]
   {:object-type :task
    :autosize true
    :size object/default-size
-   :style {:color :blue}
+   :style {:color (or (::last-color db) :blue)}
    :group-type nil
    :content (add/template-block :task)
    :v 91
@@ -178,14 +197,28 @@
 
 ;; A double click on empty canvas in the cards mode adds a card there, which
 ;; opens for its title. Original: seh :tasks (Sxf).
+(defn- add-card-on-board
+  "Adds a card at `pos` (snapped), which opens for its title; `color` if given."
+  [db vk pos & [color]]
+  (let [card (cond-> (add/new-object db {:type :task} (:file-id vk))
+               color (assoc-in [:data :style :color] color))
+        pos (add/snap-point db vk pos (:item-id card))
+        card (assoc-in card [:data :rect] (merge (get-in card [:data :rect]) pos))]
+    (-> (placeholder/update-placeholder-object db card :visible? false)
+        (add-views/add-finish vk))))
+
 (flow/reg-event ::add-card-at
                 (fn [db vk page-xy]
-                  (let [pos (flow/sub db ::viewport/window->board-pos vk page-xy)
-                        card (add/new-object db {:type :task} (:file-id vk))
-                        pos (add/snap-point db vk pos (:item-id card))
-                        card (assoc-in card [:data :rect] (merge (get-in card [:data :rect]) pos))]
-                    (-> (placeholder/update-placeholder-object db card :visible? false)
-                        (add-views/add-finish vk)))))
+                  (add-card-on-board db vk (flow/sub db ::viewport/window->board-pos vk page-xy))))
+
+(def ^:private card-gap "How far a card added beside another sits from it. Original: Qxf." 24)
+
+(flow/reg-event ::add-card-beside
+                ;; A card to the right of card `id`, in its color. Original: Rxf.
+                (fn [db vk id]
+                  (when-let [card (get-in db (items/item-path (:file-id vk) id))]
+                    (let [{:keys [x y width]} (get-in card [:data :rect])]
+                      (add-card-on-board db vk {:x (+ x width card-gap) :y y} (get-in card [:data :style :color]))))))
 
 (defmethod overlay/canvas-double-click :tasks [vk ^js e]
   (when-not (group-object/active-group-id @flow/app-db vk)
@@ -300,6 +333,13 @@
     db))
 
 (flow/reg-event ::open-page open-page)
+
+(flow/reg-event ::visit-task-object
+                ;; Expand task (ctrl-enter on a card): opens the card's task page.
+                ;; Original: z6/uWm. NOTE: in the original's local build the key
+                ;; changed nothing visible (events visit-task-object, set-zoom-mode),
+                ;; unlike the bar's Expand button; kept as opening the page.
+                (fn [db task-id] (open-page db task-id)))
 
 (defn delete-task
   "Deletes the card and its task item and goes back to the board."

@@ -10,11 +10,12 @@
   The handles are a few pixels wide whatever the zoom; arrow keys nudge the
   crop (Shift for larger steps)."
   (:require [board.attachment.model :as model]
+            [app.keyboard.state]
             [board.image.crop.editing :as editing]
             [board.image.crop.state :as state]
             [board.viewport.state :as viewport]
             [items.state]
-            [red.keyboard.views :as kb]
+            [reagent.core :as r]
             [uni.flow :as flow :refer [<sub]]))
 
 (defn- picture-url [object] (get-in (model/attachment object) [:metadata :thumbnail-url]))
@@ -91,27 +92,27 @@
                         attrs)]
         children))
 
+(defn- edit-mode
+  "The keys of the crop while it is open (:kb-mode/image-edit: Enter, Escape,
+  the arrows, zoom). Original: K5h."
+  [vk]
+  (r/with-let [modes {:kb-mode/image-edit {:viewport-key vk}}
+               _ (flow/dispatch :app.keyboard.state/enter-mode modes)]
+    nil
+    (finally (js/queueMicrotask #(flow/dispatch :app.keyboard.state/leave-mode modes)))))
+
 (defn bar
-  "Apply, Reset and Cancel, and the keys: Enter, Escape and the arrows."
+  "Apply, Reset and Cancel, and the keys of the crop mode."
   [vk]
   (when (<sub ::editing/editing-image? vk)
-    (let [{:keys [rect ratio]} (<sub ::editing/editing)
-          nudge (fn [dx dy shift?]
-                  (let [step (if shift? 10 1)]
-                    (flow/dispatch-sync ::state/set-rect (assoc rect :x (+ (:x rect) (* step dx)) :y (+ (:y rect) (* step dy))))
-                    true))]
+    (let [{:keys [ratio]} (<sub ::editing/editing)]
       [:div {:data-wc "crop-bar" :role :status
              :style {:position :absolute :top "64px" :left "50%" :transform "translateX(-50%)" :z-index 20
                      :display :flex :gap "10px" :align-items :center :padding "8px 12px"
                      :border-radius "8px" :background "Canvas" :color "CanvasText"
                      :box-shadow "0 2px 12px rgba(0,0,0,.25)" :pointer-events :auto :font-size "14px"}
              :on-mouse-down #(.stopPropagation %)}
-       [kb/bindings {"enter" (fn [] (flow/dispatch-sync ::state/apply-crop) true)
-                     "esc" (fn [] (flow/dispatch-sync ::state/close-editing-image) true)
-                     "left" #(nudge -1 0 false) "right" #(nudge 1 0 false) "up" #(nudge 0 -1 false) "down" #(nudge 0 1 false)
-                     "shift-left" #(nudge -1 0 true) "shift-right" #(nudge 1 0 true)
-                     "shift-up" #(nudge 0 -1 true) "shift-down" #(nudge 0 1 true)}
-        :modal? true]
+       [edit-mode vk]
        [:strong "Crop"]
        ;; The original's presets: Freeform and Square.
        [bar-button {:data-wc :crop-freeform :aria-pressed (nil? ratio)

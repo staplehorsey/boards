@@ -12,12 +12,15 @@
   TODO(port): clusters of badges where threads overlap, mentions, the comment
   sidebar, undo of comments, and notifications (server)."
   (:require [account.state.user]
+            [app.snackbar.state :as snackbar]
             [app.transit :as transit]
+            [common.shortcut :as shortcut]
             [clojure.string :as str]
             [common.comment.state.reactions]
             [common.comment.state.read-cursor]
             [common.reactions.state]
             [items.state :as items]
+            [items.state.ops :as ops]
             [board.selection.state :as selection]
             [items.state.select]
             [uni.flow :as flow]))
@@ -65,15 +68,15 @@
               (fn [children _vk] children)
               (fn [vk] [:items.state/parent-children (:file-id vk)]))
 
-(flow/reg-sub ::threads (fn [children _vk] (vec (threads-in children))) (fn [vk] [::children vk]))
+(flow/reg-sub ::badges-hidden?
+              ;; Whether the user hides the comment badges of board `file-id`: its item's
+              ;; :hide-comments. Original: exd (with Epe), the :hide-badges? of Kxd.
+              (fn [item _file-id] (boolean (get-in item [:data :hide-comments])))
+              (fn [file-id] [::items/item file-id]))
 
-(flow/reg-sub ::replies
-              (fn [children _vk root-id] (vec (replies-in children root-id)))
-              (fn [vk _] [::children vk]))
-
-(flow/reg-sub ::thread-for-object
-              (fn [children _vk object-id] (thread-for-object-in children object-id))
-              (fn [vk _] [::children vk]))
+(flow/reg-sub ::threads
+              (fn [{:keys [children hidden?]} _vk] (if hidden? [] (vec (threads-in children))))
+              (fn [vk] {:children [::children vk] :hidden? [::badges-hidden? (:file-id vk)]}))
 
 (defn- text->content
   "The blocks of comment text: a paragraph for each line; blocks given as
@@ -107,6 +110,19 @@
         (assoc ::open {:object-id object-id :thread-id (:item-id thread) :reply? (some? thread)}))))
 
 (flow/reg-event ::start-comment start-comment)
+
+(defn toggle-badges
+  "Shows or hides the comment badges of the board, for the user. With
+  :show-snackbar? it says which, and how to undo. Original: GZh."
+  [db file-id & {:keys [show-snackbar?]}]
+  (let [hidden? (flow/sub db ::badges-hidden? file-id)
+        db (ops/update-item db file-id assoc-in [:data :hide-comments] (not hidden?))]
+    (if show-snackbar?
+      (snackbar/show-snackbar db {:title (str "Comments " (if hidden? "Shown" "Hidden")) :duration :long
+                                  :description [:span "Press " [shortcut/shortcut "shift-alt-c"] " to undo."]})
+      db)))
+
+(flow/reg-event ::toggle-badges toggle-badges)
 
 (defn start-free-comment
   "Opens the box of a first comment placed at `pos` on the board, on no
