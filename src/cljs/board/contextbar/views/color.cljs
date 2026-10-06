@@ -93,7 +93,7 @@
 
 (defn- hsv-hex [[h s v]] (red.color/hsv->hex h s v))
 
-(defn- saturation-value-area
+(defn saturation-value-area
   "Saturation across, value up. Original: E0f."
   [{:keys [hsv on-change height]}]
   (let [el (atom nil)]
@@ -113,7 +113,7 @@
           [:div {:class "us-29a0b051 us-4f9e728c us-4275dd15 us-87ae5b35"}]]
          [handle {:size 16 :top (percent (- 1 v)) :left (percent s) :background (hsv-hex hsv)}]]))))
 
-(defn- hue-slider
+(defn hue-slider
   "Original: G0f."
   [{:keys [hsv on-change]}]
   (let [el (atom nil)]

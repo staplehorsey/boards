@@ -5,8 +5,10 @@
   editing its text. Original: board.canvas.events on-mouse-down/on-mouse-up
   (eeh/neh, main.js:459168-459200) and their defaults $Of/aPf
   (main.js:238690-238716)."
-  (:require [board.canvas.draw :as draw]
+  (:require [board.link.object]
+            [board.canvas.draw :as draw]
             [board.canvas.pointer.touch :as touch]
+            [board.hover.state]
             [board.connector.state.navigate :as navigate]
             [board.editor.canvas :as editor-canvas]
             [board.mindmap.canvas :as mindmap-canvas]
@@ -148,6 +150,16 @@
   [object pos]
   (editor-canvas/hitbox-collision object pos))
 
+(flow/reg-sub ::link-under-pointer
+              ;; The href of the link in the text of the object the pointer is over,
+              ;; at board point `pos`. Original: ure (for vre).
+              (fn [db vk pos]
+                (when-let [object (flow/sub db :board.hover.state/top-hover-object vk)]
+                  (let [hitbox (hitbox-at object pos)
+                        href (get-in hitbox [:element :href])]
+                    (when (and (= :a (get-in hitbox [:element :tag])) (string? href) (seq href))
+                      href)))))
+
 (defmulti clickable-in-pan-mode?
   "Whether a press on `object` at `pos` with the Pan tool goes to the object
   rather than panning: on a link or a reference, and on connectors.
@@ -286,6 +298,9 @@
       (do (.stopPropagation e) (flow/dispatch ::collapse/collapse-children vk (:item-id object)))
       (mindmap-canvas/on-collapsed-badge? object pos)
       (do (.stopPropagation e) (flow/dispatch ::collapse/expand-children (:item-id object)))
+      (mindmap-canvas/on-link-button? object pos)
+      (do (.stopPropagation e) (.preventDefault e)
+          (js/window.open (board.link.object/normalize-url (get-in object [:data :url])) "_blank" "noopener,noreferrer"))
       (some-> (get-in object [:data :rect]) (rect/contains-point? pos))
       (rtf-mouse-down vk object e pos))))
 

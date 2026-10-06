@@ -2,7 +2,10 @@
   "The Image tool, which opens the board's image picker. Original:
   board.image.state (the :image pri-tool, main.js:490617) and dcn
   (main.js:490663).
-  TODO(port): adding, replacing and cropping images."
+  Adding and replacing pictures is board.attachment.state (an image is an
+  :attachment object; a picture dropped or picked with an attachment selected
+  replaces it).
+  Cropping is board.image.crop (state and views)."
   (:require [board.attachment.state :as attachment]
             [board.movable.state.add :as add]
             [board.tool.state :as tool]))

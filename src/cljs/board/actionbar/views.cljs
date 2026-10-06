@@ -10,6 +10,7 @@
             [board.actionbar.state :as actionbar]
             [board.contextbar.views.controls]
             [board.grid.state]
+            [board.history.restore]
             [board.history.state :as history]
             [board.multiplayer.state]
             [board.selection.state]
@@ -190,7 +191,7 @@
         hover (<sub ::history/hover-ktag pane-id)
         unavailable? (<sub ::history/unavailable? pane-id)
         loading? (<sub ::history/loading? pane-id)]
-    [group {:data-wc "history-timeline"
+    [group {:data-wc "history-timeline" :class (cx (css :position :relative))
             :style {:align-items "center" :gap "3px" :padding "0 12px" :height "36px" :min-width "120px"
                     :max-width "50vw" :overflow-x "auto" :pointer-events "auto" :font-size "13px"}}
      (cond
@@ -212,22 +213,37 @@
                                                "var(--us-fg-subtler-5522f09d)")}}])
        unavailable? "History is not available yet"
        loading? "Loading history…"
-       :else "No changes yet")]))
+       :else "No changes yet")
+     (when (<sub ::history/restricted-change? pane-id)
+       [:span {:style {:white-space "nowrap" :margin-left "8px"}}
+        (str "Beyond your plan's " (<sub ::history/history-limit-days pane-id) "-day history")])
+     ;; The hovered change's time and author's name hover above the bar.
+     (when-let [change (some #(when (= hover (:ktag %)) %) (<sub ::history/changes pane-id))]
+       [:div {:data-wc "time-machine-change-timestamp"
+              :style {:position "absolute" :bottom "44px" :left "0" :white-space "nowrap" :padding "4px 8px"
+                      :border-radius "6px" :font-size "12px" :pointer-events "none"
+                      :background-color "var(--us-fg-subtler-5522f09d)" :color "#fff"}}
+        (change-title change)])]))
 
 (defn- history-panel
   "The bar of history mode: load older, the timeline, step and play, show the
   current state, close. Original: PSh."
   [{:keys [pane-id]}]
   (let [older? (<sub ::history/can-load-older-page? pane-id)
+        newer? (<sub ::history/can-load-newer-page? pane-id)
+        selected? (some? (<sub ::history/selected-ktag pane-id))
         first? (<sub ::history/first-change-selected? pane-id)
         last? (<sub ::history/last-change-selected? pane-id)
         playing? (<sub ::history/playing? pane-id)
         current? (<sub ::history/show-current-state? pane-id)
         empty? (empty? (<sub ::history/changes pane-id))]
     [:<>
-     [group [action-button {:tooltip "Load older history" :sprite-icon :actionbar-load-older-20 :left? true :right? true
+     [group [action-button {:tooltip "Load older history" :sprite-icon :actionbar-load-older-20 :left? true
                             :disabled? (not older?)
-                            :on-click #(flow/dispatch ::history/load-older-page pane-id)}]]
+                            :on-click #(flow/dispatch ::history/load-older-page pane-id)}]
+            [action-button {:tooltip "Load newer history" :sprite-icon :actionbar-load-newer-20 :right? true
+                            :disabled? (not newer?)
+                            :on-click #(flow/dispatch ::history/load-newer-page pane-id)}]]
      [timeline {:pane-id pane-id}]
      [group
       [action-button {:tooltip "Previous change" :sprite-icon :chevron-left-20 :left? true :disabled? (or empty? first?)
@@ -242,6 +258,15 @@
       [action-button {:tooltip (if current? "Hide current state" "Show current state")
                       :sprite-icon :actionbar-current-state-20 :left? true :right? true :active? current?
                       :on-click #(flow/dispatch ::history/set-show-current-state pane-id (not current?))}]]
+     [group
+      [action-button {:tooltip "Restore this version of the board" :left? true :disabled? (not selected?)
+                      :class (cx label-font (css :width :fit-content))
+                      :on-click #(flow/dispatch ::history/restore-snapshot pane-id)}
+       "Restore"]
+      [action-button {:tooltip "Make a new board of this version" :right? true :disabled? (not selected?)
+                      :class (cx label-font (css :width :fit-content))
+                      :on-click #(flow/dispatch ::history/fork-snapshot pane-id)}
+       "Copy"]]
      [group
       [action-button {:tooltip "Close" :left? true :right? true :class (cx label-font (css :width :fit-content))
                       :on-click #(flow/dispatch ::history/exit-history-mode pane-id)}

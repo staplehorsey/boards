@@ -36,8 +36,10 @@
   207977); they are loaded up front here, in the same order."
   []
   (let [workspace-id (flow/sub @flow/app-db :workspace.state.get/active-workspace-id)]
-    (flow/dispatch :workspace.state.members/load-members workspace-id)
-    (flow/dispatch :workspace.state.members/load-stats workspace-id)))
+    ;; A guest is not a member of the workspace and can't read its members.
+    (when-not (flow/sub @flow/app-db :workspace.state.get/guest?)
+      (flow/dispatch :workspace.state.members/load-members workspace-id)
+      (flow/dispatch :workspace.state.members/load-stats workspace-id))))
 
 (defn start! [saved]
   ;; Original order (zrm :default): router and offline state, app.api/init,

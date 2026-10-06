@@ -13,8 +13,10 @@
             [uni.flow :as flow]))
 
 (def ^:private workspace-key "boards.server.workspace")
+(def ^:private guest-key "boards.server.guest-item")
 
 (defn- storage-get [k] (try (js/localStorage.getItem k) (catch :default _ nil)))
+(defn- forget-guest! [] (try (js/localStorage.removeItem guest-key) (catch :default _ nil)))
 (defn- storage-set! [k v] (try (js/localStorage.setItem k v) (catch :default _ nil)))
 
 (defn- prefs-key
@@ -78,6 +80,7 @@
   "Opens workspace `workspace-id` (reloading the app on it)."
   [workspace-id]
   (storage-set! workspace-key (str workspace-id))
+  (forget-guest!)
   (js/location.assign (str "/?workspace=" workspace-id)))
 
 (defn- ensure-workspace
@@ -101,33 +104,88 @@
             (.catch (constantly nil))))
       legacy)))
 
+(defn- url-item-id
+  "?item=<id> opens a board or folder shared with the user (a share link or an
+  invitation lead there); it is taken off the URL."
+  []
+  (let [params (js/URLSearchParams. js/location.search)
+        id (.get params "item")]
+    (when id
+      (.delete params "item")
+      (let [q (str params)]
+        (js/history.replaceState nil "" (str js/location.pathname (when (seq q) (str "?" q)) js/location.hash))))
+    (some-> id uuid)))
+
+(defn guest-workspace
+  "The workspace of a shared item, as a guest has it: no My boards, no
+  Trash, and the right to edit only if the share gives it. Original: a
+  workspace with :guest true."
+  [workspace-id editor? shared-item-id]
+  {:workspace-id workspace-id :name "Shared with you" :guest true :editor editor? :admin false
+   :shared-item-id shared-item-id
+   :added (js/Date. 0) :plan-features library/plan-features :data {} :role (if editor? "member" "viewer")})
+
+(defn- load-workspace
+  "The boot data for member workspace `workspace-id` of `user`."
+  [user workspace-id selected-id]
+  (let [workspace (some #(when (= workspace-id (:workspace-id %)) %) (:workspaces user))
+        access (if (:editor workspace) :readwrite :read)]
+    (storage-set! workspace-key (str workspace-id))
+    (-> (realtime/load-items workspace-id access)
+        (.then (fn [items]
+                 (let [section (some #(when (= :section (:item-type %)) %) items)
+                       trash (some #(when (= :trash (:item-type %)) %) items)
+                       user (update user :workspaces
+                                    (fn [wss] (mapv #(cond-> %
+                                                       (= workspace-id (:workspace-id %))
+                                                       (assoc :private-section-id (:item-id section)
+                                                              :trash-id (:item-id trash)))
+                                                    wss)))]
+                   {:user user
+                    :workspace-id workspace-id
+                    :items items
+                    :preferences (settings-of user)
+                    :selected-id (or selected-id (some-> (storage-get (selected-key workspace-id)) uuid))}))))))
+
+(defn- load-guest
+  "The boot data for a shared item the user is a guest of (not a member of its
+  workspace): the shared item and what is in it, in a guest workspace."
+  [user {:keys [role workspace-id items]} item-id]
+  (let [workspace (guest-workspace workspace-id (= "member" role) item-id)
+        user (update user :workspaces conj workspace)]
+    {:user user :workspace-id workspace-id :items items :guest? true
+     :preferences (settings-of user) :selected-id item-id}))
+
 (defn load!
   "Resolves with what app.boot/boot-server needs, or rejects (a 401 has
-  already gone to the login page)."
+  already gone to the login page). With ?item= the shared item opens: in its
+  workspace for a member, else as a guest of it (items.sync-shared)."
   []
   (-> (api/call! "account.get-user" {})
       (.then ensure-workspace)
       (.then (fn [user]
                (let [user (client-user user)
-                     workspace-id (pick-workspace (:workspaces user))
-                     workspace (some #(when (= workspace-id (:workspace-id %)) %) (:workspaces user))
-                     access (if (:editor workspace) :readwrite :read)]
-                 (storage-set! workspace-key (str workspace-id))
-                 (-> (realtime/load-items workspace-id access)
-                     (.then (fn [items]
-                              (let [section (some #(when (= :section (:item-type %)) %) items)
-                                    trash (some #(when (= :trash (:item-type %)) %) items)
-                                    user (update user :workspaces
-                                                 (fn [wss] (mapv #(cond-> %
-                                                                    (= workspace-id (:workspace-id %))
-                                                                    (assoc :private-section-id (:item-id section)
-                                                                           :trash-id (:item-id trash)))
-                                                                 wss)))]
-                                {:user user
-                                 :workspace-id workspace-id
-                                 :items items
-                                 :preferences (settings-of user)
-                                 :selected-id (some-> (storage-get (selected-key workspace-id)) uuid)})))))))))
+                     asked (url-item-id)
+                     ;; A reload while a guest: the URL no longer has ?item=.
+                     remembered (when (nil? asked) (some-> (storage-get guest-key) uuid))
+                     item-id (or asked remembered)
+                     open-own (fn []
+                                (forget-guest!)
+                                (load-workspace user (pick-workspace (:workspaces user)) asked))]
+                 (if-not item-id
+                   (open-own)
+                   (-> (realtime/load-shared-items item-id)
+                       (.then (fn [{:keys [workspace-id] :as shared}]
+                                (cond
+                                  (some #(= workspace-id (:workspace-id %)) (:workspaces user))
+                                  (if remembered (open-own) (do (forget-guest!) (load-workspace user workspace-id item-id)))
+
+                                  :else
+                                  (do (storage-set! guest-key (str item-id))
+                                      (load-guest user shared item-id)))))
+                       (.catch (fn [e]
+                                 (js/console.warn "Opening the shared item failed" e)
+                                 (open-own))))))))))
 
 (defn watch-client-state!
   "Keeps the selected board in this browser."
@@ -165,14 +223,18 @@
                                       :text (apply str (texts (get-in o [:data :content])))
                                       :deleted (boolean (:deleted o))
                                       :rendered (some? (get-in o [:data :gfx]))
+                                      :link (when (= :link (get-in o [:data :object-type]))
+                                              #js {:title (get-in o [:data :enrich-title]) :icon (get-in o [:data :icon-url])
+                                                   :url (get-in o [:data :url])})
                                       :attachment (some-> (get-in o [:data :attachment]) (update :state name) (update :attachment-id str) clj->js)
+                                      :crop (some-> (get-in o [:data :crop]) clj->js)
                                       :rect (clj->js (get-in o [:data :rect]))}))))
              :settings (fn [] (clj->js (get-in @flow/app-db [:user :data :settings])))
              :account (fn []
                         (let [db @flow/app-db
                               ws (some #(when (= (:active-workspace-id db) (:workspace-id %)) %)
                                        (get-in db [:user :workspaces]))]
-                          (clj->js {:editor (boolean (:editor ws)) :role (:role ws) :name (:name ws)
+                          (clj->js {:editor (boolean (:editor ws)) :guest (boolean (:guest ws)) :role (:role ws) :name (:name ws)
                                     :workspaces (count (get-in db [:user :workspaces]))
                                     :members (count (get-in db [:members (:active-workspace-id db) :members]))
                                     :access (some-> (items/get-item db (:private-section-id ws)) :access name)})))

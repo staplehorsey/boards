@@ -19,6 +19,22 @@
 (flow/reg-sub ::all-moving-object-ids (fn [db] (:all-ids (fast-move db))))
 (flow/reg-sub ::moving-objects? (fn [db] (boolean (seq (:all-ids (fast-move db))))))
 (flow/reg-sub ::moving-locally? (fn [db] (boolean (seq (:all-ids (fast-move db))))))
+(declare object-delta)
+
+(def fast-move-threshold
+  "More moving objects than this move as sprites only (f5c: the render
+  copies are not rewritten on every pointer move)."
+  100)
+
+(flow/reg-sub ::movement-delta
+              ;; How far a fast move draws object `id` moved, by its sprite alone. Original: the
+              ;; fast-move :movements.
+              (fn [db id]
+                (let [m (fast-move db)]
+                  (when (and (:fast? m) (contains? (:all-ids m) id))
+                    (when-let [o (get-in db [:items (:file-id m) :woc :items id])]
+                      (object-delta o m))))))
+
 (flow/reg-sub ::moving-object-id? (fn [db id] (contains? (:all-ids (fast-move db)) id)))
 (flow/reg-sub ::move-delta (fn [db] (:delta (fast-move db))))
 
@@ -29,9 +45,7 @@
                   (assoc start-bounds :x (+ (:x start-bounds) (:x delta)) :y (+ (:y start-bounds) (:y delta))))))
 
 (defn reset-fast-move
-  "Original: wYc.
-  TODO(port): the fast-move movement records (sprite-only moves of many
-  objects, :movements) it clears are not ported; moves update the render copy."
+  "Original: wYc. A fast move's movement deltas end with the move (clear-fast-move)."
   [db]
   db)
 

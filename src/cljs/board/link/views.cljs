@@ -2,8 +2,9 @@
   "The popup that asks for a link's address. Original: the :board.link.state/add-board-link
   modal (main.js:498446-498458) over the search input fZd (main.js:231590), its
   results jNg and the choice HAh (main.js:309134, 330349).
-  TODO(server): searching the workspace for items to link to is a server
-  request (items.search); here it always fails, as it does offline."
+  Searching the workspace for items to link to is a server request in the
+  original (items.search); here it fails as it does offline: the editor's
+  link menu (editor.link.search) searches the items the app holds instead."
   (:require [app.root.views :as root-views]
             [board.link.object :as link]
             [board.link.state :as state]

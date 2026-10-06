@@ -18,7 +18,12 @@
               (fn [parent-id] {:items [::items/parent-children parent-id]
                                :theme-item-id [::theme-item-id parent-id]}))
 
-(flow/reg-sub ::saved-theme :data (fn [parent-id] [::theme-item parent-id]))
+;; While the board's color theme is edited (theme.editor.state), its draft is the theme.
+(flow/reg-sub ::draft (fn [db parent-id] (get-in db [::drafts parent-id])))
+(defn set-draft [db parent-id data] (if data (assoc-in db [::drafts parent-id] data) (update db ::drafts dissoc parent-id)))
+(flow/reg-sub ::saved-theme
+              (fn [{:keys [item draft]}] (or draft (:data item)))
+              (fn [parent-id] {:item [::theme-item parent-id] :draft [::draft parent-id]}))
 
 (defn font-family [item] (get-in item [:data :font-family]))
 

@@ -9,6 +9,7 @@
             [board.canvas.facets.present]
             [board.plan.stack.panel-state]
             [board.frame.state]
+            [board.object.state.moving]
             [board.history.state :as history]
             [board.present.api]
             [board.present.primary.state]
@@ -212,8 +213,9 @@
                             (remove-object-sprite! sprite-layer object)
                             ;; The object being edited draws without its text.
                             ;; Objects a presentation leaves out are hidden.
-                            ;; TODO(port): hidden objects of filters (yEc), movement
-                            ;; deltas (fast moves), the focused render while editing.
+                            ;; Objects whose group's children are hidden elsewhere are hidden
+                            ;; (yEc); a fast move moves the sprites by a delta.
+                            ;; TODO(port): the focused render while editing.
                             (draw-object-sprite! sprite-layer object
                                                  {:deps (assoc deps
                                                                ;; The stack whose panel is open (its cards hide).
@@ -224,10 +226,9 @@
                                                                (<sub :board.input.state/draw-editor-canvas-content? id vk))
                                                   :dirty-tracker dirty
                                                   :render-flags {}
+                                                  :movement-delta (<sub :board.object.state.moving/movement-delta id)
                                                   :hidden (or (<sub :board.canvas.facets.present/hide-object-id? vk id)
-                                                              ;; Cards of the stack whose panel is open.
-                                                              (let [open (<sub :board.plan.stack.panel-state/open-stack-id)]
-                                                                (and open (= open (draw/parent-object-id object)))))}))))
+                                                              (<sub :board.group.state/hidden-object? object))}))))
                       (when (and first-run? on-first-render) (on-first-render)))))))
 
 (defn- render-all!
@@ -237,6 +238,34 @@
        (clj->js (map (fn [id] (js/Promise. (fn [resolve] (js/setTimeout #(track-object! f instance id resolve)))))
                      ids)))
       (.then (fn [] (.then (.predraw ^js (facet/uc instance)) #(when on-ready (on-ready)))))))
+
+(defn- sync-ghosts!
+  "With the current state shown beside a past one, the objects that differ
+  from the snapshot draw faintly where they are now. Original: vYh's
+  current-state layer (the :history ghosts)."
+  [instance drawn]
+  (let [vk (facet/viewport-key instance)
+        pane-id (:pane-id vk)
+        ^js layer (:sprite-layer instance)
+        snapshot (when (<sub ::history/hide-live-objects? pane-id) (<sub ::history/selected-snapshot pane-id))
+        live (when (and snapshot (<sub ::history/show-current-state? pane-id)) (<sub ::history/current-objects pane-id))
+        ghosts (into {} (filter (fn [[id o]] (and (not (:deleted o)) (not= o (get snapshot id))))) live)
+        ids (into #{} (map (fn [[id _]] (str id "-g"))) ghosts)]
+    (doseq [id (remove ids @drawn)] (.removeSprite layer id))
+    (reset! drawn ids)
+    (doseq [[id object] ghosts
+            :let [rect (draw/draw-rect object)]
+            :when rect]
+      (let [sprite-rect (if (draw/rgfx object) (translate rect (draw/object-rect object)) rect)
+            deps (assoc (draw/object-deps vk object :unicanvas? true) :viewport-key vk)]
+        (.addOrReplaceSprite layer
+                             #js {:id (str id "-g")
+                                  :rect (clj->js sprite-rect)
+                                  :zIndex (clj->js (conj (vec (draw/order object)) 2147483646))
+                                  :ignoreParentClip true
+                                  :draw (fn [^js ctx]
+                                          (set! (.-globalAlpha ctx) 0.4)
+                                          (draw/draw-object ctx object rect deps {:skip-canvas-resize? true} 1 identity))})))))
 
 (defn add
   "Original: lYh."
@@ -256,4 +285,6 @@
                         (do (reset! first? false) (render-all! ids f instance on-ready))
                         (doseq [id ids :when (not (contains? tracked id))]
                           (track-object! f instance id nil))))))
+    (let [drawn (atom #{})]
+      (facet/track! f :history-ghosts (fn [] (sync-ghosts! instance drawn))))
     (facet/add-facet instance f)))

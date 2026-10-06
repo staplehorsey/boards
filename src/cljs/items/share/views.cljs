@@ -1,0 +1,149 @@
+(ns items.share.views
+  "The Share dialog of a board or folder and the list of what is shared with
+  the user. Original: the share menu (Vfi) and the navbar's shared-with-me
+  group.
+  Server mode only: the local app has nobody to share with."
+  (:require [app.api]
+            [app.root.state]
+            [app.root.views :as root-views]
+            [clojure.string :as str]
+            [common.button :as button]
+            [common.icon :refer [icon]]
+            [items.model :as model]
+            [items.share.state :as state]
+            [items.state]
+            [items.state.access]
+            [items.views.titlebar :as titlebar]
+            [red.keyboard.views :as kb]
+            [reagent.core :as r]
+            [team.state.workspace-teams]
+            [uni.flow :as flow :refer [<sub]]
+            [workspace.state.get]))
+
+(defn- close! [] (flow/dispatch :app.root.state/close-modal))
+
+(def ^:private roles [["viewer" "Can view"] ["editor" "Can edit"]])
+
+(defn- role-select [value on-change & [label]]
+  (into [:select {:value value :aria-label (or label "Access") :style {:font "inherit" :padding "6px"}
+                  :on-change #(on-change (.. % -target -value))}]
+        (for [[v title] roles] [:option {:value v} title])))
+
+(defn- section [title & children]
+  (into [:div {:style {:display :flex :flex-direction :column :gap "6px"}}
+         [:strong {:style {:font-size "13px"}} title]]
+        children))
+
+(defn- row [& children]
+  (into [:div {:style {:display :flex :gap "8px" :align-items :center}}] children))
+
+(defn- person-form [item-id]
+  (r/with-let [email (r/atom "") role (r/atom "viewer")]
+    (let [busy? (<sub ::state/busy?)
+          add! #(when-not (str/blank? @email)
+                  (flow/dispatch ::state/share-with-person item-id (str/trim @email) @role)
+                  (reset! email ""))]
+      [section "People"
+       [row
+        [:input {:type :email :placeholder "Email address" :aria-label "Email address" :value @email
+                 :data-wc :share-email
+                 :style {:flex 1 :padding "8px" :font "inherit"}
+                 :on-change #(reset! email (.. % -target -value))
+                 :on-key-down #(when (= "Enter" (.-key %)) (add!))}]
+        [role-select @role #(reset! role %) "Person's access"]
+        [button/styled-button {:variant :primary :size :s :disabled? busy? :data-wc :share-add-person :on-click add!}
+         "Share"]]])))
+
+(defn- team-form [item-id]
+  (r/with-let [team (r/atom "") role (r/atom "viewer")]
+    (let [teams (vals (<sub :team.state.workspace-teams/active-workspace-teams))]
+      (when (seq teams)
+        [section "Teams"
+         [row
+          [:select {:value @team :aria-label "Team" :data-wc :share-team
+                    :style {:flex 1 :font "inherit" :padding "6px"}
+                    :on-change #(reset! team (.. % -target -value))}
+           [:option {:value ""} "Choose a team"]
+           (for [t teams] ^{:key (:team-id t)} [:option {:value (str (:team-id t))} (:name t)])]
+          [role-select @role #(reset! role %) "Team's access"]
+          [button/styled-button {:variant :primary :size :s :data-wc :share-add-team
+                                 :disabled? (str/blank? @team)
+                                 :on-click #(flow/dispatch ::state/share-with-team item-id @team @role)}
+           "Share"]]]))))
+
+(defn- link-form [item-id]
+  (r/with-let [role (r/atom "viewer")]
+    (let [url (<sub ::state/new-link)]
+      [section "Link"
+       [:div {:style {:opacity 0.7 :font-size "13px"}}
+        "Anyone with the link can open this once they log in."]
+       [row
+        [role-select @role #(reset! role %) "Link access"]
+        [button/styled-button {:variant :secondary :size :s :data-wc :share-create-link
+                               :on-click #(flow/dispatch ::state/create-link item-id @role)}
+         "Create link"]]
+       (when url
+         [row
+          [:input {:type :text :read-only true :value url :aria-label "Share link" :data-wc :share-link
+                   :style {:flex 1 :padding "8px" :font "inherit"}}]
+          [button/styled-button {:variant :flat :size :s
+                                 :on-click #(some-> js/navigator .-clipboard (.writeText url))}
+           "Copy"]])])))
+
+(defn- share-label [{:keys [kind email team-name]}]
+  (case kind
+    "user" email
+    "team" (str "Team " team-name)
+    "link" "Anyone with a link"
+    kind))
+
+(defn- shares-list [item-id]
+  (let [shares (<sub ::state/shares item-id)]
+    (when (seq shares)
+      [section "Shared with"
+       (into [:ul {:style {:list-style :none :margin 0 :padding 0}}]
+             (for [{:keys [share-id role] :as s} shares]
+               ^{:key share-id}
+               [:li {:data-wc :share-row
+                     :style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
+                             :border-bottom "1px solid rgba(128,128,128,.25)"}}
+                [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}} (share-label s)]
+                [:span {:style {:opacity 0.7}} (if (= "editor" role) "Can edit" "Can view")]
+                [button/styled-button {:variant :flat :size :s :data-wc :share-remove
+                                       :on-click #(flow/dispatch ::state/unshare item-id share-id)}
+                 "Remove"]]))])))
+
+(defn- share-dialog [{:keys [item-id]}]
+  (let [item (<sub :items.state/item item-id)
+        error (<sub ::state/error)]
+    [:div {:role :dialog :aria-modal true :data-wc :share-dialog
+           :style {:position :absolute :top 0 :left 0 :width "100%" :height "100%" :display :flex
+                   :justify-content :center :align-items :flex-start :padding "12vh 16px"
+                   :background "rgba(0,0,0,.4)" :box-sizing :border-box}
+           :on-mouse-down #(when (= (.-target %) (.-currentTarget %)) (close!))}
+     [kb/bindings {"esc" (fn [] (close!) true)} :modal? true]
+     [:div {:style {:background "Canvas" :color "CanvasText" :border-radius "8px" :width "520px" :max-width "100%"
+                    :max-height "100%" :overflow :auto :display :flex :flex-direction :column :padding "16px"
+                    :gap "16px" :box-shadow "0 6px 24px rgba(0,0,0,.3)"}
+            :on-mouse-down #(.stopPropagation %)}
+      [:strong (str "Share " (if item (model/item-label item) "this"))]
+      [person-form item-id]
+      [team-form item-id]
+      [link-form item-id]
+      (when error [:div {:role :alert :data-wc :share-error :style {:color "crimson"}} error])
+      [shares-list item-id]]]))
+
+(defmethod root-views/modal-view* state/modal-id [_ args] [share-dialog args])
+
+;; ---------------------------------------------------------------------------
+;; The titlebar's Share button
+
+(defn share-button
+  "Opens the Share dialog of `item`. Only in server mode, and for those who
+  can change the item. Original: ogi / the share menu button."
+  [{:keys [item]}]
+  (when (and (app.api/server-mode?) (<sub :items.state.access/can-write-content? (:item-id item)))
+    [titlebar/group-button {:tooltip "Share" :tooltip-delay 0 :selected? false :data-wc "share-button"
+                            :on-click #(flow/dispatch ::state/show-share-menu (:item-id item))}
+     [icon {:icon :person-add-outline-20}]
+     "Share"]))

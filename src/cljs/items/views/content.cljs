@@ -1,7 +1,8 @@
 (ns items.views.content
   "An item pane's content: error states, the content wrapper, and
   content* by item type. Original: nBi/iBi/hBi/$fh (main.js:361418, 494114)."
-  (:require [app.pane.state :as pane]
+  (:require [common.error-boundary :refer [error-boundary]]
+            [app.pane.state :as pane]
             [app.pane.views :as pane-views]
             [items.model]
             [items.state :as items]
@@ -119,16 +120,16 @@
 (defn content-wrapper
   "The pane's main region. Original: hBi."
   [& children]
-  ;; TODO(port): the error boundary around the content ($W.gSm, context :item).
   [:div {:class (cx content-wrapper-class (css :display :flex :flex 1 :position :relative :background-color (v :bg-canvas)))
          :role :main}
-   (into [:<>] children)])
+   (into [error-boundary {:context :item}] children)])
 
 (defn item-content
   "Original: $fh."
   [item-id {:keys [wrap-content?] :as opts}]
   (when-let [item (<sub ::items/item item-id)]
-    ;; TODO(port): JY (item-ids to keep loaded) and kEe (subscriptions) around the content.
+    ;; JY (item-ids to keep loaded) and kEe (subscriptions) are the original's live sync: every
+    ;; local item is loaded already, and there is nothing to subscribe to.
     (if wrap-content?
       [parent-content* {:item-id (:item-id item) :parent-id (:parent-id item)} [content* item opts]]
       [content* item opts])))
@@ -152,8 +153,9 @@
   (let [parent-id (<sub ::items/item-f item-id :parent-id)
         wrap? (wrap-in-parent-content? {:item-id item-id :parent-id parent-id})
         opts (assoc opts :wrap-content? wrap?)]
-    ;; TODO(port): the pane overlay (CBh), the modal (FBe), keyboard shortcuts
-    ;; (cBg) and password prompt (nzi).
+    ;; The pane overlay (CBh: drag previews of items being moved between panes), the item's modal
+    ;; (FBe: password and access prompts, nzi: the password timeout) need sharing and accounts. The
+    ;; shortcut of the file's Export (cBg) is bound by its titlebar button (file.titlebar.views).
     [:<>
      ^{:key "content"} [content-wrapper
                         [item-content item-id opts]

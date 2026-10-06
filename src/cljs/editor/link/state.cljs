@@ -1,7 +1,7 @@
 (ns editor.link.state
   "Links in the editor's text. Original: editor.link.state.
-  TODO(server): enriching links with their page's title (enrich, the link
-  service); local links are saved as enriched straight away."
+  Links are saved as enriched straight away; the page's title comes from the
+  server's link.enrich (the link service's enrich) in the link menu."
   (:require [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
             [editor.core.state.upd :as upd]
@@ -13,6 +13,14 @@
   [url]
   (let [url (str/trim url)]
     (if (re-find #"^[a-zA-Z][a-zA-Z0-9+.-]*:" url) url (str "http://" url))))
+
+(defn url-like?
+  "Whether `text` reads as a web address: with a scheme, or a host with a dot."
+  [text]
+  (let [t (str/trim text)]
+    (boolean (and (not (re-find #"\s" t))
+                  (or (re-find #"^https?://[^/]+\.[^/]+" t)
+                      (re-find #"^[^/:@]+\.[a-zA-Z]{2,}(/.*)?$" t))))))
 
 (defn- link-mark [href] [:a {:href href :enrich-status :enriched}])
 

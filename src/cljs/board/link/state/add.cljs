@@ -27,7 +27,7 @@
         db (object-add/add-object db object)]
     (-> (selection/select-object db vk (get-in db [:items file-id :woc :items (:item-id object)]))
         (undo/reg-checkpoint)
-        ;; Fetching the page's title and icon needs the server (IZe).
-        (flow/dispatch-next :board.link.state/enrich-fail))))
+        ;; The page's title and icon come from the server (IZe).
+        (flow/dispatch-next :board.link.state/enrich file-id (:item-id object)))))
 
 (flow/reg-event ::add-link add-link)

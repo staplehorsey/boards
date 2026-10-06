@@ -25,14 +25,20 @@
   (get-in (model/attachment object) [:metadata :thumbnail-url]))
 
 (defn- picture-gfx
-  "Original: the :svg.image group of an image attachment."
-  [{:keys [x y width height]} url]
+  "Original: the :svg.image group of an image attachment. A cropped picture
+  (`crop`, fractions of the whole) is drawn larger than the rect, shifted so
+  the cropped part fills it; the svg clips the rest."
+  [{:keys [x y width height]} url crop]
   [:g nil
    [:svg.image {:x x :y y :width width :height height :view-box (str "0 0 " width " " height)}
     ;; The transform's attributes are strings in the original's data.
-    [:image {:x 0 :y 0 :width width :height height :xlink-href url
-             "transform-origin" (str (/ width 2) " " (/ height 2))
-             "transform" "rotate(0) scale(1 1)"}]]
+    (let [iw (if crop (/ width (:width crop)) width)
+          ih (if crop (/ height (:height crop)) height)
+          ix (if crop (- (* (:x crop) iw)) 0)
+          iy (if crop (- (* (:y crop) ih)) 0)]
+      [:image {:x ix :y iy :width iw :height ih :xlink-href url
+               "transform-origin" (str (+ ix (/ iw 2)) " " (+ iy (/ ih 2)))
+               "transform" "rotate(0) scale(1 1)"}])]
    nil])
 
 (def ^:private icon-paths
@@ -99,7 +105,7 @@
       (let [url (picture-url object)]
         (-> object
             (assoc-in [:data :gfx] (if (and url (pos? (:width rect)) (pos? (:height rect)))
-                                     (picture-gfx rect url)
+                                     (picture-gfx rect url (get-in object [:data :crop]))
                                      [:g nil nil nil]))
             (update :data merge {:text-anchor nil :text-rect nil :hitboxes nil :ref-item-deps nil})))
       (-> object

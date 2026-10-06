@@ -26,6 +26,11 @@ pub struct Config {
     pub platform_admins: Vec<String>,
     /// `ANTHROPIC_API_KEY` (and `ANTHROPIC_BASE_URL`): AI idea generation.
     pub anthropic: Option<crate::ai::Anthropic>,
+    /// `LINK_ENRICH_ALLOW_PRIVATE=1`: link.enrich may fetch private addresses (tests only).
+    pub link_allow_private: bool,
+    /// `ITEM_LOG_RETENTION_DAYS` (default 90; 0 keeps everything): how long
+    /// the history of a board's changes (item_log) is kept.
+    pub item_log_retention_days: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +122,14 @@ impl Config {
             auth,
             smtp_url: var("SMTP_URL"),
             smtp_from: var("SMTP_FROM").unwrap_or_else(|| "Boards <boards@localhost>".into()),
+            item_log_retention_days: match var("ITEM_LOG_RETENTION_DAYS") {
+                None => Some(90),
+                Some(v) => match v.parse::<u32>().context("ITEM_LOG_RETENTION_DAYS is a number of days (0 keeps everything)")? {
+                    0 => None,
+                    d => Some(d),
+                },
+            },
+            link_allow_private: var("LINK_ENRICH_ALLOW_PRIVATE").as_deref() == Some("1"),
             anthropic: var("ANTHROPIC_API_KEY").map(|key| crate::ai::Anthropic {
                 api_key: crate::ai::Secret(key),
                 base_url: var("ANTHROPIC_BASE_URL").unwrap_or_else(|| "https://api.anthropic.com".into()),

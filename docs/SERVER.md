@@ -316,6 +316,12 @@ agents send `Authorization: Bearer <token>`.
 | `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended, limits, plan-features}], has-password, totp-enabled, platform-admin, auth, ai?}` |
 | `account.update-profile` | `name` | `{}` |
 | `account.update-user-data` | `data` (transit text of a nested map of settings) | `{}`: merged into the user's settings (`account.get-user` answers them as `data`, transit text); the user's other browsers hear it |
+| `items.list-log` | `item-id` (a board), `before-ktag`?, `limit`? (at most 500), `forward?`, `after-ktag`? | `[{ktag, time (ms), user-id, type (created, updated, deleted), item-id, before, item}]`, newest first (or with `forward?` oldest first after `after-ktag`): the changes to the board's items (objects and the board), `item` as saved (its `stag` is the `ktag`), `before` the item's previous logged version (null when created). Written with every items write into `item_log` (kept as described under History retention); read access to the board is enough |
+| `voting.start` | `board-id`, `votes-per-person`? (1-1000; none: unlimited), `duration-seconds`? (10-86400) | the session (below); member role or more; 409 `voting-in-progress` while one runs |
+| `voting.get` | `board-id` | the running session of the board, else the last that ended; null with none |
+| `voting.vote` | `board-id`, `object-id`, `delta` (1 or -1) | the session; member role or more; 409 `voting-not-running`, `no-votes-left`, `no-vote-there` |
+| `voting.end` | `board-id` | the ended session; the person who started it, or an admin (403 otherwise) |
+| `link.enrich` | `url`, `assets?` (also the icon and the og:image as data URIs, up to 64 KB and 400 KB) | `{url, title, description, icon, image}` of a public web page (the final URL after up to 3 redirects; null fields when it has none). 400 for anything not a public http(s) address: loopback, private, link-local and similar hosts are refused, checked again at each redirect, and the connection is pinned to the checked address |
 | `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
 | `account.get-avatar` | `user-id`? | `{user-id, name, first-name, last-name, email}` of someone who shares a workspace with you (404 otherwise) |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
@@ -391,6 +397,42 @@ upload files up to 10 MB / 1 GB in all. `plan-features` lists what the plan
 restricts (the client's local library has everything): Solo and free have no
 teams or private teams, Solo's storage is 10 GB. Teams restricts nothing. The
 `written` frame carries the workspace's current `limits`.
+
+### History retention
+
+The change log (`item_log`) grows with every edit, so the server forgets old
+history: every `ITEM_LOG_RETENTION_DAYS` (default 90; `0` keeps everything)
+it deletes, hourly, the changes older than that which a newer change of the
+same item has replaced, and the old tombstones of deleted items. The newest
+version of every live item is always kept, so a board's time machine can still
+show it as it was at the start of the window (older changes simply are not
+there). Only history is forgotten, never an item.
+
+### Voting
+
+One session runs at a time per board (tables `voting_sessions`, `votes`).
+A session answers `{session-id, started-by, votes-per-person, started, ends-at
+(ms, the timer, or null), running?, mine: {object-id: n}, votes-left}`; once it
+has ended (by `voting.end` or its timer) it also has `votes: {object-id:
+total}` and `votes-by-user: {user-id: {object-id: n}}`. Until then people see
+only their own votes. A start or an end is sent to everyone on the board as
+`{"type":"voting","board-id","session-id"}` and clients read the session again.
+In the page, the Voting panel starts a session, a bar over the board votes
+for the selected object, bubbles show the votes, and the results list the top
+five; card stacks sort by the last ended session's votes.
+
+### Sharing in the client
+
+`/?item=<id>` (where `/share/{token}` and share emails lead) opens the shared
+board or folder. A member of its workspace gets it in their workspace; anyone
+else is a guest: the page reads it with `items.sync-shared`, follows it on
+`/api/events.sub?item-id=`, and shows a "Shared with you" workspace whose tree
+is the shared item, read-only for a viewer and editable for an editor (a
+role change applies on the next load). A reload while a guest stays there
+until the user switches workspace. Boards and folders have a Share button
+(people by email, workspace teams, links, remove) and the navbar lists what
+other workspaces shared with the user (`items.list-shared-with-me`). Share
+links log people in first, so there are no logged-out visitors.
 
 ### AI
 
@@ -512,7 +554,9 @@ Settings come from environment variables; `.env.example` lists them all:
 `SMTP_FROM`, `PLATFORM_ADMINS`, `STRIPE_SECRET_KEY`,
 `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
-`ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (AI ideas).
+`ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (AI ideas),
+`ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
+`LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich may fetch private addresses).
 
 ## The container
 

@@ -79,7 +79,10 @@
 (flow/reg-sub ::user-avatar
               (fn [db user-id]
                 (when user-id
-                  (if-let [member (workspace-member db user-id)]
+                  ;; A member without a first or last name (the local user has only a
+                  ;; name and an email) is named by the avatar service, as in the original.
+                  (if-let [member (some-> (workspace-member db user-id)
+                                          (as-> m (when (or (not-empty (:first-name m)) (not-empty (:last-name m))) m)))]
                     (member-avatar member)
                     (avatar-or-load db {:user-id user-id})))))
 

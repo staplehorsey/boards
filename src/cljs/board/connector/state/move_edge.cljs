@@ -223,7 +223,7 @@
     (.stopPropagation e)
     (.preventDefault e)
     (let [page (fn [^js e] {:x (.-pageX e) :y (.-pageY e)})]
-      (handle/start! vk e {:start [(fn [db start] (assoc db ::moving {:start start :moved? false})) (page e)]
+      (handle/start! vk e {:start [(fn [db start] (assoc db ::moving {:start start :moved? false :id id})) (page e)]
                            :move (fn [^js e] [edge-drag-update vk id index (page e)])
                            :finish [edge-drag-finish vk id]
                            :cancel [edge-drag-cancel vk id]}))))

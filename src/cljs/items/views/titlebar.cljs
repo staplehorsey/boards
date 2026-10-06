@@ -22,6 +22,8 @@
             [items.state.tree]
             [items.trash.state]
             [items.url]
+            [items.icon.views :as icon-views]
+            [items.views.copy-move]
             [items.views.meta :as meta]
             [items.views.titlebar.actions-menu :as actions-menu]
             [items.views.titlebar.state :as state]
@@ -184,7 +186,8 @@
   "Original: lCg."
   [{:keys [item style] sep :separator}]
   (when (crumb-parent? item)
-    ;; TODO(port): logged-out visitors of a template see a Templates crumb (kCg).
+    ;; Logged-out visitors of a template (kCg) don't exist here: our server logs people in before it
+    ;; opens a share link (/share/{token}), so a visitor never sees a board.
     [:div {:class (css :align-items :center :display :flex :white-space :nowrap)}
      [:f> parent-crumb {:style style
                     :parent item
@@ -269,8 +272,8 @@
   "Original: wCg/uCg, and vCg for narrow panes: every ancestor goes into the
   menu."
   [{:keys [item]}]
-  ;; TODO(port): embed navigation parents (tCg/Jmd) and fetching a missing
-  ;; parent (sCg).
+  ;; Embed navigation parents (tCg/Jmd, for embedded public boards) and fetching a missing parent
+  ;; (sCg) belong to hosted sharing; every local ancestor is loaded.
   (let [[parent & more :as parents] (filter crumb-parent? (rest (<sub :items.state.tree/item-hierarchy (:item-id item))))
         wide? (not (pane-views/narrower-than? 1000))]
     (if (or platform/mobile? (pane-views/narrower-than? 500))
@@ -297,32 +300,38 @@
   [{:keys [icon-name size padding class style] :or {size 16 padding 2}}]
   [:span {:class (cx (css :display :flex :flex-shrink 0) class)
           :style (merge {:width (+ size padding padding) :height (+ size padding padding) :padding padding} style)}
-   ;; TODO(port): the chosen item icon (hXd) when the item has one.
+   ;; TODO(port): hXd draws the chosen icon from the icon library's index (see icon.state), which is
+   ;; not loaded locally in the original either, so nothing is drawn.
    (when icon-name nil)])
 
 (defn- changeable-icon
   "The item icon; opens the icon picker. Original: VBe."
-  [{:keys [hover-class class style]} glyph]
-  (r/with-let [open? (r/atom false)]
+  [{:keys [hover-class class style item-id]} glyph]
+  (r/with-let [open? (r/atom false)
+               toggle! (fn []
+                         (when-not @open? (icon-views/reset-picker!))
+                         (swap! open? not))]
     [hoverable {}
      [icon-box {:class (cx hover-class class) :style style}
+      ;; The command "Change icon..." (HWm), available while the icon is.
+      [registry/command {:id :change-icon :title "Change icon..." :icon :icons-20 :category :file :on-invoke-fn toggle!}]
       [tooltip {:tooltip (when-not @open? "Change icon") :alignment :bottom :distance 19}
        [:button {:class (css :cursor :pointer)
                  :aria-expanded @open?
                  :aria-haspopup :menu
                  :data-wc "changeable-item-icon"
-                 ;; TODO(port): the icon picker popup (TBe) and its command (HWm).
-                 :on-click (fn [] nil)}
-        glyph]]]]))
+                 :on-click toggle!}
+        glyph]]
+      (when @open? [icon-views/popup {:item-id item-id :on-close #(reset! open? false)}])]]))
 
 (defn item-icon
   "Original: $Be/XBe."
   [{:keys [item enabled?] :or {enabled? true} :as props}]
   (let [enabled? (and enabled? (<sub :items.state.access/can-edit-icon? (:item-id item)))
-        glyph [item-icon-glyph (cond-> {:icon-name (get-in item [:data :icon]) :padding 6}
+        glyph [item-icon-glyph (cond-> {:icon-name (get-in item [:data :icon-name]) :padding 6}
                                  (:size props) (assoc :size (:size props)))]]
     (if enabled?
-      [changeable-icon {:hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})]} glyph]
+      [changeable-icon {:item-id (:item-id item) :hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})]} glyph]
       [icon-box {:class (:class props) :style (:style props)} glyph])))
 
 ;; ---------------------------------------------------------------------------
@@ -475,8 +484,8 @@
            :on-drag-start (when renaming? #(.preventDefault %))}
      [:div {:class (css :display :flex :position :relative :min-width 0 :width :fit-content :max-width "100%")}
       [title-button (assoc props :renaming? renaming?)]
-      ;; TODO(port): items whose titles hold rich text nodes use the title
-      ;; editor (pBg); the plain input covers the others.
+      ;; Titles that hold rich text nodes (the editor's pages, lane A) use the title editor (pBg);
+      ;; the plain input covers the others.
       (when renaming? [rename-input props])]]))
 
 ;; ---------------------------------------------------------------------------
@@ -524,6 +533,12 @@
                open- (r/atom false)
                anchor- (atom nil)
                info-open- (r/atom false)
+               ;; The submenu a command asked for (Move to…, Copy to…) while the menu opens.
+               initial-menu- (atom nil)
+               open-with! (fn [menu]
+                            (reset! initial-menu- menu)
+                            (reset! info-open- false)
+                            (controls/show-popup! (js/Event. "click") open- actions-menu/actions-menu-id))
                toggle-info (fn [e] (toggle-info! e info-open- open-))]
     [:div {:class (css :position :relative :display :flex :margin-left "2px")}
      [more-button (assoc props :hover- hover- :open- open- :info-open? @info-open- :ref #(reset! anchor- %))]
@@ -533,7 +548,26 @@
                           :icon :info-20 :category :file :shortcut actions-menu/info-shortcut
                           :on-invoke-fn #(toggle-info nil)}])
      (when info-enabled? [kb/bindings {actions-menu/info-shortcut #(do (toggle-info nil) true)}])
-     (when (or @open- @info-open-)
+     ;; The commands Move to… (5h's $5h) and Copy to… (a6h): they open the menu on that picker.
+     (when (= :file (:item-type item))
+       [:<>
+        [registry/command {:id :move-item :title "Move to…" :icon :move-to-20 :category :file
+                           :hidden? (not (<sub :items.state.access/can-move? (:item-id item)))
+                           :on-invoke-fn #(open-with! {:type :items.views.copy-move/overflow-move})}]
+        [registry/command {:id :copy-item :title "Copy to…" :icon :copy-20 :category :file
+                           :hidden? (not (<sub :items.state.access/can-copy? (:item-id item)))
+                           :on-invoke-fn #(open-with! {:type :items.views.copy-move/overflow-copy})}]])
+     (when-not @open- (reset! initial-menu- nil))
+     (cond
+       ;; A command's picker opens in the middle of the window, not under the chevron.
+       (and @open- @initial-menu-)
+       [elevated/elevated {}
+        [:div {:style {:position :fixed :left "50%" :top "150px" :width "306px" :margin-left "-153px" :z-index 900}}
+         ^{:key "actions"} [actions-menu/actions-menu {:id actions-menu/actions-menu-id :item item :active? true
+                                                       :initial-menu @initial-menu-
+                                                       :close-menu #(reset! open- false)
+                                                       :toggle-get-info toggle-info}]]]
+       (or @open- @info-open-)
        [fixed-menu/fixed-menu {:el- anchor-
                                :align {:x-align :left :x-distance 5 :y-distance 5}
                                :shrink-to-viewport? true
@@ -563,7 +597,8 @@
   "Original: VBg."
   []
   [bar {}
-   ;; TODO(port): the log in / sign up buttons (hte) for visitors.
+   ;; The log in / sign up buttons (hte) are for visitors, who never get this far: the server
+   ;; logs people in before it opens a shared item.
    [:div {:class (css :display :flex :flex-grow 1 :align-items :center :justify-content :flex-end)}]])
 
 (defmulti titlebar*

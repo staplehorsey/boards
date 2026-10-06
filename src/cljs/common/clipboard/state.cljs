@@ -4,7 +4,8 @@
   (handle-paste zQ, main.js:224251).
   Paste as offers the read clipboard's content in other forms
   (paste-as-option).
-  TODO(port): images, files and links from outside the app."
+  Images and files from outside the app are handled where they land (board.attachment.state);
+  pasted links become link objects with the links port (lane F)."
   (:require [red.hooks :as hooks]
             [uni.flow :as flow]))
 

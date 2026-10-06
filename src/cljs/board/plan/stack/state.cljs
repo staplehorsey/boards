@@ -8,6 +8,7 @@
   button and the stack panel, resizing a stack to whole rows (l7b), and the
   plus button's hover."
   (:require [account.state.user]
+            [board.voting.state]
             [board.comment.state :as comment-state]
             [board.editor.views :as editor-views]
             [board.input.state :as input]
@@ -143,8 +144,8 @@
   "Puts the cards of stack `stack-id` in the order `how`: :newest, :oldest,
   :latest-comment, :most-comments or :most-votes, by giving their task items
   new orders. Original: Hyf.
-  TODO(server): votes come from voting sessions, so :most-votes keeps the
-  order the cards have."
+  :most-votes counts the votes of the board's last ended voting session
+  (board.voting.state; none without a server, which keeps the order)."
   [db vk stack-id how]
   (let [board-id (:file-id vk)
         children (items/children db board-id)
@@ -155,6 +156,9 @@
                  :oldest (sort-by created cards)
                  :latest-comment (sort-by #(- (or (apply max (cons 0 (comment-times children (:item-id %)))) 0)) cards)
                  :most-comments (sort-by #(- (count (comment-times children (:item-id %)))) cards)
+                 :most-votes (let [session (get-in db [:board.voting.state/sessions board-id])
+                                   votes (when-not (:running? session) (:votes session))]
+                               (sort-by #(- (get votes (keyword (str (:item-id %))) 0)) cards))
                  cards)
         db (reduce (fn [db [i card]]
                      (if-let [task (items/get-item db (get-in card [:data :task-ref :item-id]))]

@@ -160,7 +160,10 @@
 (defn- edge-handle
   "A handle in the middle of one straight run of an elbow connector.
   Original: zNf.
-  TODO(port): dragging it moves the run (hoh), double-click pins it (WGg)."
+  Dragging it moves the run (hoh). TODO(port): double-click pins it (WGg, with
+  PBd/OBd): in the reference a double click on the runs of a plain elbow
+  connector changes nothing, so it needs a connector whose end has an
+  endpoint object (DBd) to compare against."
   [{:keys [x y]} horizontal? zoom & [on-mouse-down]]
   (let [w (* zoom (if horizontal? 12 6))
         h (* zoom (if horizontal? 6 12))]

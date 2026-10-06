@@ -21,6 +21,22 @@
 
 (def code-font-family "Monsical, Courier, monospace")
 
+(def ^:dynamic *style*
+  "How the block being laid out is set: {:bold? :mono? :lh} (headings are
+  bold, code blocks monospace at 85%, and a heading's line height is its
+  own)."
+  nil)
+
+(def heading-factors
+  "A heading's font size and line height, as a multiple of the text's.
+  Measured from the original's board text (30.6px for 18px text …)."
+  {:h1 1.7 :h2 1.35 :h3 1.1})
+
+(def code-block-padding
+  "The room a code block takes around its text: left and right, top and
+  bottom."
+  {:x 8 :y 8})
+
 (defn font-css
   "The CSS font of text at `font-size` with `marks` (:b bold, :i italic,
   :code the code font at 85%)."
@@ -37,7 +53,9 @@
   (if (empty? text)
     0
     (let [^js c @ctx]
-      (set! (.-font c) (font-css font-size marks))
+      (set! (.-font c) (cond (:mono? *style*) (str font-size "px " code-font-family)
+                             (:bold? *style*) (font-css font-size (conj (set marks) :b))
+                             :else (font-css font-size marks)))
       (reduce + 0 (map #(/ (js/Math.round (* 64 (.-width (.measureText c %)))) 64)
                        (re-seq #"\S+|\s+" text))))))
 
@@ -63,6 +81,17 @@
         {:lh (js/Math.round (* font-size (/ 4 3))) :spacing (js/Math.round (* 44 k)) :checkmark (* 22 k)
          :check-border 2.5 :check-radius 4 :thickness 2 :bullet 7})))
 
+(defn block-style
+  "How block `tag` of text at `font-size` is set: {:font-size :lh :bold?
+  :mono? :factor}."
+  [tag font-size]
+  (let [lh (:lh (size-metrics font-size))]
+    (cond
+      (heading-factors tag) (let [f (heading-factors tag)]
+                              {:font-size (* f font-size) :lh (* f lh) :bold? true :factor f})
+      (= :code-block tag) {:font-size (* 0.85 font-size) :lh lh :mono? true}
+      :else {:font-size font-size :lh lh})))
+
 (defn line-height
   "Line height for `font-size` (18 -> 24, 27 -> 36, 60 -> 72)."
   [font-size]
@@ -75,6 +104,16 @@
         pad (js/Math.ceil (/ (- lh font-size) 2))
         descent (/ font-size 6)]
     (- lh pad descent)))
+
+(defn style-baseline
+  "Offset of the baseline from the top of a line of a block set in `style`
+  (see block-style) at `font-size`. Measured from the original's headings
+  and code blocks; plain text uses `baseline`."
+  [style font-size]
+  (let [lh (:lh style)]
+    (cond (:bold? style) (- (:font-size style) (if (> (:font-size style) 30) 0.2 0.1))
+          (:mono? style) (- lh (* (/ 7 24) lh))
+          :else (baseline font-size))))
 
 (defn block-text
   "The plain text of a content block: the strings in its :content, marked
@@ -95,6 +134,7 @@
   [text font-size marks]
   (let [ms (mark-set marks)]
     (cond (= "\n" text) 0
+          (:mono? *style*) (measure text font-size ms)
           (contains? ms :code) (+ (measure text font-size ms) (:left code-padding) (:right code-padding))
           :else (measure text font-size ms))))
 
@@ -159,8 +199,8 @@
   "A line's height: the line height of its font, half a pixel more with
   inline code on it (its box)."
   [runs font-size]
-  (let [lh (line-height font-size)]
-    (if (some #(contains? (mark-set (:marks %)) :code) runs)
+  (let [lh (or (:lh *style*) (line-height font-size))]
+    (if (and (not (:mono? *style*)) (some #(contains? (mark-set (:marks %)) :code) runs))
       (+ lh 0.5)
       lh)))
 
@@ -179,7 +219,7 @@
                                [0 []] (nodes/leaves-with-ids content)))
         text (apply str (map :text leaves))]
     (if (empty? text)
-      [{:text "" :width 0 :height (line-height font-size) :runs [{:text "" :marks [] :ids [] :x 0 :width 0}]}]
+      [{:text "" :width 0 :height (or (:lh *style*) (line-height font-size)) :runs [{:text "" :marks [] :ids [] :x 0 :width 0}]}]
       (mapv (fn [[from to]]
               (let [pieces (range-pieces leaves from to)
                     runs (second (reduce (fn [[x out] p]

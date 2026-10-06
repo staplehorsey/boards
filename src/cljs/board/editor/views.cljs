@@ -24,8 +24,11 @@
             [editor.selection.dom :as selection-dom]
             [editor.spelling.state]
             [editor.core.views.input :as input]
+            [app.api :as api]
             [editor.link.search :as search]
+            [editor.link.state :as link-state]
             [editor.plugin.behavior :as behavior]
+            [editor.slash.views :as slash-views]
             [editor.spelling.hover-menu.views :as spell-menu]
             [editor.core.state.indent]
             [common.clipboard.state]
@@ -59,7 +62,7 @@
 (def ^:private display-cursor-class (str (gensym "display-cursor")))
 (def ^:private metrics-classes
   "Original: the block type classes measured by the metrics list (main.js:228500)."
-  (into {} (for [k [:ul :ol :checklist :h1 :h2 :h3 :code-block]] [k (str (gensym (name k)))])))
+  (into {} (for [k [:ul :ol :checklist :h1 :h2 :h3 :code-block :quote-block :callout :togglelist]] [k (str (gensym (name k)))])))
 
 (defn- object-type [object] (get-in object [:data :object-type]))
 
@@ -676,14 +679,27 @@
                                           :style page-title-style)
                                (block-content object eid i n block mistakes)]
       (:h1 :h2 :h3)
-      (let [[el size lh top bottom] (heading-styles tag)]
-        ^{:key (str id)} [el (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)"
-                                                  :margin (str top " auto " bottom)
-                                                  :font-size size :font-weight 700 :line-height lh :padding-left 0})
+      (let [[el size lh top bottom] (heading-styles tag)
+            f (layout/heading-factors tag)
+            lhb (layout/line-height font-size)]
+        ^{:key (str id)} [el (assoc attrs :style (if page?
+                                                  {:position :relative :max-width "var(--ideal-text-width)"
+                                                   :margin (str top " auto " bottom)
+                                                   :font-size size :font-weight 700 :line-height lh :padding-left 0}
+                                                  {:font-size (px (* f font-size)) :font-weight 700 :line-height (px (* f lhb))
+                                                   :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
+      :togglelist ^{:key (str id)}
+      [:p (update attrs :style merge page-block-style {:position :relative :padding-left "42px"})
+       [:span {:content-editable false :aria-hidden true
+               :style {:position :absolute :left "28px" :top "9px" :font-size "10px" :user-select :none}} "\u25BE"]
+       handle (block-content object eid i n block mistakes)]
       :code-block ^{:key (str id)}
-      [:div (assoc attrs :style {:position :relative :font-family "ui-monospace, monospace" :white-space "pre-wrap"
-                                 :padding "0 8px" :min-height "26px" :font-size "15px" :line-height "26px"})
+      [:div (assoc attrs :style (if page?
+                                  {:position :relative :font-family "ui-monospace, monospace" :white-space "pre-wrap"
+                                   :padding "0 8px" :min-height "26px" :font-size "15px" :line-height "26px"}
+                                  {:font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
+                                   :font-size (px (* 0.85 font-size)) :line-height (px (layout/line-height font-size))}))
        handle (block-content object eid i n block mistakes)]
       (:ul :ol) ^{:key (str id)} [:li (assoc attrs :aria-level (inc level))
                                   [:span {:aria-hidden true :class (str counter-class " " ind-class "-" level)}]
@@ -692,9 +708,13 @@
                                    [:span {:class "us-697757cf us-4bff2973"}
                                     [checkbox font-size]
                                     (block-content object eid i n block mistakes)]]
-      ^{:key (str id)} [:p (if page?
+      ^{:key (str id)} [:p (cond
+                             (and page? (or (pos? (:callout-level block 0)) (pos? (:quote-level block 0))))
+                             (update attrs :style merge {:position :relative :margin 0
+                                                         :padding-left (if (pos? (:quote-level block 0)) "16px" 0)})
+                             page?
                              (update attrs :style merge page-block-style {:position :relative})
-                             attrs)
+                             :else attrs)
                         handle
                         (block-content object eid i n block mistakes)])))
 
@@ -713,13 +733,46 @@
               (recur (conj out (render it)) (rest items)))
             out))))
 
+(declare flat-blocks-view)
+
 (defn- blocks-view
-  "The blocks: paragraphs, and lists grouped as the editor nests them."
+  "The blocks: paragraphs, and lists grouped as the editor nests them; in a
+  doc, callouts and quotes (blocks with a :callout-level or :quote-level) in
+  a box and a bar of their own."
   [object eid font-size underlined]
   (let [bs (vec (sort-by (comp str :idx val) (get-in object [:data :content])))
-        n (count bs)
-        index (into {} (map-indexed (fn [i [id _]] [id i]) bs))
-        render (fn [[id _ :as it]] (block-view object eid font-size underlined (index id) n it))]
+        page? (= :page (object-type object))]
+    (if-not page?
+      (flat-blocks-view object eid font-size underlined bs (count bs) (into {} (map-indexed (fn [i [id _]] [id i]) bs)))
+      (let [n (count bs)
+            index (into {} (map-indexed (fn [i [id _]] [id i]) bs))]
+        (mapcat
+         (fn [callout-run]
+           (let [callout? (pos? (:callout-level (second (first callout-run)) 0))
+                 inner (mapcat
+                        (fn [quote-run]
+                          (let [quote? (pos? (:quote-level (second (first quote-run)) 0))
+                                blocks (flat-blocks-view object eid font-size underlined quote-run n index)]
+                            (if quote?
+                              [^{:key (str "q" (ffirst quote-run))}
+                               [:blockquote {:class (str block-class " " (:quote-block metrics-classes))
+                                             :style {:position :relative :margin "7px auto" :max-width "var(--ideal-text-width)"
+                                                     :box-shadow "inset 3px 0 0 rgb(35,134,222)"}}
+                                blocks]]
+                              blocks)))
+                        (partition-by (fn [[_ b]] (pos? (:quote-level b 0))) callout-run))]
+             (if callout?
+               [^{:key (str "c" (ffirst callout-run))}
+                [:div {:class (str block-class " " (:callout metrics-classes))
+                       :style {:margin "13px auto" :max-width "var(--ideal-text-width)" :padding "7px 12px 7px 40px"
+                               :background "oklch(0.9 0.0377 249)" :border-radius "3px"}}
+                 inner]]
+               inner)))
+         (partition-by (fn [[_ b]] (pos? (:callout-level b 0))) bs))))))
+
+(defn- flat-blocks-view
+  [object eid font-size underlined bs n index]
+  (let [render (fn [[id _ :as it]] (block-view object eid font-size underlined (index id) n it))]
     (mapcat (fn [run]
               (let [tag (:tag (second (first run)))]
                 (cond
@@ -728,8 +781,11 @@
                   (= :code-block tag)
                   [^{:key (str "g" (first (first run)))}
                    [:div {:class (str block-class " " (:code-block metrics-classes))
-                          :style {:max-width "var(--ideal-text-width)" :margin "17.16px auto 0" :padding "8px 0"
-                                  :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"}}
+                          :style (if (= :page (object-type object))
+                                   {:max-width "var(--ideal-text-width)" :margin "17.16px auto 0" :padding "8px 0"
+                                    :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"}
+                                   {:padding "8px 0" :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"
+                                    :border "1px solid oklch(0% 0 248 / 10%)" :box-sizing "border-box" :width "fit-content"})}
                     (map render run)]]
                   :else (map render run))))
             (partition-by (fn [[_ b]] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) bs))))
@@ -840,12 +896,32 @@
   insert-link plugin's menu (editor.link.plugin.insert-link). What is typed
   also searches the boards and their texts (editor.link.search) for one to
   link to; the results list shows it loading until something is found.
-  TODO(server): the server's index (search.state) and link enrichment."
+  With a server, a typed web address also lists the title of its page (the
+  link service's enrich, link.enrich), as the first result.
+  The search itself is over the items in the app (editor.link.search): in
+  server mode the app holds every item of the workspace, so the server's
+  index (search.state) is not asked."
   [_vk _object-id _box _close!]
   (let [query (r/atom "")
-        active (r/atom nil)]
+        active (r/atom nil)
+        page (r/atom nil)
+        timer (atom nil)
+        enrich-later! (fn [q]
+                        (some-> @timer js/clearTimeout)
+                        (reset! page nil)
+                        (when (and (api/server-mode?) (link-state/url-like? q))
+                          (reset! timer
+                                  (js/setTimeout
+                                   (fn []
+                                     (let [url (link-state/normalize-href q)]
+                                       (-> (api/service! "link.enrich" {:url url})
+                                           (.then (fn [{:keys [title]}]
+                                                    (when (and title (= q @query))
+                                                      (reset! page {:kind :page :label title :url url}))))
+                                           (.catch (fn [_] nil)))))
+                                   500))))]
     (fn [vk object-id {:keys [left top]} close!]
-     (let [results (search/search @flow/app-db @query)
+     (let [results (into (if @page [@page] []) (search/search @flow/app-db @query))
            link! (fn [url]
                    (flow/dispatch-sync :editor.link.plugin.insert-link.state/confirm vk object-id url)
                    (close! true))]
@@ -857,7 +933,8 @@
         [:input {:auto-complete "off" :max-length 512 :auto-capitalize "off" :placeholder "Enter a URL or search files\u2026"
                  :class "us-bfb801ec us-37610ffd us-0f159064 us-085988c6 us-e51e4172 us-22e4953a us-5693fab4 us-886c9cf8"
                  :spell-check false :data-fancy-input true :auto-correct "off" :type "search" :auto-focus true
-                 :on-change (fn [^js e] (reset! query (.. e -target -value)) (reset! active nil))
+                 :on-change (fn [^js e] (reset! query (.. e -target -value)) (reset! active nil)
+                              (enrich-later! (.. e -target -value)))
                  :on-key-down (fn [^js e]
                                 (.stopPropagation e)
                                 (case (.-key e)
@@ -1008,7 +1085,7 @@
              remark-frame (atom nil)]
          ;; The original editor's mount sequence: measure, focus, spellcheck.
          ;; A doc's editor has the full plugins, with the emoji plugin.
-         (when (:page? vk) (flow/dispatch :common.reactions.state.emoji/load-emojis))
+         (when (or (:page? vk) (:draft-id vk)) (flow/dispatch :common.reactions.state.emoji/load-emojis))
          (flow/dispatch :editor.selection.state/set-first-click-has-happened editor-id false)
          (swap! content-els assoc editor-id el)
          (flow/dispatch :editor.core.state.dimensions/update-dims editor-id
@@ -1045,7 +1122,10 @@
            ;; The spelling plugin's pending check goes with the editor.
            (flow/cancel-debounced! :editor.spelling.state/spellcheck-dirty-blocks)
            (swap! content-els dissoc editor-id)
-           (flow/dispatch-sync ::editor/teardown props))))
+           ;; (A comment draft's editor goes quietly.)
+           (if (:draft-id vk)
+             (swap! flow/app-db editor/teardown props)
+             (flow/dispatch-sync ::editor/teardown props)))))
      #js [(str (:item-id object))])
     ;; The synthetic caret follows the DOM selection.
     (react/use-effect
@@ -1191,6 +1271,7 @@
            [metrics content-cls nil]
            [synthetic-cursor cursor]]
           (when-not comment? [outline-dots object])
+          (when-not comment? [slash-views/menu vk])
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)

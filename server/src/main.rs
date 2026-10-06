@@ -12,6 +12,7 @@ mod domains;
 mod error;
 mod hub;
 mod items;
+mod links;
 mod mail;
 mod mcp;
 mod oidc;
@@ -23,6 +24,7 @@ mod sso;
 mod state;
 mod teams;
 mod transit;
+mod voting;
 mod workspaces;
 mod zitadel;
 mod ws;
@@ -120,6 +122,19 @@ async fn main() -> anyhow::Result<()> {
         Some("stripe-setup") => return billing::setup(&state).await,
         Some("migrate") => return Ok(()),
         _ => {}
+    }
+    if let Some(days) = state.config.item_log_retention_days {
+        let db = state.db.clone();
+        tokio::spawn(async move {
+            loop {
+                match items::purge_log(&db, days).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(removed = n, days, "forgot old history"),
+                    Err(e) => tracing::warn!(error = %e, "purging the history failed"),
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            }
+        });
     }
     let listener = tokio::net::TcpListener::bind(&state.config.bind).await?;
     tracing::info!(bind = %state.config.bind, billing = state.config.billing, auth = state.config.auth.as_str(), "boards-server listening");

@@ -240,12 +240,17 @@
   (when (number? stag) (swap! state update :stag max stag)))
 
 (defn- fetch-sync
-  "items.sync since `since`, as the raw JSON answer."
+  "items.sync since `since`, as the raw JSON answer. A guest (someone a board
+  or folder is shared with, who is not a member of its workspace) reads the
+  shared item and what is in it (items.sync-shared) instead."
   [workspace-id since]
-  (-> (js/fetch "/api/items.sync"
+  (-> (js/fetch (if-let [item-id (:guest-item @state)] "/api/items.sync-shared" "/api/items.sync")
                 #js {:method "POST" :credentials "same-origin"
                      :headers #js {"content-type" "application/json"}
-                     :body (js/JSON.stringify #js {:params #js {"workspace-id" (str workspace-id) "since" since}})})
+                     :body (js/JSON.stringify
+                            #js {:params (if-let [item-id (:guest-item @state)]
+                                           #js {"item-id" (str item-id)}
+                                           #js {"workspace-id" (str workspace-id) "since" since})})})
       (.then (fn [^js res]
                (when (= 401 (.-status res)) (api/go-to-login!))
                (cond
@@ -262,12 +267,29 @@
   "All items of `workspace-id` (items.sync from 0), as client items;
   remembers them as what the server has."
   [workspace-id access]
-  (swap! state assoc :workspace-id workspace-id :access access :known {} :pending {} :inflight [] :acked {} :on-server #{} :stag 0)
+  (swap! state assoc :workspace-id workspace-id :guest-item nil :access access :known {} :pending {} :inflight [] :acked {} :on-server #{} :stag 0)
   (-> (fetch-sync workspace-id 0)
       (.then (fn [^js body]
                (note-stag! (aget body "stag"))
                (let [items (mapv #(wire/wire->item % workspace-id access) (aget body "items"))]
                  items)))))
+
+(defn load-shared-items
+  "The shared item `item-id` and what is in it, for a guest (items.sync-shared):
+  a promise of {:role \"viewer\"|\"member\" :workspace-id :items}, the items
+  as client items of the access the role gives. Live sync then follows the
+  item (`/api/events.sub?item-id=`) instead of a workspace."
+  [item-id]
+  (swap! state assoc :guest-item item-id :known {} :pending {} :inflight [] :acked {} :on-server #{} :stag 0)
+  (-> (fetch-sync nil 0)
+      (.then (fn [^js body]
+               (let [role (aget body "role")
+                     access (if (= "member" role) :readwrite :read)
+                     wire-items (array-seq (aget body "items"))
+                     workspace-id (some-> (first wire-items) (aget "workspace-id") uuid)]
+                 (swap! state assoc :workspace-id workspace-id :access access)
+                 {:role role :workspace-id workspace-id
+                  :items (mapv #(wire/wire->item % workspace-id access) wire-items)})))))
 
 (defn remember-loaded!
   "Records the store's items as what the server has (after boot, which may
@@ -295,6 +317,7 @@
       "resync" (sync-since!)
       "account" (flow/dispatch (keyword "account.state.events" "account-event") (aget msg "event")
                                (some-> (aget msg "workspace-id") uuid))
+      "voting" (flow/dispatch (keyword "board.voting.state" "session-changed") (uuid (aget msg "board-id")))
       "presence" (do (flow/dispatch ::mp/set-presence (uuid (aget msg "board-id")) (aget msg "connection")
                                     (uuid (aget msg "user-id"))
                                     (js->clj (aget msg "state") :keywordize-keys true))
@@ -333,9 +356,10 @@
   "Opens the live sync socket for the active workspace; reconnects when it
   closes."
   []
-  (let [{:keys [workspace-id]} @state
+  (let [{:keys [workspace-id guest-item]} @state
         proto (if (= "https:" js/location.protocol) "wss:" "ws:")
-        socket (js/WebSocket. (str proto "//" js/location.host "/api/events.sub?workspace-id=" workspace-id))]
+        socket (js/WebSocket. (str proto "//" js/location.host "/api/events.sub?"
+                                   (if guest-item (str "item-id=" guest-item) (str "workspace-id=" workspace-id))))]
     (swap! state assoc :socket socket)
     (set! (.-onopen socket)
           (fn []

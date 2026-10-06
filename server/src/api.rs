@@ -96,6 +96,12 @@ pub async fn call(
             let (first, last) = name.trim().split_once(char::is_whitespace).unwrap_or((name.trim(), ""));
             json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email })
         }
+        a @ ("voting.start" | "voting.get" | "voting.vote" | "voting.end") => crate::voting::call(&st, &user, a, &p).await?,
+        "link.enrich" => {
+            // The title and description of a public web page, for the link menu.
+            let url: String = param(&p, "url")?;
+            crate::links::enrich(&url, opt_param::<bool>(&p, "assets?")?.unwrap_or(false), st.config.link_allow_private).await?
+        }
         "ai.generate-ideas" => {
             // Sticky note ideas for `topic`, not repeating the `existing` notes (off without ANTHROPIC_API_KEY).
             let w: Uuid = param(&p, "workspace-id")?;
@@ -335,6 +341,19 @@ pub async fn call(
             }
             let (changed, stag) = items::since(db, w, since).await?;
             json!({ "stag": stag, "items": changed })
+        }
+        "items.list-log" => {
+            // The changes to a board's items, a page at a time: newest first
+            // before `before-ktag`, or with `forward?` oldest first after
+            // `after-ktag` (items::list_log has the entries' shape).
+            let id: Uuid = param(&p, "item-id")?;
+            let before: Option<i64> = opt_param(&p, "before-ktag")?;
+            let after: Option<i64> = opt_param(&p, "after-ktag")?;
+            let forward = opt_param::<bool>(&p, "forward?")?.unwrap_or(false);
+            let limit: i64 = opt_param::<i64>(&p, "limit")?.unwrap_or(500).clamp(1, 500);
+            let item = items::get(db, id).await?;
+            sharing::require_item(&st, &item, &user, Role::Viewer).await?;
+            json!(items::list_log(db, id, before, after, forward, limit).await?)
         }
         "items.get" => {
             let id: Uuid = param(&p, "item-id")?;

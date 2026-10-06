@@ -124,6 +124,10 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                         if !inside(&st, r, board_id, None).await { continue; }
                         Event::Presence { board_id, user_id, connection, state }
                     }
+                    (Some(r), Event::Voting { board_id, session_id }) => {
+                        if !inside(&st, r, board_id, None).await { continue; }
+                        Event::Voting { board_id, session_id }
+                    }
                     (Some(_), Event::Account { .. }) => continue,
                     (_, ev) => ev,
                 };

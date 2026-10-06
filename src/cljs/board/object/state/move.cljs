@@ -36,7 +36,7 @@
   (let [{:keys [from-id to-id]} (:data o)]
     (and from-id to-id (contains? ids from-id) (contains? ids to-id))))
 
-(defn- carried-connectors
+(defn carried-connectors
   "Connectors not moving themselves whose both ends move: they move along.
   Original: c5c's :extra-moving-ids."
   [db file-id ids]
@@ -68,7 +68,7 @@
   Children of moving objects (a group's) move with them, and so do
   connectors between moving objects (c5c).
   Collaborators are told which objects move (MWc).
-  TODO(port): fast/slow movement sprites (f5c)."
+  Many objects (over 100) move as sprites only, a fast move (f5c)."
   [db {:keys [file-id]} ids & {:keys [start-pos]}]
   (let [top (into {} (for [id ids
                            :let [o (render-object db file-id id)]
@@ -92,6 +92,7 @@
                                             :selected-ids (set (keys top))
                                             :direct-ids (set (keys top))
                                             :with-pointer? with-pointer?
+                                            :fast? (> (count objects) moving/fast-move-threshold)
                                             :start-objects objects
                                             :start-bounds bounds
                                             :start-pos start-pos
@@ -103,7 +104,7 @@
 
 (flow/reg-event ::will-move-objects will-move-objects)
 
-(defn- attached-connectors
+(defn attached-connectors
   "The connectors to re-route for moving objects `ids`: those attached to
   one, unless both their ends move (they move along), and moving ones with
   an end on an object that stays. Original: c5c's :connected-ids."
@@ -116,7 +117,7 @@
                 (and (some #(connector/attached? o %) ids) (not (ends-moving? o ids))))]
     o))
 
-(defn- reroute-connectors
+(defn reroute-connectors
   "Re-routes the connectors attached to moved objects; `save` stores each."
   [db file-id ids save]
   (let [theme (flow/sub db :theme.state/theme file-id)
@@ -125,12 +126,15 @@
             db (attached-connectors db file-id ids))))
 
 (defn- place
-  "Draws the moving objects moved, each by its type's delta (rYc)."
-  [db {:keys [file-id start-objects all-ids] :as m}]
-  (-> (reduce-kv (fn [db _ o]
-                   (transient/upsert db (moving/moving-object o m)))
-                 db start-objects)
-      (reroute-connectors file-id all-ids transient/upsert)))
+  "Draws the moving objects moved, each by its type's delta (rYc). A fast
+  move (many objects) leaves the render copies alone: the sprites move."
+  [db {:keys [file-id start-objects all-ids fast?] :as m}]
+  (if fast?
+    db
+    (-> (reduce-kv (fn [db _ o]
+                     (transient/upsert db (moving/moving-object o m)))
+                   db start-objects)
+        (reroute-connectors file-id all-ids transient/upsert))))
 
 (defn move-moving-objects
   "Moves the objects so the grab point follows board point `pos`, or by
