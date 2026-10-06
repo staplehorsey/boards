@@ -44,6 +44,21 @@
         {:keys [top bottom]} (padding size)]
     (+ top (* lines line) bottom)))
 
+(defn title-content
+  "The text blocks of a card showing `title`: a card keeps its text on its task
+  item (the task-ref's :title), not as content of its own."
+  [title]
+  (when (seq title)
+    {(random-uuid) {:tag :p :idx "12" :content [title]}}))
+
+(defn with-title-content
+  "`object` with content to lay out: its own while it is being edited (the
+  editor works on it), else its title's."
+  [object]
+  (if (seq (get-in object [:data :content]))
+    object
+    (assoc-in object [:data :content] (or (title-content (get-in object [:data :task-ref :title])) {}))))
+
 (defn card-color [object] (get-in object [:data :style :color] :blue))
 
 (defn- color-pair [tok color theme]
@@ -114,7 +129,7 @@
         clip-id (str "clip-path-" short)
         fade-id (str "overflow-mask-" short)
         text-w (- width left right)
-        laid-out (render/lay-out object font text-w)
+        laid-out (render/lay-out (with-title-content object) font text-w)
         tx (+ x left)
         ty (+ y top)
         fade-x (- (+ x width) right)]

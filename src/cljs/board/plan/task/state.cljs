@@ -76,7 +76,6 @@
    :size object/default-size
    :style {:color (or (::last-color db) :blue)}
    :group-type nil
-   :content (add/template-block :task)
    :v 91
    :rect {:width object/card-width :height (object/card-height object/default-size)}})
 
@@ -163,12 +162,21 @@
 (defmethod placeholder/after-add-placeholder :task [db object]
   (attach-task-item db (:parent-id object) (:item-id object)))
 
+(defmethod editor/prepare-for-editing :task [object]
+  (if (seq (get-in object [:data :content]))
+    object
+    (assoc-in object [:data :content]
+              (or (object/title-content (get-in object [:data :task-ref :title])) (add/template-block :task)))))
+
 (defmethod editor/after-finish-editing :task [db object]
-  (let [task-id (get-in object [:data :task-ref :item-id])]
+  (let [task-id (get-in object [:data :task-ref :item-id])
+        ;; The card keeps no text of its own: it is the task item's title.
+        bare #(update % :data dissoc :content :marks :only-block-tag)]
     (if-let [task (some->> task-id (items/get-item db))]
       (let [task (-> task (assoc-in [:data :title] (title-of object)) (assoc-in [:data :nodes] (title-nodes (title-of object))))
-            db (items/upsert-item-and-sync db task)]
-        (upd/update-object db (assoc-in object [:data :task-ref] (task-ref task))))
+            db (items/upsert-item-and-sync db task)
+            ctx (placeholder/render-context db (:parent-id object))]
+        (upd/update-object db (-> object bare (assoc-in [:data :task-ref] (task-ref task)) (render/render-object ctx))))
       db)))
 
 ;; Editing a card's title: the text sits inside the card's paddings.
@@ -283,10 +291,7 @@
                    (fn [card]
                      (-> card
                          (assoc-in [:data :task-ref] (task-ref task))
-                         (assoc-in [:data :content] (if (seq title)
-                                                      {(or (ffirst (get-in card [:data :content])) (random-uuid))
-                                                       {:tag :p :idx (or (:idx (second (first (get-in card [:data :content])))) "12") :content [title]}}
-                                                      {}))))))
+                         (update :data dissoc :content :marks :only-block-tag)))))
     db))
 
 (flow/reg-event ::set-title set-title)

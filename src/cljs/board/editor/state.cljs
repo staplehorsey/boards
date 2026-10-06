@@ -101,12 +101,22 @@
 
 (swap! undo/commit-hooks assoc ::editor-context build-selected-context)
 
+(defmulti prepare-for-editing
+  "The object as the editor starts on it: one that keeps its text elsewhere
+  (a card, on its task item) gets it as content to edit."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod prepare-for-editing :default [object] object)
+
 (defn initialize
   "Original: initialize."
   [db {:keys [item-id viewport-key]}]
   (hooks/install item-id (plugin-list (get-in db [:items (:file-id viewport-key) :woc :items item-id :data :object-type])))
-  (-> (assoc db ::root {:object-id item-id :viewport-key viewport-key :text-before nil})
-      (spelling/open item-id)))
+  (let [path [:items (:file-id viewport-key) :woc :items item-id]
+        object (get-in db path)
+        prepared (when object (prepare-for-editing object))
+        db (if (and prepared (not= prepared object)) (assoc-in db path prepared) db)]
+    (-> (assoc db ::root {:object-id item-id :viewport-key viewport-key :text-before nil})
+        (spelling/open item-id))))
 
 (flow/reg-event ::initialize initialize)
 

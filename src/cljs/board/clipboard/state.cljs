@@ -215,7 +215,8 @@
 (defn object-text
   "The plain text of `object`'s blocks. Original: pGg."
   [object]
-  (->> (vals (get-in object [:data :content]))
+  (->> (vals (or (not-empty (get-in object [:data :content]))
+                 (when-let [t (not-empty (get-in object [:data :task-ref :title]))] {nil {:tag :p :content [t]}})))
        (sort-by (comp str :idx))
        (map text-layout/block-text)
        (remove empty?)
