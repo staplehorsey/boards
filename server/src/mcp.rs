@@ -98,9 +98,23 @@ pub(crate) fn opt_arg<T: serde::de::DeserializeOwned>(a: &Value, key: &str) -> A
     }
 }
 
-/// An item, checking `user` may at least view it (or edit, with `min`).
+/// The item `id` an agent or tool names, in `workspace`, for `user`: an item that
+/// is missing, in another workspace or hidden from them (in a private team they
+/// aren't in) answers exactly alike, not found, with nothing of it.
+pub(crate) async fn lookup(st: &AppState, workspace: Uuid, user: Uuid, id: Uuid) -> ApiResult<Item> {
+    let not_found = || ApiError::NotFound("item".into());
+    let item = items::get(&st.db, id).await.map_err(|_| not_found())?;
+    if item.workspace_id != workspace || crate::teams::hidden_items(&st.db, workspace, user).await?.contains(&id) {
+        return Err(not_found());
+    }
+    Ok(item)
+}
+
+/// An item, checking `user` may at least view it (or edit, with `min`). Without
+/// any access (not in the workspace) it is not found, as when it is missing.
 pub(crate) async fn item_for(st: &AppState, user: &CurrentUser, id: Uuid, min: Role) -> ApiResult<Item> {
     let item = items::get(&st.db, id).await?;
+    ws::require(&st.db, item.workspace_id, user, Role::Viewer).await.map_err(|_| ApiError::NotFound("item".into()))?;
     ws::require(&st.db, item.workspace_id, user, min).await?;
     // What's in a private team the user isn't in doesn't exist for them.
     if crate::teams::hidden_items(&st.db, item.workspace_id, user.user_id).await?.contains(&item.item_id) {
@@ -173,7 +187,7 @@ pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: 
             billing::check_writable(st, w).await?;
             let title: String = arg(a, "title")?;
             let parent = match opt_arg::<Uuid>(a, "parent_id")? {
-                Some(p) => p,
+                Some(p) => lookup(st, w, me, p).await?.item_id,
                 None => sqlx::query_scalar("SELECT item_id FROM items WHERE workspace_id = $1 AND item_type = 'section' ORDER BY created LIMIT 1")
                     .bind(w)
                     .fetch_one(db)

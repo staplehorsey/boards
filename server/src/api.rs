@@ -316,6 +316,8 @@ pub async fn call(
         "attachment.initiate-upload" => crate::assets::initiate(&st, &user, &p).await?,
         "attachment.complete-upload" => crate::assets::complete(&st, &user, &p).await?,
         "attachment.download" => crate::assets::download_url(&st, &user, &p).await?,
+        "assets.get-link-access" => crate::assets::link_access(&st, &user, false, &p).await?,
+        "assets.set-link-access" => crate::assets::link_access(&st, &user, true, &p).await?,
 
         // ---- teams and domains
         a if a.starts_with("team.") => teams::call(&st, &user, a, &p).await?,

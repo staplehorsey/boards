@@ -270,7 +270,7 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
     let mut writes = vec![];
     for o in &objs {
         let id: Uuid = arg(o, "id")?;
-        let item = items::get(&st.db, id).await?;
+        let item = crate::mcp::lookup(st, b.workspace_id, user.user_id, id).await?;
         if item.parent_id != Some(board) {
             return Err(ApiError::BadRequest(format!("{id} isn't on this board")));
         }
@@ -294,7 +294,7 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
                 // A card's text is its task item's title; it has no blocks.
                 let title = agent::text_of(&d[":content"]);
                 d.as_object_mut().map(|m| m.remove(":content"));
-                update_task_title(st, &mut d, &title, &mut writes).await?;
+                update_task_title(st, b.workspace_id, user.user_id, &mut d, &title, &mut writes).await?;
             }
         }
         if let Some(c) = o["color"].as_str() {
@@ -394,9 +394,9 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
 }
 
 /// A card's new title goes to its task item and the card's reference to it.
-async fn update_task_title(st: &AppState, d: &mut Value, title: &str, writes: &mut Vec<ItemWrite>) -> ApiResult<()> {
+async fn update_task_title(st: &AppState, workspace: Uuid, user: Uuid, d: &mut Value, title: &str, writes: &mut Vec<ItemWrite>) -> ApiResult<()> {
     let Some(task_id) = d[":task-ref"][":item-id"].as_str().and_then(|s| Uuid::parse_str(s).ok()) else { return Ok(()) };
-    let task = items::get(&st.db, task_id).await?;
+    let task = crate::mcp::lookup(st, workspace, user, task_id).await?;
     let mut td = transit::decode(&task.data);
     td[":title"] = json!(title);
     td[":nodes"] = title_nodes(title);
@@ -536,7 +536,7 @@ async fn delete_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
     let all = items::children(&st.db, board).await?;
     let mut doomed: Vec<Uuid> = ids.clone();
     for id in &ids {
-        let item = items::get(&st.db, *id).await?;
+        let item = crate::mcp::lookup(st, b.workspace_id, user.user_id, *id).await?;
         if item.parent_id != Some(board) {
             return Err(ApiError::BadRequest(format!("{id} isn't on this board")));
         }
@@ -558,7 +558,7 @@ async fn delete_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
         let d = transit::decode(&item.data);
         // A card's task item goes with it.
         if let Some(t) = d[":task-ref"][":item-id"].as_str().and_then(|s| Uuid::parse_str(s).ok()) {
-            if let Ok(task) = items::get(&st.db, t).await {
+            if let Ok(task) = crate::mcp::lookup(st, b.workspace_id, user.user_id, t).await {
                 writes.push(ItemWrite { item_id: t, parent_id: task.parent_id, item_type: task.item_type, data: task.data, title: task.title, deleted: true });
             }
         }
@@ -573,7 +573,7 @@ async fn delete_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
 
 /// The bytes of an image from a URL or base64 data, stored as an asset in
 /// the workspace: its id, type, name, size, natural size and URL.
-pub async fn store_image(st: &AppState, user: &CurrentUser, workspace: Uuid, o: &Value) -> ApiResult<(Uuid, String, String, usize, (u32, u32), String, bool)> {
+pub async fn store_image(st: &AppState, user: &CurrentUser, workspace: Uuid, board: Uuid, o: &Value) -> ApiResult<(Uuid, String, String, usize, (u32, u32), String, bool)> {
     let (bytes, name) = if let Some(url) = o["url"].as_str() {
         let (_, bytes) = crate::links::fetch_bytes(url, 20 * 1024 * 1024, st.config.link_allow_private).await?;
         let name = o["file_name"].as_str().map(String::from).unwrap_or_else(|| url.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("image").split('?').next().unwrap_or("image").to_string());
@@ -597,7 +597,7 @@ pub async fn store_image(st: &AppState, user: &CurrentUser, workspace: Uuid, o: 
     };
     let ext = mime.trim_start_matches("image/");
     let name = if name.contains('.') { name } else { format!("{name}.{ext}") };
-    let asset = crate::assets::store(st, user, workspace, mime, &name, &bytes).await?;
+    let asset = crate::assets::store(st, user, workspace, Some(board), mime, &name, &bytes).await?;
     let url = format!("{}/assets/{asset}", st.config.public_url);
     Ok((asset, mime.to_string(), name, bytes.len(), natural, url, agent::has_alpha(&bytes, mime)))
 }
@@ -653,7 +653,10 @@ async fn create_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<V
     ws::require(&st.db, w, user, Role::Member).await?;
     billing::check_writable(st, w).await?;
     let title: String = arg(a, "title")?;
-    let parent = parent_or_section(st, w, a).await?;
+    let parent = match opt_arg::<Uuid>(a, "parent_id")? {
+        Some(p) => crate::mcp::lookup(st, w, user.user_id, p).await?.item_id,
+        None => parent_or_section(st, w, &json!({})).await?,
+    };
     let blocks = a.get("blocks").cloned().unwrap_or(json!([]));
     let mut content = doc_content(&title, &blocks, 0)?;
     // The page always ends with an empty paragraph.
@@ -776,13 +779,13 @@ async fn add_comment(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<
     let text: String = arg(a, "text")?;
     let mut d = json!({ ":content": comment_content(&text), ":draft-content": null, ":published": agent::now_value(), ":user-id": user.user_id });
     if let Some(thread) = opt_arg::<Uuid>(a, "thread_id")? {
-        let root = items::get(&st.db, thread).await?;
+        let root = crate::mcp::lookup(st, b.workspace_id, user.user_id, thread).await?;
         if root.item_type != "comment" || root.parent_id != Some(board) {
             return Err(ApiError::BadRequest("thread_id is the first comment of a thread on this board".into()));
         }
         d[":attached-to-id"] = json!(thread);
     } else if let Some(obj) = opt_arg::<Uuid>(a, "object_id")? {
-        let o = items::get(&st.db, obj).await?;
+        let o = crate::mcp::lookup(st, b.workspace_id, user.user_id, obj).await?;
         if o.parent_id != Some(board) || o.item_type != "object" {
             return Err(ApiError::BadRequest("object_id isn't an object of this board".into()));
         }
@@ -1051,7 +1054,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> A
             }
             billing::check_writable(st, item.workspace_id).await?;
             let parent = match opt_arg::<Uuid>(a, "parent_id")? {
-                Some(p) => p,
+                Some(p) => crate::mcp::lookup(st, item.workspace_id, user.user_id, p).await?.item_id,
                 None => parent_or_section(st, item.workspace_id, &json!({})).await?,
             };
             let title = opt_arg::<String>(a, "title")?;

@@ -10,6 +10,7 @@
   (:require [app.api :as api]
             [board.attachment.model :as model]
             [clojure.string :as str]
+            [items.state.select]
             [local.browser-db :as browser-db]
             [uni.flow :as flow]))
 
@@ -21,9 +22,14 @@
   "Images bigger than this on a side are refused. Original: fRb."
   32000)
 
-(defn- workspace-params []
+(defn- workspace-params
+  "The workspace, and the open board or doc: the item an upload belongs to, whose
+  access decides who reads the file (as in a drive)."
+  []
   (when (api/server-mode?)
-    {:workspace-id (:active-workspace-id @flow/app-db)}))
+    (let [db @flow/app-db]
+      (cond-> {:workspace-id (:active-workspace-id db)}
+        (flow/sub db :items.state.select/item-id) (assoc :item-id (flow/sub db :items.state.select/item-id))))))
 
 (def ^:private local-prefix "/local/assets/")
 
