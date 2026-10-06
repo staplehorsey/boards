@@ -3,6 +3,7 @@
   Original: xyi/vyi/wyi/hyi (main.js:359219-359400, 511741)."
   (:require [file.titlebar.views :as file-titlebar]
             [folder.multiselect.views :as multiselect]
+            [items.share.views]
             [items.trash.state]
             [items.views.titlebar :as titlebar]
             [uni.core :refer [css]]
@@ -31,6 +32,7 @@
   sharing (ogi) shows nothing for folders."
   [item]
   [:div {:class (css :display :flex :align-items :center :flex-shrink 0)}
+   [items.share.views/share-button {:item item}]
    [titlebar/item-type-actions* {:item item}]
    [file-titlebar/search-button]])
 

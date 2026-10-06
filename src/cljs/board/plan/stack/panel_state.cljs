@@ -1,0 +1,27 @@
+(ns board.plan.stack.panel-state
+  "The stack panel's state: every card of a stack in a sidebar, the ones past
+  the stack's slots too. Original: Jqf (the stack sidebar)."
+  (:require [items.state]
+            [uni.flow :as flow]))
+
+(flow/reg-sub ::panel ::panel)
+
+(defn open-panel [db stack-id] (assoc db ::panel {:stack-id stack-id}))
+(defn close-panel [db] (dissoc db ::panel))
+(defn toggle-panel [db stack-id]
+  (if (= stack-id (get-in db [::panel :stack-id])) (close-panel db) (open-panel db stack-id)))
+
+(flow/reg-event ::open-panel open-panel)
+(flow/reg-event ::close-panel close-panel)
+(flow/reg-event ::toggle-panel toggle-panel)
+
+(flow/reg-sub ::panel-cards
+              (fn [{:keys [children tasks]} _board-id stack-id _container-id]
+                (->> (vals children)
+                     (filter #(and (not (:deleted %)) (= stack-id (get-in % [:data :parent-object-id]))
+                                   (= :task (get-in % [:data :object-type]))))
+                     (sort-by #(or (first (get-in (get tasks (get-in % [:data :task-ref :item-id])) [:data :order])) 0))
+                     vec))
+              (fn [board-id _ container-id]
+                {:children [:items.state/parent-children board-id]
+                 :tasks [:items.state/parent-children container-id]}))

@@ -4,9 +4,12 @@
   else in its nearest group. Original: board.group.state (calc-parent-id fHc,
   qEc, eligible-parent? nEc) and board.object.state.upd/sync-parent (hHc).
   Parents that aren't rects take what lies in their outline (ADc).
-  TODO(port): clip rects (pEc), occluding objects (kEc), and the per-type
-  rules for links, mind maps, notes, tasks and connectors."
+  Clip rects (pEc) are honoured.
+  TODO(port): occluding objects (kEc: only :w-overlay, a wireframe type that
+  hides what lies under it from auto-grouping) and the per-type rules for
+  links, mind maps, notes and tasks."
   (:require [board.frame.model :as frame]
+            [uni.flow :as flow]
             [board.object.outline :as outline]
             [clojure.set]
             [uni.core.vindex :as vindex]))
@@ -183,16 +186,20 @@
 (defn- connector-parent-id
   "A connector belongs where both its ends are; one tied to a single object
   (or none, or the same at both ends) is placed like any object, or keeps
-  its parent. Original: calc-parent-id :connector (main.js:456058).
-  TODO(port): with one end tied, the active group (tM) comes first."
+  its parent. With only one end tied (or none), the group being entered
+  (`ctx`'s :active-group-id) comes first. Original: calc-parent-id :connector
+  (main.js:456058) with tM."
   [items o ctx]
   (let [from (get items (get-in o [:data :from-id]))
-        to (get items (get-in o [:data :to-id]))]
+        to (get items (get-in o [:data :to-id]))
+        active (when-let [id (:active-group-id ctx)]
+                 (let [g (get items id)] (when (and g (not (:deleted g))) id)))]
     (cond
       (and (nil? from) (nil? to)) (parent-id o)
       (and from (= (:item-id from) (:item-id to))) (parent-id o)
-      :else (or (when (and from to) (common-parent-id items from to))
-                (containing-parent-id items (update o :data dissoc :parent-object-id) ctx)))))
+      (and from to) (or (common-parent-id items from to)
+                        (containing-parent-id items (update o :data dissoc :parent-object-id) ctx))
+      :else (or active (containing-parent-id items (update o :data dissoc :parent-object-id) ctx)))))
 
 (defn calc-parent-id
   "The parent `object` belongs in among `items` (the board's objects).
@@ -229,3 +236,33 @@
              [items []]
              ;; Connectors last, once their ends have their parents.
              (sort-by #(connector? (get items %)) ids)))))
+
+;; ---------------------------------------------------------------------------
+;; Hidden children: while a group's children are shown elsewhere (a popover
+;; listing them), the canvas hides them. Original: hide-children (uEc),
+;; show-children (vEc), hidden-children (wEc) and hidden-object? (yEc).
+
+(defn hide-children
+  "The children of `object` are hidden on the canvas."
+  [db object]
+  (update-in db [::hidden-children (:parent-id object)] (fnil conj #{}) (:item-id object)))
+
+(defn show-children
+  "The children of `object` show again."
+  [db object]
+  (update-in db [::hidden-children (:parent-id object)] disj (:item-id object)))
+
+(flow/reg-event ::hide-children hide-children)
+(flow/reg-event ::show-children show-children)
+
+(flow/reg-sub ::hidden-children ::hidden-children)
+(flow/reg-sub ::board-hidden-children (fn [hidden board-id] (get hidden board-id)) [::hidden-children])
+
+(flow/reg-sub ::hidden-object?
+              ;; An object with no place yet, or in an object whose children are hidden.
+              (fn [hidden object]
+                (let [{:keys [x y]} (get-in object [:data :rect])
+                      parent (get-in object [:data :parent-object-id])]
+                  (boolean (or (not (and (number? x) (number? y)))
+                               (and parent (contains? hidden parent))))))
+              (fn [object] [::board-hidden-children (:parent-id object)]))

@@ -21,8 +21,9 @@
 (defn did-sync-board-items
   "Upserts each synced object into the render copy and the z-order index; a
   deleted one leaves both.
-  TODO(port): the original also maintains the children index (aEc), handles
-  local changes and rollbacks, upgrades, and remote-change hooks."
+  TODO(port): the original also keeps the children index (aEc, a cache; children
+  are found by scanning here) and handles local changes and rollbacks,
+  upgrades, and remote-change hooks."
   [db board-id objects]
   (let [db (update-in db (object-index-path board-id) #(or % (vindex/empty-index)))]
     (reduce (fn [db object]

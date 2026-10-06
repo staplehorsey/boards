@@ -304,25 +304,59 @@
           (= 1 (count kept)) (let [[a b] (first kept)] (.slice path a b))
           :else (apply unipath/Unipath.compound (map (fn [[a b]] (.slice path a b)) kept)))))
 
+(defn sibling-label-rects
+  "The rects (with the label's padding) of the labels of the other connectors
+  attached to the objects `connector` is attached to, among the board's
+  `items`. Original: K$c with P6b."
+  [items connector]
+  (let [{:keys [from-id to-id]} (:data connector)
+        {:keys [left top right bottom]} label-padding]
+    (when (or from-id to-id)
+      (vec (for [[id o] items
+                 :let [{:keys [text-rect] :as data} (:data o)]
+                 :when (and (not= id (:item-id connector)) (not (:deleted o))
+                            (= :connector (:object-type data)) text-rect
+                            (or (and from-id (or (= from-id (:from-id data)) (= from-id (:to-id data))))
+                                (and to-id (or (= to-id (:from-id data)) (= to-id (:to-id data))))))]
+             {:x (- (:x text-rect) left) :y (- (:y text-rect) top)
+              :width (+ (:width text-rect) left right) :height (+ (:height text-rect) top bottom)})))))
+
+(defn items-siblings
+  "A fn giving the sibling label rects of a connector among board `items`,
+  for route and reroute."
+  [items]
+  (fn [connector] (sibling-label-rects items connector)))
+
+(defn- cut-around
+  "`path` without the parts inside any of `rects`."
+  [^js path rects]
+  (reduce (fn [^js p rect]
+            (let [parts (mapcat #(let [^js c (without-rect % rect)] (.subpaths c)) (.subpaths p))]
+              (cond (empty? parts) p
+                    (= 1 (count parts)) (first parts)
+                    :else (apply unipath/Unipath.compound parts))))
+          path rects))
+
 (defn- label
   "The label of `connector` along `path` (the trimmed, continuous path):
   its rect around the text anchor, the path with the line cut around it,
   and its text gfx; nil without text. When the cut leaves only stubs, the
   label goes beside the path, which stays whole.
-  TODO(port): sibling connectors' labels (K$c): the line is also cut around the
-  labels of the other connectors at its two objects. Blocked on route/reroute
-  not being handed the board's connectors (only a lookup by id)."
+  The line is also cut around the labels of the other connectors at its two
+  objects (K$c, see `sibling-label-rects`; the board's connectors come in as `siblings`)."
   [connector ^js path theme]
-  (when (render/has-text? connector)
+  (when (or (render/has-text? connector) (get-in connector [:data :label-placeholder?]))
     (let [{ax :x ay :y} (get-in connector [:data :text-anchor])
+          text? (render/has-text? connector)
           color (get-in connector [:data :style :color] :silver)
           ;; A text color of its own, picked in the label's context bar. Original: vL.
           text-color (get-in connector [:data :style :text-color] :default)
           [text-token text-key] (if (= :default text-color) [:text color] [:text-col text-color])
-          laid (render/lay-out connector label-font-size nil)
+          laid (when text? (render/lay-out connector label-font-size nil))
           lines (mapcat :lines laid)
-          w (layout/text-width lines)
-          h (* (layout/line-height label-font-size) (count lines))
+          ;; An empty label being edited keeps room for its "Add text" hint.
+          w (if text? (layout/text-width lines) (layout/measure "Add text" label-font-size))
+          h (* (layout/line-height label-font-size) (if text? (count lines) 1))
           r {:x (- ax (/ w 2)) :y (- ay (/ h 2)) :width w :height h}
           {:keys [left top right bottom]} (label-padding-for connector)
           split (without-rect path {:x (- (:x r) left) :y (- (:y r) top)
@@ -338,9 +372,10 @@
                      [r split])]
       {:text-rect r
        :path path
-       :content (render/text-gfx laid (:y r) label-font-size
-                                 (fn [line] (+ (:x r) (/ (- w (:width line)) 2)))
-                                 [(token/token-str text-token text-key) (token/token->csscol text-token text-key theme :light)])})))
+       :content (when text?
+                  (render/text-gfx laid (:y r) label-font-size
+                                   (fn [line] (+ (:x r) (/ (- w (:width line)) 2)))
+                                   [(token/token-str text-token text-key) (token/token->csscol text-token text-key theme :light)]))})))
 
 ;; ---------------------------------------------------------------------------
 ;; Trimming at the attached objects. Original: SAd and its helpers.
@@ -454,7 +489,7 @@
 (defn- route-straight
   "A straight connector, or a smooth curve through its waypoints (:points).
   Original: QDd's straight branch with yBd."
-  [connector from-object to-object theme]
+  [connector from-object to-object theme siblings]
   (let [{:keys [from-pos to-pos style points]} (:data connector)
         pt (fn [{:keys [x y]}] #js {:x x :y y})
         base (if (empty? points)
@@ -467,7 +502,7 @@
         col (token/token->csscol :bg color theme :light)
         anchored (assoc-in connector [:data :text-anchor] (text-anchor connector trimmed))
         lab (label anchored trimmed theme)
-        drawn (or (:path lab) trimmed)]
+        drawn (cut-around (or (:path lab) trimmed) (when siblings (siblings connector)))]
     (update anchored :data #(-> (merge % {:baseline-path (up->paper base)
                                           :untrimmed-path (up->paper base)
                                           :path (up->paper drawn)
@@ -505,7 +540,7 @@
   "An elbow connector: its runs routed (elbow/routed-edges), its baseline
   through them from end to end, trimmed at the objects and rounded.
   Original: QDd's elbow branch and yBd."
-  [connector from-object to-object theme]
+  [connector from-object to-object theme siblings]
   (let [{:keys [from-id to-id from-pos to-pos style from-rel to-rel]} (:data connector)
         fc (end-center from-object from-rel from-pos)
         tc (end-center to-object to-rel to-pos)
@@ -526,7 +561,7 @@
                                    (if (fill? connector) 40 corner-radius))
         anchored (assoc-in connector [:data :text-anchor] (text-anchor connector trimmed))
         lab (label anchored trimmed theme)
-        ^js drawn (or (:path lab) trimmed)]
+        ^js drawn (cut-around (or (:path lab) trimmed) (when siblings (siblings connector)))]
     (update anchored :data merge
             {:baseline-path (pts base)
              :untrimmed-path (up->paper (.roundCorners ^js base-up corner-radius))
@@ -538,11 +573,14 @@
 
 (defn route
   "`connector` with its paths, rect and gfx computed from :from-pos/:to-pos
-  (and its waypoints) and the attached objects."
-  [connector from-object to-object theme]
-  (if (= :straight (get-in connector [:data :connector-type]))
-    (route-straight connector from-object to-object theme)
-    (route-elbow connector from-object to-object theme)))
+  (and its waypoints) and the attached objects. `siblings` (a fn from a
+  connector to the label rects of the others at its objects, see
+  `items-siblings`) cuts its line around those labels."
+  ([connector from-object to-object theme] (route connector from-object to-object theme nil))
+  ([connector from-object to-object theme siblings]
+   (if (= :straight (get-in connector [:data :connector-type]))
+     (route-straight connector from-object to-object theme siblings)
+     (route-elbow connector from-object to-object theme siblings))))
 
 (defn path-length
   "The length of stored path `p`."
@@ -612,8 +650,9 @@
 
 (defn reroute
   "Re-routes `connector` for its attached objects as they are now (`lookup`
-  gives an object by id)."
-  [connector lookup theme]
+  gives an object by id); `siblings` as for `route`."
+  ([connector lookup theme] (reroute connector lookup theme nil))
+  ([connector lookup theme siblings]
   (let [{:keys [from-id to-id from-rel to-rel]} (:data connector)
         from (when from-id (lookup from-id))
         to (when to-id (lookup to-id))
@@ -622,7 +661,7 @@
         c (cond-> connector
             (and from-rect from-rel) (assoc-in [:data :from-pos] (end-pos from-rect from-rel))
             (and to-rect to-rel) (assoc-in [:data :to-pos] (end-pos to-rect to-rel)))]
-    (route c from to theme)))
+    (route c from to theme siblings))))
 
 (defmethod move-model/snapping-rect :connector [object]
   ;; Its baseline's bounds.
@@ -645,5 +684,5 @@
                   (paper/path? (:untrimmed-path data)) (update :untrimmed-path paper/translate dx dy)
                   (paper/path? (:cont-path data)) (update :cont-path paper/translate dx dy)))))))
 
-(defmethod render/render-object :connector [object {:keys [theme lookup]}]
-  (if lookup (reroute object lookup theme) object))
+(defmethod render/render-object :connector [object {:keys [theme lookup siblings]}]
+  (if lookup (reroute object lookup theme siblings) object))

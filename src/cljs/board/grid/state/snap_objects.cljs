@@ -43,7 +43,7 @@
     (reduce (fn [db c]
               (if (and (= :connector (get-in c [:data :object-type])) (not (:deleted c))
                        (some #(connector/attached? c %) moved-ids))
-                (let [routed (connector/reroute c #(get-in db [:items board-id :woc :items %]) theme)]
+                (let [routed (connector/reroute c #(get-in db [:items board-id :woc :items %]) theme (connector/items-siblings (get-in db [:items board-id :woc :items])))]
                   (if (= routed c) db (upd/update-object db routed)))
                 db))
             db (vals (get-in db [:items board-id :woc :items])))))
@@ -89,7 +89,7 @@
                   (and (nil? to-id) to-pos) (free :to-pos to-pos))]
     (if (= snapped c)
       db
-      (upd/update-object db (connector/reroute snapped lookup (flow/sub db :theme.state/theme (:parent-id c)))))))
+      (upd/update-object db (connector/reroute snapped lookup (flow/sub db :theme.state/theme (:parent-id c)) (connector/items-siblings (get-in db [:items (:parent-id c) :woc :items])))))))
 
 (defn- snap-object
   "Snaps `object` moved by `delta`, then its children. Original: eHg."

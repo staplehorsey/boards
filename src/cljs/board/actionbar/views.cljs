@@ -10,6 +10,8 @@
             [board.actionbar.state :as actionbar]
             [board.contextbar.views.controls]
             [board.grid.state]
+            [board.history.restore]
+            [board.history.state :as history]
             [board.multiplayer.state]
             [board.selection.state]
             [board.object.state]
@@ -164,17 +166,108 @@
 
 (defn- time-machine
   "Original: eTh."
-  [_vk]
+  [{:keys [pane-id]}]
   [group
    [action-button {:tooltip "Time machine"
                    :sprite-icon :history-20
                    :tracking-name :time-machine
                    :left? true
                    :right? true
-                   ;; TODO(server): :board.history.state/enter-history-mode (pane-id) loads the board's
-                   ;; revisions from the server (items.list-revisions); the reference build
-                   ;; itself errors on this click locally (a page error and an empty canvas).
-                   :on-click (fn [] nil)}]])
+                   :on-click #(flow/dispatch ::history/enter-history-mode pane-id)}]])
+
+;; ---------------------------------------------------------------------------
+;; History mode (the time machine's bar). Original: PSh with KSh, NSh, BSh,
+;; CSh, DSh, ESh and HSh.
+
+(defn- change-title [{:keys [time]}]
+  (when time (.toLocaleString (js/Date. time))))
+
+(defn- timeline
+  "The changes as one bar per run by one person; the selected one is lit.
+  Original: BSh (the timeline) with its segments."
+  [{:keys [pane-id]}]
+  (let [segments (<sub ::history/timeline-segments pane-id)
+        selected (<sub ::history/selected-ktag pane-id)
+        hover (<sub ::history/hover-ktag pane-id)
+        unavailable? (<sub ::history/unavailable? pane-id)
+        loading? (<sub ::history/loading? pane-id)]
+    [group {:data-wc "history-timeline" :class (cx (css :position :relative))
+            :style {:align-items "center" :gap "3px" :padding "0 12px" :height "36px" :min-width "120px"
+                    :max-width "50vw" :overflow-x "auto" :pointer-events "auto" :font-size "13px"}}
+     (cond
+       (seq segments)
+       (for [{:keys [ktags start]} segments
+             :let [last-ktag (peek ktags)
+                   on? (contains? (set ktags) selected)]]
+         ^{:key last-ktag}
+         [:button {:type "button" :title (change-title {:time start})
+                   :aria-label (str "Changes at " (change-title {:time start}))
+                   :aria-pressed on?
+                   :on-click #(flow/dispatch ::history/select-change pane-id last-ktag)
+                   :on-mouse-enter #(flow/dispatch ::history/set-hover-ktag pane-id last-ktag)
+                   :on-mouse-leave #(flow/dispatch ::history/reset-hover pane-id)
+                   :style {:flex "none" :width "8px" :height "20px" :border-radius "2px" :border 0 :cursor "pointer"
+                           :padding 0
+                           :background-color (if (or on? (= hover last-ktag))
+                                               "var(--us-fg-accent-purple-4f1c4388)"
+                                               "var(--us-fg-subtler-5522f09d)")}}])
+       unavailable? "History is not available yet"
+       loading? "Loading history…"
+       :else "No changes yet")
+     ;; The hovered change's time and author's name hover above the bar.
+     (when-let [change (some #(when (= hover (:ktag %)) %) (<sub ::history/changes pane-id))]
+       [:div {:data-wc "time-machine-change-timestamp"
+              :style {:position "absolute" :bottom "44px" :left "0" :white-space "nowrap" :padding "4px 8px"
+                      :border-radius "6px" :font-size "12px" :pointer-events "none"
+                      :background-color "var(--us-fg-subtler-5522f09d)" :color "#fff"}}
+        (change-title change)])]))
+
+(defn- history-panel
+  "The bar of history mode: load older, the timeline, step and play, show the
+  current state, close. Original: PSh."
+  [{:keys [pane-id]}]
+  (let [older? (<sub ::history/can-load-older-page? pane-id)
+        newer? (<sub ::history/can-load-newer-page? pane-id)
+        selected? (some? (<sub ::history/selected-ktag pane-id))
+        first? (<sub ::history/first-change-selected? pane-id)
+        last? (<sub ::history/last-change-selected? pane-id)
+        playing? (<sub ::history/playing? pane-id)
+        current? (<sub ::history/show-current-state? pane-id)
+        empty? (empty? (<sub ::history/changes pane-id))]
+    [:<>
+     [group [action-button {:tooltip "Load older history" :sprite-icon :actionbar-load-older-20 :left? true
+                            :disabled? (not older?)
+                            :on-click #(flow/dispatch ::history/load-older-page pane-id)}]
+            [action-button {:tooltip "Load newer history" :sprite-icon :actionbar-load-newer-20 :right? true
+                            :disabled? (not newer?)
+                            :on-click #(flow/dispatch ::history/load-newer-page pane-id)}]]
+     [timeline {:pane-id pane-id}]
+     [group
+      [action-button {:tooltip "Previous change" :sprite-icon :chevron-left-20 :left? true :disabled? (or empty? first?)
+                      :on-click #(flow/dispatch ::history/select-prev-change pane-id)}]
+      [action-button {:tooltip "Next change" :sprite-icon :chevron-right-20 :right? true :disabled? (or empty? last?)
+                      :on-click #(flow/dispatch ::history/select-next-change pane-id)}]]
+     [group
+      [action-button {:tooltip (if playing? "Pause" "Play") :left? true :right? true :disabled? (or empty? last?)
+                      :sprite-icon (if playing? :actionbar-pause-20 :actionbar-play-20)
+                      :on-click #(flow/dispatch ::history/set-playing pane-id (not playing?))}]]
+     [group
+      [action-button {:tooltip (if current? "Hide current state" "Show current state")
+                      :sprite-icon :actionbar-current-state-20 :left? true :right? true :active? current?
+                      :on-click #(flow/dispatch ::history/set-show-current-state pane-id (not current?))}]]
+     [group
+      [action-button {:tooltip "Restore this version of the board" :left? true :disabled? (not selected?)
+                      :class (cx label-font (css :width :fit-content))
+                      :on-click #(flow/dispatch ::history/restore-snapshot pane-id)}
+       "Restore"]
+      [action-button {:tooltip "Make a new board of this version" :right? true :disabled? (not selected?)
+                      :class (cx label-font (css :width :fit-content))
+                      :on-click #(flow/dispatch ::history/fork-snapshot pane-id)}
+       "Copy"]]
+     [group
+      [action-button {:tooltip "Close" :left? true :right? true :class (cx label-font (css :width :fit-content))
+                      :on-click #(flow/dispatch ::history/exit-history-mode pane-id)}
+       "Close"]]]))
 
 (defn- menu-switch
   "A green switch drawn in an elevated menu item (the item toggles it).
@@ -303,19 +396,21 @@
 (defn- board-action-bar
   "Original: iTh."
   [{:keys [file-id] :as vk}]
-  ;; TODO(server): history mode (:board.history.state/history-mode?) hides most buttons and
-  ;; shows the history panel (PSh) over server revisions. Image cropping likewise hides them.
+  ;; TODO(port): image cropping hides most buttons; the history panel (PSh) shows
+  ;; for owners (history mode: the panel takes the undo and time machine buttons' place).
   (let [mini? (<sub ::content-size/mini?)
         narrow? (pane-views/narrower-than? 525)
-        narrower? (pane-views/narrower-than? 375)]
+        narrower? (pane-views/narrower-than? 375)
+        history? (<sub ::history/history-mode? (:pane-id vk))]
     [:f> action-bar {:viewport-key vk}
+     (when history? [history-panel vk])
      [:<>
-      (when-not narrow? [zoom-to-content vk])
+      (when-not (or narrow? history?) [zoom-to-content vk])
       ;; wVf (template guidance tips) belongs to the templates service's
       ;; gallery; the user's own templates have no tips.
-      (when-not narrower? [undo-redo vk])]
-     (when (and (not mini?) (<sub :items.state.access/can-write-content? file-id))
-       ;; The original also requires :file.state.access/can-access-history? (plan feature).
+      (when-not (or narrower? history?) [undo-redo vk])]
+     (when (and (not mini?) (not history?) (<sub :items.state.access/can-write-content? file-id))
+       ;; TODO(port): the original also requires :file.state.access/can-access-history?.
        [time-machine vk])
      [zoom vk]
      (when-not mini? [help])]))

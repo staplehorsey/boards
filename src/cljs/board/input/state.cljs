@@ -5,6 +5,7 @@
   (main.js:211630-211700, 443486-443580)."
   (:require [board.multiplayer.state :as mp]
             [board.contextbar.state.root :as contextbar]
+            [red.hooks :as hooks]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::root ::root)
@@ -46,8 +47,9 @@
   (:board.editor.state/teardown). Original: AM.
   Collaborators are told the edit ended (RWc)."
   [db & {:keys [reset-first-edit?]}]
-  (if (get-in db [::root :input-object-id])
+  (if-let [id (get-in db [::root :input-object-id])]
     (-> (assoc db ::root {})
+        (hooks/apply-hooks ::did-unset-input-object-id id)
         (tell-collaborators nil)
         (contextbar/set-first-edit? (not reset-first-edit?))
         (contextbar/set-force-suboptions? false))
@@ -67,7 +69,8 @@
       (-> (assoc db ::root {:input-object-id id :viewport-key vk
                             :focus {:click-pos click-pos :autoselect autoselect}})
           (tell-collaborators id)
-          (contextbar/set-first-edit? first-edit?)))
+          (contextbar/set-first-edit? first-edit?)
+          (hooks/apply-hooks ::did-set-input-object-id id)))
     db))
 
 (flow/reg-event ::set-input-object-id set-input-object-id)

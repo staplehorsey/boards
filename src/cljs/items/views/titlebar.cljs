@@ -186,7 +186,8 @@
   "Original: lCg."
   [{:keys [item style] sep :separator}]
   (when (crumb-parent? item)
-    ;; Logged-out visitors of a template see a Templates crumb (kCg); the local app has no visitors.
+    ;; Logged-out visitors of a template (kCg) don't exist here: our server logs people in before it
+    ;; opens a share link (/share/{token}), so a visitor never sees a board.
     [:div {:class (css :align-items :center :display :flex :white-space :nowrap)}
      [:f> parent-crumb {:style style
                     :parent item
@@ -596,7 +597,8 @@
   "Original: VBg."
   []
   [bar {}
-   ;; The log in / sign up buttons (hte) are for visitors, who the local app has none of.
+   ;; The log in / sign up buttons (hte) are for visitors, who never get this far: the server
+   ;; logs people in before it opens a shared item.
    [:div {:class (css :display :flex :flex-grow 1 :align-items :center :justify-content :flex-end)}]])
 
 (defmulti titlebar*

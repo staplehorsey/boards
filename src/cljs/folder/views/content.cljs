@@ -14,6 +14,7 @@
             [items.explorer.state :as explorer]
             [items.state :as items]
             [items.state.access]
+            [local.portability :as portability]
             [items.trash.views]
             [items.views.content :as content]
             [multipage.views]
@@ -29,12 +30,24 @@
 
 (defn- drop-zone
   "Accepts files dropped from the desktop. Original: Eqi."
-  [{:keys [data-wc]} & children]
-    ;; TODO(server): dropping desktop files (Aid) imports .whi boards and markdown (ppi, rwc/opi), which
-  ;; needs the importers; the drop highlight (qpi) goes with it.
-  [:div {:class (cx drop-zone-class (css :position :relative) "us-4f9e728c us-4275dd15")
-         :data-wc data-wc}
-   (into [:<>] children)])
+  [{:keys [item data-wc]} & children]
+  ;; Dropping desktop files (Aid) imports our `.boards` files into the folder (local.portability);
+  ;; the original's .whi boards and markdown importers (ppi, rwc/opi) are the hosted app's.
+  (r/with-let [over? (r/atom false)]
+    (let [files (fn [^js e] (filter portability/importable-file? (array-seq (.. e -dataTransfer -files))))
+          has-files? (fn [^js e] (some #(= "Files" %) (array-seq (.. e -dataTransfer -types))))
+          can? (<sub :items.state.access/can-write-content? (:item-id item))]
+      [:div {:class (cx drop-zone-class (css :position :relative) "us-4f9e728c us-4275dd15")
+             :data-wc data-wc
+             :style (when @over? {:outline "2px dashed currentColor" :outline-offset "-4px"})
+             :on-drag-over (fn [^js e] (when (and can? (has-files? e)) (.preventDefault e) (reset! over? true)))
+             :on-drag-leave (fn [_] (reset! over? false))
+             :on-drop (fn [^js e]
+                        (reset! over? false)
+                        (when (and can? (seq (files e)))
+                          (.preventDefault e)
+                          (portability/import-files! (files e) (:item-id item))))}
+       (into [:<>] children)])))
 
 (defonce ^:private pending-dispatch (atom nil))
 

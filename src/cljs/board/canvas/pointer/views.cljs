@@ -7,6 +7,7 @@
   (:require [board.canvas.pointer.machine :as machine]
             [board.canvas.pointer.touch :as touch]
             [board.canvas.pointer.state]
+            [board.hover.state]
             [board.selection.state :as selection]
             [board.viewport.auto-pan.views :as auto-pan]
             [board.viewport.state :as viewport]
@@ -31,6 +32,17 @@
     (when src {:x (.-pageX src) :y (.-pageY src)})))
 
 (def ^:private touch? touch/from-touch?)
+
+(defn- navigation-target
+  "The link under the pointer in the text of the object it is over, for a
+  middle-button press or release: pressing and releasing on the same link
+  opens it in a new tab instead of panning. Original: vre (with ure)."
+  [vk ^js e]
+  (when (= 1 (.-button e))
+    ;; board.canvas.events requires this namespace through the selection views, so
+    ;; its subscription is named without requiring it.
+    (flow/sub @flow/app-db (keyword "board.canvas.events" "link-under-pointer") vk
+              (flow/sub @flow/app-db ::viewport/window->board-pos vk (page-pos e)))))
 
 (defn create-controller
   "Original: dre."
@@ -103,12 +115,14 @@
 (defn- on-mouse-up
   "Original: xre."
   [controller ^js e]
-  (send! controller {:type :release :button (.-button e) :pos (page-pos e) :shift? (.-shiftKey e)
-                     ;; TODO(port): blocked: the middle-button navigation target (vre) is a
-                     ;; link in the object's text (a new tab), and links to other pages
-                     ;; are not ported.
-                     :target nil}
-         e))
+  (let [target (navigation-target (:viewport-key @controller) e)
+        pressed (get-in @controller [:machine :gesture :target])]
+    (send! controller {:type :release :button (.-button e) :pos (page-pos e) :shift? (.-shiftKey e)
+                       :target target}
+           e)
+    ;; The same link as at the press: it opens in a new tab.
+    (when (and target (= target pressed))
+      (js/window.open target "_blank" "noopener,noreferrer"))))
 
 (defn- on-mouse-move
   "Original: wre."
@@ -240,8 +254,8 @@
                          :can-pan? (boolean (flow/sub @flow/app-db ::viewport/can-pan? vk))
                          :foreign-owner? (boolean (other-controller-busy? controller))
                          :touch? (touch? e)
-                         :navigation-target nil
-                         :navigation-target? false
+                         :navigation-target (when own? (navigation-target vk e))
+                         :navigation-target? (and own? (some? (navigation-target vk e)))
                          :button (.-button e)
                          :pos (page-pos e)
                          :native? (and own? (boolean (or (.-isContentEditable target)

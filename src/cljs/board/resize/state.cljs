@@ -4,8 +4,11 @@
   Aspect locking (lock-aspect?), minimum sizes (min-size) and nested
   objects scaling with their parent follow the original.
   A connector in the resized selection scales with it (W9e).
-  TODO(port): the remaining per-type resize rules (W9e: tables, annotations,
-  actors) and keeping the content's minimum size from the left or top (M9e)."
+  TODO(port): the remaining per-type resize rules of W9e (annotations keep
+  their pointer anchors, actors a height that clears their connectors' labels;
+  tables have none beyond the generic mapping) and keeping the content's
+  minimum size from the left or top (M9e). Both need the wireframe and
+  sequence diagram types to be creatable to check against."
   (:require [board.attachment.model :as attachment]
             [board.connector.model :as connector]
             [board.frame.model :as frame]
@@ -78,7 +81,7 @@
     (reduce (fn [db [_ c]]
               (if (and (= :connector (get-in c [:data :object-type])) (not (:deleted c))
                        (connector/attached? c item-id))
-                (let [routed (connector/reroute c #(get-in db [:items parent-id :woc :items %]) theme)]
+                (let [routed (connector/reroute c #(get-in db [:items parent-id :woc :items %]) theme (connector/items-siblings items))]
                   (if (= routed c) db (upd/update-object db routed)))
                 db))
             db items)))

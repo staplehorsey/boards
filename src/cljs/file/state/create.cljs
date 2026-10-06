@@ -18,6 +18,9 @@
 
 (defmethod did-create-file :default [db item _] (rename/begin-rename-item db item :titlebar))
 
+;; A new doc is edited in its page, not renamed in the titlebar.
+(defmethod did-create-file :page [db _item _opts] db)
+
 (defn create-file
   "Saves the new file `item`, opens it (unless :skip-visit?), and follows it.
   Original: kV."

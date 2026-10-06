@@ -6,10 +6,11 @@
             [common.icon :refer [icon]]
             [common.tooltip :refer [tooltip]]
             [file.model :as file]
+            [items.export.state]
+            [items.export.views :as export-views]
             [items.model :as model]
-            [items.share.state]
+            [items.share.views]
             [items.state.ops]
-            [items.share.views :as share-views]
             [items.state.select]
             [items.trash.state]
             [items.views.titlebar :as titlebar]
@@ -50,25 +51,25 @@
   (let [selected (<sub :items.state.select/item)
         ref (react/use-ref nil)]
     (when (or (nil? selected) (= :board (file/file-type selected)))
-      ;; Original: the share menu (Vfi), opened with :items.share.state/show-share-menu
-      ;; {:initial-tab :export}; the local build's has the Export and Print tabs.
+      ;; Original: the share menu (Vfi), opened with {:initial-tab :export}; here the Export
+      ;; dialog (items.export.*) sits beside lane G's Share button.
       [:<>
        ;; The commands the original registers beside the button (jgi-mgi, without Share and Embed).
        [registry/command {:id :export-item :title "Export…" :icon :download-20 :category :file :shortcut "shift-defmod-e"
-                          :on-invoke-event [:items.share.state/show-share-menu {:initial-tab :export}]}]
+                          :on-invoke-event [:items.export.state/show-export-menu {:initial-tab :export}]}]
        [registry/command {:id :print-item :title "Print…" :icon :print-20 :category :file :shortcut "defmod-p"
-                          :on-invoke-fn share-views/print!}]
+                          :on-invoke-fn export-views/print!}]
        [titlebar/group-button {:tooltip "Export board or selection"
                                :tooltip-delay 0
-                               :selected? (boolean (<sub :items.share.state/open?))
+                               :selected? (boolean (<sub :items.export.state/open?))
                                :data-wc "share-menu-button"
                                :ref ref
-                               :on-click #(if (<sub :items.share.state/open?)
-                                         (flow/dispatch :items.share.state/hide-share-menu)
-                                         (flow/dispatch :items.share.state/show-share-menu {:initial-tab :export}))}
+                               :on-click #(if (<sub :items.export.state/open?)
+                                            (flow/dispatch :items.export.state/hide-export-menu)
+                                            (flow/dispatch :items.export.state/show-export-menu {:initial-tab :export}))}
         [icon {:icon :download-20}]
         "Export"]
-       [share-views/share-menu]])))
+       [export-views/export-menu]])))
 
 (defn- restore-button
   "Restores a trashed item. Original: pgi."
@@ -90,12 +91,13 @@
 (defn- share
   "Original: ogi."
   [{:keys [item]}]
-  ;; TODO(port): limited access (cgi), view-only, locked and comment-only chips: items here are
-  ;; always editable (no sharing, no locking).
+  ;; TODO(port): limited access (cgi), view-only, locked and comment-only chips.
   (when (<sub :app.api/logged-in?)
     (if (<sub :items.trash.state/item-or-parent-removed? (:item-id item))
       [:<> [restore-button {:item item}] [deleted-chip {:item item}]]
-      [:f> export-button {:item item}])))
+      [:<>
+       [items.share.views/share-button {:item item}]
+       [:f> export-button {:item item}]])))
 
 (defmulti file-type-actions*
   "Actions on the right for a file type. Original: file-type-actions* (Lfn)."

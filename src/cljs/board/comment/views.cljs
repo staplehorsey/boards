@@ -2,7 +2,9 @@
   "Comment badges on the board. Original: Z_h (main.js:342622) with the badge
   shadow filters (y_h, O_h, pQf).
   TODO(port): the badges and clusters themselves (Y_h, S_h) and comments."
-  (:require [board.present.api]
+  (:require [board.comment.box :as box]
+            [board.comment.state]
+            [board.present.api]
             [board.viewport.state :as viewport]
             [uni.core :refer [css cx]]
             [uni.flow :refer [<sub]]))
@@ -41,4 +43,6 @@
           z #(* % zoom)]
       [:g {:class (cx (css :pointer-events :all) (css :user-select :none)) :data-wc "comments-overlay"}
        [badge-defs z]
+       (for [root (<sub :board.comment.state/threads vk)]
+         ^{:key (:item-id root)} [box/badge vk root zoom])
        [cluster-defs z]])))

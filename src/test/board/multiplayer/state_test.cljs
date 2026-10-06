@@ -1,5 +1,6 @@
 (ns board.multiplayer.state-test
   (:require [board.multiplayer.state :as mp]
+            [uni.flow :as flow]
             [cljs.test :refer [deftest is testing]]))
 
 (def ^:private a "3a794210-7557-47ad-90ea-74531edd5ec3")
@@ -38,3 +39,11 @@
     (is (= #{"c1" "c2"} (set (keys (get-in db [::mp/mp board])))))
     (is (= "Ada B" (get-in db [::mp/mp board "c1" :name])))
     (is (= #{"c2"} (set (keys (get-in (mp/remove-connection db "c1") [::mp/mp board])))))))
+
+(deftest local-presence-is-what-the-sender-reads
+  ;; The sender shows the server this sub's value: it once took the file id
+  ;; as the wrong argument and always read nil, so nobody saw our pointer.
+  (let [board (uuid a)
+        db (mp/notify-pointer-pos {} board (uuid b) {:x 1 :y 2})]
+    (is (= {:x 1 :y 2} (:pos (flow/sub db ::mp/local-presence board))))
+    (is (nil? (flow/sub db ::mp/local-presence (uuid b))))))

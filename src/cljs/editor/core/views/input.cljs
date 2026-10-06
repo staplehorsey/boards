@@ -14,6 +14,8 @@
             [board.text.layout :as layout]
             [editor.core.model.nodes :as nodes]
             [editor.plugin.hooks :as hooks]
+            [items.state :as items]
+            [page.state :as page]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
@@ -41,8 +43,31 @@
     o))
 
 (defn object
-  "The object `id` as the editor sees it."
-  [db {:keys [file-id]} id] (editable (get-in db [:items file-id :woc :items id])))
+  "The object `id` as the editor sees it: an object of the board of the
+  viewport `vk`, or, in a doc page's editor (`:page?` in `vk`), the page
+  itself, whose blocks are its content."
+  [db {:keys [file-id page? draft-id]} id]
+  (cond
+    draft-id (get-in db [::drafts draft-id])
+    page? (some-> (items/get-item db id) (assoc-in [:data :object-type] :page))
+    :else (editable (get-in db [:items file-id :woc :items id]))))
+
+(flow/reg-sub ::draft (fn [db id] (get-in db [::drafts id])))
+
+(defn make-draft
+  "A comment draft: an editor content of its own (not an item), one block
+  per line of `text`, keyed by `id`."
+  [db id text]
+  (assoc-in db [::drafts id]
+            {:item-id id :data {:object-type :comment
+                                :content (into {} (map-indexed (fn [i line] [(random-uuid) {:tag :p :idx (str (inc i)) :content (if (seq line) [line] [])}])
+                                                               (clojure.string/split (or text "") #"\n" -1)))}}))
+
+(defn draft-text [db id]
+  (let [blocks (sort-by (comp str :idx val) (get-in db [::drafts id :data :content]))]
+    (clojure.string/join "\n" (map (comp layout/block-text val) blocks))))
+
+(defn drop-draft [db id] (update db ::drafts dissoc id))
 
 (defn- first-edit
   "What an object gains once it has text."
@@ -52,17 +77,26 @@
     (update :data #(merge {:author-id user-id} %))))
 
 (defn save-object
-  "Saves the edited `o` (as the editor sees it), rendered."
+  "Saves the edited `o` (as the editor sees it), rendered; a doc page is
+  saved as it is."
   [db vk o]
-  (let [user-id (flow/sub db :account.state.user/user-id)
-        has-text? (some (comp seq layout/block-text val) (get-in o [:data :content]))
-        o (cond-> o (and has-text? (not (frame? o))) (first-edit user-id))
-        o (stored o)]
-    ;; The plugins' content-changed hooks (the spelling plugin checks the
-    ;; changed blocks once typing pauses).
+  (cond
+    (:draft-id vk)
+    (hooks/run hooks/on-content-changed-hook (assoc-in db [::drafts (:draft-id vk)] o) (:item-id o))
+    (:page? vk)
     (hooks/run hooks/on-content-changed-hook
-               (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
-               (:item-id o))))
+               (page/save db (update o :data dissoc :object-type))
+               (:item-id o))
+    :else
+    (let [user-id (flow/sub db :account.state.user/user-id)
+          has-text? (some (comp seq layout/block-text val) (get-in o [:data :content]))
+          o (cond-> o (and has-text? (not (frame? o))) (first-edit user-id))
+          o (stored o)]
+      ;; The plugins' content-changed hooks (the spelling plugin checks the
+      ;; changed blocks once typing pauses).
+      (hooks/run hooks/on-content-changed-hook
+                 (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
+                 (:item-id o)))))
 
 (defn save-content
   "Saves `object` with block `block-id`'s text set to `text`."
@@ -124,9 +158,12 @@
     (-> o
         (assoc-in [:data :content id :content] (nodes/build before))
         (assoc-in [:data :content new-id]
-                  (cond-> {:tag (:tag block :p) :idx (str-index/key-between (:idx block) next-idx)
+                  (cond-> {:tag (if (#{:title :h1 :h2 :h3} (:tag block)) :p (:tag block :p)) :idx (str-index/key-between (:idx block) next-idx)
                            :content (nodes/build after)}
-                    (:indent block) (assoc :indent (:indent block)))))))
+                    (and (:indent block) (not (#{:title :h1 :h2 :h3} (:tag block)))) (assoc :indent (:indent block))
+                    (and (= :code-block (:tag block)) (:syntax block)) (assoc :syntax (:syntax block))
+                    (pos? (:quote-level block 0)) (assoc :quote-level (:quote-level block))
+                    (pos? (:callout-level block 0)) (assoc :callout-level (:callout-level block)))))))
 
 (defn- word-start
   "Where the word before `off` in `text` starts (spaces before the caret
@@ -305,6 +342,42 @@
   [db caret]
   (assoc db ::caret caret))
 
+(def ^:private block-shortcuts
+  "What typed at a doc block's start, before a space, turns it into a block
+  of another kind. Original: the markdown shortcuts of the block plugins
+  (listed in the commands: #, ##, ###, *, 1., _, ```)."
+  {"#" :h1 "##" :h2 "###" :h3 "*" :ul "-" :ul "1." :ol "_" :checklist ">" :quote})
+
+(defn- shortcut-tag
+  "The tag a doc's text typed at `start` ([block-id offset]) makes the block,
+  when it is a shortcut: a space after one at the block's start, or the third
+  backtick."
+  [o [id off] text]
+  (let [before (nodes/text (block-content o id))]
+    (cond
+      (and (= " " text) (= off (count before)) (get block-shortcuts before)
+           (= :p (get-in o [:data :content id :tag] :p)))
+      (get block-shortcuts before)
+      (and (= "`" text) (= "``" before) (= off 2)) :code-block)))
+
+(defn- apply-shortcut
+  "Turns the block at `start` into a `tag` block, its shortcut text gone."
+  [db vk o start tag]
+  (let [[id _] start
+        db (before-edit db o nil [start start])
+        quote? (= :quote tag)
+        tag (if quote? :p tag)
+        o (-> o
+              (assoc-in [:data :content id :content] [])
+              (assoc-in [:data :content id :tag] tag)
+              (cond-> quote? (assoc-in [:data :content id :quote-level] 1))
+              (cond-> (#{:h1 :h2 :h3 :code-block} tag) (assoc-in [:data :content id :indent] 0))
+              (cond-> (= :code-block tag) (assoc-in [:data :content id :syntax] :auto))
+              (cond-> (= :checklist tag) (assoc-in [:data :content id :checked?] false)))]
+    (-> (save-object db vk o)
+        (dissoc ::pending-marks)
+        (assoc ::caret [id 0]))))
+
 (defn insert-replacement-text!
   "Replaces the selection from `anchor` to `focus` with `text` (a soft
   return when \"\\n\"). The plugins may take the text over first (a
@@ -313,6 +386,8 @@
   (Uhg), the transform-keyboard-input and on-insert-nodes-at-focus hooks."
   [db vk object-id anchor focus text]
   (if-let [o (object db vk object-id)]
+    (if-let [tag (when (= anchor focus) (shortcut-tag o anchor text))]
+      (apply-shortcut db vk o anchor tag)
     (let [{handled :db :keys [handled?]}
           (hooks/run hooks/transform-keyboard-input {:db db :text text} object-id vk anchor focus)]
       (if handled?
@@ -324,7 +399,7 @@
               db (-> (save-object db vk o)
                      (dissoc ::pending-marks)
                      (assoc ::caret [(first start) (+ (second start) (count text))]))]
-          (hooks/run hooks/on-insert-nodes-at-focus-hook db object-id vk text))))
+          (hooks/run hooks/on-insert-nodes-at-focus-hook db object-id vk text)))))
     db))
 
 (flow/reg-event ::insert-replacement-text! insert-replacement-text!)
@@ -425,6 +500,10 @@
           [id _] start
           block (get-in o [:data :content id])
           db (before-edit db o :enter [anchor focus])]
+      (if (and (= start end) (empty? (nodes/text (:content block))) (pos? (:quote-level block 0)))
+        ;; Enter on an empty line of a quote leaves it.
+        (-> (save-object db vk (update-in o [:data :content id] dissoc :quote-level))
+            (assoc ::caret start))
       (if (and (= start end) (#{:ul :ol :checklist} (:tag block)) (empty? (nodes/text (:content block))))
         ;; Enter on an empty list item takes it a level out, or out of the list.
         (-> (save-object db vk (update-in o [:data :content id]
@@ -432,5 +511,5 @@
             (assoc ::caret start))
         (-> (save-object db vk (-> (delete-between o start end) (split-at start new-id)))
             (dissoc ::pending-marks)
-            (assoc ::caret [new-id 0]))))
+            (assoc ::caret [new-id 0])))))
     db))

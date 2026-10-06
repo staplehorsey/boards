@@ -67,3 +67,4 @@
 
 (flow/reg-event ::new-file new-file)
 (flow/reg-event ::new-board (fn [db opts] (new-file db (assoc opts :file-type :board))))
+(flow/reg-event ::new-doc (fn [db opts] (new-file db (assoc opts :file-type :page))))

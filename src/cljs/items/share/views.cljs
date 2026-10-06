@@ -1,172 +1,149 @@
 (ns items.share.views
-  "The share menu under the titlebar's Export button: a dialog with the Export
-  tab (size, selection only, background, the preview, Download and Copy) and
-  Print. The local build removes the original's Share and Embed tabs
-  (src/bridge.js). Original: Vfi, Tfi, Pfi and ifi/qei/pei (main.js:349955,
-  349893, 349848, 348626; board.share.views.download).
-  TODO(port): the frames export (Wei, a zip of the frames' images) and
-  Print through the original's SVG print document (Kfi/Jfi): it prints the
-  PNG of the board instead."
-  (:require [board.share.out :as out]
-            [board.share.state.copy :as copy]
-            [board.share.state.core :as core]
-            [board.share.state.download :as download]
-            [board.share.views.download :as download-view]
+  "The Share dialog of a board or folder and the list of what is shared with
+  the user. Original: the share menu (Vfi) and the navbar's shared-with-me
+  group.
+  Server mode only: the local app has nobody to share with."
+  (:require [app.api]
+            [app.root.state]
+            [app.root.views :as root-views]
+            [clojure.string :as str]
             [common.button :as button]
-            [common.elevated :refer [elevated]]
             [common.icon :refer [icon]]
-            [items.share.state :as share]
+            [items.model :as model]
+            [items.share.state :as state]
             [items.state]
-            [items.state.select]
-            [red.react :as react]
+            [items.state.access]
+            [items.views.titlebar :as titlebar]
             [red.keyboard.views :as kb]
-            [uni.core :refer [css cx]]
-            [uni.flow :as flow :refer [<sub]]))
+            [reagent.core :as r]
+            [team.state.workspace-teams]
+            [uni.flow :as flow :refer [<sub]]
+            [workspace.state.get]))
 
-(defn- close! [] (flow/dispatch ::share/hide-share-menu))
+(defn- close! [] (flow/dispatch :app.root.state/close-modal))
 
-(defn print!
-  "Prints the board image in a hidden frame. Original: the Print tab (Kfi, Jfi)."
-  []
-  (close!)
-  (let [db @flow/app-db
-        board-id (flow/sub db :items.state.select/item-id)]
-    (-> (out/render-image (flow/sub db :items.state/parent-children board-id)
-                          {:scale 2 :max-pixels 268435456 :color-mapping (out/color-mapping db board-id)})
-        (.then (fn [blob]
-                 (when blob
-                   (let [url (js/URL.createObjectURL blob)
-                         frame (js/document.createElement "iframe")]
-                     (.setAttribute frame "style" "position:fixed;width:0;height:0;border:0")
-                     (.appendChild js/document.body frame)
-                     (let [doc (.-contentDocument frame)]
-                       (.write doc (str "<style>@page{margin:0}body{margin:0}img{max-width:100%;max-height:100vh}</style><img src=\"" url "\">"))
-                       (.close doc)
-                       (set! (.-onload (.querySelector doc "img"))
-                             (fn []
-                               (.print (.-contentWindow frame))
-                               (js/setTimeout #(do (.remove frame) (js/URL.revokeObjectURL url)) 1000)))))))))))
+(def ^:private roles [["viewer" "Can view"] ["editor" "Can edit"]])
 
-(defn- tab
-  "One tab of the dialog. Original: Ofi."
-  [{:keys [selected? on-click]} & children]
-  (into [:button {:type :button :role :tab :aria-selected (boolean selected?) :on-click on-click
-                  :style {:display :flex :align-items :center :position :relative :padding "12px 10px" :height "40px"
-                          :font-family "Dinsical,system-ui,sans-serif" :font-size "16px" :font-weight 500
-                          :line-height "16px" :background-color "#0000" :border-style :none :cursor :pointer
-                          :color (if selected? "var(--us-fg-base-elevated-88b39708)" "var(--us-fg-subtle-elevated-6097c6e0)")}}
-         (when selected?
-           [:div {:style {:position :absolute :left "10px" :right "10px" :bottom 0 :height "2px"
-                          :background-color "oklch(68% .112508 184)"}}])]
+(defn- role-select [value on-change & [label]]
+  (into [:select {:value value :aria-label (or label "Access") :style {:font "inherit" :padding "6px"}
+                  :on-change #(on-change (.. % -target -value))}]
+        (for [[v title] roles] [:option {:value v} title])))
+
+(defn- section [title & children]
+  (into [:div {:style {:display :flex :flex-direction :column :gap "6px"}}
+         [:strong {:style {:font-size "13px"}} title]]
         children))
 
-(defn- row [label control]
-  [:div {:style {:display :flex :align-items :center :height "20px"}}
-   [:div {:style {:flex "1 1 auto"}} label]
-   control])
+(defn- row [& children]
+  (into [:div {:style {:display :flex :gap "8px" :align-items :center}}] children))
 
-(defn- divider []
-  [:div {:style {:margin "16px 0" :height "1px" :flex "0 0 auto"
-                                                  :background-color "var(--us-border-subtle-elevated-93bac843)"}}])
+(defn- person-form [item-id]
+  (r/with-let [email (r/atom "") role (r/atom "viewer")]
+    (let [busy? (<sub ::state/busy?)
+          add! #(when-not (str/blank? @email)
+                  (flow/dispatch ::state/share-with-person item-id (str/trim @email) @role)
+                  (reset! email ""))]
+      [section "People"
+       [row
+        [:input {:type :email :placeholder "Email address" :aria-label "Email address" :value @email
+                 :data-wc :share-email
+                 :style {:flex 1 :padding "8px" :font "inherit"}
+                 :on-change #(reset! email (.. % -target -value))
+                 :on-key-down #(when (= "Enter" (.-key %)) (add!))}]
+        [role-select @role #(reset! role %) "Person's access"]
+        [button/styled-button {:variant :primary :size :s :disabled? busy? :data-wc :share-add-person :on-click add!}
+         "Share"]]])))
 
-(defn- size-choice [n]
-  (let [selected? (= n (<sub ::core/size))]
-    [:button {:type :button :role :radio :aria-checked selected?
-              :on-click #(flow/dispatch ::core/set-size n)
-              :class (cx "us-24629d89 us-a503f212"
-                      (if selected? "us-9d56a754 us-a2adb5f5" "us-714f15b5"))}
-     (str n "x")]))
+(defn- team-form [item-id]
+  (r/with-let [team (r/atom "") role (r/atom "viewer")]
+    (let [teams (vals (<sub :team.state.workspace-teams/active-workspace-teams))]
+      (when (seq teams)
+        [section "Teams"
+         [row
+          [:select {:value @team :aria-label "Team" :data-wc :share-team
+                    :style {:flex 1 :font "inherit" :padding "6px"}
+                    :on-change #(reset! team (.. % -target -value))}
+           [:option {:value ""} "Choose a team"]
+           (for [t teams] ^{:key (:team-id t)} [:option {:value (str (:team-id t))} (:name t)])]
+          [role-select @role #(reset! role %) "Team's access"]
+          [button/styled-button {:variant :primary :size :s :data-wc :share-add-team
+                                 :disabled? (str/blank? @team)
+                                 :on-click #(flow/dispatch ::state/share-with-team item-id @team @role)}
+           "Share"]]]))))
 
-(defn- switch
-  "A toggle. Original: SHg (the switch component) with its pinned classes."
-  [{:keys [checked? disabled? on-change label]}]
-  [:button (cond-> {:type :button :role :switch :aria-label label
-                    :disabled disabled?
-                    :on-click #(on-change (not checked?))
-                    :class (cx "us-22e00d6b us-9d025e6c"
-                               (cond checked? "us-093c43a6 us-c45d9500 us-142dd59f us-089367ae"
-                                     disabled? "us-97631ce6"
-                                     :else "us-97631ce6 us-089367ae"))}
-             (not disabled?) (assoc :aria-checked (boolean checked?)))
-   [:span {:aria-hidden true
-           :class (cx "us-8cc3897d us-d1f477cf" (when checked? "us-add46f1e"))}]])
+(defn- link-form [item-id]
+  (r/with-let [role (r/atom "viewer")]
+    (let [url (<sub ::state/new-link)]
+      [section "Link"
+       [:div {:style {:opacity 0.7 :font-size "13px"}}
+        "Anyone with the link can open this once they log in."]
+       [row
+        [role-select @role #(reset! role %) "Link access"]
+        [button/styled-button {:variant :secondary :size :s :data-wc :share-create-link
+                               :on-click #(flow/dispatch ::state/create-link item-id @role)}
+         "Create link"]]
+       (when url
+         [row
+          [:input {:type :text :read-only true :value url :aria-label "Share link" :data-wc :share-link
+                   :style {:flex 1 :padding "8px" :font "inherit"}}]
+          [button/styled-button {:variant :flat :size :s
+                                 :on-click #(some-> js/navigator .-clipboard (.writeText url))}
+           "Copy"]])])))
 
-(def ^:private checkerboard
-  {:background "repeating-conic-gradient(#475767 0% 25%, #293744 0% 50%) 0 0 / 20px 20px"})
+(defn- share-label [{:keys [kind email team-name]}]
+  (case kind
+    "user" email
+    "team" (str "Team " team-name)
+    "link" "Anyone with a link"
+    kind))
 
-(defn- preview []
-  (let [url (<sub ::copy/image-url)
-        transparent? (not (<sub ::core/include-background?))]
-    [:div {:style {:margin-bottom "14px" :height "270px" :display :flex}}
-     (when url
-       [:img {:src url :alt ""
-              :style (merge {:max-width "100%" :max-height "270px" :display :block} (when transparent? checkerboard))}])]))
+(defn- shares-list [item-id]
+  (let [shares (<sub ::state/shares item-id)]
+    (when (seq shares)
+      [section "Shared with"
+       (into [:ul {:style {:list-style :none :margin 0 :padding 0}}]
+             (for [{:keys [share-id role] :as s} shares]
+               ^{:key share-id}
+               [:li {:data-wc :share-row
+                     :style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
+                             :border-bottom "1px solid rgba(128,128,128,.25)"}}
+                [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}} (share-label s)]
+                [:span {:style {:opacity 0.7}} (if (= "editor" role) "Can edit" "Can view")]
+                [button/styled-button {:variant :flat :size :s :data-wc :share-remove
+                                       :on-click #(flow/dispatch ::state/unshare item-id share-id)}
+                 "Remove"]]))])))
 
-(defn- copy-button []
-  (let [copy-state (<sub ::copy/copy-state)]
-    [button/styled-button {:variant :secondary :size :s :style {:flex "1 0 auto"}
-                           :on-click #(when (= :ready copy-state) (flow/dispatch ::copy/copy))}
-     (if (= :copied copy-state)
-       "Copied"
-       [:<> [icon {:icon :copy-as-image-20 :style {:margin-right "6px"}}] "Copy"])]))
+(defn- share-dialog [{:keys [item-id]}]
+  (let [item (<sub :items.state/item item-id)
+        error (<sub ::state/error)]
+    [:div {:role :dialog :aria-modal true :data-wc :share-dialog
+           :style {:position :absolute :top 0 :left 0 :width "100%" :height "100%" :display :flex
+                   :justify-content :center :align-items :flex-start :padding "12vh 16px"
+                   :background "rgba(0,0,0,.4)" :box-sizing :border-box}
+           :on-mouse-down #(when (= (.-target %) (.-currentTarget %)) (close!))}
+     [kb/bindings {"esc" (fn [] (close!) true)} :modal? true]
+     [:div {:style {:background "Canvas" :color "CanvasText" :border-radius "8px" :width "520px" :max-width "100%"
+                    :max-height "100%" :overflow :auto :display :flex :flex-direction :column :padding "16px"
+                    :gap "16px" :box-shadow "0 6px 24px rgba(0,0,0,.3)"}
+            :on-mouse-down #(.stopPropagation %)}
+      [:strong (str "Share " (if item (model/item-label item) "this"))]
+      [person-form item-id]
+      [team-form item-id]
+      [link-form item-id]
+      (when error [:div {:role :alert :data-wc :share-error :style {:color "crimson"}} error])
+      [shares-list item-id]]]))
 
-(defn- export-tab []
-  (let [selection-enabled? (<sub ::core/selection-only-enabled?)]
-    [:div {:style {:display :flex :flex-direction :column :margin-top "-4px"}}
-     [:div {:style {:display :flex :align-items :center :margin "-7px 0" :height "36px"}}
-      [:div {:style {:flex "1 1 auto"}} "Size"]
-      [:div {:role :radiogroup :class "us-f39d3886 us-9053402b us-2082a8b9"}
-       [size-choice 1]
-       [size-choice 2]]]
-     [divider]
-     [row "Selection only"
-      [switch {:label nil :disabled? (not selection-enabled?) :checked? (<sub ::core/selection-only?)
-               :on-change #(flow/dispatch ::core/set-selection-only %)}]]
-     [divider]
-     [row "Include background"
-      [switch {:label nil :checked? (<sub ::core/include-background?)
-               :on-change #(flow/dispatch ::core/set-include-background? %)}]]
-     [divider]
-     [:div {:style {:display :flex :flex-direction :column}}
-      [preview]
-      [:div {:style {:display :flex :gap "8px"}}
-       [button/styled-button {:variant :primary :tint :green :size :s :style {:width "227px"}
-                              :on-click #(flow/dispatch ::download-view/download-image)}
-        [:div {:style {:display :flex :align-items :center :justify-content :center :gap "4px"}}
-         [icon {:icon :download-20}] "Download"]]
-       [copy-button]]]]))
+(defmethod root-views/modal-view* state/modal-id [_ args] [share-dialog args])
 
-(defn- share-dialog*
-  "Original: Tfi."
-  []
-  (let [version (<sub ::core/version)]
-    ;; A new dialog resets the export type, which chooses what is exported; every
-    ;; change of the settings renders the preview again.
-    (react/use-effect (fn [] (flow/dispatch ::download/reset-export-type)
-                        (fn [] (flow/dispatch ::copy/reset-image-state)))
-                      #js [])
-    (react/use-effect (fn [] (when version (flow/dispatch ::copy/render-image)) js/undefined) #js [version])
-    [:div {:data-wc "share-dialog"
-           :style {:position :relative :width "504px" :max-width "calc(100vw - 24px)" :border-width "1px" :border-style :solid
-                   :border-radius "10px" :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500
-                   :line-height "19px" :color "var(--us-fg-base-elevated-88b39708)"
-                   :background-color "var(--us-bg-raised-elevated-582152db)"
-                   :border-color "var(--us-border-base-elevated-cff0c47f)"
-                   :box-shadow "var(--us-shadow-strong-elevated-3fdf10a6)"}}
-     [kb/bindings {"esc" (fn [] (close!) true)}]
-     [:div {:style {:display :flex :flex-direction :column}}
-      [:div {:style {:display :flex :padding "6px 10px 0" :border-bottom "1px solid var(--us-border-subtle-elevated-93bac843)"}}
-       [tab {:selected? true} "Export"]
-       [tab {:on-click print!} "Print" [icon {:icon :exit-right-up-12 :style {:margin-left "4px"}}]]]
-      [:div {:style {:display :flex :flex-direction :column :padding "20px"}}
-       [export-tab]]]]))
+;; ---------------------------------------------------------------------------
+;; The titlebar's Share button
 
-(defn share-dialog [] [:f> share-dialog*])
-
-(defn share-menu
-  "The dialog while the share menu is open. Original: Vfi."
-  []
-  (when (<sub ::share/open?)
-    [elevated {}
-     [:div {:style {:position :fixed :top "43px" :right "12px" :z-index 900}}
-      [share-dialog]]]))
+(defn share-button
+  "Opens the Share dialog of `item`. Only in server mode, and for those who
+  can change the item. Original: ogi / the share menu button."
+  [{:keys [item]}]
+  (when (and (app.api/server-mode?) (<sub :items.state.access/can-write-content? (:item-id item)))
+    [titlebar/group-button {:tooltip "Share" :tooltip-delay 0 :selected? false :data-wc "share-button"
+                            :on-click #(flow/dispatch ::state/show-share-menu (:item-id item))}
+     [icon {:icon :person-add-outline-20}]
+     "Share"]))

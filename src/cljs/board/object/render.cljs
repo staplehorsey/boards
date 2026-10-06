@@ -112,12 +112,17 @@
              (cond done? (into [:g (strike-through x width line-top lh font-size [data-fill fill])] decorations)
                    (seq decorations) (into [:g nil] decorations))
              [:text {:hover-props {} :data-fill data-fill :fill fill}
-              [:tspan (if (contains? ms :code)
+              [:tspan (cond
+                        (:mono? layout/*style*)
+                        {:x x :y y :font-family layout/code-font-family :font-size font-size
+                         :font-style :normal :font-weight :normal}
+                        (contains? ms :code)
                         {:x (+ x (:left layout/code-padding)) :y y :font-family layout/code-font-family :font-size (* font-size 0.85)
                          :font-style :normal :font-weight :normal}
+                        :else
                         {:x x :y y :font-family layout/font-family :font-size font-size
                          :font-style (if (contains? ms :i) :italic :normal)
-                         :font-weight (if (contains? ms :b) :bold :normal)})
+                         :font-weight (if (or (contains? ms :b) (:bold? layout/*style*)) :bold :normal)})
                text]]]]
     (reduce (fn [g [mark id]]
               (if (= :a (nodes/mark-key mark))
@@ -131,7 +136,7 @@
   a group of their own)."
   [{:keys [runs idx tag checked?]} x y line-top font-size fill]
   (let [block-key (str idx)
-        lh (layout/line-height font-size)
+        lh (or (:lh layout/*style*) (layout/line-height font-size))
         runs-gfx (map #(run-gfx % block-key (+ x (:x %)) y line-top lh font-size fill (and (= :checklist tag) checked?)) runs)]
     (if (#{:ul :ol :checklist} tag)
       [:g (into [:g] runs-gfx)]
@@ -199,26 +204,66 @@
   line's x, lines start at `top`. Paragraphs are in a group each,
   consecutive list blocks of one kind in one group, nested by level."
   [laid-out top font-size line-x fill]
-  (let [lh (layout/line-height font-size)
-        base (layout/baseline font-size)
-        items (second
-               (reduce (fn [[y out] {:keys [lines tag indent] :as b}]
+  (let [items (second
+               (reduce (fn [[y out] {:keys [lines tag indent style] :as b}]
                          (let [tops (reductions + y (map :height lines))
-                               lines-gfx (map (fn [line line-top]
-                                                (text-line line (+ (line-x line) indent) (+ line-top base) line-top font-size fill))
-                                              lines tops)]
+                               bfs (or (:font-size style) font-size)
+                               base (layout/style-baseline (or style (layout/block-style tag font-size)) bfs)
+                               lines-gfx (binding [layout/*style* style]
+                                           (doall
+                                            (map (fn [line line-top]
+                                                   (text-line line (+ (line-x line) indent) (+ line-top (:pad-top line 0) base)
+                                                              line-top bfs fill))
+                                                 lines tops)))]
                            [(+ y (layout/lines-height lines))
-                            (conj out (assoc b :gfx (if-let [m (list-marker b (+ (line-x (first lines)) indent) y font-size fill)]
-                                                      [:g m (into [:g] lines-gfx)]
-                                                      (into [:g] lines-gfx))))]))
+                            (conj out (assoc b :top y
+                                             :gfx (let [g (if-let [m (list-marker b (+ (line-x (first lines)) indent) y font-size fill)]
+                                                            [:g m (into [:g] lines-gfx)]
+                                                            (into [:g] lines-gfx))]
+                                                    ;; Headings and code lines sit one or two groups deeper.
+                                                    (case tag
+                                                      (:h1 :h2 :h3) [:g g]
+                                                      :code-block [:g nil [:g g]]
+                                                      g))))]))
                        [top []]
-                       laid-out))]
+                       laid-out))
+        code-box (fn [run]
+                   ;; A run of code blocks in one box. Original: the code block
+                   ;; group's background (code-bg, code-border).
+                   (let [first-line (first (:lines (first run)))
+                         x (line-x first-line)
+                         w (+ (:x layout/code-block-padding)
+                              (js/Math.ceil (reduce max 0 (mapcat #(map :width (:lines %)) run))))
+                         h (reduce + 0 (mapcat #(map :height (:lines %)) run))]
+                     (into [:g [:rect {:x (+ x 0.5) :y (+ (:top (first run)) 0.5) :width (dec w) :height (dec h) :rx 3.5 :ry 3.5
+                                       :data-fill "code-bg/default" :fill "oklch(90% 0.014 248 / 50%)"
+                                       :data-stroke "code-border/default" :stroke "oklch(0% 0 248 / 10%)" :stroke-width 1}]]
+                           (map :gfx run))))]
     (into [:g.content]
           (mapcat (fn [run]
-                    (if (list-tags (:tag (first run)))
-                      [(into [:g] (group-items run 0))]
-                      (map (fn [b] [:g (:gfx b)]) run))))
-          (partition-by (fn [b] (if (list-tags (:tag b)) (:tag b) (gensym))) items))))
+                    (cond
+                      (list-tags (:tag (first run))) [(into [:g] (group-items run 0))]
+                      (= :code-block (:tag (first run))) [(code-box run)]
+                      :else (map (fn [b] [:g (:gfx b)]) run))))
+          (partition-by (fn [b] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) items))))
+
+(defn- pad-code-groups
+  "`laid-out` with the first line of each run of code blocks given the top
+  padding of their box and the last the bottom padding (in their heights)."
+  [laid-out]
+  (let [v (vec laid-out)
+        code? #(= :code-block (:tag %))
+        pad (:y layout/code-block-padding)]
+    (vec (map-indexed
+          (fn [i b]
+            (if-not (code? b)
+              b
+              (cond-> b
+                (not (and (pos? i) (code? (v (dec i)))))
+                (update-in [:lines 0] #(-> % (update :height + pad) (assoc :pad-top pad)))
+                (not (and (< (inc i) (count v)) (code? (v (inc i)))))
+                (update-in [:lines (dec (count (:lines b)))] #(update % :height + pad)))))
+          v))))
 
 (defn lay-out
   "The blocks of `object` laid out: [{:id :tag :level :indent :number
@@ -236,12 +281,23 @@
                                         [counters b (assoc out id (nth counters level))])
                                       [[] b out])))
                                 [[] nil {}] bs))]
-    (for [[id block] bs
-          :let [level (:indent block 0)
-                indent (* spacing (+ level (if (list-tags (:tag block)) 1 0)))]]
-      {:id id :tag (:tag block) :level level :indent indent :number (numbers id) :checked? (:checked? block)
-       :lines (mapv #(assoc % :idx (:idx block) :tag (:tag block) :indent indent :checked? (:checked? block))
-                    (layout/lay-out-block (:content block) font-size (some-> max-width (- indent))))})))
+    (pad-code-groups
+     (for [[id block] bs
+           :let [level (:indent block 0)
+                 tag (:tag block)
+                 code? (= :code-block tag)
+                 style (layout/block-style tag font-size)
+                 indent (if code?
+                          (:x layout/code-block-padding)
+                          (* spacing (+ level (if (list-tags tag) 1 0))))]]
+       {:id id :tag tag :level level :indent indent :number (numbers id) :checked? (:checked? block)
+        :style style
+        :lines (mapv #(cond-> (assoc % :idx (:idx block) :tag tag :indent indent :checked? (:checked? block) :style style)
+                        ;; The room after a code line, inside its box.
+                        code? (update :width + (:x layout/code-block-padding)))
+                     (binding [layout/*style* style]
+                       (layout/lay-out-block (:content block) (:font-size style)
+                                             (some-> max-width (- indent (if code? (:x layout/code-block-padding) 0))))))}))))
 
 (defn has-text? [object] (some (comp seq layout/block-text val) (get-in object [:data :content])))
 
@@ -393,7 +449,7 @@
                  [[x (+ y r)] [0 0] [0 (- h)]]]
                 true)))
 
-(defn- ellipse-path
+(defn ellipse-path
   "An ellipse filling `rect`, from its right point clockwise (paper.js
   Path.Ellipse)."
   [{:keys [x y width height]}]
@@ -488,6 +544,21 @@
       (mapv (fn [[px py]] (let [dx (- px cx) dy (- py cy)] [(+ cx (- (* c dx) (* s dy))) (+ cy (* s dx) (* c dy))]))
             points))))
 
+(defn- turn-path
+  "`path`, drawn in the unturned rect, turned by `degrees` about its centre.
+  Original: Tqb."
+  [object path degrees]
+  (let [r (get-in object [:data :rect])
+        {:keys [x y width height]} (unturned r (angle-of object))]
+    (if (zero? (mod degrees 360))
+      path
+      (paper/rotate path degrees (+ x (/ width 2)) (+ y (/ height 2))))))
+
+(defn- unturned-object
+  "`object` with its rect the unturned one shapes are drawn in."
+  [object]
+  (update-in object [:data :rect] unturned (angle-of object)))
+
 (defn- turned-polygon
   "The rounded polygon of `points-fn` (given the unturned rect) turned by the
   shape's angle."
@@ -555,12 +626,25 @@
 (defmethod content-padding :default [_] nil)
 
 (defmethod content-padding :cylinder [object]
-  (let [g (* 2 (cylinder-ry (get-in object [:data :rect])))]
-    {:top g :bottom (round-to-grid (/ g 4) shape-grid)}))
+  (let [g (* 2 (cylinder-ry (get-in (unturned-object object) [:data :rect])))
+        k (round-to-grid (/ g 4) shape-grid)]
+    (case (mod (angle-of object) 360)
+      0 {:top g :bottom k}
+      90 {:right g :left k}
+      180 {:bottom g :top k}
+      270 {:left g :right k})))
 
-;; TODO(port): braces turned by the shape's angle pad another side.
-(defmethod content-padding :left-brace [object] {:right (* 2 (brace-size (get-in object [:data :rect])))})
-(defmethod content-padding :right-brace [object] {:left (* 2 (brace-size (get-in object [:data :rect])))})
+(defn- brace-side
+  "The side a brace opens towards: its base side (`base` 0 or 180 degrees)
+  turned by the shape's angle. Original: iUe."
+  [object base]
+  (case (mod (+ base (angle-of object)) 360) 0 :right 90 :bottom 180 :left 270 :top))
+
+(defn- brace-padding [object base]
+  {(brace-side object base) (* 2 (brace-size (get-in object [:data :rect])))})
+
+(defmethod content-padding :left-brace [object] (brace-padding object 0))
+(defmethod content-padding :right-brace [object] (brace-padding object 180))
 
 (defn- ellipse-point-reversed
   "`ellipse-point` with its handles running counterclockwise. Original: Prb
@@ -568,12 +652,13 @@
   [side c rx ry]
   (let [[p hin hout] (ellipse-point side c rx ry)] [p hout hin]))
 
-(defmethod shape-path :left-brace [object]
-  ;; Down the right edge from the top corner, in to the point at the middle
-  ;; and back out to the bottom corner. Original: jUe.
-  ;; TODO(port): turning by the shape's angle (Tqb).
-  (let [{:keys [x y width height] :as r} (get-in object [:data :rect])
-        b (brace-size r)
+(defn- brace-path
+  "Down the right edge from the top corner, in to the point at the middle and
+  back out to the bottom corner, in the unturned rect, then turned by the base
+  and the shape's angle. Original: jUe."
+  [object base]
+  (let [{:keys [x y width height]} (get-in (unturned-object object) [:data :rect])
+        b (brace-size (get-in object [:data :rect]))
         right (+ x width)
         t (- right b b)
         cy (+ y (/ height 2))
@@ -581,38 +666,44 @@
         r' [right (- (+ y height) b)]
         yv [t (- cy b)]
         bv [t (+ cy b)]]
-    (paper/path [(ellipse-point-reversed :top v b b)
-                 (ellipse-point-reversed :left v b b)
-                 (ellipse-point :right yv b b)
-                 (ellipse-point :bottom yv b b)
-                 [t cy]
-                 (ellipse-point :top bv b b)
-                 (ellipse-point :right bv b b)
-                 (ellipse-point-reversed :left r' b b)
-                 (ellipse-point-reversed :bottom r' b b)]
-                false)))
+    (turn-path object
+               (paper/path [(ellipse-point-reversed :top v b b)
+                            (ellipse-point-reversed :left v b b)
+                            (ellipse-point :right yv b b)
+                            (ellipse-point :bottom yv b b)
+                            [t cy]
+                            (ellipse-point :top bv b b)
+                            (ellipse-point :right bv b b)
+                            (ellipse-point-reversed :left r' b b)
+                            (ellipse-point-reversed :bottom r' b b)]
+                           false)
+               (+ base (angle-of object)))))
+
+(defmethod shape-path :left-brace [object] (brace-path object 0))
+(defmethod shape-path :right-brace [object] (brace-path object 180))
 
 (defmethod shape-path :cylinder [object]
   ;; The outline: the whole top ellipse, the right side, the bottom's front
   ;; half and the left side, left open. Original: the :cylinder render-shape
   ;; (pUe, mUe, nUe).
-  ;; TODO(port): the filled body path (:outline-path) and rotation.
-  (let [{:keys [x y width height]} (get-in object [:data :rect])
+  (let [{:keys [x y width height]} (get-in (unturned-object object) [:data :rect])
         rx (/ width 2)
         ry (cylinder-ry {:width width :height height})
         cx (+ x rx)
         top [cx (+ y ry)]
         bottom [cx (- (+ y height) ry)]]
-    (paper/path [(ellipse-point :right top rx ry)
-                 (ellipse-point :bottom top rx ry)
-                 (ellipse-point :left top rx ry)
-                 (ellipse-point :top top rx ry)
-                 (ellipse-point :right top rx ry)
-                 (ellipse-point :right bottom rx ry)
-                 (ellipse-point :bottom bottom rx ry)
-                 (ellipse-point :left bottom rx ry)
-                 [x (+ y ry)]]
-                false)))
+    (turn-path object
+               (paper/path [(ellipse-point :right top rx ry)
+                            (ellipse-point :bottom top rx ry)
+                            (ellipse-point :left top rx ry)
+                            (ellipse-point :top top rx ry)
+                            (ellipse-point :right top rx ry)
+                            (ellipse-point :right bottom rx ry)
+                            (ellipse-point :bottom bottom rx ry)
+                            (ellipse-point :left bottom rx ry)
+                            [x (+ y ry)]]
+                           false)
+               (angle-of object))))
 
 ;; Stars and clouds go round an ellipse through spikes placed at random,
 ;; kept on the object (:spikes) while its size gives the same number of
@@ -766,30 +857,56 @@
 
 (defmulti outline-path
   "The closed outline a shape is hit-tested by, when it isn't its path.
-  Original: the render-shape methods' :outline-path.
-  TODO(port): the bracket's (a paper.js union of its band and its text)."
+  Original: the render-shape methods' :outline-path."
   (fn [object] (get-in object [:data :shape-type])))
 (defmethod outline-path :default [_] nil)
 
 (defmethod outline-path :cylinder [object]
   ;; The whole body: the top cap's back half and the bottom cap's front half.
-  (let [{:keys [x y width height]} (get-in object [:data :rect])
+  (let [{:keys [x y width height]} (get-in (unturned-object object) [:data :rect])
         rx (/ width 2)
         ry (cylinder-ry {:width width :height height})
         cx (+ x rx)
         top [cx (+ y ry)]
         bottom [cx (- (+ y height) ry)]]
-    (paper/path [(ellipse-point :left top rx ry)
-                 (ellipse-point :top top rx ry)
-                 (ellipse-point :right top rx ry)
-                 (ellipse-point :right bottom rx ry)
-                 (ellipse-point :bottom bottom rx ry)
-                 (ellipse-point :left bottom rx ry)
-                 [x (+ y ry)]]
-                true)))
+    (turn-path object
+               (paper/path [(ellipse-point :left top rx ry)
+                            (ellipse-point :top top rx ry)
+                            (ellipse-point :right top rx ry)
+                            (ellipse-point :right bottom rx ry)
+                            (ellipse-point :bottom bottom rx ry)
+                            (ellipse-point :left bottom rx ry)
+                            [x (+ y ry)]]
+                           true)
+               (angle-of object))))
 
 (def ^:private shape-font-size 18)
 (def ^:private shape-padding 8)
+
+(defn- brace-outline
+  "The bracket's hit area: its band along the side it opens to, joined to the
+  text rect stretched to it. Original: jUe's :outline-path (a paper.js union
+  of the two, which also rounds the band's outer corners; this joins them
+  with straight corners)."
+  [object base]
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
+        ;; The text rect rounded outwards to whole units (Sq).
+        {tx :x ty :y tw :width th :height} (let [{:keys [x y width height]} (get-in object [:data :text-rect])]
+                                             {:x (js/Math.floor x) :y (js/Math.floor y)
+                                              :width (js/Math.ceil width) :height (js/Math.ceil height)})
+        b2 (* 2 (brace-size (get-in object [:data :rect])))
+        tr (+ tx tw) tb (+ ty th)
+        r (+ x width) bt (+ y height)]
+    (paper/path
+     (case (brace-side object base)
+       :right (let [bx (- r b2)] [[bx y] [r y] [r bt] [bx bt] [bx tb] [tx tb] [tx ty] [bx ty]])
+       :left (let [bx (+ x b2)] [[x y] [bx y] [bx ty] [tr ty] [tr tb] [bx tb] [bx bt] [x bt]])
+       :top (let [by (+ y b2)] [[x y] [r y] [r by] [tr by] [tr tb] [tx tb] [tx by] [x by]])
+       :bottom (let [by (- bt b2)] [[tx ty] [tr ty] [tr by] [r by] [r bt] [x bt] [x by] [tx by]]))
+     true)))
+
+(defmethod outline-path :left-brace [object] (brace-outline object 0))
+(defmethod outline-path :right-brace [object] (brace-outline object 180))
 
 (defmulti shape-text-box
   "The x and width text gets inside a shape."
@@ -838,7 +955,7 @@
                 ctx))
 
 (defn- render-shape [object {:keys [theme]}]
-  ;; TODO(port): the hit-test outline paths (:outline-path) of most types.
+  ;; Only braces and cylinders have an :outline-path; the rest are hit by their path.
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :white)
         [fill-tok fill] (color-of theme :fill-outline color)
@@ -872,6 +989,7 @@
                     (- text-cx (/ (js/Math.ceil widest) 2)))]
     (-> object
         (cond-> brace? (assoc-in [:data :center] {:x cx :y (+ y (/ height 2))}))
+        (assoc-in [:data :text-rect] (assoc box :y top :height text-h))
         (as-> o (if-let [outline (outline-path o)]
                   (assoc-in o [:data :outline-path] outline)
                   (update o :data dissoc :outline-path)))
@@ -892,7 +1010,7 @@
                      [:path {:d d :data-fill fill-tok :fill fill}]
                      [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
                              :data-stroke stroke-tok :stroke stroke}]
-                     (text-gfx laid-out top shape-font-size (line-x cx) text-col)])))))
+                     (text-gfx laid-out top shape-font-size (line-x text-cx) text-col)])))))
 
 ;; ---------------------------------------------------------------------------
 ;; Dividers (lines)

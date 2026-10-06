@@ -6,7 +6,8 @@
   Escape while drawing cancels it.
   TODO(port): blocks inside objects (table cells), the preview arrow before
   the press (preadd-connector-move)."
-  (:require [app.transit :as transit]
+  (:require [board.group.state :as group]
+            [app.transit :as transit]
             [board.connector.model :as model]
             [board.grid.state :as grid]
             [board.group.object.state]
@@ -107,9 +108,8 @@
 (defn- connector-parent
   "The object a new connector goes in: between two objects, the innermost
   one holding both (one of them, when it holds the other); with one end
-  attached, the entered group. Original: fHc on :connector (X0d).
-  TODO(port): with one end attached outside a group, the object around the
-  connector (rEc)."
+  attached, the entered group, else (once routed, see `preview`) the object
+  around it. Original: fHc on :connector (X0d, tM, rEc)."
   [db {:keys [file-id] :as vk} from to]
   (cond
     (and from to) (when-not (= (:item-id from) (:item-id to))
@@ -117,6 +117,17 @@
                       (some theirs (ancestry db file-id from))))
     (or from to) (flow/sub db :board.group.object.state/active-group-id vk)
     :else nil))
+
+(defn- with-surrounding-parent
+  "A routed connector with one end attached and no entered group goes in the
+  object around it (rEc)."
+  [db vk connector from to]
+  (if (and (or (:object from) (:object to)) (not (and (:object from) (:object to)))
+           (nil? (get-in connector [:data :parent-object-id])))
+    (let [items (get-in db [:items (:file-id vk) :woc :items])
+          p (group/calc-parent-id items connector)]
+      (cond-> connector p (assoc-in [:data :parent-object-id] p)))
+    connector))
 
 (defn preview
   "The connector being drawn, or one between two ends (`end`'s result); its
@@ -143,11 +154,14 @@
                to-internal? (assoc :to-internal? true)
                (connector-parent db vk (:object from) (:object to))
                (assoc :parent-object-id (connector-parent db vk (:object from) (:object to))))]
-    (model/route (cond-> (default-style/with-default-style db {:item-id id :parent-id file-id :item-type :object :data data})
+    (with-surrounding-parent db vk
+     (model/route (cond-> (default-style/with-default-style db {:item-id id :parent-id file-id :item-type :object :data data})
                    ;; Add like this: the style of the connector it was picked on.
                    (::like-this db) (style-model/apply-default-style (::like-this db)))
                  (:object from) (:object to)
-                 (flow/sub db :theme.state/theme file-id))))
+                 (flow/sub db :theme.state/theme file-id)
+                 (model/items-siblings (get-in db [:items file-id :woc :items])))
+     from to)))
 
 (defn- show
   "The connector being drawn as the shown placeholder. Original: sN with

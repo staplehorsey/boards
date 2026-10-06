@@ -53,8 +53,9 @@
                                                                    :delayedDirtyRedraw true}
                                                                   {})))
                                      :frame-label-layer (unicanvas/createLabelLayer uc))]
-                 ;; TODO(port): blocked: the history facet (CYh/yYh) shows the snapshot being
-                 ;; viewed in history mode, which cannot be entered yet (board.history.state).
+                 ;; The history facet (CYh/yYh): the objects facet draws the selected
+                 ;; change's snapshot in history mode. TODO(port): its separate layers
+                 ;; and the ghost of the current state (the original draws that over it).
                  (-> instance
                      debug/add
                      (objects/add on-ready)

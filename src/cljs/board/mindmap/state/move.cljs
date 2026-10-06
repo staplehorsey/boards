@@ -15,6 +15,7 @@
             [board.object.model.move :as move-model]
             [board.object.render :as render]
             [board.object.state.move :as move]
+            [board.multiplayer.moves]
             [board.object.state.moving :as moving]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
@@ -312,7 +313,11 @@
 (flow/reg-sub ::fade?
               ;; The dragged node and the nodes under it draw faded where they
               ;; were. Original: l_g (with fRc .3 in U_g and .6 in iRf).
-              (fn [db id] (contains? (::hide-delta-ids (moving/fast-move db)) id)))
+              ;; Also while someone else drags it (board.multiplayer.moves).
+              (fn [db id]
+                (or (contains? (::hide-delta-ids (moving/fast-move db)) id)
+                    (boolean (some #(contains? (::hide-delta-ids (:m %)) id)
+                                   (vals (:board.multiplayer.moves/moves db)))))))
 
 (defmethod moving/movement-overlay :mindmap [o m db]
   ;; The dragged node draws as its placeholder above the board: a white card

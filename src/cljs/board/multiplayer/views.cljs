@@ -4,12 +4,11 @@
   select; and this client's own pointer, selection and so on, shared with
   them. Original: fch (cursor layer), ech (object overlays), Nbh/Mbh (one
   cursor) and Jbh/Ibh (the pointer broadcaster), main.js:318729-319030.
-  TODO(port): the moved objects themselves do not follow another person's
-  move (only their outlines do), nor does a mindmap draw its movement
-  overlay (WOf) for it."
+  The objects themselves follow another person's move (board.multiplayer.moves)."
   (:require [account.state.user]
             [app.api :as api]
             [board.multiplayer.api :as mp-api]
+            [board.multiplayer.moves]
             [board.multiplayer.state :as mp]
             [board.hover.views :as hover]
             [board.object.state.moving]
