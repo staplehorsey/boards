@@ -14,6 +14,7 @@
             [board.movable.views.selection :as sel]
             [board.placeholder.state]
             [board.resize.state.info]
+            [board.tool.state]
             [board.viewport.state]
             [uni.flow :refer [<sub]]))
 
@@ -58,7 +59,9 @@
   (when (and (or (<sub :board.object.state.moving/moving-objects?)
                  (some? (<sub :board.connector.state.move-anchor/moving-anchor))
                  (<sub :board.resize.state.info/resizing? vk)
-                 (some? (<sub :board.placeholder.state/visible-placeholder-object-in vk)))
+                 (some? (<sub :board.placeholder.state/visible-placeholder-object-in vk))
+                 ;; The connector tool over an object: where a connector would start.
+                 (= :connector (:type (<sub :board.tool.state/active-pri-tool))))
              (not (<sub :board.guides.state.toggle/hide-guides?))
              (not (<sub :board.guides.state.toggle/no-snap?)))
     (let [opts {:zoom (<sub :board.viewport.state/zoom vk) :color "var(--us-guide-92f150c0)"}]

@@ -4,7 +4,8 @@
   object's outline path (ADc/yDc); main.js:206628-206641, 309005-309024,
   489997-490038.
   Comment badges light up in board.comment.box."
-  (:require [board.hover.state :as hover]
+  (:require [board.connector.model :as connector-model]
+            [board.hover.state :as hover]
             [geom.paper :as paper]
             [geom.rect :as rect]
             [uni.core :refer [css]]
@@ -96,12 +97,14 @@
 
 (defn- connect-highlight
   "While drawing a connector or moving one's end: the object it would
-  attach to. Original: IMg.
-  TODO(port): the block of an object with blocks (fEd)."
+  attach to, or the block of it (a table's cell) the pointer is over (fEd).
+  Original: IMg."
   [vk]
   (when-let [object (<sub ::hover/top-hover-object vk connectable?)]
-    (when-let [d (outline-path object)]
-      ^{:key (str (:item-id object))} [highlight object d])))
+    (let [pos (<sub :board.viewport.state/pointer-pos vk)
+          shown (connector-model/block-object object (connector-model/block-id-at object pos))]
+      (when-let [d (outline-path shown)]
+        ^{:key (str (:item-id object))} [highlight object d]))))
 
 (defmulti show-parent-highlight?
   "Whether an object that would take others in is highlighted as their

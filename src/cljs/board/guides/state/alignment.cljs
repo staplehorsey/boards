@@ -127,10 +127,15 @@
                                              (= :to seg) (:to-pos d)
                                              (number? seg) (get (:points d) seg))))
                       run-edge (when (moving-connector run) (:edge run))
+                      ;; The connector tool over an object: where a connector would start.
+                      preadd (when (= :connector (:type (flow/sub db :board.tool.state/active-pri-tool)))
+                               (get db (keyword "board.connector.state.add" "preadd")))
                       object (flow/sub db ::placeholder/visible-placeholder-object-in vk)
                       bounds (flow/sub db ::moving/moving-objects-bounds)
                       edges (flow/sub db ::resize-info/resize-edges vk)]
                   (cond
+                    preadd (model/point-guides (:points preadd) (assoc (:pos preadd) :universal? true))
+
                     anchor-point (model/point-guides points (assoc (select-keys anchor-point [:x :y]) :universal? true))
                     run-edge (model/point-guides points (assoc (select-keys run-edge [:x :y]) :universal? true))
 
