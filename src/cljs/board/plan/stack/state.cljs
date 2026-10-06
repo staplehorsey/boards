@@ -26,6 +26,8 @@
             [board.placeholder.state :as placeholder]
             [board.resize.state :as resize]
             [red.hooks :as hooks]
+            [reagent.core]
+            [board.plan.stack.panel-state]
             [board.plan.stack.object :as object]
             [board.plan.note.object :as note-object]
             [board.plan.task.object :as task-object]
@@ -238,7 +240,7 @@
   [db m card & {:keys [moved?]}]
   (cond
     (and (:with-pointer? m) @viewport/pointer-window-pos)
-    (flow/sub db ::viewport/pointer-pos {:file-id (:file-id m)})
+    (flow/sub db ::viewport/pointer-pos (flow/sub db ::viewport/focused-pane-viewport-key))
     (:with-pointer? m)
     {:x (+ (:x (:start-pos m)) (:x (:delta m))) :y (+ (:y (:start-pos m)) (:y (:delta m)))}
     :else
@@ -246,14 +248,54 @@
           d (if moved? {:x 0 :y 0} (:delta m))]
       {:x (+ (:x r) (:x d) (/ (:width r) 2)) :y (+ (:y r) (:y d) (/ (:height r) 2))})))
 
+(defonce list-pointer
+  ^{:doc "Where the pointer is (window point) while a card of the panel's list is pressed: the
+  viewport's own pointer stops at the board's edge."}
+  (reagent.core/atom nil))
+
+(defn set-note-sidebar-rect
+  "A card of the panel's list was pressed: {:card-id :mini (its window point)
+  :start (the pointer's) :list {:left :top :scroll}}, so the card can be carried
+  from where the list shows it and ordered in the list.
+  Original: set-note-sidebar-rect."
+  [db rect]
+  (assoc db ::note-sidebar rect))
+
+(flow/reg-event ::set-note-sidebar-rect set-note-sidebar-rect)
+(flow/reg-sub ::note-sidebar ::note-sidebar)
+
+(defn clear-note-sidebar [db] (dissoc db ::note-sidebar))
+(flow/reg-event ::clear-note-sidebar clear-note-sidebar)
+
+(defn- own-stack-id
+  "The stack card `card` was in when move `m` began (the move itself drops the
+  parent of a card it takes out of its stack)."
+  [m card]
+  (let [start (or (get-in m [:start-objects (:item-id card)]) card)]
+    (when (task-object/in-stack? start) (get-in start [:data :parent-object-id]))))
+
+(defn- sidebar-slot
+  "Where card `card`, of stack `own`, would land in the panel's list when the
+  pointer is over it, among the stack's other cards, else nil.
+  Original: order-moving-sidebar-notes."
+  [db board-id card own]
+  (let [{:keys [list card-id]} (::note-sidebar db)
+        stack-id (flow/sub db :board.plan.stack.panel-state/open-stack-id)
+        pointer @list-pointer]
+    (when (and list pointer stack-id (= card-id (:item-id card)) (= stack-id own) (>= (:x pointer) (:left list)))
+      (let [others (remove #(= (:item-id card) (:item-id %)) (cards db board-id stack-id))
+            row (js/Math.floor (/ (+ (- (:y pointer) (:top list) 23) (:scroll list)) 56))]
+        {:stack-id stack-id :index (-> row (max 0) (min (count others))) :sidebar? true}))))
+
 (defn- target-slot
   "Where card `card` dragged in move `m` would land: {:stack-id :index}, nil
   outside every stack. The index counts the stack's other cards."
   [db board-id m card]
-  (let [p (drag-pointer db m card)]
-    (when-let [stack (stack-at db board-id p)]
-      (let [others (remove #(= (:item-id card) (:item-id %)) (cards db board-id (:item-id stack)))]
-        {:stack-id (:item-id stack) :index (slot-at stack p (count others))}))))
+  (or (sidebar-slot db board-id card (own-stack-id m card))
+      (let [p (drag-pointer db m card)]
+        (when-let [stack (stack-at db board-id p)]
+          (let [others (remove #(= (:item-id card) (:item-id %)) (cards db board-id (:item-id stack)))]
+            {:stack-id (:item-id stack) :index (slot-at stack p (count others))})))))
 
 (defn- preview-stack
   "Draws the cards of `stack-id` as they would sit while card `drag` moves:
@@ -281,25 +323,41 @@
   [db board-id stack-id]
   (reduce (fn [db card] (transient/upsert db card)) db (cards db board-id stack-id)))
 
+(defn recalc-rects
+  "Lays out the cards of stack `stack-id` as they sit while a card is dragged
+  (or as saved when none is). Original: F1 (the event recalc-rects)."
+  [db board-id stack-id]
+  (if-let [drag (::card-drag db)]
+    (preview-stack db board-id stack-id drag)
+    (restore-stack db board-id stack-id)))
+
+(flow/reg-event ::recalc-rects recalc-rects)
+
 (defn- drag-card
   "The move of card `card` now at `m`'s delta: shows where it would land."
   [db board-id m card]
   (let [slot (target-slot db board-id m card)
         before (::card-drag db)
-        own (when (task-object/in-stack? card) (get-in card [:data :parent-object-id]))]
+        own (own-stack-id m card)]
     (if (and (= slot (:slot before)) (= (:card-id before) (:item-id card)))
       db
-      (let [drag {:card-id (:item-id card) :slot slot}
-            touched (into (set (:touched before)) (keep identity [own (:stack-id slot) (get-in before [:slot :stack-id])]))
-            db (assoc db ::card-drag (assoc drag :touched touched))]
-        (reduce (fn [db id] (preview-stack db board-id id drag)) db touched)))))
+      (let [touched (into (set (:touched before)) (keep identity [own (:stack-id slot) (get-in before [:slot :stack-id])]))
+            db (assoc db ::card-drag {:card-id (:item-id card) :slot slot :touched touched})]
+        (reduce (fn [db id] (flow/dispatch-next db ::recalc-rects board-id id)) db touched)))))
 
 (defmethod moving/on-movement-updated :task [m card db]
   ;; Only the cards dragged themselves, not those a moved stack carries.
-  (let [own (when (task-object/in-stack? card) (get-in card [:data :parent-object-id]))]
+  (let [own (own-stack-id m card)]
     [m (if (and (contains? (:direct-ids m) (:item-id card)) (not (contains? (:direct-ids m) own)))
          (drag-card db (:file-id m) m card)
          db)]))
+
+(defmethod moving/on-movement-started :task [m card db]
+  ;; A card picked up in the panel's list moves from where the list shows it.
+  (let [{:keys [card-id mini start]} (::note-sidebar db)]
+    (if (and mini (= card-id (:item-id card)) (contains? (:direct-ids m) card-id))
+      [(assoc m :pos-offset {:x (- (:x mini) (:x start)) :y (- (:y mini) (:y start))}) db]
+      [m db])))
 
 (defmethod moving/moving-object :task [card m]
   ;; A card dragged out of its stack is a loose card again (its width back to
@@ -324,9 +382,10 @@
 (defn- end-card-drag
   "Ends the preview: the stacks it touched show as saved."
   [db board-id]
-  (if-let [{:keys [touched]} (::card-drag db)]
-    (reduce (fn [db id] (restore-stack db board-id id)) (dissoc db ::card-drag) touched)
-    db))
+  (let [db (dissoc db ::note-sidebar)]
+    (if-let [{:keys [touched]} (::card-drag db)]
+      (reduce (fn [db id] (restore-stack db board-id id)) (dissoc db ::card-drag) touched)
+      db)))
 
 (hooks/add-hook :board.object.state.move/did-rollback-hook ::end-card-drag
                 (fn [db {:keys [file-id]}] (end-card-drag db file-id)))
@@ -335,8 +394,12 @@
               ;; The slot a dragged card would take in stack `stack-id`, for its placeholder.
               (fn [db _vk stack-id]
                 (let [{:keys [slot]} (::card-drag db)]
-                  (when (and (flow/sub db ::moving/moving-objects?) (= stack-id (:stack-id slot)))
+                  (when (and (flow/sub db ::moving/moving-objects?) (= stack-id (:stack-id slot)) (not (:sidebar? slot)))
                     (:index slot)))))
+
+(flow/reg-sub ::card-drag
+              ;; The card being dragged and the slot it would take: {:card-id :slot}, while a move runs.
+              (fn [db] (when (flow/sub db ::moving/moving-objects?) (select-keys (::card-drag db) [:card-id :slot]))))
 
 ;; ---------------------------------------------------------------------------
 ;; Moving cards: out of a stack, into one, or to another slot of the same one
@@ -369,32 +432,33 @@
         (layout-cards board-id (:item-id stack)))))
 
 (defn- leave-stack
-  "Makes card `card-id` an ordinary card where it was dropped."
-  [db board-id card-id]
+  "Makes card `card-id`, which was in stack `stack-id`, an ordinary card where
+  it was dropped; the stack closes up."
+  [db board-id card-id stack-id]
   (let [card (get-in db (items/item-path board-id card-id))
-        stack-id (get-in card [:data :parent-object-id])
         card (-> card
-                 (update :data dissoc :parent-object-id :stack-size)
+                 (update :data dissoc :parent-object-id :stack-size :overflow?)
                  (assoc-in [:data :group-type] nil))
         db (upd/update-object db (render/render-object card (placeholder/render-context db board-id)))]
     (layout-cards db board-id stack-id)))
 
 (defn- did-move-card [db card {:keys [file-id direct-ids] :as m}]
   (let [id (:item-id card)
-        old-stack-id (when (task-object/in-stack? card) (get-in card [:data :parent-object-id]))
+        old-stack-id (own-stack-id m card)
+        in-list (sidebar-slot db file-id card old-stack-id)
         db (end-card-drag db file-id)
         others-in #(count (remove (fn [c] (= id (:item-id c))) (cards db file-id (:item-id %))))
         pointer (drag-pointer db m card :moved? true)
-        target (stack-at db file-id pointer)]
+        target (if in-list (get-in db (items/item-path file-id (:stack-id in-list))) (stack-at db file-id pointer))]
     (cond
       ;; A stack moved with its cards leaves them be.
       (and old-stack-id (contains? (set direct-ids) old-stack-id)) db
-      target (let [idx (slot-at target pointer (others-in target))]
+      target (let [idx (if in-list (:index in-list) (slot-at target pointer (others-in target)))]
                (if (= (:item-id target) old-stack-id)
                  (place-in-stack db file-id id target idx)
                  (let [db (place-in-stack db file-id id target idx)]
                    (if old-stack-id (layout-cards db file-id old-stack-id) db))))
-      old-stack-id (leave-stack db file-id id)
+      old-stack-id (leave-stack db file-id id old-stack-id)
       :else db)))
 
 (defmethod move/did-move-object :task [db card opts] (did-move-card db card opts))

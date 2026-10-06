@@ -3,6 +3,7 @@
   alignment guides they show. Original: board.guides.state.alignment (j3c,
   B3c, D3c; main.js:214901-215020, 446648-446664)."
   (:require [board.group.object.state :as group-object]
+            [board.group.state]
             [board.object.state.transient :as transient]
             [board.guides.model :as model]
             [board.guides.state.toggle]
@@ -88,6 +89,8 @@
                                  (not (contains? selected id))
                                  (not (contains? moving-ids id))
                                  (not= active-group id)
+                                 ;; Objects the canvas hides (a stack's cards while its panel lists them) are not there to align to.
+                                 (not (and (get-in o [:data :parent-object-id]) (flow/sub db :board.group.state/hidden-object? o)))
                                  (or (not frame-selected?) (frame? o) (not (in-frame? items o))))))
                   (mapcat (fn [[_ o]]
                             (let [r (get-in o [:data :rect])]
@@ -102,7 +105,8 @@
                      [(flow/sub db :board.guides.state.toggle/hide-guides?) (get-in db [:items file-id :woc :items]) (get-in db [::transient/objects file-id])
                       (flow/sub db ::resize-info/resizing? vk) (flow/sub db ::selected-object-ids vk (flow/sub db ::resize-info/resizing? vk))
                       (flow/sub db ::moving/all-moving-object-ids) (group-object/active-group-id db vk)
-                      (flow/sub db ::viewport/visible-canvas-rect vk) (flow/sub db :board.hover.state/top-hover-object vk frame?)])
+                      (flow/sub db ::viewport/visible-canvas-rect vk) (flow/sub db :board.hover.state/top-hover-object vk frame?)
+                      (flow/sub db :board.group.state/board-hidden-children file-id)])
                    (fn [db vk] (active-snap-points db vk :resizing? (flow/sub db ::resize-info/resizing? vk))))
 (flow/reg-sub ::active-resize-snap-points (fn [db vk] (active-snap-points db vk :resizing? true)))
 (flow/reg-sub ::focused-pane-active-snap-points

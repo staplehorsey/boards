@@ -3,8 +3,8 @@
   bold title. Original: the :stack renderer bVc (main.js:241371) with
   QUc/TUc/UUc (the grid its cards sit in) and the stack methods at
   main.js:461112-461220.
-  TODO(port): the \"N more\" button and the stack panel that lists cards
-  past the ones that fit, and the slots shown while a card is dragged."
+  The \"N more\" button, the panel and the slots shown while a card is dragged
+  are in board.plan.stack.canvas, .views and .state."
   (:require [board.object.render :as render]
             [board.text.layout :as layout]
             [theme.model.token :as token]))
