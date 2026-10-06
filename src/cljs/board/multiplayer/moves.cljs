@@ -31,7 +31,10 @@
         objects (into top (for [id (move/descendant-ids db file-id (keys top))
                                 :let [o (item db file-id id)]
                                 :when o]
-                            [id o]))]
+                            [id o]))
+        ;; Connectors between moving objects move along (c5c).
+        objects (into objects (for [o (move/carried-connectors db file-id (set (keys objects)))]
+                                [(:item-id o) o]))]
     (when (seq top)
       (let [bounds (rect/bounding-rect (map model/snapping-rect (vals top)))
             start-pos (or origin (select-keys bounds [:x :y]))]
@@ -48,15 +51,18 @@
                                 db moving/on-movement-started)))))
 
 (defn- place
-  "Draws the moving objects moved, each by its type's delta (rYc)."
-  [db {:keys [start-objects] :as m}]
-  (reduce-kv (fn [db _ o] (transient/upsert db (moving/moving-object o m))) db start-objects))
+  "Draws the moving objects moved, each by its type's delta (rYc), and
+  re-routes the connectors attached to them."
+  [db {:keys [file-id all-ids start-objects] :as m}]
+  (-> (reduce-kv (fn [db _ o] (transient/upsert db (moving/moving-object o m))) db start-objects)
+      (move/reroute-connectors file-id all-ids transient/upsert)))
 
 (defn- restore
-  "Puts the objects of a move that is over back to where they are saved."
-  [db {:keys [file-id start-objects]}]
-  (reduce (fn [db id] (if-let [o (item db file-id id)] (transient/upsert db o) db))
-          db (keys start-objects)))
+  "Puts the objects of a move that is over back to where they are saved,
+  with the connectors that were re-routed."
+  [db {:keys [file-id all-ids start-objects]}]
+  (let [ids (into (set (keys start-objects)) (map :item-id) (move/attached-connectors db file-id all-ids))]
+    (reduce (fn [db id] (if-let [o (item db file-id id)] (transient/upsert db o) db)) db ids)))
 
 (defn- moves-now
   "{connection [file-id {:ids :origin :delta}]} of everyone's moves."

@@ -7,6 +7,7 @@
   (main.js:238690-238716)."
   (:require [board.canvas.draw :as draw]
             [board.canvas.pointer.touch :as touch]
+            [board.hover.state]
             [board.connector.state.navigate :as navigate]
             [board.editor.canvas :as editor-canvas]
             [board.mindmap.canvas :as mindmap-canvas]
@@ -147,6 +148,16 @@
   `pos`. Original: board.editor.gfx.extra-data/hitbox-collision (dPf)."
   [object pos]
   (editor-canvas/hitbox-collision object pos))
+
+(flow/reg-sub ::link-under-pointer
+              ;; The href of the link in the text of the object the pointer is over,
+              ;; at board point `pos`. Original: ure (for vre).
+              (fn [db vk pos]
+                (when-let [object (flow/sub db :board.hover.state/top-hover-object vk)]
+                  (let [hitbox (hitbox-at object pos)
+                        href (get-in hitbox [:element :href])]
+                    (when (and (= :a (get-in hitbox [:element :tag])) (string? href) (seq href))
+                      href)))))
 
 (defmulti clickable-in-pan-mode?
   "Whether a press on `object` at `pos` with the Pan tool goes to the object

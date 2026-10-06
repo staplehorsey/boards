@@ -9,6 +9,7 @@
   hides what lies under it from auto-grouping) and the per-type rules for
   links, mind maps, notes and tasks."
   (:require [board.frame.model :as frame]
+            [uni.flow :as flow]
             [board.object.outline :as outline]
             [clojure.set]
             [uni.core.vindex :as vindex]))
@@ -235,3 +236,33 @@
              [items []]
              ;; Connectors last, once their ends have their parents.
              (sort-by #(connector? (get items %)) ids)))))
+
+;; ---------------------------------------------------------------------------
+;; Hidden children: while a group's children are shown elsewhere (a popover
+;; listing them), the canvas hides them. Original: hide-children (uEc),
+;; show-children (vEc), hidden-children (wEc) and hidden-object? (yEc).
+
+(defn hide-children
+  "The children of `object` are hidden on the canvas."
+  [db object]
+  (update-in db [::hidden-children (:parent-id object)] (fnil conj #{}) (:item-id object)))
+
+(defn show-children
+  "The children of `object` show again."
+  [db object]
+  (update-in db [::hidden-children (:parent-id object)] disj (:item-id object)))
+
+(flow/reg-event ::hide-children hide-children)
+(flow/reg-event ::show-children show-children)
+
+(flow/reg-sub ::hidden-children ::hidden-children)
+(flow/reg-sub ::board-hidden-children (fn [hidden board-id] (get hidden board-id)) [::hidden-children])
+
+(flow/reg-sub ::hidden-object?
+              ;; An object with no place yet, or in an object whose children are hidden.
+              (fn [hidden object]
+                (let [{:keys [x y]} (get-in object [:data :rect])
+                      parent (get-in object [:data :parent-object-id])]
+                  (boolean (or (not (and (number? x) (number? y)))
+                               (and parent (contains? hidden parent))))))
+              (fn [object] [::board-hidden-children (:parent-id object)]))
