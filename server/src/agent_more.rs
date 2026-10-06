@@ -28,8 +28,13 @@ fn object_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "type": {"type": "string", "enum": ["sticky", "shape", "text", "section", "frame", "mindmap", "mindmap_node", "connector", "link", "stack", "card", "image"],
-                     "description": "what to add"},
+            "type": {"type": "string", "enum": ["sticky", "shape", "text", "section", "frame", "mindmap", "mindmap_node", "connector", "link", "stack", "card", "image", "freehand", "wireframe"],
+                     "description": "what to add. freehand: a pen stroke through points. wireframe: a component (element)"},
+            "element": {"type": "string", "description": "wireframe: rect, ellipse, image, avatar, video, button, link, tag, input, textarea, dropdown, checkbox, radio-button, h-tabs, h-mobile-tabs, v-tabs, tooltip, toggle, slider, progress-bar, stars, divider, annotation, lorem-ipsum, block-font, overlay, map"},
+            "points": {"type": "array", "description": "freehand: the stroke's points, each [x, y] or {x, y}"},
+            "stroke": {"type": "string", "description": "freehand: pen or marker"},
+            "x2": {"type": "number", "description": "wireframe divider: where the line ends"}, "y2": {"type": "number"},
+            "pos": {"type": "number", "description": "wireframe slider, progress-bar, stars: how far, 0 to 1"},
             "ref": {"type": "string", "description": "a name later objects of this call (connectors, parents) can use for this one"},
             "x": {"type": "number"}, "y": {"type": "number"},
             "width": {"type": "number"}, "height": {"type": "number"},
@@ -92,7 +97,7 @@ pub fn tools() -> Vec<Value> {
         json!({ "name": name, "description": desc, "inputSchema": { "type": "object", "properties": props, "required": req } })
     };
     vec![
-        t("add_objects", "Adds objects to a board: stickies, shapes, text (with lists, checklists and marks), sections and frames, mind maps (root and branches), connectors between objects (with labels), links (with their page's title and icon), card stacks and cards, and images (by URL or data). Objects may name themselves with `ref` so connectors and parents later in the list can use them. Answers the ids and the refs.",
+        t("add_objects", "Adds objects to a board: stickies, shapes, text (with lists, checklists and marks), sections and frames, mind maps (root and branches), connectors between objects (with labels), links (with their page's title and icon), card stacks and cards, images (by URL or data), freehand pen strokes (points), and wireframe components (element: buttons, inputs, tabs, sliders, shapes...). Objects may name themselves with `ref` so connectors and parents later in the list can use them. Answers the ids and the refs.",
           json!({"board_id": id, "objects": {"type": "array", "items": object_schema()}}), &["board_id", "objects"]),
         t("update_objects", "Changes objects on a board: position, size, text, color, shape, a connector's ends, a link's address, an image's crop, which frame holds it, or any data key (patch).",
           json!({"board_id": id, "objects": {"type": "array", "items": update_schema()}}), &["board_id", "objects"]),
@@ -275,6 +280,16 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
         if !o["blocks"].is_null() || o["text"].is_string() {
             let spec = if !o["blocks"].is_null() { &o["blocks"] } else { &o["text"] };
             d[":content"] = agent::content_of(spec, &["p", "ul", "ol", "checklist"])?;
+            if kind == "frame" {
+                // A section's or frame's name is a plain string, its :text.
+                let text = agent::text_of(&d[":content"]);
+                d.as_object_mut().map(|m| m.remove(":content"));
+                if text.is_empty() {
+                    d.as_object_mut().map(|m| m.remove(":text"));
+                } else {
+                    d[":text"] = json!(text);
+                }
+            }
             if kind == "task" {
                 let title = agent::text_of(&d[":content"]);
                 update_task_title(st, &mut d, &title, &mut writes).await?;
@@ -422,7 +437,7 @@ pub fn summarize(item: &Item, details: bool) -> Value {
         other => other.to_string(),
     };
     let r = &d[":rect"];
-    let mut o = json!({ "id": item.item_id, "type": kind, "text": agent::text_of(&d[":content"]),
+    let mut o = json!({ "id": item.item_id, "type": kind, "text": if d[":object-type"].as_str() == Some(":frame") { d[":text"].as_str().unwrap_or("").to_string() } else { agent::text_of(&d[":content"]) },
                         "x": r[":x"], "y": r[":y"], "width": r[":width"], "height": r[":height"] });
     if let Some(c) = d[":style"][":color"].as_str() {
         o["color"] = json!(c.trim_start_matches(':'));
@@ -556,7 +571,7 @@ async fn delete_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
 
 /// The bytes of an image from a URL or base64 data, stored as an asset in
 /// the workspace: its id, type, name, size, natural size and URL.
-pub async fn store_image(st: &AppState, user: &CurrentUser, workspace: Uuid, o: &Value) -> ApiResult<(Uuid, String, String, usize, (u32, u32), String)> {
+pub async fn store_image(st: &AppState, user: &CurrentUser, workspace: Uuid, o: &Value) -> ApiResult<(Uuid, String, String, usize, (u32, u32), String, bool)> {
     let (bytes, name) = if let Some(url) = o["url"].as_str() {
         let (_, bytes) = crate::links::fetch_bytes(url, 20 * 1024 * 1024, st.config.link_allow_private).await?;
         let name = o["file_name"].as_str().map(String::from).unwrap_or_else(|| url.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("image").split('?').next().unwrap_or("image").to_string());
@@ -582,7 +597,7 @@ pub async fn store_image(st: &AppState, user: &CurrentUser, workspace: Uuid, o: 
     let name = if name.contains('.') { name } else { format!("{name}.{ext}") };
     let asset = crate::assets::store(st, user, workspace, mime, &name, &bytes).await?;
     let url = format!("{}/assets/{asset}", st.config.public_url);
-    Ok((asset, mime.to_string(), name, bytes.len(), natural, url))
+    Ok((asset, mime.to_string(), name, bytes.len(), natural, url, agent::has_alpha(&bytes, mime)))
 }
 
 // ---------------------------------------------------------------------------

@@ -342,6 +342,14 @@ connector routes and mind map layouts are computed there.
     for you). `link` (`url`; `enrich: true` fetches the page's title and
     icon like the app) and `image` (a public `url`, or `data_base64`, stored as an
     asset; optional `crop: {x, y, width, height}` as fractions).
+  - `freehand` (`points: [[x, y], ...]`, `stroke`: pen or marker, `color`,
+    `deco`) is a pen stroke; the client draws it from its path.
+  - `wireframe` (`element`: rect, ellipse, image, avatar, video, button,
+    link, tag, input, textarea, dropdown, checkbox, radio-button, h-tabs,
+    h-mobile-tabs, v-tabs, tooltip, toggle, slider, progress-bar, stars,
+    divider (`x2`, `y2`), annotation, lorem-ipsum, block-font, overlay, map)
+    places a component of the Components tool, with its default size and
+    text (`text`, `color`, `pos` for sliders). Tables are drawn in the app.
   - `ref` names an object so later ones in the call can point at it
     (`from`, `to`, `parent`, `stack`). The answer lists the ids and
     the refs.
@@ -362,8 +370,14 @@ connector routes and mind map layouts are computed there.
   (`item_id` or `workspace_id` → a `.boards` file as `file_base64`) and
   `import` (`workspace_id`, `file_base64`, `parent_id`?).
 
-Not covered: freehand drawings and the wireframe/icon libraries (`get_object`
-and `update_objects` with `patch` still reach them). Tools check the
+Data shapes are the app's own: `tests/server/mcp-shapes.mjs` makes each kind
+of object by hand in the browser and again through MCP, and the saved data
+must have the same keys and kinds of values (a section's or frame's name is
+its plain `:text`, an edited object carries `:only-block-tag` and `:marks`,
+a sticky its `:author-id`, and so on). What the client works out when it
+draws (`:gfx`, text rects, paths) is left to it. Not covered: wireframe
+tables and the icon library (`get_object` and `update_objects` with `patch`
+still reach whatever exists). Tools check the
 caller's role and the plan (read-only after a lapse, object limits) like the
 app does. `tests/server/mcp.mjs` is an agent script that builds a board with
 one of everything, reads it back, and opens it in the browser.
@@ -633,6 +647,7 @@ server with `DEV_AUTH=1`; `BOARDS_URL` defaults to http://localhost:8099):
 ```
 node tests/server/collab.mjs         # two users: live edits, presence, reconnects, MCP edits
 node tests/server/mcp.mjs            # an agent builds a board with every object type, then it opens in the browser
+node tests/server/mcp-shapes.mjs     # MCP writes the same data as the app, object type by object type
 node tests/server/workspace.mjs      # invites, members, teams, domains, workspaces, logout (BILLING=off)
 node tests/server/billing.mjs        # with billing on and Stripe sandbox prices
 node tests/server/zitadel-login.mjs  # the real login through Zitadel

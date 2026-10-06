@@ -240,7 +240,7 @@
                                     :access (some-> (items/get-item db (:private-section-id ws)) :access name)})))
              :tree (fn []
                      (clj->js (for [item (items/all-items @flow/app-db)
-                                    :when (#{:folder :file :section} (:item-type item))]
+                                    :when (#{:folder :file :section :multipage} (:item-type item))]
                                 {:id (str (:item-id item)) :type (name (:item-type item))
                                  :parent (str (:parent-id item))
                                  :title (or (get-in item [:data :title]) (get-in item [:data :name]))

@@ -1,5 +1,7 @@
 //! boards-server: the open-source backend for Boards. See docs/SERVER.md.
 
+#![recursion_limit = "512"]
+
 mod account_events;
 mod agent;
 mod agent_more;
