@@ -20,6 +20,7 @@
             [red.router :as router]
             [workspace.state.get]
             [workspace.state.members]
+            [items.state.pinlist]
             [items.state.select]
             [library.importer.state]
             [uni.flow :as flow]))
@@ -81,6 +82,7 @@
   (flow/dispatch :app.api/init)
   (flow/dispatch-sync ::boot/boot-server loaded)
   (flow/dispatch :account.state.events/init)
+  (flow/dispatch :items.state.pinlist/load-favorites)
   (content-size/watch-viewport-size!)
   (load-workspace-data!)
   (server/watch-client-state!)

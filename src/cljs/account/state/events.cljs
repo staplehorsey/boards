@@ -15,6 +15,7 @@
             [common.reactions.state]
             [app.server :as server]
             [items.realtime.state :as realtime]
+            [items.state.pinlist]
             [uni.flow :as flow]
             [workspace.settings.state :as settings]
             [workspace.state.members :as members]))
@@ -73,6 +74,9 @@
   (fetch-user!)
   (when (and (= "members" event) (= workspace-id (:active-workspace-id db)))
     (flow/dispatch ::members-changed workspace-id))
+  ;; The user's favorites changed in another browser.
+  (when (and (= "favorites" event) (= workspace-id (:active-workspace-id db)))
+    (flow/dispatch :items.state.pinlist/load-favorites))
   ;; The workspace's custom emojis changed.
   (when (and (= "emojis" event) (= workspace-id (:active-workspace-id db)))
     (flow/dispatch :common.reactions.state/fetch-custom-emojis true))

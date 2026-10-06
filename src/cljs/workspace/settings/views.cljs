@@ -484,7 +484,7 @@
            [row
             [:img {:src url :alt (str ":" name ":") :style {:width "28px" :height "28px" :object-fit :contain}}]
             [:div {:style {:flex 1 :min-width 0}} (str ":" name ":")]
-            (when (or admin? (and (= created-by me) (<sub :workspace.state.get/editor?)))
+            (when (or admin? (and (= (str created-by) (str me)) (<sub :workspace.state.get/editor?)))
               [button {:on-click #(flow/dispatch :common.reactions.state/delete-custom-emojis [emoji-id])
                        :aria-label (str "Delete :" name ":")} "Delete"])]))])))
 

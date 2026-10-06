@@ -21,6 +21,7 @@
             [items.dnd.navitem.state]
             [items.state.access]
             [items.state.ops]
+            [items.state.pinlist :as pinlist]
             [items.trash.state]
             [items.url]
             [navbar.state :as navbar]
@@ -197,6 +198,20 @@
      (when expanded?
        [section-children section-id props])]))
 
+(defn- favorites-section
+  "The user's favorites: a header and a row per item, shown once there are
+  some. Original: PUe (the favorites pinlist's header and the rows NUe)."
+  []
+  (when (flow/<sub :items.state.pinlist/available?)
+    (let [favorites (flow/<sub :items.state.pinlist/items)]
+      (when (seq favorites)
+        [:div {:class (css :display :flex :flex-direction :column :gap "2px") :data-wc "favorites-section"}
+         [items/section-header {:section-key :favorites :top-level? true :expandable? true
+                                :title pinlist/title :tooltip "Your favorite boards and folders"}]
+         (when (flow/<sub :workspace.state.section/section-expanded? :favorites)
+           (for [item favorites]
+             ^{:key (:item-id item)} [items/item-row {:item item :in-favorites? true}]))]))))
+
 (defn- trash-drop-indicator
   "The red box around Trash while items can be dropped on it. Original: dEe."
   [item-id]
@@ -223,8 +238,8 @@
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
     (when (app.api/server-mode?)
       [items.share.navbar/shared-with-me :except (:shared-item-id workspace)])]
-   ;; PUe (the favorites pinlist) and the star (xgi) need :logged-in? (Ev), which the local app never is;
-   ;; favorites live in the server's pinlist item.
+   ;; PUe (the favorites pinlist) needs :logged-in? (Ev): a server's users have it.
+   (when-not (:guest workspace) [favorites-section])
    (when-not (:guest workspace) [section {:workspace workspace}])
    ;; A guest's tree is what is shared with them: the shared board or folder.
    (when (:guest workspace)

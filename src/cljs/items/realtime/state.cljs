@@ -48,6 +48,13 @@
 (defonce ^:private flush-timer (atom nil))
 
 (defn connection-id [] (:connection @state))
+
+(defn saving?
+  "Whether changes are waiting to be written or not yet acknowledged.
+  Original: Yac (the sync indicator n3h shows it)."
+  []
+  (let [{:keys [pending inflight]} @state]
+    (boolean (or (seq pending) (seq inflight)))))
 (defn connected? [] (some-> ^js (:socket @state) .-readyState (= 1)))
 
 ;; ---------------------------------------------------------------------------

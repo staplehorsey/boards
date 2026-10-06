@@ -20,6 +20,7 @@
             [items.state.access]
             [items.state.ops]
             [items.state.ops.copy]
+            [items.state.pinlist :as pinlist]
             [items.state.select]
             [items.sync.state]
             [items.url]
@@ -48,6 +49,17 @@
 ;; Menu items
 
 (defn- plural [n one many] (str n " " (if (= 1 n) one many)))
+
+(defn- favorite-item
+  "Adds the item to the user's favorites, or takes it out (with a snackbar),
+  where favorites exist: for signed-in users of a server. Original: chi."
+  [item]
+  (when (<sub :items.state.pinlist/can-favorite? (:item-id item))
+    (let [in? (<sub :items.state.pinlist/item-in-favorites? (:item-id item))]
+      [menu-item {:icon (if in? :obj-star-outline-remove-20 :obj-star-outline-20)
+                  :title (str (if in? "Remove from " "Add to ") pinlist/title)
+                  :container-props {:data-wc :favorite-menu-item}
+                  :on-click #(flow/dispatch :items.state.pinlist/toggle-favorite (:item-id item))}])))
 
 (defn- copy-link
   "Original: qUf (with jUf, the item's labeled URL)."
@@ -184,7 +196,7 @@
 
 ;; Original: H3h :file. Items for features the local library doesn't have
 ;; render nothing there and are left out: template defaults (Y5h, Iue),
-;; publishing (ghi, fhi), locking (hhi), team homes (Rai), favorites (chi),
+;; publishing (ghi, fhi), locking (hhi), team homes (Rai),
 ;; trashed-files (ahi) and leaving shared items (dhi).
 (defmethod item-type-menu-content* :file [{:keys [item] :as props}]
   (let [doc-or-board? (#{:page :board} (file/file-type item))]
@@ -203,6 +215,7 @@
         [file-type-menu-content* props]
         [menu-separator]
         [menu-separator]
+        [favorite-item item]
         (when-not doc-or-board? [copy-link item])
         [menu-separator]
         [delete-item item]])]))
@@ -221,10 +234,11 @@
    [menu-separator]
    [delete-item item]])
 
-;; Original: H3h :multipage. Its template-defaults (Y5h), favorites (chi), trashed
+;; Original: H3h :multipage. Its template-defaults (Y5h), trashed
 ;; pages (ahi) and leaving shared items (dhi) don't apply locally.
 (defmethod item-type-menu-content* :multipage [{:keys [item] :as props}]
   [:<>
+   [favorite-item item]
    [move-to props]
    [copy-to props]
    [menu-separator]

@@ -33,10 +33,10 @@
    [:div {:class (css :display :flex :align-items :center :flex 1 :min-width 0 :width 0)}
     [titlebar/title {:item item :shrink? true}]
     [titlebar/more {:item item}]
-    ;; The favorites star (xgi) shows only with the workspace's favorites pinlist, an item the local
-    ;; library never creates (the reference shows none either). The sync indicator (n3h) is hidden in
-    ;; the local app; the host reports saves instead.
-    ]])
+    ;; The favorites star (xgi) and the sync indicator (n3h) show with a server; the local library
+    ;; has no account, and the host reports its saves instead.
+    [titlebar/favorite-star {:item item}]
+    [titlebar/sync-indicator]]])
 
 (defn- viewers
   "Other people viewing the file, and the connection status. Original: aei."
