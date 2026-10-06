@@ -20,6 +20,7 @@
             [board.editor.plugin :as board-plugin]
             [board.editor.plugins :as plugins-ns]
             [editor.plugin.hooks :as hooks]
+            [editor.slash.state :as slash]
             [editor.selection.plugin.contextbar.formatting.model :as formatting]
             [editor.spelling.hover-menu.state :as hover-menu]
             [editor.smart-delimiters.plugin :as smart-delimiters]
@@ -60,7 +61,8 @@
   editor shows its text."
   [object-type]
   (filterv some?
-           [(plugins-ns/make-object-type-plugin object-type)
+           [slash/plugin
+            (plugins-ns/make-object-type-plugin object-type)
             board-plugin/plugin
             spelling-model/plugin
             hover-menu/plugin

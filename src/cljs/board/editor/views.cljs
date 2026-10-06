@@ -26,6 +26,7 @@
             [editor.core.views.input :as input]
             [editor.link.search :as search]
             [editor.plugin.behavior :as behavior]
+            [editor.slash.views :as slash-views]
             [editor.spelling.hover-menu.views :as spell-menu]
             [editor.core.state.indent]
             [common.clipboard.state]
@@ -59,7 +60,7 @@
 (def ^:private display-cursor-class (str (gensym "display-cursor")))
 (def ^:private metrics-classes
   "Original: the block type classes measured by the metrics list (main.js:228500)."
-  (into {} (for [k [:ul :ol :checklist :h1 :h2 :h3 :code-block]] [k (str (gensym (name k)))])))
+  (into {} (for [k [:ul :ol :checklist :h1 :h2 :h3 :code-block :quote-block :callout :togglelist]] [k (str (gensym (name k)))])))
 
 (defn- object-type [object] (get-in object [:data :object-type]))
 
@@ -686,6 +687,11 @@
                                                   {:font-size (px (* f font-size)) :font-weight 700 :line-height (px (* f lhb))
                                                    :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
+      :togglelist ^{:key (str id)}
+      [:p (update attrs :style merge page-block-style {:position :relative :padding-left "42px"})
+       [:span {:content-editable false :aria-hidden true
+               :style {:position :absolute :left "28px" :top "9px" :font-size "10px" :user-select :none}} "\u25BE"]
+       handle (block-content object eid i n block mistakes)]
       :code-block ^{:key (str id)}
       [:div (assoc attrs :style (if page?
                                   {:position :relative :font-family "ui-monospace, monospace" :white-space "pre-wrap"
@@ -700,9 +706,13 @@
                                    [:span {:class "us-697757cf us-4bff2973"}
                                     [checkbox font-size]
                                     (block-content object eid i n block mistakes)]]
-      ^{:key (str id)} [:p (if page?
+      ^{:key (str id)} [:p (cond
+                             (and page? (or (pos? (:callout-level block 0)) (pos? (:quote-level block 0))))
+                             (update attrs :style merge {:position :relative :margin 0
+                                                         :padding-left (if (pos? (:quote-level block 0)) "16px" 0)})
+                             page?
                              (update attrs :style merge page-block-style {:position :relative})
-                             attrs)
+                             :else attrs)
                         handle
                         (block-content object eid i n block mistakes)])))
 
@@ -721,13 +731,46 @@
               (recur (conj out (render it)) (rest items)))
             out))))
 
+(declare flat-blocks-view)
+
 (defn- blocks-view
-  "The blocks: paragraphs, and lists grouped as the editor nests them."
+  "The blocks: paragraphs, and lists grouped as the editor nests them; in a
+  doc, callouts and quotes (blocks with a :callout-level or :quote-level) in
+  a box and a bar of their own."
   [object eid font-size underlined]
   (let [bs (vec (sort-by (comp str :idx val) (get-in object [:data :content])))
-        n (count bs)
-        index (into {} (map-indexed (fn [i [id _]] [id i]) bs))
-        render (fn [[id _ :as it]] (block-view object eid font-size underlined (index id) n it))]
+        page? (= :page (object-type object))]
+    (if-not page?
+      (flat-blocks-view object eid font-size underlined bs (count bs) (into {} (map-indexed (fn [i [id _]] [id i]) bs)))
+      (let [n (count bs)
+            index (into {} (map-indexed (fn [i [id _]] [id i]) bs))]
+        (mapcat
+         (fn [callout-run]
+           (let [callout? (pos? (:callout-level (second (first callout-run)) 0))
+                 inner (mapcat
+                        (fn [quote-run]
+                          (let [quote? (pos? (:quote-level (second (first quote-run)) 0))
+                                blocks (flat-blocks-view object eid font-size underlined quote-run n index)]
+                            (if quote?
+                              [^{:key (str "q" (ffirst quote-run))}
+                               [:blockquote {:class (str block-class " " (:quote-block metrics-classes))
+                                             :style {:position :relative :margin "7px auto" :max-width "var(--ideal-text-width)"
+                                                     :box-shadow "inset 3px 0 0 rgb(35,134,222)"}}
+                                blocks]]
+                              blocks)))
+                        (partition-by (fn [[_ b]] (pos? (:quote-level b 0))) callout-run))]
+             (if callout?
+               [^{:key (str "c" (ffirst callout-run))}
+                [:div {:class (str block-class " " (:callout metrics-classes))
+                       :style {:margin "13px auto" :max-width "var(--ideal-text-width)" :padding "7px 12px 7px 40px"
+                               :background "oklch(0.9 0.0377 249)" :border-radius "3px"}}
+                 inner]]
+               inner)))
+         (partition-by (fn [[_ b]] (pos? (:callout-level b 0))) bs))))))
+
+(defn- flat-blocks-view
+  [object eid font-size underlined bs n index]
+  (let [render (fn [[id _ :as it]] (block-view object eid font-size underlined (index id) n it))]
     (mapcat (fn [run]
               (let [tag (:tag (second (first run)))]
                 (cond
@@ -1205,6 +1248,7 @@
            [metrics content-cls nil]
            [synthetic-cursor cursor]]
           (when-not comment? [outline-dots object])
+          (when-not comment? [slash-views/menu vk])
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
