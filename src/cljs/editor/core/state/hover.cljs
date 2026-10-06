@@ -5,3 +5,8 @@
 
 (flow/reg-sub ::hover-block-id ::hover-block-id)
 (flow/reg-event ::set-hover-block-id (fn [db block-id] (assoc db ::hover-block-id block-id)))
+
+(flow/reg-event ::set-hover-closest-block-id
+                ;; The block nearest the pointer, for the block handle. Original: the
+                ;; hover plugin's closest-block event.
+                (fn [db block-id] (assoc db ::hover-closest-block-id block-id)))
