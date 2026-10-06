@@ -2,7 +2,8 @@
   "Applying the surface gesture machine's board effects: panning, drag
   selection and background clicks. Original: Sqe
   (:board.canvas.pointer.state/apply-effects, main.js:240073)."
-  (:require [board.multiplayer.state :as mp]
+  (:require [board.comment.state :as comments]
+            [board.multiplayer.state :as mp]
             [board.selection.state :as selection]
             [board.viewport.pan.state :as pan]
             [board.viewport.state :as viewport]
@@ -27,8 +28,8 @@
 
 (defn apply-effect
   ;; The multiplayer selection rect (mNf/nNf) is sent as presence.
-  ;; TODO(port): blocked: the comment deselection (Ywd) that pan-start,
-  ;; select-start and click-background do first (comments are not ported).
+  ;; The comment deselection (Ywd), closing the open comment thread, comes first
+  ;; in pan-start, select-start and click-background.
   [db vk [effect arg]]
   (case effect
     :arm (pan/set-quick-pan-mode db {:on? true})
@@ -36,6 +37,7 @@
 
     :pan-start
     (let [{:keys [button pos transient?]} arg
+          db (comments/close db)
           db (if transient? (pan/set-quick-pan-mode db {:on? true}) db)]
       (assoc-in db [::pan/root :start-pan] {:mouse pos :button button :viewport-id (:viewport-id vk)
                                             :offset (flow/sub db ::viewport/stage-offset vk)}))
@@ -55,7 +57,8 @@
 
     :select-start
     (let [{:keys [origin baseline]} arg]
-      (-> (selection/start-selection-rect db vk (board-pos db vk origin) baseline)
+      (-> (comments/close db)
+          (selection/start-selection-rect vk (board-pos db vk origin) baseline)
           (mp/selection-rect-start (board-pos db vk origin))))
 
     :select-update
@@ -76,7 +79,7 @@
         mp/selection-rect-end)
 
     :click-background
-    (if (:shift? arg) db (selection/unselect-objects db vk))
+    (if (:shift? arg) db (selection/unselect-objects (comments/close db) vk))
 
     :dispose
     (let [{:keys [phase gesture armed?]} arg
