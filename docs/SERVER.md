@@ -321,7 +321,7 @@ agents send `Authorization: Bearer <token>`.
 | `voting.get` | `board-id` | the running session of the board, else the last that ended; null with none |
 | `voting.vote` | `board-id`, `object-id`, `delta` (1 or -1) | the session; member role or more; 409 `voting-not-running`, `no-votes-left`, `no-vote-there` |
 | `voting.end` | `board-id` | the ended session; the person who started it, or an admin (403 otherwise) |
-| `link.enrich` | `url` | `{url, title, description}` of a public web page (the final URL after up to 3 redirects; null fields when it has none). 400 for anything not a public http(s) address: loopback, private, link-local and similar hosts are refused, checked again at each redirect, and the connection is pinned to the checked address |
+| `link.enrich` | `url`, `assets?` (also the icon and the og:image as data URIs, up to 64 KB and 400 KB) | `{url, title, description, icon, image}` of a public web page (the final URL after up to 3 redirects; null fields when it has none). 400 for anything not a public http(s) address: loopback, private, link-local and similar hosts are refused, checked again at each redirect, and the connection is pinned to the checked address |
 | `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
 | `account.get-avatar` | `user-id`? | `{user-id, name, first-name, last-name, email}` of someone who shares a workspace with you (404 otherwise) |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
@@ -555,7 +555,8 @@ Settings come from environment variables; `.env.example` lists them all:
 `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
 `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (AI ideas),
-`ITEM_LOG_RETENTION_DAYS` (history kept; default 90).
+`ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
+`LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich may fetch private addresses).
 
 ## The container
 

@@ -54,48 +54,51 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 
-/// The page title, from `og:title` or `<title>`, and a description.
-pub fn parse_page(html: &str) -> (Option<String>, Option<String>) {
-    fn meta(html: &str, key: &str) -> Option<String> {
-        let lower = html.to_lowercase();
-        let mut from = 0;
-        while let Some(i) = lower[from..].find("<meta") {
-            let start = from + i;
-            let end = lower[start..].find('>').map(|e| start + e)?;
-            let tag = &html[start..end];
-            let ltag = &lower[start..end];
-            if ltag.contains(&format!("\"{key}\"")) || ltag.contains(&format!("'{key}'")) {
-                if let Some(c) = ltag.find("content=") {
-                    let rest = &tag[c + 8..];
-                    let q = rest.chars().next()?;
-                    if q == '"' || q == '\'' {
-                        if let Some(e) = rest[1..].find(q) {
-                            return Some(decode(&rest[1..1 + e]));
-                        }
+fn decode(s: &str) -> String {
+    s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
+        .split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The `content` of the `<meta>` named (or with the property) `key`.
+pub fn parse_meta(html: &str, key: &str) -> Option<String> {
+    let lower = html.to_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find("<meta") {
+        let start = from + i;
+        let end = lower[start..].find('>').map(|e| start + e)?;
+        let tag = &html[start..end];
+        let ltag = &lower[start..end];
+        if ltag.contains(&format!("\"{key}\"")) || ltag.contains(&format!("'{key}'")) {
+            if let Some(c) = ltag.find("content=") {
+                let rest = &tag[c + 8..];
+                let q = rest.chars().next()?;
+                if q == '"' || q == '\'' {
+                    if let Some(e) = rest[1..].find(q) {
+                        return Some(decode(&rest[1..1 + e]));
                     }
                 }
             }
-            from = end;
         }
-        None
+        from = end;
     }
-    fn decode(s: &str) -> String {
-        s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
-            .split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-    let title = meta(html, "og:title").or_else(|| {
+    None
+}
+
+/// The page title, from `og:title` or `<title>`, and a description.
+pub fn parse_page(html: &str) -> (Option<String>, Option<String>) {
+    let title = parse_meta(html, "og:title").or_else(|| {
         let lower = html.to_lowercase();
         let a = lower.find("<title")?;
         let open_end = lower[a..].find('>')? + a + 1;
         let close = lower[open_end..].find("</title")? + open_end;
         Some(decode(&html[open_end..close]))
     });
-    let description = meta(html, "og:description").or_else(|| meta(html, "description"));
+    let description = parse_meta(html, "og:description").or_else(|| parse_meta(html, "description"));
     let cut = |s: String, n: usize| s.chars().take(n).collect::<String>();
     (title.filter(|t| !t.is_empty()).map(|t| cut(t, 200)), description.filter(|d| !d.is_empty()).map(|d| cut(d, 400)))
 }
 
-async fn checked_addr(url: &reqwest::Url) -> ApiResult<SocketAddr> {
+async fn checked_addr(url: &reqwest::Url, allow_private: bool) -> ApiResult<SocketAddr> {
     let bad = || ApiError::BadRequest("that isn't a public web address".into());
     if !matches!(url.scheme(), "http" | "https") {
         return Err(bad());
@@ -103,16 +106,27 @@ async fn checked_addr(url: &reqwest::Url) -> ApiResult<SocketAddr> {
     let host = url.host_str().ok_or_else(bad)?;
     let port = url.port_or_known_default().ok_or_else(bad)?;
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await.map_err(|_| bad())?.collect();
-    if addrs.is_empty() || addrs.iter().any(|a| !public(a.ip())) {
+    if addrs.is_empty() || (!allow_private && addrs.iter().any(|a| !public(a.ip()))) {
         return Err(bad());
     }
     Ok(addrs[0])
 }
 
-pub async fn enrich(url: &str) -> ApiResult<Value> {
-    let mut url = reqwest::Url::parse(url.trim()).map_err(|_| ApiError::BadRequest("url: not a web address".into()))?;
+/// What a fetch answered: the final address, its content type and the first
+/// bytes of the body.
+struct Fetched {
+    url: reqwest::Url,
+    content_type: String,
+    ok: bool,
+    body: Vec<u8>,
+}
+
+/// GETs a public web address (following up to 3 redirects, each checked) and
+/// reads at most `max` bytes of the body.
+async fn fetch(url: &reqwest::Url, max: usize, allow_private: bool) -> ApiResult<Fetched> {
+    let mut url = url.clone();
     for _ in 0..=MAX_REDIRECTS {
-        let addr = checked_addr(&url).await?;
+        let addr = checked_addr(&url, allow_private).await?;
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             // A proxy would resolve the host itself, past the address checked here.
@@ -122,41 +136,104 @@ pub async fn enrich(url: &str) -> ApiResult<Value> {
             .resolve(url.host_str().unwrap_or_default(), addr)
             .build()
             .map_err(|e| ApiError::Internal(e.into()))?;
-        let res = client
+        let mut res = client
             .get(url.clone())
             .send()
             .await
             .map_err(|_| ApiError::Coded(StatusCode::BAD_GATEWAY, "link-unreachable", "That page didn't answer.".into()))?;
         if res.status().is_redirection() {
-            let next = res.headers().get("location").and_then(|l| l.to_str().ok()).and_then(|l| url.join(l).ok());
-            match next {
+            match res.headers().get("location").and_then(|l| l.to_str().ok()).and_then(|l| url.join(l).ok()) {
                 Some(n) => {
                     url = n;
                     continue;
                 }
-                None => break,
+                None => return Ok(Fetched { url, content_type: String::new(), ok: false, body: vec![] }),
             }
         }
-        let is_html = res
-            .headers()
-            .get("content-type")
-            .and_then(|c| c.to_str().ok())
-            .is_some_and(|c| c.contains("html"));
-        if !res.status().is_success() || !is_html {
-            return Ok(json!({ "url": url.as_str(), "title": null, "description": null }));
-        }
+        let content_type = res.headers().get("content-type").and_then(|c| c.to_str().ok()).unwrap_or_default().to_lowercase();
+        let ok = res.status().is_success();
         let mut body = Vec::new();
-        let mut res = res;
-        while let Ok(Some(chunk)) = res.chunk().await {
-            body.extend_from_slice(&chunk);
-            if body.len() >= MAX_BYTES {
-                break;
+        if ok {
+            while let Ok(Some(chunk)) = res.chunk().await {
+                body.extend_from_slice(&chunk);
+                if body.len() >= max {
+                    body.truncate(max);
+                    break;
+                }
             }
         }
-        let (title, description) = parse_page(&String::from_utf8_lossy(&body));
-        return Ok(json!({ "url": url.as_str(), "title": title, "description": description }));
+        return Ok(Fetched { url, content_type, ok, body });
     }
     Err(ApiError::Coded(StatusCode::BAD_GATEWAY, "link-unreachable", "That page redirects too much.".into()))
+}
+
+/// The `href` of the first `<link>` whose `rel` has one of `rels`.
+pub fn link_href(html: &str, rels: &[&str]) -> Option<String> {
+    let lower = html.to_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find("<link") {
+        let start = from + i;
+        let end = lower[start..].find('>').map(|e| start + e)?;
+        let tag = &html[start..end];
+        let ltag = &lower[start..end];
+        let attr = |name: &str| -> Option<String> {
+            let k = ltag.find(&format!("{name}="))?;
+            let rest = &tag[k + name.len() + 1..];
+            let q = rest.chars().next()?;
+            if q == '"' || q == '\'' {
+                rest[1..].find(q).map(|e| rest[1..1 + e].to_string())
+            } else {
+                Some(rest.split(|c: char| c.is_whitespace() || c == '>').next()?.to_string())
+            }
+        };
+        if let Some(rel) = attr("rel") {
+            let rel = rel.to_lowercase();
+            if rel.split_whitespace().any(|r| rels.contains(&r)) || rels.iter().any(|r| *r == rel) {
+                if let Some(h) = attr("href") {
+                    return Some(h.replace("&amp;", "&"));
+                }
+            }
+        }
+        from = end;
+    }
+    None
+}
+
+/// An image the page points to, as a data URI (so the page never loads a
+/// third party's address): up to `max` bytes, png, jpeg, gif, webp or ico.
+async fn image_data_uri(base: &reqwest::Url, href: &str, max: usize, allow_private: bool) -> Option<String> {
+    use base64::Engine;
+    let url = base.join(href).ok()?;
+    let got = fetch(&url, max + 1, allow_private).await.ok()?;
+    let kind = got.content_type.split(';').next()?.trim().to_string();
+    let allowed = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/x-icon", "image/vnd.microsoft.icon"];
+    if !got.ok || got.body.is_empty() || got.body.len() > max || !allowed.contains(&kind.as_str()) {
+        return None;
+    }
+    Some(format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(&got.body)))
+}
+
+/// The title and description of a public page; with `assets` also its icon
+/// and its picture (og:image) as data URIs.
+/// `allow_private` (`LINK_ENRICH_ALLOW_PRIVATE=1`, for tests against a local
+/// stub; never in production) lifts the public-address rule.
+pub async fn enrich(url: &str, assets: bool, allow_private: bool) -> ApiResult<Value> {
+    let url = reqwest::Url::parse(url.trim()).map_err(|_| ApiError::BadRequest("url: not a web address".into()))?;
+    let page = fetch(&url, MAX_BYTES, allow_private).await?;
+    if !page.ok || !page.content_type.contains("html") {
+        return Ok(json!({ "url": page.url.as_str(), "title": null, "description": null, "icon": null, "image": null }));
+    }
+    let html = String::from_utf8_lossy(&page.body).into_owned();
+    let (title, description) = parse_page(&html);
+    let (mut icon, mut image) = (None, None);
+    if assets {
+        let icon_href = link_href(&html, &["icon", "shortcut", "apple-touch-icon"]).unwrap_or_else(|| "/favicon.ico".into());
+        icon = image_data_uri(&page.url, &icon_href, 64 * 1024, allow_private).await;
+        if let Some(og) = parse_meta(&html, "og:image") {
+            image = image_data_uri(&page.url, &og, 400 * 1024, allow_private).await;
+        }
+    }
+    Ok(json!({ "url": page.url.as_str(), "title": title, "description": description, "icon": icon, "image": image }))
 }
 
 #[cfg(test)]
@@ -182,10 +259,18 @@ mod tests {
         assert_eq!(parse_page("<p>nothing</p>"), (None, None));
     }
 
+    #[test]
+    fn icons_are_found_in_the_head() {
+        let html = "<head><link rel=\"stylesheet\" href=\"a.css\"><link rel='shortcut icon' href='/fav.png?x=1&amp;y=2'></head>";
+        assert_eq!(link_href(html, &["icon", "shortcut"]).as_deref(), Some("/fav.png?x=1&y=2"));
+        assert_eq!(link_href("<link rel=\"stylesheet\" href=\"a.css\">", &["icon"]), None);
+        assert_eq!(parse_meta("<meta property=\"og:image\" content=\"https://x/y.png\">", "og:image").as_deref(), Some("https://x/y.png"));
+    }
+
     #[tokio::test]
     async fn private_hosts_are_refused() {
-        assert!(enrich("http://127.0.0.1:1/").await.is_err());
-        assert!(enrich("http://localhost/").await.is_err());
-        assert!(enrich("file:///etc/passwd").await.is_err());
+        assert!(enrich("http://127.0.0.1:1/", true, false).await.is_err());
+        assert!(enrich("http://localhost/", false, false).await.is_err());
+        assert!(enrich("file:///etc/passwd", false, true).await.is_err());
     }
 }

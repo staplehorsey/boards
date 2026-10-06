@@ -223,7 +223,11 @@
                                       :text (apply str (texts (get-in o [:data :content])))
                                       :deleted (boolean (:deleted o))
                                       :rendered (some? (get-in o [:data :gfx]))
+                                      :link (when (= :link (get-in o [:data :object-type]))
+                                              #js {:title (get-in o [:data :enrich-title]) :icon (get-in o [:data :icon-url])
+                                                   :url (get-in o [:data :url])})
                                       :attachment (some-> (get-in o [:data :attachment]) (update :state name) (update :attachment-id str) clj->js)
+                                      :crop (some-> (get-in o [:data :crop]) clj->js)
                                       :rect (clj->js (get-in o [:data :rect]))}))))
              :settings (fn [] (clj->js (get-in @flow/app-db [:user :data :settings])))
              :account (fn []

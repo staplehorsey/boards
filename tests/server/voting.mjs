@@ -95,6 +95,13 @@ await run('voting', async browser => {
     await alice.page.locator('[data-wc="vote"]').click();
     await waitFor(async () => /4 votes left/.test(await alice.page.locator('[data-wc="votes-left"]').innerText()), {message: '4 left'});
     await alice.page.locator('[data-wc="vote-bubbles"]').waitFor({state: 'attached'});
+    // Hovering the note shows its bubble; clicking it votes again, the small one beside it takes one back.
+    await alice.page.mouse.move(760, 580);
+    await alice.page.locator('[data-wc="vote-bubble-minus"]').waitFor();
+    await alice.page.locator('[data-wc="vote-bubble"]').click();
+    await waitFor(async () => /3 votes left/.test(await alice.page.locator('[data-wc="votes-left"]').innerText()), {message: '3 left'});
+    await alice.page.locator('[data-wc="vote-bubble-minus"]').click();
+    await waitFor(async () => /4 votes left/.test(await alice.page.locator('[data-wc="votes-left"]').innerText()), {message: 'back to 4'});
   });
 
   await step('ending it in the page shows the results', async () => {

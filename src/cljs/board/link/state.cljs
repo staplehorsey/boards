@@ -1,8 +1,14 @@
 (ns board.link.state
   "The link tool and adding links. Original: board.link.state (the :link
   pri-tool, main.js:460875-460900, and tmf, main.js:270810)."
-  (:require [app.root.state :as root]
+  (:require [app.api :as api]
+            [app.root.state :as root]
             [board.link.canvas]
+            [board.object.render :as render]
+            [board.object.state.upd :as upd]
+            [board.placeholder.state :as placeholder]
+            [board.undo.track.state :as track]
+            [clojure.string :as str]
             [board.tool.state :as tool]
             [search.state.link]
             [uni.flow :as flow]))
@@ -31,9 +37,46 @@
 
 (flow/reg-event ::close-add-link close-add-link)
 
-;; The page's title and icon come from the server (links.enrich); without it the
-;; link keeps its address and the fallback icon. Original: enrich-fail.
+;; The page's title and icon come from the server (link.enrich, the original's
+;; links.enrich IZe); without a server, or when it fails, the link keeps its
+;; address and the fallback icon. Original: enrich-fail.
 (flow/reg-event ::enrich-fail (fn [db & _] db))
+
+(defn enrich
+  "Asks the server for the title, icon and picture of the page link object
+  `object-id` of board `file-id` goes to, and saves them in it (unnoticed by
+  undo: it is the page's answer, not an edit)."
+  [db file-id object-id]
+  (let [object (get-in db [:items file-id :woc :items object-id])
+        url (get-in object [:data :url])]
+    (if (and (api/server-mode?) url (str/starts-with? url "http"))
+      (do (-> (api/call! "link.enrich" {:url url :assets? true})
+              (.then (fn [{:keys [title icon image]}]
+                       (if (or title icon image)
+                         (flow/dispatch ::enriched file-id object-id {:title title :icon icon :image image})
+                         (flow/dispatch ::enrich-fail))))
+              (.catch (fn [_] (flow/dispatch ::enrich-fail))))
+          db)
+      (flow/dispatch-next db ::enrich-fail))))
+
+(flow/reg-event ::enrich enrich)
+
+(defn enriched
+  "Saves the page's `title`, `icon` and `image` (data URIs) in the link."
+  [db file-id object-id {:keys [title icon image]}]
+  (if-let [object (get-in db [:items file-id :woc :items object-id])]
+    (if (get-in object [:data :deleted])
+      db
+      (binding [track/*tracking?* false]
+        (let [object (-> object
+                         (assoc-in [:data :enrich-title] title)
+                         (assoc-in [:data :icon-url] icon)
+                         (assoc-in [:data :enrich-image] image))
+              object (render/render-object object (placeholder/render-context db file-id))]
+          (upd/update-object db object))))
+    db))
+
+(flow/reg-event ::enriched enriched)
 
 (defmethod root/on-close-modal add-link-modal [db _]
   ;; Closing the popup any other way puts the tool down too.

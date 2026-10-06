@@ -5,12 +5,11 @@
   voting.end; docs/SERVER.md, Voting): the original's Start voting button
   makes no request without a server, so locally the button does nothing
   and the panel stays. With a server it starts a session on the board;
-  everyone with edit access votes on objects (the bubbles of l1g, the bar's
-  Vote and Take back buttons for the selected object), sees only their own
+  everyone with edit access votes on objects (the bubbles of l1g, and the
+  bar's Vote and Take back buttons for the selected object), sees only their own
   votes until the session ends, and then the results.
-  TODO(port): the original's vote bubbles are drawn on hover of each object
-  (l1g); here every object with votes has its bubble, and voting is by the
-  bar's buttons on the selected object."
+  Hovering an object shows its bubble while a session runs, and clicking it
+  votes (board.voting.session)."
   (:require [app.api :as api]
             [app.snackbar.state]
             [board.viewport.state]

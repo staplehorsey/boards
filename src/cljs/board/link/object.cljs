@@ -4,9 +4,13 @@
   and its renderer (pZe/oZe/gZe/jZe/dZe, main.js:240590-240790).
   The page's title comes from the server's link.enrich (IZe; docs/SERVER.md),
   which the editor's link menu uses; a link object here still shows its
-  address and the fallback icon (no icon or image is fetched), and embeds
-  (video providers) and cards with an image (nZe) are not ported.
-  TODO(port): link objects showing the enriched title, icon and image."
+  address and the fallback icon, and embeds (video providers) are not
+  ported. With a server, a new link asks link.enrich (board.link.state/enrich)
+  for the page's title and icon, kept in the object (:enrich-title,
+  :icon-url, data URIs) and shown instead of the address and fallback icon.
+  The page's picture (:enrich-image, og:image) is kept too, but the card
+  that shows it (nZe) is not ported.
+  TODO(port): the card with the page's picture (nZe)."
   (:require [board.object.render :as render]
             [board.text.layout :as layout]
             [clojure.string :as str]
@@ -69,10 +73,12 @@
   "What a link without a title shows: its address without the scheme.
   Original: dZe."
   [object]
-  (if (web-link? object)
+  (cond
+    (not-empty (get-in object [:data :enrich-title])) (get-in object [:data :enrich-title])
+    (web-link? object)
     (reduce (fn [s prefix] (if (str/starts-with? s prefix) (subs s (count prefix)) s))
             (url object) ["https://" "http://" "mailto:"])
-    "untitled"))
+    :else "untitled"))
 
 (defn- origin-url [path] (str (.-origin js/location) "/" path))
 
@@ -86,7 +92,7 @@
         baseline (+ line-top base)
         text (display-text object)]
     [:g
-     [:image {:class "i" :x x :y y :width icon-size :height icon-size :xlink-href (origin-url fallback-icon)}]
+     [:image {:class "i" :x x :y y :width icon-size :height icon-size :xlink-href (or (not-empty (get-in object [:data :icon-url])) (origin-url fallback-icon))}]
      [:a {:class "_link" :xlink-href (url object) :target "_blank" :rel "noopener noreferrer" :cursor :pointer
           :text-decoration nil}
       [:g.content
