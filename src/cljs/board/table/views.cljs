@@ -13,7 +13,10 @@
             [board.selection.views :as selection-views]
             [board.table.ops]
             [common.table.dims.state :as dims-state]
+            [common.table.pointer.state :as pointer]
             [common.table.reorder.state :as reorder]
+            [common.table.resize.state]
+            [editor.core.state.focus]
             [board.table.select :as select]
             [board.table.state]
             [board.viewport.state :as viewport]
@@ -37,19 +40,14 @@
 
 (defn- strip
   "A white bar round the outer box `{:x :y :width :height}`, with the
-  children drawn in it (after an optional map of the pointer handlers
-  :on-move and :on-leave)."
+  children drawn in it."
   [vk {:keys [x y width height]} & children]
-  (into [:g (merge {:on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk false :quiet)
-                    :on-mouse-leave #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)}
-                   (when (map? (first children))
-                     (let [{:keys [on-move on-leave]} (first children)]
-                       {:on-mouse-move on-move
-                        :on-mouse-leave (fn [e] (flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet) (on-leave e))})))
+  (into [:g {:on-mouse-enter #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk false :quiet)
+             :on-mouse-leave #(flow/dispatch-sync ::viewport/set-pointer-over-canvas vk true :quiet)}
          [:rect {:x (+ x 0.5) :y (+ y 0.5) :width (dec width) :height (dec height) :rx 4 :ry 4
                  :fill "var(--us-bg-raised-fb5336af)" :stroke "rgb(224,231,236)" :stroke-width 1
                  :style {:filter "drop-shadow(0 1.5px 2.5px rgba(0,0,0,0.05))"}}]]
-        (if (map? (first children)) (rest children) children)))
+        children))
 
 (declare suppress-click?)
 
@@ -118,10 +116,17 @@
                               (.stopPropagation e) (.preventDefault e)
                               (let [start (:x (board-pos vk e))
                                     width (get-in table [:data :cols col-id :width])]
-                                (flow/dispatch-sync ::dims-state/start-resizing id col-id)
+                                ;; A press on the line takes the pointer from the editor.
+                                (flow/dispatch :editor.core.state.focus/clear-focus)
+                                (flow/dispatch ::dims-state/start-resizing id col-id)
+                                (flow/dispatch :board.table.state/on-resize-start id)
                                 (window-drag! (fn [^js ev]
-                                                (flow/dispatch-sync ::dims-state/update-resizing (+ width (- (:x (board-pos vk ev)) start)) (.-shiftKey ev)))
-                                              (fn [_] (flow/dispatch-sync ::dims-state/stop-resizing))))))}
+                                                (flow/dispatch ::dims-state/update-resizing (+ width (- (:x (board-pos vk ev)) start)) (.-shiftKey ev))
+                                                (flow/dispatch :common.table.resize.state/resize))
+                                              (fn [_]
+                                                (flow/dispatch :common.table.resize.state/track-resize-changes)
+                                                (flow/dispatch :board.table.state/on-resize-finish id)
+                                                (flow/dispatch ::dims-state/stop-resizing))))))}
        [:rect {:x (- x 4) :y (- ty 1) :width 8 :height (+ th 2) :fill "rgba(0,0,0,0)"}]
        (when on?
          [:rect {:x (- x 1) :y (- ty 1) :width 2 :height (+ th 2) :fill purple :pointer-events :none}])])))
@@ -150,15 +155,18 @@
 (defonce ^:private suppress-click? (atom false))
 
 (defn- grip-drag!
-  "A press on a grip: released where it was it selects (the grip's click), moved
-  on it takes the selected columns or rows (this one's first, if it was not
-  selected) and drops them where the pointer lets go."
+  "A press on a grip: released where it was it selects (the grip's click); on a
+  grip of the selection, moved, it takes the selected columns or rows and
+  drops them where the pointer lets go (a grip not in the selection is not
+  draggable: selection-draggable?). A press ends the editing of a cell."
   [vk table kind i sel ^js e]
   (when (zero? (.-button e))
     (.stopPropagation e)
+    (flow/dispatch :editor.core.state.focus/clear-focus)
     (let [id (:item-id table)
           start (board-pos vk e)
           dragging? (atom false)
+          last-target (atom 0)
           {:keys [x y]} (get-in table [:data :rect])
           [row-ids col-ids] (select/dims table)
           all (if (= :cols kind) col-ids row-ids)
@@ -171,24 +179,39 @@
        (fn [^js ev]
          (let [p (board-pos vk ev)
                d (js/Math.hypot (- (:x p) (:x start)) (- (:y p) (:y start)))]
-           (when (and (not @dragging?) (< 3 d))
+           (when (and taken? (not @dragging?) (< 3 d))
              (reset! dragging? true)
-             (when-not taken?
-               (flow/dispatch-sync ::select/select id (if (= :cols kind) [0 i] [i 0]) (if (= :cols kind) [(dec (count row-ids)) i] [i (dec (count col-ids))]) kind))
              (flow/dispatch-sync ::reorder/set-dragged-ids id kind moved))
-           (when @dragging?
+           ;; The drop target follows the pointer at most every 16 ms (the original's throttle).
+           (when (and @dragging? (<= 16 (- (js/Date.now) @last-target)))
+             (reset! last-target (js/Date.now))
              (flow/dispatch-sync ::reorder/set-drop-target-from-window-coords p))))
-       (fn [_]
+       (fn [^js ev]
          (if @dragging?
-           (do (flow/dispatch-sync ::reorder/drag-end)
+           (do (flow/dispatch-sync ::reorder/set-drop-target-from-window-coords (board-pos vk ev))
+               (flow/dispatch-sync ::reorder/drag-end)
                ;; The click that follows a drag is not a press of the grip.
                (js/setTimeout #(reset! suppress-click? false) 0)
                (reset! suppress-click? true))
            nil))))))
 
+(defn- pointer-tracker
+  "Reports the window's pointer moves while a table is selected and nothing is
+  being resized or dragged (common.table.pointer.state/set-pointer-page-pos).
+  Original: YTi, mounted by ZTi while the table is selected (xhf)."
+  []
+  (r/with-let [h (fn [^js e] (flow/dispatch ::pointer/set-pointer-page-pos {:x (.-pageX e) :y (.-pageY e)}))
+               _ (.addEventListener js/window "mousemove" h)]
+    nil
+    (finally (.removeEventListener js/window "mousemove" h))))
+
 (defn- grips [vk table sel]
-  (r/with-let [hover-col (r/atom nil) hover-row (r/atom nil)]
-   (let [{:keys [x y width height]} (get-in table [:data :rect])
+  (let [{:keys [x y width height]} (get-in table [:data :rect])
+        ;; Where the pointer is on the board, for the plus on the line between two grips.
+        pointer (when-let [pp (<sub ::pointer/pointer-page-pos)]
+                  (flow/sub @flow/app-db ::viewport/window->board-pos vk pp))
+        in-box? (fn [{bx :x by :y bw :width bh :height}]
+                  (and pointer (<= bx (:x pointer) (+ bx bw)) (<= by (:y pointer) (+ by bh))))
         id (:item-id table)
         [row-ids col-ids] (select/dims table)
         {:keys [r0 r1 c0 c1]} (select/bounds sel)
@@ -209,6 +232,9 @@
         ;; The selected columns (or rows) are one button between the first and last.
         col-line (fn [i] (if (zero? i) x (+ x (get-in table [:data :cols (nth col-ids i) :x]) -1)))
         row-line (fn [i] (if (zero? i) y (+ y (get-in table [:data :rows (nth row-ids i) :y]) -1)))
+        ;; The plus shows on the line between two grips the pointer is near, over the bar.
+        hover-col (when (in-box? top) (first (filter #(< (js/Math.abs (- (:x pointer) (col-line %))) 8) (range nc))))
+        hover-row (when (in-box? left) (first (filter #(< (js/Math.abs (- (:y pointer) (row-line %))) 8) (range nr))))
         col-union (when cols-sel?
                     (let [a (col-box c0) b (col-box c1)]
                       {:x (:x a) :width (- (+ (:x b) (:width b)) (:x a))}))
@@ -217,10 +243,6 @@
                       {:y (:y a) :height (- (+ (:y b) (:height b)) (:y a))}))]
     [:g {:data-wc "table-grips"}
      [strip vk top
-      {:on-move (fn [^js e]
-                  (let [p (board-pos vk e)]
-                    (reset! hover-col (first (filter #(< (js/Math.abs (- (:x p) (col-line %))) 8) (range nc))))))
-       :on-leave (fn [_] (reset! hover-col nil))}
       (for [i (range nc)
             :when (not (and cols-sel? (<= c0 i c1)))]
         ^{:key i}
@@ -231,13 +253,9 @@
         [grip (assoc col-union :y (inc (:y top)) :height 18)
          true #(take-in :cols [0 c0] [(dec nr) c1] %) (if all? dash-icon (bars-icon true)) #(grip-drag! vk table :cols c0 sel %)])
       ;; The plus on the line between two grips the pointer is at.
-      (when-let [i @hover-col]
+      (when-let [i hover-col]
         [insert-plus {:x (col-line i) :y (:y top)} #(flow/dispatch :board.table.ops/insert-column id i)])]
      [strip vk left
-      {:on-move (fn [^js e]
-                  (let [p (board-pos vk e)]
-                    (reset! hover-row (first (filter #(< (js/Math.abs (- (:y p) (row-line %))) 8) (range nr))))))
-       :on-leave (fn [_] (reset! hover-row nil))}
       (for [i (range nr)
             :when (not (and rows-sel? (<= r0 i r1)))]
         ^{:key i}
@@ -251,7 +269,7 @@
                all? nil
                :else (bars-icon false))
          #(grip-drag! vk table :rows r0 sel %)])
-      (when-let [i @hover-row]
+      (when-let [i hover-row]
         [insert-plus {:x (:x left) :y (row-line i)} #(flow/dispatch :board.table.ops/insert-row id i)])
       (when (and all? (pos? nr))
         ;; The header's grip shows through the merged button.
@@ -271,7 +289,7 @@
      [plus-strip vk {:x (+ x width 12) :y (dec y) :width 20 :height (+ height 2)}
       #(flow/dispatch :board.table.ops/add-column vk id)]
      [plus-strip vk {:x (dec x) :y (+ y height 12) :width (+ width 2) :height 20}
-      #(flow/dispatch :board.table.ops/add-row vk id)]])))
+      #(flow/dispatch :board.table.ops/add-row vk id)]]))
 
 (defmethod selection-views/object-selection* :fresh-table [vk object]
   (let [sel (<sub ::select/selection vk (:item-id object))]
@@ -286,7 +304,10 @@
                 (select/rect object sel)
                 (let [{:keys [x y width height]} (get-in object [:data :rect])]
                   {:x (inc x) :y (inc y) :width (- width 2) :height (- height 2)}))]
-     (when sel [grips vk object sel])]))
+     (when sel
+       [:<>
+        (when-not (or (<sub ::dims-state/resizing?) (<sub ::reorder/dragging?)) ^{:key :tracker} [pointer-tracker])
+        [grips vk object sel]])]))
 
 ;; The bar of grips along the table's top, which the context bar stays clear of.
 (defmethod frame/contextbar-collision-rects :fresh-table [object]

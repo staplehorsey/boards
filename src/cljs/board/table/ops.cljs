@@ -214,9 +214,9 @@
                         [k (set-idx db id k)]))
                     [before db] moved))))
 
-(defn move-columns
+(defn move-columns*
   "The columns `col-ids` (adjacent, in order) of table `id` put at place `target`
-  among the other columns. Their cells are selected after."
+  among the other columns. Their cells are selected after. Not yet undoable."
   [db id col-ids target]
   (let [table (items/get-item db id)
         {:keys [head-id cols]} (:data table)
@@ -231,13 +231,17 @@
             nr (count (get-in table [:data :rows]))]
         (-> (upd/update-object db table)
             (rendered id)
-            (select/select id [0 at] [(dec nr) (+ at (dec (count col-ids)))] :cols)
-            (undo/reg-checkpoint :operation :undo/reorder-table-columns)))
+            (select/select id [0 at] [(dec nr) (+ at (dec (count col-ids)))] :cols)))
       db)))
 
-(defn move-rows
+(defn move-columns
+  "`move-columns*`, undoable."
+  [db id col-ids target]
+  (-> (move-columns* db id col-ids target) (undo/reg-checkpoint :operation :undo/reorder-table-columns)))
+
+(defn move-rows*
   "The rows `row-ids` (adjacent, in order) of table `id` put at place `target`
-  among the other rows. Their cells are selected after."
+  among the other rows. Their cells are selected after. Not yet undoable."
   [db id row-ids target]
   (let [table (items/get-item db id)
         all (model/ordered-ids (get-in table [:data :rows]) :y)]
@@ -250,9 +254,13 @@
             nc (count (get-in table [:data :cols]))]
         (-> (upd/update-object db table)
             (rendered id)
-            (select/select id [at 0] [(+ at (dec (count row-ids))) (dec nc)] :rows)
-            (undo/reg-checkpoint :operation :undo/reorder-table-rows)))
+            (select/select id [at 0] [(+ at (dec (count row-ids))) (dec nc)] :rows)))
       db)))
+
+(defn move-rows
+  "`move-rows*`, undoable."
+  [db id row-ids target]
+  (-> (move-rows* db id row-ids target) (undo/reg-checkpoint :operation :undo/reorder-table-rows)))
 
 (flow/reg-event ::move-columns move-columns)
 (flow/reg-event ::move-rows move-rows)
