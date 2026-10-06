@@ -318,3 +318,13 @@
       (dissoc ::comment-state/open)))
 
 (flow/reg-event ::start-thread start-thread)
+
+(defn reply-to-thread
+  "A reply to thread `thread-id` on the note."
+  [db vk note-id thread-id text]
+  (-> db
+      (assoc ::comment-state/open {:object-id note-id :thread-id thread-id :reply? true})
+      (comment-state/send-comment vk text)
+      (dissoc ::comment-state/open)))
+
+(flow/reg-event ::reply-to-thread reply-to-thread)

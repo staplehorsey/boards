@@ -7,7 +7,7 @@
   The description is edited in the board's rich text editor (the original's
   board.plan.note.editor.*); the title in a text field.
   TODO(port): the font scale and text width options of the description's
-  editor, and replying in the discussion's threads."
+  editor."
   (:require [account.state.user]
             [board.comment.box :as box]
             [board.comment.state :as comments]
@@ -82,26 +82,48 @@
          (for [c colors]
            ^{:key c} [swatch theme c (= c color) #(flow/dispatch ::state/set-color board-id id c)])]])]))
 
+(defn- reply-box
+  "Under a thread: a Reply… button that opens a box for the reply."
+  [vk note-id thread-id user-id]
+  (r/with-let [replying? (r/atom false)]
+    (if @replying?
+      [box/composer {:user-id user-id :light? true :placeholder "Reply…"
+                     :on-send (fn [text]
+                                (flow/dispatch ::state/reply-to-thread vk note-id thread-id text)
+                                (reset! replying? false))
+                     :on-cancel #(reset! replying? false)}]
+      [:div {:class "us-095ad1d2 us-4a125309" :style {:margin-top 6}}
+       [box/avatar user-id]
+       [:div {:class "us-687a0a88 us-8a5ccbd4"}
+        [:button {:class "us-65cc9983 us-6af6dbd8 us-6de7c6ef us-034b54e1 us-a7f9494e us-3cadfafb us-4286499f us-968353c9 us-5a744908 us-d4360c54"
+                  :data-wc "note-reply" :on-click #(reset! replying? true)} "Reply…"]]])))
+
 (defn- discussion [board-id note]
   (r/with-let [composing? (r/atom false)]
     (let [id (:item-id note)
           user-id (<sub :account.state.user/user-id)
           vk {:file-id board-id}
-          threads (<sub ::state/threads board-id id)]
+          threads (<sub ::state/threads board-id id)
+          ;; (Read here, not while the rows are built: the rows are made after this renders.)
+          replies (into {} (map (fn [root] [(:item-id root) (vec (<sub ::comments/replies vk (:item-id root)))])) threads)]
       [:<>
        [:div {:class "us-a603c1c2 us-68b53c54"}
         [:div {:class "us-095ad1d2 us-201f068d"}
          [icon/icon {:icon :comment-fill-2-12 :height 11 :class "us-88260d98"}]
          [:div {:class "us-d2d58098 us-3cab86ec us-e0a3e778 us-1c68eee1 us-2f32db7d us-e99d3d96 us-aaf4226e"} "Discussion"]]]
-       [:div {:class "us-4bff2973 us-bd090929"}
+       ;; (The comments' text is set for the dark box of a board's thread: here it's on the modal's light ground.)
+       [:style "[data-wc=\"note-discussion\"] [data-wc=\"comment-container\"] p, [data-wc=\"note-discussion\"] [data-wc=\"comment-container\"] blockquote { color: oklch(33% 0.029558 248) !important; }"]
+       [:div {:class "us-4bff2973 us-bd090929" :data-wc "note-discussion"}
         (for [root threads]
           ^{:key (:item-id root)}
           [:div {:style {:margin-bottom 12}}
-           [box/comment-row vk root true (comments/resolved? root) false]
-           (for [c (<sub ::comments/replies vk (:item-id root))]
-             ^{:key (:item-id c)} [box/comment-row vk c false (comments/resolved? root) false])])
+           [box/comment-row vk root true (comments/resolved? root) false true]
+           (for [c (get replies (:item-id root))]
+             ^{:key (:item-id c)} [box/comment-row vk c false (comments/resolved? root) false true])
+           (when-not (comments/resolved? root)
+             [reply-box vk id (:item-id root) user-id])])
         (if @composing?
-          [box/composer {:user-id user-id :placeholder "Start a new thread…"
+          [box/composer {:user-id user-id :light? true :placeholder "Start a new thread…"
                          :on-send (fn [text]
                                     (flow/dispatch ::state/start-thread vk id text)
                                     (reset! composing? false))
@@ -156,6 +178,7 @@
       (let [draft (<sub :editor.core.views.input/draft draft-id)]
         [:div {:data-wc "note-description" :class "us-44a0e978"
                :style {:cursor "text" :min-height 80 "--ideal-text-width" "100%"
+                       "--color-text" "oklch(33% 0.029558 248)" "--color-placeholder" "oklch(62% 0.03 248)"
                        :font-family "Dinsical, system-ui, sans-serif" :font-size 16}
                :on-blur (fn [^js e]
                           ;; (Leaving for another part of the field is not leaving it.)

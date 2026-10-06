@@ -73,6 +73,30 @@ export default {
     await checkpoint('rich-description', {doc: false});
     await dialog.getByLabel('Title').click();
     await settle();
+
+    // A thread on the note, and a reply to it.
+    const comments = () => page.evaluate(() => {
+      const c = $CLJS.cljs.core, flow = $CLJS.uni.flow, kw = (n, ns) => c.keyword(ns, n);
+      const db = c.deref(flow.app_db);
+      const id = flow.sub(db, kw('item-id', 'items.state.select'));
+      const items = c.vals(c.get_in(db, c.vector(kw('items'), id, kw('woc'), kw('items'))));
+      return c.count(c.filter(o => c.get_in(o, c.vector(kw('data'), kw('attached-to-id'))) != null && !c.get(o, kw('deleted')), items))
+        + c.count(c.filter(o => c.get_in(o, c.vector(kw('data'), kw('thread-id'))) != null && !c.get(o, kw('deleted')), items));
+    });
+    await dialog.getByRole('button', {name: 'Start a new thread…'}).click();
+    await settle();
+    await page.keyboard.type('Looks good');
+    await dialog.getByRole('button', {name: 'Comment', exact: true}).click();
+    await settle();
+    assert.ok(await comments() >= 1, 'a thread: ' + await comments());
+    const before = await comments();
+    await dialog.locator('[data-wc="note-reply"]').click();
+    await settle();
+    await page.keyboard.type('Thanks');
+    await dialog.getByRole('button', {name: 'Comment', exact: true}).click();
+    await settle();
+    assert.ok(await comments() > before, 'and a reply: ' + before + ' -> ' + await comments());
+    await checkpoint('discussion', {doc: false});
     await dialog.getByRole('button', {name: 'Receive notifications for comments'}).click().catch(() => {});
     await page.keyboard.press('Escape');
     await settle();
@@ -93,7 +117,7 @@ export default {
     await page.keyboard.press('Escape');
     await settle();
     list = await notes();
-    assert.equal(list.length, 2, 'two notes');
+    same(list.map(n => n.title), ['Renamed note', 'Second'], 'two notes');
     await checkpoint('two-notes', {doc: false});
 
     // Duplicating a note makes a copy beside it, deleting removes it, and undo brings it back.
