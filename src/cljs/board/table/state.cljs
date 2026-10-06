@@ -129,3 +129,21 @@
                     (reduce (fn [db item] (upd/update-object db (assoc item :deleted (transit/now))))
                             db (table-items db object))
                     db)))
+
+;; ---------------------------------------------------------------------------
+;; The board's plugin of the table engine: a column is about to be resized, and
+;; has been. Original: board.table.state/on-resize-start (the table before the
+;; resize is kept, table-before-resize) and on-resize-finish.
+
+(defn on-resize-start
+  "A column of table `id` is taken by its line: the table as it is, to compare with."
+  [db id]
+  (assoc db ::table-before-resize (items/get-item db id)))
+
+(defn on-resize-finish
+  "The column is let go."
+  [db _id]
+  (dissoc db ::table-before-resize))
+
+(flow/reg-event ::on-resize-start on-resize-start)
+(flow/reg-event ::on-resize-finish on-resize-finish)
