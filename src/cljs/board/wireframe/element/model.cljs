@@ -42,9 +42,15 @@
 (def by-shortcut (into {} (keep (fn [e] (when-let [s (:shortcut e)] [s e]))) elements))
 
 (def placeable
-  "The components that can be placed so far, with the object type each makes."
+  "The components that can be placed, with the object type each makes."
   {:rect :w-shape :ellipse :w-shape :image :w-shape :avatar :w-shape :video :w-shape
-   :button :w-button :input :w-input})
+   :button :w-button :link :w-button :tag :w-tag
+   :input :w-input :textarea :w-input :dropdown :w-dropdown
+   :checkbox :w-group :radio-button :w-group
+   :h-tabs :w-tabs :h-mobile-tabs :w-tabs :v-tabs :w-tabs :tooltip :w-tooltip :toggle :w-toggle
+   :slider :w-slider :progress-bar :w-slider :stars :w-slider
+   :divider :w-divider :annotation :w-annotation
+   :lorem-ipsum :w-lorem :block-font :w-lorem :overlay :w-overlay :map :w-pattern})
 
 (def ^:private keywords
   "The words that find components, in order, each with the components it

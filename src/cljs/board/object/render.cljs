@@ -377,7 +377,7 @@
 
 (defn- small? "Original: PTe." [{:keys [width height]}] (and (< width 40) (< height 40)))
 
-(defn- rounded-rect-path
+(defn rounded-rect-path
   "A rect with corners of radius `r`, as paper.js builds it (Path.Rectangle
   with a radius)."
   [{:keys [x y width height]} r]

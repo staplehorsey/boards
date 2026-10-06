@@ -1043,7 +1043,7 @@
            [list-item {:icon icon :name name :shortcut (some-> shortcut .toUpperCase)
                        :focused? (= id focused)
                        :chip-opacity (when @search-focused- ".5")
-                       :on-click #(flow/dispatch :board.wireframe.element.state/select-element-tool :element id)}])]]])
+                       :on-click #(flow/dispatch :board.wireframe.element.state/select-element id)}])]]])
     (finally (leave-mode-later! modes))))
 
 ;; Original: the [:tool :element] toolbar-content*.

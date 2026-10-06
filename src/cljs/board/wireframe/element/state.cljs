@@ -8,6 +8,8 @@
   (:require [board.movable.state.add :as add]
             [board.tool.state :as tool]
             [board.wireframe.element.model :as model]
+            [board.wireframe.element.controls]
+            [board.wireframe.element.decor]
             [board.wireframe.element.objects]
             [clojure.string :as str]
             [uni.flow :as flow]))
@@ -52,18 +54,26 @@
   [db & {:keys [element shortcut]}]
   (if (and element (model/placeable element))
     ;; Picked from the keyboard it waits hidden for the pointer; picked from
-    ;; the picker it shows at once. The new object keeps which (z3's :visible?).
-    (let [visible? (nil? shortcut)]
-      (add/select-placement-tool db [:element element]
-                                 :visible? visible?
-                                 :edit-object #(assoc-in % [:data :visible?] visible?)))
+    ;; the picker it shows at once. The new object is marked not visible
+    ;; either way (z3 makes it so).
+    (add/select-placement-tool db [:element element]
+                               :visible? (nil? shortcut)
+                               :edit-object #(assoc-in % [:data :visible?] false))
     (-> (dissoc db ::search-query ::focused-element)
         (tool/select-pri-tool :element))))
 
 (flow/reg-event ::select-element-tool select-element-tool)
 
+(defn select-element
+  "Picks a component to place, from the picker or a shortcut. Original:
+  :board.wireframe.element.state/select-element."
+  [db element & {:keys [shortcut]}]
+  (select-element-tool db :element element :shortcut shortcut))
+
+(flow/reg-event ::select-element select-element)
+
 (flow/reg-event ::select-focused
                 (fn [db]
                   (if-let [id (::focused-element db)]
-                    (select-element-tool db :element id)
+                    (select-element db id)
                     db)))

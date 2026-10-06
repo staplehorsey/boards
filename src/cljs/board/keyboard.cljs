@@ -524,7 +524,7 @@
          (for [{:keys [id name shortcut]} board.wireframe.element.model/elements
                :when (and shortcut (board.wireframe.element.model/placeable id))]
            {:shortcut shortcut :title name
-            :handler [:board.wireframe.element.state/select-element-tool :element id :shortcut shortcut]}))})
+            :handler [:board.wireframe.element.state/select-element id :shortcut shortcut]}))})
 
 ;; Original: the :kb-mode/task-tool shortcuts (main.js:498846).
 ;; TODO(port): x (icon).
