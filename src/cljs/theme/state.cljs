@@ -58,16 +58,6 @@
                               (cond-> (nil? (:lib-ref data)) (assoc :has-own-theme? true)
                                       (:lib-ref data) (dissoc :has-own-theme?)))))))
 
-(defn- new-custom-color
-  "A custom color after the last one, random unless `base` gives its css
-  color. Original: XGb."
-  [theme base]
-  (let [last-idx (some->> (m/custom-color-keys theme) peek (m/theme-color theme) :idx)
-        [h s v] [(rand) (+ 0.4 (rand 0.4)) (+ 0.5 (rand 0.4))]]
-    (merge {:name "Custom color" :css-color (color/hsv->hex h s v) :dark-text? (color/hsv-dark-text? h s v)
-            :custom? true :idx (str-index/key-between last-idx nil)}
-           base)))
-
 (defn add-custom-color
   "Adds a custom color to board `parent-id`'s theme, from color `base-key`
   when given, and remembers its key. Original: QFg."
@@ -79,7 +69,7 @@
          base (when css {:css-color css :dark-text? (m/dark-text? theme base-key)})]
      (if (< (count (m/custom-color-keys theme)) max-custom-colors)
        (let [k (keyword (str "custom-" (random-uuid)))]
-         (-> (save-theme db parent-id (assoc-in saved [:colors k] (new-custom-color theme base)))
+         (-> (save-theme db parent-id (assoc-in saved [:colors k] (m/new-custom-color theme base)))
              (assoc ::last-added-custom-color k)))
        db))))
 
@@ -114,3 +104,11 @@
   (update-saved-color db parent-id k #(dissoc % :deleted)))
 
 (flow/reg-event ::restore-custom-color restore-custom-color)
+
+(defn adopt-colors
+  "Gives board `parent-id`'s theme the colors `defs` it hasn't got
+  (theme.model/adopt-colors). Returns [db mapping]. Original: EHb."
+  [db parent-id defs]
+  (let [saved (or (flow/sub db ::saved-theme parent-id) {})
+        [saved' mapping] (m/adopt-colors saved defs)]
+    [(if (= saved saved') db (save-theme db parent-id saved')) mapping]))

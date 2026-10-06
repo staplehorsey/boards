@@ -65,6 +65,21 @@ for (const [i, mode] of starts) {
   original[mode] = [...(original[mode] || []), ...keys];
 }
 
+// Lists a mode takes from helper functions (the board mode spreads the clipboard keys ASg and
+// the zoom keys uTg in): their keys count as the mode's, and the port's helpers in
+// board/keyboard.cljs (clipboard-shortcuts, zoom-shortcuts) as its.
+const HELPERS = {'kb-mode/board': ['ASg', 'uTg']};
+for (const [mode, fns] of Object.entries(HELPERS)) {
+  for (const fn of fns) {
+    const i = main.findIndex(l => l.startsWith(`  ${fn} = function`));
+    if (i < 0) throw new Error(`helper ${fn} not found`);
+    let end = i + 1;
+    while (end < main.length && !/^  [A-Za-z$_][\w$]* = /.test(main[end])) end++;
+    const keys = [...main.slice(i, end).join('\n').matchAll(/\$W\.eM, "([^"]+)"/g)].map(m => m[1]);
+    original[mode] = [...(original[mode] || []), ...keys];
+  }
+}
+
 const port = {};
 const files = ['src/cljs/board/keyboard.cljs', 'src/cljs/board/toolbar/views.cljs'];
 const sources = await Promise.all(files.map(f => readFile(path.join(ROOT, f), 'utf8')));
@@ -81,7 +96,7 @@ let failed = false;
 for (const [mode, keys] of Object.entries(original).sort()) {
   const gaps = KNOWN_GAPS[mode] || {};
   if (gaps['*']) continue;
-  const have = new Set((port[mode] || []).map(chord));
+  const have = new Set([...(port[mode] || []), ...(HELPERS[mode] ? helperKeys : [])].map(chord));
   const missing = [...new Set(keys)].filter(k => !have.has(chord(k)) && !(k in gaps) && !(GENERATED[mode] || []).includes(k));
   if (missing.length) {
     failed = true;

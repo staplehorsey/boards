@@ -44,16 +44,25 @@
           (.then #(set-read-permission! :granted) #(set-read-permission! :denied))))
 
 (defn read-content
-  "A promise of the clipboard's first item as {:html :text}, or nil when the
-  app may not read the clipboard. Original: yLd with :silent? (xLd)."
+  "A promise of the clipboard's first item as {:html :text :files}, the files being
+  its pictures, or nil when the app may not read the clipboard. Original: yLd
+  with :silent? (xLd)."
   []
   (when (can-read?)
     (some-> (clipboard-fn "read") (.call (.-clipboard js/navigator))
             (.then (fn [items]
                      (when-let [^js item (first items)]
-                       (let [text-of #(if (some #{%} (.-types item))
+                       (let [types (array-seq (.-types item))
+                             text-of #(if (some #{%} types)
                                         (-> (.getType item %) (.then (fn [b] (.text b))))
-                                        (js/Promise.resolve nil))]
-                         (-> (js/Promise.all #js [(text-of "text/html") (text-of "text/plain")])
-                             (.then (fn [[html text]] {:html html :text text})))))))
+                                        (js/Promise.resolve nil))
+                             image-type (first (filter #(.startsWith ^js % "image/") types))
+                             image (if image-type
+                                     (-> (.getType item image-type)
+                                         (.then (fn [^js blob]
+                                                  [(js/File. #js [blob] (str "image." (second (.split image-type "/")))
+                                                             #js {:type (.-type blob)})])))
+                                     (js/Promise.resolve nil))]
+                         (-> (js/Promise.all #js [(text-of "text/html") (text-of "text/plain") image])
+                             (.then (fn [[html text files]] (cond-> {:html html :text text} files (assoc :files files)))))))))
             (.catch (constantly nil)))))

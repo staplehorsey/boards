@@ -6,6 +6,7 @@
   (:require [board.print.state :as print-state]
             [board.attachment.state :as attachment]
             [board.clipboard.state]
+            [board.clipboard.paste]
             [board.input.state]
             [editor.core.state.upd]
             [board.contextbar.views.controls :as c]

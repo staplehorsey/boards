@@ -5,24 +5,22 @@
   travel in its HTML as transit (qGg, rGg) and paste back at a step from
   where they were, a step further on each repeated paste, or in the middle
   of the view when that would be out of sight (Slf).
-  Text pastes as a text object, a block per line read as markdown, in the
-  middle of the view (Ylf). Paste as Plain text puts the text where the
-  menu was opened.
-  TODO(port): the other paste-as options, pasting rich text (HTML), a URL
-  as a link object, images and other apps' content, pasting into selected
-  objects (wmf), theme color remapping, attachment
-  limits, frames and groups taking the copies (target-parent-id), placing
-  copies that would land out of view (g6f), the duplication step of a
-  repeated duplicate (duplication-prev-bounds), connectors copied with only
-  one end copied."
+  A paste of the copied objects goes into the one section selected or the
+  group entered, takes the colors the objects were drawn in into the board's
+  theme (EHb), and marks files over the plan's size limit as removed (Nlf).
+  A duplicate of duplicates that were moved repeats the move (dupl-prev-bounds).
+  What else the clipboard holds (text, tables, links, pictures) is
+  board.clipboard.paste's.
+  TODO(port): other apps' content: Miro, Figma, Lucidchart and Excalidraw
+  clipboards (the original's nsd :board method)."
   (:require [app.snackbar.state :as snackbar]
             [app.transit :as transit]
             [clojure.string]
             [editor.core.model.nodes :as nodes]
             [editor.core.model.ser.mrkdwn :as mrkdwn]
             [board.connector.model :as connector]
+            [board.group.object.state]
             [board.input.state]
-            [board.movable.state.add :as movable-add]
             [board.object.render :as render]
             [board.object.model.default-style :as default-style]
             [board.placeholder.state :as placeholder]
@@ -42,7 +40,7 @@
             [workspace.state.get]
             [red.hooks :as hooks]
             [uni.core.str-index :as str-index]
-            [theme.state]
+            [theme.state :as theme]
             [uni.flow :as flow]))
 
 (def ^:private duplicate-step
@@ -177,21 +175,37 @@
   (concat top (keep #(get-in db [:items file-id :woc :items %])
                     (move/descendant-ids db file-id (map :item-id top)))))
 
+(defn- centered-delta
+  "How far to move `bounds` to put it in the middle of `visible`, on the grid.
+  Original: g6f."
+  [bounds visible]
+  {:x (- (snap (+ (:x visible) (/ (- (:width visible) (:width bounds)) 2))) (:x bounds))
+   :y (- (snap (+ (:y visible) (/ (- (:height visible) (:height bounds)) 2))) (:y bounds))})
+
 (defn duplicate-selected-objects
   "Copies the selected objects a step down and right, and selects the
-  copies. Original: ymf."
+  copies. Duplicating copies that were moved since they were made repeats that
+  move (dupl-prev-bounds: the copies of a duplicate are kept with where their
+  originals were). Original: ymf, with Slf."
   [db vk]
   (let [top (copyable-objects db vk)
         objects (with-nested db (:file-id vk) top)]
     (if (seq top)
       (let [ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
-            delta (if (some #(offset-when-pasting? (get-in % [:data :object-type])) top)
-                    (beside-delta db (:file-id vk) (rect/bounding-rect (map #(get-in % [:data :rect]) top))
-                                  (flow/sub db ::viewport/visible-canvas-rect vk))
-                    duplicate-step)
+            bounds (rect/bounding-rect (map #(get-in % [:data :rect]) objects))
+            visible (flow/sub db ::viewport/visible-canvas-rect vk)
+            prev (get-in db [::dupl-prev-bounds (set (keys ids))])
+            delta (cond
+                    prev {:x (- (:x bounds) (:x prev)) :y (- (:y bounds) (:y prev))}
+                    (some #(offset-when-pasting? (get-in % [:data :object-type])) top)
+                    (beside-delta db (:file-id vk) (rect/bounding-rect (map #(get-in % [:data :rect]) top)) visible)
+                    (or (nil? visible) (rect/intersects? (rect/translate bounds duplicate-step) visible)) duplicate-step
+                    :else (centered-delta bounds visible))
             copies (map #(copy-object % ids delta) objects)
             db (-> (add-copies (selection/unselect-objects db vk) copies (table-items-of db (:file-id vk) objects) (:file-id vk))
-                   (reroute-copies (:file-id vk) copies))]
+                   (reroute-copies (:file-id vk) copies)
+                   ;; Original: H9e.
+                   (assoc ::dupl-prev-bounds {(set (vals ids)) bounds}))]
         ;; Undo goes back to the objects selected before.
         (-> (selection/set-selected-object-ids db vk (set (map (comp ids :item-id) top)))
             (undo/reg-checkpoint :operation :undo/duplicate :selected-object-ids (set (map :item-id top)))
@@ -260,6 +274,27 @@
        (interpose "\n")
        (apply str)))
 
+(defn- used-color-defs
+  "The colors of `objects` as the board's theme defines them, for another board's
+  theme to take. Original: nGg."
+  [db file-id objects]
+  (let [theme (flow/sub db :theme.state/theme file-id)]
+    (into {} (for [k (distinct (keep #(get-in % [:data :style :color]) objects))
+                   :let [c (get-in theme [:colors k])]
+                   :when c]
+               [k (dissoc c :name :deleted)]))))
+
+(defn- remap-colors
+  "`objects` with the colors in `mapping` replaced. Original: Tlf."
+  [objects mapping]
+  (if (empty? mapping)
+    objects
+    (map (fn [o]
+           (if-let [k (get-in o [:data :style :color])]
+             (assoc-in o [:data :style :color] (get mapping k k))
+             o))
+         objects)))
+
 (defn copy-payload
   "What copying the selection puts on the clipboard: {:objects :html :text},
   nil with nothing to copy or while text is edited. Original: qGg."
@@ -268,7 +303,9 @@
     (when (and (seq top) (not (flow/sub db :board.input.state/input-active?)))
       (let [objects (vec (with-nested db (:file-id vk) top))
             table-items (table-items-of db (:file-id vk) objects)
-            data (transit/write {:objects objects :table-items table-items :copy-id (str (random-uuid)) :file-id (:file-id vk)})]
+            color-defs (used-color-defs db (:file-id vk) objects)
+            data (transit/write (cond-> {:objects objects :table-items table-items :copy-id (str (random-uuid)) :file-id (:file-id vk)}
+                                  (seq color-defs) (assoc :color-defs color-defs)))]
         {:objects objects
          :html (str "<span " payload-attr "=\"" (gstring/htmlEscape data) "\"></span>")
          :text (not-empty (apply str (interpose "\n\n" (remove empty? (map object-text top)))))}))))
@@ -285,18 +322,60 @@
   (let [ids (set (map :item-id objects))]
     (remove #(ids (get-in % [:data :parent-object-id])) objects)))
 
+(defn- section? [o] (boolean (and o (= :frame (get-in o [:data :object-type])) (get-in o [:data :section]))))
+
+(defn- the-only [coll] (when (= 1 (count coll)) (first coll)))
+
+(defn- centered-in
+  "How far to move `bounds` to put it in the middle of rect `target`. Original: Klf."
+  [bounds target]
+  {:x (- (+ (:x target) (/ (- (:width target) (:width bounds)) 2)) (:x bounds))
+   :y (- (+ (:y target) (/ (- (:height target) (:height bounds)) 2)) (:y bounds))})
+
+(defn- paste-section
+  "The section pasted objects go into: the one section selected, unless
+  sections are pasted or what is pasted is selected. Original: Slf's r."
+  [db vk objects]
+  (let [selected (flow/sub db ::selection/selected-objects vk)
+        pasted-ids (set (map :item-id objects))]
+    (when-not (or (some #(contains? pasted-ids (:item-id %)) selected) (some section? objects))
+      (the-only (filter section? selected)))))
+
+(defn- limit-attachments
+  "Files copied from another board that are over the plan's size limit come
+  as removed files. Original: Nlf (which also counts the pasted files against the
+  plan's storage; this plan has no such limit)."
+  [db file-id objects]
+  (let [mib (get-in (flow/sub db :workspace.state.get/active-workspace) [:plan-features :attachment-size-limit])
+        limit (when (number? mib) (* mib 1024 1024))]
+    (if-not limit
+      objects
+      (map (fn [o]
+             (let [a (get-in o [:data :attachment])]
+               (if (and (= :attachment (get-in o [:data :object-type])) (not= file-id (:parent-id o))
+                        (> (or (:file-size a) 0) limit))
+                 (update-in o [:data :attachment] assoc :state :deleted :deleted-reason :attachment-size-limit)
+                 o)))
+           objects))))
+
 (defn paste-objects
   "Adds copies of `objects` and selects them: a step down and right of the
   originals, or of the last paste of the same copy, or in the middle of the
-  view when that would be out of sight. Original: Vlf / Slf."
-  [db vk {:keys [objects copy-id to-pos table-items]}]
+  view when that would be out of sight; in the middle of the one section
+  selected, which takes them. Their parent is that section or the group
+  entered; where they lie then gives them a parent. Original: Vlf / Slf with
+  D9e."
+  [db vk {:keys [objects copy-id to-pos table-items color-defs]}]
   (let [file-id (:file-id vk)
-        objects (remove :deleted objects)
+        ;; The colors the objects were drawn in, which this board's theme may not have.
+        [db mapping] (if (seq color-defs) (theme/adopt-colors db file-id color-defs) [db nil])
+        objects (remap-colors (limit-attachments db file-id (remove :deleted objects)) mapping)
         top (top-level objects)
         bounds (rect/bounding-rect (map #(get-in % [:data :rect]) top))]
     (if-not bounds
       db
       (let [visible (flow/sub db ::viewport/visible-canvas-rect vk)
+            section (paste-section db vk objects)
             [last-id last-ids] (::last-paste-op db)
             last-bounds (when (= copy-id last-id)
                           (rect/bounding-rect (keep #(let [o (get-in db [:items file-id :woc :items %])]
@@ -308,20 +387,28 @@
                    duplicate-step)
             ;; Out of sight: the middle of the view, on the grid (g6f).
             delta (cond
-                    (and (not to-pos) (some #(offset-when-pasting? (get-in % [:data :object-type])) top))
-                    (beside-delta db file-id bounds visible)
                     ;; Pasted at a spot (the board menu's Paste): its top left there.
                     to-pos {:x (- (:x to-pos) (:x bounds)) :y (- (:y to-pos) (:y bounds))}
+                    section (centered-in bounds (get-in section [:data :rect]))
+                    (some #(offset-when-pasting? (get-in % [:data :object-type])) top)
+                    (beside-delta db file-id bounds visible)
                     (or (nil? visible) (rect/intersects? (rect/translate bounds step) visible))
                     step
                     :else
-                    {:x (- (snap (+ (:x visible) (/ (- (:width visible) (:width bounds)) 2))) (:x bounds))
-                     :y (- (snap (+ (:y visible) (/ (- (:height visible) (:height bounds)) 2))) (:y bounds))})
+                    (centered-delta bounds visible))
             ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
-            copies (map #(-> (copy-object % ids delta) (assoc :parent-id file-id)) objects)
+            parent (or (:item-id section) (flow/sub db :board.group.object.state/active-group-id vk))
+            root-ids (set (map :item-id top))
+            copies (map (fn [o]
+                          (cond-> (-> (copy-object o ids delta) (assoc :parent-id file-id))
+                            (contains? root-ids (:item-id o))
+                            (update :data #(if parent (assoc % :parent-object-id parent) (dissoc % :parent-object-id)))))
+                        objects)
             db (-> (add-copies (selection/unselect-objects db vk) copies table-items file-id)
                    (reroute-copies file-id copies))
-            new-top (set (map (comp ids :item-id) top))]
+            new-top (set (map (comp ids :item-id) top))
+            ;; Where they lie gives them a parent unless they were put in one (kJ).
+            db (if parent db (move/sync-parents db file-id new-top :adopt-only? true))]
         (-> (selection/set-selected-object-ids db vk new-top)
             ;; Original: save-paste-op (Mlf).
             (assoc ::last-paste-op [copy-id new-top])
@@ -340,43 +427,12 @@
                                   (= :checklist tag) (assoc :checked? (boolean checked?))))]))
                   [nil {}] (mrkdwn/parse-blocks (clojure.string/trim-newline text)))))
 
-(defn paste-text
-  "Adds `text` as a text object, its top left at `pos` or the middle of the
-  view, and selects it. Original: Ylf (with slf, Xlf; the new object isn't
-  measured yet when it is centred there, so its top left lands on the
-  middle), and fmf at a spot."
-  [db vk text & [pos]]
-  (let [file-id (:file-id vk)
-        ctx (placeholder/render-context db file-id)
-        center (flow/sub db ::viewport/visible-canvas-center vk)
-        at (or pos {:x (snap (:x center)) :y (snap (:y center))})
-        o (-> (movable-add/new-object db {:type :text} file-id)
-              (assoc-in [:data :content] (text-blocks text))
-              (assoc-in [:data :rect :x] (:x at))
-              (assoc-in [:data :rect :y] (:y at))
-              (render/render-object ctx))
-        db (object-add/add-object db o)]
-    (-> (selection/select-object db vk (get-in db [:items file-id :woc :items (:item-id o)]))
-        (undo/reg-checkpoint))))
-
-;; Board objects on the clipboard paste as objects, other text as a text
-;; object (through zQ).
+;; Board objects on the clipboard paste as objects; the rest is board.clipboard.paste's.
 (hooks/add-hook :common.clipboard.state/paste ::paste-objects
-                (fn [db vk {:keys [html text pos]}]
+                (fn [db vk {:keys [html pos]}]
                   (if-let [payload (read-payload html)]
                     (paste-objects db vk (assoc payload :to-pos pos))
-                    (if (and (string? text) (not (clojure.string/blank? text)))
-                      (paste-text db vk text pos)
-                      db))))
-
-(defmethod common.clipboard.state/paste-as-option [:board :plain-text] [_]
-  ;; Original: the [:board :plain-text] xQ method, with Fmf.
-  {:title "Plain text" :icon :paste-as-plain-text-20
-   :can-paste-as? (fn [{:keys [text html]} {:keys [type]}]
-                    (and (= :board type) (string? text) (not (clojure.string/blank? text))
-                         (not (read-payload html))))
-   :handler (fn [db {:keys [text]} {:keys [viewport-key pos]}]
-              (paste-text db viewport-key text pos))})
+                    db)))
 
 (defn copy-link-to-object
   "Writes the link to the single selected object's board to the clipboard.

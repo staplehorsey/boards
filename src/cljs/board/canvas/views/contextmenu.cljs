@@ -13,6 +13,7 @@
             [app.context-menu.views :as context-menu]
             [board.contextbar.views.controls :as c]
             [board.clipboard.state]
+            [board.clipboard.paste]
             [board.connector.state]
             [board.frame.section.state]
             [board.grid.state.snap-objects]

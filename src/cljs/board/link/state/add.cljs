@@ -11,12 +11,12 @@
             [uni.flow :as flow]))
 
 (defn add-link
-  "Adds a link to `url` in the middle of the view and selects it, closing the
-  popup."
-  [db vk url]
+  "Adds a link to `url` in the middle of the view (or at `pos`) and selects it,
+  closing the popup."
+  [db vk url & {:keys [pos]}]
   (let [db (state/close-add-link db)
         file-id (:file-id vk)
-        center (flow/sub db ::viewport/visible-canvas-center vk)
+        center (or pos (flow/sub db ::viewport/visible-canvas-center vk))
         grid (flow/sub db :board.grid.state/grid-size vk)
         snap (fn [v] (* grid (js/Math.round (/ v grid))))
         object {:item-id (random-uuid) :parent-id file-id :item-type :object
