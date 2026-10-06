@@ -3,7 +3,8 @@
   the controls they share: text size, formatting, block type, link, mention,
   color, author and the duplicate/comment/more buttons.
   Original: options* (f7, main.js:489258) and the components around it."
-  (:require [app.contextbar.views :as contextbar-views]
+  (:require [board.contextbar.freeze]
+            [app.contextbar.views :as contextbar-views]
             [board.canvas.views.contextmenu]
             [board.contextbar.views.filter-selection]
             [clojure.set :as set]
@@ -106,7 +107,7 @@
 
 (flow/reg-sub ::objects
               (fn [items ids _vk] (into [] (keep items) ids))
-              (fn [_ vk] [:items.state/parent-children (:file-id vk)]))
+              (fn [_ vk] [:board.contextbar.freeze/bar-children (:file-id vk)]))
 
 (defn- single-value [xs] (let [x (first xs)] (when (every? #(= x %) (rest xs)) x)))
 
