@@ -43,9 +43,12 @@
   (or (flow/sub db ::moving/moving-objects-bounds)
       (rect/bounding-rect (keep model/snapping-rect objects))))
 
-(flow/reg-sub ::spacing-candidate-objects
-              ;; Original: e4c.
-              (fn [db {:keys [file-id] :as vk}]
+(flow/reg-memo-sub ::spacing-candidate-objects
+                   ;; Original: e4c.
+                   (fn [db {:keys [file-id] :as vk}]
+                     [(get-in db [:items file-id :woc :items]) (flow/sub db ::filtered-selected-objects vk) (selection/selected-object-ids db vk)
+                      (flow/sub db ::moving/moving-objects-bounds) (flow/sub db ::viewport/visible-canvas-rect vk)])
+                   (fn [db {:keys [file-id] :as vk}]
                 (when-let [objects (flow/sub db ::filtered-selected-objects vk)]
                   (let [items (get-in db [:items file-id :woc :items])
                         selected (selection/selected-object-ids db vk)
@@ -59,11 +62,12 @@
                     (model/spacing-candidates candidates (moved-bounds db objects)
                                               (flow/sub db ::viewport/visible-canvas-rect vk))))))
 
-(flow/reg-sub ::active-snap-points
-              ;; Original: n4c.
-              (fn [db vk]
-                (when-not (flow/sub db :board.guides.state.toggle/hide-guides?)
-                  (some-> (flow/sub db ::spacing-candidate-objects vk) model/spacing-snap-points seq))))
+(flow/reg-memo-sub ::active-snap-points
+                   ;; Original: n4c.
+                   (fn [db vk] [(flow/sub db :board.guides.state.toggle/hide-guides?) (flow/sub db ::spacing-candidate-objects vk)])
+                   (fn [db vk]
+                     (when-not (flow/sub db :board.guides.state.toggle/hide-guides?)
+                       (some-> (flow/sub db ::spacing-candidate-objects vk) model/spacing-snap-points seq))))
 
 (flow/reg-sub ::guides
               ;; Original: p4c.

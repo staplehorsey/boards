@@ -89,8 +89,14 @@
                                         (when connector-edges? (connector-edge-points o))))))))
             items))))
 
-(flow/reg-sub ::active-snap-points
-              (fn [db vk] (active-snap-points db vk :resizing? (flow/sub db ::resize-info/resizing? vk))))
+(flow/reg-memo-sub ::active-snap-points
+                   ;; What active-snap-points reads, so it is not run again after every change of the db.
+                   (fn [db {:keys [file-id] :as vk}]
+                     [(flow/sub db :board.guides.state.toggle/hide-guides?) (get-in db [:items file-id :woc :items])
+                      (flow/sub db ::resize-info/resizing? vk) (flow/sub db ::selected-object-ids vk (flow/sub db ::resize-info/resizing? vk))
+                      (flow/sub db ::moving/all-moving-object-ids) (group-object/active-group-id db vk)
+                      (flow/sub db ::viewport/visible-canvas-rect vk) (flow/sub db :board.hover.state/top-hover-object vk frame?)])
+                   (fn [db vk] (active-snap-points db vk :resizing? (flow/sub db ::resize-info/resizing? vk))))
 (flow/reg-sub ::active-resize-snap-points (fn [db vk] (active-snap-points db vk :resizing? true)))
 (flow/reg-sub ::focused-pane-active-snap-points
               (fn [db] (some->> (flow/sub db ::viewport/focused-pane-viewport-key) (active-snap-points db))))

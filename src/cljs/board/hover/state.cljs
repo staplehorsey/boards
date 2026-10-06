@@ -147,10 +147,22 @@
             (near-path? object pos 6)))
       (outline-contains? object pos))))
 
-(defn- hit? [items object pos]
-  (and (not (:deleted object)) (hit-object? items object pos)))
+(defn- near-enough?
+  "Whether `pos` is anywhere near the object's rect: nothing hits from
+  further away than its label, handle or line reaches. A cheap test ahead of
+  the real one, so a board of hundreds of objects is not tested object by
+  object on every pointer move (the original queries a spatial index)."
+  [object {:keys [x y]}]
+  (let [r (get-in object [:data :rect])
+        margin (+ 300 (* 40 (or *zoom* 1)))]
+    (or (not (map? r))
+        (and (<= (- (:x r) margin) x (+ (:x r) (:width r) margin))
+             (<= (- (:y r) margin) y (+ (:y r) (:height r) margin))))))
 
-(defn objects-at
+(defn- hit? [items object pos]
+  (and (not (:deleted object)) (near-enough? object pos) (hit-object? items object pos)))
+
+(defn- objects-at*
   "The objects of board `file-id` under board point `pos`, topmost first.
   (The hover subscription leaves out moving objects.)
   Parts clipped away by a frame aren't hit (e2c).
@@ -167,6 +179,24 @@
                          (rect/contains-point? c pos)
                          true)))
          (sort-by key (comp - vindex/compare-keys)))))
+
+
+(defonce ^:private last-objects-at (atom nil))
+
+(defn objects-at
+  "As objects-at*, remembering the last answer: many subscriptions ask for the
+  same board point in the same db after each change (the hover layer, the
+  guides, every mind map node), and each would scan the whole board."
+  [db file-id pos]
+  (let [objects (get-in db [::transient/objects file-id])
+        items (get-in db [:items file-id :woc :items])
+        {:keys [args result]} @last-objects-at
+        [o i p z s f] args]
+    (if (and args (identical? o objects) (identical? i items) (= p pos) (= z *zoom*) (or (identical? s *selected-ids*) (= s *selected-ids*)) (= f file-id))
+      result
+      (let [result (doall (objects-at* db file-id pos))]
+        (reset! last-objects-at {:args [objects items pos *zoom* *selected-ids* file-id] :result result})
+        result))))
 
 (defn top-object-at
   "The topmost object at `pos` passing `pred` (default: any)."

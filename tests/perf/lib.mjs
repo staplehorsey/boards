@@ -27,7 +27,7 @@ export async function openBoard({browser, url}, {notes = 100, columns = 20, zoom
     }
   }, fixture);
   const page = await context.newPage();
-  page.on('pageerror', e => console.log('pageerror', e.message));
+  page.on('pageerror', e => console.log('pageerror', e.message, process.env.PERF_DEBUG ? e.stack?.split('\n').slice(0, 6).join(' / ') : ''));
   page.on('console', m => ['error', 'warning'].includes(m.type()) && process.env.PERF_DEBUG && console.log('console', m.text().slice(0, 200)));
   await page.goto(url + '/?parity=1');
   await page.waitForFunction(() => window.__parity?.ready?.(), null, {timeout: 30000});

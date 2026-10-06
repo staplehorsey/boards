@@ -297,6 +297,24 @@
    ;; where the extra arg would become get's not-found value.
    (reg-sub* id (if (keyword? f) (fn [input & _] (f input)) f) deps)))
 
+(defn reg-memo-sub
+  "Registers a subscription of the whole db, `(f db & args)`, that is only
+  computed again when something it reads has changed: `(key-fn db & args)`
+  returns the values it depends on, compared with identical? or, failing
+  that, =.
+  A plain db subscription runs after every change of the db, which is
+  too often for one that scans the board."
+  [id key-fn f]
+  (let [cache (atom {})]
+    (reg-sub id (fn [db & args]
+                  (let [k (apply key-fn db args)
+                        {old-key :key old-value :value :as entry} (get @cache args)]
+                    (if (and entry (= (count old-key) (count k)) (every? true? (map #(or (identical? %1 %2) (= %1 %2)) old-key k)))
+                      old-value
+                      (let [v (apply f db args)]
+                        (swap! cache assoc args {:key k :value v})
+                        v)))))))
+
 (defn subscribe
   "Reactive subscription (a reaction), cached by re-frame."
   [id & args]

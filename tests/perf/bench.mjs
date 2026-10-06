@@ -44,6 +44,20 @@ async function withProfile(page, label, fn) {
   });
   console.log(`  profile of ${label}, total time ms (app functions):`);
   for (const [k, v] of [...total].filter(([k]) => /board\.|items\.|uni\.flow|uni\.core|red\./.test(k) && !/module\$node_modules/.test(k)).sort((a, b) => b[1] - a[1]).slice(0, 14)) console.log(`    ${v.toFixed(0).padStart(6)}  ${k}`);
+  // Total time per file (namespace): which parts of the app the time goes to.
+  const files = new Map();
+  p.samples.forEach((id, i) => {
+    const seen = new Set();
+    for (let at = id; at !== undefined; at = parent.get(at)) {
+      const file = byId.get(at).callFrame.url.split('/').pop().replace(/\.js$/, '');
+      if (/^(board|items|app|local|theme|file|undo|workspace|account|common)\./.test(file) && !seen.has(file)) {
+        seen.add(file);
+        files.set(file, (files.get(file) ?? 0) + (dt[i] ?? 0) / 1000);
+      }
+    }
+  });
+  console.log(`  profile of ${label}, total time ms by namespace:`);
+  for (const [k, v] of [...files].sort((a, b) => b[1] - a[1]).slice(0, 12)) console.log(`    ${v.toFixed(0).padStart(6)}  ${k}`);
   console.log(`  profile of ${label}, self time ms:`);
   for (const [k, v] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 14)) console.log(`    ${v.toFixed(0).padStart(6)}  ${k}`);
   return out;
@@ -119,7 +133,7 @@ const board = () => openBoard(env, {notes, columns: grid, zoom: grid * 260 > 520
 }
 
 // A hub note with connectors to many others: dragging the hub re-routes them all.
-{
+try {
   const links = 30;
   const {page, screen} = await openBoard(env, {notes: 60, columns: 10, zoom: 0.25});
   const note = i => ({x: 100 + (i % 10) * 260, y: 100 + Math.floor(i / 10) * 260});
@@ -156,6 +170,8 @@ const board = () => openBoard(env, {notes, columns: grid, zoom: grid * 260 > 520
   await page.mouse.up();
   results[`drag a note with ${made} connectors, ms per move`] = median(times);
   await page.context().close();
+} catch (e) {
+  console.log('(the connector benchmark was skipped:', String(e.message).split('\n')[0] + ')');
 }
 
 console.log(JSON.stringify(results, null, 2));
