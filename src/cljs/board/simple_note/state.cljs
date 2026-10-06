@@ -1,6 +1,7 @@
 (ns board.simple-note.state
   "The sticky note tool. Original: $5 (main.js:461599-461621)."
   (:require [account.state.user]
+            [board.voting.state]
             [board.group.state :as group]
             [board.contextbar.state.frame :as frame]
             [board.input.state :as input]
@@ -88,8 +89,9 @@
 
 
 ;; Original: YUm :simple-note via :board.simple-note.state/show-quickadd?.
-;; TODO(port): hidden while voting is in progress (:board.voting.*).
-(defmethod frame/quickadd-visible? :simple-note [_ _] true)
+;; Hidden while a voting session runs on the board.
+(defmethod frame/quickadd-visible? :simple-note [object _]
+  (not (:running? (flow/sub @flow/app-db :board.voting.state/session (:parent-id object)))))
 
 
 ;; A placed sticky remembers the size it was placed at.

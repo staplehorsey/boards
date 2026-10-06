@@ -1,7 +1,9 @@
 (ns board.comment.views
   "Comment badges on the board. Original: Z_h (main.js:342622) with the badge
   shadow filters (y_h, O_h, pQf).
-  TODO(port): the badges and clusters themselves (Y_h, S_h) and comments."
+  The badges are in board.comment.box. TODO(port): clusters of badges (S_h): the
+  reference only overlaps badges at 100%-50% zoom, so they need more threads
+  than the local app lets one make."
   (:require [board.comment.box :as box]
             [board.comment.state]
             [board.present.api]

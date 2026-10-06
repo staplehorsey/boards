@@ -29,8 +29,8 @@
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
-;; TODO(port): focuses the selected comment (:board.comment.state/focus-comment)
-;; once comments are ported; there is none to focus yet.
+;; TODO(server): focuses the comment a link names (/<board>-comment-<id>); the local
+;; library does not keep boards across a reload, so a comment link has nothing to open.
 (flow/reg-event ::focus-selected-item (fn [db _vk] db))
 
 (defn- zoom-to-initial-object

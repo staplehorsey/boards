@@ -164,8 +164,9 @@
   "Whether a press on `object` at `pos` with the Pan tool goes to the object
   rather than panning: on a link or a reference, and on connectors.
   Original: board.canvas.events/clickable-in-pan-mode? ($9g).
-  TODO(port): a link's open button (zAh), a stack's buttons (YAh), a
-  note's link and a task's checkbox."
+  A stack's buttons (YAh) are in board.plan.stack.canvas. TODO(port): a link's
+  open button (zAh), a note's link (notes are unreachable locally) and a task's
+  checkbox (the local cards have none)."
   (fn [_vk object _pos] (object-type object)))
 (defmethod clickable-in-pan-mode? :default [_ object pos]
   (contains? #{:ref :a} (get-in (hitbox-at object pos) [:element :tag])))

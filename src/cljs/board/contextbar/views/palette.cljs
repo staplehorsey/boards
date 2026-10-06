@@ -480,7 +480,9 @@
   [button {:on-click #(on-change (not show-author?)) :icon :author-20 :active? show-author?
            :tooltip (if show-author? "Hide author" "Show author")}])
 
-;; TODO(port): the comment tool (J5) and several threads on one object.
+;; The comment tool is the add-comment shortcut (board.keyboard, ctrl-alt-m). Once an
+;; object has a thread the button says "View comment", so one object has one thread
+;; unless comments are placed freely.
 (defn- comment-buttons
   "Original: nbn."
   [id vk]

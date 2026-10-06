@@ -448,7 +448,8 @@
    [mode-switcher vk]
    [scroll-column {:show-top-fade? show-top-fade? :class (css :padding-top "6px" :padding-bottom "4px")}
     [select-and-pan vk]
-    ;; TODO(port): the comment tool when the plan's object limit is reached.
+    ;; The toolbar shows the comment tool only to people who can comment but not edit;
+    ;; the local app has none, so it is not drawn. TODO(port): that toolbar item.
     (into [spotlight-group] spotlight-tools)
     [more-tools vk {:icon-tool icon-tool}]]])
 
