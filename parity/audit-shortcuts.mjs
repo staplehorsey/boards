@@ -34,8 +34,11 @@ export function chord(s) {
 const GENERATED = {'kb-mode/wireframe-tool': ['d', 'l', 'r', 'o', 'b', 'p', 'a', 'g', 'v']};
 
 const KNOWN_GAPS = {
-  // The notes feature has no note objects in the port yet: the note mode (Expand
-  // card, Add card, Edit stack title) and its tool mode go with them.
+  // The notes feature has no note objects in the port: the note mode (Expand card,
+  // Add card, Edit stack title) and its tool mode go with them. The local
+  // reference cannot reach it either: the mode needs the :notes-in-boards plan
+  // feature, which the local workspace lacks (its toolbar lists Diagram, Wireframe
+  // and Card mode only), so there is nothing to compare a port with.
   'kb-mode/note': {'*': 'note objects (notes feature)'},
   'kb-mode/notes-tool': {'*': 'note objects (notes feature)'},
   'kb-mode/sequence-diagram': {'*': 'sequence diagrams'},

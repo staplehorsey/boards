@@ -3,7 +3,7 @@
   (RMg, PMg, object-hover** OMg) with the highlight path (R5) and the
   object's outline path (ADc/yDc); main.js:206628-206641, 309005-309024,
   489997-490038.
-  TODO(port): comment highlights (JMg)."
+  Comment badges light up in board.comment.box."
   (:require [board.hover.state :as hover]
             [geom.paper :as paper]
             [geom.rect :as rect]
