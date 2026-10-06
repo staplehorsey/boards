@@ -5,7 +5,7 @@
   Adding and replacing pictures is board.attachment.state (an image is an
   :attachment object; a picture dropped or picked with an attachment selected
   replaces it).
-  TODO(port): cropping images (board.image.crop.state)."
+  Cropping is board.image.crop (state and views)."
   (:require [board.attachment.state :as attachment]
             [board.movable.state.add :as add]
             [board.tool.state :as tool]))

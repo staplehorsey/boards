@@ -10,6 +10,7 @@
             [board.canvas.pointer.views :as pointer]
             [board.comment.box :as comment-box]
             [board.plan.stack.views :as stack-views]
+            [board.image.crop.views :as crop-views]
             [board.voting.session :as voting-session]
             [board.voting.views :as voting-views]
             [board.comment.views :as comment-views]
@@ -159,8 +160,8 @@
 
 (defn viewport
   [{:keys [file-id] :as vk}]
-  ;; TODO(port): image cropping (:board.image.crop.state/editing-image?)
-  ;; hides parts of the chrome.
+  ;; Image cropping (:board.image.crop.state/editing-image?) hides the context bar
+  ;; (board.contextbar.api/show-contextbar?).
   (let [bg (token/theme-csscol file-id :canvas)]
     ;; The wheel pans and zooms (z$g), and touches and gestures too (ZP).
     ^{:key vk}
@@ -188,6 +189,7 @@
        [overlay/svg-layer vk {:class (css :pointer-events :none)}
         [mp-views/cursors vk]
         [voting-session/bubbles vk]
+        [crop-views/overlay vk]
         (when-not (<sub :board.history.state/history-mode? (:pane-id vk))
           [comment-views/comments-overlay vk])])
      ^{:key "ac"} [group-views/exit-group-button vk]
@@ -196,6 +198,7 @@
      ^{:key "vt"} [voting-views/start-panel vk]
      ^{:key "sp"} [stack-views/panel vk]
      ^{:key "vb"} [voting-session/session-bar vk]
+     ^{:key "crop"} [crop-views/bar vk]
      (when (<sub :board.contextbar.api/show-contextbar? vk)
        ^{:key "cb"} [contextbar/contextbar vk])
      ;; The image input and upload forms belong to the toolbar's tools.
