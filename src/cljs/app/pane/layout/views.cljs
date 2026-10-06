@@ -2,6 +2,7 @@
   "The pane layout root view: the frame with the navbar and the panes.
   Original: DCg, Wzh, ACg, HAg (main.js:305143, 488155, 305087, 304140)."
   (:require [ai.chat.state]
+            [ai.chat.views :as ai-chat]
             [app.pane.layout.state :as layout]
             [app.pane.views :as pane]
             [app.root.frame :as frame]
@@ -53,6 +54,8 @@
      ;; AAg (the image lightbox, app.lightbox.state/expand-image) is opened by expanding an image in
      ;; comments, which lane F's comments bring.
      [sync-status]
+     ;; The AI chat sidebar (Rog), on the right while it is open.
+     [ai-chat/sidebar]
      [:div {:class (css :display :flex :flex-direction :column :flex 1 :position :relative :background-color (v :bg-canvas))}
       (into [:<>] children)]]))
 

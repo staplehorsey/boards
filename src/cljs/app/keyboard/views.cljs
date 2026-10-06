@@ -1,6 +1,7 @@
 (ns app.keyboard.views
   "Keyboard shortcut bindings mounted by views."
-  (:require [app.context-menu.state]
+  (:require [ai.chat.state]
+            [app.context-menu.state]
             [app.keyboard.state :as state]
             [app.root.state]
             [command.state]
@@ -24,12 +25,15 @@
   defmod-shift-f12 and defmod-shift-y only act with the debug feature, which the
   local app lacks.
   defmod-, opens the Preferences page, which the reference build shows nothing for locally.
-  TODO(server): defmod-. (the AI chat, an agent service)."
+  defmod-. opens or closes the AI chat (the command Agent), where the server has one;
+  elsewhere it does nothing, as in the reference build locally."
   []
   [kb/bindings
    {"defmod-alt-`" new-item!
     "defmod-alt-n" new-item!
     "defmod-k" #(consume! :command.state/open-cmd-menu)
+    ;; Original: the Agent command's keybinding (n$m, "defmod-.").
+    "defmod-." #(when (flow/<sub :ai.chat.state/available?) (consume! :ai.chat.state/toggle-open))
     ;; The browser's save page, except in Arc (whose command bar takes it).
     "defmod-s" (fn [] true)
     "defmod-esc" #(consume! :app.root.state/dispatch-go-to-parent)
