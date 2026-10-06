@@ -3,9 +3,10 @@
   Original: common.reactions.state.emoji (main.js:223833-223910): the emoji
   data (emoji-mart's: categories, emojis by id, aliases, the sprite sheet's
   size) is fetched once from /s/data/emoji, and indexed by id; the workspace's
-  custom emojis (xpd) come from the server, which the local library lacks.
-  TODO(server): custom emojis."
-  (:require [lazy.state]
+  custom emojis (xpd with vpd) come from the server (common.reactions.state)
+  and are added to it as the picker's Custom category."
+  (:require [common.reactions.state :as reactions]
+            [lazy.state]
             [uni.flow :as flow]))
 
 (def ^:private data-url "/s/data/emoji/emoji_51a60f2eb79a31b4b0c35bdfa598fca0.json")
@@ -59,3 +60,25 @@
   (if skin (assoc-in db [::root :skin] skin) (update db ::root dissoc :skin)))
 
 (flow/reg-event ::set-skin-tone set-skin-tone)
+
+;; The workspace's custom emojis as emoji-mart's `custom` option: one
+;; category, Custom, whose emojis are pictures. Original: vpd (used by xpd's
+;; init call; none gives no category).
+(defn custom-category
+  "emoji-mart's custom categories for `custom-emojis` (as
+  common.reactions.state lists them), or nil with none."
+  [custom-emojis]
+  (when (seq custom-emojis)
+    [{:id "custom" :name "Custom"
+      :emojis (mapv (fn [{:keys [id name url]}]
+                      {:id id :name name :keywords [name] :skins [{:src url}]})
+                    custom-emojis)}]))
+
+(flow/reg-sub ::custom-category custom-category [::reactions/custom-emojis])
+
+;; Every emoji by id: emoji-mart's, and the custom ones (by their ids), as
+;; the picker's data holds them after init.
+(flow/reg-sub ::all-emojis
+              (fn [{:keys [emojis custom]}]
+                (into emojis (map (fn [e] [(:id e) (assoc e :custom? true)])) custom))
+              {:emojis [::emojis] :custom [::reactions/custom-emojis]})

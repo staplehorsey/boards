@@ -18,7 +18,7 @@
             [board.viewport.state :as viewport]
             [clojure.string :as str]
             [common.comment.state.reactions :as reactions]
-            [common.reactions.state]
+            [common.reactions.state :as emoji-state]
             [common.reactions.state.emoji]
             [common.icon :as icon]
             [common.menu :as menu]
@@ -194,11 +194,14 @@
   sticky search, native emojis) into `el`."
   [^js el data pick]
   (when (and el data (zero? (.-childElementCount el)))
-    (let [picker (emoji-mart/Picker.
-                  #js {:data data :theme "dark" :set "native" :autoFocus true
+    (let [;; The workspace's custom emojis, as the Custom category (original: xpd's init with vpd).
+          custom (flow/sub @flow/app-db :common.reactions.state.emoji/custom-category)
+          options #js {:data data :theme "dark" :set "native" :autoFocus true
                        :skin (flow/sub @flow/app-db :common.reactions.state.emoji/skin-tone)
                        :onSkinToneChange (fn [skin] (flow/dispatch :common.reactions.state.emoji/set-skin-tone skin))
-                       :onEmojiSelect (fn [^js e] (pick (or (.-native e) (.-id e))))})]
+                       :onEmojiSelect (fn [^js e] (pick (or (.-native e) (.-id e))))}
+          _ (when (seq custom) (set! (.-custom options) (clj->js custom)))
+          picker (emoji-mart/Picker. options)]
       (.setAttribute picker "class" "us-637ca093 us-91b9f439")
       ;; The panel's slate instead of emoji-mart's dark grey.
       (.setProperty (.-style picker) "--rgb-background" "75, 92, 107")
@@ -223,6 +226,7 @@
               :class "us-e3b9d6d2 us-25f16f4b us-14d2eb58 us-cb974c54"
               :style {:position "fixed" :left (- (+ (:x rect) (/ (:width rect) 2)) 165.5) :top (+ (:y rect) (:height rect) 8)
                       :background-color "var(--background,oklch(33% 0.029558 248))" :z-index 9999}}
+        ^{:key (count (flow/sub @flow/app-db :common.reactions.state/custom-emojis))}
         [:div {:ref (fn [el] (when (object? data) (mount-picker! el data pick)))}]]])))
 
 (defn- comment-link [vk id]
@@ -315,6 +319,9 @@
            (when (and (empty? reactions) (or @hover? picker-here?))
              [:div {:style {:height 13}}])
            (when (seq reactions)
+             ;; Custom emoji reactions show the workspace's pictures.
+             (when (some (comp emoji-state/custom-emoji-id? first) reactions)
+               (js/setTimeout #(flow/dispatch :common.reactions.state/fetch-custom-emojis) 0))
              [:div {:style {:display "flex" :gap 4 :margin-top 8 :margin-bottom 4 :flex-wrap "wrap"}}
               (for [[emoji n mine?] reactions]
                 ^{:key emoji}
@@ -323,7 +330,13 @@
                           :style (merge emoji-font {:height 24 :padding "0 6px" :border-radius 3 :background "transparent" :cursor "pointer"
                                                     :border (str "1px solid " (if mine? "oklch(51% 0.255129 301)" "rgba(255,255,255,0.2)"))
                                                     :color "oklch(1 0 248)" :font-size 14 :display "flex" :align-items "center" :gap 6})}
-                 emoji [:span {:style {:font-size 12 :font-family "Dinsical, system-ui, sans-serif"}} n]])])])]
+                 (if (emoji-state/custom-emoji-id? emoji)
+                   (let [custom (flow/sub @flow/app-db :common.reactions.state/custom-emoji emoji)]
+                     [:img {:src (or (:url custom) "/s/images/missing-emoji_e30910d1cd0a504aa42860fc7eac594e.svg")
+                            :alt (str ":" (or (:name custom) "emoji") ":") :title (some->> (:name custom) (str ":"))
+                            :style {:width 16 :height 16 :object-fit "contain"}}])
+                   emoji)
+                 [:span {:style {:font-size 12 :font-family "Dinsical, system-ui, sans-serif"}} n]])])])]
        (when (and @tip @hover? (not picker-here?))
          [:div {:style {:position "fixed" :left (:x @tip) :top (- (:y @tip) 36) :transform "translateX(-50%)" :z-index 9999
                         :padding "4px 8px" :border-radius 3 :background "oklch(0.2 0.03 248)" :color "#FFFFFF" :font-size 12
