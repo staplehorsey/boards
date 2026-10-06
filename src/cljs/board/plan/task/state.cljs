@@ -328,3 +328,15 @@
                     (if (and (= :task (:item-type task)) color (not= color (get-in before [:data :card-color])))
                       (update-card db (:item-id task) #(assoc-in % [:data :style :color] color))
                       db))))
+
+(defn set-following
+  "Follows or unfollows the task's comments. Original: the bell."
+  [db task-id user-id follow?]
+  (if-let [task (items/get-item db task-id)]
+    (let [fs (set (get-in task [:data :follower-ids]))]
+      (if (= follow? (contains? fs user-id))
+        db
+        (toggle-following db task-id user-id)))
+    db))
+
+(flow/reg-event ::set-following set-following)
