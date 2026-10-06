@@ -17,6 +17,9 @@
             [icon.state]
             [items.trash.state]
             [items.url]
+            [clojure.string :as str]
+            [items.icon.state]
+            [reagent.dom.server :as server]
             [red.react :as react]
             [red.router]
             [uni.core :refer [css cx]]
@@ -135,17 +138,39 @@
       [parent-content* {:item-id (:item-id item) :parent-id (:parent-id item)} [content* item opts]]
       [content* item opts])))
 
+(def ^:private default-favicon "/s/images/boards-favicon.svg")
+
+(defn- css-color
+  "The color an icon color's CSS variable stands for (the page's own, as a favicon is outside it)."
+  [color]
+  (let [{:keys [color fill]} (icon.state/color-style color false)
+        variable (some->> color (re-find #"var\((--[^)]+)\)") second)
+        resolved (when variable (some-> (js/getComputedStyle js/document.body) (.getPropertyValue variable) str/trim not-empty))]
+    (or resolved (when (not= "currentColor" fill) fill) "#444")))
+
 (defn- favicon
-  "Shows the item's icon as the page icon while its pane is active.
-  Original: OBe/NBe (items.views.meta/favicon and favicon-color).
-  The icon has no partition locally (see icon.state), so this only asks the
-  icon library for it, as the original does, and the favicon stays the default."
+  "Shows the item's icon as the page icon while its pane is active: the icon, 16 across, in the item's
+  color, as an SVG; the page's own icon again once it isn't. Original: OBe/NBe
+  (items.views.meta/favicon and favicon-color)."
   [item-id]
-  (when (not (false? (:active? (react/use-context pane-views/pane-context))))
-    (when-let [item (<sub ::items/item item-id)]
-      (when (meta/default-icon-name item)
-        (<sub :icon.state/icon-svg nil (meta/default-icon-name item))
-        nil))))
+  (let [active? (not (false? (:active? (react/use-context pane-views/pane-context))))
+        item (<sub ::items/item item-id)
+        icon-name (when (and active? item) (meta/default-icon-name item))
+        color (when item (items.icon.state/item-color item))
+        ;; (An icon the library hasn't loaded, or doesn't have, shows nothing: the page's own stays.)
+        svg (when icon-name
+              (<sub :icon.state/rendered icon-name {:size 16 :deco :fill :color (css-color color)}))
+        markup (some-> svg (update 1 assoc :xmlns "http://www.w3.org/2000/svg") server/render-to-static-markup)]
+    (react/use-effect
+     (fn []
+       (when markup
+         (when-let [link (js/document.querySelector "link[rel~='icon']")]
+           (set! (.-type link) "image/svg+xml")
+           (set! (.-href link) (str "data:image/svg+xml," (js/encodeURIComponent markup)))
+           (fn []
+             (set! (.-href link) default-favicon)))))
+     #js [markup])
+    nil))
 
 (defn- pane-item-content
   "Original: iBi."

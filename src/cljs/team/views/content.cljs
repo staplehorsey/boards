@@ -18,9 +18,10 @@
   "The section name and its actions. Original: ZPi."
   [{:keys [section]}]
   (let [private? (private? section)]
-    ;; TODO(port): team sections show the team icon picker (XBe), the
-    ;; favorites star (xgi) and the sync indicator (n3h).
+    ;; TODO(port): team sections show the favorites star (xgi) and the sync indicator (n3h).
     [:div {:class (css :align-items :center :display :flex :justify-content :center)}
+     ;; A team section has its icon, which can be changed (the original keeps it in the team).
+     (when-not private? [titlebar/item-icon {:item section :size 16}])
      [titlebar/crumb {:title (model/item-label section)
                       :container* :h1
                       :class (if private? (css :margin-left "6px") (css :margin-left "2px"))

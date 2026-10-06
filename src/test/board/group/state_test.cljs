@@ -28,3 +28,19 @@
         inside (note :in 2100 10 50 50)
         items (into {} (map (juxt :item-id identity)) [wide inside])]
     (is (= :wide (group/calc-parent-id items inside :index (group/candidate-index items))))))
+
+(defn- ordered [o order] (assoc-in o [:data :order] [order]))
+
+(deftest an-overlay-hides-what-lies-under-it-from-auto-grouping
+  (let [panel (ordered (note :panel 0 0 500 500) 1)
+        overlay (-> {:item-id :overlay :parent-id :board :item-type :object
+                     :data {:object-type :w-overlay :rect {:x 0 :y 0 :width 500 :height 500}}}
+                    (ordered 2))
+        above (ordered (note :above 0 0 500 500) 3)
+        child (ordered (note :child 100 100 50 50) 4)
+        build (fn [& os] (into {} (map (juxt :item-id identity)) os))]
+    (is (= :panel (group/calc-parent-id (build panel child) child)) "no overlay: it joins the panel")
+    (is (nil? (group/calc-parent-id (build panel overlay child) child)) "the overlay is over the panel: it joins nothing")
+    (is (= :above (group/calc-parent-id (build panel overlay above child) child)) "what is over the overlay still takes it")
+    (let [items (build panel overlay child)]
+      (is (nil? (group/calc-parent-id items child :index (group/candidate-index items))) "the index knows the overlay"))))
