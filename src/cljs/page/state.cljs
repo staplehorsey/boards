@@ -3,8 +3,12 @@
   (:data :content). The first block is the title, which is also the file's
   title, and an empty paragraph always ends the page. Original: the page
   editor's document (main.js n3) and its title plugin.
-  TODO(port): the original keeps the document in its own store; here the
-  blocks are part of the file item."
+  TODO(port): the original keeps the document as items of their own: each
+  block is a :block item under the page (its :tag, :idx and its text as a map
+  of nodes, a character each, keyed by index) and the page's title is the
+  file's :nodes; here the blocks are one :content map in the file item (and
+  text is runs of strings), so a doc saved by the original is not read, nor
+  does ours read as one."
   (:require [clojure.string :as str]
             [board.text.layout :as layout]
             [items.state :as items]

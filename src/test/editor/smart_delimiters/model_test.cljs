@@ -11,3 +11,8 @@
 (deftest taking-code-off-turns-straight-quotes-curly
   (is (= "say “hi” it’s ‘a’" (nodes/text (model/curl ["say \"hi\" it's 'a'"] 0 nil))))
   (is (= "“x”" (nodes/text (model/curl ["\"x\""] 0 nil)))))
+
+(deftest code-blocks-keep-quotes-straight
+  (is (false? (model/supports-smart-quotes? [] :code-block)))
+  (is (true? (model/supports-smart-quotes? [] :p)))
+  (is (false? (model/supports-smart-quotes? [:code] :p))))

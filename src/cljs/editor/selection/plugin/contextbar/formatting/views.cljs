@@ -5,15 +5,17 @@
   editor.selection.plugin.contextbar.formatting.views (the
   selection-contextbar-content* method of the formatting plugin,
   main.js:455736), which the page editor draws over its selection.
-  TODO(port): the comment button (a comment on the selected text), and the
-  overflow menu's paste, paste as, copy as Markdown and link to the block,
-  and the spelling settings."
+  The comment button starts a comment on the selected text; the overflow menu
+  copies, cuts and pastes (as), copies as Markdown and a link to the block,
+  and opens the spelling settings."
   (:require [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [editor.core.state.upd :as upd]
             [board.editor.views :as editor-views]
             [editor.contextbar.state]
             [items.state]
             [editor.core.state.focus]
+            [editor.blockument.comment.state]
+            [editor.spelling.settings]
             [editor.core.state.indent]
             [editor.quote.state]
             [editor.core.views.input :as input]
@@ -21,6 +23,7 @@
             [editor.selection.plugin.contextbar.formatting.state :as state]
             [editor.slash.state :as slash]
             [editor.slash.views :as slash-views]
+            [common.clipboard.state]
             [reagent.core :as r]
             [uni.core :refer [cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -57,7 +60,8 @@
         (let [r (.getBoundingClientRect (.getRangeAt sel 0))
               box (.getBoundingClientRect container)]
           {:center (- (+ (.-left r) (/ (.-width r) 2)) (.-left box))
-           :top (- (.-top r) (.-top box))})))))
+           :top (- (.-top r) (.-top box))
+           :container-width (.-width box)})))))
 
 (def ^:private gap
   "Between the bar and the selection."
@@ -67,6 +71,20 @@
 
 (defn- copy! [cut?]
   (.execCommand js/document (if cut? "cut" "copy")))
+
+(defn- read-clipboard!
+  "Calls `then` with what the clipboard holds: {:html :text :files}."
+  [then]
+  (-> (js/navigator.clipboard.read)
+      (.then (fn [items]
+               (let [^js item (first items)
+                     types (array-seq (some-> item .-types))
+                     text-of (fn [t] (if (some #{t} types) (-> (.getType item t) (.then #(.text %))) (js/Promise.resolve nil)))
+                     file-of (fn [t] (-> (.getType item t) (.then #(js/File. #js [%] (str "image." (second (re-find #"/(\w+)" t))) #js {:type t}))))
+                     images (filter #(clojure.string/starts-with? % "image/") types)]
+                 (-> (js/Promise.all #js [(text-of "text/html") (text-of "text/plain") (js/Promise.all (clj->js (map file-of images)))])
+                     (.then (fn [[html text files]] (then {:html html :text text :files (vec (array-seq files))})))))))
+      (.catch (fn [_] nil))))
 
 (defn- menu-open? [menu] (= menu (<sub :editor.contextbar.state/current-menu)))
 
@@ -79,6 +97,7 @@
   "The bar itself, placed `at` over the selection of `o`."
   [vk object-id o at {:keys [anchor focus edit! open-link!]}]
   (r/with-let [size (r/atom nil)
+               paste-as-open? (r/atom false)
                _ (flow/dispatch :editor.contextbar.state/add-usage object-id)]
     (let [db @flow/app-db
           blocks (state/selection-blocks o anchor focus)
@@ -90,7 +109,10 @@
           [_ title icon] (or (some #(when (= kind (first %)) %) slash/kinds) (first slash/kinds))
           edit (fn [event & args] (edit! (into event args)))
           {:keys [width height]} @size
-          left (- (:center at) (/ (or width 0) 2))
+          ;; Kept inside the page, a margin from its edges.
+          left (-> (- (:center at) (/ (or width 0) 2))
+                   (min (- (:container-width at) (or width 0) gap))
+                   (max gap))
           top (- (:top at) (or height 40) gap)]
       [:div {:class "us-29a0b051 us-a0408afe us-792f39a2 us-a11a835d"
              :style {:left left :top top :visibility (when-not width "hidden")}
@@ -163,15 +185,55 @@
                                              (flow/dispatch :editor.selection.dom/sync-selection! object-id)
                                              (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update object-id false))}]])]
         [wide-divider]
+        [button {:icon :comment-outline-20 :tooltip "Add comment" :shortcut [c/mod-key c/shift-key "M"] :aria-label "Comment"
+                 :on-click (fn [_] (flow/dispatch :editor.blockument.comment.state/add-comment vk object-id anchor focus))}]
+        [wide-divider]
         [:div {:class "us-4bff2973 us-095ad1d2" :aria-label "overflow"}
          [button {:icon :ellipsis-1-20 :on-click #(toggle-menu! % object-id :overflow)}]
          (when (menu-open? :overflow)
-           [c/popover {:arrow-pos :top :class (below-menu-class)}
-            [:div {:class "us-095ad1d2 us-4c8942f4 us-5610b407"}
+           [c/popover {:arrow-pos :top :size :medium :class (below-menu-class)}
+            [:div {:class "us-095ad1d2 us-4c8942f4 us-5610b407" :style {:padding "0 11px"}}
              [c/menu-item {:icon :copy-20 :title "Copy" :shortcut [c/mod-key "C"]
                            :on-click (fn [] (flow/dispatch :editor.contextbar.state/close-current-menu) (copy! false))}]
+             [c/menu-item {:icon :markdown-20 :title "Copy as Markdown" :shortcut [c/mod-key c/shift-key "C"]
+                           :on-click (fn []
+                                       (flow/dispatch :editor.contextbar.state/close-current-menu)
+                                       (flow/dispatch ::state/copy-as-markdown vk object-id anchor focus))}]
+             [c/menu-item {:icon :link-to-object-20 :title "Copy link to block" :shortcut [c/mod-key c/alt-key c/shift-key "C"]
+                           :on-click (fn []
+                                       (flow/dispatch :editor.contextbar.state/close-current-menu)
+                                       (flow/dispatch ::state/copy-link-to-block vk object-id anchor focus))}]
              [c/menu-item {:icon :cut-20 :title "Cut" :shortcut [c/mod-key "X"]
-                           :on-click (fn [] (flow/dispatch :editor.contextbar.state/close-current-menu) (copy! true))}]]])]
+                           :on-click (fn [] (flow/dispatch :editor.contextbar.state/close-current-menu) (copy! true))}]
+             [c/menu-item {:icon :paste-20 :title "Paste" :shortcut [c/mod-key "V"]
+                           :on-click (fn []
+                                       (flow/dispatch :editor.contextbar.state/close-current-menu)
+                                       (read-clipboard! #(edit [::state/paste vk object-id %])))}]
+             [:div {:style {:position :relative}
+                    :on-mouse-enter (fn []
+                                      (reset! paste-as-open? true)
+                                      (read-clipboard! #(flow/dispatch :common.clipboard.state/set-clipboard-data %)))
+                    :on-mouse-leave #(reset! paste-as-open? false)}
+              [c/menu-item {:icon :paste-as-20 :title "Paste as" :selected? @paste-as-open?}]
+              [c/symbol-icon {:icon :chevron-right-16 :width 16 :height 16
+                              :icon-style {:position :absolute :right 10 :top 7 :color "var(--us-fg-base-elevated-88b39708)" :pointer-events :none}}]
+              (when @paste-as-open?
+                [c/popover {:style {:position :absolute :left "100%" :top -8 :margin-left 4 :min-width 180}}
+                 (let [options (<sub :common.clipboard.state/paste-as-options {:type :editor})]
+                   [:div {:class "us-095ad1d2 us-4c8942f4 us-5610b407"}
+                    (if (seq options)
+                      (for [{:keys [as title icon]} options]
+                        ^{:key (str as)}
+                        [c/menu-item {:icon icon :title title
+                                      :on-click (fn []
+                                                  (flow/dispatch :editor.contextbar.state/close-current-menu)
+                                                  (edit [::state/paste-as vk object-id as]))}])
+                      [c/menu-item {:title "No available paste options"}])])])]
+             [:div {:style {:height 1 :margin "6px 10px" :background "rgba(255,255,255,0.12)"}}]
+             [c/menu-item {:icon :obj-sliders-vert-20 :title "Spelling settings"
+                           :on-click (fn [^js e]
+                                       (flow/dispatch :editor.contextbar.state/close-current-menu)
+                                       (flow/dispatch :editor.spelling.settings/open))}]]])]
         [wide-divider]
         [button {:icon :close-20 :tooltip "Deselect"
                  :on-click (fn []

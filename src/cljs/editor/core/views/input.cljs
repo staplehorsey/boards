@@ -8,6 +8,7 @@
   (:require [account.state.user]
             [board.contextbar.freeze :as bar-freeze]
             [clojure.string :as str]
+            [editor.core.model.frame :as frame-model]
             [editor.spelling.state]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
@@ -20,20 +21,11 @@
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
-(def ^:private frame-block-id
-  "The id of the one paragraph a frame's name is edited in."
-  #uuid "f4a3e1b2-7c5d-4e6f-8a9b-0c1d2e3f4a5b")
+(def ^:private frame? frame-model/frame?)
 
-(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
-
-(defn editable
-  "`o` as the editor sees it: a frame's name (its :text) is edited as one
-  paragraph, which isn't stored. Original: the frame label's editor
-  (frames keep their name in :text)."
-  [o]
-  (if (frame? o)
-    (assoc-in o [:data :content] {frame-block-id {:tag :p :idx "1" :content (if-let [t (not-empty (get-in o [:data :text]))] [t] [])}})
-    o))
+(def editable
+  "`o` as the editor sees it: a frame's name is edited as one paragraph."
+  frame-model/editable)
 
 (defn- stored
   "`o` as saved: a frame keeps the text of its paragraphs as :text."
@@ -255,6 +247,19 @@
                                  (:dirty? h) (update :undo (fnil conj []) (:base h))))
       db)))
 
+(defonce ^{:doc "(fn [db redo?]) that undoes or redoes the board's last checkpoint (registered by
+  board.editor.state, which has the board's undo)."}
+  board-undo-fn (atom nil))
+
+(defn reg-board-checkpoint
+  "A board change made while editing is a history entry of the editor's own:
+  undoing past it undoes the board's checkpoint (the :input-undo? of the
+  board's undo). Original: ERm of board.undo.state/reg-checkpoint."
+  [db id]
+  (let [h (history db id)
+        h (if (:dirty? h) (-> h (update :undo (fnil conj []) (:base h)) (assoc :dirty? false)) h)]
+    (assoc-in db [::undo id] (-> h (update :undo (fnil conj []) {:board-undo? true}) (assoc :redo [] :prev nil)))))
+
 (defn reg-checkpoint
   "Ends the history entry being made: the edits since it started are undone
   together. Original: editor.core.state.undo/reg-checkpoint (SO)."
@@ -279,14 +284,17 @@
           h (history db object-id)
           h (if (:dirty? h) (-> h (update :undo (fnil conj []) (:base h)) (assoc :dirty? false)) h)
           [from to] (if redo? [:redo :undo] [:undo :redo])]
-      (if-let [{target :content [anchor focus] :selection} (peek (get h from))]
-        (let [o (assoc-in o [:data :content] target)]
+      (if-let [{target :content [anchor focus] :selection board-undo? :board-undo?} (peek (get h from))]
+        (if board-undo?
+          (cond-> (assoc-in db [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:board-undo? true}) (assoc :prev nil)))
+            @board-undo-fn (@board-undo-fn redo?))
+          (let [o (assoc-in o [:data :content] target)]
           (-> (save-object db vk o)
               (assoc-in [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:content content}) (assoc :prev nil)))
               (dissoc ::pending-marks)
               (assoc ::caret (cond (nil? anchor) (end-position o)
                                    (= anchor focus) anchor
-                                   :else {:anchor anchor :focus focus}))))
+                                   :else {:anchor anchor :focus focus})))))
         (assoc-in db [::undo object-id] h)))
     db))
 
