@@ -55,8 +55,10 @@
                                                                   {})))
                                      :frame-label-layer (unicanvas/createLabelLayer uc))]
                  ;; The history facet (CYh/yYh): the objects facet draws the selected
-                 ;; change's snapshot in history mode. TODO(port): its separate layers
-                 ;; and the ghost of the current state (the original draws that over it).
+                 ;; change's snapshot in history mode. The original draws it in
+                 ;; layers of its own, the live ones veiled (70%) beneath the past ones; here the
+                 ;; past ones swap into the objects' layer and the current state is the faint
+                 ;; objects beneath (sync-ghosts!).
                  (-> instance
                      debug/add
                      (objects/add on-ready)

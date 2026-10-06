@@ -5,6 +5,7 @@
   (:require ["/red/canvas/index.js" :as unicanvas]
             [board.canvas.facet :as facet]
             [board.object.state.bounds]
+            [board.present.api]
             [board.present.state :as present]
             [board.viewport.state :as viewport]
             [uni.flow :as flow :refer [<sub]]))
@@ -12,7 +13,10 @@
 (flow/reg-sub ::hide-object-ids
               ;; Original: NXh.
               (fn [db {:keys [file-id] :as vk}]
-                (when-let [visible (flow/sub db ::present/visible-object-ids vk)]
+                ;; Only while presenting: the visible ids are found by scanning the board,
+                ;; which this subscription (of the whole db) would do after every change.
+                (when-let [visible (when (flow/sub db :board.present.api/presenting? vk)
+                                     (flow/sub db ::present/visible-object-ids vk))]
                   (let [r (flow/sub db ::viewport/visible-canvas-rect vk)]
                     (set (remove visible (flow/sub db :board.object.state.bounds/objects-touching-rect file-id r)))))))
 

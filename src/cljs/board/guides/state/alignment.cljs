@@ -3,6 +3,7 @@
   alignment guides they show. Original: board.guides.state.alignment (j3c,
   B3c, D3c; main.js:214901-215020, 446648-446664)."
   (:require [board.group.object.state :as group-object]
+            [board.object.state.transient :as transient]
             [board.guides.model :as model]
             [board.guides.state.toggle]
             [board.hover.state]
@@ -53,6 +54,12 @@
                         (:y e) {:y (js/Math.floor (:y e)) :rect r}))
           (get-in object [:data :edges]))))
 
+(defn- rendered-objects
+  "The board's objects as drawn: the saved ones, as the render copies (which a
+  remote move changes first) have them."
+  [db file-id]
+  (merge (get-in db [:items file-id :woc :items]) (get-in db [::transient/objects file-id])))
+
 (defn active-snap-points
   "The snap points of the objects in view (in the frame under the pointer,
   when there is one), leaving out the selected, moving and active group's
@@ -62,7 +69,7 @@
   (X6b); `only-object-id` keeps only that object's points."
   [db {:keys [file-id] :as vk} & {:keys [resizing? extra-snap-points only-object-id connector-edges?]}]
   (when-not (flow/sub db :board.guides.state.toggle/hide-guides?)
-    (let [items (get-in db [:items file-id :woc :items])
+    (let [items (rendered-objects db file-id)
           selected (flow/sub db ::selected-object-ids vk resizing?)
           moving-ids (or (flow/sub db ::moving/all-moving-object-ids) #{})
           active-group (group-object/active-group-id db vk)
@@ -92,7 +99,7 @@
 (flow/reg-memo-sub ::active-snap-points
                    ;; What active-snap-points reads, so it is not run again after every change of the db.
                    (fn [db {:keys [file-id] :as vk}]
-                     [(flow/sub db :board.guides.state.toggle/hide-guides?) (get-in db [:items file-id :woc :items])
+                     [(flow/sub db :board.guides.state.toggle/hide-guides?) (get-in db [:items file-id :woc :items]) (get-in db [::transient/objects file-id])
                       (flow/sub db ::resize-info/resizing? vk) (flow/sub db ::selected-object-ids vk (flow/sub db ::resize-info/resizing? vk))
                       (flow/sub db ::moving/all-moving-object-ids) (group-object/active-group-id db vk)
                       (flow/sub db ::viewport/visible-canvas-rect vk) (flow/sub db :board.hover.state/top-hover-object vk frame?)])
