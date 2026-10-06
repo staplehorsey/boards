@@ -479,6 +479,69 @@ fn make_mind_nodes(
 }
 
 // ---------------------------------------------------------------------------
+// Sequence diagrams
+
+/// The colors new participants take in turn (board.sequence-diagram.diagram/participant-colors).
+const PARTICIPANT_COLORS: [&str; 5] = ["dark-purple", "blue", "green", "orange", "red"];
+
+/// A sequence diagram object as the client makes it
+/// (board.sequence-diagram.compound.tool, diagram): its `:diagram` holds the
+/// participants and the events, maps from identifier to `{:identifier :content
+/// :style :order}` (events also `:from` and `:to`); the rect starts empty and
+/// the client lays the parts out and draws them when it loads the object.
+/// Spec: `participants` (names, or `{name, color}`) and `events` (`{from, to,
+/// text, dashed, head}`, the ends being participant names or positions).
+fn make_sequence_diagram(o: &Value, ctx: &mut Ctx) -> ApiResult<Made> {
+    let specs = o["participants"].as_array().filter(|a| !a.is_empty()).cloned().unwrap_or_else(|| vec![json!("Participant 1")]);
+    let mut participants = Map::new();
+    let mut ids: Vec<(Uuid, String)> = vec![];
+    for (i, p) in specs.iter().enumerate() {
+        let (name, color) = match p {
+            Value::String(s) => (s.clone(), None),
+            Value::Object(_) => (str_of(p, "name").or_else(|| str_of(p, "text")).unwrap_or("").to_string(), str_of(p, "color")),
+            _ => return Err(ApiError::BadRequest("a participant is a name or {name, color}".into())),
+        };
+        let id = Uuid::new_v4();
+        let color = color.unwrap_or(PARTICIPANT_COLORS[i % PARTICIPANT_COLORS.len()]);
+        participants.insert(
+            id.to_string(),
+            json!({ ":identifier": id, ":content": content_of(&json!(name), OBJECT_TAGS)?, ":style": { ":color": kw(color) }, ":order": [i + 1] }),
+        );
+        ids.push((id, name));
+    }
+    let end = |v: &Value| -> ApiResult<Uuid> {
+        match v {
+            Value::String(s) => ids.iter().find(|(_, n)| n == s).map(|(i, _)| *i).ok_or_else(|| ApiError::BadRequest(format!("no participant named {s:?}"))),
+            Value::Number(n) => n.as_u64().and_then(|i| ids.get(i as usize)).map(|(i, _)| *i).ok_or_else(|| ApiError::BadRequest("no participant at that position".into())),
+            _ => Err(ApiError::BadRequest("an event goes from and to a participant (its name, or its position from 0)".into())),
+        }
+    };
+    let mut events = Map::new();
+    for (i, e) in o["events"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+        let id = Uuid::new_v4();
+        let mut style = serde_json::Map::new();
+        style.insert(":head".into(), json!(kw(str_of(e, "head").unwrap_or("arrow"))));
+        if let Some(t) = str_of(e, "tail") {
+            style.insert(":tail".into(), json!(kw(t)));
+        }
+        if e["dashed"].as_bool() == Some(true) {
+            style.insert(":deco".into(), json!(":dashes"));
+        }
+        events.insert(
+            id.to_string(),
+            json!({ ":identifier": id, ":from": end(&e["from"])?, ":to": end(&e["to"])?,
+                    ":content": content_of(&json!(e["text"].as_str().unwrap_or("")), OBJECT_TAGS)?, ":style": style, ":order": [i + 1] }),
+        );
+    }
+    let order = ctx.next_order();
+    let d = json!({
+        ":object-type": ":sequence-diagram", ":diagram": { ":participants": participants, ":events": events },
+        ":rect": rect_json(num(o, "x").unwrap_or(0.0), num(o, "y").unwrap_or(0.0), 0.0, 0.0), ":positions": {}, ":v": 91, ":order": [order],
+    });
+    Ok(Made { id: Uuid::new_v4(), data: d })
+}
+
+// ---------------------------------------------------------------------------
 // Freehand and wireframe components
 
 /// A stroke through `points` as the pen makes one (`board.freehand.model`
@@ -1037,6 +1100,7 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
                 cy = make_mind_nodes(&c, ctx, root_id, &root_copy, 1, &mut used, (x + 300.0, cy), &mut out)?;
             }
         }
+        "sequence_diagram" => out.push(make_sequence_diagram(o, ctx)?),
         "mindmap_node" => {
             let parent = ctx.resolve(&sd(o, "parent"))?;
             let pdata = match ctx.placed.get(&parent) {

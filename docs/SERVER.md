@@ -403,6 +403,17 @@ connector routes and mind map layouts are computed there.
     same call), with a `text` label.
   - `mindmap` (a root with nested `children: [{text, children}]`) and
     `mindmap_node` (branches under an existing node: `parent`).
+  - `sequence_diagram` (`x`, `y`, `participants`: names or `{name, color}`, left
+    to right, and `events`: `{from, to, text, dashed, head}` top to bottom, the
+    ends being participant names or positions from 0) makes the diagram object
+    the app's tool makes: its `:diagram` (participants and events, each
+    `{:identifier :content :style :order}`, events also `:from` and `:to`) with an
+    empty rect, which the client lays out and draws when it loads it. `get_board`
+    describes one as a diagram, not raw data: `participants` in order
+    (`{id, position, name, color}`), `events` in order (`{id, position, from, to,
+    from_name, to_name, label, dashed, head, tail}`) and `text`, the participants then
+    `A -> B: label` (`-->` when dashed) per event. `update_objects` reaches a
+    diagram's parts through `patch` only.
   - `stack` (`title`, `cards`) and `card` (`title`, `stack`; a card is a
     `:task` object plus a `:task` item in the board's task container, made
     for you). `link` (`url`; `enrich: true` fetches the page's title and
