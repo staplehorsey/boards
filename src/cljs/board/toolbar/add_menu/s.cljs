@@ -14,6 +14,9 @@
             [board.link.state]
             [board.mindmap.state]
             [board.plan.note.state]
+            [board.sequence-diagram.compound.tool]
+            [board.sequence-diagram.state]
+            [workspace.state.get]
             [board.plan.stack.state]
             [board.plan.task.state]
             [board.timer.state]
@@ -201,7 +204,12 @@
     (toolbar/tool-item k {:title "Card" :tags ["project"] :add-menu {:weight 410} :shortcut-mode #{:notes :board}
                           :on-click (dispatcher :board.plan.note.state/select-note-tool)})))
 
-;; TODO(port): the sequence diagram's item.
+;; Sequence diagrams, with the workspace feature. Original: the
+;; :sequence-diagram toolbar-item (G1; main.js:503287).
+(defmethod toolbar/toolbar-item :sequence-diagram [k]
+  (when (flow/sub @flow/app-db :workspace.state.get/feature? :sequence-diagram-objects)
+    (toolbar/tool-item k {:title "Sequence diagram" :add-menu {:weight 22}
+                          :on-click (dispatcher :board.sequence-diagram.compound.tool/select-sequence-diagram-tool)})))
 
 (defn items
   "Every tool's item with an :add-menu entry, its :add-menu merged in.

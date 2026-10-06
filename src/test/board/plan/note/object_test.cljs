@@ -47,6 +47,8 @@
   (let [n (note-with "Plan" "Details" {:follower-ids #{:me} :assignee-id :you})]
     (is (= [[:description] [:watching] [:assignee :you]] (note/badges n {:user-id :me})))
     (is (= [[:description] [:watching] [:comments 2] [:assignee :you]] (note/badges n {:user-id :me :comment-count 2})))
+    (testing "a note with threads, all read, still shows the (empty) comments badge"
+      (is (= [[:description] [:watching] [:comments 0] [:assignee :you]] (note/badges n {:user-id :me :comment-count 0}))))
     (is (= [] (note/badges (note-with "x") {:user-id :me})))
     (testing "the footer sits at the bottom right, a badge a step from the next"
       (let [{:keys [footer badges]} (note/footer-rects n 3)]
@@ -55,3 +57,28 @@
         (is (= 28 (- (:x (second badges)) (:x (first badges)))))
         (is (= (+ 100 216) (+ (:x footer) (:width footer))))
         (is (= (+ 200 108) (+ (:y footer) (:height footer))))))))
+
+(deftest a-rich-description-is-several-blocks
+  (let [n (note-with "Plan" "Details")
+        blocks [[:b1 {:tag :h2 :idx "a" :content ["Goals"]}] [:b2 {:tag :ul :idx "b" :content ["One"]}]]
+        r (note/with-description-blocks n blocks)]
+    (testing "after the title, in order, with the text readable"
+      (is (= [:title :h2 :ul] (map (comp :tag val) (sort-by (comp str :idx val) (get-in r [:data :content])))))
+      (is (= "Plan" (note/title-text r)))
+      (is (= "Goals\nOne" (note/description-text r)))
+      (is (true? (note/description? r))))
+    (testing "its blocks come back"
+      (is (= [:h2 :ul] (map (comp :tag second) (note/description-blocks r)))))
+    (testing "changing the title keeps them, ids and all"
+      (let [t (note/with-title r "New")]
+        (is (= "New" (note/title-text t)))
+        (is (= (note/description-blocks r) (note/description-blocks t)))))
+    (testing "a note without a title gets one"
+      (let [r (note/with-description-blocks (assoc-in n [:data :content] {}) blocks)]
+        (is (= "" (note/title-of r)))
+        (is (= 2 (count (note/description-blocks r))))))))
+
+(deftest the-vote-bubble-sits-in-the-bottom-right-corner
+  (testing "40 wide, clear of what the size reserves"
+    (is (= {:cx 286 :cy 281 :r 20} (note/vote-circle (note-with "x"))) "medium: 100+216-10-20, 200+108-7-20")
+    (is (= {:cx 292 :cy 284 :r 20} (note/vote-circle (note-with "x" "" {:size :xs}))))))

@@ -83,11 +83,18 @@
       (= x (js/Math.floor (+ rx (/ width 2)))) (assoc :rx 0.5)
       (= y (js/Math.floor (+ ry (/ height 2)))) (assoc :ry 0.5))))
 
+(defmulti object-rel
+  "`pos` relative to the object an end attaches to: the same as `abs->rel`
+  unless the type has its own rule (an actor's lifeline locks the end's
+  height). Original: abs->rel (cEd) by the object's type."
+  (fn [_pos object] (get-in object [:data :object-type])))
+(defmethod object-rel :default [pos object] (abs->rel pos (get-in object [:data :rect])))
+
 (defn end
   "An end at `pos`, attached to `object` if any. Original: sEd."
   [pos object]
   (if object
-    {:pos pos :object object :rel (abs->rel pos (get-in object [:data :rect]))}
+    {:pos pos :object object :rel (object-rel pos object)}
     {:pos pos}))
 
 (defn near-object

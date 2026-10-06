@@ -4,13 +4,16 @@
   description, its discussion and a column of fields (link, notifications,
   assignee, color). Original: the note modal of board.plan.note
   (board.plan.note.state/modal, expanded-note and its views).
-  The original edits the title and description in rich text editors
-  (board.plan.note.editor.*); here they are plain text fields.
-  TODO(port): the rich text of the description, the font scale and text
-  width options of its editor, and replying in the discussion's threads."
+  The description is edited in the board's rich text editor (the original's
+  board.plan.note.editor.*); the title in a text field.
+  TODO(port): the font scale and text width options of the description's
+  editor."
   (:require [account.state.user]
             [board.comment.box :as box]
             [board.comment.state :as comments]
+            [board.editor.views :as editor-views]
+            [editor.core.state.focus]
+            [editor.core.views.input :as input]
             [board.plan.note.canvas]
             [board.plan.note.object :as object]
             [board.plan.note.state :as state]
@@ -79,26 +82,48 @@
          (for [c colors]
            ^{:key c} [swatch theme c (= c color) #(flow/dispatch ::state/set-color board-id id c)])]])]))
 
+(defn- reply-box
+  "Under a thread: a Reply… button that opens a box for the reply."
+  [vk note-id thread-id user-id]
+  (r/with-let [replying? (r/atom false)]
+    (if @replying?
+      [box/composer {:user-id user-id :light? true :placeholder "Reply…"
+                     :on-send (fn [text]
+                                (flow/dispatch ::state/reply-to-thread vk note-id thread-id text)
+                                (reset! replying? false))
+                     :on-cancel #(reset! replying? false)}]
+      [:div {:class "us-095ad1d2 us-4a125309" :style {:margin-top 6}}
+       [box/avatar user-id]
+       [:div {:class "us-687a0a88 us-8a5ccbd4"}
+        [:button {:class "us-65cc9983 us-6af6dbd8 us-6de7c6ef us-034b54e1 us-a7f9494e us-3cadfafb us-4286499f us-968353c9 us-5a744908 us-d4360c54"
+                  :data-wc "note-reply" :on-click #(reset! replying? true)} "Reply…"]]])))
+
 (defn- discussion [board-id note]
   (r/with-let [composing? (r/atom false)]
     (let [id (:item-id note)
           user-id (<sub :account.state.user/user-id)
           vk {:file-id board-id}
-          threads (<sub ::state/threads board-id id)]
+          threads (<sub ::state/threads board-id id)
+          ;; (Read here, not while the rows are built: the rows are made after this renders.)
+          replies (into {} (map (fn [root] [(:item-id root) (vec (<sub ::comments/replies vk (:item-id root)))])) threads)]
       [:<>
        [:div {:class "us-a603c1c2 us-68b53c54"}
         [:div {:class "us-095ad1d2 us-201f068d"}
          [icon/icon {:icon :comment-fill-2-12 :height 11 :class "us-88260d98"}]
          [:div {:class "us-d2d58098 us-3cab86ec us-e0a3e778 us-1c68eee1 us-2f32db7d us-e99d3d96 us-aaf4226e"} "Discussion"]]]
-       [:div {:class "us-4bff2973 us-bd090929"}
+       ;; (The comments' text is set for the dark box of a board's thread: here it's on the modal's light ground.)
+       [:style "[data-wc=\"note-discussion\"] [data-wc=\"comment-container\"] p, [data-wc=\"note-discussion\"] [data-wc=\"comment-container\"] blockquote { color: oklch(33% 0.029558 248) !important; }"]
+       [:div {:class "us-4bff2973 us-bd090929" :data-wc "note-discussion"}
         (for [root threads]
           ^{:key (:item-id root)}
           [:div {:style {:margin-bottom 12}}
-           [box/comment-row vk root true (comments/resolved? root) false]
-           (for [c (<sub ::comments/replies vk (:item-id root))]
-             ^{:key (:item-id c)} [box/comment-row vk c false (comments/resolved? root) false])])
+           [box/comment-row vk root true (comments/resolved? root) false true]
+           (for [c (get replies (:item-id root))]
+             ^{:key (:item-id c)} [box/comment-row vk c false (comments/resolved? root) false true])
+           (when-not (comments/resolved? root)
+             [reply-box vk id (:item-id root) user-id])])
         (if @composing?
-          [box/composer {:user-id user-id :placeholder "Start a new thread…"
+          [box/composer {:user-id user-id :light? true :placeholder "Start a new thread…"
                          :on-send (fn [text]
                                     (flow/dispatch ::state/start-thread vk id text)
                                     (reset! composing? false))
@@ -115,19 +140,56 @@
              :value (or @draft (object/title-of note))
              :on-change #(reset! draft (.. % -target -value))
              :on-blur (fn [] (when @draft (flow/dispatch ::state/set-title board-id (:item-id note) @draft) (reset! draft nil)))
-             :on-key-down (fn [^js e] (.stopPropagation e) (when (= "Enter" (.-key e)) (.blur (.-target e))))
+             :on-key-down (fn [^js e]
+                           ;; (Escape goes on to close the modal.)
+                           (when-not (= "Escape" (.-key e)) (.stopPropagation e))
+                           (when (= "Enter" (.-key e)) (.blur (.-target e))))
              :style {:font-family "Dinsical, system-ui, sans-serif" :font-size 28 :font-weight 700 :border 0 :outline 0
                      :background "transparent" :width "100%" :color "var(--us-fg-base-88b39708, inherit)"}}]))
 
-(defn- description-field [board-id note editable?]
-  (r/with-let [draft (r/atom nil)]
-    [:textarea {:placeholder "Add a description…" :aria-label "Description" :read-only (not editable?) :rows 5
-                :value (or @draft (object/description-text note))
-                :on-change #(reset! draft (.. % -target -value))
-                :on-blur (fn [] (when @draft (flow/dispatch ::state/set-description board-id (:item-id note) @draft) (reset! draft nil)))
-                :on-key-down (fn [^js e] (.stopPropagation e))
-                :style {:font-family "Dinsical, system-ui, sans-serif" :font-size 16 :border 0 :outline 0 :resize "vertical"
-                        :background "transparent" :width "100%" :color "var(--us-fg-base-88b39708, inherit)"}}]))
+(defn- description-blocks-of
+  "The blocks a description draft holds, in order: [[id block] …]."
+  [db draft-id]
+  (vec (sort-by (comp str :idx val) (get-in db [:editor.core.views.input/drafts draft-id :data :content]))))
+
+(defn- description-field
+  "The description in its own rich text editor: paragraphs, headings, lists,
+  marks and links as the markdown shortcuts and the keys make them, saved
+  once the editor loses the focus or the modal closes. Without write access
+  it is shown as text. Original: board.plan.note.editor.*."
+  [board-id note editable?]
+  (if-not editable?
+    [:div {:data-wc "note-description" :style {:white-space "pre-wrap" :font-size 16 :min-height 80}}
+     (object/description-text note)]
+    (r/with-let [draft-id (random-uuid)
+                 note-id (:item-id note)
+                 _ (swap! flow/app-db
+                          (fn [db]
+                            (assoc-in db [:editor.core.views.input/drafts draft-id]
+                                      {:item-id draft-id
+                                       :data {:object-type :page
+                                              :content (let [blocks (object/description-blocks note)]
+                                                         (if (seq blocks)
+                                                           (into {} blocks)
+                                                           {(random-uuid) {:tag :p :idx "1" :content []}}))}})))
+                 save! (fn []
+                         (flow/dispatch ::state/set-description-blocks board-id note-id
+                                        (description-blocks-of @flow/app-db draft-id)))]
+      (let [draft (<sub :editor.core.views.input/draft draft-id)]
+        [:div {:data-wc "note-description" :class "us-44a0e978"
+               :style {:cursor "text" :min-height 80 "--ideal-text-width" "100%"
+                       "--color-text" "oklch(33% 0.029558 248)" "--color-placeholder" "oklch(62% 0.03 248)"
+                       :font-family "Dinsical, system-ui, sans-serif" :font-size 16}
+               :on-blur (fn [^js e]
+                          ;; (Leaving for another part of the field is not leaving it.)
+                          (when-not (.contains (.-currentTarget e) (.-relatedTarget e))
+                            (save!)
+                            (flow/dispatch :editor.core.state.focus/clear-focus)))
+               :on-key-down (fn [^js e] (.stopPropagation e))}
+         (when draft [editor-views/comment-editor-view {:file-id nil :page? true} draft])])
+      (finally
+        (save!)
+        (swap! flow/app-db input/drop-draft draft-id)))))
 
 (defn modal
   "The expanded note's modal, over the board `vk`, while one is open for it.

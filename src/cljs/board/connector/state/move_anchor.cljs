@@ -91,7 +91,7 @@
                       rect (get-in object [:data :rect])]
                   (if (and object (get data rel))
                     (let [p (add (model/end-pos rect (get data rel)))]
-                      (update connector :data assoc rel (cond-> (add/abs->rel p rect) (:locked? (get data rel)) (dissoc :a)) pos p))
+                      (update connector :data assoc rel (cond-> (add/object-rel p object) (:locked? (get data rel)) (dissoc :a)) pos p))
                     (update-in connector [:data pos] add))))]
         (upd/update-object db (model/route c (object-of db (get-in c [:data :from-id])) (object-of db (get-in c [:data :to-id]))
                                            (flow/sub db :theme.state/theme (:file-id vk))
