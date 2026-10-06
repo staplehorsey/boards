@@ -68,7 +68,9 @@
   Children of moving objects (a group's) move with them, and so do
   connectors between moving objects (c5c).
   Collaborators are told which objects move (MWc).
-  TODO(port): fast/slow movement sprites (f5c)."
+  TODO(port): fast/slow movement sprites (f5c): the original moves many
+  objects as one sprite for speed (e5c decides per type); here every moving
+  object is redrawn, which looks the same and only costs time."
   [db {:keys [file-id]} ids & {:keys [start-pos]}]
   (let [top (into {} (for [id ids
                            :let [o (render-object db file-id id)]
