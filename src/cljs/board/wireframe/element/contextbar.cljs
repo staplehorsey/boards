@@ -1,11 +1,11 @@
 (ns board.wireframe.element.contextbar
   "The context bars of the wireframe components. Original: the f7 methods
   of :w-button (main.js:505822), :w-tag (506884), :w-tabs (506758),
-  :w-tooltip (507246), :w-overlay (506252) and :w-pattern (506323).
-  TODO(port): the icon button of these bars picks no icon (the icon index is
-  missing, see palette/add-icon-button)."
+  :w-tooltip (507246), :w-overlay (506252) and :w-pattern (506323)."
   (:require [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
+            [board.text.layout]
             [common.icon :refer [icon]]
+            [common.segmented :refer [segmented]]
             [reagent.core :as r]
             [board.contextbar.views.palette :as palette :refer [frame filter-selection text-button text-size
                                                                 color-picker more-buttons update-objects!
@@ -170,7 +170,11 @@
    [divider]
    [color-picker ids vk {}]
    [divider]
-   [palette/add-icon-button ids :show-deco? false]
+   ;; Original: S0g of k_ (505824).
+   [palette/add-icon-button ids :show-deco? false
+    :default-icons ["search" "play" "shopping-cart" "trash" "chevron-right" "download"]
+    :default-search (palette/object-text ids) :default-search-ignore #{"link" "button"}
+    :footer [palette/icon-footer ids]]
    [divider]
    [state-menu ids vk [[:normal "Normal"] [:disabled "Disabled"]]]
    [more-buttons ids vk]])
@@ -186,7 +190,10 @@
    [divider]
    [color-picker ids vk {}]
    [divider]
-   [palette/add-icon-button ids :show-deco? false]
+   ;; Original: S0g of I3 (506886).
+   [palette/add-icon-button ids :show-deco? false
+    :default-search (palette/object-text ids) :default-search-ignore #{"tag"}
+    :footer [palette/icon-footer ids]]
    [more-buttons ids vk]])
 
 (defn- editing-text? [ids vk]
@@ -200,7 +207,11 @@
    [size-stepper ids vk]
    [wide-divider]
    (when (= 1 (count ids)) [:<> [label-button ids vk] [divider]])
-   [palette/add-icon-button ids :show-deco? false]
+   ;; Original: S0g of o_ (506148).
+   [palette/add-icon-button ids :show-deco? false
+    :default-icons ["search" "mail" "phone" "user" "link" "lock"]
+    :default-search (palette/object-text ids)
+    :footer [palette/icon-footer ids]]
    [divider]
    [state-menu ids vk normal-states
     :extra [[menu-rule]
@@ -314,6 +325,19 @@
    [filter-selection ids vk]
    [more-buttons ids vk :separator? false]])
 
+(defmethod palette/options* :w-icon [_ ids vk]
+  ;; Original: f7 of :w-icon (main.js:507157).
+  [bar ids vk
+   [filter-selection ids vk]
+   [text-size ids vk {}]
+   [wide-divider]
+   [palette/add-icon-button ids :show-deco? false]
+   [divider]
+   [color-picker ids vk {}]
+   [divider]
+   [palette/rotate-button ids vk]
+   [more-buttons ids vk]])
+
 (defmethod palette/options* :w-shape [_ ids vk]
   [bar ids vk
    [filter-selection ids vk]
@@ -323,7 +347,10 @@
    [divider]
    [palette/deco-controls ids vk {}]
    [divider]
-   [palette/add-icon-button ids]
+   ;; Original: S0g of D3 (506402).
+   [palette/add-icon-button ids :show-deco? false
+    :default-icons ["image" "user" "circle-play" "chart-column" "chart-line" "square-plus"]
+    :footer [palette/icon-footer ids :hide-placement? true]]
    [more-buttons ids vk]])
 
 (defn- line-style-group
@@ -384,7 +411,11 @@
    [toggle-button {:ids ids :vk vk :path [:data :style :show-author?] :icon :author-20
                    :title "Show author" :active-title "Hide author" :remember? true}]
    [divider]
-   [palette/add-icon-button ids :show-deco? false]
+   ;; Original: S0g of h0 (490845).
+   [palette/add-icon-button ids :show-deco? false
+    :default-icons ["thumbs-up" "circle-question-mark" "triangle-alert" "info" "flag"]
+    :default-search (palette/object-text ids)
+    :footer [palette/icon-footer ids :hide-placement? true]]
    [divider]
    [color-picker ids vk {:value-fn #(get-in % [:data :style :color] :purple)
                          :on-change #(flow/dispatch ::remember-style ids :color %)}]
@@ -497,5 +528,38 @@
 (defmethod palette/text-extras :w-group [_ ids vk]
   [:<> [divider] [block-state-menu ids vk group-states nil]])
 
+(defn- selected-block-ids
+  "The ids of the blocks (tabs) the editor's selection reaches, in order. Original: O8c with rO."
+  [ids vk]
+  (when-let [{:keys [object-id anchor focus]} (palette/editing-selection ids)]
+    (when-let [object (first (<sub :board.contextbar.views.palette/objects [object-id] vk))]
+      (let [order (mapv key (sort-by (comp str :idx val) (get-in object [:data :content])))
+            [a b] (sort [(.indexOf order (first anchor)) (.indexOf order (first (or focus anchor)))])]
+        (when-not (neg? a) (subvec order a (inc b)))))))
+
+(defn- tab-icon-placement
+  "Where the tabs' icons are: left, over the text (not for vertical tabs) or right. Original: pki."
+  [ids vk]
+  (let [vertical? (= :vertical (selection-value ids vk #(get-in % [:data :direction])))
+        placement (selection-value ids vk #(get-in % [:data :icon-placement]))
+        options (cond-> [{:value :left :icon :obj-icon-left-20 :title "Icon left"}]
+                  (not vertical?) (conj {:value :top :icon :obj-icon-center-20 :title "Icon top"})
+                  true (conj {:value :right :icon :obj-icon-right-20 :title "Icon right"}))]
+    [segmented {:options (for [{:keys [value icon title]} options]
+                           {:value value :label [icon {:icon icon}] :props {:aria-label title}})
+                :value placement :allow-none? true :variant :primary :tint :purple :size :xs :elevated? true
+                :on-change #(update-objects! ids :undo/set-icon-placement assoc-in [:data :icon-placement] %)}]))
+
 (defmethod palette/text-extras :w-tabs [_ ids vk]
-  [:<> [divider] [palette/add-icon-button ids :show-deco? false] [divider] [block-state-menu ids vk tab-states :selected]])
+  ;; Original: kdn on :w-tabs: the icon of the tab being edited, with its placement menu in the popup.
+  (let [block-ids (selected-block-ids ids vk)
+        block (some-> (<sub :board.contextbar.views.palette/objects ids vk) first
+                      (get-in [:data :content (first block-ids)]))
+        text (when block (board.text.layout/block-text block))]
+    [:<>
+     (when (seq block-ids)
+       [:<> [divider]
+        [palette/add-icon-button ids :show-deco? false :block-ids block-ids
+         :default-search (not-empty text) :default-search-ignore #{"tab"}
+         :footer [palette/icon-footer ids :block-ids block-ids :placement-menu-view [tab-icon-placement ids vk]]]])
+     [divider] [block-state-menu ids vk tab-states :selected]]))

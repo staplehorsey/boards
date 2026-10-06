@@ -3,7 +3,10 @@
   buttons): a copy of the shape in that direction, or an object already
   there, joined by an elbow connector. Original: t1d/k1d/p1d (main.js:
   232431-232530) and OLg (main.js:308614).
-  TODO(port): clearing text through table cells."
+  The new object is a copy without its text (p1d with n1d): an object with
+  blocks gets one empty paragraph (YFb), as copy-object does. A table is
+  not one of the objects quick add supports (v1d), so it has no cells to
+  clear here."
   (:require [board.connector.state.add :as connector-add]
             [board.input.state]
             [board.object.model :as object-model]

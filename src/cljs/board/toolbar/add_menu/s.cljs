@@ -13,8 +13,10 @@
             [board.image.state :as image]
             [board.link.state]
             [board.mindmap.state]
+            [board.plan.note.state]
             [board.plan.stack.state]
             [board.plan.task.state]
+            [board.timer.state]
             [board.voting.state]
             [board.simple-note.state]
             [board.template.state]
@@ -186,8 +188,20 @@
     (toolbar/tool-item k {:title "Card stack" :add-menu {:weight 320} :shortcut-mode #{:tasks}
                           :on-click (dispatcher :board.plan.stack.state/select-stack-tool :visible? true)})))
 
-;; TODO(port): the timer and notes mode items; their tools
-;; aren't ported (the sequence diagram is off in the reference).
+;; Timer: its tool opens the setup panel (board.timer.state). Original: the
+;; :timer toolbar-item (main.js:501189).
+(defmethod toolbar/toolbar-item :timer [k]
+  (toolbar/tool-item k {:title "Timer" :icon :timer-20 :add-menu {:weight -490}
+                        :on-click (dispatcher :board.timer.state/select-timer-tool)}))
+
+;; The notes mode's card tool, with the notes feature. Original: the :note
+;; toolbar-item (main.js:473083).
+(defmethod toolbar/toolbar-item :note [k]
+  (when (flow/sub @flow/app-db :task.features/notes-in-boards?)
+    (toolbar/tool-item k {:title "Card" :tags ["project"] :add-menu {:weight 410} :shortcut-mode #{:notes :board}
+                          :on-click (dispatcher :board.plan.note.state/select-note-tool)})))
+
+;; TODO(port): the sequence diagram's item.
 
 (defn items
   "Every tool's item with an :add-menu entry, its :add-menu merged in.

@@ -27,6 +27,8 @@
             [board.plan.task.state]
             [board.selection.state]
             [board.simple-note.state]
+            [board.timer.state]
+            [board.voting.state]
             [board.state.access]
             [app.api :as api]
             [board.template.state]
@@ -47,6 +49,7 @@
             [board.frame.section.state]
             [app.snackbar.state]
             [command.registry :as registry]
+            [file.views.cmd :as file-cmd]
             [common.clipboard.state]
             [items.state.access]
             [items.state.ops]
@@ -101,6 +104,11 @@
              :on-invoke-event [:board.frame.section.state/select-section-tool]}
    :task {:id :tool-task :title "Task" :icon :obj-card-outline-20 :category :tools :when :kb-pred/readwrite
           :on-invoke-event [:board.plan.task.state/select-task-tool]}
+   :timer {:id :tool-timer :title "Timer" :icon :timer-20 :category :tools :when :kb-pred/readwrite
+           :on-invoke-event [:board.timer.state/select-timer-tool]}
+   ;; The voting tool opens the panel that starts a session (board.voting.state).
+   :voting {:id :tool-voting :title "Voting" :icon :thumbs-up-20 :category :tools :when :kb-pred/readwrite
+            :on-invoke-event [:board.voting.state/open-start-panel]}
    :table {:id :tool-table :title "Table" :icon :obj-table-20 :category :tools :shortcut "E" :when :kb-pred/readwrite
            :on-invoke-event [:board.flowchart.tools.state/select-shape-tool :table :visible? true]}
    :template {:id :tool-template :title "Template" :icon :template-20 :category :tools :shortcut "defmod-alt-T"
@@ -261,8 +269,9 @@
       (take 1 (upload-commands vk))
       [(:section t)
        (assoc (:task t) :hidden? (not tasks?))
-       ;; TODO(port): the timer (W6h) and voting (X6h) tools, and the sequence
-       ;; diagram (Z6h, a workspace feature), once ported.
+       (:timer t)
+       (:voting t)
+       ;; TODO(port): the sequence diagram (Z6h, a workspace feature), once ported.
        (:table t)
        (:template t)]
       (rest (upload-commands vk))
@@ -297,6 +306,18 @@
 (def ^:private editable-blocks
   "The block types the local editor can lay out and draw."
   #{:p :h1 :h2 :h3 :ul :ol :checklist :code-block})
+
+(defn- open-link-when-ready!
+  "Opens the link menu of the editor of one of `ids` once it has mounted (a frame
+  or two after editing starts). Original: PEd, which holds the callback until the
+  editor is ready."
+  [ids]
+  (let [attempts (atom 0)]
+    ((fn poll []
+       (if-let [{:keys [open-link!]} (palette/editing-selection ids)]
+         (open-link!)
+         (when (< (swap! attempts inc) 60)
+           (js/requestAnimationFrame poll)))))))
 
 (defn- text-commands
   "The text commands on the selection: text size, alignment, block types,
@@ -338,14 +359,18 @@
         (assoc base :id (keyword (str "object-content-mark-" (name mark))) :title title :icon icon :shortcut shortcut
                :disabled? (boolean q)
                :on-invoke-fn #(palette/toggle-mark! ids vk mark (palette/mark-active? objects ids vk mark))))
-      ;; TODO(port): outside the editor the original starts editing and opens
-      ;; the link menu; here the first press starts editing.
+      ;; Outside the editor the command starts editing the object (with all its text
+      ;; selected) and opens the link menu once the editor is ready (PEd).
       [(assoc base :id :object-content-link :title "Link" :icon :link-20 :shortcut [c/mod-key c/shift-key "U"]
               :disabled? (boolean (or q (not= 1 (count ids))))
               :on-invoke-fn (fn []
                               (if-let [{:keys [open-link!]} (palette/editing-selection ids)]
                                 (open-link!)
-                                (flow/dispatch :board.input.state/set-input-object-id (first ids) vk :force? true))))]))))
+                                (do
+                                  (flow/dispatch-sync :board.input.state/set-input-object-id (first ids) vk
+                                                      :force? true :autoselect :all)
+                                  (open-link-when-ready! ids)))))]))))
+
 
 ;; ---------------------------------------------------------------------------
 ;; Edit (p7h)
@@ -446,29 +471,15 @@
 ;; File (S7h, g6h, R7h)
 
 (defn- file-commands
-  "Original: S7h's own, g6h and R7h.
-  TODO(port): searching the board (file-find), moving and
-  copying (c6h), and the item's own commands (Z5h: rename, change icon,
-  share, export, embed, print, info)."
-  [{:keys [item-id] :as item} vk]
-  (let [can-delete? (<sub :items.state.access/can-delete? item-id)]
-    (commands
-     [{:id :file-open-in-new-tab :title "Open in new tab" :category :file :icon :exit-right-up-20
-       :on-invoke-fn #(js/window.open (flow/<sub :items.url/labeled-url item) "_blank")}
-      {:id :file-copy-link :title "Copy link" :category :file :icon :link-20
-       :on-invoke-fn (fn []
-                       (some-> js/navigator .-clipboard (.writeText (flow/<sub :items.url/labeled-url item)))
-                       (flow/dispatch :app.snackbar.state/show-snackbar
-                                      {:title "Link copied to clipboard" :icon :check-square-outline-20
-                                       :icon-color "oklch(73% 0.108778 184)"}))}
-      {:id :board-version-history :title "Time machine" :category :file :icon :history-20
-       :aliases ["version history"] :hidden? false
-       :on-invoke-event [:board.history.state/enter-history-mode (:pane-id vk)]}
-      {:id :save-as-template :title "Save as template" :category :file :icon :template-20
-       :hidden? (or (not (api/server-mode?)) (<sub :template.state/is-template? item-id))
-       :on-invoke-event [:template.state/save-as-template item-id]}
-      {:id :delete-item :title "Delete board" :icon :delete-outline-20 :category :file :disabled? (not can-delete?)
-       :on-invoke-event [:items.state.ops/remove-item item]}])))
+  "Original: S7h's own (Delete board), g6h (file.views.cmd/file-own-commands)
+  and R7h's Time machine."
+  [item vk]
+  [:<>
+   [registry/command (file-cmd/delete-command item "Delete board")]
+   [file-cmd/file-own-commands item]
+   [registry/command {:id :board-version-history :title "Time machine" :category :file :icon :history-20
+                      :aliases ["version history"]
+                      :on-invoke-event [:board.history.state/enter-history-mode (:pane-id vk)]}]])
 
 (defn board-commands
   "Every board command group. Original: S7h."

@@ -27,6 +27,7 @@
             [board.plan.stack.canvas]
             [board.plan.task.canvas]
             [board.plan.stack.state]
+            [board.plan.note.state]
             [board.plan.task.state]
             [board.wireframe.element.state]
             [board.wireframe.frame.state]
@@ -609,6 +610,17 @@
 
 (defmethod toolbar-content* [:mode :tasks] [vk _ _] [card-toolbar vk])
 
+;; The notes mode's tools: the card tool and the stack tool. Original: the
+;; [:mode :notes] toolbar-content* (main.js:495634), with Bmh and ymh. (Its
+;; :kb-mode/notes-tool is never entered by the original, so nor is it here.)
+(defmethod toolbar-content* [:mode :notes] [vk _ _]
+  [tools-column vk {:spotlight-tools [^{:key :note}
+                                      [draggable-spotlight-tool vk :note :obj-card-outline-20
+                                       #(flow/dispatch-sync :board.plan.note.state/select-note-tool)]
+                                      ^{:key :stack}
+                                      [draggable-spotlight-tool vk :stack :obj-stack-20
+                                       #(flow/dispatch-sync :board.plan.stack.state/select-stack-tool)]]}])
+
 (defn- unselect-tool-button
   "Original: LVg."
   []
@@ -711,6 +723,31 @@
                               :on-click (fn []
                                           (flow/dispatch :board.plan.task.state/set-last-color color)
                                           (flow/dispatch-sync :board.plan.task.state/select-task-tool :visible? false))}])]])))
+
+;; Original: the [:tool :note] toolbar-content* (main.js:495639): the card tool's
+;; colors, as the task's.
+(defn- note-color-swatch
+  "Original: Cmh."
+  [{:keys [on-click color active? theme]}]
+  [swatch-button {:tooltip (:name (theme.model/theme-color theme color)) :active? active? :on-click on-click
+                  :class (css :width "36px" :height "26px")}
+   [draggable-tool {:on-select-tool on-click :tool-key (keyword "note" (name color))}
+    [card-icon {:color color :theme theme :class (css :cursor :pointer :filter :none)}]]])
+
+(defmethod toolbar-content* [:tool :note] [vk toolbar-mode _]
+  (if (<sub ::toolbar/tool-dragging? :note)
+    (toolbar-content* vk toolbar-mode nil)
+    (let [theme (theme.model/resolve-theme (<sub :theme.state/theme (:file-id vk)))
+          active (<sub :board.plan.note.state/active-color)]
+      [:<>
+       [unselect-tool-button]
+       [scroll-column {:class (css :padding-bottom "2px")}
+        (for [color (<sub :board.plan.note.state/tool-colors (:file-id vk))]
+          ^{:key color}
+          [note-color-swatch {:color color :theme theme :active? (= active color)
+                              :on-click (fn []
+                                          (flow/dispatch :board.plan.note.state/set-last-color-choice color)
+                                          (flow/dispatch-sync :board.plan.note.state/select-note-tool :visible? false :color color))}])]])))
 
 ;; Tools with their own toolbar replace the mode's toolbar while active.
 
@@ -1017,22 +1054,25 @@
    :icon-grid-horiz-padding 6})
 
 (defn- icon-tool-picker
-  "Original: Pki.
-  TODO(port): picking an icon (:board.icon.state/select-icon): the grid is empty without the icon index (see icon.views), so there is nothing to pick."
-  [{:keys [appearance instance-id]}]
+  "Original: Pki (and RDf for the board's). Picking an icon makes it the object the tool places;
+  with touch the placeholder isn't shown until it is dragged."
+  [{:keys [appearance instance-id select-event]}]
   [:<>
    [unselect-tool-row {}]
    [icon-views/picker {:instance-id instance-id
                        :appearance (merge icon-picker-appearance appearance)
+                       :on-select (fn [icon-name & {:keys [touch?]}]
+                                    (flow/dispatch select-event icon-name (not touch?)))
                        :on-cancel #(flow/dispatch :board.tool.state/unselect-tool %)}]])
 
 ;; Original: the [:tool :icon] toolbar-content* (main.js:507030).
 (defmethod toolbar-content* [:tool :icon] [_ _ _]
-  [icon-tool-picker {:show-deco? true :instance-id :icon-picker/board-toolbar}])
+  [icon-tool-picker {:instance-id :icon-picker/board-toolbar :select-event :board.icon.state/select-icon}])
 
 ;; Original: the [:tool :w-icon] toolbar-content* (main.js:507106).
 (defmethod toolbar-content* [:tool :w-icon] [_ _ _]
-  [icon-tool-picker {:instance-id :icon-picker/wireframe-toolbar :appearance {:icon-deco? false}}])
+  [icon-tool-picker {:instance-id :icon-picker/wireframe-toolbar :appearance {:icon-deco? false}
+                     :select-event :board.wireframe.icon.state/select-icon}])
 
 ;; Original: the [:tool :frame] toolbar-content* (main.js:506974). (The
 ;; section tool, a frame tool too, comes with its frame chosen.)
@@ -1262,9 +1302,6 @@
    [select-and-pan vk]
    [pri-tool-button vk :comment :class (css :margin-bottom "4px")
     :on-click #(flow/dispatch ::tool/select-pri-tool :comment)]])
-
-;; TODO(port): the notes mode toolbar (card tool and sidebar button, KZm),
-;; which needs note cards (object type :note).
 
 (defmulti toolbar-overflow "Original: hOg." (fn [toolbar-mode active-tool] (toolbar/toolbar-key {:toolbar-mode toolbar-mode :active-tool active-tool})))
 (defmethod toolbar-overflow :default [_ _] :hidden)

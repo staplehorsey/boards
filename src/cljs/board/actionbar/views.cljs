@@ -226,10 +226,14 @@
                       :background-color "var(--us-fg-subtler-5522f09d)" :color "#fff"}}
         (change-title change)])]))
 
-(defn- history-panel
+(defn history-panel
   "The bar of history mode: load older, the timeline, step and play, show the
-  current state, close. Original: PSh."
-  [{:keys [pane-id]}]
+  current state, close. Original: PSh. The board's restore and copy events are
+  the default; a doc's time machine passes its own, and `noun` (\"doc\") for
+  the tooltips."
+  [{:keys [pane-id restore-event fork-event noun hide-current-state?]
+    :or {restore-event :board.history.state/restore-snapshot fork-event :board.history.state/fork-snapshot
+         noun "board"}}]
   (let [older? (<sub ::history/can-load-older-page? pane-id)
         newer? (<sub ::history/can-load-newer-page? pane-id)
         selected? (some? (<sub ::history/selected-ktag pane-id))
@@ -255,25 +259,26 @@
       [action-button {:tooltip (if playing? "Pause" "Play") :left? true :right? true :disabled? (or empty? last?)
                       :sprite-icon (if playing? :actionbar-pause-20 :actionbar-play-20)
                       :on-click #(flow/dispatch ::history/set-playing pane-id (not playing?))}]]
+     (when-not hide-current-state?
+       [group
+        [action-button {:tooltip (if current? "Hide current state" "Show current state")
+                        :sprite-icon :actionbar-current-state-20 :left? true :right? true :active? current?
+                        :on-click #(flow/dispatch ::history/set-show-current-state pane-id (not current?))}]])
      [group
-      [action-button {:tooltip (if current? "Hide current state" "Show current state")
-                      :sprite-icon :actionbar-current-state-20 :left? true :right? true :active? current?
-                      :on-click #(flow/dispatch ::history/set-show-current-state pane-id (not current?))}]]
-     [group
-      [action-button {:tooltip "Restore this version of the board" :left? true :disabled? (not selected?)
+      [action-button {:tooltip (str "Restore this version of the " noun) :left? true :disabled? (not selected?)
                       :class (cx label-font (css :width :fit-content))
-                      :on-click #(flow/dispatch ::history/restore-snapshot pane-id)}
+                      :on-click #(flow/dispatch restore-event pane-id)}
        "Restore"]
-      [action-button {:tooltip "Make a new board of this version" :right? true :disabled? (not selected?)
+      [action-button {:tooltip (str "Make a new " noun " of this version") :right? true :disabled? (not selected?)
                       :class (cx label-font (css :width :fit-content))
-                      :on-click #(flow/dispatch ::history/fork-snapshot pane-id)}
+                      :on-click #(flow/dispatch fork-event pane-id)}
        "Copy"]]
      [group
       [action-button {:tooltip "Close" :left? true :right? true :class (cx label-font (css :width :fit-content))
                       :on-click #(flow/dispatch ::history/exit-history-mode pane-id)}
        "Close"]]]))
 
-(defn- menu-switch
+(defn menu-switch
   "A green switch drawn in an elevated menu item (the item toggles it).
   Original: $W.fW with :tag :span, size :m and tint :green."
   [on?]

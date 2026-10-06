@@ -123,6 +123,49 @@
   (update-in object [:data :ideal-size] #(or % {:width width})))
 
 ;; ---------------------------------------------------------------------------
+;; Icons next to the text of a component (an :icon-name and an :icon-placement, :left or :right).
+
+(def icon-sizes
+  "An icon's size by component size. Original: Chi, qki, H$e."
+  {:xs 12 :s 14 :m 16 :l0 18 :l1 24 :l2 32})
+
+(defn icon-of
+  "The icon of `object`: {:name :placement :size :margin}, or nil. `margins` is the space between
+  the icon and the text by component size (each component has its own table)."
+  [object margins]
+  (when-let [icon-name (get-in object [:data :icon-name])]
+    {:name icon-name
+     :placement (get-in object [:data :icon-placement] :left)
+     :size (by-size icon-sizes object)
+     :margin (by-size margins object)}))
+
+(defn icon-paddings
+  "[left right] padding of a component's text with its `icon` (nil for none): `across` each side
+  to begin with; the icon's side takes the icon and the space after it, or with no text, the
+  icon alone with `down` + half the icon's line's spare room on both sides. Original: Z$e."
+  [icon across down line-height text-empty?]
+  (cond
+    (nil? icon) [across across]
+    text-empty? (let [side (+ down (/ (- line-height (:size icon)) 2))]
+                  (if (= :right (:placement icon))
+                    [side (+ side (:size icon))]
+                    [(+ side (:size icon)) side]))
+    :else (let [room (+ (:size icon) (:margin icon))]
+            (if (= :right (:placement icon)) [across (+ across room)] [(+ across room) across]))))
+
+(defn icon-gfx
+  "The icon drawn beside `text-rect`, at height `y`, in `color` ([token css]); with no text it is
+  right against the padding. nil while the icon library hasn't loaded. Original: daf (with caf)."
+  [object icon {:keys [x width]} y color text-empty?]
+  (when icon
+    (when-let [match (render/match-icon (:name icon) (:size icon) :fill)]
+      (let [margin (if text-empty? 0 (:margin icon))
+            ix (if (= :right (:placement icon))
+                 (+ x width margin)
+                 (- x (:size icon) margin))]
+        (render/icon-gfx match {:x ix :y y :size (:size icon) :id (:item-id object) :color color})))))
+
+;; ---------------------------------------------------------------------------
 ;; Labels. A form component can have a label over it: a block tagged :title
 ;; whose key is the object's id, set small and bold above the component.
 

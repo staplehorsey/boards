@@ -2,8 +2,7 @@
   "The item icon's picker popup under the titlebar's icon: the icon search and
   grid (icon.views) over a row of colors to choose from. Original: TBe and ITd
   with the color dots BTd (main.js:247218, 229710-229767).
-  The icon grid draws from icon partitions, which the local build doesn't ship (see
-  icon.state), so no icon shows or can be picked, as in the reference; the colors can."
+  Picking an icon sets the item's icon (ZSa), a color its color (aTa)."
   (:require [common.elevated :refer [elevated]]
             [common.tooltip :refer [tooltip]]
             [icon.state :as icon-state]
@@ -12,6 +11,7 @@
             [items.state.ops]
             [red.keyboard.views :as kb]
             [theme.model :as theme]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
 (def ^:private instance-id :icon-picker/item-icon)
@@ -35,10 +35,27 @@
      (for [c state/colors]
        ^{:key c} [color-dot {:item-id item-id :color c :selected? (= c selected)}])]))
 
+(defn- appearance
+  "The picker's look for an icon in `color`. Original: aWd (over the defaults PVd)."
+  [color]
+  (let [picked (or (let [{c :color f :fill} (icon-state/color-style color true)] (or c f)) "#9C42E4")]
+    {:icon-vert-spacing 0 :icon-color "currentColor" :icon-size 16 :icon-horiz-spacing 0
+     :selected-set-style {"--icon-lookup-picked-color" picked}
+     :inner-radius 9
+     :focused-icon-style {:color picked}
+     :cols 11
+     :focused-set-class (cx (css :background-color "var(--icon-lookup-picked-color)") (css :color (v :fg-on-color)))
+     :focused-set-style {"--icon-lookup-picked-color" picked}
+     :icon-padding 8
+     :focused-icon-class (css :background-color (v :bg-icon-elevated-selected))
+     :selected-set-class (cx (:selected-set-class icon-views/default-appearance)
+                             (css :background-color "var(--icon-lookup-picked-color)"))
+     :focused-icon-color "currentColor"}))
+
 (defn popup
   "The popup of item `item-id`, under its icon."
   [{:keys [item-id on-close]}]
-  (do
+  (let [color (<sub ::state/item-color item-id)]
     [elevated {}
      [:div {:data-wc "select-icon-popup" :on-mouse-down #(.stopPropagation %)
             :style {:position :absolute :left 0 :top "34px" :z-index 20 :width "366px" :height "354px" :overflow :hidden
@@ -48,7 +65,9 @@
       [kb/bindings {"esc" (fn [] (on-close) true)} :modal? true]
       [:div {:style {:flex 1 :min-height 0}}
        [icon-views/picker {:instance-id instance-id
-                           :appearance {:icon-deco? false :inner-radius 6 :cols 9}
+                           :appearance (appearance color)
+                           :on-select (fn [icon-name & _]
+                                        (flow/dispatch :items.state.ops/update-item item-id state/set-icon-name icon-name))
                            :on-cancel on-close
                            :footer [colors-row item-id]}]]]]))
 

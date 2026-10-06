@@ -8,6 +8,8 @@
             [app.pane.views :as pane-views]
             [board.comment.sidebar :as comment-sidebar]
             [board.comment.state :as comments]
+            [board.canvas.state]
+            [debug.sidebar.state]
             [board.editor.state]
             [board.history.state :as history]
             [board.input.state]
@@ -75,10 +77,14 @@
                          (or (<sub ::stack-panel/panel) (<sub ::comments/panel-open? file-id)) (assoc :style {:padding-right 360}))
        [viewport-views/viewport vk]
        [scrollbar-views/scrollbars vk]
-       ;; W1h is the scrollbars above; k6h (the sidebar of file-id) holds the comments panel.
+       ;; W1h is the scrollbars above. k6h watches the task containers the board's cards refer to
+       ;; (task.state.index/referenced-task-container-ids), asking the server for items it has not
+       ;; sent yet; the app holds every item of the workspace (locally, the whole library), so there
+       ;; is nothing to fetch. It also holds the comments panel.
        [stack-views/panel vk]
        [comment-sidebar/panel vk]]
-      ;; TODO(port): q7h.
+      ;; q7h is the sandbox's "Start exploring your ideas" template promotion: it shows only in the
+      ;; hosted service's anonymous sandbox (Uyg), which this app doesn't have.
       ]]))
 
 (defn- board-in-pane
@@ -159,14 +165,27 @@
                         :category :view :hidden? (not can-comment?)
                         :on-invoke-event [:board.comment.state/set-following file-id (not following?)]}]]))
 
+(defn- debug-commands
+  "Show or hide the canvas stats, a staff command (the debug feature). Original: N7h.
+  The setting gates the stats d1h sends to the service's analytics, which this app
+  has none of; N7h's table commands (all or translucent cell overlays, shown with
+  the debug feature or the shift token) toggle the DOM overlay of each table cell,
+  and the tables here keep one editor on the active cell, so there are none to show."
+  []
+  (let [debug? (<sub :debug.sidebar.state/debug?)
+        show? (<sub :board.canvas.state/show-stats?)]
+    [registry/command {:id :board-canvas-stats :title (if show? "Hide canvas stats" "Show canvas stats")
+                       :category :debug :icon :stats-20 :disabled? (not debug?)
+                       :on-invoke-event [:board.canvas.state/set-show-stats (not show?)]}]))
+
 (defn- commands
-  "A board's commands. Original: S7h.
-  TODO(port): the debug (N7h) commands."
+  "A board's commands. Original: S7h."
   [item]
   (let [pane (:pane (react/use-context pane-views/pane-context))
         vk (when pane (<sub ::viewport/viewport-key-for-pane-id (:pane-id pane)))]
     (when vk
-      [:<> [text-commands vk] [board-cmd/board-commands item vk] [present-commands vk] [comment-commands vk]])))
+      [:<> [text-commands vk] [board-cmd/board-commands item vk] [present-commands vk] [comment-commands vk]
+       [debug-commands]])))
 
 (defmethod cmd/file-commands* :board [item] [:f> commands item])
 

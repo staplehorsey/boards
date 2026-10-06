@@ -1,6 +1,7 @@
 (ns app.main
   "Entry point. `boot` loads the saved library and starts the app."
   (:require [account.state.events]
+            [icon.state :as icon-state]
             [app.api :as api]
             [app.boot :as boot]
             [app.offline.state :as offline]
@@ -50,6 +51,7 @@
   (flow/dispatch :app.api/init)
   (flow/dispatch-sync ::boot/boot saved)
   (flow/dispatch :account.state.events/init)
+  (icon-state/load-index!)
   (flow/dispatch :library.importer.state/attempt-refresh
                  {:file-id (flow/sub @flow/app-db :items.state.select/item-id)})
   (content-size/watch-viewport-size!)
@@ -82,6 +84,7 @@
   (flow/dispatch :app.api/init)
   (flow/dispatch-sync ::boot/boot-server loaded)
   (flow/dispatch :account.state.events/init)
+  (icon-state/load-index!)
   (content-size/watch-viewport-size!)
   (load-workspace-data!)
   (flow/dispatch :notifications.state/start)

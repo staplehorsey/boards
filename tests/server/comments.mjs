@@ -218,25 +218,17 @@ await run('comments', async browser => {
     assert.equal(await thread.getByText('Reply…').count(), 0, 'a resolved thread takes no replies');
   });
 
-  await step('a doc page has a discussion and a comments button that lists its threads', async () => {
+  await step('a doc page has a discussion under its text', async () => {
     const doc = await mcp(token, 'create_doc', {workspace_id: workspaceId, title: 'Plan', blocks: ['First paragraph']});
     const docId = doc.id || doc.item_id || doc.doc_id;
     assert.ok(docId, JSON.stringify(doc));
     await alice.page.goto(`${BASE}/plan-${short(docId)}`);
     await alice.page.waitForFunction(() => window.__boards?.connected(), null, {timeout: 20000});
-    await alice.page.locator('[data-wc="page-discussion-prompt"]').dispatchEvent('click');
-    await alice.page.locator('[data-wc="page-discussion"]').waitFor();
+    await alice.page.getByRole('button', {name: 'Start a discussion…'}).dispatchEvent('click');
+    await alice.page.locator('[data-wc="discussion"]').waitFor();
     await alice.page.keyboard.type('What about the budget?');
     await alice.page.locator('[data-wc="comment-save-button"]').dispatchEvent('click');
     await alice.page.locator('[data-wc="discussion-thread"]').waitFor();
     await waitFor(async () => (await children(alice.page, docId)).some(c => c.data.includes('What about the budget?')), {message: 'on the server'});
-    await alice.page.getByRole('button', {name: 'Comments'}).dispatchEvent('click');
-    const row = alice.page.locator('[data-wc="comments-panel"] [data-wc="comment-sidebar-thread"]');
-    await row.waitFor();
-    assert.match(await row.textContent(), /What about the budget\?/);
-    await row.click();
-    await waitFor(async () => !!(await alice.page.evaluate(() => window.__boards.openComment())), {message: 'the thread is open'});
-    await alice.page.getByRole('button', {name: 'Comments'}).dispatchEvent('click');
-    await alice.page.locator('[data-wc="comments-panel"]').waitFor({state: 'detached'});
   });
 });

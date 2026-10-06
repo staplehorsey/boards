@@ -9,7 +9,10 @@
             [board.canvas.views.touch :as touch]
             [board.canvas.pointer.views :as pointer]
             [board.comment.box :as comment-box]
+            [board.image.crop.state]
             [board.image.crop.views :as crop-views]
+            [board.plan.note.views :as note-views]
+            [board.timer.views :as timer-views]
             [board.voting.session :as voting-session]
             [board.voting.views :as voting-views]
             [board.comment.views :as comment-views]
@@ -18,6 +21,7 @@
             [board.editor.views :as editor-views]
             [board.group.object.views :as group-views]
             [board.history.state]
+            [board.limit.views :as limit-views]
             [board.multiplayer.views :as mp-views]
             [board.present.api]
             [board.present.views :as present-views]
@@ -25,6 +29,7 @@
             [board.toolbar.api :as toolbar-api]
             [board.toolbar.views :as toolbar]
             [board.viewport.state :as viewport]
+            [board.viewport.zoom :as zoom]
             [app.keyboard.state]
             [app.pane.views :as pane-views]
             [items.model]
@@ -191,9 +196,15 @@
         [crop-views/overlay vk]
         (when-not (<sub :board.history.state/history-mode? (:pane-id vk))
           [comment-views/comments-overlay vk])])
+     ^{:key "zm"} [zoom/zoom-overlay vk]
      ^{:key "ac"} [group-views/exit-group-button vk]
      ^{:key "ab"} [actionbar/actionbar vk]
      ^{:key "cm"} [comment-box/popover vk]
+     ;; The timer is hidden in history mode and while cropping an image (C6h).
+     (when-not (or (<sub :board.history.state/history-mode? (:pane-id vk))
+                   (<sub :board.image.crop.state/editing-image?))
+       ^{:key "tm"} [timer-views/timer vk])
+     ^{:key "note"} [note-views/modal vk]
      ^{:key "vt"} [voting-views/start-panel vk]
      ^{:key "vb"} [voting-session/session-bar vk]
      ^{:key "crop"} [crop-views/bar vk]
@@ -207,8 +218,12 @@
         ^{:key "uf"} [upload-form vk :file]
         ^{:key "ui"} [upload-form vk :image]])
      ^{:key "mp"} [mp-views/broadcaster vk]
-     ;; Jbh is the broadcaster above. TODO(port): blocked: yff (zoom, in the
-     ;; action bar here), gch, X_h (comments), vRh, F2h (voting), j6h (tour) and
-     ;; Q0h belong to features that are not ported.
+     ;; Jbh is the broadcaster above. X_h is the comment popover (cm), F2h the voting panel and
+     ;; session bar (vt, vb), yff the zoom mode overlay (zm). j6h shows the tour of an
+     ;; announcement, and the original registers none (onboarding.tour.views/tour-view** has
+     ;; only its nil default).
+     ;; vRh (the timer) is ^{:key "tm"} above.
+     ;; TODO(port): gch (the Following badge, which needs following another viewer).
      (when (<sub :board.present.api/presenting? vk)
-       ^{:key "present"} [present-views/presenting vk])]))
+       ^{:key "present"} [present-views/presenting vk])
+     ^{:key "lm"} [limit-views/limit-callout file-id]]))
