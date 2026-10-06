@@ -10,8 +10,8 @@
 (defmulti icon-color "The icon color, by item type." :item-type)
 (defmethod icon-color :default [item] (get-in item [:data :color]))
 
-;; TODO(port): rendering a chosen icon (hXd, icon library + emoji): it draws from the icon index,
-;; which isn't loaded locally, so nothing is drawn, as in the original (see icon.state).
+;; Rendering a chosen icon (hXd, icon library + emoji) draws from the icon partitions, which the
+;; local build doesn't ship, so nothing is drawn, as in the reference (see icon.state).
 (defn- icon-glyph [_] nil)
 
 (defn icon-frame

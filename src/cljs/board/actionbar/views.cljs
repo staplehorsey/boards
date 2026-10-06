@@ -11,6 +11,7 @@
             [board.contextbar.views.controls]
             [board.grid.state]
             [board.history.restore]
+            [board.image.crop.editing :as crop-editing]
             [board.history.state :as history]
             [board.multiplayer.state]
             [board.selection.state]
@@ -399,21 +400,24 @@
 (defn- board-action-bar
   "Original: iTh."
   [{:keys [file-id] :as vk}]
-  ;; TODO(port): image cropping hides most buttons; the history panel (PSh) shows
-  ;; for owners (history mode: the panel takes the undo and time machine buttons' place).
-  (let [mini? (<sub ::content-size/mini?)
+  ;; While an image is cropped the undo, zoom-to-content and time machine buttons hide (the
+  ;; reference shows the zoom and help only). The history panel (PSh) takes the undo and time
+  ;; machine buttons' place in history mode.
+  (let [cropping? (boolean (<sub ::crop-editing/editing))
+        mini? (<sub ::content-size/mini?)
         narrow? (pane-views/narrower-than? 525)
         narrower? (pane-views/narrower-than? 375)
         history? (<sub ::history/history-mode? (:pane-id vk))]
     [:f> action-bar {:viewport-key vk}
      (when history? [history-panel vk])
      [:<>
-      (when-not (or narrow? history?) [zoom-to-content vk])
+      (when-not (or narrow? history? cropping?) [zoom-to-content vk])
       ;; wVf (template guidance tips) belongs to the templates service's
       ;; gallery; the user's own templates have no tips.
-      (when-not (or narrower? history?) [undo-redo vk])]
-     (when (and (not mini?) (not history?) (<sub :items.state.access/can-write-content? file-id))
-       ;; TODO(port): the original also requires :file.state.access/can-access-history?.
+      (when-not (or narrower? history? cropping?) [undo-redo vk])]
+     (when (and (not mini?) (not history?) (not cropping?) (<sub :items.state.access/can-write-content? file-id))
+       ;; The original also requires :file.state.access/can-access-history? (Jlc: a persisted file, for
+       ;; owners or signed-in users, with the history feature); the server log gives every editor that.
        [time-machine vk])
      [zoom vk]
      (when-not mini? [help])]))
