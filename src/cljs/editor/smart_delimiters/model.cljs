@@ -3,9 +3,10 @@
   opens or closes by the character before it, and a delimiter typed over a
   selection wraps it. Original: editor.smart-delimiters.model (w5c, x5c, s5c
   and the supports-smart-quotes? of marks and blocks).
-  TODO(port): the :code mark turning quotes straight and curly again as it
-  is applied and removed (YDm, jGb), and a delimiter typed over a selection
-  of the original's other block types (no code blocks here)."
+  The :code mark turns the quotes it is put on straight and the quotes it is
+  taken off curly again (on-wrap, on-unwrap: u5c, w5c).
+  TODO(port): a delimiter typed over a selection of the original's other
+  block types (no code blocks here)."
   (:require [editor.core.model.nodes :as nodes]))
 
 (def ^:private opening-contexts
@@ -49,3 +50,37 @@
     ("‹" "›") ["‹" "›"]
     ("«" "»") ["«" "»"]
     nil))
+
+(defn- requote
+  "`content` with each character from `from` to `to` (nil: the end) that
+  `f` (given the character before it, nil at the start, and the character)
+  answers a replacement for replaced, one after the other."
+  [content from to f]
+  (let [leaves (nodes/leaves content)
+        s (nodes/text content)]
+    (if-not (= (count s) (transduce (map #(count (:text %))) + leaves))
+      content
+      (let [cs (reduce (fn [cs i]
+                         (if-let [r (f (when (pos? i) (nth cs (dec i))) (nth cs i))]
+                           (assoc cs i r)
+                           cs))
+                       (vec s) (range from (min (or to (count s)) (count s))))
+            new-s (apply str cs)]
+        (if (= new-s s)
+          content
+          (nodes/build (second (reduce (fn [[off out] leaf]
+                                         (let [n (count (:text leaf))]
+                                           [(+ off n) (conj out (assoc leaf :text (subs new-s off (+ off n))))]))
+                                       [0 []] leaves))))))))
+
+(defn straighten
+  "The curly quotes from `from` to `to` of `content` made straight, as the
+  :code mark goes on. Original: u5c (t5c) on-wrap."
+  [content from to]
+  (requote content from to (fn [_ c] (case c ("“" "”") "\"" ("‘" "’") "'" nil))))
+
+(defn curl
+  "The straight quotes from `from` to `to` of `content` made curly, as the
+  :code mark goes off. Original: w5c on-unwrap."
+  [content from to]
+  (requote content from to (fn [prev c] (when (#{"'" "\""} c) (smart-quote prev c)))))
