@@ -9,7 +9,6 @@
             [board.canvas.views.touch :as touch]
             [board.canvas.pointer.views :as pointer]
             [board.comment.box :as comment-box]
-            [board.plan.stack.views :as stack-views]
             [board.voting.views :as voting-views]
             [board.comment.views :as comment-views]
             [board.contextbar.api]
@@ -191,7 +190,6 @@
      ^{:key "ab"} [actionbar/actionbar vk]
      ^{:key "cm"} [comment-box/popover vk]
      ^{:key "vt"} [voting-views/start-panel vk]
-     ^{:key "sp"} [stack-views/panel vk]
      (when (<sub :board.contextbar.api/show-contextbar? vk)
        ^{:key "cb"} [contextbar/contextbar vk])
      ;; The image input and upload forms belong to the toolbar's tools.

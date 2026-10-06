@@ -7,6 +7,7 @@
             [board.group.state :as group]
             [board.canvas.facet :as facet]
             [board.canvas.facets.present]
+            [board.plan.stack.panel-state]
             [board.frame.state]
             [board.history.state :as history]
             [board.present.api]
@@ -215,12 +216,18 @@
                             ;; deltas (fast moves), the focused render while editing.
                             (draw-object-sprite! sprite-layer object
                                                  {:deps (assoc deps
+                                                               ;; The stack whose panel is open (its cards hide).
+                                                               :stack-panel-open? (let [open (<sub :board.plan.stack.panel-state/open-stack-id)]
+                                                                                    (and open (= open (:item-id object))))
                                                                :input? (<sub :board.input.state/is-input-object-id? id vk)
                                                                :draw-editor-canvas-content?
                                                                (<sub :board.input.state/draw-editor-canvas-content? id vk))
                                                   :dirty-tracker dirty
                                                   :render-flags {}
-                                                  :hidden (<sub :board.canvas.facets.present/hide-object-id? vk id)}))))
+                                                  :hidden (or (<sub :board.canvas.facets.present/hide-object-id? vk id)
+                                                              ;; Cards of the stack whose panel is open.
+                                                              (let [open (<sub :board.plan.stack.panel-state/open-stack-id)]
+                                                                (and open (= open (draw/parent-object-id object)))))}))))
                       (when (and first-run? on-first-render) (on-first-render)))))))
 
 (defn- render-all!

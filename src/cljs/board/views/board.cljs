@@ -2,6 +2,8 @@
   "A board in a pane: resolves its viewport key, then renders the viewport
   and board chrome. Original: c8h/b8h/V7h/U7h (main.js:345121-345160)."
   (:require [board.views.cmd :as board-cmd]
+            [board.plan.stack.views :as stack-views]
+            [board.plan.stack.panel-state :as stack-panel]
             [app.keyboard.state :as keyboard]
             [app.pane.views :as pane-views]
             [board.editor.state]
@@ -66,11 +68,13 @@
                    (flow/dispatch ::default-style/copy-default-style-to-woc vk))]
     [react/provider {:context viewport-views/viewport-key-context :value vk}
      [:div {:class (cx (css :display :flex :height "100%" :width "100%") (css :flex-direction :column))}
-      [content/surface {:on-scroll #(on-scroll vk %)}
+      [content/surface (cond-> {:on-scroll #(on-scroll vk %)}
+                         ;; The stack panel takes room from the viewport.
+                         (<sub ::stack-panel/panel) (assoc :style {:padding-right 360}))
        [viewport-views/viewport vk]
        [scrollbar-views/scrollbars vk]
        ;; W1h is the scrollbars above. TODO(port): k6h (the sidebar of file-id).
-       (do file-id nil)]
+       [stack-views/panel vk]]
       ;; TODO(port): q7h.
       ]]))
 
