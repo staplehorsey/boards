@@ -68,6 +68,13 @@
   (fn [object] (get-in object [:data :object-type])))
 (defmethod on-add-move :default [object] object)
 
+(defmulti starts-at-press?
+  "Whether a dragged-out object's corner is where the press was, not where its
+  placeholder was (an overlay, which covers what is dragged over). Original:
+  the :w-overlay method of K1f."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod starts-at-press? :default [_] false)
+
 (defn add-move
   "Sizes the placeholder while dragging from where the press was; a dragged-out
   object isn't autosized. Original: J1f."
@@ -77,9 +84,12 @@
         object (placeholder/placeholder-object db)]
     (if (and moved? object)
       (let [pos (add/snap-point db vk (flow/sub db ::viewport/window->board-pos vk page-xy) (:item-id object))
+            press (when (starts-at-press? object)
+                    (select-keys (flow/sub db ::viewport/window->board-pos vk start-page-pos) [:x :y]))
+            start-rect (merge start-rect press)
             dx (- (:x pos) (:x start-rect))
             dy (- (:y pos) (:y start-rect))
-            r (get-in object [:data :rect])
+            r (merge (get-in object [:data :rect]) press)
             {min-w :width min-h :height} (min-size object)
             width (if (resizable-width? object) (max dx min-w) (:width r))
             height (cond
