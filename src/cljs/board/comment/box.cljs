@@ -4,9 +4,10 @@
   A badge shows the comments of its thread the user hasn't read as a number,
   or a check once resolved, or a pen while a reply is written. Clusters of
   badges are in board.comment.views.
-  TODO(port): the rich text editor in the box (it uses the comment editor of
-  board.editor.views, which is not bound to a comment's own content yet) and
-  flipping the box at the screen edge."
+  The box is written with the comment editor of board.editor.views over a
+  draft of the comment's own content. It sits at fixed offsets from its badge
+  (X_h's wrapper U_h sets left/top only) and doesn't flip at the screen
+  edge; focusing a comment pans the board to it (board.comment.state/focus-comment)."
   (:require ["/emoji/emoji_mart.js" :as emoji-mart]
             [account.avatar.state]
             [common.comment.state.crud]
