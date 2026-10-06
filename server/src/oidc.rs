@@ -232,7 +232,12 @@ pub async fn share_link(State(st): State<AppState>, Path(token): Path<String>, u
     let Some(u) = user else {
         return Ok(redirect(&format!("/auth/login?next={}", urlencode(&format!("/share/{token}")))));
     };
-    let opened = crate::sharing::call(&st, &u, "items.open-share-link", &serde_json::json!({ "token": token })).await?;
+    let opened = match crate::sharing::call(&st, &u, "items.open-share-link", &serde_json::json!({ "token": token })).await {
+        Ok(opened) => opened,
+        // A link with a password: the app asks for it (the password page), then opens the item.
+        Err(ApiError::Coded(StatusCode::LOCKED, "password-required", _)) => return Ok(redirect(&format!("/?share={}", urlencode(&token)))),
+        Err(e) => return Err(e),
+    };
     let item = opened["item-id"].as_str().unwrap_or_default();
     Ok(redirect(&format!("/?item={item}")))
 }

@@ -7,7 +7,8 @@
   account, and the reference build shows none there. Preferences and Account settings open
   pages the local reference doesn't show, and the debug commands need the debug feature.
   TODO(port): new docs (lane A) and the spelling settings (hEe)."
-  (:require [app.api :as api]
+  (:require [ai.chat.state]
+            [app.api :as api]
             [app.pane.layout.state]
             [app.server :as server]
             [workspace.settings.state]
@@ -105,6 +106,11 @@
                            :on-invoke-event [:workspace.settings.state/open-settings tab]}
                           more))]
     (into [(settings :go-to-teams "Go to Teams" :team-20 :teams)
+           ;; Original: n$m (ask-boards, "Agent"): disabled where the server has no AI.
+           {:id :open-ai-chat :title "Agent" :icon :ask-ai-outline-20 :category :workspace :shortcut "defmod-."
+            :keywords ["ai" "ask" "ask boards"] :disabled? (not (<sub :ai.chat.state/available?))
+            :on-invoke-event [:ai.chat.state/toggle-open]}
+           (settings :custom-emojis "Custom emojis" :smiley-20 :emojis)
            (settings :workspace-settings "Workspace settings" :settings-outline-20 :general :disabled? (not admin?))
            (settings :invite-people "Invite people" :person-add-outline-20 :members :disabled? (not admin?))
            (settings :manage-people "Manage people" :team-20 :members)

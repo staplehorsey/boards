@@ -1,7 +1,13 @@
 (ns items.views.content
   "An item pane's content: error states, the content wrapper, and
   content* by item type. Original: nBi/iBi/hBi/$fh (main.js:361418, 494114)."
-  (:require [common.error-boundary :refer [error-boundary]]
+  (:require [app.api :as api]
+            [clojure.string :as str]
+            [common.button :as button]
+            [common.error-boundary :refer [error-boundary]]
+            [common.icon :refer [icon]]
+            [items.state.errors]
+            [reagent.core :as r]
             [app.pane.state :as pane]
             [app.pane.views :as pane-views]
             [items.model]
@@ -26,9 +32,6 @@
   "Full-pane message for an error key (:not-found, :item-deleted, …)."
   (fn [error & _] error))
 
-;; TODO(server): the password required and forbidden error pages (jBi methods, main.js:512115,
-;; 512322-512371): link passwords and the server's access refusal (the request-access page) have
-;; no server action yet; a refused item shows the not-found page.
 (defmethod error* :default [_ & _] nil)
 
 (def ^:private error-image
@@ -86,6 +89,95 @@
 (defmethod error* :sync/read-error [_ & _] [error-bubble "Sorry, there was an error loading this content."])
 (defmethod error* :sync/write-error [_ & _] [error-bubble "Sorry, there was an error saving your changes."])
 (defmethod error* :item-not-loaded-error [_ & _] [error-bubble "Sorry, the item wasn't loaded."])
+
+;; ---------------------------------------------------------------------------
+;; The password page (a link share's password) and the request access page (an
+;; item the user may not open): items.state.errors keeps which an item shows.
+
+(def ^:private card-class
+  (css :display :flex :flex-direction :column :align-items :center :gap "12px" :max-width "380px" :width "100%"
+       :text-align :center :padding "24px"))
+
+(def ^:private field-style
+  {:width "100%" :box-sizing :border-box :padding "8px 10px" :border "1px solid var(--us-border-base-1a2a8605)"
+   :border-radius "6px" :font "inherit" :background "var(--us-bg-base-4315fdef)" :color "var(--us-fg-base-3a2db074)"})
+
+(defn- password-page
+  "A link share with a password: asks for it, then opens the item. The icon is
+  a locked folder, an open lock once it is right. Original: jBi :password-required
+  with jzi (the lock and \"This link is password protected.\") and hzi (the
+  field and the Unlock button)."
+  [{:keys [share-token]}]
+  (r/with-let [password (r/atom "") problem (r/atom nil) busy? (r/atom false) unlocked? (r/atom false)]
+    (let [unlock! (fn []
+                    (when (and (seq @password) (not @busy?))
+                      (reset! busy? true)
+                      (reset! problem nil)
+                      (-> (api/call! "items.open-share-link" {:token share-token :password @password})
+                          (.then (fn [{:keys [item-id]}]
+                                   (reset! unlocked? true)
+                                   (js/setTimeout #(js/location.assign (str "/?item=" item-id)) 300)))
+                          (.catch (fn [e]
+                                    (reset! busy? false)
+                                    (reset! problem (or (get-in e [:body :message]) "That password isn't right.")))))))]
+      [:div {:class (css :flex-grow 1 :background-color (v :bg-canvas) :display :flex :flex-direction :column
+                         :justify-content :center :align-items :center :color (v :fg-base))
+             :data-wc "password-required"}
+       [:div {:class card-class}
+        [icon {:icon (if @unlocked? :lock-unlocked-20 :private-folder-20) :width 40 :height 40}]
+        [:div "This link is password protected."]
+        [:input {:type :password :placeholder "Password" :aria-label "Password" :auto-focus true :value @password
+                 :style field-style :auto-complete "off"
+                 :on-change #(reset! password (.. % -target -value))
+                 :on-key-down #(when (= "Enter" (.-key %)) (unlock!))}]
+        (when @problem [:div {:role :alert :style {:color "var(--us-fg-accent-danger-b6a01cf0)" :font-size "13px"}} @problem])
+        [button/styled-button {:variant :primary :tint :purple :size :m :disabled? (or (empty? @password) @busy?)
+                               :on-click unlock!}
+         "Unlock"]]])))
+
+(def ^:private max-request-message 250)
+
+(defn- request-access-page
+  "The item exists but the user may not open it: they can ask the workspace's
+  admins for access, with a message of up to 250 characters. Original: jBi
+  Msb (qBi/EBi), BBi (the form) and vBi (\"Request sent\")."
+  [{:keys [item-id]}]
+  (r/with-let [info (r/atom nil) message (r/atom "") sent? (r/atom false) problem (r/atom nil) busy? (r/atom false)
+               _ (-> (api/call! "items.get-access-info" {:item-id item-id})
+                     (.then #(do (reset! info %) (when (:requested %) (reset! sent? true))))
+                     (.catch (fn [_] (reset! info {}))))]
+    (let [owners (:owners @info)
+          from (if (seq owners) (str/join ", " owners) "the owner")]
+      [:div {:class (css :flex-grow 1 :background-color (v :bg-canvas) :display :flex :flex-direction :column
+                         :justify-content :center :align-items :center :color (v :fg-base))
+             :data-wc "request-access"}
+       (if @sent?
+         [:div {:class card-class}
+          [:h2 {:style {:margin 0 :font-size "18px"}} "Request sent"]
+          [:div "We'll email you if your request is approved or denied."]
+          [button/styled-button {:variant :secondary :size :m :on-click #(js/location.assign "/")} "Go home"]]
+         [:div {:class card-class}
+          [:h2 {:style {:margin 0 :font-size "18px"}} "Request access"]
+          [:div (str "You don't have access to this content, but you may request it from " from ".")]
+          [:textarea {:aria-label "Message" :placeholder "Add a message (optional)" :rows 4 :value @message
+                      :max-length max-request-message :style (assoc field-style :resize :vertical)
+                      :on-change #(reset! message (.. % -target -value))}]
+          [:div {:style {:align-self :flex-end :font-size "12px" :opacity 0.7}} (str (count @message) "/" max-request-message)]
+          (when @problem [:div {:role :alert :style {:color "var(--us-fg-accent-danger-b6a01cf0)" :font-size "13px"}} @problem])
+          [button/styled-button {:variant :primary :tint :purple :size :m :disabled? (or @busy? (nil? @info))
+                                 :on-click (fn []
+                                             (reset! busy? true)
+                                             (reset! problem nil)
+                                             (-> (api/call! "items.request-access" {:item-id item-id :message (str/trim @message)})
+                                                 (.then (fn [_] (reset! sent? true)))
+                                                 (.catch (fn [e]
+                                                           (reset! busy? false)
+                                                           (reset! problem (or (get-in e [:body :message]) "Couldn't send the request."))))))}
+           "Send request"]])])))
+
+;; Original: jBi :password-required and the forbidden page.
+(defmethod error* :password-required [_ details] [password-page details])
+(defmethod error* :forbidden [_ details] [request-access-page details])
 
 (defn- error-page
   "An error page, with an empty titlebar. Original: kBi."
@@ -168,8 +260,11 @@
   "Original: nBi. Loading errors (:items.state.errors/item-loading-error)
   don't happen in the local library."
   [{:keys [item-id] :as pane}]
-  (let [item (<sub ::items/item item-id)]
+  (let [item (<sub ::items/item item-id)
+        item-error (<sub :items.state.errors/item-loading-error item-id)]
     (cond
+      ;; An item that couldn't be opened (no access, a link's password).
+      (and (nil? item) item-error) [error-page (update item-error :details assoc :item-id item-id)]
       (<sub :items.trash.state/item-or-parent-deleted? item-id) [error-page {:error :item-deleted}]
       item [pane-item-content pane]
       :else [error-page {:error :item-not-loaded-error}])))

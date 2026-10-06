@@ -22,7 +22,9 @@
             [red.router :as router]
             [workspace.state.get]
             [workspace.state.members]
+            [items.state.pinlist]
             [items.state.select]
+            [workspace.state.role-request]
             [library.importer.state]
             [uni.flow :as flow]))
 
@@ -84,6 +86,8 @@
   (flow/dispatch :app.api/init)
   (flow/dispatch-sync ::boot/boot-server loaded)
   (flow/dispatch :account.state.events/init)
+  (flow/dispatch :items.state.pinlist/load-favorites)
+  (flow/dispatch :workspace.state.role-request/load-request)
   (icon-state/load-index!)
   (content-size/watch-viewport-size!)
   (load-workspace-data!)

@@ -21,6 +21,7 @@
             [items.dnd.navitem.state]
             [items.state.access]
             [items.state.ops]
+            [items.state.pinlist :as pinlist]
             [items.trash.state]
             [items.url]
             [navbar.state :as navbar]
@@ -32,6 +33,8 @@
             [red.dom :as dom]
             [red.platform :as platform]
             [team.state.workspace-teams]
+            [theme.editor.state]
+            [workspace.views.viewer-upgrade :as viewer-upgrade]
             [red.react :as react]
             [red.router :as router]
             [reagent.core :as r]
@@ -115,9 +118,10 @@
           modal-open? (flow/<sub :items.new.modal.state/modal-open?)]
       (when (or editor? (and viewer? can-request?))
         [:<>
-         ;; TODO(server): Mse (the viewer upgrade menu) asks for editor access (workspace.request-role-change, which
-         ;; the server lacks). The create-new commands (qKe) are app.commands.
-         [:div {:class (css :position :relative :flex-shrink 0 :margin-left "8px" :z-index 1)}
+         ;; A viewer's button is disabled and shows Mse (the viewer upgrade menu) on hover, which asks the
+         ;; workspace's admins for editor access (workspace.request-role-change). The create-new commands
+         ;; (qKe) are app.commands.
+         [(if editor? :div viewer-upgrade/hover-card) {:class (css :position :relative :flex-shrink 0 :margin-left "8px" :z-index 1)}
           [tooltip (when (and editor? (not modal-open?))
                      {:tooltip "Create new…" :shortcut "alt-defmod-n" :alignment :bottom :distance 12 :delay :long})
            [hoverable {:hover- hover}
@@ -198,6 +202,20 @@
      (when expanded?
        [section-children section-id props])]))
 
+(defn- favorites-section
+  "The user's favorites: a header and a row per item, shown once there are
+  some. Original: PUe (the favorites pinlist's header and the rows NUe)."
+  []
+  (when (flow/<sub :items.state.pinlist/available?)
+    (let [favorites (flow/<sub :items.state.pinlist/items)]
+      (when (seq favorites)
+        [:div {:class (css :display :flex :flex-direction :column :gap "2px") :data-wc "favorites-section"}
+         [items/section-header {:section-key :favorites :top-level? true :expandable? true
+                                :title pinlist/title :tooltip "Your favorite boards and folders"}]
+         (when (flow/<sub :workspace.state.section/section-expanded? :favorites)
+           (for [item favorites]
+             ^{:key (:item-id item)} [items/item-row {:item item :in-favorites? true}]))]))))
+
 (defn- trash-drop-indicator
   "The red box around Trash while items can be dropped on it. Original: dEe."
   [item-id]
@@ -245,8 +263,8 @@
     (when (and (app.api/server-mode?) (not (:guest workspace))) [inbox-row])
     (when (app.api/server-mode?)
       [items.share.navbar/shared-with-me :except (:shared-item-id workspace)])]
-   ;; PUe (the favorites pinlist) and the star (xgi) need :logged-in? (Ev), which the local app never is;
-   ;; favorites live in the server's pinlist item.
+   ;; PUe (the favorites pinlist) needs :logged-in? (Ev): a server's users have it.
+   (when-not (:guest workspace) [favorites-section])
    (when-not (:guest workspace) [section {:workspace workspace}])
    ;; A guest's tree is what is shared with them: the shared board or folder.
    (when (:guest workspace)
@@ -254,8 +272,10 @@
       (when-let [root (flow/<sub :items.state/item (:shared-item-id workspace))]
         [items/item-row {:item root :scrollbar-visible? false}])])
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
-    ;; FSe (the "Templates & color themes" library folder, the workspace's library item DA) doesn't exist
-    ;; locally: saved templates are an ordinary Templates folder (template.state) in the tree.
+    ;; FSe: the "Templates & color themes" library folder, once a custom theme has made it.
+    ;; Saved templates are also an ordinary Templates folder (template.state) in the tree.
+    (when-let [library (flow/<sub :theme.editor.state/library-folder)]
+      [items/link-row {:folder library :title "Templates & color themes" :icon :template-20}])
     [trash-row]]])
 
 (defonce ^:private scroll-positions (atom {}))

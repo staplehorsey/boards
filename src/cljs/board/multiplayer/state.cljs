@@ -45,16 +45,24 @@
 
 (defn- object-id [id] (some-> id str not-empty uuid))
 
+(defn- view-rect
+  "The part of the board a connection has on screen, when it says so."
+  [{:keys [x y width height] :as v}]
+  (when (and (every? number? [x y width height]) (pos? width) (pos? height))
+    (select-keys v [:x :y :width :height])))
+
 (defn presence-user
   "What a connection's presence message says, as the user shown for it:
-  its :pos, :selection (a set of object ids), :name and, when set, the object
+  its :pos, :selection (a set of object ids), :name, the :view (the board
+  rect it has on screen, for following it) and, when set, the object
   it edits (:input-object), the objects it is moving (:moving {:ids :origin
   :delta}) and the selection rect it drags (:selection-rect {:origin}).
   Object ids arrive as strings; items are keyed by uuid."
-  [user-id {:keys [pos selection name input-object moving selection-rect]}]
+  [user-id {:keys [pos selection name input-object moving selection-rect view]}]
   (cond-> {:user-id user-id :name name :color (user-color user-id)
            :pos (point pos)
            :selection (into #{} (keep object-id) selection)}
+    (view-rect view) (assoc :view (view-rect view))
     (object-id input-object) (assoc :input-object (object-id input-object))
     (seq (:ids moving)) (assoc :moving {:ids (into [] (keep object-id) (:ids moving))
                                         :origin (point (:origin moving))
@@ -71,7 +79,7 @@
 
 (defn remove-connection [db connection] (update db ::mp without-connection connection))
 
-(defn clear-presence [db] (dissoc db ::mp))
+(defn clear-presence [db] (dissoc db ::mp ::following))
 
 (flow/reg-event ::set-presence set-presence)
 (flow/reg-event ::remove-connection remove-connection)
@@ -82,6 +90,24 @@
 (flow/reg-sub ::file-user-ids (fn [users _] (keys users)) (fn [file-id] [::file-users file-id]))
 (flow/reg-sub ::file-user (fn [users _ connection] (get users connection)) (fn [file-id _] [::file-users file-id]))
 (flow/reg-sub ::file-user-pos (fn [user _ _] (:pos user)) (fn [file-id connection] [::file-user file-id connection]))
+
+;; ---------------------------------------------------------------------------
+;; Following someone: this client's view of a board then goes where the
+;; followed connection's view goes (board.multiplayer.views/follow-controller),
+;; until this client moves its own view or the person leaves. Original: Ckc/Ikc
+;; (follow and unfollow a connection of the open file) and Akc (is following).
+
+(flow/reg-sub ::following (fn [db file-id] (get-in db [::following file-id])))
+
+(defn follow
+  "Starts following `connection` on board `file-id`."
+  [db file-id connection]
+  (assoc-in db [::following file-id] connection))
+
+(defn unfollow [db file-id] (update db ::following dissoc file-id))
+
+(flow/reg-event ::follow follow)
+(flow/reg-event ::unfollow unfollow)
 
 ;; ---------------------------------------------------------------------------
 ;; What this client tells the others (the original's QG messages, each kept
