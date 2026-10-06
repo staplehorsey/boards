@@ -237,6 +237,11 @@
 
 (flow/reg-event ::delete delete-comment)
 
+(flow/reg-sub ::replies
+              ;; The replies of the thread started by comment `root-id`, oldest first.
+              (fn [children _vk root-id] (vec (replies-in children root-id)))
+              (fn [vk _root-id] [::children vk]))
+
 (flow/reg-sub ::object
               (fn [children _board-id item-id] (get children item-id))
               (fn [board-id _] [:items.state/parent-children board-id]))
