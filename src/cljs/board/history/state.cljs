@@ -20,6 +20,7 @@
   Without a server (the local app) fetching rejects, the session is
   :unavailable? and the panel says so."
   (:require [app.api :as api]
+            [workspace.state.get]
             [items.sync.wire :as wire]
             [app.pane.state]
             [items.state]
@@ -86,13 +87,18 @@
 ;; ---------------------------------------------------------------------------
 ;; The snapshot at a change
 
+(defn- object-entry?
+  "Whether a change is to a board object (the board's own items change too)."
+  [{:keys [item before]}]
+  (= :object (:item-type (or item before))))
+
 (defn snapshot-rev
   "The board's objects (by id) as they were at change `ktag`, looking back
   from `current` (the objects now): the changes after it are undone, the
   earliest of each object's giving the object as it was before. Original:
   .rev's calc-next-rev-snapshot."
   [current entries ktag]
-  (let [later (sort-by :ktag (filter #(> (:ktag %) ktag) entries))
+  (let [later (sort-by :ktag (filter #(and (> (:ktag %) ktag) (object-entry? %)) entries))
         earliest (reduce (fn [m e] (if (contains? m (:item-id e)) m (assoc m (:item-id e) e))) {} later)]
     (reduce-kv (fn [objects id {:keys [before]}] (if before (assoc objects id before) (dissoc objects id)))
                current earliest)))
@@ -103,7 +109,7 @@
   [entries ktag]
   (reduce (fn [objects {:keys [type item-id item]}]
             (if (= :deleted type) (dissoc objects item-id) (assoc objects item-id item)))
-          {} (sort-by :ktag (filter #(<= (:ktag %) ktag) entries))))
+          {} (sort-by :ktag (filter #(and (<= (:ktag %) ktag) (object-entry? %)) entries))))
 
 (defn- board-object? [item] (= :object (:item-type item)))
 
@@ -126,6 +132,28 @@
               ;; The snapshot's live objects in drawing order. Original: sorted-snapshot-objects.
               (fn [objects _] (->> (vals objects) (remove :deleted) (sort-by #(or (:order %) (:item-id %) "")) vec))
               (fn [pane-id] [::selected-snapshot pane-id]))
+
+(def ^:private day-ms (* 24 60 60 1000))
+
+(flow/reg-sub ::history-limit-days
+              ;; Days of history the workspace's plan keeps; nil when unlimited.
+              ;; Original: common.time-machine.state/time-machine-history-limit.
+              (fn [workspace _]
+                (let [limit (get-in workspace [:plan-features :time-machine-history-limit])]
+                  (when (and (number? limit) (not (infinite? limit))) limit)))
+              (fn [_pane-id] [:workspace.state.get/active-workspace]))
+
+(defn restricted?
+  "Whether `change` is older than `limit` days before `now` (nil limit:
+  never). Original: restricted-change?."
+  [change limit now]
+  (boolean (and limit (:time change) (< (:time change) (- now (* limit day-ms))))))
+
+(flow/reg-sub ::restricted-change?
+              ;; Whether the selected change is older than the plan's history
+              ;; reaches, so the board is shown blurred.
+              (fn [{:keys [change limit]} _] (restricted? change limit (js/Date.now)))
+              (fn [pane-id] {:change [::selected-change pane-id] :limit [::history-limit-days pane-id]}))
 
 (defn history-shows-snapshot?
   "Whether the board shows the snapshot of the selected change in place of

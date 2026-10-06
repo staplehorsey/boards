@@ -55,3 +55,9 @@
   (let [db (h/log-page-loaded {::h/sessions {:p {:file-id 1 :reverse? false :entries [] :more? true}}}
                               :p [(change 2 2 :a :x 2) (change 3 3 :a :x 3)])]
     (is (= 2 (get-in db [::h/sessions :p :selected])))))
+
+(deftest changes-beyond-the-plans-history-are-restricted
+  (let [day (* 24 60 60 1000)]
+    (is (true? (h/restricted? {:time 0} 7 (* 8 day))))
+    (is (false? (h/restricted? {:time (* 2 day)} 7 (* 8 day))))
+    (is (false? (h/restricted? {:time 0} nil (* 800 day))) "unlimited")))

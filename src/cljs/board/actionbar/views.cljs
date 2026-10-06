@@ -214,6 +214,9 @@
        unavailable? "History is not available yet"
        loading? "Loading history…"
        :else "No changes yet")
+     (when (<sub ::history/restricted-change? pane-id)
+       [:span {:style {:white-space "nowrap" :margin-left "8px"}}
+        (str "Beyond your plan's " (<sub ::history/history-limit-days pane-id) "-day history")])
      ;; The hovered change's time and author's name hover above the bar.
      (when-let [change (some #(when (= hover (:ktag %)) %) (<sub ::history/changes pane-id))]
        [:div {:data-wc "time-machine-change-timestamp"
