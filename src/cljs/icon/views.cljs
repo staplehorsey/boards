@@ -4,9 +4,9 @@
   instance id for its state in icon.state and an appearance map overriding
   the defaults. Original: gXd, BWd, iWd, uWd, kWd, $Wd and LWd with the
   appearance defaults PVd (main.js:230364-230840, 455324).
-  TODO(port): the selected set (xWd), the sets (LWd) and the icon grid
-  (TWd) and keyboard focus (dWd) read the icon index, which isn't loaded
-  locally (see icon.state), so they show nothing, as in the original."
+  The selected set (xWd), the sets (LWd), the icon grid (TWd) and keyboard focus (dWd) read
+  the icon index, which isn't loaded (see icon.state), so they show nothing, as in the
+  reference."
   (:require [common.fancy-input :refer [fancy-input]]
             [common.icon :refer [icon]]
             [common.tooltip :refer [tooltip]]

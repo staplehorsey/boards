@@ -114,7 +114,8 @@
           modal-open? (flow/<sub :items.new.modal.state/modal-open?)]
       (when (or editor? (and viewer? can-request?))
         [:<>
-         ;; TODO(port): Mse (the viewer upgrade menu) asks the server for editor access. The create-new commands (qKe) are app.commands.
+         ;; TODO(server): Mse (the viewer upgrade menu) asks for editor access (workspace.request-role-change, which
+         ;; the server lacks). The create-new commands (qKe) are app.commands.
          [:div {:class (css :position :relative :flex-shrink 0 :margin-left "8px" :z-index 1)}
           [tooltip (when (and editor? (not modal-open?))
                      {:tooltip "Create new…" :shortcut "alt-defmod-n" :alignment :bottom :distance 12 :delay :long})
@@ -181,8 +182,8 @@
 (defn- section-children
   "Original: BXe. The section's team home item is left out of the rows."
   [section-id props]
-  ;; TODO(port): JY (section home item); a private section has no team, so
-  ;; the lookup only (re)loads the teams as in the original.
+  ;; JY (section home item): a private section has no team, so the lookup only (re)loads the
+  ;; teams, as in the original.
   (let [home-item-id (:home-item-id (flow/<sub :team.state.workspace-teams/team section-id))]
     [items/child-rows section-id {:hidden-child-ids (if home-item-id #{home-item-id} #{})
                                   :policy {:owner {:user-id (flow/<sub :account.state.user/user-id)}}
@@ -254,7 +255,8 @@
   (r/with-let [at-top? (r/atom true)
                at-bottom? (r/atom true)]
     (let [section-id (:private-section-id workspace)
-          ;; TODO(port): team sections of the tree; reading them loads the teams.
+          ;; The tree's team sections don't exist here (teams are groups to share with, without sections);
+          ;; reading the teams loads them, as in the original.
           _teams (flow/<sub :team.state.workspace-teams/active-workspace-teams)
           track! (fn [^js el]
                    (swap! scroll-positions assoc section-id (.-scrollTop el))

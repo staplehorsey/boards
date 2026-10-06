@@ -93,7 +93,7 @@
 (defn- limited-chip
   "Says what someone with limited access can do in place of the Share button: the View or
   Comment chip. Original: cgi, with Zfi and bgi (Xfi). The Locked chip ($fi) is for locked
-  files, which the app has no way to lock (TODO(port): file locking)."
+  files, which the app has no way to lock."
   [{:keys [item]}]
   (let [view? (not= :comment (:access item))
         thing (str "this " (model/item-type-name item))]
