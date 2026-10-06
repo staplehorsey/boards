@@ -4,8 +4,7 @@
   :board.wireframe.element.state/select-element-tool (z3, main.js:469906) and
   the :element pri-tool (main.js:469995).
   Every listed component is placeable (see board.wireframe.element.objects,
-  controls and decor, and board.table.state for the table). Not placeable:
-  stars (the original draws them outside the stored gfx) and icons
+  controls and decor, and board.table.state for the table), icons apart
   (board.wireframe.icon.state)."
   (:require [board.movable.state.add :as add]
             [board.tool.state :as tool]
@@ -14,6 +13,7 @@
             [board.table.views]
             [board.wireframe.element.controls]
             [board.wireframe.element.decor]
+            [board.wireframe.element.editor]
             [board.wireframe.element.objects]
             [clojure.string :as str]
             [uni.flow :as flow]))

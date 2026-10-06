@@ -1458,6 +1458,31 @@
      [button {:icon :text-align-bottom-20 :tooltip "Align to bottom" :active? (= align :bottom) :in-group? true
               :last? true :on-click #(set-align! :bottom)}]]))
 
+(defn flat-format-controls
+  "Bold, italic, strikethrough, code and highlight side by side, for the
+  components whose text takes no links. Original: xKg's flat form."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)
+        marks [[:b :text-bold-20 "Bold" [c/mod-key "B"]] [:i :text-italic-20 "Italic" [c/mod-key "I"]]
+               [:s :text-strikethrough-20 "Strikethrough" [c/mod-key c/shift-key "X"]]
+               [:code :text-code-inline-20 "Code" [c/mod-key c/shift-key "K"]]
+               [:highlight :text-highlight-20 "Highlight" [c/mod-key c/shift-key "H"]]]]
+    [:div {:class "us-4bff2973"}
+     (into [group]
+           (map-indexed (fn [i [mark icon tooltip shortcut]]
+                          (let [active? (mark-active? objects ids vk mark)]
+                            ^{:key mark}
+                            [button {:icon icon :tooltip tooltip :shortcut shortcut :active? active?
+                                     :first? (zero? i) :last? (= i (dec (count marks)))
+                                     :on-click #(toggle-mark! ids vk mark active?)}])))
+           marks)]))
+
+(defmulti text-extras
+  "What an object adds at the end of its editing bar (a tab's icon and state).
+  Original: kdn."
+  (fn [object _ids _vk] (get-in object [:data :object-type])))
+(defmethod text-extras :default [_ _ _] nil)
+
 (defmulti text-features
   "What the text editor of an object supports, which decides the editing
   bar's controls. Original: the N5 editor feature checks (eEm text size,
@@ -1489,19 +1514,19 @@
 (defmethod options* :subopt-text [_ ids vk]
   ;; Original: f7 :subopt-text.
   ;; TODO(port): the code block language/line numbers (cOg; the editor has no
-  ;; code blocks) and kdn for wireframe groups and tabs (lane F).
+  ;; code blocks).
   (let [id (when (= 1 (count ids)) (first ids))
         features (reduce set/intersection (map text-features (<sub ::objects ids vk)))]
     [frame {:ids ids :viewport-key vk}
      [finish-editing-button]
      (when (:text-size features) [:<> [divider] [text-size ids vk {}]])
      [divider]
-     [format-controls ids vk]
-     (when (:block-types features)
-       [:<>
-        [block-type ids vk]
-        (when id [:<> [divider] [link-button id vk] [divider] [mention-button id vk]])])
+     (if (:flat-format features) [flat-format-controls ids vk] [format-controls ids vk])
+     (when (:block-types features) [block-type ids vk])
+     (when (and id (or (:block-types features) (:link-mention features)))
+       [:<> [divider] [link-button id vk] [divider] [mention-button id vk]])
      (when (:align features) [:<> [divider] [alignment-controls ids vk]])
      (when (:text-color features) [:<> [divider] [color-picker ids vk {:text-color? true}]])
      (when (:vertical-align features) [:<> [divider] [vertical-alignment-controls ids vk]])
-     (when (:label-background features) [label-background-controls ids vk])]))
+     (when (:label-background features) [label-background-controls ids vk])
+     (when id (text-extras (first (<sub ::objects ids vk)) ids vk))]))

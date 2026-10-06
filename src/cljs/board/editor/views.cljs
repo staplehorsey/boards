@@ -105,6 +105,15 @@
   ;; The label's padding (O6b).
   {:font-size 18 :align :center :padding {:top 2 :right 4 :bottom 2 :left 4}})
 
+(defmulti block-box
+  "Where a block of `object` sits in the editor, as {:left :top :width :height}
+  from the editor's corner, for an object that places each block itself (the
+  options of tabs, checkboxes and dropdowns); nil for the flow of lines.
+  Original: the editor lays a component's blocks out at their :text-rect."
+  (fn [object _block] (object-type object)))
+
+(defmethod block-box :default [_ _] nil)
+
 (defmulti editor-rect
   "The board rect the editor covers."
   object-type)
@@ -738,7 +747,11 @@
                                                          :padding-left (if (pos? (:quote-level block 0)) "16px" 0)})
                              page?
                              (update attrs :style merge page-block-style {:position :relative :padding-left (px pad)})
-                             :else attrs)
+                             :else (if-let [{:keys [left top width height]} (block-box object block)]
+                                     (update attrs :style merge {:position :absolute :left (px left) :top (px top)
+                                                                 :width (px width) :height (px height) :white-space :pre
+                                                                 :padding 0})
+                                     attrs))
                         handle
                         (block-content object eid i n block mistakes)])))
 

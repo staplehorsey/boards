@@ -6,8 +6,7 @@
   element catalog $Se (main.js:465895) and the renderers of D3, k_, I3, o_
   and t_ (main.js:505697-506900).
   TODO(port): the icon of images, avatars and videos (it comes from the icon
-  index), a component's states (disabled, focused, error) and the sizes and
-  icons the context bar offers."
+  index)."
   (:require [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
@@ -335,36 +334,66 @@
     {:xs (scaled 10 base-s) :s base-s :m [5.5 2.5 1 3.5 7.5 10] :l0 base-l
      :l1 (scaled 16 base-l) :l2 (scaled 20 base-l)}))
 
+(def ^:private option-gap
+  "The space between a dropdown's boxes, one for each of its options."
+  6)
+
+(defn- option-box-gfx
+  "The box of a dropdown's second and later options, which has no chevron."
+  [theme object {:keys [x y width height]}]
+  (let [[bg-tok bg] (kit/color-of theme :wf-element-bg :default)
+        [stroke-tok stroke] (kit/color-of theme :wf-subtle-stroke :default)
+        radius (kit/by-size field-radius object)]
+    [:rect {:x x :y y :width width :height height :rx radius :ry radius :stroke-width 2
+            :data-fill bg-tok :data-stroke stroke-tok :fill bg :stroke stroke}]))
+
 (defn- render-dropdown [object {:keys [theme]}]
   (let [{:keys [x y width]} (get-in object [:data :rect])
         px (kit/text-size object)
         [across down] (kit/by-size field-padding object)
-        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object px nil)
+        [first-item & more] (kit/block-items object px)
+        {:keys [laid-out] text-w :width text-h :height} first-item
         box-w (+ text-w (* 2 across) (kit/by-size chevron-room object))
         ideal-w (get-in object [:data :ideal-size :width] width)
         w (max ideal-w box-w)
         h (+ text-h (* 2 down))
-        rect {:x x :y y :width w :height h}
+        step (+ h option-gap)
+        total-h (+ h (* step (count more)))
+        rect {:x x :y y :width w :height total-h}
+        first-rect {:x x :y y :width w :height h}
         text-box {:x (+ x across) :y (+ y (/ (- h text-h) 2)) :width text-w :height text-h}
         box {:x x :y y :width box-w :height h}
+        options (map-indexed (fn [i item]
+                               (let [top (+ y (* step (inc i)))]
+                                 (assoc item :y top
+                                        :box {:x x :y top :width (+ (:width item) (* 2 across)) :height h}
+                                        :text-box {:x (+ x across) :y (+ top (/ (- h (:height item)) 2))
+                                                   :width (:width item) :height (:height item)})))
+                             more)
         [tok col] (if (= :disabled (state-of object :normal))
                     (kit/color-of theme :wf-disabled-text :default)
                     (kit/color-of theme :wf-text :default))
         r (kit/by-size chevron-size object)
         [t yy b c f v] (kit/by-size chevron-points object)]
     (-> object
-        (kit/with-block-rects laid-out box text-box)
+        (kit/set-block-rects (into {(:id first-item) [box text-box]}
+                                   (map (fn [{:keys [id box text-box]}] [id [box text-box]]))
+                                   options))
         (update :data assoc
                 :rect rect
-                :text-rect box
-                :gfx [:g (box-gfx theme object rect)
+                :text-rect (assoc box :width (reduce max (:width box) (map #(get-in % [:box :width]) options)) :height total-h)
+                :gfx [:g (box-gfx theme object first-rect)
                       [:svg {:x (- (+ x w) (kit/by-size chevron-gap object) r) :y (+ y (- (/ h 2) (/ r 2))) :width r :height r
                              :viewBox (str "0 0 " r " " r)}
                        [:g {:data-fill tok :data-stroke tok :fill col :stroke col :stroke-linejoin :round :stroke-width 1}
                         [:polygon {:points (str t " " b " " (+ t yy) " " c " " (- t yy) " " c)}]
                         [:polygon {:points (str t " " v " " (+ t yy) " " f " " (- t yy) " " f)}]]]
-                      nil
-                      (render/text-gfx laid-out (:y text-box) px (constantly (:x text-box)) [tok col])]))))
+                      (when (seq options)
+                        (into [:g] (map #(option-box-gfx theme object (assoc (:box %) :width w))) options))
+                      (kit/text-groups px (cons {:laid-out laid-out :x (:x text-box) :y (:y text-box) :fill [tok col]}
+                                                (map (fn [{:keys [laid-out text-box]}]
+                                                       {:laid-out laid-out :x (:x text-box) :y (:y text-box) :fill [tok col]})
+                                                     options)))]))))
 
 (defmethod render/render-object :w-dropdown [object ctx]
   (kit/labelled object ctx {:index 4} render-dropdown))

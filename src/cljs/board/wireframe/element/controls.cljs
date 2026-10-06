@@ -3,9 +3,8 @@
   (:w-group), tabs (:w-tabs), switches (:w-toggle), tooltips (:w-tooltip)
   and progress bars, sliders and star ratings (:w-slider). Original: the
   renderers of M3, J3, L3, F3 and H3 (main.js:505979-506930, 468437-468630).
-  TODO(port): a component's states (disabled, focused), tabs with several
-  tabs and an icon, a tooltip's other arrow placements, and the sliders'
-  dragging."
+  TODO(port): a tab's icon (it comes from the icon index) and the stars (the
+  original draws them outside the stored gfx)."
   (:require [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
@@ -97,16 +96,12 @@
 
 (defmethod sel/block-hitboxes :w-group [object _vk]
   (let [size (kit/by-size box-size object)
-        [pl pt _ pb] (kit/by-size group-padding object)
-        rect (get-in object [:data :rect])
         offset (kit/by-size box-offset object)]
-    ;; (One option's box; the options below it follow at their text's height.)
-    (map-indexed (fn [i id]
-                   (let [top (+ (:y rect) offset)]
-                     [id {:rect {:x (:x rect) :y top :width size :height size}
-                          :on-click #(flow/dispatch :board.wireframe.element.controls/toggle-item
-                                                    (:item-id object) id)}]))
-                 (map key (sort-by (comp str :idx val) (get-in object [:data :content]))))))
+    (for [[id block] (sort-by (comp str :idx val) (get-in object [:data :content]))
+          :when (not= :title (:tag block))
+          :let [{:keys [x y]} (:rect block)]]
+      [id {:rect {:x x :y (+ y offset) :width size :height size}
+           :on-click #(flow/dispatch :board.wireframe.element.controls/toggle-item (:item-id object) id)}])))
 
 (flow/reg-event ::toggle-item
                 ;; Sets the state of an option: selected, or not. Original: PJg.
@@ -170,31 +165,38 @@
       (and radio? (not on?)) (conj nil))))
 
 (defn- render-group [object {:keys [theme]}]
-  ;; Each option is a box and its text, the box in the object's color.
-  ;; Original: M3's renderer (xii, vii).
+  ;; Each option is a box and its text, in a row of its own, the box in the
+  ;; object's color. Original: M3's renderer (xii, vii).
   (let [{:keys [x y] rect-w :width} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :default)
         px (kit/text-size object)
         [pl pt pr pb] (kit/by-size group-padding object)
-        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object px nil)
-        natural (+ text-w pl pr)
+        items (kit/block-items object px)
+        rows (second (reduce (fn [[top out] {:keys [width height] :as item}]
+                               (let [row-h (+ height pt pb)]
+                                 [(+ top row-h) (conj out (assoc item :y top :row-h row-h :natural (+ width pl pr)))]))
+                             [y []] items))
+        natural (reduce max 0 (map :natural rows))
         w (if (or (get-in object [:data :autosize]) (nil? rect-w)) natural (max rect-w natural))
-        h (+ text-h pt pb)
+        h (reduce + (map :row-h rows))
         rect {:x x :y y :width w :height h}
-        ;; The text keeps the box it takes, which the object's :text-rect and
-        ;; its block's :rect are, however wide the object is.
+        ;; The text keeps the box it takes, which the object's :text-rect is,
+        ;; however wide the object is.
         fit {:x x :y y :width natural :height h}
-        text-box {:x (+ x pl) :y (+ y pt) :width text-w :height text-h}
-        ids (map key (sort-by (comp str :idx val) (get-in object [:data :content])))
-        disabled? (contains? #{:disabled :disabled-selected} (block-state object (first ids)))]
+        disabled? (fn [id] (contains? #{:disabled :disabled-selected} (block-state object id)))]
     (-> object
-        (kit/with-block-rects laid-out fit text-box)
+        (kit/set-block-rects (into {} (map (fn [{:keys [id y row-h natural width height]}]
+                                             [id [{:x x :y y :width natural :height row-h}
+                                                  {:x (+ x pl) :y (+ y pt) :width width :height height}]]))
+                                   rows))
         (kit/ensure-ideal-width w)
         (update :data assoc
                 :rect rect :text-rect fit
-                :gfx [:g (into [:g] (map #(item-gfx theme object % fit color)) ids)
-                      (render/text-gfx laid-out (:y text-box) px (constantly (:x text-box))
-                                       (kit/color-of theme (if disabled? :wf-disabled-text :text) color))]))))
+                :gfx [:g (into [:g] (map #(item-gfx theme object (:id %) {:x x :y (:y %)} color)) rows)
+                      (kit/text-groups px (map (fn [{:keys [id laid-out y]}]
+                                                 {:laid-out laid-out :x (+ x pl) :y (+ y pt)
+                                                  :fill (kit/color-of theme (if (disabled? id) :wf-disabled-text :text) color)})
+                                               rows))]))))
 
 (defmethod render/render-object :w-group [object ctx]
   (kit/labelled object ctx {:index 2} render-group))
@@ -214,7 +216,8 @@
 (defmethod render/render-object :w-tabs [object {:keys [theme]}]
   ;; A tab is its text with padding around it, the selected one marked by a
   ;; bar under it; vertical tabs have the bar at their left, mobile tabs a
-  ;; smaller text over an icon. Original: J3's renderer (gki, eki).
+  ;; smaller text over an icon. Tabs lie side by side, or one under another.
+  ;; Original: J3's renderer (gki, eki).
   (let [{:keys [x y] rect-w :width} (get-in object [:data :rect])
         direction (get-in object [:data :direction] :horizontal)
         vertical? (= :vertical direction)
@@ -222,32 +225,55 @@
         color (get-in object [:data :style :color] :default)
         px (kit/text-size object)
         pad (kit/by-size tab-padding object)
-        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object px nil)
+        items (kit/block-items object px)
+        text-h (reduce max 0 (map :height items))
         left (cond vertical? (+ 4 (kit/by-size vertical-tab-left object)) :else pad)
-        natural (+ text-w left pad)
-        mobile-natural (+ text-w 17)
-        w (cond mobile? (if (or (get-in object [:data :autosize]) (nil? rect-w)) mobile-natural (max rect-w mobile-natural))
-                :else (if (or (get-in object [:data :autosize]) (nil? rect-w)) natural (max rect-w natural)))
+        natural-of (fn [{:keys [width]}] (if mobile? (+ width 17) (+ width left pad)))
         h (cond mobile? 58 vertical? (+ pad text-h pad) :else (+ pad text-h 4 pad))
-        rect {:x x :y y :width w :height h}
-        text-box {:x (cond vertical? (+ x left) mobile? (+ x (/ (- w text-w) 2)) :else (+ x (/ (- w text-w) 2)))
-                  :y (+ y (if mobile? 29 pad)) :width text-w :height text-h}
-        selected? (= :selected (tab-state object (first (map key (sort-by (comp str :idx val) (get-in object [:data :content]))))))
-        bar (cond vertical? {:x x :y y :width 4 :height h}
-                  mobile? {:x (+ x 8) :y (+ y 54) :width (- w 16) :height 4}
-                  :else {:x (+ x pad) :y (+ y (- h 4)) :width (- w (* 2 pad)) :height 4})
+        autosize? (or (get-in object [:data :autosize]) (nil? rect-w))
+        naturals (mapv natural-of items)
+        ;; A wider object than its tabs gives the difference to the last (or, one
+        ;; under another, to each).
+        extra (if autosize? 0 (max 0 (- rect-w (if vertical? (reduce max 0 naturals) (reduce + naturals)))))
+        widths (cond vertical? (mapv #(+ % (if autosize? 0 (max 0 (- rect-w (reduce max 0 naturals))))) naturals)
+                     :else (update naturals (dec (count naturals)) + extra))
+        tabs (second (reduce (fn [[at out] [item w]]
+                               (let [tab (assoc item :w w :x (if vertical? x at) :y (if vertical? at y))]
+                                 [(+ at (if vertical? h w)) (conj out tab)]))
+                             [(if vertical? y x) []] (map vector items widths)))
+        w (if vertical? (reduce max 0 widths) (reduce + widths))
+        total-h (if vertical? (* h (count items)) h)
+        rect {:x x :y y :width w :height total-h}
+        state-of-tab (fn [{:keys [id]}] (tab-state object id))
         [tok col] (kit/color-of theme :text-col color)
-        text-col (case (tab-state object (first (map key (sort-by (comp str :idx val) (get-in object [:data :content])))))
-                   :disabled (kit/color-of theme :wf-disabled-text :white)
-                   :selected [tok col]
-                   (kit/color-of theme :text :white))]
+        bar-of (fn [{:keys [x y w]}]
+                 (cond vertical? {:x x :y y :width 4 :height h}
+                       mobile? {:x (+ x 8) :y (+ y 54) :width (- w 16) :height 4}
+                       :else {:x (+ x pad) :y (+ y (- h 4)) :width (- w (* 2 pad)) :height 4}))
+        text-x (fn [{:keys [x w width]}] (cond vertical? (+ x left) :else (+ x (/ (- w width) 2))))
+        text-y (fn [{:keys [y]}] (+ y (if mobile? 29 pad)))
+        n (count items)]
     (-> object
-        (kit/with-block-rects laid-out rect text-box)
+        (kit/set-block-rects (into {} (map (fn [{:keys [id x y w width height] :as tab}]
+                                             [id [{:x x :y y :width w :height h}
+                                                  {:x (text-x tab) :y (text-y tab) :width width :height height}]]))
+                                   tabs))
         (cond-> (not vertical?) (kit/ensure-ideal-width w))
         (update :data assoc
+                :cols (if vertical? 1 n) :rows (if vertical? n 1)
                 :rect rect :text-rect rect
-                :gfx [:g [:g [:g {:data-fill tok :fill col} (when selected? [:rect bar]) nil]]
-                      (render/text-gfx laid-out (:y text-box) px (constantly (:x text-box)) text-col)]))))
+                :gfx [:g (into [:g]
+                               (map (fn [tab]
+                                      [:g {:data-fill tok :fill col}
+                                       (when (= :selected (state-of-tab tab)) [:rect (bar-of tab)]) nil]))
+                               tabs)
+                      (kit/text-groups px (map (fn [{:keys [laid-out] :as tab}]
+                                                 {:laid-out laid-out :x (text-x tab) :y (text-y tab)
+                                                  :fill (case (state-of-tab tab)
+                                                          :disabled (kit/color-of theme :wf-disabled-text :white)
+                                                          :selected [tok col]
+                                                          (kit/color-of theme :text :white))})
+                                               tabs))]))))
 
 (def ^:private tooltip-padding
   "A tooltip's space around its text, [across down], by size. Original: Jgn."

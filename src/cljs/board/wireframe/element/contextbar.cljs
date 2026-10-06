@@ -2,8 +2,8 @@
   "The context bars of the wireframe components. Original: the f7 methods
   of :w-button (main.js:505822), :w-tag (506884), :w-tabs (506758),
   :w-tooltip (507246), :w-overlay (506252) and :w-pattern (506323).
-  TODO(port): the controls the components' renderers don't follow yet, which
-  are left off these bars until they do."
+  TODO(port): the icon button of these bars picks no icon (the icon index is
+  missing, see palette/add-icon-button)."
   (:require [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
             [common.icon :refer [icon]]
             [reagent.core :as r]
@@ -41,9 +41,10 @@
 
 (defn- choice-menu
   "A button titled `label` with the current choice under it, opening a menu
-  of `choices` ([value title]) that set `path`; `extra` follows them in the
-  menu. Original: the State, Arrow and similar menus (UQ with a label)."
-  [{:keys [ids vk label path default choices extra]}]
+  of `choices` ([value title]) that set `path` (or, with `update-fn`, that
+  make (update-fn object value) of each); `extra` follows them in the menu.
+  Original: the State, Arrow and similar menus (UQ with a label)."
+  [{:keys [ids vk label path default choices extra update-fn]}]
   (r/with-let [open? (r/atom false)]
     (let [current (selection-value ids vk #(get-in % path default))
           titles (into {} choices)]
@@ -57,7 +58,9 @@
                 [choice-item {:title title :selected? (= value current)
                               :on-click (fn []
                                           (reset! open? false)
-                                          (update-objects! ids :undo/set-wireframe-state assoc-in path value))}])
+                                          (if update-fn
+                                            (update-objects! ids :undo/set-wireframe-state update-fn value)
+                                            (update-objects! ids :undo/set-wireframe-state assoc-in path value)))}])
               extra))])))
 
 (defn- size-stepper
@@ -451,3 +454,48 @@
      [divider]
      [convert-button ids]
      [more-buttons ids vk]]))
+
+;; ---------------------------------------------------------------------------
+;; While a component's text is edited
+
+(defmethod palette/text-features :w-button [_] #{:text-size :link-mention})
+(defmethod palette/text-features :w-tag [_] #{:text-size :link-mention})
+(defmethod palette/text-features :w-group [_] #{:text-size :link-mention})
+(defmethod palette/text-features :w-tabs [_] #{:text-size :link-mention})
+(defmethod palette/text-features :w-input [_] #{:text-size :flat-format})
+(defmethod palette/text-features :w-dropdown [_] #{:text-size :flat-format})
+(defmethod palette/text-features :w-tooltip [_] #{:text-size :block-types})
+(defmethod palette/text-features :w-annotation [_] #{:text-size :block-types})
+
+(def ^:private group-states
+  [[:normal "Normal"] [:selected "Selected"] [:indeterminate "Indeterminate"] [:focused "Focused"]
+   [:error "Error"] [:disabled "Disabled"] [:disabled-selected "Disabled (\uFE0FS)"]])
+
+(def ^:private tab-states [[:normal "Normal"] [:selected "Selected"] [:disabled "Disabled"]])
+
+(defn- caret-block-id
+  "The block the editor's caret is in."
+  [ids]
+  (some-> (palette/editing-selection ids) :anchor first))
+
+(defn- block-state-menu
+  "The State of the option being edited: `choices` set its [:data :content id
+  :state]; `exclusive` is a state only one option has at a time (the tab
+  that is selected). Original: kdn's state menus (Bii, iki)."
+  [ids vk choices exclusive]
+  (when-let [block-id (caret-block-id ids)]
+    [choice-menu {:ids ids :vk vk :label "State" :default :normal :choices choices
+                  :path [:data :content block-id :state]
+                  :update-fn (fn [object value]
+                               (-> (if (and exclusive (= value exclusive))
+                                     (update-in object [:data :content]
+                                                (fn [content]
+                                                  (into {} (map (fn [[id b]] [id (cond-> b (= exclusive (:state b)) (assoc :state :normal))])) content)))
+                                     object)
+                                   (assoc-in [:data :content block-id :state] value)))}]))
+
+(defmethod palette/text-extras :w-group [_ ids vk]
+  [:<> [divider] [block-state-menu ids vk group-states nil]])
+
+(defmethod palette/text-extras :w-tabs [_ ids vk]
+  [:<> [divider] [palette/add-icon-button ids :show-deco? false] [divider] [block-state-menu ids vk tab-states :selected]])

@@ -90,6 +90,32 @@
                              (+ y h)]))
                         [content (:y text-box)] laid-out)))))
 
+(defn block-items
+  "The object's option blocks in order (a label is not one), each laid out on
+  its own at `px`: [{:id :laid-out :width :height}]. A component with several
+  (tabs, a checkbox's options, a dropdown's) places each by itself."
+  [object px]
+  (for [[id block] (sort-by (comp str :idx val) (get-in object [:data :content]))
+        :when (not= :title (:tag block))]
+    (let [{:keys [laid-out width height]} (laid-out-text (assoc-in object [:data :content] {id block}) px nil)]
+      {:id id :laid-out laid-out :width width :height height})))
+
+(defn set-block-rects
+  "`object` with the :rect and :text-rect of each of its blocks set;
+  `rects` is {block-id [rect text-rect]}."
+  [object rects]
+  (update-in object [:data :content]
+             #(reduce-kv (fn [content id [rect text-rect]] (update content id assoc :rect rect :text-rect text-rect))
+                         % rects)))
+
+(defn text-groups
+  "The [:g.content …] of several blocks, each drawn at its own place:
+  `parts` are {:laid-out :x :y :fill}."
+  [px parts]
+  (into [:g.content]
+        (mapcat #(rest (render/text-gfx (:laid-out %) (:y %) px (constantly (:x %)) (:fill %))))
+        parts))
+
 (defn ensure-ideal-width
   "A component keeps the width it first had as its :ideal-size, which text
   typed later doesn't change."
