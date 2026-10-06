@@ -11,7 +11,7 @@
   The page's picture (:enrich-image, og:image) is kept too; the card
   that shows it (nZe) is a card (280 wide: the picture over the icon and the
   title). Data URIs that are too long, or not pictures, are ignored.
-  TODO(port): the card's size options and its video embeds."
+  A link can have a text of its own (the bar's Add text), shown instead of its address."
   (:require [board.object.render :as render]
             [board.text.layout :as layout]
             [clojure.string :as str]
@@ -100,6 +100,11 @@
 
 (defn- image-of [object] (safe-data-uri (get-in object [:data :enrich-image]) max-image-chars))
 
+(defn card?
+  "Whether the link is a card with the page's picture. Original: BEc (a link's thumbnail)."
+  [object]
+  (some? (image-of object)))
+
 (def card-width "The width of a link card, which shows the page's picture. Original: nZe." 280)
 (def ^:private card-image-height 147)
 (def ^:private card-footer-height 44)
@@ -146,26 +151,30 @@
         title]]]]))
 
 (defn- link-gfx
-  "The icon and the address in a link to the address. Original: gZe/jZe."
-  [object text-x line-top text-width text-col]
+  "The icon and the text (the address, or the link's own text) of a link to the
+  address. Original: gZe/jZe."
+  [object text-x line-top text-width text-col laid-out text-height]
   (let [{:keys [x y]} (get-in object [:data :rect])
         base (layout/baseline font-size)
         lh (layout/line-height font-size)
         [tok col] text-col
         baseline (+ line-top base)
-        text (display-text object)]
+        underline [:g [:rect {:class :underline :x text-x :y (+ line-top text-height -2) :width text-width :height 2
+                              :data-fill (str tok "/0.3") :fill (color/with-alpha col 0.3) :hover-props {}}]]]
     [:g
      [:image {:class "i" :x x :y y :width icon-size :height icon-size :xlink-href (icon-of object)}]
      [:a {:class "_link" :xlink-href (url object) :target "_blank" :rel "noopener noreferrer" :cursor :pointer
           :text-decoration nil}
-      [:g.content
-       [:g [:g [:g [:g nil
-                    [:g [:rect {:class :underline :x text-x :y (+ line-top lh -2) :width text-width :height 2
-                                :data-fill (str tok "/0.3") :fill (color/with-alpha col 0.3) :hover-props {}}]]
-                    [:text {:hover-props {} :data-fill tok :fill col}
-                     [:tspan {:x text-x :y baseline :font-family layout/font-family :font-size font-size
-                              :font-style :normal :font-weight :normal}
-                      text]]]]]]]]]))
+      (if laid-out
+        ;; The link's own text.
+        [:g.content underline (render/text-gfx laid-out line-top font-size (constantly text-x) [tok col])]
+        [:g.content
+         [:g [:g [:g [:g nil
+                      underline
+                      [:text {:hover-props {} :data-fill tok :fill col}
+                       [:tspan {:x text-x :y baseline :font-family layout/font-family :font-size font-size
+                                :font-style :normal :font-weight :normal}
+                        (display-text object)]]]]]]])]]))
 
 (declare render-line-link)
 
@@ -186,25 +195,34 @@
 (defn- render-line-link [object {:keys [theme]}]
   (let [{:keys [x y]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :default)
+        ;; A link with a text of its own shows it instead of its address.
+        own? (render/has-text? object)
+        laid-out (when own? (render/lay-out object font-size nil))
         text (display-text object)
-        lines (layout/lay-out-block [text] font-size nil)
+        lines (if own? (mapcat :lines laid-out) (layout/lay-out-block [text] font-size nil))
         exact (reduce max 0 (map :width lines))
         width (layout/text-width lines)
         lh (layout/line-height font-size)
+        text-h (if own? (max lh (layout/lines-height lines)) lh)
         icon {:x x :y y :width icon-size :height icon-size}
         anchor {:x (+ x icon-size) :y (+ y (/ icon-size 2))}
         text-x (+ (:x anchor) text-gap)
         line-top (- (:y anchor) (/ lh 2))
-        text-rect {:x text-x :y line-top :width width :height lh}
+        text-rect {:x text-x :y line-top :width width :height text-h}
         tok (token/token-str :text-col color)
-        col (token/token->csscol :text-col color theme :light)]
+        col (token/token->csscol :text-col color theme :light)
+        local {:x (- text-x x) :y (- line-top y) :width width :height text-h}]
     (-> object
         (assoc-in [:data :rect] icon)
         (assoc-in [:data :text-anchor] anchor)
         (assoc-in [:data :text-rect] text-rect)
-        (assoc-in [:data :outline-rect] {:x x :y y :width (- (+ text-x width) x) :height (max icon-size lh)})
+        (assoc-in [:data :outline-rect] {:x x :y y :width (- (+ text-x width) x) :height (max icon-size (+ (- line-top y) text-h))})
         (update-in [:data :style] #(merge {:text-align :left :vertical-align :center} %))
-        (assoc-in [:data :gfx] (link-gfx object text-x line-top exact [tok col])))))
+        (cond-> own? (update-in [:data :content]
+                                (fn [content]
+                                  (reduce (fn [content {:keys [id]}] (update content id assoc :rect local :text-rect local))
+                                          content (filter (comp seq :lines) laid-out)))))
+        (assoc-in [:data :gfx] (link-gfx object text-x line-top exact [tok col] laid-out text-h)))))
 
 (defn open!
   "Opens the link's address in another tab, an email in the mail app.

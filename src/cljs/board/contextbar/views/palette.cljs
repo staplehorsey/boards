@@ -1266,8 +1266,8 @@
      [more-buttons ids vk]]))
 
 ;; Edit link: a field with the link's address above the bar; Enter saves it,
-;; Escape or a click elsewhere closes it. Original: B0g (with qNg).
-;; TODO(port): the Remove link button for a link to an item (nNg).
+;; Escape or a click elsewhere closes it. Original: B0g (with zXg).
+;; (The Remove link button (nNg, in qNg) is in the editor's link menu, for linked text: editor.link.plugin.insert-link.)
 (defn- link-edit*
   [ids vk & [{:keys [tooltip active?] :or {tooltip "Edit link" active? true}}]]
   (r/with-let [open? (r/atom false)
@@ -1318,12 +1318,11 @@
 (defn- link-edit [ids vk & [opts]] [:f> link-edit* ids vk opts])
 
 ;; A link's bar. Original: f7 :link (main.js:491236-491262).
-;; TODO(port): the link's text title (Add text), and taking a snapshot of the
-;; page; snapshots need the server.
+;; The snapshot button is in this file's :link bar too. Original: f7 :link with q_.
 (defmethod options* :link [_ ids vk]
   [frame {:ids ids :viewport-key vk}
    [filter-selection ids vk]
-   [button {:icon :obj-text-20 :tooltip "Add text"}]
+   [text-button ids vk]
    [divider]
    [color-picker ids vk {:colors board.simple-note.state/colors
                          :value-fn #(get-in % [:data :style :color] :default)}]

@@ -4,7 +4,11 @@
   (:require [app.api :as api]
             [board.link.object :as link]
             [app.root.state :as root]
+            [board.input.state]
             [board.link.canvas]
+            [board.movable.state.add :as add]
+            [items.state :as items]
+            [red.hooks :as hooks]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
@@ -82,3 +86,17 @@
 (defmethod root/on-close-modal add-link-modal [db _]
   ;; Closing the popup any other way puts the tool down too.
   (if (= :link (:key (tool/active-pri-tool db))) (tool/unset-pri-tool db) db))
+
+;; A link has no text block until its text is edited (the bar's Add text, or Enter): the
+;; editor needs one to type into. Original: a link's content is one empty paragraph, whose
+;; text the renderer replaces with the address (dZe).
+(defn- ensure-text-block
+  [db id]
+  (let [object (items/get-item db id)]
+    (if (and object (= :link (get-in object [:data :object-type])) (empty? (get-in object [:data :content])))
+      (upd/update-object-f db id
+                           #(render/render-object (assoc-in % [:data :content] (add/block))
+                                                  (placeholder/render-context db (:parent-id %))))
+      db)))
+
+(hooks/add-hook :board.input.state/did-set-input-object-id ::ensure-text-block ensure-text-block)

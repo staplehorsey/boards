@@ -1022,8 +1022,9 @@
   The search itself is over the items in the app (editor.link.search): in
   server mode the app holds every item of the workspace, so the server's
   index (search.state) is not asked."
-  [_vk _object-id _box _close!]
-  (let [query (r/atom "")
+  [_vk _object-id box _close!]
+  (let [href (:href box)
+        query (r/atom (or href ""))
         active (r/atom nil)
         page (r/atom nil)
         timer (atom nil)
@@ -1052,6 +1053,7 @@
       [:div {:class "us-f24a24a4 us-4bff2973"}
        [:div {:class "us-8a0c13ce us-4becb36e"}
         [:input {:auto-complete "off" :max-length 512 :auto-capitalize "off" :placeholder "Enter a URL or search files\u2026"
+                 :default-value href :ref (fn [el] (when (and el href) (js/setTimeout #(.select el))))
                  :class "us-bfb801ec us-37610ffd us-0f159064 us-085988c6 us-e51e4172 us-22e4953a us-5693fab4 us-886c9cf8"
                  :spell-check false :data-fancy-input true :auto-correct "off" :type "search" :auto-focus true
                  :on-change (fn [^js e] (reset! query (.. e -target -value)) (reset! active nil)
@@ -1071,6 +1073,15 @@
                                                (close! false)
                                                (flow/dispatch-sync :editor.link.plugin.insert-link.state/cancel object-id))
                                   nil))}]]
+       (when href
+         [:button {:tab-index -1 :type "button" :aria-description "Remove link" :data-wc "remove-link" :style {:right "44px"}
+                   :class "us-0874e10e us-29a0b051 us-69ddd4de us-21b2f230 us-089367ae us-3965c3a6 us-095ad1d2 us-18c54492 us-53606eab us-a7f9494e us-fe7fd53a us-59efa634 us-dba73715 us-75801d75 us-7d9e7126"
+                   :on-mouse-down #(.preventDefault %)
+                   :on-click (fn [_]
+                               (flow/dispatch-sync :editor.link.plugin.insert-link.state/remove-link vk object-id)
+                               (close! true))}
+          [:span {:class "us-28e93414"} "Remove link"]
+          [common.icon/icon {:icon :link-remove-20 :class "us-013d0d63"}]])
        [:button {:tab-index -1 :type "button" :aria-description "Cancel"
                  :class "us-0874e10e us-29a0b051 us-69ddd4de us-21b2f230 us-089367ae us-3965c3a6 us-095ad1d2 us-18c54492 us-53606eab us-a7f9494e us-fe7fd53a us-59efa634 us-dba73715 us-75801d75 us-7d9e7126"
                  :on-mouse-down #(.preventDefault %)
@@ -1168,6 +1179,7 @@
                                                       anchor focus)]
                        (flow/dispatch-sync :editor.link.plugin.insert-link.state/open (:item-id object) anchor focus)
                        (set-link-box! (assoc (selection-start-box (.-current interactive-ref) (.-current content-ref) start)
+                                             :href (link-state/href-at (input/object @flow/app-db vk (:item-id object)) anchor focus)
                                              :selection (selection-rects (.-current interactive-ref) (.-current content-ref) start end)))))
         close-link! (fn [confirmed?]
                       (set-link-box! nil)

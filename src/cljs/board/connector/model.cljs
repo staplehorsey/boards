@@ -9,6 +9,7 @@
   dashed connectors draw as the original's yBd, lBd and nBd."
   (:require ["/geom/unipath.js" :as unipath]
             [board.attachment.model :as attachment]
+            [board.link.object :as link]
             [board.object.outline :as outline]
             [board.connector.model.elbow :as elbow]
             [board.object.model.move :as move-model]
@@ -396,16 +397,16 @@
 (defn trim-at?
   "Whether the end at `object` (at `rel`) stops at its outline: not when the
   other end's object sits inside it, and for images and frames only when
-  the end is near their edge (so do attachments showing an image). Original:
-  trim-connector? (RAd).
-  TODO(port): links' own rule (a link with a thumbnail is trimmed near its edge)."
+  the end is near their edge (so do attachments showing an image, and links
+  that are cards with the page's picture). Original: trim-connector? (RAd)."
   [object other rel]
   (boolean
    (and object
         (not (and (:item-id object)
                   (= (get-in other [:data :parent-object-id]) (:item-id object))))
         (if (or (#{:image :frame} (get-in object [:data :object-type]))
-                (and (= :attachment (get-in object [:data :object-type])) (attachment/image? object)))
+                (and (= :attachment (get-in object [:data :object-type])) (attachment/image? object))
+                (and (= :link (get-in object [:data :object-type])) (link/card? object)))
           (near-edge? object rel)
           true))))
 
