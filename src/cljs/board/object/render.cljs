@@ -15,9 +15,34 @@
             [editor.core.model.nodes :as nodes]
             [geom.paper :as paper]
             [red.color]
-            [theme.model.token :as token]))
+            [theme.model.token :as token]
+            [uni.flow :as flow]))
 
 (defn object-type [object] (get-in object [:data :object-type]))
+
+;; ---------------------------------------------------------------------------
+;; Icons from the icon library (icon.state)
+
+(defn match-icon
+  "Where to draw icon `icon-name` from at `size` in `deco` (:multicolor, :fill or :outline):
+  {:icon-name :icon-type :source-size :partition :partition-url}, nil while the icon
+  index isn't loaded or has no such icon. Original: match-icon (gU)."
+  [icon-name size deco]
+  (when (seq icon-name)
+    ;; (icon.state requires the placeholder, which requires this namespace.)
+    (flow/sub @flow/app-db (keyword "icon.state" "match-icon") icon-name {:size size :deco deco})))
+
+(defn icon-gfx
+  "An icon as an <svg> naming the icon and its partition, which the canvas draws from the
+  library once it has loaded (board.canvas.draw/svg-icon), at `x` `y`, `size` wide.
+  `color` is the [token css] its glyph takes: not for multicolor icons, whose colors are
+  their own. `match` is from `match-icon`. Original: QZ."
+  [{:keys [icon-name icon-type source-size partition]} {:keys [x y size id color]}]
+  (let [[tok css] (when (#{"g" "o"} icon-type) color)]
+    [:g (when (or x y) {:transform (str "translate(" (or x 0) " " (or y 0) ")")})
+     [:svg (cond-> {:id (str "s" id) :width size :height size :viewBox (str "0 0 " source-size " " source-size)
+                    :data-icon-name icon-name :data-icon-partition partition}
+             css (assoc :data-icon-color css :data-fill tok))]]))
 
 (defn- color-of
   "The light-mode color of token `tok` for `color`, with its token string."

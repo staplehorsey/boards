@@ -112,9 +112,11 @@
 (defn flush!
   "Writes the pending items, if the socket is open."
   []
-  (let [{:keys [pending access]} @state]
-    (when (and (seq pending) (= :readwrite access) (connected?))
-      (swap! state (fn [s] (-> s (assoc :pending {}) (update :inflight conj pending))))
+  (let [{:keys [pending access]} @state
+        ;; A commenter writes comments only (the server refuses the rest).
+        pending (if (= :comment access) (into {} (filter (comp #{:comment} :item-type val)) pending) pending)]
+    (when (and (seq pending) (contains? #{:readwrite :comment} access) (connected?))
+      (swap! state (fn [s] (-> s (update :pending #(apply dissoc % (keys pending))) (update :inflight conj pending))))
       (.send ^js (:socket @state)
              (js/JSON.stringify #js {:type "write" :items (into-array (map wire/item->wire (vals pending)))})))))
 
@@ -284,7 +286,7 @@
   (-> (fetch-sync nil 0)
       (.then (fn [^js body]
                (let [role (aget body "role")
-                     access (if (= "member" role) :readwrite :read)
+                     access (case role "member" :readwrite "commenter" :comment :read)
                      wire-items (array-seq (aget body "items"))
                      workspace-id (some-> (first wire-items) (aget "workspace-id") uuid)]
                  (swap! state assoc :workspace-id workspace-id :access access)
@@ -334,11 +336,11 @@
       nil)))
 
 (defn set-access
-  "The user's access to the open workspace changed (:readwrite or :read):
+  "The user's access to the open workspace changed (:readwrite, :comment or :read):
   its items take it, and writes held back for want of it go out."
   [db access]
   (swap! state assoc :access access)
-  (when (= :readwrite access) (js/setTimeout flush! 0))
+  (when (contains? #{:readwrite :comment} access) (js/setTimeout flush! 0))
   (reduce (fn [db item]
             (if (contains? container-types (:item-type item))
               (items/upsert-item db (assoc item :access access))

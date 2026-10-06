@@ -3,8 +3,8 @@
   making its head and row items when it is added, and deleting them with it.
   Original: the table's new object and add events (Y6h's tool, AKi and the
   :tb-head/:tb-row items; main.js:499900-500000).
-  TODO(port): copying and pasting a table (the items are copied with it);
-  lane B's."
+  Copying and pasting a table copies its items with it, giving the copy a
+  head, columns and rows of its own (board.clipboard.state)."
   (:require [app.transit :as transit]
             [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]

@@ -9,7 +9,8 @@
   dimensions after each edit.
   TODO(port): the metrics samples are rendered but not read (the DOM
   measures replace them), and the editor's keyboard mode."
-  (:require [board.editor.state :as editor]
+  (:require [board.attachment.model :as attachment-model]
+            [board.editor.state :as editor]
             [board.input.state]
             [board.mindmap.state]
             [board.object.render :as render]
@@ -44,6 +45,9 @@
             [editor.selection.move :as move]
             [editor.selection.state]
             [editor.core.model.nodes :as nodes]
+            [editor.blockument.comment.state]
+            [page.text-options.state]
+            [page.zen-mode.state]
             [items.state]
             [theme.model]
             [theme.state]
@@ -305,11 +309,12 @@
         "insertFromPaste"
         (let [data (.-dataTransfer e)
               text (not-empty (some-> data (.getData "text/plain")))
-              html (not-empty (some-> data (.getData "text/html")))]
-          (when (or text html)
+              html (not-empty (some-> data (.getData "text/html")))
+              files (some-> data .-files array-seq seq)]
+          (when (or text html files)
             (flow/dispatch-sync :common.clipboard.state/handle-paste
                                 {:id :editor :viewport-key vk :editor-id object-id :anchor anchor :focus focus}
-                                {:text text :html html
+                                {:text text :html html :files files
                                  :hiccup (not-empty (some-> data (.getData clipboard/hiccup-type)))})
             (caret-after! pending-caret)
             (remeasure! vk object-id rect-before)))
@@ -459,6 +464,18 @@
       :select-caret! #(select-caret! (.-current content-ref) pending-caret)
       :scroll! #(flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))}
      e)
+    ;; In a doc: Esc leaves focus mode; the shortcuts of the text size
+    ;; (mod -, mod =) and of a comment on the selection (mod shift M).
+    (when (and (:page? vk) (= "Escape" key)
+               (flow/sub @flow/app-db :page.zen-mode.state/zen-mode? (:item-id object)))
+      (flow/dispatch :page.zen-mode.state/set-zen-mode (:item-id object) false))
+    (when (and (:page? vk) mod? (#{"=" "+" "-"} key))
+      (.preventDefault e)
+      (flow/dispatch (if (= "-" key) :page.text-options.state/scale-down :page.text-options.state/scale-up)))
+    (when (and (:page? vk) mod? (.-shiftKey e) (= "m" (.toLowerCase key)))
+      (.preventDefault e)
+      (when-let [[anchor focus] (sel)]
+        (flow/dispatch :editor.blockument.comment.state/add-comment vk (:item-id object) anchor focus)))
     (if (= "Escape" key)
       (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
           (when (editor/full-plugins? (object-type object))
@@ -521,7 +538,7 @@
 (def ^:private mark-tags
   "The element each mark is rendered as, with its class. Original: the mark
   plugins' element renderers (yD)."
-  (into {} (for [[k tag] [[:b :b] [:i :i] [:s :s] [:code :code] [:highlight :mark] [:a :a]]]
+  (into {} (for [[k tag] [[:b :b] [:i :i] [:s :s] [:code :code] [:highlight :mark] [:a :a] [:comment :span]]]
              [k [tag (str (gensym (name k)))]])))
 
 (def ^:private group-classes
@@ -577,7 +594,11 @@
              [children pos'] (inline-nodes eid nidx (if attrs (drop 2 node) (rest node)) pos mistakes)]
          [(conj out ^{:key i} (into [tag (cond-> {:class cls}
                                            (= :code k) (assoc :data-type "code")
-                                           (:href attrs) (assoc :href (:href attrs)))]
+                                           (:href attrs) (assoc :href (:href attrs))
+                                           ;; The text a comment is on: its click opens the thread.
+                                           (= :comment k) (assoc :data-comment-tag (str (:id attrs))
+                                                                 :on-click (fn [_] (flow/dispatch :editor.blockument.comment.state/open-tag
+                                                                                                  (:page attrs) (:id attrs)))))]
                                     children))
           pos'])
        :else [out pos]))
@@ -634,20 +655,36 @@
             :class "us-29a0b051 us-2c0f3c06 us-a7b331c0 us-601513f5 us-f3397aed us-6f897a9f us-98400f23 us-ddaf8b98 us-48532285 us-841f5e76 us-5c948fe0 us-089367ae"
             :style {:border-width (px check-border) :height (px checkmark) :width (px checkmark)}}]]))
 
+(defn- page-fs
+  "`k` times the doc's font size (the text size setting, --page-fs)."
+  [k] (str "calc(var(--page-fs) * " k ")"))
+
+(defn- page-lh
+  "`k` times the doc's line height (--page-lh)."
+  [k] (str "calc(var(--page-lh) * " k ")"))
+
+(defn- page-vars
+  "The CSS variables of a doc's text size and layout (page.text-options.state),
+  which its blocks' sizes follow. The sizes below were measured from the
+  original's page at the medium size (18px text, 26px lines) and are kept in
+  proportion to it for the others."
+  [{:keys [font-size line-height ideal-text-width]}]
+  {"--page-fs" (px font-size) "--page-lh" (px line-height) "--ideal-text-width" (px ideal-text-width)})
+
 (def ^:private page-block-style
   "A paragraph of a doc page: as wide as the page's ideal text width, centred."
-  {:max-width "var(--ideal-text-width)" :margin "17.16px auto 0"})
+  {:max-width "var(--ideal-text-width)" :margin (str (page-lh 0.66) " auto 0")})
 
 (def ^:private page-title-style
-  {:max-width "var(--ideal-text-width)" :margin "0 auto 20.8px" :font-size "39.6px" :font-weight 700
-   :line-height "41.6px" :padding-left 0})
+  {:max-width "var(--ideal-text-width)" :margin (str "0 auto " (page-lh 0.8)) :font-size (page-fs 2.2) :font-weight 700
+   :line-height (page-lh 1.6) :padding-left 0})
 
 (def ^:private heading-styles
   "The doc's headings: element, font size, line height, top and bottom
   margin. Measured from the original's page."
-  {:h1 [:h2 "30.6px" "33.8px" "33.8px" "4px"]
-   :h2 [:h3 "24.3px" "29.38px" "17.16px" "0px"]
-   :h3 [:h4 "19.8px" "26px" "20.8px" "0px"]})
+  {:h1 [:h2 (page-fs 1.7) (page-lh 1.3) (page-lh 1.3) "4px"]
+   :h2 [:h3 (page-fs 1.35) (page-lh 1.13) (page-lh 0.66) "0px"]
+   :h3 [:h4 (page-fs 1.1) (page-lh 1) (page-lh 0.8) "0px"]})
 
 (def ^:private handle-icons
   {:p :text-paragraph-20 :h1 :text-h1-20 :h2 :text-h2-20 :h3 :text-h3-20 :code-block :text-code-20
@@ -662,22 +699,47 @@
                   :color "oklch(62% 0.03 248)" :pointer-events :none}}
    [common.icon/icon {:icon (handle-icons tag :text-paragraph-20)}]])
 
-(defn- outline-dots
-  "The page's outline: a mark for the title and each heading, the current
-  one (the last at or before the block with the caret) highlighted.
-  Original: page.outline."
-  [object]
-  (let [content (get-in object [:data :content])
-        heads (filter (fn [[_ b]] (#{:title :h1 :h2 :h3} (:tag b)))
-                      (sort-by (comp str :idx val) content))
-        current (first heads)]
-    [:div {:data-wc "page-outline" :style {:position :absolute :left "16px" :top "79px" :width "8px"}}
-     (for [[i [id _]] (map-indexed vector heads)]
-       ^{:key (str id)}
-       [:div {:style (merge {:position :absolute :top (str (* 28 i) "px") :left 0 :height "2px" :border-radius "1px"}
-                            (if (= id (first current))
-                              {:width "8px" :background "rgb(26,125,204)"}
-                              {:width "2px" :background "oklch(75% 0.02 248)"}))}])]))
+
+(defn- page-rules
+  "The rules of a doc's text theme for the content class `content-cls`: its
+  colors, the selection wash, the placeholder and the colors of the editor's
+  own context bar."
+  [content-cls]
+  (str "." content-cls "{color:var(--color-text)"
+       ";white-space:pre-wrap;overflow-wrap:break-word"
+       ";--color-spelling-underline:oklch(60% 0.1775 16);--color-spelling-bg:oklch(60% 0.1775 16 / 10%)"
+       ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
+       "." content-cls "::selection{background-color:transparent}"
+       "." content-cls " ::selection{background:var(--native-selection-background)}"
+       "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}"
+       ;; The colors of the editor's own context bar.
+       ".contextbar-theme-pages{--button:oklch(61% 0.148288 249);--button-hover:oklch(65% 0.136676 249)"
+       ";--background:oklch(33% 0.029558 248);--background-dark:#19242E;--selected:oklch(61% 0.148288 249)"
+       ";--menu-separator:oklch(47% 0.032202 248 / 30%);--selected-hover:oklch(57% 0.147807 249)"
+       ";--input-background:oklch(20% 0.0201 248);--menu-item-hover:oklch(47% 0.032202 248);--hover:oklch(20% 0.0201 248)"
+       ";--subopts:oklch(76% 0.091986 249);--button-focus-ring:oklch(69% 0.119271 249)}"))
+
+(defn- attachment-block
+  "A doc's image or file block (a figure, not text). A picture shows at its
+  natural size, no wider than the text, by its thumbnail while it uploads; a
+  file is its name and what is known of it. Original: the image block (the
+  figure of data-wc image-block) and the attachment block of a doc."
+  [attrs {:keys [attachment]}]
+  (let [{:keys [thumbnail-url file-name]} attachment
+        [w h] (attachment-model/natural-size attachment)
+        image? (= :image (attachment-model/kind attachment))]
+    [:figure (assoc attrs :content-editable false
+                    :style {:position :relative :margin (str (page-lh 0.66) " auto 0") :padding 0
+                            :max-width "var(--ideal-text-width)"})
+     (if image?
+       [:div {:data-wc "image-block" :style {:width (some-> w (str "px")) :max-width "100%" :margin "0 auto"}}
+        [:img {:src thumbnail-url :alt (or file-name "") :draggable false
+               :style (cond-> {:display :block :width "100%" :height :auto}
+                        (and w h) (assoc :aspect-ratio (str w " / " h)))}]]
+       [:div {:style {:display :flex :flex-direction :column :padding "8px 12px" :border "1px solid oklch(90% 0.01 248)"
+                      :border-radius "6px" :font-size (page-fs 0.8333)}}
+        [:span {:style {:font-weight 600}} (attachment-model/display-name attachment)]
+        [:span {:style {:color "oklch(47% 0.032202 248)"}} (attachment-model/info-text attachment)]])]))
 
 (defn- block-view
   "One block: a paragraph, or a list item with its counter or checkbox."
@@ -687,14 +749,17 @@
         handle (when (and page? (= id (<sub :editor.core.state.hover/hover-block-id))) [block-handle tag])
         mistakes (get underlined id)
         level (:indent block 0)
-        spacing (if (= :page (object-type object)) 26 (:spacing (layout/size-metrics font-size)))
+        spacing (if page? 26 (:spacing (layout/size-metrics font-size)))
         list? (#{:ul :ol :checklist} tag)
-        pad (* spacing (+ level (if list? 1 0)))
+        units (+ level (if list? 1 0))
+        ;; In a doc a list's indent is the width its bullets are drawn for; the
+        ;; indent of other blocks follows the line height.
+        pad (if (and page? (not list?)) (page-lh units) (px (* spacing units)))
         attrs {:class (cx block-class (if list? (metrics-classes tag) p-class)) :data-block-id (str id)
                :id (str "block-" eid "-" id)
                :style (if (= :ol tag)
-                        {"--counter" (str "editor-indent" level) :padding-left (px pad)}
-                        {:padding-left (px pad)})}]
+                        {"--counter" (str "editor-indent" level) :padding-left pad}
+                        {:padding-left pad})}]
     (case tag
       :title ^{:key (str id)} [:h1 (assoc attrs :class (str block-class " title")
                                           :style page-title-style)
@@ -710,8 +775,9 @@
                                                   {:font-size (px (* f font-size)) :font-weight 700 :line-height (px (* f lhb))
                                                    :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
+      (:image :attachment) ^{:key (str id)} [attachment-block attrs block]
       :divider ^{:key (str id)}
-      [:div (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)" :margin "26px auto"
+      [:div (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)" :margin (str (page-lh 1) " auto")
                                  :height "16px" :padding-left 0 :color "oklch(0.75 0.015 248)"})
        (if (= :line (:deco block))
          [:svg {:width "100%" :height 16 :role "separator"} [:rect {:y "50%" :height 1 :width "100%" :fill "currentColor"}]]
@@ -719,9 +785,9 @@
           [:path {:transform "translate(0, 5)" :fill "currentColor"
                   :d "M22.15 3.364a.515.515 0 010-.728L24.637.151a.515.515 0 01.728 0l2.485 2.485a.515.515 0 010 .728l-2.485 2.485a.515.515 0 01-.728 0l-2.485-2.485zM11.15 3.364a.515.515 0 010-.728L13.637.151a.515.515 0 01.728 0l2.485 2.485a.515.515 0 010 .728l-2.485 2.485a.515.515 0 01-.728 0l-2.485-2.485zM.15 3.364a.515.515 0 010-.728L2.637.151a.515.515 0 01.728 0l2.485 2.485a.515.515 0 010 .728L3.364 5.849a.515.515 0 01-.728 0L.151 3.364z"}]])]
       :togglelist ^{:key (str id)}
-      [:li (update attrs :style merge {:position :relative :max-width "var(--ideal-text-width)" :margin "17.16px auto 0"
-                                       :padding-left (px (+ pad 26))})
-       [:div {:content-editable false :style {:position :absolute :left (px (+ pad 3)) :top 0 :width "20px" :height "26px"
+      [:li (update attrs :style merge {:position :relative :max-width "var(--ideal-text-width)" :margin (str (page-lh 0.66) " auto 0")
+                                       :padding-left (str "calc(" pad " + var(--page-lh))")})
+       [:div {:content-editable false :style {:position :absolute :left (str "calc(" pad " + 3px)") :top 0 :width "20px" :height (page-lh 1)
                                               :display :flex :align-items :center :justify-content :center}}
         [:button {:type "button" :aria-expanded (not (:collapsed? block)) :aria-description (if (:collapsed? block) "Expand" "Collapse")
                   :on-mouse-down #(.preventDefault %)
@@ -738,7 +804,7 @@
       :code-block ^{:key (str id)}
       [:div (assoc attrs :style (if page?
                                   {:position :relative :font-family "ui-monospace, monospace" :white-space "pre-wrap"
-                                   :padding "0 8px" :min-height "26px" :font-size "15px" :line-height "26px"}
+                                   :padding "0 8px" :min-height (page-lh 1) :font-size (page-fs 0.8333) :line-height (page-lh 1)}
                                   {:font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
                                    :font-size (px (* 0.85 font-size)) :line-height (px (layout/line-height font-size))}))
        handle (block-content object eid i n block mistakes)]
@@ -754,7 +820,7 @@
                              (update attrs :style merge {:position :relative :margin 0
                                                          :padding-left (if (pos? (:quote-level block 0)) "16px" 0)})
                              page?
-                             (update attrs :style merge page-block-style {:position :relative :padding-left (px pad)})
+                             (update attrs :style merge page-block-style {:position :relative :padding-left pad})
                              :else (if-let [{:keys [left top width height]} (block-box object block)]
                                      (update attrs :style merge {:position :absolute :left (px left) :top (px top)
                                                                  :width (px width) :height (px height) :white-space :pre
@@ -837,7 +903,7 @@
                   [^{:key (str "g" (first (first run)))}
                    [:div {:class (str block-class " " (:code-block metrics-classes))
                           :style (if (= :page (object-type object))
-                                   {:max-width "var(--ideal-text-width)" :margin "17.16px auto 0" :padding "8px 0"
+                                   {:max-width "var(--ideal-text-width)" :margin (str (page-lh 0.66) " auto 0") :padding "8px 0"
                                     :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"}
                                    {:padding "8px 0" :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"
                                     :border "1px solid oklch(0% 0 248 / 10%)" :box-sizing "border-box" :width "fit-content"})}
@@ -1082,8 +1148,9 @@
   opened? (atom false))
 
 (defn- editor*
-  "Original: VQg."
-  [vk object]
+  "Original: VQg. A doc's editor holds `extra` (hiccup) after its text: the
+  discussion."
+  [vk object & [extra]]
   (let [props {:item-id (:item-id object) :viewport-key vk}
         editor-id (:item-id object)
         content-ref (react/use-ref nil)
@@ -1091,6 +1158,7 @@
         mounted (react/use-ref false)
         underlined-ref (react/use-ref nil)
         interactive-ref (react/use-ref nil)
+        typewriter-prev (react/use-ref nil)
         [cursor set-cursor!] (react/use-state nil)
         [ime-version set-ime-version!] (react/use-state 0)
         [_ set-spell-version!] (react/use-state 0)
@@ -1203,11 +1271,39 @@
              (flow/dispatch-sync ::editor/teardown props)))))
      ;; A table's editor starts over when it moves to another cell.
      #js [(str (:item-id object)) (str (get-in object [:data :edit-cell]))])
+    ;; A doc's text size and width are its theme: the editor measures its blocks
+    ;; again when they change (the original mounts the editor over the new theme).
+    (let [size-key (when (:page? vk) (pr-str (<sub :page.text-options.state/metrics)))
+          measured-for (react/use-ref size-key)]
+      (react/use-effect
+       (fn []
+         (when (and size-key (not= size-key (.-current measured-for)))
+           (set! (.-current measured-for) size-key)
+           (let [el (.-current content-ref)]
+             (flow/dispatch :common.reactions.state.emoji/load-emojis)
+             (when el
+               (flow/dispatch :editor.core.state.dimensions/update-dims editor-id
+                              (assoc (measure-blocks el)
+                                     :editor-rect (some-> el .getBoundingClientRect
+                                                          (as-> r {:x (.-x r) :y (.-y r) :width (.-width r) :height (.-height r)})))))))
+         js/undefined)
+       #js [size-key]))
     ;; The synthetic caret follows the DOM selection.
     (react/use-effect
      (fn []
        (let [update! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))]
                         (set-cursor! (fn [old] (if (= old c) old c)))
+                        ;; Typewriter mode (focus mode): the text scrolls by as far as
+                        ;; the caret moved, which keeps it where it was on the screen.
+                        ;; Original: the zen mode plugin's scroller (RYf).
+                        (if (and (:page? vk) c
+                                 (flow/sub @flow/app-db :page.zen-mode.state/typewriter-active? (:item-id object)))
+                          (let [prev (.-current typewriter-prev)]
+                            (when (and prev (not= prev (:top c)))
+                              (some-> (.-current interactive-ref) (.closest "[data-wc=page-viewport]")
+                                      (.scrollBy #js {:top (- (:top c) prev) :behavior "instant"})))
+                            (set! (.-current typewriter-prev) (:top c)))
+                          (set! (.-current typewriter-prev) nil))
                         ;; The context bar's text controls act on the selection.
                         (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
                           ;; The selection moved on: the word typed is checked.
@@ -1300,36 +1396,50 @@
             theme-cls "theme-pages-pages-light"
             content-cls (str theme-cls "-content")
             eid (str "page-" (:item-id object))
-            only-title? (and (not comment?) (<= (count (get-in object [:data :content])) 1))]
+            only-title? (and (not comment?) (<= (count (get-in object [:data :content])) 1))
+            page-metrics (when-not comment? (<sub :page.text-options.state/metrics))
+            typewriter? (when-not comment? (<sub :page.zen-mode.state/typewriter-active? (:item-id object)))
+            paragraph-focus? (when-not comment? (<sub :page.zen-mode.state/paragraph-focus-active? (:item-id object)))
+            focused-ids (when paragraph-focus?
+                          (let [{:keys [anchor focus]} @selection-dom/current
+                                o (when (and anchor focus) (input/object @flow/app-db vk (:item-id object)))]
+                            (if o
+                              (let [[start end] (input/ordered o anchor focus)
+                                    blocks (map first (input/sorted-blocks o))]
+                                (->> blocks (drop-while #(not= % (first start))) (take-while #(not= % (first end)))
+                                     (concat [(first end)]) (filter some?)))
+                              [])))]
         [:div {:data-wc (if comment? "editor-comment" "editor-page")
                :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
                :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))
                :id (str "editor-" eid)
                :class (str theme-cls " contextbar-theme-pages " drop-zone-class " us-44a0e978")
-               :style (assoc editor-board-style "--ideal-text-width" "700px" "--color-placeholder" "oklch(62% 0.03 248)"
-                             "--color-text" "oklch(33% 0.029558 248)")}
+               :style (merge (assoc editor-board-style "--ideal-text-width" "700px" "--color-placeholder" "oklch(62% 0.03 248)"
+                                    "--color-text" "oklch(33% 0.029558 248)")
+                             (when page-metrics (page-vars page-metrics)))}
          ;; The rules the editor's plugins add (plugin-css).
          [:style (plugin-views/rules->css theme-cls (plugin-views/css-of (:item-id object)))]
-         [:style (str "." content-cls "{color:var(--color-text)"
-                      ";white-space:pre-wrap;overflow-wrap:break-word"
-                      ";--color-spelling-underline:oklch(60% 0.1775 16);--color-spelling-bg:oklch(60% 0.1775 16 / 10%)"
-                      ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
-                      "." content-cls "::selection{background-color:transparent}"
-                      "." content-cls " ::selection{background:var(--native-selection-background)}"
-                      "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}"
-                      ;; The colors of the editor's own context bar.
-                      ".contextbar-theme-pages{--button:oklch(61% 0.148288 249);--button-hover:oklch(65% 0.136676 249)"
-                      ";--background:oklch(33% 0.029558 248);--background-dark:#19242E;--selected:oklch(61% 0.148288 249)"
-                      ";--menu-separator:oklch(47% 0.032202 248 / 30%);--selected-hover:oklch(57% 0.147807 249)"
-                      ";--input-background:oklch(20% 0.0201 248);--menu-item-hover:oklch(47% 0.032202 248);--hover:oklch(20% 0.0201 248)"
-                      ";--subopts:oklch(76% 0.091986 249);--button-focus-ring:oklch(69% 0.119271 249)}")]
+         [:style (page-rules content-cls)]
+         ;; Paragraph focus (focus mode): the blocks beside the ones with the
+         ;; selection dim. Original: the zen-mode plugin's block styles (Htd).
+         (when (and (not comment?) paragraph-focus? (seq focused-ids))
+           [:style (str "." content-cls " [data-block-id]"
+                        (apply str (for [id focused-ids] (str ":not([data-block-id=\"" id "\"])")))
+                        "{opacity:.4}")])
+         ;; The text a comment is on is lit while its thread is open (or resolved
+         ;; ones show). Original: the comment tags' styles.
+         (when-not comment?
+           (let [tags (<sub :editor.blockument.comment.state/comment-tags (:item-id object))]
+             (when (seq tags)
+               [:style (str (apply str (interpose "," (for [t tags] (str "." content-cls " [data-comment-tag=\"" t "\"]"))))
+                            "{background:oklch(80% 0.1551 89 / 25%);border-radius:2px;cursor:pointer}")])))
          [:div {:class (cx interactive-class (css :position :relative :min-height "100%"))
                 :data-wc "editor-interactive-content"}
           [:div {:class (cx interactive-dom-class (css :min-height "100%"))
                  :data-wc "editor-interactive-content-wrapper"
                  :id (str "interactive-" eid)
                  :ref #(set! (.-current interactive-ref) %)
-                 :style {:line-height (if comment? "22px" "26px") :font-style :normal :font-size (if comment? "16px" "18px") :font-weight :normal
+                 :style {:line-height (if comment? "22px" "var(--page-lh, 26px)") :font-style :normal :font-size (if comment? "16px" "var(--page-fs, 18px)") :font-weight :normal
                          :font-family layout/font-family}}
            [:div {:class (css :min-height "100%")}
             [:div {:class (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)
@@ -1344,22 +1454,26 @@
                    :spell-check false
                    :style (if comment?
                            {:caret-color :transparent :padding "7px 10px" :min-height "44px"}
-                           {:caret-color :transparent :padding "76px 65px" :min-height "calc(100vh - 100px)"})}
+                           (cond-> {:caret-color :transparent :padding "76px 65px"}
+                             ;; Focus mode's typewriter: room above and below for the caret's line to
+                             ;; stay at the middle of the page. Original: zen mode's padding.
+                             typewriter? (assoc :padding "50vh 65px")
+                             (not extra) (assoc :min-height "calc(100vh - 100px)")))}
              ^{:key ime-version} [:<> (blocks-view object eid font-size underlined)]]
             (when only-title?
               [:div {:class "page-empty-hint" :content-editable false
-                     :style {:width "700px" :margin "0 auto" :position :absolute :left 0 :right 0 :top "138px"
+                     :style {:width "var(--ideal-text-width)" :margin "0 auto" :position :absolute :left 0 :right 0 :top "138px"
                              :color "oklch(62% 0.03 248)" :pointer-events :none :user-select :none
-                             :font-size "18px" :line-height "26px"}}
+                             :font-size "var(--page-fs)" :line-height "var(--page-lh)"}}
                "Press"
                [:span {:style {:display :inline-block :margin "0 10px" :padding "0 5px" :border-radius "4px"
                                :font-size "16px" :line-height "27px" :background "oklch(0.9 0.012 248)"}} "Enter"]
                "to continue with an empty page, or "
-               [:a {:style {:color "rgb(26,125,204)" :pointer-events :auto}} "choose a template"]])]
+               [:a {:style {:color "rgb(26,125,204)" :pointer-events :auto}} "choose a template"]])
+            extra]
            [scale-ruler eid]
            [metrics content-cls nil]
            [synthetic-cursor cursor]]
-          (when-not comment? [outline-dots object])
           (when-let [bar (when-not comment? @page-selection-bar)]
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
@@ -1445,11 +1559,38 @@
         (when link-box [link-menu vk (:item-id object) link-box close-link!])]
        [:div {:class "contextbar-theme-dark"} [spell-menu/bar]]]))))
 
+(defn page-snapshot
+  "A doc as it was (the time machine's view): its blocks as the page shows
+  them, which can't be edited, with the blocks in `changed-ids` (what the
+  selected change altered) marked. Original: the history editor
+  (page.history.state/editor-content) with its highlight ranges."
+  [item changed-ids]
+  (let [object (assoc-in item [:data :object-type] :page)
+        theme-cls "theme-pages-pages-light"
+        content-cls (str theme-cls "-content")
+        eid (str "page-history-" (:item-id object))
+        metrics (<sub :page.text-options.state/metrics)]
+    [:div {:data-wc "editor-page-history"
+           :class (str theme-cls " contextbar-theme-pages us-44a0e978")
+           :style (merge (assoc editor-board-style "--color-placeholder" "oklch(62% 0.03 248)"
+                                "--color-text" "oklch(33% 0.029558 248)")
+                         (page-vars metrics))}
+     [:style (page-rules content-cls)]
+     (when (seq changed-ids)
+       [:style (str (apply str (interpose "," (for [id changed-ids] (str "." content-cls " [data-block-id=\"" id "\"]"))))
+                    "{background:oklch(80% 0.1551 89 / 25%);border-radius:3px}")])
+     [:div {:class (str content-class " " content-cls)
+            :data-wc "editor-page-history-content"
+            :style {:line-height "var(--page-lh)" :font-size "var(--page-fs)" :font-family layout/font-family
+                    :padding "76px 65px" :min-height "calc(100vh - 100px)" :caret-color :transparent
+                    :user-select :text}}
+      (blocks-view object eid (:font-size metrics) {})]]))
+
 (defn page-editor
   "The editor of a doc page `item` (an item of type :page), in the page's
   own viewport key (`vk` with :page?)."
-  [vk item]
-  ^{:key (str (:item-id item))} [:f> editor* vk (assoc-in item [:data :object-type] :page)])
+  [vk item & [extra]]
+  ^{:key (str (:item-id item))} [:f> editor* vk (assoc-in item [:data :object-type] :page) extra])
 
 (defn comment-editor-view
   "The editor of the comment draft `draft` (see editor.core.views.input/draft),

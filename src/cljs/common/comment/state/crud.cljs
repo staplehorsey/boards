@@ -14,9 +14,10 @@
   "Saves the text written in a comment editor: a new thread's first comment
   or a reply. Original: save-comment (oRj)."
   [db vk text]
-  (-> (comments/send-comment db vk text)
-      (flow/call-event :common.reactions.state.emoji/load-emojis)
-      (flow/call-event :common.comment.state.recipients/load-attached-to-recipients)))
+  (let [db (comments/send-comment db vk text)]
+    (-> db
+        (flow/call-event :common.reactions.state.emoji/load-emojis)
+        (flow/call-event :common.comment.state.recipients/load-attached-to-recipients (comments/open-item-id db)))))
 
 (flow/reg-event ::save-comment save-comment)
 
@@ -24,9 +25,10 @@
   "Opens a reply that quotes comment `comment-id` (the comment menu's Quote
   reply); the emojis and the reply's recipients load for it."
   [db comment-id]
-  (-> (comments/start-quote db comment-id)
-      (flow/call-event :common.reactions.state.emoji/load-emojis)
-      (flow/call-event :common.comment.state.recipients/load-reply-recipients)))
+  (let [db (comments/start-quote db comment-id)]
+    (-> db
+        (flow/call-event :common.reactions.state.emoji/load-emojis)
+        (flow/call-event :common.comment.state.recipients/load-reply-recipients (comments/open-item-id db)))))
 
 (flow/reg-event ::add-comment-with-props add-comment-with-props)
 

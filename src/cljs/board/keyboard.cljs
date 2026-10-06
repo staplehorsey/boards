@@ -27,7 +27,9 @@
             [board.image.state]
             [board.input.state]
             [board.object.state.align]
+            [app.api]
             [board.print.state]
+            [search.state.combined-menu]
             [board.object.state.lock]
             [board.object.model :as object-model]
             [board.object.state.add :as object-add]
@@ -88,6 +90,10 @@
     (flow/sub @flow/app-db :board.viewport.pan.state/persistent-quick-pan?)
     (do (flow/dispatch :board.viewport.pan.state/end-quick-pan-mode) true)
 
+    ;; An open comment closes (deselect-comment, Ywd).
+    (flow/sub @flow/app-db :board.comment.state/open)
+    (do (flow/dispatch :board.comment.state/close) true)
+
     (input-active?)
     (do (flow/dispatch :board.input.state/unset-input-object-id) true)
 
@@ -113,8 +119,7 @@
     (flow/dispatch :board.toolbar.mode.state/switch-mode mode {:shortcut "shift-c"})
     true))
 
-;; TODO(port): c with comment access (comment tool), and the clipboard
-;; shortcuts' iPad bindings.
+;; TODO(port): the clipboard shortcuts' iPad bindings.
 
 (flow/reg-event ::capture-frame-children
                 ;; The selected frames take the objects that lie in them and drop
@@ -390,6 +395,9 @@
      :handler [:board.toolbar.mode.state/switch-mode :flowchart {:shortcut "q"}]}
     {:shortcut "c" :title "Select connector tool" :when :kb-pred/readwrite
      :handler [:board.connector.state/select-connector-tool :shortcut "c"]}
+    ;; Without write access, c picks the comment tool (with it, c is the connector's).
+    {:shortcut "c" :title "Comment tool" :when [:and [:not :kb-pred/readwrite] :kb-pred/comment?]
+     :handler [:board.tool.state/select-pri-tool :comment :shortcut "c"]}
     {:shortcut "defmod-alt-m" :title "Add comment" :when :kb-pred/comment?
      :handler (fn [{:keys [viewport-key]} ^js e]
                 (.preventDefault e)
@@ -406,6 +414,13 @@
      :handler (fn [{:keys [viewport-key]} _]
                 (flow/dispatch :board.comment.state/toggle-badges (:file-id viewport-key) :show-snackbar? true)
                 true)}
+    ;; Original: the file-find command's shortcut (g6h/aPd).
+    {:shortcut "defmod-f" :title "Search in this board"
+     :handler (fn [{:keys [viewport-key]} ^js e]
+                (when (flow/sub @flow/app-db :app.api/logged-in?)
+                  (.preventDefault e)
+                  (flow/dispatch :search.state.combined-menu/open-file-search (:file-id viewport-key))
+                  true))}
     {:shortcut "defmod-p" :title "Print board"
      :handler (fn [{:keys [viewport-key]} ^js e]
                 (.preventDefault e)
