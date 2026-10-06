@@ -60,14 +60,14 @@
 (defn set-input-object-id
   "Starts editing object `id` if a press marked it (or :force?), ending the
   editing of another object. The editor's focus remembers where the click
-  was (:click-pos) and with :autoselect :all starts with all of the text
-  selected. Original: fV (with set-focus, mXc)."
-  [db id vk & {:keys [force? first-edit? autoselect click-pos]}]
+  was (:click-pos), with :autoselect :all starts with all of the text
+  selected, and with :focus-block starts at the end of that block. Original: fV (with set-focus, mXc)."
+  [db id vk & {:keys [force? first-edit? autoselect click-pos focus-block]}]
   (if (or force? (flow/sub db ::will-set-input-object-id? id vk))
     (let [current (get-in db [::root :input-object-id])
           db (if (and current (not= current id)) (unset-input-object-id db) db)]
       (-> (assoc db ::root {:input-object-id id :viewport-key vk
-                            :focus {:click-pos click-pos :autoselect autoselect}})
+                            :focus {:click-pos click-pos :autoselect autoselect :block-id focus-block}})
           (tell-collaborators id)
           (contextbar/set-first-edit? first-edit?)
           (hooks/apply-hooks ::did-set-input-object-id id)))
@@ -79,3 +79,6 @@
 (flow/reg-sub ::focus (fn [root _] (:focus root)) [::root])
 
 (flow/reg-sub ::autoselect (fn [db _] (get-in db [::root :focus :autoselect])))
+
+;; The block the editor starts in, if it was told one.
+(flow/reg-sub ::focus-block (fn [db _] (get-in db [::root :focus :block-id])))

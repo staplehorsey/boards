@@ -282,7 +282,7 @@
       [:rect.caret {:x (if (get-in object [:data :filled]) (+ x width) x) :y y :width 1 :height (- height 2)
                     :data-fill tok :fill col}])))
 
-(defmethod render/render-object :w-input [object {:keys [theme]}]
+(defn- render-input [object {:keys [theme]}]
   (let [{:keys [x y width]} (get-in object [:data :rect])
         multiline? (get-in object [:data :multiline])
         px (kit/text-size object)
@@ -319,6 +319,9 @@
                         (render/text-gfx laid-out (:y text-box) px (constantly (:x text-box)) text-col))
                       (caret-gfx theme object text-box)]))))
 
+(defmethod render/render-object :w-input [object ctx]
+  (kit/labelled object ctx {:index 4} render-input))
+
 (def ^:private chevron-size {:xs 10 :s 12 :m 12 :l0 12 :l1 16 :l2 20})
 (def ^:private chevron-gap {:xs 6 :s 8 :m 10 :l0 12 :l1 14 :l2 16})
 (def ^:private chevron-room {:xs 14 :s 16 :m 18 :l0 20 :l1 24 :l2 28})
@@ -332,7 +335,7 @@
     {:xs (scaled 10 base-s) :s base-s :m [5.5 2.5 1 3.5 7.5 10] :l0 base-l
      :l1 (scaled 16 base-l) :l2 (scaled 20 base-l)}))
 
-(defmethod render/render-object :w-dropdown [object {:keys [theme]}]
+(defn- render-dropdown [object {:keys [theme]}]
   (let [{:keys [x y width]} (get-in object [:data :rect])
         px (kit/text-size object)
         [across down] (kit/by-size field-padding object)
@@ -362,3 +365,6 @@
                         [:polygon {:points (str t " " v " " (+ t yy) " " f " " (- t yy) " " f)}]]]
                       nil
                       (render/text-gfx laid-out (:y text-box) px (constantly (:x text-box)) [tok col])]))))
+
+(defmethod render/render-object :w-dropdown [object ctx]
+  (kit/labelled object ctx {:index 4} render-dropdown))

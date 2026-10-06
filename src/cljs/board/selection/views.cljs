@@ -42,7 +42,11 @@
         ;; A text object being edited shows only its handles.
         text-input? (and (= :text (get-in object [:data :object-type])) input?
                          (not (<sub :board.resize.state/resizing-object?)))]
-    [:<>
+    ;; A component with handles of its own (a tooltip's tip) keeps its whole
+    ;; chrome in a group.
+    [(if (some? (sel/extra-handles object vk)) :g :<>)
+     (when (and (not moving?) (not input?))
+       ^{:key "extra-handles"} [sel/extra-handles object vk])
      (when (and (not moving?) (not text-input?))
        ^{:key "select-rect"} [sel/selection-outline object vk])
      (when (and (not moving?) (not input?) (not (<sub :board.guides.state.measure/measuring? vk)))

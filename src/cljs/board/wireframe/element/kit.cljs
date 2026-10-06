@@ -95,3 +95,62 @@
   typed later doesn't change."
   [object width]
   (update-in object [:data :ideal-size] #(or % {:width width})))
+
+;; ---------------------------------------------------------------------------
+;; Labels. A form component can have a label over it: a block tagged :title
+;; whose key is the object's id, set small and bold above the component.
+
+(defn label-entry
+  "[id block] of the object's label, if it has one."
+  [object]
+  (first (filter (fn [[_ block]] (= :title (:tag block))) (get-in object [:data :content]))))
+
+(defn- remove-label [object]
+  (update-in object [:data :content] #(into {} (remove (fn [[_ block]] (= :title (:tag block)))) %)))
+
+(defn labelled
+  "`object` rendered by `render-body`, with its label (if it has one) over it:
+  the body is rendered below the label (and `gap` further), then the object's
+  rects grow to hold the label, whose block and text are added. `index` is
+  where the body's text group is in its gfx; with `label-text-rect?` the
+  object's text rect is the label's. Original: the label block of
+  the form components' renderers (zO with the :title block)."
+  [object {:keys [theme] :as ctx} {:keys [gap index bold-word? label-text-rect?]} render-body]
+  (if-let [[label-id block] (label-entry object)]
+    (let [{:keys [x y]} (get-in object [:data :rect])
+          px (text-size object)
+          laid (render/lay-out (assoc-in object [:data :content] {label-id block}) px nil)
+          laid (cond->> laid bold-word? (map #(assoc-in % [:style :title-weight] :bold)))
+          lines (mapcat :lines laid)
+          label-w (layout/text-width lines)
+          label-h (layout/lines-height lines)
+          room (+ label-h (or gap 0))
+          ideal-height (get-in object [:data :ideal-size :height])
+          body (cond-> (-> (remove-label object) (update-in [:data :rect :y] + room))
+                 ideal-height (assoc-in [:data :ideal-size :height] (- ideal-height room)))
+          rendered (render-body body ctx)
+          rect (get-in rendered [:data :rect])
+          text-rect (when-not label-text-rect? (get-in rendered [:data :text-rect]))
+          label-rect {:x x :y y :width label-w :height label-h}
+          label-g (second (render/text-gfx laid y px (constantly x) (color-of theme :wf-label :default)))]
+      (-> rendered
+          (assoc-in [:data :rect] (assoc rect :y y :height (+ (:height rect) room)))
+          (assoc-in [:data :text-rect] (if text-rect
+                                         {:x x :y y :width (max (:width text-rect) label-w) :height (+ (:height text-rect) room)}
+                                         label-rect))
+          (assoc-in [:data :content label-id] (assoc block :rect label-rect :text-rect label-rect))
+          (cond-> ideal-height (assoc-in [:data :ideal-size :height] ideal-height))
+          (update-in [:data :gfx] (fn [gfx]
+                                    (let [content (get gfx index)]
+                                      (assoc gfx index (if content
+                                                         (into [:g.content label-g] (rest content))
+                                                         [:g.content label-g])))))))
+    (render-body object ctx)))
+
+(defn label-room
+  "How far a label (and `gap` after it) pushes the component down; none
+  without a label."
+  [object gap]
+  (if-let [[_ block] (label-entry object)]
+    (+ (get-in block [:rect :height] 0) (or gap 0))
+    0))

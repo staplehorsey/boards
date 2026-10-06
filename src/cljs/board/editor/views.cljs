@@ -1131,7 +1131,10 @@
            (.focus el)
            (if (= :all (flow/sub @flow/app-db :board.input.state/autoselect))
              (doto (js/window.getSelection) (.selectAllChildren el))
-             (when-let [pos (last-position object)] (place-caret! el pos)))
+             (when-let [pos (if-let [block-id (flow/sub @flow/app-db :board.input.state/focus-block)]
+                              [block-id (count (layout/block-text (get-in object [:data :content block-id])))]
+                              (last-position object))]
+               (place-caret! el pos)))
            (flow/dispatch :editor.core.state.focus/request-focus editor-id)
            (if (= :first (.-current mounted))
              (do (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)

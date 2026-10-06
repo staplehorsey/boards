@@ -129,7 +129,9 @@
                         :else
                         {:x x :y y :font-family layout/font-family :font-size font-size
                          :font-style (if (contains? ms :i) :italic :normal)
-                         :font-weight (if (or (contains? ms :b) (:bold? layout/*style*)) :bold :normal)})
+                         :font-weight (cond (:title? layout/*style*) (or (:title-weight layout/*style*) 700)
+                                           (or (contains? ms :b) (:bold? layout/*style*)) :bold
+                                           :else :normal)})
                text]]]]
     (reduce (fn [g [mark id]]
               (if (= :a (nodes/mark-key mark))
@@ -208,12 +210,14 @@
 
 (defn text-gfx
   "[:g.content …] for laid-out blocks (see `lay-out`); `line-x` gives a
-  line's x, lines start at `top`. Paragraphs are in a group each,
+  line's x, lines start at `top`; `fill` is a color or a function of a
+  block's color. Paragraphs are in a group each,
   consecutive list blocks of one kind in one group, nested by level."
   [laid-out top font-size line-x fill]
   (let [items (second
                (reduce (fn [[y out] {:keys [lines tag indent style] :as b}]
                          (let [tops (reductions + y (map :height lines))
+                               fill (if (fn? fill) (fill b) fill)
                                bfs (or (:font-size style) font-size)
                                base (layout/style-baseline (or style (layout/block-style tag font-size)) bfs)
                                lines-gfx (binding [layout/*style* style]

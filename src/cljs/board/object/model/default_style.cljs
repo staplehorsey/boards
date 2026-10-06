@@ -29,6 +29,7 @@
 (defmethod supported-data-keys :simple-note [object] (conj (base-keys object) :autosize))
 (defmethod supported-data-keys :shape [object] (conj (base-keys object) :angle))
 (defmethod supported-data-keys :stack [object] (conj (base-keys object) :size))
+(defmethod supported-data-keys :w-annotation [object] (conj (base-keys object) :annotation-number?))
 
 (defmulti ignored-style-attributes
   "Style keys a saved style doesn't carry over. Original: DGb."

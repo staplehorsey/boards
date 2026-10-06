@@ -11,6 +11,10 @@
                                                                 color-picker more-buttons update-objects!
                                                                 selection-value]]
             [board.input.state]
+            [clojure.string :as str]
+            [board.wireframe.annotation.state :as annotation-state]
+            [board.wireframe.element.kit :as kit]
+            [uni.core.str-index :as str-index]
             [board.object.state.default-style :as default-style]
             [items.state]
             [items.state.ops :as ops]
@@ -73,6 +77,19 @@
                                   (default-style/copy-default-style-to-woc {:file-id board-id}))))
                           db ids)))
 
+(flow/reg-event ::remember-data
+                ;; Original: SU for a data key (the annotation number flag): kept as the
+                ;; board's default for the kind, or forgotten when `v` is nil.
+                (fn [db ids k v]
+                  (reduce (fn [db id]
+                            (let [object (items.state/get-item db id)
+                                  board-id (:parent-id object)
+                                  kind (default-style/style-key object)]
+                              (-> (ops/update-item db board-id update-in [:data :default-style kind]
+                                                   #(if (some? v) (assoc % k v) (dissoc % k)))
+                                  (default-style/copy-default-style-to-woc {:file-id board-id}))))
+                          db ids)))
+
 (defn- set-style
   "Sets style `k` of `ids`; with `remember?` the board keeps it for the next
   of their kind."
@@ -103,6 +120,32 @@
 (def ^:private fill [:fill :obj-square-fill-20 "Fill"])
 (def ^:private outline [:outline :obj-style-transparent-20 "Outline"])
 (def ^:private link [:underline :link-text-two-tone-20 "Link"])
+
+(defn- add-label-block
+  "`object` with an empty label block, sorted before its text. Original: JKg
+  (a :title block keyed by the object's id)."
+  [object]
+  (-> object
+      (assoc-in [:data :content (:item-id object)]
+                ;; (Before the components' text, whose blocks are all at "12".)
+                {:tag :title :idx (str-index/key-between nil "12") :content []})
+      (update :data #(merge {:hitboxes nil :ref-item-deps nil} %))))
+
+(defn- toggle-label! [ids vk]
+  (let [id (first ids)
+        object (first (<sub :board.contextbar.views.palette/objects ids vk))]
+    (if-let [[label-id _] (kit/label-entry object)]
+      (update-objects! ids :undo/remove-label update-in [:data :content] dissoc label-id)
+      (do (update-objects! ids :undo/add-label add-label-block)
+          (flow/dispatch :board.input.state/set-input-object-id id vk :force? true :focus-block id)))))
+
+(defn- label-button
+  "Adds a label over the component, or takes it off. Original: MKg."
+  [ids vk]
+  (when (= 1 (count ids))
+    (let [has? (some? (kit/label-entry (first (<sub :board.contextbar.views.palette/objects ids vk))))]
+      [button {:icon :label-20 :tooltip (if has? "Remove label" "Add label") :active? has?
+               :on-click #(toggle-label! ids vk)}])))
 
 (defn- state-menu
   "The State menu: `choices` set [:data :state]. Original: Lhi, Gii, Shi, Fki."
@@ -153,6 +196,7 @@
    [divider]
    [size-stepper ids vk]
    [wide-divider]
+   (when (= 1 (count ids)) [:<> [label-button ids vk] [divider]])
    [palette/add-icon-button ids :show-deco? false]
    [divider]
    [state-menu ids vk normal-states
@@ -171,6 +215,7 @@
    [divider]
    [size-stepper ids vk]
    [wide-divider]
+   (when (= 1 (count ids)) [label-button ids vk])
    (when-not (editing-text? ids vk)
      [:<>
       (when (= 1 (count ids)) [divider])
@@ -185,6 +230,7 @@
    [size-stepper ids vk]
    [divider]
    [color-picker ids vk {}]
+   (when (= 1 (count ids)) [:<> [wide-divider] [label-button ids vk]])
    [more-buttons ids vk]])
 
 (def ^:private tab-directions
@@ -244,12 +290,15 @@
    [more-buttons ids vk]])
 
 (defmethod palette/options* :w-slider [_ ids vk]
-  [bar ids vk
-   [filter-selection ids vk]
-   [size-stepper ids vk]
-   [divider]
-   [color-picker ids vk {:value-fn default-color}]
-   [more-buttons ids vk]])
+  (let [labelled? (and (= 1 (count ids)) (some? (kit/label-entry (first (<sub :board.contextbar.views.palette/objects ids vk)))))]
+    [bar ids vk
+     [filter-selection ids vk]
+     (when labelled? [:<> [text-button ids vk] [divider]])
+     [size-stepper ids vk]
+     [divider]
+     [color-picker ids vk {:value-fn default-color}]
+     (when (= 1 (count ids)) [:<> [divider] [label-button ids vk]])
+     [more-buttons ids vk]]))
 
 (defmethod palette/options* :w-overlay [_ ids vk]
   [bar ids vk
@@ -301,6 +350,25 @@
                          (when remember? (flow/dispatch ::remember-style ids (last path) (not on?)))
                          (update-objects! ids :undo/set-wireframe-state assoc-in path (not on?)))}]))
 
+(defn- number-button
+  "Numbers the annotation, or takes its number off. Original: pUg."
+  [ids vk]
+  (let [on? (boolean (selection-value ids vk #(get-in % [:data :annotation-number?])))]
+    [button {:icon :annotation-number-20 :tooltip "Show Annotation Number" :active? on?
+             :on-click (fn []
+                         (if on?
+                           (do (flow/dispatch ::remember-data ids :annotation-number? nil)
+                               (update-objects! ids :undo/annotation-number
+                                                #(-> % (assoc-in [:data :annotation-number?] false)
+                                                     (update :data dissoc :annotation-number))))
+                           (let [board-id (:parent-id (first (<sub :board.contextbar.views.palette/objects ids vk)))
+                                 numbers (zipmap ids (iterate inc (annotation-state/next-number @flow/app-db board-id)))]
+                             (flow/dispatch ::remember-data ids :annotation-number? true)
+                             (doseq [id ids]
+                               (update-objects! [id] :undo/annotation-number
+                                                #(-> % (assoc-in [:data :annotation-number?] true)
+                                                     (assoc-in [:data :annotation-number] (numbers id))))))))}]))
+
 (defmethod palette/options* :w-annotation [_ ids vk]
   [bar ids vk
    [filter-selection ids vk]
@@ -308,6 +376,8 @@
    [divider]
    [size-stepper ids vk]
    [wide-divider]
+   [number-button ids vk]
+   [divider]
    [toggle-button {:ids ids :vk vk :path [:data :style :show-author?] :icon :author-20
                    :title "Show author" :active-title "Hide author" :remember? true}]
    [divider]
@@ -318,3 +388,66 @@
    [divider]
    [deco-group ids vk :outline [fill outline] :remember? true]
    [more-buttons ids vk]])
+
+(defn- lorem-mode-buttons
+  "Lorem ipsum or blocks; the one in use makes new text. Original: Yii (Xii)."
+  [ids vk]
+  (let [current (selection-value ids vk #(get-in % [:data :mode] :latin))
+        modes [[:latin :obj-text-lorem-20 "Lorem Ipsum"] [:block :obj-text-block-20 "Blocks"]]]
+    (into [group]
+          (map-indexed
+           (fn [i [mode icon title]]
+             (let [active? (= mode current)]
+               ^{:key mode}
+               [button {:icon icon :tooltip (str title (when active? " (Regenerate)")) :active? active?
+                        :shortcut (when active? ["Enter"])
+                        :first? (zero? i) :last? (= i (dec (count modes)))
+                        :on-click #(update-objects! ids :undo/set-lorem-mode
+                                                    (fn [o]
+                                                      (if active?
+                                                        (update o :data dissoc :seed)
+                                                        (assoc-in o [:data :mode] mode))))}]))
+           modes))))
+
+(defn- lorem-text
+  "The text a placeholder shows, as a :text object's content: its lines in
+  one paragraph. Original: Zii (Rii)."
+  [object]
+  (let [text (get-in object [:data :text] "")]
+    {(random-uuid) {:tag :p :idx (str-index/key-between nil nil)
+                    :content (if (str/blank? text) [] [(str/replace text #"\n\n" " ")])}}))
+
+(defn- convert-button
+  "Turns the placeholder into text. Original: aji."
+  [ids]
+  [button {:icon :text-convert-to-text-20 :tooltip "Convert To Text"
+           :on-click #(update-objects! ids :undo/convert-to-text
+                                       (fn [o]
+                                         (-> o
+                                             (assoc-in [:data :object-type] :text)
+                                             (assoc-in [:data :mode] :latin)
+                                             (assoc-in [:data :content] (lorem-text o))
+                                             (update :data (fn [d] (merge {:hitboxes nil :ref-item-deps nil} d))))))}])
+
+(defmethod palette/options* :w-lorem [_ ids vk]
+  (let [mark-button (fn [mark icon title shortcut]
+                      (let [objects (<sub :board.contextbar.views.palette/objects ids vk)
+                            active? (palette/mark-active? objects ids vk mark)]
+                        [button {:icon icon :tooltip title :shortcut [c/mod-key shortcut] :active? active?
+                                 :on-click #(palette/toggle-mark! ids vk mark active?)}]))]
+    [bar ids vk
+     [filter-selection ids vk]
+     [text-size ids vk {}]
+     [divider]
+     [mark-button :b :text-bold-20 "Bold" "B"]
+     [divider]
+     [mark-button :i :text-italic-20 "Italic" "I"]
+     [divider]
+     [palette/alignment-controls ids vk]
+     [divider]
+     [color-picker ids vk {:value-fn default-color}]
+     [divider]
+     [lorem-mode-buttons ids vk]
+     [divider]
+     [convert-button ids]
+     [more-buttons ids vk]]))
