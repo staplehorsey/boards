@@ -1006,6 +1006,50 @@
 (defmethod toolbar/toolbar-width-for-key [:tool :frame] [{:keys [selected-frame]}]
   (if selected-frame 44 220))
 
+(defn- element-picker
+  "The wireframe components, searchable: the first found is focused, arrows
+  move the focus and enter picks it. Original: the components picker of the
+  [:tool :element] toolbar-content*."
+  [vk]
+  (r/with-let [search-focused- (r/atom false)
+               modes {:kb-mode/wireframe-tool {:viewport-key vk}}
+               _ (flow/dispatch :app.keyboard.state/enter-mode modes)]
+    (let [elements (<sub :board.wireframe.element.state/filtered-elements)
+          focused (<sub :board.wireframe.element.state/focused-element)]
+      [:<>
+       [unselect-tool-row {}]
+       [elevated {}
+        [:div {:class (css :flex-shrink 0)}
+         [fancy-input {:variant :search :auto-focus? true :placeholder "Search components"
+                       :on-focus #(reset! search-focused- true)
+                       :on-blur #(reset! search-focused- false)
+                       :on-change #(flow/dispatch :board.wireframe.element.state/search (.. % -target -value))
+                       :on-key-down (fn [e]
+                                      (when-not (key? "esc" e)
+                                        (.stopPropagation e)
+                                        (when (key? "up" e)
+                                          (flow/dispatch :board.wireframe.element.state/move-focus :up)
+                                          (.preventDefault e))
+                                        (when (key? "down" e)
+                                          (flow/dispatch :board.wireframe.element.state/move-focus :down)
+                                          (.preventDefault e))
+                                        (when (or (key? "enter" e) (key? "Enter" e))
+                                          (flow/dispatch-sync :board.wireframe.element.state/select-focused))))}]]]
+       [scroll-column {:class (css :padding "8px")}
+        [:div {:class (css :display :grid :grid-template-rows "1fr" :row-gap "2px" :width "100%")}
+         (for [{:keys [id name icon shortcut]} elements]
+           ^{:key id}
+           [list-item {:icon icon :name name :shortcut (some-> shortcut .toUpperCase)
+                       :focused? (= id focused)
+                       :chip-opacity (when @search-focused- ".5")
+                       :on-click #(flow/dispatch :board.wireframe.element.state/select-element-tool :element id)}])]]])
+    (finally (leave-mode-later! modes))))
+
+;; Original: the [:tool :element] toolbar-content*.
+(defmethod toolbar-content* [:tool :element] [vk _ _] [element-picker vk])
+
+(defmethod toolbar/toolbar-width-for-key [:tool :element] [_] 220)
+
 (def ^:private fg-on-color "var(--us-fg-on-color-31249f46)")
 (def ^:private fg-base-elevated "var(--us-fg-base-elevated-88b39708)")
 (def ^:private bg-toolbar-segmented "var(--us-bg-toolbar-segmented-a3d8d296)")

@@ -10,6 +10,8 @@
             [board.connector.state.add]
             [board.connector.state.move-anchor]
             [board.layout.state]
+            [board.wireframe.element.model]
+            [board.wireframe.element.state]
             [board.group.object.state]
             [board.text.state]
             [board.group.state.upd]
@@ -503,13 +505,18 @@
      :handler (mindmap-action #(flow/dispatch :board.mindmap.views.interactions/layout-related %2 %1))}]})
 
 ;; Original: the :kb-mode/wireframe-tool shortcuts (main.js:507254).
-;; TODO(port): the element tool (e), dividers (d, l), wireframe rectangles,
-;; ellipses, buttons, inputs, annotations, images and avatars (r o b p a g v).
+;; TODO(port): the components that board.wireframe.element.objects doesn't
+;; place yet (annotations, a: it needs the annotation object).
 (defmethod keyboard/mode-shortcuts :kb-mode/wireframe-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
-   [{:shortcut "f" :title "New frame" :handler [:board.wireframe.frame.state/select-frame-tool :shortcut "f"]}
-    {:shortcut "x" :title "Icon tool" :handler [:board.wireframe.icon.state/select-icon-tool :shortcut "x"]}]})
+   (into [{:shortcut "f" :title "New frame" :handler [:board.wireframe.frame.state/select-frame-tool :shortcut "f"]}
+          {:shortcut "x" :title "Icon tool" :handler [:board.wireframe.icon.state/select-icon-tool :shortcut "x"]}
+          {:shortcut "e" :title "Components" :handler [:board.wireframe.element.state/select-element-tool :shortcut "e"]}]
+         (for [{:keys [id name shortcut]} board.wireframe.element.model/elements
+               :when (and shortcut (board.wireframe.element.model/placeable id))]
+           {:shortcut shortcut :title name
+            :handler [:board.wireframe.element.state/select-element-tool :element id :shortcut shortcut]}))})
 
 ;; While the All tools menu is open, each item's one-key shortcut picks it.
 ;; Original: the :kb-mode/add-menu shortcuts (main.js:491398).

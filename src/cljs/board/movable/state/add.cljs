@@ -20,7 +20,7 @@
   "Original: s_."
   "url('/s/images/cursor-crosshair_70cfe40f3b55d3f86ace156022a37b70.svg') 11 11, crosshair")
 
-(defn- block
+(defn block
   "A paragraph, empty without `text`. Original: the content made by Zxc
   (main.js:208889)."
   ([] (block nil))
