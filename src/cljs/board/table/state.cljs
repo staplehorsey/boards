@@ -3,8 +3,8 @@
   making its head and row items when it is added, and deleting them with it.
   Original: the table's new object and add events (Y6h's tool, AKi and the
   :tb-head/:tb-row items; main.js:499900-500000).
-  TODO(port): copying and pasting a table (the items are copied with it),
-  and the bar of a selected cell."
+  TODO(port): copying and pasting a table (the items are copied with it);
+  lane B's."
   (:require [app.transit :as transit]
             [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
@@ -74,13 +74,15 @@
         head (get-in db [:items file-id :woc :items head-id])
         col-id (random-uuid)
         last-idx (last (sort (keep :idx (vals (get-in head [:data :cols])))))
+        ;; The new column is as wide as the one before it.
+        width (or (get-in cols [(last (model/ordered-ids cols :x)) :width]) model/column-width)
         table (-> table
-                  (update :data assoc-in [:cols col-id] {:x (+ (:width rect) 2) :width model/column-width})
-                  (assoc-in [:data :rect :width] (+ (:width rect) model/column-width model/gap))
+                  (update :data assoc-in [:cols col-id] {:x (+ (:width rect) 2) :width width})
+                  (assoc-in [:data :rect :width] (+ (:width rect) width model/gap))
                   (render/render-object (placeholder/render-context db file-id)))
         db (cond-> db
              head (upd/update-object (assoc-in head [:data :cols col-id]
-                                               {:idx (str-index/key-between last-idx nil) :width model/column-width})))]
+                                               {:idx (str-index/key-between last-idx nil) :width width})))]
     (-> (upd/update-object db table)
         (undo/reg-checkpoint :operation :undo/add-table-column))))
 

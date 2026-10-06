@@ -569,12 +569,12 @@
 (defn more-buttons
   "Duplicate, comment and the overflow menu. Original: B6 / pbn (one object)
   and obn (several)."
-  [ids vk & {:keys [separator?] :or {separator? true}}]
+  [ids vk & {:keys [separator? duplicate? comment?] :or {separator? true duplicate? true comment? true}}]
   (if (= 1 (count ids))
     [:<>
      (when separator? [wide-divider])
-     [duplicate-button vk]
-     [comment-buttons (first ids) vk]
+     (when duplicate? [duplicate-button vk])
+     (when comment? [comment-buttons (first ids) vk])
      [wide-divider]
      [overflow-menu vk]]
     [:<>

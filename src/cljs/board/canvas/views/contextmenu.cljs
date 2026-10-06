@@ -26,6 +26,8 @@
             [items.state]
             [items.state.ops]
             [board.state.access]
+            [board.table.ops]
+            [board.table.select :as table-select]
             [board.viewport.state :as viewport]
             [common.clipboard.state]
             [common.icon :refer [icon]]
@@ -296,6 +298,34 @@
      [snap-item vk [item-id]]
      [thumbnail-item vk item-id]]))
 
+(defn- table-menu
+  "The menu of a table's selected cells: the clipboard, and rows and columns
+  to insert beside them. Original: vVi (lVi, uVi).
+  TODO(port): copying, cutting and pasting the cells themselves (their
+  items copy the whole table until the table's clipboard is ported), and
+  the menu of a selected row or column."
+  [vk {:keys [item-id] :as _table} {:keys [left top]} sel]
+  (let [pos (<sub ::viewport/window->board-pos vk {:x left :y top})
+        {:keys [r0 r1 c0 c1]} (table-select/bounds sel)
+        insert (fn [event index] #(flow/dispatch event item-id index))]
+    ;; 320 wide, like the original's. Original: the wrapper of vVi.
+    [:div {:class "us-3a3f5b78"}
+     [menu-item {:title "Copy" :icon :copy-20 :on-click #(js/document.execCommand "copy") :shortcut [c/mod-key "C"]}]
+     [menu-item {:title "Cut" :icon :cut-20 :on-click #(js/document.execCommand "cut") :shortcut [c/mod-key "X"]}]
+     [menu-item {:title "Paste" :icon :paste-20 :shortcut [c/mod-key "V"]
+                 :on-click (fn []
+                             (when-not (<sub :board.input.state/input-active?)
+                               (-> (read-clipboard)
+                                   (.then (fn [data]
+                                            (when data
+                                              (flow/dispatch :common.clipboard.state/handle-paste vk (assoc data :pos pos)))))
+                                   (.catch (fn [_] nil)))))}]
+     [menu-separator]
+     [menu-item {:title "Insert row above" :icon :table-insert-row-above-20 :on-click (insert :board.table.ops/insert-row r0)}]
+     [menu-item {:title "Insert row below" :icon :table-insert-row-below-20 :on-click (insert :board.table.ops/insert-row (inc r1))}]
+     [menu-item {:title "Insert column left" :icon :table-insert-col-left-20 :on-click (insert :board.table.ops/insert-column c0)}]
+     [menu-item {:title "Insert column right" :icon :table-insert-col-right-20 :on-click (insert :board.table.ops/insert-column (inc c1))}]]))
+
 (defn- objects-menu
   "The menu for several selected objects. Original: MIg.
   TODO(port): combining as a sequence diagram (JHg)."
@@ -330,7 +360,8 @@
         anchor (<sub :board.selection.state/selected-connector-anchor vk)]
     (case (count objects)
       0 [board-menu vk pos]
-      1 (if anchor
-          [anchor-menu vk (first objects) anchor]
-          [object-menu vk (first objects) pos])
+      1 (let [table-sel (<sub :board.table.select/selection vk (:item-id (first objects)))]
+          (cond anchor [anchor-menu vk (first objects) anchor]
+                table-sel [table-menu vk (first objects) pos table-sel]
+                :else [object-menu vk (first objects) pos]))
       [objects-menu vk objects])))

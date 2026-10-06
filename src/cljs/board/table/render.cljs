@@ -63,29 +63,37 @@
 
 (defn- cell-look
   "How a cell of the table draws: {:fill? :color :alt?}. The header is silver
-  and the body white unless the table has a color of its own. Original: hyc,
-  fyc and uyc."
-  [head table header? body-index]
-  (let [hidden? (= :hide (:deco head))]
-    (if header?
-      {:fill? (not= :outline (:deco head)) :color (or (:color head) :silver)}
-      {:fill? (= :fill (:deco table))
-       :alt? (and (= :alt (:deco head)) (even? body-index))
-       :color (or (when hidden? (:color head)) :white)})))
+  and the body white unless the table has a color of its own, and a cell may
+  have both of its own. Original: hyc, fyc and uyc."
+  [head table header? body-index {:keys [deco color]}]
+  (let [hidden? (= :hide (:deco head))
+        look (if header?
+               {:fill? (not= :outline (:deco head)) :color (or (:color head) :silver)}
+               {:fill? (= :fill (:deco table))
+                :alt? (and (= :alt (:deco head)) (even? body-index))
+                :color (or (when hidden? (:color head)) :white)})]
+    (cond-> look
+      deco (assoc :fill? (= :fill deco) :alt? false)
+      color (assoc :color color))))
 
 (defn- z-index
   "Cells over the others the more they stand out: filled and colored."
   [{:keys [fill? color]}]
   (+ (if fill? 1 0) (if (= :white color) 0 2)))
 
-(defn- cell-gfx [theme {:keys [fill? color alt?]} {:keys [laid-out]} width height {:keys [font px py]}]
+(defn- cell-gfx [theme {:keys [fill? color alt?]} {:keys [laid-out]} width height {:keys [font px py]} align]
   (let [[border-tok border] (kit/color-of theme (if fill? :table-cell-border :table-cell-outline-border) color)
         [bg-tok bg] (kit/color-of theme (cond fill? :table-cell-bg alt? :table-cell-outline-bg-alt :else :table-cell-outline-bg) color)]
     [:g.cell
      [:g
       [:rect {:x -2 :y -2 :width (+ width 4) :height (+ height 4) :data-fill border-tok :fill border}]
       [:rect {:x 0 :y 0 :width width :height height :data-fill bg-tok :fill bg}]]
-     (render/text-gfx laid-out py font (constantly px)
+     (render/text-gfx laid-out py font
+                      (fn [line]
+                        (case align
+                          :center (/ (- width (:width line 0)) 2)
+                          :right (- width px (:width line 0))
+                          px))
                       (kit/color-of theme (if fill? :text-auto :text) color))
      nil]))
 
@@ -147,13 +155,14 @@
                     (for [[ri row-id] (map-indexed vector row-ids)
                           [ci col-id] (map-indexed vector col-ids)
                           :let [header? (header-cell? data head ri)
-                                look (cell-look head table header? (if (= :hide (:deco head)) ri (dec ri)))
+                                cell (when lookup (get-in (lookup row-id) [:data :cells col-id]))
+                                look (cell-look head table header? (if (= :hide (:deco head)) ri (dec ri)) cell)
                                 text (texts [row-id col-id])
                                 w (nth widths ci) h (nth heights ri)]]
                       [[row-id col-id]
                        (cond-> {:content-rect {:x px :y py
                                                :width (:width text) :height (:height text)}
-                                :gfx (cell-gfx theme look text w h metrics)
+                                :gfx (cell-gfx theme look text w h metrics (:text-align cell))
                                 :hitboxes nil :ref-item-deps nil}
                          ;; Only the edited row's cells keep these while it is edited.
                          (and edit-cell (not= row-id (first edit-cell))) (dissoc :hitboxes :ref-item-deps)

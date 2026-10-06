@@ -6,6 +6,7 @@
   (:require [app.keyboard.state :as keyboard]
             [app.keyboard.views.help]
             [clojure.string :as str]
+            [board.table.select]
             [board.wireframe.icon.state]
             [board.connector.state]
             [board.connector.state.add]
@@ -88,6 +89,12 @@
 
     (input-active?)
     (do (flow/dispatch :board.input.state/unset-input-object-id) true)
+
+    ;; Selected cells of a table: Escape goes back to the table.
+    (flow/sub @flow/app-db :board.table.select/active? viewport-key)
+    (do (flow/dispatch :board.table.select/clear
+                       (first (flow/sub @flow/app-db :board.selection.state/selected-object-ids viewport-key)))
+        true)
 
     (flow/sub @flow/app-db :board.selection.state/anything-selected? viewport-key)
     (do (flow/dispatch :board.selection.state/unselect-objects viewport-key) true)
