@@ -159,11 +159,16 @@
 (def ^:private quiet-ms 300)
 (def ^:private longest-wait-ms 3000)
 
+(defonce ^:private pointer-down? (atom false))
+
 (defn- persist-now! []
   (js/clearTimeout @persist-timer)
   (reset! persist-timer nil)
-  (reset! dirty-since nil)
-  (persist! @flow/app-db))
+  (if (and @pointer-down? (< (- (js/Date.now) (or @dirty-since 0)) 15000))
+    ;; A drag or a pan is under way: the snapshot waits for it (15 s at most).
+    (reset! persist-timer (js/setTimeout persist-now! quiet-ms))
+    (do (reset! dirty-since nil)
+        (persist! @flow/app-db))))
 
 (defn- schedule-persist!
   "Saves once changes have stopped for a moment (or three seconds after the
@@ -175,8 +180,14 @@
         since (or @dirty-since (reset! dirty-since now))]
     (reset! persist-timer (js/setTimeout persist-now! (if (> (- now since) longest-wait-ms) 0 quiet-ms)))))
 
-(defn- persist-and-flush! []
-  (when @persist-timer (persist-now!))
+(defn- persist-and-flush!
+  "Leaving the page: whatever waits is saved at once, pointer or not."
+  []
+  (when @persist-timer
+    (js/clearTimeout @persist-timer)
+    (reset! persist-timer nil)
+    (reset! dirty-since nil)
+    (persist! @flow/app-db))
   (flush-pending!))
 
 (defn watch-persistence! []
@@ -189,6 +200,8 @@
                  (schedule-persist!))))
   (.addEventListener js/window "visibilitychange" #(when (= "hidden" js/document.visibilityState) (persist-and-flush!)))
   (.addEventListener js/window "pagehide" persist-and-flush!)
+  (doseq [[type down?] [["pointerdown" true] ["pointerup" false] ["pointercancel" false]]]
+    (.addEventListener js/window type #(reset! pointer-down? down?) true))
   (.addEventListener js/window "online" flush-pending!))
 
 ;; ---------------------------------------------------------------------------

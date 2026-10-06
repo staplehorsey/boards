@@ -6,6 +6,7 @@
             [board.guides.model :as model]
             [board.guides.state.toggle]
             [board.object.state.moving :as moving]
+            [board.object.state.transient :as transient]
             [board.placeholder.state :as placeholder]
             [board.selection.state :as selection]
             [board.tool.state]
@@ -46,11 +47,12 @@
 (flow/reg-memo-sub ::spacing-candidate-objects
                    ;; Original: e4c.
                    (fn [db {:keys [file-id] :as vk}]
-                     [(get-in db [:items file-id :woc :items]) (flow/sub db ::filtered-selected-objects vk) (selection/selected-object-ids db vk)
+                     [(get-in db [:items file-id :woc :items]) (get-in db [::transient/objects file-id]) (flow/sub db ::filtered-selected-objects vk) (selection/selected-object-ids db vk)
                       (flow/sub db ::moving/moving-objects-bounds) (flow/sub db ::viewport/visible-canvas-rect vk)])
                    (fn [db {:keys [file-id] :as vk}]
                 (when-let [objects (flow/sub db ::filtered-selected-objects vk)]
-                  (let [items (get-in db [:items file-id :woc :items])
+                  (let [;; The objects as drawn: the render copies (a remote move changes them first).
+                        items (merge (get-in db [:items file-id :woc :items]) (get-in db [::transient/objects file-id]))
                         selected (selection/selected-object-ids db vk)
                         parent (common-parent-id items objects)
                         candidates (filter (fn [o]

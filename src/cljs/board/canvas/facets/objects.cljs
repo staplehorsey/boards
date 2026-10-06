@@ -282,7 +282,9 @@
                             ;; Objects a presentation leaves out are hidden.
                             ;; Objects whose group's children are hidden elsewhere are hidden
                             ;; (yEc); a fast move moves the sprites by a delta.
-                            ;; TODO(port): the focused render while editing.
+                            ;; The original's focused render while editing (mJ with :focused? true)
+                            ;; adds placeholder content to empty blocks; the DOM editor draws
+                            ;; those here (board.editor.views, --placeholder-content).
                             (draw-or-move! sprite-layer object last-draw
                                                  {:deps (assoc deps
                                                                ;; The stack whose panel is open (its cards hide).
@@ -327,10 +329,10 @@
         (.addOrReplaceSprite layer
                              #js {:id (str id "-g")
                                   :rect (clj->js sprite-rect)
-                                  :zIndex (clj->js (conj (vec (draw/order object)) 2147483646))
+                                  :zIndex (clj->js (into [-2147483647] (draw/order object)))
                                   :ignoreParentClip true
                                   :draw (fn [^js ctx]
-                                          (set! (.-globalAlpha ctx) 0.4)
+                                          (set! (.-globalAlpha ctx) 0.3)
                                           (draw/draw-object ctx object rect deps {:skip-canvas-resize? true} 1 identity))})))))
 
 (defn add
