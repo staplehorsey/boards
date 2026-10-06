@@ -4,7 +4,10 @@
   the cells' positions and gfx; its own gfx only places them, and the canvas
   draws them where :g.cells is. Original: the :fresh-table renderer (Haf,
   main.js:253440-253530) and the :g.cells tag (JMf, main.js:500935).
-  TODO(port): icons in cells (they come from the icon index)."
+  A cell with an :icon-name shows the icon (16px) beside its text, on its
+  :icon-placement side (:left by default): that side's padding grows by the
+  icon and its gap, and both sides' when the text is centered (gaf, haf,
+  baf, daf)."
   (:require [board.canvas.draw :as canvas-draw]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
@@ -40,10 +43,29 @@
   [col-id]
   {col-id {:tag :p :idx "12" :content []}})
 
+(def ^:private icon-size 16)
+
+(def ^:private icon-gaps
+  "The space between a cell's icon and its text by text size. Original: m$e."
+  {:xs 9 :s 11 :m 13 :l0 15})
+
+(defn cell-pads
+  "[left right] padding of a cell's text: `px` each side, the icon's side
+  with the icon and its gap more, and the other too when the text is
+  centered. Original: gaf."
+  [object cell {:keys [px]}]
+  (if (:icon-name cell)
+    (let [d (+ icon-size (icon-gaps (size-of object) 13))
+          side (:icon-placement cell :left)
+          center? (= :center (:text-align cell))]
+      [(+ px (if (or (= :left side) center?) d 0))
+       (+ px (if (or (= :right side) center?) d 0))])
+    [px px]))
+
 (defn- laid-out-cell
   "The cell's text at the column's width: {:laid-out :lines :width :height}."
-  [blocks col-width {:keys [font px]}]
-  (let [laid-out (render/lay-out {:data {:content blocks}} font (- col-width (* 2 px)))
+  [blocks col-width {:keys [font]} [pad-left pad-right]]
+  (let [laid-out (render/lay-out {:data {:content blocks}} font (- col-width pad-left pad-right))
         lines (mapcat :lines laid-out)]
     {:laid-out laid-out :width (layout/text-width lines) :height (layout/lines-height lines)}))
 
@@ -81,9 +103,25 @@
   [{:keys [fill? color]}]
   (+ (if fill? 1 0) (if (= :white color) 0 2)))
 
-(defn- cell-gfx [theme {:keys [fill? color alt?]} {:keys [laid-out]} width height {:keys [font px py]} align]
+(defn- cell-icon
+  "The cell's icon beside its text, vertically centered; nil without one or
+  while the icon library has not loaded. Original: baf, daf."
+  [object cell text width height [pad-left pad-right] text-col]
+  (when-let [icon-name (:icon-name cell)]
+    (when-let [match (render/match-icon icon-name icon-size :fill)]
+      (let [empty? (zero? (:width text))
+            gap (if empty? 0 (icon-gaps (size-of object) 13))
+            x (if (= :right (:icon-placement cell :left))
+                (+ (- width pad-right) gap)
+                (- pad-left icon-size gap))]
+        (render/icon-gfx match {:x x :y (- (/ height 2) (/ icon-size 2)) :size icon-size
+                                :id (:item-id object) :color text-col})))))
+
+(defn- cell-gfx [theme {:keys [fill? color alt?]} {:keys [laid-out] :as text} width height {:keys [font py]} align
+                 object cell [pad-left pad-right :as pads]]
   (let [[border-tok border] (kit/color-of theme (if fill? :table-cell-border :table-cell-outline-border) color)
-        [bg-tok bg] (kit/color-of theme (cond fill? :table-cell-bg alt? :table-cell-outline-bg-alt :else :table-cell-outline-bg) color)]
+        [bg-tok bg] (kit/color-of theme (cond fill? :table-cell-bg alt? :table-cell-outline-bg-alt :else :table-cell-outline-bg) color)
+        text-col (kit/color-of theme (if fill? :text-auto :text) color)]
     [:g.cell
      [:g
       [:rect {:x -2 :y -2 :width (+ width 4) :height (+ height 4) :data-fill border-tok :fill border}]
@@ -91,11 +129,11 @@
      (render/text-gfx laid-out py font
                       (fn [line]
                         (case align
-                          :center (/ (- width (:width line 0)) 2)
-                          :right (- width px (:width line 0))
-                          px))
-                      (kit/color-of theme (if fill? :text-auto :text) color))
-     nil]))
+                          :center (+ pad-left (/ (- width pad-left pad-right (:width line 0)) 2))
+                          :right (- width pad-right (:width line 0))
+                          pad-left))
+                      text-col)
+     (cell-icon object cell text width height pads text-col)]))
 
 (def ^:private min-column-width 30)
 
@@ -141,7 +179,8 @@
                          [[row-id col-id] (laid-out-cell (if (= [row-id col-id] edit-cell)
                                                            content
                                                            (or (row-cells row col-id) (empty-blocks col-id)))
-                                                         (nth widths ci) metrics)]))
+                                                         (nth widths ci) metrics
+                                                         (cell-pads object (get-in row [:data :cells col-id]) metrics))]))
         heights (mapv (fn [row-id]
                         (max (+ (* 2 py) line)
                              (+ (* 2 py)
@@ -160,9 +199,10 @@
                                 text (texts [row-id col-id])
                                 w (nth widths ci) h (nth heights ri)]]
                       [[row-id col-id]
-                       (cond-> {:content-rect {:x px :y py
+                       (cond-> {:content-rect {:x (first (cell-pads object cell metrics)) :y py
                                                :width (:width text) :height (:height text)}
-                                :gfx (cell-gfx theme look text w h metrics (:text-align cell))
+                                :gfx (cell-gfx theme look text w h metrics (:text-align cell)
+                                               object cell (cell-pads object cell metrics))
                                 :hitboxes nil :ref-item-deps nil}
                          ;; Only the edited row's cells keep these while it is edited.
                          (and edit-cell (not= row-id (first edit-cell))) (dissoc :hitboxes :ref-item-deps)

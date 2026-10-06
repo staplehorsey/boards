@@ -73,6 +73,35 @@
                   (-> (update-cells db id (fn [_ _ cell] (if (nil? v) (dissoc cell k) (assoc cell k v))))
                       (undo/reg-checkpoint :operation :undo/set-table-cell-style))))
 
+(defn cells-of
+  "The cells (maps, empty where there are none yet) the table `id`'s selection covers."
+  [db id]
+  (let [table (items/get-item db id)
+        sel (get-in db [model/selection-key id])
+        {:keys [rows cols]} (when sel (model/selected-ids table sel))]
+    (for [r rows c cols] (get-in (items/get-item db r) [:data :cells c] {}))))
+
+(flow/reg-event ::set-cell-icon
+                ;; The icon of the selected cells; the cells that do not all sit it on the
+                ;; same side get it on the left. Original: the pick of the cell bar's icon button (BSi).
+                (fn [db id icon-name]
+                  (let [placements (map :icon-placement (cells-of db id))
+                        same? (and (seq placements) (every? some? placements) (apply = placements))]
+                    (-> (update-cells db id (fn [_ _ cell]
+                                              (cond-> (assoc cell :icon-name icon-name)
+                                                (not same?) (assoc :icon-placement :left))))
+                        (undo/reg-checkpoint :operation :undo/set-icon)))))
+
+(flow/reg-event ::set-cell-icon-placement
+                (fn [db id placement]
+                  (-> (update-cells db id (fn [_ _ cell] (assoc cell :icon-placement placement)))
+                      (undo/reg-checkpoint :operation :undo/set-icon-placement))))
+
+(flow/reg-event ::remove-cell-icon
+                (fn [db id]
+                  (-> (update-cells db id (fn [_ _ cell] (dissoc cell :icon-name)))
+                      (undo/reg-checkpoint :operation :undo/remove-icon))))
+
 (defn marked?
   "Whether every selected cell of table `id` has `mark`."
   [db id mark]
