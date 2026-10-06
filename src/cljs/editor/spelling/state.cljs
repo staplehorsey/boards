@@ -3,10 +3,11 @@
   dictionary of the user's language doesn't know are its mistakes, which the
   editor underlines. Original: editor.spelling.state (main.js:232064,
   455811-455842) and app.spellcheck (the dictionary of the language, loaded
-  once an editor opens: main.js:231780-231905).
-  TODO(port): a frame's name (it has no blocks)."
+  once an editor opens: main.js:231780-231905). A frame's name is checked as
+  its one paragraph."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
+            [editor.core.model.frame :as frame]
             [editor.core.model.nodes :as nodes]
             [editor.spelling.hunspell :as hunspell]
             [editor.plugin.hooks :as hooks]
@@ -167,7 +168,7 @@
   `slice-ms` leaves the blocks it hasn't reached to the next event (:todo).
   Original: M_d."
   [db editor-id & _]
-  (let [object (when (contains? (::root db) editor-id) (items/get-item db editor-id))
+  (let [object (when (contains? (::root db) editor-id) (some-> (items/get-item db editor-id) frame/editable))
         content (get-in object [:data :content])]
     (if-not (map? content)
       (update db ::root dissoc editor-id)

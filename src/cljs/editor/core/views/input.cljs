@@ -8,6 +8,7 @@
   (:require [account.state.user]
             [board.contextbar.freeze :as bar-freeze]
             [clojure.string :as str]
+            [editor.core.model.frame :as frame-model]
             [editor.spelling.state]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
@@ -20,20 +21,11 @@
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
-(def ^:private frame-block-id
-  "The id of the one paragraph a frame's name is edited in."
-  #uuid "f4a3e1b2-7c5d-4e6f-8a9b-0c1d2e3f4a5b")
+(def ^:private frame? frame-model/frame?)
 
-(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
-
-(defn editable
-  "`o` as the editor sees it: a frame's name (its :text) is edited as one
-  paragraph, which isn't stored. Original: the frame label's editor
-  (frames keep their name in :text)."
-  [o]
-  (if (frame? o)
-    (assoc-in o [:data :content] {frame-block-id {:tag :p :idx "1" :content (if-let [t (not-empty (get-in o [:data :text]))] [t] [])}})
-    o))
+(def editable
+  "`o` as the editor sees it: a frame's name is edited as one paragraph."
+  frame-model/editable)
 
 (defn- stored
   "`o` as saved: a frame keeps the text of its paragraphs as :text."
