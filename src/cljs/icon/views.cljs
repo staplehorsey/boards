@@ -2,17 +2,17 @@
   "The icon picker: a search field, the icon decoration (multicolor, fill,
   outline) and the grid of the icon library's sets and icons. Each use has an
   instance id for its state in icon.state and an appearance map overriding
-  the defaults. Original: gXd, BWd, iWd, uWd, kWd, $Wd and LWd with the
-  appearance defaults PVd (main.js:230364-230840, 455324).
-  The selected set (xWd), the sets (LWd), the icon grid (TWd) and keyboard focus (dWd) read
-  the icon index, which isn't loaded (see icon.state), so they show nothing, as in the
-  reference."
-  (:require [common.fancy-input :refer [fancy-input]]
+  the defaults. Original: gXd, BWd, iWd, uWd, kWd, $Wd, TWd, SWd, LWd, GWd, xWd and
+  dWd (keyboard) with the appearance defaults PVd (main.js:230364-230880, 455324),
+  and the icon glyph hXd ($W.hU) the pickers' users show picked icons with."
+  (:require [clojure.string :as str]
+            [common.fancy-input :refer [fancy-input]]
             [common.icon :refer [icon]]
             [common.tooltip :refer [tooltip]]
             [icon.state :as state]
             [reagent.core :as r]
             [red.react :as react]
+            [theme.model :as theme]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -67,9 +67,41 @@
 
 (defn- stop [^js e] (.stopPropagation e))
 
+(defn- key-is?
+  "Original: WK (the key's name, without modifiers)."
+  [^js e k]
+  (and (= k (.-key e)) (not (.-metaKey e)) (not (.-ctrlKey e)) (not (.-altKey e))))
+
+(defn- search-key-down
+  "Enter picks the focused icon or set; the arrows move the focus; backspace on an empty
+  field leaves the selected set. Original: dWd."
+  [{:keys [on-select appearance instance-id]} ^js e]
+  (let [input (.-target e)
+        cols (get-in-appearance appearance :cols)
+        move! (fn [direction] (flow/dispatch ::state/move-focused-item instance-id direction cols))]
+    (when (key-is? e "Enter")
+      (when-let [{:keys [type id]} (flow/sub @flow/app-db ::state/focused-item instance-id)]
+        (case type
+          :icon (on-select (:icon-name id) :color (:icon-color id))
+          :set (flow/dispatch ::state/set-selected-set-id instance-id id)
+          nil)
+        (.preventDefault e)))
+    (when (key-is? e "ArrowUp") (move! :up) (.preventDefault e))
+    (when (key-is? e "ArrowDown") (move! :down) (.preventDefault e))
+    (when (and (key-is? e "ArrowRight")
+               (= (.-selectionStart input) (count (.-value input)) (.-selectionEnd input)))
+      (move! :right) (.preventDefault e))
+    (when (and (key-is? e "ArrowLeft") (not (<sub ::state/first-focused? instance-id)))
+      (move! :left) (.preventDefault e))
+    (when (and (or (key-is? e "Backspace") (key-is? e "Delete"))
+               (zero? (.-selectionStart input)) (zero? (.-selectionEnd input)))
+      (flow/dispatch ::state/set-selected-set-id instance-id nil)
+      (.preventDefault e))
+    (when-not (= "Escape" (.-key e)) (.stopPropagation e))))
+
 (defn- search-field*
   "Original: iWd."
-  [{:keys [appearance search-input-ref- instance-id]}]
+  [{:keys [appearance search-input-ref- instance-id] :as props}]
   (react/use-effect (fn []
                       (let [t (js/setTimeout #(some-> @search-input-ref- .focus) 1)]
                         #(js/clearTimeout t)))
@@ -86,7 +118,7 @@
                             (css :background-color "#0000" :box-shadow :none))
                  :spell-check false
                  :on-change #(flow/dispatch-sync ::state/search instance-id (.. % -target -value) :quiet)
-                 :on-key-down (fn [e] (when-not (= "Escape" (.-key e)) (.stopPropagation e)))}]])
+                 :on-key-down #(search-key-down props %)}]])
 
 (defn- deco-button
   "Original: kWd."
@@ -125,6 +157,28 @@
      [deco-button {:on-click #(set-deco :outline) :icon :obj-style-transparent-20 :active? (= :outline deco)
                    :last? true :tooltip-args {:tooltip "Outline" :alignment :right :distance 18}}]]))
 
+(defn- selected-set
+  "The selected category, with a button to leave it. Original: xWd."
+  [{:keys [appearance search-input-ref- instance-id]}]
+  (when-let [{:keys [label]} (<sub ::state/selected-set instance-id)]
+    [:div {:class (cx (css :color (v :fg-on-color) :font-weight 500 :border-radius "3px" :text-align :center
+                           :position :relative)
+                      (class-of appearance :selected-set-class :selected-set-style))
+           :style (style-of appearance :selected-set-style :selected-set-class)}
+     [:div {:class (css :flex-grow 1 :flex-shrink 0 :flex-basis 0 :text-align :center)} label]
+     [:button {:type :button
+               :class (cx (css :position :absolute) (class-of appearance :selected-set-x-class :selected-set-x-style))
+               :style (style-of appearance :selected-set-x-style :selected-set-x-class)
+               :aria-label (str "Leave " label " category")
+               :on-mouse-down #(.preventDefault %)
+               :on-click (fn []
+                           (flow/dispatch-sync ::state/set-selected-set-id instance-id nil)
+                           (some-> @search-input-ref- .focus))}
+      [:svg {:class (cx (css :width "26px" :height "26px") (css :color (v :fg-on-color)))
+             :fill "none" :stroke "currentColor" :stroke-width 2}
+       [:path {:d "M8,8 L18,18"}]
+       [:path {:d "M18,8 L8,18"}]]]]))
+
 (defn- header
   "Original: BWd."
   [{:keys [appearance instance-id] :as props}]
@@ -133,17 +187,150 @@
                          :box-shadow "inset 0 -1px 0 0 var(--border-input-search-elevated)")
                     (class-of appearance :header-class :header-style))
          :style (get-in-appearance appearance :header-style)}
-   ;; (The selected set, xWd, needs the index.)
+   [selected-set props]
    [:div {:class (css :flex-shrink 0 :flex-grow 0 :display :flex)}
     [:f> search-field* props]
     (when (get-in-appearance appearance :icon-deco?)
       [deco-selection {:appearance appearance :instance-id instance-id}])]])
 
+(defn- scroll-into-view!
+  "Original: $W.Kr (with the margin of the focused item)."
+  [^js el smooth? margin-y]
+  (when el
+    (set! (.. el -style -scrollMarginBlock) (str margin-y "px"))
+    (.scrollIntoView el #js {:block "nearest" :behavior (if smooth? "smooth" "auto")})))
+
+(defn- set-item
+  "A category of the list. Original: GWd."
+  [{:keys [id label] :as set} {:keys [appearance search-input-ref- instance-id]}]
+  (r/with-let [smooth? (atom false)]
+    (let [focused? (<sub ::state/focused-set? instance-id set)]
+      [:div {:class (cx (css :padding-block "6px" :padding-inline "2px" :margin-block "-4px" :margin-inline "4px")
+                        (get-in-appearance appearance :set-wrapper-class))
+             :style (get appearance :set-wrapper-style)
+             :ref (fn [el]
+                    (when (and focused? el) (scroll-into-view! el @smooth? 0))
+                    (reset! smooth? true))}
+       [:button {:type :button
+                 :class (cx (css :border-radius "3px" :cursor :pointer :width "100%" :text-align :left :display :flex
+                                 :align-items :center :color (v :fg-base-elevated))
+                            [(css "&:hover" {:background-color (v :bg-menu-item-elevated-hover)})
+                             (css "&:hover" {:color (v :fg-base-elevated)})]
+                            (class-of appearance :set-class :set-style)
+                            (when focused? (class-of appearance :focused-set-class :focused-set-style)))
+                 :style (merge (style-of appearance :set-style :set-class)
+                               (when focused? (style-of appearance :focused-set-style :focused-set-class)))
+                 :aria-label label
+                 :on-mouse-down (fn [e]
+                                  (flow/dispatch-sync ::state/set-selected-set-id instance-id id)
+                                  (.preventDefault e))
+                 :on-click (fn []
+                             (flow/dispatch-sync ::state/set-selected-set-id instance-id id)
+                             (some-> @search-input-ref- .focus))}
+        label]])))
+
+(defn- sets
+  "The categories, above (`top?`) or below the icons. Original: LWd."
+  [{:keys [top? appearance instance-id] :as props}]
+  (when-let [sets (seq (<sub ::state/filtered-sets instance-id))]
+    (let [icons? (boolean (seq (<sub ::state/filtered-icons instance-id)))
+          below-icons? (and (not top?) icons?)
+          above-icons? (and top? icons?)]
+      [:div {:class (cx (css :display :flex :flex-direction :column :font-weight 500)
+                        (class-of appearance :sets-class :sets-style))
+             :style (merge (style-of appearance :sets-style :sets-class)
+                           (cond below-icons? {:padding-top 0} above-icons? {:padding-bottom 0}))
+             :role :group :aria-labelledby "icon-categories-label"}
+       [:span {:id "icon-categories-label" :class "us-28e93414"} "Choose an icon category"]
+       (for [set sets]
+         ^{:key (:id set)} [set-item set props])])))
+
+(defn- icon-button
+  "An icon of the grid. Original: SWd."
+  [{:keys [icon-name icon-color] :as icon-map} {:keys [on-select appearance instance-id]}]
+  (r/with-let [smooth? (atom false)
+               touch? (atom false)]
+    (let [focused? (<sub ::state/focused-icon? instance-id icon-map)
+          size (get-in-appearance appearance :icon-size)
+          padding (get-in-appearance appearance :icon-padding)
+          button-size (+ size (* 2 padding))
+          deco (<sub ::state/icon-deco instance-id)
+          description (<sub ::state/description icon-name)
+          label (or (:tooltip icon-map) description (some-> icon-name (as-> n (if (str/starts-with? n "wx-") (subs n 3) n)) (str/replace "-" " ")))
+          color (if icon-color
+                  (theme/csscol theme/default-theme icon-color)
+                  (get-in-appearance appearance (if focused? :focused-icon-color :icon-color)))]
+      [:div {:style (merge {:padding (str (get-in-appearance appearance :icon-vert-spacing) "px "
+                                          (get-in-appearance appearance :icon-horiz-spacing) "px")}
+                           (get appearance :icon-wrapper-style))
+             :ref (fn [el]
+                    (when (and focused? el) (scroll-into-view! el @smooth? padding))
+                    (reset! smooth? true))}
+       [tooltip {:tooltip label :alignment :bottom :distance 6 :delay (when-not description :long)}
+        [:button {:type :button
+                  :class (cx (css :color :inherit :display :flex :cursor :pointer :border-radius "3px")
+                             (if focused? nil (css "&:hover" {:background-color (v :bg-menu-item-elevated-hover)}))
+                             (when focused? (class-of appearance :focused-icon-class :focused-icon-style)))
+                  :style (merge {:padding padding :width button-size :height button-size}
+                                (when focused? (style-of appearance :focused-icon-style :focused-icon-class)))
+                  :aria-label (or label icon-name)
+                  :data-wc "icon-button"
+                  :on-touch-start #(reset! touch? true)
+                  :on-mouse-down (fn [e]
+                                   (flow/dispatch-sync ::state/set-focused-item instance-id {:type :icon :id icon-map})
+                                   (.preventDefault e))
+                  :on-click (fn []
+                              (flow/dispatch-sync ::state/set-focused-item instance-id {:type :icon :id icon-map})
+                              (on-select icon-name :touch? @touch? :color icon-color))}
+         (<sub ::state/rendered icon-name
+               {:class (cx (css :pointer-events :none)
+                           (class-of appearance :icon-graphic-class :icon-graphic-style)
+                           (when focused? (class-of appearance :focused-icon-graphic-class :focused-icon-graphic-style)))
+                :size size :color color :deco deco
+                :style (merge (style-of appearance :icon-graphic-style :icon-graphic-class)
+                              (when focused? (style-of appearance :focused-icon-graphic-style :focused-icon-graphic-class)))})]]])))
+
+(defn- icon-row
+  "Original: TWd."
+  [icons props]
+  [:div {:class (cx (css :display :flex) (css :flex-wrap :wrap))}
+   (for [{:keys [icon-name icon-color] :as icon-map} icons]
+     ^{:key (str icon-name icon-color)} [icon-button icon-map props])])
+
 (defn- icons
-  "The icons, grouped or not, or an empty block without any. Original: $Wd.
-  (Without the index there are none.)"
-  [_props]
-  [:div])
+  "The icons, grouped or not, or an empty block without any. Original: $Wd. Of the ungrouped ones
+  only those up to a screenful below the scroll position are drawn."
+  [{:keys [scroll-top- appearance instance-id] :as props}]
+  (let [cols (get-in-appearance appearance :cols)
+        size (get-in-appearance appearance :icon-size)
+        padding (get-in-appearance appearance :icon-padding)
+        row-height (+ size (* 2 padding) 2)
+        first-index (* (js/Math.floor (/ (max (- @scroll-top- 5) 0) row-height)) cols)
+        shown-height (+ size (* 2 padding) (* 2 (get-in-appearance appearance :icon-vert-spacing)))
+        last-index (+ first-index (* cols (js/Math.ceil (/ js/window.innerHeight shown-height))))
+        grouped? (<sub ::state/group-current-icons? instance-id)
+        icons (if grouped? (<sub ::state/filtered-and-grouped-icons instance-id) (take last-index (<sub ::state/filtered-icons instance-id)))]
+    (if (seq icons)
+      [:div {:class (css :display :flex)
+             :style {:padding (str (get-in-appearance appearance :icon-grid-vert-padding) "px "
+                                   (get-in-appearance appearance :icon-grid-horiz-padding) "px")}
+             :role :group :aria-labelledby "icon-choices-label"}
+       [:span {:id "icon-choices-label" :class "us-28e93414"} "Choose an icon"]
+       (if grouped?
+         (map-indexed
+          (fn [i [label group-icons]]
+            ^{:key (or label i)}
+            [:<>
+             [:div {:class (cx (css :font-weight 700 :text-transform :uppercase :color (v :fg-subtle-elevated))
+                               (class-of appearance :group-label-class :group-label-style))
+                    :style (merge {:margin-top (when-not (zero? i) 8)
+                                   :padding (str "4px " (get-in-appearance appearance :icon-grid-horiz-padding) "px")}
+                                  (style-of appearance :group-label-style :group-label-class))}
+              label]
+             [icon-row group-icons props]])
+          icons)
+         [icon-row icons props])]
+      [:div])))
 
 (defn- stop-scroll-events
   "Wheel and touch events stay in the picker (passive listeners). Original:
@@ -154,13 +341,14 @@
       (.addEventListener el t stop #js {:passive true}))))
 
 (defn picker
-  "{:instance-id :appearance :on-cancel :footer}. Original: gXd (in the
-  focus container bXd, which returns the focus where it was when closing)."
+  "{:instance-id :appearance :on-cancel :on-select :footer}. `on-select` is called with the
+  icon's name and :touch? and :color. Original: gXd (in the focus container bXd, which returns
+  the focus where it was when closing)."
   [{:keys [on-cancel appearance footer instance-id] :as props}]
   (r/with-let [scroll-top (r/atom 0)
                search-input-ref- (atom nil)
                restore-focus-to (.-activeElement js/document)]
-    (let [props (assoc props :search-input-ref- search-input-ref-)]
+    (let [props (assoc props :search-input-ref- search-input-ref- :scroll-top- scroll-top)]
       [:div {:ref stop-scroll-events
              :class (css :width "100%" :height "100%" :overflow :hidden :display :flex :flex-direction :column
                          :align-items :stretch)
@@ -186,8 +374,24 @@
                                        (* 2 (get-in-appearance appearance :icon-horiz-spacing))
                                        (* 2 (get-in-appearance appearance :icon-padding))))
                                  (* 2 (get-in-appearance appearance :icon-grid-horiz-padding)))}}
-         ;; (The sets, LWd, above or below the icons, need the index.)
-         [icons props]]]
+         (when (<sub ::state/sets-first? instance-id) [sets (assoc props :top? true)])
+         [icons props]
+         (when-not (<sub ::state/sets-first? instance-id) [sets (assoc props :top? false)])]]
        footer])
     (finally
       (when (and restore-focus-to (.-isConnected restore-focus-to)) (.focus restore-focus-to)))))
+
+;; ---------------------------------------------------------------------------
+;; The glyph of a picked icon
+
+(defn glyph
+  "The icon `icon-name` as an <svg> (nothing while its partition loads or when there is no
+  such icon). {:icon-name :size :color :class :style :elevated?}: `color` is an item palette
+  color (a keyword) or a CSS color. Original: hXd."
+  [{:keys [icon-name size color class style elevated?] :or {size 16}}]
+  (when icon-name
+    (let [{css-color :color fill :fill}
+          (if color (state/color-style color elevated?) {:fill "currentColor"})
+          fill (if (and (nil? css-color) (keyword? color)) (theme/csscol theme/default-theme color) fill)]
+      (<sub ::state/rendered icon-name {:size size :deco :fill :color fill :class class
+                                        :style (cond-> style css-color (assoc :color css-color))}))))

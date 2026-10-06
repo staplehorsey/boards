@@ -1,6 +1,7 @@
 (ns items.views.meta
   "Item icons shown in lists (original: items.views.meta, $W.hU/$W.yY)."
   (:require [clojure.string :as str]
+            [icon.views :as icon-views]
             [items.model :as model]
             [uni.core :refer [css cx]]))
 
@@ -10,9 +11,9 @@
 (defmulti icon-color "The icon color, by item type." :item-type)
 (defmethod icon-color :default [item] (get-in item [:data :color]))
 
-;; Rendering a chosen icon (hXd, icon library + emoji) draws from the icon partitions, which the
-;; local build doesn't ship, so nothing is drawn, as in the reference (see icon.state).
-(defn- icon-glyph [_] nil)
+;; Rendering a chosen icon (hXd): the icon library's icon (see icon.state). Emoji icons aren't ported.
+(defn- icon-glyph [{:keys [icon-name color size elevated? style class]}]
+  [icon-views/glyph {:icon-name icon-name :color color :size size :elevated? elevated? :style style :class class}])
 
 (defn icon-frame
   "A fixed-size box holding an item's icon (empty when it has none)."
