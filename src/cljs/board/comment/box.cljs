@@ -77,6 +77,7 @@
   the comment is saved. Original: the comment editor's save."
   [vk text]
   (flow/dispatch :editor.core.state.focus/clear-focus)
+  (flow/dispatch :editor.core.state.focus/set-dom-focus nil false)
   (flow/dispatch :common.comment.state.crud/save-comment vk text))
 
 (defn composer

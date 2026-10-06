@@ -16,6 +16,6 @@
 (defn load-attached-to-recipients
   "Asks for the recipients of the thread being written. Original: Frk."
   [db & _]
-  (flow/dispatch-next db ::recipients-request-fail))
+  (flow/call-event db ::recipients-request-fail))
 
 (flow/reg-event ::load-attached-to-recipients load-attached-to-recipients)

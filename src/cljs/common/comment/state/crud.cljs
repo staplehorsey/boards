@@ -13,7 +13,7 @@
   or a reply. Original: save-comment (oRj)."
   [db vk text]
   (-> (comments/send-comment db vk text)
-      (flow/dispatch-next :common.reactions.state.emoji/load-emojis)
-      (flow/dispatch-next :common.comment.state.recipients/load-attached-to-recipients)))
+      (flow/call-event :common.reactions.state.emoji/load-emojis)
+      (flow/call-event :common.comment.state.recipients/load-attached-to-recipients)))
 
 (flow/reg-event ::save-comment save-comment)
