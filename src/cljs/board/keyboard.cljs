@@ -620,10 +620,9 @@
    :shortcuts
    [{:shortcut "defmod-enter" :title "Expand task"
      :handler (for-single :task
-                          (fn [object _vk]
-                            (when-let [task-id (get-in object [:data :task-ref :item-id])]
-                              (flow/dispatch :board.plan.task.state/visit-task-object task-id)
-                              true)))}
+                          (fn [object vk]
+                            (flow/dispatch :board.plan.task.state/visit-task-object vk (:item-id object))
+                            true))}
     {:shortcut "shift-enter" :title "Add task"
      :handler (for-single :task
                           (fn [object vk]

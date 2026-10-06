@@ -335,11 +335,14 @@
 (flow/reg-event ::open-page open-page)
 
 (flow/reg-event ::visit-task-object
-                ;; Expand task (ctrl-enter on a card): opens the card's task page.
-                ;; Original: z6/uWm. NOTE: in the original's local build the key
-                ;; changed nothing visible (events visit-task-object, set-zoom-mode),
-                ;; unlike the bar's Expand button; kept as opening the page.
-                (fn [db task-id] (open-page db task-id)))
+                ;; Expand task (ctrl-enter on a card). Original: z6/uWm opens the task
+                ;; only when its task-ref is deleted?, so for a live card the key
+                ;; does nothing (checked in the reference: its only events are
+                ;; visit-task-object and the zoom mode ctrl itself sets).
+                (fn [db vk object-id]
+                  (let [object (get-in db [:items (:file-id vk) :woc :items object-id])
+                        ref (get-in object [:data :task-ref])]
+                    (if (and (:deleted? ref) (:item-id ref)) (open-page db (:item-id ref)) db))))
 
 (defn delete-task
   "Deletes the card and its task item and goes back to the board."

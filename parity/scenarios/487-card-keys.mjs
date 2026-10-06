@@ -18,5 +18,13 @@ export default {
     await page.mouse.move(1200, 800);
     await rest(page);
     await checkpoint('added');
+    // Expand task opens the card only when its task is deleted: the key
+    // changes nothing on a live card.
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await settle();
+    await page.waitForTimeout(1500);
+    await page.mouse.move(1200, 800);
+    await rest(page);
+    await checkpoint('expand-key', {doc: false});
   }
 };
