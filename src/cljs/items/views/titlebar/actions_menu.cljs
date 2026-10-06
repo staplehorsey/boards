@@ -11,7 +11,7 @@
             [board.multiplayer.api]
             [clojure.string :as str]
             [common.avatar :as avatar]
-            [common.menu :refer [menu-item menu-separator]]
+            [common.menu :refer [menu-item menu-separator submenu]]
             [common.shortcut]
             [file.model :as file]
             [goog.i18n.DateTimeFormat]
@@ -31,7 +31,8 @@
             [local.tour :as tour]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
-            [uni.flow :as flow :refer [<sub]]))
+            [uni.flow :as flow :refer [<sub]]
+            [workspace.state.get]))
 
 (def actions-menu-id
   "Original: Q3h."
@@ -166,9 +167,28 @@
   file-type-menu-content* (Sfn)."
   (fn [{:keys [item]}] (file/file-type item)))
 
-;; The board's color theme action (nhi) is theme.editor.views, with `hide-cursors-entry` (phi).
-;; TODO(server): exporting tasks (shi, qhi) downloads /api/task-export.fetch, a server action.
+;; The board's color theme action (nhi) is theme.editor.views, with `hide-cursors-entry` (phi)
+;; and `export-tasks` (shi).
 (defmethod file-type-menu-content* :default [_] nil)
+
+(defn export-tasks
+  "A submenu of the board's menu that downloads its tasks as a CSV file, with
+  or without their comments: /api/task-export.fetch (docs/SERVER.md), which the
+  server answers as an attachment. For boards with tasks (a task container),
+  with a server. Original: shi with qhi."
+  [{:keys [item]}]
+  (when (and (api/server-mode?) (file/task-container-id item))
+    (let [workspace-id (<sub :workspace.state.get/active-workspace-id)
+          download! (fn [comments?]
+                      (.assign js/location (str "/api/task-export.fetch?workspace-id=" workspace-id
+                                                "&project-id=" (:item-id item) "&include-comments=" comments?)))]
+      [:<>
+       [menu-separator]
+       [submenu {:title "Export tasks" :icon :download-20 :container-props {:data-wc :export-tasks-menu-item}}
+        [menu-item {:title "Tasks" :icon :check-square-outline-20
+                    :container-props {:data-wc :export-tasks-item} :on-click #(download! false)}]
+        [menu-item {:title "Tasks with comments" :icon :comment-outline-20
+                    :container-props {:data-wc :export-tasks-comments-item} :on-click #(download! true)}]]])))
 
 ;; The board's setting hides the others' cursors for everyone. Original: pWc's input from KWc.
 (flow/reg-sub ::hide-cursors-for-everyone? (fn [item] (boolean (get-in item [:data :hide-cursors?])))

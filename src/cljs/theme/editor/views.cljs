@@ -139,4 +139,5 @@
   [:<>
    [menu-item {:title "Edit color theme..." :icon :theme-20
                :on-click #(flow/dispatch :theme.editor.state/show-theme-editor (:item-id item))}]
-   [actions-menu/hide-cursors-entry props]])
+   [actions-menu/hide-cursors-entry props]
+   [actions-menu/export-tasks props]])
