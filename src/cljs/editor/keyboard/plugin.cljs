@@ -6,7 +6,9 @@
   mod-alt-shift-C), and Escape, which lets go of the editor's focus.
   Original: editor.keyboard.plugin (plugin TQ; its on-key-down-shared methods
   main.js:453962-454042)."
-  (:require [editor.core.state.focus]
+  (:require [editor.contextbar.state]
+            [editor.core.state.focus]
+            [editor.selection.dom]
             [editor.core.state.hover]
             [editor.core.state.indent]
             [editor.core.state.upd]
@@ -76,9 +78,18 @@
 
 (defmethod behavior/on-key-down-shared [:editor.keyboard.plugin/plugin "escape"]
   ;; The editor lets go of the keyboard. Original: the "esc" method.
-  [_ _ctx _e]
+  [_ {:keys [vk editor-id]} _e]
   (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
+  ;; An open search menu closes with it.
+  (when (flow/sub @flow/app-db (keyword "editor.ref.plugins.search-menu.state" "open"))
+    (flow/dispatch (keyword "editor.ref.plugins.search-menu.state" "close")))
   ;; (Leaving a doc's focus mode is the page's: it keeps the focus.)
   (when-not (flow/sub @flow/app-db (keyword "page.zen-mode.state" "any-zen-mode?"))
-    (flow/dispatch :editor.core.state.focus/clear-focus))
+    (if (or (:page? vk) (:draft-id vk))
+      ;; A doc's editor lets go of its bar and its focus.
+      (do (flow/dispatch :editor.contextbar.state/remove-usage editor-id)
+          (flow/dispatch :editor.core.state.focus/set-dom-focus editor-id false)
+          (flow/dispatch :editor.selection.dom/sync-selection! editor-id)
+          (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false))
+      (flow/dispatch :editor.core.state.focus/clear-focus)))
   nil)

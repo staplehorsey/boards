@@ -6,7 +6,10 @@
   output for paragraphs and lists of marked and linked text.
   The wireframe components, annotation and table render in
   board.wireframe.element.* and board.table.render.
-  TODO(port): mentions and the divider shape, and every other object type."
+  A mention ([:ref {:user-id|:team-id|:item-id id} \"@Name\"]) is drawn as its
+  text in the link color on a chip.
+  The other object types render where their objects are ported (render-object
+  has a method in each)."
   (:require ["/geom/unipath.js" :as unipath]
             [board.frame.model :as frame]
             [board.text.layout :as layout]
@@ -96,7 +99,13 @@
     [:g [:g nil [:path {:d (rounded-rect-d x (- y (js/Math.round (* 0.8148 font-size))) (+ x width)
                                            (+ y (js/Math.round (* 0.1852 font-size))) 0)
                         :hover-props nil
-                        :data-fill (str "highlight-bg/" (color-name data-fill)) :fill "oklch(84% 0.141306 89 / 35%)"}]]]))
+                        :data-fill (str "highlight-bg/" (color-name data-fill)) :fill "oklch(84% 0.141306 89 / 35%)"}]]]
+    ;; A mention: a chip behind the name.
+    (contains? ms :ref)
+    [:g [:g nil [:path {:d (rounded-rect-d x (- y (js/Math.round (* 0.8148 font-size))) (+ x width)
+                                           (+ y (js/Math.round (* 0.1852 font-size))) 3)
+                        :hover-props nil
+                        :data-fill (str "mention-bg/" (color-name data-fill)) :fill "oklch(72% 0.154803 301 / 15%)"}]]]))
 
 (defn text-colors
   "A text color [token css] with the colors that go with it: links (their
@@ -132,8 +141,10 @@
   [{:keys [text marks ids width] :as run} block-key x y line-top lh font-size [data-fill fill links :as col] done?]
   (let [ms (set (map nodes/mark-key marks))
         link? (and (contains? ms :a) links)
+        ref? (and (contains? ms :ref) links)
         [data-fill fill] (cond done? (:done-text links)
                                link? (:link links)
+                               ref? (:link links)
                                (:syntax run) (get-in links [:syntax (:syntax run)] [data-fill fill])
                                :else [data-fill fill])
         decorations (remove nil? [(when (contains? ms :s) (strike-through x width line-top lh font-size [data-fill fill]))
@@ -1112,8 +1123,8 @@
 
 (defmethod render-object :w-divider [object {:keys [theme]}]
   ;; A 2px line between two corners of the rect. Original: the :w-divider
-  ;; renderer of the wireframe components.
-  ;; TODO(port): its selection (endpoint handles, divider-endpoint-handle).
+  ;; renderer of the wireframe components. Its ends are dragged by the handles of
+  ;; board.wireframe.divider.state.
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         {frx :rx fry :ry} (get-in object [:data :from-rel] {:rx 0 :ry 0})
         {trx :rx tRy :ry} (get-in object [:data :to-rel] {:rx 1 :ry 1})

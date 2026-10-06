@@ -25,6 +25,7 @@
             [editor.emoji.model :as emoji-plugin]
             [editor.keyboard.plugin :as keyboard-plugin]
             [editor.plugin.hooks :as hooks]
+            [editor.ref.plugins.search-menu.model :as search-menu]
             [editor.slash.state :as slash]
             [editor.selection.plugin.contextbar.formatting.model :as formatting]
             [editor.spelling.hover-menu.state :as hover-menu]
@@ -148,6 +149,7 @@
   [object-type]
   (filterv some?
            [slash/plugin
+            (when (full-plugins? object-type) search-menu/plugin)
             (plugins-ns/make-object-type-plugin object-type)
             board-plugin/plugin
             spelling-model/plugin
