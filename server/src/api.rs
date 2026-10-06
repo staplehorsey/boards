@@ -341,6 +341,16 @@ pub async fn call(
             let (changed, stag) = items::since(db, w, since).await?;
             json!({ "stag": stag, "items": changed })
         }
+        "items.list-log" => {
+            // The changes to a board's items, newest first, a page at a time:
+            // [{ktag, time (ms), user-id, item}], `item` as it was saved.
+            let id: Uuid = param(&p, "item-id")?;
+            let before: Option<i64> = opt_param(&p, "before-ktag")?;
+            let limit: i64 = opt_param::<i64>(&p, "limit")?.unwrap_or(500).clamp(1, 500);
+            let item = items::get(db, id).await?;
+            sharing::require_item(&st, &item, &user, Role::Viewer).await?;
+            json!(items::list_log(db, id, before, limit).await?)
+        }
         "items.get" => {
             let id: Uuid = param(&p, "item-id")?;
             let item = items::get(db, id).await?;

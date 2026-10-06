@@ -8,13 +8,17 @@
   The log of changes lives on the server. The original fetches it a page at
   a time (items.list-log, 500 changes a page, from the newest backwards in
   .rev) and builds each snapshot from the changed items it holds.
-  TODO(server): our server has no items.list-log (lane G). It should answer
-  {:item-id :before-ktag? :limit} with the board's changes, newest first:
-  [{:ktag n :time ms :user-id uuid :item <the changed item as saved>}]. Until
-  then fetching rejects, the session is :unavailable? and the panel says so.
+  Our server keeps the log in its item_log table, written with every items
+  write (docs/SERVER.md), and answers items.list-log {:item-id :before-ktag?
+  :limit} with the board's changes, newest first: [{:ktag n :time ms :user-id
+  uuid :item <the changed item as saved>}] (the ktag is the change's stag).
+  The item arrives in the wire form and is read as a client item here.
+  Without a server (the local app) fetching rejects, the session is
+  :unavailable? and the panel says so.
   The forward mode (.fwd: enter-fwd-history-mode, replay from the first
   change) and restoring or forking a snapshot are not ported."
   (:require [app.api :as api]
+            [items.sync.wire :as wire]
             [app.pane.state]
             [items.state]
             [uni.flow :as flow]))
@@ -182,11 +186,21 @@
 
 (flow/reg-event ::log-unavailable log-unavailable)
 
+(defn- log-entry
+  "A change as the server answers it, with its item read as a client item."
+  [{:keys [item user-id] :as entry}]
+  (assoc entry
+         :user-id (some-> user-id str uuid)
+         ;; The call answers ids already read as uuids; the wire form has strings.
+         :item (let [item (-> item (update :item-id str) (update :workspace-id str)
+                              (update :parent-id #(some-> % str)))]
+                 (wire/wire->item (clj->js item) (uuid (:workspace-id item)) :read))))
+
 (defn- fetch-log-page!
   "Asks the server for the page of changes before `before-ktag`. Original: items.list-log."
   [file-id before-ktag pane-id]
   (-> (api/call! "items.list-log" (cond-> {:item-id file-id :limit page-size} before-ktag (assoc :before-ktag before-ktag)))
-      (.then (fn [page] (flow/dispatch ::log-page-loaded pane-id (vec page))))
+      (.then (fn [page] (flow/dispatch ::log-page-loaded pane-id (mapv log-entry page))))
       (.catch (fn [_] (flow/dispatch ::log-unavailable pane-id)))))
 
 (defn load-older-page

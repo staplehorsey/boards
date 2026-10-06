@@ -107,6 +107,32 @@ pub async fn write(
         .bind(it.deleted)
         .fetch_one(&mut *tx)
         .await?;
+        // The board's log (history mode): objects and boards.
+        let board = match row.item_type.as_str() {
+            "object" => row.parent_id,
+            "file" => Some(row.item_id),
+            _ => None,
+        };
+        if let Some(board) = board {
+            sqlx::query(
+                "INSERT INTO item_log (workspace_id, ktag, board_id, item_id, parent_id, item_type, data, title, created, updated, deleted, user_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+            )
+            .bind(workspace)
+            .bind(row.stag)
+            .bind(board)
+            .bind(row.item_id)
+            .bind(row.parent_id)
+            .bind(&row.item_type)
+            .bind(&row.data)
+            .bind(&row.title)
+            .bind(row.created)
+            .bind(row.updated)
+            .bind(row.deleted)
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
+        }
         out.push(row);
     }
     tx.commit().await?;
@@ -152,4 +178,32 @@ pub async fn children(db: &PgPool, parent: Uuid) -> ApiResult<Vec<Item>> {
     .bind(parent)
     .fetch_all(db)
     .await?)
+}
+
+/// A page of the changes to board `board` before `before` (newest first):
+/// `{ktag, time, user-id, item}` with `time` in milliseconds and `item` the
+/// item as it was saved (its `stag` is the change's `ktag`).
+pub async fn list_log(db: &PgPool, board: Uuid, before: Option<i64>, limit: i64) -> ApiResult<Vec<serde_json::Value>> {
+    let rows: Vec<(i64, Option<Uuid>, Uuid, Option<Uuid>, String, String, String, DateTime<Utc>, DateTime<Utc>, Option<DateTime<Utc>>, Uuid)> =
+        sqlx::query_as(
+            "SELECT ktag, user_id, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id
+             FROM item_log WHERE board_id = $1 AND ($2::bigint IS NULL OR ktag < $2)
+             ORDER BY ktag DESC LIMIT $3",
+        )
+        .bind(board)
+        .bind(before)
+        .bind(limit)
+        .fetch_all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(ktag, user_id, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id)| {
+            serde_json::json!({
+                "ktag": ktag,
+                "time": updated.timestamp_millis(),
+                "user-id": user_id,
+                "item": Item { item_id, workspace_id, parent_id, item_type, data, title, stag: ktag, created, updated, deleted },
+            })
+        })
+        .collect())
 }
