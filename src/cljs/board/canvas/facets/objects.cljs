@@ -8,6 +8,7 @@
             [board.canvas.facet :as facet]
             [board.canvas.facets.present]
             [board.frame.state]
+            [board.object.state.moving]
             [board.history.state :as history]
             [board.present.api]
             [board.present.primary.state]
@@ -211,8 +212,9 @@
                             (remove-object-sprite! sprite-layer object)
                             ;; The object being edited draws without its text.
                             ;; Objects a presentation leaves out are hidden.
-                            ;; TODO(port): hidden objects of filters (yEc), movement
-                            ;; deltas (fast moves), the focused render while editing.
+                            ;; Objects whose group's children are hidden elsewhere are hidden
+                            ;; (yEc); a fast move moves the sprites by a delta.
+                            ;; TODO(port): the focused render while editing.
                             (draw-object-sprite! sprite-layer object
                                                  {:deps (assoc deps
                                                                :input? (<sub :board.input.state/is-input-object-id? id vk)
@@ -220,7 +222,9 @@
                                                                (<sub :board.input.state/draw-editor-canvas-content? id vk))
                                                   :dirty-tracker dirty
                                                   :render-flags {}
-                                                  :hidden (<sub :board.canvas.facets.present/hide-object-id? vk id)}))))
+                                                  :movement-delta (<sub :board.object.state.moving/movement-delta id)
+                                                  :hidden (or (<sub :board.canvas.facets.present/hide-object-id? vk id)
+                                                              (<sub :board.group.state/hidden-object? object))}))))
                       (when (and first-run? on-first-render) (on-first-render)))))))
 
 (defn- render-all!
