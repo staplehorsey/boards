@@ -6,6 +6,7 @@
   504600-505000), the display mode switch Nbi/Jbi/Mbi, and the card zHh
   (items.views.card, 333560-333660)."
   (:require [account.avatar.state]
+            [common.avatar :as avatar]
             [app.context-menu.views :as context-menu]
             [app.pane.views :as pane-views]
             [app.views.snacks :as snacks]
@@ -183,9 +184,8 @@
   (when-let [avatar (<sub :account.avatar.state/user-avatar user-id)]
     [tooltip {:tooltip (:name avatar) :distance 8 :delay :long :alignment :top}
      [:div {:class (css :align-items :center :display :flex :max-width "100%" :width :max-content :user-select :text)}
-      ;; TODO(port): the avatar ($W.KT: a circle with the user's color and initials); local items carry no
-      ;; creator, so it never shows and its DOM can't be checked against the reference.
-      [:span {:class (when-not selected? (css :opacity ".5"))}]
+      ;; Local items carry no creator, so this only shows with a server.
+      [avatar/avatar {:avatar avatar :size 20 :class (when-not selected? "us-1a5bc3b9")}]
       (when-not (<sub :red.content-size/mini?)
         [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 400 :line-height 1.4
                                "us-70ae1703")

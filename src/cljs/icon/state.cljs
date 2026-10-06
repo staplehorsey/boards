@@ -82,10 +82,10 @@
 ;; ---------------------------------------------------------------------------
 ;; Icon pickers. Each picker instance (:icon-picker/board-toolbar, …) keeps
 ;; its search and icon decoration under its id in the root.
-;; TODO(port): the icon index (:icon.state/init, load-index-res: sets, tags,
-;; recent icons) and with it the filtering, focusing and grouping of icons
-;; and sets. The original loads it only when signed in, so locally pickers
-;; stay empty, as here.
+;; The original's icon index (:icon.state/init, load-index-res: sets, tags, recent icons) filters,
+;; focuses and groups the icons and sets; it loads only when signed in. Its icons live in the
+;; partitions the app doesn't ship (see above), so even with it a picker would list names
+;; that can't draw: pickers stay empty, as here and in the local reference.
 
 (defn- update-instance
   "Original: SUd."
@@ -136,9 +136,8 @@
 (flow/reg-event ::set-icon-deco set-icon-deco)
 
 (defn update-filters
-  "Original: HVd.
-  TODO(port): filtering the index's icons and sets by the search, the
-  selected set and the decoration."
+  "Original: HVd. It filters the index's icons and sets by the search, the selected set and the
+  decoration; with no index (see above) there is nothing to filter."
   [db _id & _]
   db)
 
