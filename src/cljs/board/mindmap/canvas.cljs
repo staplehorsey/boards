@@ -22,12 +22,24 @@
        (let [r (gfx/collapsed-badge-rect object false)]
          (and (<= (:x r) x (+ (:x r) (:width r))) (<= (:y r) y (+ (:y r) (:height r)))))))
 
+(defn link-button-circle
+  "The node's link button, 20 wide and centered that far in from the right
+  edge (px 20 at the root, 9 below), when it has a link. Original: Zmf."
+  [object]
+  (let [u (get-in object [:data :url])]
+    (when (and (string? u) (seq u))
+      (when-let [{:keys [x y width height]} (get-in object [:data :rect])]
+        {:cx (- (+ x width) (if (zero? (get-in object [:data :level] 0)) 20 9) 10) :cy (+ y (/ height 2)) :r 10}))))
+
+(defn on-link-button?
+  "Whether `pos` is on the node's link button. Original: J_g."
+  [object pos]
+  (some-> (link-button-circle object) (gfx/in-circle? pos)))
+
 (defn on-button?
-  "Whether `pos` is on one of the node's buttons. Original: K_g (without
-  the link button, J_g).
-  TODO(port): the link button (J_g, Zmf)."
+  "Whether `pos` is on one of the node's buttons. Original: K_g."
   [db object pos]
-  (or (on-collapse-button? db object pos) (on-collapsed-badge? object pos)))
+  (or (on-collapse-button? db object pos) (on-collapsed-badge? object pos) (boolean (on-link-button? object pos))))
 
 (flow/reg-sub ::show-collapse-button?
               ;; A node with children shows its collapse button while it is the

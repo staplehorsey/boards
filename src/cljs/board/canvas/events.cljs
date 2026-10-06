@@ -5,7 +5,8 @@
   editing its text. Original: board.canvas.events on-mouse-down/on-mouse-up
   (eeh/neh, main.js:459168-459200) and their defaults $Of/aPf
   (main.js:238690-238716)."
-  (:require [board.canvas.draw :as draw]
+  (:require [board.link.object]
+            [board.canvas.draw :as draw]
             [board.canvas.pointer.touch :as touch]
             [board.hover.state]
             [board.connector.state.navigate :as navigate]
@@ -297,6 +298,9 @@
       (do (.stopPropagation e) (flow/dispatch ::collapse/collapse-children vk (:item-id object)))
       (mindmap-canvas/on-collapsed-badge? object pos)
       (do (.stopPropagation e) (flow/dispatch ::collapse/expand-children (:item-id object)))
+      (mindmap-canvas/on-link-button? object pos)
+      (do (.stopPropagation e) (.preventDefault e)
+          (js/window.open (board.link.object/normalize-url (get-in object [:data :url])) "_blank" "noopener,noreferrer"))
       (some-> (get-in object [:data :rect]) (rect/contains-point? pos))
       (rtf-mouse-down vk object e pos))))
 
