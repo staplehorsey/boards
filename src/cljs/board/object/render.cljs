@@ -393,7 +393,7 @@
                  [[x (+ y r)] [0 0] [0 (- h)]]]
                 true)))
 
-(defn- ellipse-path
+(defn ellipse-path
   "An ellipse filling `rect`, from its right point clockwise (paper.js
   Path.Ellipse)."
   [{:keys [x y width height]}]
