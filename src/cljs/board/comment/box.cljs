@@ -40,16 +40,21 @@
     (:pos data)))
 
 (defn- badge-at
-  "A badge centered at `at` showing `initial`, with a status mark."
-  [{:keys [x y]} zoom initial status {:keys [on-click key active?]}]
-  (let [cx* x
-        cy* y
-        k #(/ % zoom)
-        opacity (if active? 1 0.5)]
-    [:g (cond-> {:class (cx (css :cursor :pointer) "us-9174a1b2") :style {:filter "url(\"#badge-shadow-resting\")"}
-                 :on-mouse-down #(.stopPropagation %)}
-          on-click (assoc :on-click on-click)
-          key (assoc :key key))
+  "A badge centered at `at` showing `initial`, with a status mark. It lights up
+  while the pointer is on it."
+  [_at _zoom _initial _status _opts]
+  (r/with-let [hover? (r/atom false)]
+    (fn [{:keys [x y]} zoom initial status {:keys [on-click key active?]}]
+      (let [cx* x
+            cy* y
+            k #(/ % zoom)
+            opacity (if (or active? @hover?) 1 0.5)]
+        [:g (cond-> {:class (cx (css :cursor :pointer) "us-9174a1b2")
+                     :style {:filter (str "url(\"#badge-shadow-" (if @hover? "hover" "resting") "\")")}
+                     :on-mouse-enter #(reset! hover? true) :on-mouse-leave #(reset! hover? false)
+                     :on-mouse-down #(.stopPropagation %)}
+              on-click (assoc :on-click on-click)
+              key (assoc :key key))
      [:g
       [:g
        [:circle {:cx cx* :cy cy* :r (k 19) :style {:fill "var(--us-bg-panel-de7da6f4)"}}]
@@ -62,7 +67,7 @@
          [:circle {:cx (+ cx* (k 14.25)) :cy (+ cy* (k 14.25)) :r (k 10.45) :style {:fill "var(--us-bg-actionbar-92bb404d)"}}]
          [:circle {:cx (+ cx* (k 14.25)) :cy (+ cy* (k 14.25)) :r (k 8.45) :opacity 1 :fill "oklch(51% 0.255129 301)"}]
          [:svg {:x (+ cx* (k 10.25)) :y (+ cy* (k 10.25)) :width (k 9) :height (k 9) :overflow "visible"}
-          [icon/icon {:icon (if (= status :pen) :pen-outline-12 :check-12) :width (k 9) :height (k 9) :color "#FFFFFF"}]]])]]))
+          [icon/icon {:icon (if (= status :pen) :pen-outline-12 :check-12) :width (k 9) :height (k 9) :color "#FFFFFF"}]]])]]))))
 
 (defn badge
   "A thread's badge at its anchor. Original: H_h."
