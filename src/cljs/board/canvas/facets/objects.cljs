@@ -20,6 +20,7 @@
             [theme.model.token :as token]
             [theme.state]
             [reagent.core :as r]
+            [reagent.ratom :as ratom]
             [red.color]
             [board.viewport.state]
             [board.hover.state :as hover]
@@ -29,6 +30,14 @@
             [uni.flow :refer [<sub]]))
 
 (defn- translate [rect {:keys [x y]}] (assoc rect :x (+ (:x rect) x) :y (+ (:y rect) y)))
+
+(defn- painting*
+  "Runs `f` outside any reactive context. The canvas may paint a sprite
+  right when it is added, inside the tracker that adds it; whatever the paint
+  reads (an avatar from the app db, say) must not become a dependency of
+  that tracker, or every change of the db redraws every object."
+  [f]
+  (binding [ratom/*ratom-context* nil] (f)))
 
 (defn remove-object-sprite! [^js sprite-layer object]
   (let [id (str (:item-id object))]
@@ -70,7 +79,7 @@
                                 :parentId parent
                                 :hidden (boolean hidden)
                                 :animate (clj->js animate)
-                                :draw (fn [ctx] (draw/draw-object ctx object rect deps flags 1 redraw!))})
+                                :draw (fn [ctx] (painting* #(draw/draw-object ctx object rect deps flags 1 redraw!)))})
       ;; The overlay sprite: above the object, below its children.
       (if overlay?
         (.addOrReplaceSprite sprite-layer
@@ -81,7 +90,7 @@
                                   :ignoreParentClip (group/exempt-from-parent-clip? object)
                                   :hidden (boolean hidden)
                                   :animate (clj->js animate)
-                                  :draw (fn [ctx] (draw/draw-object-overlay ctx object rect deps flags 1 redraw!))})
+                                  :draw (fn [ctx] (painting* #(draw/draw-object-overlay ctx object rect deps flags 1 redraw!)))})
         (.removeSprite sprite-layer (str id "-o"))))
     (remove-object-sprite! sprite-layer object)))
 
