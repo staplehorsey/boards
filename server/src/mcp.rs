@@ -65,7 +65,7 @@ pub async fn handle(State(st): State<AppState>, user: CurrentUser, Json(req): Js
             "protocolVersion": PROTOCOL,
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "boards", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Boards: whiteboards in workspaces. Use list_workspaces, then list_items/get_board to find things; add_objects/update_objects/delete_objects edit boards (stickies, shapes, text, sections, frames, mind maps, connectors, links, stacks, cards, images), create_doc/update_doc edit docs, add_comment/list_comments handle comments, voting_* run voting, share_item shares, save_as_template/create_from_template use templates. Coordinates are board pixels; y grows down. Give objects a `ref` to refer to them (connectors, parents) later in the same call."
+            "instructions": "Boards: whiteboards in workspaces. Use list_workspaces, then list_items/get_board to find things; add_objects/update_objects/delete_objects edit boards (stickies, shapes, text, sections, frames, mind maps, connectors, links, stacks, cards, images, freehand strokes, wireframe components), create_doc/update_doc edit docs, add_comment/list_comments handle comments, voting_* run voting, share_item shares, save_as_template/create_from_template use templates. Coordinates are board pixels; y grows down. Give objects a `ref` to refer to them (connectors, parents) later in the same call."
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
@@ -184,6 +184,13 @@ async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> 
                     data: transit::encode(&json!({ ":from-snapshot": { ":item-id": id, ":stag": 0 } })), title: String::new(), deleted: false });
                 ("file", json!({ ":file-type": ":board", ":title": title, ":font-family": "Dinsical", ":task-container-id": container }))
             } else if tabbed {
+                // A tabbed folder starts with its first page, an untitled board (items.new.state.actions/new-tabbed-folder).
+                let (page, container) = (Uuid::new_v4(), Uuid::new_v4());
+                writes.push(ItemWrite { item_id: container, parent_id: Some(page), item_type: "task-container".into(),
+                    data: transit::encode(&json!({ ":from-snapshot": { ":item-id": page, ":stag": 0 } })), title: String::new(), deleted: false });
+                writes.push(ItemWrite { item_id: page, parent_id: Some(id), item_type: "file".into(),
+                    data: transit::encode(&json!({ ":title": "", ":file-type": ":board", ":font-family": "Dinsical", ":task-container-id": container, ":order": [1] })),
+                    title: String::new(), deleted: false });
                 crate::agent_more::tabbed_folder(&title)
             } else {
                 ("folder", json!({ ":name": title }))

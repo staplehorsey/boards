@@ -77,6 +77,8 @@ await run('mcp', async browser => {
       {type: 'card', x: 1500, y: 700, title: 'A loose card', color: 'purple'},
       {type: 'card', stack: 'todo', title: 'A late card'},
       {type: 'image', x: 1100, y: 1000, data_base64: png, file_name: 'mountains.png', width: 240},
+      {type: 'freehand', x: 0, y: 0, points: [[1300, 1300], [1400, 1380], [1500, 1300]], stroke: 'marker', color: 'yellow'},
+      {type: 'wireframe', element: 'button', x: 1300, y: 1500, text: 'Press'},
     ]});
     ids = made.refs;
     assert.ok(ids.idea && ids.decision && ids.sec && ids.todo, JSON.stringify(made.refs));
@@ -91,7 +93,11 @@ await run('mcp', async browser => {
     assert.equal(by('sticky').find(o => o.id === ids.idea).color, 'blue');
     assert.equal(by('text')[0].text, 'plain bold and code\ndone\na link');
     assert.equal(by('section').length, 1);
+    assert.equal(by('section')[0].text, 'A section', 'a section is named by its :text, as the app does');
     assert.equal(by('frame')[0].frame_type, 'iphone-14');
+    assert.equal(by('frame')[0].text, 'A phone');
+    assert.equal(by('freehand').length, 1);
+    assert.equal(by('w-button')[0].text, 'Press');
     assert.equal(by('mindmap').length, 1);
     assert.equal(by('mindmap_node').length, 5);
     assert.equal(by('mindmap_node').find(o => o.text === 'Users').level, 2);
@@ -126,11 +132,13 @@ await run('mcp', async browser => {
       {id: connector.id, to: shape.id, to_side: 'top', text: 'now to the star'},
       {id: image.id, crop: {x: 0, y: 0, width: 0.5, height: 0.25}},
       {id: board.objects.find(o => o.title === 'A loose card').id, text: 'Renamed card'},
+      {id: ids.sec, text: 'Renamed section'},
     ]});
     const after = await tool('get_board', {board_id: boardId});
     const get = id => after.objects.find(o => o.id === id);
     assert.equal(get(ids.idea).x, 160);
     assert.equal(get(ids.idea).text, 'Changed idea');
+    assert.equal(get(ids.sec).text, 'Renamed section');
     assert.equal(get(shape.id).shape, 'star');
     assert.equal(get(connector.id).to, shape.id);
     assert.deepEqual(get(image.id).crop, {x: 0, y: 0, width: 0.5, height: 0.25});
@@ -240,11 +248,18 @@ await run('mcp', async browser => {
       {type: 'stack', x: 1400, y: 100, title: 'Stack', cards: ['One', 'Two']},
       {type: 'image', x: 800, y: 700, data_base64: png, width: 240, crop: {x: 0, y: 0, width: 0.6, height: 0.6}},
       {type: 'frame', frame_type: 'desktop', x: 1400, y: 700, text: 'Window'},
+      {type: 'freehand', points: [[100, 1100], [180, 1160], [260, 1100], [340, 1160]], color: 'red'},
+      {type: 'wireframe', element: 'button', x: 400, y: 1000, text: 'Press'},
+      {type: 'wireframe', element: 'h-tabs', x: 600, y: 1000},
+      {type: 'wireframe', element: 'input', x: 800, y: 1000, text: 'Name'},
+      {type: 'wireframe', element: 'checkbox', x: 1100, y: 1000},
+      {type: 'wireframe', element: 'slider', x: 400, y: 1100},
+      {type: 'wireframe', element: 'rect', x: 700, y: 1100, text: 'Box'},
     ]});
-    assert.ok(made.ids.length === 10);
+    assert.equal(made.ids.length, 17);
     await page.goto(`${BASE}/?item=${fresh}`);
     await waitFor(() => page.evaluate(() => window.__boards?.connected()), {message: 'the app'});
-    await waitFor(async () => (await objects(page)).filter(o => !o.deleted).length >= 15, {message: 'the objects'});
+    await waitFor(async () => (await objects(page)).filter(o => !o.deleted).length >= 22, {message: 'the objects'});
     await page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
     await page.keyboard.press('1');
     await page.waitForTimeout(1500);
@@ -258,9 +273,9 @@ await run('mcp', async browser => {
     assert.ok(new Set(ys).size >= 3, 'its nodes are apart: ' + ys);
     await page.screenshot({path: 'target/server-tests/mcp-board.png'});
     // A reload keeps the cards (their task items sync) and the layout.
-    await page.reload();
+    await page.goto(`${BASE}/?item=${fresh}`);
     await waitFor(() => page.evaluate(() => window.__boards?.connected()), {message: 'reloaded'});
-    await waitFor(async () => (await objects(page)).filter(o => !o.deleted).length >= 15, {message: 'the objects again'});
+    await waitFor(async () => (await objects(page)).filter(o => !o.deleted).length >= 22, {message: 'the objects again'});
     const tree = await page.evaluate(() => window.__boards.tree());
     assert.ok(tree.some(i => i.id === fresh));
     assert.deepEqual(errors, [], 'no page errors');

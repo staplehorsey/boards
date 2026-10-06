@@ -144,17 +144,6 @@
     (grip-rounded-rect! ctx (* b 5) (+ (* c 5) 4) 3 3 0.75))
   (.fill ctx))
 
-(defn- run-text [run]
-  (cond (string? run) run
-        (sequential? run) (apply str (map run-text (rest run)))))
-
-(defn- content-text
-  "The plain text of block content ({block-id {:idx :content [runs]}}), a line per block in
-  document order."
-  [content]
-  (str/join "\n" (map (fn [[_ block]] (apply str (map run-text (:content block))))
-                      (sort-by (comp str :idx val) content))))
-
 (defn- sync-frame-label!
   "A frame's name drawn above it, at a fixed size whatever the zoom; not
   while it is being edited. A frame outlined (hovered, or from the present
@@ -166,8 +155,7 @@
   (let [id (str (:item-id object))
         {:keys [x y width]} (get-in object [:data :rect])
         alpha (label-alpha (or zoom 1))
-        ;; A frame made by the server (the agent API) has its :content but not the editor's :text.
-        text (or (get-in object [:data :text]) (some-> (get-in object [:data :content]) content-text) "")
+        text (or (get-in object [:data :text]) "")
         grip? (and grip? (not current-slide?) (not= alpha 0) (str/blank? text))
         color (cond current-slide? "transparent"
                     highlight? "oklch(67% 0.184343 301)"

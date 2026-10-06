@@ -12,12 +12,12 @@ Parity scenarios that would cover an item belong in `parity/scenarios/` (see doc
 | [Connectors](#connectors) | P1 | 7 |
 | [Mind maps](#mindmap) | P1 | 1 |
 | [Sections and frames](#frames) | P1 | 1 |
-| [Groups and indirect selection](#groups) | P1 | 1 |
+| [Groups and indirect selection](#groups) | P1 | 2 |
 | [Copy, paste and duplicate](#clipboard) | P1 | 2 |
 | [Resizing and rotation](#resize-rotate) | P1 | 2 |
 | [Moving objects](#move) | P1 | 4 |
 | [Canvas rendering details](#canvas) | P2 | 5 |
-| [Hit testing and hover](#hit-testing) | P2 | 3 |
+| [Hit testing and hover](#hit-testing) | P2 | 2 |
 | [Selection details](#selection) | P2 | 4 |
 | [Placement and tools](#placement) | P2 | 3 |
 | [Toolbars and modes](#toolbars) | P2 | 11 |
@@ -84,11 +84,12 @@ Frame labels, frame types (kanban, grid), growing a section on quick-add, adding
 - [ ] `board/state/sync.cljs:25` the original also keeps the children index (aEc, a cache; children are found by scanning here) and handles local changes and rollbacks, upgrades, and remote-change hooks.
 
 <a id="groups"></a>
-## Groups and indirect selection (P1, 1)
+## Groups and indirect selection (P1, 2)
 
 Grouping, ungrouping, entering groups, active groups, clipping children.
 
 - [ ] `board/contextbar/views/palette.cljs:1483` the code block language/line numbers (cOg; the editor has no code blocks) and kdn for wireframe groups and tabs (lane F).
+- [ ] `board/object/state/upd.cljs:32` the spatial index BK (queries scan the board; the hover and parent lookups use their own grid, board.group.state/candidate-index, and hover's near-enough? prefilter), broadcasting, skip-render and ignore-dep options.
 
 <a id="clipboard"></a>
 ## Copy, paste and duplicate (P1, 2)
@@ -122,18 +123,17 @@ Connectors and children following moves, fast-move sprites, no-snap, guides and 
 Theme binding while drawing, overlay sprites, shadows, vote bubbles, avatars, icons and emoji on objects, image/stats/debug/history facets, tiles.
 
 - [ ] `board/canvas/draw.cljs:267` blocked: :ref-icon (RPf) belongs to references, which the text renderer does not make yet.
-- [ ] `board/canvas/draw.cljs:498` blocked: vote bubbles (l1g) need voting, which is not ported.
-- [ ] `board/canvas/facets/objects.cljs:258` the focused render while editing.
+- [ ] `board/canvas/draw.cljs:498` vote bubbles (l1g) are drawn on the sprite in the original; here board.voting.session draws them as an overlay over the canvas (server mode).
+- [ ] `board/canvas/facets/objects.cljs:273` the focused render while editing.
 - [ ] `board/canvas/views.cljs:46` blocked: the tip facet (UYh) highlights the ids a tip points at (y5d), and there is no tip state to read them from.
 - [ ] `board/canvas/views.cljs:58` its separate layers and the ghost of the current state (the original draws that over it).
 
 <a id="hit-testing"></a>
-## Hit testing and hover (P2, 3)
+## Hit testing and hover (P2, 2)
 
 Sprite hit-testing, hitboxes, the spatial index, hover cursors and highlights for attach/parent targets.
 
 - [ ] `board/canvas/events.cljs:192` blocked: references (:ref), which the text renderer does not make hitboxes for yet.
-- [ ] `board/object/state/upd.cljs:32` the spatial index (queries scan the board), broadcasting, skip-render and ignore-dep options.
 - [ ] `board/plan/stack/canvas.cljs:5` the plus button's hover look (jAi) and the \"N more\" button.
 
 <a id="selection"></a>
@@ -278,7 +278,7 @@ Unsorted.
 - [ ] `board/canvas/views/contextmenu.cljs:5` the read-only menus (LIg, NIg), the sequence diagram menu
 - [ ] `board/canvas/views/contextmenu.cljs:301` combining as a sequence diagram (JHg).
 - [ ] `board/canvas/views/overlay.cljs:118` the notes mode's canvas double click (adding a note).
-- [ ] `board/group/state.cljs:249` the original's update-object (TJ) parent syncing, which :adopt-only? stands in for.
+- [ ] `board/group/state.cljs:255` the original's update-object (TJ) parent syncing, which :adopt-only? stands in for.
 - [ ] `board/hover/state.cljs:94` sequence diagram actors ($7e) and crosses (w-cross).
 - [ ] `board/hover/views.cljs:100` the block of an object with blocks (fEd).
 - [ ] `board/keyboard.cljs:288` other apps' content.

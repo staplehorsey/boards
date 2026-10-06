@@ -109,7 +109,16 @@
   (let [style (get-in object [:data :style])
         color (:color style)
         w (stroke-width style)
-        segs (some-> (get-in object [:data :path]) paper/segments-of)]
+        segs (some-> (get-in object [:data :path]) paper/segments-of)
+        ;; A stroke written without its drawing (by an agent, through MCP) is
+        ;; drawn from its path, as the pen makes it.
+        object (if (and (nil? (get-in object [:data :gfx])) color theme (seq segs) (vector? (ffirst segs)))
+                 (let [token (stroke-token (:type style))]
+                   (assoc-in object [:data :gfx]
+                             [:path {:d (path-data segs) :fill :none :stroke-linecap :round :stroke-linejoin :round
+                                     :stroke-width w :data-stroke (token/token-str token color)
+                                     :stroke (token/token->csscol token color theme :light)}]))
+                 object)]
     (if (and color theme (= :path (get-in object [:data :gfx 0])))
       (cond-> (-> object
                   (assoc-in [:data :gfx 1 :data-stroke] (token/token-str (stroke-token (:type style)) color))

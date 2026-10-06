@@ -478,6 +478,224 @@ fn make_mind_nodes(
     Ok(y)
 }
 
+// ---------------------------------------------------------------------------
+// Freehand and wireframe components
+
+/// A stroke through `points` as the pen makes one (`board.freehand.model`
+/// stroke-object-data): its style, its rect (the points' bounds and the
+/// stroke's width) and its path as paper.js exports it. The client draws it
+/// (its :gfx) when it loads.
+fn make_freehand(o: &Value, ctx: &mut Ctx) -> ApiResult<Made> {
+    let pts: Vec<(f64, f64)> = o["points"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| match (p.get(0).and_then(Value::as_f64).or_else(|| p["x"].as_f64()), p.get(1).and_then(Value::as_f64).or_else(|| p["y"].as_f64())) {
+                    (Some(x), Some(y)) => Some((x, y)),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if pts.len() < 2 {
+        return Err(ApiError::BadRequest("a freehand stroke needs points: at least two [x, y]".into()));
+    }
+    let marker = str_of(o, "stroke") == Some("marker");
+    let deco = str_of(o, "deco").unwrap_or("outline");
+    let w = if marker { 24.0 } else if deco == "fill" { 8.0 } else { 4.0 };
+    let (minx, maxx) = pts.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+    let (miny, maxy) = pts.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    let segments: Vec<Value> = pts.iter().map(|p| json!([[p.0, p.1], [0, 0], [0, 0]])).collect();
+    let path = json!(["Path", { "applyMatrix": true, "segments": segments }]).to_string();
+    let order = ctx.next_order();
+    let d = json!({
+        ":object-type": ":freehand",
+        ":style": { ":type": if marker { ":marker" } else { ":pen" }, ":color": color_of(o, if marker { "yellow" } else { "blue" }), ":deco": kw(deco) },
+        ":rect": rect_json(minx - w / 2.0, miny - w / 2.0, maxx - minx + w, maxy - miny + w),
+        ":path": { "#paper": path },
+        ":v": 91, ":order": [order],
+    });
+    Ok(Made { id: Uuid::new_v4(), data: d })
+}
+
+/// A block of a wireframe component's text, as `text-block` makes it
+/// (`board.wireframe.element.objects`): the plain "12" sort key.
+fn wf_block(text: Option<&str>) -> Value {
+    let content: Vec<Value> = match text {
+        Some(t) if !t.is_empty() => vec![text_value(t)],
+        _ => vec![],
+    };
+    json!({ Uuid::new_v4().to_string(): { ":tag": ":p", ":idx": "12", ":content": content } })
+}
+
+pub const WIREFRAME_ELEMENTS: &[&str] = &[
+    "rect", "ellipse", "image", "avatar", "video", "button", "link", "tag", "input", "textarea", "dropdown", "checkbox", "radio-button", "h-tabs",
+    "h-mobile-tabs", "v-tabs", "tooltip", "toggle", "slider", "progress-bar", "stars", "divider", "annotation", "lorem-ipsum", "block-font", "overlay",
+    "map",
+];
+
+/// A wireframe component as the Components tool places it: the new object of
+/// each component in `board.wireframe.element.*`, which also marks it
+/// `:visible? false`.
+fn make_wireframe(o: &Value, ctx: &mut Ctx) -> ApiResult<Made> {
+    let el = str_of(o, "element").unwrap_or("").trim_start_matches(':').replace('_', "-");
+    if el == "table" {
+        return Err(ApiError::BadRequest("a wireframe table is made of row items; draw it in the app".into()));
+    }
+    if !WIREFRAME_ELEMENTS.contains(&el.as_str()) {
+        return Err(ApiError::BadRequest(format!("element is one of {}", WIREFRAME_ELEMENTS.join(", "))));
+    }
+    let text = str_of(o, "text");
+    let order = ctx.next_order();
+    let (mut d, (w, h)) = match el.as_str() {
+        "rect" | "ellipse" | "image" | "avatar" | "video" => {
+            let (shape, deco, color, size, icon) = match el.as_str() {
+                "rect" => ("rect", "outline", "white", (240.0, 168.0), None),
+                "ellipse" => ("ellipse", "outline", "white", (120.0, 120.0), None),
+                "image" => ("rect", "fill", "silver", (240.0, 168.0), Some("image-02")),
+                "avatar" => ("ellipse", "fill", "silver", (48.0, 48.0), Some("single-01")),
+                _ => ("rect", "fill", "silver", (552.0, 312.0), Some("circle-right-09")),
+            };
+            let mut d = json!({ ":object-type": ":w-shape", ":shape-type": kw(shape), ":style": { ":deco": kw(deco), ":color": kw(color) }, ":v": 91 });
+            if let Some(i) = icon {
+                d[":icon-name"] = json!(i);
+            }
+            (d, size)
+        }
+        "button" | "link" => {
+            let link = el == "link";
+            let d = json!({
+                ":object-type": ":w-button", ":autosize": true, ":content": wf_block(Some(text.unwrap_or(if link { "Link" } else { "Button" }))),
+                ":icon-placement": ":left", ":state": ":normal", ":size": ":m",
+                ":style": { ":color": ":default", ":deco": if link { ":underline" } else { ":fill" } },
+                ":hitboxes": null, ":ref-item-deps": null, ":v": 91,
+            });
+            (d, if link { (33.0, 24.0) } else { (88.0, 40.0) })
+        }
+        "tag" => (
+            json!({ ":object-type": ":w-tag", ":autosize": true, ":content": wf_block(Some(text.unwrap_or("Tag"))), ":icon-placement": ":left", ":state": ":normal",
+                    ":style": { ":color": ":silver", ":deco": ":fill" }, ":hitboxes": null, ":ref-item-deps": null, ":v": 91 }),
+            (47.0, 30.0),
+        ),
+        "input" | "textarea" => {
+            let area = el == "textarea";
+            let mut d = json!({
+                ":object-type": ":w-input", ":content": wf_block(text), ":icon-placement": ":left", ":state": ":normal", ":size": ":m",
+                ":hitboxes": null, ":ref-item-deps": null,
+                ":ideal-size": if area { json!({ ":width": 192, ":height": 88 }) } else { json!({ ":width": 192 }) }, ":v": 91,
+            });
+            if area {
+                d[":multiline"] = json!(true);
+            }
+            (d, if area { (192.0, 88.0) } else { (192.0, 40.0) })
+        }
+        "dropdown" => (
+            json!({ ":object-type": ":w-dropdown", ":content": wf_block(text), ":filled": true, ":state": ":normal", ":size": ":m",
+                    ":hitboxes": null, ":ref-item-deps": null, ":ideal-size": { ":width": 192 }, ":v": 91 }),
+            (192.0, 40.0),
+        ),
+        "checkbox" | "radio-button" => {
+            let cb = el == "checkbox";
+            let mut d = json!({
+                ":object-type": ":w-group", ":group-type": kw(&el), ":autosize": true,
+                ":content": wf_block(Some(text.unwrap_or(if cb { "Checkbox" } else { "Radio Button" }))),
+                ":size": ":m", ":style": { ":color": ":default" }, ":hitboxes": null, ":ref-item-deps": null, ":v": 91,
+            });
+            if !cb {
+                d[":blocks"] = Value::Null;
+            }
+            (d, if cb { (102.0, 32.0) } else { (127.0, 32.0) })
+        }
+        "h-tabs" | "h-mobile-tabs" | "v-tabs" => {
+            let mobile = el == "h-mobile-tabs";
+            let vertical = el == "v-tabs";
+            let mut content = wf_block(Some(text.unwrap_or("Tab")));
+            if let Some(b) = content.as_object_mut().and_then(|m| m.values_mut().next()) {
+                b[":icon-name"] = if mobile { json!("mug") } else { Value::Null };
+                b[":state"] = json!(":selected");
+            }
+            let mut d = json!({
+                ":object-type": ":w-tabs", ":autosize": true, ":cols": 1, ":rows": 1, ":direction": if vertical { ":vertical" } else { ":horizontal" },
+                ":content": content, ":size": if mobile { ":s" } else { ":m" }, ":style": { ":color": ":default" },
+                ":hitboxes": null, ":ref-item-deps": null, ":v": 91,
+            });
+            if !vertical {
+                d[":icon-placement"] = json!(if mobile { ":top" } else { ":left" });
+            }
+            (d, if vertical { (56.0, 44.0) } else if mobile { (40.0, 58.0) } else { (47.0, 48.0) })
+        }
+        "tooltip" => (
+            json!({ ":object-type": ":w-tooltip", ":autosize": true, ":arrow-dist": 16, ":arrow-placement": ":bottom", ":size": ":s",
+                    ":content": wf_block(Some(text.unwrap_or("Tooltip"))), ":hitboxes": null, ":ref-item-deps": null, ":v": 91 }),
+            (68.0, 38.0),
+        ),
+        "toggle" => (json!({ ":object-type": ":w-toggle", ":size": ":m", ":state": ":selected", ":style": { ":color": ":default" }, ":v": 91 }), (48.0, 28.0)),
+        "slider" | "progress-bar" | "stars" => {
+            let (kind, pos, size, ideal) = match el.as_str() {
+                "progress-bar" => (":progress", 0.5, (192.0, 16.0), Some(192)),
+                "slider" => (":slider", 0.5, (192.0, 18.0), Some(192)),
+                _ => (":stars", 0.8, (96.0, 16.0), None),
+            };
+            let mut d = json!({ ":object-type": ":w-slider", ":slider-type": kind, ":pos": o["pos"].as_f64().unwrap_or(pos), ":size": ":m", ":style": { ":color": ":default" },
+                                ":text-rect": null, ":v": 91 });
+            if let Some(i) = ideal {
+                d[":ideal-size"] = json!({ ":width": i });
+            }
+            (d, size)
+        }
+        "divider" => (
+            json!({ ":object-type": ":w-divider", ":style": { ":deco": ":outline", ":color": ":silver" },
+                    ":from-rel": { ":rx": 0, ":ry": 0 }, ":to-rel": { ":rx": 1, ":ry": 1 }, ":v": 91 }),
+            (240.0, 0.0),
+        ),
+        "annotation" => (
+            json!({ ":object-type": ":w-annotation", ":autosize": true, ":content": wf_block(text), ":style": { ":color": ":purple", ":deco": ":outline" },
+                    ":hitboxes": null, ":ref-item-deps": null, ":v": 91 }),
+            (50.0, 50.0),
+        ),
+        "lorem-ipsum" | "block-font" => {
+            let mut d = json!({ ":object-type": ":w-lorem", ":style": { ":font-size": ":m", ":text-align": ":left", ":vertical-align": ":top" }, ":v": 91 });
+            if el == "block-font" {
+                d[":mode"] = json!(":block");
+            }
+            (d, (300.0, 100.0))
+        }
+        "overlay" => (json!({ ":object-type": ":w-overlay", ":original-rect": { ":width": 240, ":height": 168 }, ":v": 91 }), (240.0, 168.0)),
+        _ => (json!({ ":object-type": ":w-pattern", ":v": 91 }), (240.0, 168.0)),
+    };
+    let (x, y) = (num(o, "x").unwrap_or(0.0), num(o, "y").unwrap_or(0.0));
+    let (mut rw, mut rh) = (num(o, "width").unwrap_or(w), num(o, "height").unwrap_or(h));
+    if el == "divider" {
+        // A line from (x, y) to (x2, y2): the rect is their bounds, the ends are relative to it.
+        let (x2, y2) = (num(o, "x2").unwrap_or(x + 240.0), num(o, "y2").unwrap_or(y));
+        let (left, top) = (x.min(x2), y.min(y2));
+        rw = (x - x2).abs();
+        rh = (y - y2).abs();
+        let rel = |v: f64, lo: f64, span: f64| if span > 0.0 { (v - lo) / span } else { 0.0 };
+        d[":from-rel"] = json!({ ":rx": rel(x, left, rw), ":ry": rel(y, top, rh) });
+        d[":to-rel"] = json!({ ":rx": rel(x2, left, rw), ":ry": rel(y2, top, rh) });
+        d[":rect"] = rect_json(left, top, rw, rh);
+    } else {
+        d[":rect"] = rect_json(x, y, rw, rh);
+        // A component given a width keeps it, as when it is resized.
+        if num(o, "width").is_some() && matches!(el.as_str(), "button" | "link" | "dropdown" | "input" | "textarea") {
+            d.as_object_mut().map(|m| m.remove(":autosize"));
+            d[":ideal-size"][":width"] = json!(rw);
+        }
+    }
+    if let Some(c) = str_of(o, "color") {
+        if d[":style"].is_object() {
+            d[":style"][":color"] = json!(kw(c));
+        }
+    }
+    d[":visible?"] = json!(false);
+    d[":order"] = json!([order]);
+    if let Some(p) = o.get("parent").filter(|p| !p.is_null()) {
+        d[":parent-object-id"] = json!(ctx.resolve(p)?);
+    }
+    Ok(Made { id: Uuid::new_v4(), data: d })
+}
+
 fn sd(v: &Value, k: &str) -> Value {
     v.get(k).cloned().unwrap_or(Value::Null)
 }
@@ -618,8 +836,90 @@ pub fn image_size(b: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+fn png_has_alpha(b: &[u8]) -> bool {
+    use std::io::Read;
+    let (mut i, mut idat, mut trns) = (8, vec![], false);
+    let (mut w, mut h, mut depth, mut ctype, mut interlaced) = (0usize, 0usize, 8u8, 6u8, false);
+    while i + 8 <= b.len() {
+        let len = u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]) as usize;
+        let kind = &b[i + 4..i + 8];
+        let body = &b[(i + 8).min(b.len())..(i + 8 + len).min(b.len())];
+        match kind {
+            b"IHDR" if body.len() >= 13 => {
+                w = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize;
+                h = u32::from_be_bytes([body[4], body[5], body[6], body[7]]) as usize;
+                depth = body[8];
+                ctype = body[9];
+                interlaced = body[12] != 0;
+            }
+            b"tRNS" => trns = true,
+            b"IDAT" => idat.extend_from_slice(body),
+            _ => {}
+        }
+        i += 12 + len;
+    }
+    if ctype != 4 && ctype != 6 {
+        return trns;
+    }
+    let channels = if ctype == 6 { 4 } else { 2 };
+    let bpp = channels * (depth as usize / 8);
+    if interlaced || depth < 8 || w == 0 {
+        return true;
+    }
+    let mut raw = vec![];
+    if flate2::read::ZlibDecoder::new(&idat[..]).read_to_end(&mut raw).is_err() {
+        return true;
+    }
+    let stride = w * bpp;
+    let mut prev = vec![0u8; stride];
+    for y in 0..h {
+        let start = y * (stride + 1);
+        if start + 1 + stride > raw.len() {
+            return true;
+        }
+        let ft = raw[start];
+        let mut line = raw[start + 1..start + 1 + stride].to_vec();
+        for x in 0..stride {
+            let a = if x >= bpp { line[x - bpp] as i32 } else { 0 };
+            let up = prev[x] as i32;
+            let c = if x >= bpp { prev[x - bpp] as i32 } else { 0 };
+            let add = match ft {
+                1 => a,
+                2 => up,
+                3 => (a + up) / 2,
+                4 => {
+                    let pp = a + up - c;
+                    let (pa, pb, pc) = ((pp - a).abs(), (pp - up).abs(), (pp - c).abs());
+                    if pa <= pb && pa <= pc { a } else if pb <= pc { up } else { c }
+                }
+                _ => 0,
+            };
+            line[x] = (line[x] as i32 + add) as u8;
+        }
+        for px in line.chunks(bpp) {
+            if px[bpp - (depth as usize / 8)] != 0xff {
+                return true;
+            }
+        }
+        prev = line;
+    }
+    false
+}
+
+/// Whether an image has see-through pixels, as the app decides when it
+/// uploads one (`board.attachment.upload/image-info`).
+pub fn has_alpha(bytes: &[u8], mime: &str) -> bool {
+    match mime {
+        "image/jpeg" => false,
+        "image/png" => png_has_alpha(bytes),
+        "image/gif" => bytes.windows(8).any(|w| w[0] == 0x21 && w[1] == 0xf9 && w[2] == 4 && w[3] & 1 == 1),
+        "image/webp" => bytes.len() > 21 && ((&bytes[12..16] == b"VP8X" && bytes[20] & 0x10 != 0) || (&bytes[12..16] == b"VP8L" && bytes[24] & 0x10 != 0)),
+        _ => false,
+    }
+}
+
 /// An image attachment object from bytes already stored as asset `asset`.
-pub fn image_object(ctx: &mut Ctx, o: &Value, asset: Uuid, mime: &str, name: &str, size: usize, natural: (u32, u32), url: &str) -> Value {
+pub fn image_object(ctx: &mut Ctx, o: &Value, asset: Uuid, mime: &str, name: &str, size: usize, natural: (u32, u32), url: &str, transparent: bool) -> Value {
     let max_w = num(o, "width");
     let (nw, nh) = (natural.0 as f64, natural.1 as f64);
     let scale = max_w.map(|m| (m / nw).min(1.0)).unwrap_or(1.0);
@@ -629,7 +929,7 @@ pub fn image_object(ctx: &mut Ctx, o: &Value, asset: Uuid, mime: &str, name: &st
         ":object-type": ":attachment",
         ":attachment": {
             ":attachment-id": asset, ":file-name": name, ":file-size": size, ":mime-type": mime, ":state": ":completed",
-            ":metadata": { ":natural-size": { ":width": natural.0, ":height": natural.1 }, ":thumbnail-url": url },
+            ":metadata": { ":natural-size": { ":width": natural.0, ":height": natural.1 }, ":thumbnail-url": url, ":transparent?": transparent },
         },
         ":rect": rect_json(num(o, "x").unwrap_or(0.0), num(o, "y").unwrap_or(0.0), w, h),
         ":v": 91, ":order": [order],
@@ -695,7 +995,7 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
             d[":frame-type"] = json!(":plain");
             d[":clip-content"] = json!(false);
             d[":style"] = json!({ ":color": color_of(o, "light-gray"), ":deco": ":outline" });
-            d[":content"] = object_content(o)?;
+            put_frame_text(&mut d, o)?;
             out.push(Made { id: Uuid::new_v4(), data: d });
         }
         "frame" => {
@@ -706,12 +1006,18 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
             let (w, h) = frame_size(&ft);
             let mut d = base(o, ctx, &kind, "frame", w, h);
             d[":frame-type"] = json!(kw(&ft));
-            if ft != "plain" && ft != "desktop" && ft != "apple-watch" && ft != "android-tablet" {
+            // As the frame picker makes them (board.frame.model/frame-types).
+            if matches!(ft.as_str(), "iphone-14" | "iphone-x" | "iphone-8" | "android" | "ipad") {
                 d[":status-bar"] = json!(":default");
             }
-            d[":content"] = object_content(o)?;
+            if ft == "android-tablet" {
+                d[":text"] = json!("Android Tablet");
+            }
+            put_frame_text(&mut d, o)?;
             out.push(Made { id: Uuid::new_v4(), data: d });
         }
+        "freehand" => out.push(make_freehand(o, ctx)?),
+        "wireframe" => out.push(make_wireframe(o, ctx)?),
         "mindmap" => {
             let (x, y) = (num(o, "x").unwrap_or(0.0), num(o, "y").unwrap_or(0.0));
             let order = ctx.next_order();
@@ -771,6 +1077,7 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
             let mut d = base(o, ctx, &kind, "link", 24.0, 24.0);
             d[":rect"] = rect_json(num(o, "x").unwrap_or(0.0), num(o, "y").unwrap_or(0.0), 24.0, 24.0);
             d[":link-type"] = json!(":web");
+            d[":style"] = json!({ ":text-align": ":left", ":vertical-align": ":center" });
             d[":url"] = json!(url);
             d[":enrich-title"] = str_of(o, "title").map(Value::from).unwrap_or(Value::Null);
             d[":icon-url"] = Value::Null;
@@ -840,17 +1147,55 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
             }
         }
         "image" => {
-            let (asset, mime, name, size, natural, url) = crate::agent_more::store_image(st, user, ctx.workspace, o).await?;
-            let d = image_object(ctx, o, asset, &mime, &name, size, natural, &url);
+            let (asset, mime, name, size, natural, url, transparent) = crate::agent_more::store_image(st, user, ctx.workspace, o).await?;
+            let d = image_object(ctx, o, asset, &mime, &name, size, natural, &url, transparent);
             out.push(Made { id: asset_object_id(o), data: d });
         }
         other => {
             return Err(ApiError::BadRequest(format!(
-                "can't add a {other}: sticky, shape, text, section, frame, mindmap, mindmap_node, connector, link, stack, card, image"
+                "can't add a {other}: sticky, shape, text, section, frame, mindmap, mindmap_node, connector, link, stack, card, image, freehand, wireframe"
             )))
         }
     }
+    for m in out.iter_mut() {
+        let t = m.data[":object-type"].as_str().unwrap_or("").to_string();
+        let has_text = !text_of(&m.data[":content"]).is_empty();
+        match t.as_str() {
+            ":simple-note" if has_text => first_edit(&mut m.data, Some(ctx.user)),
+            ":shape" | ":text" if has_text => first_edit(&mut m.data, None),
+            ":mindmap" | ":stack" | ":task" => first_edit(&mut m.data, None),
+            _ => {}
+        }
+    }
     Ok(out)
+}
+
+/// What the editor adds to an object once it has text (editor.core.views.input
+/// first-edit): the tag its blocks share, its marks, and a sticky's author.
+fn first_edit(d: &mut Value, author: Option<Uuid>) {
+    let tags: std::collections::BTreeSet<String> =
+        d[":content"].as_object().map(|m| m.values().map(|b| b[":tag"].as_str().unwrap_or(":p").to_string()).collect()).unwrap_or_default();
+    let tag = if tags.len() == 1 { tags.iter().next().cloned().unwrap_or_default() } else { ":p".to_string() };
+    if let Some(m) = d.as_object_mut() {
+        m.entry(":only-block-tag").or_insert(json!(tag));
+        m.entry(":marks").or_insert(json!({ "#set": [] }));
+        if let Some(a) = author {
+            m.entry(":author-id").or_insert(json!(a));
+        }
+    }
+}
+
+/// A section's or frame's name is its `:text`, a plain string (what the
+/// frame label layer draws); a section nobody named keeps the empty block
+/// the section tool makes.
+fn put_frame_text(d: &mut Value, o: &Value) -> ApiResult<()> {
+    let text = text_of(&object_content(o)?);
+    if !text.is_empty() {
+        d[":text"] = json!(text);
+    } else if d[":section"].as_bool() == Some(true) {
+        d[":content"] = content_of(&json!(""), OBJECT_TAGS)?;
+    }
+    Ok(())
 }
 
 fn asset_object_id(_o: &Value) -> Uuid {
