@@ -147,14 +147,19 @@
             (near-path? object pos 6)))
       (outline-contains? object pos))))
 
+(defn- hover-margin
+  "How far from the pointer an object's rect may be and still be hit: nothing
+  hits from further away than its label, handle or line reaches."
+  []
+  (+ 300 (* 40 (or *zoom* 1))))
+
 (defn- near-enough?
-  "Whether `pos` is anywhere near the object's rect: nothing hits from
-  further away than its label, handle or line reaches. A cheap test ahead of
-  the real one, so a board of hundreds of objects is not tested object by
-  object on every pointer move (the original queries a spatial index)."
+  "Whether `pos` is anywhere near the object's rect (see hover-margin). A cheap
+  test ahead of the real one, after the spatial index has found the objects
+  around the pointer."
   [object {:keys [x y]}]
   (let [r (get-in object [:data :rect])
-        margin (+ 300 (* 40 (or *zoom* 1)))]
+        margin (hover-margin)]
     (or (not (map? r))
         (and (<= (- (:x r) margin) x (+ (:x r) (:width r) margin))
              (<= (- (:y r) margin) y (+ (:y r) (:height r) margin))))))
@@ -173,7 +178,7 @@
         items (get-in db [:items file-id :woc :items])
         ;; Objects without an order yet (being added) are on top.
         key #(or (some-> (group/absolute-order items (or (get items (:item-id %)) %)) vec) [2147483647])]
-    (->> (vals objects)
+    (->> (transient/near db file-id pos (hover-margin))
          (filter #(and (hit? items % pos)
                        (if-let [c (group/object-clip-rect items (or (get items (:item-id %)) %))]
                          (rect/contains-point? c pos)
@@ -228,7 +233,7 @@
    (let [objects (get-in db [::transient/objects file-id])
          items (get-in db [:items file-id :woc :items])
          key #(or (some-> (group/absolute-order items (or (get items (:item-id %)) %)) vec) [2147483647])]
-     (->> (vals objects)
+     (->> (transient/near db file-id pos 5)
           (filter #(near? % pos))
           (filter (or pred any?))
           (sort-by key (comp - vindex/compare-keys))
