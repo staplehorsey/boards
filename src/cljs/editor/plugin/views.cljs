@@ -15,6 +15,19 @@
 
 (defmethod selection-contextbar-content* :default [_ & _] nil)
 
+(defmulti block-css
+  "The style a plugin gives a block of the editor's object, as a map of CSS
+  properties, or nil. Original: block-css (Ftd, main.js:452298), merged over
+  the block's own style by Gtd."
+  (fn [plugin & _] (:id plugin)))
+
+(defmethod block-css :default [_ & _] nil)
+
+(defn block-css-of
+  "The styles the plugins of editor `editor-id` give block `id` of `object`."
+  [editor-id object id block]
+  (not-empty (apply merge (keep #(block-css % object id block) (hooks/plugins editor-id)))))
+
 (defn css-of
   "The CSS rules of the plugins of editor `editor-id`."
   [editor-id]

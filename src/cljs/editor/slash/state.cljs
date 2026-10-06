@@ -7,16 +7,22 @@
   and links. Choosing a file item opens the file picker and the files come
   into the doc as its image and attachment blocks; the link item opens the
   link menu.
-  TODO(port): the items Table, Board, Doc, Folder (nested items shown as
-  cards), Embed, Template, Workspace link and Emoji: they need the doc's
-  table, card and embed blocks and the mention and emoji search menus
-  (editor.ref.plugins.search-menu), which the editor doesn't have."
+  The Workspace link item types an @ (the mention menu opens), the Emoji item
+  opens the emoji menu.
+  TODO(port): the items Table, Board, Doc, Folder, Embed and Template of the
+  original's menu (between Quote and Section divider). Board, Doc and Folder
+  make an item under the doc (a :file whose :block is {:tag :nest :mode
+  :embed|:nest ...}, a folder named at random) that is opened for its title
+  and shown in the doc as a nest block with a title bar and a preview; Table,
+  Embed and Template need the doc's table, embed and template blocks. All
+  of them are blocks that are items, which come with the doc's storage."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.views.input :as input]
             [editor.plugin.behavior :as behavior]
             [editor.link.plugin.insert-link.state]
             [editor.plugin.hooks :as hooks]
+            [editor.ref.plugins.search-menu.state :as search]
             [items.state :as items]
             [uni.flow :as flow]))
 
@@ -44,7 +50,9 @@
   [[:image "Image" :image-outline-20 nil]
    [:video "Video" :obj-video-20 nil]
    [:file "File" :paperclip-20 nil]
-   [:external-link "External link" :link-20 ["Ctrl" "Shift" "U"]]])
+   [:workspace-link "Workspace link" :arrow-right-20 ["@"]]
+   [:external-link "External link" :link-20 ["Ctrl" "Shift" "U"]]
+   [:emoji "Emoji" :smiley-20 [":"]]])
 
 (def groups
   "The items of the menu by group, in the order of the menu (a rule between
@@ -54,7 +62,7 @@
    [:code-block :callout :quote :togglelist]
    [:image :video :file]
    [:section-divider :line-divider]
-   [:external-link]])
+   [:workspace-link :external-link :emoji]])
 
 (def menu-items
   "[id title icon shortcut group] of every item of the menu, in order."
@@ -145,12 +153,18 @@
     (let [kind (or kind-id (first (nth (matches (query-of db open)) selected nil)))
           o (input/object db vk editor-id)]
       (cond
-        (and kind o (#{:image :video :file :external-link} kind))
+        (and kind o (#{:image :video :file :external-link :workspace-link :emoji} kind))
         (let [o (assoc-in o [:data :content block-id :content] [])
-              db (input/before-edit db o nil [[block-id 1] [block-id 1]])]
-          (when (not= :external-link kind) (js/setTimeout #(pick-files! vk editor-id block-id kind) 0))
-          (cond-> (-> (input/save-object db vk o) (dissoc ::open) (assoc ::input/caret [block-id 0]))
-            (= :external-link kind) (as-> db (flow/call-event db :editor.link.plugin.insert-link.state/open editor-id [block-id 0] [block-id 0]))))
+              db (input/before-edit db o nil [[block-id 1] [block-id 1]])
+              db (-> (input/save-object db vk o) (dissoc ::open) (assoc ::input/caret [block-id 0]))
+              at [block-id 0]]
+          (when (#{:image :video :file} kind) (js/setTimeout #(pick-files! vk editor-id block-id kind) 0))
+          (case kind
+            :external-link (flow/call-event db :editor.link.plugin.insert-link.state/open editor-id at at)
+            :workspace-link (search/type-trigger db vk editor-id "@" at at)
+            :emoji (-> (input/insert-replacement-text! db vk editor-id at at ":")
+                       (search/open vk editor-id block-id 0 ":" :emoji))
+            db))
 
         :else
       (if (and kind o)

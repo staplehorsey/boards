@@ -252,7 +252,7 @@
 ;; its corner and grows with its text; a dropdown has a chevron.
 ;; Original: o_ and t_'s renderers.
 
-(def ^:private field-padding
+(def field-padding
   "A field's space each side of its text, [across, down], by size. Original: Pyf."
   {:xs [9 4] :s [11 6] :m [13 8] :l0 [15 10] :l1 [17 12] :l2 [19 14]})
 
@@ -298,7 +298,7 @@
      [:line {:x1 right :x2 (+ right 4) :y1 bottom :y2 (- bottom 4)}]
      [:line {:x1 (- right 4) :x2 (+ right 4) :y1 bottom :y2 (- bottom 8)}]]))
 
-(defn- text-color
+(defn text-color
   "Typed text is drawn in the placeholder color, unless the field is marked
   filled; a disabled field's text is dimmed. Original: Vyf."
   [theme object]
@@ -317,7 +317,7 @@
       [:rect.caret {:x (if (get-in object [:data :filled]) (+ x width) x) :y y :width 1 :height (- height 2)
                     :data-fill tok :fill col}])))
 
-(def ^:private input-icon-margin
+(def input-icon-margin
   "The space between an input's icon and its text, by size. Original: Qyf."
   {:xs 8 :s 10 :m 10 :l0 10 :l1 14 :l2 18})
 
@@ -379,7 +379,7 @@
 
 (def ^:private chevron-size {:xs 10 :s 12 :m 12 :l0 12 :l1 16 :l2 20})
 (def ^:private chevron-gap {:xs 6 :s 8 :m 10 :l0 12 :l1 14 :l2 16})
-(def ^:private chevron-room {:xs 14 :s 16 :m 18 :l0 20 :l1 24 :l2 28})
+(def chevron-room {:xs 14 :s 16 :m 18 :l0 20 :l1 24 :l2 28})
 
 (def ^:private chevron-points
   "The two triangles of the chevron, by size: [t y b c f v] for \"t b t+y c
@@ -390,7 +390,7 @@
     {:xs (scaled 10 base-s) :s base-s :m [5.5 2.5 1 3.5 7.5 10] :l0 base-l
      :l1 (scaled 16 base-l) :l2 (scaled 20 base-l)}))
 
-(def ^:private option-gap
+(def option-gap
   "The space between a dropdown's boxes, one for each of its options."
   6)
 
