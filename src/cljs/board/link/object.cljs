@@ -8,9 +8,10 @@
   ported. With a server, a new link asks link.enrich (board.link.state/enrich)
   for the page's title and icon, kept in the object (:enrich-title,
   :icon-url, data URIs) and shown instead of the address and fallback icon.
-  The page's picture (:enrich-image, og:image) is kept too, but the card
-  that shows it (nZe) is not ported.
-  TODO(port): the card with the page's picture (nZe)."
+  The page's picture (:enrich-image, og:image) is kept too; the card
+  that shows it (nZe) is a card (280 wide: the picture over the icon and the
+  title). Data URIs that are too long, or not pictures, are ignored.
+  TODO(port): the card's size options and its video embeds."
   (:require [board.object.render :as render]
             [board.text.layout :as layout]
             [clojure.string :as str]
@@ -82,6 +83,68 @@
 
 (defn- origin-url [path] (str (.-origin js/location) "/" path))
 
+(def max-icon-chars "The longest data URI kept for a page's icon (a 64 KB file, as base64)." 90000)
+(def max-image-chars "The longest data URI kept for a page's picture (400 KB, as base64)." 540000)
+
+(defn safe-data-uri
+  "`s` if it is a picture as a data URI (png, jpeg, gif, webp or ico) of at
+  most `max-chars` characters, else nil: what the server sent, or another
+  client wrote, is not trusted to be small or to be a picture."
+  [s max-chars]
+  (when (and (string? s) (<= (count s) max-chars)
+             (re-find #"^data:image/(png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$" s))
+    s))
+
+(defn- icon-of [object]
+  (or (safe-data-uri (get-in object [:data :icon-url]) max-icon-chars) (origin-url fallback-icon)))
+
+(defn- image-of [object] (safe-data-uri (get-in object [:data :enrich-image]) max-image-chars))
+
+(def card-width "The width of a link card, which shows the page's picture. Original: nZe." 280)
+(def ^:private card-image-height 147)
+(def ^:private card-footer-height 44)
+(def ^:private card-height (+ card-image-height card-footer-height))
+
+(defn- fit-text
+  "`text` cut with an ellipsis to fit `avail` pixels at the link's font size."
+  [text avail]
+  (loop [t text]
+    (let [w (layout/text-width (layout/lay-out-block [t] font-size nil))]
+      (if (or (<= w avail) (<= (count t) 1))
+        t
+        (recur (str (str/trimr (subs (str/replace t #"…$" "") 0 (max 1 (- (count (str/replace t #"…$" "")) 2)))) "…"))))))
+
+(defn- card-gfx
+  "A link with the page's picture: the picture over a footer with the icon and
+  the title, as a card. Original: nZe."
+  [object image theme]
+  (let [{:keys [x y]} (get-in object [:data :rect])
+        id (str (:item-id object))
+        clip-id (str "link-card-" id)
+        [bg-tok bg] [(token/token-str :attachment-bg :default) (token/token->csscol :attachment-bg :default theme :light)]
+        [border-tok border] [(token/token-str :attachment-border :default) (token/token->csscol :attachment-border :default theme :light)]
+        color (get-in object [:data :style :color] :default)
+        tok (token/token-str :text-col color)
+        col (token/token->csscol :text-col color theme :light)
+        text-x (+ x 12 icon-size 10)
+        title (fit-text (display-text object) (- card-width 24 icon-size 10))
+        baseline (+ y card-image-height (/ (- card-footer-height (layout/line-height font-size)) 2)
+                    (layout/baseline font-size))]
+    [:g
+     [:clipPath {:id clip-id} [:rect {:x x :y y :width card-width :height card-height :rx 8 :ry 8}]]
+     [:rect {:x x :y y :width card-width :height card-height :rx 8 :ry 8
+             :data-fill bg-tok :fill bg :data-stroke border-tok :stroke border}]
+     [:g {:clip-path (str "url(#" clip-id ")")}
+      [:image {:class "p" :x x :y y :width card-width :height card-image-height :xlink-href image
+               :preserve-aspect-ratio "xMidYMid slice"}]]
+     [:image {:class "i" :x (+ x 12) :y (+ y card-image-height (/ (- card-footer-height icon-size) 2))
+              :width icon-size :height icon-size :xlink-href (icon-of object)}]
+     [:a {:class "_link" :xlink-href (url object) :target "_blank" :rel "noopener noreferrer" :cursor :pointer}
+      [:text {:data-fill tok :fill col}
+       [:tspan {:x text-x :y baseline :font-family layout/font-family :font-size font-size
+                :font-style :normal :font-weight :normal}
+        title]]]]))
+
 (defn- link-gfx
   "The icon and the address in a link to the address. Original: gZe/jZe."
   [object text-x line-top text-width text-col]
@@ -92,7 +155,7 @@
         baseline (+ line-top base)
         text (display-text object)]
     [:g
-     [:image {:class "i" :x x :y y :width icon-size :height icon-size :xlink-href (or (not-empty (get-in object [:data :icon-url])) (origin-url fallback-icon))}]
+     [:image {:class "i" :x x :y y :width icon-size :height icon-size :xlink-href (icon-of object)}]
      [:a {:class "_link" :xlink-href (url object) :target "_blank" :rel "noopener noreferrer" :cursor :pointer
           :text-decoration nil}
       [:g.content
@@ -104,7 +167,23 @@
                               :font-style :normal :font-weight :normal}
                       text]]]]]]]]]))
 
-(defmethod render/render-object :link [object {:keys [theme]}]
+(declare render-line-link)
+
+(defmethod render/render-object :link [object {:keys [theme] :as context}]
+  (if-let [image (image-of object)]
+    (let [{:keys [x y]} (get-in object [:data :rect])
+          rect {:x x :y y :width card-width :height card-height}]
+      (-> object
+          (assoc-in [:data :rect] rect)
+          (assoc-in [:data :text-anchor] {:x (+ x 12 icon-size) :y (+ y card-image-height (/ card-footer-height 2))})
+          (assoc-in [:data :text-rect] {:x (+ x 12 icon-size 10) :y (+ y card-image-height 10)
+                                        :width (- card-width 24 icon-size 10) :height (- card-footer-height 20)})
+          (assoc-in [:data :outline-rect] rect)
+          (update-in [:data :style] #(merge {:text-align :left :vertical-align :center} %))
+          (assoc-in [:data :gfx] (card-gfx object image theme))))
+    (render-line-link object context)))
+
+(defn- render-line-link [object {:keys [theme]}]
   (let [{:keys [x y]} (get-in object [:data :rect])
         color (get-in object [:data :style :color] :default)
         text (display-text object)

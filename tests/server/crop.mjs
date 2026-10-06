@@ -84,4 +84,19 @@ await run('crop', async browser => {
     assert.ok(!(await image(page)).crop, 'the whole picture is no crop');
     assert.equal((await image(page)).rect.width, 300);
   });
+
+  await step('Square keeps the crop square while a handle is dragged', async () => {
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.locator('[data-wc="crop-button"]').click();
+    await page.locator('[data-wc="crop-square"]').click();
+    const box = await page.locator('[data-wc="crop-handle-se"]').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 20, box.y - 50, {steps: 5});
+    await page.mouse.up();
+    await page.locator('[data-wc="crop-apply"]').click();
+    const o = await waitFor(async () => (await image(page))?.crop && await image(page), {message: 'the square crop'});
+    assert.ok(Math.abs(o.rect.width - o.rect.height) < 1, `${o.rect.width} x ${o.rect.height}`);
+    assert.ok(o.rect.width < 200 && o.rect.width >= 24);
+  });
 });

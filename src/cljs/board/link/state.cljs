@@ -2,6 +2,7 @@
   "The link tool and adding links. Original: board.link.state (the :link
   pri-tool, main.js:460875-460900, and tmf, main.js:270810)."
   (:require [app.api :as api]
+            [board.link.object :as link]
             [app.root.state :as root]
             [board.link.canvas]
             [board.object.render :as render]
@@ -69,9 +70,9 @@
       db
       (binding [track/*tracking?* false]
         (let [object (-> object
-                         (assoc-in [:data :enrich-title] title)
-                         (assoc-in [:data :icon-url] icon)
-                         (assoc-in [:data :enrich-image] image))
+                         (assoc-in [:data :enrich-title] (some-> title (subs 0 (min 200 (count title)))))
+                         (assoc-in [:data :icon-url] (link/safe-data-uri icon link/max-icon-chars))
+                         (assoc-in [:data :enrich-image] (link/safe-data-uri image link/max-image-chars)))
               object (render/render-object object (placeholder/render-context db file-id))]
           (upd/update-object db object))))
     db))

@@ -48,18 +48,66 @@
 
 (flow/reg-event ::start-crop start-crop)
 
+(defn- clamp-rect
+  "`rect` inside `full`, at least `min-size` each way."
+  [full rect]
+  (let [w (min (:width full) (max min-size (:width rect)))
+        h (min (:height full) (max min-size (:height rect)))
+        x (min (- (+ (:x full) (:width full)) w) (max (:x full) (:x rect)))
+        y (min (- (+ (:y full) (:height full)) h) (max (:y full) (:y rect)))]
+    {:x x :y y :width w :height h}))
+
+(defn- with-ratio
+  "`rect` (as dragged by `sides`) made `ratio` wide for each high, keeping
+  the side or corner opposite the one dragged where it is, inside `full`."
+  [full rect sides ratio]
+  (let [{:keys [x y width height]} rect
+        right (+ x width) bottom (+ y height)
+        horizontal? (boolean (and (set? sides) (or (sides :l) (sides :r))))
+        vertical? (boolean (and (set? sides) (or (sides :t) (sides :b))))
+        w (cond (and horizontal? vertical?) (max width (* height ratio))
+                vertical? (* height ratio)
+                :else width)
+        w (min w (:width full) (* (:height full) ratio))
+        w (max w (* min-size (min 1 ratio)) min-size)
+        h (/ w ratio)
+        x' (cond (and (set? sides) (sides :l)) (- right w)
+                 (and (set? sides) (sides :r)) x
+                 :else (+ x (/ (- width w) 2)))
+        y' (cond (and (set? sides) (sides :t)) (- bottom h)
+                 (and (set? sides) (sides :b)) y
+                 :else (+ y (/ (- height h) 2)))]
+    (clamp-rect full {:x x' :y y' :width w :height h})))
+
 (defn set-rect
-  "The crop rect, kept inside the picture and at least `min-size`."
-  [db rect]
-  (if-let [{:keys [full]} (get db editing/k)]
-    (let [w (min (:width full) (max min-size (:width rect)))
-          h (min (:height full) (max min-size (:height rect)))
-          x (min (- (+ (:x full) (:width full)) w) (max (:x full) (:x rect)))
-          y (min (- (+ (:y full) (:height full)) h) (max (:y full) (:y rect)))]
-      (assoc-in db [editing/k :rect] {:x x :y y :width w :height h}))
-    db))
+  "The crop rect, kept inside the picture and at least `min-size`; with a ratio
+  (Square) it stays that shape. `sides` are those dragged (a set of :l :r :t
+  :b), or :move."
+  ([db rect] (set-rect db rect :move))
+  ([db rect sides]
+   (if-let [{:keys [full ratio]} (get db editing/k)]
+     (assoc-in db [editing/k :rect]
+               (if (and ratio (not= sides :move))
+                 (with-ratio full rect sides ratio)
+                 (clamp-rect full rect)))
+     db)))
 
 (flow/reg-event ::set-rect set-rect)
+
+(defn set-ratio
+  "Freeform (`ratio` nil) or a ratio of width to height (1: Square). Square
+  takes the crop's shorter side, from its top left. Original: the Freeform
+  and Square buttons."
+  [db ratio]
+  (if-let [{:keys [full rect]} (get db editing/k)]
+    (let [db (assoc-in db [editing/k :ratio] ratio)]
+      (if ratio
+        (let [s (min (:width rect) (:height rect) (:width full) (:height full))]
+          (assoc-in db [editing/k :rect] (clamp-rect full (assoc rect :width s :height (/ s ratio)))))
+        db))
+    db))
+
+(flow/reg-event ::set-ratio set-ratio)
 
 (defn close-editing-image
   "Stops cropping, keeping nothing. Original: close-editing-image."
@@ -69,9 +117,11 @@
 (flow/reg-event ::close-editing-image close-editing-image)
 
 (defn reset-crop
-  "The crop rect covers the whole picture again."
+  "The crop rect covers the whole picture again (freeform, as it was)."
   [db]
-  (if-let [{:keys [full]} (get db editing/k)] (assoc-in db [editing/k :rect] full) db))
+  (if-let [{:keys [full]} (get db editing/k)]
+    (-> db (assoc-in [editing/k :rect] full) (assoc-in [editing/k :ratio] nil))
+    db))
 
 (flow/reg-event ::reset-crop reset-crop)
 

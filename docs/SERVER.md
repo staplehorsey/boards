@@ -40,16 +40,25 @@ boards-server (Rust: axum + tokio + sqlx)
    └── object storage (local disk or S3-compatible) for uploads
 ```
 
-### Crates (`server/`)
+### The server (`server/`)
 
-| crate | role |
+One crate, `boards-server`, with a module per concern:
+
+| module | role |
 |---|---|
-| `boards-server` | the binary: config, HTTP/WebSocket routes, startup |
-| `boards-core` | domain model: items, orgs, permissions, the sync engine |
-| `boards-db` | Postgres storage (sqlx) and migrations |
-| `boards-auth` | OIDC login with Zitadel, sessions, API tokens, the Zitadel management client |
-| `boards-billing` | Stripe: plans, checkout, portal, webhooks, entitlement checks |
-| `boards-mcp` | the MCP server (tools over the same core) |
+| `main`, `config`, `state`, `error` | startup, settings from the environment, shared state, API errors |
+| `api` | `POST /api/<action>`: the account, workspace, items and link actions |
+| `items`, `transit`, `portability` | the item store and its writes (each also logged for history), the transit codec, `.boards` export and import |
+| `ws`, `hub`, `account_events` | the live socket, per-workspace and per-user broadcast channels, account events |
+| `auth`, `accounts`, `sso`, `oidc`, `zitadel`, `domains`, `platform` | sessions and API tokens, built-in accounts, sign-in providers, Zitadel, custom domains, the Platform admin page |
+| `workspaces`, `teams`, `sharing` | members and roles, teams, shares and guest access |
+| `billing` | Stripe, plans, object and upload limits |
+| `assets` | uploads in parts and downloads |
+| `voting` | voting sessions and votes |
+| `links` | link.enrich, the page-title fetcher |
+| `ai` | AI idea generation (Anthropic Messages API) |
+| `mcp` | the MCP endpoint (tools over the same store) |
+| `mail`, `pages` | email, the server-rendered pages |
 
 ## Data model
 
@@ -62,11 +71,20 @@ per-item version). The server stores items the same way:
   jsonb, stag bigint, created, updated, deleted)`: `data` holds the client's
   transit-encoded payload. The server reads only what it needs
   (titles for search, sharing policy).
-- `workspaces` (organizations: name, plan, Stripe customer, Zitadel org id),
-  `members` (workspace, user, role: owner/admin/member/viewer), `teams` and
-  `team_members`, `invitations`, `domains` (custom domains and
-  join-by-email-domain), `users` (mirrors Zitadel users), `sessions`,
-  `api_tokens`, `stripe_events` (webhook idempotency).
+- `workspaces` (organizations: name, plan, Stripe customer, Zitadel org id,
+  its last stag), `members` (workspace, user, role: owner/admin/member/viewer),
+  `teams` and `team_members`, `invitations`, `domains` (custom domains and
+  join-by-email-domain), `users` (name, email, built-in credentials, and
+  `data`: the user's settings as transit text), `sessions`, `api_tokens`,
+  `stripe_events` (webhook idempotency), `settings`, `sso_providers`,
+  `password_resets`.
+- `shares` (a board or folder shared with a user, a team or a link, as viewer
+  or editor) and `share_visits` (who opened a link share).
+- `assets` (uploads: parts, size, state) and the files themselves under
+  `STORAGE_DIR`.
+- `item_log` (every logged change to a board's objects and the board, for
+  history mode; see "History retention") and `voting_sessions` and `votes`.
+- Migrations `0001` to `0012` run when the server starts (`sqlx::migrate!`).
 
 ### Sync (`items.sync`, `/api/events.sub`)
 
@@ -78,15 +96,21 @@ per-item version). The server stores items the same way:
   conflict, the later write wins per item (the original's model), and the
   loser receives the winning item.
 - `/api/events.sub` (WebSocket) pushes committed item changes for the
-  boards and folders a client has open, plus presence (pointer, selection,
-  editing). Messages are transit-JSON frames.
+  workspace, plus presence (pointer, selection, editing, moves), voting
+  events and account events (see "Live sync" below). Items travel in the wire
+  format (`data` as transit text).
 
 ### Permissions
 
-The workspace role sets the baseline. Per-item sharing (a `:policy` in the
-item's data, as the original stores it) widens access to a team, a user or
-"anyone with the link" (viewer, commenter or editor). Every API action and
-every sync frame is checked against the resolved access.
+The workspace role sets the baseline. A share on a board or folder (or on
+anything above it) widens access to a person, a team or "anyone with the
+link", as viewer or editor, for everything inside it (`sharing.rs`: the
+access to an item is the best of the caller's role and their shares). A
+person who is not a member is a guest: they read the shared item with
+`items.sync-shared` and follow it on `/api/events.sub?item-id=`, and what they
+may write is only inside it. Every API action and every sync frame is checked
+against the resolved access. Plans can restrict further (see "Plans and
+limits").
 
 ## Auth: built-in accounts (Personal and Team)
 
@@ -458,7 +482,9 @@ makes a new board from it.
   "stag":n,"items":[...],"origin":uuid|null}` for every commit in the
   workspace (a client skips its own `origin`); `{"type":"presence",
   "board-id","user-id","connection","state"}`; `{"type":"left",
-  "connection"}`; `{"type":"resync"}` (fell behind: call `items.sync` from
+  "connection"}`; `{"type":"voting","board-id","session-id"}` (a voting
+  session started or ended); `{"type":"account","event","workspace-id"}` (see
+  "Account events"); `{"type":"resync"}` (fell behind: call `items.sync` from
   the last stag).
 - Client → server: `{"type":"write","items":[...]}` (answered
   `{"type":"written","stag","limits"}` or `{"type":"error","message","code"?}`);
@@ -506,8 +532,33 @@ The client (`src/cljs`) runs in one of two modes, chosen at boot
   - The sidebar header shows the workspace menu (switch, create, invite,
     settings, log out) and `workspace.settings.views` holds members and
     invitations, teams, billing, domains and general settings.
-  - Preferences and the last board are kept per user and workspace in
-    `localStorage`.
+  - Preferences and settings are kept by the server per user
+    (`account.update-user-data`); the last board is kept per user and
+    workspace in `localStorage`.
+  - **Account events**: the socket tells the page when the account changed
+    (a role, a plan, the members, the settings), and it reads the account again
+    (`account.state.events`). A role change turns the open workspace read-only
+    or editable at once.
+  - **Plans and limits**: a workspace without a paid plan has the free
+    object, upload and storage limits (billing on only); the toolbar's tools
+    are disabled with the reason when the object limit is used up.
+  - **Images and files**: the File and Image tools, paste and drop upload
+    through `attachment.*`; images are `:attachment` objects. **Crop** works on
+    the object alone (`:crop`, fractions of the picture): the context bar's
+    Crop shows the whole picture with a rect to drag (Freeform or Square,
+    Reset crop, Done), and the board is saved like any change.
+  - **Sharing and guests**: `/?item=<id>` opens a shared item (see "Sharing
+    in the client"); boards and folders have a Share dialog.
+  - **History mode** (the time machine): the page reads `items.list-log` a
+    page at a time and shows the board as it was at any change.
+  - **Voting**: the Voting panel starts a session (`voting.*`); while it runs
+    hovering an object shows a bubble to vote with, and a bar shows the votes
+    left and the clock and ends it; the results list the top five.
+  - **Links**: a link object asks `link.enrich` for its page's title and icon
+    (and picture: a link with a picture is a card); the editor's link menu
+    lists a typed address's page title.
+  - **Templates** (a flagged copy of a board, see "Templates") and **AI ideas**
+    (the mind map's sparkles button, see "AI") are server mode only.
 
 ## Development
 
@@ -592,3 +643,7 @@ Development above) enables them without the profile.
 7. MCP endpoint and API tokens.
 8. Client: `app.api` against the server, the login flow, live sync and presence
    (done: see "The client against the server").
+9. Accounts in the page: settings sync, account events, plan limits, attachments
+   (done).
+10. Shares and guests, templates, AI ideas, link titles, history and its
+    retention, voting (done: see their sections above).

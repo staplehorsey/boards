@@ -66,6 +66,8 @@ await run('links', async browser => {
     await waitFor(async () => (await objects(page)).some(o => o.link?.title === 'Stub & Page'), {message: 'the link\'s title'});
     const link = (await objects(page)).find(o => o.link).link;
     assert.match(link.icon, /^data:image\/png/);
+    // The page has a picture: the link is a card.
+    assert.equal((await objects(page)).find(o => o.link).rect.width, 280);
   });
 });
 stub?.close();

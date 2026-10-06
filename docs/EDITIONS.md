@@ -12,6 +12,7 @@ and configured. Data moves between all of them as `.boards` files.
 | Billing | — | — | — | Stripe: Solo / Teams plans |
 | Custom domains | — | — | optional | per workspace, automatic TLS |
 | AI agents (MCP) | — | yes | yes | yes |
+| Sharing with people outside, history, voting, templates | — | yes | yes | yes |
 
 ## The story for each
 
@@ -60,6 +61,42 @@ can comp a plan (Stripe then leaves it alone) or suspend a workspace (nobody
 can open it until it's unsuspended).
 Customers manage their own members, teams, SSO, domains and billing from
 their workspace's Settings, the same as Team users.
+
+## What the page does on a server (every server edition)
+
+The desktop app and the browser run the same client; with a server behind it
+they gain what needs one:
+
+- **Sharing:** a board or folder can be shared with a person by email, a team
+  or a link, as viewer or editor. People who aren't members open it as guests
+  (read-only or editable, live), and the navbar lists what others shared with
+  them.
+- **History:** the **time machine** steps through a board's changes. The
+  server keeps `ITEM_LOG_RETENTION_DAYS` of them (default 90, 0 keeps
+  everything); older changes that newer ones replaced are forgotten, never the
+  boards.
+- **Voting:** start a session with a number of votes each (and optionally a
+  timer through the API), vote on objects, see only your own votes until it
+  ends, then the totals.
+- **Templates:** **Save as template** copies a board into a Templates folder;
+  the toolbar's Template tool inserts one into a board or starts a new board
+  from it.
+- **Images and files:** files of any type can be added, and images cropped
+  (Freeform or Square). With billing on, a workspace without a paid plan is
+  limited to 10 MB a file and 1 GB in all; with billing off there are no
+  limits.
+- **Links:** pasted or added links show their page's title and icon, and a
+  link with a picture is a card. The server fetches only public web
+  addresses.
+- **AI ideas:** with `ANTHROPIC_API_KEY` set, the sparkles button on a mind
+  map node writes new ideas as child nodes; without it the button is off.
+- **Plans:** only with billing on: a workspace without a paid plan can create
+  50 board objects a month, and the toolbar says so when they are used up.
+- **Your settings** follow you to every browser, and changes to your role or
+  your workspace's plan show without a reload.
+
+Without a server (the desktop app on its own) none of this applies: boards
+are yours alone, and links show their address.
 
 ## Workspace settings (every server edition)
 

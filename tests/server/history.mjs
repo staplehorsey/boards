@@ -45,13 +45,33 @@ await run('history', async browser => {
       assert.equal(e['item-id'], e.item['item-id']);
     }
     assert.ok(notes.some(e => e.type === 'created'));
-    // An edit has the version it replaced.
-    const [first] = notes.filter(e => e.type === 'created').slice(-1);
-    assert.ok(first.item.data, 'the item as saved');
-    for (const e of log.filter(e => e.type === 'updated')) {
-      assert.ok(e.before && e.before.stag < e.ktag, 'an update has an older version');
-      assert.equal(e.before['item-id'], e['item-id']);
+  });
+
+  await step('moving, editing and deleting a sticky log updated and deleted, each with the version before', async () => {
+    await mcp('add_objects', {board_id: boardId, objects: [{type: 'sticky', x: 700, y: 100, text: 'Mover'}]});
+    const mover = await waitFor(async () => (await objects(page)).find(o => o.text === 'Mover'), {message: 'the sticky'});
+    await mcp('update_objects', {board_id: boardId, objects: [{id: mover.id, x: 900}]});
+    await mcp('update_objects', {board_id: boardId, objects: [{id: mover.id, text: 'Moved and edited'}]});
+    await mcp('delete_objects', {board_id: boardId, ids: [mover.id]});
+    const log = (await api(page, 'items.list-log', {'item-id': boardId, 'forward?': true, limit: 500}))
+      .filter(e => e['item-id'] === mover.id);
+    assert.deepEqual(log.map(e => e.type), ['created', 'updated', 'updated', 'deleted']);
+    assert.equal(log[0].before, null);
+    // Each entry's before is the version the entry before it left.
+    for (let i = 1; i < log.length; i++) {
+      assert.equal(log[i].before.stag, log[i - 1].ktag, `entry ${i}: the previous version`);
+      assert.equal(log[i].before.data, log[i - 1].item.data, `entry ${i}: its data`);
     }
+    // The data differ the way the edits did: the x, then the text, then the tombstone.
+    assert.notEqual(log[1].item.data, log[0].item.data);
+    assert.ok(log[1].item.data.includes('900'), 'the move');
+    assert.ok(log[2].item.data.includes('Moved and edited'), 'the edit');
+    assert.ok(!log[1].item.data.includes('Moved and edited'));
+    assert.ok(log[3].item.deleted, 'the delete marks the item');
+    assert.equal(log[3].before.deleted, null);
+    // Newest first lists the same entries the other way.
+    const newest = (await api(page, 'items.list-log', {'item-id': boardId, limit: 500})).filter(e => e['item-id'] === mover.id);
+    assert.deepEqual(newest.map(e => e.ktag), log.map(e => e.ktag).reverse());
   });
 
   await step('the log pages forward, oldest first, from a ktag', async () => {

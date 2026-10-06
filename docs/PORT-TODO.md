@@ -160,7 +160,7 @@ What stays selected, filters, locks, outline shapes, multiplayer selection rects
 
 Placeholder parents and outline, repeated placement, dragging tools from the toolbar, per-tool unselect, link and icon tools, add menu.
 
-- [ ] `board/link/object.cljs:13` the card with the page's picture (nZe).
+- [ ] `board/link/object.cljs:14` the card's size options and its video embeds.
 
 <a id="toolbars"></a>
 ## Toolbars and modes (P2, 12)

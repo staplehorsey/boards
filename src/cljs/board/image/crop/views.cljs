@@ -5,6 +5,8 @@
   Escape cancels. Original: the crop handles and move area of the image
   editor (crop-handle-*, crop-move-area; main.js:318577) and
   board.image.crop.state.
+  Freeform and Square keep the crop's shape (the original's presets), Reset
+  crop covers the whole picture, Done applies.
   The handles are a few pixels wide whatever the zoom; arrow keys nudge the
   crop (Shift for larger steps)."
   (:require [board.attachment.model :as model]
@@ -45,7 +47,7 @@
                      ;; A side dragged past the other one stops there.
                      r (cond-> r (< (:width r) state/min-size) (assoc :width state/min-size :x (if (and (set? sides) (sides :l)) (- (+ (:x rect) (:width rect)) state/min-size) (:x r)))
                                (< (:height r) state/min-size) (assoc :height state/min-size :y (if (and (set? sides) (sides :t)) (- (+ (:y rect) (:height rect)) state/min-size) (:y r))))]
-                 (flow/dispatch-sync ::state/set-rect r)))
+                 (flow/dispatch-sync ::state/set-rect r (if (set? sides) sides :move))))
         done (fn done [_]
                (js/window.removeEventListener "mousemove" move)
                (js/window.removeEventListener "mouseup" done))]
@@ -93,7 +95,7 @@
   "Apply, Reset and Cancel, and the keys: Enter, Escape and the arrows."
   [vk]
   (when (<sub ::editing/editing-image? vk)
-    (let [{:keys [rect]} (<sub ::editing/editing)
+    (let [{:keys [rect ratio]} (<sub ::editing/editing)
           nudge (fn [dx dy shift?]
                   (let [step (if shift? 10 1)]
                     (flow/dispatch-sync ::state/set-rect (assoc rect :x (+ (:x rect) (* step dx)) :y (+ (:y rect) (* step dy))))
@@ -111,6 +113,17 @@
                      "shift-up" #(nudge 0 -1 true) "shift-down" #(nudge 0 1 true)}
         :modal? true]
        [:strong "Crop"]
-       [bar-button {:data-wc :crop-apply :on-click #(flow/dispatch ::state/apply-crop)} "Apply"]
-       [bar-button {:data-wc :crop-reset :on-click #(flow/dispatch ::state/reset-crop)} "Reset"]
+       ;; The original's presets: Freeform and Square.
+       [bar-button {:data-wc :crop-freeform :aria-pressed (nil? ratio)
+                    :style {:font "inherit" :padding "4px 10px" :border-radius "4px" :cursor "pointer" :color "inherit"
+                            :border "1px solid rgba(128,128,128,.5)"
+                            :background (if (nil? ratio) "rgba(139,92,246,.25)" "transparent")}
+                    :on-click #(flow/dispatch ::state/set-ratio nil)} "Freeform"]
+       [bar-button {:data-wc :crop-square :aria-pressed (= 1 ratio)
+                    :style {:font "inherit" :padding "4px 10px" :border-radius "4px" :cursor "pointer" :color "inherit"
+                            :border "1px solid rgba(128,128,128,.5)"
+                            :background (if (= 1 ratio) "rgba(139,92,246,.25)" "transparent")}
+                    :on-click #(flow/dispatch ::state/set-ratio 1)} "Square"]
+       [bar-button {:data-wc :crop-reset :on-click #(flow/dispatch ::state/reset-crop)} "Reset crop"]
+       [bar-button {:data-wc :crop-apply :on-click #(flow/dispatch ::state/apply-crop)} "Done"]
        [bar-button {:data-wc :crop-cancel :on-click #(flow/dispatch ::state/close-editing-image)} "Cancel"]])))
