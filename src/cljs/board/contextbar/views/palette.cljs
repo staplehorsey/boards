@@ -15,7 +15,9 @@
             [board.contextbar.views.color :as color]
             [app.context-menu.views :as context-menu]
             [board.ai.state]
+            [account.state.user]
             [board.comment.state]
+            [board.plan.stack.panel-state]
             [board.plan.stack.state]
             [board.plan.task.state]
             [board.contextbar.views.controls :as c :refer [button divider group wide-divider]]
@@ -1210,10 +1212,20 @@
      [:<> [card-size-controls ids vk] [divider]])
    [color-picker ids vk {:colors board.simple-note.state/colors}]
    [wide-divider]
-   [button {:icon :bell-20 :tooltip "Stop receiving notifications for comments" :active? true}]
+   (let [user-id (<sub :account.state.user/user-id)
+         task-ids (keep #(get-in % [:data :task-ref :item-id]) (<sub ::objects ids vk))
+         following? (every? #(contains? (set (get-in % [:data :task-ref :followers])) user-id) (<sub ::objects ids vk))]
+     [button {:icon :bell-20 :active? following?
+              :tooltip (if following? "Stop receiving notifications for comments" "Receive notifications for comments")
+              :on-click #(doseq [t task-ids] (flow/dispatch :board.plan.task.state/set-following t user-id (not following?)))}])
    [wide-divider]
    [:div {:class "us-4bff2973"}
-    [group [button {:icon :avatar-outline-20 :with-subopts? true}]]]
+    (let [user-id (<sub :account.state.user/user-id)
+          task-ids (keep #(get-in % [:data :task-ref :item-id]) (<sub ::objects ids vk))
+          assigned? (every? #(some? (get-in % [:data :task-ref :assigned-to])) (<sub ::objects ids vk))]
+      [group [button {:icon :avatar-outline-20 :with-subopts? true :active? assigned?
+                      :tooltip (if assigned? "Unassign" "Assign to me")
+                      :on-click #(doseq [t task-ids] (flow/dispatch :board.plan.task.state/assign t (when-not assigned? user-id)))}]])]
    [wide-divider]
    [:div {:class "us-4bff2973"}
     [button {:icon :tag-20 :with-subopts? true :disabled? true :force-tooltip? true
@@ -1255,6 +1267,10 @@
                          :set-fn (fn [o color] (assoc-in o [:data :card-color] color))}]
    [divider]
    [sort-button ids vk]
+   [wide-divider]
+   (let [open? (= (first ids) (:stack-id (<sub :board.plan.stack.panel-state/panel)))]
+     [button {:icon :stack-sidebar-20 :tooltip (if open? "Hide sidebar" "Show cards in sidebar") :active? open?
+              :on-click #(flow/dispatch :board.plan.stack.panel-state/toggle-panel (first ids))}])
    [more-buttons ids vk]])
 
 (defmethod options* :connector [_ ids vk]

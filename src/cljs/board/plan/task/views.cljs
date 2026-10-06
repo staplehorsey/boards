@@ -11,6 +11,7 @@
             [board.plan.task.state :as state]
             [common.icon :as icon]
             [items.state :as items]
+            [items.state.ops]
             [items.url]
             [items.views.content :as content]
             [reagent.core :as r]
@@ -74,7 +75,7 @@
       [:label {:class "us-86e79ae0 us-68b53c54 us-697757cf us-6c6b3e92 us-25a13ba8 us-d568c145"} "Color"]
       [:div {:class "us-095ad1d2 us-8153fe30 us-005f8337" :role "radiogroup"}
        (for [c colors]
-         ^{:key c} [swatch theme c (= c color) #(flow/dispatch ::state/set-card-color id c)])]]]))
+         ^{:key c} [swatch theme c (= c color) #(flow/dispatch :items.state.ops/update-item id (fn [t] (assoc-in t [:data :card-color] c)))])]]]))
 
 (defn- discussion [task board-id]
   (r/with-let [composing? (r/atom false)]

@@ -132,3 +132,9 @@
   "The plus button's circle. Original: WAh."
   [object]
   (let [{:keys [x y]} (get-in object [:data :rect])] {:cx (+ x 30) :cy (+ y 30) :r 17.5}))
+
+(defn more-button-rect
+  "Where the \"N more\" button is: the strip along the bottom. Original: VUc."
+  [object]
+  (let [{:keys [x y width height]} (get-in object [:data :rect])]
+    {:x (+ x 12) :y (- (+ y height) 12 36) :width (- width 24) :height 36}))

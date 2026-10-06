@@ -18,6 +18,8 @@
             [board.object.state.add :as object-add]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
+            [board.resize.state :as resize]
+            [red.hooks :as hooks]
             [board.plan.stack.object :as object]
             [board.plan.task.object :as task-object]
             [board.plan.task.state :as task]
@@ -79,17 +81,23 @@
 
 (defn layout-cards
   "Puts the cards of stack `stack-id` in its grid, one slot each in order.
-  Original: F1."
+  Original: F1. The cards past its slots are hidden; the stack counts them
+  (:more-count) for its \"N more\" button."
   [db board-id stack-id]
   (let [stack (get-in db (items/item-path board-id stack-id))
-        ctx (placeholder/render-context db board-id)]
+        ctx (placeholder/render-context db board-id)
+        n (count (cards db board-id stack-id))
+        more (max 0 (- n (:capacity (object/grid stack))))
+        db (if (not= more (get-in stack [:data :more-count] 0))
+             (upd/update-object db (update stack :data (fn [d] (if (pos? more) (assoc d :more-count more) (dissoc d :more-count)))))
+             db)]
     (reduce (fn [db [i card]]
-              (if-let [r (object/card-rect stack i)]
-                (let [card (-> card
-                               (assoc-in [:data :rect] r)
-                               (assoc-in [:data :stack-size] (object/stack-size stack)))]
-                  (upd/update-object db (render/render-object card ctx)))
-                db))
+              (let [r (object/card-rect stack i)
+                    card (-> card
+                             (assoc-in [:data :rect] (or r (merge (get-in card [:data :rect]) (select-keys (object/card-rect stack 0) [:x :y]))))
+                             (assoc-in [:data :stack-size] (object/stack-size stack)))
+                    card (if r (update card :data dissoc :overflow?) (assoc-in card [:data :overflow?] true))]
+                (upd/update-object db (render/render-object card ctx))))
             db (map-indexed vector (cards db board-id stack-id)))))
 
 (defn- empty-title? [db card]
@@ -230,3 +238,26 @@
                  (if old-stack-id (layout-cards db file-id old-stack-id) db)))
       old-stack-id (leave-stack db file-id id)
       :else db)))
+
+;; ---------------------------------------------------------------------------
+;; Resizing a stack: it is as high as a whole number of rows of cards, and its
+;; cards follow it.
+
+(defn- min-stack-size [stack]
+  (let [{:keys [width height]} (object/slot-size (object/stack-size stack))]
+    {:width (+ width 12) :height (+ 60 height 48)}))
+
+(defmethod resize/min-size :stack [stack] (min-stack-size stack))
+
+(defmethod resize/on-resize :stack [stack]
+  (let [{:keys [height]} (object/slot-size (object/stack-size stack))
+        h (get-in stack [:data :rect :height])
+        rows (max 1 (js/Math.round (/ (- h 60 48) height)))]
+    (assoc-in stack [:data :rect :height] (+ 60 (* rows height) 48))))
+
+(hooks/add-hook :board.object.state.upd/did-modify-object-hook ::layout-on-resize
+                (fn [db object before]
+                  (if (and before (= :stack (get-in object [:data :object-type])) (not (:deleted object))
+                           (not= (get-in object [:data :rect]) (get-in before [:data :rect])))
+                    (layout-cards db (:parent-id object) (:item-id object))
+                    db)))

@@ -70,6 +70,9 @@
         tx (+ x left)
         ty (+ y top)
         fade-x (- (+ x width) right)]
+    (if (get-in object [:data :overflow?])
+      ;; A card past the stack's slots is not drawn; the stack shows it in its panel.
+      (-> object (assoc-in [:data :rect] {:x x :y y :width 0 :height 0}) (update :data dissoc :gfx :text-rect))
     (-> object
         (assoc-in [:data :rect] {:x x :y y :width width :height height})
         (assoc-in [:data :size] size)
@@ -87,4 +90,4 @@
                       [:stop {:offset 0 :stop-opacity 0.1 :data-stop-color bg-tok :stop-color bg}]
                       [:stop {:offset 0.5 :stop-opacity 0.75 :data-stop-color bg-tok :stop-color bg}]
                       [:stop {:offset 0.75 :stop-opacity 1 :data-stop-color bg-tok :stop-color bg}]]
-                     [:rect {:x fade-x :y y :width right :height height :fill (str "url(#" fade-id ")") :rx 3 :ry 3}]]]]))))
+                     [:rect {:x fade-x :y y :width right :height height :fill (str "url(#" fade-id ")") :rx 3 :ry 3}]]]])))))
