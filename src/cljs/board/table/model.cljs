@@ -107,3 +107,46 @@
         cells (vec (for [r row-ids c col-ids] [r c]))
         i (first (keep-indexed (fn [i c] (when (= c [row-id col-id]) i)) cells))]
     (when i (get cells (+ i step)))))
+
+;; Selected cells: {:anchor [row-index col-index] :focus [row-index col-index] :kind}, kept
+;; in the db at [selection-key table-id].
+
+(def selection-key ::selection)
+
+(defn index-of [v x] (first (keep-indexed (fn [i y] (when (= x y) i)) v)))
+
+(defn dims
+  "[row-ids col-ids] of `table` in order."
+  [table]
+  [(ordered-ids (get-in table [:data :rows]) :y)
+   (ordered-ids (get-in table [:data :cols]) :x)])
+
+(defn bounds
+  "The selection `sel` as {:r0 :r1 :c0 :c1}, indexes in the table's order."
+  [{[ar ac] :anchor [fr fc] :focus}]
+  {:r0 (min ar fr) :r1 (max ar fr) :c0 (min ac fc) :c1 (max ac fc)})
+
+(defn selected-ids
+  "{:rows [row-id…] :cols [col-id…]} that `sel` takes in."
+  [table sel]
+  (let [[row-ids col-ids] (dims table)
+        {:keys [r0 r1 c0 c1]} (bounds sel)]
+    {:rows (subvec row-ids r0 (inc r1)) :cols (subvec col-ids c0 (inc c1))}))
+
+(defn all-selected?
+  "Whether `sel` takes in every cell."
+  [table sel]
+  (let [[row-ids col-ids] (dims table)
+        {:keys [r0 r1 c0 c1]} (bounds sel)]
+    (and (zero? r0) (zero? c0) (= r1 (dec (count row-ids))) (= c1 (dec (count col-ids))))))
+
+(defn selection-rect
+  "The board rect of the cells `sel` takes in."
+  [table sel]
+  (let [{:keys [rows cols]} (selected-ids table sel)
+        first-cell (cell-rect table (first rows) (first cols))
+        last-cell (cell-rect table (last rows) (last cols))]
+    {:x (:x first-cell) :y (:y first-cell)
+     :width (- (+ (:x last-cell) (:width last-cell)) (:x first-cell))
+     :height (- (+ (:y last-cell) (:height last-cell)) (:y first-cell))}))
+

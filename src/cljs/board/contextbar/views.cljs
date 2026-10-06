@@ -5,6 +5,8 @@
   (:require [board.connector.state.move-anchor]
             [board.contextbar.state :as state]
             [board.contextbar.views.palette :as palette]
+            [board.table.contextbar]
+            [board.wireframe.element.contextbar]
             [board.object.state.moving]
             [board.pointer.state.busy]
             [board.resize.state]

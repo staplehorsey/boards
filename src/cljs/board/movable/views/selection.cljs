@@ -5,6 +5,7 @@
   (main.js:238120-238400)."
   (:require [board.attachment.model :as attachment]
             [board.canvas.draw :as draw]
+            [board.input.state]
             [board.mindmap.state]
             [board.object.state.bounds]
             [board.object.state.upd]
@@ -45,6 +46,52 @@
 
 (defmethod selection-rect* :default [object _vk]
   [:rect (merge (object-rect object) (selection-rect-props))])
+
+(defmulti block-hitboxes
+  "The parts of a selected object that react to a press on their own, as
+  [[id {:rect :on-click}] ...]: a checkbox's box. Original: XQg."
+  (fn [object _vk] (object-type object)))
+(defmethod block-hitboxes :default [_ _] nil)
+
+(defn- blocky-selection-rect
+  "The outline of a selected form component: a stroke in the selection color,
+  its blocks' hit areas unless it is being edited. Original: Ybn (dRg, ZQg)."
+  [object vk]
+  (let [editing? (<sub :board.input.state/is-input-object-id? (:item-id object) vk)
+        zoom (<sub ::viewport/zoom vk)
+        hitboxes (when-not editing? (block-hitboxes object vk))]
+    (cond-> [:g [:rect (merge (object-rect object)
+                              {:fill :none :stroke "oklch(67% 0.184343 301)" :stroke-width (* zoom 1.5)
+                               :stroke-linecap :round :stroke-linejoin :round
+                               :stroke-opacity (if editing? 0.3 1)})]]
+      (seq hitboxes)
+      (conj (into [:g]
+                  (map (fn [[id {:keys [rect on-click]}]]
+                         ^{:key (str id)}
+                         [:rect (merge rect {:fill-opacity 0 :cursor :pointer
+                                             :on-mouse-down (fn [e] (.stopPropagation e))
+                                             :on-click (fn [e] (.stopPropagation e) (on-click))})]))
+                  hitboxes)))))
+
+(doseq [t [:w-input :w-dropdown :w-group :w-tabs :w-slider]]
+  (defmethod selection-rect* t [object vk] [blocky-selection-rect object vk]))
+
+(defmulti extra-handles
+  "The handles a selected object has besides its resize handles: a
+  tooltip's tip, a slider's value. Original: kli, Fji."
+  (fn [object _vk] (object-type object)))
+(defmethod extra-handles :default [_ _] nil)
+
+(defn round-handle
+  "A round handle at (`x`, `y`) that a press drags, in `data-wc`, drawn at
+  the pixel size whatever the zoom. Original: wNf."
+  [{:keys [x y zoom data-wc active? on-mouse-down cursor]}]
+  [:g {:pointer-events :auto :class "us-0133cae6 us-71f2c6f5 us-830c48f3" :style {:transform (str "scale(" zoom ")")}}
+   [:g {:class (str "us-9750bd04 " (if active? "us-89472e2e" "us-61648c9c") " us-1b2cd455")
+        :data-wc data-wc :on-mouse-down on-mouse-down :cursor (or cursor "grab")}
+    [:circle {:cx x :cy y :r 12}]]
+   [:circle {:cx x :cy y :r 4 :stroke-width 1.5 :pointer-events :none
+             :class "us-504e8cd5 us-361ddafe us-8b0761e5 us-41b3b48d"}]])
 
 (defmulti interactive?
   "Whether pressing the outline is left to the object. Original: uMg
@@ -208,6 +255,15 @@
 (defmethod resizable-height? :fresh-table [o] (not (get-in o [:data :adding?])))
 (defmethod resizable-height? :w-input [o] (boolean (get-in o [:data :multiline])))
 
+(defmulti offset-handles?
+  "Whether the resize handles sit outside the object, which has little room
+  at its sides. Original: ybn (board.object.model)."
+  object-type)
+(defmethod offset-handles? :default [_] false)
+(doseq [t [:w-annotation :w-group :w-tabs :w-slider :w-lorem]]
+  (defmethod offset-handles? t [_] true))
+(defmethod offset-handles? :w-button [o] (= :underline (get-in o [:data :style :deco])))
+
 (defmulti lock-aspect?
   "Original: k7b."
   object-type)
@@ -222,6 +278,7 @@
             :objects [object]
             :viewport-key vk
             :lock-aspect? (lock-aspect? object)
+            :offset-handles? (offset-handles? object)
             :no-edges? no-edges?}])
 
 ;; ---------------------------------------------------------------------------

@@ -4,15 +4,31 @@
   the cells' positions and gfx; its own gfx only places them, and the canvas
   draws them where :g.cells is. Original: the :fresh-table renderer (Haf,
   main.js:253440-253530) and the :g.cells tag (JMf, main.js:500935).
-  TODO(port): the other head styles (header column, striped rows), cell
-  fills and colors, icons in cells."
+  TODO(port): icons in cells (they come from the icon index)."
   (:require [board.canvas.draw :as canvas-draw]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
             [board.table.model :as model]
             [board.text.layout :as layout]
+            [board.text.state :as text]
             [board.wireframe.element.kit :as kit]
             [red.canvas.draw :as draw]))
+
+(def metrics
+  "Font size, line height and the padding of a cell at each text size. The
+  table has the four smallest. Original: the table's cell metrics (Haf)."
+  {:xs {:font 13 :line 16 :px 8 :py 3}
+   :s {:font 15 :line 20 :px 10 :py 5}
+   :m {:font 18 :line 24 :px 12 :py 7}
+   :l0 {:font 21 :line 28 :px 14 :py 9}})
+
+(def sizes [:xs :s :m :l0])
+
+(defn size-of [object] (get-in object [:data :style :font-size] :m))
+
+(defn cell-metrics [object] (metrics (size-of object) (metrics :m)))
+
+(defmethod text/supported-text-sizes :fresh-table [_] sizes)
 
 (defn row-cells
   "The content blocks of the cell of row item `row` in column `col-id`."
@@ -26,23 +42,59 @@
 
 (defn- laid-out-cell
   "The cell's text at the column's width: {:laid-out :lines :width :height}."
-  [blocks col-width]
-  (let [laid-out (render/lay-out {:data {:content blocks}} kit/font-size (- col-width (* 2 model/cell-padding-x)))
+  [blocks col-width {:keys [font px]}]
+  (let [laid-out (render/lay-out {:data {:content blocks}} font (- col-width (* 2 px)))
         lines (mapcat :lines laid-out)]
     {:laid-out laid-out :width (layout/text-width lines) :height (layout/lines-height lines)}))
 
-(defn- header-cell? [data row-index]
-  (and (not (:adding? data)) (zero? row-index)))
+(defn head-style
+  "The header's style of table `object`: {:deco :outline|:fill|:alt|:hide
+  :color}. Original: WFc."
+  [object lookup]
+  (or (some-> lookup (#(% (get-in object [:data :head-id]))) :data :head-style) {:deco :outline}))
 
-(defn- cell-gfx [theme color {:keys [laid-out]} width height]
-  (let [[border-tok border] (kit/color-of theme :table-cell-outline-border color)
-        [bg-tok bg] (kit/color-of theme :table-cell-outline-bg color)]
+(defn table-style
+  "The body's: {:deco :outline|:fill :color}."
+  [object lookup]
+  (some-> lookup (#(% (get-in object [:data :head-id]))) :data :table-style))
+
+(defn- header-cell? [data head row-index]
+  (and (not (:adding? data)) (not= :hide (:deco head)) (zero? row-index)))
+
+(defn- cell-look
+  "How a cell of the table draws: {:fill? :color :alt?}. The header is silver
+  and the body white unless the table has a color of its own, and a cell may
+  have both of its own. Original: hyc, fyc and uyc."
+  [head table header? body-index {:keys [deco color]}]
+  (let [hidden? (= :hide (:deco head))
+        look (if header?
+               {:fill? (not= :outline (:deco head)) :color (or (:color head) :silver)}
+               {:fill? (= :fill (:deco table))
+                :alt? (and (= :alt (:deco head)) (even? body-index))
+                :color (or (when hidden? (:color head)) :white)})]
+    (cond-> look
+      deco (assoc :fill? (= :fill deco) :alt? false)
+      color (assoc :color color))))
+
+(defn- z-index
+  "Cells over the others the more they stand out: filled and colored."
+  [{:keys [fill? color]}]
+  (+ (if fill? 1 0) (if (= :white color) 0 2)))
+
+(defn- cell-gfx [theme {:keys [fill? color alt?]} {:keys [laid-out]} width height {:keys [font px py]} align]
+  (let [[border-tok border] (kit/color-of theme (if fill? :table-cell-border :table-cell-outline-border) color)
+        [bg-tok bg] (kit/color-of theme (cond fill? :table-cell-bg alt? :table-cell-outline-bg-alt :else :table-cell-outline-bg) color)]
     [:g.cell
      [:g
       [:rect {:x -2 :y -2 :width (+ width 4) :height (+ height 4) :data-fill border-tok :fill border}]
       [:rect {:x 0 :y 0 :width width :height height :data-fill bg-tok :fill bg}]]
-     (render/text-gfx laid-out model/cell-padding-y kit/font-size (constantly model/cell-padding-x)
-                      (kit/color-of theme :text color))
+     (render/text-gfx laid-out py font
+                      (fn [line]
+                        (case align
+                          :center (/ (- width (:width line 0)) 2)
+                          :right (- width px (:width line 0))
+                          px))
+                      (kit/color-of theme (if fill? :text-auto :text) color))
      nil]))
 
 (def ^:private min-column-width 30)
@@ -76,6 +128,10 @@
         {:keys [cols rows head-id edit-cell content] :as data} (:data object)
         col-ids (model/ordered-ids cols :x)
         row-ids (model/ordered-ids rows :y)
+        metrics (cell-metrics object)
+        {:keys [px py line]} metrics
+        head (head-style object lookup)
+        table (table-style object lookup)
         widths (fit-widths (mapv #(get-in cols [% :width]) col-ids)
                            (get-in object [:data :rect :width]) (:adding? data))
         ;; Each row is as high as its tallest cell needs.
@@ -85,10 +141,10 @@
                          [[row-id col-id] (laid-out-cell (if (= [row-id col-id] edit-cell)
                                                            content
                                                            (or (row-cells row col-id) (empty-blocks col-id)))
-                                                         (nth widths ci))]))
+                                                         (nth widths ci) metrics)]))
         heights (mapv (fn [row-id]
-                        (max model/cell-height
-                             (+ (* 2 model/cell-padding-y)
+                        (max (+ (* 2 py) line)
+                             (+ (* 2 py)
                                 (reduce max 0 (map #(:height (texts [row-id %])) col-ids)))))
                       row-ids)
         [xs width] (model/positions widths)
@@ -98,18 +154,19 @@
         cells (into {}
                     (for [[ri row-id] (map-indexed vector row-ids)
                           [ci col-id] (map-indexed vector col-ids)
-                          :let [header? (header-cell? data ri)
-                                color (if header? :silver :white)
+                          :let [header? (header-cell? data head ri)
+                                cell (when lookup (get-in (lookup row-id) [:data :cells col-id]))
+                                look (cell-look head table header? (if (= :hide (:deco head)) ri (dec ri)) cell)
                                 text (texts [row-id col-id])
                                 w (nth widths ci) h (nth heights ri)]]
                       [[row-id col-id]
-                       (cond-> {:content-rect {:x model/cell-padding-x :y model/cell-padding-y
+                       (cond-> {:content-rect {:x px :y py
                                                :width (:width text) :height (:height text)}
-                                :gfx (cell-gfx theme color text w h)
+                                :gfx (cell-gfx theme look text w h metrics (:text-align cell))
                                 :hitboxes nil :ref-item-deps nil}
                          ;; Only the edited row's cells keep these while it is edited.
                          (and edit-cell (not= row-id (first edit-cell))) (dissoc :hitboxes :ref-item-deps)
-                         header? (assoc :z-index 2))]))]
+                         (pos? (z-index look)) (assoc :z-index (z-index look)))]))]
     (-> object
         (update :data assoc
                 :cols cols' :rows rows' :cells cells :head-id head-id

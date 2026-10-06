@@ -129,7 +129,9 @@
                         :else
                         {:x x :y y :font-family layout/font-family :font-size font-size
                          :font-style (if (contains? ms :i) :italic :normal)
-                         :font-weight (if (or (contains? ms :b) (:bold? layout/*style*)) :bold :normal)})
+                         :font-weight (cond (:title? layout/*style*) (or (:title-weight layout/*style*) 700)
+                                           (or (contains? ms :b) (:bold? layout/*style*)) :bold
+                                           :else :normal)})
                text]]]]
     (reduce (fn [g [mark id]]
               (if (= :a (nodes/mark-key mark))
@@ -208,12 +210,14 @@
 
 (defn text-gfx
   "[:g.content …] for laid-out blocks (see `lay-out`); `line-x` gives a
-  line's x, lines start at `top`. Paragraphs are in a group each,
+  line's x, lines start at `top`; `fill` is a color or a function of a
+  block's color. Paragraphs are in a group each,
   consecutive list blocks of one kind in one group, nested by level."
   [laid-out top font-size line-x fill]
   (let [items (second
                (reduce (fn [[y out] {:keys [lines tag indent style] :as b}]
                          (let [tops (reductions + y (map :height lines))
+                               fill (if (fn? fill) (fill b) fill)
                                bfs (or (:font-size style) font-size)
                                base (layout/style-baseline (or style (layout/block-style tag font-size)) bfs)
                                lines-gfx (binding [layout/*style* style]
@@ -1078,8 +1082,7 @@
 (defmethod render-object :w-divider [object {:keys [theme]}]
   ;; A 2px line between two corners of the rect. Original: the :w-divider
   ;; renderer of the wireframe components.
-  ;; TODO(port): its selection (endpoint handles, divider-endpoint-handle)
-  ;; and context bar (outline, dash, color).
+  ;; TODO(port): its selection (endpoint handles, divider-endpoint-handle).
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         {frx :rx fry :ry} (get-in object [:data :from-rel] {:rx 0 :ry 0})
         {trx :rx tRy :ry} (get-in object [:data :to-rel] {:rx 1 :ry 1})
@@ -1088,7 +1091,9 @@
         [tok col] (color-of theme :stroke-outline-no-fill (get-in object [:data :style :color] :silver))]
     (update object :data assoc
             :path (paper/path [[x1 y1] [x2 y2]] false)
-            :gfx [:g [:line {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :stroke-width 2 :data-stroke tok :stroke col}]])))
+            :gfx [:g [:line (cond-> {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :stroke-width 2 :data-stroke tok :stroke col}
+                              (= :dashes (get-in object [:data :style :deco]))
+                              (assoc :stroke-dasharray "8, 8" :stroke-dashoffset 0))]])))
 
 ;; ---------------------------------------------------------------------------
 ;; Text

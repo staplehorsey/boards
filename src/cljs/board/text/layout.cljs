@@ -32,6 +32,11 @@
   Measured from the original's board text (30.6px for 18px text …)."
   {:h1 1.7 :h2 1.35 :h3 1.1})
 
+(def title-sizes
+  "A label's font size and line height, by the font size of the component it
+  labels. Original: cii and dii."
+  {13 [11 12] 15 [13 16] 18 [15 20] 21 [15 20] 27 [18 24] 36 [21 28]})
+
 (def code-block-padding
   "The room a code block takes around its text: left and right, top and
   bottom."
@@ -90,6 +95,8 @@
       (heading-factors tag) (let [f (heading-factors tag)]
                               {:font-size (* f font-size) :lh (* f lh) :bold? true :factor f})
       (= :code-block tag) {:font-size (* 0.85 font-size) :lh lh :mono? true}
+      (= :title tag) (let [[fs lh] (get title-sizes font-size [15 20])]
+                       {:font-size fs :lh lh :bold? true :title? true})
       :else {:font-size font-size :lh lh})))
 
 (defn line-height
@@ -103,7 +110,8 @@
   (let [lh (line-height font-size)
         pad (js/Math.ceil (/ (- lh font-size) 2))
         descent (/ font-size 6)]
-    (- lh pad descent)))
+    ;; (The smallest size sits a bit lower than the rest do: 12.5, measured.)
+    (if (= 13 font-size) 12.5 (- lh pad descent))))
 
 (defn style-baseline
   "Offset of the baseline from the top of a line of a block set in `style`
@@ -111,7 +119,7 @@
   and code blocks; plain text uses `baseline`."
   [style font-size]
   (let [lh (:lh style)]
-    (cond (:bold? style) (- (:font-size style) (if (> (:font-size style) 30) 0.2 0.1))
+    (cond (and (:bold? style) (not (:title? style))) (- (:font-size style) (if (> (:font-size style) 30) 0.2 0.1))
           (:mono? style) (- lh (* (/ 7 24) lh))
           :else (baseline font-size))))
 

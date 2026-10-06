@@ -68,60 +68,69 @@
 ;; ---------------------------------------------------------------------------
 ;; Text
 
-(def ^:private line-height 24)
-
 (defn- text-lines
   "The first `n` lines of `n` paragraphs of the placeholder text from the
   paragraph `seed` on, wrapped at `width`; a blank line between paragraphs.
   Original: Pii and Rii."
-  [seed n width]
+  [seed n width px bold?]
   (let [paras (take n (drop seed (cycle lorem-text/paragraphs)))
-        lines (mapcat (fn [p] (concat (map :text (layout/break-lines p kit/font-size width)) [""])) paras)]
+        lines (binding [layout/*style* (when bold? {:bold? true})]
+                (mapcat (fn [p] (concat (map :text (layout/break-lines p px width)) [""])) paras))]
     (vec (take n lines))))
 
 (defonce ^:private measure-ctx (delay (.getContext (js/document.createElement "canvas") "2d")))
 
 (defn- raw-width
-  "The width of `text` in the board font, as the browser measures it."
-  [text]
+  "The width of `text` in the board font at `px`, as the browser measures it."
+  [text px]
   (let [^js c @measure-ctx]
-    (set! (.-font c) (str kit/font-size "px " layout/font-family))
+    (set! (.-font c) (str px "px " layout/font-family))
     (.-width (.measureText c text))))
 
 (defn- block-line
   "A line of the placeholder text as blocks: one rect for each word."
-  [line top x]
-  (let [space (raw-width " ")]
+  [line top x px]
+  (let [space (raw-width " " px)
+        h (- (layout/line-height px) 5)]
     (into [:g {:transform (str "matrix(1 0 0 1 0 " top ")")}]
      (second (reduce (fn [[off out] word]
-                       (let [w (raw-width word)]
+                       (let [w (raw-width word px)]
                          [(+ off w space)
                           (cond-> out
-                            (seq word) (conj [:rect {:x (+ x off 1) :y 1 :width (- w 2) :height 19 :rx 1 :ry 1}]))]))
+                            (seq word) (conj [:rect {:x (+ x off 1) :y 1 :width (- w 2) :height h :rx 1 :ry 1}]))]))
                      [0 []] (str/split line #"\s"))))))
 
 (defmethod render/render-object :w-lorem [object {:keys [theme]}]
   (let [{:keys [x y width height]} (get-in object [:data :rect])
+        {:keys [font-size font-weight font-style text-align color] :or {font-size :m text-align :left color :default}}
+        (get-in object [:data :style])
+        px (get render/text-font-sizes font-size 18)
+        line-height (layout/line-height px)
         block? (= :block (get-in object [:data :mode]))
         seed (or (get-in object [:data :seed]) (rand-int (count lorem-text/paragraphs)))
         height (max height line-height)
         n (js/Math.floor (/ height line-height))
-        lines (text-lines seed n width)
+        lines (text-lines seed n width px (= :bold font-weight))
         text (str/trim (apply str (map #(if (seq %) % "\n\n") lines)))
         shown (let [ls (vec (str/split-lines (str/replace (apply str (interpose "\n" lines)) #"\s+$" "")))] ls)
-        [tok col] (kit/color-of theme (if block? :bg :text-col) :default)
-        attrs {:data-fill tok :fill col :font-family layout/font-family :font-size kit/font-size
-               :font-style :normal :font-weight :normal :height height :width width :x x :xml-space :preserve
+        [tok col] (kit/color-of theme (if block? :bg :text-col) color)
+        attrs {:data-fill tok :fill col :font-family layout/font-family :font-size px
+               :font-style (if (= :italic font-style) :italic :normal)
+               :font-weight (if (= :bold font-weight) :bold :normal) :height height :width width :x x :xml-space :preserve
                :y y}
-        base (layout/baseline kit/font-size)
+        base (layout/baseline px)
+        [anchor line-x] (case text-align
+                          :center [:middle (+ x (/ width 2))]
+                          :right [:end (+ x width)]
+                          [:start x])
         rect {:x x :y y :width width :height height}]
     (update object :data assoc
             :seed seed :text text :rect rect :text-rect rect
             :gfx (if block?
-                   [:g (into [:g attrs] (map-indexed (fn [i l] (block-line l (+ y 3 (* i line-height)) x)) shown))]
+                   [:g (into [:g attrs] (map-indexed (fn [i l] (block-line l (+ y (/ (- line-height 18) 2) (* i line-height)) x px)) shown))]
                    [:g (into [:text attrs]
-                             (map-indexed (fn [i l] [:tspan {:class "us-61798cdd" :key i :text-anchor :start :x x
-                                                             :y (+ y base (* i line-height))}
+                             (map-indexed (fn [i l] [:tspan {:class "us-61798cdd" :key i :text-anchor anchor :x line-x
+                                                             :y (js/Math.floor (+ y base (* i line-height)))}
                                                      l])
                                           shown))]))))
 
@@ -287,7 +296,12 @@
         autosize? (get-in object [:data :autosize])
         color (get-in object [:data :style :color] :purple)
         {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object (if autosize? 216 (max 1 (- width 24))))
-        w (if autosize? (max 50 (+ text-w 24)) (max 50 width))
+        ;; A numbered annotation has its number in a 50px strip before the text.
+        number (when (get-in object [:data :annotation-number?]) (get-in object [:data :annotation-number]))
+        number-w (when number (binding [layout/*style* {:bold? true}] (layout/measure (str number) 27)))
+        w (cond number (if autosize? (if (zero? text-w) 50 (+ 50 text-w 12)) (max 50 width))
+                autosize? (max 50 (+ text-w 24))
+                :else (max 50 width))
         h (if autosize? (max 50 (+ text-h 26)) (max 50 height (+ text-h 26)))
         ;; Typing grows the box to the left and about its middle: the arrow's
         ;; tip stays.
@@ -296,13 +310,15 @@
         rect {:x x :y y :width w :height h}
         anchor [(+ x w 20) (+ y (/ h 2))]
         {:keys [start shaft-end head collision-path]} (arrow-geometry rect anchor)
-        text-box {:x (+ x 12) :y (+ y 13) :width text-w :height text-h}
-        [stroke-tok stroke] (kit/color-of theme :stroke-outline color)
-        [fill-tok fill] (kit/color-of theme :fill-outline color)]
+        text-box {:x (if number (- (+ x w) 12 text-w) (+ x 12)) :y (+ y 13) :width text-w :height text-h}
+        fill? (= :fill (get-in object [:data :style :deco]))
+        [stroke-tok stroke] (kit/color-of theme (if fill? :bg :stroke-outline) color)
+        [fill-tok fill] (kit/color-of theme (if fill? :bg :fill-outline) color)
+        [text-tok text-fill] (kit/color-of theme (if fill? :text-auto :text) color)]
     (-> object
         (kit/with-block-rects laid-out text-box text-box)
         (update :data assoc
-                :rect rect :text-rect text-box :number-text-rect {:width 0 :height 24}
+                :rect rect :text-rect text-box :number-text-rect {:width (if number (js/Math.ceil number-w) 0) :height 24}
                 :arrow-position {:x (first anchor) :y (second anchor)}
                 :collision-path collision-path
                 :gfx [:g
@@ -310,12 +326,17 @@
                        [:g {:data-fill stroke-tok :data-stroke stroke-tok :fill stroke :stroke stroke}
                         [:path {:d (points-d [start shaft-end]) :stroke-width 4 :stroke-linecap "square"}]
                         [:path {:d (str (points-d head) " z") :stroke-width 3 :stroke-linejoin "round"}]]
-                       [:rect (assoc rect :rx 3 :ry 3 :data-fill fill-tok :fill fill :data-stroke stroke-tok :stroke stroke
-                                     :stroke-width 4)]
-                       nil nil nil]
+                       [:rect (cond-> (assoc rect :rx 3 :ry 3 :data-fill fill-tok :fill fill)
+                                (not fill?) (assoc :data-stroke stroke-tok :stroke stroke :stroke-width 4))]
+                       (when number
+                         [:text {:class "always-visible" :data-fill text-tok :fill text-fill
+                                 :font-family layout/font-family :font-size 27 :font-weight :bold :text-anchor :middle
+                                 :x (+ x 25) :y (+ y (/ h 2) 9)}
+                          (str number)])
+                       nil nil]
                       nil
                       (render/text-gfx laid-out (:y text-box) kit/font-size (constantly (:x text-box))
-                                       (kit/color-of theme :text color))]))))
+                                       (kit/color-of theme (if fill? :text-auto :text) color))]))))
 
 ;; A resized annotation keeps its size, no longer sized to its text.
 (defmethod resize/on-resize :w-annotation [object] (update object :data dissoc :autosize))
