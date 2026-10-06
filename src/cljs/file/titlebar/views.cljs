@@ -14,6 +14,7 @@
             [items.trash.state]
             [items.views.titlebar :as titlebar]
             [red.content-size]
+            [theme.editor.views]
             [red.keyboard.views :as kb]
             [search.state.combined-menu]
             [search.views]
