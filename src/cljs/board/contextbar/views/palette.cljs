@@ -65,6 +65,7 @@
             [editor.core.state.upd :as editor-upd]
             [editor.core.views.input :as editor-input]
             [editor.code-block.state :as code-block]
+            [editor.ref.plugins.search-menu.state :as search-state]
             [editor.slash.state :as slash]
             [board.editor.state :as editor-state]
             [editor.selection.dom :as selection-dom]
@@ -403,9 +404,7 @@
        ;; In a code block: its language (cOg).
        [code-language ids vk]])))
 
-;; TODO(port): mention search (:editor.ref.plugins.search-menu.state/open)
-;; lists the workspace's people and boards, which the local app has no
-;; service for; and the link menu for objects that aren't being edited.
+;; (The link menu for objects that aren't being edited is link-edit.)
 (declare link-edit)
 
 (defn link-button
@@ -419,9 +418,18 @@
     [link-edit [id] vk {:tooltip "Add link" :active? (some? (get-in (first (<sub ::objects [id] vk)) [:data :url]))}]))
 
 (defn mention-button
-  "Original: CNg."
-  [_id _vk]
-  [button {:icon :at-mention-20 :tooltip "Mention" :shortcut ["@"]}])
+  "Types an @ at the selection, which opens the mention menu there; an object
+  not being edited opens its editor first. Original: CNg (gZd)."
+  [id vk]
+  [button {:icon :at-mention-20 :tooltip "Mention" :shortcut ["@"]
+           :on-click (fn [_]
+                       (if-let [{:keys [edit!]} (editing-selection [id])]
+                         (edit! [::search-state/type-trigger vk id "@"])
+                         (do (flow/dispatch :board.input.state/set-input-object-id id vk :force? true)
+                             (js/setTimeout (fn []
+                                              (when-let [{:keys [edit!]} (editing-selection [id])]
+                                                (edit! [::search-state/type-trigger vk id "@"])))
+                                            200))))}])
 
 (defn- swatch-fill
   "A sticky note's fill for `color` (the :sticky-fill token, light)."
@@ -617,13 +625,15 @@
        [:<>
         [layout-buttons vk ids]
         (for [[i row] (map-indexed vector rows)]
-          ^{:key i}
-          (into [group]
-                (map-indexed (fn [j {:keys [align icon label shortcut]}]
-                               [button {:on-click #(flow/dispatch :board.object.state.align/align-selected-objects vk align)
-                                        :tooltip label :shortcut shortcut :icon icon
-                                        :first? (zero? j) :last? (= j (dec (count row)))}])
-                             row)))])]))
+          ;; (A key on the form would not reach the vector it makes.)
+          (with-meta
+            (into [group]
+                  (map-indexed (fn [j {:keys [align icon label shortcut]}]
+                                 [button {:on-click #(flow/dispatch :board.object.state.align/align-selected-objects vk align)
+                                          :tooltip label :shortcut shortcut :icon icon
+                                          :first? (zero? j) :last? (= j (dec (count row)))}])
+                               row))
+            {:key i}))])]))
 
 (defn more-buttons
   "Duplicate, comment and the overflow menu. Original: B6 / pbn (one object)
