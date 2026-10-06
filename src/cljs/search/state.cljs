@@ -1,8 +1,11 @@
 (ns search.state
   "Searching the workspace, and the text typed into a search field. Original:
   search.state (BAc, IAc, main.js:209700-209770, 441680-441705).
-  TODO(server): the search itself is a request to the server's index
-  (items.search, init-search, FAc); with no server it always fails, and says so.
+  The original's search is a request to a server index (items.search,
+  init-search, FAc). Ours runs over the items in the app (editor.link.search,
+  search.views): in server mode the app holds every item of the workspace,
+  and locally the whole library, so no request is made; the remote path here
+  fails and says so, as offline.
 
       {::root {:search-text string}}"
   (:require [uni.flow :as flow]))

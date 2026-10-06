@@ -2,9 +2,11 @@
   "Link objects: a web page's favicon beside its address. Original: the :link
   object type (board.link.model, main.js:443601-443620, 258593, 211790-211990)
   and its renderer (pZe/oZe/gZe/jZe/dZe, main.js:240590-240790).
-  TODO(server): the page's title and icon come from the server's
-  links.enrich (IZe); without it a link shows its address and the fallback
-  icon. Embeds (video providers) and cards with an image (nZe) need it too."
+  The page's title comes from the server's link.enrich (IZe; docs/SERVER.md),
+  which the editor's link menu uses; a link object here still shows its
+  address and the fallback icon (no icon or image is fetched), and embeds
+  (video providers) and cards with an image (nZe) are not ported.
+  TODO(port): link objects showing the enriched title, icon and image."
   (:require [board.object.render :as render]
             [board.text.layout :as layout]
             [clojure.string :as str]

@@ -782,7 +782,9 @@
   link to; the results list shows it loading until something is found.
   With a server, a typed web address also lists the title of its page (the
   link service's enrich, link.enrich), as the first result.
-  TODO(server): the server's index (search.state)."
+  The search itself is over the items in the app (editor.link.search): in
+  server mode the app holds every item of the workspace, so the server's
+  index (search.state) is not asked."
   [_vk _object-id _box _close!]
   (let [query (r/atom "")
         active (r/atom nil)
