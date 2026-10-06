@@ -563,12 +563,12 @@
             :handler [:board.wireframe.element.state/select-element-tool :element id :shortcut shortcut]}))})
 
 ;; Original: the :kb-mode/task-tool shortcuts (main.js:498846).
-;; TODO(port): x (icon).
 (defmethod keyboard/mode-shortcuts :kb-mode/task-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts
    [{:shortcut "a" :title "Add card" :handler [:board.plan.task.state/select-task-tool :visible? true :shortcut "a"]}
-    {:shortcut "s" :title "Add stack" :handler [:board.plan.stack.state/select-stack-tool :visible? true :shortcut "s"]}]})
+    {:shortcut "s" :title "Add stack" :handler [:board.plan.stack.state/select-stack-tool :visible? true :shortcut "s"]}
+    {:shortcut "x" :title "Icon" :handler [:board.icon.state/select-icon-tool :shortcut "x"]}]})
 
 ;; While the All tools menu is open, each item's one-key shortcut picks it.
 ;; Original: the :kb-mode/add-menu shortcuts (main.js:491398).

@@ -14,6 +14,7 @@
     "test:library": "npm run build:static && node scripts/library-e2e.mjs",
     "next:watch": "shadow-cljs watch app",
     "next:build": "shadow-cljs compile app",
+    "audit:shortcuts": "node parity/audit-shortcuts.mjs",
     "next:test": "shadow-cljs compile test && node --require ./src/test/node-setup.cjs target/test/node-tests.cjs",
     "parity": "node parity/run.mjs",
     "parity:record": "node parity/run.mjs --record",
