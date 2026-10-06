@@ -3,6 +3,7 @@
   (Qgi/Lgi/Ogi, main.js:350057-350490 and 505494-505520)."
   (:require [app.api]
             [command.registry :as registry]
+            [file.titlebar.viewers :as viewer-bar]
             [common.icon :refer [icon]]
             [common.tooltip :refer [tooltip]]
             [board.image.crop.editing :as crop-editing]
@@ -39,11 +40,12 @@
     [titlebar/sync-indicator]]])
 
 (defn- viewers
-  "Other people viewing the file, and the connection status. Original: aei."
-  [_item-id]
-  ;; TODO(server): viewer avatars and the follow menu need the realtime presence of other
-  ;; viewers; the local app has none, so only the (empty) slot renders.
-  [titlebar/group nil])
+  "Other people viewing the file (avatars and the follow menu). Original: aei.
+  The local app has no other viewers, so only the (empty) slot renders."
+  [item-id]
+  (if (app.api/server-mode?)
+    [viewer-bar/slot item-id]
+    [titlebar/group nil]))
 
 (defn- export-button
   "Export in the former Share position, as the local host adapter restores it

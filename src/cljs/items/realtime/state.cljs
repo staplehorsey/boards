@@ -98,6 +98,7 @@
     (assoc known-item :deleted true)))
 
 (declare flush!)
+(declare resend-presence!)
 
 (defn- schedule-flush! []
   (when-not @flush-timer
@@ -317,7 +318,10 @@
 (defn- on-message [^js e]
   (let [^js msg (js/JSON.parse (.-data e))]
     (case (.-type msg)
-      "hello" (swap! state assoc :connection (aget msg "connection"))
+      "hello" (do (swap! state assoc :connection (aget msg "connection"))
+                  ;; The presence this client has (the board it is on), for the others to see: a
+                  ;; board opened before the socket was, or before it reconnected, said nothing yet.
+                  (resend-presence!))
       "items" (do (note-stag! (aget msg "stag"))
                   (when-not (= (aget msg "origin") (:connection @state))
                     (flow/dispatch ::apply-remote-items (aget msg "items"))))
@@ -408,6 +412,12 @@
     (swap! presence assoc :timer nil)
     (when (and latest (not= latest sent) (send! (assoc latest :type "presence")))
       (swap! presence assoc :sent latest))))
+
+(defn- resend-presence!
+  "Sends the latest presence again over the new connection."
+  []
+  (swap! presence assoc :sent nil)
+  (when (:latest @presence) (send-presence-now!)))
 
 (defn send-presence!
   "Shares this client's state on `board-id`: {:pos :selection :name}.
