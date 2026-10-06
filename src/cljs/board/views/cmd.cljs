@@ -27,6 +27,8 @@
             [board.plan.task.state]
             [board.selection.state]
             [board.simple-note.state]
+            [board.timer.state]
+            [board.voting.state]
             [board.state.access]
             [app.api :as api]
             [board.template.state]
@@ -102,6 +104,11 @@
              :on-invoke-event [:board.frame.section.state/select-section-tool]}
    :task {:id :tool-task :title "Task" :icon :obj-card-outline-20 :category :tools :when :kb-pred/readwrite
           :on-invoke-event [:board.plan.task.state/select-task-tool]}
+   :timer {:id :tool-timer :title "Timer" :icon :timer-20 :category :tools :when :kb-pred/readwrite
+           :on-invoke-event [:board.timer.state/select-timer-tool]}
+   ;; The voting tool opens the panel that starts a session (board.voting.state).
+   :voting {:id :tool-voting :title "Voting" :icon :thumbs-up-20 :category :tools :when :kb-pred/readwrite
+            :on-invoke-event [:board.voting.state/open-start-panel]}
    :table {:id :tool-table :title "Table" :icon :obj-table-20 :category :tools :shortcut "E" :when :kb-pred/readwrite
            :on-invoke-event [:board.flowchart.tools.state/select-shape-tool :table :visible? true]}
    :template {:id :tool-template :title "Template" :icon :template-20 :category :tools :shortcut "defmod-alt-T"
@@ -262,8 +269,9 @@
       (take 1 (upload-commands vk))
       [(:section t)
        (assoc (:task t) :hidden? (not tasks?))
-       ;; TODO(port): the timer (W6h) and voting (X6h) tools, and the sequence
-       ;; diagram (Z6h, a workspace feature), once ported.
+       (:timer t)
+       (:voting t)
+       ;; TODO(port): the sequence diagram (Z6h, a workspace feature), once ported.
        (:table t)
        (:template t)]
       (rest (upload-commands vk))

@@ -50,6 +50,7 @@
             [board.mindmap.state]
             [board.mindmap.state.move]
             [board.mindmap.views.interactions]
+            [board.plan.note.state]
             [board.simple-note.state :as simple-note]
             [board.clipboard.state]
             [board.comment.state]
@@ -651,6 +652,41 @@
                             (if-let [stack-id (get-in object [:data :parent-object-id])]
                               (flow/dispatch :board.plan.stack.state/add-button-clicked vk stack-id)
                               (flow/dispatch :board.plan.task.state/add-card-beside vk (:item-id object)))
+                            true))}]})
+
+;; Original: the :kb-mode/notes-tool shortcuts (main.js:495563). The original
+;; defines this mode but nothing enters it (the card tool's own shortcut, A,
+;; comes from its toolbar item), and nor does the port.
+(defmethod keyboard/mode-shortcuts :kb-mode/notes-tool [_ _context]
+  {:props {:when :kb-pred/readwrite}
+   :shortcuts
+   [{:shortcut "a" :title "Note tool" :handler [:board.plan.note.state/select-note-tool :visible? true :shortcut "a"]}
+    {:shortcut "s" :title "Stack tool" :handler [:board.plan.stack.state/select-stack-tool :visible? true :shortcut "s"]}
+    {:shortcut "x" :title "Icon tool" :handler [:board.icon.state/select-icon-tool :shortcut "x"]}]})
+
+;; A selected note: ctrl-enter expands it, shift-enter adds one after it in its
+;; stack; with a stack selected, shift-enter edits its title.
+;; Original: the :kb-mode/note shortcuts (main.js:495566).
+(defmethod keyboard/mode-shortcuts :kb-mode/note [_ _context]
+  {:props {:when :kb-pred/readwrite :data {:object-type :note}}
+   :shortcuts
+   [{:shortcut "defmod-enter" :title "Expand card"
+     :handler (for-single :note
+                          (fn [note vk]
+                            (flow/dispatch :board.plan.note.state/open-note-modal vk (:item-id note))
+                            true))}
+    {:shortcut "shift-enter" :title "Add card"
+     :handler (for-single :note
+                          (fn [note vk]
+                            (when-let [stack-id (get-in note [:data :parent-object-id])]
+                              (flow/dispatch :board.plan.stack.state/add-note-to-stack vk stack-id)
+                              true)))}
+    {:shortcut "shift-enter" :title "Edit stack title"
+     :handler (for-single :stack
+                          (fn [stack vk]
+                            (flow/dispatch :board.viewport.state/scroll-object-into-view vk stack :text-rect? true)
+                            (flow/dispatch :board.input.state/set-input-object-id (:item-id stack) vk
+                                           :autoselect :all :force? true)
                             true))}]})
 
 ;; While the All tools menu is open, each item's one-key shortcut picks it.

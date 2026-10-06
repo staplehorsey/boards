@@ -543,7 +543,8 @@
 (defmethod quickadd* :mindmap [object vk] [mindmap-quickadd object vk])
 
 (defmethod quickadd* :simple-note [object vk]
-  ;; TODO(port): only when the notes feature allows (s3d).
-  [sticky-quickadd object vk])
+  ;; Not while a voting session runs. Original: s3d.
+  (when (<sub :board.simple-note.state/show-quickadd? (:file-id vk))
+    [sticky-quickadd object vk]))
 
 (defn supports-text? [object] (draw/supports-rtf? object))

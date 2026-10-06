@@ -106,7 +106,8 @@
       (events/on-click vk object e (board-pos vk e)))))
 
 ;; The toolbar modes that add something at a double click on empty canvas (a
-;; card in the cards mode). Returns true when it did. Original: seh.
+;; card in the cards mode, a note in the notes mode). Returns true when it did.
+;; Original: seh.
 (defmulti canvas-double-click
   (fn [vk _e] (flow/sub @flow/app-db :board.toolbar.mode.state/toolbar-mode-for vk)))
 (defmethod canvas-double-click :default [_ _] nil)
@@ -114,8 +115,7 @@
 (defn- on-double-click
   "A double click on an object (groups aside) goes to it; otherwise the
   canvas's double click leaves the entered group. Not with a freehand tool,
-  in pan mode or read-only. Original: teh, with seh's default.
-  TODO(port): the notes mode's canvas double click (adding a note)."
+  in pan mode or read-only. Original: teh, with seh's default."
   [vk ^js e]
   (let [db @flow/app-db]
     (when (and (not (flow/sub db :board.tool.state/active-freehand-tool?))

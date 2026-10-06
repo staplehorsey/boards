@@ -88,10 +88,15 @@
    :ref-item-deps nil})
 
 
-;; Original: YUm :simple-note via :board.simple-note.state/show-quickadd?.
-;; Hidden while a voting session runs on the board.
+;; Whether the quick add buttons show: not while a voting session runs on the
+;; board. Original: s3d (:board.simple-note.state/show-quickadd?).
+(flow/reg-sub ::show-quickadd?
+              (fn [voting-in-progress? _file-id] (not voting-in-progress?))
+              (fn [file-id] [:board.voting.state/in-progress? file-id]))
+
+;; Original: YUm :simple-note.
 (defmethod frame/quickadd-visible? :simple-note [object _]
-  (not (:running? (flow/sub @flow/app-db :board.voting.state/session (:parent-id object)))))
+  (flow/sub @flow/app-db ::show-quickadd? (:parent-id object)))
 
 
 ;; A placed sticky remembers the size it was placed at.
