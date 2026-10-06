@@ -55,6 +55,8 @@
 ;; ---------------------------------------------------------------------------
 ;; Members and invitations
 
+(declare load-role-requests!)
+
 (defn load-members! []
   (let [w (workspace-id @flow/app-db)]
     (flow/dispatch :workspace.state.members/load-members w)
@@ -62,7 +64,23 @@
     (when (flow/sub @flow/app-db :workspace.state.get/admin?)
       (-> (api/call! "workspace.get-pending-invitations" {:workspace-id w})
           (.then #(put! :invitations %))
-          ignore))))
+          ignore)
+      (load-role-requests!))))
+
+(defn load-role-requests!
+  "Reads the viewers' requests for editor access (admins)."
+  []
+  (when (flow/sub @flow/app-db :workspace.state.get/admin?)
+    (-> (api/call! "workspace.list-role-requests" {:workspace-id (workspace-id @flow/app-db)})
+        (.then #(put! :role-requests %))
+        ignore)))
+
+(defn resolve-role-request!
+  "Approves (makes the viewer an editor) or denies the request of `user-id`."
+  [user-id approve?]
+  (-> (call "workspace.resolve-role-request" {:workspace-id (workspace-id @flow/app-db) :user-id user-id :approve approve?})
+      (.then (fn [_] (load-role-requests!) (load-members!)))
+      ignore))
 
 (defn invite! [email role]
   (when-not (str/blank? email)
@@ -95,11 +113,20 @@
   (ignore (.then (call "team.get-team" {:team-id team-id})
                  #(flow/dispatch ::set-value :team %))))
 
-(defn create-team! [name]
+(defn create-team!
+  "Makes a team (private: only its members see its section and what is in it)."
+  [name private?]
   (when-not (str/blank? name)
-    (-> (call "team.create" {:workspace-id (workspace-id @flow/app-db) :name (str/trim name)})
+    (-> (call "team.create" {:workspace-id (workspace-id @flow/app-db) :name (str/trim name) :private? (boolean private?)})
         (.then (fn [{:keys [team-id]}] (load-teams!) (load-team! team-id)))
         ignore)))
+
+(defn update-team!
+  "Changes team `team-id`: any of :name, :icon, :color and :private?."
+  [team-id changes]
+  (-> (call "team.update" (assoc changes :team-id team-id))
+      (.then (fn [_] (load-team! team-id) (load-teams!)))
+      ignore))
 
 (defn delete-team! [team-id]
   (-> (call "team.delete" {:team-id team-id}) (.then (fn [_] (put! :team nil) (load-teams!))) ignore))

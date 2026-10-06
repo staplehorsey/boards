@@ -21,18 +21,23 @@
    [:div {:style {:padding "5px" :max-height "420px" :overflow-y :auto}}
     (if (empty? options)
       [:div {:style {:padding "8px" :opacity 0.6}} "No results"]
-      (for [[i [id title ic shortcut]] (map-indexed vector options)]
+      (for [[i [id title ic shortcut group]] (map-indexed vector options)
+            :let [prev-group (nth (nth options (dec i) nil) 4 nil)]]
         ^{:key id}
-        [:div {:role "menuitem" :data-kind (name id)
-               :on-click (fn [_] (on-choose id))
-               :style {:display :flex :align-items :center :gap "10px" :height "31px" :padding "0 8px"
-                       :border-radius "5px" :cursor :pointer
-                       :background (when (= i selected) "rgb(35,134,222)")}}
-         [icon {:icon ic}]
-         [:span {:style {:flex 1}} title]
-         (for [[j k] (map-indexed vector shortcut)]
-           ^{:key j} [:kbd {:style {:background "rgba(255,255,255,0.2)" :border-radius "3px" :padding "0 5px"
-                                    :font-size "11px" :margin-left "4px"}} k])]))]])
+        [:<>
+         ;; A rule between the groups of the menu.
+         (when (and (pos? i) (some? group) (not= group prev-group))
+           [:div {:role "separator" :style {:height "1px" :margin "4px 0" :background "rgba(255,255,255,0.1)"}}])
+         [:div {:role "menuitem" :data-kind (name id)
+                :on-click (fn [_] (on-choose id))
+                :style {:display :flex :align-items :center :gap "10px" :height "31px" :padding "0 8px"
+                        :border-radius "5px" :cursor :pointer
+                        :background (when (= i selected) "rgb(35,134,222)")}}
+          [icon {:icon ic}]
+          [:span {:style {:flex 1}} title]
+          (for [[j k] (map-indexed vector shortcut)]
+            ^{:key j} [:kbd {:style {:background "rgba(255,255,255,0.2)" :border-radius "3px" :padding "0 5px"
+                                     :font-size "11px" :margin-left "4px"}} k])]]))]])
 
 (defn menu
   "The menu, if open, for the page viewport key `vk`."

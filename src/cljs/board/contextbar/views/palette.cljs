@@ -52,11 +52,18 @@
             [board.toolbar.views]
             [board.undo.state :as undo]
             [board.plan.note.state]
+            [board.compound.selection]
+            [board.sequence-diagram.compound.combine]
+            [board.sequence-diagram.compound.state]
+            [board.sequence-diagram.diagram :as diagram]
             [board.simple-note.state]
             [board.text.layout]
             [board.text.state :as text]
             [editor.core.state.upd :as editor-upd]
             [editor.core.views.input :as editor-input]
+            [editor.code-block.state :as code-block]
+            [editor.slash.state :as slash]
+            [board.editor.state :as editor-state]
             [editor.selection.dom :as selection-dom]
             [board.viewport.pan.state]
             [common.button :refer [styled-button]]
@@ -318,11 +325,42 @@
    {:tag :ol :icon :text-list-ordered-20 :title "Numbered list"}
    {:tag :checklist :icon :text-list-checkbox-20 :title "Checklist"}])
 
-;; TODO(port): the block menu lists paragraph, headings 1-3 and code blocks too
-;; (YMg, :editor.block-menu.state); the editor and board.text.layout have no
-;; heading or code block yet.
+(defn code-language
+  "The Syntax Highlighting menu of the code block the selection is in: its
+  language, and the list to pick another. Nothing for other blocks. Original:
+  cOg with YNg."
+  [ids vk]
+  (r/with-let [open? (r/atom false)]
+    (when-let [{:keys [object-id anchor focus edit!]} (when (seq (<sub ::objects ids vk)) (editing-selection ids))]
+      (when-let [syntax (some-> (editor-input/object @flow/app-db vk object-id)
+                                (code-block/selection-syntax anchor focus))]
+        [:<>
+         [divider]
+         [:div {:class "us-4bff2973"}
+          [button {:raw-contents? true :tooltip (when-not @open? "Syntax Highlighting")
+                   :shortcut [c/mod-key c/shift-key "K"] :with-subopts? true :width 105
+                   :on-click #(c/toggle-on-click % open?)}
+           [:span {:style {:padding "0 6px" :font-size "13px" :font-weight 600 :text-align :left :width "100%"
+                           :color "var(--us-fg-base-elevated-88b39708)"}}
+            (code-block/title-of syntax)]]
+          (when @open?
+            [c/menu {:center-on-overflow? true :bottom-placement? false}
+             [:div {:style {:max-height "372px" :overflow-y :auto}}
+              (for [[s title] code-block/languages]
+                ^{:key s} [c/menu-item {:title title :selected? (= s syntax)
+                                        :on-click (fn [] (reset! open? false)
+                                                    (edit! [::code-block/set-syntax vk object-id s]))}])]])]]))))
+
+;; The block menu lists the block types the object type supports (YMg, the
+;; JU of the object type): paragraph, headings 1-3, the lists and code.
+(defn- block-menu-items
+  "[tag title icon shortcut] of the block types of an object of `object-type`."
+  [object-type]
+  (let [supported (editor-state/supported-block-tags object-type)]
+    (filterv #(and (contains? (set (:block-kinds slash/menu)) (first %)) (contains? supported (first %))) slash/kinds)))
+
 (defn block-type
-  "The list type toggle and its menu. Original: ZMg."
+  "The list type toggle and its menu of block types. Original: ZMg."
   [ids vk]
   (r/with-let [open? (r/atom false)
                last-tag (r/atom :ul)]
@@ -332,9 +370,12 @@
                     (some-> (editor-input/object @flow/app-db vk object-id)
                             (editor-upd/selection-block-tag anchor focus))
                     (when (seq objects) (let [tags (set (map text/block-tag objects))] (when (= 1 (count tags)) (first tags)))))
+          items (block-menu-items (get-in (first objects) [:data :object-type]))
           listed? (and current (not= :p current))
           shown (if listed? current @last-tag)
-          {:keys [icon title]} (or (some #(when (= shown (:tag %)) %) block-types) (first block-types))
+          [_ title icon] (or (some #(when (= shown (first %)) %) items)
+                             (some #(when (= shown (:tag %)) [(:tag %) (:title %) (:icon %)]) block-types)
+                             (let [t (first block-types)] [(:tag t) (:title t) (:icon t)]))
           apply! (fn [tag]
                    (when listed? (reset! last-tag current))
                    ;; While editing, the selected blocks change.
@@ -351,9 +392,13 @@
                             :tooltip (when-not @open? "More block types")}]]
         (when @open?
           [c/menu {:center-on-overflow? true}
-           (for [{:keys [tag icon title]} block-types]
-             ^{:key tag} [c/menu-item {:icon icon :title title :selected? (= tag current)
-                                       :on-click (fn [] (reset! open? false) (reset! last-tag tag) (apply! tag))}])])]])))
+           (for [[tag title icon shortcut] items]
+             ^{:key tag} [c/menu-item {:icon icon :title title :shortcut shortcut :selected? (= tag (or current :p))
+                                       :on-click (fn [] (reset! open? false)
+                                                   (when (#{:ul :ol :checklist} tag) (reset! last-tag tag))
+                                                   (apply! tag))}])])]
+       ;; In a code block: its language (cOg).
+       [code-language ids vk]])))
 
 ;; TODO(port): mention search (:editor.ref.plugins.search-menu.state/open)
 ;; lists the workspace's people and boards, which the local app has no
@@ -542,8 +587,6 @@
                 :shortcut [c/shift-key c/alt-key "H"] :disabled? disabled? :last? true
                 :on-click (layout :orientation/lr)}]])))
 
-;; TODO(port): combining as a sequence diagram (hJg): the sequence diagram
-;; object (renderer, P8e generation) is not ported yet.
 (defn- arrange-buttons
   "Group, layout and the align rows for several objects: a row keeps the
   alignments at least two (three to distribute) of the objects take part in.
@@ -556,6 +599,12 @@
                      (seq (filter #(<= (if (:distribute? %) 3 2) (takers (:align %))) row)))
                    align-rows)]
     [:<>
+     ;; Two or more actors become one sequence diagram. Original: hJg.
+     (when (<sub :board.sequence-diagram.compound.combine/can-combine-as-sd? vk)
+       [:<>
+        [button {:on-click #(flow/dispatch :board.sequence-diagram.compound.combine/combine-selected-as-sd vk)
+                 :tooltip "Combine as Sequence Diagram" :icon :obj-sequence-diagram-20}]
+        [wide-divider]])
      (when (<sub :board.group.state.upd/groupable-selected-objects vk)
        [:<>
         [button {:on-click #(flow/dispatch :board.group.state.upd/group-selected-objects vk)
@@ -1247,8 +1296,6 @@
    [freehand-kind-controls ids vk]
    [more-buttons ids vk]])
 
-;; TODO(port): the code block variant of this bar (no alignment or color, a
-;; language menu: cOg); the editor has no code blocks to put it on.
 (defmethod options* :text [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]
     [frame {:ids ids :viewport-key vk}
@@ -1418,6 +1465,76 @@
                       :tooltip (if assigned? "Unassign" "Assign to me")
                       :on-click #(doseq [id ids] (flow/dispatch :board.plan.note.state/assign board-id id (when-not assigned? user-id)))}]]]
      [more-buttons ids vk]]))
+
+;; ---------------------------------------------------------------------------
+;; Sequence diagrams. Original: f7 :sequence-diagram (XCh with hEh, and xEh and
+;; DEh for a selected participant and event).
+
+(def ^:private part-colors
+  [[:dark-purple "Purple"] [:blue "Blue"] [:green "Green"] [:orange "Orange"] [:red "Red"] [:whimsy-blue "Light blue"]
+   [:light-gray "Gray"]])
+
+(defn- part-color-button
+  "A button opening the colors a participant or event can have. Original:
+  mEh (a participant's color picker)."
+  [id sub]
+  (r/with-let [open? (r/atom false)]
+    [:div {:class "us-4bff2973" :style {:position "relative"}}
+     [button {:icon :obj-style-multicolor-20 :tooltip (when-not @open? (if (= :participant (:sub-object-type sub)) "Participant color" "Event color"))
+              :on-click #(c/toggle-on-click % open?)}]
+     [c/menu {:visible? @open?}
+      (for [[color title] part-colors]
+        ^{:key color}
+        [c/menu-item {:title title :on-click (fn []
+                                               (reset! open? false)
+                                               (flow/dispatch :board.sequence-diagram.compound.state/set-part-color id sub color))}])]]))
+
+(defn- edit-part-button [id vk]
+  [button {:icon :text-24 :tooltip "Edit text" :shortcut ["Enter"]
+           :on-click #(flow/dispatch :board.sequence-diagram.compound.state/edit-selected vk id)}])
+
+(defn- delete-part-button [id sub]
+  [button {:icon :delete-outline-20 :tooltip "Delete" :shortcut ["Delete"]
+           :on-click #(flow/dispatch :board.sequence-diagram.compound.state/delete-part id sub)}])
+
+(defmethod options* :sequence-diagram [_ ids vk]
+  (let [id (when (= 1 (count ids)) (first ids))
+        sub (when id (<sub :board.compound.selection/selected-sub-object id))]
+    (case (:sub-object-type sub)
+      :participant
+      [frame {:ids ids :viewport-key vk}
+       [edit-part-button id vk]
+       [wide-divider]
+       [part-color-button id sub]
+       [wide-divider]
+       [group
+        [button {:icon :arrow-left-16 :tooltip "Add participant left" :shortcut [c/alt-key "←"] :in-group? true :first? true
+                 :on-click #(flow/dispatch :board.sequence-diagram.compound.state/add-participant-beside vk id (:identifier sub) :left)}]
+        [button {:icon :arrow-right-16 :tooltip "Add participant right" :shortcut [c/alt-key "→"] :in-group? true :last? true
+                 :on-click #(flow/dispatch :board.sequence-diagram.compound.state/add-participant-beside vk id (:identifier sub) :right)}]]
+       [wide-divider]
+       [delete-part-button id sub]]
+
+      :event
+      [frame {:ids ids :viewport-key vk}
+       [edit-part-button id vk]
+       [wide-divider]
+       [part-color-button id sub]
+       [wide-divider]
+       [button {:icon :obj-style-transparent-dashed-20 :tooltip "Toggle dashed line" :shortcut ["-"]
+                :active? (= :dashes (get-in (diagram/event (first (<sub ::objects ids vk)) (:identifier sub)) [:style :deco]))
+                :on-click #(flow/dispatch :board.sequence-diagram.compound.state/toggle-dashed id (:identifier sub))}]
+       [button {:icon :flip-horizontal-20 :tooltip "Flip endpoints" :shortcut ["F"]
+                :on-click #(flow/dispatch :board.sequence-diagram.compound.state/flip-event id (:identifier sub))}]
+       [wide-divider]
+       [delete-part-button id sub]]
+
+      ;; The diagram: split back into actors and connectors.
+      [frame {:ids ids :viewport-key vk}
+       [filter-selection ids vk]
+       [button {:icon :obj-ungroup-20 :tooltip "Split"
+                :on-click #(flow/dispatch :board.sequence-diagram.compound.combine/split-selected vk)}]
+       [more-buttons ids vk]])))
 
 ;; Sorts the cards of the stack. Original: umh.
 (def ^:private sort-choices
@@ -1682,8 +1799,6 @@
 
 (defmethod options* :subopt-text [_ ids vk]
   ;; Original: f7 :subopt-text.
-  ;; TODO(port): the code block language/line numbers (cOg; the editor has no
-  ;; code blocks).
   (let [id (when (= 1 (count ids)) (first ids))
         features (reduce set/intersection (map text-features (<sub ::objects ids vk)))]
     [frame {:ids ids :viewport-key vk}

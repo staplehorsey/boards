@@ -2,8 +2,8 @@
   "The board's context menu. Original: context-menu*
   :board.canvas.views.contextmenu/board (main.js:489067) and its parts (ZIg,
   IIg, SOg, POg, QOg, IOg, zOg; main.js:282345-282420, 307450-307524).
-  TODO(port): the read-only menus (LIg, NIg), the sequence diagram menu
-  (HGg), copying as an image, SVG or a link to the board position (BGg,
+  The sequence diagram's menu of a selected part (HGg) is `sub-object-menu`.
+  TODO(port): the read-only menus (LIg, NIg), copying as an image, SVG or a link to the board position (BGg,
   AGg, DGg, UIg), the Paste as options
   other than plain text (markdown, bulleted list, sticky notes, cards,
   table, image: they convert the clipboard's HTML through the editor's
@@ -22,6 +22,10 @@
             [board.object.state.create]
             [board.object.state.lock :as lock]
             [board.selection.state]
+            [board.compound.selection]
+            [board.sequence-diagram.compound.combine]
+            [board.sequence-diagram.compound.state]
+            [board.sequence-diagram.diagram :as diagram]
             [board.undo.state]
             [items.state]
             [items.state.ops]
@@ -345,15 +349,74 @@
         [menu-item {:title "Insert column left" :icon :table-insert-col-left-20 :on-click (insert :board.table.ops/insert-column c0)}]
         [menu-item {:title "Insert column right" :icon :table-insert-col-right-20 :on-click (insert :board.table.ops/insert-column (inc c1))}]])]))
 
+(defn- direction-item [title icon shortcut on-click]
+  [menu-item {:title title :icon icon :shortcut shortcut :on-click on-click}])
+
+(defn- sequence-diagram-menu
+  "The menu of the selected participant or event of sequence diagram `id`.
+  Original: GGg for :sequence-diagram (HEh for a participant, GEh for an
+  event, and Delete). The original also has Add comment, as the parts have
+  comments of their own there."
+  [vk id {:keys [sub-object-type identifier]}]
+  (let [object (<sub :items.state/item id)
+        arrows {:left [:arrow-left-16 "←"] :right [:arrow-right-16 "→"] :up [:arrow-up-16 "↑"] :down [:arrow-down-16 "↓"]}
+        item (fn [title dir modifier on-click]
+               (let [[icon arrow] (arrows dir)]
+                 [direction-item title icon [modifier arrow] on-click]))
+        sub (fn [title & items] (into [submenu {:title title :menu-size :small :menu-layer-id context-menu/layer-id}] items))
+        dispatch (fn [event & args] #(apply flow/dispatch event args))]
+    [:<>
+     (case sub-object-type
+       :participant
+       (let [left? (some? (diagram/participant-target-index object identifier :left))
+             right? (some? (diagram/participant-target-index object identifier :right))]
+         [:<>
+          [sub "Add participant…"
+           [item "Left" :left c/alt-key (dispatch :board.sequence-diagram.compound.state/add-participant-beside vk id identifier :left)]
+           [item "Right" :right c/alt-key (dispatch :board.sequence-diagram.compound.state/add-participant-beside vk id identifier :right)]]
+          (when (or left? right?)
+            [sub "Move participant…"
+             (when left? [item "Left" :left c/shift-key (dispatch :board.sequence-diagram.compound.state/move-participant id identifier :left)])
+             (when right? [item "Right" :right c/shift-key (dispatch :board.sequence-diagram.compound.state/move-participant id identifier :right)])])])
+       :event
+       (let [{:keys [can-move-up? can-move-down? can-slide-left? can-slide-right? can-shift-1st-left? can-shift-1st-right?
+                     can-shift-2nd-left? can-shift-2nd-right?]} (diagram/can-move object identifier)
+             move (fn [dir] (dispatch :board.sequence-diagram.compound.state/move-selected-part id dir))
+             shift (fn [which dir] (dispatch :board.sequence-diagram.compound.state/shift-endpoint id identifier which dir))]
+         [:<>
+          [menu-item {:title "Toggle dashed line" :shortcut ["-"]
+                      :on-click (dispatch :board.sequence-diagram.compound.state/toggle-dashed id identifier)}]
+          (when (or can-move-up? can-move-down? can-slide-left? can-slide-right?)
+            [sub "Move event…"
+             (when can-move-up? [item "Up" :up c/shift-key (move :up)])
+             (when can-move-down? [item "Down" :down c/shift-key (move :down)])
+             (when can-slide-left? [item "Left" :left c/shift-key (move :left)])
+             (when can-slide-right? [item "Right" :right c/shift-key (move :right)])])
+          (when (or can-shift-1st-left? can-shift-1st-right?)
+            [sub "Shift first endpoint…"
+             (when can-shift-1st-left? [item "Left" :left c/alt-key (shift :left :left)])
+             (when can-shift-1st-right? [item "Right" :right c/alt-key (shift :left :right)])])
+          (when (or can-shift-2nd-left? can-shift-2nd-right?)
+            [sub "Shift second endpoint…"
+             (when can-shift-2nd-left? [item "Left" :left c/mod-key (shift :right :left)])
+             (when can-shift-2nd-right? [item "Right" :right c/mod-key (shift :right :right)])])])
+       nil)
+     [menu-item {:title "Delete" :icon :delete-outline-20 :danger? true :shortcut ["Delete"]
+                 :on-click (dispatch :board.sequence-diagram.compound.state/delete-part id {:sub-object-type sub-object-type :identifier identifier})}]]))
+
 (defn- objects-menu
-  "The menu for several selected objects. Original: MIg.
-  TODO(port): combining as a sequence diagram (JHg)."
+  "The menu for several selected objects. Original: MIg."
   [vk objects]
   [:<>
    [copy-items vk]
    [style-items vk]
    [menu-separator]
    [arrange-menu vk]
+   (when (<sub :board.sequence-diagram.compound.combine/can-combine-as-sd? vk)
+     [:<>
+      [menu-separator]
+      [menu-item {:title "Combine as Sequence Diagram" :icon :obj-sequence-diagram-20
+                  :on-click #(flow/dispatch :board.sequence-diagram.compound.combine/combine-selected-as-sd vk)}]])
    [group-items vk {:disable-grouping? (not (<sub :board.group.state.upd/can-group-selected? vk))
                     :disable-ungrouping? (not (<sub :board.group.state.upd/group-selected? vk))}]
    (when (some lock/lockable? objects) [lock-item vk objects])
@@ -379,8 +442,11 @@
         anchor (<sub :board.selection.state/selected-connector-anchor vk)]
     (case (count objects)
       0 [board-menu vk pos]
-      1 (let [table-sel (<sub :board.table.select/selection vk (:item-id (first objects)))]
+      1 (let [table-sel (<sub :board.table.select/selection vk (:item-id (first objects)))
+              sub-object (when (= :sequence-diagram (get-in (first objects) [:data :object-type]))
+                           (<sub :board.compound.selection/selected-sub-object (:item-id (first objects))))]
           (cond anchor [anchor-menu vk (first objects) anchor]
+                sub-object [sequence-diagram-menu vk (:item-id (first objects)) sub-object]
                 table-sel [table-menu vk (first objects) pos table-sel]
                 :else [object-menu vk (first objects) pos]))
       [objects-menu vk objects])))

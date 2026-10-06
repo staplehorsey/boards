@@ -50,7 +50,7 @@
 
 (def writable-types
   "Item types the server accepts from clients."
-  #{:folder :file :object :section :trash :task-container :task :multipage :comment :template :timer})
+  #{:folder :file :object :section :trash :task-container :task :multipage :comment :template :timer :theme})
 
 (defn item->wire
   "The write for `item`: {item-id, parent-id, item-type, data, title, deleted}."

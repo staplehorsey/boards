@@ -3,6 +3,7 @@
   (Qgi/Lgi/Ogi, main.js:350057-350490 and 505494-505520)."
   (:require [app.api]
             [command.registry :as registry]
+            [file.titlebar.viewers :as viewer-bar]
             [common.icon :refer [icon]]
             [common.tooltip :refer [tooltip]]
             [board.image.crop.editing :as crop-editing]
@@ -33,17 +34,18 @@
    [:div {:class (css :display :flex :align-items :center :flex 1 :min-width 0 :width 0)}
     [titlebar/title {:item item :shrink? true}]
     [titlebar/more {:item item}]
-    ;; The favorites star (xgi) shows only with the workspace's favorites pinlist, an item the local
-    ;; library never creates (the reference shows none either). The sync indicator (n3h) is hidden in
-    ;; the local app; the host reports saves instead.
-    ]])
+    ;; The favorites star (xgi) and the sync indicator (n3h) show with a server; the local library
+    ;; has no account, and the host reports its saves instead.
+    [titlebar/favorite-star {:item item}]
+    [titlebar/sync-indicator]]])
 
 (defn- viewers
-  "Other people viewing the file, and the connection status. Original: aei."
-  [_item-id]
-  ;; TODO(server): viewer avatars and the follow menu need the realtime presence of other
-  ;; viewers; the local app has none, so only the (empty) slot renders.
-  [titlebar/group nil])
+  "Other people viewing the file (avatars and the follow menu). Original: aei.
+  The local app has no other viewers, so only the (empty) slot renders."
+  [item-id]
+  (if (app.api/server-mode?)
+    [viewer-bar/slot item-id]
+    [titlebar/group nil]))
 
 (defn- export-button
   "Export in the former Share position, as the local host adapter restores it

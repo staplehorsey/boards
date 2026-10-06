@@ -12,6 +12,8 @@
             [board.pointer.state.busy]
             [board.resize.state]
             [board.selection.state]
+            [board.editor.state]
+            [editor.contextbar.state]
             [editor.link.plugin.insert-link.state]
             [editor.spelling.hover-menu.state]
             [reagent.core :as r]
@@ -34,8 +36,9 @@
    (let [context (<sub ::state/contextbar-context ids vk)]
      (with-meta (palette/options* context ids vk) {:key (str context)}))])
 
-;; TODO(port): the text editor's own bar (:editor.contextbar.state/contextbar?,
-;; a bar for the editor's text selection) does not exist yet.
+;; The bar is not shown while an editor that draws a bar of its own has it up
+;; (:editor.contextbar.state/contextbar?, a doc's selection bar), unless the
+;; editor is a board object's, whose bar this is.
 (defn- delayed-contextbar
   "Shows the bar for `ids` once they have been selected for 100ms.
   Original: e0h."
@@ -43,7 +46,8 @@
   (r/with-let [shown-ids (r/atom nil)
                timer (atom nil)
                hidden? (r/atom true)]
-    (when-not (or (<sub :board.pointer.state.busy/pointer-busy?)
+    (when-not (or (and (<sub :editor.contextbar.state/contextbar?) (not (<sub :board.editor.state/board-contextbar?)))
+                  (<sub :board.pointer.state.busy/pointer-busy?)
                   (<sub :board.object.state.moving/moving-objects?)
                   (<sub :board.object.state.moving/keyboard-moving?)
                   (<sub :board.resize.state/resizing? vk)

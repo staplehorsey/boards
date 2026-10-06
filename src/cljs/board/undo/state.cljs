@@ -11,6 +11,7 @@
             [board.undo.track.state :as track]
             [board.viewport.state]
             [items.state.select :as select]
+            [items.sync.state :as sync]
             [uni.flow :as flow]))
 
 (defn- path [board-id redo?] [:items board-id :woc (if redo? :redo-checkpoints :checkpoints)])
@@ -25,6 +26,11 @@
   object's editor context (board.editor.state, which requires this
   namespace, registers it here)."}
   commit-hooks (atom {}))
+
+(defonce ^{:doc "Functions (fn [db board-id]) run when a checkpoint is registered, keyed by who
+  registered them. The original's qR also gives the open text editor a checkpoint of its own whose
+  undo is the board's (ERm with :input-undo?); board.editor.state registers that here."}
+  checkpoint-hooks (atom {}))
 
 (def ^:private max-checkpoints
   "How many checkpoints each stack keeps; the oldest goes. Original: XKc."
@@ -45,9 +51,9 @@
   "Closes the pending changes of the selected board into a checkpoint. A
   checkpoint with the :merge-key of the last one joins it. Its
   :custom-events ([event & args]) run when it is undone or redone.
-  Original: qR.
-  TODO(port): the editor's own undo while editing (ERm with :input-undo?)
-  and syncing the board right away (:items.sync.state/sync-items)."
+  Original: qR. A checkpoint with a :merge-key syncs the board right away
+  (:items.sync.state/sync-items), and while a text editor is open it gets a
+  checkpoint of its own, undone with the board's (:input-undo?)."
   [db & {:keys [operation selected-object-ids redo? keep-redo? merge-key custom-events]}]
   (let [board-id (select/item-id db)
         [changes db] (track/take-changes db board-id)]
@@ -59,8 +65,11 @@
                                 :selected-object-ids (or selected-object-ids (when vk (selection/selected-object-ids db vk)))}
                          custom-events (assoc :custom-events custom-events)
                          merge-key (assoc :merge-key merge-key))]
-        (cond-> (update-in db (path board-id redo?) push-checkpoint checkpoint)
-          (and (not redo?) (not keep-redo?)) (assoc-in (path board-id true) [])))
+        (as-> db db
+          (if merge-key (sync/sync-items db {:item-id board-id :only-if-dirty? true :instant-sync? true}) db)
+          (reduce (fn [db f] (f db board-id redo?)) db (vals @checkpoint-hooks))
+          (cond-> (update-in db (path board-id redo?) push-checkpoint checkpoint)
+            (and (not redo?) (not keep-redo?)) (assoc-in (path board-id true) []))))
       db)))
 
 (flow/reg-event ::reg-checkpoint reg-checkpoint)
@@ -92,8 +101,9 @@
   without objects that are still deleted. The original removes an object
   whose creation is undone, where this port marks it deleted; such ids count
   as missing rather than deleted, so they stay selected as in the original.
-  TODO(port): :input-undo? (text editor undo) keeps the selection."
-  [db & {:keys [redo?]}]
+  With :input-undo? (the text editor's undo reaching a board change) the
+  selection is kept as it is."
+  [db & {:keys [redo? input-undo?]}]
   (let [;; Changes not yet in a checkpoint become one first.
         db (reg-checkpoint db :operation :undo/unsquashed-changes!)
         board-id (select/item-id db)
@@ -102,7 +112,7 @@
       (let [db (binding [track/*tracking?* false]
                  (reduce (fn [db c] (restore db c (:revert c))) db (rseq changes)))
             db (reduce (fn [db [event & args]] (apply flow/apply-event db event args)) db custom-events)
-            vk (focused-vk db)
+            vk (when-not input-undo? (focused-vk db))
             db (cond-> db vk (selection/unselect-objects vk))
             inverse (assoc checkpoint
                            :changes (mapv (fn [c] (assoc c :apply (:revert c) :revert (:apply c))) changes)

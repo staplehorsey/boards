@@ -34,7 +34,8 @@ pub fn handles(action: &str) -> bool {
     matches!(
         action,
         "notifications.list" | "notifications.get" | "notifications.set-read" | "notifications.delete"
-            | "notifications.undelete" | "items.comments.recipients" | "items.list-mention-suggestions"
+            | "notifications.undelete" | "notifications.follow-board" | "notifications.get-followed-boards"
+            | "items.comments.recipients" | "items.list-mention-suggestions"
     )
 }
 
@@ -183,6 +184,12 @@ pub async fn after_write(
         if d.user == actor || !is_member(db, workspace, d.user).await {
             continue;
         }
+        // Nobody is told of what they can't see (a private team's board).
+        if let Some(audience) = crate::teams::private_audience(db, d.board.unwrap_or(d.item)).await? {
+            if !audience.contains(&d.user) {
+                continue;
+            }
+        }
         let done = sqlx::query(
             "INSERT INTO notifications (notification_id, workspace_id, user_id, reason, actor_id, item_id, board_id, comment_id, thread_id, excerpt)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING",
@@ -285,6 +292,16 @@ async fn comment_drafts(
             }
         }
     }
+    // The people who follow the board get every new comment (a reply or a task's
+    // comment that already told them keeps its one notification).
+    if let Some(b) = board {
+        let followers: Vec<Uuid> = sqlx::query_scalar("SELECT user_id FROM board_follows WHERE board_id = $1").bind(b).fetch_all(db).await?;
+        for u in followers {
+            if !mentioned.contains(&u) && !out.iter().any(|d| d.user == u && d.comment == Some(item.item_id)) {
+                out.push(draft(u, "comment"));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -336,11 +353,14 @@ async fn title_of(db: &PgPool, id: Uuid) -> ApiResult<Option<(String, String)>> 
 }
 
 async fn counts(db: &PgPool, w: Uuid, me: Uuid) -> ApiResult<(i64, i64)> {
+    let hidden: Vec<Uuid> = crate::teams::hidden_items(db, w, me).await?.into_iter().collect();
     Ok(sqlx::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE read IS NULL) FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND deleted IS NULL",
+        "SELECT count(*), count(*) FILTER (WHERE read IS NULL) FROM notifications
+         WHERE workspace_id = $1 AND user_id = $2 AND deleted IS NULL AND NOT (item_id = ANY($3) OR board_id = ANY($3))",
     )
     .bind(w)
     .bind(me)
+    .bind(hidden)
     .fetch_one(db)
     .await?)
 }
@@ -366,12 +386,14 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let before: Option<DateTime<Utc>> = before.and_then(|ms| Utc.timestamp_millis_opt(ms).single());
             let rows: Vec<Row> = sqlx::query_as(&format!(
                 "SELECT {COLUMNS} FROM notifications n WHERE n.workspace_id = $1 AND n.user_id = $2 AND n.deleted IS NULL
-                 AND ($3::timestamptz IS NULL OR n.created < $3) ORDER BY n.created DESC LIMIT $4"
+                 AND ($3::timestamptz IS NULL OR n.created < $3) AND NOT (n.item_id = ANY($5) OR n.board_id = ANY($5))
+                 ORDER BY n.created DESC LIMIT $4"
             ))
             .bind(w)
             .bind(me)
             .bind(before)
             .bind(limit + 1)
+            .bind(crate::teams::hidden_items(db, w, me).await?.into_iter().collect::<Vec<Uuid>>())
             .fetch_all(db)
             .await?;
             let more = rows.len() as i64 > limit;
@@ -385,11 +407,13 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let w: Uuid = get(p, "workspace-id")?;
             ws::require(db, w, user, Role::Viewer).await?;
             let rows: Vec<Row> = sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM notifications n WHERE n.workspace_id = $1 AND n.user_id = $2 AND n.notification_id = ANY($3) ORDER BY n.created DESC"
+                "SELECT {COLUMNS} FROM notifications n WHERE n.workspace_id = $1 AND n.user_id = $2 AND n.notification_id = ANY($3)
+                 AND NOT (n.item_id = ANY($4) OR n.board_id = ANY($4)) ORDER BY n.created DESC"
             ))
             .bind(w)
             .bind(me)
             .bind(ids(p, "notification-ids")?)
+            .bind(crate::teams::hidden_items(db, w, me).await?.into_iter().collect::<Vec<Uuid>>())
             .fetch_all(db)
             .await?;
             let (total, unread) = counts(db, w, me).await?;
@@ -433,6 +457,36 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .await?;
             let (total, unread) = counts(db, w, me).await?;
             json!({ "total-count": total, "unread-count": unread })
+        }
+        "notifications.follow-board" => {
+            // `flag` false stops following (the comments panel's switch).
+            let board: Uuid = get(p, "board-id")?;
+            let item = items::get(db, board).await?;
+            if item.item_type != "file" {
+                return Err(ApiError::BadRequest("a board".into()));
+            }
+            crate::sharing::require_item(st, &item, user, Role::Viewer).await?;
+            let follow = opt::<bool>(p, "flag")?.unwrap_or(true);
+            if follow {
+                sqlx::query("INSERT INTO board_follows (board_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(board).bind(me).execute(db).await?;
+            } else {
+                sqlx::query("DELETE FROM board_follows WHERE board_id = $1 AND user_id = $2").bind(board).bind(me).execute(db).await?;
+            }
+            json!({ "board-id": board, "following?": follow })
+        }
+        "notifications.get-followed-boards" => {
+            let w: Uuid = get(p, "workspace-id")?;
+            ws::require(db, w, user, Role::Viewer).await?;
+            let ids: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT f.board_id FROM board_follows f JOIN items i ON i.item_id = f.board_id WHERE f.user_id = $1 AND i.workspace_id = $2 AND i.deleted IS NULL",
+            )
+            .bind(me)
+            .bind(w)
+            .fetch_all(db)
+            .await?;
+            let hidden = crate::teams::hidden_items(db, w, me).await?;
+            let ids: Vec<Uuid> = ids.into_iter().filter(|b| !hidden.contains(b)).collect();
+            json!({ "board-ids": ids })
         }
         "items.comments.recipients" => {
             // Who a comment on `item-id` (an object, a task, or a comment of
@@ -525,7 +579,13 @@ async fn recipients(st: &AppState, user: &CurrentUser, item: &Item, text: &str) 
             .fetch_all(db)
             .await?
     };
-    let teams: Vec<(Uuid, String, i64)> = if member {
+    // A comment in a private team's board mentions its members only, and no team.
+    let audience = crate::teams::private_audience(db, item.item_id).await?;
+    let members: Vec<(Uuid, String, String)> = match &audience {
+        Some(a) => members.into_iter().filter(|m| a.contains(&m.0)).collect(),
+        None => members,
+    };
+    let teams: Vec<(Uuid, String, i64)> = if member && audience.is_none() {
         sqlx::query_as(
             "SELECT t.team_id, t.name, count(tm.user_id) FROM teams t LEFT JOIN team_members tm USING (team_id)
              WHERE t.workspace_id = $1 AND lower(t.name) LIKE $2 GROUP BY t.team_id ORDER BY t.name",

@@ -28,6 +28,7 @@
             [board.plan.task.canvas]
             [board.plan.stack.state]
             [board.plan.note.state]
+            [board.sequence-diagram.state]
             [board.plan.task.state]
             [board.wireframe.element.state]
             [board.wireframe.frame.state]

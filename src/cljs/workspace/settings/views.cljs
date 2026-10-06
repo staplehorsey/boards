@@ -16,6 +16,7 @@
             [app.api]
             [clojure.string :as str]
             [common.button :refer [styled-button]]
+            [common.reactions.state :as reactions]
             [reagent.core :as r]
             [uni.flow :as flow :refer [<sub]]
             [workspace.settings.state :as settings]
@@ -104,6 +105,16 @@
           my-role (:role (<sub :workspace.state.get/active-workspace))]
       [:div
        (when admin? [invite-form])
+       (when (and admin? (seq (get-value :role-requests)))
+         [:div {:style {:margin-bottom "20px"} :data-wc "role-requests"}
+          [heading "Editor access requests"]
+          (for [{:keys [user-id name email] :as r} (get-value :role-requests)]
+            ^{:key (str user-id)}
+            [row
+             [person r]
+             [:span {:style {:color fg-subtle :font-size "13px"}} "wants to be an editor"]
+             [primary {:on-click #(settings/resolve-role-request! user-id true) :aria-label (str "Approve " email)} "Approve"]
+             [button {:on-click #(settings/resolve-role-request! user-id false) :aria-label (str "Deny " email)} "Deny"]])])
        [heading "Members"]
        (for [{:keys [user-id role] :as m} (get-value :members)]
          ^{:key (str user-id)}
@@ -131,7 +142,12 @@
 ;; ---------------------------------------------------------------------------
 ;; Teams
 
-(defn- team-detail [{:keys [team-id name members]}]
+(defn- private-checkbox [{:keys [checked? on-change label]}]
+  [:label {:style {:display :flex :align-items :center :gap "6px" :font-size "13px" :cursor :pointer}}
+   [:input {:type :checkbox :data-wc "team-private" :checked (boolean checked?) :on-change #(on-change (.. % -target -checked))}]
+   label])
+
+(defn- team-detail [{:keys [team-id name members] private? :private? admin? :admin?}]
   (r/with-let [adding (r/atom "")]
     (let [workspace-members (get-value :members)
           in-team (set (map :user-id members))
@@ -140,14 +156,20 @@
              :aria-label (str "Team " name)}
        [:div {:style {:display :flex :align-items :center :margin-bottom "8px"}}
         [:div {:style {:flex 1 :font-weight 600}} name]
-        [button {:on-click #(settings/delete-team! team-id) :tint :red} "Delete team"]]
+        (if admin?
+          [:<>
+           [private-checkbox {:checked? private? :label "Private: only its members see its boards"
+                              :on-change #(settings/update-team! team-id {:private? %})}]
+           [button {:on-click #(settings/delete-team! team-id) :tint :red} "Delete team"]]
+          [:span {:style {:color fg-subtle :font-size "13px"}} (if private? "Private team" "Open team")])]
        (for [{:keys [user-id role] :as m} members]
          ^{:key (str user-id)}
          [row [person m]
           [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}} role]
-          [button {:on-click #(settings/remove-team-member! team-id user-id) :aria-label (str "Remove " (:email m) " from team")}
-           "Remove"]])
-       (when (seq candidates)
+          (when admin?
+            [button {:on-click #(settings/remove-team-member! team-id user-id) :aria-label (str "Remove " (:email m) " from team")}
+             "Remove"])])
+       (when (and admin? (seq candidates))
          [:div {:style {:display :flex :gap "8px" :margin-top "10px"}}
           [:select {:value @adding :aria-label "Add to team" :style (assoc input-style :flex 1)
                     :on-change #(reset! adding (.. % -target -value))}
@@ -160,8 +182,9 @@
 
 (defn- teams-tab []
   (r/with-let [_ (do (settings/load-teams!) (settings/load-members!))
-               name (r/atom "")]
-    (let [submit #(do (settings/create-team! @name) (reset! name ""))
+               name (r/atom "")
+               private? (r/atom false)]
+    (let [submit #(do (settings/create-team! @name @private?) (reset! name "") (reset! private? false))
           open (get-value :team)]
       [:div
        [heading "Teams"]
@@ -170,10 +193,12 @@
         [text-input {:value @name :on-change #(reset! name %) :on-enter submit :placeholder "Team name"
                      :aria-label "Team name" :style (assoc input-style :flex 1)}]
         [primary {:on-click submit :disabled? (str/blank? @name)} "Create team"]]
-       (for [{:keys [team-id name member-count]} (get-value :teams)]
+       [:div {:style {:margin-bottom "12px"}}
+        [private-checkbox {:checked? @private? :label "Private team" :on-change #(reset! private? %)}]]
+       (for [{:keys [team-id name member-count] private? :private?} (get-value :teams)]
          ^{:key (str team-id)}
          [row
-          [:div {:style {:flex 1 :font-weight 500}} name]
+          [:div {:style {:flex 1 :font-weight 500}} name (when private? [:span {:style {:color fg-subtle :font-size "12px" :margin-left "8px"}} "Private"])]
           [:span {:style {:color fg-subtle :font-size "13px"}} (str member-count (if (= 1 member-count) " member" " members"))]
           [button {:on-click #(settings/load-team! team-id) :selected? (= team-id (:team-id open))} "Manage"]])
        (when open [team-detail open])])))
@@ -431,12 +456,69 @@
                :on-change #(do (settings/import! (aget (.. % -target -files) 0)) (set! (.. % -target -value) ""))}]]]))
 
 ;; ---------------------------------------------------------------------------
+;; Custom emojis (the original's settings.emojis.views, /settings/custom-emojis)
+
+(defn- emoji-name-from-file
+  "A name for a picture: its file name's base, as the emoji pattern allows."
+  [file-name]
+  (let [base (-> (or file-name "") (str/replace #"\.[^.]*$" "") str/lower-case (str/replace #"[^a-z0-9_-]+" "-") (str/replace #"^-+|-+$" ""))]
+    (subs base 0 (min 32 (count base)))))
+
+(defn- add-emoji-form []
+  (r/with-let [name (r/atom "") file (r/atom nil) error (r/atom nil) busy? (r/atom false)]
+    (let [valid? (and @file (reactions/valid-name? @name) (not @busy?))
+          submit (fn []
+                   (when valid?
+                     (reset! busy? true)
+                     (reset! error nil)
+                     (flow/dispatch :common.reactions.state/add-custom-emoji @name @file
+                                    (fn [message]
+                                      (reset! busy? false)
+                                      (if message
+                                        (reset! error message)
+                                        (do (reset! name "") (reset! file nil)))))))]
+      [:div {:style {:margin-bottom "20px"}}
+       [heading "Add an emoji"]
+       [hint "A PNG, JPEG, GIF or WebP picture up to 512 KB. Names are 2 to 32 letters, numbers, dashes or underscores."]
+       [:div {:style {:display :flex :gap "8px" :align-items :center :flex-wrap :wrap}}
+        [:input {:type :file :accept "image/png,image/jpeg,image/gif,image/webp" :aria-label "Emoji picture"
+                 :on-change (fn [e]
+                              (let [f (aget (.. e -target -files) 0)]
+                                (reset! file f)
+                                (when (and f (str/blank? @name)) (reset! name (emoji-name-from-file (.-name f))))))}]
+        [text-input {:value @name :on-change #(reset! name (str/lower-case %)) :on-enter submit :placeholder "name"
+                     :aria-label "Emoji name" :id "custom-emoji-name-input" :style (assoc input-style :width "180px")}]
+        [primary {:on-click submit :disabled? (not valid?)} "Add emoji"]]
+       (when (and (not (str/blank? @name)) (not (reactions/valid-name? @name)))
+         [hint "Use 2 to 32 lowercase letters, numbers, dashes or underscores."])
+       (when @error [:div {:role :alert :style {:color danger :margin-top "8px"}} @error])])))
+
+(defn- emojis-tab []
+  (r/with-let [_ (flow/dispatch :common.reactions.state/fetch-custom-emojis true)]
+    (let [emojis (<sub :common.reactions.state/custom-emojis)
+          admin? (<sub :workspace.state.get/admin?)
+          me (<sub :account.state.user/user-id)]
+      [:div
+       (when (<sub :workspace.state.get/editor?) [add-emoji-form])
+       [heading "Custom emojis"]
+       (if (empty? emojis)
+         [hint "No custom emojis yet."]
+         (for [{:keys [emoji-id name url created-by]} emojis]
+           ^{:key (str emoji-id)}
+           [row
+            [:img {:src url :alt (str ":" name ":") :style {:width "28px" :height "28px" :object-fit :contain}}]
+            [:div {:style {:flex 1 :min-width 0}} (str ":" name ":")]
+            (when (or admin? (and (= (str created-by) (str me)) (<sub :workspace.state.get/editor?)))
+              [button {:on-click #(flow/dispatch :common.reactions.state/delete-custom-emojis [emoji-id])
+                       :aria-label (str "Delete :" name ":")} "Delete"])]))])))
+
+;; ---------------------------------------------------------------------------
 ;; The dialog
 
 (defn- tabs []
   (cond-> [[:general "General"] [:members "Members"] [:teams "Teams"] [:sign-in "Sign-in"] [:domains "Domains"]]
     (<sub :app.api/billing?) (conj [:billing "Billing"])
-    true (conj [:developers "Developers"] [:export "Export & import"])))
+    true (conj [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
 
 (defn- create-workspace []
   (r/with-let [name (r/atom "")]
@@ -495,6 +577,7 @@
             :sign-in ^{:key :sign-in} [sign-in-tab]
             :developers ^{:key :developers} [developers-tab]
             :export ^{:key :export} [export-tab]
+            :emojis ^{:key :emojis} [emojis-tab]
             nil)]])]]))
 
 (defn settings-layer

@@ -96,6 +96,10 @@ pub async fn call(
             let (first, last) = name.trim().split_once(char::is_whitespace).unwrap_or((name.trim(), ""));
             json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email })
         }
+        "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
+        a if crate::emojis::handles(a) => crate::emojis::call(&st, &user, a, &p).await?,
+        a if crate::favorites::handles(a) => crate::favorites::call(&st, &user, a, &p).await?,
+        a if crate::requests::handles(a) => crate::requests::call(&st, &user, a, &p).await?,
         a if crate::notifications::handles(a) => crate::notifications::call(&st, &user, a, &p).await?,
         a @ ("voting.start" | "voting.get" | "voting.vote" | "voting.end") => crate::voting::call(&st, &user, a, &p).await?,
         "link.enrich" => {
@@ -337,11 +341,17 @@ pub async fn call(
             } else {
                 let role = ws::require(db, w, &user, Role::Commenter).await?;
                 items::check_writer(db, role, me, &writes).await?;
+                teams::check_writes(db, w, me, &writes).await?;
                 billing::check_writable(&st, w).await?;
                 billing::check_object_limit(&st, w, &writes).await?;
                 items::write(db, &st.hub, w, me, writes, origin).await?;
             }
-            let (changed, stag) = items::since(db, w, since).await?;
+            let (mut changed, stag) = items::since(db, w, since).await?;
+            // What's in a private team the user isn't in stays out of their copy.
+            let hidden = teams::hidden_items(db, w, me).await?;
+            if !hidden.is_empty() {
+                changed.retain(|i| !hidden.contains(&i.item_id));
+            }
             json!({ "stag": stag, "items": changed })
         }
         "items.list-log" => {
@@ -369,7 +379,7 @@ pub async fn call(
             sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             json!(items::children(db, parent).await?)
         }
-        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link"
+        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link" | "items.set-share-password"
             | "items.list-shared-with-me" | "items.sync-shared") => sharing::call(&st, &user, a, &p).await?,
 
         other => return Err(ApiError::UnknownAction(other.to_string())),

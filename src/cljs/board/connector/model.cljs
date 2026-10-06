@@ -515,6 +515,14 @@
 
 (defn- round1 [n] (/ (js/Math.round (* n 10)) 10))
 
+(defn end-pos
+  "The position of an attached end: `rel` within `rect`; an end locked to an
+  actor's lifeline (:dy) is that far below the rect's top. Original: rel->abs
+  (oF) and its :sd-actor method."
+  [rect {:keys [rx ry dy]}]
+  {:x (+ (:x rect) (* rx (:width rect)))
+   :y (if (some? dy) (+ (:y rect) dy) (+ (:y rect) (* ry (:height rect))))})
+
 (defn end-center
   "Where an end is: at its rel within the attached object, with the axis
   (:rel-axis, the rel's :a or the nearer sides') and the side (:dir) it
@@ -524,8 +532,9 @@
   (if object
     (when-let [r (get-in object [:data :rect])]
       (if rel
-        (let [{:keys [rx ry a]} rel
-              p {:x (+ (:x r) (* rx (:width r))) :y (+ (:y r) (* ry (:height r)))}
+        (let [{:keys [rx ry a dy]} rel
+              ry (if (some? dy) 0.5 ry)
+              p (end-pos r rel)
               axis (or a (if (< (* (min ry (- 1 ry)) (:height r)) (* (min rx (- 1 rx)) (:width r))) :y :x))
               center? (and (number? rx) (number? ry) (= 0.5 (round1 rx)) (= 0.5 (round1 ry)))]
           (assoc p :rel-axis axis
@@ -663,11 +672,6 @@
   [connector id]
   (let [{:keys [from-id to-id]} (:data connector)]
     (or (= id from-id) (= id to-id))))
-
-(defn end-pos
-  "The position of an attached end: `rel` within `rect`."
-  [rect {:keys [rx ry]}]
-  {:x (+ (:x rect) (* rx (:width rect))) :y (+ (:y rect) (* ry (:height rect)))})
 
 (defn reroute
   "Re-routes `connector` for its attached objects as they are now (`lookup`

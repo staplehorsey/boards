@@ -11,6 +11,8 @@
             [editor.smart-delimiters.model :as model]
             [uni.flow :as flow]))
 
+(defn- block-tag [o [block-id _]] (get-in o [:data :content block-id :tag]))
+
 (def plugin
   "Original: zZd (FD of the plugin type)."
   {:id :editor.smart-delimiters.model/plugin-type})
@@ -27,8 +29,8 @@
         marks-end (input/marks-at-pos o end)]
     (if-let [[open close] (when (and (not= start end) (= 1 (count text)))
                             (model/wrapping-pair text
-                                                 (model/supports-smart-quotes? marks-start)
-                                                 (model/supports-smart-quotes? marks-end)))]
+                                                 (model/supports-smart-quotes? marks-start (block-tag o start))
+                                                 (model/supports-smart-quotes? marks-end (block-tag o end))))]
       (let [n (count open)
             start' [(first start) (+ (second start) n)]
             end' (if (= (first end) (first start)) [(first end) (+ (second end) n)] end)
@@ -57,7 +59,7 @@
             [before after] (nodes/split-leaves (nodes/leaves content) off)
             leaf (peek before)
             t (:text leaf)]
-        (if (and leaf (model/supports-smart-quotes? (:marks leaf)))
+        (if (and leaf (model/supports-smart-quotes? (:marks leaf) (block-tag o [id off])))
           (let [prev (if (> (count t) 1)
                        (subs t (- (count t) 2) (dec (count t)))
                        (when (> off 1) (subs (nodes/text content) (- off 2) (dec off))))

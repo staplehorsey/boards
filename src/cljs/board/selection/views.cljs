@@ -145,32 +145,10 @@
        (when from-id [untrimmed (connector/untrimmed-part untrimmed-path (pt (first segs)) false) zoom])
        (when to-id [untrimmed (connector/untrimmed-part untrimmed-path (pt (last segs)) true) zoom])])))
 
-(declare label-edit-drag!)
-
-(defn- label-drag!
-  "A press on a selected connector's label: dragging moves the label along
-  the line; a click edits it. The pointer runner owns the drag, so Escape
-  cancels it. With shift held the connector joins the selection and the
-  press moves the selection; so does a press when it is one of several
-  selected objects. Original: zLg's mouse handlers with cIh, wLg."
-  [vk object ^js e]
-  (when (zero? (.-button e))
-    (.stopPropagation e)
-    (let [shift? (.-shiftKey e)]
-      (when shift?
-        (flow/dispatch-sync ::selection/select-object vk object :multiselect? true
-                            :direct? (if platform/mac? (.-metaKey e) (.-ctrlKey e))))
-      (if (or shift?
-              (let [ids (selection/selected-object-ids @flow/app-db vk)]
-                (and (contains? ids (:item-id object)) (<= 2 (count ids)))))
-        (do (.preventDefault e) (multiselect/start-move! vk e))
-        (label-edit-drag! vk object e)))))
-
-(defn- label-edit-drag!
-  [vk object ^js e]
-  (when (zero? (.-button e))
-    (let [id (:item-id object)
-          db @flow/app-db
+(defn- label-drag-along!
+  "The label drag: the label follows the pointer along the line; a click edits it."
+  [vk object ^js e db]
+  (let [id (:item-id object)
           page-pos (fn [^js e] (flow/sub @flow/app-db :board.viewport.state/window->board-pos vk
                                          {:x (.-pageX e) :y (.-pageY e)}))
           start (page-pos e)
@@ -184,7 +162,27 @@
                       :before-finish #(:board.connector.state/moving-text? @flow/app-db)
                       :after-finish (fn [moved?]
                                       (when-not moved?
-                                        (flow/dispatch :board.input.state/set-input-object-id id vk :force? true)))}))))
+                                        (flow/dispatch :board.input.state/set-input-object-id id vk :force? true)))})))
+
+(defn- label-drag!
+  "A press on a selected connector's label: dragging moves the label along
+  the line; a click edits it. With shift held the connector joins the
+  selection (toggling when it is in it), and a press on the label of one of
+  several selected objects moves the selection instead. The pointer runner
+  owns the drag, so Escape cancels it. Original: zLg's mouse handlers with
+  cIh, and wLg."
+  [vk object ^js e]
+  (when (zero? (.-button e))
+    (.stopPropagation e)
+    (let [id (:item-id object)
+          shift? (.-shiftKey e)
+          db @flow/app-db]
+      (when shift?
+        ;; direct? is the cmd (ctrl) key: a plain shift press selects what a click on it would.
+        (flow/dispatch-sync ::selection/select-object vk object :multiselect? true :direct? (boolean (if platform/mac? (.-metaKey e) (.-ctrlKey e)))))
+      (if (or shift? (<= 2 (count (flow/sub @flow/app-db ::selection/selected-object-ids vk))))
+        (multiselect/start-object-move! object vk e)
+        (label-drag-along! vk object e db)))))
 
 (defn- label-handle
   "The outline of a selected connector's label, which drags it; none on a

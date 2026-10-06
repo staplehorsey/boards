@@ -5,10 +5,10 @@
   The original shows the title and description editors only for tasks whose
   document is loaded (Jjh, gated on a subscription that the local app never
   satisfies), so they and the tag and due date fields are not drawn here.
-  TODO(port): replying in the discussion's threads from this page."
+  The discussion's threads can be replied to, edited, quoted and resolved from
+  this page (board.comment.discussion)."
   (:require [account.state.user]
-            [board.comment.box :as box]
-            [board.comment.state :as comments]
+            [board.comment.discussion :as discussion]
             [board.plan.task.state :as state]
             [common.icon :as icon]
             [items.state :as items]
@@ -84,34 +84,15 @@
          ^{:key c} [swatch theme c (= c color) #(flow/dispatch :items.state.ops/update-item id (fn [t] (assoc-in t [:data :card-color] c)))])]]]))
 
 (defn- discussion [task board-id]
-  (r/with-let [composing? (r/atom false)]
-    (let [id (:item-id task)
-          user-id (<sub :account.state.user/user-id)
-          vk {:file-id board-id}
-          threads (<sub ::state/threads board-id id)]
-      [:<>
-       [:div {:class "us-a603c1c2 us-68b53c54"}
-        [:div {:class "us-095ad1d2 us-201f068d"}
-         [icon/icon {:icon :comment-fill-2-12 :height 11 :class "us-88260d98"}]
-         [:div {:class "us-d2d58098 us-3cab86ec us-e0a3e778 us-1c68eee1 us-2f32db7d us-e99d3d96 us-aaf4226e"} "Discussion"]]]
-       [:div {:class "us-4bff2973 us-bd090929"}
-        (for [root threads]
-          ^{:key (:item-id root)}
-          [:div {:style {:margin-bottom 12}}
-           [box/comment-row vk root true (comments/resolved? root) false]
-           (for [c (<sub ::comments/replies vk (:item-id root))]
-             ^{:key (:item-id c)} [box/comment-row vk c false (comments/resolved? root) false])])
-        (if @composing?
-          [box/composer {:user-id user-id :placeholder "Start a new thread…"
-                         :on-send (fn [text]
-                                    (flow/dispatch ::state/start-thread vk id text)
-                                    (reset! composing? false))
-                         :on-cancel #(reset! composing? false)}]
-          [:div {:class "us-095ad1d2 us-4a125309"}
-           [box/avatar user-id]
-           [:div {:class "us-687a0a88 us-8a5ccbd4"}
-            [:button {:class "us-65cc9983 us-6af6dbd8 us-6de7c6ef us-034b54e1 us-a7f9494e us-3cadfafb us-4286499f us-968353c9 us-5a744908 us-d4360c54"
-                      :on-click #(reset! composing? true)} "Start a new thread…"]]])]])))
+  [:<>
+   [:div {:class "us-a603c1c2 us-68b53c54"}
+    [:div {:class "us-095ad1d2 us-201f068d"}
+     [icon/icon {:icon :comment-fill-2-12 :height 11 :class "us-88260d98"}]
+     [:div {:class "us-d2d58098 us-3cab86ec us-e0a3e778 us-1c68eee1 us-2f32db7d us-e99d3d96 us-aaf4226e"} "Discussion"]]]
+   ;; The threads of the task, each with its replies and a Reply… box, and
+   ;; Start a new thread…; they are written in place. Original: m1h and v2h.
+   [:div {:class "us-4bff2973 us-bd090929"}
+    [discussion/threads {:file-id board-id} (:item-id task)]]])
 
 (defn- title-field [task]
   (r/with-let [draft (r/atom nil)]

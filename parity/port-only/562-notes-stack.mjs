@@ -75,5 +75,22 @@ export default {
     await page.mouse.move(1300, 900);
     await page.waitForTimeout(400);
     await checkpoint('two-in-stack', {doc: false});
+
+    // The stack panel lists the notes (the stack hides them on the canvas); a click on one opens it.
+    await page.evaluate(id => {
+      const c = $CLJS.cljs.core, flow = $CLJS.uni.flow;
+      c.apply(flow.dispatch_sync, c.list(c.keyword('board.plan.stack.panel-state', 'open-panel'), c.uuid(id)));
+    }, stack.id);
+    await settle();
+    const rows = page.locator('[data-wc="stack-panel-note"]');
+    assert.equal(await rows.count(), 2, 'both notes in the panel');
+    assert.deepEqual(await rows.locator('tspan').allTextContents(), ['Two', 'One'], 'in the stack\'s order');
+    await page.mouse.move(1300, 900);
+    await page.waitForTimeout(400);
+    await checkpoint('stack-panel', {doc: false});
+    await rows.first().locator('svg').click();
+    await settle();
+    await page.getByRole('dialog').waitFor({timeout: 5000});
+    assert.equal(await page.getByRole('dialog').getByLabel('Title').inputValue(), 'Two', 'the note opens');
   }
 };

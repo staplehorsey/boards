@@ -324,10 +324,7 @@
 (defn start-thread
   "A first comment on the task. Original: a comment attached to the task item."
   [db vk task-id text]
-  (-> db
-      (assoc ::comment-state/open {:object-id task-id :thread-id nil :reply? false})
-      (comment-state/send-comment vk text)
-      (dissoc ::comment-state/open)))
+  (comment-state/comment-on db vk task-id text))
 
 (flow/reg-event ::start-thread start-thread)
 

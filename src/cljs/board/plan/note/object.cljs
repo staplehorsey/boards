@@ -7,9 +7,7 @@
   on the board) and a :p one (its description, edited in the note's modal).
   A note is 216px wide and as tall as its size, :xs :s :m or :l0, makes it;
   while its title is edited it grows to take it. In a stack a note is as wide
-  as the stack and sized by the stack's :stack-size.
-  TODO(port): a note in a stack in the stack panel (the sidebar versions of
-  the renderer), and the votes' bubbles at its corner."
+  as the stack and sized by the stack's :stack-size."
   (:require [board.object.render :as render]
             [board.text.layout :as layout]
             [clojure.string :as str]
@@ -45,6 +43,14 @@
     (normalize-size (or s (get-in object [:data :size]) default-size))))
 
 (defn size-info [object] (sizes (card-size object)))
+
+(defn vote-circle
+  "The circle of the vote bubble on a note: 40 wide in its bottom right
+  corner, clear of the room its size keeps for it. Original: cqf (with JZm)."
+  [object]
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
+        {:keys [right bottom]} (:vote (size-info object))]
+    {:cx (- (+ x width) right 20) :cy (- (+ y height) bottom 20) :r 20}))
 
 (defn color "Original: lJ (board.object.model/color)." [object] (get-in object [:data :style :color] :blue))
 
@@ -101,12 +107,30 @@
      (or (some-> p key) (random-uuid)) {:tag :p :idx p-idx :content (if (seq description) [description] [])}}))
 
 (defn with-title
-  "`object` titled `title`, its description kept. Original: tBc."
+  "`object` titled `title`, its description kept as it is. Original: tBc."
   [object title]
-  (assoc-in object [:data :content] (content title (description-text object) (get-in object [:data :content]))))
+  (if-let [[id] (title-entry object)]
+    (assoc-in object [:data :content id :content] (if (seq title) [title] []))
+    (assoc-in object [:data :content] (content title (description-text object) (get-in object [:data :content])))))
 
 (defn with-description [object description]
   (assoc-in object [:data :content] (content (title-of object) description (get-in object [:data :content]))))
+
+(defn description-blocks
+  "The blocks that are not the title, in order: [[id block] …]."
+  [object]
+  (vec (remove #(= :title (:tag (val %))) (ordered object))))
+
+(defn with-description-blocks
+  "`object` with `blocks` ([[id block] …], any tags: a rich description) as
+  its description after its title."
+  [object blocks]
+  (let [[title-id title] (or (title-entry object) [(random-uuid) {:tag :title :idx "11" :content []}])
+        reindexed (second (reduce (fn [[prev out] [id block]]
+                                    (let [idx (str-index/key-between prev nil)]
+                                      [idx (assoc out id (assoc block :idx idx))]))
+                                  [(:idx title) {}] blocks))]
+    (assoc-in object [:data :content] (assoc reindexed title-id title))))
 
 (defn title-block
   "The title as the one paragraph the editor edits, and what is left of the
@@ -121,7 +145,8 @@
 
 (defn badges
   "The footer's badges, in order: [:description], [:checklist-status s],
-  [:watching], [:comments n], [:assignee id]. Original: footer-badges (trf)."
+  [:watching], [:comments n] (the unread comments of the note's most unread
+  thread; none without a thread), [:assignee id]. Original: footer-badges (trf)."
   [object {:keys [user-id comment-count]}]
   (let [followers (set (get-in object [:data :follower-ids]))
         assignee (get-in object [:data :assignee-id])
@@ -131,7 +156,7 @@
       (description? object) (conj [:description])
       checklist (conj [:checklist-status checklist])
       (and user-id (contains? followers user-id)) (conj [:watching])
-      (some-> comment-count pos?) (conj [:comments comment-count])
+      (some? comment-count) (conj [:comments comment-count])
       assignee (conj [:assignee assignee]))))
 
 (defn footer-rects

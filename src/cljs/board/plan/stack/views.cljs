@@ -6,6 +6,8 @@
   slot; the original's sidebar has no filter of its own (the bar's Filter
   selection works on the cards as on any objects)."
   (:require [board.comment.state]
+            [board.plan.note.object :as note-object]
+            [board.plan.note.state]
             [board.plan.stack.object :as object]
             [board.plan.stack.panel-state :as state]
             [board.plan.stack.state :as stack-state]
@@ -17,6 +19,7 @@
             [file.model :as file]
             [items.state]
             [theme.model]
+            [theme.model.token :as token]
             [theme.state]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -100,6 +103,28 @@
          [:rect {:x 282 :y 3 :height 20 :width 38 :fill (str "url(#mask-" id ")")}]
          [:path {:transform "translate(297 3)" :d avatar-path :fill "none" :stroke-width 1.5 :stroke "rgba(255,255,255,0.8)"}]]]]]]))
 
+(defn- mini-note
+  "A 320x48 note of the list: the tile in the note's color with its title.
+  Clicking it opens the note. The sidebar's version of the note renderer."
+  [vk note theme]
+  (let [id (str (:item-id note))
+        color (note-object/color note)
+        bg (token/token->csscol :card-bg color theme :light)
+        text (token/token->csscol :card-text color theme :light)
+        title (note-object/title-of note)]
+    [:div {:class "us-2f32db7d us-b345376e" :data-wc "stack-panel-note"}
+     [:div {:class "us-4bff2973"}
+      [:svg {:id (str ":board.plan.stack.sidebar.views.children/child-" id)
+             :class "us-2f32db7d us-92cab5c4 us-697757cf us-bcc49d81" :width 320 :height 48
+             :on-click #(flow/dispatch :board.plan.note.state/open-note-modal vk (:item-id note))}
+       [:g {:cursor "pointer"}
+        [:rect {:x 0 :y 0 :rx 3 :ry 3 :width 320 :height 48 :stroke "rgba(0,0,0,0)" :fill bg}]
+        [:clipPath {:id (str "clip-path-" id)} [:rect {:x 1 :y 1 :width 318 :height 46 :rx 3 :ry 3}]]
+        [:g {:clip-path (str "url(#clip-path-" id ")")}
+         [:text {:fill text}
+          [:tspan {:x 8 :y 18.5 :font-family "Dinsical, system-ui, sans-serif" :font-size 15
+                   :font-style "normal" :font-weight "normal"} title]]]]]]]))
+
 (defn panel [vk]
   (when-let [{:keys [stack-id]} (<sub ::state/panel)]
     (let [board-id (:file-id vk)
@@ -150,7 +175,10 @@
              [:<>
               (when (and (= i capacity) (pos? i))
                 [:div {:style {:height 4 :background "rgba(15,23,31,0.06)"}}])
-              (if (= ::slot card) [slot] [mini-card vk card theme])])]]
+              (cond
+                (= ::slot card) [slot]
+                (= :note (get-in card [:data :object-type])) [mini-note vk card theme]
+                :else [mini-card vk card theme])])]]
          ;; The card being carried over the list follows the pointer.
          (when (and over-list? pointer mini start)
            [:div {:style {:position "fixed" :left (- (+ (:x mini) (- (:x pointer) (:x start))) 20)

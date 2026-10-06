@@ -2,6 +2,7 @@
   "The pane layout root view: the frame with the navbar and the panes.
   Original: DCg, Wzh, ACg, HAg (main.js:305143, 488155, 305087, 304140)."
   (:require [ai.chat.state]
+            [ai.chat.views :as ai-chat]
             [app.pane.layout.state :as layout]
             [app.pane.views :as pane]
             [app.root.frame :as frame]
@@ -14,6 +15,7 @@
             [items.url]
             [navbar.state]
             [navbar.views :as navbar]
+            [notifications.views :as notifications]
             [red.platform :as platform]
             [red.props :as props]
             [red.react :as react]
@@ -53,11 +55,13 @@
      ;; AAg (the image lightbox, app.lightbox.state/expand-image) is opened by expanding an image in
      ;; comments, which lane F's comments bring.
      [sync-status]
+     ;; The AI chat sidebar (Rog), on the right while it is open.
+     [ai-chat/sidebar]
      [:div {:class (css :display :flex :flex-direction :column :flex 1 :position :relative :background-color (v :bg-canvas))}
       (into [:<>] children)]]))
 
 (defn- panes []
-  (let [layout-active? (= (flow/<sub :app.root.state/root-view-id) ::layout/pane-layout)
+  (let [layout-active? (contains? #{::layout/pane-layout :inbox} (flow/<sub :app.root.state/root-view-id))
         active (flow/<sub ::layout/active-pane)]
     [:div {:class (css :display :flex :flex 1)}
      (doall
@@ -98,10 +102,16 @@
   (into [:span {:class (css :display :contents)}] children))
 
 (defn pane-layout []
-  (let [active? (= (flow/<sub :app.root.state/root-view-id) ::layout/pane-layout)
+  (let [view-id (flow/<sub :app.root.state/root-view-id)
+        active? (contains? #{::layout/pane-layout :inbox} view-id)
         context (react/use-memo (fn [] {:active? active?}) #js [active?])]
     [react/provider {:context layout-context :value context}
      [layout-frame {}
-      [locked-or-content [url-slug-updater] [panes]]]]))
+      [locked-or-content [url-slug-updater]
+       ;; The inbox's notifications stand beside the panes. Original: the :inbox root view (xIi).
+       (if (= :inbox view-id)
+         [notifications/inbox-layout [panes]]
+         [panes])]]]))
 
 (defmethod root/root-view ::layout/pane-layout [_ & _] [:f> pane-layout])
+(defmethod root/root-view :inbox [_ & _] [:f> pane-layout])

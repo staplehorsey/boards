@@ -108,6 +108,20 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                 if matches!(&ev, Event::Presence { connection: c, .. } if *c == connection) {
                     continue;
                 }
+                // Nor does anyone hear of what's in a private team they aren't in.
+                let ev = if root.is_none() {
+                    match ev {
+                        Event::Items { stag, items, origin } => {
+                            let hidden = crate::teams::hidden_items(&st.db, workspace, user).await.unwrap_or_default();
+                            let kept: Vec<_> = items.into_iter().filter(|i| !hidden.contains(&i.item_id)).collect();
+                            if kept.is_empty() { continue; }
+                            Event::Items { stag, items: kept, origin }
+                        }
+                        Event::Presence { board_id, .. } | Event::Voting { board_id, .. }
+                            if crate::teams::hidden_items(&st.db, workspace, user).await.unwrap_or_default().contains(&board_id) => continue,
+                        ev => ev,
+                    }
+                } else { ev };
                 // A guest hears only what's inside the shared item.
                 let ev = match (root, ev) {
                     (Some(r), Event::Items { stag, items, origin }) => {
@@ -157,6 +171,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                     Ok(ClientMsg::Write { items: writes }) => {
                         let result = async {
                             items::check_writer(&st.db, role, user, &writes).await?;
+                            crate::teams::check_writes(&st.db, workspace, user, &writes).await?;
                             if let Some(r) = root {
                                 for w in &writes {
                                     if !inside(&st, r, w.item_id, w.parent_id).await {

@@ -308,8 +308,8 @@
 ;; Original: the :connector eeh. With cmd/ctrl held or in pan mode, a press
 ;; follows the connector.
 ;; A press on the label of a selected connector starts editing it (tnh, wLg; the
-;; same events as the original's; with shift, or among several selected
-;; objects, it moves the selection instead: board.selection.views, wLg).
+;; same events as the original's), and a shift-press there adds the connector to
+;; the selection (wLg, board.selection.views/label-drag!).
 (defmethod on-mouse-down :connector [vk object e pos]
   (if (flow/sub @flow/app-db ::navigate/navigate-on-click? vk)
     (flow/dispatch ::navigate/handle-nav-click vk object)

@@ -100,17 +100,21 @@
 ;; ---------------------------------------------------------------------------
 ;; Drawing
 
-(defn comment-count
-  "The comments attached to the note `note-id`: its threads and their replies."
-  [children note-id]
+(defn unread-comment-count
+  "How many comments of its most unread thread the note has unread, or nil
+  when it has no threads (a note with threads shows the badge, filled while
+  some thread has unread comments). Original: unread-count-for-note (erf)
+  over the unread counts of the threads on the note."
+  [vk children note-id]
   (let [roots (filter #(= note-id (get-in % [:data :attached-to-id])) (comments/threads-in children))]
-    (+ (count roots) (reduce + (map #(count (comments/replies-in children (:item-id %))) roots)))))
+    (when (seq roots)
+      (apply max (map #(<sub ::comments/unread-count vk (:item-id %)) roots)))))
 
 (defmethod draw/object-deps :note [vk object & _]
   ;; Original: rRf.
   (let [id (:item-id object)]
     {:badges (object/badges object {:user-id (<sub :account.state.user/user-id)
-                                    :comment-count (comment-count (<sub :items.state/parent-children (:file-id vk)) id)})
+                                    :comment-count (unread-comment-count vk (<sub :items.state/parent-children (:file-id vk)) id)})
      :mouse-pos (when (= id (<sub :board.hover.state/top-hover-object-id vk)) (<sub :board.viewport.state/pointer-pos vk))
      :theme (<sub :theme.state/theme (:file-id vk))}))
 

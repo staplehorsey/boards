@@ -4,8 +4,8 @@
   being edited, and Cancel and Save changes. Original: the dialog of
   main.js:379100-379300 (Rfj, Zfj ...) and the board actions menu's nhi
   (main.js:350738).
-  TODO(port): Save as custom theme and the Current theme list (see
-  theme.editor.state)."
+  Save as custom theme keeps the theme in the workspace's library, and the Current theme
+  list (Nfj's rows) applies one of the library's themes to the board (see theme.editor.state)."
   (:require [app.root.views :as root-views]
             [board.contextbar.views.color :as color]
             [common.button :as button]
@@ -84,6 +84,38 @@
                       :box-shadow "0 1px 2px rgba(15,18,21,.12), 0 1px 3px rgba(15,18,21,.08)"}}
      (model/color-name theme k)]))
 
+(defn- theme-list
+  "The Current theme button and its list: the library's custom themes, and the default theme.
+  Original: Rfj (the button) with Nfj (a row: the name and the theme's colors)."
+  [board-id]
+  (r/with-let [open? (r/atom false)]
+    (let [themes (<sub ::state/library-themes)
+          row (fn [k title colors on-click]
+                ^{:key k}
+                [:button {:type :button :role :menuitem :on-click (fn [e] (.stopPropagation e) (reset! open? false) (on-click))
+                          :style {:display :flex :align-items :center :gap "8px" :width "100%" :padding "8px 12px" :border :none
+                                  :background :transparent :cursor :pointer :font "inherit" :text-align :left}}
+                 [:span {:style {:display :flex}}
+                  (for [[i c] (map-indexed vector colors)]
+                    ^{:key i} [:span {:style {:width "12px" :height "12px" :border-radius "50%" :background-color c :margin-left (if (zero? i) 0 -3)
+                                              :box-shadow "0 0 0 1px #fff"}}])]
+                 [:span {:style {:flex 1}} title]])]
+      [:div {:style {:position :relative}}
+       [button/styled-button {:size :s :style {:padding "0 12px" :gap "4px"} :data-wc "current-theme" :aria {:haspopup "menu"}
+                              :on-click (fn [e] (.stopPropagation e) (swap! open? not))}
+        (<sub ::state/current-theme-name board-id)
+        [icon {:icon :chevron-down-16}]]
+       (when @open?
+         [:div {:role :menu :data-wc "theme-list"
+                :style {:position :absolute :top "36px" :left 0 :z-index 3 :min-width "240px" :max-height "260px" :overflow :auto
+                        :background "#fff" :border-radius "6px" :padding "4px 0"
+                        :box-shadow "0 2px 8px rgba(15,18,21,.2)"}}
+          (row :default "Default theme" [] #(flow/dispatch ::state/apply-library-theme board-id nil))
+          (for [t themes]
+            (row (:item-id t) (get-in t [:data :title])
+                 (keep #(get-in t [:data :colors % :css-color]) (take 4 model/picker-colors))
+                 #(flow/dispatch ::state/apply-library-theme board-id (:item-id t))))])])))
+
 (defn- edit-dialog* [{:keys [board-id]}]
   (r/with-let [editing (r/atom nil)]
     (let [theme (model/resolve-theme (<sub ::theme-state/theme board-id))
@@ -108,8 +140,7 @@
          [:div {:style {:display :flex :justify-content :space-between :height "32px"}}
           [:div {:style {:display :flex :align-items :center :gap "9px"}}
            [:label {:style {:font-size "15px" :line-height "15px" :font-weight 500}} "Current theme: "]
-           [button/styled-button {:size :s :style {:padding "0 12px" :gap "4px"}} "Boards"
-            [icon {:icon :chevron-down-16}]]]]
+           [theme-list board-id]]]
          [:div {:style {:padding "16px 0 27px"}}
           [:div {:style {:display :grid :grid-template-columns "repeat(4, 1fr)" :gap "8px" :margin-bottom "8px"}}
            (for [[i k] (map-indexed vector model/picker-colors)]
@@ -122,7 +153,8 @@
          [:div {:style {:padding "15px 0 40px" :border-top "1px solid oklch(90% .0107 248)"}}
           [:div {:style {:display :flex :align-items :center :justify-content :space-between :height "40px"}}
            [tooltip {:tooltip "Save this theme to reuse on other boards" :alignment :top :distance 10}
-            [button/styled-button {:size :m :disabled? true :style {:padding "0 12px" :gap "8px"}}
+            [button/styled-button {:size :m :data-wc "save-custom-theme" :style {:padding "0 12px" :gap "8px"}
+                                   :on-click #(flow/dispatch ::state/save-custom-theme board-id)}
              [icon {:icon :theme-20 :width 16 :height 16}] "Save as custom theme"]]
            [:div {:style {:display :flex :gap "16px" :justify-content :flex-end}}
             [button/styled-button {:size :m :style {:padding "0 20px"} :on-click cancel!} "Cancel"]
@@ -139,4 +171,5 @@
   [:<>
    [menu-item {:title "Edit color theme..." :icon :theme-20
                :on-click #(flow/dispatch :theme.editor.state/show-theme-editor (:item-id item))}]
-   [actions-menu/hide-cursors-entry props]])
+   [actions-menu/hide-cursors-entry props]
+   [actions-menu/export-tasks props]])

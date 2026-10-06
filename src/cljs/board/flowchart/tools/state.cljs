@@ -34,7 +34,8 @@
     [:triangle {:tooltip "Triangle" :shortcut ["G"] :icon :obj-triangle-20 :icon-rect tall-icon-rect :rotatable? true}]
     [:hexagon {:tooltip "Hexagon" :shortcut ["F"] :icon :obj-hexagon-20 :rotatable? true}]
     [:cylinder {:tooltip "Cylinder" :shortcut ["Y"] :icon :obj-cylinder-20 :rotatable? true}]
-    [:sd-actor {:tooltip "Sequence diagram actor" :icon :obj-actor-20 :hide-category? true :special? true}]
+    [:sd-actor {:tooltip "Sequence diagram actor" :icon :obj-actor-20 :hide-category? true :special? true
+                :sec-tool :sd-actor-add}]
     [:code {:tooltip "Code" :icon :text-code-20 :special? true}]
     [:annotation {:tooltip "Annotation" :shortcut ["A"] :shortcut-mode #{:wireframe :flowchart :board}
                   :icon :obj-annotation-20 :special? true :sec-tool :w-annotation-add}]
@@ -97,7 +98,7 @@
 ;; local app sends usage events nowhere.
 (flow/reg-event ::select-shape-tool
                 (fn [db shape-type & {:as opts}]
-                  (if-let [sec-tool (#{:w-divider-add :w-annotation-add :table-add} (get-in tool-info [shape-type :sec-tool]))]
+                  (if-let [sec-tool (#{:w-divider-add :w-annotation-add :table-add :sd-actor-add} (get-in tool-info [shape-type :sec-tool]))]
                     ;; A special shape is an object of its own, placed by its own tool.
                     (add/select-placement-tool db sec-tool opts)
                     (let [q (or shape-type (flow/sub db ::selected-shape-type))

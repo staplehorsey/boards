@@ -34,7 +34,6 @@ export function chord(s) {
 const GENERATED = {'kb-mode/wireframe-tool': ['d', 'l', 'r', 'o', 'b', 'p', 'a', 'g', 'v']};
 
 const KNOWN_GAPS = {
-  'kb-mode/sequence-diagram': {'*': 'sequence diagrams'},
   // Defined (Close popup on esc) but never entered anywhere in the original.
   'kb-mode/popup': {'*': 'never entered by the original'},
 };

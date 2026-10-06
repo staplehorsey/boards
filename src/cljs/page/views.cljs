@@ -20,6 +20,7 @@
             [file.titlebar.views :as file-titlebar]
             [file.views.content :as content]
             [items.state :as items]
+            [items.url]
             [items.state.access]
             [page.comments.views :as page-comments]
             [page.history.state :as page-history]
@@ -126,7 +127,21 @@
         zen? (<sub ::zen/zen-mode? item-id)
         history? (<sub ::history/history-mode? pane-id)
         discussion? (or (seq (<sub ::comment-state/discussion-threads item-id))
-                        (<sub ::comment-state/discussion-composing? item-id))]
+                        (<sub ::comment-state/discussion-composing? item-id))
+        anchor (<sub :items.url/anchor-block-id)]
+    ;; A link to a block of the doc (its @anchor) scrolls to the block.
+    (react/use-effect
+     (fn []
+       (if anchor
+         (let [t (js/setTimeout
+                  (fn []
+                    (when-let [el (js/document.querySelector (str "[data-wc=page-viewport] [data-block-id=\"" anchor "\"]"))]
+                      (.scrollIntoView el #js {:block "center"})
+                      (flow/dispatch :items.url/clear-anchor-block-id)))
+                  150)]
+           #(js/clearTimeout t))
+         js/undefined))
+     #js [(str anchor) (str item-id)])
     [content/surface {:id (zen/zen-element-id item-id)}
      [:div {:style {:flex 1 :overflow-y :auto :scrollbar-gutter :stable :position :relative :background-color "oklch(0.98 0.0025 248)"} :data-wc "page-viewport"}
       (if history?

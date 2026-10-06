@@ -5,11 +5,13 @@
   (account.update-user-data); the selected board is kept in this browser."
   (:require [app.api :as api]
             [app.transit :as transit]
+            [board.comment.state :as comments]
             [board.multiplayer.state]
             [items.realtime.state :as realtime]
             [items.state :as items]
             [items.state.select]
             [local.library :as library]
+            [notifications.state]
             [uni.flow :as flow]))
 
 (def ^:private workspace-key "boards.server.workspace")
@@ -139,7 +141,8 @@
     (storage-set! workspace-key (str workspace-id))
     (-> (realtime/load-items workspace-id access)
         (.then (fn [items]
-                 (let [section (some #(when (= :section (:item-type %)) %) items)
+                 (let [;; My boards: the workspace's own section, not a team's (those carry their :team-id).
+                       section (some #(when (and (= :section (:item-type %)) (not (get-in % [:data :team-id]))) %) items)
                        trash (some #(when (= :trash (:item-type %)) %) items)
                        user (update user :workspaces
                                     (fn [wss] (mapv #(cond-> %
@@ -162,36 +165,66 @@
     {:user user :workspace-id workspace-id :items items :guest? true
      :preferences (settings-of user) :selected-id item-id}))
 
+(defn- url-share-token
+  "?share=<token> is where a link share with a password sends people (the server
+  redirects /share/<token> there until it is unlocked); it is taken off the URL."
+  []
+  (let [params (js/URLSearchParams. js/location.search)
+        token (.get params "share")]
+    (when token
+      (.delete params "share")
+      (let [q (str params)]
+        (js/history.replaceState nil "" (str js/location.pathname (when (seq q) (str "?" q)) js/location.hash))))
+    (not-empty token)))
+
 (defn load!
   "Resolves with what app.boot/boot-server needs, or rejects (a 401 has
   already gone to the login page). With ?item= the shared item opens: in its
-  workspace for a member, else as a guest of it (items.sync-shared)."
+  workspace for a member, else as a guest of it (items.sync-shared). An item
+  the user can't open (no access, or a link's password to enter) opens the
+  user's own workspace with that item's pane showing why (:item-error)."
   []
   (-> (api/call! "account.get-user" {})
       (.then ensure-workspace)
       (.then (fn [user]
                (let [user (client-user user)
                      asked (url-item-id)
+                     share-token (url-share-token)
                      ;; A reload while a guest: the URL no longer has ?item=.
-                     remembered (when (nil? asked) (some-> (storage-get guest-key) uuid))
+                     remembered (when (and (nil? asked) (nil? share-token)) (some-> (storage-get guest-key) uuid))
                      item-id (or asked remembered)
-                     open-own (fn []
+                     open-own (fn [selected error]
                                 (forget-guest!)
-                                (load-workspace user (pick-workspace (:workspaces user)) asked))]
-                 (if-not item-id
-                   (open-own)
-                   (-> (realtime/load-shared-items item-id)
-                       (.then (fn [{:keys [workspace-id] :as shared}]
-                                (cond
-                                  (some #(= workspace-id (:workspace-id %)) (:workspaces user))
-                                  (if remembered (open-own) (do (forget-guest!) (load-workspace user workspace-id item-id)))
+                                (-> (load-workspace user (pick-workspace (:workspaces user)) selected)
+                                    (.then #(cond-> % error (assoc :item-error error)))))
+                     open-shared (fn [item-id]
+                                   (-> (realtime/load-shared-items item-id)
+                                       (.then (fn [{:keys [workspace-id] :as shared}]
+                                                (cond
+                                                  (some #(= workspace-id (:workspace-id %)) (:workspaces user))
+                                                  (if remembered (open-own nil nil) (do (forget-guest!) (load-workspace user workspace-id item-id)))
 
-                                  :else
-                                  (do (storage-set! guest-key (str item-id))
-                                      (load-guest user shared item-id)))))
-                       (.catch (fn [e]
-                                 (js/console.warn "Opening the shared item failed" e)
-                                 (open-own))))))))))
+                                                  :else
+                                                  (do (storage-set! guest-key (str item-id))
+                                                      (load-guest user shared item-id)))))
+                                       (.catch (fn [e]
+                                                 (js/console.warn "Opening the shared item failed" e)
+                                                 (case (.-status e)
+                                                   403 (open-own nil {:item-id item-id :error :forbidden})
+                                                   404 (open-own nil {:item-id item-id :error :not-found})
+                                                   (open-own asked nil))))))]
+                 (cond
+                   ;; A link share: its item opens, once its password (if it has one) is known.
+                   share-token
+                   (.then (api/call! "items.open-share-link" {:token share-token})
+                          (fn [{:keys [item-id]}] (open-shared item-id))
+                          (fn [e]
+                            (open-own nil {:item-id (random-uuid)
+                                           :error (if (= 423 (:status e)) :password-required :not-found)
+                                           :details {:share-token share-token}})))
+
+                   item-id (open-shared item-id)
+                   :else (open-own asked nil)))))))
 
 (defn watch-client-state!
   "Keeps the selected board in this browser."
@@ -235,6 +268,25 @@
                                       :attachment (some-> (get-in o [:data :attachment]) (update :state name) (update :attachment-id str) clj->js)
                                       :crop (some-> (get-in o [:data :crop]) clj->js)
                                       :rect (clj->js (get-in o [:data :rect]))}))))
+             :comments (fn []
+                         (let [db @flow/app-db
+                               board-id (:items.state.select/selected-item-id db)]
+                           (clj->js (for [c (vals (get-in db [:items board-id :woc :items]))
+                                          :when (= :comment (:item-type c))]
+                                      {:id (str (:item-id c))
+                                       :text (comments/content->text (get-in c [:data :content]))
+                                       :userId (some-> (get-in c [:data :user-id]) str)
+                                       :attachedTo (some-> (get-in c [:data :attached-to-id]) str)
+                                       :resolved (some? (get-in c [:data :resolved]))
+                                       :deleted (boolean (:deleted c))
+                                       :pos (clj->js (get-in c [:data :pos]))}))))
+             :openComment (fn [] (some-> (::comments/open @flow/app-db) :thread-id str))
+             :notifications (fn []
+                              (let [root (:notifications.state/root @flow/app-db)]
+                                (clj->js {:unread (:unread-count root) :total (:total-count root)
+                                          :items (for [n (:notifications root)]
+                                                   {:id (str (:notification-id n)) :reason (:notification-reason n) :read (boolean (:read n))
+                                                    :text (:excerpt n)})})))
              :settings (fn [] (clj->js (get-in @flow/app-db [:user :data :settings])))
              :account (fn []
                         (let [db @flow/app-db

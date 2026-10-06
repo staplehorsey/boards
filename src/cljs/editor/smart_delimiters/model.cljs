@@ -5,8 +5,8 @@
   and the supports-smart-quotes? of marks and blocks).
   The :code mark turns the quotes it is put on straight and the quotes it is
   taken off curly again (on-wrap, on-unwrap: u5c, w5c).
-  TODO(port): a delimiter typed over a selection of the original's other
-  block types (no code blocks here)."
+  Quotes are not made curly in a code block either (supports-smart-quotes?
+  of the code block type is false)."
   (:require [editor.core.model.nodes :as nodes]))
 
 (def ^:private opening-contexts
@@ -18,10 +18,13 @@
   (js/RegExp. "^[\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000\\u2028\\u2029\\u200B]+$"))
 
 (defn supports-smart-quotes?
-  "Whether quotes typed after text marked `marks` are made curly: code
-  isn't. Original: supports-smart-quotes? (false for :code)."
-  [marks]
-  (not-any? #(= :code (nodes/mark-key %)) marks))
+  "Whether quotes typed after text marked `marks` in a block of `tag` are
+  made curly: code and code blocks aren't. Original: supports-smart-quotes?
+  (false for :code and for the code block)."
+  ([marks] (supports-smart-quotes? marks nil))
+  ([marks tag]
+   (and (not= :code-block tag)
+        (not-any? #(= :code (nodes/mark-key %)) marks))))
 
 (defn smart-quote
   "The curly quote that `quote` (' or \") typed after `prev` (the character
