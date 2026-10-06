@@ -7,6 +7,7 @@
             [board.movable.state.add :as add]
             [app.contextbar.views :as contextbar-views]
             [board.canvas.views.contextmenu]
+            [board.contextbar.views.assignee :as assignee]
             [board.contextbar.views.filter-selection]
             [clojure.set :as set]
             [board.connector.state]
@@ -1380,9 +1381,8 @@
    [more-buttons ids vk]])
 
 ;; A card's bar. Original: f7 :task (main.js:498958).
-;; TODO(port): the bell and the assignee menu on the bar (the task page has
-;; them), and the tags editor (the original disables tags here too, for
-;; local boards).
+;; The bell, the assignee menu and the tags button (disabled, as in the
+;; original for boards without editors).
 (def ^:private card-sizes
   [{:size :xs :icon :text-xs-20 :tooltip "Smallest"} {:size :s :icon :text-small-20 :tooltip "Small"}
    {:size :m :icon :text-medium-20 :tooltip "Medium"} {:size :l0 :icon :text-large-20 :tooltip "Large"}])
@@ -1417,13 +1417,10 @@
               :tooltip (if following? "Stop receiving notifications for comments" "Receive notifications for comments")
               :on-click #(doseq [t task-ids] (flow/dispatch :board.plan.task.state/set-following t user-id (not following?)))}])
    [wide-divider]
-   [:div {:class "us-4bff2973"}
-    (let [user-id (<sub :account.state.user/user-id)
-          task-ids (keep #(get-in % [:data :task-ref :item-id]) (<sub ::objects ids vk))
-          assigned? (every? #(some? (get-in % [:data :task-ref :assigned-to])) (<sub ::objects ids vk))]
-      [group [button {:icon :avatar-outline-20 :with-subopts? true :active? assigned?
-                      :tooltip (if assigned? "Unassign" "Assign to me")
-                      :on-click #(doseq [t task-ids] (flow/dispatch :board.plan.task.state/assign t (when-not assigned? user-id)))}]])]
+   (let [task-ids (keep #(get-in % [:data :task-ref :item-id]) (<sub ::objects ids vk))
+         assigned (distinct (keep #(get-in % [:data :task-ref :assigned-to]) (<sub ::objects ids vk)))]
+     [assignee/assignee-button {:board-id (:file-id vk) :assigned assigned
+                                :on-assign (fn [user-id] (doseq [t task-ids] (flow/dispatch :board.plan.task.state/assign t user-id)))}])
    [wide-divider]
    [:div {:class "us-4bff2973"}
     [button {:icon :tag-20 :with-subopts? true :disabled? true :force-tooltip? true

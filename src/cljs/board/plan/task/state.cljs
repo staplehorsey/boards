@@ -121,8 +121,8 @@
   (let [user-id (flow/sub db :account.state.user/user-id)
         ;; A copy of a card has no text of its own: it takes its source's title.
         title (or (not-empty (title-of object)) (get-in object [:data :task-ref :title]) "")]
-    {:item-id (random-uuid) :parent-id container-id :item-type :task :stag 0 :created (transit/now) :access :readwrite
-     :data {:archived? false :title title :nodes (object/title-nodes title)
+    {:item-id (random-uuid) :parent-id container-id :item-type :task :created (transit/now) :access :readwrite
+     :data {:title title :nodes (object/title-nodes title)
             :card-color (get-in object [:data :style :color])
             :description? false :follower-ids (set (keep identity [user-id]))
             :order [order]}}))
