@@ -19,6 +19,7 @@
             [board.grid.state]
             [board.image.state]
             [board.input.state]
+            [board.print.state]
             [board.object.state.lock]
             [board.object.model :as object-model]
             [board.object.state.add :as object-add]
@@ -334,6 +335,10 @@
      :handler [:board.toolbar.mode.state/switch-mode :flowchart {:shortcut "q"}]}
     {:shortcut "c" :title "Select connector tool" :when :kb-pred/readwrite
      :handler [:board.connector.state/select-connector-tool :shortcut "c"]}
+    {:shortcut "defmod-p" :title "Print board"
+     :handler (fn [{:keys [viewport-key]} ^js e]
+                (.preventDefault e)
+                (board.print.state/print-board! (:file-id viewport-key)))}
     {:shortcut "i" :title "Import image" :when :kb-pred/readwrite
      :handler (fn [{:keys [viewport-key]} _] (board.image.state/pick-image! viewport-key))}
     {:shortcut "t" :title "Select text tool" :when :kb-pred/readwrite
