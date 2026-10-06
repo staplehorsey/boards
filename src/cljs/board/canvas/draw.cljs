@@ -200,9 +200,10 @@
                         :clip-path (when clip-id (str "url(#" clip-id ")")))])])))
 
 (defn- user-avatar
-  "A user's avatar; thumbnails take the service's, not the workspace member's."
-  [user-id thumbnail?]
-  (flow/sub @flow/app-db (if thumbnail? :account.avatar.state/service-avatar :account.avatar.state/user-avatar) user-id))
+  "A user's avatar. The reference draws the service's (\"Local user\"), not the
+  workspace member's, on the canvas as in thumbnails."
+  [user-id _thumbnail?]
+  (flow/sub @flow/app-db :account.avatar.state/service-avatar user-id))
 
 (defn- avatar-tag
   "An author avatar: its image clipped to a circle. Original: VMf."

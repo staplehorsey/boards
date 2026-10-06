@@ -17,6 +17,7 @@
             [clojure.string :as str]
             [common.comment.state.reactions :as reactions]
             [common.reactions.state]
+            [common.reactions.state.emoji]
             [common.icon :as icon]
             [common.menu :as menu]
             [items.model]
@@ -164,62 +165,111 @@
 
 ;; The open emoji picker: {:comment-id c :rect the add button's rect}.
 (defonce ^:private picker (r/atom nil))
+(defonce ^:private tip (r/atom nil))
 
 (def ^:private emoji-font {:font-family "\"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", sans-serif"})
 
 (def ^:private frequent ["👍" "😀" "😘" "😍" "😆" "😜" "😅" "😂"])
 
-(def ^:private smileys
-  ["😀" "😃" "😄" "😁" "😆" "😅" "🤣" "😂" "🙂" "🙃" "🫠" "😉" "😊" "😇" "🥰" "😍" "🤩" "😘" "😗" "☺️" "😚" "😙" "🥲" "😋"])
+(def ^:private category-names
+  {"people" "Smileys & People" "nature" "Animals & Nature" "foods" "Food & Drink" "activity" "Activity"
+   "places" "Travel & Places" "objects" "Objects" "symbols" "Symbols" "flags" "Flags"})
 
-(def ^:private tabs ["🕒" "😀" "🌿" "🍔" "⚽" "✈️" "💡" "♡" "⚑"])
+(def ^:private tab-glyphs {"frequent" "🕒" "people" "😀" "nature" "🌿" "foods" "🍔" "activity" "⚽" "places" "✈️"
+                           "objects" "💡" "symbols" "♡" "flags" "⚑"})
+
+(def ^:private picker-css
+  (str ":host{display:block;width:331px;height:316px;position:relative;color:#fff;font-family:Dinsical,system-ui,sans-serif}"
+       "*{box-sizing:border-box}"
+       ".emoji{font-family:'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif}"
+       ".tabs{position:absolute;left:9.5px;top:7px;height:28px;display:flex;gap:7.2px}"
+       ".tab{width:28px;height:28px;border-radius:4px;text-align:center;line-height:28px;font-size:14px;cursor:pointer;filter:grayscale(1) brightness(1.8)}"
+       ".tab.on{background:oklch(51% 0.255129 301);filter:grayscale(1) brightness(3)}"
+       "input{position:absolute;left:8.5px;top:42px;width:314px;height:34px;border-radius:4px;border:0;outline:0;background:rgba(0,0,0,.18);color:#fff;font-size:16px;padding-left:8px}"
+       ".scroll{position:absolute;left:4.5px;top:86px;width:326px;height:188px;overflow-y:auto;overflow-x:hidden}"
+       ".label{font-size:15px;color:rgba(255,255,255,.75);line-height:20px;padding:8px 4px 6px}"
+       ".grid{display:flex;flex-wrap:wrap;width:320px}"
+       "button{width:40px;height:30px;border:0;padding:0;background:transparent;font-size:22px;cursor:pointer;line-height:30px}"
+       "[hidden]{display:none}"
+       ".foot{position:absolute;left:0;top:274px;width:331px;height:42px;border-top:1px solid rgba(255,255,255,.08);background:var(--background,oklch(33% 0.029558 248));font-size:13px;line-height:40px;padding-left:8.5px;color:rgba(255,255,255,.75)}"
+       ".skin{position:absolute;top:6px;width:28px;height:28px;border-radius:4px;font-size:18px;text-align:center;line-height:28px}"))
+
+(defn- esc [s] (-> (str s) (str/replace "&" "&amp;") (str/replace "\"" "&quot;") (str/replace "<" "&lt;")))
+
+(defn- picker-html [categories emojis]
+  (let [btn (fn [e] (str "<button class=\"emoji\" data-emoji=\"" (esc (get-in e [:skins 0 :native])) "\" data-s=\""
+                         (esc (str/lower-case (str/join " " (concat [(:id e) (:name e)] (:keywords e))))) "\">"
+                         (get-in e [:skins 0 :native]) "</button>"))
+        section (fn [id title body]
+                  (str "<div class=\"sec\" id=\"sec-" id "\"><div class=\"label\">" title "</div><div class=\"grid\">" body "</div></div>"))]
+    (str "<style>" picker-css "</style>"
+         "<div class=\"tabs\">"
+         (apply str (map-indexed (fn [i id] (str "<div class=\"tab emoji" (when (zero? i) " on") "\" data-tab=\"" id "\">" (tab-glyphs id) "</div>"))
+                                 (cons "frequent" (map :id categories))))
+         "</div>"
+         "<input type=\"text\" placeholder=\"Search emoji\" autofocus>"
+         "<div class=\"scroll\">"
+         (section "frequent" "Frequently used"
+                  (apply str (map #(str "<button class=\"emoji\" data-emoji=\"" % "\" data-s=\"\">" % "</button>") frequent)))
+         (apply str (for [{:keys [id emojis] :as c} categories]
+                      (section id (category-names id)
+                               (apply str (keep (fn [eid] (some-> (get emojis (name eid)) btn)) (:emojis c))))))
+         "</div>"
+         "<div class=\"foot\">Default skintone"
+         (apply str (map-indexed (fn [i e] (str "<div class=\"skin emoji\" style=\"left:" (+ 156 (* i 28)) "px"
+                                                (when (zero? i) ";background:oklch(51% 0.255129 301)") "\">" e "</div>"))
+                                 ["✋" "🖐🏻" "🖐🏼" "🖐🏽" "🖐🏾" "🖐🏿"]))
+         "</div>")))
+
+(defn- build-picker!
+  "Fills the picker element's shadow root (as emoji-mart's element does)."
+  [^js el categories emojis pick]
+  (when (and el (nil? (.-shadowRoot el)) (seq categories))
+    (let [root (.attachShadow el #js {:mode "open"})]
+      (set! (.-innerHTML root) (picker-html categories emojis))
+      (.addEventListener root "click"
+                         (fn [^js e]
+                           (if-let [b (.closest (.-target e) "[data-emoji]")]
+                             (pick (.getAttribute b "data-emoji"))
+                             (when-let [t (.closest (.-target e) "[data-tab]")]
+                               (doseq [^js x (array-seq (.querySelectorAll root ".tab"))] (.remove (.-classList x) "on"))
+                               (.add (.-classList t) "on")
+                               (some-> (.getElementById root (str "sec-" (.getAttribute t "data-tab"))) (.scrollIntoView #js {:block "start"}))))))
+      (.addEventListener (.querySelector root "input") "input"
+                         (fn [^js e]
+                           (let [q (str/lower-case (.. e -target -value))]
+                             (doseq [^js sec (array-seq (.querySelectorAll root ".sec"))]
+                               (let [shown (atom 0)]
+                                 (doseq [^js b (array-seq (.querySelectorAll sec "button"))]
+                                   (let [ok? (or (str/blank? q) (str/includes? (.getAttribute b "data-s") q))]
+                                     (set! (.-hidden b) (not ok?))
+                                     (when ok? (swap! shown inc))))
+                                 (set! (.-hidden sec) (zero? @shown)))))))
+      (.focus (.querySelector root "input")))))
 
 (defn- emoji-picker
-  "The emoji picker of the comment `comment-id`, below its add button.
-  Original: emoji-mart's picker (em-emoji-picker) in a menu."
+  "The emoji picker of the comment `comment-id`, below its add button, on the
+  emoji data of the original's emoji-mart (common.reactions.state.emoji):
+  search, categories and the frequently used. Original: em-emoji-picker in a
+  menu."
   []
   (when-let [{:keys [rect comment-id]} @picker]
-    (let [pick (fn [emoji]
+    (let [pick (fn [e]
                  (reset! picker nil)
-                 (flow/dispatch :common.comment.state.reactions/add-reaction comment-id emoji))
-          label {:style {:position "absolute" :left 12 :font-size 15 :color "rgba(255,255,255,0.75)" :line-height "20px"}}
-          cell (fn [emoji x y]
-                 ^{:key (str emoji x y)}
-                 [:button {:type "button" :on-click #(pick emoji)
-                           :style (merge emoji-font {:position "absolute" :left x :top y :width 30 :height 30 :border 0 :padding 0
-                                                     :background "transparent" :font-size 22 :cursor "pointer" :line-height "30px"})}
-                  emoji])]
+                 (flow/dispatch :common.comment.state.reactions/add-reaction comment-id e))
+          categories (<sub :common.reactions.state.emoji/categories)
+          emojis (<sub :common.reactions.state.emoji/emojis)]
       [:<>
-       [:div {:style {:position "fixed" :inset 0 :z-index 9998} :on-mouse-down (fn [^js e] (.stopPropagation e) (reset! picker nil))}]
-       [:div {:role "menu" :id "emoji-picker" :on-mouse-down #(.stopPropagation %)
+       [:div {:style {:position "fixed" :inset 0 :z-index 9998}
+              :on-mouse-down (fn [^js e] (.stopPropagation e) (reset! picker nil))}]
+       [:div {:role "menu" :id "emoji-picker" :on-mouse-down #(.stopPropagation %) :on-key-down #(.stopPropagation %)
               :class "us-e3b9d6d2 us-25f16f4b us-14d2eb58 us-cb974c54"
-              :style {:position "fixed" :left (- (+ (:x rect) (/ (:width rect) 2)) 165.5) :top (+ (:y rect) (:height rect) 10)
-                      :width 331 :height 316 :overflow "hidden" :box-sizing "border-box"
+              :style {:position "fixed" :left (- (+ (:x rect) (/ (:width rect) 2)) 165.5) :top (+ (:y rect) (:height rect) 8)
+                      :width 331 :height 316 :overflow "hidden"
                       :background-color "var(--background,oklch(33% 0.029558 248))" :z-index 9999 :border-radius 8
                       :box-shadow "0 4px 12px rgba(0,0,0,0.3)"}}
-        (for [[i t] (map-indexed vector tabs)]
-          ^{:key i}
-          [:div {:style (merge emoji-font {:position "absolute" :left (+ 9.5 (* i 35.2)) :top 7 :width 28 :height 28 :border-radius 4
-                                           :text-align "center" :line-height "28px" :font-size 14
-                                           :background (when (zero? i) "oklch(51% 0.255129 301)")
-                                           :filter (if (zero? i) "grayscale(1) brightness(3)" "grayscale(1) brightness(1.8)")})} t])
-        [:div {:style {:position "absolute" :left 8.5 :top 42 :width 314 :height 34 :border-radius 4 :box-sizing "border-box"
-                       :background "rgba(0,0,0,0.18)" :color "rgba(255,255,255,0.6)" :font-size 16 :line-height "34px" :padding-left 8}}
-         "Search emoji"]
-        [:div {:style {:position "absolute" :left 0 :top 86 :width 331 :height 218 :overflow "hidden"}}
-         [:div (update label :style assoc :top 4) "Frequently used"]
-         (for [[i e] (map-indexed vector frequent)] (cell e (+ 8.5 (* i 40)) 28))
-         [:div (update label :style assoc :top 74) "Smileys & People"]
-         (for [[i e] (map-indexed vector smileys)] (cell e (+ 8.5 (* (mod i 8) 40)) (+ 98 (* 30 (quot i 8)))))]
-        [:div {:style {:position "absolute" :left 0 :top 274 :width 331 :height 42 :box-sizing "border-box"
-                       :border-top "1px solid rgba(255,255,255,0.08)" :background "var(--background,oklch(33% 0.029558 248))"
-                       :color "rgba(255,255,255,0.75)" :font-size 13 :line-height "40px" :padding-left 8.5}}
-         "Default skintone"
-         (for [[i e] (map-indexed vector ["✋" "🖐🏻" "🖐🏼" "🖐🏽" "🖐🏾" "🖐🏿"])]
-           ^{:key i}
-           [:div {:style (merge emoji-font {:position "absolute" :left (+ 156 (* i 28)) :top 6 :width 28 :height 28 :border-radius 4 :font-size 18
-                                            :text-align "center" :line-height "28px"
-                                            :background (when (zero? i) "oklch(51% 0.255129 301)")})} e])]]])))
+        [:em-emoji-picker {:class "us-637ca093 us-91b9f439"
+                           :ref (fn [el] (build-picker! el categories emojis pick))}]]])))
 
 (defn- comment-link [vk id]
   (let [board (flow/sub @flow/app-db :items.state/item (:file-id vk))
@@ -263,10 +313,16 @@
             [:div {:class "us-095ad1d2 us-4bff2973"}
              [:button {:aria-expanded (boolean picker-here?) :aria-description "Add reaction..." :aria-label "Add emoji reaction"
                        :aria-haspopup "menu" :id (str "add-reaction-button-" id)
+                       :on-mouse-enter (fn [^js e]
+                                         (let [r (.getBoundingClientRect (.-currentTarget e))]
+                                           (reset! tip {:x (+ (.-left r) (/ (.-width r) 2)) :y (.-top r)})))
+                       :on-mouse-leave #(reset! tip nil)
                        :class "us-089367ae us-5f796b66 us-2166b37c us-f24a24a4 us-5d95e691 us-31dca1a2 us-f9dcf407 us-013d0d63 us-87e7337f"
                        :on-click (fn [^js e]
                                    (let [r (.getBoundingClientRect (.-currentTarget e))]
                                      (flow/dispatch :common.reactions.state/fetch-custom-emojis)
+                                     (flow/dispatch :common.reactions.state.emoji/load-emojis)
+
                                      (reset! picker {:comment-id id :rect {:x (.-left r) :y (.-top r) :width (.-width r) :height (.-height r)}})))}
               [icon/icon {:icon :smiley-20}]]])
           (when root?
@@ -313,6 +369,11 @@
                                                     :border (str "1px solid " (if mine? "oklch(51% 0.255129 301)" "rgba(255,255,255,0.2)"))
                                                     :color "oklch(1 0 248)" :font-size 14 :display "flex" :align-items "center" :gap 6})}
                  emoji [:span {:style {:font-size 12 :font-family "Dinsical, system-ui, sans-serif"}} n]])])])]
+       (when (and @tip @hover? (not picker-here?))
+         [:div {:style {:position "fixed" :left (:x @tip) :top (- (:y @tip) 36) :transform "translateX(-50%)" :z-index 9999
+                        :padding "4px 8px" :border-radius 3 :background "oklch(0.2 0.03 248)" :color "#FFFFFF" :font-size 12
+                        :line-height "16px" :white-space "nowrap" :pointer-events "none"}}
+          "Add reaction..."])
        (when picker-here? [emoji-picker])])))
 
 (defn- shell [x y & children]
