@@ -419,8 +419,8 @@
     ;; Original: uTg.
     (concat (zoom-shortcuts) (clipboard-shortcuts)))})
 
-;; TODO(port): e table and a annotation are objects of their own in the original
-;; (their sec-tools in v2f; here they pick the shape tool), and x the icon picker.
+;; e (a table) and a (an annotation) pick the shape tool's special tools, which
+;; place objects of their own (their sec-tools in v2f).
 (defmethod keyboard/mode-shortcuts :kb-mode/flowchart-tool [_ _context]
   {:props {:when :kb-pred/readwrite}
    :shortcuts

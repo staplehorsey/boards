@@ -21,6 +21,11 @@
             [board.viewport.main.state]
             [board.toolbar.mode.state :as mode]
             [board.toolbar.state :as toolbar]
+            [board.plan.stack.state]
+            [board.plan.task.state]
+            [board.wireframe.element.model :as element-model]
+            [board.wireframe.element.state]
+            [task.features]
             [command.state :as command]
             [common.attachment.features]
             [uni.flow :as flow]))
@@ -133,9 +138,47 @@
                         :add-menu {:weight -500}
                         :on-click #(image/pick-image! (main-viewport-key))}))
 
-;; TODO(port): the timer, voting, table, sequence diagram, card, card stack
-;; and notes mode items, and the wireframe components (:element, with each
-;; component as a child); their tools aren't ported.
+;; Table: its tool is the :table shape's special tool.
+(defmethod toolbar/toolbar-item :table [k]
+  {:key k :title "Table" :icon :obj-table-20 :shortcut ["E"] :shortcut-mode #{:flowchart :board}
+   :tags ["spreadsheet" "grid"]
+   :on-click (dispatcher :board.flowchart.tools.state/select-shape-tool :table :visible? true)
+   :add-menu {:weight 100}})
+
+;; Components (the wireframe elements) are children of one item.
+(defmethod toolbar/toolbar-item :element [k]
+  (toolbar/tool-item k {:title "Components" :add-menu {:weight 150 :parent? true}
+                        :on-click (select-category-fn k)}))
+
+(defn- element-item
+  "Original: the component items of the add menu (with $Se's keywords)."
+  [i {:keys [id name icon]}]
+  {:key (keyword "element" (clojure.core/name id)) :title name :category :element :icon icon
+   :tags (element-model/tags id) :category-name "Wireframes"
+   :on-click (dispatcher :board.wireframe.element.state/select-element id :visible? true)
+   :add-menu {:weight (+ 1500 i)}})
+
+(doseq [[i e] (map-indexed vector (remove #(#{:divider :annotation :table} (:id %)) element-model/elements))
+        :let [item (element-item i e)]]
+  (defmethod toolbar/toolbar-item (:key item) [_] item))
+
+;; Cards and card stacks, with the workspace's cards in boards.
+(defn- tasks? []
+  (when-let [vk (main-viewport-key)]
+    (flow/sub @flow/app-db :task.features/tasks-in-boards? (:file-id vk))))
+
+(defmethod toolbar/toolbar-item :task [k]
+  (when (tasks?)
+    (toolbar/tool-item k {:title "Card" :add-menu {:weight 310} :shortcut-mode #{:tasks}
+                          :on-click (dispatcher :board.plan.task.state/select-task-tool :visible? true)})))
+
+(defmethod toolbar/toolbar-item :stack [k]
+  (when (tasks?)
+    (toolbar/tool-item k {:title "Card stack" :add-menu {:weight 320} :shortcut-mode #{:tasks}
+                          :on-click (dispatcher :board.plan.stack.state/select-stack-tool :visible? true)})))
+
+;; TODO(port): the timer, voting, sequence diagram and notes mode items;
+;; their tools aren't ported.
 
 (defn items
   "Every tool's item with an :add-menu entry, its :add-menu merged in.

@@ -100,6 +100,8 @@
              :on-invoke-event [:board.frame.section.state/select-section-tool]}
    :task {:id :tool-task :title "Task" :icon :obj-card-outline-20 :category :tools :when :kb-pred/readwrite
           :on-invoke-event [:board.plan.task.state/select-task-tool]}
+   :table {:id :tool-table :title "Table" :icon :obj-table-20 :category :tools :shortcut "E" :when :kb-pred/readwrite
+           :on-invoke-event [:board.flowchart.tools.state/select-shape-tool :table :visible? true]}
    :template {:id :tool-template :title "Template" :icon :template-20 :category :tools :shortcut "defmod-alt-T"
               :when :kb-pred/readwrite :on-invoke-event [:board.template.state/open-template-dialog]}})
 
@@ -258,8 +260,9 @@
       (take 1 (upload-commands vk))
       [(:section t)
        (assoc (:task t) :hidden? (not tasks?))
-       ;; TODO(port): the timer (W6h), voting (X6h) and table (Y6h) tools, and
-       ;; the sequence diagram (Z6h, a workspace feature), once ported.
+       ;; TODO(port): the timer (W6h) and voting (X6h) tools, and the sequence
+       ;; diagram (Z6h, a workspace feature), once ported.
+       (:table t)
        (:template t)]
       (rest (upload-commands vk))
       (shape-commands)

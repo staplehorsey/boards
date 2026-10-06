@@ -103,3 +103,9 @@
   "Whether a search finds a component."
   [{:keys [id]} query]
   (boolean (some #(= id (:id %)) (search query))))
+
+(defn tags
+  "The words that find component `id` in the add menu: the keywords that
+  stand for it. Original: i2f, read the other way."
+  [id]
+  (vec (keep (fn [[word ids]] (when (and (some #{id} ids) (not= "component" word)) word)) keywords)))
