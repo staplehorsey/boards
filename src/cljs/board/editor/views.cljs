@@ -587,7 +587,7 @@
        (let [[k attrs] (if (map? (second node)) [(first node) (second node)] [(first node) nil])
              [tag cls] (get mark-tags k [:span nil])
              [children pos'] (inline-nodes eid nidx (if attrs (drop 2 node) (rest node)) pos mistakes tokens)]
-         [(conj out ^{:key i} (into [tag (cond-> {:class cls}
+         [(conj out (with-meta (into [tag (cond-> {:class cls}
                                            (= :code k) (assoc :data-type "code")
                                            (:href attrs) (assoc :href (:href attrs))
                                            ;; The text a comment is on: its click opens the thread.
@@ -603,7 +603,7 @@
                                            (= :comment k) (assoc :data-comment-tag (str (:id attrs))
                                                                  :on-click (fn [_] (flow/dispatch :editor.blockument.comment.state/open-tag
                                                                                                   (:page attrs) (:id attrs)))))]
-                                    children))
+                                    children) {:key i}))
           pos'])
        :else [out pos]))
    [[] pos] (map-indexed vector nodes)))
@@ -846,7 +846,7 @@
           (if-let [[_ b :as it] (first items)]
             (if (> (:indent b 0) level)
               (let [[deeper more] (split-with #(> (:indent (second %) 0) level) items)]
-                (recur (conj out ^{:key (str "g" (first (first deeper)))} (list-group tag (inc level) deeper render)) more))
+                (recur (conj out (with-meta (list-group tag (inc level) deeper render) {:key (str "g" (first (first deeper)))})) more))
               (recur (conj out (render it)) (rest items)))
             out))))
 
@@ -915,7 +915,7 @@
               (let [tag (:tag (second (first run)))]
                 (cond
                   (#{:ul :ol :checklist} tag)
-                  [^{:key (str "g" (first (first run)))} (list-group tag 0 run render)]
+                  [(with-meta (list-group tag 0 run render) {:key (str "g" (first (first run)))})]
                   (= :code-block tag)
                   [^{:key (str "g" (first (first run)))}
                    [:div {:class (str block-class " " (:code-block metrics-classes))

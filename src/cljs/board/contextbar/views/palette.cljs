@@ -622,13 +622,15 @@
        [:<>
         [layout-buttons vk ids]
         (for [[i row] (map-indexed vector rows)]
-          ^{:key i}
-          (into [group]
-                (map-indexed (fn [j {:keys [align icon label shortcut]}]
-                               [button {:on-click #(flow/dispatch :board.object.state.align/align-selected-objects vk align)
-                                        :tooltip label :shortcut shortcut :icon icon
-                                        :first? (zero? j) :last? (= j (dec (count row)))}])
-                             row)))])]))
+          ;; (A key on the form would not reach the vector it makes.)
+          (with-meta
+            (into [group]
+                  (map-indexed (fn [j {:keys [align icon label shortcut]}]
+                                 [button {:on-click #(flow/dispatch :board.object.state.align/align-selected-objects vk align)
+                                          :tooltip label :shortcut shortcut :icon icon
+                                          :first? (zero? j) :last? (= j (dec (count row)))}])
+                               row))
+            {:key i}))])]))
 
 (defn more-buttons
   "Duplicate, comment and the overflow menu. Original: B6 / pbn (one object)
