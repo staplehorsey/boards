@@ -1016,7 +1016,8 @@
                modes {:kb-mode/wireframe-tool {:viewport-key vk}}
                _ (flow/dispatch :app.keyboard.state/enter-mode modes)]
     (let [elements (<sub :board.wireframe.element.state/filtered-elements)
-          focused (<sub :board.wireframe.element.state/focused-element)]
+          focused (<sub :board.wireframe.element.state/focused-element)
+          chip-opacity (when @search-focused- ".5")]
       [:<>
        [unselect-tool-row {}]
        [elevated {}
@@ -1042,7 +1043,7 @@
            ^{:key id}
            [list-item {:icon icon :name name :shortcut (some-> shortcut .toUpperCase)
                        :focused? (= id focused)
-                       :chip-opacity (when @search-focused- ".5")
+                       :chip-opacity chip-opacity
                        :on-click #(flow/dispatch :board.wireframe.element.state/select-element id)}])]]])
     (finally (leave-mode-later! modes))))
 

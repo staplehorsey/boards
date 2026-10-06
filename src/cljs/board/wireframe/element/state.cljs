@@ -8,6 +8,7 @@
   (:require [board.movable.state.add :as add]
             [board.tool.state :as tool]
             [board.wireframe.element.model :as model]
+            [board.table.state]
             [board.wireframe.element.controls]
             [board.wireframe.element.decor]
             [board.wireframe.element.objects]
@@ -58,7 +59,7 @@
     ;; either way (z3 makes it so).
     (add/select-placement-tool db [:element element]
                                :visible? (nil? shortcut)
-                               :edit-object #(assoc-in % [:data :visible?] false))
+                               :edit-object (if (= :table element) identity #(assoc-in % [:data :visible?] false)))
     (-> (dissoc db ::search-query ::focused-element)
         (tool/select-pri-tool :element))))
 

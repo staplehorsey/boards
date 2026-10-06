@@ -50,7 +50,7 @@
    :h-tabs :w-tabs :h-mobile-tabs :w-tabs :v-tabs :w-tabs :tooltip :w-tooltip :toggle :w-toggle
    :slider :w-slider :progress-bar :w-slider :stars :w-slider
    :divider :w-divider :annotation :w-annotation
-   :lorem-ipsum :w-lorem :block-font :w-lorem :overlay :w-overlay :map :w-pattern})
+   :lorem-ipsum :w-lorem :block-font :w-lorem :overlay :w-overlay :map :w-pattern :table :fresh-table})
 
 (def ^:private keywords
   "The words that find components, in order, each with the components it

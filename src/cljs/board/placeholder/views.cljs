@@ -44,18 +44,27 @@
     [size-label {:viewport-key viewport-key :rect rect :objects objects}
      (str (js/Math.round (:width r)) " x " (js/Math.round (:height r)))]))
 
+(defmulti resize-info-text
+  "What the placeholder says instead of its size, if anything: a table, its
+  rows and columns. Original: DMg's table method."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod resize-info-text :default [_] nil)
+
 (defn- resize-info
   "Original: placeholder-resize-info* (DMg)."
   [object vk]
   (when (show-placeholder-resizing-info? object)
-    [size-info {:viewport-key vk :rect (get-in object [:data :rect]) :objects [object]}]))
+    (let [opts {:viewport-key vk :rect (get-in object [:data :rect]) :objects [object]}]
+      (if-let [text (resize-info-text object)]
+        [size-label opts text]
+        [size-info opts]))))
 
 (defmulti show-placeholder-selection-outline?
-  "Whether the placeholder shows a selection outline: text, tables and
-  sequence diagrams do. Original: Kbn."
+  "Whether the placeholder shows a selection outline: text and sequence
+  diagrams do. Original: Kbn."
   (fn [object] (get-in object [:data :object-type])))
 (defmethod show-placeholder-selection-outline? :default [_] false)
-(doseq [t [:text :fresh-table :sequence-diagram]]
+(doseq [t [:text :sequence-diagram]]
   (defmethod show-placeholder-selection-outline? t [_] true))
 
 (defmulti placeholder-selection-outline*

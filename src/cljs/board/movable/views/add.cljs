@@ -62,6 +62,12 @@
 (defmethod min-size :default [_] {:width 12 :height 12})
 (defmethod min-size :text [_] {:width 16 :height 16})
 
+(defmulti on-add-move
+  "The placeholder as it is dragged out to its size: a table counts its
+  rows and columns."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod on-add-move :default [object] object)
+
 (defn add-move
   "Sizes the placeholder while dragging from where the press was; a dragged-out
   object isn't autosized. Original: J1f."
@@ -84,7 +90,8 @@
         (-> (placeholder/set-placeholder-dragging db true)
             (placeholder/update-placeholder-object (-> object
                                                        (assoc-in [:data :rect] (assoc r :width width :height height))
-                                                       (update :data dissoc :autosize))
+                                                       (update :data dissoc :autosize)
+                                                       on-add-move)
                                                    :visible? true)))
       db)))
 
