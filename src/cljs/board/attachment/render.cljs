@@ -5,6 +5,7 @@
   (SUe / RUe, main.js:257338-257400) with the card's drawing (QUe)."
   (:require [board.attachment.model :as model]
             [board.object.render :as render]
+            [geom.paper :as paper]
             [geom.rect :as rect]
             [clojure.string :as str]
             [theme.model.token :as token]))
@@ -27,7 +28,7 @@
   the rest. A turned picture (angle) is drawn in its own axes, turned about
   its middle, and the svg's view box shows the turned picture; a flipped one
   is mirrored the same way (scale -1)."
-  [object url theme]
+  [object url theme caption]
   (let [rect (get-in object [:data :rect])
         framed? (model/framed? object)
         {:keys [x y width height]} (if framed? (rect/inset rect (let [p model/frame-padding] {:left p :top p :right p :bottom p})) rect)
@@ -59,7 +60,7 @@
       [:image {:x ix :y iy :width iw :height ih :xlink-href url
                "transform-origin" (str ox " " oy)
                "transform" (str "rotate(" angle ") scale(" flip-x " " flip-y ")")}]]
-     nil]))
+     caption]))
 
 (def ^:private icon-paths
   ["M3 4L6 1L16 1C16.5523 1 17 1.44772 17 2V4"
@@ -118,16 +119,50 @@
   [{:keys [x y width]}]
   {:x (+ x 10) :y (+ y 4) :width (- width 20) :height 24})
 
+(def ^:private caption-gap
+  "Between a picture and its caption; the caption's sides are 10 in. Original: mL of an image (top 4)."
+  4)
+
+(defn- caption-of
+  "A picture's caption, centered under it: {:gfx :text-rect :text-anchor :outline-path}, or
+  nil without text. Its width is the picture's less 10 on each side; the outline (what a
+  click hits) is the picture and the caption's box. Original: the :attachment render of an
+  image with content (O6c's rect, JUe)."
+  [object theme]
+  (when (render/has-text? object)
+    (let [{:keys [x y width height]} (get-in object [:data :rect])
+          px (get render/text-font-sizes (get-in object [:data :style :font-size] :m) 18)
+          text-w (max 0 (- width 20))
+          laid-out (render/lay-out object px text-w)
+          text-h (reduce + 0 (map :height (mapcat :lines laid-out)))
+          bottom (+ y height)
+          text-rect {:x (+ x 10) :y (+ bottom caption-gap) :width text-w :height text-h}
+          right (+ x width)
+          text-bottom (+ (:y text-rect) text-h)
+          text-col (render/text-colors theme :default (render/color-of theme :text :default))]
+      {:gfx (render/text-gfx laid-out (:y text-rect) px
+                             (fn [{w :width}] (+ (:x text-rect) (/ (- text-w w) 2)))
+                             text-col)
+       :text-rect text-rect
+       :text-anchor {:x (+ x (/ width 2)) :y bottom}
+       :outline-path (paper/path [[x y] [right y] [right (+ bottom caption-gap)] [(- right 10) (+ bottom caption-gap)]
+                                  [(- right 10) text-bottom] [(+ x 10) text-bottom] [(+ x 10) (+ bottom caption-gap)]
+                                  [x (+ bottom caption-gap)]]
+                                 true)})))
+
 (defmethod render/render-object :attachment [object {:keys [theme]}]
   (let [rect (get-in object [:data :rect])]
     (if (model/media? object)
       ;; A picture; until it has an address there is nothing to draw.
-      (let [url (picture-url object)]
+      (let [url (picture-url object)
+            caption (caption-of object theme)]
         (-> object
             (assoc-in [:data :gfx] (if (and url (pos? (:width rect)) (pos? (:height rect)))
-                                     (picture-gfx object url theme)
+                                     (picture-gfx object url theme (:gfx caption))
                                      [:g nil nil nil]))
-            (update :data merge {:text-anchor nil :text-rect nil :hitboxes nil :ref-item-deps nil})))
+            (update :data merge {:text-anchor (:text-anchor caption) :text-rect (:text-rect caption)
+                                 :hitboxes nil :ref-item-deps nil})
+            (update :data (fn [d] (if caption (assoc d :outline-path (:outline-path caption)) (dissoc d :outline-path))))))
       (-> object
           (assoc-in [:data :gfx] (card-gfx object theme))
           (assoc-in [:data :text-rect] (card-text-rect rect))))))

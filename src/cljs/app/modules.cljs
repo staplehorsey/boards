@@ -23,6 +23,7 @@
             [board.template.views]
             [template.browser.views]
             [common.attachment.views.pdf]
+            [board.attachment.editing]
             [editor.spelling.settings.views]
             [app.report.views]
             [board.viewport.state]

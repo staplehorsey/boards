@@ -2035,6 +2035,8 @@
 (defmethod text-features :default [_] #{:text-size :block-types :align})
 (defmethod text-features :shape [_] #{:text-size :block-types :align :vertical-align})
 (defmethod text-features :connector [_] #{:text-size :block-types :text-color :label-background})
+;; A picture's caption has no alignment: it is centered.
+(defmethod text-features :attachment [_] #{:text-size :block-types})
 
 (defn- label-background-controls
   "No background / White background for connector labels, unless every
