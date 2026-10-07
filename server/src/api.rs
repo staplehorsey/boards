@@ -475,7 +475,8 @@ pub async fn call(
                 // A first load: the whole workspace, built once for everyone loading it now.
                 if since == 0 {
                     let hidden = teams::hidden_roots(db, w, me).await?;
-                    let res = st.loads.workspace(db, w, &hidden, &headers).await?;
+                    let snapshot = opt_param::<bool>(&p, "snapshot?")?.unwrap_or(false);
+                    let res = st.loads.workspace(db, w, &hidden, snapshot, &headers).await?;
                     crate::usage::egress(w, response_size(&res));
                     return Ok(res);
                 }
@@ -539,7 +540,8 @@ pub async fn call(
                 None => {
                     // Opened by its public access: it is listed as shared with them.
                     sharing::note_public_visit(&st, &item, &user).await?;
-                    let res = st.loads.shared(db, &item, role.as_str(), &headers).await?;
+                    let snapshot = opt_param::<bool>(&p, "snapshot?")?.unwrap_or(false);
+                    let res = st.loads.shared(db, &item, role.as_str(), snapshot, &headers).await?;
                     crate::usage::egress(item.workspace_id, response_size(&res));
                     return Ok(res);
                 }

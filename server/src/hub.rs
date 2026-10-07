@@ -5,12 +5,12 @@
 //! and encoded once: the connections only filter and send.
 //!
 //! Presence is gathered: what each connection sends goes into its room's
-//! batch, and every `PRESENCE_TICK` the room sends one `presences` event per
-//! board with the latest state of each connection that changed. However many
-//! people move their pointers, a connection gets a frame a tick per board,
-//! not one per pointer move. Those who only watch (viewers) hear it less
-//! often when there are many of them (`viewer_ticks`): each of their frames
-//! then has the latest of several ticks.
+//! tables (presence.rs), and every `PRESENCE_TICK` the room sends a frame per
+//! board with what changed, each entry encoded once; each socket sends its
+//! client what is near it. However many people move their pointers, a
+//! connection gets a frame a tick, not one per pointer move. Those who only
+//! watch (viewers) hear it less often when there are many of them
+//! (`viewer_ticks`).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,10 +31,17 @@ pub enum Event {
     /// Items committed at `stag` (by `origin`, the writing connection, if any).
     Items { stag: i64, items: Vec<Item>, origin: Option<Uuid> },
     /// A user's pointer, selection or editing state on a board (as published;
-    /// connections hear it in `Presences`).
-    Presence { board_id: Uuid, user_id: Uuid, connection: Uuid, state: serde_json::Value },
-    /// The latest presence of the connections on a board that changed in the
-    /// last tick (each as a `Presence` has it).
+    /// connections hear it in frames, presence.rs). `editor`: they may edit.
+    Presence {
+        board_id: Uuid,
+        user_id: Uuid,
+        connection: Uuid,
+        state: serde_json::Value,
+        #[serde(default)]
+        editor: bool,
+    },
+    /// The states on a board that changed in a tick, from another process
+    /// (bus.rs); here, a frame (`Published::frame`).
     Presences { board_id: Uuid, presences: Vec<PresenceState> },
     /// A connection left (its presence goes away).
     Left { connection: Uuid },
@@ -55,6 +62,8 @@ pub struct PresenceState {
     pub user_id: Uuid,
     pub connection: Uuid,
     pub state: serde_json::Value,
+    #[serde(default)]
+    pub editor: bool,
 }
 
 /// An event as published, shared by every connection that hears it: encoded
@@ -67,12 +76,19 @@ pub struct Published {
     /// lineage (the item and its ancestors, nearest first), in the order of
     /// `items`; for `Presence` and `Presences`, the board's. Empty when not known.
     pub lineage: Vec<Vec<Uuid>>,
+    /// A tick's presence on a board (with `Event::Presences`).
+    pub frame: Option<crate::presence::Frame>,
     json: OnceLock<Utf8Bytes>,
 }
 
 impl Published {
     pub fn new(event: Event, lineage: Vec<Vec<Uuid>>) -> Self {
-        Published { event, lineage, json: OnceLock::new() }
+        Published { event, lineage, frame: None, json: OnceLock::new() }
+    }
+
+    fn frame(frame: crate::presence::Frame, lineage: Vec<Uuid>) -> Self {
+        let event = Event::Presences { board_id: frame.board, presences: vec![] };
+        Published { event, lineage: vec![lineage], frame: Some(frame), json: OnceLock::new() }
     }
 
     /// The event as the socket sends it.
@@ -88,42 +104,10 @@ pub struct Subscription {
     pub presence: broadcast::Receiver<Arc<Published>>,
 }
 
-/// The presence gathered on one board in the current tick.
-#[derive(Default)]
-struct BoardBatch {
-    lineage: Vec<Uuid>,
-    /// By connection, in the order they first spoke this tick.
-    states: Vec<PresenceState>,
-}
-
-impl BoardBatch {
-    fn put(&mut self, state: PresenceState) {
-        match self.states.iter_mut().find(|s| s.connection == state.connection) {
-            Some(s) => *s = state,
-            None => self.states.push(state),
-        }
-    }
-}
-
-/// Puts `state` in `boards` on `board_id`, taking the connection's presence
-/// off any other board (a connection is on one board).
-fn put(boards: &mut HashMap<Uuid, BoardBatch>, board_id: Uuid, lineage: Vec<Uuid>, state: PresenceState) {
-    for (b, board) in boards.iter_mut() {
-        if *b != board_id {
-            board.states.retain(|s| s.connection != state.connection);
-        }
-    }
-    let board = boards.entry(board_id).or_default();
-    board.lineage = lineage;
-    board.put(state);
-}
-
 #[derive(Default)]
 struct Batch {
-    boards: HashMap<Uuid, BoardBatch>,
-    /// Batches from the other processes (bus.rs), sent here at the next tick.
-    remote: Vec<(Uuid, BoardBatch)>,
-    /// Whether a task is sending this room's batches.
+    tables: crate::presence::Tables,
+    /// Whether a task is sending this room's frames.
     ticking: bool,
 }
 
@@ -194,7 +178,10 @@ impl Hub {
         match event {
             Event::Presences { board_id, presences } => {
                 let mut batch = room.batch.lock().unwrap();
-                batch.remote.push((board_id, BoardBatch { lineage: lineage.into_iter().next().unwrap_or_default(), states: presences }));
+                let lineage = lineage.into_iter().next().unwrap_or_default();
+                for p in presences {
+                    batch.tables.put(board_id, lineage.clone(), p.connection, p.user_id, p.editor, p.state, true);
+                }
                 if !batch.ticking {
                     batch.ticking = true;
                     tokio::spawn(tick(key, self.bus.get().cloned(), room.batch.clone(), room.presence.clone(), room.viewer_presence.clone()));
@@ -202,9 +189,7 @@ impl Hub {
             }
             event => {
                 if let Event::Left { connection } = &event {
-                    for board in room.batch.lock().unwrap().boards.values_mut() {
-                        board.states.retain(|s| s.connection != *connection);
-                    }
+                    room.batch.lock().unwrap().tables.left(*connection);
                 }
                 let _ = room.events.send(Arc::new(Published::new(event, lineage)));
             }
@@ -250,9 +235,9 @@ impl Hub {
         let channels = self.channels.lock().unwrap();
         let Some(room) = channels.get(&key) else { return };
         match event {
-            Event::Presence { board_id, user_id, connection, state } => {
+            Event::Presence { board_id, user_id, connection, state, editor } => {
                 let mut batch = room.batch.lock().unwrap();
-                put(&mut batch.boards, board_id, lineage.into_iter().next().unwrap_or_default(), PresenceState { user_id, connection, state });
+                batch.tables.put(board_id, lineage.into_iter().next().unwrap_or_default(), connection, user_id, editor, state, false);
                 if !batch.ticking {
                     batch.ticking = true;
                     tokio::spawn(tick(key, self.bus.get().cloned(), room.batch.clone(), room.presence.clone(), room.viewer_presence.clone()));
@@ -260,9 +245,7 @@ impl Hub {
             }
             event => {
                 if let Event::Left { connection } = &event {
-                    for board in room.batch.lock().unwrap().boards.values_mut() {
-                        board.states.retain(|s| s.connection != *connection);
-                    }
+                    room.batch.lock().unwrap().tables.left(*connection);
                 }
                 if let Some(bus) = self.bus.get() {
                     bus.send(key, &event, &lineage);
@@ -273,62 +256,56 @@ impl Hub {
     }
 }
 
-/// Sends a room's gathered presence every tick (to those who only watch,
-/// every `viewer_ticks`), until it has had none for a while.
-/// What is gathered here goes to the other processes too (`bus`); what came
-/// from them is sent here only.
+/// Sends a room's presence every tick (to those who only watch, every
+/// `viewer_ticks`), until it has had none for a while. What changed here goes
+/// to the other processes too (`bus`).
 async fn tick(key: Uuid, bus: Option<crate::bus::Bus>, batch: Arc<Mutex<Batch>>, tx: broadcast::Sender<Arc<Published>>, viewers: broadcast::Sender<Arc<Published>>) {
     let mut interval = tokio::time::interval(PRESENCE_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut idle = 0;
     let mut n: u32 = 0;
-    // What the viewers haven't heard yet, when they hear less often.
-    let mut held: HashMap<Uuid, BoardBatch> = HashMap::new();
     loop {
         interval.tick().await;
         n = n.wrapping_add(1);
-        let boards = {
+        let every = viewer_ticks(viewers.receiver_count());
+        let (frames, out, for_viewers) = {
             let mut b = batch.lock().unwrap();
-            let mut boards: Vec<(Uuid, BoardBatch)> = b.boards.drain().filter(|(_, board)| !board.states.is_empty()).collect();
-            if let Some(bus) = &bus {
-                for (board_id, board) in &boards {
-                    bus.send(key, &Event::Presences { board_id: *board_id, presences: board.states.clone() }, std::slice::from_ref(&board.lineage));
-                }
-            }
-            boards.extend(b.remote.drain(..));
-            if boards.is_empty() && held.is_empty() {
+            let (frames, out) = b.tables.tick(0, bus.is_some());
+            let for_viewers = if n % every == 0 { b.tables.tick(1, false).0 } else { vec![] };
+            if frames.is_empty() && for_viewers.is_empty() {
                 idle += 1;
-                if idle >= IDLE_TICKS || tx.receiver_count() + viewers.receiver_count() == 0 {
+                if (idle >= IDLE_TICKS && b.tables.is_empty()) || tx.receiver_count() + viewers.receiver_count() == 0 {
                     b.ticking = false;
                     return;
                 }
             } else {
                 idle = 0;
             }
-            boards
+            (frames, out, for_viewers)
         };
-        let every = viewer_ticks(viewers.receiver_count());
-        let event = |board_id, board: BoardBatch| Arc::new(Published::new(Event::Presences { board_id, presences: board.states }, vec![board.lineage]));
-        if every == 1 && held.is_empty() {
-            // The viewers hear what the others do, as the others do.
-            for (board_id, board) in boards {
-                let p = event(board_id, board);
-                let _ = tx.send(p.clone());
-                let _ = viewers.send(p);
-            }
-            continue;
-        }
-        for (board_id, board) in boards {
-            for state in &board.states {
-                put(&mut held, board_id, board.lineage.clone(), state.clone());
-            }
-            let _ = tx.send(event(board_id, board));
-        }
-        if n % every == 0 {
-            for (board_id, board) in held.drain().filter(|(_, board)| !board.states.is_empty()) {
-                let _ = viewers.send(event(board_id, board));
+        if let Some(bus) = &bus {
+            for (board_id, lineage, states) in out {
+                let presences = states.into_iter().map(|(connection, user_id, editor, state)| PresenceState { user_id, connection, state, editor }).collect();
+                bus.send(key, &Event::Presences { board_id, presences }, &[lineage]);
             }
         }
+        for (frame, lineage) in frames {
+            let _ = tx.send(Arc::new(Published::frame(frame, lineage)));
+        }
+        for (frame, lineage) in for_viewers {
+            let _ = viewers.send(Arc::new(Published::frame(frame, lineage)));
+        }
+    }
+}
+
+impl Hub {
+    /// Everyone on `board` in room `key`, as last shown (`viewing`: to those
+    /// who only watch), for a socket that has just come or moved its view.
+    pub fn presence_on(&self, key: Uuid, board: Uuid, viewing: bool) -> Vec<Arc<crate::presence::Shown>> {
+        let channels = self.channels.lock().unwrap();
+        let Some(room) = channels.get(&key) else { return vec![] };
+        let b = room.batch.lock().unwrap();
+        b.tables.shown(board, if viewing { 1 } else { 0 })
     }
 }
 
@@ -340,35 +317,30 @@ mod tests {
     #[test]
     fn events_use_the_documented_keys() {
         let id = Uuid::nil();
-        let presence = serde_json::to_value(Event::Presence {
-            board_id: id,
-            user_id: id,
-            connection: id,
-            state: serde_json::json!({}),
-        })
-        .unwrap();
+        let presence = serde_json::to_value(Event::Presence { board_id: id, user_id: id, connection: id, state: serde_json::json!({}), editor: true }).unwrap();
         assert_eq!(presence["type"], "presence");
         assert!(presence.get("board-id").is_some() && presence.get("user-id").is_some());
         let left = serde_json::to_value(Event::Left { connection: id }).unwrap();
         assert_eq!(left["type"], "left");
-        let batch = serde_json::to_value(Event::Presences {
-            board_id: id,
-            presences: vec![super::PresenceState { user_id: id, connection: id, state: serde_json::json!({"pos": null}) }],
-        })
-        .unwrap();
-        assert_eq!(batch["type"], "presences");
-        assert!(batch["presences"][0].get("user-id").is_some() && batch["presences"][0].get("connection").is_some());
     }
 
-    /// A tick's presence: the latest of each connection, one event per board;
-    /// a connection that left is not in it.
+    fn entries(p: &super::Published) -> Vec<(Uuid, serde_json::Value)> {
+        let frame = p.frame.as_ref().expect("a frame");
+        frame.entries.iter().map(|e| {
+            let v: serde_json::Value = serde_json::from_str(&e.full).unwrap();
+            (e.connection, v["state"].clone())
+        }).collect()
+    }
+
+    /// A tick's presence: a frame per board, with the latest of each
+    /// connection that changed; one that left, or moved to another board, isn't in it.
     #[tokio::test]
     async fn presence_is_gathered_per_tick() {
         let hub = super::Hub::default();
         let (w, board, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let mut sub = hub.subscribe(w, false);
-        let presence = |connection, board_id, n| Event::Presence { board_id, user_id: connection, connection, state: serde_json::json!({ "n": n }) };
+        let presence = |connection, board_id, n| Event::Presence { board_id, user_id: connection, connection, state: serde_json::json!({ "n": n }), editor: true };
         for n in 0..5 {
             hub.publish_with(w, presence(a, board, n), vec![vec![board, w]]);
         }
@@ -380,16 +352,17 @@ mod tests {
         let mut got = vec![];
         for _ in 0..2 {
             let p = tokio::time::timeout(std::time::Duration::from_secs(2), sub.presence.recv()).await.unwrap().unwrap();
-            let Event::Presences { board_id, presences } = &p.event else { panic!("{:?}", p.event) };
-            got.push((*board_id, presences.iter().map(|s| (s.connection, s.state["n"].as_i64().unwrap())).collect::<Vec<_>>()));
+            let board_id = p.frame.as_ref().unwrap().board;
+            got.push((board_id, entries(&p).into_iter().map(|(c, s)| (c, s["n"].as_i64().unwrap())).collect::<Vec<_>>()));
         }
         got.sort_by_key(|(b, _)| *b != board);
         assert_eq!(got, vec![(board, vec![(a, 4)]), (other, vec![(b, 1)])]);
         assert!(matches!(sub.events.recv().await.unwrap().event, Event::Left { .. }));
+        // What everyone on the board is, for a socket that comes now.
+        assert_eq!(hub.presence_on(w, board, false).len(), 1);
     }
 
-    /// Those who only watch hear the same presence (a few of them, each tick);
-    /// in a crowd they hear it less often, the latest of several ticks.
+    /// Those who only watch hear presence too.
     #[tokio::test]
     async fn viewers_hear_presence_too() {
         assert_eq!((super::viewer_ticks(10), super::viewer_ticks(500), super::viewer_ticks(5000)), (1, 2, 4));
@@ -397,10 +370,10 @@ mod tests {
         let (w, board, a) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let mut viewer = hub.subscribe(w, true);
         let mut editor = hub.subscribe(w, false);
-        hub.publish_with(w, Event::Presence { board_id: board, user_id: a, connection: a, state: serde_json::json!({"n": 1}) }, vec![vec![board, w]]);
+        hub.publish_with(w, Event::Presence { board_id: board, user_id: a, connection: a, state: serde_json::json!({"n": 1}), editor: true }, vec![vec![board, w]]);
         for sub in [&mut viewer, &mut editor] {
             let p = tokio::time::timeout(std::time::Duration::from_secs(2), sub.presence.recv()).await.unwrap().unwrap();
-            assert!(matches!(&p.event, Event::Presences { presences, .. } if presences[0].state["n"] == 1));
+            assert_eq!(entries(&p)[0].1["n"], 1);
         }
     }
 }

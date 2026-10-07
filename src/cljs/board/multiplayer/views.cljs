@@ -231,6 +231,7 @@
   (let [selection (<sub :board.selection.state/selected-object-ids vk)
         user (<sub :account.state.user/user)
         local (<sub ::mp/local-presence file-id)
+        following (<sub ::mp/following file-id)
         ;; The cells selected in the tables selected.
         cells (into {} (keep (fn [id] (when-let [sel (<sub ::table-selection/selection id)]
                                         [(str id) (select-keys sel [:anchor :focus :kind])])))
@@ -244,7 +245,9 @@
                                         (seq cells) (assoc :cells cells)
                                         (:input-object local) (assoc :input-object (str (:input-object local)))
                                         (:moving local) (assoc :moving (:moving local))
-                                        (:selection-rect local) (assoc :selection-rect (:selection-rect local)))))
+                                        (:selection-rect local) (assoc :selection-rect (:selection-rect local))
+                                        ;; Whom it follows: the server sends their state wherever they are.
+                                        following (assoc :following (str following)))))
     nil))
 
 (defn following-badge

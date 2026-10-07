@@ -245,6 +245,30 @@ that shows a diverged client lost one editor's socket (the load generator
 did not reconnect then; it does now, as the client does) during a minute
 when the shared database refused new connections; it didn't happen again.
 
+### First loads as snapshot URLs
+
+A first load can come as a signed URL (`snapshot?`, docs/SERVER.md "Sync"):
+`/snapshots/<w|s>/<id>/<stag>/<expiry>-<sig>.json`, good until the end of
+the hour and kept until then (`max-age` = the time left): by anyone in
+between (`public`, a CDN) for a board open to anyone, else by the browser
+only (`private`); served by the server itself when there is no CDN. Every viewer joining a board while nothing
+changes is handed the same URL: in these runs 2,050 clients joining named 2
+snapshots (one for the members, one for the shared board), so a CDN in
+front would fetch 2 bodies of 4.3 MB from the server, not 2,050. While
+editors write, each write makes a new URL (a joiner is never given a load
+older than what it could have seen), so joiners during heavy editing share
+fewer.
+
+Without a CDN it costs a second request (`inline` against `snapshot`, the
+same server, 2 interleaved runs each, machine load 7-14):
+
+| editors | viewers | viewers come in as | server | runs | connect: setup p50 / p95 | writes/s | items → editors p50 / p99 | items → viewers p50 / p99 | presence → viewers p50 / p99 | server CPU (100 = a core) | server RSS MB | DB transactions/s | diverged at the end (after 60 s) | machine load |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 500 | link guests | inline | 2 | 151 ms / 261 ms | 13 | 17 ms / 69 ms | 13 ms / 53 ms | 54 ms / 110 ms | 18 | 49 | 70 | 0/30 (0), 0/30 (0) | 9, 7 |
+| 10 | 500 | link guests | snapshot | 2 | 350 ms / 913 ms | 12 | 19 ms / 104 ms | 14 ms / 81 ms | 59 ms / 115 ms | 17 | 74 | 66 | 0/30 (0), 0/30 (0) | 8, 10 |
+| 50 | 2000 | link guests | inline | 2 | 200 ms / 629 ms | 51 | 205 ms / 1.0 s | 195 ms / 896 ms | 186 ms / 727 ms | 67 | 170 | 265 | 0/40 (0), 0/40 (0) | 11, 14 |
+| 50 | 2000 | link guests | snapshot | 2 | 316 ms / 591 ms | 57 | 79 ms / 306 ms | 71 ms / 277 ms | 110 ms / 297 ms | 85 | 196 | 266 | 0/40 (0), 0/40 (0) | 10, 11 |
+
 ### A private section per member
 
 With a private section for every member (lane R), every member hides a

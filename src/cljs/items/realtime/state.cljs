@@ -250,19 +250,39 @@
 (defn- note-stag! [stag]
   (when (number? stag) (swap! state update :stag max stag)))
 
+(defn- with-snapshot
+  "A first load's answer with the items of the snapshot it names (a URL a CDN
+  may serve; the server serves it too) before its own (the caller's private
+  sections): what the answer would have been inline. When the snapshot can't
+  be had (its URL expired meanwhile, say), `inline` (the load asked again
+  without a snapshot)."
+  [^js body inline]
+  (if-let [url (aget body "snapshot")]
+    (-> (js/fetch url #js {:credentials "omit"})
+        (.then (fn [^js res]
+                 (if (.-ok res)
+                   (.then (.json res)
+                          (fn [^js snapshot]
+                            (aset body "items" (.concat (aget snapshot "items") (or (aget body "items") #js [])))
+                            body))
+                   (inline)))))
+    body))
+
 (defn- fetch-sync
   "items.sync since `since`, as the raw JSON answer. A guest (someone a board
   or folder is shared with, who is not a member of its workspace) reads the
   shared item and what in it changed since `since` (items.sync-shared;
-  everything from 0) instead."
-  [workspace-id since]
+  everything from 0) instead. A first load (from 0) comes as a snapshot,
+  unless `snapshot?` is false."
+  ([workspace-id since] (fetch-sync workspace-id since (zero? since)))
+  ([workspace-id since snapshot?]
   (-> (js/fetch (if-let [item-id (:guest-item @state)] "/api/items.sync-shared" "/api/items.sync")
                 #js {:method "POST" :credentials "same-origin"
                      :headers #js {"content-type" "application/json"}
                      :body (js/JSON.stringify
                             #js {:params (if-let [item-id (:guest-item @state)]
-                                           #js {"item-id" (str item-id) "since" since}
-                                           #js {"workspace-id" (str workspace-id) "since" since})})})
+                                           #js {"item-id" (str item-id) "since" since "snapshot?" snapshot?}
+                                           #js {"workspace-id" (str workspace-id) "since" since "snapshot?" snapshot?})})})
       (.then (fn [^js res]
                (when (= 401 (.-status res)) (api/go-to-login!))
                (cond
@@ -273,7 +293,8 @@
                      (.then (fn [^js body]
                               (when (= "totp-setup-required" (.-error body)) (api/go-to-2fa-setup!))
                               (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))
-                 :else (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))))
+                 :else (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))
+      (.then #(with-snapshot % (fn [] (fetch-sync workspace-id since false)))))))
 
 (defn load-items
   "All items of `workspace-id` (items.sync from 0), as client items;
@@ -321,11 +342,35 @@
         (.catch (fn [e] (js/console.warn "items.sync failed" e))))))
 
 (defn set-presences
-  "The presence of connections on `board-id`: [connection user-id state]s."
+  "The presence of connections on `board-id`: [connection user-id state]s; a
+  nil state: the connection is no longer on the board."
   [db board-id presences]
-  (reduce (fn [db [connection user-id state]] (mp/set-presence db board-id connection user-id state)) db presences))
+  (reduce (fn [db [connection user-id state]]
+            (if (nil? state)
+              (mp/remove-connection db connection)
+              (mp/set-presence db board-id connection user-id state)))
+          db presences))
 
 (flow/reg-event ::set-presences set-presences)
+
+;; Each connection's presence as the server sent it: its whole state, then
+;; only what changed (a field gone: null), or null when it left the board.
+(defonce ^:private presence-states (atom {}))
+
+(defn- presence-entry
+  "[connection user-id state] for a `presences` entry, its state the whole
+  state now (merged with what came before unless the entry is `full`)."
+  [^js p]
+  (let [connection (aget p "connection")
+        raw (aget p "state")]
+    (if (nil? raw)
+      (do (swap! presence-states dissoc connection)
+          [connection nil nil])
+      (let [delta (js->clj raw :keywordize-keys true)
+            state (if (aget p "full") delta (merge (get @presence-states connection) delta))
+            state (into {} (remove (comp nil? val)) state)]
+        (swap! presence-states assoc connection state)
+        [connection (some-> (aget p "user-id") uuid) state]))))
 
 (defn- on-message [^js e]
   (let [^js msg (js/JSON.parse (.-data e))]
@@ -342,13 +387,12 @@
                                (some-> (aget msg "workspace-id") uuid))
       "voting" (flow/dispatch (keyword "board.voting.state" "session-changed") (uuid (aget msg "board-id")))
       ;; Everyone's latest presence on a board, gathered by the server (ours among it).
+      ;; The presence near this client's view on its board, gathered by the
+      ;; server; others' as who they are (server/src/presence.rs).
       "presences" (let [me (:connection @state)
                         others (remove #(= me (aget % "connection")) (aget msg "presences"))]
                     (when (seq others)
-                      (flow/dispatch ::set-presences (uuid (aget msg "board-id"))
-                                     (mapv (fn [^js p] [(aget p "connection") (uuid (aget p "user-id"))
-                                                        (js->clj (aget p "state") :keywordize-keys true)])
-                                           others))
+                      (flow/dispatch ::set-presences (uuid (aget msg "board-id")) (mapv presence-entry others))
                       ;; Their moves, if any, move the objects here too.
                       (flow/dispatch :board.multiplayer.moves/sync)))
       "left" (do (flow/dispatch ::mp/remove-connection (aget msg "connection"))
@@ -401,6 +445,7 @@
             (when (identical? socket (:socket @state))
               (swap! state assoc :socket nil :connection nil)
               (requeue-inflight!)
+              (reset! presence-states {})
               (flow/dispatch ::mp/clear-presence)
               (flow/dispatch :board.multiplayer.moves/sync)
               (reconnect-later!))))))
@@ -437,9 +482,10 @@
   (when (:latest @presence) (send-presence-now!)))
 
 (defn send-presence!
-  "Shares this client's state on `board-id`: {:pos :selection :name}.
-  Throttled to about 20 per second."
-  [board-id state]
-  (swap! presence assoc :latest {:board-id (str board-id) :state state})
+  "Shares this client's state on `board-id`: {:pos :selection :name :view
+  :following}. Throttled to about 20 per second; 4 for those who can't edit
+  (whose pointers others see only on small boards)."
+  [board-id own]
+  (swap! presence assoc :latest {:board-id (str board-id) :state own})
   (when-not (:timer @presence)
-    (swap! presence assoc :timer (js/setTimeout send-presence-now! 50))))
+    (swap! presence assoc :timer (js/setTimeout send-presence-now! (if (= :readwrite (:access @state)) 50 250)))))
