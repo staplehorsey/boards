@@ -6,7 +6,7 @@
   into the cells from the selected one on. Original: the table's copy and paste
   (the :table-hiccup of the clipboard's whi payload; common.table.*)."
   (:require [board.object.state.upd :as upd]
-            [board.selection.state :as selection]
+            [board.selection.state]
             [board.table.model :as model]
             [board.table.ops :as ops]
             [board.table.render :as table-render]
@@ -15,6 +15,8 @@
             [clojure.string :as str]
             [cljs.reader :as reader]
             [common.clipboard.state]
+            [common.table.state.ops]
+            [common.table.state.undo]
             [editor.core.model.nodes :as nodes]
             [goog.string :as gstring]
             [items.state :as items]
@@ -41,9 +43,6 @@
        (sort-by (comp str :idx val))
        (map (comp nodes/text :content val))
        (str/join "\n")))
-
-(defn- cell-blocks [db row-id col-id]
-  (table-render/row-cells (items/get-item db row-id) col-id))
 
 (defn payload
   "What copying the selected cells puts on the clipboard: {:text :html}, nil
@@ -94,7 +93,7 @@
   (if-let [{:keys [table rows cols]} (selected-cells db vk)]
     (-> (reduce (fn [db [r c]] (set-cell db r c "")) db (for [r rows c cols] [r c]))
         (ops/rendered (:item-id table))
-        (undo/reg-checkpoint :operation :undo/clear-table-cells))
+        (flow/call-event :common.table.state.undo/reg-checkpoint :undo/clear-table-cells))
     db))
 
 (defn paste
@@ -120,7 +119,7 @@
                               (min (dec (count col-ids)) (+ c0 (dec (apply max (map count lines)))))] :cells)
               (undo/reg-checkpoint :operation :undo/paste)))))))
 
-(flow/reg-event ::clear clear)
+(flow/reg-event :common.table.state.ops/clear-selected-cells clear)
 
 ;; Pasting into selected cells (the board's own paste leaves them alone).
 (hooks/add-hook :common.clipboard.state/paste ::paste-cells

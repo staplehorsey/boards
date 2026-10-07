@@ -10,7 +10,7 @@
             [board.table.model :as model]
             [editor.core.model.nodes :as nodes]
             [items.state :as items]
-            [uni.flow :as flow]))
+            [uni.flow]))
 
 (defn header-row?
   "Whether `row-id` is the header row of `table`."

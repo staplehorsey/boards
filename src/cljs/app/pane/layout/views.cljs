@@ -16,7 +16,7 @@
             [navbar.state]
             [navbar.views :as navbar]
             [notifications.views :as notifications]
-            [red.platform :as platform]
+            [red.platform]
             [red.props :as props]
             [red.react :as react]
             [red.router]
