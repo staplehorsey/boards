@@ -26,6 +26,7 @@
             [board.attachment.editing]
             [editor.spelling.settings.views]
             [app.report.views]
+            [settings.account.modals]
             [board.viewport.state]
             [board.views.board]
             [page.views]

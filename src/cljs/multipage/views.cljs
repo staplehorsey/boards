@@ -4,10 +4,14 @@
   :multipage) and the tab row. Tabs are dragged along the row to
   reorder them (multipage.state.dnd: the dragged tab follows the pointer and
   lands after the tabs it passed; the original also animates the others)."
-  (:require [common.button :as button]
+  (:require [ai.chat.state]
+            [common.button :as button]
             [common.icon :refer [icon]]
+            [common.menu :as menu]
             [common.link :refer [link]]
             [common.tooltip :refer [tooltip]]
+            [board.template.state]
+            [file.state.create]
             [file.titlebar.views :as file-titlebar]
             [items.model :as model]
             [items.state]
@@ -15,6 +19,7 @@
             [items.views.content :as content]
             [folder.state.tabbed-layout]
             [items.views.meta]
+            [items.new.state.actions]
             [items.views.titlebar :as titlebar]
             [multipage.state :as state]
             [reagent.core :as r]
@@ -22,6 +27,50 @@
             [uni.flow :as flow :refer [<sub]]))
 
 (defmethod content/wrap-in-parent-content? :multipage [_] true)
+
+(def ^:private add-options
+  "What a new page can be. Original: the new-tab menu oxi (folder-new-tab):
+  Board, Doc, Folder, From template, and Ask agent... where the agent is
+  (mxi, ask-agent-available?)."
+  [{:title "Board" :icon :file-outline-board-20
+    :on-click #(flow/dispatch ::state/add-page %)}
+   {:title "Doc" :icon :file-doc-outline-2-20
+    :on-click #(flow/dispatch :file.state.create/create-file-in % :page nil {:from :multipage-tabs})}
+   {:title "Folder" :icon :folder-outline-20
+    :on-click #(flow/dispatch :items.new.state.actions/new-folder {:parent-id % :from :multipage-tabs})}
+   {:title "From template" :icon :template-20
+    :on-click #(flow/dispatch :board.template.state/open-template-dialog {:location-id %})}
+   {:title "Ask agent..." :icon :ask-ai-outline-20 :agent? true
+    :on-click #(flow/dispatch :ai.chat.state/ask-agent {:parent-id % :from :multipage-tabs})}])
+
+(defn- add-menu [multipage-id close!]
+  (let [agent? (<sub :ai.chat.state/ask-agent-available?)]
+    [:<>
+     [:div {:style {:position :fixed :inset 0 :z-index 10} :on-click close!}]
+     [:div {:role :menu :data-wc "folder-new-tab"
+            :style {:position :absolute :top "32px" :left 0 :z-index 11 :width "160px" :padding "4px" :border-radius "8px"
+                    :background-color "var(--us-bg-base-4315fdef)" :border "1px solid var(--us-border-base-1a2a8605)"
+                    :box-shadow "0 4px 16px rgba(15,18,21,.12)"}}
+      (for [{:keys [title icon on-click] :as o} add-options
+            :when (or agent? (not (:agent? o)))]
+        ^{:key title}
+        [menu/menu-item {:icon icon :title title
+                         :on-click #(do (close!) (on-click multipage-id))}])]]))
+
+(defn- add-page-button
+  "The + after the tabs opens what to add. Original: qxi (the new-tab button
+  and its menu)."
+  [multipage-id]
+  (r/with-let [open? (r/atom false)]
+    [:div {:style {:position :relative}}
+     [tooltip {:tooltip "Add page" :alignment :bottom :distance 8}
+      [:button {:type :button :data-wc "multipage-add-page" :aria-label "Add page" :aria-haspopup :menu :aria-expanded @open?
+                :on-click #(swap! open? not)
+                :class (css :display :flex :align-items :center :justify-content :center :width "28px" :height "28px"
+                            :margin-bottom "2px" :border-radius "4px" :color (v :fg-subtle)
+                            "&:hover" {:background-color (v :bg-navbar-hover)})}
+       [icon {:icon :add-16}]]]
+     (when @open? [add-menu multipage-id #(reset! open? false)])]))
 
 (defn- tab
   "One page. Original: the tab of the tab row. A tab of a writable folder is
@@ -87,13 +136,7 @@
                          :gap "2px" :background-color (v :bg-titlebar) :overflow-x :auto)}
        (doall (for [id (<sub ::state/page-ids multipage-id)]
                 ^{:key id} [tab (<sub :items.state/item id) (= id selected) drag writable? down!]))
-       [tooltip {:tooltip "Add page" :alignment :bottom :distance 8}
-        [:button {:type :button :data-wc "multipage-add-page" :aria-label "Add page"
-                  :on-click #(flow/dispatch ::state/add-page multipage-id)
-                  :class (css :display :flex :align-items :center :justify-content :center :width "28px" :height "28px"
-                              :margin-bottom "2px" :border-radius "4px" :color (v :fg-subtle)
-                              "&:hover" {:background-color (v :bg-navbar-hover)})}
-         [icon {:icon :add-16}]]]])))
+       [add-page-button multipage-id]])))
 
 (defn- multipage-titlebar [item]
   [titlebar/bar {:style {:box-shadow "none"}}
@@ -121,5 +164,11 @@
   [:div {:class (css :display :flex :flex-direction :column :flex 1 :min-width 0)}
    [tabs (:item-id item)]
    [:div {:class (css :flex 1 :display :flex :align-items :center :justify-content :center :color (v :fg-subtle))}
-    [button/styled-button {:variant :primary :size :s :on-click #(flow/dispatch ::state/add-page (:item-id item))}
-     "Add a page"]]])
+    [:div {:style {:display :flex :gap "8px"}}
+     [button/styled-button {:variant :primary :size :s :on-click #(flow/dispatch ::state/add-page (:item-id item))}
+      "Add a page"]
+     ;; Original: the new-tab view's Ask agent... (mxi), where the agent is.
+     (when (<sub :ai.chat.state/ask-agent-available?)
+       [button/styled-button {:variant :secondary :size :s :data-wc "multipage-ask-agent"
+                              :on-click #(flow/dispatch :ai.chat.state/ask-agent {:parent-id (:item-id item) :from :multipage-tabs})}
+        "Ask agent..."])]]])

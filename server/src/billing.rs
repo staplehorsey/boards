@@ -94,6 +94,15 @@ fn upload_limits(billing: bool, plan: &str) -> (i64, i64) {
     (mib("attachment-size-limit", 64), mib("attachment-storage-limit", 1024 * 1024))
 }
 
+/// Workspace `w`'s storage limit in bytes (none while billing is off).
+pub async fn storage_limit(st: &AppState, w: Uuid) -> ApiResult<Option<i64>> {
+    if !st.config.billing {
+        return Ok(None);
+    }
+    let p = plan_of(st, w).await?;
+    Ok(Some(upload_limits(true, &p.plan).1))
+}
+
 /// Whether an upload of `size` bytes fits workspace `w`'s plan: 413
 /// `attachment-size-limit` for a file that is too large, 402
 /// `attachment-storage-limit` when the workspace's storage is full.
@@ -173,6 +182,8 @@ pub async fn describe(st: &AppState, info: workspaces::WorkspaceInfo) -> ApiResu
     let limits = limits(st, info.workspace_id, &info.plan).await?;
     let features = plan_features(st.config.billing, &info.plan);
     let mut v = serde_json::to_value(&info).map_err(|e| ApiError::Internal(e.into()))?;
+    v["data"] = workspaces::Settings::from_value(&info.settings).to_value();
+    v["photo-url"] = json!(info.photo_updated.map(|u| crate::workspace_identity::photo_url(info.workspace_id, u)));
     v["limits"] = limits;
     v["plan-features"] = features;
     Ok(v)

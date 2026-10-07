@@ -12,6 +12,7 @@
             [items.state :as items]
             [items.state.ops :as ops]
             [page.model :as model]
+            [page.table.model :as table-model]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
@@ -70,12 +71,18 @@
   [item]
   (-> (get-in item [:data :block]) (dissoc :parent-id) (assoc :item-id (:item-id item) :content [])))
 
+(defn- table-of
+  "The editor's block of the table whose head item is `item`."
+  [item]
+  (-> (get-in item [:data :block]) (dissoc :parent-id) (assoc :item-id (:item-id item) :content [])))
+
 (defn content-of
   "The content map of doc `file` with `children` (a map of its items)."
   [file children]
   (-> {(:item-id file) {:tag :title :content (title-content file)}}
       (into (map (juxt :item-id block-of)) (live-blocks children))
-      (into (map (juxt :item-id nest-of)) (live-nests children))))
+      (into (map (juxt :item-id nest-of)) (live-nests children))
+      (into (map (juxt :item-id table-of)) (table-model/heads children))))
 
 (defn hydrate
   "Doc `file` with its blocks as :content, as the editor takes it."
@@ -108,7 +115,7 @@
         content (cond-> content
                   (and first-block (not= :title (:tag first-block))) (assoc-in [first-id :tag] :title))
         [last-id last-block] (peek blocks)
-        content (if (and last-block (not= last-id first-id) (seq (layout/block-text last-block)))
+        content (if (and last-block (not= last-id first-id) (or (seq (layout/block-text last-block)) (= :embed (:tag last-block))))
                   (assoc content (random-uuid) {:tag :p :idx (str-index/key-between (:idx last-block) nil) :content []})
                   content)]
     (-> item
@@ -140,6 +147,24 @@
         (items/upsert-item-and-sync db (-> item (assoc-in [:data :block] data) (assoc :deleted nil) (ops/with-removed false nil)))))
     db))
 
+(defn- save-table
+  "The head of the table that sits in doc `file-id` as block `block`, saved when
+  the block's place changed."
+  [db file-id id block]
+  (if-let [head (items/get-item db id)]
+    (let [data (-> block (dissoc :content :item-id) (assoc :parent-id file-id))]
+      (if (and (= data (get-in head [:data :block])) (not (:deleted head)))
+        db
+        (let [back? (some? (:deleted head))
+              db (items/upsert-item-and-sync db (-> head (assoc-in [:data :block] data) (assoc :deleted nil)))]
+          ;; A table that is back has its rows back.
+          (if back?
+            (reduce #(items/upsert-item-and-sync %1 (assoc %2 :deleted nil))
+                    db (filter #(and (table-model/row? %) (= id (get-in % [:data :head-id])))
+                               (vals (items/children db file-id))))
+            db))))
+    db))
+
 (defn save
   "Saves the edited page item (changes by the editor): its file, and the blocks
   that changed, marked for sync. A block the editor no longer has is deleted."
@@ -155,19 +180,24 @@
         children (items/children db file-id)
         body (remove (fn [[id _]] (= id title-id)) content)
         db (reduce (fn [db [id block]]
-                     (if (= :nest (:tag block))
-                       (save-nest db file-id id block)
+                     (case (:tag block)
+                       :nest (save-nest db file-id id block)
+                       :table (save-table db file-id id block)
                        (save-block db file id block (get children id))))
                    db body)
         gone (remove #(or (:deleted %) (items/removed? %) (contains? content (:item-id %)))
-                     (filter #(or (= :block (:item-type %)) (nest-item? %)) (vals children)))
+                     (filter #(or (= :block (:item-type %)) (nest-item? %) (table-model/head? %)) (vals children)))
+        ;; A table takes its rows away with it.
+        gone-heads (into #{} (comp (filter table-model/head?) (map :item-id)) gone)
+        gone-rows (filter #(and (table-model/row? %) (not (:deleted %)) (gone-heads (get-in % [:data :head-id])))
+                          (vals children))
         user-id (flow/sub db :account.state.user/user-id)
         ;; A block takes its item away with it: a board, doc or folder goes to the
         ;; Trash (where it can be restored), as in the original.
         db (reduce (fn [db b]
                      (items/upsert-item-and-sync
                       db (if (nest-item? b) (ops/with-removed b true user-id) (assoc b :deleted (transit/now)))))
-                   db gone)]
+                   db (concat gone gone-rows))]
     (if (= file (items/get-item db file-id))
       db
       (items/upsert-item-and-sync db file))))

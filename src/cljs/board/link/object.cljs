@@ -131,6 +131,12 @@
   [object]
   (some? (image-of object)))
 
+(defn resizable?
+  "Whether the link can be resized (always at its shape): a card of a picture, or of a board's
+  thumbnail. Original: XEc."
+  [object]
+  (boolean (or (card? object) (get-in object [:data :thumbnail-url]))))
+
 (defn embed-url
   "The address of the player the card plays its video in, without its scheme, or nil."
   [object]
@@ -230,7 +236,7 @@
                                 :font-style :normal :font-weight :normal}
                         (display-text object)]]]]]]])]]))
 
-(declare render-line-link)
+(declare render-line-link render-web-link)
 
 (defn- with-embed
   "The link as an embed, if its address is a video: it takes the video's size and the player's
@@ -242,7 +248,114 @@
       (embed/provider-name (link-type object)) (update :data assoc :link-type :web)
       true (update :data dissoc :play-url))))
 
+;; ---------------------------------------------------------------------------
+;; A link to a board: its title above its thumbnail
+
+(def ^:private board-padding
+  "Room round the title of a link to a board: the icon on its left. Original: KYe."
+  {:left 42 :top 9 :right 10 :bottom 9})
+
+(def ^:private board-thumbnail
+  "The shape of the picture of a board. Original: YYe."
+  {:width 300 :height 157})
+
+(def ^:private board-icon-size 18)
+
+(def ^:private board-grid 12)
+
+(defn board-link?
+  "Whether the link is to a board (or is where one will be): a card of its title and thumbnail.
+  Original: TEc."
+  [object]
+  (contains? #{:boards :boards-placeholder} (link-type object)))
+
+(defn- round-up [h step] (let [r (mod h step)] (if (pos? r) (+ (- h r) step) h)))
+
+(defn board-card-layout
+  "Where the parts of the link to a board are: the card's rect (as wide as it was made, 302 to begin
+  with, as high as its picture and the title over it need, in whole grid steps), the title's rect and the
+  rect of the title's room. Original: bZe with JPc and aZe."
+  [object]
+  (let [{:keys [x y width]} (get-in object [:data :rect])
+        {:keys [left top right bottom]} board-padding
+        w (max (+ 44 left right) (if (get-in object [:data :tsized]) width (+ (:width board-thumbnail) 2)))
+        picture-h (js/Math.floor (* (- w 2) (/ (:height board-thumbnail) (:width board-thumbnail))))
+        base (+ picture-h 1)
+        own? (render/has-text? object)
+        avail (- w left right)
+        laid-out (when own? (render/lay-out object font-size avail))
+        lines (if own? (mapcat :lines laid-out) (layout/lay-out-block [(display-text object)] font-size avail))
+        lh (layout/line-height font-size)
+        text-h (if own? (max lh (layout/lines-height lines)) lh)
+        text-w (layout/text-width lines)
+        height (round-up (+ base top text-h bottom) board-grid)]
+    {:rect {:x x :y y :width w :height height}
+     :content-rect {:x x :y y :width w :height (- height base)}
+     :text {:x (+ x left) :y (+ y top) :width text-w :height text-h}
+     :header-bottom (+ y top text-h bottom)
+     :laid-out laid-out
+     :lines lines}))
+
+(defn- board-card-gfx
+  "A link to a board: the card with its title in a bar over the thumbnail, the item's icon on the bar's
+  left and a border. Original: WYe with cZe and QYe."
+  [object theme {:keys [rect text header-bottom laid-out lines]}]
+  (let [{:keys [x y width height]} rect
+        id (str (:item-id object))
+        [canvas-tok canvas] (render/color-of theme :canvas :default)
+        [bg-tok bg] (render/color-of theme :link-card-bg :default)
+        [div-tok div] (render/color-of theme :link-card-divider :default)
+        [border-tok border] (render/color-of theme :link-card-border :default)
+        color (get-in object [:data :color] :default)
+        [tok col] (render/color-of theme :text-col (get-in object [:data :style :color] :default))
+        thumb (get-in object [:data :thumbnail-url])
+        icon-name (get-in object [:data :icon-name])
+        match (when icon-name (render/match-icon icon-name board-icon-size :fill))
+        picture {:x (+ x 1) :y header-bottom :width (- width 2) :height (- (+ y height) 1 header-bottom)}
+        ratio (/ (:width board-thumbnail) (:height board-thumbnail))
+        cover (if (< (/ (:width picture) (:height picture)) ratio)
+                {:width (js/Math.round (* (:height picture) ratio)) :height (:height picture)}
+                {:width (:width picture) :height (js/Math.round (/ (:width picture) ratio))})
+        baseline (+ (:y text) (layout/baseline font-size))]
+    [:g
+     [:rect {:x x :y y :width width :height height :rx 3 :ry 3 :data-fill canvas-tok :fill canvas}]
+     (when (and thumb (pos? (:height picture)))
+       [:g
+        [:clipPath {:id (str "board-card-" id)} [:rect picture]]
+        [:g {:clip-path (str "url(#board-card-" id ")")}
+         [:image (merge {:x (:x picture) :y (:y picture) :xlink-href thumb} cover)]]])
+     [:a {:class "_link" :xlink-href (url object) :target "_blank" :rel "noopener noreferrer" :cursor :pointer}
+      [:rect {:x x :y y :width width :height (- header-bottom y) :rx 3 :ry 3 :data-fill bg-tok :fill bg}]
+      [:line {:x1 x :y1 (- header-bottom 0.5) :x2 (+ x width) :y2 (- header-bottom 0.5) :stroke-width 1
+              :data-stroke div-tok :stroke div}]
+      (when match
+        (render/icon-gfx match {:x (+ x 12) :y (+ y 9 (/ (- 24 board-icon-size) 2)) :size board-icon-size
+                                :id (:item-id object) :color (render/color-of theme :text-col color)}))
+      [:rect {:class :underline :x (:x text) :y (+ (:y text) (:height text) -2) :width (layout/text-width lines) :height 2
+              :data-fill (str tok "/0.3") :fill (color/with-alpha col 0.3) :hover-props {}}]
+      (if laid-out
+        (render/text-gfx laid-out (:y text) font-size (constantly (:x text)) [tok col])
+        [:text {:data-fill tok :fill col}
+         [:tspan {:x (:x text) :y baseline :font-family layout/font-family :font-size font-size
+                  :font-style :normal :font-weight :normal}
+          (display-text object)]])]
+     [:rect {:x (+ x 0.5) :y (+ y 0.5) :width (- width 1) :height (- height 1) :rx 3 :ry 3 :fill :none :stroke-width 1
+             :data-stroke border-tok :stroke border}]]))
+
+(defn- render-board-link [object {:keys [theme]}]
+  (let [{:keys [rect content-rect text] :as layout} (board-card-layout object)]
+    (-> object
+        (update :data dissoc :text-anchor :outline-rect)
+        (update :data assoc :tsized true :rect rect :content-rect content-rect :text-rect text)
+        (update-in [:data :style] #(merge % {:vertical-align :top :text-align :left}))
+        (assoc-in [:data :gfx] (board-card-gfx object theme layout)))))
+
 (defmethod render/render-object :link [object {:keys [theme] :as context}]
+  (if (board-link? object)
+    (render-board-link object context)
+    (render-web-link object context)))
+
+(defn- render-web-link [object {:keys [theme] :as context}]
   (let [object (with-embed object)]
     (if-let [image (image-of object)]
       (let [{:keys [rect text] :as layout} (card-layout object)]

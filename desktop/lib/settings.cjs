@@ -33,6 +33,12 @@ class Settings {
   }
 
   clearRecentServers() { this.set('recentServers', []); }
+
+  // Help → Troubleshooting → Reset App Data.
+  clear() {
+    this.data = {};
+    try { fs.rmSync(this.file, {force: true}); } catch (error) { console.warn('Could not remove settings', error); }
+  }
 }
 
 // Window bounds worth restoring: on a display that's still connected (at

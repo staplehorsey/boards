@@ -10,6 +10,7 @@
     `POST /api/<action>` with `{\"params\": …}` and the session cookie; a 401
     goes to the login page."
   (:require [clojure.string :as str]
+            [app.version.state]
             [local.browser-db :as browser-db]
             [uni.flow :as flow]))
 
@@ -124,12 +125,18 @@
                      :headers #js {"content-type" "application/json" "accept" "application/json"}
                      :body (js/JSON.stringify #js {:params (->json-value (or params {}))})})
       (.then (fn [^js res]
+               ;; A server upgraded under the open app: offer to reload (app.version.state).
+               (let [served (.get (.-headers res) "x-boards-version")
+                     booted (:version @server-config)]
+                 (when (and served booted (not= served booted))
+                   (flow/dispatch :app.version.state/set-new-version-available served)))
                (-> (.text res)
                    (.then (fn [text]
                             (let [body (when (seq text)
                                          (try (<-json-value (js/JSON.parse text)) (catch :default _ {:message text})))
                                   reply {:status (.-status res) :body body}]
-                              (when (= 401 (.-status res)) (go-to-login!))
+                              ;; A sensitive change asks to confirm who it is (account.state.reauth), not to log in.
+                              (when (and (= 401 (.-status res)) (not= "fresh-token-required" (:error body))) (go-to-login!))
                               (when (and (= 403 (.-status res)) (= "totp-setup-required" (:error body)))
                                 (go-to-2fa-setup!))
                               (if (.-ok res) reply (throw (ex-info "request failed" reply)))))))))
@@ -199,16 +206,27 @@
     (js/Promise. (fn [resolve reject]
                    (local-request @flow/app-db action params #(resolve (:body %)) reject)))))
 
+(defonce ^{:doc "Called with [request on-success on-failure] when the server answers a
+  request with 401 fresh-token-required: account.state.reauth asks the user to
+  confirm who they are, then sends the request again. Original: the
+  require-reauth branch of $W.Lv's reply handling."}
+  reauth-handler (atom nil))
+
+(defn fresh-token-required? [reply]
+  (and (= 401 (:status reply)) (= "fresh-token-required" (some-> reply :body :error))))
+
 (defn request
   "Performs service call {:action :params}: calls (on-success {:status :body})
   or (on-failure {:status :body}) on a later tick, like the host's replies.
   Returns db unchanged."
-  [db {:keys [action params]} on-success on-failure]
+  [db {:keys [action params] :as req} on-success on-failure]
   (if (and (server-mode?) (not (local-only-actions action)))
     (.then (fetch-action action params)
            (fn [reply] (when on-success (on-success reply)))
            (fn [reply]
-             (js/console.warn "Service call failed" action (clj->js reply))
-             (when on-failure (on-failure reply))))
+             (if-let [reauth (and (fresh-token-required? reply) @reauth-handler)]
+               (reauth req on-success on-failure)
+               (do (js/console.warn "Service call failed" action (clj->js reply))
+                   (when on-failure (on-failure reply))))))
     (local-request db action params on-success on-failure))
   db)

@@ -3,6 +3,7 @@
   (Qgi/Lgi/Ogi, main.js:350057-350490 and 505494-505520)."
   (:require [app.api]
             [command.registry :as registry]
+            [common.backlinks.views :as backlinks-views]
             [file.titlebar.viewers :as viewer-bar]
             [common.icon :refer [icon]]
             [common.tooltip :refer [tooltip]]
@@ -154,12 +155,13 @@
   "Original: Ogi."
   [item]
   ;; The original also has the template banner (ugi: logged-in, mini layouts only), plan limits (Jgi),
-  ;; backlinks (Fhj, the server's link index) and the agent button (rdi): none shows in the
+  ;; the agent button (rdi): none shows in the
   ;; reference locally; the log in buttons (hte) are for visitors.
   [titlebar/right-side
    [viewers (:item-id item)]
    [share {:item item}]
    [titlebar/item-type-actions* {:item item}]
+   (when (contains? #{:board :page} (file/file-type item)) [backlinks-views/button item])
    [search-button]])
 
 (defn- file-titlebar

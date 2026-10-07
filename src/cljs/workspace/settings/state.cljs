@@ -6,7 +6,11 @@
   workspace.list-members, workspace.update-member, team.*,
   workspace.checkout, account.create-customer-portal-session,
   workspace.create-domain, …"
-  (:require [app.api :as api]
+  (:require [account.state.user]
+            [app.api :as api]
+            [items.state]
+            [items.url]
+            [red.router]
             [app.server :as server]
             [clojure.string :as str]
             [team.state.workspace-teams]
@@ -61,10 +65,12 @@
   (let [w (workspace-id @flow/app-db)]
     (flow/dispatch :workspace.state.members/load-members w)
     (ignore (.then (call "workspace.list-members" {:workspace-id w}) #(put! :members %)))
-    (when (flow/sub @flow/app-db :workspace.state.get/admin?)
+    ;; Admins see every pending invitation; editors who may invite, their own.
+    (when (flow/sub @flow/app-db :workspace.state.get/can-invite?)
       (-> (api/call! "workspace.get-pending-invitations" {:workspace-id w})
           (.then #(put! :invitations %))
-          ignore)
+          ignore))
+    (when (flow/sub @flow/app-db :workspace.state.get/admin?)
       (load-role-requests!))))
 
 (defn load-role-requests!
@@ -92,6 +98,17 @@
 
 (defn revoke-invitation! [invitation-id]
   (-> (call "workspace.revoke-invitation" {:invitation-id invitation-id}) (.then load-members!) ignore))
+
+(defn resend-invitation!
+  "A new link for a pending (or expired) invitation, emailed again.
+  Original: \"Invite resent\" (guests.resend-invite for item invitations)."
+  [{:keys [invitation-id email]}]
+  (-> (call "workspace.resend-invitation" {:invitation-id invitation-id})
+      (.then (fn [{:keys [invite-url]}]
+               (put! :invite {:email email :url invite-url :resent? true})
+               (put! :notice "Invite resent")
+               (load-members!)))
+      ignore))
 
 (defn update-member! [user-id role]
   (-> (call "workspace.update-member" {:workspace-id (workspace-id @flow/app-db) :user-id user-id :role role})
@@ -134,6 +151,31 @@
 (defn add-team-member! [team-id user-id]
   (-> (call "team.add-members" {:team-id team-id :user-ids [user-id]})
       (.then (fn [_] (load-team! team-id) (load-teams!))) ignore))
+
+(defn update-team-member!
+  "Changes a member's role in the team: admin, member (editor) or viewer."
+  [team-id user-id role]
+  (-> (call "team.update-member" {:team-id team-id :user-id user-id :role role})
+      (.then (fn [_] (load-team! team-id))) ignore))
+
+(defn join-team! [team-id]
+  (-> (call "team.join" {:team-id team-id}) (.then (fn [_] (load-teams!) (load-team! team-id))) ignore))
+
+(defn leave-team!
+  "Leaves the team (the original's Leave team: team.remove-member of oneself)."
+  [team-id]
+  (put! :team-error nil)
+  (-> (api/call! "team.remove-member" {:team-id team-id :user-id (flow/sub @flow/app-db :account.state.user/user-id)})
+      (.then (fn [_] (load-teams!) (load-team! team-id)))
+      (.catch (fn [reply] (put! :team-error (error-message reply))))))
+
+(defn open-team!
+  "Opens the team: its home board or doc when it has one, else its section."
+  [{:keys [home-item-id section-id]}]
+  (let [db @flow/app-db]
+    (when-let [item (items.state/get-item db (or home-item-id section-id))]
+      (flow/dispatch :red.router/go (flow/sub db :items.url/labeled-route item))))
+  (flow/dispatch ::close-settings))
 
 (defn remove-team-member! [team-id user-id]
   (-> (call "team.remove-member" {:team-id team-id :user-id user-id})

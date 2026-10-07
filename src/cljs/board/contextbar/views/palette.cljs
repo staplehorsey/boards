@@ -1469,7 +1469,7 @@
      [color-picker ids vk {:colors board.simple-note.state/colors
                            :value-fn #(get-in % [:data :style :color] :default)}]
      [wide-divider]
-     (when id [snapshot-button id vk])
+     (when (and id (= :web (get-in (first (<sub ::objects [id] vk)) [:data :link-type]))) [snapshot-button id vk])
      [wide-divider]
      [link-edit ids vk]
      [more-buttons ids vk]]))

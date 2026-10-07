@@ -138,6 +138,8 @@
            {:id :open-ai-chat :title "Agent" :icon :ask-ai-outline-20 :category :workspace :shortcut "defmod-."
             :keywords ["ai" "ask" "ask boards"] :disabled? (not (<sub :ai.chat.state/available?))
             :on-invoke-event [:ai.chat.state/toggle-open]}
+           (settings :preferences "Preferences" :obj-sliders-horz-20 :prefs)
+           (settings :account-settings "Account settings" :avatar-outline-20 :account)
            (settings :custom-emojis "Custom emojis" :smiley-20 :emojis)
            (settings :workspace-settings "Workspace settings" :settings-outline-20 :general :disabled? (not admin?))
            (settings :invite-people "Invite people" :person-add-outline-20 :members :disabled? (not admin?))

@@ -2,7 +2,8 @@
   "The row of big create buttons at the top of a folder page: new board,
   new doc, new folder, new tabbed folder. Original: Lni, Nni, Sni, Xni, Zni,
   hoi, ioi (main.js:354152-354420)."
-  (:require [app.pane.views :as pane-views]
+  (:require [ai.chat.state]
+            [app.pane.views :as pane-views]
             [common.button :as button]
             [common.hover :refer [hoverable]]
             [common.icon :refer [icon]]
@@ -13,7 +14,7 @@
             [reagent.core :as r]
             [red.react :as react]
             [uni.core :refer [css cx]]
-            [uni.flow :as flow]))
+            [uni.flow :as flow :refer [<sub]]))
 
 (defn- label
   "The label, with a short form when the button is narrow. Original: Jni."
@@ -103,6 +104,17 @@
                                                             (fn [] nil)))}
                                            btn-props)})])
 
+(defn- ask-agent-button
+  "\"+ Ask agent\": the agent panel, to make something in this folder.
+  Original: Yni."
+  [{:keys [parent-id disabled? tooltip btn-props]}]
+  [create-button {:label "+ Ask agent" :short-label "+ Ask agent" :icon :ask-ai-outline-20
+                  :icon-class (css :width "40px" :height "40px") :tooltip tooltip
+                  :btn-props (merge {:id "new-ask-agent" :disabled? disabled?
+                                     :class (css :cursor :pointer :background-color (v :bg-ask-agent))
+                                     :on-click #(flow/dispatch :ai.chat.state/ask-agent {:parent-id parent-id :from :folder-banner})}
+                                    btn-props)}])
+
 (defn- spacer
   "Original: Zni."
   []
@@ -126,9 +138,13 @@
      [new-file-button {:parent-id parent-id :disabled? disabled? :tooltip (tip :page) :file-type :page
                        :btn-props btn-props}]
      [spacer]
-     ;; The ask-agent button (Yni) needs :ai.chat.state/ask-agent-available?, and
-     ;; new from template (Wni) the template service; neither is in the local app.
+     ;; New from template (Wni) needs the template service, not in the local app.
      [spacer]
+     (when (<sub :ai.chat.state/ask-agent-available?)
+       [:<>
+        [ask-agent-button {:parent-id parent-id :disabled? disabled? :btn-props btn-props
+                           :tooltip (when-not disabled? "Visualize ideas quickly with AI")}]
+        [spacer]])
      [new-folder-button {:label "+ New folder" :short-label "+ Folder" :icon :new-folder-40 :parent-id parent-id
                          :event :items.new.state.actions/new-folder
                          :disabled? disabled? :tooltip (tip :folder) :btn-props btn-props}]

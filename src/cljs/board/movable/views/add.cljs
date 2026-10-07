@@ -65,6 +65,11 @@
   rows and columns."
   (fn [object] (get-in object [:data :object-type])))
 (defmethod on-add-move :default [object] object)
+;; A shape or a sticky dragged out keeps the size it was drawn at as its ideal size (what its
+;; text, which grows it, is measured against). Original: the resize it is sized by (W9e).
+(doseq [t [:shape :simple-note]]
+  (defmethod on-add-move t [object]
+    (assoc-in object [:data :ideal-size] (select-keys (get-in object [:data :rect]) [:width :height]))))
 
 (defmulti starts-at-press?
   "Whether a dragged-out object's corner is where the press was, not where its

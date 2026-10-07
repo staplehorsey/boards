@@ -144,7 +144,7 @@
   (let [ms (set (map nodes/mark-key marks))
         link? (and (contains? ms :a) links)
         [data-fill fill] (cond done? (:done-text links)
-                               (contains? ms :ref) ["mention-text" "oklch(55% 0.17 301)"]
+                               (contains? ms :ref) ["mention-text/default" "oklch(55% 0.17 301)"]
                                link? (:link links)
                                (:syntax run) (get-in links [:syntax (:syntax run)] [data-fill fill])
                                :else [data-fill fill])

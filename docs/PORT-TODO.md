@@ -86,7 +86,7 @@ Grouping, ungrouping, entering groups, active groups, clipping children.
 System clipboard, paste-as, pasting between boards, alt-drag duplicate, scrolling copies into view.
 
 - [ ] `board/canvas/views/contextmenu.cljs:304` copying, cutting and pasting the cells themselves (their items copy the whole table until the table's clipboard is ported), and the menu of a selected row or column.
-- [ ] `board/canvas/views/overlay.cljs:206` drag and drop and paste on the canvas (weh, xeh, yeh, zeh, Aeh, Beh, Ceh: files and the clipboard).
+- [x] `board/canvas/views/overlay.cljs:206` drag and drop and paste on the canvas (weh, xeh, yeh, zeh, Aeh, Beh, Ceh: files and the clipboard).
 - [ ] `board/keyboard.cljs:122` the clipboard shortcuts' iPad bindings.
 
 <a id="resize-rotate"></a>
@@ -195,7 +195,7 @@ Zoom and help menus, history mode, tooltips popup, shortcut chips, snackbar, con
 Attachments and images, plans and object limits, account sync and events, access and sharing, templates, AI ideas, and the hosted original's pieces we explain instead of port (sandboxes, desktop notices, the template gallery).
 
 - [ ] `board/canvas/draw.cljs:122` a link's open button (zAh), a stack's buttons (YAh) and a video attachment's play button (g8b: the video player isn't ported).
-- [ ] `board/canvas/views/overlay.cljs:151` videos (Ydh), image cropping (Hbh), the debug overlay (Iah) and deleted attachments (p$g).
+- [x] `board/canvas/views/overlay.cljs:151` videos (Ydh), image cropping (Hbh), the debug overlay (Iah) and deleted attachments (p$g).
 - [ ] `board/connector/model.cljs:401` links' own rule (a link with a thumbnail is trimmed near its edge).
 - [ ] `board/contextbar/views/palette.cljs:1320` the link's text title (Add text), and taking a snapshot of the page; snapshots need the server.
 - [ ] `board/plan/task/object.cljs:5` the footer (assignee, tags, due date, badges, the bell), the archived and deleted stamps, card images and the stack layout (a card in a stack is drawn by the stack).

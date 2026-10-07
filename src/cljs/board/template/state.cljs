@@ -40,8 +40,11 @@
 
 (flow/reg-event ::open-template-dialog
                 ;; The Template tool: the templates go into the open board. Original: PYg.
-                (fn [db & _]
-                  (open-browser db {:source :import-board-toolbar :file-id (:file-id (open-board-vk db))})))
+                ;; With :location-id (a tabbed folder's From template), Use makes the board there.
+                (fn [db & [{:keys [location-id]}]]
+                  (open-browser db (if location-id
+                                     {:source :new-from-template :parent-id location-id}
+                                     {:source :import-board-toolbar :file-id (:file-id (open-board-vk db))}))))
 
 (flow/reg-event ::open-doc-template-dialog
                 ;; The slash menu's Template item: the templates for docs.
