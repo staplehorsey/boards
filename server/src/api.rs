@@ -480,10 +480,14 @@ pub async fn call(
                 items::write(db, &st.hub, w, me, writes, origin).await?;
             }
             let (mut changed, stag) = items::since(db, w, since).await?;
-            // What's in a private team the user isn't in stays out of their copy.
-            let hidden = teams::hidden_items(db, w, me).await?;
-            if !hidden.is_empty() {
-                changed.retain(|i| !hidden.contains(&i.item_id));
+            // What's in a private team the user isn't in, or another member's
+            // private section, stays out of their copy (by the lineage of
+            // what changed).
+            let hidden: Vec<Uuid> = teams::hidden_roots(db, w, me).await?.into_iter().collect();
+            if !hidden.is_empty() && !changed.is_empty() {
+                let ids: Vec<Uuid> = changed.iter().map(|i| i.item_id).collect();
+                let out: std::collections::HashSet<Uuid> = teams::within_roots(db, &ids, &hidden).await?.into_iter().map(|(id, _)| id).collect();
+                changed.retain(|i| !out.contains(&i.item_id));
             }
             json!({ "stag": stag, "items": changed })
         }
