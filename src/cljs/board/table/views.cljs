@@ -20,6 +20,8 @@
             [board.table.undo.state]
             [common.reactions.state.emoji]
             [common.table.dims.state :as dims-state]
+            [common.table.insert.views.col]
+            [common.table.insert.views.row]
             [common.table.state.ops]
             [common.table.dims.views]
             [common.table.editor.state :as editor-state]
@@ -98,9 +100,21 @@
    [:line {:x1 (- cx 4) :x2 (+ cx 4) :y1 cy :y2 cy}]
    [:line {:x1 cx :x2 cx :y1 (- cy 4) :y2 (+ cy 4)}]])
 
-(defn- plus-strip [vk {:keys [x y width height] :as box} on-click]
-  [:g {:cursor :pointer :on-mouse-down (fn [^js e] (.stopPropagation e))
-       :on-click (fn [^js e] (.stopPropagation e) (on-click))}
+(declare board-pos window-drag!)
+
+(defn- plus-strip
+  "A strip that adds columns or rows at the end of the table: a press on it
+  `start!`s, the release `finish!`es with how far along the table the pointer
+  went (`axis`, :x or :y)."
+  [vk {:keys [x y width height] :as box} axis start! finish!]
+  [:g {:cursor :pointer
+       :on-mouse-down (fn [^js e]
+                        (.stopPropagation e)
+                        (when (zero? (.-button e))
+                          (let [from (axis (board-pos vk e))]
+                            (start!)
+                            (window-drag! (fn [_])
+                                          (fn [^js ev] (finish! (- (axis (board-pos vk ev)) from)))))))}
    [strip vk box [plus-icon (+ x (/ width 2)) (+ y (/ height 2))]]])
 
 (defn- board-pos [vk ^js e]
@@ -412,10 +426,12 @@
                     (let [c (nth others (dec target))]
                       (+ origin (get-in table [:data k c pos]) (get-in table [:data k c size]) 1)))]
            [drop-line {:x x :y y :width width :height height} kind at])))
-     [plus-strip vk {:x (+ x width 12) :y (dec y) :width 20 :height (+ height 2)}
-      #(flow/dispatch :board.table.ops/add-column vk id)]
-     [plus-strip vk {:x (dec x) :y (+ y height 12) :width (+ width 2) :height 20}
-      #(flow/dispatch :board.table.ops/add-row vk id)]]))
+     [plus-strip vk {:x (+ x width 12) :y (dec y) :width 20 :height (+ height 2)} :x
+      #(flow/dispatch-sync :common.table.insert.views.col/drag-update-cols-start id)
+      #(flow/dispatch-sync :common.table.insert.views.col/drag-update-cols-finish vk id %)]
+     [plus-strip vk {:x (dec x) :y (+ y height 12) :width (+ width 2) :height 20} :y
+      #(flow/dispatch-sync :common.table.insert.views.row/drag-update-rows-start id)
+      #(flow/dispatch-sync :common.table.insert.views.row/drag-update-rows-finish vk id %)]]))
 
 (defn- table-press
   "The table's own area while it is the only thing selected: a press on its

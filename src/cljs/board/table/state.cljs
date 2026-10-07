@@ -8,7 +8,7 @@
   (:require [app.transit :as transit]
             [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
-            [board.object.state.del :as del]
+            [board.object.state.del]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
@@ -16,12 +16,9 @@
             [board.table.edit]
             [board.table.style]
             [board.table.model :as model]
-            [board.table.render :as render-table]
             [board.tool.views :as tool-views]
-            [board.undo.state :as undo]
             [common.table.dims.state]
             [common.table.dims.views]
-            [uni.core.str-index :as str-index]
             [uni.flow :as flow]
             [items.state :as items]
             [red.hooks :as hooks]))
@@ -73,49 +70,6 @@
                   (or (= head-id (:item-id %))
                       (and (= :tb-row (:item-type %)) (= head-id (get-in % [:data :head-id])))))
             (vals (items/children db parent-id)))))
-
-(defn add-column
-  "Adds a column at the right of table `table-id`."
-  [db vk table-id]
-  (let [file-id (:file-id vk)
-        table (get-in db [:items file-id :woc :items table-id])
-        {:keys [head-id cols rect]} (:data table)
-        head (get-in db [:items file-id :woc :items head-id])
-        col-id (random-uuid)
-        last-idx (last (sort (keep :idx (vals (get-in head [:data :cols])))))
-        ;; The new column is as wide as the one before it.
-        width (or (get-in cols [(last (model/ordered-ids cols :x)) :width]) model/column-width)
-        table (-> table
-                  (update :data assoc-in [:cols col-id] {:x (+ (:width rect) 2) :width width})
-                  (assoc-in [:data :rect :width] (+ (:width rect) width model/gap))
-                  (render/render-object (placeholder/render-context db file-id)))
-        db (cond-> db
-             head (upd/update-object (assoc-in head [:data :cols col-id]
-                                               {:idx (str-index/key-between last-idx nil) :width width})))]
-    (-> (upd/update-object db table)
-        (undo/reg-checkpoint :operation :undo/add-table-column))))
-
-(flow/reg-event ::add-column add-column)
-
-(defn add-row
-  "Adds a row at the bottom of table `table-id`."
-  [db vk table-id]
-  (let [file-id (:file-id vk)
-        table (get-in db [:items file-id :woc :items table-id])
-        {:keys [head-id rows rect]} (:data table)
-        row-id (random-uuid)
-        last-idx (last (sort (keep #(some-> (get-in db [:items file-id :woc :items %]) :data :idx) (keys rows))))
-        table (-> table
-                  (update :data assoc-in [:rows row-id] {:y (:height rect) :height (let [{:keys [py line]} (render-table/cell-metrics table)] (+ (* 2 py) line))})
-                  (render/render-object (placeholder/render-context db file-id)))
-        row {:item-id row-id :parent-id file-id :item-type :tb-row :access :readwrite :owned? true
-             :created (transit/now)
-             :data {:head-id head-id :idx (str-index/key-between last-idx nil) :order [1] :v 91}}]
-    (-> (upd/update-object db row)
-        (upd/update-object table)
-        (undo/reg-checkpoint :operation :undo/add-table-row))))
-
-(flow/reg-event ::add-row add-row)
 
 ;; A table made wider or narrower keeps its columns' widths in its head.
 (hooks/add-hook :board.object.state.upd/did-modify-object-hook ::sync-head

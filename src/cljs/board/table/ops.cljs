@@ -10,7 +10,6 @@
             [board.table.model :as model]
             [board.table.render :as table-render]
             [board.table.select :as select]
-            [board.table.state :as table-state]
             [common.table.state.ops]
             [common.table.state.undo]
             [clojure.string :as str]
@@ -40,8 +39,8 @@
           (>= index n) (inc (at (dec n)))
           :else (/ (+ (at (dec index)) (at index)) 2))))
 
-(defn insert-row
-  "A row at place `index` (0 puts it first) of table `id`."
+(defn insert-row*
+  "A row at place `index` (0 puts it first) of table `id`. Not yet undoable."
   [db id index]
   (let [table (items/get-item db id)
         {:keys [head-id rows]} (:data table)
@@ -55,11 +54,15 @@
                         {:y (between rows row-ids :y index) :height (+ (* 2 py) line)})]
     (-> (upd/update-object db row)
         (upd/update-object table)
-        (rendered id)
-        (flow/call-event :common.table.state.undo/reg-checkpoint :undo/add-table-row))))
+        (rendered id))))
 
-(defn insert-column
-  "A column at place `index` of table `id`."
+(defn insert-row
+  "`insert-row*`, undoable."
+  [db id index]
+  (-> (insert-row* db id index) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/add-table-row)))
+
+(defn insert-column*
+  "A column at place `index` of table `id`. Not yet undoable."
   [db id index]
   (let [table (items/get-item db id)
         {:keys [head-id cols rect]} (:data table)
@@ -77,8 +80,12 @@
     (-> (cond-> db
           head (upd/update-object (assoc-in head [:data :cols col-id] {:idx head-idx :width width})))
         (upd/update-object table)
-        (rendered id)
-        (flow/call-event :common.table.state.undo/reg-checkpoint :undo/add-table-column))))
+        (rendered id))))
+
+(defn insert-column
+  "`insert-column*`, undoable."
+  [db id index]
+  (-> (insert-column* db id index) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/add-table-column)))
 
 (defn header-shown? [db table]
   (not= :hide (get-in (items/get-item db (get-in table [:data :head-id])) [:data :head-style :deco])))
@@ -172,18 +179,6 @@
                 (fn [db id col-ids] (-> (remove-columns db id col-ids) (select/clear id))))
 (flow/reg-event :common.table.state.ops/sort-rows-by-column sort-rows)
 (flow/reg-event ::equalize-columns equalize-columns)
-
-(flow/reg-event ::add-column
-                ;; The plus strip at the right: a column at the end, its first cell selected.
-                (fn [db vk id]
-                  (let [n (count (get-in (items/get-item db id) [:data :cols]))]
-                    (-> (table-state/add-column db vk id) (select/select id [0 n] [0 n] :cells)))))
-
-(flow/reg-event ::add-row
-                ;; The plus strip at the bottom: a row at the end, its first cell selected.
-                (fn [db vk id]
-                  (let [n (count (get-in (items/get-item db id) [:data :rows]))]
-                    (-> (table-state/add-row db vk id) (select/select id [n 0] [n 0] :cells)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Moving columns and rows by their grips, and resizing columns by the lines
