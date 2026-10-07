@@ -1,7 +1,8 @@
 (ns board.table.ops
   "What can be done to a table's rows and columns: inserting, removing,
   sorting and making the columns equally wide, and adding one with the plus
-  strips (which selects its first cell). Original: the table's row and column
+  strips (which selects its first cell), on a board's table or, as the same
+  engine takes it, on a table in a doc (page.table.ops). Original: the table's row and column
   operations (TZ, UZ and the table menu's items; main.js:335180-336170)."
   (:require [app.transit :as transit]
             [board.object.render :as render]
@@ -11,22 +12,23 @@
             [board.table.render :as table-render]
             [board.table.select :as select]
             [common.table.state.ops]
+            [common.table.state.order :as order]
+            [common.table.state.table :as table-state]
             [common.table.state.undo]
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
             [items.state :as items]
+            [page.table.ops :as doc-ops]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
 (defn rendered
-  "Table `id` drawn again from its items."
+  "Board table `id` drawn again from its items (a table in a doc is drawn from
+  them as they are)."
   [db id]
-  (upd/update-object-f db id (fn [o] (render/render-object o (placeholder/render-context db (:parent-id o))))))
-
-(defn- idx-between [db ids index]
-  (let [idx-of (fn [id] (get-in (items/get-item db id) [:data :idx]))]
-    (str-index/key-between (when (pos? index) (idx-of (nth ids (dec index))))
-                           (when (< index (count ids)) (idx-of (nth ids index))))))
+  (if (table-state/doc-table? db id)
+    db
+    (upd/update-object-f db id (fn [o] (render/render-object o (placeholder/render-context db (:parent-id o)))))))
 
 (defn- between
   "A number that sorts at place `index` among the `k` values of `by-id` (in
@@ -39,7 +41,7 @@
           (>= index n) (inc (at (dec n)))
           :else (/ (+ (at (dec index)) (at index)) 2))))
 
-(defn insert-row*
+(defn- board-insert-row*
   "A row at place `index` (0 puts it first) of table `id`. Not yet undoable."
   [db id index]
   (let [table (items/get-item db id)
@@ -49,19 +51,26 @@
         {:keys [py line]} (table-render/cell-metrics table)
         row {:item-id row-id :parent-id (:parent-id table) :item-type :tb-row :access :readwrite :owned? true
              :created (transit/now)
-             :data {:head-id head-id :idx (idx-between db row-ids index) :order [1] :v 91}}
+             :data {:head-id head-id :idx (order/idx-between db row-ids index) :order [1] :v 91}}
         table (assoc-in table [:data :rows row-id]
                         {:y (between rows row-ids :y index) :height (+ (* 2 py) line)})]
     (-> (upd/update-object db row)
         (upd/update-object table)
         (rendered id))))
 
+(defn insert-row*
+  "A row at place `index` (0 puts it first) of table `id`. Not yet undoable."
+  [db id index]
+  (if (table-state/doc-table? db id)
+    (doc-ops/insert-row db id index)
+    (board-insert-row* db id index)))
+
 (defn insert-row
   "`insert-row*`, undoable."
   [db id index]
   (-> (insert-row* db id index) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/add-table-row)))
 
-(defn insert-column*
+(defn- board-insert-column*
   "A column at place `index` of table `id`. Not yet undoable."
   [db id index]
   (let [table (items/get-item db id)
@@ -82,6 +91,13 @@
         (upd/update-object table)
         (rendered id))))
 
+(defn insert-column*
+  "A column at place `index` of table `id`. Not yet undoable."
+  [db id index]
+  (if (table-state/doc-table? db id)
+    (doc-ops/insert-column db id index)
+    (board-insert-column* db id index)))
+
 (defn insert-column
   "`insert-column*`, undoable."
   [db id index]
@@ -90,7 +106,7 @@
 (defn header-shown? [db table]
   (not= :hide (get-in (items/get-item db (get-in table [:data :head-id])) [:data :head-style :deco])))
 
-(defn remove-rows
+(defn- board-remove-rows
   "The rows `row-ids` of table `id` are removed; the header row and the last
   row stay."
   [db id row-ids]
@@ -110,7 +126,19 @@
             (rendered id)
             (flow/call-event :common.table.state.undo/reg-checkpoint :undo/delete-table-rows))))))
 
-(defn remove-columns
+(defn remove-rows
+  "The rows `row-ids` of table `id` are removed; the header row and the last
+  row stay."
+  [db id row-ids]
+  (if (table-state/doc-table? db id)
+    (-> (doc-ops/remove-rows db id row-ids) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/delete-table-rows))
+    (board-remove-rows db id row-ids)))
+
+(defn- sort-key [text]
+  (let [n (js/parseFloat text)]
+    (if (js/isNaN n) [1 (str/lower-case text)] [0 n])))
+
+(defn- board-remove-columns
   "The columns `col-ids` of table `id` are removed; the last column stays."
   [db id col-ids]
   (let [table (items/get-item db id)
@@ -132,11 +160,28 @@
             (rendered id)
             (flow/call-event :common.table.state.undo/reg-checkpoint :undo/delete-table-columns))))))
 
-(defn- sort-key [text]
-  (let [n (js/parseFloat text)]
-    (if (js/isNaN n) [1 (str/lower-case text)] [0 n])))
+(defn remove-columns
+  "The columns `col-ids` of table `id` are removed; the last column stays."
+  [db id col-ids]
+  (if (table-state/doc-table? db id)
+    (-> (doc-ops/remove-columns db id col-ids) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/delete-table-columns))
+    (board-remove-columns db id col-ids)))
 
-(defn sort-rows
+(defn sorted-ascending?
+  "Whether the body rows of table `id` are in ascending order of the text of
+  column `col-id` already (the bar then offers to sort descending). Original:
+  the sort button of the column bar (nSi: Sort descending / Sort ascending)."
+  [db id col-id]
+  (let [table (table-state/table db id)
+        [row-ids _] (model/dims table)
+        body (if (header-shown? db table) (rest row-ids) row-ids)
+        text-of (fn [row-id]
+                  (apply str (map (comp nodes/text :content val)
+                                  (sort-by (comp str :idx val) (get-in (items/get-item db row-id) [:data :cells col-id :blocks])))))
+        keys (map (comp sort-key text-of) body)]
+    (and (< 1 (count body)) (= keys (sort keys)))))
+
+(defn- board-sort-rows
   "The body rows of table `id` ordered by the text of column `col-id`."
   [db id col-id descending?]
   (let [table (items/get-item db id)
@@ -155,7 +200,14 @@
         (rendered id)
         (flow/call-event :common.table.state.undo/reg-checkpoint :undo/sort-table))))
 
-(defn equalize-columns
+(defn sort-rows
+  "The body rows of table `id` ordered by the text of column `col-id`."
+  [db id col-id descending?]
+  (if (table-state/doc-table? db id)
+    (-> (doc-ops/sort-rows db id col-id descending?) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/sort-table))
+    (board-sort-rows db id col-id descending?)))
+
+(defn- board-equalize-columns
   "The columns of table `id` all as wide as each other."
   [db id]
   (let [table (items/get-item db id)
@@ -166,6 +218,13 @@
     (-> (upd/update-object db table)
         (rendered id)
         (flow/call-event :common.table.state.undo/reg-checkpoint :undo/resize-table-columns))))
+
+(defn equalize-columns
+  "The columns of table `id` all as wide as each other."
+  [db id]
+  (if (table-state/doc-table? db id)
+    (-> (doc-ops/equalize-columns db id) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/resize-table-columns))
+    (board-equalize-columns db id)))
 
 ;; The events of the table's menu and bar. Each ends with the selection on
 ;; the cells it leaves where they were.
@@ -186,44 +245,33 @@
 ;; (reorder-columns b5j, dnd-root c_j, resize E_j; main.js:467213, 467850,
 ;; 500671).
 
-(defn- moved-order
-  "The ids `all` with the block `moved` (adjacent ones, in order) put back
-  at place `target` among the others; nil when that leaves the order as it is."
-  [all moved target]
-  (let [gone (set moved)
-        others (vec (remove gone all))
-        order (vec (concat (take target others) moved (drop target others)))]
-    (when (not= order (vec all)) order)))
-
-(defn- reindexed
-  "Gives the items of `ids` (in the new order, `old` the order they had) idx
-  keys that sort in that order, changing only those of the moved block.
-  `idx-of` and `set-idx` read and write an id's key."
-  [db order moved idx-of set-idx]
-  (let [moved? (set moved)
-        n (count order)
-        start (first (keep-indexed (fn [i id] (when (moved? id) i)) order))
-        before (when (pos? start) (idx-of db (nth order (dec start))))
-        after (let [j (+ start (count moved))] (when (< j n) (idx-of db (nth order j))))]
-    (second (reduce (fn [[prev db] id]
-                      (let [k (str-index/key-between prev after)]
-                        [k (set-idx db id k)]))
-                    [before db] moved))))
+(declare move-board-columns* move-board-rows*)
 
 (defn move-columns*
   "The columns `col-ids` (adjacent, in order) of table `id` put at place `target`
   among the other columns. Their cells are selected after. Not yet undoable."
   [db id col-ids target]
+  (if (table-state/doc-table? db id)
+    (let [[db new-order] (doc-ops/move-columns db id col-ids target)]
+      (if new-order
+        (let [at (model/index-of new-order (first col-ids))
+              nr (count (first (model/dims (table-state/table db id))))]
+          (select/select db id [0 at] [(dec nr) (+ at (dec (count col-ids)))] :cols))
+        db))
+    (move-board-columns* db id col-ids target)))
+
+(defn- move-board-columns*
+  [db id col-ids target]
   (let [table (items/get-item db id)
         {:keys [head-id cols]} (:data table)
         all (model/ordered-ids cols :x)]
-    (if-let [order (moved-order all col-ids target)]
+    (if-let [new-order (order/moved-order all col-ids target)]
       (let [head (items/get-item db head-id)
-            db (reindexed db order col-ids
+            db (order/reindexed db new-order col-ids
                           (fn [db c] (get-in (items/get-item db head-id) [:data :cols c :idx]))
                           (fn [db c k] (upd/update-object db (assoc-in (items/get-item db head-id) [:data :cols c :idx] k))))
-            table (reduce (fn [t [i c]] (assoc-in t [:data :cols c :x] i)) table (map-indexed vector order))
-            at (model/index-of order (first col-ids))
+            table (reduce (fn [t [i c]] (assoc-in t [:data :cols c :x] i)) table (map-indexed vector new-order))
+            at (model/index-of new-order (first col-ids))
             nr (count (get-in table [:data :rows]))]
         (-> (upd/update-object db table)
             (rendered id)
@@ -234,14 +282,25 @@
   "The rows `row-ids` (adjacent, in order) of table `id` put at place `target`
   among the other rows. Their cells are selected after. Not yet undoable."
   [db id row-ids target]
+  (if (table-state/doc-table? db id)
+    (let [[db new-order] (doc-ops/move-rows db id row-ids target)]
+      (if new-order
+        (let [at (model/index-of new-order (first row-ids))
+              nc (count (second (model/dims (table-state/table db id))))]
+          (select/select db id [at 0] [(+ at (dec (count row-ids))) (dec nc)] :rows))
+        db))
+    (move-board-rows* db id row-ids target)))
+
+(defn- move-board-rows*
+  [db id row-ids target]
   (let [table (items/get-item db id)
         all (model/ordered-ids (get-in table [:data :rows]) :y)]
-    (if-let [order (moved-order all row-ids target)]
-      (let [db (reindexed db order row-ids
+    (if-let [new-order (order/moved-order all row-ids target)]
+      (let [db (order/reindexed db new-order row-ids
                           (fn [db r] (get-in (items/get-item db r) [:data :idx]))
                           (fn [db r k] (upd/update-object db (assoc-in (items/get-item db r) [:data :idx] k))))
-            table (reduce (fn [t [i r]] (assoc-in t [:data :rows r :y] i)) table (map-indexed vector order))
-            at (model/index-of order (first row-ids))
+            table (reduce (fn [t [i r]] (assoc-in t [:data :rows r :y] i)) table (map-indexed vector new-order))
+            at (model/index-of new-order (first row-ids))
             nc (count (get-in table [:data :cols]))]
         (-> (upd/update-object db table)
             (rendered id)

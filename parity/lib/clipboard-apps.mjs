@@ -22,8 +22,31 @@ function textOf(content) {
     .join('\n');
 }
 
-// `objects`: the data maps of the board's objects.
-export function summarize(objects) {
+// What a table says: its columns' widths and rows' heights, its head's style and, for each cell, its text,
+// marks, alignment and color. `all`: every item of the board (the head and rows are items of their own).
+function tableOf(d, all) {
+  const short = id => String(id).slice(0, 8); // the explorer shortens ids
+  const byX = Object.entries(d.cols ?? {}).sort((a, b) => a[1].x - b[1].x);
+  const byY = Object.entries(d.rows ?? {}).sort((a, b) => a[1].y - b[1].y);
+  const headId = short(d['head-id']);
+  const head = all.find(i => i['item-type'] === 'tb-head' && short(i['item-id']) === headId);
+  const rows = Object.fromEntries(all.filter(i => i['item-type'] === 'tb-row' && short(i.data?.['head-id']) === headId).map(i => [short(i['item-id']), i.data]));
+  const cell = (row, col) => {
+    const cells = rows[short(row)]?.cells ?? {};
+    const c = Object.entries(cells).find(([id]) => short(id) === short(col))?.[1];
+    if (!c) return null;
+    return {text: textOf(c.blocks), marks: [...(c.marks ?? [])].map(bare).sort(), align: bare(c['text-align']) ?? null, color: bare(c.color) ?? null, deco: bare(c.deco) ?? null};
+  };
+  return {
+    cols: byX.map(([, c]) => r2(c.width)), rows: byY.map(([, r]) => r2(r.height)),
+    head: Object.fromEntries(Object.entries(head?.data?.['head-style'] ?? {}).map(([k, v]) => [k, bare(v)]).sort()),
+    style: Object.fromEntries(Object.entries(head?.data?.['table-style'] ?? {}).map(([k, v]) => [k, bare(v)]).sort()),
+    cells: byY.map(([row]) => byX.map(([col]) => cell(row, col)))
+  };
+}
+
+// `objects`: the data maps of the board's objects; `all`: every item, for what the objects keep in items.
+export function summarize(objects, all = []) {
   const live = objects.filter(d => d && d.rect);
   const ox = Math.min(...live.map(d => d.rect.x)), oy = Math.min(...live.map(d => d.rect.y));
   const out = live.map(d => {
@@ -35,6 +58,7 @@ export function summarize(objects) {
       style: Object.fromEntries(Object.entries(s).map(([k, v]) => [k, bare(v)]).sort()),
       parented: d['parent-object-id'] != null
     };
+    if (e.type === 'fresh-table') e.table = tableOf(d, all);
     if (e.type === 'connector') {
       e.ends = [bare(d['from-endpoint']) ?? null, bare(d['to-endpoint']) ?? null];
       e.kind = bare(d['connector-type']);
@@ -80,7 +104,7 @@ export async function checkPastes({page, checkpoint, settle}, names) {
     const mine = all.filter(i => i['item-type'] === 'object' && !i.deleted);
     // Each paste adds to the board: the objects of this paste are the last ones added.
     const these = mine.slice(-expected.length).map(i => i.data);
-    assert.deepEqual(summarize(these), expected, name);
+    assert.deepEqual(summarize(these, all), expected, name);
     await checkpoint(name, {doc: false});
     for (let i = 0; i < 4; i++) {
       await page.keyboard.press('Escape');

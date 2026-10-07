@@ -95,6 +95,11 @@
   page-selection-bar
   (atom nil))
 
+(defonce ^{:doc "The view of a doc's table block ((fn [attrs block]); page.table.views), which
+  registers itself: it draws the table with the table engine's chrome, which needs this namespace."}
+  table-block-view
+  (atom nil))
+
 (def text-style
   "Font and padding of an object's text box (the multimethod of
   board.editor.state; the object types' namespaces add their methods here)."
@@ -803,6 +808,7 @@
                                                    :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
       (:image :attachment) ^{:key (str id)} [attachment-block attrs block]
+      :table ^{:key (str id)} [@table-block-view attrs block]
       :embed ^{:key (str id)} [embed-views/block attrs (:item-id object) id block]
       :nest ^{:key (str id)} [nest-views/nest-block (-> attrs (update :class str " nest default-nest") (dissoc :style)) block]
       :divider ^{:key (str id)}

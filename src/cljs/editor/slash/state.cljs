@@ -14,10 +14,9 @@
   paragraph's place, and open it; the doc shows it as a nest block
   (editor.nest.views).
   Template opens the templates for docs (board.template.views).
-  Embed makes the block an embed block (editor.embed.*).
-  TODO(port): the item Table of the original's menu inserts a 2x2 table block
-  backed by :tb-head/:tb-row items under the doc (needs the table engine in
-  docs)."
+  Table makes a 2x2 table: a :tb-head item under the doc whose :data :block is
+  {:tag :table ...}, and a :tb-row item for each row (page.table.model).
+  Embed makes the block an embed block (editor.embed.*)."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.callout.state :as callout]
@@ -34,6 +33,8 @@
             [editor.ref.plugins.search-menu.state :as search]
             [items.state :as items]
             [page.state :as page]
+            [page.table.model :as table-model]
+            [page.table.state :as table-state]
             [uni.flow :as flow]))
 
 (def plugin {:id :editor.slash.state/plugin})
@@ -62,6 +63,7 @@
    [:file "File" :paperclip-20 nil]
    [:template "Template" :template-20 nil]
    [:workspace-link "Workspace link" :arrow-right-20 ["@"]]
+   [:table "Table" :obj-table-20 nil]
    [:board "Board" :file-outline-board-20 nil]
    [:embed "Embed" :embed-outline-20 nil]
    [:doc "Doc" :file-doc-outline-2-20 nil]
@@ -74,7 +76,7 @@
   groups)."
   [[:p :h1 :h2 :h3]
    [:ul :ol :checklist]
-   [:code-block :callout :quote :togglelist]
+   [:code-block :callout :quote :table :togglelist]
    [:board :doc :folder :embed :image :video :file :template]
    [:section-divider :line-divider]
    [:workspace-link :external-link :emoji]])
@@ -194,6 +196,28 @@
       :doc (create/create-file db (file/new-file parent :page {:block block}) {} {})
       :folder (folder/upsert-new-folder db (actions/new-folder-item parent {:block block}) {:rename-in-titlebar? true}))))
 
+(defn- make-table
+  "Takes the menu's block out of the doc and puts a 2x2 table in its place: the
+  items of the table under the doc, whose head's :block says where it sits.
+  Original: the Table item of the slash menu (insert-table)."
+  [db vk editor-id block-id]
+  (let [o (input/object db vk editor-id)
+        blocks (input/sorted-blocks o)
+        i (input/block-index blocks block-id)
+        idx (str-index/key-between (:idx (val-of blocks i)) (:idx (val-of blocks (inc i))))
+        parent (items/get-item db editor-id)
+        o' (update-in o [:data :content] dissoc block-id)
+        db (-> (input/before-edit db o nil [[block-id 1] [block-id 1]])
+               (input/save-object vk o')
+               (dissoc ::open))]
+    ;; The table is an edit of its own, which the next edit is not part of.
+    (let [table (table-model/new-table parent idx 2 2)
+          head-id (:item-id (first table))
+          db (-> (reduce items/upsert-item-and-sync db table)
+                 (input/reg-checkpoint editor-id))]
+      ;; The first cell takes the typing.
+      (table-state/focus-cell db head-id (table-state/first-cell db head-id) true))))
+
 (defn apply-kind
   "Turns block `block-id` of doc `editor-id` into the kind `kind` of the menu:
   its text gone, or kept (`keep-text?`, for the kinds that are text blocks); a
@@ -212,6 +236,9 @@
 
       (and kind o (#{:board :doc :folder} kind))
       (make-nest db vk editor-id block-id kind)
+
+      (and kind o (= :table kind))
+      (make-table db vk editor-id block-id)
 
       (and kind o (#{:image :video :file :external-link :workspace-link :emoji} kind))
       (let [o (assoc-in o [:data :content block-id :content] [])

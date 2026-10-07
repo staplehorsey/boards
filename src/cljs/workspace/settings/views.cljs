@@ -18,6 +18,8 @@
             [clojure.string :as str]
             [common.button :refer [styled-button]]
             [common.reactions.state :as reactions]
+            [items.model]
+            [items.state]
             [reagent.core :as r]
             [settings.account.views :as account]
             [settings.prefs.views :as prefs]
@@ -163,28 +165,73 @@
    [:input {:type :checkbox :data-wc "team-private" :checked (boolean checked?) :on-change #(on-change (.. % -target -checked))}]
    label])
 
-(defn- team-detail [{:keys [team-id name members] private? :private? admin? :admin?}]
+(defn- team-home-setting
+  "The board or doc the team opens on. Original: team.state.home (Mai, Kai:
+  Set as team home, Remove as team home)."
+  [{:keys [team-id section-id home-item-id]} admin?]
+  (let [files (->> (vals (<sub :items.state/parent-children section-id))
+                   (filter #(and (= :file (:item-type %)) (not (:deleted %))))
+                   (sort-by items.model/item-label))
+        home (some #(when (= home-item-id (:item-id %)) %) files)]
+    [:div {:style {:display :flex :align-items :center :gap "8px" :padding "8px 0"} :data-wc "team-home-setting"}
+     [:div {:style {:flex 1}}
+      [:div {:style {:font-weight 500}} "Team home"]
+      [:div {:style {:color fg-subtle :font-size "12px"}}
+       (if home (str "Opens on " (items.model/item-label home)) "The board or doc the team opens on")]]
+     (when admin?
+       [:<>
+        [:select {:value (str (or home-item-id "")) :aria-label "Team home" :style (assoc input-style :width "200px")
+                  :on-change #(let [v (.. % -target -value)]
+                                (settings/update-team! team-id {:home-item-id (when (seq v) (uuid v))}))}
+         [:option {:value ""} (if (seq files) "None" "No boards in the team yet")]
+         (for [f files] ^{:key (str (:item-id f))} [:option {:value (str (:item-id f))} (items.model/item-label f)])]
+        (when home
+          [button {:on-click #(settings/update-team! team-id {:home-item-id nil})} "Remove as team home"])])]))
+
+(defn- default-role-setting
+  "Original: FQi (Default member role)."
+  [{:keys [team-id default-role]} admin?]
+  [:div {:style {:display :flex :align-items :center :gap "8px" :padding "8px 0"} :data-wc "team-default-role"}
+   [:div {:style {:flex 1}}
+    [:div {:style {:font-weight 500}} "Default member role"]
+    [:div {:style {:color fg-subtle :font-size "12px"}} "Default access for non-members and new joiners."]]
+   [role-select {:value (or default-role "editor") :disabled? (not admin?) :aria-label "Default member role"
+                 :options [["editor" "Editor"] ["viewer" "Viewer"]]
+                 :on-change #(settings/update-team! team-id {:default-role %})}]])
+
+(defn- team-detail [{:keys [team-id name members] private? :private? admin? :admin? :as team}]
   (r/with-let [adding (r/atom "")]
     (let [workspace-members (get-value :members)
+          me (<sub :account.state.user/user-id)
           in-team (set (map :user-id members))
           candidates (remove #(in-team (:user-id %)) workspace-members)]
       [:div {:style {:margin-top "16px" :padding "12px" :border (str "1px solid " border) :border-radius "8px"}
              :aria-label (str "Team " name)}
-       [:div {:style {:display :flex :align-items :center :margin-bottom "8px"}}
+       [:div {:style {:display :flex :align-items :center :margin-bottom "8px" :gap "8px"}}
         [:div {:style {:flex 1 :font-weight 600}} name]
         (if admin?
           [:<>
            [private-checkbox {:checked? private? :label "Private: only its members see its boards"
                               :on-change #(settings/update-team! team-id {:private? %})}]
            [button {:on-click #(settings/delete-team! team-id) :tint :red} "Delete team"]]
-          [:span {:style {:color fg-subtle :font-size "13px"}} (if private? "Private team" "Open team")])]
+          [:span {:style {:color fg-subtle :font-size "13px"}} (if private? "Private team" "Open team")])
+        (when (in-team me)
+          [button {:on-click #(settings/leave-team! team-id) :data-wc "leave-team"} "Leave team"])]
+       [team-home-setting team admin?]
+       [default-role-setting team admin?]
        (for [{:keys [user-id role] :as m} members]
          ^{:key (str user-id)}
          [row [person m]
-          [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}} role]
+          (if admin?
+            [role-select {:value role :aria-label (str "Team role of " (:email m))
+                          :options [["admin" "Team admin"] ["member" "Editor"] ["viewer" "Viewer"]]
+                          :on-change #(settings/update-team-member! team-id user-id %)}]
+            [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}}
+             (case role "member" "editor" "admin" "team admin" role)])
           (when admin?
             [button {:on-click #(settings/remove-team-member! team-id user-id) :aria-label (str "Remove " (:email m) " from team")}
              "Remove"])])
+       (when-let [error (get-value :team-error)] [:div {:role :alert :style {:color danger :margin-top "8px"}} error])
        (when (and admin? (seq candidates))
          [:div {:style {:display :flex :gap "8px" :margin-top "10px"}}
           [:select {:value @adding :aria-label "Add to team" :style (assoc input-style :flex 1)
@@ -196,27 +243,44 @@
                     :on-click #(do (settings/add-team-member! team-id (uuid @adding)) (reset! adding ""))}
            "Add"]])])))
 
-(defn- teams-tab []
+(defn- teams-tab
+  "The workspace's teams: all teams (open and the private ones the user may
+  see) with search, joining an open team, creating one, and managing a team.
+  Original: the All teams page (team.views.all-teams, KZi) with its search."
+  []
   (r/with-let [_ (do (settings/load-teams!) (settings/load-members!))
                name (r/atom "")
-               private? (r/atom false)]
+               private? (r/atom false)
+               search (r/atom "")]
     (let [submit #(do (settings/create-team! @name @private?) (reset! name "") (reset! private? false))
-          open (get-value :team)]
+          open (get-value :team)
+          teams (get-value :teams)
+          q (str/lower-case (str/trim @search))
+          shown (filter #(or (str/blank? q) (str/includes? (str/lower-case (str (:name %))) q)) teams)]
       [:div
-       [heading "Teams"]
+       [heading (str "All teams (" (count teams) ")")]
        [hint "Teams group people in the workspace, so boards can be shared with them together."]
+       [:div {:style {:display :flex :gap "8px" :margin-bottom "12px"}}
+        [text-input {:value @search :on-change #(reset! search %) :placeholder "Search teams"
+                     :aria-label "Search teams" :style (assoc input-style :flex 1)}]]
        [:div {:style {:display :flex :gap "8px" :margin-bottom "12px"}}
         [text-input {:value @name :on-change #(reset! name %) :on-enter submit :placeholder "Team name"
                      :aria-label "Team name" :style (assoc input-style :flex 1)}]
         [primary {:on-click submit :disabled? (str/blank? @name)} "Create team"]]
        [:div {:style {:margin-bottom "12px"}}
         [private-checkbox {:checked? @private? :label "Private team" :on-change #(reset! private? %)}]]
-       (for [{:keys [team-id name member-count] private? :private?} (get-value :teams)]
+       (for [{:keys [team-id name member-count] private? :private? member? :member? :as team} shown]
          ^{:key (str team-id)}
          [row
-          [:div {:style {:flex 1 :font-weight 500}} name (when private? [:span {:style {:color fg-subtle :font-size "12px" :margin-left "8px"}} "Private"])]
+          [:div {:style {:flex 1 :font-weight 500} :data-wc "team-row"} name
+           (when private? [:span {:style {:color fg-subtle :font-size "12px" :margin-left "8px"}} "Private"])]
           [:span {:style {:color fg-subtle :font-size "13px"}} (str member-count (if (= 1 member-count) " member" " members"))]
+          (when (and (not member?) (not private?))
+            [primary {:on-click #(settings/join-team! team-id) :aria-label (str "Join " name)} "Join team"])
+          (when (:section-id team)
+            [button {:on-click #(settings/open-team! team) :aria-label (str "Open " name)} "Open"])
           [button {:on-click #(settings/load-team! team-id) :selected? (= team-id (:team-id open))} "Manage"]])
+       (when (and (seq teams) (empty? shown)) [hint "No teams match."])
        (when open [team-detail open])])))
 
 ;; ---------------------------------------------------------------------------
@@ -313,6 +377,7 @@
                      :style (assoc input-style :flex 1) :on-enter #(settings/rename-workspace! @name)}]
         (when admin? [primary {:on-click #(settings/rename-workspace! @name)} "Rename"])]
        (when-let [notice (get-value :notice)] [hint notice])
+       [workspace-settings/identity-settings]
        (when admin? [link-access/link-access-setting])
        (if (= "owner" role)
          [:div

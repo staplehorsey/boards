@@ -3,7 +3,8 @@
   logged in, their workspaces, which one is active, and its items. The
   user's settings and preferences live on the server
   (account.update-user-data); the selected board is kept in this browser."
-  (:require [app.api :as api]
+  (:require [clojure.string :as str]
+            [app.api :as api]
             [app.transit :as transit]
             [board.comment.state :as comments]
             [board.multiplayer.state]
@@ -75,7 +76,10 @@
   (let [open (remove :suspended workspaces)
         workspaces (if (seq open) open workspaces)
         ids (set (map :workspace-id workspaces))
-        candidates [(url-workspace-id)
+        asked (url-workspace-id)
+        ;; ?workspace= is an id, or the workspace's URL key (/w/{key}).
+        by-key (some #(when (and asked (= (str/lower-case (str asked)) (:workspace-key %))) (:workspace-id %)) workspaces)
+        candidates [(or by-key asked)
                     (:workspace-id @api/server-config)
                     (some-> (storage-get workspace-key) uuid)]]
     (or (some #(when (contains? ids %) %) candidates)

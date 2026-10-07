@@ -93,11 +93,17 @@ pub struct WorkspaceInfo {
     /// The policy switches (described to the client as `data`).
     #[serde(skip)]
     pub settings: serde_json::Value,
+    /// The URL key (`/w/{key}`).
+    pub workspace_key: Option<String>,
+    /// When the avatar last changed, if there is one (described as `photo-url`).
+    #[serde(skip)]
+    pub photo_updated: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 pub async fn list_for_user(db: &PgPool, user: Uuid) -> ApiResult<Vec<WorkspaceInfo>> {
     Ok(sqlx::query_as(
-        "SELECT w.workspace_id, w.name, w.plan, w.plan_status, m.role, w.suspended IS NOT NULL AS suspended, w.settings
+        "SELECT w.workspace_id, w.name, w.plan, w.plan_status, m.role, w.suspended IS NOT NULL AS suspended, w.settings,
+                w.workspace_key, (SELECT p.updated FROM workspace_photos p WHERE p.workspace_id = w.workspace_id) AS photo_updated
          FROM workspaces w JOIN members m USING (workspace_id)
          WHERE m.user_id = $1 AND w.deleted IS NULL ORDER BY w.created",
     )
