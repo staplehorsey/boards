@@ -5,6 +5,8 @@
 mod account_events;
 mod account_settings;
 mod agent;
+mod ai_credits;
+mod ai_usage;
 mod agent_mermaid;
 mod agent_more;
 mod ai;
@@ -194,9 +196,10 @@ async fn main() -> anyhow::Result<()> {
     }
     if let Some(days) = state.config.item_log_retention_days {
         let db = state.db.clone();
+        let keep_paid = state.config.billing;
         tokio::spawn(async move {
             loop {
-                match items::purge_log(&db, days).await {
+                match items::purge_log(&db, days, keep_paid).await {
                     Ok(0) => {}
                     Ok(n) => tracing::info!(removed = n, days, "forgot old history"),
                     Err(e) => tracing::warn!(error = %e, "purging the history failed"),
@@ -207,6 +210,7 @@ async fn main() -> anyhow::Result<()> {
     }
     mail::spawn_worker(state.clone());
     offboarding::spawn_worker(state.clone());
+    billing_plans::spawn_seat_worker(state.clone());
     visitors::spawn_purge(state.clone());
     // Uploads' storage (storage.rs): the settings are read and the folder or
     // bucket answers before anyone uploads.

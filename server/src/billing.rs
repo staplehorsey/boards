@@ -1,7 +1,17 @@
-//! Stripe billing: two plans, Solo ($2.99/month, one member) and Teams
-//! ($299/month, unlimited members). Checkout and the customer portal are
-//! Stripe-hosted; webhooks keep each workspace's plan in step.
-//! With billing off (self-hosting), every workspace has everything.
+//! Stripe billing (docs/PRICING.md, "Chosen pricing"): few plans, everything
+//! included, viewers free.
+//!
+//! - Free: one editor, 10 MB files, 1 GB, 5 AI credits a month.
+//! - Solo: $48 a year (annual only), one editor, 10 GB, 25 AI credits.
+//! - Teams: $6 per editor per month billed yearly ($72), or $8 monthly; no
+//!   seat minimum. Only editors count (viewers, commenters and guests are
+//!   free). SSO, full history, 10 GB and 25 AI credits per editor, pooled.
+//! - Extra AI credits: $8 per 100, one-time, kept until used (ai_credits.rs).
+//!
+//! Checkout and the customer portal are Stripe-hosted; webhooks keep each
+//! workspace's plan in step; the plan changes in the app are in
+//! billing_plans.rs. With billing off (self-hosting), every workspace has
+//! everything.
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -15,11 +25,24 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::workspaces;
 
-pub const PLANS: &[(&str, &str, i64)] = &[
-    // (plan, product name, monthly price in cents)
-    ("solo", "Boards Solo", 299),
-    ("teams", "Boards Teams", 29900),
-];
+/// The paid plans: (plan, product name).
+pub const PLANS: &[(&str, &str)] = &[("solo", "Boards Solo"), ("teams", "Boards Teams")];
+
+/// Prices in cents: Solo by the year; Teams per editor by the month and the
+/// year; 100 AI credits.
+pub const SOLO_YEAR_CENTS: i64 = 4800;
+pub const TEAMS_MONTH_CENTS: i64 = 800;
+pub const TEAMS_YEAR_CENTS: i64 = 7200;
+pub const AI_CREDITS_CENTS: i64 = 800;
+pub const AI_CREDITS_PER_PACK: i64 = 100;
+
+/// AI credits a month: Free 5, Solo 25, Teams 25 per editor (pooled).
+pub const FREE_AI_CREDITS: i64 = 5;
+pub const PAID_AI_CREDITS: i64 = 25;
+
+/// Storage in MB: Free 1 GB, Solo 10 GB, Teams 10 GB per editor (pooled).
+const FREE_STORAGE_MB: i64 = 1024;
+const PAID_STORAGE_MB: i64 = 10 * 1024;
 
 pub(crate) fn stripe(st: &AppState) -> ApiResult<&crate::config::Stripe> {
     st.config.stripe.as_ref().ok_or_else(|| ApiError::BadRequest("billing isn't configured".into()))
@@ -77,34 +100,52 @@ pub(crate) async fn plan_of(st: &AppState, w: Uuid) -> ApiResult<Plan> {
     Ok(Plan { plan, status, customer, comped })
 }
 
-/// Board objects a free workspace may create each month (the original's free
-/// plan: "up to 50 board objects per month").
-pub const FREE_OBJECT_LIMIT: i64 = 50;
-
 /// What a plan restricts, on top of everything the client allows locally
 /// (`plan-features` in the client's local library): with billing off nothing
-/// is restricted; Solo has no teams; the free plan also has smaller uploads.
+/// is restricted. Every plan has every feature; Free has smaller uploads and
+/// storage, Solo more storage (Teams' grows with its editors: `storage_limit`).
 pub fn plan_features(billing: bool, plan: &str) -> Value {
     if !billing {
         return json!({});
     }
     match plan {
         "teams" => json!({}),
-        "solo" => json!({ "team-limit": 0, "private-teams": false, "attachment-storage-limit": 10 * 1024 }),
-        _ => json!({
-            "team-limit": 0,
-            "private-teams": false,
-            "attachment-size-limit": 10,
-            "attachment-storage-limit": 1024,
-        }),
+        "solo" => json!({ "attachment-storage-limit": PAID_STORAGE_MB }),
+        _ => json!({ "attachment-size-limit": 10, "attachment-storage-limit": FREE_STORAGE_MB }),
     }
 }
 
-/// The largest upload (in bytes) and the storage a workspace may fill.
-fn upload_limits(billing: bool, plan: &str) -> (i64, i64) {
-    let f = plan_features(billing, plan);
-    let mib = |k: &str, default: i64| f[k].as_i64().unwrap_or(default) * 1024 * 1024;
-    (mib("attachment-size-limit", 64), mib("attachment-storage-limit", 1024 * 1024))
+/// Whether workspace `w`'s plan is paid and current (Solo or Teams, not
+/// lapsed), or comped by the operator.
+pub fn paid(p: &Plan) -> bool {
+    p.comped || (p.plan != "free" && p.status != "canceled")
+}
+
+/// The editors of `w`: members who can change things (owner, admins,
+/// members). Viewers and commenters are free.
+pub async fn editors(db: &sqlx::PgPool, w: Uuid) -> ApiResult<i64> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM members WHERE workspace_id = $1 AND role IN ('owner', 'admin', 'member')")
+        .bind(w)
+        .fetch_one(db)
+        .await?)
+}
+
+/// The largest upload and the storage `w` may fill, in bytes.
+async fn upload_limits(st: &AppState, w: Uuid) -> ApiResult<(i64, i64)> {
+    if !st.config.billing {
+        return Ok((64 * 1024 * 1024, i64::MAX));
+    }
+    let p = plan_of(st, w).await?;
+    let mb = 1024 * 1024;
+    // Extra storage bought in blocks (billing_plans.rs), on a paid plan.
+    let blocks: i32 = sqlx::query_scalar("SELECT storage_blocks FROM workspaces WHERE workspace_id = $1").bind(w).fetch_one(&st.db).await?;
+    let extra = if paid(&p) { blocks as i64 * crate::billing_plans::STORAGE_BLOCK_GB * 1024 * mb } else { 0 };
+    Ok(match p.plan.as_str() {
+        "teams" if paid(&p) => (64 * mb, PAID_STORAGE_MB * mb * editors(&st.db, w).await?.max(1) + extra),
+        "solo" if paid(&p) => (64 * mb, PAID_STORAGE_MB * mb + extra),
+        _ if p.comped => (64 * mb, PAID_STORAGE_MB * mb * editors(&st.db, w).await?.max(1) + extra),
+        _ => (10 * mb, FREE_STORAGE_MB * mb),
+    })
 }
 
 /// Workspace `w`'s storage limit in bytes (none while billing is off).
@@ -112,16 +153,14 @@ pub async fn storage_limit(st: &AppState, w: Uuid) -> ApiResult<Option<i64>> {
     if !st.config.billing {
         return Ok(None);
     }
-    let p = plan_of(st, w).await?;
-    Ok(Some(upload_limits(true, &p.plan).1))
+    Ok(Some(upload_limits(st, w).await?.1))
 }
 
 /// Whether an upload of `size` bytes fits workspace `w`'s plan: 413
 /// `attachment-size-limit` for a file that is too large, 402
 /// `attachment-storage-limit` when the workspace's storage is full.
 pub async fn check_upload(st: &AppState, w: Uuid, size: i64) -> ApiResult<()> {
-    let p = plan_of(st, w).await?;
-    let (max_file, max_storage) = upload_limits(st.config.billing, &p.plan);
+    let (max_file, max_storage) = upload_limits(st, w).await?;
     if size > max_file {
         return Err(ApiError::Coded(
             axum::http::StatusCode::PAYLOAD_TOO_LARGE,
@@ -133,7 +172,7 @@ pub async fn check_upload(st: &AppState, w: Uuid, size: i64) -> ApiResult<()> {
         .bind(w)
         .fetch_one(&st.db)
         .await?;
-    if used + size > max_storage {
+    if used.saturating_add(size) > max_storage {
         return Err(ApiError::Coded(
             axum::http::StatusCode::PAYMENT_REQUIRED,
             "attachment-storage-limit",
@@ -144,49 +183,30 @@ pub async fn check_upload(st: &AppState, w: Uuid, size: i64) -> ApiResult<()> {
 }
 
 /// The limits that apply to workspace `w` now, as the client keeps them
-/// under the workspace's `limits`: `{object: {used, limit}}` for a workspace
-/// without a paid plan when billing is on, else `{}`.
-pub async fn limits(st: &AppState, w: Uuid, plan: &str) -> ApiResult<Value> {
-    if !st.config.billing || plan != "free" {
-        return Ok(json!({}));
-    }
-    let used: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM items WHERE workspace_id = $1 AND item_type = 'object' AND created >= date_trunc('month', now())",
-    )
-    .bind(w)
-    .fetch_one(&st.db)
-    .await?;
-    Ok(json!({ "object": { "used": used, "limit": FREE_OBJECT_LIMIT } }))
+/// under the workspace's `limits`. Boards and their objects are unlimited on
+/// every plan, so there are none to count.
+pub async fn limits(_st: &AppState, _w: Uuid, _plan: &str) -> ApiResult<Value> {
+    Ok(json!({}))
 }
 
-/// Refuses writes that would create more objects than the plan allows
-/// (402 `object-limit-reached`).
-pub async fn check_object_limit(st: &AppState, w: Uuid, writes: &[crate::items::ItemWrite]) -> ApiResult<()> {
-    let ids: Vec<Uuid> = writes.iter().filter(|i| i.item_type == "object" && !i.deleted).map(|i| i.item_id).collect();
-    check_objects(st, w, &ids).await
+/// Writes may create any number of objects on every plan.
+pub async fn check_object_limit(_st: &AppState, _w: Uuid, _writes: &[crate::items::ItemWrite]) -> ApiResult<()> {
+    Ok(())
 }
 
 /// `check_object_limit` for the ids of the objects about to be written.
-pub async fn check_objects(st: &AppState, w: Uuid, ids: &[Uuid]) -> ApiResult<()> {
+pub async fn check_objects(_st: &AppState, _w: Uuid, _ids: &[Uuid]) -> ApiResult<()> {
+    Ok(())
+}
+
+/// Whether `w` may use single sign-on (OIDC, SAML): Teams on the hosted
+/// service; everyone with billing off.
+pub async fn sso_allowed(st: &AppState, w: Uuid) -> ApiResult<bool> {
     if !st.config.billing {
-        return Ok(());
-    }
-    if ids.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
     let p = plan_of(st, w).await?;
-    let current = limits(st, w, &p.plan).await?;
-    let Some(limit) = current["object"]["limit"].as_i64() else { return Ok(()) };
-    let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM items WHERE item_id = ANY($1)").bind(ids).fetch_one(&st.db).await?;
-    let new = ids.len() as i64 - existing;
-    if new > 0 && current["object"]["used"].as_i64().unwrap_or(0) + new > limit {
-        return Err(ApiError::Coded(
-            axum::http::StatusCode::PAYMENT_REQUIRED,
-            "object-limit-reached",
-            "Free object limit reached. Upgrade to create unlimited board objects.".into(),
-        ));
-    }
-    Ok(())
+    Ok(p.comped || (p.plan == "teams" && p.status != "canceled"))
 }
 
 /// A workspace as `account.get-user` lists it: its row, with the plan's
@@ -205,6 +225,7 @@ pub async fn describe(st: &AppState, info: workspaces::WorkspaceInfo) -> ApiResu
 pub async fn plan_info(st: &AppState, w: Uuid) -> ApiResult<Value> {
     let p = plan_of(st, w).await?;
     let members = workspaces::member_count(&st.db, w).await?;
+    let editors = editors(&st.db, w).await?;
     Ok(json!({
         "limits": limits(st, w, &p.plan).await?,
         "plan-features": plan_features(st.config.billing, &p.plan),
@@ -213,30 +234,52 @@ pub async fn plan_info(st: &AppState, w: Uuid) -> ApiResult<Value> {
         "status": p.status,
         "comped": p.comped,
         "members": members,
-        "max-members": max_members(st, &p),
-        "plans": PLANS.iter().map(|(plan, name, cents)| json!({"plan": plan, "name": name, "price-cents": cents, "interval": "month"})).collect::<Vec<_>>(),
+        "editors": editors,
+        "max-editors": max_editors(st, &p),
+        "storage-limit": storage_limit(st, w).await?,
+        "plans": [
+            {"plan": "free", "name": "Free", "price-cents": 0, "interval": "month", "editors": 1},
+            {"plan": "solo", "name": "Boards Solo", "price-cents": SOLO_YEAR_CENTS, "interval": "year", "editors": 1},
+            {"plan": "teams", "name": "Boards Teams", "price-cents": TEAMS_MONTH_CENTS, "interval": "month", "per-editor": true},
+            {"plan": "teams", "name": "Boards Teams", "price-cents": TEAMS_YEAR_CENTS, "interval": "year", "per-editor": true},
+        ],
     }))
 }
 
-fn max_members(st: &AppState, p: &Plan) -> Option<i64> {
-    if !st.config.billing {
+/// How many editors `p` allows: one on Free and Solo; any number on Teams.
+/// Viewers and commenters never count.
+fn max_editors(st: &AppState, p: &Plan) -> Option<i64> {
+    if !st.config.billing || p.comped {
         return None;
     }
     match p.plan.as_str() {
-        "teams" => None,
+        "teams" if p.status != "canceled" => None,
         _ => Some(1),
     }
 }
 
-/// Adding a member needs the Teams plan (unless billing is off).
-pub async fn check_can_add_member(st: &AppState, w: Uuid) -> ApiResult<()> {
+/// Whether someone may join `w` (or be made) with `role`: viewers and
+/// commenters always; a second editor needs Teams (402, "Teams plan").
+pub async fn check_can_add(st: &AppState, w: Uuid, role: workspaces::Role) -> ApiResult<()> {
+    if role < workspaces::Role::Member {
+        return Ok(());
+    }
     let p = plan_of(st, w).await?;
-    if let Some(max) = max_members(st, &p) {
-        if workspaces::member_count(&st.db, w).await? >= max {
-            return Err(ApiError::PaymentRequired("inviting people needs the Teams plan".into()));
+    if let Some(max) = max_editors(st, &p) {
+        if editors(&st.db, w).await? >= max {
+            return Err(ApiError::Coded(
+                StatusCode::PAYMENT_REQUIRED,
+                "editor-limit",
+                "A second editor needs the Teams plan. Viewers and commenters are free.".into(),
+            ));
         }
     }
     Ok(())
+}
+
+/// `check_can_add` for an editor (a member joining by email domain or single sign-on).
+pub async fn check_can_add_member(st: &AppState, w: Uuid) -> ApiResult<()> {
+    check_can_add(st, w, workspaces::Role::Member).await
 }
 
 /// A workspace whose paid plan lapsed is read-only.
@@ -254,17 +297,7 @@ pub async fn check_writable(st: &AppState, w: Uuid) -> ApiResult<()> {
 /// A Stripe Checkout URL for moving workspace `w` to `plan`.
 pub async fn checkout(st: &AppState, w: Uuid, user: Uuid, plan: &str, interval: &str) -> ApiResult<String> {
     let price = crate::billing_plans::price_id(st, plan, interval)?;
-    let p = plan_of(st, w).await?;
-    let customer = match p.customer {
-        Some(c) => c,
-        None => {
-            let email: String = sqlx::query_scalar("SELECT email FROM users WHERE user_id = $1").bind(user).fetch_one(&st.db).await?;
-            let c = stripe_post(st, "customers", &[f("email", email), f("metadata[workspace_id]", w)]).await?;
-            let id = c["id"].as_str().unwrap_or_default().to_string();
-            sqlx::query("UPDATE workspaces SET stripe_customer = $2 WHERE workspace_id = $1").bind(w).bind(&id).execute(&st.db).await?;
-            id
-        }
-    };
+    let customer = ensure_customer(st, w, user).await?;
     let base = &st.config.public_url;
     let session = stripe_post(
         st,
@@ -274,7 +307,8 @@ pub async fn checkout(st: &AppState, w: Uuid, user: Uuid, plan: &str, interval: 
             f("customer", &customer),
             f("client_reference_id", w),
             f("line_items[0][price]", price),
-            f("line_items[0][quantity]", 1),
+            // Teams is per editor; Solo is one.
+            f("line_items[0][quantity]", crate::billing_plans::seats(st, w, plan).await?),
             f("subscription_data[metadata][workspace_id]", w),
             f("subscription_data[metadata][plan]", plan),
             f("success_url", format!("{base}/?checkout=success")),
@@ -283,6 +317,26 @@ pub async fn checkout(st: &AppState, w: Uuid, user: Uuid, plan: &str, interval: 
     )
     .await?;
     Ok(session["url"].as_str().unwrap_or_default().to_string())
+}
+
+/// Workspace `w`'s Stripe customer, made (with `user`'s email) the first time.
+pub async fn ensure_customer(st: &AppState, w: Uuid, user: Uuid) -> ApiResult<String> {
+    if let Some(c) = plan_of(st, w).await?.customer {
+        return Ok(c);
+    }
+    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE user_id = $1").bind(user).fetch_one(&st.db).await?;
+    let c = stripe_post(st, "customers", &[f("email", email), f("metadata[workspace_id]", w)]).await?;
+    let id = c["id"].as_str().unwrap_or_default().to_string();
+    sqlx::query("UPDATE workspaces SET stripe_customer = $2 WHERE workspace_id = $1").bind(w).bind(&id).execute(&st.db).await?;
+    Ok(id)
+}
+
+/// The AI credits `w` has left (this month's allowance not used plus bought
+/// credits); None: no limit (billing off). The AI meter (lane S) asks
+/// before each turn and answers 402 `ai-credits-exhausted` at zero.
+#[allow(dead_code)]
+pub async fn ai_credits_left(st: &AppState, w: Uuid) -> ApiResult<Option<f64>> {
+    crate::ai_credits::left(st, w).await
 }
 
 pub async fn portal(st: &AppState, w: Uuid) -> ApiResult<String> {
@@ -352,6 +406,10 @@ async fn handle_event(st: &AppState, event: &Value) -> ApiResult<()> {
     }
     let obj = &event["data"]["object"];
     match event["type"].as_str().unwrap_or_default() {
+        // A one-time purchase of AI credits (ai_credits.rs).
+        "checkout.session.completed" if obj["metadata"]["kind"] == "ai-credits" => {
+            crate::ai_credits::grant_from_checkout(st, obj).await?;
+        }
         "customer.subscription.created" | "customer.subscription.updated" | "customer.subscription.deleted" => {
             let Some(w) = obj["metadata"]["workspace_id"].as_str().and_then(|s| s.parse::<Uuid>().ok()) else {
                 return Ok(());
@@ -382,30 +440,36 @@ async fn handle_event(st: &AppState, event: &Value) -> ApiResult<()> {
     Ok(())
 }
 
-/// `boards-server stripe-setup`: creates the two products with their monthly
-/// prices and yearly ones (ten months' price) in the configured Stripe
-/// account and prints the price ids.
+/// `boards-server stripe-setup`: creates the products and prices in the
+/// configured Stripe account and prints the price ids: Solo $48 a year,
+/// Teams $8 per editor a month and $72 per editor a year, 100 AI credits
+/// for $8 (one-time), and 100 GB of extra storage ($1.30 a month, $15.60 a
+/// year).
 pub async fn setup(st: &AppState) -> anyhow::Result<()> {
-    for (plan, name, cents) in PLANS {
-        let product = stripe_post(st, "products", &[f("name", name), f("metadata[plan]", plan)])
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        for (interval, amount, suffix) in [("month", *cents, ""), ("year", cents * 10, "_ANNUAL")] {
-            let price = stripe_post(
-                st,
-                "prices",
-                &[
-                    f("product", product["id"].as_str().unwrap_or_default()),
-                    f("currency", "usd"),
-                    f("unit_amount", amount),
-                    f("recurring[interval]", interval),
-                    f("metadata[plan]", plan),
-                ],
-            )
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-            println!("STRIPE_PRICE_{}{suffix}={}", plan.to_uppercase(), price["id"].as_str().unwrap_or_default());
+    let e = |e: ApiError| anyhow::anyhow!("{e}");
+    let product = |name: &'static str, plan: &'static str| async move {
+        stripe_post(st, "products", &[f("name", name), f("metadata[plan]", plan)]).await
+    };
+    let solo = product("Boards Solo", "solo").await.map_err(e)?;
+    let teams = product("Boards Teams", "teams").await.map_err(e)?;
+    let credits = product("Boards AI credits (100)", "ai-credits").await.map_err(e)?;
+    let storage = product("Boards extra storage (100 GB)", "storage").await.map_err(e)?;
+    let id = |v: &Value| v["id"].as_str().unwrap_or_default().to_string();
+    for (env, prod, plan, cents, interval) in [
+        ("STRIPE_PRICE_SOLO_ANNUAL", &solo, "solo", SOLO_YEAR_CENTS, Some("year")),
+        ("STRIPE_PRICE_TEAMS", &teams, "teams", TEAMS_MONTH_CENTS, Some("month")),
+        ("STRIPE_PRICE_TEAMS_ANNUAL", &teams, "teams", TEAMS_YEAR_CENTS, Some("year")),
+        ("STRIPE_PRICE_AI_CREDITS", &credits, "ai-credits", AI_CREDITS_CENTS, None),
+        ("STRIPE_PRICE_STORAGE", &storage, "storage", crate::billing_plans::STORAGE_BLOCK_MONTH_CENTS, Some("month")),
+        ("STRIPE_PRICE_STORAGE_ANNUAL", &storage, "storage", crate::billing_plans::STORAGE_BLOCK_MONTH_CENTS * 12, Some("year")),
+    ] {
+        let mut form = vec![f("product", id(prod)), f("currency", "usd"), f("unit_amount", cents), f("metadata[plan]", plan)];
+        if let Some(i) = interval {
+            form.push(f("recurring[interval]", i));
+            form.push(f("recurring[usage_type]", "licensed"));
         }
+        let price = stripe_post(st, "prices", &form).await.map_err(e)?;
+        println!("{env}={}", id(&price));
     }
     Ok(())
 }

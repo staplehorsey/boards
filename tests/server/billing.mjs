@@ -1,6 +1,7 @@
 // Billing from the app (needs a server with billing on: Stripe keys and the
-// STRIPE_PRICE_SOLO/STRIPE_PRICE_TEAMS prices of a Stripe sandbox). A free
-// workspace can't invite; Upgrade goes to Stripe Checkout; Manage billing
+// STRIPE_PRICE_SOLO_ANNUAL/STRIPE_PRICE_TEAMS(_ANNUAL) prices of a Stripe
+// sandbox, from `boards-server stripe-setup`). A free workspace can't invite a
+// second editor; Upgrade goes to Stripe Checkout; Manage billing
 // opens the Stripe billing portal.
 //
 //   BOARDS_URL=http://localhost:8099 node tests/server/billing.mjs
@@ -28,12 +29,12 @@ await run('billing', async browser => {
   await step('the plan and the upgrades show', async () => {
     await dialog(page).getByRole('tab', {name: 'Billing'}).click();
     await dialog(page).locator('[data-plan="free"]').waitFor();
-    await dialog(page).getByRole('button', {name: 'Upgrade to Boards Teams'}).waitFor();
-    await dialog(page).getByRole('button', {name: 'Upgrade to Boards Solo'}).waitFor();
+    await dialog(page).getByRole('button', {name: 'Upgrade to Teams'}).waitFor();
+    await dialog(page).getByRole('button', {name: 'Upgrade to Solo'}).waitFor();
   });
 
   await step('Upgrade goes to Stripe Checkout', async () => {
-    await dialog(page).getByRole('button', {name: 'Upgrade to Boards Teams'}).click();
+    await dialog(page).getByRole('button', {name: 'Upgrade to Teams'}).click();
     await page.waitForURL(/checkout\.stripe\.com/, {timeout: 20000, waitUntil: 'commit'});
     assert.match(stripe.at(-1), /^https:\/\/checkout\.stripe\.com\/c\/pay\//);
   });

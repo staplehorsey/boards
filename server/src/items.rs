@@ -218,19 +218,25 @@ pub async fn write_unchecked(
 /// Forgets the history older than `days`: every change superseded by a newer
 /// one of the same item, and the old tombstones of deleted items. The newest
 /// version of each live item is always kept, so a board's history still
-/// starts from a complete state. Returns the rows removed.
-pub async fn purge_log(db: &PgPool, days: u32) -> ApiResult<u64> {
+/// starts from a complete state. With `keep_paid` (billing on), workspaces
+/// on a paid plan keep their whole history (docs/PRICING.md). Returns the
+/// rows removed.
+pub async fn purge_log(db: &PgPool, days: u32, keep_paid: bool) -> ApiResult<u64> {
     let cutoff = Utc::now() - chrono::Duration::days(days as i64);
     let mut removed = 0;
+    let paid = "AND NOT (l.workspace_id = ANY(SELECT workspace_id FROM workspaces WHERE comped OR (plan <> 'free' AND plan_status <> 'canceled')))";
+    let keep = if keep_paid { paid } else { "" };
     for sql in [
-        "DELETE FROM item_log WHERE ctid IN (
-             SELECT l.ctid FROM item_log l WHERE l.updated < $1 AND EXISTS (
+        format!(
+            "DELETE FROM item_log WHERE ctid IN (
+             SELECT l.ctid FROM item_log l WHERE l.updated < $1 {keep} AND EXISTS (
                  SELECT 1 FROM item_log n WHERE n.workspace_id = l.workspace_id AND n.item_id = l.item_id AND n.ktag > l.ktag)
-             LIMIT 5000)",
-        "DELETE FROM item_log WHERE ctid IN (SELECT ctid FROM item_log WHERE updated < $1 AND deleted IS NOT NULL LIMIT 5000)",
+             LIMIT 5000)"
+        ),
+        format!("DELETE FROM item_log WHERE ctid IN (SELECT l.ctid FROM item_log l WHERE l.updated < $1 AND l.deleted IS NOT NULL {keep} LIMIT 5000)"),
     ] {
         loop {
-            let n = sqlx::query(sql).bind(cutoff).execute(db).await?.rows_affected();
+            let n = sqlx::query(&sql).bind(cutoff).execute(db).await?.rows_affected();
             removed += n;
             if n < 5000 {
                 break;
@@ -415,7 +421,7 @@ mod tests {
                 .bind(w).bind(ktag as i64).bind(board).bind(item).bind(at).bind(deleted)
                 .execute(&db).await.unwrap();
         }
-        let removed = purge_log(&db, 30).await.unwrap();
+        let removed = purge_log(&db, 30, false).await.unwrap();
         assert!(removed >= 3);
         let left: Vec<i64> = sqlx::query_scalar("SELECT ktag FROM item_log WHERE workspace_id = $1 ORDER BY ktag").bind(w).fetch_all(&db).await.unwrap();
         assert_eq!(left, vec![3], "the newest version of the live item stays");

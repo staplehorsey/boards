@@ -15,7 +15,124 @@ This document keeps two kinds of statements apart:
 
 ---
 
-## 0. Summary
+## Chosen pricing (approved 2026-10-07)
+
+The aim is to be the "Kirkland" of shared diagramming: a few plans with
+everything included, low prices, and no feature gates to upsell. These
+replace the old plans outright. There are no users yet, so nothing is
+grandfathered or migrated. The research behind the numbers follows this
+section, from section 0 on.
+
+| Plan | Price | Includes |
+|---|---|---|
+| **Free** | $0 | unlimited boards and docs; **one editor** (viewers and commenters free; inviting a second editor offers Teams); 10 MB files; 1 GB storage; 5 AI credits a month; history kept for the server's `ITEM_LOG_RETENTION_DAYS` |
+| **Solo** | **$48 a year**, annual only | one editor (viewers and commenters free); 10 GB storage; 25 AI credits a month; full history |
+| **Teams** | **$6 per editor a month billed yearly ($72)**, or **$8 billed monthly**; no seat minimum | only editors count (owner, admins, members); viewers, commenters and guests are free; SSO (OIDC and SAML, no extra tier); full history; **10 GB per editor**, pooled; **25 AI credits per editor a month**, pooled |
+| **Extra AI credits** | **$8 per 100**, one-time | kept until used; spent after the month's allowance |
+| **Extra storage** | **$1.30 per 100 GB a month**, billed with the plan (yearly plans: $15.60 a year) | priced at cost plus a thin margin (below) |
+| Enterprise | none | a "Contact us for invoicing or an SLA" link (`BILLING_CONTACT_URL`, default the first platform admin's email) |
+
+AI credits: a Sonnet turn is 1 credit, Opus 2, Haiku 0.5. A turn on the
+workspace's own key (BYO) costs nothing.
+
+**Why these numbers (the value-provider reasoning).** Boards is open source.
+Its hosted service competes on being the low-cost, honest default, not on
+lock-in:
+
+- **Pay only for editors.** People who only look or comment cost little to
+  serve (section 1.1: a viewer is a socket and a gzipped first load), so
+  charging for them would be rent, not cost. Free viewers also make the
+  product spread inside a company.
+- **No seat minimum, no Enterprise tier.** SSO is the classic upsell
+  ("the SSO tax"). It costs nothing extra to serve, so it comes with Teams.
+- **Prices under the field** (section 3):
+  - Teams at $6 a month billed yearly is below Miro Starter ($8), Mural, Lucid and FigJam.
+  - Solo at $48 a year is below Excalidraw+ ($72) and AFFiNE Pro.
+- **Margin from scale, not squeeze.** The model below gives Teams ~65%
+  gross margin at 100 seats and ~80% or more from 1,000. That is enough to
+  run the service and fund the work. AI and storage are where heavy use
+  costs real money, so they have allowances and at-cost top-ups instead of
+  higher plan prices.
+
+### Hosting basis: Hetzner (cheapest cloud) **[F]/[A]**
+
+The service runs on Hetzner Cloud servers, a self-managed Postgres on a
+Hetzner server (Hetzner has no managed Postgres), and Hetzner Object Storage
+(S3-compatible) for uploads and backups.
+
+**Prices, 2026-10-07** (EUR excluding VAT, DE/FI; USD at 1.17). Where only
+third-party pages had the numbers, the row says so:
+
+| Item | Price | Source |
+|---|---|---|
+| Cloud servers (after the 15 June 2026 repricing) | CX23 €5.49 (2 vCPU, 4 GB) and CAX11 €5.99 are listed "currently not available" since August 2026; CPX22 €19.49; CPX32 €35.99; CCX13 €42.99; CCX23 €85.99; CCX33 €138.49 | [wz-it, updated 2026-10-01](https://wz-it.com/en/blog/hetzner-price-increase-june-2026-cpx-ccx-alternatives/), [findstack](https://findstack.com/resources/hetzner-price-increase-2026), [privatedevops](https://privatedevops.com/news/hetzner-june-2026-cloud-price-increase-what-to-do) *(third-party)* |
+| Traffic | 20 TB a month included per server in the EU; then €1 per TB | [kuberns, 2026-06-16](https://kuberns.com/blogs/hetzner-cloud-pricing/) *(third-party)*, [northflank](https://northflank.com/blog/hetzner-cloud-server-price-increases) |
+| Backups | 20% of the server's price for 7 backup slots | [Hetzner billing FAQ](https://docs.hetzner.com/cloud/billing/faq/) |
+| Snapshots, volumes, IPv4, load balancer | snapshots ~€0.012/GB-mo; volumes ~€0.052/GB-mo; primary IPv4 ~€2/mo; LB11 ~€5.39/mo | [kuberns](https://kuberns.com/blogs/hetzner-cloud-pricing/) *(third-party)* |
+| Object Storage | €6.49/mo base, with 1 TB stored and 1 TB egress included; then €8.70 per TB-month stored and €1 per TB egress. Ingress, eu-central traffic and API calls free; billed per TB-hour. (One aggregator gives ~€0.023/GB, which we believe is wrong; the base and included quota are confirmed by Hetzner's docs.) | [sliplane, July 2026](https://sliplane.io/blog/cheap-object-storage-providers-europe) *(third-party)*; quotas: [Hetzner docs](https://docs.hetzner.com/storage/object-storage/overview/) |
+
+**Stack and fixed monthly cost [A]:**
+
+| Line | 100 seats | 1,000 seats | 10,000 seats |
+|---|---|---|---|
+| App servers (2+ for HA) | 2× CPX22: €39 | 2× CPX32: €72 | 4× CPX42 (assumed ~€70 each): €280 |
+| Postgres (self-managed, with 20% backups; replica from 1k) | CPX22 + backups: €23 | 2× CCX23 + backups: €189 | 2× CCX33 + backups: €332 |
+| Object storage (1 GB/seat) | €6.49 | €6.49 (1 TB included) | €85 (10 TB) |
+| Load balancer, IPv4 | €11 | €15 | €31 |
+| Egress (3 GB/seat) | inside the 20 TB/server | inside | inside (30 TB of 80 TB) |
+| Email (Postmark), monitoring | $25 | $87 | $580 |
+| **Fixed total** | **~$118** | **~$415** | **~$1,440** |
+
+**Cost and margin per paying seat a month [A]**, with typical AI use from
+section 1.4 ($0.66) and Stripe at ~3.6% for yearly invoices:
+
+| | 100 seats | 1,000 seats | 10,000 seats |
+|---|---|---|---|
+| Infrastructure / seat | $1.18 | $0.42 | $0.14 |
+| AI (typical) + Stripe | $0.88 | $0.88 | $0.88 |
+| **Cost per seat** | **~$2.06** | **~$1.30** | **~$1.02** |
+| **Teams yearly ($6)** gross margin | **66%** | **78%** | **83%** |
+| Teams monthly ($8) | 74% | 84% | 87% |
+| Solo ($4 a month equivalent) | 50% | 69% | 76% |
+| Teams yearly, every editor using their full 25 credits (~$1.75) | 48% | 60% | 64% |
+
+The margins stay healthy on Hetzner, so the approved prices are kept. Two
+things would move them: AI use above the modelled turn cost (section 7), and
+Hetzner's next repricing.
+
+**Extra storage at cost.** For a 100 GB block a month:
+
+| Part | Cost |
+|---|---|
+| Storage: €8.70/TB × 0.1 TB | $1.02 |
+| Egress (30% of the stored data read back): 30 GB × €1/TB | $0.04 |
+| Stripe: ~3.6%, no fixed fee because it rides on the plan's invoice | $0.05 |
+| **Cost** | **~$1.10** |
+
+At **$1.30** the margin is ~15%. Yearly plans add the block at 12× the
+monthly price ($15.60), because a Stripe subscription has one interval.
+
+**Per-payer cost accounting.** Each workspace's storage, egress, AI,
+realtime and email use is metered in daily rollups. A unit-cost table turns
+the meters into an estimated monthly cost, which the platform admin sets
+against the workspace's revenue (docs/SERVER.md, "Usage and cost").
+
+### Code
+
+- `server/src/billing.rs`: the plans, limits, Checkout, the webhook and
+  `stripe-setup`.
+- `server/src/billing_plans.rs`: plan changes, editors billed and extra
+  storage.
+- `server/src/ai_credits.rs`: the AI allowance, bought credits and the
+  balance.
+- `stripe-setup` prints `STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAMS`,
+  `STRIPE_PRICE_TEAMS_ANNUAL`, `STRIPE_PRICE_AI_CREDITS`,
+  `STRIPE_PRICE_STORAGE` ($1.30 a month) and `STRIPE_PRICE_STORAGE_ANNUAL`
+  ($15.60 a year).
+
+---
+
+## 0. Summary (the research's recommendation, before the chosen pricing above)
 
 | Plan | Price | Who it's for |
 |---|---|---|

@@ -285,6 +285,14 @@ async fn call_settings(st: &AppState, user: &CurrentUser, action: &str, p: &Valu
         sqlx::query("DELETE FROM sso_providers WHERE provider_id = $1").bind(id).execute(&st.db).await?;
     }
     if let Some(a) = p.get("add-provider").filter(|v| v.is_object()) {
+        // Single sign-on comes with Teams on the hosted service (every plan has it with billing off).
+        if !crate::billing::sso_allowed(st, w).await? {
+            return Err(ApiError::Coded(
+                axum::http::StatusCode::PAYMENT_REQUIRED,
+                "sso-needs-teams",
+                "Single sign-on (OIDC and SAML) comes with the Teams plan.".into(),
+            ));
+        }
         let kind = text(a, "kind").unwrap_or_default();
         if !KINDS.contains(&kind.as_str()) {
             return Err(ApiError::BadRequest(format!("kind is one of {}", KINDS.join(", "))));
