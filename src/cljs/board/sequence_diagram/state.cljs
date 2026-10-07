@@ -4,10 +4,11 @@
   the pointer, resize and editor machinery. Original:
   board.sequence-diagram.state (K7e, P7e, Z7e; main.js:285877-286023,
   479359-479452) and the :sd-actor methods of the type namespaces.
-  The lifeline is not drawn with the quick-add buttons the original shows
-  beside it while the pointer is near (T7e, U7e: a connector to the nearest
-  actor in a click); connectors are drawn from an actor with the connector
-  tool and lock to its lifeline where they meet it (cEd)."
+  A selected actor shows the quick-add pill at its lifeline while the pointer
+  is on it (board.sequence-diagram.quickadd: T7e, U7e, V7e, X7e: a click
+  adds a connector to the nearest actor at that height, a drag draws one);
+  connectors are drawn from an actor with the connector tool and lock to its
+  lifeline where they meet it (cEd)."
   (:require [board.canvas.pointer.handle :as handle]
             [board.connector.state.add :as connector-add]
             [board.editor.views :as editor-views]
@@ -27,6 +28,7 @@
             [board.sequence-diagram.compound.state]
             [board.sequence-diagram.compound.tool]
             [board.sequence-diagram.model :as model]
+            [board.sequence-diagram.quickadd :as quickadd]
             [board.tool.state :as tool]
             [board.tool.views :as tool-views]
             [board.undo.state :as undo]
@@ -130,14 +132,17 @@
   (let [zoom (<sub :board.viewport.state/zoom vk)
         {:keys [x y]} (model/stem-end object)
         id (:item-id object)]
-    [sel/round-handle {:x x :y y :zoom zoom :data-wc "lifeline-length-handle" :cursor "ns-resize"
-                       :on-mouse-down (fn [^js e]
-                                        (when (zero? (.-button e))
-                                          (.stopPropagation e)
-                                          (handle/start! vk e {:start [(fn [db] db)]
-                                                               :move (fn [^js ev]
-                                                                       [lifeline-to vk id
-                                                                        (flow/sub @flow/app-db :board.viewport.state/window->board-pos vk
-                                                                                  {:x (.-pageX ev) :y (.-pageY ev)})])
-                                                               :finish [(fn [db] (undo/reg-checkpoint db :operation :undo/move-anchor))]
-                                                               :cancel [(fn [db] db)]})))}]))
+    ;; (The pill that adds a connector to the nearest actor is at the lifeline.)
+    [:g
+     [quickadd/pill vk object]
+     [sel/round-handle {:x x :y y :zoom zoom :data-wc "lifeline-length-handle" :cursor "ns-resize"
+                        :on-mouse-down (fn [^js e]
+                                         (when (zero? (.-button e))
+                                           (.stopPropagation e)
+                                           (handle/start! vk e {:start [(fn [db] db)]
+                                                                :move (fn [^js ev]
+                                                                        [lifeline-to vk id
+                                                                         (flow/sub @flow/app-db :board.viewport.state/window->board-pos vk
+                                                                                   {:x (.-pageX ev) :y (.-pageY ev)})])
+                                                                :finish [(fn [db] (undo/reg-checkpoint db :operation :undo/move-anchor))]
+                                                                :cancel [(fn [db] db)]})))}]]))

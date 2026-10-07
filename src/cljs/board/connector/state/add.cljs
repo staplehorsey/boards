@@ -180,10 +180,10 @@
   "A press with the connector tool: the connector starts there, attached to
   the object pressed on (or near), both ends inside it for now. Original:
   BEd."
-  [db vk {:keys [start-pos from-object]}]
+  [db vk {:keys [start-pos from-object connector-type]}]
   (let [from (end (snap-start db vk start-pos from-object) from-object)
         nc {:id (random-uuid) :from from :to {:pos start-pos} :last-pos start-pos
-            :viewport-key vk :connector-type (flow/sub db ::user-connector-mode)
+            :viewport-key vk :connector-type (or connector-type (flow/sub db ::user-connector-mode))
             :from-internal? (boolean from-object) :to-internal? (boolean from-object)}]
     (-> (assoc db ::new-connector nc)
         (show vk nc))))
