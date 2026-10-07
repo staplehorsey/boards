@@ -62,7 +62,7 @@
   (r/with-let [theme (r/atom "system") crop? (r/atom false) presentation? (r/atom false) copied? (r/atom false)]
     (let [shares (<sub ::share/shares item-id)
           links (filter #(= "link" (:kind %)) shares)
-          link (public-link shares)
+          link (when (<sub ::share/links-allowed?) (public-link shares))
           vk (<sub :board.viewport.main.state/selected-file-viewport-key)
           can-present? (and vk (<sub :board.present.state/can-present? vk))
           view (when (and @crop? vk) (<sub :board.viewport.state/visible-canvas-rect vk))
@@ -81,16 +81,18 @@
        (when can-present?
          [option-row {:label "Embed as presentation" :on? @presentation?
                       :on-change #(do (reset! presentation? %) (when % (reset! crop? false)))}])
+       (when (<sub ::share/links-allowed?)
        [option-row {:label "Enable public access" :on? (boolean (seq links))
                     :on-change (fn [on?]
                                  (if on?
                                    (flow/dispatch ::share/create-link item-id "viewer")
                                    (when (js/confirm "Remove the board's links? People who use them won't be able to open it any more.")
                                      (doseq [{:keys [share-id]} links]
-                                       (flow/dispatch ::share/unshare item-id share-id)))))}]
+                                       (flow/dispatch ::share/unshare item-id share-id)))))}])
        ;; Original: pfi.
        [:div {:style {:font-size "13px" :opacity 0.8} :data-wc :embed-audience}
         (cond
+          (not (<sub ::share/links-allowed?)) "⚠️ Public link access is turned off for this workspace: only its members will be able to see the content."
           link "Anyone will be able to see the content."
           (seq links) "⚠️ The board's links have a password (or were made before they could be shown again): make one without a password to embed it."
           :else "⚠️ Only workspace members will be able to see the content.")]

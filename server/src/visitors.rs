@@ -44,6 +44,7 @@ pub const ACTIONS: &[&str] = &[
     "items.open-share-link",
     "items.sync-shared",
     "items.list-shared-with-me",
+    "guests.leave-item",
     "attachment.download",
     "items.comments.recipients",
     "items.list-mention-suggestions",

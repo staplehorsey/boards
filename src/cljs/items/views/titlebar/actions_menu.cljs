@@ -4,6 +4,7 @@
   H3h, L3h, F3h, A3h, s3h, z3h, o3h; main.js:343770-344010, 503440-503600)
   and the file menu content (main.js:505589-505680)."
   (:require [account.avatar.state]
+            [items.state.pinlist.leave :as leave]
             [app.api :as api]
             [app.snackbar.state]
             [app.views.snacks :as snacks]
@@ -93,6 +94,16 @@
                 :on-click (fn []
                             (flow/dispatch-sync :items.state.ops/remove-item
                                                 @(flow/subscribe :items.state/item (:item-id item))))}]))
+
+(defn leave-item
+  "A guest gives back a board or folder shared with them. Original: dhi (and qSe
+  in the navbar's menu)."
+  [item]
+  (when (<sub ::leave/can-leave-item? (:item-id item))
+    [menu-item {:title (str "Leave " (model/item-type-name item))
+                :icon :exit-right-20
+                :container-props {:data-wc :leave-item-menu-item}
+                :on-click #(leave/confirm-leave! item)}]))
 
 (defn- move-to
   "Opens the destination picker (items.views.copy-move). Original: q5h."
@@ -235,7 +246,7 @@
 ;; Original: H3h :file. Items for features the local library doesn't have
 ;; render nothing there and are left out: template defaults (Y5h, Iue),
 ;; publishing (ghi, fhi), locking (hhi), team homes (Rai),
-;; trashed-files (ahi) and leaving shared items (dhi).
+;; and trashed-files (ahi).
 (defmethod item-type-menu-content* :file [{:keys [item] :as props}]
   (let [doc-or-board? (#{:page :board} (file/file-type item))]
     [:<>
@@ -256,7 +267,8 @@
         [favorite-item item]
         (when-not doc-or-board? [copy-link item])
         [menu-separator]
-        [delete-item item]])]))
+        [delete-item item]
+        [leave-item item]])]))
 
 ;; Original: H3h :folder.
 (defmethod item-type-menu-content* :folder [{:keys [item] :as props}]
@@ -270,7 +282,8 @@
    [export-item item]
    [import-item item]
    [menu-separator]
-   [delete-item item]])
+   [delete-item item]
+   [leave-item item]])
 
 ;; Original: H3h :multipage. Its template-defaults (Y5h), trashed
 ;; pages (ahi) and leaving shared items (dhi) don't apply locally.

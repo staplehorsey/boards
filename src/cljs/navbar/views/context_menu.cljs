@@ -63,8 +63,8 @@
                 :danger? true
                 :on-click #(flow/dispatch :items.state.ops/remove-item item)}]))
 
-;; Original: yyi. Team homes and their actions (Rai), leaving shared items
-;; (qSe) and favorites (aVe) don't exist locally.
+;; Original: yyi. Team homes and their actions (Rai) and favorites (aVe)
+;; don't exist locally; leaving a shared item (qSe) is a guest's.
 (defmethod context-menu/context-menu* [:navbar :file] [{:keys [props]}]
   (let [{:keys [item-id in-favorites? rename-context]} props
         item (<sub :items.state/item item-id)]
@@ -72,6 +72,7 @@
      [rename-item {:item item :context rename-context}]
      (when-not in-favorites? [duplicate-item item])
      (when (and (:parent-id item) (not in-favorites?)) [delete-item item])
+     [actions-menu/leave-item item]
      [menu-separator]
      [actions-menu/export-item item]
      [menu-separator]
@@ -86,6 +87,7 @@
                   (not in-favorites?) (conj [delete-item item]))]
     [:div
      (when (seq actions) (into [:<>] (conj actions [menu-separator])))
+     [actions-menu/leave-item item]
      [actions-menu/export-item item]
      [actions-menu/import-item item]
      [menu-separator]
