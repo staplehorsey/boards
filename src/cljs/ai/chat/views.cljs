@@ -14,8 +14,10 @@
   arguments); \"Thinking…\" while it works; and the input, \"Ask Boards
   agent…\", that sends on Enter and stops with Stop, takes images (picked,
   pasted or dropped), and picks the model where the server offers several.
-  Where the original's panel shows AI credits, a server run by its owner has
-  none: it answers while its ANTHROPIC_API_KEY lasts."
+  With billing on, a workspace that used its AI credits gets the original's
+  message (lhg): \"You’ve used all of your AI credits.\", Buy more credits,
+  or use Boards with Claude, ChatGPT or other AI tools (the MCP endpoint, in
+  Settings → Developers). With billing off there is no meter."
   (:require [ai.chat.state :as state]
             [clojure.string :as str]
             [common.button :as button]
@@ -27,6 +29,7 @@
             [red.react :as react]
             [reagent.core :as r]
             [uni.flow :as flow :refer [<sub]]
+            [workspace.settings.state]
             [workspace.state.get]))
 
 (def ^:private fg "var(--us-fg-base-3a2db074)")
@@ -176,7 +179,24 @@
                        :background bg :max-width "160px"}}
       [:img {:src (image-url img) :alt "attachment" :style {:display :block :max-width "160px" :max-height "120px"}}]])])
 
-(defn- message [{:keys [role text tool-calls error? images]}]
+(defn- credits-exhausted
+  "Out of AI credits. Original: lhg."
+  []
+  (let [developers #(flow/dispatch :workspace.settings.state/open-settings :developers)
+        tool-link (fn [label]
+                    [:a {:href "#" :style {:color fg-subtle :text-decoration :underline}
+                         :on-click #(do (.preventDefault %) (developers))}
+                     label])]
+    [:div {:data-wc "ai-credits-exhausted" :style {:display :flex :flex-direction :column :align-items :center :gap "8px" :margin "8px 0"}}
+     [:div {:style {:color danger}} "You’ve used all of your AI credits."]
+     [button/styled-button {:variant :primary :size :s :data-wc :ai-buy-credits
+                            :on-click #(flow/dispatch :workspace.settings.state/open-settings :billing)}
+      "Buy more credits"]
+     [:div {:style {:color fg-subtle}} "or"]
+     [:div {:style {:color fg-subtle :text-align :center}}
+      "Use Boards with " [tool-link "Claude"] ", " [tool-link "ChatGPT"] " or other " [tool-link "AI tools"]]]))
+
+(defn- message [{:keys [role text tool-calls error? images credits-exhausted?]}]
   (if (= :user role)
     [:div {:style {:align-self :flex-end :max-width "85%" :display :flex :flex-direction :column :gap "6px" :align-items :flex-end}}
      (when (seq images) [message-images images])
@@ -187,7 +207,9 @@
     [:div {:data-wc "ai-message-agent" :style {:display :flex :flex-direction :column :gap "8px" :max-width "100%"}}
      (for [[i c] (map-indexed vector tool-calls)]
        ^{:key i} [tool-call c])
-     [:div {:style {:white-space :pre-wrap :word-break :break-word :color (when error? danger)}} text]]))
+     (if credits-exhausted?
+       [credits-exhausted]
+       [:div {:style {:white-space :pre-wrap :word-break :break-word :color (when error? danger)}} text])]))
 
 (defn- starter-prompts []
   [:div {:data-wc "ai-starter-prompts" :style {:display :flex :flex-direction :column :gap "8px"}}

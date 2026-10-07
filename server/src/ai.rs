@@ -36,8 +36,9 @@ pub struct Anthropic {
 }
 
 /// The chat's models when `AI_MODELS` doesn't say: the current Claude models.
+/// Sonnet first: the default (a credit is a Sonnet turn); Opus costs two.
 pub const DEFAULT_MODELS: &[(&str, &str)] =
-    &[("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-4-5", "Haiku 4.5")];
+    &[("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-opus-5-5", "Opus 5.5"), ("claude-haiku-4-5", "Haiku 4.5")];
 
 /// `AI_MODELS`: `id=Label` pairs separated by commas (a bare id is its own
 /// label); the first is the default. Empty or unset: `DEFAULT_MODELS`.
@@ -93,10 +94,11 @@ pub fn parse_ideas(text: &str, count: usize) -> Vec<String> {
         .collect()
 }
 
-pub async fn generate_ideas(st: &AppState, topic: &str, existing: &[String], count: usize) -> Result<Vec<String>, ApiError> {
+pub async fn generate_ideas(st: &AppState, who: (uuid::Uuid, uuid::Uuid), topic: &str, existing: &[String], count: usize) -> Result<Vec<String>, ApiError> {
     let Some(ai) = &st.config.anthropic else {
         return Err(ApiError::Coded(StatusCode::NOT_IMPLEMENTED, "ai-disabled", "AI is not set up on this server.".into()));
     };
+    crate::ai_usage::require_credits(st, who.1).await?;
     let topic = topic.trim();
     if topic.is_empty() || topic.chars().count() > MAX_TOPIC {
         return Err(ApiError::BadRequest("topic: give some text to start from".into()));
@@ -120,6 +122,8 @@ pub async fn generate_ideas(st: &AppState, topic: &str, existing: &[String], cou
         return Err(ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", "The AI service refused the request.".into()));
     }
     let body: Value = res.json().await.map_err(|e| ApiError::Internal(e.into()))?;
+    let request = crate::ai_usage::Request { user: Some(who.0), workspace: who.1, kind: "ideas", model: MODEL, first: true, byo: false };
+    crate::ai_usage::record(&st.db, &request, crate::ai_usage::Tokens::of_anthropic(&body["usage"])).await;
     let text: String = body["content"]
         .as_array()
         .map(|parts| parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join(""))
@@ -151,7 +155,7 @@ mod tests {
 
     #[test]
     fn the_models_come_from_ai_models() {
-        assert_eq!(parse_models(None)[0].0, "claude-opus-5-5");
+        assert_eq!(parse_models(None)[0].0, "claude-sonnet-5-5");
         assert_eq!(parse_models(Some(" ")).len(), 3);
         assert_eq!(
             parse_models(Some("claude-haiku-4-5=Fast, claude-opus-5-5")),

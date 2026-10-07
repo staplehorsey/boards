@@ -9,6 +9,7 @@ mod agent_mermaid;
 mod agent_more;
 mod ai;
 mod ai_chat;
+mod ai_usage;
 mod accounts;
 mod api;
 mod assets;

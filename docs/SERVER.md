@@ -588,6 +588,7 @@ agents send `Authorization: Bearer <token>`.
 | `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
 | `ai.chat` | `workspace-id`, `board-id`?, `parent-id`? (the folder the person asked from: new files go there; one they may edit), then either `chat-id`?, `text`, `images`? (`[{media-type, data}]`, up to 5 png/jpeg/gif/webp of 5 MB, base64), `model`? — or `chat-id`, `confirmation: {id, approve, always?, timeout?}` — or `messages` (`[{role: user\|assistant, content}]`, up to 40; not saved) | `{chat-id, message, tool-calls: [{name, input, error?}], stop}`, or `{chat-id, confirm: {confirmation-id, title, items: [{label, kind}], count, confirm-label, explanation?, timeout-seconds}, stop: "confirm"}` while a delete waits for the person (see "AI chat"); editor role or more; 400 for a `model` not in `ai.models`; 404 for someone else's `chat-id`; 409 `confirmation-gone`; 501 `ai-disabled`, 502 `ai-unavailable` |
 | `ai.models` | — | `{models: [{id, label}], default}`: the chat's models (`AI_MODELS`) |
+| `ai.usage` | `workspace-id` | this month's AI use and credits (see "AI chat") |
 | `ai.list-chats` / `ai.get-chat` / `ai.delete-chat` | `workspace-id` / `chat-id` / `chat-id` | the caller's own chats there, newest first `[{chat-id, title, created, updated}]` / `{chat-id, workspace-id, title, messages: [{role, text, images?, tool-calls?, error?}], confirm?}` / `{}`; anyone else's chat is a 404 |
 | `emoji.list` / `create` / `delete` | `workspace-id` / `workspace-id, name, asset-id` / `workspace-id, emoji-ids` | `[{emoji-id, name, url, created-by}]` / `{emoji}` (name 2-32 of `a-z0-9_-`; 409 `emoji-name-taken`; the picture is an `assets.presign` upload of up to 512 KB) / `{deleted}` (admins any, members their own) |
 | `favorites.list` / `add` / `remove` / `reorder` | `workspace-id` / `+ item-id` / `+ item-id` / `+ item-id, before-id?` | `{items: [{item-id, idx}]}`: the caller's own pinlist, in order |
@@ -813,7 +814,7 @@ is sent only to the Messages API (`ANTHROPIC_BASE_URL`, default
 `https://api.anthropic.com`, points it elsewhere) and never logged. The mind
 map context bar's sparkles button asks `ai.generate-ideas` for ideas about the
 selected node and adds them as its children; without the key the button stays
-disabled.
+disabled. Ideas use Sonnet and cost a credit (see "AI chat", usage and credits).
 
 ### Templates
 
@@ -868,8 +869,22 @@ exports. Without the key `account.get-user` says `ai?: false` and the panel show
   arrives later) as "Cancelled: confirmation timed out …"; Always Allow stops asking in that chat. A turn sent while a
   confirmation waits ends the waiting turn. Without `chat-id` (`messages`) nothing is deleted.
 - **Models.** `AI_MODELS` lists the models the panel offers (`id=Label` pairs, comma separated, the first the
-  default; default `claude-opus-5-5=Opus 5.5,claude-sonnet-5-5=Sonnet 5.5,claude-haiku-4-5=Haiku 4.5`). Other
-  models are refused.
+  default; default `claude-sonnet-5-5=Sonnet 5.5,claude-opus-5-5=Opus 5.5,claude-haiku-4-5=Haiku 4.5`: Sonnet by
+  default, Opus to pick). Other models are refused.
+- **Prompt caching.** The tools render first, then the system prompt in two blocks: the fixed instructions (the same
+  for every chat, with a `cache_control` breakpoint, so tools and instructions are cached for everyone) and the chat's
+  scope (workspace, open board, folder). The request's top-level `cache_control` (automatic caching) puts a second
+  breakpoint at the end of the conversation, so each round reads the history before it from the cache.
+- **Usage and credits** (`ai_usage.rs`, migration `0036`). Every request is recorded in `ai_usage`: user, workspace,
+  `kind` (chat, ideas), model, input, output, cache read and write tokens, and credits. A credit is one Sonnet turn:
+  a turn (a message to the agent, however many rounds, or one "generate ideas") costs Sonnet 1, Opus 2, Haiku 0.5,
+  counted on its first request; requests on someone's own key (`source` `byo`) cost none. With billing on, the
+  monthly allowance is Free 5, Solo 25, Teams 25 per editor (pooled), and a new turn without credits left answers
+  402 `ai-credits-exhausted` ("AI credits are exhausted for this workspace."); the panel shows the original's
+  "You’ve used all of your AI credits." with Buy more credits and the MCP route (Settings → Developers). With
+  billing off nothing is metered. `ai.usage {workspace-id}` (members): `{metered, period-start, credits-used,
+  credits-left, allowance, mine, by-model: [{model, requests, credits, input-tokens, output-tokens,
+  cache-read-tokens, cache-write-tokens}]}`; `ai_usage::credits_used(db, workspace, since)` for billing.
 - Not done: the original streams a turn live to the person's other open devices; here another device sees a turn
   once it is saved (when it opens the chat).
 

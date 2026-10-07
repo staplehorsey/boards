@@ -48,8 +48,9 @@ await run('agent entry points', async browser => {
     await page.waitForFunction(() => document.activeElement?.dataset?.wc === 'ai-chat-input');
     let parent;
     script = [call => {
-      const m = call.system.match(/from the folder ([0-9a-f-]{36})/);
-      assert.ok(m, call.system);
+      const system = [].concat(call.system).map(b => b.text ?? b).join('\n');
+      const m = system.match(/from the folder ([0-9a-f-]{36})/);
+      assert.ok(m, system);
       parent = m[1];
       return {stop_reason: 'tool_use', content: [{type: 'tool_use', id: 'tu_1', name: 'create_board',
         input: {workspace_id: workspaceId, parent_id: parent, title: 'Agent board'}}]};
@@ -75,7 +76,7 @@ await run('agent entry points', async browser => {
     // The context goes with the chat: New chat clears it.
     await context.getByRole('button', {name: 'Remove'}).click();
     await context.waitFor({state: 'detached'});
-    script = [call => { assert.doesNotMatch(call.system, /from the folder/); return text('Hi.')(); }];
+    script = [call => { assert.doesNotMatch([].concat(call.system).map(b => b.text ?? b).join('\n'), /from the folder/); return text('Hi.')(); }];
     await input.fill('Hello');
     await input.press('Enter');
     await page.getByText('Hi.').waitFor();

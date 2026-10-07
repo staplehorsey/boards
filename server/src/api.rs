@@ -155,6 +155,7 @@ pub async fn call(
         }
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
+        "ai.usage" => crate::ai_usage::usage(&st, &user, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
         a if crate::offboarding::handles(a) => crate::offboarding::call(&st, &user, a, &p).await?,
         a if crate::billing_plans::handles(a) => crate::billing_plans::call(&st, &user, a, &p).await?,
@@ -190,7 +191,7 @@ pub async fn call(
             let existing: Vec<String> = opt_param(&p, "existing")?.unwrap_or_default();
             let count: usize = opt_param(&p, "count")?.unwrap_or(5);
             let existing: Vec<String> = existing.into_iter().take(40).map(|e| e.chars().take(200).collect()).collect();
-            json!({ "ideas": crate::ai::generate_ideas(&st, &topic, &existing, count).await? })
+            json!({ "ideas": crate::ai::generate_ideas(&st, (user.user_id, w), &topic, &existing, count).await? })
         }
         "account.update-user-data" => {
             // `data` is a (nested) transit map of the settings to change, as
