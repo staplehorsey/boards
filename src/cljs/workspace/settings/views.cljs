@@ -21,6 +21,7 @@
             [reagent.core :as r]
             [settings.account.views :as account]
             [settings.prefs.views :as prefs]
+            [settings.workspace.views :as workspace-settings]
             [settings.prefs.notifs.views :as notifs]
             [uni.flow :as flow :refer [<sub]]
             [workspace.settings.state :as settings]
@@ -90,7 +91,10 @@
        [:div {:style {:display :flex :gap "8px"}}
         [text-input {:value @email :on-change #(reset! email %) :on-enter submit :placeholder "Email address"
                      :aria-label "Email address" :style (assoc input-style :flex 1)}]
-        [role-select {:value @role :on-change #(reset! role %) :aria-label "Invite as"}]
+        [role-select {:value @role :on-change #(reset! role %) :aria-label "Invite as"
+                      ;; Editors who may invite (allow-invites "all") invite up to editors.
+                      :options (cond-> [["member" "Member"] ["commenter" "Commenter"] ["viewer" "Viewer"]]
+                                 (<sub :workspace.state.get/admin?) (->> (cons ["admin" "Admin"]) vec))}]
         [primary {:on-click submit :disabled? (str/blank? @email)} "Invite"]]
        (when invite
          [:div {:style {:margin-top "10px" :padding "10px" :background bg-subtlest :border-radius "6px"}
@@ -108,7 +112,7 @@
           me (<sub :account.state.user/user-id)
           my-role (:role (<sub :workspace.state.get/active-workspace))]
       [:div
-       (when admin? [invite-form])
+       (when (<sub :workspace.state.get/can-invite?) [invite-form])
        (when (and admin? (seq (get-value :role-requests)))
          [:div {:style {:margin-bottom "20px"} :data-wc "role-requests"}
           [heading "Editor access requests"]
@@ -520,7 +524,8 @@
 ;; The dialog
 
 (defn- tabs []
-  (cond-> [[:account "Account settings"] [:prefs "Preferences"] [:general "General"] [:members "Members"] [:teams "Teams"] [:sign-in "Sign-in"] [:domains "Domains"]]
+  (cond-> [[:account "Account settings"] [:prefs "Preferences"] [:general "General"] [:members "Members"] [:teams "Teams"] [:security "Security"]
+           [:uploads "Uploads"] [:sign-in "Sign-in"] [:domains "Domains"]]
     (<sub :app.api/billing?) (conj [:billing "Billing"])
     true (conj [:notifications "Notifications"] [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
 
@@ -585,6 +590,8 @@
             :emojis ^{:key :emojis} [emojis-tab]
             :account ^{:key :account} [account/page]
             :prefs ^{:key :prefs} [prefs/page]
+            :security ^{:key :security} [workspace-settings/security-page]
+            :uploads ^{:key :uploads} [workspace-settings/uploads-page]
             :notifications ^{:key :notifications} [notifs/notification-settings]
             nil)]])]]))
 

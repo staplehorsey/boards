@@ -173,10 +173,23 @@ pub async fn call(
         "workspace.update" => {
             let w: Uuid = param(&p, "workspace-id")?;
             ws::require(db, w, &user, Role::Admin).await?;
-            let name: String = param(&p, "name")?;
-            sqlx::query("UPDATE workspaces SET name = $2 WHERE workspace_id = $1").bind(w).bind(name).execute(db).await?;
+            // The name and the policy switches (`data`, the original's workspace data: who may
+            // invite, uploads, sharing outside the workspace).
+            if let Some(name) = opt_param::<String>(&p, "name")?.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+                sqlx::query("UPDATE workspaces SET name = $2 WHERE workspace_id = $1").bind(w).bind(name).execute(db).await?;
+            }
+            if let Some(delta) = p.get("data").filter(|d| !d.is_null()) {
+                let mut tx = db.begin().await?;
+                let current: Value = sqlx::query_scalar("SELECT settings FROM workspaces WHERE workspace_id = $1 FOR UPDATE")
+                    .bind(w)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                let next = ws::merge_settings(&current, delta)?;
+                sqlx::query("UPDATE workspaces SET settings = $2 WHERE workspace_id = $1").bind(w).bind(&next).execute(&mut *tx).await?;
+                tx.commit().await?;
+            }
             account_events::workspace_changed(&st, w).await;
-            json!({})
+            json!({ "data": ws::settings(db, w).await?.to_value() })
         }
         "workspace.delete" => {
             let w: Uuid = param(&p, "workspace-id")?;
@@ -204,10 +217,16 @@ pub async fn call(
         }
         "workspace.invite" | "workspace.create-invitation" => {
             let w: Uuid = param(&p, "workspace-id")?;
-            ws::require(db, w, &user, Role::Admin).await?;
+            // Admins invite; when the workspace allows it (allow-invites "all"), so do
+            // its editors, as editors or below.
+            let admin_only = ws::settings(db, w).await?.admin_only_invites;
+            let mine = ws::require(db, w, &user, if admin_only { Role::Admin } else { Role::Member }).await?;
             billing::check_can_add_member(&st, w).await?;
             let email: String = param(&p, "email")?;
             let role = Role::parse(&opt_param::<String>(&p, "role")?.unwrap_or_else(|| "member".into()))?;
+            if role > mine.min(Role::Admin) || (mine < Role::Admin && role > Role::Member) {
+                return Err(ApiError::Forbidden(format!("you can't invite people as {}", role.as_str())));
+            }
             let token = ws::invite(db, w, me, &email, role).await?;
             let url = format!("{}/invite/{}", st.config.public_url, token);
             // With email set up, the invitation is also emailed.
@@ -324,6 +343,7 @@ pub async fn call(
 
         "assets.presign" | "imager.presign-object-request" | "bucket.presign" => crate::assets::presign(&st, &user, &p).await?,
         "attachment.initiate-upload" => crate::assets::initiate(&st, &user, &p).await?,
+        "attachment.top-list" => crate::assets::top_list(&st, &user, &p).await?,
         "attachment.complete-upload" => crate::assets::complete(&st, &user, &p).await?,
         "attachment.download" => crate::assets::download_url(&st, &user, &p).await?,
         "assets.get-link-access" => crate::assets::link_access(&st, &user, false, &p).await?,

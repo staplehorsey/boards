@@ -90,11 +90,14 @@ pub struct WorkspaceInfo {
     pub plan_status: String,
     pub role: String,
     pub suspended: bool,
+    /// The policy switches (described to the client as `data`).
+    #[serde(skip)]
+    pub settings: serde_json::Value,
 }
 
 pub async fn list_for_user(db: &PgPool, user: Uuid) -> ApiResult<Vec<WorkspaceInfo>> {
     Ok(sqlx::query_as(
-        "SELECT w.workspace_id, w.name, w.plan, w.plan_status, m.role, w.suspended IS NOT NULL AS suspended
+        "SELECT w.workspace_id, w.name, w.plan, w.plan_status, m.role, w.suspended IS NOT NULL AS suspended, w.settings
          FROM workspaces w JOIN members m USING (workspace_id)
          WHERE m.user_id = $1 AND w.deleted IS NULL ORDER BY w.created",
     )
@@ -254,4 +257,91 @@ pub async fn offboard(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, w: Uuid, u
             .await?;
     }
     Ok(())
+}
+
+/// A workspace's policy switches, from its `settings` (the original's
+/// workspace `:data`), with their defaults.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// Only admins invite people (`allow-invites` "admin", the default), or
+    /// any member who can edit ("all").
+    pub admin_only_invites: bool,
+    /// Files may be uploaded (`attachments` {"enabled?"}, on by default).
+    pub attachments: bool,
+    /// Nothing is shared with people outside the workspace (no guests, no
+    /// links): `prevent-external-sharing?`, off by default.
+    pub prevent_external_sharing: bool,
+}
+
+impl Settings {
+    pub fn from_value(v: &serde_json::Value) -> Settings {
+        Settings {
+            admin_only_invites: v["allow-invites"].as_str() != Some("all"),
+            attachments: v["attachments"]["enabled?"].as_bool().unwrap_or(true),
+            prevent_external_sharing: v["prevent-external-sharing?"].as_bool().unwrap_or(false),
+        }
+    }
+
+    /// The settings as the client reads them (every key, defaults filled in).
+    pub fn to_value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "allow-invites": if self.admin_only_invites { "admin" } else { "all" },
+            "attachments": { "enabled?": self.attachments },
+            "prevent-external-sharing?": self.prevent_external_sharing,
+        })
+    }
+}
+
+pub async fn settings(db: &PgPool, workspace: Uuid) -> ApiResult<Settings> {
+    let v: Option<serde_json::Value> = sqlx::query_scalar("SELECT settings FROM workspaces WHERE workspace_id = $1")
+        .bind(workspace)
+        .fetch_optional(db)
+        .await?;
+    Ok(Settings::from_value(&v.unwrap_or_default()))
+}
+
+/// `current` with the changes in `delta` (workspace.update's `data`); only
+/// the known switches, each checked.
+pub fn merge_settings(current: &serde_json::Value, delta: &serde_json::Value) -> ApiResult<serde_json::Value> {
+    let bad = |k: &str| ApiError::BadRequest(format!("data: {k}"));
+    let mut out = if current.is_object() { current.clone() } else { serde_json::json!({}) };
+    let Some(delta) = delta.as_object() else { return Err(bad("must be a map")) };
+    for (k, v) in delta {
+        match k.as_str() {
+            "allow-invites" => {
+                let s = v.as_str().map(|s| s.trim_start_matches(':')).filter(|s| *s == "admin" || *s == "all").ok_or_else(|| bad(k))?;
+                out[k] = serde_json::Value::String(s.into());
+            }
+            "attachments" => {
+                let on = v["enabled?"].as_bool().ok_or_else(|| bad(k))?;
+                out[k] = serde_json::json!({ "enabled?": on });
+            }
+            "prevent-external-sharing?" => {
+                out[k] = serde_json::Value::Bool(v.as_bool().ok_or_else(|| bad(k))?);
+            }
+            // Kept as the client sends it (the search index's language).
+            "search-index" => {
+                out[k] = v.clone();
+            }
+            other => return Err(bad(other)),
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn defaults_and_changes() {
+        let s = Settings::from_value(&json!({}));
+        assert!(s.admin_only_invites && s.attachments && !s.prevent_external_sharing);
+        let v = merge_settings(&json!({}), &json!({"allow-invites": ":all", "attachments": {"enabled?": false}})).unwrap();
+        let s = Settings::from_value(&v);
+        assert!(!s.admin_only_invites && !s.attachments);
+        assert!(merge_settings(&json!({}), &json!({"allow-invites": "everyone"})).is_err());
+        assert!(merge_settings(&json!({}), &json!({"owner": "me"})).is_err());
+    }
 }

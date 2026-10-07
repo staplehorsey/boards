@@ -60,7 +60,11 @@ pub async fn require_item(st: &AppState, item: &Item, user: &CurrentUser, min: R
     if by_role.is_some() && crate::teams::hidden_items(&st.db, item.workspace_id, user.user_id).await?.contains(&item.item_id) {
         by_role = None;
     }
-    let by_share = shared_role(&st.db, item.item_id, user.user_id).await?;
+    let mut by_share = shared_role(&st.db, item.item_id, user.user_id).await?;
+    // A workspace that shares nothing outside itself has no guests.
+    if by_role.is_none() && by_share.is_some() && ws::settings(&st.db, item.workspace_id).await?.prevent_external_sharing {
+        by_share = None;
+    }
     match by_role.max(by_share) {
         Some(r) if r >= min => Ok(r),
         Some(_) => Err(ApiError::Forbidden(format!("needs {} access", min.as_str()))),
@@ -115,6 +119,13 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let mine = require_item(st, &item, user, Role::Member).await?;
             let role = share_role(p)?.min(mine);
             let share_id = Uuid::new_v4();
+            let internal_only = ws::settings(db, item.workspace_id).await?.prevent_external_sharing;
+            let outside = || {
+                ApiError::Coded(StatusCode::FORBIDDEN, "external-sharing-disabled", "This workspace doesn't share outside itself.".into())
+            };
+            if internal_only && p.get("email").and_then(Value::as_str).is_none() && p.get("team-id").and_then(Value::as_str).is_none() {
+                return Err(outside());
+            }
             if let Some(email) = p.get("email").and_then(Value::as_str) {
                 let email = email.trim().to_lowercase();
                 if !email.contains('@') {
@@ -128,6 +139,9 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .bind(&email)
                 .fetch_optional(db)
                 .await?;
+                if internal_only && !matches!(existing, Some(u) if ws::role(db, item.workspace_id, u).await?.is_some()) {
+                    return Err(outside());
+                }
                 let grantee = match existing {
                     Some(u) => u,
                     None => sqlx::query_scalar(

@@ -39,7 +39,8 @@
          :guest false
          :added (js/Date. index)
          :plan-features (merge library/plan-features (:plan-features ws))
-         :data {}))
+         ;; The workspace's policy switches (workspace.update's data).
+         :data (or (:data ws) {})))
 
 (defn- parse-settings
   "The user's settings, from the transit text the server keeps them as."
