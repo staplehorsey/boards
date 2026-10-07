@@ -230,7 +230,8 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
             ev = sub.events.recv() => {
                 let mut ev = ev;
                 let mut closed = false;
-                for _ in 0..BATCH {
+                let mut taken = 1;
+                loop {
                     match ev {
                         Ok(p) => {
                             match &p.event {
@@ -251,6 +252,10 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                         Err(RecvError::Lagged(_)) => out.push(json!({"type": "resync"}).to_string().into()),
                         Err(RecvError::Closed) => { closed = true; break; }
                     }
+                    // More that is waiting goes in the same flush. (What is
+                    // taken is always sent: past BATCH, the next waits its turn.)
+                    if taken == BATCH { break; }
+                    taken += 1;
                     ev = match sub.events.try_recv() {
                         Ok(p) => Ok(p),
                         Err(TryRecvError::Lagged(n)) => Err(RecvError::Lagged(n)),
@@ -262,9 +267,11 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
             pv = sub.presence.recv() => {
                 // Presence a connection fell behind on is just missed: newer presence follows.
                 let mut pv = pv.ok();
-                for _ in 0..BATCH {
-                    let Some(p) = pv.take() else { break };
+                let mut taken = 1;
+                while let Some(p) = pv.take() {
                     if let Some(text) = outgoing(&st, &audience, &gone, &p).await { out.push(text); }
+                    if taken == BATCH { break; }
+                    taken += 1;
                     pv = sub.presence.try_recv().ok();
                 }
                 if !send_all(&mut tx, &mut out).await { break; }
