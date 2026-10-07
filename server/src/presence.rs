@@ -1,0 +1,452 @@
+//! Presence: each connection's pointer, view, selection… on a board.
+//!
+//! A client sends its whole state, up to 20 times a second. The hub keeps
+//! the latest per connection and board (`Tables`), and every tick (hub.rs)
+//! makes, for each connection that changed, its entry in three forms,
+//! encoded once: `full` (the whole state), `light` (who it is: the name, no
+//! pointer) and `delta` (only the fields that changed since the last tick,
+//! a removed one as null).
+//!
+//! Each socket then sends its client (`Seen`) only what is near: the full
+//! state once, then deltas, for the connections whose pointer or view is
+//! near its own view (with a margin of half the view each way), and for the
+//! one it follows; the light entry for everyone else, so that the list of
+//! people on the board stays whole. A connection that goes out of reach
+//! gets its light entry again (its cursor goes). A frame is the encoded
+//! entries put together, not encoded per socket.
+//!
+//! In a crowd, the pointers of those who can't edit stay to themselves: on
+//! a board with more than `CROWD` of them, only their light entry goes out.
+//!
+//! On the wire: `{"type":"presences","board-id":…,"presences":[{"connection",
+//! "user-id","state":{…},"full":true}|{"connection","user-id","state":{changed
+//! fields}}|{"connection","state":null}]}`, the last one: gone from the board.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde_json::{json, Map, Value};
+use uuid::Uuid;
+
+/// Those who can't edit on a board beyond which their pointers stay to themselves.
+pub const CROWD: usize = 25;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+impl Rect {
+    fn of(v: &Value) -> Option<Rect> {
+        let n = |k: &str| v.get(k).and_then(Value::as_f64);
+        let r = Rect { x: n("x")?, y: n("y")?, w: n("width")?, h: n("height")? };
+        (r.w > 0.0 && r.h > 0.0).then_some(r)
+    }
+
+    /// Grown by `f` of its size on each side.
+    fn grown(&self, f: f64) -> Rect {
+        Rect { x: self.x - self.w * f, y: self.y - self.h * f, w: self.w * (1.0 + 2.0 * f), h: self.h * (1.0 + 2.0 * f) }
+    }
+
+    fn contains(&self, (x, y): (f64, f64)) -> bool {
+        x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+    }
+
+    fn meets(&self, o: &Rect) -> bool {
+        self.x <= o.x + o.w && o.x <= self.x + self.w && self.y <= o.y + o.h && o.y <= self.y + self.h
+    }
+}
+
+fn point(v: &Value) -> Option<(f64, f64)> {
+    Some((v.get("x")?.as_f64()?, v.get("y")?.as_f64()?))
+}
+
+/// A connection's entry on a board, as a tick made it.
+#[derive(Debug)]
+pub struct Shown {
+    pub connection: Uuid,
+    pub pos: Option<(f64, f64)>,
+    pub view: Option<Rect>,
+    /// Only the light entry goes out (a pointer in a crowd, see `CROWD`).
+    pub hidden: bool,
+    pub full: Arc<str>,
+    pub light: Arc<str>,
+    /// What changed since the entry before (none when only made for a table).
+    pub delta: Option<Arc<str>>,
+}
+
+/// What a tick sends for a board: the entries that changed, and who left it.
+#[derive(Debug, Default)]
+pub struct Frame {
+    pub board: Uuid,
+    pub entries: Vec<Arc<Shown>>,
+    pub gone: Vec<Uuid>,
+}
+
+/// One connection on a board.
+struct Conn {
+    user_id: Uuid,
+    editor: bool,
+    state: Map<String, Value>,
+    /// Changed since its last entry, on each channel (everyone's, viewers').
+    dirty: [bool; 2],
+    /// Its entry on each channel, and the state it was made from.
+    shown: [Option<(Arc<Shown>, Map<String, Value>)>; 2],
+    /// Heard from another process (not sent on to the others).
+    remote: bool,
+}
+
+#[derive(Default)]
+struct Board {
+    lineage: Vec<Uuid>,
+    conns: HashMap<Uuid, Conn>,
+    gone: [Vec<Uuid>; 2],
+}
+
+/// The presence of one room, by board.
+#[derive(Default)]
+pub struct Tables {
+    boards: HashMap<Uuid, Board>,
+}
+
+/// What a connection's state shows when it is hidden: who it is.
+fn light_state(state: &Map<String, Value>) -> Map<String, Value> {
+    let mut m = Map::new();
+    if let Some(name) = state.get("name") {
+        m.insert("name".into(), name.clone());
+    }
+    m
+}
+
+fn entry(connection: Uuid, user_id: Uuid, state: &Map<String, Value>, full: bool) -> Arc<str> {
+    let mut e = json!({ "connection": connection, "user-id": user_id, "state": state });
+    if full {
+        e["full"] = Value::Bool(true);
+    }
+    e.to_string().into()
+}
+
+/// The fields of `now` that differ from `before`, and those gone (null).
+fn diff(before: &Map<String, Value>, now: &Map<String, Value>) -> Map<String, Value> {
+    let mut d = Map::new();
+    for (k, v) in now {
+        if before.get(k) != Some(v) {
+            d.insert(k.clone(), v.clone());
+        }
+    }
+    for k in before.keys() {
+        if !now.contains_key(k) {
+            d.insert(k.clone(), Value::Null);
+        }
+    }
+    d
+}
+
+impl Tables {
+    /// `connection` (of `user_id`; `editor`: may edit) is on `board` with
+    /// `state`; it is off any other board.
+    pub fn put(&mut self, board: Uuid, lineage: Vec<Uuid>, connection: Uuid, user_id: Uuid, editor: bool, state: Value, remote: bool) {
+        let Value::Object(state) = state else { return };
+        for (b, other) in self.boards.iter_mut() {
+            if *b != board && other.conns.remove(&connection).is_some() {
+                other.gone[0].push(connection);
+                other.gone[1].push(connection);
+            }
+        }
+        let b = self.boards.entry(board).or_default();
+        if !lineage.is_empty() {
+            b.lineage = lineage;
+        }
+        let c = b.conns.entry(connection).or_insert_with(|| Conn {
+            user_id,
+            editor,
+            state: Map::new(),
+            dirty: [true; 2],
+            shown: [None, None],
+            remote,
+        });
+        c.editor = editor;
+        c.remote = remote;
+        c.state = state;
+        c.dirty = [true; 2];
+    }
+
+    /// `connection` left (the socket closed): it is off every board. (Its
+    /// clients hear `left`.)
+    pub fn left(&mut self, connection: Uuid) {
+        for b in self.boards.values_mut() {
+            b.conns.remove(&connection);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.boards.values().all(|b| b.conns.is_empty())
+    }
+
+    /// The frames of what changed on channel `ch` (0: everyone's, 1:
+    /// viewers'), with each board's lineage; and the states made here that
+    /// changed (for the other processes), when `local` is asked for.
+    pub fn tick(&mut self, ch: usize, local: bool) -> (Vec<(Frame, Vec<Uuid>)>, Vec<(Uuid, Vec<Uuid>, Vec<(Uuid, Uuid, bool, Value)>)>) {
+        let mut frames = vec![];
+        let mut out = vec![];
+        self.boards.retain(|_, b| !b.conns.is_empty() || !b.gone[0].is_empty() || !b.gone[1].is_empty());
+        for (board, b) in self.boards.iter_mut() {
+            let watchers = b.conns.values().filter(|c| !c.editor).count();
+            let crowd = watchers > CROWD;
+            let mut frame = Frame { board: *board, entries: vec![], gone: std::mem::take(&mut b.gone[ch]) };
+            let mut changed = vec![];
+            for (id, c) in b.conns.iter_mut() {
+                if !c.dirty[ch] {
+                    continue;
+                }
+                c.dirty[ch] = false;
+                if local && ch == 0 && !c.remote {
+                    changed.push((*id, c.user_id, c.editor, Value::Object(c.state.clone())));
+                }
+                let hidden = crowd && !c.editor;
+                let shows = if hidden { light_state(&c.state) } else { c.state.clone() };
+                let before = c.shown[ch].as_ref().map(|(_, s)| s.clone()).unwrap_or_default();
+                let delta = diff(&before, &shows);
+                if delta.is_empty() && c.shown[ch].is_some() {
+                    continue;
+                }
+                let light = light_state(&c.state);
+                let shown = Arc::new(Shown {
+                    connection: *id,
+                    pos: (!hidden).then(|| c.state.get("pos").and_then(point)).flatten(),
+                    view: (!hidden).then(|| c.state.get("view").and_then(Rect::of)).flatten(),
+                    hidden,
+                    full: entry(*id, c.user_id, &shows, true),
+                    light: entry(*id, c.user_id, &light, true),
+                    delta: Some(entry(*id, c.user_id, &delta, false)),
+                });
+                c.shown[ch] = Some((shown.clone(), shows));
+                frame.entries.push(shown);
+            }
+            if !frame.entries.is_empty() || !frame.gone.is_empty() {
+                frames.push((frame, b.lineage.clone()));
+            }
+            if !changed.is_empty() {
+                out.push((*board, b.lineage.clone(), changed));
+            }
+        }
+        (frames, out)
+    }
+
+    /// Everyone on `board` as last shown on channel `ch` (for a socket that
+    /// has just come, or moved its view).
+    pub fn shown(&self, board: Uuid, ch: usize) -> Vec<Arc<Shown>> {
+        self.boards
+            .get(&board)
+            .map(|b| b.conns.values().filter_map(|c| c.shown[ch].as_ref().or(c.shown[0].as_ref()).map(|(s, _)| s.clone())).collect())
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Known {
+    Light,
+    Full,
+}
+
+/// What one socket's client has been sent of the presence on its board.
+pub struct Seen {
+    me: Uuid,
+    pub board: Option<Uuid>,
+    view: Option<Rect>,
+    following: Option<Uuid>,
+    known: HashMap<Uuid, Known>,
+}
+
+impl Seen {
+    pub fn new(me: Uuid) -> Seen {
+        Seen { me, board: None, view: None, following: None, known: HashMap::new() }
+    }
+
+    /// This socket's own presence: its board, view and whom it follows.
+    /// True when what is near may have changed (the board or the view).
+    pub fn own(&mut self, board: Uuid, state: &Value) -> bool {
+        let view = state.get("view").and_then(Rect::of);
+        let following = state.get("following").and_then(Value::as_str).and_then(|s| s.parse().ok());
+        let moved = self.board != Some(board) || self.view != view || self.following != following;
+        if self.board != Some(board) {
+            self.known.clear();
+        }
+        self.board = Some(board);
+        self.view = view;
+        self.following = following;
+        moved
+    }
+
+    /// Whatever was sent may be lost (the socket fell behind): all again.
+    pub fn forget(&mut self) {
+        self.known.clear();
+    }
+
+    fn near(&self, e: &Shown) -> bool {
+        if Some(e.connection) == self.following {
+            return true;
+        }
+        if e.hidden {
+            return false;
+        }
+        let Some(v) = self.view else { return true };
+        let reach = v.grown(0.5);
+        e.pos.is_some_and(|p| reach.contains(p)) || e.view.is_some_and(|ev| reach.meets(&ev))
+    }
+
+    fn one(&mut self, e: &Shown, delta: bool, out: &mut Vec<Arc<str>>) {
+        if e.connection == self.me {
+            return;
+        }
+        let near = self.near(e);
+        match (near, self.known.get(&e.connection).copied()) {
+            (true, Some(Known::Full)) => {
+                if let Some(d) = e.delta.as_ref().filter(|_| delta) {
+                    out.push(d.clone());
+                }
+            }
+            (true, _) => {
+                out.push(e.full.clone());
+                self.known.insert(e.connection, Known::Full);
+            }
+            (false, Some(Known::Light)) => {}
+            (false, _) => {
+                out.push(e.light.clone());
+                self.known.insert(e.connection, Known::Light);
+            }
+        }
+    }
+
+    fn frame(board: Uuid, parts: Vec<Arc<str>>) -> Option<String> {
+        if parts.is_empty() {
+            return None;
+        }
+        let mut s = String::with_capacity(64 + parts.iter().map(|p| p.len() + 1).sum::<usize>());
+        s.push_str("{\"type\":\"presences\",\"board-id\":\"");
+        s.push_str(&board.to_string());
+        s.push_str("\",\"presences\":[");
+        for (i, p) in parts.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            s.push_str(p);
+        }
+        s.push_str("]}");
+        Some(s)
+    }
+
+    /// What this socket sends of a tick's `frame` (none when it isn't on that board).
+    /// (Those `gone` — that left, as this socket has heard — are left out.)
+    pub fn of_frame(&mut self, frame: &Frame, gone: &std::collections::HashSet<Uuid>) -> Option<String> {
+        if self.board != Some(frame.board) {
+            return None;
+        }
+        let mut parts = vec![];
+        for c in &frame.gone {
+            if self.known.remove(c).is_some() {
+                parts.push(format!("{{\"connection\":\"{c}\",\"state\":null}}").into());
+            }
+        }
+        for e in frame.entries.iter().filter(|e| !gone.contains(&e.connection)) {
+            self.one(e, true, &mut parts);
+        }
+        Self::frame(frame.board, parts)
+    }
+
+    /// What this socket sends of everyone on its board as they are (`shown`):
+    /// those newly near in full, those newly out of reach light.
+    pub fn of_all(&mut self, shown: &[Arc<Shown>]) -> Option<String> {
+        let board = self.board?;
+        let mut parts = vec![];
+        for e in shown {
+            self.one(e, false, &mut parts);
+        }
+        Self::frame(board, parts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn st(x: f64, y: f64, name: &str) -> Value {
+        json!({ "pos": {"x": x, "y": y}, "name": name, "view": {"x": x - 500.0, "y": y - 300.0, "width": 1000, "height": 600}, "selection": [] })
+    }
+
+    fn parsed(frame: Option<String>) -> Vec<Value> {
+        frame.map(|f| serde_json::from_str::<Value>(&f).unwrap()["presences"].as_array().unwrap().clone()).unwrap_or_default()
+    }
+
+    /// Near: the full state, then only what changed; far: who it is, no
+    /// pointer; coming near: the full state; leaving: light again; gone: null.
+    #[test]
+    fn a_socket_hears_what_is_near_and_what_changed() {
+        let (board, me, near, far) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut t = Tables::default();
+        let mut seen = Seen::new(me);
+        seen.own(board, &st(0.0, 0.0, "Me"));
+        t.put(board, vec![], near, near, true, st(100.0, 100.0, "Near"), false);
+        t.put(board, vec![], far, far, true, st(9000.0, 9000.0, "Far"), false);
+        let (frames, _) = t.tick(0, false);
+        let got = parsed(seen.of_frame(&frames[0].0, &Default::default()));
+        let by = |c: Uuid| got.iter().find(|e| e["connection"] == c.to_string()).cloned().unwrap();
+        assert_eq!(by(near)["full"], true);
+        assert_eq!(by(near)["state"]["pos"]["x"], 100.0);
+        assert_eq!(by(far)["state"], json!({"name": "Far"}), "far away: only who it is");
+        // The near one moves a little: just its pointer (and its view).
+        t.put(board, vec![], near, near, true, st(120.0, 100.0, "Near"), false);
+        let got = parsed(seen.of_frame(&t.tick(0, false).0[0].0, &Default::default()));
+        assert_eq!(got.len(), 1);
+        assert!(got[0].get("full").is_none());
+        assert_eq!(got[0]["state"]["pos"]["x"], 120.0);
+        assert!(got[0]["state"].get("name").is_none(), "unchanged fields stay out");
+        // The far one comes near: in full. The near one goes far: light.
+        t.put(board, vec![], far, far, true, st(50.0, 50.0, "Far"), false);
+        t.put(board, vec![], near, near, true, st(8000.0, 8000.0, "Near"), false);
+        let got = parsed(seen.of_frame(&t.tick(0, false).0[0].0, &Default::default()));
+        let by = |c: Uuid| got.iter().find(|e| e["connection"] == c.to_string()).cloned().unwrap();
+        assert_eq!(by(far)["full"], true);
+        assert_eq!(by(near)["state"], json!({"name": "Near"}));
+        // Moving to another board: gone from this one.
+        t.put(Uuid::new_v4(), vec![], far, far, true, st(0.0, 0.0, "Far"), false);
+        let frames = t.tick(0, false).0;
+        let here = frames.iter().find(|(f, _)| f.board == board).unwrap();
+        assert_eq!(parsed(seen.of_frame(&here.0, &Default::default())), vec![json!({"connection": far.to_string(), "state": null})]);
+    }
+
+    /// Following someone: their state, wherever they are.
+    #[test]
+    fn whom_a_socket_follows_is_always_near() {
+        let (board, me, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut t = Tables::default();
+        let mut seen = Seen::new(me);
+        let mut mine = st(0.0, 0.0, "Me");
+        mine["following"] = json!(other.to_string());
+        seen.own(board, &mine);
+        t.put(board, vec![], other, other, true, st(9000.0, 9000.0, "Other"), false);
+        let got = parsed(seen.of_frame(&t.tick(0, false).0[0].0, &Default::default()));
+        assert_eq!(got[0]["full"], true);
+    }
+
+    /// In a crowd of watchers, their pointers stay to themselves; editors' don't.
+    #[test]
+    fn a_crowd_of_watchers_keeps_its_pointers() {
+        let (board, me, editor) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut t = Tables::default();
+        let mut seen = Seen::new(me);
+        seen.own(board, &st(0.0, 0.0, "Me"));
+        t.put(board, vec![], editor, editor, true, st(10.0, 10.0, "Editor"), false);
+        let watchers: Vec<Uuid> = (0..=CROWD).map(|_| Uuid::new_v4()).collect();
+        for w in &watchers {
+            t.put(board, vec![], *w, *w, false, st(10.0, 10.0, "Watcher"), false);
+        }
+        let got = parsed(seen.of_frame(&t.tick(0, false).0[0].0, &Default::default()));
+        let by = |c: Uuid| got.iter().find(|e| e["connection"] == c.to_string()).cloned().unwrap();
+        assert!(by(editor)["state"].get("pos").is_some());
+        assert_eq!(by(watchers[0])["state"], json!({"name": "Watcher"}));
+    }
+}

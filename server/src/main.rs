@@ -27,6 +27,7 @@ mod hub;
 mod items;
 mod links;
 mod loads;
+mod presence;
 mod mail;
 mod mcp;
 mod notifications;

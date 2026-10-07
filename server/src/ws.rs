@@ -154,7 +154,7 @@ impl Audience {
 /// be heard of) those items, encoded for this connection. Presence of the
 /// connections `gone` (that left, as this connection has heard) is left out.
 /// (A connection hears its own presence in a batch, and skips it.)
-async fn outgoing(st: &AppState, audience: &mut Audience, gone: &HashSet<Uuid>, p: &Published) -> Option<Utf8Bytes> {
+async fn outgoing(st: &AppState, audience: &mut Audience, seen: &mut crate::presence::Seen, gone: &HashSet<Uuid>, p: &Published) -> Option<Utf8Bytes> {
     match &p.event {
         Event::Items { stag, items, origin } => {
             let mut keep = Vec::with_capacity(items.len());
@@ -173,22 +173,20 @@ async fn outgoing(st: &AppState, audience: &mut Audience, gone: &HashSet<Uuid>, 
                 serde_json::to_string(&Event::Items { stag: *stag, items: kept, origin: *origin }).ok().map(Into::into)
             }
         }
-        Event::Presences { board_id, presences } => {
+        // A tick's presence on a board: what is near this socket (presence.rs).
+        Event::Presences { board_id, .. } => {
+            let frame = p.frame.as_ref()?;
+            if seen.board != Some(*board_id) {
+                return None;
+            }
             let sees = match p.lineage.first().filter(|l| !l.is_empty()) {
                 Some(l) => audience.sees(st, l).await,
                 None => audience.sees_in_db(st, *board_id, None).await,
             };
             if !sees {
-                None
-            } else if presences.iter().any(|s| gone.contains(&s.connection)) {
-                let kept: Vec<_> = presences.iter().filter(|s| !gone.contains(&s.connection)).cloned().collect();
-                if kept.is_empty() {
-                    return None;
-                }
-                serde_json::to_string(&Event::Presences { board_id: *board_id, presences: kept }).ok().map(Into::into)
-            } else {
-                Some(p.json())
+                return None;
             }
+            seen.of_frame(frame, gone).map(Into::into)
         }
         Event::Voting { board_id, .. } => {
             let sees = match p.lineage.first().filter(|l| !l.is_empty()) {
@@ -212,6 +210,8 @@ async fn outgoing(st: &AppState, audience: &mut Audience, gone: &HashSet<Uuid>, 
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// At most this many events are taken at once, to be sent together.
 const BATCH: usize = 256;
+/// How often at most a socket looks again at everyone on its board (when its view moves).
+const SCAN_EVERY: Duration = Duration::from_millis(200);
 /// How long a board's lineage is reused for the presence on it.
 const BOARD_LINEAGE_TTL: Duration = Duration::from_secs(2);
 
@@ -248,6 +248,10 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
     // Connections that left, whose presence still on its way is dropped.
     let mut gone: HashSet<Uuid> = HashSet::new();
     let mut board_lineage: Option<(Uuid, Vec<Uuid>, Instant)> = None;
+    // What this socket's client has of the presence on its board (presence.rs).
+    let viewing = role < Role::Member;
+    let mut seen = crate::presence::Seen::new(connection);
+    let mut last_scan: Option<Instant> = None;
     let (mut tx, mut rx) = socket.split();
     let hello = json!({ "type": "hello", "connection": connection });
     if tx.send(Message::Text(hello.to_string().into())).await.is_err() {
@@ -297,7 +301,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                                 }
                                 _ => {}
                             }
-                            if let Some(text) = outgoing(&st, &mut audience, &gone, &p).await { out.push(text); }
+                            if let Some(text) = outgoing(&st, &mut audience, &mut seen, &gone, &p).await { out.push(text); }
                         }
                         // Fell behind: tell the client to resync from its stag.
                         Err(RecvError::Lagged(_)) => out.push(json!({"type": "resync"}).to_string().into()),
@@ -316,11 +320,18 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                 if closed || !send_all(&mut tx, &mut out).await { break; }
             }
             pv = sub.presence.recv() => {
-                // Presence a connection fell behind on is just missed: newer presence follows.
+                // Presence a connection fell behind on is just missed; what it
+                // had may be wrong, so it is sent all that is near again.
+                if matches!(pv, Err(RecvError::Lagged(_))) {
+                    seen.forget();
+                    if let Some(board) = seen.board {
+                        if let Some(text) = seen.of_all(&st.hub.presence_on(workspace, board, viewing)) { out.push(text.into()); }
+                    }
+                }
                 let mut pv = pv.ok();
                 let mut taken = 1;
                 while let Some(p) = pv.take() {
-                    if let Some(text) = outgoing(&st, &mut audience, &gone, &p).await { out.push(text); }
+                    if let Some(text) = outgoing(&st, &mut audience, &mut seen, &gone, &p).await { out.push(text); }
                     if taken == BATCH { break; }
                     taken += 1;
                     pv = sub.presence.try_recv().ok();
@@ -396,7 +407,18 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                             board_lineage = Some((board_id, l, Instant::now()));
                         }
                         let lineage = board_lineage.as_ref().map(|(_, l, _)| l.clone()).unwrap_or_default();
-                        st.hub.publish_with(workspace, Event::Presence { board_id, user_id: user, connection, state }, vec![lineage]);
+                        // Its board, view and whom it follows decide what it hears of the others':
+                        // when they change, everyone on the board as they are (at most 5 times a second).
+                        let moved = seen.own(board_id, &state);
+                        let editor = role >= Role::Member;
+                        st.hub.publish_with(workspace, Event::Presence { board_id, user_id: user, connection, state, editor }, vec![lineage.clone()]);
+                        if moved && last_scan.is_none_or(|t| t.elapsed() >= SCAN_EVERY) && audience.sees(&st, &lineage).await {
+                            last_scan = Some(Instant::now());
+                            if let Some(text) = seen.of_all(&st.hub.presence_on(workspace, board_id, viewing)) {
+                                out.push(text.into());
+                                if !send_all(&mut tx, &mut out).await { break; }
+                            }
+                        }
                         continue;
                     }
                     Ok(ClientMsg::Ping) => json!({"type": "pong"}),

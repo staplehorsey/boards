@@ -336,11 +336,35 @@
         (.catch (fn [e] (js/console.warn "items.sync failed" e))))))
 
 (defn set-presences
-  "The presence of connections on `board-id`: [connection user-id state]s."
+  "The presence of connections on `board-id`: [connection user-id state]s; a
+  nil state: the connection is no longer on the board."
   [db board-id presences]
-  (reduce (fn [db [connection user-id state]] (mp/set-presence db board-id connection user-id state)) db presences))
+  (reduce (fn [db [connection user-id state]]
+            (if (nil? state)
+              (mp/remove-connection db connection)
+              (mp/set-presence db board-id connection user-id state)))
+          db presences))
 
 (flow/reg-event ::set-presences set-presences)
+
+;; Each connection's presence as the server sent it: its whole state, then
+;; only what changed (a field gone: null), or null when it left the board.
+(defonce ^:private presence-states (atom {}))
+
+(defn- presence-entry
+  "[connection user-id state] for a `presences` entry, its state the whole
+  state now (merged with what came before unless the entry is `full`)."
+  [^js p]
+  (let [connection (aget p "connection")
+        raw (aget p "state")]
+    (if (nil? raw)
+      (do (swap! presence-states dissoc connection)
+          [connection nil nil])
+      (let [delta (js->clj raw :keywordize-keys true)
+            state (if (aget p "full") delta (merge (get @presence-states connection) delta))
+            state (into {} (remove (comp nil? val)) state)]
+        (swap! presence-states assoc connection state)
+        [connection (some-> (aget p "user-id") uuid) state]))))
 
 (defn- on-message [^js e]
   (let [^js msg (js/JSON.parse (.-data e))]
@@ -357,13 +381,12 @@
                                (some-> (aget msg "workspace-id") uuid))
       "voting" (flow/dispatch (keyword "board.voting.state" "session-changed") (uuid (aget msg "board-id")))
       ;; Everyone's latest presence on a board, gathered by the server (ours among it).
+      ;; The presence near this client's view on its board, gathered by the
+      ;; server; others' as who they are (server/src/presence.rs).
       "presences" (let [me (:connection @state)
                         others (remove #(= me (aget % "connection")) (aget msg "presences"))]
                     (when (seq others)
-                      (flow/dispatch ::set-presences (uuid (aget msg "board-id"))
-                                     (mapv (fn [^js p] [(aget p "connection") (uuid (aget p "user-id"))
-                                                        (js->clj (aget p "state") :keywordize-keys true)])
-                                           others))
+                      (flow/dispatch ::set-presences (uuid (aget msg "board-id")) (mapv presence-entry others))
                       ;; Their moves, if any, move the objects here too.
                       (flow/dispatch :board.multiplayer.moves/sync)))
       "left" (do (flow/dispatch ::mp/remove-connection (aget msg "connection"))
@@ -416,6 +439,7 @@
             (when (identical? socket (:socket @state))
               (swap! state assoc :socket nil :connection nil)
               (requeue-inflight!)
+              (reset! presence-states {})
               (flow/dispatch ::mp/clear-presence)
               (flow/dispatch :board.multiplayer.moves/sync)
               (reconnect-later!))))))
@@ -452,9 +476,10 @@
   (when (:latest @presence) (send-presence-now!)))
 
 (defn send-presence!
-  "Shares this client's state on `board-id`: {:pos :selection :name}.
-  Throttled to about 20 per second."
-  [board-id state]
-  (swap! presence assoc :latest {:board-id (str board-id) :state state})
+  "Shares this client's state on `board-id`: {:pos :selection :name :view
+  :following}. Throttled to about 20 per second; 4 for those who can't edit
+  (whose pointers others see only on small boards)."
+  [board-id own]
+  (swap! presence assoc :latest {:board-id (str board-id) :state own})
   (when-not (:timer @presence)
-    (swap! presence assoc :timer (js/setTimeout send-presence-now! 50))))
+    (swap! presence assoc :timer (js/setTimeout send-presence-now! (if (= :readwrite (:access @state)) 50 250)))))
