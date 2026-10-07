@@ -219,8 +219,15 @@
                                                        (if (seq blocks)
                                                          (into {} blocks)
                                                          {(random-uuid) {:tag :p :idx "1" :content []}}))}})))
+               ;; Only a description that changed is saved: a blur on the empty one saves nothing
+               ;; (it would tell the card about a description it doesn't have).
                save! (fn []
-                       (flow/dispatch ::state/set-description-blocks task-id (description-blocks-of @flow/app-db draft-id)))]
+                       (let [db @flow/app-db
+                             blocks (description-blocks-of db draft-id)
+                             blank? (every? (fn [[_ b]] (and (= :p (:tag b)) (empty? (:content b)))) blocks)
+                             saved (get-in (items/get-item db task-id) [:data :description] {})]
+                         (when-not (or (= (into {} blocks) saved) (and blank? (empty? saved)))
+                           (flow/dispatch ::state/set-description-blocks task-id blocks))))]
     (let [draft (<sub :editor.core.views.input/draft draft-id)]
       [:div {:data-wc "task-description" :class "us-44a0e978"
              :style {:cursor "text" :min-height 80 "--ideal-text-width" "100%"
@@ -229,7 +236,8 @@
              :on-blur (fn [^js e]
                         (when-not (.contains (.-currentTarget e) (.-relatedTarget e))
                           (save!)
-                          (flow/dispatch :editor.core.state.focus/clear-focus)))
+                          (when (:editor.core.state.focus/focused-editor-id @flow/app-db)
+                            (flow/dispatch :editor.core.state.focus/clear-focus))))
              :on-key-down (fn [^js e] (.stopPropagation e))}
        (when draft [editor-views/comment-editor-view {:file-id nil :page? true} draft])])
     (finally
