@@ -94,7 +94,7 @@
       (or (and can-paste? (= :prompt read)) (= :prompt write)) [grant-access-notice]
       (or (and can-paste? (not= :granted read)) (not= :granted write)) [shortcut-notice])))
 
-(defn- read-clipboard
+(defn read-clipboard
   "A promise of the clipboard's {:html :text} (its first item). Original:
   yLd."
   []
@@ -376,27 +376,20 @@
      [thumbnail-item vk item-id]
      [template-tip-item vk object]]))
 
-(defn- table-menu
-  "The menu of a table's selected cells: the clipboard, and rows and columns
-  to insert beside them; for selected whole columns or rows, those to insert
-  and a Remove. Copying, cutting and pasting work on the cells themselves
-  (board.table.clipboard). Original: vVi (lVi, uVi)."
-  [vk {:keys [item-id] :as table} {:keys [left top]} sel]
-  (let [pos (<sub ::viewport/window->board-pos vk {:x left :y top})
-        {:keys [r0 r1 c0 c1]} (table-select/bounds sel)
+(defn table-menu-content
+  "The menu of the selected cells `sel` of table `item-id` (`table` as the
+  engine takes it), on a board or in a doc: the clipboard (`paste!` pastes),
+  and rows and columns to insert beside them; for selected whole columns or
+  rows, those to insert and a Remove. Copying, cutting and pasting work on the
+  cells themselves (board.table.clipboard). Original: vVi (lVi, uVi)."
+  [item-id table sel paste!]
+  (let [{:keys [r0 r1 c0 c1]} (table-select/bounds sel)
         insert (fn [event index] #(flow/dispatch event item-id index))]
     ;; 320 wide, like the original's. Original: the wrapper of vVi.
     [:div {:class "us-3a3f5b78"}
      [menu-item {:title "Copy" :icon :copy-20 :on-click #(js/document.execCommand "copy") :shortcut [c/mod-key "C"]}]
      [menu-item {:title "Cut" :icon :cut-20 :on-click #(js/document.execCommand "cut") :shortcut [c/mod-key "X"]}]
-     [menu-item {:title "Paste" :icon :paste-20 :shortcut [c/mod-key "V"]
-                 :on-click (fn []
-                             (when-not (<sub :board.input.state/input-active?)
-                               (-> (read-clipboard)
-                                   (.then (fn [data]
-                                            (when data
-                                              (flow/dispatch :common.clipboard.state/handle-paste vk (assoc data :pos pos)))))
-                                   (.catch (fn [_] nil)))))}]
+     [menu-item {:title "Paste" :icon :paste-20 :shortcut [c/mod-key "V"] :on-click paste!}]
      [menu-separator]
      (case (:kind sel)
        :cols
@@ -422,6 +415,19 @@
         [menu-item {:title "Insert row below" :icon :table-insert-row-below-20 :on-click (insert :common.table.state.ops/insert-row (inc r1))}]
         [menu-item {:title "Insert column left" :icon :table-insert-col-left-20 :on-click (insert :common.table.state.ops/insert-column c0)}]
         [menu-item {:title "Insert column right" :icon :table-insert-col-right-20 :on-click (insert :common.table.state.ops/insert-column (inc c1))}]])]))
+
+(defn- table-menu
+  "The menu of a board table's selected cells."
+  [vk {:keys [item-id] :as table} {:keys [left top]} sel]
+  (let [pos (<sub ::viewport/window->board-pos vk {:x left :y top})]
+    [table-menu-content item-id table sel
+     (fn []
+       (when-not (<sub :board.input.state/input-active?)
+         (-> (read-clipboard)
+             (.then (fn [data]
+                      (when data
+                        (flow/dispatch :common.clipboard.state/handle-paste vk (assoc data :pos pos)))))
+             (.catch (fn [_] nil)))))]))
 
 (defn- direction-item [title icon shortcut on-click]
   [menu-item {:title title :icon icon :shortcut shortcut :on-click on-click}])

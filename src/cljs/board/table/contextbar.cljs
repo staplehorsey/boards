@@ -15,6 +15,7 @@
             [board.table.select :as select]
             [board.table.style :as style]
             [common.table.head.state.deco]
+            [common.table.comment.state :as table-comment]
             [common.table.state.table :as table-state]
             [common.table.state.ops]
             [common.table.state.undo]
@@ -229,7 +230,7 @@
        (more :separator? true :duplicate? false :comment? false)
 
        :else
-       (more :separator? false :duplicate? false))]))
+       (more :separator? false :duplicate? false :comment-target (table-comment/cell-target db id)))]))
 
 (defn- cell-bar [ids vk sel]
   [frame {:ids ids :viewport-key vk}

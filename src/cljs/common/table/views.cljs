@@ -54,10 +54,10 @@
         x (- x 2) y (- y 2) width (+ width 4) height (+ height 4)]
     [:g {:data-wc "table-selection-outline"}
      [:rect {:x x :y y :width width :height height :rx 2 :ry 2
-             :fill "color-mix(in srgb,var(--us-selection-rect-875f4407) 3%,transparent)" :stroke :none
+             :fill "color-mix(in srgb,var(--table-chrome-accent, var(--us-selection-rect-875f4407)) 3%,transparent)" :stroke :none
              :pointer-events :none}]
      [:rect {:x (+ x (/ w 2)) :y (+ y (/ w 2)) :width (- width w) :height (- height w) :rx 2 :ry 2
-             :fill :none :stroke "var(--us-selection-rect-875f4407)" :stroke-width w :pointer-events :none}]]))
+             :fill :none :stroke "var(--table-chrome-accent, var(--us-selection-rect-875f4407))" :stroke-width w :pointer-events :none}]]))
 
 (defn strip
   "A white bar round the outer box `{:x :y :width :height}`, with the

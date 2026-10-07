@@ -8,6 +8,7 @@
   Cmp, the gutter badges and boxes with state.dimensions) and the page
   titlebar's comments menu (main.js:304471-305045)."
   (:require [account.state.user :as user]
+            [common.table.comment.state]
             [board.comment.box :as box]
             [board.comment.state :as comments]
             [common.comment.state.crud]
@@ -110,21 +111,58 @@
                        [(str tag-id) (+ (.-scrollTop scroller) (- (.-top (.getBoundingClientRect el)) top))]))
                    tags))))
 
+(defn- measure-cells
+  "Where each commented cell's badge sits (its bottom left), as the distance
+  from the scroller's content top left: {\"row-col\" {:x :y}}."
+  [^js scroller cells]
+  (let [box (.getBoundingClientRect scroller)]
+    (into {} (keep (fn [[row col]]
+                     (when-let [^js el (.querySelector scroller (str "#ce-" row "-" col))]
+                       (let [r (.getBoundingClientRect el)]
+                         [(str row "-" col) {:x (+ (.-scrollLeft scroller) (- (.-left r) (.-left box)) 17)
+                                             :y (+ (.-scrollTop scroller) (- (.-bottom r) (.-top box)) -3)}])))
+                   cells))))
+
+(defn- cell-badge [{:keys [x y]} user-id open? on-click]
+  [:button {:type "button" :aria-label "Comment thread" :data-cell-comment true :on-click on-click :on-mouse-down #(.stopPropagation %)
+            :style {:position "absolute" :left (- x 12) :top (- y 12) :width 24 :height 24 :padding 0 :pointer-events "auto"
+                    :border-radius "50%" :background "none" :cursor "pointer" :overflow "hidden"
+                    :box-shadow (when open? "0 0 0 1.5px var(--us-fg-accent-blue-5536ed72)")
+                    :border 0}}
+   [:span {:style {:display "block" :width 32 :height 32 :transform "scale(0.75)" :transform-origin "0 0"}}
+    [box/avatar user-id]]])
+
 (defn- gutter*
   [vk page-id]
   (let [threads (<sub ::state/text-threads page-id)
+        cell-threads (<sub :common.table.comment.state/doc-threads page-id)
         show-resolved? (<sub ::state/show-resolved-comments?)
         threads (if show-resolved? threads (remove (comp comments/resolved? :root) threads))
         open (<sub ::comments/open)
         {:keys [ideal-text-width]} (<sub :page.text-options.state/metrics)
         tags (cond-> (mapv :tag-id threads)
                (and (:tag-id open) (not-any? #{(:tag-id open)} (map :tag-id threads))) (conj (:tag-id open)))
+        cells (cond-> (mapv (comp :attached-to-id :data) cell-threads)
+                (vector? (:object-id open)) (conj (:object-id open)))
         [tops set-tops!] (react/use-state {})
+        [spots set-spots!] (react/use-state {})
         root (react/use-ref nil)
         update! (fn []
                   (when-let [^js sc (some-> (.-current root) (.closest "[data-wc=page-viewport]"))]
-                    (let [t (measure sc tags)]
-                      (set-tops! (fn [old] (if (= old t) old t))))))]
+                    (let [t (measure sc tags)
+                          c (measure-cells sc cells)]
+                      (set-tops! (fn [old] (if (= old t) old t)))
+                      (set-spots! (fn [old] (if (= old c) old c))))))]
+    ;; A press elsewhere lets go of the open comment on a cell (its badge stays).
+    (react/use-effect
+     (fn []
+       (let [h (fn [^js e]
+                 (when (and (vector? (:object-id (flow/sub @flow/app-db ::comments/open)))
+                            (not (.closest (.-target e) "[data-cell-comment],[data-wc=contextbar],[role=menubar]")))
+                   (flow/dispatch ::comments/close)))]
+         (js/window.addEventListener "mousedown" h true)
+         #(js/window.removeEventListener "mousedown" h true)))
+     #js [])
     (react/use-effect
      (fn []
        (let [^js sc (some-> (.-current root) (.closest "[data-wc=page-viewport]"))
@@ -134,11 +172,11 @@
          (when editor (.observe obs editor #js {:subtree true :childList true :characterData true}))
          (js/window.addEventListener "resize" update!)
          #(do (.disconnect obs) (js/window.removeEventListener "resize" update!))))
-     #js [(apply str tags) (str ideal-text-width)])
+     #js [(apply str tags) (str ideal-text-width) (pr-str cells)])
     (let [x (str "calc(50% + " (/ ideal-text-width 2) "px + 16px)")
           user-id (<sub :account.state.user/user-id)]
       [:div {:ref #(set! (.-current root) %) :data-wc "comment-gutter"
-             :style {:position "absolute" :top 0 :left 0 :width "100%" :height 0 :pointer-events "none"}}
+             :style {:position "absolute" :top 0 :left 0 :width "100%" :height 0 :pointer-events "none" :z-index 10}}
        (for [{:keys [root tag-id]} threads
              :let [top (get tops (str tag-id))]
              :when top]
@@ -148,6 +186,27 @@
                    :style {:position "absolute" :left x :top (+ top 1) :pointer-events "auto" :border 0 :background "none" :padding 0
                            :cursor "pointer" :opacity (if (comments/resolved? root) 0.5 1)}}
           [box/avatar (get-in root [:data :user-id])]])
+       ;; The comments on table cells: a badge at the cell's bottom left, the
+       ;; box of the open one below it.
+       (for [root cell-threads
+             :let [at (get-in root [:data :attached-to-id])
+                   spot (get spots (str (first at) "-" (second at)))]
+             :when spot]
+         ^{:key (str "cell" (:item-id root))}
+         [cell-badge spot (get-in root [:data :user-id]) (= (:item-id root) (:thread-id open))
+          #(flow/dispatch ::comments/open-thread (:item-id root))])
+       (when (and (vector? (:object-id open)) (nil? (:thread-id open)))
+         (when-let [spot (get spots (str (first (:object-id open)) "-" (second (:object-id open))))]
+           ^{:key "cell-pending"} [cell-badge spot user-id true (fn [])]))
+       (when (vector? (:object-id open))
+         (let [at (if (:thread-id open)
+                    (some #(when (= (:thread-id open) (:item-id %)) (get-in % [:data :attached-to-id])) cell-threads)
+                    (:object-id open))]
+           (when-let [{:keys [x y]} (get spots (str (first at) "-" (second at)))]
+             ^{:key "cell-box"}
+             [:div {:data-cell-comment true :style {:position "absolute" :left (- x 32) :top (+ y 22) :pointer-events "auto"}
+                    :on-mouse-down #(.stopPropagation %)}
+              [box/shell 0 0 [box/thread-content vk open {:on-cancel #(flow/dispatch ::comments/cancel)}]]])))
        (when-let [tag-id (:tag-id open)]
          (when-let [top (get tops (str tag-id))]
            ^{:key (str "box" tag-id)}

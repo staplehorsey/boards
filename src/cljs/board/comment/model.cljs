@@ -5,7 +5,8 @@
   common.comment.model.
   A comment is an item {:item-type :comment :data {:attached-to-id :content
   :published :user-id :pos :resolved …}}."
-  (:require [clojure.string :as str]))
+  (:require [board.table.model :as table-model]
+            [clojure.string :as str]))
 
 (defn comment-item? [item] (= :comment (:item-type item)))
 
@@ -64,6 +65,20 @@
   [attached-to-id]
   (if (vector? attached-to-id) (first attached-to-id) attached-to-id))
 
+(defn target-object
+  "The object a comment attached to `attached-to-id` is on, among `children`:
+  the object itself, the compound of one of its parts, or for a cell of a
+  table ([row-id col-id], the row an item of the table's head) the table.
+  Original: the table comments' target (common.table.comment.state)."
+  [children attached-to-id]
+  (let [item (get children (target-id attached-to-id))]
+    (if (= :tb-row (:item-type item))
+      (let [head-id (get-in item [:data :head-id])]
+        (first (filter #(and (= :object (:item-type %)) (not (:deleted %))
+                             (= head-id (get-in % [:data :head-id])))
+                       (vals children))))
+      item)))
+
 (defmulti sub-object-anchor
   "Where a thread's badge sits on part `part-id` of compound `object`, or nil
   when it has no such part. Original: sub-object-comment-position (TCh)."
@@ -84,7 +99,13 @@
   [object data]
   (if object
     (if (vector? (:attached-to-id data))
-      (sub-object-anchor object (second (:attached-to-id data)))
+      (if (= :fresh-table (get-in object [:data :object-type]))
+        ;; A cell of a table: the badge sits at the cell's bottom left.
+        (let [[row-id col-id] (:attached-to-id data)]
+          (when (and (get-in object [:data :rows row-id]) (get-in object [:data :cols col-id]))
+            (let [{:keys [x y height]} (table-model/cell-rect object row-id col-id)]
+              {:x (+ x 17) :y (- (+ y height) 3)})))
+        (sub-object-anchor object (second (:attached-to-id data))))
       (let [{:keys [x y width]} (get-in object [:data :rect])] {:x (+ x width) :y y}))
     (:pos data)))
 

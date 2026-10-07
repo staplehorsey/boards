@@ -81,7 +81,7 @@ export default {
     assert.equal(await chrome(), 0, 'Escape again lets the table go');
 
     // A press on a cell focuses it; typing on it starts its input; Enter does too.
-    const cell = id => page.locator(`[data-wc=table-block] [role=row]:nth-child(${id[0]}) > [role]:nth-child(${id[1]})`);
+    const cell = id => page.locator('[data-wc=table-block] [role=row]').nth(id[0] - 1).locator('[role=gridcell], [role=columnheader]').nth(id[1] - 1);
     await cell([2, 2]).click();
     await settle();
     assert.equal(await grips(), 1, 'a press on a cell selects it');
@@ -144,8 +144,8 @@ export default {
     const tbc = await page.locator('[id^=tbc-]').boundingBox();
     await page.mouse.click(tbc.x + 100, tbc.y - 20);
     await settle();
-    // The bar of the selected column ends with its remove button and the one that lets go.
-    const remove = page.locator('[role=menubar] button').nth(-2);
+    // The bar of the selected column ends with its remove button, the More menu and the one that lets go.
+    const remove = page.locator('[role=menubar] button').nth(-3);
     await remove.click();
     await settle();
     g = await grid();
