@@ -487,7 +487,7 @@
 
 (def atomic-tags
   "The blocks that are not text: a picture, a file, a card, a divider."
-  #{:divider :image :attachment :nest})
+  #{:divider :image :attachment :nest :embed})
 
 (defn- atomic-neighbour
   "The id of the atomic block `direction` (:backward, :forward) of the caret at

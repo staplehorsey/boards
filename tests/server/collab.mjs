@@ -181,5 +181,17 @@ await run('collaboration', async browser => {
     const file = (await mcp('get_object', {item_id: doc.id})).data;
     assert.equal(file[':content'], undefined, 'the doc\'s file has no :content');
     assert.equal(file[':title'], 'Shared doc');
+    // Each sees where the other has the caret, and what is selected.
+    await block(alice, 'Beta').click();
+    await alice.page.keyboard.press('End');
+    await alice.page.keyboard.press('Shift+Home');
+    await waitFor(async () => (await bob.page.locator('[data-wc=doc-caret]').allInnerTexts()).some(t => /Alice/.test(t)),
+      {message: 'Alice\'s caret in Bob\'s doc'});
+    await waitFor(async () => (await bob.page.locator('[data-wc=doc-presence] div[style*="opacity: 0.22"]').count()) > 0,
+      {message: 'her selection shows'});
+    // It goes when she leaves the doc.
+    await alice.page.goto(BASE);
+    await ready(alice.page);
+    await waitFor(async () => (await bob.page.locator('[data-wc=doc-caret]').count()) === 0, {message: 'her caret gone'});
   });
 });

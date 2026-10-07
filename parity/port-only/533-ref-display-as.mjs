@@ -39,7 +39,7 @@ export default {
     await settle();
     const menu = page.locator('[data-wc=display-as-menu]');
     assert.equal(await menu.count(), 1, 'the menu opens with the caret in the mention');
-    assert.deepEqual(await menu.locator('[role=option]').allInnerTexts(), ['Workspace link', 'Link', 'Title']);
+    assert.deepEqual(await menu.locator('[role=option]').allInnerTexts(), ['Workspace link', 'Link', 'Title', 'Embed']);
     await page.keyboard.press('Home');
     await settle();
     assert.equal(await menu.count(), 0, 'and goes with the caret');
