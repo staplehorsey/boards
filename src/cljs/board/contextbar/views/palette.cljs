@@ -1347,6 +1347,15 @@
    [freehand-kind-controls ids vk]
    [more-buttons ids vk]])
 
+(defmethod options* :code [_ ids vk]
+  ;; A code object: its text size, the syntax of its code (cOg), the common buttons.
+  ;; Original: NU of :code (the syntax highlighting menu, then the plugin's).
+  [frame {:ids ids :viewport-key vk}
+   [filter-selection ids vk]
+   [text-size ids vk {}]
+   [code-language ids vk]
+   [more-buttons ids vk]])
+
 (defmethod options* :text [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]
     [frame {:ids ids :viewport-key vk}

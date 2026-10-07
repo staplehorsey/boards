@@ -218,8 +218,8 @@
   What is dropped on the canvas (Ceh, Aeh, zeh, Beh) is added to the board by
   board.canvas.drop: files, text and pages where they are dropped, sidebar items
   as links. The touch handlers (weh, xeh, yeh) are board.canvas.views.touch.
-  TODO(port): the link card that follows the pointer while sidebar items are dragged over
-  the board (ZZe and O1f), which the drop alone replaces here."
+  The link card that follows the pointer while sidebar items are dragged over the board
+  (ZZe, O1f) is the placeholder board.canvas.drop shows."
   [vk active?]
   (let [controller (pointer/use-controller vk active?)
         el (react/use-ref nil)]
@@ -240,7 +240,7 @@
            :on-double-click #(on-double-click vk %)
            :on-context-menu #(on-context-menu vk %)
            :on-drag-enter on-drag-enter-or-leave
-           :on-drag-leave on-drag-enter-or-leave
+           :on-drag-leave #(drop/on-drag-leave vk %)
            :on-drag-over #(drop/on-drag-over vk %)
            :on-drop #(drop/on-drop vk %)
            :on-mouse-leave #(flow/dispatch ::on-mouse-leave' vk (event-info %))

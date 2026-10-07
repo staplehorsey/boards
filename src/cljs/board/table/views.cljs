@@ -458,9 +458,9 @@
      ;; The cell that has the focus has its editor ready, once the mouse is up.
      (when (and sel (not (<sub ::selection-state/select-cell-mouse-pressed?)) (not (<sub ::reorder/dragging?)))
        (let [[row-ids col-ids] (select/dims object)
-             ;; One cell, or the first of the columns or rows the grips took in.
+             ;; The cell the focus is in, or the first of the columns or rows the grips took in.
              [r c] (case (:kind sel)
-                     :cells (when (= (:anchor sel) (:focus sel)) (:focus sel))
+                     :cells (:focus sel)
                      (:cols :rows) (:anchor sel)
                      nil)]
          (when (and r (< -1 r (count row-ids)) (< -1 c (count col-ids)))

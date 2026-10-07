@@ -8,6 +8,7 @@
   (:require [app.snackbar.state :as snackbar]
             [board.attachment.state :as attachment]
             [board.clipboard.data :as data]
+            [board.clipboard.excalidraw :as excalidraw]
             [board.clipboard.state :as state]
             [board.input.state :as input]
             [board.link.state.add :as link-add]
@@ -233,6 +234,8 @@
         markdown? (data/markdown? text)
         payload? (some? (state/read-payload html))
         ;; One object selected: the text goes into it (unless the clipboard has more than text).
+        drawing (when (and (not (or (seq files) payload? table)) (excalidraw/excalidraw? text))
+                  (excalidraw/convert db vk text))
         mermaid (when (not (or (seq files) payload? table))
                   (mermaid-import/paste db vk text (flow/sub db ::viewport/visible-canvas-center vk)))
         into-selected (when (and (not (seq files)) (not payload?) (not (data/url? text)) (not table))
@@ -243,6 +246,9 @@
       (or (seq files) payload?) db
 
       into-selected into-selected
+
+      ;; A drawing copied in Excalidraw.
+      drawing (state/paste-objects db vk (assoc drawing :center? true))
 
       table
       (add-pieces db vk [{:type :table :table table}] (start-at db vk pos))

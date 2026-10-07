@@ -9,10 +9,8 @@
   The other types render where they live: the groups' (Twg: their rect is their
   children's) in board.group.state.upd, the icons' in board.icon.object, and the
   sequence diagram's, tasks', stacks', notes', links', attachments' and
-  freehand's in their own namespaces.
-  TODO(port): the :code object (the Code tool's block of code, y1f, which the
-  port's Code tool does not make yet) and the legacy :image type (an image is an
-  :attachment here)."
+  freehand's in their own namespaces, the code object's (y1f) in board.code.state.
+  The legacy :image type is an :attachment here."
   (:require ["/geom/unipath.js" :as unipath]
             [board.frame.model :as frame]
             [board.text.layout :as layout]

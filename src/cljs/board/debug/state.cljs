@@ -5,8 +5,10 @@
   a developer's console, as in the original. Original: board.debug.state.search
   (r4h, d4h/e4h: T$g, U$g) and the registry Dah of board.debug.views.overlay
   (main.js:317831, 318043-318076, 493374).
-  TODO(port): the chunk highlighting (A4h: Fah, Bah, Cah), the debug search
-  that drives it (board.debug.state.search) and the debug sidebar."
+  The chunk highlighting is board.debug.state.search; the admin's commands that
+  turn it on are in board.views.cmd.
+  TODO(port): the debug sidebar's other tabs (board.debug.views.sidebar: snapping,
+  health, fake movements and cursors, objects, settings)."
   (:require [uni.flow :as flow]))
 
 (flow/reg-sub ::highlighted-things

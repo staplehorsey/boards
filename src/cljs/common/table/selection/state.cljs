@@ -8,6 +8,7 @@
   (set-select-cell-mouse-pressed Exl/hgf, unfocus-cells Kzk/Hff, select-table
   e5j/Iff, set-focus-cell-id and move-anchor-focus; main.js:254055-254135)."
   (:require [board.table.model :as model]
+            [common.reactions.state.emoji]
             [items.state :as items]
             [uni.flow :as flow]))
 
@@ -50,7 +51,8 @@
   "The table is selected as a whole: no cell of it is. Original: Iff (the cells
   are unfocused, Hff, and the table, JCc of its state, is selected again)."
   [db table-id]
-  (update db model/selection-key dissoc table-id))
+  (-> (update db model/selection-key dissoc table-id)
+      (flow/call-event :common.reactions.state.emoji/load-emojis)))
 
 (flow/reg-event ::select-table select-table)
 

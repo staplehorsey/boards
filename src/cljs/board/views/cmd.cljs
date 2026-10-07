@@ -6,6 +6,7 @@
   (:require [board.print.state :as print-state]
             [board.mermaid.export :as mermaid]
             [board.share.copy-as :as copy-as]
+            [board.debug.state.search]
             [items.state.tip]
             [board.attachment.state :as attachment]
             [board.clipboard.state]
@@ -396,7 +397,11 @@
         can-remove? (<sub :items.state.tip/can-remove-all? file-id)
         highlight? (<sub :items.state.tip/highlight-tips-enabled?)]
     (commands
-     [{:id :board-edit-set-template-tip :title "Set as Template Tip" :category :edit :icon :info-20
+     [{:id :board-debug-highlight-chunks :title (str (if (<sub :board.debug.state.search/chunk-highlighting-active?) "Hide" "Show") " AI search chunks")
+       :category :edit :icon :info-20 :hidden? (not (<sub :items.state.tip/has-set-feature?))
+       :on-invoke-fn #(flow/dispatch :board.debug.state.search/set-chunk-highlighting-active
+                                     (not (flow/sub @flow/app-db :board.debug.state.search/chunk-highlighting-active?)))}
+      {:id :board-edit-set-template-tip :title "Set as Template Tip" :category :edit :icon :info-20
        :hidden? (not can-set?) :disabled? (empty? ids) :when :kb-pred/readwrite
        :on-invoke-fn #(doseq [id ids] (flow/dispatch :items.state.tip/toggle-tip file-id id))}
       {:id :board-edit-highlight-tips :title (str (if highlight? "Hide" "Show") " all tips in this file") :category :edit

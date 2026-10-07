@@ -14,12 +14,11 @@
   board.sequence-diagram.compound.drag, participant types in
   board.sequence-diagram.diagram, comments in
   board.sequence-diagram.compound.comment.state.
-  TODO(port): the hover quick-add of a selected diagram (the \"+\" slots
-  between and beside participants that add one, and the pills along a
-  lifeline that add an event: original aGh/gGh/eGh and KGh/JGh/EGh/tGh) and
-  the AI tools' view of a diagram (Tqg; the port has no AI tool framework).
-  The same changes are made with the keys, the bar and the context menu of
-  the selected part."
+  The hover quick-add of a selected diagram (the + slots and the pills along
+  a lifeline) is board.sequence-diagram.compound.quickadd.
+  TODO(port): the AI tools' view of a diagram (Tqg; the port has no AI tool
+  framework). The same changes are made with the keys, the bar and the context
+  menu of the selected part."
   (:require [board.canvas.events :as events]
             [board.compound.selection :as selection-state :refer [clear-selection select-sub-object selected-sub-object]]
             [board.contextbar.state.frame :as contextbar-frame]
