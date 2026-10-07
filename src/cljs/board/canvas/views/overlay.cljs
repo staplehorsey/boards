@@ -203,8 +203,9 @@
   "Original: Ieh.
   The press, click and double click on objects (feh, heh, oeh, teh) are here, and
   the layers show for a restricted change as for any other (it only blurs).
-  TODO(port): drag and drop and paste on the canvas (weh, xeh, yeh, zeh, Aeh,
-  Beh, Ceh: files and the clipboard)."
+  Drops of files, text and sidebar items are board.canvas.drop (weh, xeh, Ceh).
+  TODO(port): the link card that follows the pointer while sidebar items are dragged over
+  the board (zeh, Aeh, Beh: ZZe and O1f), which the drop alone replaces here."
   [vk active?]
   (let [controller (pointer/use-controller vk active?)
         el (react/use-ref nil)]
