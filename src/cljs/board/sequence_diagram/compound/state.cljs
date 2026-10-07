@@ -14,7 +14,7 @@
   board.sequence-diagram.compound.drag, participant types in
   board.sequence-diagram.diagram, comments in
   board.sequence-diagram.compound.comment.state.
-  The hover quick-add of a selected diagram (the "+" slots and the pills along
+  The hover quick-add of a selected diagram (the + slots and the pills along
   a lifeline) is board.sequence-diagram.compound.quickadd.
   TODO(port): the AI tools' view of a diagram (Tqg; the port has no AI tool
   framework). The same changes are made with the keys, the bar and the context
