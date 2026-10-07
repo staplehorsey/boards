@@ -21,10 +21,6 @@
 (defn- forget-guest! [] (try (js/localStorage.removeItem guest-key) (catch :default _ nil)))
 (defn- storage-set! [k v] (try (js/localStorage.setItem k v) (catch :default _ nil)))
 
-(defn- prefs-key
-  "Where this browser kept the user's settings before the server did."
-  [user-id]
-  (str "boards.server.preferences." user-id))
 (defn- selected-key [workspace-id] (str "boards.server.selected." workspace-id))
 
 ;; What a workspace's role lets the user do with its items: :readwrite, :comment
@@ -99,19 +95,6 @@
     (-> (api/call! "workspace.create" {:name (str (or (not-empty (:name user)) "My") "'s workspace")})
         (.then #(api/call! "account.get-user" {})))))
 
-(defn- settings-of
-  "The user's settings: the server's, else (the first time a browser meets
-  the server's copy) those this browser kept, which are then sent up."
-  [{:keys [user-id data]}]
-  (if (seq data)
-    data
-    (let [legacy (some-> (storage-get (prefs-key user-id)) transit/read)]
-      (when (seq legacy)
-        (-> (api/call! "account.update-user-data" {:data (transit/write legacy)})
-            (.then #(try (js/localStorage.removeItem (prefs-key user-id)) (catch :default _ nil)))
-            (.catch (constantly nil))))
-      legacy)))
-
 (defn- url-item-id
   "?item=<id> opens a board or folder shared with the user (a share link or an
   invitation lead there); it is taken off the URL."
@@ -153,7 +136,7 @@
                    {:user user
                     :workspace-id workspace-id
                     :items items
-                    :preferences (settings-of user)
+                    :preferences (:data user)
                     :selected-id (or selected-id (some-> (storage-get (selected-key workspace-id)) uuid))}))))))
 
 (defn- load-guest
@@ -163,7 +146,7 @@
   (let [workspace (guest-workspace workspace-id role item-id)
         user (update user :workspaces conj workspace)]
     {:user user :workspace-id workspace-id :items items :guest? true
-     :preferences (settings-of user) :selected-id item-id}))
+     :preferences (:data user) :selected-id item-id}))
 
 (defn- url-share-token
   "?share=<token> is where a link share with a password sends people (the server
