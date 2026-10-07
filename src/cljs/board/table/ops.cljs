@@ -235,11 +235,6 @@
             (select/select id [0 at] [(dec nr) (+ at (dec (count col-ids)))] :cols)))
       db)))
 
-(defn move-columns
-  "`move-columns*`, undoable."
-  [db id col-ids target]
-  (-> (move-columns* db id col-ids target) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/reorder-table-columns)))
-
 (defn move-rows*
   "The rows `row-ids` (adjacent, in order) of table `id` put at place `target`
   among the other rows. Their cells are selected after. Not yet undoable."
@@ -257,14 +252,6 @@
             (rendered id)
             (select/select id [at 0] [(+ at (dec (count row-ids))) (dec nc)] :rows)))
       db)))
-
-(defn move-rows
-  "`move-rows*`, undoable."
-  [db id row-ids target]
-  (-> (move-rows* db id row-ids target) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/reorder-table-rows)))
-
-(flow/reg-event ::move-columns move-columns)
-(flow/reg-event ::move-rows move-rows)
 
 (def min-column-width 30)
 

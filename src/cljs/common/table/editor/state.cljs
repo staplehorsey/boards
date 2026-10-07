@@ -24,7 +24,6 @@
   (get-in db [::ready table-id]))
 
 (flow/reg-sub ::ready-cell (fn [db table-id] (ready-cell db table-id)))
-(flow/reg-sub ::editor-ready? (fn [db table-id] (some? (ready-cell db table-id))))
 
 (defn set-ready-cell
   "The editor of cell [row-id col-id] of table `table-id` is ready (nil: none is)."
@@ -66,19 +65,3 @@
     db))
 
 (flow/reg-event ::exit-input-mode exit-input-mode)
-
-(flow/reg-sub ::input-cell
-              ;; The cell in input mode, as [row-id col-id]. Original: input-cell-id.
-              (fn [db table-id]
-                (when (flow/sub db ::input/is-input-object-id? table-id nil)
-                  (get-in (items/get-item db table-id) [:data :edit-cell]))))
-
-(flow/reg-sub ::input? (fn [db table-id] (some? (flow/sub db ::input-cell table-id))))
-
-(defn set-input-cell-id
-  "Cell [row-id col-id] of table `table-id` is the one in input mode (nil: none).
-  Original: set-input-cell-id (P3k)."
-  [db table-id cell]
-  (if cell (assoc-in db [::input-cell-id table-id] cell) (update db ::input-cell-id dissoc table-id)))
-
-(flow/reg-event ::set-input-cell-id set-input-cell-id)

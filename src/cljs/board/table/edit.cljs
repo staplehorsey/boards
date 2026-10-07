@@ -54,6 +54,12 @@
 
 (flow/reg-event ::start-edit start-edit)
 
+;; A click into the cell whose editor is ready puts that cell in input mode.
+;; Original: set-input-cell-id (P3k).
+(flow/reg-event :common.table.editor.state/set-input-cell-id
+                (fn [db table-id [row-id col-id] vk click-pos]
+                  (start-edit db vk table-id row-id col-id :click-pos click-pos)))
+
 (defn edit-first-cell
   "Enter on a selected table: edits the cell last edited, else the first
   below the header."

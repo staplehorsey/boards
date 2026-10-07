@@ -9,6 +9,7 @@
             [clojure.string :as str]
             [board.table.select]
             [common.table.editor.state]
+            [common.table.state.ops]
             [editor.core.state.hover]
             [common.table.selection.state]
             [board.wireframe.icon.state]
@@ -393,7 +394,7 @@
                (let [cells? (some? (board.table.clipboard/selected-cells @flow/app-db viewport-key))]
                  (when (copy! viewport-key e)
                    (if cells?
-                     (flow/dispatch :board.table.clipboard/clear viewport-key)
+                     (flow/dispatch :common.table.state.ops/clear-selected-cells viewport-key)
                      (delete-selection ctx e)))))}
    {:shortcut "paste" :type :window-event :title "Paste from clipboard" :when [:and [:not :kb-pred/ipad] :kb-pred/readwrite]
     :handler (fn [{:keys [viewport-key]} e] (paste! viewport-key e))}

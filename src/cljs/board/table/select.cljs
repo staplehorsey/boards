@@ -49,8 +49,6 @@
   [db id anchor focus kind]
   (selection-state/focus-cell db id anchor focus kind))
 
-(flow/reg-event ::select select)
-
 (defn clear [db id] (selection-state/unfocus-cells db id))
 
 (flow/reg-event ::clear clear)
@@ -152,8 +150,7 @@
     (flow/dispatch :editor.selection.move/collapse-selection id pos)
     (flow/dispatch :editor.selection.state/start-drag-select id)
     (flow/dispatch :editor.core.state.focus/request-focus id)
-    (flow/dispatch :common.table.editor.state/set-input-cell-id id cell-ids)
-    (quiet! edit/start-edit vk id row-id col-id :click-pos pos)
+    (flow/dispatch-sync :common.table.editor.state/set-input-cell-id id cell-ids vk pos)
     (flow/dispatch :editor.core.state.focus/request-focus id)
     (flow/dispatch :editor.selection.state/end-drag-select id)
     ;; The cell's editor context is built again as it goes into input mode.
