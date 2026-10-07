@@ -29,6 +29,12 @@
   (is (nil? (:view (mp/presence-user "u1" {:name "Ada" :view {:x 1 :y 2 :width 0 :height 5}}))))
   (is (nil? (:view (mp/presence-user "u1" {:name "Ada"})))))
 
+(deftest presence-carries-the-cells-selected-in-tables
+  (let [id "3f2c0b9e-1111-4222-8333-444455556666"
+        u (mp/presence-user "u1" {:name "Ada" :cells {id {:anchor [0 1] :focus [1 2] :kind "cells"}}})]
+    (is (= {(uuid id) {:anchor [0 1] :focus [1 2] :kind :cells}} (:cells u))))
+  (is (nil? (:cells (mp/presence-user "u1" {:name "Ada" :cells {"x" {:anchor [-1 0] :focus [0 0]}}})))))
+
 (deftest following-is-per-board-and-ends-with-the-presence
   (let [db (mp/follow {} :board-1 "c1")]
     (is (= "c1" (get-in db [:board.multiplayer.state/following :board-1])))

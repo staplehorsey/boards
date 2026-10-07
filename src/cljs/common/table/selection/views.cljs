@@ -7,15 +7,15 @@
             [board.table.edit :as edit]
             [board.table.model :as model]
             [common.table.selection.state :as selection-state]
+            [common.table.state.table :as table-state]
             [editor.selection.state]
-            [items.state :as items]
             [uni.flow :as flow]))
 
 (defn scroll-focus-into-view
   "The viewport pans for the cell with the focus to be in view. Original:
   common.table.selection.views/scroll-focus-into-view (V6)."
   [db vk table-id row-id col-id]
-  (if-let [rect (some-> (items/get-item db table-id) (model/cell-rect row-id col-id))]
+  (if-let [rect (some-> (table-state/table db table-id) (model/cell-rect row-id col-id))]
     (flow/call-event db :editor.selection.state/scroll-to-cursor vk rect)
     db))
 
@@ -25,7 +25,7 @@
   is in input mode, past the last cell (or before the first) it stays where it
   is. Original: Xff (the focus moved by Vff, the anchor put on it by Gef)."
   [db table-id direction]
-  (let [table (items/get-item db table-id)
+  (let [table (table-state/table db table-id)
         vk (get-in db [::input/root :viewport-key])
         input? (some? vk)
         cell (or (get-in table [:data :edit-cell]) (selection-state/single-cell db table-id))

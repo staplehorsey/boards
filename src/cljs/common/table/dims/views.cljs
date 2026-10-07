@@ -11,6 +11,7 @@
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [common.table.dims.state :as dims]
+            [common.table.state.table :as table-state]
             [items.state :as items]
             [uni.flow :as flow]))
 
@@ -21,7 +22,7 @@
   (let [table (items/get-item db table-id)
         pending (get-in db [::dims/pending-rows table-id])
         db (update db ::dims/pending-rows dissoc table-id)]
-    (if (and table (seq pending) (not (:deleted table)) (not (get-in table [:data :adding?])))
+    (if (and table (seq pending) (not (table-state/doc-table? db table-id)) (not (:deleted table)) (not (get-in table [:data :adding?])))
       (let [drawn (render/render-object table (placeholder/render-context db (:parent-id table)))
             heights #(into {} (map (fn [[id r]] [id (:height r)])) (get-in % [:data :rows]))]
         (if (not= (heights table) (heights drawn))
