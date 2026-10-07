@@ -125,7 +125,7 @@ Each is its own commit, with its numbers in the message.
 | # | Commit | What | Effect |
 |---|---|---|---|
 | A | Live sync fan-out: no database queries per recipient, each event encoded once | Each item's lineage is found once, in the write's transaction, and published with the event; a connection decides in memory (guest: is its shared item in the lineage; member: is a hidden private section). Events are `Arc`s encoded to JSON once. Presence has its own channel (falling behind on it doesn't force a resync). One flush per batch of frames; a connection that doesn't take its frames in 10 s is let go. | 50 editors: items → editors p50 3,016 → 35 ms, resyncs 8,534 → 0, DB transactions 1,712 → 286/s, diverged 30/30 → 0. 500 viewers: p50 6.2 s → 98 ms. |
-| B | First loads built once and gzipped; guests catch up with what changed | `loads.rs`: the workspace load and the shared-board load built once per key, gzipped once, given to everyone asking within 2 s (single flight); `items.sync-shared` takes `since`; the client sends it (client change). | 500 viewers joining: 40 s → 5 s; setup p50 11 s → 168 ms. |
+| B | First loads built once and gzipped; guests catch up with what changed | `loads.rs`: the workspace load and the shared-board load built once per key, gzipped once, given to everyone asking until the workspace is written to (a request is never given a load older than the stag it arrived at; single flight); `items.sync-shared` takes `since`; the client sends it (client change). | 500 viewers joining: 40 s → 5 s; setup p50 11 s → 168 ms. |
 | C | A connection costs 16 KiB of memory, not 250 | Small buffers for a user's own room and for the socket. | RSS per idle connection 246 → 16 KiB; 2,000 viewers: 693 → 79 MB. |
 | D | Presence gathered per board and sent every 50 ms, in one frame | The hub batches presence per room and board: each connection's latest state, one `presences` frame per tick per board, encoded once (client change: applies a batch in one event, skips its own). | 50 editors + 2,000 viewers: items → viewers p50 258 → 101 ms; presence frames per viewer 500/s → 20/s; editors' writes no longer starved (41 → 59/s). |
 | E | Writes: half the database round trips | No second private-team check, no plan query without billing, previous data read and decoded only for comments and tasks. | DB transactions per write ~4.5 → ~2.5. |
@@ -266,10 +266,14 @@ These are what the runs show, or what the code says will come next.
    with the workspace, not the board. Rooms per board (with the tree events
    per workspace) would fix it. Idle sockets themselves are cheap now
    (~16 KiB each).
-5. **First loads** are cached for 2 s per board and role, gzipped once.
-   A real board compresses less than the test board; a viewer storm on a
-   board with large images or docs would still be bounded by the database
-   read every 2 s and the bytes.
+5. **First loads** are built once per board and role, gzipped once, and
+   reused until the workspace is written to (never older than the stag the
+   request arrived at). While a board is busy, each build serves everyone
+   who asked before it started: a viewer storm during heavy editing costs
+   one database read and one gzip per build, back to back. Any write in the
+   workspace invalidates them (the workspace stag is the key); a per-board
+   stag would keep a quiet board's load cached while another board is busy.
+   A real board compresses less than the test board.
 6. **Loads of the whole workspace** (members, `items.sync` from 0) are
    cached too, per workspace and hidden sections, but a member's first load
    is still every item of the workspace, of every board.
