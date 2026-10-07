@@ -6,8 +6,9 @@
   The sequence diagram's menu of a selected part (HGg) is `sub-object-menu`.
   Copy link to board position (UIg) writes the view after an @ (items.url.opts).
   Combine as Sequence Diagram (JHg, HHg) is board.sequence-diagram.compound.combine.
-  TODO(port): the Set as Template Tip item (CIg; the template tip tooling is an admin-only mode)."
+  Set as Template Tip (CIg, qVf) is `template-tip-item`, for admins in templates."
   (:require [board.attachment.model :as attachment]
+            [items.state.tip :as tip]
             [board.attachment.upload :as upload]
             [board.comment.state]
             [board.mermaid.export :as mermaid]
@@ -351,6 +352,15 @@
   [object]
   (not (#{:note :task} (get-in object [:data :object-type]))))
 
+(defn- template-tip-item
+  "Marks the object a template tip, or unmarks it, where an admin edits a
+  template; a check shows while it is one. Original: CIg (qVf)."
+  [vk {:keys [item-id] :as object}]
+  (let [file-id (:file-id vk)]
+    (when (<sub :items.state.tip/can-set? file-id item-id)
+      [menu-item {:title "Set as Template Tip" :icon (when (tip/tip? object) :check-20)
+                  :on-click #(flow/dispatch :items.state.tip/toggle-tip file-id item-id)}])))
+
 (defn- object-menu
   "The menu for one selected object. Original: KIg."
   [vk {:keys [item-id] :as object} {:keys [left top]}]
@@ -372,7 +382,8 @@
      (when (lock/lockable? object) [lock-item vk [object]])
      [section-item vk]
      [snap-item vk [item-id]]
-     [thumbnail-item vk item-id]]))
+     [thumbnail-item vk item-id]
+     [template-tip-item vk object]]))
 
 (defn- table-menu
   "The menu of a table's selected cells: the clipboard, and rows and columns
