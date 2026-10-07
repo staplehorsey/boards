@@ -43,6 +43,7 @@
             [editor.callout.state :as callout-state]
             [editor.callout.views :as callout-views]
             [editor.embed.views :as embed-views]
+            [editor.image.views :as image-views]
             [editor.link.bubble.state :as link-bubble-state]
             [editor.multiplayer.views :as doc-presence]
             [editor.link.bubble.views :as link-bubble-views]
@@ -739,29 +740,6 @@
        ";--input-background:oklch(20% 0.0201 248);--menu-item-hover:oklch(47% 0.032202 248);--hover:oklch(20% 0.0201 248)"
        ";--subopts:oklch(76% 0.091986 249);--button-focus-ring:oklch(69% 0.119271 249)}"))
 
-(defn- attachment-block
-  "A doc's image or file block (a figure, not text). A picture shows at its
-  natural size, no wider than the text, by its thumbnail while it uploads; a
-  file is its name and what is known of it. Original: the image block (the
-  figure of data-wc image-block) and the attachment block of a doc."
-  [attrs {:keys [attachment]}]
-  (let [{:keys [file-name]} attachment
-        thumbnail-url (get-in attachment [:metadata :thumbnail-url])
-        {w :width h :height} (attachment-model/natural-size attachment)
-        image? (= :image (attachment-model/kind attachment))]
-    [:figure (assoc attrs :content-editable false
-                    :style {:position :relative :margin (str (page-lh 0.66) " auto 0") :padding 0
-                            :max-width "var(--ideal-text-width)"})
-     (if image?
-       [:div {:data-wc "image-block" :style {:width (some-> w (str "px")) :max-width "100%" :margin "0 auto"}}
-        [:img {:src thumbnail-url :alt (or file-name "") :draggable false
-               :style (cond-> {:display :block :width "100%" :height :auto}
-                        (and w h) (assoc :aspect-ratio (str w " / " h)))}]]
-       [:div {:style {:display :flex :flex-direction :column :padding "8px 12px" :border "1px solid oklch(90% 0.01 248)"
-                      :border-radius "6px" :font-size (page-fs 0.8333)}}
-        [:span {:style {:font-weight 600}} (attachment-model/display-name attachment)]
-        [:span {:style {:color "oklch(47% 0.032202 248)"}} (attachment-model/info-text attachment)]])]))
-
 (defn- block-view
   "One block: a paragraph, or a list item with its counter or checkbox."
   [object eid font-size underlined i n [id block]]
@@ -802,7 +780,7 @@
                                                   {:font-size (px (* f font-size)) :font-weight 700 :line-height (px (* f lhb))
                                                    :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
-      (:image :attachment) ^{:key (str id)} [attachment-block attrs block]
+      (:image :attachment) ^{:key (str id)} [image-views/block attrs (:item-id object) id block]
       :embed ^{:key (str id)} [embed-views/block attrs (:item-id object) id block]
       :nest ^{:key (str id)} [nest-views/nest-block (-> attrs (update :class str " nest default-nest") (dissoc :style)) block]
       :divider ^{:key (str id)}
@@ -1585,6 +1563,7 @@
           (when-not comment? [doc-presence/sender (:item-id object)])
           (when-not comment? [block-menu-views/menu vk])
           (when-not comment? [callout-views/menu vk])
+          (when-not comment? [image-views/lightbox])
           [search-views/menu]
           [display-as-views/menu]
           (when-not (or link-box comment?) [link-bubble-views/bubble open-link!])

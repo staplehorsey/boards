@@ -5,6 +5,7 @@
   a frame, or a link card. Original: editor.embed.views (render-embed*,
   boards-embed*) and the input mode of editor.embed.input-mode.state."
   (:require [common.icon :refer [icon]]
+            [editor.core.views.field :as field]
             [editor.embed.model :as model]
             [editor.embed.state :as state]
             [editor.nest.views :as nest-views]
@@ -20,17 +21,6 @@
     :multipage :folder-outline-tabbed-20
     (if (= :page (get-in item [:data :file-type])) :file-doc-outline-2-20 :file-outline-board-20)))
 
-(defn- keep-native-events!
-  "The field sits in the doc's editable content, whose native listeners (input,
-  copy, paste, composition) would take what is typed in the field: they never
-  hear of it. What is typed is read here, before the event stops."
-  [^js el on-input]
-  (when (and el (not (.-keepsNativeEvents el)))
-    (set! (.-keepsNativeEvents el) true)
-    (doseq [type ["beforeinput" "copy" "cut" "paste" "compositionstart" "compositionend"]]
-      (.addEventListener el type (fn [^js e] (.stopPropagation e))))
-    (.addEventListener el "input" (fn [^js e] (on-input (.-value el)) (.stopPropagation e)))))
-
 (defn- input-mode
   "The field of a new embed. Enter embeds the address or embed code typed, or
   the result lit; the arrows light the results; Backspace in the empty field,
@@ -43,7 +33,7 @@
         [:div {:data-wc "embed-input" :content-editable false
                :style {:width width :margin "0 auto" :box-sizing :border-box :border "1px solid oklch(90% 0.01 248)"
                        :border-radius "6px" :background "white" :padding "6px 12px" :font-size "var(--page-fs)"}}
-         [:input {:type :text :auto-focus true :default-value "" :ref #(keep-native-events! % (fn [v] (reset! text v) (reset! selected 0))) :placeholder "Enter URL, embed code, or search…"
+         [:input {:type :text :auto-focus true :default-value "" :ref #(field/keep-native-events! % (fn [v] (reset! text v) (reset! selected 0))) :placeholder "Enter URL, embed code, or search…"
                   :aria-label "Enter URL, embed code, or search…"
                   :on-key-down (fn [^js e]
                                  (.stopPropagation e)

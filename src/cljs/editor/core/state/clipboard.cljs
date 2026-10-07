@@ -19,6 +19,7 @@
             [editor.core.model.html :as html-model]
             [editor.core.model.ser.mrkdwn :as mrkdwn]
             [editor.core.views.input :as input]
+            [editor.image.state :as image]
             [editor.link.state :as link]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
@@ -92,11 +93,10 @@
   (= :page (get-in (input/object db vk object-id) [:data :object-type])))
 
 (defn- attachment-block
-  "The block of an attachment: a picture is an :image, any other file an
-  :attachment. Original: the image and attachment blocks of a doc."
+  "The block of an attachment (a picture or any other file): an :attachment
+  block, at the left of the text. Original: the attachment block of a doc."
   [attachment]
-  {:tag (if (= :image (attachment-model/kind attachment)) :image :attachment)
-   :attachment attachment :content [] :indent 0})
+  {:tag :attachment :fit "text-left" :attachment attachment :content [] :indent 0})
 
 (defn insert-attachment-block
   "Puts the block of `attachment` into doc `page-id` where the file was
@@ -117,7 +117,9 @@
           o (assoc-in o [:data :content block-id] (assoc (attachment-block attachment) :idx idx))
           o (if nxt o (assoc-in o [:data :content caret-id] {:tag :p :idx (str-index/key-between idx nil) :content []}))]
       (-> (input/save-object (input/before-edit db (input/object db vk page-id) nil) vk o)
-          (assoc ::input/caret [caret-id 0])))
+          (assoc ::input/caret [caret-id 0])
+          ;; A picture is the selected block, to be sized, captioned, cropped.
+          (cond-> (= :image (attachment-model/kind attachment)) (image/select page-id block-id))))
     db))
 
 (flow/reg-event ::insert-attachment-block insert-attachment-block)
