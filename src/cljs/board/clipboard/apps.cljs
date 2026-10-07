@@ -40,11 +40,13 @@
                              :duration 10000}))
 
 (defn paste
-  "The board `db` with what the clipboard holds of another app's objects pasted, nil when it holds none."
-  [db vk {:keys [pos] :as clip}]
+  "The board `db` with what the clipboard holds of another app's objects pasted, nil when it holds none
+  (or only data that can't be read, with files to paste instead)."
+  [db vk {:keys [pos files?] :as clip}]
   (when-let [[app data] (some (fn [app] (when-let [data ((:read-clip app) clip)] [app data])) apps)]
     (if-let [reason (get-in data [:error :reason])]
-      (refuse db reason)
+      ;; Data that can't be read is only complained of when there is nothing else to paste (D4b).
+      (when-not files? (refuse db reason))
       (let [{:keys [objects error] :as made} ((:convert app) db vk data)]
         (cond
           (:reason error) (refuse db (:reason error))

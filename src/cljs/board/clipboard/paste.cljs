@@ -219,21 +219,23 @@
         markdown? (data/markdown? text)
         payload? (some? (state/read-payload html))
         ;; One object selected: the text goes into it (unless the clipboard has more than text).
-        app-paste (when-not (or (seq files) payload? table)
-                    (apps/paste db vk {:text text :html html :pos pos}))
+        ;; What another app copied wins over all else the clipboard holds (the original asks its
+        ;; apps first, before the paste handler: text, tables, files).
+        app-paste (when-not payload?
+                    (apps/paste db vk {:text text :html html :pos pos :files? (boolean (seq files))}))
         mermaid (when (not (or (seq files) payload? table))
                   (mermaid-import/paste db vk text (flow/sub db ::viewport/visible-canvas-center vk)))
         into-selected (when (and (not (seq files)) (not payload?) (not (data/url? text)) (not table))
                         (paste-into-selected db vk {:text text}))]
     (cond
+      ;; What another app copied (Miro, Excalidraw, ...).
+      app-paste app-paste
+
       ;; Files go in as attachments (board.attachment.state); a board's own objects
       ;; are board.clipboard.state's.
       (or (seq files) payload?) db
 
       into-selected into-selected
-
-      ;; What another app copied (Miro, Excalidraw, ...).
-      app-paste app-paste
 
       table
       (add-pieces db vk [{:type :table :table table}] (start-at db vk pos))

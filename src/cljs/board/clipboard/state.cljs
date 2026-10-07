@@ -126,6 +126,17 @@
   [db copies items file-id]
   (let [[copies extra] (remap-tables copies items file-id)]
     (-> (reduce upd/update-object (reduce object-add/add-object db copies) extra)
+        ;; A table another app copied has no cells yet: they are laid out now its rows are there.
+        (as-> db (reduce (fn [db c]
+                           (if (and (= :fresh-table (get-in c [:data :object-type])) (empty? (get-in c [:data :cells])))
+                             (let [o (get-in db [:items file-id :woc :items (:item-id c)])
+                                   cols (get-in c [:data :cols])
+                                   ;; As wide as its columns, whatever rect it was drawn in.
+                                   [_ width] (table-model/positions (mapv #(get-in cols [% :width]) (table-model/ordered-ids cols :x)))
+                                   o (-> o (assoc-in [:data :cols] cols) (assoc-in [:data :rect :width] width))]
+                               (upd/update-object db (render/render-object o (placeholder/render-context db file-id))))
+                             db))
+                         db copies))
         ;; Cards get task items of their own (see board.plan.task.state).
         (hooks/apply-hooks ::did-add-copies copies file-id))))
 

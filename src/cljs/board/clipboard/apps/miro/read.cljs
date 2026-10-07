@@ -75,7 +75,7 @@
   [{:keys [html]}]
   (when (string? html)
     (let [found (keep read-meta (meta-attributes html))]
-      (or (first (filter :payload found))
+      (or (some-> (first (filter :payload found)) (assoc :source-html html))
           (first (filter :error found))
           (when (re-find #"(?is)data-meta\s*=\s*['\"](?:<|&lt;)!?--\(miro-data-" html)
             {:error {:reason :invalid-envelope}})))))
