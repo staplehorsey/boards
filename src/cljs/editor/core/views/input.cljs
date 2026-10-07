@@ -486,8 +486,8 @@
                     {:tag :p :indent 0 :quote-level 0 :callout-level 0 :leaves (if (seq line) [{:text line :marks []}] [])})))
 
 (def atomic-tags
-  "The blocks that are not text: a picture, a file, a card, a divider."
-  #{:divider :image :attachment :nest})
+  "The blocks that are not text: a picture, a file, a card, a divider, a table."
+  #{:divider :image :attachment :nest :table})
 
 (defn- atomic-neighbour
   "The id of the atomic block `direction` (:backward, :forward) of the caret at

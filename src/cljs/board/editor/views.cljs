@@ -34,6 +34,7 @@
             [editor.link.state :as link-state]
             [editor.plugin.behavior :as behavior]
             [editor.nest.views :as nest-views]
+            [page.table.views :as table-views]
             [editor.plugin.views :as plugin-views]
             [editor.ref.plugins.display-as-menu.state :as display-as-state]
             [editor.ref.plugins.display-as-menu.views :as display-as-views]
@@ -805,6 +806,7 @@
                                                    :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
       (:image :attachment) ^{:key (str id)} [attachment-block attrs block]
+      :table ^{:key (str id)} [table-views/table-block attrs block]
       :nest ^{:key (str id)} [nest-views/nest-block (-> attrs (update :class str " nest default-nest") (dissoc :style)) block]
       :divider ^{:key (str id)}
       [:div (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)" :margin (str (page-lh 1) " auto")
