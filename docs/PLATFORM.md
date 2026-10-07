@@ -12,7 +12,7 @@ the editions; docs/SERVER.md documents the server and every setting.
 
 | Service | Image | Does | Volume |
 |---|---|---|---|
-| `boards` | `boards:<version>` (`npm run dist:server`) | the server and the client | `assets` (uploads) |
+| `boards` | `boards:<version>` (`npm run dist:server`) | the server and the client | `assets` (uploads, unless they're in a bucket) |
 | `db` | `postgres:16-alpine` | Boards' database and Zitadel's | `db` |
 | `zitadel` | `ghcr.io/zitadel/zitadel` | sign-in, organizations, SSO, MFA | `zitadel-secrets` (the server's service token) |
 | `caddy` | `caddy:2-alpine` | HTTPS for `BOARDS_DOMAIN`, `AUTH_DOMAIN` and verified custom domains | `caddy` (certificates) |
@@ -78,7 +78,8 @@ into their workspace.
 
 - Database: `docker compose … exec -T db pg_dumpall -U boards > boards-$(date +%F).sql`
   (both databases, Boards' and Zitadel's).
-- Uploads: the `assets` volume (`/data/assets` in the `boards` container).
+- Uploads: the `assets` volume (`/data/assets` in the `boards` container), or
+  the bucket when `S3_BUCKET` is set.
 - `deploy/platform.env` (the secrets; without `ZITADEL_MASTERKEY` Zitadel's
   data can't be read).
 
@@ -91,6 +92,12 @@ machine: live sync is in memory, and Postgres does the rest.
   about a quarter of the machine's) and fast disk, or move it to a managed
   Postgres (set `DATABASE_URL` in platform.yml and drop the `db` service; Zitadel
   needs its own database there too). The server opens up to 20 connections.
+- **Uploads in a bucket.** Set `S3_BUCKET` and its keys in platform.env
+  (any S3-compatible service: AWS S3, Cloudflare R2, Backblaze B2, MinIO; see
+  docs/SERVER.md, "Uploaded files") so the files don't live on one
+  container's volume. Reads still go through the server's access checks; the
+  bucket stays private. Back the bucket up (or turn on its versioning) with
+  the database.
 - **Several `boards` containers** share the load with `HUB_BUS=postgres`
   on each: live updates cross between them through Postgres
   `LISTEN/NOTIFY` (`server/src/bus.rs`). Item changes are notified inside the
@@ -101,8 +108,8 @@ machine: live sync is in memory, and Postgres does the rest.
   opened on). Each container needs:
   - the same `DATABASE_URL`, and `HUB_BUS=postgres` (without it, people on
     different containers only see each other's changes on their next sync);
-  - the same uploads volume (uploads are files on disk; S3-compatible
-    storage is not supported yet);
+  - uploads in a bucket (above): files on one container's volume aren't
+    seen by the others;
   - its own share of Postgres connections: each opens up to 20, plus one
     for listening.
   Sign-in rate limits are per container. A container that loses its

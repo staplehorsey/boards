@@ -8,6 +8,10 @@ import {BASE, api, assert, login, objects, run, step, waitFor} from './lib.mjs';
 
 const tree = page => page.evaluate(() => window.__boards.tree());
 
+// The browser's second item (the first when Suggested has nothing to list): the user's own templates ("My boards"), apart from the
+// built-in starter set that Suggested and All list too.
+const ownTemplates = page => page.locator('[data-wc="template-browser-modal"] nav ul').first().locator('li').filter({hasNotText: 'Suggested'}).first().locator('button, a').first().click();
+
 await run('templates', async browser => {
   const alice = await login(browser, 'Alice');
   const {page} = alice;
@@ -39,12 +43,16 @@ await run('templates', async browser => {
     await page.locator('[data-wc="template-browser-modal"]').waitFor();
     const cards = page.locator('[data-wc="item-card"]');
     await cards.first().waitFor();
-    assert.equal(await cards.count(), 1);
+    // (Suggested has the starter set too, unless the server hides it.)
+    if ((await api(page, 'account.get-user'))['builtin-templates?'] !== false) assert.ok(await cards.count() >= 8, 'the starter set');
+    await ownTemplates(page);
+    await waitFor(async () => (await cards.count()) === 1, {message: 'the one template of the user'});
     const search = page.locator('[data-wc="template-browser-modal"] input').first();
     await search.fill('nothing like it');
     await page.getByText(/for that yet/).waitFor();
     await search.fill('');
-    await cards.first().waitFor();
+    await ownTemplates(page);
+    await waitFor(async () => (await cards.count()) === 1, {message: 'back to the own template'});
     await cards.first().hover({position: {x: 20, y: 10}});
     await page.getByRole('button', {name: 'Use', exact: true}).click({force: true});
     await waitFor(async () => (await objects(page)).filter(o => !o.deleted).length === 4, {message: 'four objects'});
@@ -60,6 +68,8 @@ await run('templates', async browser => {
     await page.keyboard.press('t');
     const cards = page.locator('[data-wc="item-card"]');
     await cards.first().waitFor();
+    await ownTemplates(page);
+    await waitFor(async () => (await cards.count()) === 1, {message: 'the one template of the user'});
     await cards.first().hover({position: {x: 20, y: 10}});
     await page.getByRole('button', {name: 'Use', exact: true}).click({force: true});
     await waitFor(async () => (await tree(page)).filter(i => i.type === 'file').length === before + 1, {message: 'a new board'});
@@ -73,6 +83,8 @@ await run('templates', async browser => {
     await bob.page.keyboard.press('Escape');
     await bob.page.locator('#template-browser-tool').click();
     await bob.page.locator('[data-wc="template-browser-modal"]').waitFor();
-    assert.equal(await bob.page.locator('[data-wc="item-card"]').count(), 0, 'no template cards');
+    await ownTemplates(bob.page);
+    await bob.page.waitForTimeout(500);
+    assert.equal(await bob.page.locator('[data-wc="item-card"]').count(), 0, 'none of Alice\'s template cards');
   });
 });

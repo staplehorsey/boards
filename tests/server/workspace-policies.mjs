@@ -49,19 +49,24 @@ await run('workspace policies', async browser => {
   await join(ann, w, bob, 'member');
   const annPage = await open(browser, ann, w);
 
-  await step('by default only admins invite; others can\'t change the switches', async () => {
-    assert.equal((await data(ann, w))['allow-invites'], 'admin');
-    await rejects(bob.call('workspace.invite', {'workspace-id': w, email: email('PolX')}), 403);
-    await rejects(bob.call('workspace.update', {'workspace-id': w, data: {'allow-invites': 'all'}}), 403);
+  await step('by default members invite too, as in the original; only admins change the switches', async () => {
+    assert.equal((await data(ann, w))['allow-invites'], 'all');
+    await rejects(bob.call('workspace.update', {'workspace-id': w, data: {'allow-invites': 'admin'}}), 403);
     await rejects(ann.call('workspace.update', {'workspace-id': w, data: {owner: 'me'}}), 400);
   });
 
-  await step('an admin lets editors invite (Security); they invite as editors or below', async () => {
+  await step('an admin restricts invitations to admins (Security), then lets editors invite again', async () => {
     await openTab(annPage, 'Security');
     const row = annPage.locator('[data-wc=admin-only-invites]');
-    assert.equal(await row.getByRole('switch').getAttribute('aria-checked'), 'true');
+    assert.notEqual(await row.getByRole('switch').getAttribute('aria-checked'), 'true');
+    await row.getByRole('switch').click();
+    await waitFor(async () => (await data(ann, w))['allow-invites'] === 'admin', {message: 'allow-invites admin'});
+    await rejects(bob.call('workspace.invite', {'workspace-id': w, email: email('PolX')}), 403);
     await row.getByRole('switch').click();
     await waitFor(async () => (await data(ann, w))['allow-invites'] === 'all', {message: 'allow-invites all'});
+  });
+
+  await step('editors invite as editors or below', async () => {
     const inv = await bob.call('workspace.invite', {'workspace-id': w, email: email('PolNew'), role: 'member'});
     assert.match(inv['invite-url'], /\/invite\//);
     await rejects(bob.call('workspace.invite', {'workspace-id': w, email: email('PolBoss'), role: 'admin'}), 403);

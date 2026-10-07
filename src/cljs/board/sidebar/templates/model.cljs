@@ -15,12 +15,15 @@
   up to its size and the sidebar up to `suggestion-limit` in all: the ones
   last used (`recent-ids`, in the order of use), then the newest. Each carries
   the :track-group it came from. Original: Z5d with O6d and Q6d."
-  [available recent-ids]
-  (let [by-id (into {} (map (juxt :item-id identity)) available)
+  [available recent-ids & [builtin]]
+  (let [by-id (into {} (map (juxt :item-id identity)) (concat available builtin))
         groups [{:limit 3 :track-group :recently-used
                  :templates (keep by-id recent-ids)}
                 {:limit 3 :track-group :new-boards
-                 :templates (sort-by #(some-> (:created %) .getTime) > available)}]]
+                 :templates (sort-by #(some-> (:created %) .getTime) > available)}
+                ;; The built-in set, those for getting started first, stand for the standard library's group.
+                {:limit 4 :track-group :standard
+                 :templates (sort-by #(if (some #{:getting-started} (get-in % [:data :tags])) 0 1) builtin)}]]
     (loop [groups groups taken [] left suggestion-limit]
       (if (or (zero? left) (empty? groups))
         taken

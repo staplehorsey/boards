@@ -27,6 +27,7 @@
             [editor.spelling.settings.views]
             [app.report.views]
             [settings.account.modals]
+            [workspace.views.leave]
             [board.viewport.state]
             [board.views.board]
             [page.views]

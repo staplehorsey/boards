@@ -32,10 +32,12 @@ mod mcp;
 mod notifications;
 mod notify_mail;
 mod oauth;
+mod offboarding;
 mod oidc;
 mod pages;
 mod people;
 mod platform;
+mod private_sections;
 mod portability;
 mod reports;
 mod requests;
@@ -43,6 +45,7 @@ mod sharing;
 mod snapshot;
 mod sso;
 mod state;
+mod storage;
 mod task_config;
 mod task_export;
 mod teams;
@@ -208,7 +211,13 @@ async fn main() -> anyhow::Result<()> {
         });
     }
     mail::spawn_worker(state.clone());
+    offboarding::spawn_worker(state.clone());
     visitors::spawn_purge(state.clone());
+    // Uploads' storage (storage.rs): the settings are read and the folder or
+    // bucket answers before anyone uploads.
+    let files = storage::Storage::from_env()?;
+    files.check().await.map_err(|e| anyhow::anyhow!("uploads' storage ({}): {e:#}", files.describe()))?;
+    tracing::info!(storage = %storage::get().describe(), "uploads' storage");
     let listener = tokio::net::TcpListener::bind(&state.config.bind).await?;
     tracing::info!(bind = %state.config.bind, billing = state.config.billing, auth = state.config.auth.as_str(), "boards-server listening");
     axum::serve(listener, router(state).into_make_service_with_connect_info::<std::net::SocketAddr>())

@@ -11,6 +11,7 @@
             [items.state.ops]
             [items.state.select :as select]
             [items.state.tip :as tip]
+            [template.builtin :as builtin]
             [uni.flow :as flow]))
 
 (defmulti import-content
@@ -22,8 +23,9 @@
 (defn- add-recent
   "Remembers `template-id` as the workspace's most recently used template
   (the last six, newest first). Original: yOc."
-  [db template-id]
-  (let [workspace-id (:workspace-id (items/get-item db template-id))]
+  [db template-id file-id]
+  (let [workspace-id (or (:workspace-id (items/get-item db template-id))
+                         (:workspace-id (items/get-item db file-id)))]
     (if (items/get-item db workspace-id)
       (letfn [(update-recent [item]
                 (update-in item [:data :recent-templates]
@@ -41,7 +43,7 @@
       db
       (-> db
           (assoc-in [::importing k] true)
-          (add-recent template-id)
+          (add-recent template-id file-id)
           (flow/dispatch-next ::got-items args)))))
 
 (flow/reg-event ::import-template import-template)
@@ -54,7 +56,10 @@
   the one open. Original: F5d."
   [db {:keys [file-id template-id without-tips?] :as args}]
   (let [file (items/get-item db file-id)
-        children (remove :deleted (vals (items/children db template-id)))
+        children (if-let [builtin (builtin/item-by-id template-id)]
+                   ;; A built-in template's objects are made from its data for this board.
+                   (let [{:keys [objects table-items]} (builtin/children db file-id builtin)] (concat objects table-items))
+                   (remove :deleted (vals (items/children db template-id))))
         children (if without-tips? (remove tip/tip? children) children)]
     (if (or (not= file-id (select/item-id db)) (nil? file))
       (do (js/console.warn "got-items failed: file" (str file-id) "is not the selected item" (str (select/item-id db)))

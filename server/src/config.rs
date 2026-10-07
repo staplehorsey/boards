@@ -10,6 +10,9 @@ pub struct Config {
     /// Where the built client is served from (index.html and assets).
     pub client_dir: Option<String>,
     pub billing: bool,
+    /// `BUILTIN_TEMPLATES=off` hides the starter templates the client carries (account.get-user
+    /// answers `builtin-templates?: false`); on by default.
+    pub builtin_templates: bool,
     pub zitadel: Option<Zitadel>,
     pub stripe: Option<Stripe>,
     /// Development only: trust an `x-dev-user` header instead of a session.
@@ -132,6 +135,7 @@ impl Config {
             database_url: var("DATABASE_URL").context("DATABASE_URL is required")?,
             client_dir: var("CLIENT_DIR"),
             billing: var("BILLING").map(|v| v != "off").unwrap_or(stripe.is_some()),
+            builtin_templates: var("BUILTIN_TEMPLATES").map(|v| v != "off").unwrap_or(true),
             zitadel,
             stripe,
             dev_auth: var("DEV_AUTH").as_deref() == Some("1"),
