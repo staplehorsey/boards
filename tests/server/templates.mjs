@@ -1,6 +1,7 @@
-// Templates: a board saved as a template lands in a Templates folder, shows in
-// the template browser, and is used for a new board or inserted into an open
-// one. Templates are kept by the server like any board.
+// Templates: a board saved as a template lands in a Templates folder (Private
+// section), shows in the template browser (search; Use inserts it into the open
+// board) and makes a new board from "From template" in the create modal.
+// Templates are kept by the server like any board, and are one person's own.
 //
 //   BOARDS_URL=http://localhost:8297 node tests/server/templates.mjs
 import {BASE, api, assert, login, objects, run, step, waitFor} from './lib.mjs';
@@ -32,24 +33,46 @@ await run('templates', async browser => {
     assert.equal(items.filter(i => i.parent === folder.id && i.type === 'file').length, 1);
   });
 
-  await step('the browser lists it; Insert adds its objects to the open board', async () => {
+  await step('the browser lists it, searches, and Use inserts its objects into the open board', async () => {
     await page.keyboard.press('Escape');
     await page.locator('#template-browser-tool').click();
-    await page.locator('[data-wc="template-dialog"]').waitFor();
-    assert.equal(await page.locator('[data-wc="template-row"]').count(), 1);
-    await page.getByLabel('Search templates').fill('nothing like it');
-    await page.locator('[data-wc="no-templates"]').waitFor();
-    await page.getByLabel('Search templates').fill('');
-    await page.locator('[data-wc="template-insert"]').click();
+    await page.locator('[data-wc="template-browser-modal"]').waitFor();
+    const cards = page.locator('[data-wc="item-card"]');
+    await cards.first().waitFor();
+    assert.equal(await cards.count(), 1);
+    const search = page.locator('[data-wc="template-browser-modal"] input').first();
+    await search.fill('nothing like it');
+    await page.getByText(/for that yet/).waitFor();
+    await search.fill('');
+    await cards.first().waitFor();
+    await cards.first().hover({position: {x: 20, y: 10}});
+    await page.getByRole('button', {name: 'Use', exact: true}).click({force: true});
     await waitFor(async () => (await objects(page)).filter(o => !o.deleted).length === 4, {message: 'four objects'});
-    assert.equal(await page.locator('[data-wc="template-dialog"]').count(), 0);
+    assert.equal(await page.locator('[data-wc="template-browser-modal"]').count(), 0, 'the dialog closed');
   });
 
-  await step('Use makes a new board from it', async () => {
+  await step('From template in the create modal makes a new board from it', async () => {
     const before = (await tree(page)).filter(i => i.type === 'file').length;
-    await page.locator('#template-browser-tool').click();
-    await page.locator('[data-wc="template-use"]').click();
+    await page.keyboard.press('Escape');
+    await page.mouse.click(700, 700);
+    await page.keyboard.press('Control+Alt+n');
+    await page.locator('[data-wc="new-item-modal"], [role=dialog]').first().waitFor();
+    await page.keyboard.press('t');
+    const cards = page.locator('[data-wc="item-card"]');
+    await cards.first().waitFor();
+    await cards.first().hover({position: {x: 20, y: 10}});
+    await page.getByRole('button', {name: 'Use', exact: true}).click({force: true});
     await waitFor(async () => (await tree(page)).filter(i => i.type === 'file').length === before + 1, {message: 'a new board'});
     await waitFor(async () => (await objects(page)).filter(o => !o.deleted).length === 2, {message: 'its two objects'});
+  });
+
+  await step('another person does not see it: templates are in the owner\'s Private section', async () => {
+    const bob = await login(browser, 'Bob');
+    const t = await tree(bob.page);
+    assert.ok(!t.some(i => i.type === 'folder' && i.title === 'Templates'), 'no Templates folder');
+    await bob.page.keyboard.press('Escape');
+    await bob.page.locator('#template-browser-tool').click();
+    await bob.page.locator('[data-wc="template-browser-modal"]').waitFor();
+    assert.equal(await bob.page.locator('[data-wc="item-card"]').count(), 0, 'no template cards');
   });
 });

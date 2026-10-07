@@ -6,7 +6,10 @@
   (:require [account.state.user]
             [app.api]
             [app.root.state]
+            [board.viewport.main.state]
+            [board.viewport.state]
             [board.views.embed :as embed]
+            [items.url]
             [command.registry :as registry]
             [app.root.views :as root-views]
             [clojure.string :as str]
@@ -16,6 +19,7 @@
             [items.share.state :as state]
             [items.state]
             [items.state.access]
+            [items.url.opts :as opts]
             [items.views.titlebar :as titlebar]
             [local.sync-views :as sync-views]
             [red.keyboard.views :as kb]
@@ -106,6 +110,39 @@
           [button/styled-button {:variant :flat :size :s
                                  :on-click #(some-> js/navigator .-clipboard (.writeText url))}
            "Copy"]])]))))
+
+(defn- option-switch [checked? disabled? label on-change data-wc]
+  [:label {:style {:display :flex :gap "6px" :align-items :center :font-size "13px" :opacity (if disabled? 0.5 1)}}
+   [:input {:type :checkbox :checked (boolean checked?) :disabled (boolean disabled?) :data-wc data-wc
+            :on-change #(on-change (.. % -target -checked))}]
+   label])
+
+(defn- board-link
+  "The board's own address to copy, with \"Include board position\" (the part of the board
+  that shows now, after an @) and \"Open in presentation mode\": the second turns the first
+  off, as in the original. Original: the share menu's THg and UHg with board-url-opts (UIg)."
+  [item-id]
+  (r/with-let [pos? (r/atom false) present? (r/atom false)]
+    (let [item (<sub :items.state/item item-id)
+          url (when item (<sub :items.url/labeled-url item))
+          vk (<sub :board.viewport.main.state/selected-file-viewport-key)
+          view (when (and vk (= item-id (:file-id vk))) (<sub :board.viewport.state/visible-canvas-rect vk))
+          opts (opts/encode {:vw (when (and @pos? view) (select-keys view [:x :y :width :height]))
+                             :presentation? @present?})
+          link (str url (when opts (str "@" opts)))]
+      (when url
+        [section "Link to this board"
+         (when view
+           [option-switch @pos? @present? "Include board position"
+            #(reset! pos? %) :share-include-position])
+         [option-switch @present? @pos? "Open in presentation mode"
+          #(do (reset! present? %) (when % (reset! pos? false))) :share-presentation]
+         [row
+          [:input {:type :text :read-only true :value link :aria-label "Board link" :data-wc :share-board-link
+                   :style {:flex 1 :padding "8px" :font "inherit" :min-width 0} :on-focus #(.select (.-target %))}]
+          [button/styled-button {:variant :flat :size :s :data-wc :share-copy-board-link
+                                 :on-click #(some-> js/navigator .-clipboard (.writeText link))}
+           "Copy"]]]))))
 
 (defn- share-label [{:keys [kind email team-name]}]
   (case kind
@@ -234,7 +271,8 @@
         [:<>
          [person-form item-id]
          [team-form item-id]
-         [link-form item-id]])
+         [link-form item-id]
+         (when embed? [board-link item-id])])
       (when error [:div {:role :alert :data-wc :share-error :style {:color "crimson"}} error])
       (when-not (and embed? (= :embed @tab))
         [:<>

@@ -20,3 +20,9 @@
   (is (nil? (opts/decode nil)))
   (is (nil? (opts/decode "0OIl")))
   (is (nil? (opts/decode "abc"))))
+
+;; "Open in presentation mode": the original writes it as (:p true).
+(deftest presentation-links
+  (is (= "9kGbMz9Kzt" (opts/encode {:presentation? true})))
+  (is (= {:presentation? true} (opts/decode "9kGbMz9Kzt")))
+  (is (nil? (opts/encode {}))))
