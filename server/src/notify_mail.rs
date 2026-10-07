@@ -205,6 +205,20 @@ async fn recipient(db: &PgPool, user: Uuid) -> anyhow::Result<Option<(String, Va
     Ok(row.map(|(email, data)| (email, transit::decode(&data))))
 }
 
+/// As `recipient`, with the email the person chose for workspace `w`
+/// (settings.account.workspaces; their default email otherwise).
+async fn recipient_in(db: &PgPool, user: Uuid, w: Uuid) -> anyhow::Result<Option<(String, Value)>> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT coalesce(m.email, u.email), u.data FROM users u LEFT JOIN members m ON m.user_id = u.user_id AND m.workspace_id = $2
+         WHERE u.user_id = $1",
+    )
+    .bind(user)
+    .bind(w)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(email, data)| (email, transit::decode(&data))))
+}
+
 /// Emails `user` about something of type `pref` (an invitation to a file, a
 /// request, a new member), if their preferences allow it: `subject`, a `lead`
 /// sentence (plain text), an optional quote, and a button to `link`. Answers
@@ -339,7 +353,7 @@ pub async fn run_pass(st: &AppState, now: DateTime<Utc>, immediate: bool) -> any
         let state = if read.is_some() || deleted.is_some() {
             "read"
         } else {
-            match (Pref::for_reason(&reason), recipient(db, user).await?) {
+            match (Pref::for_reason(&reason), recipient_in(db, user, w).await?) {
                 (Some(pref), Some((email, data))) if allows(&data, "email", pref) => {
                     let actor = name_of(db, actor).await;
                     let place = if reason == "assignment" {
@@ -372,7 +386,7 @@ pub async fn run_pass(st: &AppState, now: DateTime<Utc>, immediate: bool) -> any
     .fetch_all(&mut *tx)
     .await?;
     for (id, user, w, actor, item, board, emoji) in rows {
-        let state = match recipient(db, user).await? {
+        let state = match recipient_in(db, user, w).await? {
             Some((email, data)) if allows(&data, "email", Pref::Reaction) => {
                 let actor = name_of(db, actor).await;
                 let place = title_of(db, board).await.unwrap_or_else(|| "a board".into());
