@@ -5,7 +5,8 @@
   Original: C0i with w0i, v0i, z0i, x0i, y0i and A0i (main.js:370174-370398),
   the settings.account.views/create-password and delete-account modals
   (516582-516640) and jIe with gIe, aIe and bIe (249641-249748)."
-  (:require [account.state.mfa]
+  (:require [account.state.email]
+            [account.state.mfa]
             [account.state.reauth]
             [account.state.user]
             [app.root.state]
@@ -247,3 +248,36 @@
       [reauth-sign-in "reauth-header"])]])
 
 (defmethod root-views/modal-view* :account.state.reauth/reauth [_ & _] [reauth-modal])
+
+;; ---------------------------------------------------------------------------
+;; Verify an email. Original: A_i with y_i (Resend code).
+
+(defn- resend-button [email]
+  (r/with-let [sent? (r/atom false) timer (atom nil)]
+    [styled-button {:variant :borderless :size :m :disabled? @sent?
+                    :on-click (fn []
+                                (reset! sent? true)
+                                (reset! timer (js/setTimeout #(reset! sent? false) 10000))
+                                (flow/dispatch :account.state.email/send-verification-email email))}
+     [centered (if @sent? "Sent!" "Resend code")]]
+    (finally (some-> @timer js/clearTimeout))))
+
+(defn- verify-email-modal []
+  (let [{:keys [email verify-token submitting? error]} (<sub :account.state.email/verify-form)
+        close #(flow/dispatch :account.state.email/close-verify)]
+    [l/prompt {:labelledby "verify-email-header" :on-close close :class (css :max-width "450px") :data-wc "verify-email-dialog"}
+     [:div {:class (css :padding "40px" :display :flex :flex-direction :column :gap "16px")}
+      [l/dialog-header {:header-id "verify-email-header" :title "Verify your email"}]
+      [:p {:class (css :text-align :center :color (v :fg-subtle) :margin 0)}
+       "We've sent you a verification code to " [:span {:class (css :color (v :fg-base))} email]]
+      [l/form {:on-submit #(flow/dispatch :account.state.email/verify-email)}
+       [l/form-error error]
+       [l/input {:value verify-token :placeholder "6 digit code" :aria-label "Verification code" :auto-focus true
+                 :input-mode "numeric" :auto-complete "one-time-code" :max-length 6
+                 :on-change #(flow/dispatch :account.state.email/set-value account.state.email/verify-form-path :verify-token %)
+                 :class (css :margin-bottom "16px")}]
+       [l/submit-button {:value "Confirm" :size :m :class (css :width "100%")
+                         :disabled? (or submitting? (not (re-matches #"\d{6}" (str/trim (or verify-token "")))))}]]
+      [resend-button email]]]))
+
+(defmethod root-views/modal-view* :account.state.email/verify [_ & _] [verify-email-modal])

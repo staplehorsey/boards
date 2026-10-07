@@ -1,0 +1,297 @@
+# Load tests: one board, many editors and viewers
+
+The target: one board with dozens of concurrent editors (50) and thousands
+of concurrent viewers (5,000), with good latency and no lost or diverging
+edits. This directory has the load generator, the scripts around it, every
+run's results (`results/`), and what was found and fixed.
+
+## Running
+
+```sh
+perf/server.sh &                 # release build, :8190, database lane_q, built-in accounts, DEV_AUTH=1
+node perf/load.mjs --editors 50 --viewers 2000 --label mine
+node perf/summarize.mjs          # one line per run in results/runs.jsonl (a regex filters labels)
+```
+
+- `perf/load.mjs` options: `--editors N`, `--viewers M`, `--mode link|member`
+  (viewers come in through a link share, as guests, or as workspace members
+  with the viewer role), `--objects K` (the board's objects at the start,
+  2,000), `--duration S` (30), `--edit-interval MS` (mean pause between an
+  editor's actions, 1,000), `--presence-hz H` (an editor's pointer updates,
+  10/s), `--viewer-presence-hz` (0), `--workers W` (3 processes),
+  `--track T` (clients of each kind keeping full state, 20), `--sample S`
+  (viewers that measure latency, 200), `--connect-rate R` (300/s).
+- `perf/ramp.sh <prefix> "E V" …` runs several scenarios;
+  `perf/compare.sh "<name>=<binary>[:<database>] …" "E V" …` runs them
+  against several server binaries, interleaved, `REPS` times (2), restarting
+  the server for each (`perf/restart.sh`; `BIN=` picks the binary);
+  `perf/campaign.sh` is the set behind the tables below, and
+  `node perf/table.mjs <since> <label prefix> …` makes the table.
+- `perf/test-server.sh` and `perf/gates.sh`: the realtime browser suites
+  (collab, remote-moves, remote-edit-in-editor, viewers-ui, history-flows,
+  sharing, access) against this checkout on :8191 (database lane_q_t).
+
+Users are signed in once through `/auth/dev-login` and their session cookies
+cached in `perf/.cache/` (sessions last 30 days). Each run makes a fresh
+workspace and board.
+
+## What a run does
+
+Every client speaks the app's protocol as `items.realtime.state` does:
+
+1. **Load**: `items.sync` from 0 (a member: the whole workspace) or
+   `items.sync-shared` (a link guest: the board and what is in it), gzip
+   accepted as a browser does.
+2. **Socket** `/api/events.sub?workspace-id=` (or `?item-id=` for a guest);
+   on open, the catch-up sync since its stag; on every `resync`, the same.
+3. **Editors** (members) act every ~1 s (exponential pauses): half the time
+   they drag an object (`:moving` in their presence for 600 ms, then the
+   write), 30% they type into a sticky (4 writes 150 ms apart, as the client
+   writes about every 100 ms while typing), 20% they add a sticky. That is
+   ~2 writes a second each. Their pointer presence goes out 10 times a second
+   (pos, view, selection, name: ~200 bytes).
+4. **Viewers** only watch.
+
+Measured:
+
+- **items → editors / viewers**: from an editor's `ws.send` of a write to
+  another client's receiving the `items` frame (every write carries a mark,
+  an extra `:perf` key at the end of the sticky's transit, with its send
+  time). It leaves out the client's own 100 ms write batching.
+- **presence → viewers**: from an editor's presence send to its arrival.
+- **ack**: write to `written`.
+- **setup**: from the first request to the socket's `hello`, with the first
+  load (the board has 2,000 stickies: 4.3 MB of JSON).
+- server CPU (100 = one core) and RSS from `/proc`, file descriptors; the
+  database's transactions and rows per second (`pg_stat_database`);
+  messages and bytes per second at the clients.
+- **correctness**: tracking clients keep every item by stag; after the run
+  each must have, for every item of the board, exactly the server's version
+  (`items.sync-shared`): checked 3 s after the end and then every 5 s for up
+  to a minute. Lost edits: writes never acknowledged.
+- the load generator's own CPU and event-loop delay per worker: when a
+  worker is starved, its latencies include its own delay.
+
+**The machine.** All of it runs on one shared 4-core box with four other
+lanes building and running browsers: the load average was 5 at best and
+often 15–35. Runs are noisy. Comparisons that matter were run interleaved
+(`compare.sh`) and repeated; tables give medians of the repeats. At the
+largest scales the load generator, not the server, is what saturates first
+(its loop delay is in each result); latencies there are upper bounds.
+
+The test board is 2,000 copies of one real sticky note (1.6 KB of transit
+each, `fixtures/sticky.transit`) with different text and places: it
+compresses better than a real board does (4.3 MB gzips to 98 KB here).
+
+## How an edit travels (before the fixes)
+
+- **Client** (`items.realtime.state`): a watch on the app-db diffs the item
+  store against what the server has, and every 100 ms writes the changed
+  items over the socket (`{"type":"write"}`). Presence (pointer, view,
+  selection, `:moving` while dragging) goes out at most every 50 ms.
+- **Server, write** (`ws.rs` → `items::write`): the role and private-team
+  checks, then one transaction: `UPDATE workspaces SET last_stag` (a row
+  lock: one workspace's writes go one at a time), and per item a SELECT of
+  what it was, the upsert, and a row in `item_log` (history). Then the
+  notifications (which decoded every item's transit), and the socket asked
+  the plan and the limits before answering `written`.
+- **Fan-out** (`hub.rs`): one tokio broadcast channel per workspace
+  (1,024 events) for items, presence, account events. Each connection's task
+  took each event and, **for each connection**:
+  - a member: `teams::hidden_items`, a database query (and a recursive one
+    when there are private teams), for every items, presence and voting
+    event;
+  - a guest: `sharing::is_within`, a recursive lineage query **per item**
+    and per presence event;
+  - serialized the event to JSON for itself, and sent it with its own flush.
+
+  A connection that fell 1,024 events behind was told to `resync`, and a
+  guest's resync fetched the whole board again (`items.sync-shared` had no
+  `since`).
+- **Presence**: each pointer move a frame to every connection in the
+  workspace (50 editors at 10/s: 500 frames a second to each viewer, and two
+  re-frame dispatches per frame in each browser).
+- **Loads**: every first load built from the database and serialized for
+  each caller; a guest loaded the whole board twice (the first load, and the
+  catch-up when the socket opened).
+- **Memory**: each socket subscribed to its user's own account room too, and
+  every room preallocated its broadcast buffer; tungstenite's 128 KiB read
+  and write buffers: ~250 KiB a connection.
+
+## What was fixed
+
+Each is its own commit, with its numbers in the message.
+
+| # | Commit | What | Effect |
+|---|---|---|---|
+| A | Live sync fan-out: no database queries per recipient, each event encoded once | Each item's lineage is found once, in the write's transaction, and published with the event; a connection decides in memory (guest: is its shared item in the lineage; member: is a hidden private section). Events are `Arc`s encoded to JSON once. Presence has its own channel (falling behind on it doesn't force a resync). One flush per batch of frames; a connection that doesn't take its frames in 10 s is let go. | 50 editors: items → editors p50 3,016 → 35 ms, resyncs 8,534 → 0, DB transactions 1,712 → 286/s, diverged 30/30 → 0. 500 viewers: p50 6.2 s → 98 ms. |
+| B | First loads built once and gzipped; guests catch up with what changed | `loads.rs`: the workspace load and the shared-board load built once per key, gzipped once, given to everyone asking within 2 s (single flight); `items.sync-shared` takes `since`; the client sends it (client change). | 500 viewers joining: 40 s → 5 s; setup p50 11 s → 168 ms. |
+| C | A connection costs 16 KiB of memory, not 250 | Small buffers for a user's own room and for the socket. | RSS per idle connection 246 → 16 KiB; 2,000 viewers: 693 → 79 MB. |
+| D | Presence gathered per board and sent every 50 ms, in one frame | The hub batches presence per room and board: each connection's latest state, one `presences` frame per tick per board, encoded once (client change: applies a batch in one event, skips its own). | 50 editors + 2,000 viewers: items → viewers p50 258 → 101 ms; presence frames per viewer 500/s → 20/s; editors' writes no longer starved (41 → 59/s). |
+| E | Writes: half the database round trips | No second private-team check, no plan query without billing, previous data read and decoded only for comments and tasks. | DB transactions per write ~4.5 → ~2.5. |
+| F | Viewers hear presence less often in a crowd (dde64b9, numbers in d913f90) | Those who can't edit subscribe to a viewer presence channel: every tick up to 100 of them, every 2nd up to 1,000, every 4th beyond (5/s). Editors keep 20/s. | 50 editors + 2,000 viewers: items → viewers p50 614 → 82 ms, ack 658 → 74 ms (one pair at load ~15). |
+| – | Live sync: a burst of more than 256 events no longer loses one | A bug in fix A: the socket loop's last turn of a batch took one more event off the channel and dropped it. Found by the convergence check at 100 editors (one client kept an old version, no resync). | No divergence since. |
+| G | Writes: the workspace's stag lock held for two round trips | What the items were and the parents' lineage read before the lock; stag, upserts and log in one statement. | 100 editors at load 13–20: items → editors p50 377–508 → 67–99 ms. |
+
+## Results
+
+### Capacity, in short
+
+|  | baseline | now |
+|---|---|---|
+| editors (10 viewers) | breaks at 50: items → editors p50 1.8–3.7 s, every tracked client behind at the end, 8,500 resyncs in 30 s | 100 editors at 127 writes/s: p50 ~20 ms, p99 ~100 ms on a quiet machine; no divergence |
+| viewers (10 editors) | breaks at 500: joining takes 30 s each, items → viewers p50 6–12 s | 5,000 viewers: setup p50 133 ms, items → viewers p50 195 ms, p99 650 ms, server RSS 200 MB (machine load 12) |
+| 50 editors + 2,000 viewers | p50 19 s, nobody converged | p50 ~80–100 ms, p99 ~600 ms (quiet machine) |
+| 50 editors + 5,000 viewers | not attempted (the baseline already fails at 500) | the limit on this machine: seconds of latency. Presence is ~250 MB/s to the viewers, and the server, the load generator and four other lanes share 4 cores (see "Limits that remain") |
+| memory per idle connection | 246 KiB | 16 KiB |
+| DB transactions per write (10–50 editors) | ~95 | 2.4–2.9 |
+
+### The baseline and now, interleaved
+
+`perf/campaign.sh`: each scenario against the baseline server
+(`base2`, `base2m` for member viewers) and the final one (`final`,
+`finalm`), one after the other, 2 repeats for most (medians), 1 for the
+2,000-viewer ones. The machine's load average was **17–41** throughout
+(other lanes' builds and browsers): the server got a third of a core to a
+core. Absolute numbers here are worse than the machine can do; the
+comparison is the point. The 5,000-viewer rows are the final server only.
+
+| editors | viewers | viewers come in as | server | runs | connect: setup p50 / p95 | writes/s | items → editors p50 / p99 | items → viewers p50 / p99 | presence → viewers p50 / p99 | server CPU (100 = a core) | server RSS MB | DB transactions/s | diverged at the end (after 60 s) | machine load |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 10 | link guests | base2 | 2 | 1.3 s / 1.9 s | 1 | – / – | 17 ms / 56 ms | 1 ms / 17 ms | 1 | 79 | 18 | 0/11 (0), 0/11 (0) | 19, 28 |
+| 1 | 10 | link guests | final | 2 | 707 ms / 898 ms | 1 | – / – | 17 ms / 99 ms | 27 ms / 74 ms | 1 | 39 | 11 | 0/11 (0), 0/11 (0) | 17, 25 |
+| 10 | 10 | link guests | base2 | 2 | 1.8 s / 2.4 s | 12 | 40 ms / 325 ms | 28 ms / 239 ms | 2 ms / 102 ms | 15 | 84 | 1142 | 0/20 (0), 0/20 (0) | 19, 27 |
+| 10 | 10 | link guests | final | 2 | 820 ms / 968 ms | 12 | 33 ms / 172 ms | 19 ms / 149 ms | 29 ms / 86 ms | 3 | 42 | 35 | 0/20 (0), 0/20 (0) | 19, 26 |
+| 50 | 10 | link guests | base2 | 2 | 4.8 s / 5.4 s | 28 | 1.8 s / 22.5 s | 590 ms / 21.6 s | 309 ms / 21.6 s | 24 | 215 | 337 | 30/30 (0), 30/30 (0) | 27, 31 |
+| 50 | 10 | link guests | final | 2 | 468 ms / 1.6 s | 63 | 35 ms / 388 ms | 24 ms / 366 ms | 34 ms / 112 ms | 10 | 43 | 152 | 0/30 (0), 0/30 (0) | 29, 29 |
+| 100 | 10 | link guests | base2 | 2 | 11.0 s / 11.5 s | 63 | 3.8 s / 24.9 s | 1.9 s / 24.4 s | 338 ms / 22.7 s | 26 | 382 | 319 | 30/30 (13), 30/30 (30) | 36, 41 |
+| 100 | 10 | link guests | final | 2 | 848 ms / 2.6 s | 90 | 1.8 s / 7.5 s | 1.4 s / 7.1 s | 64 ms / 5.5 s | 11 | 53 | 216 | 0/30 (0), 0/30 (0) | 40, 31 |
+| 10 | 500 | link guests | base2 | 2 | 29.6 s / 42.5 s | 7 | 22.7 s / 23.9 s | 12.0 s / 20.6 s | 11.3 s / 20.4 s | 41 | 231 | 2249 | 30/30 (0), 30/30 (0) | 39, 36 |
+| 10 | 500 | link guests | final | 2 | 1.7 s / 3.2 s | 12 | 35 ms / 168 ms | 27 ms / 138 ms | 64 ms / 139 ms | 14 | 55 | 29 | 0/30 (0), 0/30 (0) | 33, 28 |
+| 50 | 500 | link guests | base2 | 2 | 22.0 s / 31.0 s | 31 | 15.3 s / 22.7 s | 11.4 s / 25.4 s | 6.7 s / 23.2 s | 25 | 304 | 445 | 40/40 (39), 40/40 (16) | 36, 33 |
+| 50 | 500 | link guests | final | 2 | 2.1 s / 3.9 s | 32 | 990 ms / 6.1 s | 1.5 s / 6.1 s | 896 ms / 4.5 s | 17 | 66 | 88 | 0/40 (0), 0/40 (0) | 36, 37 |
+| 10 | 2000 | link guests | base2 | 1 | 24.2 s / 31.6 s | 7 | – / – | 14.7 s / 27.7 s | 10.5 s / 28.3 s | 44 | 606 | 2089 | 30/30 (21) | 25 |
+| 10 | 2000 | link guests | final | 1 | 2.4 s / 4.2 s | 10 | 177 ms / 852 ms | 165 ms / 720 ms | 165 ms / 573 ms | 32 | 105 | 35 | 0/30 (0) | 24 |
+| 50 | 2000 | link guests | base2 | 1 | 27.3 s / 33.5 s | 37 | 25.9 s / 28.3 s | 19.2 s / 28.9 s | 10.3 s / 27.5 s | 49 | 622 | 1234 | 40/40 (40) | 39 |
+| 50 | 2000 | link guests | final | 1 | 2.8 s / 5.2 s | 28 | 8.3 s / 19.6 s | 6.4 s / 18.8 s | 513 ms / 17.7 s | 27 | 133 | 63 | 40/40 (0) | 30 |
+| 10 | 5000 | link guests | final | 2 | 2.4 s / 4.4 s | 8 | 685 ms / 2.3 s | 692 ms / 2.3 s | 483 ms / 1.7 s | 27 | 207 | 32 | 0/30 (0), 0/30 (0) | 29, 32 |
+| 50 | 5000 | link guests | final | 2 | 1.7 s / 2.9 s | 27 | 7.1 s / 18.8 s | 6.0 s / 18.4 s | 1.5 s / 17.4 s | 31 | 277 | 47 | 40/40 (0), 40/40 (0) | 27, 25 |
+| 10 | 500 | members | base2m | 1 | 14.9 s / 17.9 s | 8 | 13.6 s / 19.6 s | 11.3 s / 19.6 s | 9.5 s / 18.1 s | 44 | 301 | 4098 | 7/30 (1) | 32 |
+| 10 | 500 | members | finalm | 1 | 280 ms / 1.0 s | 11 | 33 ms / 335 ms | 25 ms / 263 ms | 65 ms / 170 ms | 14 | 56 | 44 | 0/30 (0) | 25 |
+| 10 | 2000 | members | base2m | 1 | 10.4 s / 14.7 s | 7 | – / – | – / – | 15.9 s / 29.5 s | 49 | 655 | 4893 | 30/30 (0) | 28 |
+| 10 | 2000 | members | finalm | 1 | 182 ms / 564 ms | 12 | 82 ms / 325 ms | 79 ms / 312 ms | 113 ms / 331 ms | 38 | 85 | 39 | 0/30 (0) | 20 |
+
+"diverged at the end": tracked clients without the server's version of
+every item 3 s after the run, and in brackets those still without it after
+60 s. The final server's "40/40 (0)" at 50 editors with 2,000–5,000
+viewers is writes still queued when the run ended (the server had a third
+of a core); all converged within the minute.
+
+### On a quieter machine (load 4–15)
+
+The runs taken when the machine was quietest, at the stage of the work
+they were taken at (`results/runs.jsonl`, by label). Those are the numbers
+closest to what this code does with the CPU it needs.
+
+| run | stage | editors | viewers | writes/s | items → editors p50 / p95 / p99 | items → viewers p50 / p95 / p99 | presence → viewers p50 / p99 | server RSS | load |
+|---|---|---|---|---|---|---|---|---|---|
+| cmpE-e50-v10 | A–E | 50 | 10 | 64 | 9 / 47 / 108 ms | 6 / 41 / 94 ms | 29 / 78 ms | 39 MB | 4 |
+| cmpE-e100-v10 | A–E | 100 | 10 | 127 | 18 / 55 / 88 ms | 12 / 51 / 85 ms | 35 / 86 ms | 45 MB | 6 |
+| cmpD-e50-v500 | A–D | 50 | 500 | 62 | 24 / 67 / 96 ms | 17 / 57 / 87 ms | 37 / 90 ms | 58 MB | 9 |
+| cmpD-e50-v2000 | A–D | 50 | 2,000 | 59 | 109 / 392 / 665 ms | 99 / 335 / 590 ms | 79 / 266 ms | 103 MB | 10 |
+| cmpF-e50-v2000 | A–F | 50 | 2,000 | 57 | 92 / 1040 / 2283 ms | 82 / 803 / 1909 ms | 115 / 632 ms | 114 MB | 14 |
+| now-e10-v5000 | A–E | 10 | 5,000 | 10 | 195 / 508 / 692 ms | 195 / 493 / 652 ms | 170 / 590 ms | 202 MB | 12 |
+| now-e50-v5000 | A–E | 50 | 5,000 | 26 | 2.1 / 5.8 / 7.3 s | 1.6 / 5.1 / 7.0 s | 0.4 / 5.0 s | 252 MB | 15 |
+
+At 50 editors and 5,000 viewers the load generator itself was saturated
+(its event loop 1.8–3.4 s late at p99) and editors could only write 26 of
+the ~65 writes/s they meant to; the viewers' presence then (before fix F)
+was ~450 MB/s. This is the scale that needs what "Beyond one server" says.
+
+## What correctness looks like
+
+The baseline falls behind and stays behind: at 50 editors all 30 tracked
+clients were still missing updates at the end, and at 100 editors 13 of
+them a minute later; with 500 viewers, all of them at the end (they caught
+up through resyncs).
+
+After fix A the clients kept up, but a few long runs at 50–100 editors left
+one client with one old version a minute after the end, with no resync and
+no reconnect. The convergence check's detail (which version the client has,
+which the server has) led to a bug in fix A's batching (an event taken off
+the channel and dropped when a batch filled up), fixed in "a burst of more
+than 256 events no longer loses one". Since that fix, in every run, every
+tracked client (up to 20 editors and 20 viewers) converged to exactly the
+server's version of every item, no write was refused, and no connection was
+dropped; under heavy machine load some writes are still in flight when the
+run ends, and the clients converge within seconds of them landing.
+
+Gates after each change: `cargo test`, the realtime browser suites
+(`perf/gates.sh`), and for the client changes (B, D) `npm run lint:requires`,
+`shadow-cljs compile app` (0 warnings), `npm run next:test` and parity
+01-boot. Two suites fail on this machine regardless of these changes:
+`sharing`'s steps that type into a sticky or click a sidebar link fail
+sometimes under load (the keystrokes never reach the editor: the sticky is
+there, empty, on both clients and the server), and they fail the same way
+against the baseline server; `comments` fails on main's own server and
+client.
+
+## Limits that remain
+
+These are what the runs show, or what the code says will come next.
+
+1. **Presence volume at 50 editors × thousands of viewers.** Batched and
+   thinned for viewers (fixes D, F), presence is still most of the bytes:
+   50 cursors × ~200 bytes × 5 a second × 5,000 viewers ≈ 250 MB/s. One
+   server's NIC and the kernel's copies can carry it, but it is the first
+   thing to give. Next steps, in order of payoff: send only what changed in
+   a presence state (pointer moves are ~40 bytes; the view, selection and
+   name repeat every time: a client change, merging deltas, with a full
+   state every second for those who join); show viewers only the cursors
+   near their view; and let viewers not send presence at all unless they
+   are pointing (today a moving viewer's pointer goes to everyone).
+2. **One workspace's writes are serial.** Stags are taken under a row lock
+   (`workspaces.last_stag`); fix G shrinks it to two round trips. On a
+   dedicated database (~0.5 ms a round trip) that is roughly 500–1,000
+   writes a second per workspace; 100 editors make ~120. Past that, stags
+   would have to come from somewhere else (a sequence per workspace with
+   the publish ordered by stag in the hub).
+3. **Each write is its own transaction.** 100 editors are ~300 commits a
+   second (each a WAL flush). Batching writes from several connections into
+   one transaction (group commit) would cut that, at a few ms of latency.
+4. **A workspace is one broadcast channel.** Every connection hears every
+   board's changes in its workspace and drops what isn't for it. With many
+   boards busy at once, or the local editions' sockets (lane D: one per
+   synced board set, token-authenticated, mostly idle), the fan-out grows
+   with the workspace, not the board. Rooms per board (with the tree events
+   per workspace) would fix it. Idle sockets themselves are cheap now
+   (~16 KiB each).
+5. **First loads** are cached for 2 s per board and role, gzipped once.
+   A real board compresses less than the test board; a viewer storm on a
+   board with large images or docs would still be bounded by the database
+   read every 2 s and the bytes.
+6. **Loads of the whole workspace** (members, `items.sync` from 0) are
+   cached too, per workspace and hidden sections, but a member's first load
+   is still every item of the workspace, of every board.
+7. **The mail worker** (main's 0030) polls the database every 15 s when
+   mail is set up: negligible next to these numbers (it was off in these
+   runs).
+
+## Beyond one server
+
+What one process can't do, and what it would take (none of it is built):
+
+- **Several server processes behind a load balancer.** The hub is in
+  memory: a write on one process must reach the sockets on the others.
+  Postgres `LISTEN/NOTIFY` (payload: workspace and stag; each process reads
+  the items once and fans out) needs nothing new to run; Redis or NATS
+  pub/sub carries the events themselves and scales further. Presence can
+  stay per process with a cross-process relay at the tick (it is lossy by
+  design). Sticky routing by board would keep most traffic local.
+- **Viewers at the edge.** First loads are the same bytes for every guest
+  of a board for 2 s: a CDN (or any HTTP cache) in front of a versioned
+  snapshot URL (`/snapshot/<board>/<stag>`) would take them off the server.
+  Live updates for read-only viewers could go through a separate fan-out
+  tier (the processes above, or a managed pub/sub with WebSocket edges).
+- **The database.** Reads for first loads could go to a replica; writes stay
+  on the primary, one workspace serial (see 2).

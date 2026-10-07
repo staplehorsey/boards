@@ -11,7 +11,8 @@ const {app, BrowserWindow, Menu, dialog, ipcMain, protocol, screen, session, she
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const {SCHEME, HOST, APP_ORIGIN, CSP, mimeType, resolveAppFile, boardsFilesIn, normalizeServerUrl, originOf} = require('./lib/files.cjs');
+const {SCHEME, HOST, APP_ORIGIN, CSP, mimeType, resolveAppFile, boardsFilesIn, normalizeServerUrl, originOf,
+  desktopLinkTarget, desktopLinksIn} = require('./lib/files.cjs');
 const {Settings, restorableBounds} = require('./lib/settings.cjs');
 
 const APP_ROOT = path.join(__dirname, 'app');
@@ -47,8 +48,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_event, argv) => {
-    showMainWindow();
+    const links = desktopLinksIn(argv);
+    if (!links.length) showMainWindow();
     for (const file of boardsFilesIn(argv)) openBoardsFile(file);
+    for (const link of links) openDesktopLink(link);
   });
 }
 
@@ -57,6 +60,12 @@ app.on('will-finish-launching', () => {
   app.on('open-file', (event, file) => {
     event.preventDefault();
     if (/\.boards$/i.test(file)) openBoardsFile(file);
+  });
+  // macOS hands boards:// links over as events (Windows and Linux in argv).
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    const target = desktopLinkTarget(url);
+    if (target) openDesktopLink(target);
   });
 });
 
@@ -384,6 +393,29 @@ function serverPartition(origin) {
   return 'persist:server-' + crypto.createHash('sha256').update(origin).digest('hex').slice(0, 16);
 }
 
+// "Open in desktop app" (desktop.links in the client): a server's page,
+// from a boards://open?url= link, opens in a window of its own.
+function openDesktopLink(target) {
+  if (!app.isReady()) { app.whenReady().then(() => openDesktopLink(target)); return; }
+  const win = connectToServer(target);
+  if (win) { win.show(); win.focus(); }
+}
+
+// The boards: protocol for those links. A packaged app registers it on
+// install (electron-builder.yml `protocols`); from source it registers this
+// Electron with the app's folder. Tests (a user data folder of their own) don't.
+function registerProtocolClient() {
+  if (process.env.BOARDS_DESKTOP_USER_DATA || process.env.BOARDS_DESKTOP_NO_PROTOCOL) return;
+  if (app.isPackaged) app.setAsDefaultProtocolClient('boards');
+  else if (process.argv[1]) app.setAsDefaultProtocolClient('boards', process.execPath, [path.resolve(process.argv[1])]);
+}
+
+// Servers' pages in the app say so in their user agent, so a server's client
+// knows the account has the desktop app (desktop.links.state).
+function markDesktop(contents) {
+  contents.setUserAgent(`${contents.getUserAgent()} BoardsDesktop/${app.getVersion()}`);
+}
+
 function connectToServer(input) {
   const href = normalizeServerUrl(input);
   if (!href) {
@@ -398,6 +430,7 @@ function connectToServer(input) {
     webPreferences: {partition, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: true}
   });
   const win = new BrowserWindow(options());
+  markDesktop(win.webContents);
   secureContents(win.webContents, {origin, allowWebNavigation: true, windowOptions: options});
   win.on('closed', () => serverWindows.delete(win));
   serverWindows.add(win);
@@ -680,6 +713,8 @@ app.whenReady().then(() => {
   createMainWindow();
   setupAutoUpdates();
   for (const file of boardsFilesIn(process.argv.slice(1))) openBoardsFile(file);
+  for (const link of desktopLinksIn(process.argv.slice(1))) openDesktopLink(link);
+  registerProtocolClient();
 
   app.on('activate', () => { if (!isAppWindow(mainWindow)) createMainWindow(); });
 });

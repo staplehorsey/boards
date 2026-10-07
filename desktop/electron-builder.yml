@@ -35,6 +35,11 @@ asar: true
 # Auto-update is off (see setupAutoUpdates in main.cjs): nothing is published.
 publish: null
 
+# "Open in desktop app" links from a server's pages: boards://open?url=…
+protocols:
+  - name: Boards link
+    schemes: [boards]
+
 fileAssociations:
   - ext: boards
     name: Boards file

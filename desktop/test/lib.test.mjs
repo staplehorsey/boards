@@ -7,7 +7,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 
 const require = createRequire(import.meta.url);
-const {resolveAppFile, boardsFilesIn, normalizeServerUrl, mimeType, CSP, originOf, APP_ORIGIN} = require('../lib/files.cjs');
+const {resolveAppFile, boardsFilesIn, normalizeServerUrl, mimeType, CSP, originOf, APP_ORIGIN, desktopLinkTarget, desktopLinksIn} = require('../lib/files.cjs');
 const {Settings, restorableBounds, MAX_RECENT} = require('../lib/settings.cjs');
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'boards-desktop-'));
@@ -58,6 +58,18 @@ test('origins: the app page is boards://app, not an opaque origin', () => {
   assert.equal(originOf('https://boards.example.com/a'), 'https://boards.example.com');
   assert.equal(originOf('file:///etc/passwd'), null);
   assert.equal(originOf('not a url'), null);
+});
+
+test('open-in-desktop links', () => {
+  const page = 'https://boards.example.com/plan-abc123?x=1';
+  assert.equal(desktopLinkTarget('boards://open?url=' + encodeURIComponent(page)), page);
+  assert.equal(desktopLinkTarget('boards://open?url=' + encodeURIComponent('http://localhost:8080/')), 'http://localhost:8080/');
+  assert.equal(desktopLinkTarget('boards://open?url=' + encodeURIComponent('javascript:alert(1)')), null);
+  assert.equal(desktopLinkTarget('boards://open?url=' + encodeURIComponent('file:///etc/passwd')), null);
+  assert.equal(desktopLinkTarget('boards://open?url=boards.example.com'), null, 'a full http(s) address only');
+  assert.equal(desktopLinkTarget('boards://app/'), null);
+  assert.equal(desktopLinkTarget('https://boards.example.com/'), null);
+  assert.deepEqual(desktopLinksIn(['/usr/bin/boards', '--flag', 'boards://open?url=' + encodeURIComponent(page)]), [page]);
 });
 
 test('recent servers', () => {

@@ -701,7 +701,7 @@ async fn finish(st: &AppState, headers: &HeaderMap, q: CallbackQuery) -> ApiResu
     } && email.contains('@');
     let name = info.name.clone().or(info.preferred_username.clone()).unwrap_or_else(|| email.clone());
     let user = resolve_user(st, &prov, &info.sub, &email, verified, &name).await?;
-    let session = auth::start_session(&st.db, user).await?;
+    let session = auth::start_sso_session(&st.db, user, &format!("/auth/sso/{}", prov.provider_id)).await?;
     let next = url::form_urlencoded::parse(format!("n={next}").as_bytes()).find(|(k, _)| k == "n").map(|(_, v)| v.into_owned());
     let mut res = redirect(&safe_next(next));
     let secure = st.config.public_url.starts_with("https");

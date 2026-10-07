@@ -19,7 +19,9 @@
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow]
-            [workspace.settings.views :as settings]))
+            [workspace.settings.views :as settings]
+            [app.api]
+            [app.views.session-notice :as session-notice]))
 
 (defn- set-full-window!
   "Pins <html> and <body> to the window (the app scrolls inside panes)."
@@ -99,7 +101,11 @@
    [removed/panel]
    [tours/host]
    [prefocus]
-   [settings/settings-layer]])
+   [settings/settings-layer]
+   ;; With a server: the SSO session notice (Cme).
+   (when (app.api/server-mode?) [session-notice/session-notice])
+   ;; With a server: the update popup (tde) after the server was upgraded.
+   (when (app.api/server-mode?) [session-notice/update-notice])])
 
 (defn- technical-issue
   "What Qre shows once rendering has failed. Original: Wqe (the status page

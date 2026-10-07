@@ -219,6 +219,10 @@ fn normalize_email(email: &str) -> ApiResult<String> {
     }
 }
 
+/// SQL for "the account of email $1": its default email or one of its
+/// verified emails (user_emails).
+const BY_EMAIL: &str = "(lower(email) = $1 OR user_id = (SELECT e.user_id FROM user_emails e WHERE lower(e.email) = $1 AND e.verified IS NOT NULL))";
+
 /// SQL for "a real account" (not a share placeholder or a dev header user).
 const REAL_USER: &str = "idp_subject NOT LIKE 'invited:%' AND idp_subject NOT LIKE 'dev:%'";
 
@@ -276,7 +280,7 @@ async fn create_user(st: &AppState, email: &str, name: &str, password_hash: &str
 }
 
 async fn account_exists(st: &AppState, email: &str) -> ApiResult<bool> {
-    Ok(sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = $1 AND {REAL_USER})"))
+    Ok(sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM users WHERE {BY_EMAIL} AND {REAL_USER})"))
         .bind(email)
         .fetch_one(&st.db)
         .await?)
@@ -332,7 +336,7 @@ pub async fn password(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Va
     let password = str_param(&p, "password")?;
     let row: Option<(Uuid, Option<String>, bool, Option<String>, bool)> = sqlx::query_as(&format!(
         "SELECT user_id, password_hash, totp_enabled, totp_secret, coalesce(locked_until > now(), false)
-         FROM users WHERE lower(email) = $1 AND password_hash IS NOT NULL AND {REAL_USER} ORDER BY created LIMIT 1"
+         FROM users WHERE {BY_EMAIL} AND password_hash IS NOT NULL AND {REAL_USER} ORDER BY created LIMIT 1"
     ))
     .bind(&email)
     .fetch_optional(&st.db)
@@ -499,7 +503,7 @@ pub async fn forgot(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Valu
     }
     let email = str_param(&p, "email")?.trim().to_lowercase();
     let user: Option<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT user_id FROM users WHERE lower(email) = $1 AND password_hash IS NOT NULL AND {REAL_USER} LIMIT 1"
+        "SELECT user_id FROM users WHERE {BY_EMAIL} AND password_hash IS NOT NULL AND {REAL_USER} LIMIT 1"
     ))
     .bind(&email)
     .fetch_optional(&st.db)

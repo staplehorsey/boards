@@ -133,12 +133,12 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         "workspace.list-domain-joinable" => {
             // Workspaces the caller may join through a verified email domain.
-            let email: String = sqlx::query_scalar("SELECT email FROM users WHERE user_id = $1").bind(user.user_id).fetch_one(db).await?;
-            let at = email.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()).unwrap_or_default();
+            // The domains of the account's default and verified emails.
+            let at = crate::user_emails::domains(db, user.user_id).await?;
             let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
                 "SELECT w.workspace_id, w.name, (SELECT count(*) FROM members m WHERE m.workspace_id = w.workspace_id)
                  FROM domains d JOIN workspaces w USING (workspace_id)
-                 WHERE d.domain = $1 AND d.kind = 'join' AND d.verified IS NOT NULL AND w.deleted IS NULL AND w.suspended IS NULL
+                 WHERE d.domain = ANY($1) AND d.kind = 'join' AND d.verified IS NOT NULL AND w.deleted IS NULL AND w.suspended IS NULL
                    AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = w.workspace_id AND m.user_id = $2)
                  ORDER BY w.name",
             )
@@ -155,10 +155,10 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         "workspace.list-joinable-member-photos" => {
             // A few members of a workspace the caller may join, to show who is there.
             let w: Uuid = get(p, "workspace-id")?;
-            let email: String = sqlx::query_scalar("SELECT email FROM users WHERE user_id = $1").bind(user.user_id).fetch_one(db).await?;
-            let at = email.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()).unwrap_or_default();
+            // The domains of the account's default and verified emails.
+            let at = crate::user_emails::domains(db, user.user_id).await?;
             let ok: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM domains WHERE workspace_id = $1 AND domain = $2 AND kind = 'join' AND verified IS NOT NULL)",
+                "SELECT EXISTS (SELECT 1 FROM domains WHERE workspace_id = $1 AND domain = ANY($2) AND kind = 'join' AND verified IS NOT NULL)",
             )
             .bind(w)
             .bind(at)
@@ -178,10 +178,10 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         "workspace.join-by-domain" => {
             let w: Uuid = get(p, "workspace-id")?;
-            let email: String = sqlx::query_scalar("SELECT email FROM users WHERE user_id = $1").bind(user.user_id).fetch_one(db).await?;
-            let at = email.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()).unwrap_or_default();
+            // The domains of the account's default and verified emails.
+            let at = crate::user_emails::domains(db, user.user_id).await?;
             let ok: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM domains WHERE workspace_id = $1 AND domain = $2 AND kind = 'join' AND verified IS NOT NULL)",
+                "SELECT EXISTS (SELECT 1 FROM domains WHERE workspace_id = $1 AND domain = ANY($2) AND kind = 'join' AND verified IS NOT NULL)",
             )
             .bind(w)
             .bind(at)

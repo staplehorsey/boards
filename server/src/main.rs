@@ -24,6 +24,7 @@ mod favorites;
 mod hub;
 mod items;
 mod links;
+mod loads;
 mod mail;
 mod mcp;
 mod notifications;
@@ -43,6 +44,7 @@ mod state;
 mod task_export;
 mod teams;
 mod transit;
+mod user_emails;
 mod version;
 mod visitors;
 mod voting;
@@ -113,7 +115,8 @@ pub fn router(state: AppState) -> Router {
         let index = format!("{dir}/index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));
     }
-    app.layer(axum::middleware::from_fn(visitors::frame_headers))
+    app.layer(axum::middleware::map_response(version_header))
+        .layer(axum::middleware::from_fn(visitors::frame_headers))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(cors())
         .layer(TraceLayer::new_for_http())
@@ -175,6 +178,7 @@ async fn main() -> anyhow::Result<()> {
         hub: Arc::new(hub::Hub::default()),
         http,
         limiter: Default::default(),
+        loads: Default::default(),
         mail_wake: Default::default(),
     };
     match std::env::args().nth(1).as_deref() {
@@ -224,4 +228,14 @@ async fn shutdown() {
         _ = term => {}
     }
     tracing::info!("shutting down");
+}
+
+/// Every answer says which Boards the server is (`x-boards-version`), so an
+/// open app sees when the server was upgraded under it and offers to reload
+/// (the original's app.version.state/set-new-version-available).
+async fn version_header(mut res: axum::response::Response) -> axum::response::Response {
+    if let Ok(v) = axum::http::HeaderValue::from_str(version::version()) {
+        res.headers_mut().insert("x-boards-version", v);
+    }
+    res
 }

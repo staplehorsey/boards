@@ -10,6 +10,7 @@
     `POST /api/<action>` with `{\"params\": …}` and the session cookie; a 401
     goes to the login page."
   (:require [clojure.string :as str]
+            [app.version.state]
             [local.browser-db :as browser-db]
             [uni.flow :as flow]))
 
@@ -124,6 +125,11 @@
                      :headers #js {"content-type" "application/json" "accept" "application/json"}
                      :body (js/JSON.stringify #js {:params (->json-value (or params {}))})})
       (.then (fn [^js res]
+               ;; A server upgraded under the open app: offer to reload (app.version.state).
+               (let [served (.get (.-headers res) "x-boards-version")
+                     booted (:version @server-config)]
+                 (when (and served booted (not= served booted))
+                   (flow/dispatch :app.version.state/set-new-version-available served)))
                (-> (.text res)
                    (.then (fn [text]
                             (let [body (when (seq text)

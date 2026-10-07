@@ -277,6 +277,8 @@ pub struct Settings {
     /// Nothing is shared with people outside the workspace (no guests, no
     /// links): `prevent-external-sharing?`, off by default.
     pub prevent_external_sharing: bool,
+    /// How long a single sign-on session lasts, in seconds (none: 30 days).
+    pub sso_session_secs: Option<i64>,
 }
 
 impl Settings {
@@ -285,6 +287,7 @@ impl Settings {
             admin_only_invites: v["allow-invites"].as_str() != Some("all"),
             attachments: v["attachments"]["enabled?"].as_bool().unwrap_or(true),
             prevent_external_sharing: v["prevent-external-sharing?"].as_bool().unwrap_or(false),
+            sso_session_secs: v["saml"]["custom-timeout-secs"].as_i64(),
         }
     }
 
@@ -294,6 +297,7 @@ impl Settings {
             "allow-invites": if self.admin_only_invites { "admin" } else { "all" },
             "attachments": { "enabled?": self.attachments },
             "prevent-external-sharing?": self.prevent_external_sharing,
+            "saml": { "custom-timeout-secs": self.sso_session_secs },
         })
     }
 }
@@ -325,6 +329,17 @@ pub fn merge_settings(current: &serde_json::Value, delta: &serde_json::Value) ->
             "prevent-external-sharing?" => {
                 out[k] = serde_json::Value::Bool(v.as_bool().ok_or_else(|| bad(k))?);
             }
+            // The SSO session timeout (the original's saml.custom-timeout-secs):
+            // between an hour and 30 days, or null for none.
+            "saml" => {
+                let secs = &v["custom-timeout-secs"];
+                if secs.is_null() {
+                    out[k] = serde_json::json!({});
+                } else {
+                    let n = secs.as_f64().filter(|n| (3600.0..=30.0 * 24.0 * 3600.0).contains(n)).ok_or_else(|| bad(k))?;
+                    out[k] = serde_json::json!({ "custom-timeout-secs": n.round() as i64 });
+                }
+            }
             // Kept as the client sends it (the search index's language).
             "search-index" => {
                 out[k] = v.clone();
@@ -343,7 +358,10 @@ mod settings_tests {
     #[test]
     fn defaults_and_changes() {
         let s = Settings::from_value(&json!({}));
-        assert!(s.admin_only_invites && s.attachments && !s.prevent_external_sharing);
+        assert!(s.admin_only_invites && s.attachments && !s.prevent_external_sharing && s.sso_session_secs.is_none());
+        let v = merge_settings(&json!({}), &json!({"saml": {"custom-timeout-secs": 7200}})).unwrap();
+        assert_eq!(Settings::from_value(&v).sso_session_secs, Some(7200));
+        assert!(merge_settings(&json!({}), &json!({"saml": {"custom-timeout-secs": 60}})).is_err());
         let v = merge_settings(&json!({}), &json!({"allow-invites": ":all", "attachments": {"enabled?": false}})).unwrap();
         let s = Settings::from_value(&v);
         assert!(!s.admin_only_invites && !s.attachments);
