@@ -144,6 +144,25 @@
 
 (flow/reg-event ::move move)
 
+(defonce ^{:doc "Whether the mention hint was shown already (kept in the browser)."}
+  hint-seen
+  (atom (try (some? (.getItem js/localStorage "boards.mention-hint-seen")) (catch :default _ false))))
+
+(defn- hint-seen? [] @hint-seen)
+
+(defn- hint-seen! []
+  (reset! hint-seen true)
+  (try (.setItem js/localStorage "boards.mention-hint-seen" "1") (catch :default _ nil)))
+
+(flow/reg-sub ::hint (fn [db _] (::hint db)))
+
+(defn dismiss-hint
+  "Closes the one-time hint of the first mention of a person."
+  [db]
+  (dissoc db ::hint))
+
+(flow/reg-event ::dismiss-hint dismiss-hint)
+
 (defn choose
   "Puts the selected result (or result `index`) in the text in place of the
   trigger and what was typed after it: a mention, or an emoji."
@@ -170,6 +189,10 @@
           (-> (input/save-object (input/before-edit db o nil) vk o')
               (dissoc ::open)
               (as-> db (if (= :mention (:mode open)) (suggestions/clear-results db editor-id) db))
+              ;; The first person mentioned in a doc: "Mentioned people are not notified".
+              (as-> db (if (and (:user-id (:attrs r)) (not (hint-seen?)))
+                         (do (hint-seen!) (assoc db ::hint {:block-id block-id :start start}))
+                         db))
               (assoc ::input/caret [block-id end])))
         (close db)))
     db))

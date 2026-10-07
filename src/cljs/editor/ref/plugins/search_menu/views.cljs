@@ -102,3 +102,31 @@
                                                                                            (some-> @selection-dom/current :place-caret! (apply [])))]]))]
            (when (= :emoji mode) [skin-panel])])
          js/document.body)))))
+
+(defn hint
+  "The one-time note under the chip of a person just mentioned: they are not
+  notified (only @mentions in comments are). Original: the popup of
+  editor.ref.plugins.people-chip (Got it, esc)."
+  []
+  (when-let [{:keys [block-id start]} (<sub ::state/hint)]
+    (let [close! #(flow/dispatch ::state/dismiss-hint)
+          place! (fn [^js el]
+                   (when el
+                     (if-let [^js r (rect-at block-id start)]
+                       (do (set! (.. el -style -left) (str (.-left r) "px"))
+                           (set! (.. el -style -top) (str (+ (.-bottom r) 8) "px"))
+                           (set! (.. el -style -visibility) "visible"))
+                       (set! (.. el -style -visibility) "hidden"))))]
+      (react-dom/createPortal
+       (r/as-element
+        [:div {:data-wc "mention-hint" :role "dialog" :aria-label "Mentioned people are not notified" :ref place!
+               :on-key-down (fn [^js e] (when (= "Escape" (.-key e)) (close!)))
+               :style {:position :fixed :left 0 :top 0 :visibility "hidden" :z-index 600 :width "260px" :padding "12px"
+                       :border-radius "8px" :color "white" :background "oklch(33% 0.029558 248)"
+                       :box-shadow "0 4px 16px rgba(0,0,0,.3)" :font-size "13px" :font-family "Dinsical,system-ui,sans-serif"}}
+         [:div {:style {:margin-bottom "4px" :font-weight 600}} "Mentioned people are not notified"]
+         [:div {:style {:margin-bottom "10px" :opacity 0.7}} "Only @mentions in comments send notifications."]
+         [:button {:type "button" :on-mouse-down #(.preventDefault %) :on-click close!
+                   :style {:padding "4px 12px" :border 0 :border-radius "5px" :cursor :pointer :color "white" :background "rgb(35,134,222)"}}
+          "Got it"]])
+       js/document.body))))

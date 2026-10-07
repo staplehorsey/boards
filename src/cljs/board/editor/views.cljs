@@ -1576,6 +1576,7 @@
           (when-not comment? [callout-views/menu vk])
           (when-not comment? [image-views/lightbox])
           [search-views/menu]
+          (when-not comment? [search-views/hint])
           [display-as-views/menu]
           (when-not (or link-box comment?) [link-bubble-views/bubble open-link!])
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])

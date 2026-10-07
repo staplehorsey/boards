@@ -252,6 +252,27 @@
 
 (flow/reg-event ::add-user-word add-user-word)
 
+(defn parse-words
+  "The words of `text`, separated by spaces, commas or lines."
+  [text]
+  (into #{} (remove str/blank?) (str/split (or text "") #"[\s,]+")))
+
+(defn set-user-words
+  "Makes `text`'s words the user's dictionary. Words taken out make the loaded
+  dictionaries load again, as hunspell can't forget one."
+  [db text]
+  (let [words (parse-words text)
+        removed? (seq (remove words @user-words))]
+    (reset! user-words words)
+    (store! "boards.spelling.words" (js/JSON.stringify (clj->js (vec words))))
+    (if removed?
+      (reset! dictionaries {})
+      (doseq [{:keys [dict]} (vals @dictionaries)]
+        (when dict (doseq [w words] (hunspell/add-word! dict w)))))
+    (recheck-all db)))
+
+(flow/reg-event ::set-user-words set-user-words)
+
 (defn set-language
   "Checks in the language with pack `code` from now on. Original: set-language
   (r5j)."

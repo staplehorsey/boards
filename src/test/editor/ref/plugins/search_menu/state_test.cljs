@@ -47,3 +47,12 @@
     (is (= ["smile"] (map :title (state/results db))))
     (let [db (state/choose db)]
       (is (= "Hi 😄" (nodes/text (input/block-content (input/object db vk id) bid)))))))
+
+(deftest the-first-person-mentioned-brings-the-hint-once
+  (reset! state/hint-seen false)
+  (let [[db bid] (typed "Hello @an" 6 "@" :mention)
+        db (state/choose db)]
+    (is (= {:block-id bid :start 6} (::state/hint db)))
+    (is (nil? (::state/hint (state/dismiss-hint db))))
+    (let [[db2 _] (typed "Hello @an" 6 "@" :mention)]
+      (is (nil? (::state/hint (state/choose db2)))))))
