@@ -42,6 +42,7 @@
             [editor.block-button.views :as block-button]
             [editor.callout.state :as callout-state]
             [editor.callout.views :as callout-views]
+            [editor.embed.views :as embed-views]
             [editor.block-menu.views :as block-menu-views]
             [editor.reorder.views :as reorder-views]
             [editor.slash.views :as slash-views]
@@ -798,6 +799,7 @@
                                                    :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
       (:image :attachment) ^{:key (str id)} [attachment-block attrs block]
+      :embed ^{:key (str id)} [embed-views/block attrs (:item-id object) id block]
       :nest ^{:key (str id)} [nest-views/nest-block (-> attrs (update :class str " nest default-nest") (dissoc :style)) block]
       :divider ^{:key (str id)}
       [:div (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)" :margin (str (page-lh 1) " auto")
