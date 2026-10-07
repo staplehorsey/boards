@@ -18,6 +18,7 @@
             [common.button :refer [styled-button]]
             [common.reactions.state :as reactions]
             [reagent.core :as r]
+            [settings.account.integrations.views :as integrations]
             [settings.prefs.notifs.views :as notifs]
             [uni.flow :as flow :refer [<sub]]
             [workspace.settings.state :as settings]
@@ -436,7 +437,9 @@
        [:pre {:data-agent-config true
               :style {:padding "10px" :background bg-subtlest :border-radius "6px" :font-size "12px"
                       :font-family "ui-monospace,monospace" :white-space :pre-wrap :margin 0}}
-        (agent-config mcp-url new-token)]])))
+        (agent-config mcp-url new-token)]
+       ;; Apps connected by signing in (OAuth), e.g. Claude.ai's connectors.
+       [integrations/connected-apps]])))
 
 ;; ---------------------------------------------------------------------------
 ;; Export & import

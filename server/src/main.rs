@@ -26,6 +26,7 @@ mod mail;
 mod mcp;
 mod notifications;
 mod notify_mail;
+mod oauth;
 mod oidc;
 mod pages;
 mod platform;
@@ -69,6 +70,12 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/tls-allowed", get(domains::tls_allowed))
         .route("/app-config", get(domains::app_config))
         .route("/mcp", post(mcp::handle))
+        .route("/.well-known/oauth-protected-resource", get(oauth::protected_resource))
+        .route("/.well-known/oauth-protected-resource/mcp", get(oauth::protected_resource))
+        .route("/.well-known/oauth-authorization-server", get(oauth::authorization_server))
+        .route("/oauth/register", post(oauth::register))
+        .route("/oauth/token", post(oauth::token))
+        .route("/oauth/revoke", post(oauth::revoke))
         .route("/assets/{id}", get(assets::download).put(assets::upload))
         .route("/auth/login", get(oidc::login))
         .route("/setup", get(|| async { oidc::redirect("/auth/login") }))

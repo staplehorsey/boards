@@ -405,12 +405,33 @@ picks the workspace (and its login branding).
 
 ## MCP
 
-`/mcp` (MCP over streamable HTTP; bearer API token) lets an agent do what a
+`/mcp` (MCP over streamable HTTP; a bearer API token or OAuth) lets an agent do what a
 person does in the app, with every tool answering structured JSON. Every
 write goes through the same sync path as the client's (and the history log),
 so open clients see an agent's edits live and the data has exactly the shape
 the client writes: objects arrive without `:gfx` and the client draws them,
 connector routes and mind map layouts are computed there.
+
+**Signing in with OAuth** (`oauth.rs`, the MCP authorization spec), so a
+client such as a Claude.ai connector needs only the MCP URL: `/mcp` without a
+token answers 401 with `WWW-Authenticate: Bearer
+resource_metadata="<PUBLIC_URL>/.well-known/oauth-protected-resource/mcp"`;
+that document (RFC 9728) names this server as the authorization server, whose
+metadata is at `/.well-known/oauth-authorization-server` (RFC 8414). Clients
+register at `POST /oauth/register` (RFC 7591: https, loopback http or app-scheme
+redirect URIs; public, or confidential with a secret), send the person to
+`GET /oauth?response_type=code&client_id&redirect_uri&code_challenge&code_challenge_method=S256&state&scope&resource`
+(the app's consent page, `oauth.views`: "What will <app> be able to do?",
+Cancel or Allow; actions `oauth.get-client-name`, `oauth.approve`,
+`oauth.deny`, which answer `redirect-url`), and trade the code at `POST
+/oauth/token` (`authorization_code` with the PKCE verifier, S256 only, a code
+works once and a reused code revokes what it gave; `refresh_token`, which
+rotates). Access tokens last an hour and work at `/mcp` only; refresh tokens 30
+days. `POST /oauth/revoke` (RFC 7009) revokes a token (a refresh token ends the
+connection). An app acts as the person in all their workspaces. The person's
+connected apps (Settings → Developers → Connected apps):
+`installations.get` → `{installations: [{installation-id, client-name, scope,
+created, last-used}]}`, `installations.remove {installation-id}`.
 
 - **Workspace and tree:** `list_workspaces`, `list_items` (folders, boards,
   docs and tabbed folders), `search`, `create_board`, `create_folder`

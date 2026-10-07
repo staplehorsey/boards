@@ -128,6 +128,7 @@ pub async fn call(
         a if crate::favorites::handles(a) => crate::favorites::call(&st, &user, a, &p).await?,
         a if crate::requests::handles(a) => crate::requests::call(&st, &user, a, &p).await?,
         a if crate::notifications::handles(a) => crate::notifications::call(&st, &user, a, &p).await?,
+        a if crate::oauth::handles(a) => crate::oauth::call(&st, &user, a, &p).await?,
         a @ ("voting.start" | "voting.get" | "voting.vote" | "voting.end") => crate::voting::call(&st, &user, a, &p).await?,
         "link.enrich" => {
             // The title and description of a public web page, for the link menu.
