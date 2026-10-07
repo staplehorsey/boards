@@ -229,7 +229,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .bind(share_id)
                 .bind(item.item_id)
                 .bind(hash_secret(&secret))
-                .bind(&secret)
+                .bind(link_token::seal(&secret))
                 .bind(role.as_str())
                 .bind(me)
                 .bind(&password)
@@ -256,7 +256,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .fetch_all(db)
             .await?;
             json!(rows.into_iter().map(|(id, kind, grantee, role, email, team, password, anonymous, token)| {
-                let token = token.filter(|_| editor);
+                let token = token.filter(|_| editor).and_then(|t| link_token::open(&t));
                 json!({
                 "share-id": id, "kind": kind, "grantee-id": grantee, "role": match role.as_str() { "member" => "editor", "commenter" => "commenter", _ => "viewer" },
                 "email": email, "team-name": team, "password?": password, "allow-anonymous?": anonymous,
@@ -283,7 +283,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             };
             sqlx::query("UPDATE shares SET password_hash = $2 WHERE share_id = $1").bind(share).bind(&password).execute(db).await?;
             sqlx::query("DELETE FROM share_visits WHERE share_id = $1").bind(share).execute(db).await?;
-            shares_changed(st, item.workspace_id);
+            shares_changed(st, item.workspace_id, Some(item.item_id));
             json!({ "password?": password.is_some() })
         }
         "items.set-share-anonymous" => {
@@ -303,7 +303,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let item = items::get(db, item_id).await?;
             require_item(st, &item, user, Role::Member).await?;
             sqlx::query("UPDATE shares SET allow_anonymous = $2 WHERE share_id = $1").bind(share).bind(allow).execute(db).await?;
-            shares_changed(st, item.workspace_id);
+            shares_changed(st, item.workspace_id, Some(item.item_id));
             json!({ "allow-anonymous?": allow })
         }
         "guests.leave-item" => {
@@ -331,7 +331,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             if shares + visits == 0 {
                 return Err(ApiError::NotFound("this isn't shared with you".into()));
             }
-            shares_changed(st, item.workspace_id);
+            shares_changed(st, item.workspace_id, Some(item.item_id));
             json!({})
         }
         "workspace.get-link-access" => {
@@ -351,7 +351,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 _ => return Err(ApiError::BadRequest("workspace-external-links: allowed or disabled".into())),
             };
             sqlx::query("UPDATE workspaces SET external_links = $2 WHERE workspace_id = $1").bind(w).bind(allowed).execute(db).await?;
-            shares_changed(st, w);
+            shares_changed(st, w, None);
             json!({ "workspace-external-links": if allowed { "allowed" } else { "disabled" } })
         }
         "items.unshare" => {
@@ -364,7 +364,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let item = items::get(db, item_id).await?;
             require_item(st, &item, user, Role::Member).await?;
             sqlx::query("DELETE FROM shares WHERE share_id = $1").bind(share).execute(db).await?;
-            shares_changed(st, item.workspace_id);
+            shares_changed(st, item.workspace_id, Some(item.item_id));
             json!({})
         }
         "items.open-share-link" => {
@@ -435,6 +435,21 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
     })
 }
 
+/// How a link's token is kept so its editors can copy the link again
+/// (`shares.link_token`; `link_hash` is what opening a link checks). Kept in
+/// the clear for now: encrypting it at rest changes these two functions only.
+mod link_token {
+    /// What is stored for `token`.
+    pub fn seal(token: &str) -> String {
+        token.to_string()
+    }
+
+    /// The token back from what is stored (None if it can't be read).
+    pub fn open(stored: &str) -> Option<String> {
+        Some(stored.to_string())
+    }
+}
+
 /// Whether workspace `w` allows public link access.
 async fn links_allowed(db: &PgPool, w: Uuid) -> ApiResult<bool> {
     Ok(sqlx::query_scalar("SELECT external_links FROM workspaces WHERE workspace_id = $1").bind(w).fetch_optional(db).await?.unwrap_or(false))
@@ -444,10 +459,16 @@ fn links_disabled() -> ApiError {
     ApiError::Coded(StatusCode::FORBIDDEN, "public-links-disabled", "Public link access is turned off for this workspace.".into())
 }
 
-/// The shares of something in `w` changed: guests' open sockets check
-/// their access again (ws.rs).
-fn shares_changed(st: &AppState, w: Uuid) {
-    st.hub.publish(w, crate::hub::Event::Account { event: "shares".into(), workspace_id: Some(w) });
+/// The shares of `item` in `w` changed (or, without one, the workspace's link
+/// access): the open guest sockets of it or of something inside it check their
+/// access again (ws.rs). The event is `shares:<item-id>`, or `shares` for the
+/// whole workspace; members' sockets don't pass it on.
+fn shares_changed(st: &AppState, w: Uuid, item: Option<Uuid>) {
+    let event = match item {
+        Some(i) => format!("shares:{i}"),
+        None => "shares".to_string(),
+    };
+    st.hub.publish(w, crate::hub::Event::Account { event, workspace_id: Some(w) });
 }
 
 /// When a user signs up with an email that had shares waiting (under an

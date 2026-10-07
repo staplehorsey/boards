@@ -121,6 +121,31 @@ await run('public links', async () => {
     await rejects(viewer.socket(other.id), 403);
   });
 
+  await step('a visitor\'s session reaches no other route either: uploads, exports, history, admin, app tokens', async () => {
+    const h = {cookie: viewer.cookie, 'content-type': 'application/json'};
+    for (const [action, params] of [
+      ['attachment.initiate-upload', {'workspace-id': w, 'item-id': board.id, 'content-type': 'image/png', 'file-name': 'x.png', size: 10}],
+      ['items.list-log', {'item-id': board.id}], ['workspace.create', {name: 'Mine'}]]) {
+      await rejects(viewer.call(action, params), 403, 'sign-in-required');
+    }
+    const exp = await fetch(`${BASE}/api/workspace.export?item-id=${board.id}`, {method: 'POST', headers: h, body: JSON.stringify({params: {'item-id': board.id}})});
+    assert.equal(exp.status, 403, 'export');
+    const imp = await fetch(`${BASE}/api/workspace.import?workspace-id=${w}`, {method: 'POST', headers: {cookie: viewer.cookie}, body: 'x'});
+    assert.equal(imp.status, 403, 'import');
+    const csv = await fetch(`${BASE}/api/task-export.fetch?workspace-id=${w}&project-id=${board.id}`, {headers: {cookie: viewer.cookie}});
+    assert.equal(csv.status, 403, 'task export');
+    const ws = await fetch(`${BASE}/api/events.sub?workspace-id=${w}`, {headers: {cookie: viewer.cookie}});
+    assert.ok(ws.status >= 400, 'the workspace socket');
+    const admin = await fetch(`${BASE}/admin`, {headers: {cookie: viewer.cookie}, redirect: 'manual'});
+    assert.ok(admin.status === 403 || admin.status === 302, `admin: ${admin.status}`);
+    // /auth/connect hands out API tokens: a visitor is sent to sign in, and the form is refused.
+    const connect = await fetch(`${BASE}/auth/connect?origin=${encodeURIComponent('https://app.example')}&state=s1`, {headers: {cookie: viewer.cookie}, redirect: 'manual'});
+    assert.match(connect.headers.get('location') || '', /^\/auth\/login/);
+    const allow = await fetch(`${BASE}/auth/connect`, {method: 'POST', redirect: 'manual', headers: {cookie: viewer.cookie, 'content-type': 'application/x-www-form-urlencoded'},
+      body: new URLSearchParams({origin: 'https://app.example', state: 's1', allow: '1'})});
+    assert.equal(allow.status, 403, 'connect allow');
+  });
+
   await step('a viewer visitor can\'t write, even a comment, on the live socket', async () => {
     const ws = await viewer.socket(board.id);
     const me = (await viewer.call('account.get-user'))['user-id'];
@@ -185,6 +210,11 @@ await run('public links', async () => {
     const link = await share({role: 'viewer'});
     const {caller: v} = await visit(link.url);
     const ws = await v.socket(board.id);
+    // A change to another board's shares doesn't concern this socket.
+    const elsewhere = await ann.call('items.share', {'item-id': other.id, role: 'viewer'});
+    await ann.call('items.unshare', {'share-id': elsewhere['share-id']});
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(ws.readyState, WebSocket.OPEN);
     // Only this link lets this visitor in.
     await ann.call('items.unshare', {'share-id': link['share-id']});
     await closed(ws);

@@ -83,6 +83,12 @@ async fn inside(st: &AppState, root: Uuid, item: Uuid, parent: Option<Uuid>) -> 
 async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser, role: Role, root: Option<Uuid>) {
     let user = who.user_id;
     let mut role = role;
+    // A guest's shared item and what it is inside, once: a change to the shares
+    // of one of them is what may change the guest's access (sharing.rs).
+    let root_lineage: Vec<Uuid> = match root {
+        Some(r) => crate::sharing::lineage(&st.db, r).await.unwrap_or_default(),
+        None => vec![],
+    };
     let connection = Uuid::new_v4();
     let mut events = st.hub.subscribe(workspace);
     // The account's own events (profile, settings, the list of workspaces).
@@ -149,7 +155,12 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                     // went (a link removed, a new password) is let go; a changed
                     // access applies to what they may write.
                     (Some(r), Event::Account { event, .. }) => {
-                        if event == "shares" {
+                        let concerned = match event.strip_prefix("shares") {
+                            Some("") => true,
+                            Some(id) => id.strip_prefix(':').and_then(|i| i.parse::<Uuid>().ok()).is_some_and(|i| root_lineage.contains(&i)),
+                            None => false,
+                        };
+                        if concerned {
                             let access = match items::get(&st.db, r).await {
                                 Ok(item) => crate::sharing::require_item(&st, &item, &who, Role::Viewer).await.ok(),
                                 Err(_) => None,
@@ -161,6 +172,8 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                         }
                         continue;
                     }
+                    // Share changes are for guests' sockets only.
+                    (None, Event::Account { event, .. }) if event.starts_with("shares") => continue,
                     (_, ev) => ev,
                 };
                 let Ok(text) = serde_json::to_string(&ev) else { continue };

@@ -102,7 +102,8 @@ pub async fn start(State(st): State<AppState>, user: Option<CurrentUser>, Query(
     }
     let state = clean_state(q.state.clone())?;
     let client = clean_client(q.client.clone());
-    let Some(user) = user.filter(|u| u.token_workspace.is_none()) else {
+    // An anonymous visitor (visitors.rs) signs in first, like someone signed out.
+    let Some(user) = user.filter(|u| u.token_workspace.is_none() && !u.visitor) else {
         let next = uri.path_and_query().map(|p| p.as_str().to_string()).unwrap_or_else(|| "/auth/connect".into());
         return Ok(crate::oidc::redirect(&format!("/auth/login?next={}", crate::oidc::urlencode(&next))));
     };
@@ -155,6 +156,7 @@ pub async fn allow(State(st): State<AppState>, user: CurrentUser, headers: Heade
     if user.token_workspace.is_some() {
         return Err(ApiError::Forbidden("tokens can't make tokens".into()));
     }
+    crate::visitors::require_account(&user)?;
     // Only this server's own page posts here (the session cookie is SameSite=Lax,
     // and a browser sends Origin with a form POST).
     if let Some(o) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
