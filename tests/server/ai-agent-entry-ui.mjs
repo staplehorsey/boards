@@ -102,7 +102,7 @@ await run('agent entry points', async browser => {
     await waitFor(async () => (await tabs.count()) === before + 2, {message: 'a folder page'});
     await add.click();
     await menu.getByText('From template', {exact: true}).click();
-    await page.locator('[data-wc=template-dialog]').waitFor();
+    await page.locator('[data-wc=template-browser-modal]').waitFor();
     await page.keyboard.press('Escape');
     await add.click();
     await menu.getByText('Ask agent...').click();

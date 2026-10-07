@@ -252,6 +252,28 @@ In order:
 17. Larger and less central: Slack (L), SCIM (L), desktop tabs (L), FigJam, Miro and Lucid paste (M), AI agent
     diagram tools (M).
 
+## What the reference's template service would provide
+
+The browser and sidebar are built (`template.browser.*`, `board.sidebar.templates.*`). The vendor's own templates come from a
+server folder (`standard-template-folder-id`) that is not shipped, so the port lists only the user's own templates. The
+bundle holds the *vocabulary* of that library (main.js:445686-445698) but not the templates themselves: their names, boards
+and thumbnails live on the server, so a bundled starter set would have to be written from scratch. The vocabulary:
+
+- **Categories** (the browser's left list, `bej`): Popular, Diagrams, Product docs, Project management, Whiteboarding,
+  Wireframes. Older ones kept as "[LEGACY]": Getting started, Design, Flowchart / diagram, Project management,
+  Brainstorming, Strategy, Team ops, Research.
+- **Uses** (`iNm`): Customer success, Data analytics, Design, Education / student, Engineering, IT, Leadership,
+  Marketing, Operations, Product management, Sales.
+- **Tags** (`jNm`, 27): Agile, Analysis, Just for fun, Launch plans, Mind maps, Notes, Org charts, Planning,
+  Presentation, Prioritization, Process, Productivity, Product roadmaps, Project one-pagers, Remote teams, Retrospective,
+  System architecture, Team building, Timeline, User flows, Wiki / knowledge base, Wireframe, Boards picks, Workshop and
+  three hidden partner groups (Reforge, Webflow, Lenny Rachitsky).
+- **Kinds**: Artifact, Example, Snippet, Tutorial.
+- The sidebar's first group is a random sample of "Getting Started" templates (3, plus up to 8 more).
+
+Decision for the user: ship a small bundled set (say a dozen boards across Popular, Diagrams, Project management,
+Whiteboarding and Wireframes), or leave the gallery to the users' own templates.
+
 ## Out of scope
 
 | Area | Namespaces | Reason |
