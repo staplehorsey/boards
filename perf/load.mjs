@@ -157,10 +157,13 @@ await Promise.all(workers.map((_, i) => next(i)));
 
 // Connect: editors first, then the viewers at the connect rate.
 phase = 'connect';
+const beforeConnect = procSample();
 const connectStart = now();
 const connected = await all({cmd: 'connect', rate: opt.connectRate / W, concurrency: Math.max(4, Math.ceil(opt.connectRate / W / 2))});
 const connectSecs = (now() - connectStart) / 1000;
 const setupTimes = connected.flatMap(m => m.setup);
+await sleep(1000);
+const afterConnect = procSample();
 const ms = xs => ({p50: +median(xs)?.toFixed(1), p95: +pct(xs, 0.95)?.toFixed(1), p99: +pct(xs, 0.99)?.toFixed(1), max: +Math.max(...xs).toFixed(1)});
 log(`connected ${setupTimes.length}/${specs.length} in ${connectSecs.toFixed(1)}s; setup ms`, ms(setupTimes.map(s => s.total)));
 await sleep(1000);
@@ -236,12 +239,16 @@ const result = {
     resyncs: sum('resyncs'), syncs: sum('syncs'), syncMB: +(sum('syncBytes') / 1e6).toFixed(1), closes: sum('closes'),
     marksSeen: sum('marksSeen'), presenceSeen: sum('presenceSeen')},
   latency: Object.fromEntries(Object.entries(hists).map(([k, h]) => [k, h.summary()])),
-  server: {cpuPct: cpuSecs != null ? +(cpuSecs / runSecs * 100).toFixed(0) : null, rssMB: p1 ? +p1.rss.toFixed(0) : null, rssMaxMB: +rssMax.toFixed(0),
+  server: {rssBeforeConnectMB: beforeConnect && +beforeConnect.rss.toFixed(0), rssAfterConnectMB: afterConnect && +afterConnect.rss.toFixed(0),
+    kbPerConnection: beforeConnect && afterConnect ? Math.round((afterConnect.rss - beforeConnect.rss) * 1024 / specs.length) : null,
+    cpuPct: cpuSecs != null ? +(cpuSecs / runSecs * 100).toFixed(0) : null, rssMB: p1 ? +p1.rss.toFixed(0) : null, rssMaxMB: +rssMax.toFixed(0),
     fds: p1?.fds, threads: p1?.threads,
     cpuPctPeak: runSamples.length > 1 ? Math.max(...runSamples.slice(1).map((s, i) => (s.cpu - runSamples[i].cpu) / ((s.t - runSamples[i].t) / 1000) * 100)).toFixed(0) : null},
   db: db0 && db1 ? {commitsPerSec: Math.round((db1.commits - db0.commits) / runSecs), rowsReadPerSec: Math.round((db1.returned + db1.fetched - db0.returned - db0.fetched) / runSecs),
     insertsPerSec: Math.round((db1.inserted - db0.inserted) / runSecs), updatesPerSec: Math.round((db1.updated - db0.updated) / runSecs), backends: db1.backends} : null,
-  loadgen: {cpuPct: +(reports.reduce((n, r) => n + r.cpu, 0) / ((now() - connectStart) / 1000) / 10).toFixed(0)},
+  // Each worker's CPU in the run (100 = one core) and event-loop delay: when a
+  // worker is busy, its latencies include its own delay.
+  loadgen: {workers: reports.map(r => r.run)},
   correctness: {tracked: digests.length, serverItems: Object.keys(server).length, diverged: diverged.length, examples: diverged.slice(0, 5),
     divergedAfter: eventually.length, convergedAfterSecs: eventually.length ? null : waited,
     lostEdits: sum('writes') - expectedWrites},

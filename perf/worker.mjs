@@ -12,7 +12,8 @@
 // the others read only what they need (the latency marks) from the frames.
 import WebSocket from 'ws';
 import {randomUUID} from 'node:crypto';
-import {api, Hist, MARK_RE, now, PRESENCE_RE, sticky, sleep} from './lib.mjs';
+import {monitorEventLoopDelay} from 'node:perf_hooks';
+import {api, Hist, MARK_RE, now, sticky, sleep} from './lib.mjs';
 
 let cfg;
 const clients = [];
@@ -27,6 +28,7 @@ function newHists() {
 }
 const setup = [];   // {total, load, socket, bytes}
 let running = false;
+let runCpu, runStarted, loopDelay, runStats = {};
 
 const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
 
@@ -270,12 +272,20 @@ process.on('message', async msg => {
       for (const k of Object.keys(stats)) stats[k] = 0;
       hist = newHists();
       running = true;
+      runCpu = process.cpuUsage();
+      runStarted = now();
+      loopDelay = monitorEventLoopDelay({resolution: 10});
+      loopDelay.enable();
       for (const c of clients) {
         if (c.editor) { c.editLoop(); c.presenceLoop(cfg.presenceHz); } else c.presenceLoop(cfg.viewerPresenceHz);
       }
       process.send({type: 'running'});
     } else if (msg.cmd === 'stop') {
       running = false;
+      const used = process.cpuUsage(runCpu);
+      loopDelay.disable();
+      runStats = {cpuPct: Math.round((used.user + used.system) / 1000 / (now() - runStarted) * 100),
+        loopDelayP99: +(loopDelay.percentile(99) / 1e6).toFixed(1), loopDelayMax: +(loopDelay.max / 1e6).toFixed(1)};
       // Wait for the writes in flight to be acknowledged.
       const until = Date.now() + 20000;
       while (clients.some(c => c.pending.length && !c.closed) && Date.now() < until) await sleep(50);
@@ -284,7 +294,7 @@ process.on('message', async msg => {
       const cpu = process.cpuUsage();
       process.send({type: 'report', stats, hist: Object.fromEntries(Object.entries(hist).map(([k, h]) => [k, h.counts])),
         digests: clients.filter(c => c.track).map(c => ({kind: c.kind, idx: c.idx, closed: !!c.closed, digest: c.digest()})),
-        cpu: (cpu.user + cpu.system) / 1000});
+        cpu: (cpu.user + cpu.system) / 1000, run: runStats});
     } else if (msg.cmd === 'digests') {
       process.send({type: 'digests', digests: clients.filter(c => c.track).map(c => ({kind: c.kind, idx: c.idx, closed: !!c.closed, digest: c.digest()}))});
     } else if (msg.cmd === 'close') {

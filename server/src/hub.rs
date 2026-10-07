@@ -70,9 +70,12 @@ struct Room {
 }
 
 /// How many events a connection may fall behind before it is told to
-/// resync (events), or misses some (presence).
+/// resync (events), or misses some (presence). (A broadcast channel sets
+/// aside its whole buffer when made: a workspace's room has room for bursts,
+/// a user's own, which hears little, is small.)
 const EVENTS_BUFFER: usize = 4096;
 const PRESENCE_BUFFER: usize = 1024;
+const ACCOUNT_BUFFER: usize = 64;
 
 #[derive(Default)]
 pub struct Hub {
@@ -82,8 +85,17 @@ pub struct Hub {
 }
 
 impl Hub {
-    /// Subscribes to the events of `key` (a workspace, or a user's own).
+    /// Subscribes to the events of workspace `key`.
     pub fn subscribe(&self, key: Uuid) -> Subscription {
+        self.subscribe_with(key, EVENTS_BUFFER, PRESENCE_BUFFER)
+    }
+
+    /// Subscribes to the events of user `key`'s own account.
+    pub fn subscribe_account(&self, key: Uuid) -> Subscription {
+        self.subscribe_with(key, ACCOUNT_BUFFER, 1)
+    }
+
+    fn subscribe_with(&self, key: Uuid, events: usize, presence: usize) -> Subscription {
         let mut channels = self.channels.lock().unwrap();
         // Rooms nobody listens to any more go, now and then (not on every
         // subscription: there is one room per connected user as well).
@@ -91,8 +103,8 @@ impl Hub {
             channels.retain(|_, r| r.events.receiver_count() > 0);
         }
         let room = channels.entry(key).or_insert_with(|| Room {
-            events: broadcast::channel(EVENTS_BUFFER).0,
-            presence: broadcast::channel(PRESENCE_BUFFER).0,
+            events: broadcast::channel(events).0,
+            presence: broadcast::channel(presence).0,
         });
         Subscription { events: room.events.subscribe(), presence: room.presence.subscribe() }
     }

@@ -66,7 +66,14 @@ pub async fn subscribe(
         }
         (None, None) => return Err(crate::error::ApiError::BadRequest("workspace-id or item-id".into())),
     };
-    Ok(upgrade.on_upgrade(move |socket| run(st, socket, workspace, user.user_id, role, root)))
+    // Small buffers: a connection mostly waits, and thousands of them may
+    // (the defaults, 128 KiB each way, came to 300 KiB a connection). They
+    // grow for a large message; the write buffer is flushed as it fills.
+    Ok(upgrade
+        .read_buffer_size(8 * 1024)
+        .write_buffer_size(16 * 1024)
+        .max_write_buffer_size(64 * 1024 * 1024)
+        .on_upgrade(move |socket| run(st, socket, workspace, user.user_id, role, root)))
 }
 
 /// Whether `item` (or, for a new item, its parent) lies inside `root`.
@@ -179,7 +186,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
     let connection = Uuid::new_v4();
     let mut sub = st.hub.subscribe(workspace);
     // The account's own events (profile, settings, the list of workspaces).
-    let mut account = st.hub.subscribe(user);
+    let mut account = st.hub.subscribe_account(user);
     let hidden = if root.is_none() {
         crate::teams::hidden_roots(&st.db, workspace, user).await.unwrap_or_default()
     } else {
