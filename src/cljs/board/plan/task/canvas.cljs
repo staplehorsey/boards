@@ -4,6 +4,11 @@
   (:require [account.avatar.state]
             [account.state.user]
             [board.canvas.draw :as draw]
+            [board.canvas.events :as events]
+            [board.present.api]
+            [board.present.state]
+            [board.plan.task.state]
+            [red.content-size]
             [board.plan.note.canvas :as note-canvas]
             [board.text.layout :as layout]
             [items.state]
@@ -31,3 +36,20 @@
                                               :initials #(some-> (flow/sub db :account.avatar.state/user-avatar %) :initials)})]
         (canvas-draw/draw! ctx footer :color-mapping (:color-mapping flags) :on-load on-load)))
     drawn))
+
+;; ---------------------------------------------------------------------------
+;; Pointer
+
+;; A card takes a press in the pan mode unless the board is presented.
+;; Original: $9g for a task.
+(defmethod events/clickable-in-pan-mode? :task [vk _ _]
+  (not (flow/sub @flow/app-db :board.present.api/presenting? vk)))
+
+;; A click on a card expands it where the board is a link (an embed) or the
+;; screen is small (mobile); else the card is selected and edited in place.
+;; The expansion is Expand task, which opens a card whose task is deleted.
+;; Original: neh for a task (qK, kB -> z6, visit-task-object).
+(defmethod events/on-mouse-up :task [vk object e pos]
+  (if (or (:embed? vk) (flow/sub @flow/app-db :red.content-size/mini?))
+    (flow/dispatch :board.plan.task.state/visit-task-object vk (:item-id object))
+    ((get-method events/on-mouse-up :default) vk object e pos)))
