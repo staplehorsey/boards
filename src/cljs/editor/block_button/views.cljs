@@ -9,7 +9,6 @@
             [editor.core.views.input :as input]
             [editor.reorder.state :as reorder]
             [editor.reorder.views :as reorder-views]
-            [editor.selection.dom :as selection-dom]
             [page.state :as page]
             [uni.flow :as flow]))
 
@@ -21,7 +20,7 @@
   "The blocks a drag from the handle of `block-id` takes: the blocks of the
   selection when the block is among them, else the block."
   [editor-id block-id]
-  (let [{:keys [object-id anchor focus]} @selection-dom/current
+  (let [{:keys [object-id anchor focus]} (input/selection @flow/app-db)
         ids (when-let [o (page/editable @flow/app-db editor-id)] (mapv key (input/sorted-blocks o)))
         [a f] (map #(.indexOf (to-array ids) (when (vector? %) (first %))) [anchor focus])
         [lo hi] [(min a f) (max a f)]

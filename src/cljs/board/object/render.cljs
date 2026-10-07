@@ -19,6 +19,7 @@
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
             [geom.paper :as paper]
+            [items.model :as items-model]
             [red.color]
             [theme.model.token :as token]
             [uni.flow :as flow]))
@@ -68,24 +69,33 @@
             :data-fill data-fill :fill fill :hover-props {}}]))
 
 (defn- rounded-rect-d
-  "SVG path data of a rect with corners of radius `r`, as the text engine
+  "SVG path data of a rect with corners of radius `r` (`rl` on the left and `rr` on the right
+  when given: a box split over lines is round only where it starts and ends), as the text engine
   draws element backgrounds. Original: DZc (with its first corner a line)."
-  [x0 y0 x1 y1 r]
-  (let [p (fn [x y] (str x " " y " "))
-        h (/ r 2)]
-    (str "M " (p (- x1 r) y0) "L " (p x1 (+ y0 r))
-         "L " (p x1 (- y1 r)) "C " (p x1 (- y1 h)) " " (p (- x1 h) y1) " " (p (- x1 r) y1)
-         "L " (p (- x1 r) y1) "L " (p (+ x0 r) y1) "C " (p (+ x0 h) y1) " " (p x0 (- y1 h)) " " (p x0 (- y1 r))
-         "L " (p x0 (- y1 r)) "L " (p x0 (+ y0 r)) "C " (p x0 (+ y0 h)) " " (p (+ x0 h) y0) " " (p (+ x0 r) y0)
-         "L " (p (+ x0 r) y0) "L " (p (- x1 r) y0) "C " (p (- x1 h) y0) " " (p x1 (+ y0 h)) " " (p x1 (+ y0 r))
-         "L " (p x1 (+ y0 r)) "z")))
+  ([x0 y0 x1 y1 r] (rounded-rect-d x0 y0 x1 y1 r r))
+  ([x0 y0 x1 y1 rl rr]
+   (let [p (fn [x y] (str x " " y " "))
+         hl (/ rl 2) hr (/ rr 2)]
+     (str "M " (p (- x1 rr) y0) "L " (p x1 (+ y0 rr))
+          "L " (p x1 (- y1 rr)) "C " (p x1 (- y1 hr)) " " (p (- x1 hr) y1) " " (p (- x1 rr) y1)
+          "L " (p (- x1 rr) y1) "L " (p (+ x0 rl) y1) "C " (p (+ x0 hl) y1) " " (p x0 (- y1 hl)) " " (p x0 (- y1 rl))
+          "L " (p x0 (- y1 rl)) "L " (p x0 (+ y0 rl)) "C " (p x0 (+ y0 hl)) " " (p (+ x0 hl) y0) " " (p (+ x0 rl) y0)
+          "L " (p (+ x0 rl) y0) "L " (p (- x1 rr) y0) "C " (p (- x1 hr) y0) " " (p x1 (+ y0 hr)) " " (p x1 (+ y0 rr))
+          "L " (p x1 (+ y0 rr)) "z"))))
 
 (defn- color-name [tok] (second (str/split tok #"/")))
+
+(defn- ref-href
+  "Where a mention's link goes: the item it names, by its address."
+  [{:keys [item-id item-slug]}]
+  (when-let [slug (or item-slug
+                      (some-> item-id (as-> id (flow/sub @flow/app-db (keyword "items.state" "item") id)) items-model/item-slug))]
+    (str js/location.origin "/" slug)))
 
 (defn- run-background
   "The box behind inline code (its border and its fill) or highlighted text.
   Original: cUc, drawing the elements' CSS backgrounds (yD)."
-  [ms x width y font-size data-fill]
+  [{:keys [marks lpad rpad ids]} block-key ms x width y font-size data-fill]
   (cond
     (contains? ms :code)
     (let [c (* 0.85 font-size)
@@ -97,12 +107,21 @@
                       :data-fill (str "code-border/" (color-name data-fill)) :fill "oklch(0% 0 248 / 10%)"}]
            [:path {:d inner :hover-props nil
                    :data-fill (str "code-bg/" (color-name data-fill)) :fill "oklch(90% 0.014 248 / 50%)"}]]])
-    ;; A mention (:ref): a chip behind the name. Original: the :ref element's CSS background.
+    ;; A mention (:ref): a chip behind the name, with the icon of the item. Original: the
+    ;; :ref element's CSS background (Izh).
     (contains? ms :ref)
-    [:g [:g nil [:path {:d (rounded-rect-d x (- y (js/Math.round (* 0.8148 font-size))) (+ x width)
-                                           (+ y (js/Math.round (* 0.1852 font-size))) 4)
-                        :hover-props nil
-                        :data-fill (str "mention-bg/" (color-name data-fill)) :fill "oklch(72% 0.154803 301 / 15%)"}]]]
+    (let [top (- y (js/Math.round (* 0.8148 font-size)))
+          {:keys [icon pad]} (layout/ref-metrics font-size)
+          color (color-name data-fill)
+          [_ attrs] (some #(when (= :ref (nodes/mark-key %)) %) marks)
+          d (rounded-rect-d x top (+ x width) (+ y (js/Math.round (* 0.1852 font-size))) (if lpad 4 0) (if rpad 4 0))]
+      [:g [:g [:a {:id (str block-key "-" (first ids)) :href (ref-href attrs)}
+               [:g nil [:path {:d d :hover-props {:data-fill "ref-bg-neutral" :fill "#FFFFFF"}
+                               :data-fill (str "ref-bg-neutral/" color "/0.7") :fill "rgba(255,255,255,0.7)"}]]]
+           (when lpad
+             [:ref-icon {:item-id (:item-id attrs) :x (+ x pad) :y (+ top (/ (- font-size icon) 2)) :size icon
+                         :data-fill (str "icon/" color) :color-name color}])
+           nil]])
     (contains? ms :highlight)
     [:g [:g nil [:path {:d (rounded-rect-d x (- y (js/Math.round (* 0.8148 font-size))) (+ x width)
                                            (+ y (js/Math.round (* 0.1852 font-size))) 0)
@@ -118,7 +137,8 @@
   [theme color [tok css] & {:keys [monochrome?]}]
   (let [at (fn [t a] [(str (token/token-str t color) (when a (str "/" a)))
                       (cond-> (token/token->csscol t color theme :light) a (red.color/with-alpha a))])]
-    [tok css (merge {:syntax (into {} (for [c ["comment" "punctuation" "symbol" "string" "operator" "keyword" "function" "variable"]]
+    [tok css (merge {:ref-link (at :text-link nil)
+                     :syntax (into {} (for [c ["comment" "punctuation" "symbol" "string" "operator" "keyword" "function" "variable"]]
                                         [c (at (keyword (str "syntax-" c)) nil)]))}
                     (if monochrome?
                       {:link (at :text 0.7) :underline (at :text 0.3) :underline-hover (at :text 0.5)
@@ -140,17 +160,17 @@
   each of its marks (the innermost mark's group outermost; a link's is the
   link). Original: the :text element-gfx (board.editor.gfx.render) and
   mark-container-fn (OOm)."
-  [{:keys [text marks ids width] :as run} block-key x y line-top lh font-size [data-fill fill links :as col] done?]
+  [{:keys [text marks ids width lpad] :as run} block-key x y line-top lh font-size [data-fill fill links :as col] done?]
   (let [ms (set (map nodes/mark-key marks))
         link? (and (contains? ms :a) links)
         [data-fill fill] (cond done? (:done-text links)
-                               (contains? ms :ref) ["mention-text/default" "oklch(55% 0.17 301)"]
+                               (contains? ms :ref) (:ref-link links ["mention-text/default" "oklch(55% 0.17 301)"])
                                link? (:link links)
                                (:syntax run) (get-in links [:syntax (:syntax run)] [data-fill fill])
                                :else [data-fill fill])
         decorations (remove nil? [(when (contains? ms :s) (strike-through x width line-top lh font-size [data-fill fill]))
                                   (when link? (underline x width y links))])
-        run [:g (run-background ms x width y font-size data-fill)
+        run [:g (run-background run block-key ms x width y font-size data-fill)
              ;; A done item's line through comes first (its block style), then the
              ;; marks' decorations.
              (cond done? (into [:g (strike-through x width line-top lh font-size [data-fill fill])] decorations)
@@ -164,7 +184,7 @@
                         {:x (+ x (:left layout/code-padding)) :y y :font-family layout/code-font-family :font-size (* font-size 0.85)
                          :font-style :normal :font-weight :normal}
                         :else
-                        {:x x :y y :font-family layout/font-family :font-size font-size
+                        {:x (+ x (or lpad 0)) :y y :font-family layout/font-family :font-size font-size
                          :font-style (if (contains? ms :i) :italic :normal)
                          :font-weight (cond (:title? layout/*style*) (or (:title-weight layout/*style*) 700)
                                            (or (contains? ms :b) (:bold? layout/*style*)) :bold

@@ -12,6 +12,8 @@
             [board.object.model :as object-model]
             [board.object.render :as render]
             [board.connector.state.navigate]
+            [board.link.item]
+            [theme.model.token]
             [common.reactions.state]
             [geom.rect :as rect]
             [icon.state :as icon]
@@ -170,6 +172,37 @@
           defs))
     (draw/draw-svg' defs ctx tag attrs children)))
 
+(defn- ref-icon-names
+  "The icons to try for the item a mention names (the item's own, then one of the library's
+  that stands for its kind), and the color it takes: the alert icon for an item that isn't
+  there. Original: RPf (the item's icon by its type, with the locked and missing variants)."
+  [item-id]
+  (if-let [item (flow/sub @flow/app-db (keyword "items.state" "item") item-id)]
+    (let [{:keys [icon-name color]} (board.link.item/link-data item)
+          kind (cond (= :folder (:item-type item)) "folder"
+                     (= :multipage (:item-type item)) "folders"
+                     (= :board (get-in item [:data :file-type])) "layout-dashboard"
+                     :else "file-text")]
+      [[icon-name kind] (or color :default)])
+    [["circle-alert"] :default]))
+
+(defn- ref-icon-tag
+  "The icon of a mention: drawn from the icon library (once it has loaded) at its place."
+  [on-load]
+  (fn [defs ^js ctx _tag {:keys [item-id x y size color-name]} _children]
+    (let [[names color] (ref-icon-names item-id)
+          [icon-name match] (some (fn [n] (when-let [m (and n (render/match-icon n size :fill))] [n m])) names)]
+      (when match
+        (let [{:keys [partition icon-type]} match
+              css (when (#{"g" "o"} icon-type)
+                    (theme.model.token/token->csscol :text-col (or (keyword color) :default) nil :light))]
+          (.save ctx)
+          (.translate ctx (draw/num x) (draw/num y))
+          (svg-icon defs ctx :svg {:data-icon-name icon-name :data-icon-partition partition :data-icon-color css
+                                   :width size :on-load on-load} nil)
+          (.restore ctx)))
+      defs)))
+
 (def ^:private editor-tag-fns {:svg svg-icon})
 
 (def ^:private static-tag-fns
@@ -273,13 +306,9 @@
 (defn default-tag-fns [object {:keys [draw-editor-canvas-content? thumbnail?]} on-load]
   (let [fns (if draw-editor-canvas-content? editor-tag-fns static-tag-fns)]
     (if (supports-rtf? object)
-      ;; TODO(port): :ref-icon (RPf; the draw fn of an icon of the item a mention
-      ;; names, by item type, with a locked/missing variant). Refs now exist in docs
-      ;; (editor.ref), but board.text.layout still lays out no ref chip: it has no
-      ;; room for the icon (the original's ref-icon-size/padding, Izh) and emits no
-      ;; [:ref-icon {:item-id ..}] node. Both must come first, then this tag fn.
       (assoc fns
              :emoji (emoji-tag on-load)
+             :ref-icon (ref-icon-tag on-load)
              :g.content (content-tag draw-editor-canvas-content?)
              :avatar (avatar-tag on-load thumbnail?))
       fns)))

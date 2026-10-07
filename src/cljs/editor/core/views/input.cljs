@@ -303,6 +303,30 @@
 
 (defn caret [db] (::caret db))
 
+(defn selection
+  "The selection of the open text editor, in the text's own positions: {:object-id :anchor
+  :focus}, each a [block-id offset]. The editor writes it as the DOM's selection moves
+  (set-selection), and reads it back wherever it acts on the selection; the DOM's is
+  placed from ::caret. Original: the selection of editor.core (positions in the nodes)."
+  [db]
+  (::selection db))
+
+(flow/reg-sub ::selection (fn [db _] (::selection db)))
+
+(defn set-selection
+  "Takes `anchor` and `focus` as the selection of editor `object-id`; the db as it was
+  when they are the same already."
+  [db object-id anchor focus]
+  (let [cur (::selection db)]
+    (if (and (= (:object-id cur) object-id) (= (:anchor cur) anchor) (= (:focus cur) focus))
+      db
+      (assoc db ::selection {:object-id object-id :anchor anchor :focus focus}))))
+
+(defn clear-selection
+  "Forgets the selection of editor `object-id` (it closed), unless another editor has one now."
+  [db object-id]
+  (if (= object-id (:object-id (::selection db))) (dissoc db ::selection) db))
+
 (def ^:private mark-order [:b :i :s :code :highlight])
 
 (defn marks-for

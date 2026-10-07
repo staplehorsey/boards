@@ -29,7 +29,6 @@
             [editor.plugin.behavior :as behavior]
             [editor.link.plugin.insert-link.state]
             [editor.plugin.hooks :as hooks]
-            [editor.selection.dom :as selection-dom]
             [editor.ref.plugins.search-menu.state :as search]
             [items.state :as items]
             [page.state :as page]
@@ -99,7 +98,7 @@
 (defn- selection-block
   "The block the DOM's selection of editor `editor-id` is in."
   [editor-id]
-  (let [{:keys [object-id focus]} @selection-dom/current]
+  (let [{:keys [object-id focus]} (input/selection @flow/app-db)]
     (when (and (= object-id editor-id) (vector? focus)) (first focus))))
 
 (defn- caret-block [db]
