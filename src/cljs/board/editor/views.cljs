@@ -44,6 +44,7 @@
             [editor.callout.views :as callout-views]
             [editor.embed.views :as embed-views]
             [editor.link.bubble.state :as link-bubble-state]
+            [editor.multiplayer.views :as doc-presence]
             [editor.link.bubble.views :as link-bubble-views]
             [editor.block-menu.views :as block-menu-views]
             [editor.reorder.views :as reorder-views]
@@ -1576,10 +1577,12 @@
            [scale-ruler eid]
            [metrics content-cls nil]
            [synthetic-cursor (when-not link-box cursor)]
+           (when-not comment? [doc-presence/others (:item-id object) interactive-ref])
            (when (and link-box (not comment?)) [link-menu vk (:item-id object) link-box close-link!])]
           (when-let [bar (when-not comment? @page-selection-bar)]
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
+          (when-not comment? [doc-presence/sender (:item-id object)])
           (when-not comment? [block-menu-views/menu vk])
           (when-not comment? [callout-views/menu vk])
           [search-views/menu]
