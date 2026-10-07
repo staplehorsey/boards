@@ -377,9 +377,20 @@ pub struct Hub {
     subscribed: AtomicUsize,
     /// The other server processes, when there are (bus.rs).
     bus: OnceLock<crate::bus::Bus>,
+    /// Writes committed together (commit.rs), unless `GROUP_COMMIT=off`.
+    committer: OnceLock<crate::commit::Committer>,
 }
 
 impl Hub {
+    pub fn set_committer(&self, committer: crate::commit::Committer) {
+        let _ = self.committer.set(committer);
+    }
+
+    /// Where a workspace's writes go to be committed together, if they are.
+    pub fn committer(&self) -> Option<&crate::commit::Committer> {
+        self.committer.get()
+    }
+
     pub fn set_bus(&self, bus: crate::bus::Bus) {
         let _ = self.bus.set(bus);
     }

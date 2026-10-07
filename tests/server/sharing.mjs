@@ -79,10 +79,15 @@ await run('sharing', async browser => {
     // Eve has her own workspace; Alice's board is shared with her.
     await api(page, 'items.share', {'item-id': boardId, email: email('Eve'), role: 'viewer'});
     const eve = await login(browser, 'Eve');
-    await eve.page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
-    await eve.page.getByRole('button', {name: 'Open sidebar', exact: true}).click().catch(() => {});
-    await eve.page.locator('[data-wc="shared-item"]').first().waitFor();
-    await eve.page.locator('[data-wc="shared-item"]').first().click();
+    // Open the sidebar if it is closed, then wait until the shared item shows.
+    const item = eve.page.locator('[data-wc="shared-item"]').first();
+    await waitFor(async () => {
+      if (await item.isVisible()) return true;
+      const open = eve.page.getByRole('button', {name: 'Open sidebar', exact: true});
+      if (await open.isVisible().catch(() => false)) await open.click().catch(() => {});
+      return false;
+    }, {message: 'the shared item in Eve\'s sidebar'});
+    await item.click();
     await waitFor(async () => (await account(eve.page).catch(() => ({}))).guest === true, {message: 'Eve opened it as a guest'});
   });
 });
