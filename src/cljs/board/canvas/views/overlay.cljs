@@ -148,8 +148,10 @@
   The movement overlays (WOf) are sprites, see board.canvas.facets.movement.
   Other people's moving, selected and edited objects (ech) are drawn with their
   cursors by board.multiplayer.views/cursors (board.viewport.views).
-  TODO(port): videos (Ydh), image cropping (Hbh), the debug overlay (Iah) and
-  deleted attachments (p$g)."
+  The videos (Ydh) are board.video.views and the image cropping (Hbh)
+  board.image.crop.views, mounted by board.viewport.views.
+  TODO(port): the debug overlay (Iah) and the notice over attachments whose upload was deleted
+  (p$g: an upload state :deleted, which the server here never sets).
   [vk]
   (let [history? (<sub :board.history.state/history-mode? (:pane-id vk))]
     [:<>
