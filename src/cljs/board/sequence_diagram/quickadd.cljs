@@ -7,6 +7,7 @@
   L7e; main.js:285877-286023, 479359-479452) and the pill views iHh, eHh,
   mHh, nHh (main.js:333437-333560)."
   (:require [board.connector.state.add :as connector-add]
+            [clojure.walk :as walk]
             [board.grid.state]
             [board.input.state :as input]
             [board.movable.views.selection :as sel]
@@ -143,6 +144,12 @@
 ;; ---------------------------------------------------------------------------
 ;; The pill
 
+(defn- strip-hover-props
+  "The drawing without its :hover-props, which only the canvas painter reads
+  (a DOM element given them warns)."
+  [gfx]
+  (walk/postwalk #(if (map? %) (dissoc % :hover-props) %) gfx))
+
 (def ^:private pill-fill "oklch(33% 0.029558 248)")
 (def ^:private pill-hover-fill "oklch(58% 0.230702 301)")
 
@@ -245,7 +252,7 @@
          (when @hover?
            (let [copy (new-actor @flow/app-db object (model/beside-rect object dir))
                  copy (board.object.render/render-object copy (board.placeholder.state/render-context @flow/app-db (:parent-id object)))]
-             ^{:key "ghost"} [:g {:opacity 0.5 :pointer-events :none} (get-in copy [:data :gfx])]))
+             ^{:key "ghost"} [:g {:opacity 0.5 :pointer-events :none} (strip-hover-props (get-in copy [:data :gfx]))]))
          [sel/overlay-button {:viewport-key vk :center center :icon :quickadd-plus-20 :pos dir :mini-pos dir
                               :button-hover?- hover? :data-wc (str "sd-actor-add-" (name dir))
                               :on-mouse-down (fn [^js e]
