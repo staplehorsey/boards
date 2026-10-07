@@ -14,7 +14,7 @@ node perf/summarize.mjs          # one line per run in results/runs.jsonl (a reg
 ```
 
 - `perf/load.mjs` options: `--editors N`, `--viewers M`, `--mode link|member`
-  (viewers come in through a link share, as guests, or as workspace members
+  (viewers come in through the board's public link (public access "view"), as guests, or as workspace members
   with the viewer role), `--objects K` (the board's objects at the start,
   2,000), `--duration S` (30), `--edit-interval MS` (mean pause between an
   editor's actions, 1,000), `--presence-hz H` (an editor's pointer updates,
@@ -325,21 +325,71 @@ sometimes under load (the keystrokes never reach the editor: the sticky is
 there, empty, on both clients and the server), and they fail the same way
 against the baseline server; `comments` fails on main's own server and
 client.
+### Relevant cursors
+
+Presence used to go out whole to everyone on the board: every connection's
+full state (pointer, view, selection, name) each tick, and each viewer's
+too once viewers send theirs (the client does on opening a board, and as
+it pans). Now (server/src/presence.rs, items.realtime.state):
+
+- each tick makes every changed state once in three encodings: whole,
+  light (the name) and a delta (only the fields that changed, a removed
+  one as null), and each socket sends its client, from those, the whole
+  state once and then deltas for whoever is near its view (the view
+  grown by half each way) or whom it follows, and the light entry for
+  everyone else, so that the list of people on the board stays whole;
+  someone coming near is sent whole again, someone going away light;
+- a socket looks at everyone again only when its own view, board or
+  whom it follows changes, at most 5 times a second;
+- in a crowd (more than 25 who can't edit on a board), those who only
+  watch aren't listed one by one (that is as many entries as watchers to
+  as many watchers): their count goes out when it changes
+  (`"watching": n`, shown as "+n" by the titlebar), editors stay listed.
+  A watcher's moves go nowhere;
+- a viewer's client sends its presence 4 times a second at most (editors
+  20).
+
+`p2` is the server before this, `p3` the first version (watchers in a crowd
+still listed, light), `p3b` this. Every viewer sends its view about every 2
+s (`--viewer-presence-hz 0.5`), viewers come in by the board's public link,
+2 interleaved runs each, machine load 2–8:
+
+| editors | viewers | server | MB/s to all clients | presence → editors p50 / p99 | presence → viewers p50 / p99 | items → editors p50 / p99 | items → viewers p50 / p99 | server CPU (100 = a core) | server RSS MB | diverged at the end |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 500 | p2 | 66 | 31 ms / 83 ms | 60 ms / 115 ms | 14 ms / 55 ms | 11 ms / 41 ms | 24 | 61 | 0/30, 0/30 |
+| 10 | 500 | p3 | 24 | 32 ms / 91 ms | 57 ms / 112 ms | 14 ms / 57 ms | 11 ms / 49 ms | 27 | 83 | 0/30, 0/30 |
+| 10 | 500 | p3b | 23 | 30 ms / 83 ms | 51 ms / 108 ms | 13 ms / 56 ms | 10 ms / 41 ms | 24 | 65 | 0/30, 0/30 |
+| 50 | 2000 | p2 | 963 | 125 ms / 602 ms | 210 ms / 534 ms | 175 ms / 896 ms | 168 ms / 692 ms | 114 | 338 | 0/40, 0/40 |
+| 50 | 2000 | p3 | 404 | 72 ms / 550 ms | 108 ms / 483 ms | 156 ms / 1.0 s | 139 ms / 878 ms | 151 | 556 | 0/40, 0/40 |
+| 50 | 2000 | p3b | 399 | 56 ms / 160 ms | 91 ms / 199 ms | 70 ms / 234 ms | 62 ms / 199 ms | 131 | 163 | 0/40, 0/40 |
+| 50 | 5000 | p2 | 1,426–1,761 | 6.6 s / 16.5 s | 3.6 s / 15.6 s | 12.6 s / 26.4 s | 9.6 s / 26.9 s | 98–126 | 1,308 | 0/40, 0/40 |
+| 50 | 5000 | p3 (1 run) | 556 | 1.9 s / 90 s | 2.4 s / 93 s | 15.1 s / 27.2 s | 13.7 s / 28.6 s | 192 | 2,721 | 0/40 |
+| 50 | 5000 | p3b | 552–565 | 1.8 s / 22.7 s | 4.0 s / 23.2 s | 10.8 s / 25.1 s | 9.5 s / 23.9 s | 139 | 346 | 0/40, 0/40 |
+
+What goes to the clients falls by 60–65% at every size. At 2,000 viewers
+the p99s fall by 3–4× and memory by half. `p3` shows why the crowd needs
+counting: listing 5,000 watchers to 5,000 sockets kept 25 million entries
+of who-has-seen-whom (2.7 GB) and made each viewer's pan a scan of 5,000.
+At 5,000 viewers this machine is still the limit (as before, "Capacity").
+What remains to the viewers is mostly the items themselves: 50 editors'
+~60 writes a second to 5,050 sockets.
+
+With viewers that never send presence (`--viewer-presence-hz 0`, as in the
+tables above this section), 50 editors and 2,000 viewers, one run each:
+`p2` 512 MB/s, items → viewers p50 / p99 34 / 98 ms, `p3b` 344 MB/s, 30 /
+81 ms, server CPU 120 and 124. A socket that has said nothing of its own
+board hears no presence now: the client always says it when a board opens.
 
 ## Limits that remain
 
 These are what the runs show, or what the code says will come next.
 
-1. **Presence volume at 50 editors × thousands of viewers.** Batched and
-   thinned for viewers (fixes D, F), presence is still most of the bytes:
-   50 cursors × ~200 bytes × 5 a second × 5,000 viewers ≈ 250 MB/s. One
-   server's NIC and the kernel's copies can carry it, but it is the first
-   thing to give. Next steps, in order of payoff: send only what changed in
-   a presence state (pointer moves are ~40 bytes; the view, selection and
-   name repeat every time: a client change, merging deltas, with a full
-   state every second for those who join); show viewers only the cursors
-   near their view; and let viewers not send presence at all unless they
-   are pointing (today a moving viewer's pointer goes to everyone).
+1. **Item volume at 50 editors × thousands of viewers.** Presence is now
+   deltas of the cursors near each view, and a crowd of watchers is a count
+   ("Relevant cursors"). What is left is the items: every write goes whole
+   to every socket on the board, ~550 MB/s at 5,000 viewers on this
+   machine. Thinning it for viewers (coalescing a viewer's items per tick,
+   as presence is) would be next.
 2. **One workspace's writes are serial.** Stags are taken under a row lock
    (`workspaces.last_stag`); fix G shrinks it to two round trips. On a
    dedicated database (~0.5 ms a round trip) that is roughly 500–1,000

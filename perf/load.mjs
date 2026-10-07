@@ -142,9 +142,9 @@ await pool(editorCookies, 16, c => join(c, 'member'));
 if (opt.mode === 'member') {
   await pool(viewerCookies, 32, c => join(c, 'viewer'));
 } else {
-  const {url} = await api(opt.base, owner, 'items.share', {'item-id': boardId, role: 'viewer'});
-  const token = url.split('/share/')[1];
-  await pool(viewerCookies, 32, c => api(opt.base, c, 'items.open-share-link', {token}));
+  // Anyone with the link can view: the board's public access.
+  await api(opt.base, owner, 'items.set-public-access', {'item-id': boardId, access: 'view'});
+  await pool(viewerCookies, 32, c => api(opt.base, c, 'items.open-public', {'item-id': boardId}));
 }
 log(`setup ${((now() - t0) / 1000).toFixed(1)}s: workspace ${workspaceId}, board ${boardId} with ${opt.objects} objects`);
 
