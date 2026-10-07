@@ -210,7 +210,7 @@ TODO:
   offline, and the link syncs whenever the server can be reached.
 - **The protocol** is the server's `items.sync` (docs/SERVER.md): one call
   writes our changes and answers everything that changed after the last
-  `stag`. Items are converted with `items.sync.wire` (the same wire format and
+  `stag`; the live socket says when to ask. Items are converted with `items.sync.wire` (the same wire format and
   `writable-types` as live sync in `items.realtime.state`), and the server's
   changes are merged in with live sync's own `apply-remote-items`. A sync runs
   every 15 s while the page is visible, when the browser comes back online,
@@ -250,10 +250,13 @@ TODO:
   browser test of a local page signing in to a dev server and syncing both
   ways, with a conflict and a reload (`tests/editions/local-sync.mjs`), and
   the desktop's sign-in window (`desktop/test/electron-e2e.mjs`).
-- [ ] Live updates while connected: subscribe to `/api/events.sub` with the
-  token (the server reads `Sec-WebSocket-Protocol: boards, bearer.<token>`),
-  and pull on each `items` frame, instead of the timer. (Small change in
-  `server/src/ws.rs`, lane Q.)
+- [x] Live updates while connected: while boards are linked, the client keeps
+  a socket on `/api/events.sub` with the token as a WebSocket protocol
+  (`["boards", "bearer.<token>"]`: `auth.rs` reads `bearer.<token>` from
+  `Sec-WebSocket-Protocol`, `ws.rs` answers the `boards` protocol), and an
+  `items` frame from another connection starts a round at once (its own
+  writes carry its connection, so their echo doesn't). The 15 s timer only
+  runs while the socket is down; it reconnects with backoff.
 - [x] Uploaded files in synced boards (`local.sync.assets`): a file keeps its
   id on both sides. Going up, `/local/assets/<id>` reads `/assets/<id>` and
   each file a write refers to (by URL or `:attachment-id`) is uploaded first

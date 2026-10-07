@@ -316,6 +316,7 @@
              :links (fn [] (clj->js (map str (keys (:links @sync/sync-state)))))
              :conflicts (fn [] (count (:conflicts @sync/sync-state)))
              :syncNow (fn [] (sync/sync-now!))
+             :live (fn [] (sync/live-connected?))
              :selectedId (fn [] (str (:items.state.select/selected-item-id @flow/app-db)))
              :children (fn [id] (clj->js (for [item (vals (items/children @flow/app-db (uuid id)))
                                                :when (not (items/deleted? item))]

@@ -202,10 +202,15 @@
 
 (defonce ^:private running (atom nil))
 
+(defonce ^{:private true :doc "The live socket: {:socket :connection :key [server workspace-id] :attempt}."}
+  live (atom {}))
+
 (defn- push! [s writes]
   (reduce (fn [p batch]
-            (.then p (fn [_] (sync-call! #js {"workspace-id" (str (:workspace-id s)) "since" (:stag s)
-                                              "items" (into-array batch)}))))
+            (.then p (fn [_] (sync-call! (cond-> #js {"workspace-id" (str (:workspace-id s)) "since" (:stag s)
+                                                      "items" (into-array batch)}
+                                           ;; Our socket then hears its own writes as ours.
+                                           (:connection @live) (doto (aset "connection" (:connection @live))))))))
           (js/Promise.resolve nil)
           (partition-all batch-size writes)))
 
@@ -386,15 +391,70 @@
 
 (defonce ^:private installed? (atom false))
 
+(defn- live? [] (some-> ^js (:socket @live) .-readyState (= 1)))
+
+(defonce ^:private live-timer (atom nil))
+
+(defn- sync-soon! []
+  (js/clearTimeout @live-timer)
+  (reset! live-timer (js/setTimeout sync-now! 300)))
+
+(defn- close-live! []
+  (when-let [^js socket (:socket @live)]
+    (reset! live {})
+    (.close socket)))
+
+(defn- watch-live!
+  "Keeps a socket on the workspace's live sync (/api/events.sub, the token as
+  the `bearer.<token>` WebSocket protocol) while boards are linked: another
+  device's or person's commit starts a round at once."
+  []
+  (let [{:keys [server token workspace-id]} @remote/connection
+        k [server workspace-id]
+        wanted? (and token workspace-id (seq (:links @sync-state)) (not (:revoked? @remote/connection)))]
+    (cond
+      (not wanted?) (close-live!)
+      (and (:socket @live) (= k (:key @live))) nil
+      :else
+      (do (close-live!)
+          (let [url (str (str/replace server #"^http" "ws") "/api/events.sub?workspace-id=" workspace-id)
+                socket (js/WebSocket. url #js ["boards" (str "bearer." token)])]
+            (swap! live assoc :socket socket :key k)
+            (set! (.-onopen socket) (fn [] (swap! live assoc :attempt 0) (sync-soon!)))
+            (set! (.-onmessage socket)
+                  (fn [^js e]
+                    (let [^js msg (try (js/JSON.parse (.-data e)) (catch :default _ #js {}))]
+                      (case (.-type msg)
+                        "hello" (swap! live assoc :connection (.-connection msg))
+                        "items" (when-not (= (.-origin msg) (:connection @live)) (sync-soon!))
+                        "resync" (sync-soon!)
+                        nil))))
+            (set! (.-onclose socket)
+                  (fn []
+                    (when (identical? socket (:socket @live))
+                      (let [attempt (inc (or (:attempt @live) 0))]
+                        (reset! live {:attempt attempt})
+                        (js/setTimeout watch-live! (min 60000 (* 1000 (js/Math.pow 2 (min attempt 6))))))))))))))
+
+(defn live-connected?
+  "Whether the live socket is open (for the dialog and tests)."
+  []
+  (boolean (live?)))
+
 (defn install!
   "Reads the kept connection and sync state, and syncs: now, after edits,
-  every 15 s while the page is visible, and when the network comes back."
+  when the server's live socket says something changed (or, without it,
+  every 15 s while the page is visible), and when the network comes back."
   []
   (when-not @installed?
     (reset! installed? true)
     (-> (js/Promise.all #js [(remote/load!) (load!)])
         (.then (fn [_]
                  (watch-edits!)
-                 (js/setInterval #(when (= "visible" js/document.visibilityState) (sync-now!)) 15000)
-                 (.addEventListener js/window "online" sync-now!)
+                 (add-watch remote/connection ::live (fn [_ _ _ _] (watch-live!)))
+                 (add-watch sync-state ::live (fn [_ _ old new] (when (not= (:links old) (:links new)) (watch-live!))))
+                 (js/setInterval #(when (and (= "visible" js/document.visibilityState) (not (live?))) (sync-now!)) 15000)
+                 (js/setInterval #(when (live?) (.send ^js (:socket @live) "{\"type\":\"ping\"}")) 30000)
+                 (.addEventListener js/window "online" (fn [] (watch-live!) (sync-now!)))
+                 (watch-live!)
                  (sync-now!))))))

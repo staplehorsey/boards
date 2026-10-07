@@ -119,13 +119,14 @@ try {
 
   let workspaceId;
   const noteId = crypto.randomUUID();
-  await step("the server's changes come down", async () => {
+  await step("the server's changes come down at once, over the live socket", async () => {
     workspaceId = (await serverCall('items.get', {'item-id': boardId}))['workspace-id'];
+    await page.waitForFunction(() => window.__boardsLocalSync.live(), null, {timeout: 10000});
     await serverCall('items.sync', {'workspace-id': workspaceId, since: 0, items: [{
       'item-id': noteId, 'parent-id': boardId, 'item-type': 'object',
       data: JSON.stringify(['^ ', '~:object-type', '~:simple-note', '~:text', 'From the server']), title: '', deleted: false
     }]});
-    await page.evaluate(() => window.__boardsLocalSync.syncNow());
+    // No syncNow: the socket's `items` frame starts the round (the timer is 15 s).
     await waitFor(async () => (await page.evaluate(id => window.__boardsLocalSync.children(id), boardId))
       .some(c => c.id === noteId), {message: 'the note to arrive'});
   });
