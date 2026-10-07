@@ -1,0 +1,49 @@
+// First loads (items.sync from 0, items.sync-shared) are built once and
+// shared by everyone loading the same thing (server/src/loads.rs): what was
+// written just before a load is always in it. A team's section, a new board,
+// a share, a new object: each written and loaded at once, several times over,
+// with the load warmed up just before so a cached one is there to be wrong.
+//
+//   node tests/server/first-loads.mjs     (needs a server: see tests/server/lib-api.mjs)
+import {assert, user, transit} from './lib-api.mjs';
+
+const alice = user('Alice');
+const bob = user('Bob');
+const w = await alice.workspace();
+await bob.call('account.get-user');
+const load = () => alice.call('items.sync', {'workspace-id': w, since: 0});
+const ids = body => new Set(body.items.map(i => i['item-id']));
+const section = (await load()).items.find(i => i['item-type'] === 'section')['item-id'];
+const uuid = () => crypto.randomUUID();
+const board = (id, parent) => ({'item-id': id, 'parent-id': parent, 'item-type': 'file', data: transit({':title': 'Board', ':file-type': ':board'}), title: 'Board'});
+const sticky = (id, parent) => ({'item-id': id, 'parent-id': parent, 'item-type': 'object', data: transit({':object-type': ':simple-note'}), title: ''});
+
+let failures = 0;
+const check = (ok, what) => { if (!ok) { failures++; console.error(`  ✗ ${what}`); } };
+
+for (let i = 0; i < 5; i++) {
+  // A team: its section is in the next load.
+  await load();
+  const {'section-id': teamSection} = await alice.call('team.create', {'workspace-id': w, name: `Team ${i}`});
+  check(ids(await load()).has(teamSection), `round ${i}: the new team's section in the workspace's first load`);
+
+  // A board: in the workspace's next load.
+  await load();
+  const b = uuid();
+  await alice.write(w, [board(b, section)]);
+  check(ids(await load()).has(b), `round ${i}: the new board in the workspace's first load`);
+
+  // Shared with Bob: he opens it at once, and sees what is added to it at once.
+  await alice.call('items.share', {'item-id': b, email: bob.email, role: 'viewer'});
+  const shared = await bob.call('items.sync-shared', {'item-id': b});
+  check(shared.role === 'viewer' && ids(shared).has(b), `round ${i}: the board shared with Bob opens for him`);
+  const o = uuid();
+  await alice.write(w, [sticky(o, b)]);
+  check(ids(await bob.call('items.sync-shared', {'item-id': b})).has(o), `round ${i}: what was just added in Bob's first load`);
+  // Made an editor: his next load says so.
+  await alice.call('items.share', {'item-id': b, email: bob.email, role: 'editor'});
+  check((await bob.call('items.sync-shared', {'item-id': b})).role === 'member', `round ${i}: Bob's new role in his first load`);
+}
+
+assert.equal(failures, 0, `${failures} first loads missed what was written just before`);
+console.log('ok first-loads');

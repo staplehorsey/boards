@@ -6,18 +6,22 @@
 //!
 //! So each is built once (for one key: the workspace and what is hidden from
 //! the caller, or the shared item and the caller's role), gzipped once, and
-//! given to everyone who asks for it in the next `FRESH` — however many ask
-//! at once: the first builds it, the others wait for it. A load may thus be
-//! up to `FRESH` old: it says so with its `stag`, and the client asks for
-//! what changed since then as soon as its socket opens (as it does after any
-//! load), so nothing is missed.
+//! given to everyone who asks for it while nothing has been written in the
+//! workspace since — however many ask at once: the first builds it, the
+//! others wait for it.
+//!
+//! A load is never older than what the caller could have seen: each request
+//! notes the workspace's stag when it arrives, and is given a load built at
+//! that stag or later (a load holds everything up to the stag it was built
+//! at). So a board, a team's section or a share made just before is in it.
+//! While a board is busy, the requests that arrive during one build share the
+//! next one: there is at most one build at a time per key.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::http::{header, HeaderMap, HeaderValue};
@@ -28,8 +32,6 @@ use uuid::Uuid;
 use crate::error::{ApiError, ApiResult};
 use crate::items::Item;
 
-/// How long a built load is given out.
-const FRESH: Duration = Duration::from_secs(2);
 /// Loads kept at most (the oldest go first).
 const MAX_ENTRIES: usize = 64;
 
@@ -42,7 +44,8 @@ enum Key {
 }
 
 struct Built {
-    at: Instant,
+    /// The workspace's stag when it was built: it has every change up to it.
+    stag: i64,
     json: Bytes,
     gzip: Bytes,
 }
@@ -65,19 +68,20 @@ impl Loads {
         slots.entry(key).or_default().clone()
     }
 
-    /// The load for `key`, built by `build` (its JSON) unless a fresh one is there.
-    async fn get<F, Fut>(&self, key: Key, build: F) -> ApiResult<Arc<Built>>
+    /// The load for `key` that has every change up to stag `seen` (the
+    /// workspace's when the request came): the one there if it does, else
+    /// built by `build` (its stag and JSON).
+    async fn get<F, Fut>(&self, key: Key, seen: i64, build: F) -> ApiResult<Arc<Built>>
     where
         F: FnOnce() -> Fut,
-        Fut: std::future::Future<Output = ApiResult<String>>,
+        Fut: std::future::Future<Output = ApiResult<(i64, String)>>,
     {
         let slot = self.slot(key);
         let mut held = slot.lock().await;
-        if let Some(b) = held.as_ref().filter(|b| b.at.elapsed() < FRESH) {
+        if let Some(b) = held.as_ref().filter(|b| b.stag >= seen) {
             return Ok(b.clone());
         }
-        let at = Instant::now();
-        let json = build().await?;
+        let (stag, json) = build().await?;
         let (json, gzip) = tokio::task::spawn_blocking(move || -> std::io::Result<(String, Vec<u8>)> {
             let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(json.len() / 6), flate2::Compression::new(5));
             enc.write_all(json.as_bytes())?;
@@ -86,7 +90,7 @@ impl Loads {
         .await
         .map_err(|e| ApiError::Internal(e.into()))?
         .map_err(|e| ApiError::Internal(e.into()))?;
-        let built = Arc::new(Built { at, json: Bytes::from(json), gzip: Bytes::from(gzip) });
+        let built = Arc::new(Built { stag, json: Bytes::from(json), gzip: Bytes::from(gzip) });
         *held = Some(built.clone());
         Ok(built)
     }
@@ -98,14 +102,16 @@ impl Loads {
         ids.sort();
         let mut h = DefaultHasher::new();
         ids.hash(&mut h);
+        let seen = last_stag(db, workspace).await?;
         let built = self
-            .get(Key::Workspace(workspace, h.finish()), || async move {
+            .get(Key::Workspace(workspace, h.finish()), seen, || async move {
+                // (The stag first: the items read after have all up to it.)
                 let (mut items, stag) = crate::items::since(db, workspace, 0).await?;
                 if !hidden.is_empty() {
                     let under = descendants(db, hidden).await?;
                     items.retain(|i| !under.contains(&i.item_id));
                 }
-                Ok(body(&items, stag, None))
+                Ok((stag, body(&items, stag, None)))
             })
             .await?;
         Ok(respond(&built, headers))
@@ -113,11 +119,12 @@ impl Loads {
 
     /// `items.sync-shared` for a guest with `role` on `item`: `{"items": […], "role": …, "stag": …}`.
     pub async fn shared(&self, db: &PgPool, item: &Item, role: &'static str, headers: &HeaderMap) -> ApiResult<Response> {
+        let seen = last_stag(db, item.workspace_id).await?;
         let built = self
-            .get(Key::Shared(item.item_id, role), || async move {
+            .get(Key::Shared(item.item_id, role), seen, || async move {
                 let stag = last_stag(db, item.workspace_id).await?;
                 let items = crate::sharing::subtree(db, item.item_id).await?;
-                Ok(body(&items, stag, Some(role)))
+                Ok((stag, body(&items, stag, Some(role))))
             })
             .await?;
         Ok(respond(&built, headers))
