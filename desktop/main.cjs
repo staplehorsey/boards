@@ -31,9 +31,10 @@ protocol.registerSchemesAsPrivileged([{
 
 let settings;
 let mainWindow = null;
-// What the page says its menus can do now (local/desktop.cljs, menu-state).
-let menuState = {canCreateTab: true, multipleTabs: false, canReopenTabs: false, multipleTabsToReopen: false,
-  canGoBack: false, canGoForward: false};
+// What the page says its menus can do now (local/desktop.cljs, menu-state),
+// per app window; the menus show the focused one's.
+const DEFAULT_MENU_STATE = {canCreateTab: true, multipleTabs: false, canReopenTabs: false, multipleTabsToReopen: false,
+  canGoBack: false, canGoForward: false, fileType: null};
 let rendererReady = false;
 const pendingFiles = [];
 const serverWindows = new Set();
@@ -140,26 +141,52 @@ function appWindowOptions() {
   };
 }
 
-function createMainWindow() {
-  const saved = settings.get('window', {});
-  const bounds = restorableBounds(saved.bounds, screen.getAllDisplays()) || {width: 1280, height: 860};
-  const win = new BrowserWindow({...appWindowOptions(), ...bounds, show: false});
-  if (saved.maximized) win.maximize();
-  if (saved.fullScreen) win.setFullScreen(true);
-  win.once('ready-to-show', () => { if (!process.env.BOARDS_DESKTOP_HIDDEN) win.show(); });
+// App windows. The first is the main one: its place on screen is kept, and
+// it syncs with a server (local.sync); File → New Window opens more, on the
+// same library (local/windows.cljs keeps their boards the same).
+const appWindows = new Set();
+const readyContents = new Set();
+const menuStates = new Map();
+let windowCount = 0;
 
-  let saveTimer = null;
-  const saveState = () => {
-    if (win.isDestroyed()) return;
-    settings.set('window', {bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: win.isFullScreen()});
-  };
-  const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveState, 400); };
-  for (const event of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(event, saveSoon);
-  win.on('close', () => { clearTimeout(saveTimer); saveState(); });
-  win.on('closed', () => { if (mainWindow === win) { mainWindow = null; rendererReady = false; } });
+function isAppWindow(win) { return !!win && appWindows.has(win) && !win.isDestroyed(); }
+
+function createMainWindow({secondary = false} = {}) {
+  const saved = settings.get('window', {});
+  const restored = !secondary && restorableBounds(saved.bounds, screen.getAllDisplays());
+  const offset = secondary && isAppWindow(mainWindow) ? mainWindow.getBounds() : null;
+  const bounds = restored || (offset ? {x: offset.x + 28, y: offset.y + 28, width: offset.width, height: offset.height} : {width: 1280, height: 860});
+  const win = new BrowserWindow({...appWindowOptions(), ...bounds, show: false});
+  const windowKey = secondary ? `w${++windowCount}` : 'main';
+  if (!secondary && saved.maximized) win.maximize();
+  if (!secondary && saved.fullScreen) win.setFullScreen(true);
+  win.once('ready-to-show', () => { if (!process.env.BOARDS_DESKTOP_HIDDEN) win.show(); });
+  const contentsId = win.webContents.id;
+
+  if (!secondary) {
+    let saveTimer = null;
+    const saveState = () => {
+      if (win.isDestroyed()) return;
+      settings.set('window', {bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: win.isFullScreen()});
+    };
+    const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveState, 400); };
+    for (const event of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(event, saveSoon);
+    win.on('close', () => { clearTimeout(saveTimer); saveState(); });
+  }
+  win.on('focus', () => { mainWindow = win; buildMenu(); });
+  win.on('closed', () => {
+    appWindows.delete(win);
+    readyContents.delete(contentsId);
+    menuStates.delete(contentsId);
+    if (mainWindow === win) { mainWindow = [...appWindows].pop() || null; rendererReady = !!mainWindow && readyContents.has(mainWindow.webContents.id); }
+  });
 
   // A reload or a crash means the page must say it's ready again.
-  win.webContents.on('did-start-navigation', (details) => { if (details.isMainFrame && !details.isSameDocument) rendererReady = false; });
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) { readyContents.delete(contentsId); if (win === mainWindow) rendererReady = false; }
+  });
+  win.webContents.setZoomFactor(interfaceScale());
+  win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(interfaceScale()));
   secureContents(win.webContents, {origin: APP_ORIGIN, windowOptions: appWindowOptions});
   // The app's own links that ask for a new window (Open in new tab) open in a new tab.
   win.webContents.setWindowOpenHandler(({url: target}) => {
@@ -172,31 +199,60 @@ function createMainWindow() {
   if (!fs.existsSync(path.join(APP_ROOT, 'index.html'))) {
     dialog.showErrorBox('Boards is missing its app files', 'Run `npm run client` in the desktop folder, then start Boards again.');
   }
-  win.loadURL(APP_ORIGIN + '/');
+  win.loadURL(APP_ORIGIN + '/' + (secondary ? `?window=${windowKey}` : ''));
+  appWindows.add(win);
   mainWindow = win;
+  rendererReady = false;
   return win;
 }
 
 function showMainWindow() {
   if (!app.isReady()) return null;
-  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : createMainWindow();
+  const win = isAppWindow(mainWindow) ? mainWindow : createMainWindow();
   if (win.isMinimized()) win.restore();
   if (!process.env.BOARDS_DESKTOP_HIDDEN) win.show();
   win.focus();
   return win;
 }
 
+// The menus' commands go to the app window in front.
 function sendCommand(command, payload) {
-  const win = showMainWindow();
-  if (win && rendererReady) win.webContents.send('boards:command', command, payload);
+  const focused = BrowserWindow.getFocusedWindow();
+  const win = isAppWindow(focused) ? focused : showMainWindow();
+  if (win && readyContents.has(win.webContents.id)) win.webContents.send('boards:command', command, payload);
   else pendingFiles.push([command, payload]);
 }
 
 function flushPending() {
-  while (rendererReady && mainWindow && pendingFiles.length) {
+  while (isAppWindow(mainWindow) && readyContents.has(mainWindow.webContents.id) && pendingFiles.length) {
     const [command, payload] = pendingFiles.shift();
     mainWindow.webContents.send('boards:command', command, payload);
   }
+}
+
+// Interface scale (View → Interface Scale): the app windows' zoom, kept in
+// the settings. Original: desktop.menu's interface-zoom-in/out/reset (75% to 300%).
+const SCALES = [0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+function interfaceScale() {
+  const v = Number(settings?.get('interfaceScale', 1));
+  return SCALES.includes(v) ? v : 1;
+}
+function setInterfaceScale(step) {
+  const i = SCALES.indexOf(interfaceScale());
+  const next = step === 0 ? 1 : SCALES[Math.max(0, Math.min(SCALES.length - 1, i + step))];
+  settings.set('interfaceScale', next);
+  for (const win of appWindows) if (!win.isDestroyed()) win.webContents.setZoomFactor(next);
+  buildMenu();
+}
+
+// Presses `accelerator`'s keys in the page, for menu items that show a
+// shortcut the page itself handles (Find, Search, Zoom, Toggle Sidebar).
+function pressInPage(win, key, modifiers) {
+  if (!isAppWindow(win)) return;
+  const mods = modifiers.map(m => (m === 'CmdOrCtrl' ? (isMac ? 'meta' : 'control') : m));
+  win.webContents.focus();
+  win.webContents.sendInputEvent({type: 'keyDown', keyCode: key, modifiers: mods});
+  win.webContents.sendInputEvent({type: 'keyUp', keyCode: key, modifiers: mods});
 }
 
 // Imports a .boards file from disk into the library.
@@ -260,16 +316,20 @@ function registerIpc() {
   });
 
   ipcMain.on('boards:ready', event => {
-    if (!fromAppPage(event) || !mainWindow || event.sender !== mainWindow.webContents) return;
-    rendererReady = true;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!fromAppPage(event) || !isAppWindow(win)) return;
+    readyContents.add(event.sender.id);
+    if (win === mainWindow) rendererReady = true;
     flushPending();
   });
 
   ipcMain.on('boards:menu-state', (event, state) => {
     if (!fromAppPage(event) || !state || typeof state !== 'object') return;
     const next = {};
-    for (const k of Object.keys(menuState)) next[k] = Boolean(state[k]);
-    if (JSON.stringify(next) !== JSON.stringify(menuState)) { menuState = next; buildMenu(); }
+    for (const k of Object.keys(DEFAULT_MENU_STATE)) next[k] = typeof DEFAULT_MENU_STATE[k] === 'boolean' ? Boolean(state[k]) : (state[k] ?? null);
+    const before = JSON.stringify(menuStates.get(event.sender.id) || null);
+    menuStates.set(event.sender.id, next);
+    if (before !== JSON.stringify(next)) buildMenu();
   });
 
   ipcMain.on('boards:open-paths', (event, paths) => {
@@ -407,11 +467,31 @@ function signInToServer(connectUrl, parent) {
 // the page sees key presses first, so the Edit roles only act when the app
 // doesn't handle a key.
 
+function focusedMenuState() {
+  const win = BrowserWindow.getFocusedWindow();
+  const target = isAppWindow(win) ? win : mainWindow;
+  return {...DEFAULT_MENU_STATE, ...(isAppWindow(target) ? menuStates.get(target.webContents.id) : null)};
+}
+
+// A menu item showing a shortcut the page handles itself: the key goes to the
+// page as usual (registerAccelerator: false), and a click presses it there.
+const pageKey = (label, key, modifiers, extra = {}) => ({
+  label,
+  accelerator: [...modifiers, key === '=' ? 'Plus' : key].join('+'),
+  registerAccelerator: false,
+  click: (_item, win) => pressInPage(isAppWindow(win) ? win : mainWindow, key, modifiers),
+  ...extra
+});
+
+// Original: desktop.menu.mac / desktop.menu.windows (main.js:237028, 299169).
 function buildMenu() {
+  const menuState = focusedMenuState();
   const recent = settings.recentServers();
+  const scale = interfaceScale();
   const file = {
     label: 'File',
     submenu: [
+      {id: 'new-window', label: 'New Window', accelerator: 'CmdOrCtrl+N', click: () => createMainWindow({secondary: true})},
       {id: 'new-tab', label: 'New Tab', accelerator: 'CmdOrCtrl+T', enabled: menuState.canCreateTab, click: () => sendCommand('new-tab')},
       {id: 'new-board', label: 'New Board', accelerator: 'CmdOrCtrl+Alt+N', click: () => sendCommand('new-board')},
       {type: 'separator'},
@@ -433,10 +513,30 @@ function buildMenu() {
       menuState.multipleTabs
         ? {id: 'close-tab', label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: () => sendCommand('close-tab')}
         : {id: 'close-window', label: 'Close Window', accelerator: 'CmdOrCtrl+W', click: (_item, win) => win?.close()},
-      ...(isMac ? [] : [{role: 'quit'}])
+      ...(isMac ? [] : [{role: 'quit', label: 'Exit'}])
     ]
   };
-  // Original: the History menu (desktop.menu.mac) with desktop.tabs.state's back, forward and reopen.
+  const edit = {
+    label: 'Edit',
+    submenu: [
+      {role: 'undo'},
+      {role: 'redo'},
+      {type: 'separator'},
+      {role: 'cut'},
+      {role: 'copy'},
+      {role: 'paste'},
+      {id: 'paste-and-match-style', role: 'pasteAndMatchStyle', label: 'Paste and Match Style', accelerator: 'CmdOrCtrl+Shift+V'},
+      {role: 'delete'},
+      {role: 'selectAll'},
+      {type: 'separator'},
+      {label: 'Find', submenu: [
+        pageKey('Find in Page', 'F', ['CmdOrCtrl'], {id: 'find'}),
+        pageKey('Search', 'J', ['CmdOrCtrl'], {id: 'search'})
+      ]},
+      ...(isMac ? [{label: 'Speech', submenu: [{role: 'startSpeaking'}, {role: 'stopSpeaking'}]}] : [])
+    ]
+  };
+  // Original: the History menu with desktop.tabs.state's back, forward and reopen.
   const historyMenu = {
     label: 'History',
     submenu: [
@@ -463,30 +563,49 @@ function buildMenu() {
       ...(isMac ? [{type: 'separator'}, {role: 'front'}] : [])
     ]
   };
+  // Zoom on a board, text size on a doc (the same keys in the app).
+  const doc = menuState.fileType === 'page';
   const view = {
     label: 'View',
     submenu: [
-      {label: 'Reload', click: (_item, win) => win?.webContents.reload()},
+      {id: 'reload', label: 'Reload', accelerator: 'CmdOrCtrl+R', registerAccelerator: false, click: (_item, win) => win?.webContents.reload()},
       {label: 'Toggle Developer Tools', accelerator: isMac ? 'Alt+Command+I' : 'F12', click: (_item, win) => win?.webContents.toggleDevTools()},
       {type: 'separator'},
+      pageKey(doc ? 'Larger Text' : 'Zoom In', '=', ['CmdOrCtrl'], {id: 'zoom-in'}),
+      pageKey(doc ? 'Smaller Text' : 'Zoom Out', '-', ['CmdOrCtrl'], {id: 'zoom-out'}),
+      ...(doc ? [] : [pageKey('Zoom to 100%', '0', ['CmdOrCtrl'], {id: 'zoom-to-100'})]),
+      {type: 'separator'},
+      {label: 'Interface Scale', submenu: [
+        {id: 'current-interface-scale', label: `${Math.round(scale * 100)}%`, enabled: false},
+        {id: 'interface-reset-zoom', label: 'Reset to Default', accelerator: 'CmdOrCtrl+Shift+Alt+0', enabled: scale !== 1, click: () => setInterfaceScale(0)},
+        {id: 'interface-zoom-in', label: 'Make Larger', accelerator: 'CmdOrCtrl+Shift+Alt+=', enabled: scale < 3, click: () => setInterfaceScale(1)},
+        {id: 'interface-zoom-out', label: 'Make Smaller', accelerator: 'CmdOrCtrl+Shift+Alt+-', enabled: scale > 0.75, click: () => setInterfaceScale(-1)}
+      ]},
+      {type: 'separator'},
+      pageKey('Toggle Sidebar', 'E', ['CmdOrCtrl'], {id: 'toggle-sidebar'}),
       {role: 'togglefullscreen'}
     ]
   };
   const help = {
     role: 'help',
     submenu: [
+      {id: 'help-center', label: 'Learn Boards', click: () => shell.openExternal(DOCS_URL)},
+      {id: 'keyboard-shortcuts', label: 'Keyboard Shortcuts', click: () => sendCommand('keyboard-shortcuts')},
       {id: 'open-sample', label: 'Open the Sample Board', click: () => sendCommand('open-sample')},
       {id: 'show-tour', label: 'Take the Tour', click: () => sendCommand('show-tour')},
-      {label: 'Boards Editions and .boards Files', click: () => shell.openExternal(DOCS_URL)},
+      ...(updatesEnabled() ? [{id: 'check-for-updates', label: 'Check for Updates…', click: checkForUpdates}] : []),
       {type: 'separator'},
-      {label: 'Show Data Folder', click: () => shell.openPath(app.getPath('userData'))},
+      {label: 'Troubleshooting', submenu: [
+        {label: 'Show Data Folder', click: () => shell.openPath(app.getPath('userData'))},
+        {id: 'reset-app-data', label: 'Reset App Data…', click: resetAppData}
+      ]},
       ...(isMac ? [] : [{type: 'separator'}, {role: 'about'}])
     ]
   };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(isMac ? [{role: 'appMenu'}] : []),
     file,
-    {role: 'editMenu'},
+    edit,
     view,
     historyMenu,
     windowMenu,
@@ -494,15 +613,58 @@ function buildMenu() {
   ]));
 }
 
+// Help → Troubleshooting → Reset App Data: forgets everything this app keeps
+// on this computer (the library, settings, sign-ins), after asking, and
+// offering to export the boards first. Original: :reset-app-data.
+async function resetAppData() {
+  const parent = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
+  const {response} = await dialog.showMessageBox(parent, {
+    type: 'warning',
+    message: 'Reset Boards on this computer?',
+    detail: 'This deletes every board kept on this computer, your settings and your server sign-ins, then restarts Boards. ' +
+      'Boards synced with a server stay on the server.',
+    buttons: ['Export All Boards First…', 'Reset', 'Cancel'],
+    defaultId: 2,
+    cancelId: 2
+  });
+  if (response === 0) { sendCommand('export-library'); return; }
+  if (response !== 1) return;
+  await session.defaultSession.clearStorageData();
+  await session.defaultSession.clearCache();
+  settings.clear();
+  app.relaunch();
+  app.exit(0);
+}
+
 // ---------------------------------------------------------------------------
 // Updates
 
+// Auto-update waits for a release feed (docs/DISTRIBUTION.md, "Decisions
+// needed"). The switch: BOARDS_UPDATE_URL (or "updateUrl" in settings.json),
+// off unless set. With it, Help → Check for Updates… appears; installing
+// updates needs electron-updater and `publish` in electron-builder.yml, which
+// aren't added until the feed is chosen, so for now it says where to look.
+function updateUrl() {
+  const url = process.env.BOARDS_UPDATE_URL || settings?.get('updateUrl', null);
+  return typeof url === 'string' && /^https:\/\//.test(url) ? url : null;
+}
+function updatesEnabled() { return !!updateUrl(); }
+
+async function checkForUpdates() {
+  const parent = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
+  const {response} = await dialog.showMessageBox(parent, {
+    type: 'info',
+    message: `Boards ${app.getVersion()}`,
+    detail: `Updates are published at ${updateUrl()}.`,
+    buttons: ['Open', 'Close'],
+    defaultId: 0,
+    cancelId: 1
+  });
+  if (response === 0) shell.openExternal(updateUrl());
+}
+
 function setupAutoUpdates() {
-  // TODO: auto-update is off: there is no update server yet. To turn it on,
-  // add electron-updater, set `publish` in electron-builder.yml (e.g. GitHub
-  // releases or a generic server) and call
-  // require('electron-updater').autoUpdater.checkForUpdatesAndNotify() here
-  // when app.isPackaged.
+  // Nothing runs in the background until a release feed is chosen.
 }
 
 // ---------------------------------------------------------------------------
@@ -519,7 +681,7 @@ app.whenReady().then(() => {
   setupAutoUpdates();
   for (const file of boardsFilesIn(process.argv.slice(1))) openBoardsFile(file);
 
-  app.on('activate', () => { if (!mainWindow) createMainWindow(); });
+  app.on('activate', () => { if (!isAppWindow(mainWindow)) createMainWindow(); });
 });
 
 app.on('window-all-closed', () => { if (!isMac) app.quit(); });

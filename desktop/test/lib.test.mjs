@@ -73,6 +73,15 @@ test('recent servers', () => {
   assert.deepEqual(new Settings(path.join(root, 'settings.json')).recentServers(), []);
 });
 
+test('settings clear (Reset App Data)', () => {
+  const file = path.join(root, 'clear.json');
+  const settings = new Settings(file);
+  settings.set('interfaceScale', 1.25);
+  settings.clear();
+  assert.equal(settings.get('interfaceScale', 1), 1);
+  assert.equal(new Settings(file).get('interfaceScale', 1), 1);
+});
+
 test('window bounds restore only onto a connected display', () => {
   const displays = [{workArea: {x: 0, y: 0, width: 1920, height: 1080}}];
   assert.deepEqual(restorableBounds({x: 100, y: 80, width: 1200, height: 800}, displays), {x: 100, y: 80, width: 1200, height: 800});

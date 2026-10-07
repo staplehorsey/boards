@@ -17,6 +17,7 @@
             [items.state :as items]
             [items.state.select]
             [items.url]
+            [desktop.window]
             [red.router :as router]
             [uni.flow :as flow]
             [workspace.state.get]))
@@ -29,7 +30,11 @@
   "Entries of back history kept per tab. Original: m$d, 128."
   128)
 
-(def ^:private storage-key "boardsDesktopTabs")
+(defn- storage-key
+  "Each window keeps its own tabs (the original suffixed the key with the
+  window's id); the main window's key has none."
+  []
+  (str "boardsDesktopTabs" (some->> (desktop.window/window-key) (str "-"))))
 
 (defn update-root
   "Original: D9d."
@@ -72,7 +77,7 @@
   Original: z9d."
   []
   (try
-    (let [saved (some-> (js/localStorage.getItem storage-key) reader/read-string)]
+    (let [saved (some-> (js/localStorage.getItem (storage-key)) reader/read-string)]
       (when (map? saved)
         (into {}
               (for [[ws data] saved
@@ -106,7 +111,7 @@
   "Original: E9d."
   [db data]
   (let [all (assoc (all-tabs db) (workspace-id db) data)]
-    (try (js/localStorage.setItem storage-key (pr-str all)) (catch :default _ nil))
+    (try (js/localStorage.setItem (storage-key) (pr-str all)) (catch :default _ nil))
     (update-root db assoc :all-tabs all)))
 
 (defn tabs [db] (:tabs (workspace-tab-data db)))
