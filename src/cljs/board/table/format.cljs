@@ -8,7 +8,6 @@
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.table.model :as model]
-            [board.undo.state :as undo]
             [editor.core.model.nodes :as nodes]
             [items.state :as items]
             [uni.flow :as flow]))
@@ -51,7 +50,7 @@
 (defn- rendered [db id]
   (upd/update-object-f db id (fn [o] (render/render-object o (placeholder/render-context db (:parent-id o))))))
 
-(defn- update-cells
+(defn update-cells
   "`f` applied to each selected cell (a map, empty if the cell has none yet)
   of table `id`, written to its row, then the table drawn again."
   [db id f]
@@ -67,11 +66,11 @@
                    db rows)]
     (rendered db id)))
 
-(flow/reg-event ::set-cell-style
-                ;; A style of the selected cells: :text-align, :color or :deco; nil clears it.
-                (fn [db id k v]
-                  (-> (update-cells db id (fn [_ _ cell] (if (nil? v) (dissoc cell k) (assoc cell k v))))
-                      (undo/reg-checkpoint :operation :undo/set-table-cell-style))))
+(defn style-fn
+  "The change of the selected cells that sets a style: :text-align, :color or
+  :deco; nil clears it. Applied by common.table.state.ops/update-selected-cells."
+  [k v]
+  (fn [_ _ cell] (if (nil? v) (dissoc cell k) (assoc cell k v))))
 
 (defn cells-of
   "The cells (maps, empty where there are none yet) the table `id`'s selection covers."
@@ -81,26 +80,20 @@
         {:keys [rows cols]} (when sel (model/selected-ids table sel))]
     (for [r rows c cols] (get-in (items/get-item db r) [:data :cells c] {}))))
 
-(flow/reg-event ::set-cell-icon
-                ;; The icon of the selected cells; the cells that do not all sit it on the
-                ;; same side get it on the left. Original: the pick of the cell bar's icon button (BSi).
-                (fn [db id icon-name]
-                  (let [placements (map :icon-placement (cells-of db id))
-                        same? (and (seq placements) (every? some? placements) (apply = placements))]
-                    (-> (update-cells db id (fn [_ _ cell]
-                                              (cond-> (assoc cell :icon-name icon-name)
-                                                (not same?) (assoc :icon-placement :left))))
-                        (undo/reg-checkpoint :operation :undo/set-icon)))))
+(defn icon-fn
+  "The change that gives the selected cells an icon; cells that do not all sit
+  it on the same side get it on the left. Original: the pick of the cell bar's
+  icon button (BSi)."
+  [db id icon-name]
+  (let [placements (map :icon-placement (cells-of db id))
+        same? (and (seq placements) (every? some? placements) (apply = placements))]
+    (fn [_ _ cell]
+      (cond-> (assoc cell :icon-name icon-name)
+        (not same?) (assoc :icon-placement :left)))))
 
-(flow/reg-event ::set-cell-icon-placement
-                (fn [db id placement]
-                  (-> (update-cells db id (fn [_ _ cell] (assoc cell :icon-placement placement)))
-                      (undo/reg-checkpoint :operation :undo/set-icon-placement))))
+(defn placement-fn [placement] (fn [_ _ cell] (assoc cell :icon-placement placement)))
 
-(flow/reg-event ::remove-cell-icon
-                (fn [db id]
-                  (-> (update-cells db id (fn [_ _ cell] (dissoc cell :icon-name)))
-                      (undo/reg-checkpoint :operation :undo/remove-icon))))
+(defn remove-icon-fn [] (fn [_ _ cell] (dissoc cell :icon-name)))
 
 (defn marked?
   "Whether every selected cell of table `id` has `mark`."
@@ -112,16 +105,16 @@
         (every? (fn [[r c]] (contains? (marks-of db table r c) mark))
                 (for [r rows c cols] [r c]))))))
 
-(flow/reg-event ::toggle-mark
-                ;; The mark on all of the selected cells' text, or off it when every cell has it.
-                (fn [db id mark]
-                  (let [on? (not (marked? db id mark))
-                        table (items/get-item db id)]
-                    (-> (update-cells db id (fn [row-id col-id cell]
-                                              (let [marks (or (:marks cell) (marks-of db table row-id col-id))]
-                                                (cond-> (assoc cell :marks ((if on? conj disj) marks mark))
-                                                  (:blocks cell) (update :blocks mark-leaves mark on?)))))
-                        (undo/reg-checkpoint :operation :undo/toggle-mark)))))
+(defn mark-fn
+  "The change that puts `mark` on all of the selected cells' text, or takes it
+  off when every cell has it."
+  [db id mark]
+  (let [on? (not (marked? db id mark))
+        table (items/get-item db id)]
+    (fn [row-id col-id cell]
+      (let [marks (or (:marks cell) (marks-of db table row-id col-id))]
+        (cond-> (assoc cell :marks ((if on? conj disj) marks mark))
+          (:blocks cell) (update :blocks mark-leaves mark on?))))))
 
 (defn apply-cell-marks
   "The text just typed in the cell of `row-id` and `col-id` takes the marks

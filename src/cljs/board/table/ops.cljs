@@ -11,7 +11,8 @@
             [board.table.render :as table-render]
             [board.table.select :as select]
             [board.table.state :as table-state]
-            [board.undo.state :as undo]
+            [common.table.state.ops]
+            [common.table.state.undo]
             [clojure.string :as str]
             [editor.core.model.nodes :as nodes]
             [items.state :as items]
@@ -55,7 +56,7 @@
     (-> (upd/update-object db row)
         (upd/update-object table)
         (rendered id)
-        (undo/reg-checkpoint :operation :undo/add-table-row))))
+        (flow/call-event :common.table.state.undo/reg-checkpoint :undo/add-table-row))))
 
 (defn insert-column
   "A column at place `index` of table `id`."
@@ -77,7 +78,7 @@
           head (upd/update-object (assoc-in head [:data :cols col-id] {:idx head-idx :width width})))
         (upd/update-object table)
         (rendered id)
-        (undo/reg-checkpoint :operation :undo/add-table-column))))
+        (flow/call-event :common.table.state.undo/reg-checkpoint :undo/add-table-column))))
 
 (defn header-shown? [db table]
   (not= :hide (get-in (items/get-item db (get-in table [:data :head-id])) [:data :head-style :deco])))
@@ -100,7 +101,7 @@
                     db removable)
             (upd/update-object table)
             (rendered id)
-            (undo/reg-checkpoint :operation :undo/delete-table-rows))))))
+            (flow/call-event :common.table.state.undo/reg-checkpoint :undo/delete-table-rows))))))
 
 (defn remove-columns
   "The columns `col-ids` of table `id` are removed; the last column stays."
@@ -122,7 +123,7 @@
                     (filter #(some (get-in % [:data :cells]) removable) rows))
             (upd/update-object table)
             (rendered id)
-            (undo/reg-checkpoint :operation :undo/delete-table-columns))))))
+            (flow/call-event :common.table.state.undo/reg-checkpoint :undo/delete-table-columns))))))
 
 (defn- sort-key [text]
   (let [n (js/parseFloat text)]
@@ -145,7 +146,7 @@
                 db (map vector sorted idxs))
         (upd/update-object table)
         (rendered id)
-        (undo/reg-checkpoint :operation :undo/sort-table))))
+        (flow/call-event :common.table.state.undo/reg-checkpoint :undo/sort-table))))
 
 (defn equalize-columns
   "The columns of table `id` all as wide as each other."
@@ -157,19 +158,19 @@
         table (reduce (fn [t [col-id w]] (assoc-in t [:data :cols col-id :width] w)) table (map vector col-ids widths))]
     (-> (upd/update-object db table)
         (rendered id)
-        (undo/reg-checkpoint :operation :undo/resize-table-columns))))
+        (flow/call-event :common.table.state.undo/reg-checkpoint :undo/resize-table-columns))))
 
 ;; The events of the table's menu and bar. Each ends with the selection on
 ;; the cells it leaves where they were.
-(flow/reg-event ::insert-row
+(flow/reg-event :common.table.state.ops/insert-row
                 (fn [db id index] (-> (insert-row db id index) (select/select id [index 0] [index 0] :cells))))
-(flow/reg-event ::insert-column
+(flow/reg-event :common.table.state.ops/insert-column
                 (fn [db id index] (-> (insert-column db id index) (select/select id [0 index] [0 index] :cells))))
-(flow/reg-event ::remove-rows
+(flow/reg-event :common.table.state.ops/delete-selected-rows
                 (fn [db id row-ids] (-> (remove-rows db id row-ids) (select/clear id))))
-(flow/reg-event ::remove-columns
+(flow/reg-event :common.table.state.ops/delete-selected-columns
                 (fn [db id col-ids] (-> (remove-columns db id col-ids) (select/clear id))))
-(flow/reg-event ::sort-rows sort-rows)
+(flow/reg-event :common.table.state.ops/sort-rows-by-column sort-rows)
 (flow/reg-event ::equalize-columns equalize-columns)
 
 (flow/reg-event ::add-column
@@ -237,7 +238,7 @@
 (defn move-columns
   "`move-columns*`, undoable."
   [db id col-ids target]
-  (-> (move-columns* db id col-ids target) (undo/reg-checkpoint :operation :undo/reorder-table-columns)))
+  (-> (move-columns* db id col-ids target) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/reorder-table-columns)))
 
 (defn move-rows*
   "The rows `row-ids` (adjacent, in order) of table `id` put at place `target`
@@ -260,7 +261,7 @@
 (defn move-rows
   "`move-rows*`, undoable."
   [db id row-ids target]
-  (-> (move-rows* db id row-ids target) (undo/reg-checkpoint :operation :undo/reorder-table-rows)))
+  (-> (move-rows* db id row-ids target) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/reorder-table-rows)))
 
 (flow/reg-event ::move-columns move-columns)
 (flow/reg-event ::move-rows move-rows)

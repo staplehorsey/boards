@@ -19,6 +19,7 @@
             [board.table.undo.state]
             [common.reactions.state.emoji]
             [common.table.dims.state :as dims-state]
+            [common.table.state.ops]
             [common.table.dims.views]
             [common.table.editor.state :as editor-state]
             [common.table.pointer.state :as pointer]
@@ -341,7 +342,7 @@
          true #(take-in :cols [0 c0] [(dec nr) c1] %) (if all? dash-icon (bars-icon true)) #(grip-drag! vk table :cols c0 sel %)])
       ;; The plus on the line between two grips the pointer is at.
       (when-let [i hover-col]
-        [insert-plus {:x (col-line i) :y (:y top)} #(flow/dispatch :board.table.ops/insert-column id i)])]
+        [insert-plus {:x (col-line i) :y (:y top)} #(flow/dispatch :common.table.state.ops/insert-column id i)])]
      [strip vk left
       (for [i (range nr)
             :when (not (and rows-sel? (<= r0 i r1)))]
@@ -357,7 +358,7 @@
                :else (bars-icon false))
          #(grip-drag! vk table :rows r0 sel %)])
       (when-let [i hover-row]
-        [insert-plus {:x (:x left) :y (row-line i)} #(flow/dispatch :board.table.ops/insert-row id i)])
+        [insert-plus {:x (:x left) :y (row-line i)} #(flow/dispatch :common.table.state.ops/insert-row id i)])
       (when (and all? (pos? nr))
         ;; The header's grip shows through the merged button.
         (let [b (row-box 0)]
