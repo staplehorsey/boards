@@ -1,7 +1,8 @@
 // The Platform admin page (/admin) for the people who run the server
 // (PLATFORM_ADMINS): it lists every workspace with plan, members and status;
-// comps a plan; suspends a workspace (nobody can open it) and unsuspends it.
-// Others get a 403.
+// comps a plan; suspends a workspace (nobody can open it) and unsuspends it;
+// its Reports tab lists bug and abuse reports (tests/server/reports.mjs has
+// the rest). Others get a 403.
 //
 //   BOARDS_URL=http://localhost:8711 node tests/server/platform-admin.mjs
 //
@@ -95,5 +96,26 @@ await run('platform admin', async browser => {
     await row().getByRole('button', {name: 'Unsuspend'}).click();
     await row().getByText('Active').waitFor();
     assert.equal((await api(other, 'items.sync', {'workspace-id': acme, since: 0})).status, 200);
+  });
+
+  await step('reports: someone sends one; only the admin reads it, on the Reports tab', async () => {
+    const tag2 = Date.now().toString(36);
+    const pre = await api(other, 'account.presign-bug-report');
+    assert.equal(pre.status, 200);
+    assert.equal((await post(other, pre.body['upload-url'], {})).status, 405, 'the snapshot goes up with PUT');
+    const sent = await api(other, 'account.notify-bug-report', {url: pre.body.url, description: `Broken ${tag2}`});
+    assert.equal(sent.status, 200);
+    for (const action of ['platform.list-reports', 'platform.get-report', 'platform.update-report']) {
+      assert.equal((await api(other, action, {'report-id': pre.body.url.split('/')[3]})).status, 403, action);
+    }
+    const list = await api(admin, 'platform.list-reports', {kind: 'bug', status: 'new'});
+    const report = list.body.reports.find(r => r.description === `Broken ${tag2}`);
+    assert.ok(report);
+    await admin.goto(`${BASE}/admin`);
+    await admin.getByRole('tab', {name: /Reports/}).click();
+    await admin.locator(`tr[data-report="${report['report-id']}"]`).click();
+    await admin.locator('#report-detail').getByRole('button', {name: 'Mark resolved'}).click();
+    await admin.locator(`tr[data-report="${report['report-id']}"]`).waitFor({state: 'detached'});
+    assert.equal((await api(admin, 'platform.get-report', {'report-id': report['report-id']})).body.status, 'resolved');
   });
 });

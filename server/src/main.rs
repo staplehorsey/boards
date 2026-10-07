@@ -29,6 +29,7 @@ mod oidc;
 mod pages;
 mod platform;
 mod portability;
+mod reports;
 mod requests;
 mod sharing;
 mod snapshot;
@@ -69,6 +70,8 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", get(oidc::login))
         .route("/setup", get(|| async { oidc::redirect("/auth/login") }))
         .route("/admin", get(platform::page))
+        .route("/admin/reports/{id}/state", get(reports::download))
+        .route("/reports/{id}/state", axum::routing::put(reports::upload).layer(DefaultBodyLimit::max(17 * 1024 * 1024)))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
         .route("/auth/dev-login", get(oidc::dev_login))
