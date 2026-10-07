@@ -178,7 +178,7 @@ async fn outgoing(st: &AppState, audience: &Audience, gone: &HashSet<Uuid>, p: &
         Event::Account { event, .. } if event.starts_with("shares") => None,
         Event::Account { .. } if audience.root.is_some() => None,
         Event::Closed => None,
-        Event::Account { .. } | Event::Left { .. } => Some(p.json()),
+        Event::Account { .. } | Event::Left { .. } | Event::Resync => Some(p.json()),
     }
 }
 

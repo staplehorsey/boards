@@ -14,6 +14,24 @@ client="$(node "$root/scripts/client-dir.mjs")"
 export DATABASE_URL="postgres://boards:devpassword@127.0.0.1:5434/$db"
 export BIND="127.0.0.1:$port" PUBLIC_URL="http://localhost:$port" CLIENT_DIR="$client" DEV_AUTH=1 BILLING="${BILLING:-off}"
 export RUST_LOG="${RUST_LOG:-warn}"
-"${BIN:-$root/server/target/release/boards-server}" &
+bin="${BIN:-$root/server/target/release/boards-server}"
+if [ -n "${CLUSTER:-}" ]; then
+  # CLUSTER=N: N processes sharing live updates (HUB_BUS=postgres) on the
+  # next ports, behind perf/proxy.mjs on $port.
+  export HUB_BUS=postgres
+  : > "$root/perf/.cache/test-server.pid"
+  backends=()
+  for i in $(seq 1 "$CLUSTER"); do
+    p=$((port + i))
+    BIND="127.0.0.1:$p" "$bin" > "$root/perf/.cache/test-server-$i.log" 2>&1 &
+    echo $! >> "$root/perf/.cache/test-server.pid"
+    backends+=("127.0.0.1:$p")
+    for t in $(seq 1 120); do curl -sf "http://127.0.0.1:$p/healthz" >/dev/null && break; sleep 0.5; done
+  done
+  node "$root/perf/proxy.mjs" "$port" "${backends[@]}" &
+  echo $! >> "$root/perf/.cache/test-server.pid"
+  wait
+fi
+"$bin" &
 echo $! > "$root/perf/.cache/test-server.pid"
 wait

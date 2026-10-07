@@ -7,6 +7,7 @@
 //
 // Options (defaults in brackets):
 //   --base URL [http://127.0.0.1:8190]  --db NAME [lane_q]  --pid PID [perf/.cache/server.pid]
+//   --bases URL,URL,…: several server processes, clients spread over them  --pids FILE: their pids
 //   --editors N [10]  --viewers M [10]  --mode link|member [link]: how viewers come in
 //   --objects K [2000]: the board's objects at the start
 //   --duration S [30]  --edit-interval MS [1000]: mean pause between an editor's actions
@@ -27,7 +28,9 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, xs) => 
 }, []));
 const HERE = new URL('.', import.meta.url).pathname;
 const opt = {
-  base: args.base || 'http://127.0.0.1:8190',
+  base: args.base || args.bases?.split(',')[0] || 'http://127.0.0.1:8190',
+  // Several server processes: clients spread over them, round robin (as a load balancer would).
+  bases: args.bases ? args.bases.split(',') : null,
   db: args.db || 'lane_q',
   editors: +(args.editors ?? 10),
   viewers: +(args.viewers ?? 10),
@@ -69,16 +72,23 @@ async function users(prefix, n) {
 // ---------------------------------------------------------------------------
 // Server and database samples
 
-const pid = +(args.pid || (existsSync(`${HERE}.cache/server.pid`) ? readFileSync(`${HERE}.cache/server.pid`, 'utf8') : 0));
-function procSample() {
-  if (!pid) return null;
+// The server's processes: --pids <file> (one pid a line, perf/cluster.sh), or the one of perf/server.sh.
+const pids = (args.pids ? readFileSync(args.pids, 'utf8') : args.pid || (existsSync(`${HERE}.cache/server.pid`) ? readFileSync(`${HERE}.cache/server.pid`, 'utf8') : ''))
+  .split(/\s+/).filter(Boolean).map(Number);
+function sampleOne(pid) {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ');
     const status = readFileSync(`/proc/${pid}/status`, 'utf8');
-    return {t: Date.now(), cpu: (+stat[11] + +stat[12]) / 100,
-      rss: +/VmRSS:\s+(\d+)/.exec(status)[1] / 1024, threads: +/Threads:\s+(\d+)/.exec(status)[1],
-      fds: readdirSync(`/proc/${pid}/fd`).length};
+    return {cpu: (+stat[11] + +stat[12]) / 100, rss: +/VmRSS:\s+(\d+)/.exec(status)[1] / 1024,
+      threads: +/Threads:\s+(\d+)/.exec(status)[1], fds: readdirSync(`/proc/${pid}/fd`).length};
   } catch { return null; }
+}
+// All of them together (CPU 100 = one core), and each.
+function procSample() {
+  const each = pids.map(sampleOne).filter(Boolean);
+  if (!each.length) return null;
+  const sum = k => each.reduce((n, s) => n + s[k], 0);
+  return {t: Date.now(), cpu: sum('cpu'), rss: sum('rss'), threads: sum('threads'), fds: sum('fds'), each};
 }
 const samples = [];
 const sampler = setInterval(() => { const s = procSample(); if (s) samples.push({...s, phase}); }, 1000);
@@ -142,6 +152,7 @@ const specs = [
   ...viewerCookies.map((cookie, idx) => ({kind: 'viewer', idx: 100000 + idx, cookie, track: idx < opt.track,
     measure: idx < opt.track || idx % Math.max(1, Math.round(opt.viewers / opt.sample)) === 0})),
 ];
+if (opt.bases) specs.forEach((s, k) => { s.base = opt.bases[k % opt.bases.length]; });
 const W = Math.max(1, Math.min(opt.workers, specs.length));
 const workers = Array.from({length: W}, () => fork(`${HERE}worker.mjs`, [], {stdio: 'inherit', execArgv: ['--max-old-space-size=4096']}));
 const inbox = workers.map(() => []);
@@ -247,7 +258,7 @@ const result = {
     resyncs: sum('resyncs'), syncs: sum('syncs'), syncMB: +(sum('syncBytes') / 1e6).toFixed(1), closes: sum('closes'),
     marksSeen: sum('marksSeen'), presenceSeen: sum('presenceSeen'), presenceFrames: sum('presenceFrames')},
   latency: Object.fromEntries(Object.entries(hists).map(([k, h]) => [k, h.summary()])),
-  server: {rssBeforeConnectMB: beforeConnect && +beforeConnect.rss.toFixed(0), rssAfterConnectMB: afterConnect && +afterConnect.rss.toFixed(0),
+  server: {processes: pids.length, rssEachMB: p1?.each.map(e => Math.round(e.rss)), rssBeforeConnectMB: beforeConnect && +beforeConnect.rss.toFixed(0), rssAfterConnectMB: afterConnect && +afterConnect.rss.toFixed(0),
     kbPerConnection: beforeConnect && afterConnect ? Math.round((afterConnect.rss - beforeConnect.rss) * 1024 / specs.length) : null,
     cpuPct: cpuSecs != null ? +(cpuSecs / runSecs * 100).toFixed(0) : null, rssMB: p1 ? +p1.rss.toFixed(0) : null, rssMaxMB: +rssMax.toFixed(0),
     fds: p1?.fds, threads: p1?.threads,

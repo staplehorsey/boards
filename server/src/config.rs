@@ -14,6 +14,9 @@ pub struct Config {
     pub stripe: Option<Stripe>,
     /// Development only: trust an `x-dev-user` header instead of a session.
     pub dev_auth: bool,
+    /// `HUB_BUS=postgres`: live updates cross to the other server processes
+    /// sharing the database (bus.rs).
+    pub hub_bus: bool,
     /// How people sign in: built-in accounts, or Zitadel.
     pub auth: AuthMode,
     /// `SMTP_URL` (e.g. `smtps://user:pass@smtp.example.com`), to email
@@ -132,6 +135,7 @@ impl Config {
             zitadel,
             stripe,
             dev_auth: var("DEV_AUTH").as_deref() == Some("1"),
+            hub_bus: var("HUB_BUS").as_deref() == Some("postgres"),
             auth,
             smtp_url: var("SMTP_URL"),
             smtp_from: var("SMTP_FROM").unwrap_or_else(|| "Boards <boards@localhost>".into()),

@@ -35,7 +35,8 @@ const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^=
 
 class Client {
   constructor(spec) {
-    Object.assign(this, spec);   // {kind, idx, cookie, track}
+    Object.assign(this, spec);   // {kind, idx, cookie, track, measure, base}
+    this.base ||= cfg.base;
     this.stag = 0;
     this.items = this.track ? new Map() : null;
     this.pending = [];   // send times of writes awaiting `written`
@@ -50,8 +51,8 @@ class Client {
   async fetchSync() {
     const shared = cfg.mode === 'link' && !this.editor;
     const res = shared
-      ? await api(cfg.base, this.cookie, 'items.sync-shared', cfg.guestSince ? {'item-id': cfg.boardId, since: this.stag} : {'item-id': cfg.boardId}, {raw: true})
-      : await api(cfg.base, this.cookie, 'items.sync', {'workspace-id': cfg.workspaceId, since: this.stag}, {raw: true});
+      ? await api(this.base, this.cookie, 'items.sync-shared', cfg.guestSince ? {'item-id': cfg.boardId, since: this.stag} : {'item-id': cfg.boardId}, {raw: true})
+      : await api(this.base, this.cookie, 'items.sync', {'workspace-id': cfg.workspaceId, since: this.stag}, {raw: true});
     stats.syncs++;
     stats.syncBytes += res.bytes;
     this.absorb(res.body);
@@ -87,7 +88,7 @@ class Client {
       return;
     }
     await new Promise((resolve, reject) => {
-      const ws = new WebSocket(`${cfg.base.replace('http', 'ws')}/api/events.sub?${q}`, {headers: {cookie: this.cookie}, perMessageDeflate: false});
+      const ws = new WebSocket(`${this.base.replace('http', 'ws')}/api/events.sub?${q}`, {headers: {cookie: this.cookie}, perMessageDeflate: false});
       this.ws = ws;
       let opened = false;
       ws.on('message', (data, isBinary) => {
@@ -124,7 +125,7 @@ class Client {
   // once on open, like the client; it can't act on a `resync` (none happen
   // in these runs: see the measuring clients' counts).
   connectSink(q) {
-    const url = new URL(cfg.base);
+    const url = new URL(this.base);
     return new Promise((resolve, reject) => {
       const sock = net.connect(+url.port, url.hostname);
       this.sink = sock;
@@ -273,6 +274,14 @@ class Client {
         this.write([sticky(cfg.boardId, {id, x: this.pos.x, y: this.pos.y, text, mark: this.mark()})]);
         await sleep(150);
       }
+      return;
+    }
+    // Now and then, paste a few stickies (one write of ~13 KB: past what a
+    // Postgres notification carries, for the multi-process mode).
+    if (r > 0.97) {
+      const pasted = Array.from({length: 8}, (_, k) => sticky(cfg.boardId, {x: this.pos.x + k * 260, y: this.pos.y, text: 'Pasted', mark: this.mark()}));
+      this.mine.push(...pasted.map(p => p['item-id']));
+      this.write(pasted);
       return;
     }
     // Add a sticky.
