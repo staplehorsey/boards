@@ -266,10 +266,14 @@ These are what the runs show, or what the code says will come next.
    with the workspace, not the board. Rooms per board (with the tree events
    per workspace) would fix it. Idle sockets themselves are cheap now
    (~16 KiB each).
-5. **First loads** are cached for 2 s per board and role, gzipped once.
-   A real board compresses less than the test board; a viewer storm on a
-   board with large images or docs would still be bounded by the database
-   read every 2 s and the bytes.
+5. **First loads** are built once per board and role, gzipped once, and
+   reused until the workspace is written to (never older than the stag the
+   request arrived at). While a board is busy, each build serves everyone
+   who asked before it started: a viewer storm during heavy editing costs
+   one database read and one gzip per build, back to back. Any write in the
+   workspace invalidates them (the workspace stag is the key); a per-board
+   stag would keep a quiet board's load cached while another board is busy.
+   A real board compresses less than the test board.
 6. **Loads of the whole workspace** (members, `items.sync` from 0) are
    cached too, per workspace and hidden sections, but a member's first load
    is still every item of the workspace, of every board.
