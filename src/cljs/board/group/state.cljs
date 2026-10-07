@@ -10,7 +10,8 @@
   below; a task dropped on a stack and a mind map node dragged as a branch
   find their parents in board.plan.stack.state and board.mindmap.state.move,
   where the original's fHc methods get them from the same moves."
-  (:require [board.attachment.model :as attachment]
+  (:require [board.object.model :refer [connector? frame? group? parent-id]]
+            [board.attachment.model :as attachment]
             [board.frame.model :as frame]
             [uni.flow :as flow]
             [board.object.outline :as outline]
@@ -57,9 +58,6 @@
 (defmethod can-group? :default [_] true)
 (doseq [t [:note :mindmap :stack :task]]
   (defmethod can-group? t [_] false))
-
-(defn- parent-id [o] (get-in o [:data :parent-object-id]))
-(defn- group? [o] (= :group (get-in o [:data :object-type])))
 
 (defn- ancestors-of
   "The objects `o` is in, nearest first (a loop, not a lazy chain: it runs for
@@ -114,9 +112,6 @@
          (<= (- (+ cx cw) dx) (+ px pw)) (<= (- (+ cy ch) dy) (+ py ph)))))
 
 (defn- rect-of [o] (get-in o [:data :rect]))
-(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
-(defn- connector? [o] (= :connector (get-in o [:data :object-type])))
-
 (defn- contained?
   "Original: qZa."
   [{cx :x cy :y cw :width ch :height} {px :x py :y pw :width ph :height}]

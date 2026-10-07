@@ -3,7 +3,8 @@
   quick-add buttons. Original: board.movable.views.selection (wMg, xMg, yMg,
   vMg; main.js:308437-308950, 489908-489960) and the handles eOf/tNf/VNf
   (main.js:238120-238400)."
-  (:require [board.attachment.model :as attachment]
+  (:require [board.object.model :refer [object-type]]
+            [board.attachment.model :as attachment]
             [board.link.object :as link]
             [board.canvas.draw :as draw]
             [board.input.state]
@@ -28,7 +29,6 @@
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
-(defn- object-type [object] (get-in object [:data :object-type]))
 (defn object-rect [object] (get-in object [:data :rect]))
 
 (defn selection-rect-props

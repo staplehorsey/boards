@@ -1,15 +1,14 @@
 (ns board.text.state
   "Text size of objects. Original: board.object.model's text size
   multimethods (mxb, WI, r_, nxb) and :board.text.state/change-text-size."
-  (:require [board.object.model.default-style :as default-style]
+  (:require [board.object.model :refer [object-type]]
+            [board.object.model.default-style :as default-style]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.undo.state :as undo]
             [items.state :as items]
             [uni.flow :as flow]))
-
-(defn- object-type [o] (get-in o [:data :object-type]))
 
 (defmulti supported-text-sizes
   "Font sizes offered for an object, smallest first. Original: mxb."

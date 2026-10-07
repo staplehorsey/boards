@@ -5,7 +5,8 @@
   then shows only the current slide's objects, filled with its color.
   Original: board.present.state (main.js:203704-203737, 214603-214749,
   446310-446403)."
-  (:require [board.object.state.bounds]
+  (:require [board.object.model :refer [frame?]]
+            [board.object.state.bounds]
             [board.grid.state]
             [board.viewport.pan.state]
             [board.viewport.scrollbar.api]
@@ -26,7 +27,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Views
 
-(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
 (defn section? "Original: tF." [o] (boolean (and (frame? o) (get-in o [:data :section]))))
 
 (def ^:private order-epoch "Original: M7b." (.getTime (js/Date. 1638316800000)))

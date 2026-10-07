@@ -3,7 +3,8 @@
   an outline around several, and the drag-selection rect. Original:
   board.selection.views (vLg, uLg, BMg, zMg, AMg; main.js:308437-308950) and
   EOf/OOf (main.js:238560-238600)."
-  (:require [board.canvas.pointer.handle :as handle]
+  (:require [board.object.model :refer [locked?]]
+            [board.canvas.pointer.handle :as handle]
             [board.canvas.pointer.views]
             [board.connector.model :as connector]
             [board.connector.state :as connector-state]
@@ -32,8 +33,6 @@
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]
             [workspace.state.get]))
-
-(defn- locked? [object] (boolean (get-in object [:data :locked])))
 
 (defn- editable-selection
   "Original: zMg."

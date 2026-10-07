@@ -4,7 +4,8 @@
   saves them, rollback restores them. While moving, only the render copy
   changes. Original: board.object.state.move (C9e, a5c, B9e; main.js:215640,
   446795-446900)."
-  (:require [board.multiplayer.state :as mp]
+  (:require [board.object.model :refer [locked?]]
+            [board.multiplayer.state :as mp]
             [board.connector.model :as connector]
             [board.group.state :as group]
             [board.guides.model]
@@ -25,8 +26,6 @@
 (defn- render-object [db file-id id]
   (or (get-in db [::transient/objects file-id id])
       (get-in db [:items file-id :woc :items id])))
-
-(defn- locked? [object] (boolean (get-in object [:data :locked])))
 
 (defn- connector? [o] (and (= :connector (get-in o [:data :object-type])) (not (:deleted o))))
 

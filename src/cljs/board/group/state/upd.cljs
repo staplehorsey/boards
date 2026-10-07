@@ -3,7 +3,8 @@
   :group whose children name it as their :parent-object-id; its rect follows
   its children. Original: board.group.state.upd (iEf, jEf, cEf;
   main.js:276525-276620, 476221-476232)."
-  (:require [clojure.set]
+  (:require [board.object.model :refer [connector? group?]]
+            [clojure.set]
             [board.group.object.state :as group-object]
             [board.group.state :as group]
             [board.object.state.del :as del]
@@ -18,8 +19,6 @@
 (defn- objects [db board-id] (get-in db [:items board-id :woc :items]))
 (defn- index [db board-id] (or (get-in db [:items board-id :woc :object-index]) (vindex/empty-index)))
 (defn- parent-object-id [o] (get-in o [:data :parent-object-id]))
-(defn- group? [o] (= :group (get-in o [:data :object-type])))
-
 (defn- absolute-order
   "An object's order within the whole board: its ancestors' orders first.
   Original: I7b."
@@ -46,8 +45,6 @@
         (let [kids (remove (comp seen :item-id) (get by-parent id))]
           (recur (into (pop todo) (map :item-id kids)) (into seen (map :item-id kids))))
         seen))))
-
-(defn- connector? [o] (= :connector (get-in o [:data :object-type])))
 
 (defn groupable-selected-objects
   "The selected objects, topmost first, when there are at least two that can

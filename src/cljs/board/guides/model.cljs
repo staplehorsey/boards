@@ -3,7 +3,8 @@
   centers and to equal spacings, else to the grid, and the guide lines that
   show it. Original: board.guides.model and the pure parts of
   board.guides.state.* (main.js:214900-215500, 430395-430410)."
-  (:require [board.frame.model :as frame]
+  (:require [board.object.model :refer [object-type]]
+            [board.frame.model :as frame]
             [geom.rect :as rect]))
 
 (defn snap-mode-dist
@@ -15,8 +16,6 @@
 (def snap-distance
   "The snap distance outside the wireframe mode."
   (snap-mode-dist nil))
-
-(defn- object-type [object] (get-in object [:data :object-type]))
 
 (defmulti snapping-rect
   "The rect an object snaps with. Original: yN (board.object.model)."

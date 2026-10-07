@@ -2,7 +2,8 @@
   "Which objects are moving: the state of a move, which
   board.object.state.move starts, updates and ends. Original:
   board.object.state.moving (main.js:213005-213100, 444841-444920)."
-  (:require [board.object.model.move :as move-model]
+  (:require [board.object.model :refer [object-type]]
+            [board.object.model.move :as move-model]
             [board.pointer.state.busy]
             [uni.flow :as flow]))
 
@@ -70,8 +71,6 @@
 ;; Moving by pointer or keyboard keeps the pointer busy (CM).
 (flow/reg-multi-sub-input :board.pointer.state.busy/busy-operations ::moving
                           [:uni.flow/or-sub [::moving-objects?] [::keyboard-moving?]])
-
-(defn- object-type [object] (get-in object [:data :object-type]))
 
 (defmulti on-movement-started
   "Called for each moving object (as saved) when a move starts, with the

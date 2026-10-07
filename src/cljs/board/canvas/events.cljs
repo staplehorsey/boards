@@ -5,7 +5,8 @@
   editing its text. Original: board.canvas.events on-mouse-down/on-mouse-up
   (eeh/neh, main.js:459168-459200) and their defaults $Of/aPf
   (main.js:238690-238716)."
-  (:require [board.link.object]
+  (:require [board.object.model :refer [locked? object-type]]
+            [board.link.object]
             [board.canvas.draw :as draw]
             [board.canvas.pointer.touch :as touch]
             [board.hover.state]
@@ -27,8 +28,6 @@
             [items.state.access]
             [red.router :as router]
             [uni.flow :as flow]))
-
-(defn- object-type [object] (get-in object [:data :object-type]))
 
 (defmulti on-mouse-down
   "(on-mouse-down vk object event board-pos)"
@@ -57,7 +56,6 @@
 ;; A mind map node handles its own double clicks.
 (defmethod on-double-click :mindmap [_ _ ^js e] (.stopPropagation e))
 
-(defn- locked? [object] (boolean (get-in object [:data :locked])))
 (defn- left-button? [^js e] (zero? (.-button e)))
 (defn- plain-left-button?
   "Original: n1a."
