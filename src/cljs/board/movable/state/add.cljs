@@ -149,6 +149,13 @@
     (styled-new-object tool db (default-style/with-default-style
                                  db {:item-id (random-uuid) :parent-id board-id :item-type :object :data data}))))
 
+(defn new-unstyled-object
+  "A new object without the saved default style (what the converters of other apps'
+  clipboards make theirs of). Original: R0d with :skip-styling?."
+  [db tool board-id]
+  (when-let [data (new-object-data tool db)]
+    {:item-id (random-uuid) :parent-id board-id :item-type :object :data data}))
+
 (declare update-placeholder-pos)
 
 (defn select-placement-tool

@@ -10,9 +10,10 @@
   theme (EHb), and marks files over the plan's size limit as removed (Nlf).
   A duplicate of duplicates that were moved repeats the move (dupl-prev-bounds).
   What else the clipboard holds (text, tables, links, pictures) is
-  board.clipboard.paste's.
-  TODO(port): other apps' content: Miro, Figma, Lucidchart and Excalidraw
-  clipboards (the original's nsd :board method)."
+  board.clipboard.paste's; what other apps copied (Miro, Excalidraw, ...) is
+  board.clipboard.apps', which pastes it as objects of another origin (external-origin?:
+  in the middle of the view the first time).
+  TODO(port): the Lucidchart and Figma clipboards (the original's nsd :board method)."
   (:require [board.table.model :as table-model]
             [app.snackbar.state :as snackbar]
             [app.transit :as transit]
@@ -20,7 +21,9 @@
             [editor.core.model.nodes :as nodes]
             [editor.core.model.ser.mrkdwn :as mrkdwn]
             [board.connector.model :as connector]
+            [board.grid.state :as grid]
             [board.group.object.state]
+            [board.guides.model :as guides]
             [board.input.state]
             [board.object.render :as render]
             [board.object.model.default-style :as default-style]
@@ -128,8 +131,7 @@
         (hooks/apply-hooks ::did-add-copies copies file-id))))
 
 (defn- snap
-  "Rounds to whole board units: the original snaps (pPc) with the grid of no
-  viewport, which is 1."
+  "Rounds to whole board units."
   [v]
   (js/Math.round v))
 
@@ -182,11 +184,11 @@
                     (move/descendant-ids db file-id (map :item-id top)))))
 
 (defn- centered-delta
-  "How far to move `bounds` to put it in the middle of `visible`, on the grid.
-  Original: g6f."
-  [bounds visible]
-  {:x (- (snap (+ (:x visible) (/ (- (:width visible) (:width bounds)) 2))) (:x bounds))
-   :y (- (snap (+ (:y visible) (/ (- (:height visible) (:height bounds)) 2))) (:y bounds))})
+  "How far to move `bounds` to put it in the middle of `visible`, on the grid (of size
+  `grid`). Original: g6f with pPc."
+  [bounds visible grid]
+  {:x (- (guides/round-to-grid (+ (:x visible) (/ (- (:width visible) (:width bounds)) 2)) grid) (:x bounds))
+   :y (- (guides/round-to-grid (+ (:y visible) (/ (- (:height visible) (:height bounds)) 2)) grid) (:y bounds))})
 
 (defn duplicate-selected-objects
   "Copies the selected objects a step down and right, and selects the
@@ -206,7 +208,7 @@
                     (some #(offset-when-pasting? (get-in % [:data :object-type])) top)
                     (beside-delta db (:file-id vk) (rect/bounding-rect (map #(get-in % [:data :rect]) top)) visible)
                     (or (nil? visible) (rect/intersects? (rect/translate bounds duplicate-step) visible)) duplicate-step
-                    :else (centered-delta bounds visible))
+                    :else (centered-delta bounds visible (flow/sub db ::grid/grid-size vk)))
             copies (map #(copy-object % ids delta) objects)
             db (-> (add-copies (selection/unselect-objects db vk) copies (table-items-of db (:file-id vk) objects) (:file-id vk))
                    (reroute-copies (:file-id vk) copies)
@@ -374,7 +376,7 @@
   selected, which takes them. Their parent is that section or the group
   entered; where they lie then gives them a parent. Original: Vlf / Slf with
   D9e."
-  [db vk {:keys [objects copy-id to-pos table-items color-defs center?]}]
+  [db vk {:keys [objects copy-id to-pos table-items color-defs external-origin?]}]
   (let [file-id (:file-id vk)
         ;; The colors the objects were drawn in, which this board's theme may not have.
         [db mapping] (if (seq color-defs) (theme/adopt-colors db file-id color-defs) [db nil])
@@ -396,17 +398,18 @@
                    duplicate-step)
             ;; Out of sight: the middle of the view, on the grid (g6f).
             delta (cond
-                    ;; Drawings of other apps go in the middle of the view.
-                    center? (centered-delta bounds visible)
                     ;; Pasted at a spot (the board menu's Paste): its top left there.
                     to-pos {:x (- (:x to-pos) (:x bounds)) :y (- (:y to-pos) (:y bounds))}
                     section (centered-in bounds (get-in section [:data :rect]))
+                    ;; What another app copied goes in the middle of the view the first time.
+                    (and external-origin? (nil? last-bounds))
+                    (centered-delta bounds visible (flow/sub db ::grid/grid-size vk))
                     (some #(offset-when-pasting? (get-in % [:data :object-type])) top)
                     (beside-delta db file-id bounds visible)
                     (or (nil? visible) (rect/intersects? (rect/translate bounds step) visible))
                     step
                     :else
-                    (centered-delta bounds visible))
+                    (centered-delta bounds visible (flow/sub db ::grid/grid-size vk)))
             ids (into {} (map (fn [o] [(:item-id o) (random-uuid)])) objects)
             parent (or (:item-id section) (flow/sub db :board.group.object.state/active-group-id vk))
             root-ids (set (map :item-id top))
