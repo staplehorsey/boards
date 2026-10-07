@@ -92,8 +92,7 @@
   "Whether board point `pos` hits `object`. Original:
   board.hover.state/hit-object? (JQm).
   Annotations (cUg) are in board.wireframe.element.decor; sequence diagram
-  actors ($7e) in board.sequence-diagram.actor.
-  TODO(port): crosses (w-cross)."
+  actors ($7e) in board.sequence-diagram.actor."
   (fn [_items object _pos] (get-in object [:data :object-type])))
 
 (defmethod hit-object? :default [_ object pos] (outline-contains? object pos))
@@ -131,6 +130,10 @@
 
 (defmethod hit-object? :w-divider [_ object pos]
   ;; Near the line. Original: c2c.
+  (near-path? object pos 6))
+
+;; Near either diagonal. Original: c2c (:w-cross).
+(defmethod hit-object? :w-cross [_ object pos]
   (near-path? object pos 6))
 
 (defmethod hit-object? :shape [_ object pos]

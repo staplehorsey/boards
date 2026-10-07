@@ -6,7 +6,12 @@
   output for paragraphs and lists of marked and linked text.
   The wireframe components, annotation and table render in
   board.wireframe.element.* and board.table.render.
-  TODO(port): mentions and the divider shape, and every other object type."
+  Every object type with a renderer in the original has one in the port: the
+  groups' (Twg: their rect is their children's) is board.group.state.upd, the
+  icons' board.icon.object, the sequence diagram's, tasks', stacks', notes',
+  links', attachments' and freehand's are in their own namespaces. Not ported
+  here: the legacy :image and :code object types (an image is an :attachment
+  here, and there is no way to make a code object)."
   (:require ["/geom/unipath.js" :as unipath]
             [board.frame.model :as frame]
             [board.text.layout :as layout]
@@ -1182,6 +1187,18 @@
             :gfx [:g [:line (cond-> {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :stroke-width 2 :data-stroke tok :stroke col}
                               (= :dashes (get-in object [:data :style :deco]))
                               (assoc :stroke-dasharray "8, 8" :stroke-dashoffset 0))]])))
+
+;; A cross: both diagonals of the rect, 2px with round caps. Original: the
+;; :w-cross renderer (main.js:505863).
+(defmethod render-object :w-cross [object {:keys [theme]}]
+  (let [{:keys [x y width height]} (get-in object [:data :rect])
+        [_ col] (color-of theme :stroke-outline-no-fill (get-in object [:data :style :color] :silver))
+        a (paper/path [[x y] [(+ x width) (+ y height)]] false)
+        b (paper/path [[(+ x width) y] [x (+ y height)]] false)
+        path (paper/compound [a b])]
+    (update object :data assoc
+            :path path
+            :gfx [:g [:path {:d (paper/path-data path 3) :fill "none" :stroke col :stroke-width 2 :stroke-linecap "round"}]])))
 
 ;; ---------------------------------------------------------------------------
 ;; Text
