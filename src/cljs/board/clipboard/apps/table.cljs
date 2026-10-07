@@ -40,7 +40,9 @@
                                    (reduce (fn [node m] (if (and (vector? node) (= m (first node))) node [m node])) piece marks))
                                  content))))))
 
-(defn- empty-blocks []
+(defn empty-blocks
+  "The blocks of a cell without text: an empty paragraph."
+  []
   {(random-uuid) {:tag :p :idx (str-index/key-between nil nil) :content [""]}})
 
 (defn cell
@@ -56,6 +58,10 @@
       (seq marks) (assoc :marks (set marks))
       align (assoc :text-align align)
       color (assoc :color color :deco :fill))))
+
+(def widths
+  "How wide each of the columns `sizes` says is in a table `total` wide, see board.table.model/fitted-widths."
+  model/fitted-widths)
 
 (defn make
   "{:object :items} of a table in `rect` of board `file-id`: its columns `widths` wide, a row for each of

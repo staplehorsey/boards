@@ -16,7 +16,7 @@
   "The stretches of a text without a line break, and the breaks."
   (re-pattern (str "[^\\n" line-separator "]+|[\\n" line-separator "]")))
 
-(defn- override
+(defn part
   "The node of generated data `n` holds for the part of it numbered `k` (0 its body, 1 its text).
   Original: aCf."
   [n k]
@@ -26,14 +26,16 @@
         (get-in n [:nodeGenerationData :overrides])))
 
 (defn body
-  "The node whose fills and strokes are those of node `n`: itself with those of its body. Original: cCf."
+  "The node whose fills and strokes are those of node `n`: the one it was given (:figma/body, by
+  board.clipboard.apps.figma.prepare), else itself with those of its body. Original: cCf."
   [n]
-  (merge n (override n 0)))
+  (or (:figma/body n) (merge n (part n 0))))
 
 (defn text-node
-  "The node whose characters are those of `n`: itself, else its text part. Original: fCf."
+  "The node whose characters are those of `n`: the one it was given (:figma/text), itself, else its text
+  part. Original: fCf."
   [n]
-  (or (when (:textData n) n) (override n 1)))
+  (or (:figma/text n) (when (:textData n) n) (part n 1)))
 
 (defn- vertical-align [{:keys [type]} d]
   (if (= "SHAPE_WITH_TEXT" type)

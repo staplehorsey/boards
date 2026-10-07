@@ -206,7 +206,7 @@
   "An annotation (a callout) for shape widget `r`: its arrow where the widget's formula says, else beside
   the box. Original: tWf's :annotation case with RVf."
   [db file-id r]
-  (let [o (-> (annotation/make db file-id) (apply-widget r))
+  (let [o (-> (annotation/make db file-id) (assoc-in [:data :visible?] false) (apply-widget r))
         rect (get-in o [:data :rect])
         angle (get-in o [:data :angle] 0)
         j (json r)
@@ -578,17 +578,6 @@
   (let [k (if (keyword? k) (name k) (str k))]
     (or (get m k) (get m (keyword k)))))
 
-(defn- grid-widths
-  "How wide each column of a table of `total` is, as the columns `sizes` say, the whole of them 45 a
-  column at least. Original: pzf."
-  [total sizes]
-  (let [n (count sizes)
-        width (max (* n 45) (- total (* (inc n) 2)))
-        sum (reduce + sizes)]
-    (if (pos? sum)
-      (mapv #(* (/ % sum) width) sizes)
-      (vec (repeat n (/ width n))))))
-
 (defn- grid-entry
   "{:key :record :object :items} of grid widget `r` (number `i` of `records`): a table of its columns and
   rows, the cells' text in the grid_text widgets that lie in it. Original: pZf."
@@ -605,7 +594,7 @@
                         records)
             sizes (mapv (fn [c] (let [s (:size (lookup columns c))] (if (and (number-of? s) (pos? s)) s 0))) columnsOrder)
             {:keys [object items]}
-            (table/make db file-id rect (grid-widths (:width rect) sizes)
+            (table/make db file-id rect (table/widths (:width rect) sizes)
                         {:head-style {:deco :hide :color :white} :table-style {:deco :outline}}
                         rowsOrder
                         (fn [row-key _ _ ci _]

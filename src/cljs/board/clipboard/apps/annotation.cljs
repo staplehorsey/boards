@@ -6,11 +6,10 @@
   (:require [board.movable.state.add :as movable-add]))
 
 (defn make
-  "A new annotation of board `file-id`, not autosized and not shown. Original: d2f."
+  "A new annotation of board `file-id`, not autosized. Original: d2f."
   [db file-id]
   (-> (movable-add/new-unstyled-object db {:type :w-annotation :element :annotation} file-id)
-      (update :data dissoc :autosize)
-      (assoc-in [:data :visible?] false)))
+      (update :data dissoc :autosize)))
 
 (defn default-arrow
   "Where the arrow of an annotation in `rect` points when it says nothing: 20 beside the box's right

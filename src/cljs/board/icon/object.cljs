@@ -43,8 +43,22 @@
         centered (fn [{:keys [width]}] (+ x (/ (- size width) 2)))]
     (-> object
         (kit/with-block-rects laid-out rect text-rect)
+        ;; What the icon outlines: its rect, or with a caption the rect and the caption's box together.
+        (update :data (fn [data]
+                        (if has-text?
+                          (let [{tx :x ty :y tw :width th :height} text-rect
+                                right (+ x width) top-of-text ty]
+                            (-> data
+                                (dissoc :outline-rect)
+                                (assoc :outline-path (paper/path [[x y] [right y] [right top-of-text] [(+ tx tw) top-of-text] [(+ tx tw) (+ ty th)]
+                                                                  [tx (+ ty th)] [tx top-of-text] [x top-of-text]]
+                                                                 true))))
+                          (-> data (dissoc :outline-path) (assoc :outline-rect rect)))))
         (update :data assoc
                 :text-rect text-rect
+                :partition (get-in object [:data :partition])
+                ;; Where the caption hangs from, and (without one) what the icon outlines.
+                :text-anchor {:x (+ x (/ width 2)) :y (+ y (:height rect))}
                 :path (paper/path [[x y] [(+ x size) y] [(+ x size) (+ y (:height rect))] [x (+ y (:height rect))]] true)
                 :gfx [:g
                       (when match

@@ -51,14 +51,17 @@
 (defmethod render/render-object :code [object ctx]
   ;; A text of fixed width whose text is code (y1f): the code blocks are drawn
   ;; by the text renderer, in their box, which is as wide as the object.
-  (let [object (-> object
+  (let [style (get-in object [:data :style])
+        object (-> object
                    (update-in [:data :style :font-size] #(or % :s))
                    (update-in [:data :style :color] #(or % :default))
                    (update :data dissoc :autosize))
         object (cond-> object (nil? (get-in object [:data :rect :width])) (assoc-in [:data :rect :width] 780))]
+    ;; Drawn in the small font and the default color, which the object's style does not say.
     (-> (binding [render/*code-box* {:width (get-in object [:data :rect :width])}]
           (render/render-object (assoc-in object [:data :object-type] :text) ctx))
-        (assoc-in [:data :object-type] :code))))
+        (assoc-in [:data :object-type] :code)
+        (assoc-in [:data :style] style))))
 
 ;; ---------------------------------------------------------------------------
 ;; What the bar changes

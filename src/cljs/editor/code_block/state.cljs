@@ -2,22 +2,14 @@
   "The syntax of code blocks: the languages the Syntax Highlighting menu lists
   and setting the syntax of the selected code blocks. Original:
   editor.code-block.syntax.state (the languages jVb, the events bHd)."
-  (:require [editor.core.state.upd :as upd]
+  (:require [editor.code-block.languages :as languages]
+            [editor.core.state.upd :as upd]
             [editor.core.views.input :as input]
             [uni.flow :as flow]))
 
 (def languages
-  "[syntax title] of the Syntax Highlighting menu, in its order: Auto (the
-  language is guessed), Plain text (none), then the languages by name. The
-  syntax is the name of the grammar the highlighter (board.text.syntax) has."
-  [[:auto "Auto"] [:plain-text "Plain text"] [:bash "Bash"] [:basic "Basic"] [:c "C"] [:csharp "C#"] [:cpp "C++"]
-   [:css "CSS"] [:clojure "Clojure"] [:dart "Dart"] [:dockerfile "Dockerfile"] [:elixir "Elixir"] [:go "Go"]
-   [:graphql "GraphQL"] [:groovy "Groovy"] [:hcl "HCL"] [:html "HTML"] [:json "JSON"] [:java "Java"]
-   [:javascript "JavaScript"] [:kotlin "Kotlin"] [:less "Less"] [:lua "Lua"] [:makefile "Makefile"]
-   [:markdown "Markdown"] [:objectivec "Objective-C"] [:php "PHP"] [:perl "Perl"] [:powershell "PowerShell"]
-   [:python "Python"] [:r "R"] [:regex "Regex"] [:ruby "Ruby"] [:rust "Rust"] [:scss "SCSS"] [:sql "SQL"]
-   [:svg "SVG"] [:sass "Sass"] [:scala "Scala"] [:shell "Shell"] [:solidity "Solidity"] [:swift "Swift"]
-   [:toml "TOML"] [:typescript "TypeScript"] [:vbnet "VB.NET"] [:xml "XML"] [:yaml "YAML"] [:zig "Zig"]])
+  "[syntax title] of the Syntax Highlighting menu, see editor.code-block.languages."
+  languages/all)
 
 (defn title-of
   "The title of `syntax` in the menu."

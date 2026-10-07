@@ -87,7 +87,7 @@ const enumOf = (name, ...names) => ({name, kind: 0, fields: names.map((n, i) => 
 const struct = (name, ...fields) => { id = 0; return {name, kind: 1, fields: fields.map(([n, t, a]) => ({name: n, type: t, array: !!a, id: ++id}))}; };
 const message = (name, ...fields) => { id = 0; return {name, kind: 2, fields: fields.map(([n, t, a]) => f(n, t, a))}; };
 
-const DEFS = [
+export const DEFS = [
   enumOf('MessageType', 'JOIN_START', 'NODE_CHANGES'),
   enumOf('EditorType', 'DESIGN', 'WHITEBOARD'),
   enumOf('NodeType', 'NONE', 'DOCUMENT', 'CANVAS', 'GROUP', 'FRAME', 'SECTION', 'STICKY', 'SHAPE_WITH_TEXT', 'TEXT', 'CONNECTOR', 'TABLE', 'WIDGET', 'STAMP', 'CODE_BLOCK', 'VECTOR'),
@@ -135,15 +135,15 @@ const DEFS = [
 ];
 
 // ---------------------------------------------------------------------------------------------- the container
-export function figmaHtml(nodes, roots, {editorType = 'figjam', blobs = []} = {}) {
+export function figmaHtml(nodes, roots, {editorType = 'figjam', blobs = [], defs = DEFS} = {}) {
   const message = {
     type: 'NODE_CHANGES', pasteEditorType: 'WHITEBOARD',
     nodeChanges: nodes,
     clipboardSelectionRegions: [{nodes: roots}],
     ...(blobs.length ? {blobs: blobs.map(b => ({bytes: Array.from(b)}))} : {})
   };
-  const schema = zlib.deflateRawSync(schemaBytes(DEFS));
-  const data = zlib.deflateRawSync(encode(DEFS, 'Message', message));
+  const schema = zlib.deflateRawSync(schemaBytes(defs));
+  const data = zlib.deflateRawSync(encode(defs, 'Message', message));
   const head = Buffer.alloc(12);
   head.write('fig-kiwi', 0, 'latin1');
   head.writeUInt32LE(20, 8);

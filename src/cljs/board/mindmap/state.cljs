@@ -127,22 +127,27 @@
 
 (flow/reg-event ::add-sibling add-sibling)
 
+(defn inherit-from
+  "`kid`, a node under `node`, with its level and inherited style as `node` passes them down."
+  [node kid]
+  (let [root? (zero? (get-in node [:data :level] 0))
+        layout (:layout (passed-style node))
+        ;; A branch's side follows the map's layout (e5f).
+        turn (if (= :vertical layout) {:right :bottom :left :top} {:bottom :right :top :left})]
+    (-> kid
+        (assoc-in [:data :level] (inc (get-in node [:data :level] 0)))
+        ;; A first-level branch keeps its own side and color.
+        ;; A collapse only reaches the nodes under it while it lasts.
+        (update-in [:data :inherited-style] #(merge (dissoc % :collapsed?)
+                                                    (cond-> (passed-style node) root? (dissoc :side :color))))
+        (cond-> root? (update-in [:data :inherited-style :side] #(get turn % %))))))
+
 (defn- inherit-down
   "Gives the nodes under `node` their levels and inherited style again (its
   children here; the hook below carries it further down)."
   [db board-id node]
   (reduce (fn [db kid]
-            (let [root? (zero? (get-in node [:data :level] 0))
-                  layout (:layout (passed-style node))
-                  ;; A branch's side follows the map's layout (e5f).
-                  turn (if (= :vertical layout) {:right :bottom :left :top} {:bottom :right :top :left})
-                  kid' (-> kid
-                           (assoc-in [:data :level] (inc (get-in node [:data :level] 0)))
-                           ;; A first-level branch keeps its own side and color.
-                           ;; A collapse only reaches the nodes under it while it lasts.
-                           (update-in [:data :inherited-style] #(merge (dissoc % :collapsed?)
-                                                                       (cond-> (passed-style node) root? (dissoc :side :color))))
-                           (cond-> root? (update-in [:data :inherited-style :side] #(get turn % %))))]
+            (let [kid' (inherit-from node kid)]
               (if (= kid kid') db (upd/update-object db kid'))))
           db (children db board-id (:item-id node))))
 
