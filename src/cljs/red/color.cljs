@@ -132,17 +132,8 @@
     (col/as-hsva (or (named->rgba s) (->rgba s)))
     (catch :default _ (col/as-hsva (col/css "#ffffff")))))
 
-(defn dark-hsv?
-  "Whether an [h s v] color reads as dark (a saturation-dependent brightness cutoff)."
-  [[_ s v]]
-  (<= (* 100 v) (+ 5.28529665 (* 112.208327 (js/Math.exp (* 100 s -0.0318933354))))))
-
 (defn transparent? [s]
   (when s (or (= s "transparent") (zero? (col/alpha (->hsva s))))))
-
-(defn hex->hsva [s]
-  (when-let [[_ hex] (re-find #"#?([0-9a-fA-F]{6})" s)]
-    (col/as-hsva (col/css (str "#" hex)))))
 
 (defn with-alpha
   "CSS color `s` at opacity `a`."
@@ -197,24 +188,6 @@
     (> (contrast-ratio rgb {:r 0 :g 0 :b 0}) (* 3 (contrast-ratio rgb {:r 255 :g 255 :b 255})))))
 
 (defn dark-text? [s] (hsva-dark-text? (->hsva s)))
-
-(defn- dark-colors [colors]
-  (filter (fn [[_ c]] (dark-hsv? @(->hsva (:css-color c)))) colors))
-
-(defn- light-colors [colors]
-  (filter (fn [[_ c]] (not (dark-hsv? @(->hsva (:css-color c))))) colors))
-
-(defn closest-theme-color
-  "Key of the theme color nearest `s` (by brightness among dark colors, by hue
-  among light ones), or `default` for no/transparent color."
-  [theme s default]
-  (if (or (not s) (transparent? s))
-    default
-    (let [[h s' v] @(->hsva s)
-          colors (dissoc (:colors theme) :text)]
-      (key (first (if (dark-hsv? [h s' v])
-                    (sort-by (fn [[_ c]] (js/Math.abs (- v (col/brightness (->hsva (:css-color c)))))) (dark-colors colors))
-                    (sort-by (fn [[_ c]] (js/Math.abs (- h (col/hue (->hsva (:css-color c)))))) (light-colors colors))))))))
 
 (defn hsv->hex
   "\"#RRGGBB\" for a hue, saturation and value in 0..1. Original: the css of

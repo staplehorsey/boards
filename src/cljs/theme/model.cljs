@@ -157,9 +157,6 @@
     (let [[a b] (str/split (name k) #"\+" 2)]
       [(keyword a) (when b (keyword b))])))
 
-(defn pair-key [a b]
-  (keyword (str (name a) "+" (name (or b a)))))
-
 (defn frame-csscol [k theme]
   (cond (= :default k) "oklch(20% 0.0201 248)"
         (= :white k) "#FFFFFF"

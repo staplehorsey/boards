@@ -111,7 +111,7 @@
               db others))))
 
 (defn- rebuild-order-indexes
-  "Indexes every orderable item, giving legacy items without an order one."
+  "Indexes every orderable item, giving an item without an order one."
   [db]
   (reduce (fn [db item]
             (if (tree/orderable-tree-item? item)

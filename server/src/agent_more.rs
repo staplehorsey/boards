@@ -738,37 +738,8 @@ fn doc_blocks_json(file: Uuid, title: &str, blocks: &[doc::DocBlock]) -> Vec<Val
     out
 }
 
-/// A doc saved before its blocks were items has them in its `:content`; they
-/// become items the first time the doc is changed.
-fn legacy_blocks(d: &Value) -> Vec<doc::DocBlock> {
-    let mut v: Vec<doc::DocBlock> = d[":content"]
-        .as_object()
-        .map(|m| {
-            m.iter()
-                .filter(|(_, b)| b[":tag"].as_str() != Some(":title"))
-                .map(|(k, b)| doc::DocBlock {
-                    id: Uuid::parse_str(k).unwrap_or_else(|_| Uuid::new_v4()),
-                    idx: b[":idx"].as_str().unwrap_or_default().to_string(),
-                    tag: b[":tag"].as_str().unwrap_or(":p").to_string(),
-                    text: agent::text_of(&json!({ "x": b })),
-                    data: b.clone(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    v.sort_by(|a, b| a.idx.cmp(&b.idx));
-    v
-}
-
-fn legacy_title(d: &Value) -> Option<String> {
-    d[":content"].as_object()?.values().find(|b| b[":tag"].as_str() == Some(":title")).map(|b| agent::text_of(&json!({ "x": b })))
-}
-
-/// The title and the blocks of doc `item` (its data `d`), whichever way it is stored.
+/// The title and the blocks of doc `item` (its data `d`).
 async fn read_doc(st: &AppState, item: &Item, d: &Value) -> ApiResult<(String, Vec<doc::DocBlock>)> {
-    if d.get(":content").is_some() {
-        return Ok((legacy_title(d).unwrap_or_else(|| doc::title_of(d)), legacy_blocks(d)));
-    }
     Ok((doc::title_of(d), doc::blocks_of(&items::children(&st.db, item.item_id).await?)))
 }
 
@@ -792,21 +763,12 @@ async fn update_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<V
         return Err(ApiError::BadRequest("that isn't a doc".into()));
     }
     let (old_title, existing) = read_doc(st, &item, &d).await?;
-    let legacy = d.get(":content").is_some();
     let title = opt_arg::<String>(a, "title")?.unwrap_or(old_title);
     let append = opt_arg::<bool>(a, "append")?.unwrap_or(false);
     let new_blocks = a.get("blocks").filter(|b| !b.is_null()).map(doc_blocks).transpose()?;
     let replace = new_blocks.is_some() && !append;
     let mut writes: Vec<ItemWrite> = vec![];
-    if legacy {
-        // The blocks the doc has in its file become items (unless they are replaced).
-        d.as_object_mut().map(|m| m.remove(":content"));
-        if !replace {
-            for b in &existing {
-                writes.push(doc::block_write(id, b.id, &doc::block_data(&b.data, &b.idx), false));
-            }
-        }
-    } else if replace {
+    if replace {
         for i in items::children(&st.db, id).await?.into_iter().filter(|i| i.item_type == "block") {
             writes.push(ItemWrite { item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data: i.data, title: String::new(), deleted: true });
         }

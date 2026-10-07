@@ -179,26 +179,8 @@
    :access (or (:access file) :readwrite) :owned? (if (contains? file :owned?) (:owned? file) true)
    :data data})
 
-(defn empty-block-data
-  "The :data of the empty paragraph a doc ends with."
-  []
-  (block->data nil {:tag :p :idx (str-index/with-site "1") :content []}))
-
-(defn tail-id
-  "The id of the empty paragraph an upgrade gives the doc `file-id` that has no
-  blocks: made from the doc's id, so every client that upgrades the doc makes
-  the same item."
-  [file-id]
-  (uuid (str "ffffffff" (subs (str file-id) 8))))
-
 (defn page-file? [item]
   (and (= :file (:item-type item)) (= :page (get-in item [:data :file-type]))))
-
-(defn old-page?
-  "Whether `item` is a doc that still holds its blocks as :content, as docs
-  were saved before they were items."
-  [item]
-  (and (page-file? item) (contains? (:data item) :content)))
 
 (defn normalize-title
   "A title as the file keeps it in :title: on one line, without the spaces
@@ -214,21 +196,3 @@
    (cond-> (assoc data :title (or text ""))
      (seq raw) (assoc :nodes (title-nodes (:nodes data) raw))
      (empty? raw) (dissoc :nodes))))
-
-(defn upgrade
-  "[file blocks] for the doc `item` that holds :content: the file without it,
-  the title in its :nodes, and an item for each other block (the doc ends
-  with an empty paragraph, which a new doc has to be given)."
-  [item]
-  (let [sorted (sort-by (comp str :idx val) (get-in item [:data :content]))
-        [_ title] (first sorted)
-        title? (= :title (:tag title))
-        text (when title? (nodes/text (:content title)))
-        rest-blocks (if title? (rest sorted) sorted)
-        file (-> item
-                 (update :data dissoc :content)
-                 (update :data title-data (normalize-title (or text (get-in item [:data :title]))) (or text (get-in item [:data :title]))))
-        blocks (if (seq rest-blocks)
-                 (mapv (fn [[id b]] (block-item file id (block->data nil b))) rest-blocks)
-                 [(block-item file (tail-id (:item-id file)) (empty-block-data))])]
-    [file blocks]))

@@ -46,11 +46,7 @@
   marked needs-relayout? (an agent writes its nodes with a first guess of
   their places) is laid out and the mark cleared. A sticky's open editor takes
   the remote text because the editor reads it from the object (checked by
-  tests/server/remote-edit-in-editor.mjs).
-  TODO(port): items.model.upgrade (the version-gated migrations of objects older than v91:
-  t_c's :object method, ten steps (oGi, CFc, DGi, E$e, Utj, dGi, the :attachment one below v63, the
-  height one below v81, CGi below v84, EGi) over the original's op pipeline, for the legacy formats
-  of libraries it saved; everything written here is v91 already)."
+  tests/server/remote-edit-in-editor.mjs)."
   [db board-id objects]
   (let [db (update-in db (object-index-path board-id) #(or % (vindex/empty-index)))
         db (reduce (fn [db object]
