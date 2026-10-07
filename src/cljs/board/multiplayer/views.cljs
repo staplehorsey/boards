@@ -267,9 +267,22 @@
         [avatar/avatar {:avatar {:color color :initials initials :name name} :size 20}]]
        [:span (or name "Anonymous")]])))
 
+(defn- room-watcher
+  "Has the board's objects heard as they change while it is open (rooms per
+  board, items.realtime.state/watch!). Renders nothing."
+  [{:keys [file-id]}]
+  (react/use-effect
+   (fn []
+     (if (api/server-mode?)
+       (do (realtime/watch! file-id)
+           #(realtime/unwatch! file-id))
+       js/undefined))
+   #js [(str file-id)])
+  nil)
+
 (defn broadcaster
   "Shares this client's pointer (while over the canvas), selection, edited
   object, moves and selection rect on the board. Renders nothing.
   Original: Jbh/Ibh (notify-pointer-pos)."
   [vk]
-  [:<> [pointer-notifier vk] [presence-sender vk] [:f> follow-controller vk]])
+  [:<> [:f> room-watcher vk] [pointer-notifier vk] [presence-sender vk] [:f> follow-controller vk]])

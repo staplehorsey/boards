@@ -28,9 +28,14 @@
        (when live? (realtime/send-presence! file-id {:name name :anchor (wire anchor) :focus (wire focus)}))
        js/undefined)
      #js [(pr-str anchor) (pr-str focus) (str name) (boolean live?)])
-    ;; The caret is gone from the others' view with the doc.
+    ;; The caret is gone from the others' view with the doc. While it is open, the
+    ;; others' carets in it are heard (its room: items.realtime.state/watch!).
     (react/use-effect
-     (fn [] #(when (api/server-mode?) (realtime/send-presence! file-id {:name name})))
+     (fn []
+       (when (api/server-mode?) (realtime/watch! file-id))
+       #(when (api/server-mode?)
+          (realtime/unwatch! file-id)
+          (realtime/send-presence! file-id {:name name})))
      #js [(str file-id)])
     nil))
 

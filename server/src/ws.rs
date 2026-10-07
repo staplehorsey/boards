@@ -9,6 +9,14 @@
 //!   the server answers `{"type": "written", "stag": …}` and broadcasts.
 //! - `{"type": "presence", "board-id": …, "state": {...}}` for its pointer,
 //!   selection or editing state.
+//! - With `rooms=1` (rooms per board, hub.rs): `{"type": "rooms", "board-ids":
+//!   […]}`, the boards it has open, whose objects (and presence) it then
+//!   hears; the server answers `{"type": "opened", "board-ids": [those it may
+//!   open], "at": {board: stag}}`. Of the objects on other boards it hears
+//!   `{"type": "changed", "stag", "board-ids"}` (once a board until it sends
+//!   `rooms` again), and reads them (`items.sync` from before `stag`) when it
+//!   opens one. Items heard in a board's room carry `board-id`. A `resync`
+//!   says from which stag on (`since`) something may have been missed.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -37,6 +45,8 @@ pub struct Params {
     workspace_id: Option<Uuid>,
     #[serde(rename = "item-id")]
     item_id: Option<Uuid>,
+    /// `1`: rooms per board (see above).
+    rooms: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +57,10 @@ enum ClientMsg {
         #[serde(rename = "board-id")]
         board_id: Uuid,
         state: Value,
+    },
+    Rooms {
+        #[serde(rename = "board-ids")]
+        board_ids: Vec<Uuid>,
     },
     Ping,
 }
@@ -76,7 +90,7 @@ pub async fn subscribe(
         .write_buffer_size(16 * 1024)
         .max_write_buffer_size(64 * 1024 * 1024)
         .protocols(["boards"])
-        .on_upgrade(move |socket| run(st, socket, workspace, user, role, root)))
+        .on_upgrade(move |socket| run(st, socket, workspace, user, role, root, matches!(q.rooms.as_deref(), Some("1" | "true")))))
 }
 
 /// Whether `item` (or, for a new item, its parent) lies inside `root`.
@@ -156,7 +170,7 @@ impl Audience {
 /// (A connection hears its own presence in a batch, and skips it.)
 async fn outgoing(st: &AppState, audience: &mut Audience, seen: &mut crate::presence::Seen, gone: &HashSet<Uuid>, p: &Published) -> Option<Utf8Bytes> {
     match &p.event {
-        Event::Items { stag, items, origin } => {
+        Event::Items { stag, items, origin, board_id, moved } => {
             let mut keep = Vec::with_capacity(items.len());
             for (i, item) in items.iter().enumerate() {
                 keep.push(match p.lineage.get(i).filter(|l| !l.is_empty()) {
@@ -170,7 +184,7 @@ async fn outgoing(st: &AppState, audience: &mut Audience, seen: &mut crate::pres
                 None
             } else {
                 let kept = items.iter().zip(&keep).filter(|(_, k)| **k).map(|(i, _)| i.clone()).collect();
-                serde_json::to_string(&Event::Items { stag: *stag, items: kept, origin: *origin }).ok().map(Into::into)
+                serde_json::to_string(&Event::Items { stag: *stag, items: kept, origin: *origin, board_id: *board_id, moved: moved.clone() }).ok().map(Into::into)
             }
         }
         // A tick's presence on a board: what is near this socket (presence.rs).
@@ -188,6 +202,8 @@ async fn outgoing(st: &AppState, audience: &mut Audience, seen: &mut crate::pres
             }
             seen.of_frame(frame, gone).map(Into::into)
         }
+        // (Handled by the connection: `Conn::changed`.)
+        Event::Changed { .. } => None,
         Event::Voting { board_id, .. } => {
             let sees = match p.lineage.first().filter(|l| !l.is_empty()) {
                 Some(l) => audience.sees(st, l).await,
@@ -230,9 +246,167 @@ async fn send_all(tx: &mut SplitSink<WebSocket, Message>, out: &mut Vec<Utf8Byte
     matches!(tokio::time::timeout(SEND_TIMEOUT, sending).await, Ok(Ok(())))
 }
 
-async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser, role: Role, root: Option<Uuid>) {
+/// How many boards a connection may have open at once (rooms per board).
+const MAX_ROOMS: usize = 8;
+
+/// A board a connection has open (rooms per board): its room, the stag
+/// published when it was opened, and the highest stag heard in it.
+struct Open {
+    board: Uuid,
+    sub: crate::hub::Subscription,
+    joined: i64,
+    through: i64,
+}
+
+enum FromRoom {
+    Event(usize, Result<std::sync::Arc<Published>, RecvError>),
+    Presence(usize, Result<std::sync::Arc<Published>, RecvError>),
+}
+
+/// The next thing heard in one of the rooms of the boards open.
+async fn next_in(open: &mut [Open]) -> FromRoom {
+    match open {
+        [] => return std::future::pending().await,
+        // (One board open, the usual: no futures to box.)
+        [o] => {
+            return tokio::select! {
+                ev = o.sub.events.recv() => FromRoom::Event(0, ev),
+                pv = o.sub.presence.recv() => FromRoom::Presence(0, pv),
+            };
+        }
+        _ => {}
+    }
+    type Next<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = FromRoom> + Send + 'a>>;
+    let mut futures: Vec<Next> = Vec::with_capacity(open.len() * 2);
+    for (i, o) in open.iter_mut().enumerate() {
+        let crate::hub::Subscription { events, presence } = &mut o.sub;
+        futures.push(Box::pin(async move { FromRoom::Event(i, events.recv().await) }));
+        futures.push(Box::pin(async move { FromRoom::Presence(i, presence.recv().await) }));
+    }
+    futures::future::select_all(futures).await.0
+}
+
+/// A connection's state: who it is, what it may hear, what it has sent.
+struct Conn {
+    st: AppState,
+    workspace: Uuid,
+    who: CurrentUser,
+    role: Role,
+    root: Option<Uuid>,
+    root_lineage: Vec<Uuid>,
+    audience: Audience,
+    /// Connections that left, whose presence still on its way is dropped.
+    gone: HashSet<Uuid>,
+    /// What this socket's client has of the presence on its board (presence.rs).
+    seen: crate::presence::Seen,
+    viewing: bool,
+    out: Vec<Utf8Bytes>,
+    /// The highest stag heard (of the workspace, or its light channel).
+    through: i64,
+    /// Rooms per board: the boards whose change was told since the client
+    /// last opened boards.
+    told: HashSet<Uuid>,
+}
+
+impl Conn {
+    /// Takes in what was published: true when the connection is to end.
+    async fn take(&mut self, p: &Published) -> bool {
+        match &p.event {
+            Event::Closed => return true,
+            Event::Left { connection: c } => {
+                if self.gone.len() > 4096 {
+                    self.gone.clear();
+                }
+                self.gone.insert(*c);
+            }
+            // Teams or members changed: what is hidden from this member may have.
+            Event::Account { event, .. } if self.root.is_none() && (event == "teams" || event == "members") => {
+                self.audience.sections.clear();
+            }
+            // The shares of the guest's item (or what it is in) changed
+            // (sharing.rs): a guest whose access went (a link removed, a new
+            // password) is let go; a changed access applies to what they may write.
+            Event::Account { event, .. } if event.starts_with("shares") => {
+                if let Some(r) = self.root {
+                    let concerned = match event.strip_prefix("shares") {
+                        Some("") => true,
+                        Some(id) => id.strip_prefix(':').and_then(|i| i.parse::<Uuid>().ok()).is_some_and(|i| self.root_lineage.contains(&i)),
+                        None => false,
+                    };
+                    if concerned {
+                        let access = match items::get(&self.st.db, r).await {
+                            Ok(item) => crate::sharing::require_item(&self.st, &item, &self.who, Role::Viewer).await.ok(),
+                            Err(_) => None,
+                        };
+                        match access {
+                            Some(a) => self.role = a,
+                            None => return true,
+                        }
+                    }
+                }
+            }
+            Event::Changed { .. } => {
+                self.changed(p, &[]).await;
+                return false;
+            }
+            _ => {}
+        }
+        if let Some(text) = outgoing(&self.st, &mut self.audience, &mut self.seen, &self.gone, p).await {
+            self.out.push(text);
+        }
+        false
+    }
+
+    /// Rooms per board: that objects on boards changed, for the boards the
+    /// client doesn't have open (or had open only after): once a board until
+    /// it opens boards again, and if it may see them.
+    async fn changed(&mut self, p: &Published, open: &[Open]) {
+        let Event::Changed { stag, board_ids } = &p.event else { return };
+        let mut tell = vec![];
+        for (k, b) in board_ids.iter().enumerate() {
+            if self.told.contains(b) || open.iter().any(|o| o.board == *b && *stag > o.joined) {
+                continue;
+            }
+            let sees = match p.lineage.get(k).filter(|l| !l.is_empty()) {
+                Some(l) => self.audience.sees(&self.st, l).await,
+                None => self.audience.sees_in_db(&self.st, *b, None).await,
+            };
+            if sees {
+                self.told.insert(*b);
+                tell.push(*b);
+            }
+        }
+        if !tell.is_empty() {
+            self.out.push(json!({"type": "changed", "stag": stag, "board-ids": tell}).to_string().into());
+        }
+    }
+
+    /// What was missed from stag `since` on: the client reads it again.
+    fn resync(&mut self, since: i64) {
+        self.out.push(json!({"type": "resync", "since": since}).to_string().into());
+    }
+
+    /// Presence a connection fell behind on is just missed; what it had may
+    /// be wrong, so it is sent all that is near again.
+    fn presence_lagged(&mut self) {
+        self.seen.forget();
+        if let Some(board) = self.seen.board {
+            if let Some(text) = self.seen.of_all(&self.st.hub.presence_on(self.workspace, board, self.viewing)) {
+                self.out.push(text.into());
+            }
+        }
+    }
+}
+
+fn stag_of(p: &Published) -> Option<i64> {
+    match &p.event {
+        Event::Items { stag, .. } | Event::Changed { stag, .. } => Some(*stag),
+        _ => None,
+    }
+}
+
+async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser, role: Role, root: Option<Uuid>, rooms: bool) {
     let user = who.user_id;
-    let mut role = role;
     // A guest's shared item and what it is inside, once: a change to the shares
     // of one of them is what may change the guest's access (sharing.rs).
     let root_lineage: Vec<Uuid> = match root {
@@ -241,25 +415,42 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
     };
     let connection = Uuid::new_v4();
     // Who can't edit only watches: in a crowd they hear presence less often.
-    let mut sub = st.hub.subscribe(workspace, role < Role::Member);
+    let viewing = role < Role::Member;
+    // The whole workspace; or (rooms per board) its light channel, and the
+    // rooms of the boards open (`open`), with their presence.
+    let (mut sub, _no_presence) = if rooms {
+        let (keep, presence) = tokio::sync::broadcast::channel(1);
+        (crate::hub::Subscription { events: st.hub.subscribe_light(workspace), presence }, Some(keep))
+    } else {
+        (st.hub.subscribe(workspace, viewing), None)
+    };
+    let mut open: Vec<Open> = vec![];
     // Editor-hours and sockets open, for the workspace's usage (usage.rs).
     let _usage = crate::usage::socket(workspace, role >= Role::Member && root.is_none());
     // The account's own events (profile, settings, the list of workspaces).
     let mut account = st.hub.subscribe_account(user);
-    let mut audience = Audience { root, workspace, user, sections: HashMap::new() };
-    // Connections that left, whose presence still on its way is dropped.
-    let mut gone: HashSet<Uuid> = HashSet::new();
+    let mut c = Conn {
+        st: st.clone(),
+        workspace,
+        who,
+        role,
+        root,
+        root_lineage,
+        audience: Audience { root, workspace, user, sections: HashMap::new() },
+        gone: HashSet::new(),
+        seen: crate::presence::Seen::new(connection),
+        viewing,
+        out: Vec::new(),
+        through: 0,
+        told: HashSet::new(),
+    };
     let mut board_lineage: Option<(Uuid, Vec<Uuid>, Instant)> = None;
-    // What this socket's client has of the presence on its board (presence.rs).
-    let viewing = role < Role::Member;
-    let mut seen = crate::presence::Seen::new(connection);
     let mut last_scan: Option<Instant> = None;
     let (mut tx, mut rx) = socket.split();
     let hello = json!({ "type": "hello", "connection": connection });
     if tx.send(Message::Text(hello.to_string().into())).await.is_err() {
         return;
     }
-    let mut out: Vec<Utf8Bytes> = Vec::new();
     loop {
         tokio::select! {
             ev = sub.events.recv() => {
@@ -269,44 +460,15 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                 loop {
                     match ev {
                         Ok(p) => {
-                            match &p.event {
-                                Event::Closed => { closed = true; break; }
-                                Event::Left { connection: c } => {
-                                    if gone.len() > 4096 { gone.clear(); }
-                                    gone.insert(*c);
-                                }
-                                // Teams or members changed: what is hidden from this member may have.
-                                Event::Account { event, .. } if root.is_none() && (event == "teams" || event == "members") => {
-                                    audience.sections.clear();
-                                }
-                                // The shares of the guest's item (or what it is in) changed
-                                // (sharing.rs): a guest whose access went (a link removed, a new
-                                // password) is let go; a changed access applies to what they may write.
-                                Event::Account { event, .. } if event.starts_with("shares") => {
-                                    if let Some(r) = root {
-                                        let concerned = match event.strip_prefix("shares") {
-                                            Some("") => true,
-                                            Some(id) => id.strip_prefix(':').and_then(|i| i.parse::<Uuid>().ok()).is_some_and(|i| root_lineage.contains(&i)),
-                                            None => false,
-                                        };
-                                        if concerned {
-                                            let access = match items::get(&st.db, r).await {
-                                                Ok(item) => crate::sharing::require_item(&st, &item, &who, Role::Viewer).await.ok(),
-                                                Err(_) => None,
-                                            };
-                                            match access {
-                                                Some(a) => role = a,
-                                                None => { closed = true; break; }
-                                            }
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
-                            if let Some(text) = outgoing(&st, &mut audience, &mut seen, &gone, &p).await { out.push(text); }
+                            if let Some(s) = stag_of(&p) { c.through = c.through.max(s); }
+                            let ends = match &p.event {
+                                Event::Changed { .. } => { c.changed(&p, &open).await; false }
+                                _ => c.take(&p).await,
+                            };
+                            if ends { closed = true; break; }
                         }
                         // Fell behind: tell the client to resync from its stag.
-                        Err(RecvError::Lagged(_)) => out.push(json!({"type": "resync"}).to_string().into()),
+                        Err(RecvError::Lagged(_)) => { let since = c.through; c.resync(since); }
                         Err(RecvError::Closed) => { closed = true; break; }
                     }
                     // More that is waiting goes in the same flush. (What is
@@ -319,42 +481,77 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                         Err(_) => break,
                     };
                 }
-                if closed || !send_all(&mut tx, &mut out).await { break; }
+                if closed || !send_all(&mut tx, &mut c.out).await { break; }
             }
-            pv = sub.presence.recv() => {
-                // Presence a connection fell behind on is just missed; what it
-                // had may be wrong, so it is sent all that is near again.
+            pv = sub.presence.recv(), if !rooms => {
                 if matches!(pv, Err(RecvError::Lagged(_))) {
-                    seen.forget();
-                    if let Some(board) = seen.board {
-                        if let Some(text) = seen.of_all(&st.hub.presence_on(workspace, board, viewing)) { out.push(text.into()); }
-                    }
+                    c.presence_lagged();
                 }
                 let mut pv = pv.ok();
                 let mut taken = 1;
                 while let Some(p) = pv.take() {
-                    if let Some(text) = outgoing(&st, &mut audience, &mut seen, &gone, &p).await { out.push(text); }
+                    if let Some(text) = outgoing(&c.st, &mut c.audience, &mut c.seen, &c.gone, &p).await { c.out.push(text); }
                     if taken == BATCH { break; }
                     taken += 1;
                     pv = sub.presence.try_recv().ok();
                 }
-                if !send_all(&mut tx, &mut out).await { break; }
+                if !send_all(&mut tx, &mut c.out).await { break; }
+            }
+            heard = next_in(&mut open) => {
+                match heard {
+                    FromRoom::Event(i, ev) => {
+                        let mut ev = ev;
+                        let mut taken = 1;
+                        loop {
+                            match ev {
+                                Ok(p) => {
+                                    if let Some(s) = stag_of(&p) { open[i].through = open[i].through.max(s); }
+                                    if let Some(text) = outgoing(&c.st, &mut c.audience, &mut c.seen, &c.gone, &p).await { c.out.push(text); }
+                                }
+                                Err(RecvError::Lagged(_)) => { let since = open[i].through; c.resync(since); }
+                                // (The room went: not while this connection is in it.)
+                                Err(RecvError::Closed) => break,
+                            }
+                            if taken == BATCH { break; }
+                            taken += 1;
+                            ev = match open[i].sub.events.try_recv() {
+                                Ok(p) => Ok(p),
+                                Err(TryRecvError::Lagged(n)) => Err(RecvError::Lagged(n)),
+                                Err(_) => break,
+                            };
+                        }
+                    }
+                    FromRoom::Presence(i, pv) => {
+                        if matches!(pv, Err(RecvError::Lagged(_))) {
+                            c.presence_lagged();
+                        }
+                        let mut pv = pv.ok();
+                        let mut taken = 1;
+                        while let Some(p) = pv.take() {
+                            if let Some(text) = outgoing(&c.st, &mut c.audience, &mut c.seen, &c.gone, &p).await { c.out.push(text); }
+                            if taken == BATCH { break; }
+                            taken += 1;
+                            pv = open[i].sub.presence.try_recv().ok();
+                        }
+                    }
+                }
+                if !send_all(&mut tx, &mut c.out).await { break; }
             }
             ev = account.events.recv() => {
                 let Ok(p) = ev else { continue };
                 let Event::Account { workspace_id, event } = &p.event else { continue };
-                out.push(p.json());
-                if !send_all(&mut tx, &mut out).await { break; }
+                c.out.push(p.json());
+                if !send_all(&mut tx, &mut c.out).await { break; }
                 if *workspace_id == Some(workspace) && root.is_none() {
                     // Membership of this workspace changed: a removed member is
                     // let go (after hearing of it), a changed role applies to
                     // what this socket may write.
                     match ws::role(&st.db, workspace, user).await {
-                        Ok(Some(r)) => role = r,
+                        Ok(Some(r)) => c.role = r,
                         Ok(None) | Err(_) => break,
                     }
                     // Joining or leaving a private team changes what is hidden.
-                    audience.sections.clear();
+                    c.audience.sections.clear();
                     let _ = event;
                 }
             }
@@ -363,6 +560,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                 let Message::Text(text) = msg else { continue };
                 let reply = match serde_json::from_str::<ClientMsg>(&text) {
                     Ok(ClientMsg::Write { items: writes }) => {
+                        let role = c.role;
                         let result = async {
                             items::check_writer(&st.db, role, user, &writes).await?;
                             // (items::write checks the private teams.)
@@ -411,23 +609,62 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                         let lineage = board_lineage.as_ref().map(|(_, l, _)| l.clone()).unwrap_or_default();
                         // Its board, view and whom it follows decide what it hears of the others':
                         // when they change, everyone on the board as they are (at most 5 times a second).
-                        let moved = seen.own(board_id, &state);
-                        let editor = role >= Role::Member;
+                        let moved = c.seen.own(board_id, &state);
+                        let editor = c.role >= Role::Member;
                         st.hub.publish_with(workspace, Event::Presence { board_id, user_id: user, connection, state, editor }, vec![lineage.clone()]);
-                        if moved && last_scan.is_none_or(|t| t.elapsed() >= SCAN_EVERY) && audience.sees(&st, &lineage).await {
+                        if moved && last_scan.is_none_or(|t| t.elapsed() >= SCAN_EVERY) && c.audience.sees(&st, &lineage).await {
                             last_scan = Some(Instant::now());
-                            if let Some(text) = seen.of_all(&st.hub.presence_on(workspace, board_id, viewing)) {
-                                out.push(text.into());
-                                if !send_all(&mut tx, &mut out).await { break; }
+                            if let Some(text) = c.seen.of_all(&st.hub.presence_on(workspace, board_id, viewing)) {
+                                c.out.push(text.into());
+                                if !send_all(&mut tx, &mut c.out).await { break; }
                             }
                         }
                         continue;
                     }
+                    Ok(ClientMsg::Rooms { board_ids }) if rooms => {
+                        let mut want: Vec<Uuid> = board_ids;
+                        want.dedup();
+                        want.truncate(MAX_ROOMS);
+                        // Those it closed: what their rooms had for it still goes.
+                        let mut k = 0;
+                        while k < open.len() {
+                            if want.contains(&open[k].board) {
+                                k += 1;
+                                continue;
+                            }
+                            let o = open.remove(k);
+                            let (rest, lagged) = st.hub.leave_board(o.sub);
+                            for p in rest {
+                                if let Some(text) = outgoing(&st, &mut c.audience, &mut c.seen, &c.gone, &p).await { c.out.push(text); }
+                            }
+                            if lagged { c.resync(o.through); }
+                        }
+                        // Those it opens, if it may see them.
+                        let mut at = serde_json::Map::new();
+                        for b in want {
+                            if let Some(o) = open.iter().find(|o| o.board == b) {
+                                at.insert(b.to_string(), json!(o.joined));
+                                continue;
+                            }
+                            let lineage = crate::sharing::lineage(&st.db, b).await.unwrap_or_default();
+                            if lineage.is_empty() || !c.audience.sees(&st, &lineage).await {
+                                continue;
+                            }
+                            let (sub, joined) = st.hub.join_board(workspace, b, viewing);
+                            open.push(Open { board: b, sub, joined, through: joined });
+                            at.insert(b.to_string(), json!(joined));
+                        }
+                        // It reads what changed on the boards it opens: from now on it is told again.
+                        c.told.clear();
+                        let opened: Vec<String> = at.keys().cloned().collect();
+                        json!({"type": "opened", "board-ids": opened, "at": at})
+                    }
+                    Ok(ClientMsg::Rooms { .. }) => json!({"type": "error", "message": "rooms: connect with rooms=1"}),
                     Ok(ClientMsg::Ping) => json!({"type": "pong"}),
                     Err(e) => json!({"type": "error", "message": e.to_string()}),
                 };
-                out.push(reply.to_string().into());
-                if !send_all(&mut tx, &mut out).await { break; }
+                c.out.push(reply.to_string().into());
+                if !send_all(&mut tx, &mut c.out).await { break; }
             }
         }
     }

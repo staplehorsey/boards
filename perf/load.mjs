@@ -10,6 +10,8 @@
 //   --bases URL,URL,…: several server processes, clients spread over them  --pids FILE: their pids
 //   --editors N [10]  --viewers M [10]  --mode link|member [link]: how viewers come in
 //   --objects K [2000]: the board's objects at the start
+//   --boards B [1]: B boards in the workspace, each with K objects; editors and viewers spread over them
+//   --rooms 0|1 [0]: clients say which board they have open (rooms per board; a server from before them refuses it)
 //   --duration S [30]  --edit-interval MS [1000]: mean pause between an editor's actions
 //   --presence-hz H [10]: an editor's pointer updates per second
 //   --viewer-presence-hz H [0]: a viewer's presence (its view, its pointer as it moves)
@@ -36,6 +38,8 @@ const opt = {
   viewers: +(args.viewers ?? 10),
   mode: args.mode || 'link',
   objects: +(args.objects ?? 2000),
+  boards: +(args.boards ?? 1),
+  rooms: (args.rooms ?? '0') !== '0',
   duration: +(args.duration ?? 30),
   editIntervalMs: +(args['edit-interval'] ?? 1000),
   presenceHz: +(args['presence-hz'] ?? 10),
@@ -118,18 +122,27 @@ const t0 = now();
 const {['workspace-id']: workspaceId} = await api(opt.base, owner, 'workspace.create', {name: `perf ${opt.label}`});
 const roots = await api(opt.base, owner, 'items.sync', {'workspace-id': workspaceId, since: 0});
 const section = roots.items.find(i => i['item-type'] === 'section')['item-id'];
-const boardItem = board(section, `Load test ${opt.label}`);
-const boardId = boardItem['item-id'];
-await api(opt.base, owner, 'items.sync', {'workspace-id': workspaceId, since: 0, items: [boardItem]});
-const objectIds = [];
-for (let i = 0; i < opt.objects; i += 250) {
-  const batch = Array.from({length: Math.min(250, opt.objects - i)}, (_, k) => {
-    const n = i + k;
-    return sticky(boardId, {x: (n % 50) * 260, y: Math.floor(n / 50) * 260, text: `Note ${n}`});
-  });
-  objectIds.push(...batch.map(b => b['item-id']));
-  await api(opt.base, owner, 'items.sync', {'workspace-id': workspaceId, since: 1e12, items: batch});
+const boardIds = [];
+const objectsByBoard = {};
+for (let b = 0; b < opt.boards; b++) {
+  const boardItem = board(section, `Load test ${opt.label}${opt.boards > 1 ? ` ${b + 1}` : ''}`);
+  const id = boardItem['item-id'];
+  boardIds.push(id);
+  await api(opt.base, owner, 'items.sync', {'workspace-id': workspaceId, since: 0, items: [boardItem]});
+  const ids = objectsByBoard[id] = [];
+  for (let i = 0; i < opt.objects; i += 250) {
+    const batch = Array.from({length: Math.min(250, opt.objects - i)}, (_, k) => {
+      const n = i + k;
+      return sticky(id, {x: (n % 50) * 260, y: Math.floor(n / 50) * 260, text: `Note ${n}`});
+    });
+    ids.push(...batch.map(b => b['item-id']));
+    await api(opt.base, owner, 'items.sync', {'workspace-id': workspaceId, since: 1e12, items: batch});
+  }
 }
+const boardId = boardIds[0];
+const objectIds = objectsByBoard[boardId];
+// Each client's board: spread over them.
+const boardOf = idx => boardIds[idx % boardIds.length];
 async function join(cookie, role) {
   const {['invite-url']: url} = await api(opt.base, owner, 'workspace.invite', {'workspace-id': workspaceId, email: `x${randomUUID()}@perf.test`, role});
   const res = await request(opt.base, new URL(url).pathname, {headers: {cookie}});
@@ -142,19 +155,19 @@ await pool(editorCookies, 16, c => join(c, 'member'));
 if (opt.mode === 'member') {
   await pool(viewerCookies, 32, c => join(c, 'viewer'));
 } else {
-  // Anyone with the link can view: the board's public access.
-  await api(opt.base, owner, 'items.set-public-access', {'item-id': boardId, access: 'view'});
-  await pool(viewerCookies, 32, c => api(opt.base, c, 'items.open-public', {'item-id': boardId}));
+  // Anyone with the link can view: the boards' public access.
+  for (const id of boardIds) await api(opt.base, owner, 'items.set-public-access', {'item-id': id, access: 'view'});
+  await pool(viewerCookies.map((c, idx) => [c, boardOf(idx)]), 32, ([c, id]) => api(opt.base, c, 'items.open-public', {'item-id': id}));
 }
-log(`setup ${((now() - t0) / 1000).toFixed(1)}s: workspace ${workspaceId}, board ${boardId} with ${opt.objects} objects`);
+log(`setup ${((now() - t0) / 1000).toFixed(1)}s: workspace ${workspaceId}, ${opt.boards} board(s) (${boardId}…) with ${opt.objects} objects each`);
 
 // ---------------------------------------------------------------------------
 // Workers
 
 const specs = [
-  ...editorCookies.map((cookie, idx) => ({kind: 'editor', idx, cookie, track: idx < opt.track, measure: true})),
+  ...editorCookies.map((cookie, idx) => ({kind: 'editor', idx, cookie, board: boardOf(idx), track: idx < opt.track, measure: true})),
   // Viewers that measure latency: the tracking ones and a sample spread over the rest.
-  ...viewerCookies.map((cookie, idx) => ({kind: 'viewer', idx: 100000 + idx, cookie, track: idx < opt.track,
+  ...viewerCookies.map((cookie, idx) => ({kind: 'viewer', idx: 100000 + idx, cookie, board: boardOf(idx), track: idx < opt.track,
     measure: idx < opt.track || idx % Math.max(1, Math.round(opt.viewers / opt.sample)) === 0})),
 ];
 if (opt.bases) specs.forEach((s, k) => { s.base = opt.bases[k % opt.bases.length]; });
@@ -170,7 +183,7 @@ workers.forEach((w, i) => w.on('message', m => {
 const next = i => inbox[i].length ? Promise.resolve(inbox[i].shift()) : new Promise(r => waiters[i].push(r));
 const all = async (msg) => { workers.forEach(w => w.send(msg)); return Promise.all(workers.map((_, i) => next(i))); };
 
-const cfg = {base: opt.base, workspaceId, boardId, objectIds, mode: opt.mode, editIntervalMs: opt.editIntervalMs,
+const cfg = {base: opt.base, workspaceId, boardId, objectIds, objectsByBoard, rooms: opt.rooms, mode: opt.mode, editIntervalMs: opt.editIntervalMs,
   presenceHz: opt.presenceHz, viewerPresenceHz: opt.viewerPresenceHz, guestSince: opt.guestSince, snapshots: opt.snapshots};
 workers.forEach((w, i) => w.send({cmd: 'init', cfg, clients: specs.filter((_, k) => k % W === i)}));
 await Promise.all(workers.map((_, i) => next(i)));
@@ -221,12 +234,16 @@ for (const r of reports) for (const [k, counts] of Object.entries(r.hist)) (hist
 const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
 // (With `since`, the server reads it now rather than giving its first-load
 // snapshot, which may be up to 2 s old; every item of this board is past stag 1.)
-const serverState = async () => Object.fromEntries((await api(opt.base, owner, 'items.sync-shared', {'item-id': boardId, since: 1})).items.filter(i => i['parent-id'] === boardId || i['item-id'] === boardId)
+const boardState = async id => Object.fromEntries((await api(opt.base, owner, 'items.sync-shared', {'item-id': id, since: 1})).items.filter(i => i['parent-id'] === id || i['item-id'] === id)
   .map(i => [i['item-id'], `${i.stag}:${i.deleted ? 'd' : ''}${fnv(i.data)}`]));
-let server = await serverState();
+// Each board's, by board.
+const serverState = async () => Object.fromEntries(await Promise.all(boardIds.map(async id => [id, await boardState(id)])));
+let servers = await serverState();
+let server = servers[boardId];
 const divergence = digests => {
   const out = [];
   for (const d of digests) {
+    const server = servers[d.board || boardId];
     const wrong = Object.keys(server).filter(id => d.digest[id] !== server[id]);
     const extra = Object.keys(d.digest).filter(id => !(id in server));
     if (wrong.length || extra.length) out.push({who: `${d.kind}${d.idx}`, closed: d.closed, wrong: wrong.length, extra: extra.length,
@@ -242,7 +259,7 @@ let eventually = diverged, waited = 3;
 while (eventually.length && waited < 60) {
   await sleep(5000);
   waited += 5;
-  server = await serverState();
+  servers = await serverState();
   eventually = divergence((await all({cmd: 'digests'})).flatMap(r => r.digests));
 }
 const expectedWrites = sum('acked');
@@ -276,7 +293,7 @@ const result = {
   // Each worker's CPU in the run (100 = one core) and event-loop delay: when a
   // worker is busy, its latencies include its own delay.
   loadgen: {workers: reports.map(r => r.run)},
-  correctness: {tracked: digests.length, serverItems: Object.keys(server).length, diverged: diverged.length, examples: diverged.slice(0, 5),
+  correctness: {tracked: digests.length, serverItems: Object.values(servers).reduce((n, s) => n + Object.keys(s).length, 0), diverged: diverged.length, examples: diverged.slice(0, 5),
     divergedAfter: eventually.length, convergedAfterSecs: eventually.length ? null : waited, stillDiverged: eventually.slice(0, 5),
     lostEdits: sum('writes') - expectedWrites},
 };

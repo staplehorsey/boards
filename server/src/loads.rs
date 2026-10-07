@@ -19,6 +19,13 @@
 //! at). So a board, a team's section or a share made just before is in it.
 //! While a board is busy, the requests that arrive during one build share the
 //! next one: there is at most one build at a time per key.
+//!
+//! A workspace's load is kept in parts: the objects of each board, and the
+//! rest (the tree: sections, folders, boards…). When the workspace has
+//! changed since, only what changed is read (by stag), and only the boards
+//! whose objects changed are read again; their parts are put together with
+//! the others as they were (each part is deflated on its own, so the gzip
+//! too is only put together). Any change to the rest reads it all again.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -64,9 +71,55 @@ struct Built {
 
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<Built>>>>;
 
+/// A run of items in a load: as JSON (joined by commas, no brackets) and
+/// deflated on its own (a stream of its own, sync-flushed: parts put
+/// together are one valid deflate stream).
+struct Seg {
+    ids: HashSet<Uuid>,
+    json: Bytes,
+    deflated: Bytes,
+    crc: crc32fast::Hasher,
+}
+
+impl Seg {
+    fn new(items: &[Item]) -> ApiResult<Seg> {
+        let mut json = String::new();
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 {
+                json.push(',');
+            }
+            json.push_str(&serde_json::to_string(item).map_err(|e| ApiError::Internal(e.into()))?);
+        }
+        Ok(Seg::of(json.into_bytes(), items.iter().map(|i| i.item_id).collect()))
+    }
+
+    fn of(json: Vec<u8>, ids: HashSet<Uuid>) -> Seg {
+        let mut compress = Compress::new(Compression::new(5), false);
+        let deflated = deflate(&mut compress, &json, FlushCompress::Sync);
+        let mut crc = crc32fast::Hasher::new();
+        crc.update(&json);
+        Seg { ids, json: Bytes::from(json), deflated: Bytes::from(deflated), crc }
+    }
+}
+
+/// A workspace's load in parts (see above), by its key.
+struct Parts {
+    /// Every change up to this stag is in it.
+    checked: i64,
+    rest: Arc<Seg>,
+    /// Each board's objects, in the order first built.
+    boards: Vec<(Uuid, Arc<Seg>)>,
+    /// What is in the private sections left out (its changes don't count).
+    hidden: HashSet<Uuid>,
+    built: Arc<Built>,
+}
+
+type PartsSlot = Arc<tokio::sync::Mutex<Option<Parts>>>;
+
 #[derive(Default)]
 pub struct Loads {
     slots: Mutex<HashMap<Key, Slot>>,
+    parts: Mutex<HashMap<Key, PartsSlot>>,
     /// What snapshot URLs are signed with.
     secret: std::sync::OnceLock<Vec<u8>>,
 }
@@ -92,21 +145,32 @@ fn deflate(compress: &mut Compress, input: &[u8], flush: FlushCompress) -> Vec<u
 
 impl Built {
     fn new(stag: i64, items: &[Item]) -> ApiResult<Built> {
-        let mut json = String::from("{\"items\":[");
+        Ok(Built::of(stag, &[&Seg::new(items)?]))
+    }
+
+    /// The parts put together (with the commas between them).
+    fn of(stag: i64, segs: &[&Seg]) -> Built {
+        let head = Seg::of(b"{\"items\":[".to_vec(), HashSet::new());
+        let comma = Seg::of(b",".to_vec(), HashSet::new());
+        let mut json = Vec::with_capacity(segs.iter().map(|s| s.json.len() + 1).sum::<usize>() + 16);
+        let mut gzip = GZIP_HEADER.to_vec();
+        gzip.reserve(segs.iter().map(|s| s.deflated.len() + 8).sum::<usize>() + 16);
+        let mut crc = crc32fast::Hasher::new();
         let mut any = false;
-        for item in items {
+        let mut add = |s: &Seg, json: &mut Vec<u8>, gzip: &mut Vec<u8>| {
+            json.extend_from_slice(&s.json);
+            gzip.extend_from_slice(&s.deflated);
+            crc.combine(&s.crc);
+        };
+        add(&head, &mut json, &mut gzip);
+        for s in segs.iter().filter(|s| !s.json.is_empty()) {
             if any {
-                json.push(',');
+                add(&comma, &mut json, &mut gzip);
             }
-            json.push_str(&serde_json::to_string(item).map_err(|e| ApiError::Internal(e.into()))?);
+            add(s, &mut json, &mut gzip);
             any = true;
         }
-        let mut compress = Compress::new(Compression::new(5), false);
-        let mut gzip = GZIP_HEADER.to_vec();
-        gzip.extend(deflate(&mut compress, json.as_bytes(), FlushCompress::Sync));
-        let mut crc = crc32fast::Hasher::new();
-        crc.update(json.as_bytes());
-        Ok(Built { stag, len: json.len() as u64, json: Bytes::from(json), any, gzip: Bytes::from(gzip), crc, snapshot: Default::default() })
+        Built { stag, len: json.len() as u64, json: Bytes::from(json), any, gzip: Bytes::from(gzip), crc, snapshot: Default::default() }
     }
 
     /// It as a snapshot: (JSON, gzipped).
@@ -184,7 +248,8 @@ impl Loads {
     }
 
     /// The workspace without its private sections, with every change up to
-    /// `seen`; and its private sections.
+    /// `seen`; and its private sections. Kept in parts (see above): what
+    /// changed since is read, and the boards whose objects changed again.
     async fn workspace_built(&self, db: &PgPool, workspace: Uuid, seen: i64) -> ApiResult<(Arc<Built>, Vec<Uuid>)> {
         let mut private = crate::teams::private_roots(db, workspace).await?;
         private.sort();
@@ -194,18 +259,108 @@ impl Loads {
             private.hash(&mut h);
             Key::Workspace(workspace, h.finish())
         };
-        let left_out = private.clone();
-        let built = self
-            .get(key, seen, || async move {
-                // (The stag first: the items read after have all up to it.)
-                let (mut items, stag) = crate::items::since(db, workspace, 0).await?;
-                if !left_out.is_empty() {
-                    let under = descendants(db, &left_out).await?;
-                    items.retain(|i| !under.contains(&i.item_id));
+        let slot = {
+            let mut parts = self.parts.lock().unwrap();
+            if parts.len() >= MAX_ENTRIES && !parts.contains_key(&key) {
+                parts.retain(|_, s| Arc::strong_count(s) > 1);
+            }
+            parts.entry(key).or_default().clone()
+        };
+        let mut held = slot.lock().await;
+        if let Some(p) = held.as_ref().filter(|p| p.checked >= seen) {
+            return Ok((p.built.clone(), private));
+        }
+        if let Some(p) = held.as_mut() {
+            // What changed since: only boards' objects (not moved out of what is left out)?
+            let (changed, now) = crate::items::since(db, workspace, p.checked).await?;
+            let mut stale: HashSet<Uuid> = HashSet::new();
+            let mut all = false;
+            for i in &changed {
+                match i.parent_id.filter(|_| i.item_type == "object") {
+                    // On a board left out: not in the load (unless it was moved there from one in it).
+                    Some(parent) if p.hidden.contains(&parent) => {
+                        for (b, s) in &p.boards {
+                            if s.ids.contains(&i.item_id) {
+                                stale.insert(*b);
+                            }
+                        }
+                    }
+                    Some(parent) if p.boards.iter().any(|(b, _)| *b == parent) => {
+                        stale.insert(parent);
+                        // Moved here from another board: that one too.
+                        for (b, s) in &p.boards {
+                            if *b != parent && s.ids.contains(&i.item_id) {
+                                stale.insert(*b);
+                            }
+                        }
+                    }
+                    _ => {
+                        all = true;
+                        break;
+                    }
                 }
-                Ok((stag, items))
-            })
-            .await?;
+            }
+            if !all {
+                if !stale.is_empty() {
+                    let boards: Vec<Uuid> = stale.into_iter().collect();
+                    let objects: Vec<Item> = sqlx::query_as(
+                        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+                         FROM items WHERE workspace_id = $1 AND item_type = 'object' AND parent_id = ANY($2) ORDER BY stag",
+                    )
+                    .bind(workspace)
+                    .bind(&boards)
+                    .fetch_all(db)
+                    .await?;
+                    let fresh = tokio::task::spawn_blocking(move || -> ApiResult<Vec<(Uuid, Seg)>> {
+                        boards.iter().map(|b| {
+                            let on: Vec<Item> = objects.iter().filter(|o| o.parent_id == Some(*b)).cloned().collect();
+                            Ok((*b, Seg::new(&on)?))
+                        }).collect()
+                    })
+                    .await
+                    .map_err(|e| ApiError::Internal(e.into()))??;
+                    for (b, seg) in fresh {
+                        if let Some(entry) = p.boards.iter_mut().find(|(x, _)| *x == b) {
+                            entry.1 = Arc::new(seg);
+                        }
+                    }
+                }
+                let segs: Vec<Arc<Seg>> = std::iter::once(p.rest.clone()).chain(p.boards.iter().map(|(_, s)| s.clone())).collect();
+                p.built = Arc::new(tokio::task::spawn_blocking(move || Built::of(now, &segs.iter().map(|s| s.as_ref()).collect::<Vec<_>>())).await.map_err(|e| ApiError::Internal(e.into()))?);
+                p.checked = now;
+                return Ok((p.built.clone(), private));
+            }
+        }
+        // All of it: the rest, and each board's objects.
+        // (The stag first: the items read after have all up to it.)
+        let (mut items, stag) = crate::items::since(db, workspace, 0).await?;
+        let hidden = if private.is_empty() { HashSet::new() } else { descendants(db, &private).await? };
+        items.retain(|i| !hidden.contains(&i.item_id));
+        let parts = tokio::task::spawn_blocking(move || -> ApiResult<Parts> {
+            let mut rest = vec![];
+            let mut boards: Vec<(Uuid, Vec<Item>)> = vec![];
+            let mut at: HashMap<Uuid, usize> = HashMap::new();
+            for item in items {
+                match item.parent_id.filter(|_| item.item_type == "object") {
+                    Some(b) => {
+                        let k = *at.entry(b).or_insert_with(|| {
+                            boards.push((b, vec![]));
+                            boards.len() - 1
+                        });
+                        boards[k].1.push(item);
+                    }
+                    None => rest.push(item),
+                }
+            }
+            let rest = Arc::new(Seg::new(&rest)?);
+            let boards = boards.into_iter().map(|(b, on)| Ok((b, Arc::new(Seg::new(&on)?)))).collect::<ApiResult<Vec<_>>>()?;
+            let built = Arc::new(Built::of(stag, &std::iter::once(rest.as_ref()).chain(boards.iter().map(|(_, s)| s.as_ref())).collect::<Vec<_>>()));
+            Ok(Parts { checked: stag, rest, boards, hidden, built })
+        })
+        .await
+        .map_err(|e| ApiError::Internal(e.into()))??;
+        let built = parts.built.clone();
+        *held = Some(parts);
         Ok((built, private))
     }
 
@@ -426,6 +581,30 @@ mod tests {
         let (e, sig) = last.split_once('-').unwrap();
         let later = format!("{}-{sig}", e.parse::<i64>().unwrap() + 3600);
         assert!(loads.verified(&path, &later, at).is_none(), "a moved expiry");
+    }
+
+    /// Parts deflated on their own, put together (empty ones too), are the
+    /// load of all their items: as JSON, and as one valid gzip stream.
+    #[test]
+    fn parts_put_together_are_the_whole() {
+        let all: Vec<Item> = (0..500).map(item).collect();
+        let parts = [&all[..0], &all[..120], &all[120..120], &all[120..400], &all[400..]];
+        let segs: Vec<Seg> = parts.iter().map(|p| Seg::new(p).unwrap()).collect();
+        let built = Built::of(9, &segs.iter().collect::<Vec<_>>());
+        let expected = serde_json::json!({ "items": all, "stag": 9 });
+        let plain = built.answer(&[item(9999)], "],\"stag\":9}", false).unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        assert_eq!(parsed["items"].as_array().unwrap().len(), 501);
+        let gz = built.answer(&[], "],\"stag\":9}", true).unwrap();
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(&gz[..]).read_to_string(&mut text).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap()["items"].as_array().unwrap().len(), 500);
+        let ids = |v: &serde_json::Value| v["items"].as_array().unwrap().iter().map(|i| i["item-id"].clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&serde_json::from_str(&text).unwrap()), ids(&expected));
+        let (_, snap) = Built::of(9, &[]).snapshot().unwrap();
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(&snap[..]).read_to_string(&mut text).unwrap();
+        assert_eq!(text, "{\"items\":[],\"stag\":9}");
     }
 
     /// An answer is the shared part with each caller's own items and end,

@@ -65,6 +65,28 @@ for (let i = 0; i < 5; i++) {
     check(!a.has(hers) && !a.has(carolPrivate), `round ${i}: nothing of Carol's private section in Alice's load`);
     check(!c.has(mine) && !c.has(alicePrivate), `round ${i}: nothing of Alice's private section in Carol's load`);
   }
+
+  // A workspace's load is kept in parts, one per board's objects: what
+  // changed on a board is read again, the rest kept. An edit, a move to
+  // another board, into a private section and out of it: each in the next
+  // load, once, where it is now (and the latest version), as each may see it.
+  const [b1, b2, privateBoard] = [uuid(), uuid(), uuid()];
+  await alice.write(w, [board(b1, section), board(b2, section), board(privateBoard, alicePrivate)]);
+  const o = uuid();
+  await alice.write(w, [sticky(o, b1)]);
+  const carolLoad = () => carol.call('items.sync', {'workspace-id': w, since: 0});
+  for (const [what, parent] of [['an edit', b1], ['a move to another board', b2], ['a move into a private section', privateBoard],
+    ['a move out of it', b1], ['another edit', b1]]) {
+    await load(); await carolLoad();
+    await alice.write(w, [{...sticky(o, parent), title: what}]);
+    const latest = (await alice.call('items.sync', {'workspace-id': w, since: 1})).items.find(i => i['item-id'] === o);
+    const [a, c] = [await load(), await carolLoad()];
+    const inA = a.items.filter(i => i['item-id'] === o);
+    check(inA.length === 1 && inA[0]['parent-id'] === parent && inA[0].stag === latest.stag && inA[0].title === what, `${what}: once, where it is, as it is, in Alice's load`);
+    const inC = c.items.filter(i => i['item-id'] === o);
+    check(parent === privateBoard ? inC.length === 0 : inC.length === 1 && inC[0]['parent-id'] === parent && inC[0].stag === latest.stag,
+      `${what}: in Carol's load as she may see it`);
+  }
 }
 
 // Snapshots: a first load as a signed URL with an expiry (the end of the

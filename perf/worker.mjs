@@ -6,7 +6,10 @@
 // - the socket /api/events.sub, and on open items.sync since its stag again
 //   (a guest: items.sync-shared again), and the same on every `resync`;
 // - editors write {"type":"write","items":[…]} and send presence (pointer,
-//   view, selection, and :moving while dragging) at the client's rate.
+//   view, selection, and :moving while dragging) at the client's rate;
+// - with rooms (--rooms 1, rooms per board): says its board is open
+//   ({"type":"rooms"}), and catches up as the client does (on `changed` of
+//   its board, `opened` after a `changed`, `resync` from its `since`).
 //
 // Tracking clients keep the items they have (by stag) to check convergence;
 // the others read only what they need (the latency marks) from the frames.
@@ -46,9 +49,14 @@ const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^=
 
 class Client {
   constructor(spec) {
-    Object.assign(this, spec);   // {kind, idx, cookie, track, measure, base}
+    Object.assign(this, spec);   // {kind, idx, cookie, track, measure, base, board}
     this.base ||= cfg.base;
+    this.board ||= cfg.boardId;
     this.stag = 0;
+    // Rooms per board: the highest stag heard in the board's room, and the
+    // lowest of changes told of and not read yet.
+    this.roomStag = 0;
+    this.behind = null;
     this.items = this.track ? new Map() : null;
     this.pending = [];   // send times of writes awaiting `written`
     this.seq = 0;
@@ -58,15 +66,26 @@ class Client {
   }
 
   get editor() { return this.kind === 'editor'; }
+  get objectIds() { return cfg.objectsByBoard?.[this.board] ?? cfg.objectIds; }
+
+  // Reads what changed since it last heard (from `since` at the latest), as the client does.
+  catchUp(since) {
+    let from = this.stag;
+    if (this.roomStag) from = Math.min(from, this.roomStag);
+    if (this.behind != null) from = Math.min(from, this.behind - 1);
+    if (typeof since === 'number') from = Math.min(from, since);
+    this.behind = null;
+    return this.fetchSync(Math.max(0, from));
+  }
 
   // What the client loads: the workspace's items (member) or the shared board's (guest).
-  async fetchSync() {
+  async fetchSync(since = this.stag) {
     const shared = cfg.mode === 'link' && !this.editor;
     // A first load comes as a snapshot (a URL, signed; then fetched, as a CDN would serve it), as the client asks.
-    const snapshot = cfg.snapshots && this.stag === 0;
+    const snapshot = cfg.snapshots && since === 0;
     const res = shared
-      ? await api(this.base, this.cookie, 'items.sync-shared', cfg.guestSince ? {'item-id': cfg.boardId, since: this.stag, 'snapshot?': snapshot} : {'item-id': cfg.boardId}, {raw: true})
-      : await api(this.base, this.cookie, 'items.sync', {'workspace-id': cfg.workspaceId, since: this.stag, 'snapshot?': snapshot}, {raw: true});
+      ? await api(this.base, this.cookie, 'items.sync-shared', cfg.guestSince ? {'item-id': this.board, since, 'snapshot?': snapshot} : {'item-id': this.board}, {raw: true})
+      : await api(this.base, this.cookie, 'items.sync', {'workspace-id': cfg.workspaceId, since, 'snapshot?': snapshot}, {raw: true});
     stats.syncs++;
     stats.syncBytes += res.bytes;
     let bytes = res.bytes;
@@ -88,18 +107,23 @@ class Client {
   }
 
   absorb(body) {
+    let stag = null;
     if (this.track) {
       const j = JSON.parse(body);
-      if (typeof j.stag === 'number') this.stag = Math.max(this.stag, j.stag);
+      if (typeof j.stag === 'number') stag = j.stag;
       for (const it of j.items) this.apply(it);
     } else {
       const m = body.match(/"stag":(\d+)\}$/);
-      if (m) this.stag = Math.max(this.stag, +m[1]);
+      if (m) stag = +m[1];
+    }
+    // All up to it is read (its board's too).
+    if (stag != null) {
+      this.stag = Math.max(this.stag, stag);
+      if (this.roomStag) this.roomStag = Math.max(this.roomStag, stag);
     }
   }
 
   apply(it) {
-    if (it.stag > this.stag && !this.track) this.stag = it.stag;
     const have = this.items.get(it['item-id']);
     if (!have || have.stag < it.stag) this.items.set(it['item-id'], {stag: it.stag, data: it.data, deleted: !!it.deleted, parent: it['parent-id']});
   }
@@ -109,7 +133,7 @@ class Client {
     const loadBytes = await this.fetchSync();
     const t1 = now();
     stats.loadBytes += loadBytes;
-    const q = cfg.mode === 'link' && !this.editor ? `item-id=${cfg.boardId}` : `workspace-id=${cfg.workspaceId}`;
+    const q = (cfg.rooms ? 'rooms=1&' : '') + (cfg.mode === 'link' && !this.editor ? `item-id=${this.board}` : `workspace-id=${cfg.workspaceId}`);
     if (!this.measure) {
       await this.connectSink(q);
       setup.push({total: now() - t0, load: t1 - t0, socket: now() - t1, bytes: loadBytes});
@@ -138,7 +162,7 @@ class Client {
             stats.msgsIn++;
             stats.bytesIn += data.length;
             const m = /^\{"type":"items","stag":(\d+)/.exec(head);
-            if (m) this.stag = Math.max(this.stag, +m[1]);
+            if (m) this.heard(+m[1], data.toString('latin1', data.length - 64).includes('"board-id"'));
             return;
           }
         }
@@ -147,7 +171,7 @@ class Client {
       ws.on('open', () => {
         opened = true;
         // The client catches up on what it missed while connecting.
-        this.fetchSync().catch(() => {});
+        this.catchUp().catch(() => {});
         if (this.pending.length) {
           const again = this.pending.flatMap(p => p.items);
           this.pending = [];
@@ -189,7 +213,8 @@ class Client {
           const head = buf.toString('latin1', 0, 64);
           if (!head.startsWith('HTTP/1.1 101')) { sock.destroy(); reject(new Error(head.split('\r\n')[0])); return; }
           open = true;
-          this.fetchSync().catch(() => {});
+          this.catchUp().catch(() => {});
+          if (cfg.rooms) this.send({type: 'rooms', 'board-ids': [this.board]});
           // Its board and view, as the client says when it opens a board.
           if (cfg.viewerPresenceHz) this.presence();
           resolve();
@@ -220,7 +245,7 @@ class Client {
     const t = now();
     if (text.startsWith('{"type":"items"')) {
       const m = /^\{"type":"items","stag":(\d+)/.exec(text);
-      if (m && !this.track) this.stag = Math.max(this.stag, +m[1]);
+      if (m) this.heard(+m[1], text.slice(-64).includes('"board-id"'));
       if (running) {
         for (const mk of text.matchAll(MARK_RE)) {
           if (this.editor && +mk[2] === this.idx) continue;   // our own write coming back
@@ -230,7 +255,6 @@ class Client {
       }
       if (this.track) {
         const j = JSON.parse(text);
-        this.stag = Math.max(this.stag, j.stag);
         for (const it of j.items) this.apply(it);
       }
       return;
@@ -261,7 +285,17 @@ class Client {
     switch (msg.type) {
       case 'hello':
         this.connection = msg.connection;
+        if (cfg.rooms) this.send({type: 'rooms', 'board-ids': [this.board]});
         onHello();
+        break;
+      // Rooms per board (as items.realtime.state).
+      case 'changed':
+        this.behind = this.behind == null ? msg.stag : Math.min(this.behind, msg.stag);
+        if (msg['board-ids'].includes(this.board)) this.catchUp().catch(() => {});
+        break;
+      case 'opened':
+        if (!this.roomStag && msg.at?.[this.board] != null) this.roomStag = msg.at[this.board];
+        if (this.behind != null) this.catchUp().catch(() => {});
         break;
       case 'written': {
         const sent = this.pending.shift();
@@ -275,9 +309,15 @@ class Client {
         break;
       case 'resync':
         stats.resyncs++;
-        this.fetchSync().catch(() => {});
+        this.catchUp(msg.since).catch(() => {});
         break;
     }
+  }
+
+  // An `items` frame at `stag` was heard: in its board's room, or the rest.
+  heard(stag, inRoom) {
+    if (inRoom) this.roomStag = Math.max(this.roomStag, stag);
+    else this.stag = Math.max(this.stag, stag);
   }
 
   // ---- what an editor does
@@ -294,7 +334,7 @@ class Client {
   presence(extra = {}) {
     this.pos.x += (Math.random() - 0.5) * 40;
     this.pos.y += (Math.random() - 0.5) * 40;
-    this.send({type: 'presence', 'board-id': cfg.boardId, state: {
+    this.send({type: 'presence', 'board-id': this.board, state: {
       pos: {x: Math.round(this.pos.x), y: Math.round(this.pos.y)},
       selection: this.selection || [],
       name: `${this.kind} ${this.idx}`,
@@ -303,13 +343,13 @@ class Client {
   }
 
   pick() {
-    const ids = this.mine.length && Math.random() < 0.5 ? this.mine : cfg.objectIds;
+    const ids = this.mine.length && Math.random() < 0.5 ? this.mine : this.objectIds;
     return ids[Math.floor(Math.random() * ids.length)];
   }
 
   async act() {
     const r = Math.random();
-    if (r < 0.5 && cfg.objectIds.length) {
+    if (r < 0.5 && this.objectIds.length) {
       {
         // Drag an object: :moving in the presence while dragging, then the write.
         const id = this.pick();
@@ -321,7 +361,7 @@ class Client {
           await sleep(100);
         }
         this.dragDelta = null;
-        this.write([sticky(cfg.boardId, {id, x: origin.x + 90, y: origin.y + 60, text: 'Moved', mark: this.mark()})]);
+        this.write([sticky(this.board, {id, x: origin.x + 90, y: origin.y + 60, text: 'Moved', mark: this.mark()})]);
         return;
       }
     }
@@ -332,7 +372,7 @@ class Client {
       let text = '';
       for (let i = 0; i < 4 && running; i++) {
         text += 'word ';
-        this.write([sticky(cfg.boardId, {id, x: this.pos.x, y: this.pos.y, text, mark: this.mark()})]);
+        this.write([sticky(this.board, {id, x: this.pos.x, y: this.pos.y, text, mark: this.mark()})]);
         await sleep(150);
       }
       return;
@@ -340,7 +380,7 @@ class Client {
     // Now and then, paste a few stickies (one write of ~13 KB: past what a
     // Postgres notification carries, for the multi-process mode).
     if (r > 0.97) {
-      const pasted = Array.from({length: 8}, (_, k) => sticky(cfg.boardId, {x: this.pos.x + k * 260, y: this.pos.y, text: 'Pasted', mark: this.mark()}));
+      const pasted = Array.from({length: 8}, (_, k) => sticky(this.board, {x: this.pos.x + k * 260, y: this.pos.y, text: 'Pasted', mark: this.mark()}));
       this.mine.push(...pasted.map(p => p['item-id']));
       this.write(pasted);
       return;
@@ -349,7 +389,7 @@ class Client {
     const id = randomUUID();
     this.mine.push(id);
     this.selection = [id];
-    this.write([sticky(cfg.boardId, {id, x: this.pos.x, y: this.pos.y, text: 'New', mark: this.mark()})]);
+    this.write([sticky(this.board, {id, x: this.pos.x, y: this.pos.y, text: 'New', mark: this.mark()})]);
   }
 
   async editLoop() {
@@ -372,7 +412,7 @@ class Client {
 
   digest() {
     const out = {};
-    for (const [id, it] of this.items) if (it.parent === cfg.boardId || id === cfg.boardId) out[id] = `${it.stag}:${it.deleted ? 'd' : ''}${fnv(it.data)}`;
+    for (const [id, it] of this.items) if (it.parent === this.board || id === this.board) out[id] = `${it.stag}:${it.deleted ? 'd' : ''}${fnv(it.data)}`;
     return out;
   }
 }
@@ -423,10 +463,10 @@ process.on('message', async msg => {
     } else if (msg.cmd === 'report') {
       const cpu = process.cpuUsage();
       process.send({type: 'report', stats, hist: Object.fromEntries(Object.entries(hist).map(([k, h]) => [k, h.counts])),
-        digests: clients.filter(c => c.track).map(c => ({kind: c.kind, idx: c.idx, closed: !!c.closed, digest: c.digest()})),
+        digests: clients.filter(c => c.track).map(c => ({kind: c.kind, idx: c.idx, board: c.board, closed: !!c.closed, digest: c.digest()})),
         cpu: (cpu.user + cpu.system) / 1000, run: runStats});
     } else if (msg.cmd === 'digests') {
-      process.send({type: 'digests', digests: clients.filter(c => c.track).map(c => ({kind: c.kind, idx: c.idx, closed: !!c.closed, digest: c.digest()}))});
+      process.send({type: 'digests', digests: clients.filter(c => c.track).map(c => ({kind: c.kind, idx: c.idx, board: c.board, closed: !!c.closed, digest: c.digest()}))});
     } else if (msg.cmd === 'close') {
       for (const c of clients) { c.closing = true; c.ws?.close(); c.sink?.destroy(); }
       await sleep(200);

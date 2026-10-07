@@ -234,11 +234,11 @@ mod tests {
         // Item changes: through the transaction, heard by both after the commit, in order.
         for stag in [1, 2] {
             let mut tx = db.begin().await.unwrap();
-            a.bus().unwrap().notify_in(&mut tx, room, &Event::Items { stag, items: vec![], origin: None }, &[]).await.unwrap();
+            a.bus().unwrap().notify_in(&mut tx, room, &Event::Items { stag, items: vec![], origin: None, board_id: None, moved: vec![] }, &[]).await.unwrap();
             tx.commit().await.unwrap();
         }
         let mut rolled = db.begin().await.unwrap();
-        a.bus().unwrap().notify_in(&mut rolled, room, &Event::Items { stag: 99, items: vec![], origin: None }, &[]).await.unwrap();
+        a.bus().unwrap().notify_in(&mut rolled, room, &Event::Items { stag: 99, items: vec![], origin: None, board_id: None, moved: vec![] }, &[]).await.unwrap();
         rolled.rollback().await.unwrap();
         for sub in [&mut on_a, &mut on_b] {
             for stag in [1, 2] {
