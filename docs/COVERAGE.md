@@ -102,3 +102,25 @@ Observed in the reference with `parity/explore.mjs`:
 | Folder page (My boards grid) | 03 | ported (header, create buttons, sort header, date groups, cards; the buttons, sorting, list view, multiselect and board thumbnails don't act or render yet) |
 | Create-new modal, move/copy, trash and restore | — | not started |
 | Export and backups | — | backups ported (no scenario) |
+
+## Docs (the page editor)
+
+Scenarios marked "port-only" are in `parity/port-only/` where the reference can't be driven (offline) or has nothing to compare.
+Tables in docs are lane T's (see the table engine).
+
+| Behavior | Where in the original | Scenario | Status |
+|---|---|---|---|
+| Block handle (hover, click opens the block menu: turn into, insert after; drag to reorder, with the drop line) | editor.block-menu.*, editor.block-button.*, editor.reorder.* | 528 | ported |
+| Callout blocks (slash item, icon picker, 12 colors, Change appearance) | editor.callout.* | 530 | ported (no presets or nested levels) |
+| Embeds (YouTube, Vimeo, Loom, Spotify, Figma, Google Docs frames; link card; address input with workspace search) and link display as URL, title or card, the display-as menu's Embed option | editor.embed.*, editor.ref.plugins.display-as-menu.* | 531, 533; port-only 536, 537 | ported (the reference's Embed crashes offline; frames can't load offline) |
+| Link menu and bubble (address, edit, remove) | editor.link.* | 531 | ported |
+| Backlinks on docs and boards | common.backlinks.* | port-only 538 | ported |
+| Other people's carets and selections in docs (rides the presence message: :anchor and :focus) | editor.multiplayer.* | server test collab.mjs | ported |
+| Images: select, resize handles, caption, align left/center/fit to text, crop, download, replace, lightbox; paste of image data | editor.image.*, editor.core.state.clipboard | 532; port-only 539 | ported (bar's Add comment and More menu left out) |
+| Page search (Find in doc): highlights, count, Enter / shift-Enter, opening collapsed toggles | page.search.*, editor.toggle.state | port-only 540 | ported |
+| Toggle list arrow: alt (peers), shift (inside), alt-shift (both) | editor.toggle.state | port-only 541 | ported |
+| Emoji picker (":" menu, skin tone) and the @ search menu (people, teams, files) | editor.ref.plugins.search-menu.* | 533 | ported (the people and teams need our server; the reference's list is empty offline) |
+| Spelling settings: Check spelling, language search, Your dictionary (Edit, Save) | editor.spelling.settings.views | port-only 691 | ported |
+| Mention hint: one-time "Mentioned people are not notified" popup under a person's chip | editor.ref.plugins.people-chip.* | unit test only (needs people from a server) | ported |
+| Screen-reader live region: the block at the caret is announced ("Heading 1, text", "2. two") | editor.a11y.plugin | port-only 692 | partial (always on, the original is behind a workspace flag; no table summaries) |
+| Not ported | | | tables (lane T), :ref-icon on references, callout presets and nesting levels, markdown import and deleted pages (lane S) |
