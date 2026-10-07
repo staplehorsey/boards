@@ -100,6 +100,7 @@
          [:div {:style {:margin-top "10px" :padding "10px" :background bg-subtlest :border-radius "6px"}
                 :data-invite-url (:url invite)}
           [:div {:style {:font-size "13px" :margin-bottom "6px"}}
+           (when (:resent? invite) "Invite resent. ")
            "Send " [:b (:email invite)] " this link to join the workspace:"]
           [:div {:style {:display :flex :gap "8px"}}
            [:input {:read-only true :value (:url invite) :aria-label "Invite link"
@@ -140,12 +141,17 @@
        (when (seq (get-value :invitations))
          [:div {:style {:margin-top "20px"}}
           [heading "Pending invitations"]
-          (for [{:keys [invitation-id email role]} (get-value :invitations)]
+          (for [{:keys [invitation-id email role invited-by] expired? :expired? :as invitation} (get-value :invitations)]
             ^{:key (str invitation-id)}
             [row
-             [person {:email email}]
+             [person {:email email :name nil}]
+             [:span {:style {:color (if expired? danger fg-subtle) :font-size "13px"} :data-wc "invitation-status"}
+              (if expired? "Invite expired" "Invited")
+              (when invited-by (str " by " invited-by))]
              [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}} role]
-             [button {:on-click #(settings/revoke-invitation! invitation-id) :aria-label (str "Revoke " email)} "Revoke"]])])])))
+             [button {:on-click #(settings/resend-invitation! invitation) :aria-label (str "Resend " email)} "Resend"]
+             [button {:on-click #(settings/revoke-invitation! invitation-id) :aria-label (str (if expired? "Remove expired invitation for " "Revoke ") email)}
+              (if expired? "Remove" "Revoke")]])])])))
 
 ;; ---------------------------------------------------------------------------
 ;; Teams
@@ -524,7 +530,7 @@
 ;; The dialog
 
 (defn- tabs []
-  (cond-> [[:account "Account settings"] [:prefs "Preferences"] [:general "General"] [:members "Members"] [:teams "Teams"] [:security "Security"]
+  (cond-> [[:account "Account settings"] [:prefs "Preferences"] [:general "General"] [:members "Members"] [:teams "Teams"] [:guests "Guests"] [:security "Security"]
            [:uploads "Uploads"] [:sign-in "Sign-in"] [:domains "Domains"]]
     (<sub :app.api/billing?) (conj [:billing "Billing"])
     true (conj [:notifications "Notifications"] [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
@@ -591,6 +597,7 @@
             :account ^{:key :account} [account/page]
             :prefs ^{:key :prefs} [prefs/page]
             :security ^{:key :security} [workspace-settings/security-page]
+            :guests ^{:key :guests} [workspace-settings/guests-page]
             :uploads ^{:key :uploads} [workspace-settings/uploads-page]
             :notifications ^{:key :notifications} [notifs/notification-settings]
             nil)]])]]))

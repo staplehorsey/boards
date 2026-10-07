@@ -94,6 +94,7 @@ pub async fn call(
         }
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
+        a if crate::people::handles(a) => crate::people::call(&st, &user, a, &p).await?,
         a if crate::reports::handles(a) => crate::reports::call(&st, &user, a, &p).await?,
         a if crate::emojis::handles(a) => crate::emojis::call(&st, &user, a, &p).await?,
         a if crate::favorites::handles(a) => crate::favorites::call(&st, &user, a, &p).await?,
@@ -230,42 +231,8 @@ pub async fn call(
             let token = ws::invite(db, w, me, &email, role).await?;
             let url = format!("{}/invite/{}", st.config.public_url, token);
             // With email set up, the invitation is also emailed.
-            let emailed = crate::mail::enabled(&st) && {
-                let (inviter, wname): (String, String) = sqlx::query_as(
-                    "SELECT u.name, w.name FROM users u, workspaces w WHERE u.user_id = $1 AND w.workspace_id = $2",
-                )
-                .bind(me)
-                .bind(w)
-                .fetch_one(db)
-                .await?;
-                crate::mail::send(&st, email.trim(), &format!("{inviter} invited you to {wname} on Boards"), &format!(
-                    "{inviter} invited you to the {wname} workspace on Boards.\n\nJoin here:\n{url}\n\nThe link works for 14 days."
-                )).await
-            };
+            let emailed = crate::people::email_invitation(&st, me, w, &email, &url).await?;
             json!({ "invite-url": url, "emailed": emailed })
-        }
-        "workspace.get-pending-invitations" => {
-            let w: Uuid = param(&p, "workspace-id")?;
-            ws::require(db, w, &user, Role::Admin).await?;
-            let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
-                "SELECT invitation_id, email, role FROM invitations
-                 WHERE workspace_id = $1 AND accepted IS NULL AND revoked IS NULL ORDER BY created",
-            )
-            .bind(w)
-            .fetch_all(db)
-            .await?;
-            json!(rows.into_iter().map(|(id, email, role)| json!({"invitation-id": id, "email": email, "role": role})).collect::<Vec<_>>())
-        }
-        "workspace.revoke-invitation" => {
-            let id: Uuid = param(&p, "invitation-id")?;
-            let w: Uuid = sqlx::query_scalar("SELECT workspace_id FROM invitations WHERE invitation_id = $1")
-                .bind(id)
-                .fetch_optional(db)
-                .await?
-                .ok_or_else(|| ApiError::NotFound("invitation".into()))?;
-            ws::require(db, w, &user, Role::Admin).await?;
-            sqlx::query("UPDATE invitations SET revoked = now() WHERE invitation_id = $1").bind(id).execute(db).await?;
-            json!({})
         }
         "workspace.accept-invitation" => {
             let token: String = param(&p, "token")?;
@@ -277,17 +244,37 @@ pub async fn call(
             let w: Uuid = param(&p, "workspace-id")?;
             let mine = ws::require(db, w, &user, Role::Admin).await?;
             let target: Uuid = param(&p, "user-id")?;
-            let role = Role::parse(&param::<String>(&p, "role")?)?;
-            if role == Role::Owner && mine != Role::Owner {
-                return Err(ApiError::Forbidden("only the owner can hand over ownership".into()));
+            // A role, or the original's {admin, editor} switches.
+            let role = match opt_param::<String>(&p, "role")? {
+                Some(r) => Role::parse(&r)?,
+                None => match (opt_param::<bool>(&p, "admin")?, opt_param::<bool>(&p, "editor")?) {
+                    (Some(true), _) => Role::Admin,
+                    (_, Some(true)) => Role::Member,
+                    (_, Some(false)) => Role::Viewer,
+                    _ => return Err(ApiError::BadRequest("role is required".into())),
+                },
+            };
+            let theirs = ws::role(db, w, target).await?.ok_or_else(|| ApiError::NotFound("member".into()))?;
+            if (role == Role::Owner || theirs == Role::Owner) && mine != Role::Owner {
+                return Err(ApiError::Forbidden("only the owner can hand over ownership or change the owner's role".into()));
+            }
+            if theirs == Role::Owner && role != Role::Owner {
+                // The owner steps down only by handing ownership to someone else.
+                return Err(ApiError::Forbidden("make someone else the owner first".into()));
+            }
+            let mut tx = db.begin().await?;
+            if role == Role::Owner && target != me {
+                // One owner: handing over makes the previous owner an admin.
+                sqlx::query("UPDATE members SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2").bind(w).bind(me).execute(&mut *tx).await?;
             }
             sqlx::query("UPDATE members SET role = $3 WHERE workspace_id = $1 AND user_id = $2")
                 .bind(w)
                 .bind(target)
                 .bind(role.as_str())
-                .execute(db)
+                .execute(&mut *tx)
                 .await?;
-            account_events::members_changed(&st.hub, w, &[target]);
+            tx.commit().await?;
+            account_events::members_changed(&st.hub, w, &[target, me]);
             json!({})
         }
         "workspace.remove-member" => {

@@ -12,6 +12,7 @@
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]
             [workspace.state.get]
+            [workspace.state.guests]
             [workspace.state.update]))
 
 (def ^:private title-class
@@ -141,3 +142,56 @@
            [:div {:class (css :margin-block "15px" :margin-inline "20px" :color (v :fg-subtle))} "Admins see the workspace's storage use here."])]]
        (when-let [{:keys [message]} (<sub :workspace.state.update/error)]
          [:div {:role :alert :class (css :color (v :fg-accent-danger))} (str/trim message)])])))
+
+;; ---------------------------------------------------------------------------
+;; Guests
+
+(defn- guest-row
+  "A guest, what is shared with them, and the admin's actions."
+  [{:keys [user-id email name shared-items] invited? :invited?}]
+  (r/with-let [role (r/atom "member")]
+    [:div {:data-wc "guest-row" :data-email email
+           :class (css :display :flex :flex-direction :column :gap "8px" :padding "16px" :border-bottom-color (v :border-subtle)
+                       :border-bottom-width "1px" :border-bottom-style :solid)}
+     [:div {:class (css :display :flex :align-items :center :gap "8px")}
+      [:div {:class (css :flex-grow 1 :min-width 0)}
+       [:div {:class title-class} (if (str/blank? name) email name)]
+       (when-not (str/blank? name) [:div {:class (cx body-class (css :color (v :fg-subtle)))} email])
+       (when invited? [:div {:class (cx body-class (css :color (v :fg-subtle)))} "Hasn't signed up yet"])]
+      (when-not invited?
+        [:<>
+         [:select {:value @role :aria-label (str "Promote " email " as") :on-change #(reset! role (.. % -target -value))}
+          (for [[v label] [["member" "Editor"] ["commenter" "Commenter"] ["viewer" "Viewer"] ["admin" "Admin"]]]
+            ^{:key v} [:option {:value v} label])]
+         [l/action-button {:on-click #(flow/dispatch :workspace.state.guests/promote-guest {:user-id user-id :role @role})}
+          "Promote to workspace member"]])
+      [l/action-button {:tint :red :on-click #(when (js/confirm (str "Stop sharing with " email "?"))
+                                                (flow/dispatch :workspace.state.guests/remove-guest user-id))}
+       "Remove"]]
+     (into [:ul {:class (cx body-class (css :margin 0 :padding-left "20px" :color (v :fg-subtle)))}]
+           (for [{:keys [item-id title role via]} shared-items]
+             ^{:key (str item-id via)}
+             [:li (str title " · " role (when (= "link" via) " (by link)"))]))]))
+
+(defn guests-page
+  "The workspace's guests. Original: the guests list of workspace.state.guests."
+  []
+  (r/with-let [_ (flow/dispatch :workspace.state.guests/load-shared-items)]
+    (let [guests (<sub :workspace.state.guests/shared-items)
+          admin? (<sub :workspace.state.get/admin?)]
+      [:div {:data-wc "guests-settings" :class (css :max-width "600px")}
+       [l/section
+        [:div {:class (css :display :flex :align-items :center)}
+         [l/heading {:class (css :flex-grow 1)} "Guests"]
+         (when (seq guests)
+           [l/action-button {:on-click #(flow/dispatch :workspace.state.guests/download-csv)} "Download as CSV"])]
+        [:p {:class (cx body-class (css :color (v :fg-subtle) :margin-top 0))}
+         "People outside the workspace with boards or folders shared with them."]
+        (when-let [notice (<sub :workspace.state.guests/notice)]
+          [:div {:role :status :class (css :margin-bottom "8px")} notice])
+        [l/card {}
+         (cond
+           (not admin?) [:div {:class (css :padding "16px" :color (v :fg-subtle))} "Admins manage guests."]
+           (<sub :workspace.state.guests/loading?) [:div {:class (css :padding "16px")} [loader/centered {}]]
+           (empty? guests) [:div {:class (css :padding "16px" :color (v :fg-subtle))} "No guests."]
+           :else (for [g guests] ^{:key (str (:user-id g))} [guest-row g]))]]])))

@@ -29,6 +29,7 @@ mod notifications;
 mod notify_mail;
 mod oidc;
 mod pages;
+mod people;
 mod platform;
 mod portability;
 mod reports;
