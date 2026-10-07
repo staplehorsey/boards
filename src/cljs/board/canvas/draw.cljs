@@ -273,8 +273,11 @@
 (defn default-tag-fns [object {:keys [draw-editor-canvas-content? thumbnail?]} on-load]
   (let [fns (if draw-editor-canvas-content? editor-tag-fns static-tag-fns)]
     (if (supports-rtf? object)
-      ;; TODO(port): blocked: :ref-icon (RPf) belongs to references, which the text
-      ;; renderer does not make yet.
+      ;; TODO(port): :ref-icon (RPf; the draw fn of an icon of the item a mention
+      ;; names, by item type, with a locked/missing variant). Refs now exist in docs
+      ;; (editor.ref), but board.text.layout still lays out no ref chip: it has no
+      ;; room for the icon (the original's ref-icon-size/padding, Izh) and emits no
+      ;; [:ref-icon {:item-id ..}] node. Both must come first, then this tag fn.
       (assoc fns
              :emoji (emoji-tag on-load)
              :g.content (content-tag draw-editor-canvas-content?)
