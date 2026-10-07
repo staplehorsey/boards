@@ -55,6 +55,14 @@
 
 (def color-of render/color-of)
 
+(defn resized-width
+  "A component resized keeps the width it was given and is no longer sized to
+  its text. Original: the resize rules of W9e (m7b)."
+  [object]
+  (-> object
+      (update :data dissoc :autosize)
+      (assoc-in [:data :ideal-size :width] (get-in object [:data :rect :width]))))
+
 (defn alpha-color-of
   "As `color-of`, with the color's alpha set to `alpha`; the token string
   names it too (wf-element-border/default/0.6)."

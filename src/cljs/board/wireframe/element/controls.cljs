@@ -498,13 +498,8 @@
 
 ;; Resized, they keep the width they were given and are no longer sized to
 ;; their text. Original: the resize rules of W9e.
-(defn- resized-width [object]
-  (-> object
-      (update :data dissoc :autosize)
-      (assoc-in [:data :ideal-size :width] (get-in object [:data :rect :width]))))
-
-(defmethod resize/on-resize :w-group [object] (resized-width object))
-(defmethod resize/on-resize :w-tabs [object] (resized-width object))
+(defmethod resize/on-resize :w-group [object] (kit/resized-width object))
+(defmethod resize/on-resize :w-tabs [object] (kit/resized-width object))
 (defmethod resize/on-resize :w-tooltip [object] (update object :data dissoc :autosize))
 (defmethod resize/on-resize :w-slider [object]
   (assoc-in object [:data :ideal-size :width] (get-in object [:data :rect :width])))
