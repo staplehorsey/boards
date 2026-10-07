@@ -40,6 +40,34 @@
   [{:keys [class]}]
   [:div {:class (cx (css :height "1px" :background-color (v :border-base)) class)}])
 
+(defn- sso-session-timeout
+  "How long a single sign-on session lasts before people sign in again.
+  Original: the SAML settings' session timeout (s9i: hours, saved as
+  saml.custom-timeout-secs)."
+  [admin?]
+  (r/with-let [hours (r/atom nil)]
+    (let [secs (<sub :workspace.state.get/workspace-data [:saml :custom-timeout-secs])
+          shown (or @hours (some-> secs (/ 3600) str) "")
+          save! (fn []
+                  (let [h (js/parseFloat @hours)]
+                    (flow/dispatch :workspace.state.update/update-active-workspace
+                                   {:data {:saml {:custom-timeout-secs (when-not (js/isNaN h) (* 3600 h))}}})
+                    (reset! hours nil)))]
+      [l/section
+       [l/heading {} "Single sign-on sessions"]
+       [l/card {}
+        [:div {:data-wc "sso-session-timeout"
+               :class (css :align-items :center :display :flex :justify-content :space-between :padding "16px" :gap "16px")}
+         [:div {:class (css :display :flex :flex-direction :column :gap "4px" :flex-grow 1)}
+          [:span {:class title-class} "Session timeout"]
+          [:span {:class (cx body-class (css :color (v :fg-subtle)))}
+           "Hours before people who signed in with single sign-on sign in again (1 to 720). Empty: 30 days."]]
+         [:input {:type :number :min 1 :max 720 :value shown :disabled (not admin?) :aria-label "SSO session timeout in hours"
+                  :style {:width "80px" :font "inherit" :padding "4px"}
+                  :on-change #(reset! hours (.. % -target -value))
+                  :on-key-down #(when (= "Enter" (.-key %)) (save!))}]
+         (when admin? [l/action-button {:on-click save! :disabled? (nil? @hours)} "Save"])]]])))
+
 (defn security-page
   "Original: B$i (only admins invite) with x$i's public link access."
   []
@@ -59,6 +87,7 @@
                     :on? (boolean (<sub :workspace.state.get/workspace-data [:prevent-external-sharing?]))
                     :disabled? (not admin?)
                     :on-click #(flow/dispatch :workspace.state.update/toggle-external-sharing)}]]]
+     [sso-session-timeout admin?]
      (when-let [{:keys [message]} (<sub :workspace.state.update/error)]
        [:div {:role :alert :class (css :color (v :fg-accent-danger))} message])]))
 

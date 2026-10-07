@@ -77,6 +77,20 @@ pub async fn call(
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
             }
+            // A single sign-on session that a workspace's timeout ends early: when, and where to renew it.
+            if let Some(session) = &user.session {
+                let sso: Option<(chrono::DateTime<chrono::Utc>, String)> = sqlx::query_as(
+                    "SELECT expires, sso_renew FROM sessions WHERE session_hash = $1 AND sso_renew IS NOT NULL
+                       AND expires < created + interval '29 days'",
+                )
+                .bind(session)
+                .fetch_optional(db)
+                .await?;
+                if let Some((expires, renew)) = sso {
+                    out["sso-session-expires"] = json!(expires);
+                    out["sso-renew-url"] = json!(renew);
+                }
+            }
             out
         }
         "account.get-avatar" => {

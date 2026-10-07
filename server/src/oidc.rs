@@ -185,7 +185,7 @@ pub async fn callback(State(st): State<AppState>, headers: HeaderMap, Query(q): 
         let w = workspaces::create(&st.db, user, &label).await?;
         crate::zitadel::create_org(&st, w, &label, &info.sub).await;
     }
-    let session = auth::start_session(&st.db, user).await?;
+    let session = auth::start_sso_session(&st.db, user, "/auth/login").await?;
     let next = url::form_urlencoded::parse(format!("n={next}").as_bytes())
         .find(|(k, _)| k == "n")
         .map(|(_, v)| v.into_owned());
@@ -233,6 +233,8 @@ pub struct DevLoginQuery {
     email: String,
     name: Option<String>,
     next: Option<String>,
+    /// `sso=1`: a session as single sign-on makes them (its workspaces' SSO session timeout applies).
+    sso: Option<String>,
 }
 
 /// `GET /auth/dev-login?email=&name=&next=` (only with `DEV_AUTH=1`): logs in
@@ -248,7 +250,11 @@ pub async fn dev_login(State(st): State<AppState>, Query(q): Query<DevLoginQuery
     if workspaces::list_for_user(&st.db, user).await?.is_empty() {
         workspaces::create(&st.db, user, &format!("{name}'s workspace")).await?;
     }
-    let session = auth::start_session(&st.db, user).await?;
+    let session = if q.sso.is_some() {
+        auth::start_sso_session(&st.db, user, "/auth/login").await?
+    } else {
+        auth::start_session(&st.db, user).await?
+    };
     let mut res = redirect(&safe_next(q.next));
     res.headers_mut().append(SET_COOKIE, cookie(SESSION_COOKIE, &session, 30 * 24 * 3600, false));
     Ok(res)
