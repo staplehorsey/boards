@@ -19,3 +19,15 @@
           actual (paper/segments-of (render/shape-path o))]
       (is (= (count expected) (count actual)))
       (doseq [[e a] (map vector expected actual)] (is (= e a))))))
+
+(deftest mentions-have-hitboxes-that-name-what-they-point-at
+  (let [item (random-uuid)
+        lines [{:idx "a" :height 24
+                :runs [{:x 0 :width 40 :text "See " :marks [] :ids []}
+                       {:x 40 :width 60 :text "@Plan" :marks [[:ref {:item-id item}]] :ids [1]}
+                       {:x 100 :width 30 :text "@Bob" :marks [[:ref {:user-id "u1"}]] :ids [2]}]}]
+        boxes (#'render/link-hitboxes lines 10 20 18)]
+    (is (= 2 (count boxes)))
+    (is (= {:id "a-1" :tag :ref :item-id item} (:element (first boxes))))
+    (is (= {:id "a-2" :tag :ref :user-id "u1"} (:element (second boxes))))
+    (is (= {:x 50 :width 60} (select-keys (:box (first boxes)) [:x :width])))))

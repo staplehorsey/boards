@@ -189,8 +189,7 @@
 (defmulti hitbox-mouse-up
   "A release on a hitbox, by its element's tag. Original:
   board.editor.canvas/on-mouse-up (gPf).
-  TODO(port): blocked: references (:ref), which the text renderer does not
-  make hitboxes for yet."
+  A mention (:ref) opens the item it names."
   (fn [hitbox _vk _object _e _pos] (get-in hitbox [:element :tag])))
 (defmethod hitbox-mouse-up :default [_ vk object e pos] (default-mouse-up vk object e pos))
 
@@ -207,6 +206,13 @@
   (let [origin (.-origin js/location)]
     (when (str/starts-with? href origin)
       (router/url->route (subs href (count origin))))))
+
+(defmethod hitbox-mouse-up :ref [hitbox vk object e pos]
+  ;; A release on a mention of an item opens it; people and teams have no action.
+  ;; Original: the :ref gPf.
+  (if-let [item-id (get-in hitbox [:element :item-id])]
+    (do (flow/dispatch (keyword "app.boot" "open-item") item-id) true)
+    (default-mouse-up vk object e pos)))
 
 (defmethod hitbox-mouse-up :a [hitbox _vk _object ^js e _pos]
   ;; A release on a link opens it (not on a right click), instead of
