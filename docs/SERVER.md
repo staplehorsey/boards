@@ -98,6 +98,18 @@ per-item version). The server stores items the same way:
   workspace). Every item write takes the next value.
 - `items.sync {:since stag}` returns the items changed since `stag`.
   `items.get-last-stag` returns the current one.
+- First loads (`items.sync` from 0, `items.sync-shared`) are built once for
+  everyone asking while nothing changes (server/src/loads.rs), never older
+  than the stag the request came at. With `snapshot?: true` the bulk comes
+  as a URL: `{snapshot: "/snapshots/<w|s>/<id>/<stag>/<sig>.json", items,
+  stag}` (`items`: what is the caller's own, e.g. their private sections).
+  `GET` on that URL answers `{items, stag}` to anyone who has it (it is
+  signed with a key kept in `settings`, shared by every process), gzipped,
+  with `Cache-Control: public, max-age=31536000, immutable`: a CDN in front
+  may keep it; the server serves it itself without one. Its stag says what
+  it holds (a newer one than its URL names is as good); the client catches up
+  from there. A URL stays valid for whoever kept it: it shows what the board
+  was at that stag, nothing newer.
 - Writes are item-level upserts with the version the client last saw. On a
   conflict, the later write wins per item (the original's model), and the
   loser receives the winning item.
@@ -598,7 +610,7 @@ agents send `Authorization: Bearer <token>`.
 | `team.update` / `delete` | `team-id, name?, icon?, color?, private?` / `team-id` | `{}` (team admins and workspace admins) |
 | `team.join` | `team-id` | `{}` (an open team) |
 | `team.add-members` / `update-member` / `remove-member` | `team-id, user-ids` / `team-id, user-id, role` | |
-| `items.sync` | `workspace-id, since?, items?, connection?` | `{stag, items: [item]}` |
+| `items.sync` | `workspace-id, since?, items?, connection?, snapshot??` | `{stag, items: [item]}` (first load with `snapshot?`: `{stag, snapshot, items}`) |
 | `items.share` | `item-id` and `email` / `team-id` / neither (a link), `role` (`viewer`/`commenter`/`editor`) | `{share-id, url?}` |
 | `notifications.list` | `workspace-id`, `limit`? (1-200, default 100), `cursor`? (the `created` ms of the last one seen) | `{notifications: [{notification-id, notification-reason (mention, reply, comment, assignment), actors: [{user-id, name}], item-id, item-type, title, board-id, board-title, comment-id, thread-id, excerpt, created (ms), read, removed}], total-count, unread-count, has-more?, cursor}`, newest first, the caller's own |
 | `notifications.get` | `workspace-id`, `notification-ids` | the same, for those |
@@ -609,7 +621,7 @@ agents send `Authorization: Bearer <token>`.
 | `items.list-mention-suggestions` | `item-id`, `search-text`, `limit`? (default 20), `self-first?` | `{suggestions: [member or team, as above]}`, those whose name or email matches, the best first (a prefix, then the thread's people) |
 | `items.list-shares` / `unshare` | `item-id` / `share-id` | |
 | `items.open-share-link` | `token` (from `/share/{token}`) | `{item-id}` |
-| `items.list-shared-with-me` / `items.sync-shared` | — / `item-id` | items shared with a guest / `{role, items}` (the subtree) |
+| `items.list-shared-with-me` / `items.sync-shared` | — / `item-id, since?, snapshot??` | items shared with a guest / `{role, stag, items}` (the subtree; with `since`, what in it changed; with `snapshot?`, `{role, stag, snapshot, items: []}`) |
 | `assets.presign` (`bucket.presign`, `imager.presign-object-request`) | `workspace-id, content-type, item-id?` | `{asset-id, upload-url, url}`: PUT the file to `upload-url` (once), show it from `url` |
 | `attachment.initiate-upload` | `workspace-id, attachment-id, content-type, file-name, file-size, num-of-parts` | `{attachment-id, parts: [{part-number, url}]}`: PUT each part (up to 10 MiB) to its `url`; 413 `attachment-size-limit` when the file is over the plan's limit, 402 `attachment-storage-limit` when the workspace's storage is full |
 | `attachment.complete-upload` | `attachment-id` | `{}`: joins the parts into the file (400 when one is missing) |

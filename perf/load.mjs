@@ -182,6 +182,7 @@ const connectStart = now();
 const connected = await all({cmd: 'connect', rate: opt.connectRate / W, concurrency: Math.max(4, Math.ceil(opt.connectRate / W / 2))});
 const connectSecs = (now() - connectStart) / 1000;
 const setupTimes = connected.flatMap(m => m.setup);
+const snapshotUrls = new Set(connected.flatMap(m => m.snapshotUrls || []));
 await sleep(1000);
 const afterConnect = procSample();
 const ms = xs => ({p50: +median(xs)?.toFixed(1), p95: +pct(xs, 0.95)?.toFixed(1), p99: +pct(xs, 0.99)?.toFixed(1), max: +Math.max(...xs).toFixed(1)});
@@ -255,7 +256,9 @@ const result = {
   machine: {cpus: os.cpus().length, loadAvg: os.loadavg()},
   connect: {clients: specs.length, connected: setupTimes.length, failures: sum('connectFailures'), secs: +connectSecs.toFixed(1),
     totalMs: ms(setupTimes.map(s => s.total)), loadMs: ms(setupTimes.map(s => s.load)), socketMs: ms(setupTimes.map(s => s.socket)),
-    loadKB: +(median(setupTimes.map(s => s.bytes)) / 1024).toFixed(0)},
+    loadKB: +(median(setupTimes.map(s => s.bytes)) / 1024).toFixed(0),
+    // First loads as snapshots: how many different ones they named (what a CDN in front would fetch).
+    snapshots: opt.snapshots, snapshotUrls: snapshotUrls.size},
   run: {secs: +runSecs.toFixed(1), writes: sum('writes'), acked: sum('acked'), errors: sum('errors'), unacked: stopped.reduce((n, s) => n + s.unacked, 0),
     writesPerSec: +(sum('writes') / runSecs).toFixed(1),
     msgsInPerSec: Math.round(sum('msgsIn') / runSecs), mbInPerSec: +(sum('bytesIn') / runSecs / 1e6).toFixed(2),

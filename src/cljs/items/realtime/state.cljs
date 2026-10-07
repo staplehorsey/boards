@@ -250,19 +250,33 @@
 (defn- note-stag! [stag]
   (when (number? stag) (swap! state update :stag max stag)))
 
+(defn- with-snapshot
+  "A first load's answer with the items of the snapshot it names (a URL a CDN
+  may serve; the server serves it too) before its own (the caller's private
+  sections): what the answer would have been inline."
+  [^js body]
+  (if-let [url (aget body "snapshot")]
+    (-> (js/fetch url #js {:credentials "omit"})
+        (.then (fn [^js res]
+                 (if (.-ok res) (.json res) (throw (js/Error. (str "snapshot: " (.-status res)))))))
+        (.then (fn [^js snapshot]
+                 (aset body "items" (.concat (aget snapshot "items") (or (aget body "items") #js [])))
+                 body)))
+    body))
+
 (defn- fetch-sync
   "items.sync since `since`, as the raw JSON answer. A guest (someone a board
   or folder is shared with, who is not a member of its workspace) reads the
   shared item and what in it changed since `since` (items.sync-shared;
-  everything from 0) instead."
+  everything from 0) instead. A first load (from 0) comes as a snapshot."
   [workspace-id since]
   (-> (js/fetch (if-let [item-id (:guest-item @state)] "/api/items.sync-shared" "/api/items.sync")
                 #js {:method "POST" :credentials "same-origin"
                      :headers #js {"content-type" "application/json"}
                      :body (js/JSON.stringify
                             #js {:params (if-let [item-id (:guest-item @state)]
-                                           #js {"item-id" (str item-id) "since" since}
-                                           #js {"workspace-id" (str workspace-id) "since" since})})})
+                                           #js {"item-id" (str item-id) "since" since "snapshot?" (zero? since)}
+                                           #js {"workspace-id" (str workspace-id) "since" since "snapshot?" (zero? since)})})})
       (.then (fn [^js res]
                (when (= 401 (.-status res)) (api/go-to-login!))
                (cond
@@ -273,7 +287,8 @@
                      (.then (fn [^js body]
                               (when (= "totp-setup-required" (.-error body)) (api/go-to-2fa-setup!))
                               (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))
-                 :else (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))))
+                 :else (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))
+      (.then with-snapshot)))
 
 (defn load-items
   "All items of `workspace-id` (items.sync from 0), as client items;

@@ -89,6 +89,7 @@ pub fn router(state: AppState) -> Router {
         .route("/oauth/token", post(oauth::token))
         .route("/oauth/revoke", post(oauth::revoke))
         .route("/assets/{id}", get(assets::download).put(assets::upload))
+        .route("/snapshots/{kind}/{id}/{stag}/{sig}", get(snapshot))
         .route("/auth/login", get(oidc::login))
         .route("/setup", get(|| async { oidc::redirect("/auth/login") }))
         .route("/admin", get(platform::page))
@@ -192,6 +193,7 @@ async fn main() -> anyhow::Result<()> {
         Some("migrate") => return Ok(()),
         _ => {}
     }
+    state.loads.set_secret(loads::load_secret(&state.db).await?);
     if state.config.hub_bus {
         let bus = bus::start(state.hub.clone(), state.db.clone()).await?;
         tracing::info!(node = %bus.node, "live updates shared with the other processes (HUB_BUS=postgres)");
@@ -224,6 +226,15 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())
+}
+
+/// `GET /snapshots/…`: a first load's snapshot (loads.rs).
+async fn snapshot(
+    axum::extract::State(st): axum::extract::State<AppState>,
+    axum::extract::Path((kind, id, stag, sig)): axum::extract::Path<(String, uuid::Uuid, i64, String)>,
+    headers: axum::http::HeaderMap,
+) -> error::ApiResult<axum::response::Response> {
+    st.loads.serve_snapshot(&st.db, &kind, id, stag, &sig, &headers).await
 }
 
 /// Resolves on Ctrl-C or SIGTERM (`docker stop`), to finish open requests

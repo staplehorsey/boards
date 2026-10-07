@@ -28,6 +28,7 @@ function newHists() {
   return {itemsToEditor: new Hist(), itemsToViewer: new Hist(), presenceToEditor: new Hist(), presenceToViewer: new Hist(), ack: new Hist()};
 }
 const setup = [];   // {total, load, socket, bytes}
+const snapshotUrls = new Set();   // the snapshots first loads named (a CDN would fetch each once)
 let running = false;
 let runCpu, runStarted, loopDelay, runStats = {};
 
@@ -75,6 +76,7 @@ class Client {
       if (snap.status !== 200) throw new Error(`snapshot: ${snap.status}`);
       bytes += snap.bytes;
       stats.snapshotBytes += snap.bytes;
+      snapshotUrls.add(m[1]);
       // The snapshot's items, then the answer's own.
       const {items, ...rest} = JSON.parse(body);
       // (Items first: the stag stays last, where light clients read it.)
@@ -389,7 +391,7 @@ process.on('message', async msg => {
         if (gap) await sleep(gap);
       }
       await Promise.all(all);
-      process.send({type: 'connected', setup});
+      process.send({type: 'connected', setup, snapshotUrls: [...snapshotUrls]});
     } else if (msg.cmd === 'run') {
       // Counters restart for the measured window.
       for (const k of Object.keys(stats)) stats[k] = 0;

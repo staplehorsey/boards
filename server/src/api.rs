@@ -450,7 +450,8 @@ pub async fn call(
                 // A first load: the whole workspace, built once for everyone loading it now.
                 if since == 0 {
                     let hidden = teams::hidden_roots(db, w, me).await?;
-                    return st.loads.workspace(db, w, &hidden, &headers).await;
+                    let snapshot = opt_param::<bool>(&p, "snapshot?")?.unwrap_or(false);
+                    return st.loads.workspace(db, w, &hidden, snapshot, &headers).await;
                 }
             } else {
                 let role = ws::require(db, w, &user, Role::Commenter).await?;
@@ -509,7 +510,10 @@ pub async fn call(
             let item = items::get(db, param(&p, "item-id")?).await?;
             let role = sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             match opt_param::<i64>(&p, "since")?.filter(|s| *s > 0) {
-                None => return st.loads.shared(db, &item, role.as_str(), &headers).await,
+                None => {
+                    let snapshot = opt_param::<bool>(&p, "snapshot?")?.unwrap_or(false);
+                    return st.loads.shared(db, &item, role.as_str(), snapshot, &headers).await;
+                }
                 Some(since) => {
                     let stag = crate::loads::last_stag(db, item.workspace_id).await?;
                     let changed = sharing::subtree_since(db, item.item_id, since).await?;

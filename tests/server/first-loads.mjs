@@ -5,7 +5,7 @@
 // with the load warmed up just before so a cached one is there to be wrong.
 //
 //   node tests/server/first-loads.mjs     (needs a server: see tests/server/lib-api.mjs)
-import {assert, join, user, transit} from './lib-api.mjs';
+import {BASE, assert, join, user, transit} from './lib-api.mjs';
 
 const alice = user('Alice');
 const bob = user('Bob');
@@ -65,6 +65,29 @@ for (let i = 0; i < 5; i++) {
     check(!a.has(hers) && !a.has(carolPrivate), `round ${i}: nothing of Carol's private section in Alice's load`);
     check(!c.has(mine) && !c.has(alicePrivate), `round ${i}: nothing of Alice's private section in Carol's load`);
   }
+}
+
+// Snapshots: a first load as a signed URL, served to anyone who has it (no
+// cookies: a CDN may keep it), kept a year; the same items as inline; a
+// changed URL is refused; and a write moves the next load to a new URL.
+{
+  const inline = await load();
+  const asked = await alice.call('items.sync', {'workspace-id': w, since: 0, 'snapshot?': true});
+  check(typeof asked.snapshot === 'string' && asked.snapshot.startsWith('/snapshots/'), 'a first load names its snapshot');
+  const res = await fetch(`${BASE}${asked.snapshot}`);
+  check(res.status === 200, `the snapshot is served to anyone with its URL: ${res.status}`);
+  check(/max-age=31536000/.test(res.headers.get('cache-control') || '') && /public/.test(res.headers.get('cache-control')), 'kept a year, by anyone');
+  const snap = await res.json();
+  const together = new Set([...snap.items, ...asked.items].map(i => i['item-id']));
+  check(together.size === ids(inline).size && [...ids(inline)].every(id => together.has(id)), 'the snapshot and the caller\'s own items are the inline load');
+  const forged = asked.snapshot.replace(/\/[0-9a-f]{32}\.json$/, '/' + '0'.repeat(32) + '.json');
+  check((await fetch(`${BASE}${forged}`)).status === 404, 'a changed URL is refused');
+  await alice.write(w, [board(uuid(), section)]);
+  const after = await alice.call('items.sync', {'workspace-id': w, since: 0, 'snapshot?': true});
+  check(after.snapshot !== asked.snapshot, 'after a write, a new snapshot');
+  // A guest's: the shared board.
+  const guest = await bob.call('items.sync-shared', {'item-id': (await load()).items.find(i => i['item-type'] === 'file')['item-id'], 'snapshot?': true}).catch(() => null);
+  if (guest) check(typeof guest.snapshot === 'string' && guest.role, 'a guest\'s first load names its snapshot too');
 }
 
 assert.equal(failures, 0, `${failures} first loads missed what was written just before, or had what isn't the caller's`);
