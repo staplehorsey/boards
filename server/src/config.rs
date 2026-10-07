@@ -70,6 +70,12 @@ pub struct Stripe {
     pub webhook_secret: Option<String>,
     pub price_solo: Option<String>,
     pub price_teams: Option<String>,
+    /// Yearly prices (STRIPE_PRICE_SOLO_ANNUAL, STRIPE_PRICE_TEAMS_ANNUAL):
+    /// with them, a workspace can pay by the year.
+    pub price_solo_annual: Option<String>,
+    pub price_teams_annual: Option<String>,
+    /// Where Stripe's API is (STRIPE_API_BASE; tests point it at a stand-in).
+    pub api_base: String,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -105,6 +111,9 @@ impl Config {
             webhook_secret: var("STRIPE_WEBHOOK_SECRET"),
             price_solo: var("STRIPE_PRICE_SOLO"),
             price_teams: var("STRIPE_PRICE_TEAMS"),
+            price_solo_annual: var("STRIPE_PRICE_SOLO_ANNUAL"),
+            price_teams_annual: var("STRIPE_PRICE_TEAMS_ANNUAL"),
+            api_base: var("STRIPE_API_BASE").unwrap_or_else(|| "https://api.stripe.com".into()).trim_end_matches('/').to_string(),
         });
         let auth = match var("AUTH").as_deref() {
             Some("builtin") => AuthMode::Builtin,

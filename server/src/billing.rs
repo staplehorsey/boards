@@ -21,40 +21,53 @@ pub const PLANS: &[(&str, &str, i64)] = &[
     ("teams", "Boards Teams", 29900),
 ];
 
-fn stripe(st: &AppState) -> ApiResult<&crate::config::Stripe> {
+pub(crate) fn stripe(st: &AppState) -> ApiResult<&crate::config::Stripe> {
     st.config.stripe.as_ref().ok_or_else(|| ApiError::BadRequest("billing isn't configured".into()))
 }
 
-async fn stripe_post(st: &AppState, path: &str, form: &[(String, String)]) -> ApiResult<Value> {
+pub(crate) async fn stripe_post(st: &AppState, path: &str, form: &[(String, String)]) -> ApiResult<Value> {
     let s = stripe(st)?;
-    let res = st
-        .http
-        .post(format!("https://api.stripe.com/v1/{path}"))
-        .basic_auth(&s.secret_key, Some(""))
-        .form(form)
-        .send()
-        .await
-        .map_err(|e| ApiError::Internal(e.into()))?;
+    let req = st.http.post(format!("{}/v1/{path}", s.api_base)).basic_auth(&s.secret_key, Some("")).form(form);
+    stripe_send(path, req).await
+}
+
+pub(crate) async fn stripe_get(st: &AppState, path: &str, query: &[(String, String)]) -> ApiResult<Value> {
+    let s = stripe(st)?;
+    let req = st.http.get(format!("{}/v1/{path}", s.api_base)).basic_auth(&s.secret_key, Some("")).query(query);
+    stripe_send(path, req).await
+}
+
+async fn stripe_send(path: &str, req: reqwest::RequestBuilder) -> ApiResult<Value> {
+    let res = req.send().await.map_err(|e| ApiError::Internal(e.into()))?;
     let status = res.status();
     let body: Value = res.json().await.map_err(|e| ApiError::Internal(e.into()))?;
     if !status.is_success() {
+        // A card that was declined, a plan that can't change now…: Stripe's message is for the person.
+        if status.is_client_error() {
+            if let Some(m) = body["error"]["message"].as_str() {
+                if body["error"]["type"] == "card_error" || body["error"]["type"] == "invalid_request_error" {
+                    tracing::warn!(%path, %status, "stripe refused: {m}");
+                    return Err(ApiError::Coded(StatusCode::PAYMENT_REQUIRED, "stripe-refused", m.to_string()));
+                }
+            }
+        }
         return Err(ApiError::Internal(anyhow::anyhow!("stripe {path}: {status} {body}")));
     }
     Ok(body)
 }
 
-fn f(k: &str, v: impl ToString) -> (String, String) {
+pub(crate) fn f(k: &str, v: impl ToString) -> (String, String) {
     (k.to_string(), v.to_string())
 }
 
-struct Plan {
-    plan: String,
-    status: String,
-    customer: Option<String>,
-    comped: bool,
+pub(crate) struct Plan {
+    pub plan: String,
+    pub status: String,
+    pub customer: Option<String>,
+    pub comped: bool,
 }
 
-async fn plan_of(st: &AppState, w: Uuid) -> ApiResult<Plan> {
+pub(crate) async fn plan_of(st: &AppState, w: Uuid) -> ApiResult<Plan> {
     let (plan, status, customer, comped): (String, String, Option<String>, bool) =
         sqlx::query_as("SELECT plan, plan_status, stripe_customer, comped FROM workspaces WHERE workspace_id = $1")
             .bind(w)
@@ -239,14 +252,8 @@ pub async fn check_writable(st: &AppState, w: Uuid) -> ApiResult<()> {
 }
 
 /// A Stripe Checkout URL for moving workspace `w` to `plan`.
-pub async fn checkout(st: &AppState, w: Uuid, user: Uuid, plan: &str) -> ApiResult<String> {
-    let s = stripe(st)?;
-    let price = match plan {
-        "solo" => s.price_solo.clone(),
-        "teams" => s.price_teams.clone(),
-        _ => return Err(ApiError::BadRequest(format!("unknown plan {plan}"))),
-    }
-    .ok_or_else(|| ApiError::BadRequest(format!("no Stripe price set for {plan}")))?;
+pub async fn checkout(st: &AppState, w: Uuid, user: Uuid, plan: &str, interval: &str) -> ApiResult<String> {
+    let price = crate::billing_plans::price_id(st, plan, interval)?;
     let p = plan_of(st, w).await?;
     let customer = match p.customer {
         Some(c) => c,
@@ -358,12 +365,14 @@ async fn handle_event(st: &AppState, event: &Value) -> ApiResult<()> {
             let status = if event["type"] == "customer.subscription.deleted" { "canceled" } else { status };
             sqlx::query(
                 // A plan the operator comped (Platform admin) stays as it is.
-                "UPDATE workspaces SET plan = $2, plan_status = $3, stripe_subscription = $4 WHERE workspace_id = $1 AND NOT comped",
+                "UPDATE workspaces SET plan = $2, plan_status = $3, stripe_subscription = $4,
+                        stripe_customer = coalesce(stripe_customer, $5) WHERE workspace_id = $1 AND NOT comped",
             )
             .bind(w)
             .bind(plan)
             .bind(status)
             .bind(obj["id"].as_str())
+            .bind(obj["customer"].as_str())
             .execute(&st.db)
             .await?;
             crate::account_events::workspace_changed(st, w).await;
@@ -373,27 +382,30 @@ async fn handle_event(st: &AppState, event: &Value) -> ApiResult<()> {
     Ok(())
 }
 
-/// `boards-server stripe-setup`: creates the two products and their monthly
-/// prices in the configured Stripe account and prints the price ids.
+/// `boards-server stripe-setup`: creates the two products with their monthly
+/// prices and yearly ones (ten months' price) in the configured Stripe
+/// account and prints the price ids.
 pub async fn setup(st: &AppState) -> anyhow::Result<()> {
     for (plan, name, cents) in PLANS {
         let product = stripe_post(st, "products", &[f("name", name), f("metadata[plan]", plan)])
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let price = stripe_post(
-            st,
-            "prices",
-            &[
-                f("product", product["id"].as_str().unwrap_or_default()),
-                f("currency", "usd"),
-                f("unit_amount", cents),
-                f("recurring[interval]", "month"),
-                f("metadata[plan]", plan),
-            ],
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        println!("STRIPE_PRICE_{}={}", plan.to_uppercase(), price["id"].as_str().unwrap_or_default());
+        for (interval, amount, suffix) in [("month", *cents, ""), ("year", cents * 10, "_ANNUAL")] {
+            let price = stripe_post(
+                st,
+                "prices",
+                &[
+                    f("product", product["id"].as_str().unwrap_or_default()),
+                    f("currency", "usd"),
+                    f("unit_amount", amount),
+                    f("recurring[interval]", interval),
+                    f("metadata[plan]", plan),
+                ],
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            println!("STRIPE_PRICE_{}{suffix}={}", plan.to_uppercase(), price["id"].as_str().unwrap_or_default());
+        }
     }
     Ok(())
 }

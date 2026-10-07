@@ -14,6 +14,7 @@ mod api;
 mod assets;
 mod auth;
 mod billing;
+mod billing_plans;
 mod config;
 mod connect;
 mod doc;
