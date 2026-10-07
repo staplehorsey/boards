@@ -72,3 +72,8 @@
         (if (pos? (compare k d))
           d
           (recur (str m "0") after))))))
+
+(defn with-site
+  "`base` as a key made in this browser: ending with its site suffix."
+  [base]
+  (str base (suffix)))

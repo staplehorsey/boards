@@ -13,6 +13,7 @@ mod assets;
 mod auth;
 mod billing;
 mod config;
+mod doc;
 mod domains;
 mod emojis;
 mod error;

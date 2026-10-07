@@ -14,6 +14,7 @@
             [editor.core.state.upd :as upd]
             [editor.core.views.input :as input]
             [items.state]
+            [page.state]
             [uni.flow :as flow]))
 
 (defn comment-mark
@@ -67,7 +68,7 @@
 
 (flow/reg-sub ::content-tags
               (fn [item _] (tags-in (get-in item [:data :content])))
-              (fn [page-id] [:items.state/item page-id]))
+              (fn [page-id] [:page.state/doc page-id]))
 
 (flow/reg-sub ::text-threads
               ;; The threads on text, with the tag of each, oldest first. Original: root-content-comments.

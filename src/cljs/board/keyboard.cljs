@@ -8,6 +8,9 @@
             [board.table.clipboard]
             [clojure.string :as str]
             [board.table.select]
+            [common.table.editor.state]
+            [editor.core.state.hover]
+            [common.table.selection.state]
             [board.wireframe.icon.state]
             [board.connector.state]
             [board.connector.state.add]
@@ -33,7 +36,10 @@
             [board.input.state]
             [board.object.state.align]
             [app.api]
+            [red.clipboard]
+            [board.clipboard.image]
             [board.print.state]
+            [board.share.copy-as]
             [search.state.combined-menu]
             [board.object.state.lock]
             [board.object.model :as object-model]
@@ -58,7 +64,9 @@
             [board.plan.note.state]
             [board.simple-note.state :as simple-note]
             [board.clipboard.state]
+            [board.clipboard.paste]
             [board.comment.state]
+            [file.sidebar.state]
             [common.clipboard.state]
             [board.resize.state]
             [board.state.access]
@@ -82,9 +90,13 @@
 (defn- exit-current-context
   "Leaves whatever is active, innermost first. Original: uVg."
   [{:keys [viewport-key]} _e]
-  ;; TODO(port): object state machines (Rre), the context menu, connector and
-  ;; wireframe secondary tools, text inputs, moving objects, comments and the
-  ;; sidebar come in the original too.
+  ;; In the original's order: the pointer state machine takes Escape first (Rre: the
+  ;; canvas surface's, board.canvas.pointer.views), then an open context menu closes
+  ;; itself (app.context-menu.views, before other shortcuts see the key); the
+  ;; secondary tools of a connector (add-connector) and of dividers and annotations
+  ;; (w-divider-add, w-annotation-add, placed as primary tools here) end with their
+  ;; tool; text inputs, moving objects (the move handles Escape itself), the selection,
+  ;; the entered group, an open comment (the comment lane's) and the sidebar follow.
   (cond
     (flow/sub @flow/app-db :board.connector.state.add/root)
     (do (board.connector.state.add/cancel! viewport-key) true)
@@ -99,12 +111,24 @@
     (flow/sub @flow/app-db :board.comment.state/open)
     (do (flow/dispatch :board.comment.state/close) true)
 
+    ;; A table's cell in input mode leaves it (the table editor plugin's esc).
+    (let [id (flow/sub @flow/app-db :board.input.state/input-object-id)]
+      (and id (= :fresh-table (get-in (items-state/get-item @flow/app-db id) [:data :object-type]))))
+    (do (flow/dispatch :common.table.editor.state/exit-input-mode (flow/sub @flow/app-db :board.input.state/input-object-id))
+        true)
+
     (input-active?)
     (do (flow/dispatch :board.input.state/unset-input-object-id) true)
 
-    ;; Selected cells of a table: Escape goes back to the table.
+    ;; Objects being moved: the move ends itself on Escape (not handled here).
+    (flow/sub @flow/app-db :board.object.state.moving/moving-objects?)
+    false
+
+    ;; Selected cells of a table: Escape goes back to the table (the table
+    ;; editor plugin's esc, select-table).
     (flow/sub @flow/app-db :board.table.select/active? viewport-key)
-    (do (flow/dispatch :board.table.select/clear
+    (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
+        (flow/dispatch :common.table.selection.state/select-table
                        (first (flow/sub @flow/app-db :board.selection.state/selected-object-ids viewport-key)))
         true)
 
@@ -113,6 +137,10 @@
 
     (flow/sub @flow/app-db :board.group.object.state/active-group-id viewport-key)
     (do (flow/dispatch :board.selection.state/select-active-group viewport-key) true)
+
+    ;; The open sidebar closes (Y5).
+    (flow/sub @flow/app-db :file.sidebar.state/sidebar)
+    (do (flow/dispatch :file.sidebar.state/close-sidebar) true)
 
     :else (do viewport-key false)))
 
@@ -123,8 +151,6 @@
                         (flow/sub @flow/app-db :task.features/notes-in-boards?) :notes)]
     (flow/dispatch :board.toolbar.mode.state/switch-mode mode {:shortcut "shift-c"})
     true))
-
-;; TODO(port): the clipboard shortcuts' iPad bindings.
 
 (flow/reg-event ::capture-frame-children
                 ;; The selected frames take the objects that lie in them and drop
@@ -295,9 +321,10 @@
         (.setData (.-clipboardData e) "text/plain" text)
         (.preventDefault e)
         true)
-    (when-let [{:keys [objects html text]} (board.clipboard.state/copy-payload @flow/app-db vk)]
+    (when-let [{:keys [objects html text file-id image-id]} (board.clipboard.state/copy-payload @flow/app-db vk)]
+      (flow/dispatch :board.clipboard.state/presign-imager-request file-id objects image-id)
       (flow/dispatch :board.clipboard.state/save-copied-objects objects)
-      (.setData (.-clipboardData e) "text/html" html)
+      (.setData (.-clipboardData e) "text/html" (board.clipboard.image/with-image html image-id))
       (when text (.setData (.-clipboardData e) "text/plain" text))
       (.preventDefault e)
       true)))
@@ -318,19 +345,57 @@
                     :files (vec (array-seq (.-files (.-clipboardData e))))})
     true))
 
+(defn- write-clipboard!
+  "Puts `html` (and `text`) on the system clipboard. Original: gLd."
+  [html text]
+  (when-let [cb (.-clipboard js/navigator)]
+    (if (exists? js/ClipboardItem)
+      (let [blob (fn [type s] (js/Blob. #js [s] #js {:type type}))
+            items (cond-> {"text/html" (blob "text/html" html)} text (assoc "text/plain" (blob "text/plain" text)))]
+        (.write cb #js [(js/ClipboardItem. (clj->js items))]))
+      (when text (.writeText cb text)))))
+
+(defn- copy-with-clipboard!
+  "Copies the selection through the clipboard API, for the iPad client whose copy
+  events don't fire for key presses. Original: sGg."
+  [vk]
+  (when-let [{:keys [objects html text file-id image-id]} (board.clipboard.state/copy-payload @flow/app-db vk)]
+    (flow/dispatch :board.clipboard.state/presign-imager-request file-id objects image-id)
+    (flow/dispatch :board.clipboard.state/save-copied-objects objects)
+    (write-clipboard! (board.clipboard.image/with-image html image-id) text)
+    true))
+
+(defn- paste-with-clipboard!
+  "Pastes what the clipboard API reads. Original: zGg."
+  [vk]
+  (when-not (input-active?)
+    (some-> (red.clipboard/read-content)
+            (.then #(when % (flow/dispatch :common.clipboard.state/handle-paste vk %))))
+    true))
+
 (defn- clipboard-shortcuts
-  "Original: ASg."
+  "Copy, cut and paste are the window's events, but on the iPad client they are key
+  presses (defmod-c, -x and -v) that use the clipboard API. Original: ASg."
   []
-  [{:shortcut "copy" :type :window-event :title "Copy to clipboard"
+  [{:shortcut "defmod-x" :title "Cut selection to clipboard" :when [:and :kb-pred/ipad :kb-pred/readwrite]
+    :handler (fn [{:keys [viewport-key] :as ctx} e]
+               (when (and (not (input-active?)) (seq (flow/sub @flow/app-db :board.selection.state/selected-objects viewport-key))
+                          (copy-with-clipboard! viewport-key))
+                 (delete-selection ctx e)))}
+   {:shortcut "defmod-v" :title "Paste from clipboard" :when [:and :kb-pred/ipad :kb-pred/readwrite]
+    :handler (fn [{:keys [viewport-key]} _] (paste-with-clipboard! viewport-key))}
+   {:shortcut "defmod-c" :title "Copy to clipboard" :when :kb-pred/ipad
+    :handler (fn [{:keys [viewport-key]} _] (copy-with-clipboard! viewport-key))}
+   {:shortcut "copy" :type :window-event :title "Copy to clipboard" :when [:not :kb-pred/ipad]
     :handler (fn [{:keys [viewport-key]} e] (copy! viewport-key e))}
-   {:shortcut "cut" :type :window-event :title "Cut selection to clipboard" :when :kb-pred/readwrite
+   {:shortcut "cut" :type :window-event :title "Cut selection to clipboard" :when [:and [:not :kb-pred/ipad] :kb-pred/readwrite]
     :handler (fn [{:keys [viewport-key] :as ctx} e]
                (let [cells? (some? (board.table.clipboard/selected-cells @flow/app-db viewport-key))]
                  (when (copy! viewport-key e)
                    (if cells?
                      (flow/dispatch :board.table.clipboard/clear viewport-key)
                      (delete-selection ctx e)))))}
-   {:shortcut "paste" :type :window-event :title "Paste from clipboard" :when :kb-pred/readwrite
+   {:shortcut "paste" :type :window-event :title "Paste from clipboard" :when [:and [:not :kb-pred/ipad] :kb-pred/readwrite]
     :handler (fn [{:keys [viewport-key]} e] (paste! viewport-key e))}
    {:shortcut "defmod-alt-v" :title "Paste style" :when :kb-pred/readwrite
     :handler (fn [{:keys [viewport-key]} _] (flow/dispatch :board.clipboard.state/paste-style viewport-key) true)}
@@ -468,7 +533,7 @@
     {:shortcut "alt-s" :title "Align bottom" :when :kb-pred/readwrite :handler (align :align-v-bottom)}
     {:shortcut "defmod-shift-c" :title "Copy as image"
      :handler (fn [{:keys [viewport-key]} _]
-                (board.print.state/copy-as-png! @flow/app-db viewport-key)
+                (board.share.copy-as/copy-as-image! @flow/app-db viewport-key)
                 true)}
     {:shortcut "defmod-alt-shift-c" :title "Copy link to object"
      :handler (fn [{:keys [viewport-key]} _]

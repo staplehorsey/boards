@@ -3,7 +3,8 @@
   (:require [app.transit :as transit]
             [clojure.string]
             [items.model]
-            [items.model.tree :as tree]))
+            [items.model.tree :as tree]
+            [uni.core.str-index :as str-index]))
 
 (defn file-type [item] (get-in item [:data :file-type]))
 
@@ -33,10 +34,11 @@
   (if font-family (assoc-in item [:data :font-family] font-family) (update item :data dissoc :font-family)))
 
 (defn new-page-content
-  "The content of a new doc: its title, an empty block in the title style.
-  Original: the page's initial document (a :title block)."
+  "The content of a new doc: its (empty) title and the empty paragraph a doc
+  ends with. Original: the page's initial document."
   []
-  {(random-uuid) {:tag :title :idx "1" :content []}})
+  (into {} [[(random-uuid) {:tag :title :content []}]
+            [(random-uuid) {:tag :p :idx (str-index/with-site "1") :content []}]]))
 
 (defn new-file
   "A new file item of `file-type` inside `parent`, with `data` merged in.

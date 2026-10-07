@@ -17,7 +17,6 @@
             [board.object.state.moving]
             [board.selection.state]
             [board.group.state :as group]
-            [board.plan.stack.panel-state]
             [board.group.object.state :as group-object]
             [items.state]
             [uni.flow :as flow :refer [<sub]]))
@@ -137,13 +136,11 @@
             objects (<sub :board.object.state.transient/board-objects file-id)
             items (merge (get-in @flow/app-db [:items file-id :woc :items]) (select-keys objects all-ids))
             index (group/candidate-index items)
-            open-stack-id (<sub :board.plan.stack.panel-state/open-stack-id)
             parents (into #{}
                           (keep (fn [id]
                                   (when-let [o (get items id)]
                                     (when-not (#{:mindmap :group} (get-in o [:data :object-type]))
-                                      (let [p (group/calc-parent-id items o :direct-ids selected-ids :pointer-pos pointer-pos :index index
-                                                                         :open-stack-id open-stack-id)]
+                                      (let [p (group/calc-parent-id items o :direct-ids selected-ids :pointer-pos pointer-pos :index index)]
                                         (when (and p (not (contains? all-ids p))
                                                    (not= p (get-in o [:data :parent-object-id])))
                                           p))))))

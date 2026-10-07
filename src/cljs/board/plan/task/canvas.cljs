@@ -13,6 +13,7 @@
             [board.text.layout :as layout]
             [items.state]
             [board.plan.task.object :as object]
+            [board.voting.gfx :as vote-gfx]
             [red.canvas.draw :as canvas-draw]
             [theme.state]
             [uni.flow :as flow :refer [<sub]]))
@@ -35,6 +36,8 @@
                                               :measure layout/measure
                                               :initials #(some-> (flow/sub db :account.avatar.state/user-avatar %) :initials)})]
         (canvas-draw/draw! ctx footer :color-mapping (:color-mapping flags) :on-load on-load)))
+    ;; The votes on it, last. Original: l1g.
+    (when drawn (vote-gfx/draw-bubble! ctx object (:vote-bubble deps) (:color-mapping flags)))
     drawn))
 
 ;; ---------------------------------------------------------------------------

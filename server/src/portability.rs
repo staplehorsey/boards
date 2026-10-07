@@ -48,7 +48,7 @@ pub const FORMAT: &str = "boards/1";
 /// Item types that make up a workspace itself: never exported or imported.
 const STRUCTURE_TYPES: &[&str] = &["workspace", "section", "trash", "user-item"];
 /// Item types an import may create.
-const CONTENT_TYPES: &[&str] = &["folder", "file", "object", "task-container", "comment", "template"];
+const CONTENT_TYPES: &[&str] = &["folder", "file", "object", "block", "task-container", "comment", "template"];
 
 /// An item in a `.boards` file.
 #[derive(Clone, Debug)]

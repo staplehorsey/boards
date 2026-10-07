@@ -25,6 +25,7 @@
             [page.comments.views :as page-comments]
             [page.history.state :as page-history]
             [page.outline.views :as outline]
+            [page.state :as page-state]
             [page.text-options.state :as text-options]
             [page.zen-mode.state :as zen]
             [page.zen-mode.views :as zen-views]
@@ -123,7 +124,7 @@
         item-id (:item-id item)
         pane-id (:pane-id pane)
         vk {:file-id item-id :page? true :pane-id pane-id}
-        item (<sub ::items/item item-id)
+        item (<sub ::page-state/doc item-id)
         zen? (<sub ::zen/zen-mode? item-id)
         history? (<sub ::history/history-mode? pane-id)
         discussion? (or (seq (<sub ::comment-state/discussion-threads item-id))

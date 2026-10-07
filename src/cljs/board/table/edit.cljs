@@ -19,7 +19,7 @@
             [board.table.render :as table-render]
             [board.text.layout :as layout]
             [board.viewport.state :as viewport]
-            [editor.plugin.behavior :as behavior]
+            [common.table.editor.state]
             [red.hooks :as hooks]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
@@ -68,15 +68,14 @@
 (flow/reg-event ::edit-first-cell edit-first-cell)
 
 (defn move-cell
-  "Edits the cell `step` cells on from the one being edited."
+  "Edits the cell `step` cells on from the one being edited. The Tab key
+  (common.table.selection.views/move-anchor-focus) does this."
   [db vk table-id step]
   (let [table (item db (:file-id vk) table-id)
         cell (get-in table [:data :edit-cell])]
     (if-let [[row-id col-id] (when cell (model/next-cell table cell step))]
       (start-edit db vk table-id row-id col-id)
       db)))
-
-(flow/reg-event ::move-cell move-cell)
 
 ;; Each save of the table while a cell is edited writes the cell's blocks and
 ;; its row's height to the row item.
@@ -122,21 +121,17 @@
 
 (defmethod editor-views/placeholder-text :fresh-table [_] nil)
 
-;; Tab goes to the next cell, shift-Tab to the one before.
-(defmethod editor-plugins/make-object-type-plugin :fresh-table [_] {:id :board.table.edit/plugin})
-
-(defmethod behavior/on-key-down-shared [:board.table.edit/plugin "tab"]
-  [_ {:keys [vk editor-id]} ^js e]
-  (.preventDefault e)
-  (flow/dispatch-sync ::move-cell vk editor-id (if (.-shiftKey e) -1 1))
-  true)
+;; The editor's plugin is the table's (RZ, common.table.editor.state/plugin), whose
+;; keys (Tab, Escape) are in common.table.editor.plugin.
+(defmethod editor-plugins/make-object-type-plugin :fresh-table [_] {:id :common.table.editor.state/plugin})
 
 ;; A double click on a cell edits it; a click is not enough.
 (defmethod events/on-double-click :fresh-table [vk object ^js e]
   (let [db @flow/app-db
         pos (flow/sub db ::viewport/window->board-pos vk {:x (.-pageX e) :y (.-pageY e)})]
     (if-let [[row-id col-id] (model/cell-at object pos)]
-      (do (flow/dispatch-sync ::start-edit vk (:item-id object) row-id col-id :click-pos pos)
+      ;; (Entering input mode is no event of the original's.)
+      (do (swap! flow/app-db start-edit vk (:item-id object) row-id col-id :click-pos pos)
           (.stopPropagation e))
       ((get-method events/on-double-click :default) vk object e))))
 

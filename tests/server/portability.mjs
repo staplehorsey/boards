@@ -187,6 +187,35 @@ await run('.boards export and import', async browser => {
     await dialog(page).getByRole('button', {name: 'Close'}).click();
   });
 
+  await step('a doc exports with its blocks and imports as a copy with blocks of its own', async () => {
+    const {token} = await api(page, 'account.create-api-token', {name: 'doc porter', 'workspace-id': workspace});
+    const mcp = async (name, args) => {
+      const res = await fetch(`${BASE}/mcp`, {method: 'POST', headers: {'content-type': 'application/json', authorization: `Bearer ${token}`},
+        body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}})});
+      const body = await res.json();
+      assert.ok(!body.result.isError, JSON.stringify(body.result.content));
+      return body.result.structuredContent;
+    };
+    const doc = await mcp('create_doc', {workspace_id: workspace, title: 'Port doc', blocks: ['First paragraph', {tag: 'h2', text: 'Second'}]});
+    const r = await call(page, '/api/workspace.export', {json: {params: {'item-id': doc.id}}});
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const entries = unzip(Buffer.from(r.b64, 'base64'));
+    const manifest = JSON.parse(entries['manifest.json']);
+    assert.equal(manifest.items, 4, 'the doc and its three blocks');
+    const lines = entries['items.ndjson'].toString().trim().split('\n').map(l => JSON.parse(l));
+    assert.deepEqual(lines.map(l => l['item-type']).sort(), ['block', 'block', 'block', 'file']);
+    const imported = await call(page, `/api/workspace.import?workspace-id=${workspace}`, {bytes: Buffer.from(r.b64, 'base64')});
+    assert.equal(imported.status, 200, JSON.stringify(imported.json));
+    assert.equal(imported.json.items, 4);
+    const copy = imported.json.roots[0]['item-id'];
+    assert.notEqual(copy, doc.id);
+    const copied = await mcp('get_doc', {doc_id: copy});
+    assert.equal(copied.title, 'Port doc');
+    assert.deepEqual(copied.blocks.map(b => b.text), ['Port doc', 'First paragraph', 'Second', '']);
+    const original = await mcp('get_doc', {doc_id: doc.id});
+    assert.ok(copied.blocks.slice(1).every(b => !original.blocks.some(o => o.id === b.id)), 'the copy\'s blocks have ids of their own');
+  });
+
   await step('MCP export and import tools', async () => {
     const {token} = await api(page, 'account.create-api-token', {name: 'porter', 'workspace-id': workspace});
     const mcp = async (name, args) => {

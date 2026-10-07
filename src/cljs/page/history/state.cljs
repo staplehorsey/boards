@@ -7,7 +7,8 @@
   where a board's is rebuilt from its objects. Original: page.history.state
   (selected-snapshot tEm, restore-snapshot cvm, fork-snapshot cTj,
   highlight-ranges t5l; main.js:338580, 345108, 353560-353590)."
-  (:require [board.history.state :as history]
+  (:require [app.pane.state]
+            [board.history.state :as history]
             [board.text.layout :as layout]
             [file.model :as file]
             [file.state.create :as create]
@@ -15,32 +16,54 @@
             [page.state :as page]
             [uni.flow :as flow]))
 
-(defn- change-of [{:keys [entries]} ktag]
-  (some #(when (= ktag (:ktag %)) %) entries))
+(defn- doc-entry?
+  "Whether a change is to the doc's own file or one of its blocks."
+  [{:keys [item before]}]
+  (#{:file :block} (:item-type (or item before))))
 
-(defn- doc-after
-  "The doc as change `entry` saved it."
-  [entry]
-  (if (= :deleted (:type entry)) (:before entry) (:item entry)))
+(defn doc-at-rev
+  "The doc as it was at change `ktag`, looking back from `file` and its
+  `children` (what it is now): the changes after it are undone, the earliest
+  of each item's giving the item as it was before. The doc is its file with
+  its blocks as :content."
+  [file children entries ktag]
+  (let [later (sort-by :ktag (filter #(and (> (:ktag %) ktag) (doc-entry? %)) entries))
+        earliest (reduce (fn [m e] (if (contains? m (:item-id e)) m (assoc m (:item-id e) e))) {} later)
+        undone (reduce-kv (fn [items id {:keys [before]}] (if before (assoc items id before) (dissoc items id)))
+                          (assoc children (:item-id file) file) earliest)]
+    (page/hydrate (get undone (:item-id file)) (dissoc undone (:item-id file)))))
+
+(defn doc-at-fwd
+  "The doc as it was at change `ktag`, replaying the changes from the first."
+  [file entries ktag]
+  (let [items (reduce (fn [items {:keys [item-id item]}] (assoc items item-id item))
+                      {} (sort-by :ktag (filter #(and (<= (:ktag %) ktag) (doc-entry? %)) entries)))
+        file' (or (get items (:item-id file)) (assoc-in file [:data :title] ""))]
+    (page/hydrate file' (dissoc items (:item-id file)))))
+
+(defn- doc-at [{:keys [session file children]} ktag]
+  (when (and ktag file)
+    (if (:reverse? session)
+      (doc-at-rev file children (:entries session) ktag)
+      (doc-at-fwd file (:entries session) ktag))))
+
+(defn- doc-signals [pane-id]
+  {:session [:board.history.state/session pane-id]
+   :file [:items.state/item [:app.pane.state/pane-item-id pane-id]]
+   :children [:items.state/parent-children [:app.pane.state/pane-item-id pane-id]]})
 
 (flow/reg-sub ::snapshot
-              ;; The doc item at the selected change, or nil. Original: selected-snapshot (tEm).
-              (fn [session _]
-                (when-let [ktag (:selected session)]
-                  (some-> (change-of session ktag) doc-after)))
-              (fn [pane-id] [:board.history.state/session pane-id]))
+              ;; The doc at the selected change, or nil. Original: selected-snapshot (tEm).
+              (fn [{:keys [session] :as in} _]
+                (doc-at in (:selected session)))
+              doc-signals)
 
 (flow/reg-sub ::before-snapshot
-              ;; The doc just before the selected change: the change before it in
-              ;; the log, or what the change itself records as before.
-              (fn [session _]
+              ;; The doc just before the selected change: as of the change before it.
+              (fn [{:keys [session] :as in} _]
                 (when-let [ktag (:selected session)]
-                  (let [{:keys [entries]} session
-                        i (first (keep-indexed (fn [i e] (when (= ktag (:ktag e)) i)) entries))
-                        entry (when i (nth entries i))]
-                    (or (:before entry)
-                        (when (and i (pos? i)) (doc-after (nth entries (dec i))))))))
-              (fn [pane-id] [:board.history.state/session pane-id]))
+                  (doc-at in (dec ktag))))
+              doc-signals)
 
 (defn changed-block-ids
   "The ids of the blocks of `after` whose content is new or differs from
@@ -67,7 +90,7 @@
         current (when file-id (items/get-item db file-id))]
     (if-not (and snapshot current)
       db
-      (-> (page/save db (assoc-in current [:data :content] (get-in snapshot [:data :content])))
+      (-> (page/save db (assoc-in (page/editable db file-id) [:data :content] (get-in snapshot [:data :content])))
           (history/exit-history-mode pane-id)))))
 
 (flow/reg-event ::restore-snapshot restore-snapshot)
@@ -82,7 +105,9 @@
         parent (when current (items/get-item db (:parent-id current)))]
     (if-not (and snapshot parent)
       db
-      (let [data (select-keys (:data snapshot) [:title :content])
+      (let [;; (The blocks of the new doc are items of their own: with ids of their own.)
+            data (-> (select-keys (:data snapshot) [:title :content])
+                     (update :content #(into {} (map (fn [[_ b]] [(random-uuid) b])) %)))
             new-file (-> (file/new-file parent :page {})
                          (update :data merge data))]
         (create/create-file db new-file {})))))

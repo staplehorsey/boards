@@ -23,6 +23,7 @@
             [items.state :as items]
             [items.state.tree :as items.tree]
             [items.sync.wire :as wire]
+            [page.model :as page-model]
             [uni.core.vindex :as vindex]
             [uni.flow :as flow]
             [workspace.state.get]))
@@ -216,16 +217,21 @@
   (let [{:keys [workspace-id access]} @state
         items (keep-local (map #(wire/wire->item % workspace-id access) wire-items))
         {objects true others false} (group-by #(= :object (:item-type %)) items)
+        {blocks true others false} (group-by #(= :block (:item-type %)) others)
         ;; Containers first, so their children have somewhere to go.
         others (sort-by #(if (contains? container-types (:item-type %)) 0 1) others)
         db (reduce apply-tree-item db others)
+        ;; The blocks of a doc come into it as they are.
+        db (reduce items/upsert-item db blocks)
         db (reduce-kv (fn [db board-id objects]
                         (if (get-in db [:items board-id :woc])
                           (board-sync/apply-remote-objects db board-id objects)
                           ;; A board this client doesn't have (yet): keep the objects.
                           (reduce items/upsert-item db objects)))
                       db (group-by :parent-id objects))]
-    (remember! (keep #(items/get-item db (:item-id %)) items))
+    ;; (A doc the server still has as one item with its blocks in it is what the
+    ;; server has: it is written again as the file and its block items.)
+    (remember! (keep #(if (page-model/old-page? %) % (items/get-item db (:item-id %))) items))
     db))
 
 (flow/reg-event ::apply-remote-items apply-remote-items)

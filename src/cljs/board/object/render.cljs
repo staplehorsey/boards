@@ -98,6 +98,12 @@
                       :data-fill (str "code-border/" (color-name data-fill)) :fill "oklch(0% 0 248 / 10%)"}]
            [:path {:d inner :hover-props nil
                    :data-fill (str "code-bg/" (color-name data-fill)) :fill "oklch(90% 0.014 248 / 50%)"}]]])
+    ;; A mention (:ref): a chip behind the name. Original: the :ref element's CSS background.
+    (contains? ms :ref)
+    [:g [:g nil [:path {:d (rounded-rect-d x (- y (js/Math.round (* 0.8148 font-size))) (+ x width)
+                                           (+ y (js/Math.round (* 0.1852 font-size))) 4)
+                        :hover-props nil
+                        :data-fill (str "mention-bg/" (color-name data-fill)) :fill "oklch(72% 0.154803 301 / 15%)"}]]]
     (contains? ms :highlight)
     [:g [:g nil [:path {:d (rounded-rect-d x (- y (js/Math.round (* 0.8148 font-size))) (+ x width)
                                            (+ y (js/Math.round (* 0.1852 font-size))) 0)
@@ -139,6 +145,7 @@
   (let [ms (set (map nodes/mark-key marks))
         link? (and (contains? ms :a) links)
         [data-fill fill] (cond done? (:done-text links)
+                               (contains? ms :ref) ["mention-text" "oklch(55% 0.17 301)"]
                                link? (:link links)
                                (:syntax run) (get-in links [:syntax (:syntax run)] [data-fill fill])
                                :else [data-fill fill])
@@ -439,11 +446,18 @@
      (reduce (fn [[y out] {:keys [runs idx height]}]
                [(+ y height)
                 (into out (for [{:keys [marks ids] :as run} runs
-                                :let [[link id] (some (fn [[m id]] (when (= :a (nodes/mark-key m)) [m id])) (map vector marks ids))]
+                                :let [[link id] (some (fn [[m id]] (when (#{:a :ref} (nodes/mark-key m)) [m id])) (map vector marks ids))]
                                 :when link]
                             {:box {:x (+ x (:x run)) :y (- (+ y base) ascent) :width (:width run) :height font-size}
-                             :element {:id (str idx "-" id) :tag :a
-                                       :href (:href (second link))}}))])
+                             :element (if (= :ref (nodes/mark-key link))
+                                        ;; A mention: a click opens the item it names.
+                                        (let [{:keys [user-id team-id item-id]} (second link)]
+                                          (cond-> {:id (str idx "-" id) :tag :ref}
+                                            user-id (assoc :user-id user-id)
+                                            team-id (assoc :team-id team-id)
+                                            item-id (assoc :item-id item-id)))
+                                        {:id (str idx "-" id) :tag :a
+                                         :href (:href (second link))})}))])
              [top []] lines))))
 
 (declare render-sticky)

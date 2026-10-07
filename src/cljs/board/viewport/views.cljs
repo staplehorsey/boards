@@ -223,9 +223,9 @@
      ;; Jbh is the broadcaster above. X_h is the comment popover (cm), F2h the voting panel and
      ;; session bar (vt, vb), yff the zoom mode overlay (zm). j6h shows the tour of an
      ;; announcement, and the original registers none (onboarding.tour.views/tour-view** has
-     ;; only its nil default).
+     ;; only its nil default). gch is the following badge above.
      ;; vRh (the timer) is ^{:key "tm"} above.
-     ;; TODO(port): gch (the Following badge, which needs following another viewer).
+     ^{:key "fb"} [mp-views/following-badge vk]
      (when (<sub :board.present.api/presenting? vk)
        ^{:key "present"} [present-views/presenting vk])
      ^{:key "lm"} [limit-views/limit-callout file-id]]))

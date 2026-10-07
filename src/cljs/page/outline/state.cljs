@@ -5,6 +5,7 @@
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [items.state]
+            [page.state]
             [uni.flow :as flow]))
 
 (def outline-tags
@@ -22,7 +23,7 @@
 
 (flow/reg-sub ::outline-blocks
               (fn [item _] (outline-blocks (get-in item [:data :content])))
-              (fn [item-id] [:items.state/item item-id]))
+              (fn [item-id] [:page.state/doc item-id]))
 
 (defn highlighted-block-id
   "The heading the reader is at: the first whose bottom edge is below the top

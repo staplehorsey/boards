@@ -41,6 +41,8 @@
              :data (decode-data (aget w "data"))}
       (#{:workspace :section :trash} item-type) (assoc :workspace-id workspace-id)
       (tree-types item-type) (assoc :access access)
+      ;; (A doc's blocks have the access of the doc.)
+      (= :block item-type) (assoc :access access :owned? true)
       (#{:workspace :section :folder :file :multipage} item-type) (assoc :owned? true)
       (and created (#{:file :folder :object} item-type)) (assoc :created (parse-time created))
       deleted (assoc :deleted (parse-time deleted)))))
@@ -50,7 +52,7 @@
 
 (def writable-types
   "Item types the server accepts from clients."
-  #{:folder :file :object :section :trash :task-container :task :multipage :comment :template :timer :theme})
+  #{:folder :file :object :block :section :trash :task-container :task :multipage :comment :template :timer :theme})
 
 (defn item->wire
   "The write for `item`: {item-id, parent-id, item-type, data, title, deleted}."

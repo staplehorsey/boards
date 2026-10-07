@@ -46,7 +46,7 @@ pub struct ItemWrite {
 
 /// Item types a client may write into a workspace.
 const WRITABLE_TYPES: &[&str] = &[
-    "folder", "file", "object", "section", "trash", "task-container", "task", "tag", "multipage", "user-item", "comment", "template", "timer", "theme",
+    "folder", "file", "object", "block", "section", "trash", "task-container", "task", "tag", "multipage", "user-item", "comment", "template", "timer", "theme",
 ];
 
 /// Whether `role` may make `writes` in `workspace`: members and up write
@@ -156,7 +156,7 @@ pub async fn write_unchecked(
         .await?;
         // The board's log (history mode): objects and boards.
         let board = match row.item_type.as_str() {
-            "object" => row.parent_id,
+            "object" | "block" => row.parent_id,
             "file" => Some(row.item_id),
             _ => None,
         };

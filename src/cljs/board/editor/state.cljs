@@ -4,11 +4,13 @@
   board.editor.state (initialize, teardown).
   The editor keeps its text in the object and its selection in the DOM;
   its marks to type with and its undo history are in editor.core.views.input.
-  TODO(port): the original's own editor state (editor.core.*): it keeps the
-  text as nodes (a character each, with an index) in blocks that are items of
-  their own under the doc, and the selection as positions in them; here the
-  text is the object's content (the blocks of the doc are in its file item) and
-  the selection is the DOM's."
+  A doc is stored as the original stores it (a :block item under the file for
+  each block, its text a node for each character: page.model, page.state); the
+  editor takes it as the object's content, which page.state makes of those
+  items and writes back into them.
+  TODO(port): the original's own editor state (editor.core.*) works on the
+  nodes themselves and keeps the selection as positions in them; here the
+  editor works on the content made of them, and the selection is the DOM's."
   (:require [board.object.model :as model]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]

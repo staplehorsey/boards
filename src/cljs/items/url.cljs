@@ -1,6 +1,8 @@
 (ns items.url
   "Routes to items: /<title-words>-<short-id>."
-  (:require [items.model :as model]
+  (:require [board.viewport.state :as viewport]
+            [items.model :as model]
+            [items.url.opts :as opts]
             [items.state]
             [red.router :as router]
             [uni.flow :as flow]
@@ -32,6 +34,11 @@
   [slug]
   (last (clojure.string/split (first (clojure.string/split (or slug "") #"@")) #"-")))
 
+(defn view-from-slug
+  "The view rect of a link to a board position (the :vw option after the @), if any."
+  [slug]
+  (:vw (opts/decode (second (clojure.string/split (or slug "") #"@")))))
+
 (defn anchor-from-slug
   "The block the slug's link is to (after its @), if any."
   [slug]
@@ -45,6 +52,8 @@
       ;; A link to a block in the item: the page scrolls to it once it shows
       ;; (page.views).
       (-> (assoc db ::anchor-block-id (anchor-from-slug item-slug))
+          ;; A link to a board position: the board opens at that view (board.viewport.state).
+          (viewport/set-linked-view (:item-id item) (view-from-slug item-slug))
           (flow/dispatch-next open-item-event (:item-id item)))
       db)))
 

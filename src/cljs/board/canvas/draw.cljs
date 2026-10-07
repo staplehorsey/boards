@@ -7,6 +7,7 @@
             [board.frame.model :as frame]
             [board.mindmap.canvas :as mindmap-canvas]
             [board.mindmap.gfx :as mindmap-gfx]
+            [board.voting.gfx :as vote-gfx]
             [board.mindmap.state.move]
             [board.object.model :as object-model]
             [board.object.render :as render]
@@ -503,8 +504,7 @@
                 :hover-id (:hover-id deps)
                 :tag-fns (object-tag-fns object deps flags scale on-load)
                 :color-mapping (:color-mapping flags))
-    ;; TODO(port): vote bubbles (l1g) are drawn on the sprite in the original; here
-    ;; board.voting.session draws them as an overlay over the canvas (server mode).
+    (vote-gfx/draw-bubble! ctx object (:vote-bubble deps) (:color-mapping flags))
     ctx))
 
 ;; The collapse button: a white circle ringed in the branch color, as wide

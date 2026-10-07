@@ -28,16 +28,15 @@
 (defn update-object
   "Saves `object`. Original: TJ.
   Callers render the object before saving it (the original's engine BMc
-  re-renders by type here) and sync parents themselves (hHc). The original's
-  TJ calls hHc after an update unless :skip-sync-parent? (hSc), but hands it
-  the object where hHc takes a vector of ids (JA maps the board's items over
-  them, so an object's entries find nothing): where the original syncs is
-  where the move ends and the like call hHc with ids, as the port's callers do
-  (board.object.state.move/sync-parents); the options below are not needed.
-  TODO(port): the spatial index BK (queries scan the board; the hover and parent
-  lookups use their own grid, board.group.state/candidate-index, and hover's
-  near-enough? prefilter), broadcasting,
-  skip-render and ignore-dep options."
+  re-renders by type here) and sync parents themselves (hHc, which TJ runs
+  for an object's dependents: board.group.state/reparented does the same for
+  the connectors tied to the objects it is given). The render copy keeps the
+  spatial index BK (board.object.state.transient with
+  board.object.state.spatial, which the hover queries; the parent lookups use
+  their own grid of what takes children, board.group.state/candidate-index).
+  TJ's options (skip-render WL, ignore-dependents jN, skip-sync-parent hSc and
+  the like) are knobs of the original's own callers: here callers render and
+  sync themselves, so none passes them."
   [db {:keys [parent-id item-id] :as object} & _]
   (let [before (get-in db (items/item-path parent-id item-id))]
     (if (#{:tb-head :tb-row :comment} (:item-type object))

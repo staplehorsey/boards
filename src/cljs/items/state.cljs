@@ -12,6 +12,7 @@
   The workspace item itself lives under the `nil` parent. `:item-ids` (the
   \"heads\") is a flat index for finding an item's parent without scanning."
   (:require [items.sync.state :as sync]
+            [page.model :as page-model]
             [uni.flow :as flow]))
 
 (defn item-path [parent-id item-id] [:items parent-id :woc :items item-id])
@@ -39,10 +40,7 @@
   [db {:keys [item-id] :as item}]
   (assoc-in db [:item-ids item-id] (select-keys item [:item-id :item-type :parent-id :stag])))
 
-(defn upsert-item
-  "Adds or replaces `item` under its parent. With `:is-synced?` the item is
-  also recorded as the last synchronized version."
-  [db {:keys [parent-id item-id] :as item} & {:keys [is-synced?]}]
+(defn- upsert-one [db {:keys [parent-id item-id] :as item} is-synced?]
   (cond-> (-> (register-head db item)
               (assoc-in (item-path parent-id item-id) item))
     (and is-synced? parent-id) (assoc-in [:items parent-id :sync :items item-id] item)
@@ -50,6 +48,21 @@
     ;; the item type's did-load hook (ZCc).
     (and parent-id (= :theme (:item-type item)) (not (:deleted item)))
     (assoc-in [:items parent-id :woc :theme-item-id] item-id)))
+
+(defn upsert-item
+  "Adds or replaces `item` under its parent. With `:is-synced?` the item is
+  also recorded as the last synchronized version. A doc that still holds its
+  blocks as :content (as docs were saved before they were items) becomes its
+  file and a :block item for each block, keeping those the store has."
+  [db item & {:keys [is-synced?]}]
+  (if (page-model/old-page? item)
+    (let [[file blocks] (page-model/upgrade item)]
+      (reduce (fn [db block]
+                (if (get-in db (item-path (:item-id file) (:item-id block)))
+                  db
+                  (upsert-one db block false)))
+              (upsert-one db file is-synced?) blocks))
+    (upsert-one db item is-synced?)))
 
 (defmulti init-items-parent-type
   "Type-specific working-copy state for a container, e.g. a board's object indexes."
@@ -63,7 +76,8 @@
   are initialized before their children are added."
   [db {:keys [item-id] :as item}]
   (-> db
-      (assoc-in [:items item-id :woc :items] {})
+      ;; (A doc made just now already has its blocks.)
+      (assoc-in [:items item-id :woc :items] (if (page-model/page-file? item) (get-in db [:items item-id :woc :items] {}) {}))
       (assoc-in [:items item-id :sync] {:lock false})
       (sync/reset-dirty :items item-id)
       (assoc-in [:items item-id :loaded?] true)

@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::agent::{self, kw, Ctx, Made, Placed};
 use crate::auth::CurrentUser;
 use crate::billing;
+use crate::doc;
 use crate::error::{ApiError, ApiResult};
 use crate::items::{self, Item, ItemWrite};
 use crate::mcp::{arg, item_for, opt_arg};
@@ -675,35 +676,30 @@ async fn parent_or_section(st: &AppState, w: Uuid, a: &Value) -> ApiResult<Uuid>
 
 const DOC_TAGS: &[&str] = &["p", "h1", "h2", "h3", "ul", "ol", "checklist", "code-block", "callout", "quote", "togglelist"];
 
-/// A doc's content: the title block (first), the given blocks, and an empty
-/// paragraph at the end, as the page editor keeps it.
-fn doc_content(title: &str, blocks: &Value, start: usize) -> ApiResult<Value> {
-    let mut all = vec![];
-    if start == 0 {
-        all.push(json!({ "tag": "title", "text": title }));
-    }
-    all.extend(blocks.as_array().cloned().unwrap_or_default());
-    let n = all.len();
-    let _ = n;
-    let mut m = serde_json::Map::new();
-    for (i, s) in all.iter().enumerate() {
-        let is_title = start == 0 && i == 0;
-        let spec = if is_title { json!({ "tag": "p", "text": title }) } else { s.clone() };
+/// The blocks `blocks` (an agent's specs) make, in the editor's shape (without
+/// their sort keys).
+fn doc_blocks(blocks: &Value) -> ApiResult<Vec<(Uuid, Value)>> {
+    let mut out = vec![];
+    for spec in blocks.as_array().cloned().unwrap_or_default() {
         let c = agent::content_of(&json!([spec]), DOC_TAGS)?;
-        let (_, mut b) = c.as_object().and_then(|o| o.iter().next().map(|(k, v)| (k.clone(), v.clone()))).unwrap();
-        b[":idx"] = json!(agent::idx_key(start + i));
-        if is_title {
-            b[":tag"] = json!(":title");
-        }
-        m.insert(Uuid::new_v4().to_string(), b);
+        let (k, b) = c.as_object().and_then(|o| o.iter().next().map(|(k, v)| (k.clone(), v.clone()))).unwrap();
+        out.push((Uuid::parse_str(&k).unwrap_or_else(|_| Uuid::new_v4()), b));
     }
-    Ok(Value::Object(m))
+    Ok(out)
 }
 
-fn sorted_blocks(content: &Value) -> Vec<(String, String, Value)> {
-    let mut v: Vec<(String, String, Value)> = content.as_object().map(|m| m.iter().map(|(k, b)| (b[":idx"].as_str().unwrap_or_default().to_string(), k.clone(), b.clone())).collect()).unwrap_or_default();
-    v.sort_by(|a, b| a.0.cmp(&b.0));
-    v
+/// The writes of `blocks` as items of doc `file`, with sort keys between
+/// `before` and `after`.
+fn block_writes(file: Uuid, blocks: &[(Uuid, Value)], before: Option<&str>, after: Option<&str>) -> Vec<ItemWrite> {
+    let keys = doc::keys_between(before, after, blocks.len());
+    blocks.iter().zip(keys).map(|((id, b), k)| doc::block_write(file, *id, &doc::block_data(b, &k), false)).collect()
+}
+
+/// The sort key of the empty paragraph a doc ends with.
+const TAIL_IDX: &str = "1/srv1/";
+
+fn tail_write(file: Uuid) -> ItemWrite {
+    doc::block_write(file, Uuid::new_v4(), &doc::block_data(&json!({ ":tag": ":p", ":content": [] }), TAIL_IDX), false)
 }
 
 async fn create_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
@@ -715,36 +711,65 @@ async fn create_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<V
         Some(p) => crate::mcp::lookup(st, w, user.user_id, p).await?.item_id,
         None => parent_or_section(st, w, &json!({})).await?,
     };
-    let blocks = a.get("blocks").cloned().unwrap_or(json!([]));
-    let mut content = doc_content(&title, &blocks, 0)?;
-    // The page always ends with an empty paragraph.
-    let n = content.as_object().map(|m| m.len()).unwrap_or(1);
-    let last_text = sorted_blocks(&content).last().map(|(_, _, b)| agent::text_of(&json!({"x": b}))).unwrap_or_default();
-    if n > 1 && !last_text.is_empty() {
-        let tail = agent::content_of(&json!(""), &["p"])?;
-        let (k, mut b) = tail.as_object().unwrap().iter().next().map(|(k, v)| (k.clone(), v.clone())).unwrap();
-        b[":idx"] = json!(agent::idx_key(n));
-        content[&k] = b;
-    }
+    let blocks = doc_blocks(a.get("blocks").unwrap_or(&json!([])))?;
     let id = Uuid::new_v4();
-    let data = json!({ ":title": title, ":file-type": ":page", ":content": content, ":order": next_order(st, parent).await? });
-    items::write(&st.db, &st.hub, w, user.user_id, vec![ItemWrite { item_id: id, parent_id: Some(parent), item_type: "file".into(),
-        data: transit::encode(&data), title: title.clone(), deleted: false }], None).await?;
+    let mut data = json!({ ":file-type": ":page", ":order": next_order(st, parent).await? });
+    doc::set_title(&mut data, &title);
+    // The doc is its file and a block item for each block, and ends with an empty paragraph.
+    let mut writes = vec![ItemWrite { item_id: id, parent_id: Some(parent), item_type: "file".into(),
+        data: transit::encode(&data), title: title.clone(), deleted: false }];
+    writes.extend(block_writes(id, &blocks, None, Some(TAIL_IDX)));
+    writes.push(tail_write(id));
+    items::write(&st.db, &st.hub, w, user.user_id, writes, None).await?;
     Ok(json!({ "id": id, "title": title }))
 }
 
-fn doc_blocks_json(content: &Value) -> Vec<Value> {
-    sorted_blocks(content)
-        .into_iter()
-        .map(|(_, id, b)| {
-            let mut o = json!({ "id": id, "tag": b[":tag"].as_str().unwrap_or(":p").trim_start_matches(':'),
-                                "text": agent::text_of(&json!({ "x": b })) });
-            if !b[":checked?"].is_null() {
-                o["checked"] = b[":checked?"].clone();
-            }
-            o
+/// The blocks of a doc as an agent reads them: the title (with the doc's id),
+/// then each block.
+fn doc_blocks_json(file: Uuid, title: &str, blocks: &[doc::DocBlock]) -> Vec<Value> {
+    let mut out = vec![json!({ "id": file, "tag": "title", "text": title })];
+    for b in blocks {
+        let mut o = json!({ "id": b.id, "tag": b.tag.trim_start_matches(':'), "text": b.text });
+        if !b.data[":checked?"].is_null() {
+            o["checked"] = b.data[":checked?"].clone();
+        }
+        out.push(o);
+    }
+    out
+}
+
+/// A doc saved before its blocks were items has them in its `:content`; they
+/// become items the first time the doc is changed.
+fn legacy_blocks(d: &Value) -> Vec<doc::DocBlock> {
+    let mut v: Vec<doc::DocBlock> = d[":content"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter(|(_, b)| b[":tag"].as_str() != Some(":title"))
+                .map(|(k, b)| doc::DocBlock {
+                    id: Uuid::parse_str(k).unwrap_or_else(|_| Uuid::new_v4()),
+                    idx: b[":idx"].as_str().unwrap_or_default().to_string(),
+                    tag: b[":tag"].as_str().unwrap_or(":p").to_string(),
+                    text: agent::text_of(&json!({ "x": b })),
+                    data: b.clone(),
+                })
+                .collect()
         })
-        .collect()
+        .unwrap_or_default();
+    v.sort_by(|a, b| a.idx.cmp(&b.idx));
+    v
+}
+
+fn legacy_title(d: &Value) -> Option<String> {
+    d[":content"].as_object()?.values().find(|b| b[":tag"].as_str() == Some(":title")).map(|b| agent::text_of(&json!({ "x": b })))
+}
+
+/// The title and the blocks of doc `item` (its data `d`), whichever way it is stored.
+async fn read_doc(st: &AppState, item: &Item, d: &Value) -> ApiResult<(String, Vec<doc::DocBlock>)> {
+    if d.get(":content").is_some() {
+        return Ok((legacy_title(d).unwrap_or_else(|| doc::title_of(d)), legacy_blocks(d)));
+    }
+    Ok((doc::title_of(d), doc::blocks_of(&items::children(&st.db, item.item_id).await?)))
 }
 
 async fn get_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
@@ -754,7 +779,8 @@ async fn get_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Valu
     if d[":file-type"].as_str() != Some(":page") {
         return Err(ApiError::BadRequest("that isn't a doc".into()));
     }
-    Ok(json!({ "id": id, "title": d[":title"], "blocks": doc_blocks_json(&d[":content"]) }))
+    let (title, blocks) = read_doc(st, &item, &d).await?;
+    Ok(json!({ "id": id, "title": title, "blocks": doc_blocks_json(id, &title, &blocks) }))
 }
 
 async fn update_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
@@ -765,44 +791,45 @@ async fn update_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<V
     if d[":file-type"].as_str() != Some(":page") {
         return Err(ApiError::BadRequest("that isn't a doc".into()));
     }
-    let title = opt_arg::<String>(a, "title")?.unwrap_or_else(|| d[":title"].as_str().unwrap_or_default().to_string());
+    let (old_title, existing) = read_doc(st, &item, &d).await?;
+    let legacy = d.get(":content").is_some();
+    let title = opt_arg::<String>(a, "title")?.unwrap_or(old_title);
     let append = opt_arg::<bool>(a, "append")?.unwrap_or(false);
-    if let Some(blocks) = a.get("blocks").filter(|b| !b.is_null()) {
-        if append {
-            let existing = sorted_blocks(&d[":content"]);
-            // New blocks go before the trailing empty paragraph, which stays the last.
-            let mut content = d[":content"].clone();
-            let tail = existing.last().filter(|(_, _, b)| agent::text_of(&json!({ "x": b })).is_empty() && existing.len() > 1).cloned();
-            let start = existing.len() - usize::from(tail.is_some());
-            let added = doc_content(&title, blocks, start.max(1))?;
-            for (k, v) in added.as_object().unwrap() {
-                content[k] = v.clone();
+    let new_blocks = a.get("blocks").filter(|b| !b.is_null()).map(doc_blocks).transpose()?;
+    let replace = new_blocks.is_some() && !append;
+    let mut writes: Vec<ItemWrite> = vec![];
+    if legacy {
+        // The blocks the doc has in its file become items (unless they are replaced).
+        d.as_object_mut().map(|m| m.remove(":content"));
+        if !replace {
+            for b in &existing {
+                writes.push(doc::block_write(id, b.id, &doc::block_data(&b.data, &b.idx), false));
             }
-            if let Some((_, tid, mut tb)) = tail {
-                tb[":idx"] = json!(agent::idx_key(start + added.as_object().unwrap().len()));
-                content[&tid] = tb;
-            }
-            d[":content"] = content;
-        } else {
-            let mut content = doc_content(&title, blocks, 0)?;
-            let n = content.as_object().map(|m| m.len()).unwrap_or(1);
-            let tail = agent::content_of(&json!(""), &["p"])?;
-            let (k, mut b) = tail.as_object().unwrap().iter().next().map(|(k, v)| (k.clone(), v.clone())).unwrap();
-            b[":idx"] = json!(agent::idx_key(n));
-            content[&k] = b;
-            d[":content"] = content;
         }
-    } else if a.get("title").is_some() {
-        // Only the title: the first block.
-        if let Some((_, tid, mut tb)) = sorted_blocks(&d[":content"]).into_iter().next() {
-            tb[":content"] = if title.is_empty() { json!([]) } else { json!([agent::text_value(&title)]) };
-            d[":content"][&tid] = tb;
+    } else if replace {
+        for i in items::children(&st.db, id).await?.into_iter().filter(|i| i.item_type == "block") {
+            writes.push(ItemWrite { item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data: i.data, title: String::new(), deleted: true });
         }
     }
-    d[":title"] = json!(title);
-    items::write(&st.db, &st.hub, item.workspace_id, user.user_id, vec![ItemWrite { item_id: id, parent_id: item.parent_id, item_type: item.item_type,
-        data: transit::encode(&d), title: title.clone(), deleted: false }], None).await?;
-    Ok(json!({ "ok": true, "blocks": doc_blocks_json(&d[":content"]).len() }))
+    if let Some(blocks) = new_blocks {
+        if replace {
+            writes.extend(block_writes(id, &blocks, None, Some(TAIL_IDX)));
+            writes.push(tail_write(id));
+        } else {
+            // New blocks go before the trailing empty paragraph, which stays the last.
+            let tail = existing.last().filter(|b| b.text.is_empty());
+            let body = &existing[..existing.len() - usize::from(tail.is_some())];
+            writes.extend(block_writes(id, &blocks, body.last().map(|b| b.idx.as_str()), tail.map(|b| b.idx.as_str()).or(Some(TAIL_IDX))));
+            if tail.is_none() {
+                writes.push(tail_write(id));
+            }
+        }
+    }
+    doc::set_title(&mut d, &title);
+    writes.push(ItemWrite { item_id: id, parent_id: item.parent_id, item_type: item.item_type, data: transit::encode(&d), title: title.clone(), deleted: false });
+    items::write(&st.db, &st.hub, item.workspace_id, user.user_id, writes, None).await?;
+    let blocks = doc::blocks_of(&items::children(&st.db, id).await?);
+    Ok(json!({ "ok": true, "blocks": blocks.len() + 1 }))
 }
 
 // ---------------------------------------------------------------------------

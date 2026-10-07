@@ -3,6 +3,8 @@
   the linked, last selected, or first board (creating one if there is none).
   Mirrors the local host adapter of the reference build (src/bridge.js)."
   (:require [app.pane.layout.state :as layout]
+            [board.viewport.state :as viewport]
+            [items.url]
             [board.comment.state]
             [notifications.state]
             [app.root.state :as root]
@@ -124,10 +126,11 @@
   (filter #(and (board? %) (not (items/deleted? %)) (not (items/removed? %))) (items/all-items db)))
 
 (defn- linked-item
-  "The item whose short id ends the current URL path, if any."
+  "The item whose short id the current URL path names (before the @ of its
+  options), if any."
   [db]
-  (let [path js/location.pathname]
-    (some #(when (.endsWith path (model/short-id (:item-id %))) %) (items/all-items db))))
+  (let [short-id (items.url/short-id-from-slug (last (clojure.string/split js/location.pathname #"/")))]
+    (some #(when (= short-id (model/short-id (:item-id %))) %) (items/all-items db))))
 
 (defn- open-initial
   "Readies the boards, then opens the linked, `selected-id`, or first board
@@ -138,7 +141,12 @@
         selected (or (linked-item db)
                      (when selected-id (items/get-item db selected-id)))]
     (cond
-      (and selected (not (items/deleted? selected)) (not (items/removed? selected))) (open-item db (:item-id selected))
+      (and selected (not (items/deleted? selected)) (not (items/removed? selected)))
+      ;; A link to a board position opens the board at that view.
+      (cond-> db
+        (linked-item db) (viewport/set-linked-view (:item-id selected)
+                                                   (items.url/view-from-slug (last (clojure.string/split js/location.pathname #"/"))))
+        true (open-item (:item-id selected)))
       (seq (boards db)) (open-item db (:item-id (first (boards db))))
       :else (create-board db "Untitled board"))))
 
