@@ -145,19 +145,26 @@
            #(js/clearTimeout t))
          js/undefined))
      #js [(str anchor) (str item-id)])
-    [content/surface {:id (zen/zen-element-id item-id)}
-     [:div {:style {:flex 1 :overflow-y :auto :scrollbar-gutter :stable :position :relative :background-color "oklch(0.98 0.0025 248)"} :data-wc "page-viewport"}
-      (if history?
-        [history-view pane-id item]
-        [editor/page-editor vk item (when-not zen? [:<>
-                                                    [page-comments/discussion vk item-id]
-                                                    [backlinks/panel item-id nil]])])
-      (when-not history? [page-comments/gutter vk item-id])]
-     (when-not (or zen? history?) [outline/outline item-id])
-     (when-not (or zen? history? discussion?) [discussion-prompt item-id])
-     (cond
-       zen? [zen-views/zen-ui item-id]
-       :else [page-bar vk item-id])]))
+    ;; The original's chain: the page surface > the full-screen element > the viewport > two
+    ;; layout boxes > the editor.
+    [content/surface {:class "us-44a0e978" :style {:background-color "var(--us-bg-page-b93984ee)"}}
+     [:div {:class "us-687a0a88 us-4bff2973" :id (zen/zen-element-id item-id)}
+      [:div {:class (str "viewport" pane-id " us-c5e76ab1 us-095ad1d2 us-4c8942f4 us-e52094c5 us-1f455b90 us-0e160099 us-7dd10d07 us-29a0b051 us-4286499f us-a7b331c0 us-2c0f3c06")
+             :style {:flex 1 :overflow-y :auto :scrollbar-gutter :stable :position :relative :background-color "oklch(0.98 0.0025 248)"}
+             :data-wc "page-viewport"}
+       [:div {:class "us-095ad1d2 us-24ea800e us-4c8942f4"}
+        [:div {:class "us-687a0a88 us-969368ba"}
+         (if history?
+           [history-view pane-id item]
+           [editor/page-editor vk item (when-not zen? [:<>
+                                                       [page-comments/discussion vk item-id]
+                                                       [backlinks/panel item-id nil]])])]]
+       (when-not history? [page-comments/gutter vk item-id])]
+      (when-not (or zen? history?) [outline/outline item-id])
+      (when-not (or zen? history? discussion?) [discussion-prompt item-id])
+      (cond
+        zen? [zen-views/zen-ui item-id]
+        :else [page-bar vk item-id])]]))
 
 (defmethod content/content* :page [item _opts] [:f> page-content item])
 

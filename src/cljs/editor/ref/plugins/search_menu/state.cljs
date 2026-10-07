@@ -54,14 +54,28 @@
          (sort-by #(or (items-model/item-label %) ""))
          (take 8))))
 
-(defn- emoji-results [db q]
+(def ^:private max-emojis 40)
+
+(defn- emoji-native
+  "The text of `emoji` in the skin tone `skin` (1-6) when it has one, else its first."
+  [{:keys [skins]} skin]
+  (:native (or (when skin (get skins (dec skin))) (first skins))))
+
+(defn- emoji-results
+  "The emoji the letters `q` name: those whose id begins with them (by id), then
+  those a word of whose name does (by name), each with its picture and name."
+  [db q]
   (let [emojis (flow/sub db :common.reactions.state.emoji/emojis)
-        q (str/lower-case (or q ""))]
-    (->> (vals emojis)
-         (filter #(and (seq q) (str/includes? (str (:id %)) q)))
-         (sort-by :id)
-         (take 8)
-         (keep #(when-let [n (-> % :skins first :native)] {:group :emoji :title (str ":" (:id %) ":") :native n :id (:id %)})))))
+        skin (flow/sub db :common.reactions.state.emoji/skin-tone)
+        q (str/lower-case q)
+        words-start? (fn [name] (some #(str/starts-with? % q) (str/split (str/lower-case (or name "")) #"[\s-]+")))
+        by-id (->> (vals emojis) (filter #(str/starts-with? (str (:id %)) q)) (sort-by :id))
+        by-name (->> (vals emojis) (filter #(and (not (str/starts-with? (str (:id %)) q)) (words-start? (:name %)))) (sort-by :name))]
+    (when (seq q)
+      (->> (concat by-id by-name)
+           (take max-emojis)
+           (keep #(when-let [n (emoji-native % skin)]
+                    {:group :emoji :title (or (:name %) (:id %)) :native n :id (:id %)}))))))
 
 (defn results
   "What the open menu offers for its query: [{:group :title :kind … :attrs :text}]."
@@ -109,9 +123,14 @@
   [db & _]
   (if-let [{:keys [editor-id mode] :as o} (::open db)]
     (if-let [q (query db o)]
+      (if (and (= :emoji mode)
+               (or (re-find #"\s" q)
+                   ;; Nothing is named so (once the emoji are loaded).
+                   (and (seq q) (= :success (flow/sub db :common.reactions.state.emoji/load-state)) (empty? (results db)))))
+        (close db)
       (cond-> (update-in db [::open :selected] #(min (or % 0) (max 0 (dec (count (results db))))))
         (and (= :mention mode) (not= q (flow/sub db ::suggestions/search-text editor-id)))
-        (suggestions/set-search-text editor-id q))
+        (suggestions/set-search-text editor-id q)))
       (close db))
     db))
 
@@ -124,6 +143,25 @@
     db))
 
 (flow/reg-event ::move move)
+
+(defonce ^{:doc "Whether the mention hint was shown already (kept in the browser)."}
+  hint-seen
+  (atom (try (some? (.getItem js/localStorage "boards.mention-hint-seen")) (catch :default _ false))))
+
+(defn- hint-seen? [] @hint-seen)
+
+(defn- hint-seen! []
+  (reset! hint-seen true)
+  (try (.setItem js/localStorage "boards.mention-hint-seen" "1") (catch :default _ nil)))
+
+(flow/reg-sub ::hint (fn [db _] (::hint db)))
+
+(defn dismiss-hint
+  "Closes the one-time hint of the first mention of a person."
+  [db]
+  (dissoc db ::hint))
+
+(flow/reg-event ::dismiss-hint dismiss-hint)
 
 (defn choose
   "Puts the selected result (or result `index`) in the text in place of the
@@ -151,6 +189,10 @@
           (-> (input/save-object (input/before-edit db o nil) vk o')
               (dissoc ::open)
               (as-> db (if (= :mention (:mode open)) (suggestions/clear-results db editor-id) db))
+              ;; The first person mentioned in a doc: "Mentioned people are not notified".
+              (as-> db (if (and (:user-id (:attrs r)) (not (hint-seen?)))
+                         (do (hint-seen!) (assoc db ::hint {:block-id block-id :start start}))
+                         db))
               (assoc ::input/caret [block-id end])))
         (close db)))
     db))

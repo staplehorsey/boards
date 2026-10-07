@@ -40,10 +40,14 @@
             [editor.ref.plugins.display-as-menu.views :as display-as-views]
             [editor.ref.plugins.search-menu.state :as search-state]
             [editor.ref.plugins.search-menu.views :as search-views]
+            [editor.a11y.views :as a11y-views]
             [editor.block-button.views :as block-button]
             [editor.callout.state :as callout-state]
             [editor.callout.views :as callout-views]
             [editor.embed.views :as embed-views]
+            [editor.image.views :as image-views]
+            [page.search.state]
+            [page.search.views :as page-search-views]
             [editor.link.bubble.state :as link-bubble-state]
             [editor.multiplayer.views :as doc-presence]
             [editor.link.bubble.views :as link-bubble-views]
@@ -754,29 +758,6 @@
        ";--input-background:oklch(20% 0.0201 248);--menu-item-hover:oklch(47% 0.032202 248);--hover:oklch(20% 0.0201 248)"
        ";--subopts:oklch(76% 0.091986 249);--button-focus-ring:oklch(69% 0.119271 249)}"))
 
-(defn- attachment-block
-  "A doc's image or file block (a figure, not text). A picture shows at its
-  natural size, no wider than the text, by its thumbnail while it uploads; a
-  file is its name and what is known of it. Original: the image block (the
-  figure of data-wc image-block) and the attachment block of a doc."
-  [attrs {:keys [attachment]}]
-  (let [{:keys [file-name]} attachment
-        thumbnail-url (get-in attachment [:metadata :thumbnail-url])
-        {w :width h :height} (attachment-model/natural-size attachment)
-        image? (= :image (attachment-model/kind attachment))]
-    [:figure (assoc attrs :content-editable false
-                    :style {:position :relative :margin (str (page-lh 0.66) " auto 0") :padding 0
-                            :max-width "var(--ideal-text-width)"})
-     (if image?
-       [:div {:data-wc "image-block" :style {:width (some-> w (str "px")) :max-width "100%" :margin "0 auto"}}
-        [:img {:src thumbnail-url :alt (or file-name "") :draggable false
-               :style (cond-> {:display :block :width "100%" :height :auto}
-                        (and w h) (assoc :aspect-ratio (str w " / " h)))}]]
-       [:div {:style {:display :flex :flex-direction :column :padding "8px 12px" :border "1px solid oklch(90% 0.01 248)"
-                      :border-radius "6px" :font-size (page-fs 0.8333)}}
-        [:span {:style {:font-weight 600}} (attachment-model/display-name attachment)]
-        [:span {:style {:color "oklch(47% 0.032202 248)"}} (attachment-model/info-text attachment)]])]))
-
 (defn- block-view
   "One block: a paragraph, or a list item with its counter or checkbox."
   [object eid font-size underlined i n [id block]]
@@ -817,7 +798,7 @@
                                                   {:font-size (px (* f font-size)) :font-weight 700 :line-height (px (* f lhb))
                                                    :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
-      (:image :attachment) ^{:key (str id)} [attachment-block attrs block]
+      (:image :attachment) ^{:key (str id)} [image-views/block attrs (:item-id object) id block]
       :table ^{:key (str id)} [@table-block-view attrs block]
       :embed ^{:key (str id)} [embed-views/block attrs (:item-id object) id block]
       :nest ^{:key (str id)} [nest-views/nest-block (-> attrs (update :class str " nest default-nest") (dissoc :style)) block]
@@ -836,10 +817,15 @@
                                               :display :flex :align-items :center :justify-content :center}}
         [:button {:type "button" :aria-expanded (not (:collapsed? block)) :aria-description (if (:collapsed? block) "Expand" "Collapse")
                   :on-mouse-down #(.preventDefault %)
-                  :on-click (fn [_]
+                  :on-click (fn [^js e]
                               (flow/dispatch :editor.core.state.hover/set-hover-block-id id)
                               (flow/dispatch :editor.core.state.hover/set-hover-closest-block-id id)
-                              (flow/dispatch :editor.toggle.state/toggle-block-id (:item-id object) id))
+                              ;; With alt the toggles beside it follow, with shift the ones inside it.
+                              (flow/dispatch (cond (and (.-altKey e) (.-shiftKey e)) :editor.toggle.state/toggle-peers-recursively
+                                                   (.-altKey e) :editor.toggle.state/toggle-peers
+                                                   (.-shiftKey e) :editor.toggle.state/toggle-recursively
+                                                   :else :editor.toggle.state/toggle-block-id)
+                                             (:item-id object) id))
                   :style {:width "16px" :height "16px" :border 0 :background :none :cursor :pointer :padding 0
                           :color "rgb(26,125,204)" :display :flex :align-items :center :justify-content :center}}
          [:svg {:width 5 :height 9 :fill "currentColor"
@@ -901,14 +887,17 @@
         underlined (cond-> underlined
                      (some (fn [[_ b]] (= :code-block (:tag b))) bs) (assoc ::tokens (render/code-line-tokens bs)))
         ;; The @ that opened the search menu shows in its color meanwhile.
-        underlined (if-let [{:keys [editor-id block-id start trigger]} (<sub ::search-state/open)]
+        underlined (if-let [{:keys [editor-id block-id start trigger mode] :as open} (<sub ::search-state/open)]
                      (if (= editor-id (:item-id object))
                        (update-in underlined [::tokens block-id]
-                                  (fn [ts] (vec (sort-by :start (conj (vec ts) {:start start :end (+ start (count trigger))
+                                  (fn [ts] (vec (sort-by :start (conj (vec ts) {:start start :end (+ start (count trigger) (if (= :emoji mode) (count (search-state/query @flow/app-db open)) 0))
                                                                                  :color "color-search-trigger"})))))
                        underlined)
                      underlined)
         page? (= :page (object-type object))
+        ;; The toggles a search opened show open (the doc keeps them collapsed).
+        opened (when page? (<sub :page.search.state/expanded))
+        bs (cond->> bs (seq opened) (mapv (fn [[id b :as it]] (if (contains? opened id) [id (assoc b :collapsed? false)] it))))
         ;; The blocks under a collapsed toggle (deeper than it) are hidden.
         bs (if page?
              (second (reduce (fn [[hide-below out] [_ b :as it]]
@@ -1505,9 +1494,12 @@
      js/undefined)
     (if (or (:page? vk) (:draft-id vk))
       (let [comment? (:draft-id vk)
-            theme-cls "theme-pages-pages-light"
+            ;; Names as the original's: the item and its pane; the theme's name ends in a number.
+            theme-cls (if comment? "theme-pages-pages-light" "theme-pages-pages-light-m1")
             content-cls (str theme-cls "-content")
-            eid (str "page-" (:item-id object))
+            eid (if (and (not comment?) (:pane-id vk))
+                  (str (:item-id object) "-" (name (:pane-id vk)))
+                  (str "page-" (:item-id object)))
             only-title? (and (not comment?) (<= (count (get-in object [:data :content])) 1))
             reorder-handlers (reorder-views/handlers vk content-ref)
             pointer-handlers (block-button/pointer-handlers content-ref)
@@ -1549,17 +1541,19 @@
              (when (seq tags)
                [:style (str (apply str (interpose "," (for [t tags] (str "." content-cls " [data-comment-tag=\"" t "\"]"))))
                             "{background:oklch(80% 0.1551 89 / 25%);border-radius:2px;cursor:pointer}")])))
-         [:div {:class (cx interactive-class (css :position :relative :min-height "100%"))
+         [:div {:class (if comment? (cx interactive-class (css :position :relative :min-height "100%")) (cx interactive-class "us-4bff2973 us-44a0e978"))
                 :data-wc "editor-interactive-content"}
-          [:div {:class (cx interactive-dom-class (css :min-height "100%"))
+          [:div {:class (if comment? (cx interactive-dom-class (css :min-height "100%")) (cx interactive-dom-class "us-44a0e978"))
                  :data-wc "editor-interactive-content-wrapper"
                  :id (str "interactive-" eid)
                  :ref #(set! (.-current interactive-ref) %)
                  :style {:line-height (if (and comment? (not note?)) "22px" "var(--page-lh, 26px)") :font-style :normal
                          :font-size (if (and comment? (not note?)) "16px" "var(--page-fs, 18px)") :font-weight :normal
                          :font-family layout/font-family}}
-           [:div {:class (css :min-height "100%")}
-            [:div {:class (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)
+           [:div {:class (if comment? (css :min-height "100%") "us-44a0e978")}
+            [:div {:class (if comment?
+                            (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)
+                            (str content-class " us-3965c3a6 us-44a0e978 " content-cls " us-1aef13be us-ead1f97b"))
                    :ref #(set! (.-current content-ref) %)
                    :content-editable true
                    :on-mouse-move (:on-mouse-move pointer-handlers)
@@ -1575,11 +1569,10 @@
                    :spell-check false
                    :style (if comment?
                            {:caret-color :transparent :padding "7px 10px" :min-height "44px"}
-                           (cond-> {:caret-color :transparent :padding "76px 65px"}
+                           (cond-> {:caret-color :transparent}
                              ;; Focus mode's typewriter: room above and below for the caret's line to
                              ;; stay at the middle of the page. Original: zen mode's padding.
-                             typewriter? (assoc :padding "50vh 65px")
-                             (not extra) (assoc :min-height "calc(100vh - 100px)")))}
+                             typewriter? (assoc :padding "50vh 65px")))}
              ^{:key ime-version} [:<> (blocks-view object eid font-size underlined)]]
             (when only-title?
               [:div {:class "page-empty-hint" :content-editable false
@@ -1596,14 +1589,18 @@
            [metrics content-cls nil]
            [synthetic-cursor (when-not link-box cursor)]
            (when-not comment? [doc-presence/others (:item-id object) interactive-ref])
+           (when-not comment? [page-search-views/layer (:item-id object) interactive-ref])
            (when (and link-box (not comment?)) [link-menu vk (:item-id object) link-box close-link!])]
           (when-let [bar (when-not comment? @page-selection-bar)]
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
           (when-not comment? [doc-presence/sender (:item-id object)])
+          (when-not comment? [a11y-views/region vk (:item-id object)])
           (when-not comment? [block-menu-views/menu vk])
           (when-not comment? [callout-views/menu vk])
+          (when-not comment? [image-views/lightbox])
           [search-views/menu]
+          (when-not comment? [search-views/hint])
           [display-as-views/menu]
           (when-not (or link-box comment?) [link-bubble-views/bubble open-link!])
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])

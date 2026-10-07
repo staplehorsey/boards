@@ -88,7 +88,7 @@ export async function runScenario({browser, target, baseUrl, scenario, fixtures}
   const context = await browser.newContext({viewport: VIEWPORT, deviceScaleFactor: 1, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write']});
   await context.addInitScript(initScript, {fixture});
   const page = await context.newPage();
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(Number(process.env.PARITY_TIMEOUT) || 10000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const checkpoints = [];

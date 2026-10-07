@@ -7,8 +7,11 @@
             [common.elevated :refer [elevated]]
             [common.fancy-input :refer [fancy-input]]
             [common.icon :refer [icon]]
+            [file.model :as file]
             [items.model :as model]
             [items.state]
+            [page.search.state :as page-search]
+            [page.search.views :as page-search-views]
             [items.views.meta :as meta]
             [items.url]
             [red.keyboard.views :as kb]
@@ -30,7 +33,8 @@
   []
   (flow/dispatch ::menu/close)
   (flow/dispatch :search.views.global/restore-content-focus)
-  (flow/dispatch ::menu/reset))
+  (flow/dispatch ::menu/reset)
+  (flow/dispatch ::page-search/reset))
 
 (defn toggle! []
   (if @(flow/subscribe ::menu/open?) (close!) (flow/dispatch ::menu/open-global-search)))
@@ -60,6 +64,7 @@
     [:div {:class (css :overscroll-behavior :contain :overflow-y :auto)}
      (cond
        (str/blank? text) nil
+       (and scope (= :page (file/file-type scope))) [page-search-views/results text scope]
        (and (empty? items) (empty? objects)) [:div {:class (css :padding-block "8px")} [heading "No results"]]
        :else
        [:div {:class (css :padding-block "8px")}
@@ -93,8 +98,15 @@
                      ;; Letters are the field's, not the board's tool keys.
                      :on-key-down (fn [^js e]
                                     (.stopPropagation e)
-                                    (when (= "Escape" (.-key e)) (close!)))
-                     :on-change #(flow/dispatch-sync ::menu/set-search-text (.. % -target -value))}]
+                                    (case (.-key e)
+                                      "Escape" (close!)
+                                      ;; In a doc, Enter steps through the matches.
+                                      "Enter" (when (and scope (= :page (file/file-type scope)))
+                                                (.preventDefault e)
+                                                (flow/dispatch ::page-search/step (:item-id scope) text (if (.-shiftKey e) -1 1)))
+                                      nil))
+                     :on-change #(do (flow/dispatch ::page-search/reset)
+                                     (flow/dispatch-sync ::menu/set-search-text (.. % -target -value)))}]
        [:button {:type :button :tab-index -1 :aria-label "Close"
                  :on-click #(close!)
                  :class (css :position :absolute :right 0 :top 0 :bottom 0 :padding-inline "11px" :display :flex
