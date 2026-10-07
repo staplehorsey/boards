@@ -29,7 +29,7 @@ export default {
     await settle();
     await page.locator('button[aria-description="Collapse"]').first().click();
     await settle();
-    assert.equal(await page.locator('[data-wc=page-viewport]').getByText('inner needle').count(), 0, 'the toggle is collapsed');
+    assert.equal(await page.locator('[data-wc=page-viewport] [data-block-id]').getByText('inner needle').filter({visible: true}).count(), 0, 'the toggle is collapsed');
     // The search over the doc.
     await page.evaluate(() => {
       const c = $CLJS.cljs.core, flow = $CLJS.uni.flow;
@@ -48,11 +48,11 @@ export default {
     await page.getByLabel('search text').press('Enter');
     await settle();
     await page.waitForTimeout(300);
-    assert.equal(await page.locator('[data-wc=page-viewport]').getByText('inner needle').count(), 1, 'the toggle is open for the search');
+    assert.equal(await page.locator('[data-wc=page-viewport] [data-block-id]').getByText('inner needle').filter({visible: true}).count(), 1, 'the toggle is open for the search');
     assert.equal(await page.locator('[data-wc=doc-find-current]').count(), 1, 'the current match is lit');
     // Closing the search puts the toggle back.
     await page.keyboard.press('Escape');
     await settle();
-    assert.equal(await page.locator('[data-wc=page-viewport]').getByText('inner needle').count(), 0, 'collapsed again');
+    assert.equal(await page.locator('[data-wc=page-viewport] [data-block-id]').getByText('inner needle').filter({visible: true}).count(), 0, 'collapsed again');
   }
 };

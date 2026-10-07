@@ -9,7 +9,8 @@
 (flow/reg-sub ::announcement
               ;; What to say for the caret of the doc's editor `vk`, if it is in the doc `page-id`.
               (fn [db vk page-id]
-                (let [[block-id _] (::input/caret db)
+                (let [caret (::input/caret db)
+                      block-id (when (vector? caret) (first caret))
                       o (when block-id (input/object db vk page-id))
                       blocks (when o (input/sorted-blocks o))
                       i (when blocks (input/block-index blocks block-id))]
