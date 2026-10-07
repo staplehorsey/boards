@@ -11,11 +11,11 @@
   258034-258795, 469273)."
   (:require ["/geom/unipath.js" :as unipath]
             [board.clipboard.apps.build :as build]
+            [board.clipboard.apps.connector :as connector]
             [board.clipboard.apps.palette :as palette]
             [board.freehand.model :as freehand]
             [geom.paper :as paper]
             [geom.rect :as rect]
-            [board.connector.state.add :as connector-add]
             [board.movable.state.add :as movable-add]
             [board.object.render :as render]
             [board.placeholder.state :as placeholder]
@@ -341,17 +341,11 @@
       (let [arrow? (= "arrow" (:type el))
             from (bound-end (first pts) (when arrow? (:startBinding el)) objects)
             to (bound-end (peek pts) (when arrow? (:endBinding el)) objects)
-            c (connector-add/preview db vk {:id (random-uuid)
-                                            :connector-type (if (true? (:elbowed el)) :elbow :straight)
-                                            :from (connector-add/end (:pos from) (:object from))
-                                            :to (connector-add/end (:pos to) (:object to))})
+            elbow? (true? (:elbowed el))
+            c (connector/make db vk {:type (if elbow? :elbow :straight) :from from :to to
+                                     :points (when-not elbow? (rest (butlast pts)))})
             color (stroke-color theme el)]
         (cond-> (-> c
-                    (update :data dissoc :text-anchor)
-                    (cond-> (and (not (true? (:elbowed el))) (> (count pts) 2))
-                      (assoc-in [:data :points] (vec (rest (butlast pts)))))
-                    (assoc-in [:data :rect] (build/points-rect (concat [(:pos from) (:pos to)]
-                                                                       (when-not (true? (:elbowed el)) (rest (butlast pts))))))
                     (assoc-in [:data :from-endpoint] (get endpoints (:startArrowhead el)))
                     (assoc-in [:data :to-endpoint] (get endpoints (:endArrowhead el)))
                     (assoc-in [:data :style] {:color (or color :default)}))
@@ -396,35 +390,9 @@
           group-ids (distinct (remove nil? (keep (fn [[_ p]] (when (and p (not (contains? by-id p))) p)) parent-ids)))
           groups (into {} (map (fn [g] [g (build/group-object file-id {:x 0 :y 0 :width 0 :height 0})])) group-ids)
           all (merge made groups)
-          ;; The nearest ancestor that has an object.
-          owner (fn owner [id]
-                  (loop [p (get parent-ids id)]
-                    (cond (nil? p) nil
-                          (contains? all p) p
-                          :else (recur (get parent-ids p)))))
-          placed (into {} (map (fn [[id o]]
-                                 (let [p (owner id)]
-                                   [id (cond-> o p (assoc-in [:data :parent-object-id] (:item-id (get all p))))])))
-                       all)
-          ;; A group is as big as what it holds.
-          children (group-by owner (keys all))
-          rect-of (fn rect-of [id]
-                    (let [o (get placed id)]
-                      (if (= :group (get-in o [:data :object-type]))
-                        (let [rs (keep rect-of (get children id))]
-                          (when (seq rs)
-                            (let [x0 (apply min (map :x rs)) y0 (apply min (map :y rs))
-                                  x1 (apply max (map #(+ (:x %) (:width %)) rs)) y1 (apply max (map #(+ (:y %) (:height %)) rs))]
-                              {:x x0 :y y0 :width (- x1 x0) :height (- y1 y0)})))
-                        (get-in o [:data :rect]))))
-          placed (reduce (fn [m id]
-                           (if (= :group (get-in (get m id) [:data :object-type]))
-                             (if-let [r (rect-of id)] (assoc-in m [id :data :rect] r) (dissoc m id))
-                             m))
-                         placed (keys placed))
           ;; In the order of the elements; groups where their first member is.
           order (distinct (mapcat (fn [el] (concat (reverse (take-while some? (iterate #(get parent-ids %) (get parent-ids (:id el))))) [(:id el)]))
                                   elements))
-          ordered (keep placed order)]
+          ordered (build/nest all order parent-ids)]
       (when (seq ordered)
-        {:objects (vec ordered) :copy-id [:excalidraw file-id (hash text)]}))))
+        {:objects ordered :copy-id [:excalidraw file-id (hash text)]}))))

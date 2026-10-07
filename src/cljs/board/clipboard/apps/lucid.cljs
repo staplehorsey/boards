@@ -15,12 +15,12 @@
   Original: LSf with ESf, kSf, $Pf, ySf, tSf, nSf, qSf, MOf, ROf, TOf, FPf, APf, tPf, ORf, ERf, PFf, JOf
   and Hzf (main.js:260100-263615, 469760-469800)."
   (:require [board.clipboard.apps.build :as build]
+            [board.clipboard.apps.connector :as connector]
             [board.clipboard.apps.lucid.model :as model]
             [board.clipboard.apps.lucid.read :as read]
             [board.clipboard.apps.lucid.text :as text]
             [board.clipboard.apps.palette :as palette]
             [board.clipboard.data :as data]
-            [board.connector.state.add :as connector-add]
             [board.editor.state :as editor]
             [board.movable.state.add :as movable-add]
             [board.object.render :as render]
@@ -28,7 +28,6 @@
             [board.text.layout :as layout]
             [board.text.state :as text-state]
             [clojure.string :as str]
-            [editor.core.model.html :as html]
             [geom.rect :as rect]
             [theme.state]
             [uni.flow :as flow]))
@@ -110,29 +109,6 @@
       (and flip-y? (contains? #{:trapezoid :triangle :flipped-trapezoid :cylinder} shape)) [shape (mod (+ turn 180) 360)]
       :else [shape turn])))
 
-(defn- quarter-turn [angle] (mod (* 90 (js/Math.round (/ angle 90))) 360))
-
-(defn- turned-rect
-  "The rect of `n` with its sides swapped for a quarter turn, rounded to 6 decimals; and the angle as
-  a quarter turn. Original: GPf."
-  [{:keys [rect angle]}]
-  (let [a (quarter-turn (or angle 0))
-        {:keys [x y width height]} (if (#{90 270} a)
-                                     {:x (+ (:x rect) (/ (- (:width rect) (:height rect)) 2)) :y (+ (:y rect) (/ (- (:height rect) (:width rect)) 2))
-                                      :width (:height rect) :height (:width rect)}
-                                     rect)
-        r6 #(/ (js/Math.round (* % 1e6)) 1e6)]
-    {:angle a :rect {:x (r6 x) :y (r6 y) :width (r6 width) :height (r6 height)}}))
-
-(defn- placed
-  "`object` in `rect` turned by `angle`, its size its ideal one. Original: K0."
-  [object rect angle]
-  (-> object
-      (update :data dissoc :autosize)
-      (assoc-in [:data :rect] (rect/round-out rect))
-      (update-in [:data :ideal-size] merge (select-keys rect [:width :height]))
-      (assoc-in [:data :angle] angle)))
-
 (defn- text-aligned [{:keys [TextAlign]}] (case TextAlign "left" :left "right" :right :center))
 
 (defn- text-valigned [props]
@@ -143,7 +119,7 @@
 (defn- available-width
   "How wide the text of shape `object` can be. Original: rPf."
   [object]
-  (let [turned (turned-rect {:rect (get-in object [:data :rect]) :angle (get-in object [:data :angle])})
+  (let [turned (build/quarter-turned {:rect (get-in object [:data :rect]) :angle (get-in object [:data :angle])})
         o (-> object (assoc-in [:data :rect] (:rect turned)))]
     (:width (render/shape-text-box o))))
 
@@ -156,24 +132,16 @@
         total (when-not (re-find #"[^\x20-\x7E]" (or plain-text "")) (reduce + (map count words)))
         sizes (drop-while #(not= % size) (reverse (text-state/supported-text-sizes object)))
         fits? (fn [s]
-                (let [px (build/text-px s)]
+                (let [px (render/text-font-sizes s)]
                   (or (and total (<= (* total px) width))
                       (every? #(<= (layout/measure % px (when bold? #{:b})) width) words))))]
     (or (first (filter fits? sizes)) (last sizes))))
-
-(defn- blocks-content
-  "The content of `blocks` for an object of `type`, the blocks the type has, each with its indent (0
-  where it has none)."
-  [blocks type]
-  (let [content (data/blocks->content (html/restrict blocks {:block-tags (editor/supported-block-tags type)
-                                                               :inline-tags (editor/supported-inline-tags type)}))]
-    (update-vals content #(update % :indent (fnil identity 0)))))
 
 (defn- with-area
   "`object` with the text of `area` ({:t :m}), sized as it is and aligned as its first line says. Original: APf."
   [object area]
   (let [type (get-in object [:data :object-type])
-        soft? (boolean (seq (editor/supported-inline-tags type)))
+        soft? (editor/soft-returns? type)
         {:keys [blocks font-size align]} (text/read-area area soft?)]
     (if-not (seq blocks)
       object
@@ -184,7 +152,7 @@
                      size
                      (fitting-size object (if (contains? fit-shapes shape-type) (text-state/next-text-size object true size) size)
                                    (text/plain area) (boolean (some #(some (fn [l] (some #{:b} (:marks l))) (:leaves %)) blocks)))))]
-        (cond-> (assoc-in object [:data :content] (blocks-content blocks type))
+        (cond-> (assoc-in object [:data :content] (build/blocks-content blocks type))
           align (assoc-in [:data :style :text-align] align)
           size (text-state/set-font-size size))))))
 
@@ -222,11 +190,11 @@
   "A shape for block `n`. Original: $Pf."
   [db file-id theme elements n]
   (let [[shape turn] (shape-and-angle n)
-        {:keys [angle rect]} (turned-rect n)
+        {:keys [angle rect]} (build/quarter-turned n)
         style (style-of elements (:props n))
         o (-> (movable-add/new-unstyled-object db {:type :shape :shape-type shape} file-id)
               (update :data dissoc :ideal-size)
-              (placed rect (mod (+ angle turn) 360)))
+              (build/placed rect (mod (+ angle turn) 360)))
         o (if (contains? #{:left-brace :right-brace} shape)
             (outline-only theme o style)
             (fill-and-line theme o style))]
@@ -235,7 +203,7 @@
 (defn- text-object [db file-id n]
   (when (text/text-area (:props n))
     {:object (-> (movable-add/new-object db {:type :text} file-id)
-                 (placed (:rect n) 0)
+                 (build/placed (:rect n) 0)
                  (cond-> (false? (get-in n [:props :FixedWidth])) (assoc-in [:data :autosize] true))
                  (with-text (:props n)))
      :angle 0}))
@@ -246,7 +214,7 @@
         color (when fill (:key (palette/sticker-style theme fill)))
         o (-> (simple-note/new-note db file-id {})
               (assoc-in [:data :style :show-author?] false)
-              (placed (:rect n) 0)
+              (build/placed (:rect n) 0)
               (cond-> color (assoc-in [:data :style :color] color))
               (with-text (:props n)))]
     {:object (assoc-in o [:data :style :autosize-text?] (some? (get-in n [:props :DynamicFontSize]))) :angle 0}))
@@ -266,7 +234,7 @@
   [db file-id theme elements n title]
   {:object (-> (movable-add/new-unstyled-object db {:type :frame} file-id)
                (update :data #(-> % (dissoc :style) (merge {:frame-type :plain :section true :clip-content false :style (frame-style theme (style-of elements (:props n)))})))
-               (placed (:rect n) 0)
+               (build/placed (:rect n) 0)
                (assoc-in [:data :content] nil)
                (assoc-in [:data :text] (or title "")))
    :angle 0})
@@ -286,7 +254,7 @@
   "One of the two braces of a bracket: a left brace at its side, at its angle (the other side's turned
   half way round), drawn with its line. Original: zRf."
   [db file-id theme elements n]
-  (let [{:keys [angle]} (turned-rect n)
+  (let [{:keys [angle]} (build/quarter-turned n)
         {:keys [rect side props]} n
         style (style-of elements props)
         thick (min 16 (/ (:height rect) 8))
@@ -297,10 +265,10 @@
         cx (+ (:x p) (* shift (js/Math.cos a)))
         cy (+ (:y p) (* shift (js/Math.sin a)))
         box {:x (- cx (/ wide 2)) :y (- cy (/ (:height rect) 2)) :width wide :height (:height rect)}
-        {:keys [rect]} (turned-rect {:rect box :angle angle})]
+        {:keys [rect]} (build/quarter-turned {:rect box :angle angle})]
     {:object (-> (movable-add/new-unstyled-object db {:type :shape :shape-type :left-brace} file-id)
                  (update :data dissoc :ideal-size)
-                 (placed rect (mod (+ angle (* 180 side)) 360))
+                 (build/placed rect (mod (+ angle (* 180 side)) 360))
                  (as-> o (outline-only theme o style)))
      :angle nil}))
 
@@ -308,7 +276,7 @@
   "The title of a bracket, a text above it. Original: ARf."
   [db file-id n]
   {:object (-> (movable-add/new-object db {:type :text} file-id)
-               (placed (assoc (:rect n) :y (- (get-in n [:rect :y]) 28) :height 28) 0)
+               (build/placed (assoc (:rect n) :y (- (get-in n [:rect :y]) 28) :height 28) 0)
                (assoc-in [:data :autosize] true)
                (assoc-in [:data :style :text-align] :left)
                (with-area (get-in n [:props :Text])))
@@ -377,22 +345,16 @@
       {:blocks (vec blocks)
        :anchor (let [l (:Location (first areas))] (when (finite? l) (max 0 (min 1 l))))})))
 
-(defn- connector
+(defn- line-connector
   "A connector from end `from` to end `to`, through `points`, drawn as line `props` says. Original: tSf."
   [db vk theme props from to points]
-  (let [c (connector-add/preview db vk {:id (random-uuid)
-                                        :connector-type (if (= "elbow" (:Shape props)) :elbow :straight)
-                                        :from (connector-add/end (:pos from) (:object from))
-                                        :to (connector-add/end (:pos to) (:object to))})
+  (let [c (connector/make db vk {:type (if (= "elbow" (:Shape props)) :elbow :straight) :from from :to to :points points})
         color (let [lc (:LineColor props)
                     css (if (contains? #{nil "unset"} lc) "#3a414a" (:css (color-of lc)))]
                 (when css (:key (palette/match theme css [:own]))))]
     (cond-> (-> c
-                (update :data dissoc :text-anchor)
                 (assoc-in [:data :from-endpoint] (get endpoints (get-in props [:Endpoint1 :Style])))
-                (assoc-in [:data :to-endpoint] (get endpoints (get-in props [:Endpoint2 :Style])))
-                (assoc-in [:data :rect] (build/points-rect (concat [(:pos from) (:pos to)] points))))
-      (seq points) (assoc-in [:data :points] (vec points))
+                (assoc-in [:data :to-endpoint] (get endpoints (get-in props [:Endpoint2 :Style]))))
       color (assoc-in [:data :style :color] color)
       (dashed? {:stroke-style (:StrokeStyle props)}) (assoc-in [:data :style :deco] :dashes))))
 
@@ -403,7 +365,7 @@
 
 (defn- with-label [object props]
   (if-let [{:keys [blocks anchor]} (label-text props)]
-    (let [content (blocks-content blocks :connector)]
+    (let [content (build/blocks-content blocks :connector)]
       (cond-> (assoc-in object [:data :content] content)
         anchor (assoc-in [:data :text-anchor] {:rel anchor})))
     object))
@@ -418,9 +380,9 @@
                 (seq (keep #(some-> (:p %) model/point) (when (sequential? (:BezierJoints props)) (:BezierJoints props)))))]
     (when (and from to)
       (if (= "cyclical" (:Shape props))
-        [(with-label (connector db vk theme props from to [(control-point (:pos from) (:pos to))]) props)
-         (connector db vk theme props to from [(control-point (:pos to) (:pos from))])]
-        [(with-label (connector db vk theme props from to bends) props)]))))
+        [(with-label (line-connector db vk theme props from to [(control-point (:pos from) (:pos to))]) props)
+         (line-connector db vk theme props to from [(control-point (:pos to) (:pos from))])]
+        [(with-label (line-connector db vk theme props from to bends) props)]))))
 
 ;; ---------------------------------------------------------------------------
 ;; The conversion
@@ -450,29 +412,10 @@
                             acc))
                         {} nodes)
           objects (merge (into {} (map (fn [[id m]] [id (:object m)])) made) lines)
-          ;; The nearest ancestor that has an object.
-          owner (fn [id] (loop [p (:parent (get by-id id))]
-                           (cond (nil? p) nil (contains? objects p) p :else (recur (:parent (get by-id p))))))
-          held (set (keep owner (keys objects)))
-          ;; A group is as big as what it holds, and a group that holds nothing is not made.
-          grouped (reduce (fn [objs id]
-                            (let [kids (filter #(= id (owner %)) (keys objs))
-                                  rects (keep #(get-in objs [% :data :rect]) kids)]
-                              (if (and (= :group (get-in objs [id :data :object-type])) (not (contains? held id)))
-                                objs
-                                (cond-> objs
-                                  (= :group (get-in objs [id :data :object-type])) (assoc-in [id :data :rect] (rect/bounding-rect rects))))))
-                          objects (reverse (map :id (filter #(= :group (:kind %)) nodes))))
-          result (vec (keep (fn [n]
-                              (let [id (:id n)]
-                                (concat (when-let [o (get grouped id)]
-                                          (when-not (and (= :group (get-in o [:data :object-type])) (not (contains? held id)))
-                                            [(cond-> o (owner id) (assoc-in [:data :parent-object-id] (:item-id (get grouped (owner id)))))]))
-                                        (when-let [o (get grouped (str id "/back"))]
-                                          [(cond-> o (owner id) (assoc-in [:data :parent-object-id] (:item-id (get grouped (owner id)))))]))))
-                            nodes))]
-      (when-let [objs (seq (apply concat result))]
-        {:objects (vec objs) :copy-id [:lucid file-id (hash content)]}))
+          parents (into {} (mapcat (fn [n] [[(:id n) (:parent n)] [(str (:id n) "/back") (:parent n)]])) nodes)
+          result (build/nest objects (mapcat (fn [n] [(:id n) (str (:id n) "/back")]) nodes) parents)]
+      (when (seq result)
+        {:objects result :copy-id [:lucid file-id (hash content)]}))
     (catch :default e
       (if-let [err (read/error-of e)]
         {:error err}

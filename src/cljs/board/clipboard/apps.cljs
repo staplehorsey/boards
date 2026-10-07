@@ -5,7 +5,8 @@
                            it holds none, {:error {:reason kw}} when it can't be used, else the
                            data to convert;
     (convert db vk data)   its objects for the board of `vk`: {:objects [...] :copy-id id
-                           :items [...]}, nil when there is nothing to make of it.
+                           :table-items [...]}, nil when there is nothing to make of it
+                           (the head and row items of the tables among the objects).
   They are tried in the order the original does (A4b). Original: the :board method of nsd (the
   clipboard's apps), with Ard for the messages."
   (:require [app.snackbar.state :as snackbar]

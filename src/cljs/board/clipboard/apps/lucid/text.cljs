@@ -4,7 +4,8 @@
   a list item when the line's block marks say so, its pieces bold, italic, struck, underlined or
   linked as the marks say; and the size and alignment most of it has.
   Original: board.clipboard.lucid.text (AIf, IIf, CIf, DIf, FIf, EIf, wIf, xIf; main.js:261193-261355)."
-  (:require [board.clipboard.apps.lucid.read :as read]
+  (:require [board.clipboard.apps.build :as build]
+            [board.clipboard.apps.lucid.read :as read]
             [clojure.string :as str]))
 
 (def ^:private excluded-areas
@@ -61,8 +62,6 @@
 
 (def ^:private block-marks #{"p" "mb" "ir" "il" "a" "t" ":t" "l"})
 
-(defn- http-url? [s] (boolean (re-find #"^https?://\S+$" s)))
-
 (defn- marks-at
   "{name value} of the marks of `marks` that cover character `i`. Original: FIf."
   [marks i]
@@ -75,7 +74,7 @@
                (some #(when (and (map? %) (= "ext" (:tp %))) (:url %)) (get st "lk")))]
     {:text (unemoji s)
      :marks (cond-> []
-              (and (string? link) (http-url? link)) (conj [:a {:href link}])
+              (and (string? link) (build/http-url? link)) (conj [:a {:href link}])
               (get st "u") (conj :u)
               (get st "k") (conj :s)
               (get st "i") (conj :i)
