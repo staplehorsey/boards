@@ -13,6 +13,7 @@
             [board.table.edit :as edit]
             [board.table.model :as model]
             [board.table.render :as table-render]
+            [common.reactions.state.emoji]
             [editor.core.model.nodes :as nodes]
             [editor.core.state.hover]
             [editor.core.state.undo]
@@ -155,6 +156,9 @@
     (quiet! edit/start-edit vk id row-id col-id :click-pos pos)
     (flow/dispatch :editor.core.state.focus/request-focus id)
     (flow/dispatch :editor.selection.state/end-drag-select id)
+    ;; The cell's editor context is built again as it goes into input mode.
+    (flow/dispatch :common.reactions.state.emoji/load-emojis)
+    (flow/dispatch :common.reactions.state.emoji/load-emojis)
     (flow/dispatch :editor.selection.move/set-orientation-from-point id text)
     (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update id false)))
 
@@ -189,14 +193,14 @@
           (and (= ready cell-ids) (not (.-shiftKey e)))
           (click-into-cell! vk id cell-ids pos)
 
-          ;; Shift takes in the cells up to this one; no editor is ready for a range.
-          (and (.-shiftKey e) sel)
-          (do (when ready (flow/dispatch :editor.core.state.focus/set-dom-focus id false))
-              (quiet! select id (:anchor sel) cell :cells))
-
+          ;; Any other press on a cell is a press as on an object (the pointer is
+          ;; pressed on the cells, the auto-pan runs); shift takes in the cells up to
+          ;; this one, the focus cell being this one.
           :else
           (do (flow/dispatch :common.table.selection.state/set-select-cell-mouse-pressed true)
-              (when-not (and sel (in-selection? sel cell) (not= (:anchor sel) (:focus sel)))
+              (cond
+                (and (.-shiftKey e) sel) (quiet! select id (:anchor sel) cell :cells)
+                (not (and sel (in-selection? sel cell) (not= (:anchor sel) (:focus sel))))
                 (quiet! select id cell cell :cells))
               (press-cell! vk id e)
               (when ready (flow/dispatch :editor.core.state.focus/set-dom-focus id false))
