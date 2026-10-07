@@ -118,8 +118,9 @@
 
 (defn fetch-action
   "POSTs action with params; resolves with {:status :body}, rejects with it
-  (or with {:status 0} when the network failed). A 401 goes to the login."
-  [action params]
+  (or with {:status 0} when the network failed). A 401 goes to the login,
+  unless :no-login? (the boot asks for a visitor session first)."
+  [action params & [{:keys [no-login?]}]]
   (-> (js/fetch (str "/api/" action)
                 #js {:method "POST" :credentials "same-origin"
                      :headers #js {"content-type" "application/json" "accept" "application/json"}
@@ -136,7 +137,7 @@
                                          (try (<-json-value (js/JSON.parse text)) (catch :default _ {:message text})))
                                   reply {:status (.-status res) :body body}]
                               ;; A sensitive change asks to confirm who it is (account.state.reauth), not to log in.
-                              (when (and (= 401 (.-status res)) (not= "fresh-token-required" (:error body))) (go-to-login!))
+                              (when (and (= 401 (.-status res)) (not no-login?) (not= "fresh-token-required" (:error body))) (go-to-login!))
                               (when (and (= 403 (.-status res)) (= "totp-setup-required" (:error body)))
                                 (go-to-2fa-setup!))
                               (if (.-ok res) reply (throw (ex-info "request failed" reply)))))))))

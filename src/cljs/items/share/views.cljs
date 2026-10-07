@@ -79,37 +79,72 @@
                                  :on-click #(flow/dispatch ::state/share-with-team item-id @team @role)}
            "Share"]]]))))
 
-(defn- link-form [item-id]
-  (r/with-let [role (r/atom "viewer") password (r/atom "")]
-    (let [url (<sub ::state/new-link)]
-      (if-not (<sub ::state/links-allowed?)
-        [section "Link"
-         [:div {:style {:opacity 0.7 :font-size "13px"} :data-wc :share-links-disabled}
-          "Public link access is turned off for this workspace."]]
-      [section "Link"
-       [:div {:style {:opacity 0.7 :font-size "13px"}}
-        "Anyone with the link can open this, without an account. People who aren't signed in only view, "
-        "unless the link allows anonymous comments."]
+(def ^:private public-options
+  "Original: OTf with ISf's words."
+  [["disabled" "No access"] ["view" "Can view"] ["comment" "Can comment"] ["readwrite" "Can edit"]])
+
+(defn- public-password
+  "The public access's password: add one (8 characters at least), change or
+  remove it. Original: ATf."
+  [item-id password?]
+  (r/with-let [editing? (r/atom false) password (r/atom "")]
+    (let [save! #(when (>= (count @password) 8)
+                   (flow/dispatch ::state/set-public-access item-id {:password @password})
+                   (reset! password "")
+                   (reset! editing? false))]
+      (if (or @editing? (not password?))
+        [row
+         [:input {:type :password :placeholder (if password? "New password" "Password (optional)") :aria-label "Link password"
+                  :value @password :data-wc :share-link-password :auto-complete "new-password"
+                  :style {:flex 1 :padding "6px" :font "inherit" :min-width 0}
+                  :on-change #(reset! password (.. % -target -value))
+                  :on-key-down #(case (.-key %) "Enter" (save!) "Escape" (do (.stopPropagation %) (reset! editing? false)) nil)}]
+         [button/styled-button {:variant :secondary :size :s :data-wc :share-save-password
+                                :disabled? (< (count @password) 8) :on-click save!}
+          "Set password"]]
+        [row
+         [:span {:data-wc :share-has-password :style {:flex 1 :opacity 0.8 :font-size "13px"}} "Password protected"]
+         [button/styled-button {:variant :flat :size :s :data-wc :share-set-password :on-click #(reset! editing? true)}
+          "Change password"]
+         [button/styled-button {:variant :flat :size :s :data-wc :share-remove-password
+                                :on-click #(flow/dispatch ::state/set-public-access item-id {:password nil})}
+          "Remove password"]]))))
+
+(defn- public-form
+  "Anyone with a link: the item's own address opens for anyone, with the
+  access chosen here. Original: PTf, ATf and DTf."
+  [item-id]
+  (let [{:keys [access url inherited-from can-change? allow-visitor-updates] :as public} (<sub ::state/public item-id)
+        item (<sub :items.state/item item-id)
+        link (or (when item (<sub :items.url/labeled-url item)) url)
+        on? (and public (not= "disabled" access))]
+    (cond
+      (nil? public) nil
+      (not (<sub ::state/links-allowed?))
+      [section "Anyone with a link"
+       [:div {:style {:opacity 0.7 :font-size "13px"} :data-wc :share-links-disabled}
+        "Public link access is turned off for this workspace."]]
+      :else
+      [section "Anyone with a link"
        [row
-        [role-select @role #(reset! role %) "Link access"]
-        [:input {:type :password :placeholder "Password (optional)" :aria-label "Link password" :value @password
-                 :data-wc :share-link-password :auto-complete "new-password"
-                 :style {:flex 1 :padding "8px" :font "inherit" :min-width 0}
-                 :on-change #(reset! password (.. % -target -value))}]
-        [button/styled-button {:variant :secondary :size :s :data-wc :share-create-link
-                               :disabled? (and (seq @password) (< (count @password) 8))
-                               :on-click #(do (flow/dispatch ::state/create-link item-id @role @password)
-                                              (reset! password ""))}
-         "Create link"]]
-       (when (and (seq @password) (< (count @password) 8))
-         [:div {:style {:opacity 0.7 :font-size "13px"}} "A password has at least 8 characters."])
-       (when url
+        [:span {:style {:flex 1 :font-size "13px" :opacity 0.8}}
+         (if inherited-from "Set on the folder it is in. Change it here for this one." "Anyone who opens its link, without an account.")]
+        (into [:select {:value access :aria-label "Anyone with a link" :data-wc :share-public-access :disabled (not can-change?)
+                        :style {:font "inherit" :padding "6px"}
+                        :on-change #(flow/dispatch ::state/set-public-access item-id {:access (.. % -target -value)})}]
+              (for [[v title] public-options] [:option {:value v} title]))]
+       (when (and on? can-change? (#{"comment" "readwrite"} access))
+         [:label {:style {:display :flex :gap "6px" :align-items :center :font-size "13px"}}
+          [:input {:type :checkbox :checked (boolean allow-visitor-updates) :data-wc :share-allow-anonymous
+                   :on-change #(flow/dispatch ::state/set-public-access item-id {:allow-visitor-updates (.. % -target -checked)})}]
+          (str "Allow anonymous comments" (when (= "readwrite" access) " and edits"))])
+       (when (and on? can-change?) [public-password item-id (:password? public)])
+       (when (and on? link)
          [row
-          [:input {:type :text :read-only true :value url :aria-label "Share link" :data-wc :share-link
-                   :style {:flex 1 :padding "8px" :font "inherit"}}]
-          [button/styled-button {:variant :flat :size :s
-                                 :on-click #(some-> js/navigator .-clipboard (.writeText url))}
-           "Copy"]])]))))
+          [:input {:type :text :read-only true :value link :aria-label "Share link" :data-wc :share-link
+                   :style {:flex 1 :padding "6px" :font "inherit" :min-width 0} :on-focus #(.select (.-target %))}]
+          [button/styled-button {:variant :flat :size :s :on-click #(some-> js/navigator .-clipboard (.writeText link))}
+           "Copy"]])])))
 
 (defn- option-switch [checked? disabled? label on-change data-wc]
   [:label {:style {:display :flex :gap "6px" :align-items :center :font-size "13px" :opacity (if disabled? 0.5 1)}}
@@ -148,52 +183,7 @@
   (case kind
     "user" email
     "team" (str "Team " team-name)
-    "link" "Anyone with a link"
     kind))
-
-(defn- link-password-buttons
-  "Set a new password on a link share, or take its password off."
-  [item-id {:keys [share-id password?]}]
-  (r/with-let [editing? (r/atom false) password (r/atom "")]
-    (let [save! #(when (>= (count @password) 8)
-                   (flow/dispatch ::state/set-share-password item-id share-id @password)
-                   (reset! password "")
-                   (reset! editing? false))]
-      (if @editing?
-        [:<>
-         [:input {:type :password :placeholder "New password" :aria-label "New link password" :value @password
-                  :data-wc :share-new-password :auto-focus true :auto-complete "new-password"
-                  :style {:width "130px" :padding "4px" :font "inherit"}
-                  :on-change #(reset! password (.. % -target -value))
-                  :on-key-down #(case (.-key %) "Enter" (save!) "Escape" (do (.stopPropagation %) (reset! editing? false)) nil)}]
-         [button/styled-button {:variant :secondary :size :s :data-wc :share-save-password
-                                :disabled? (< (count @password) 8) :on-click save!}
-          "Save"]]
-        [:<>
-         [button/styled-button {:variant :flat :size :s :data-wc :share-set-password :on-click #(reset! editing? true)}
-          (if password? "Change password" "Add password")]
-         (when password?
-           [button/styled-button {:variant :flat :size :s :data-wc :share-remove-password
-                                  :on-click #(flow/dispatch ::state/set-share-password item-id share-id nil)}
-            "Remove password"])]))))
-
-(defn- link-extras
-  "A link's address to copy again, and whether people who aren't signed in may
-  do what the link allows (comment, or edit) or only view. Original: the
-  share menu's \"Allow anonymous comments\" (and edits) switch (DTf,
-  `:allow-visitor-updates`)."
-  [item-id {:keys [share-id role url] :as s}]
-  [:div {:style {:display :flex :flex-direction :column :gap "4px" :padding "0 0 6px"}}
-   (when url
-     [row
-      [:input {:type :text :read-only true :value url :aria-label "Link address" :data-wc :share-link-url
-               :style {:flex 1 :padding "4px" :font "inherit" :min-width 0} :on-focus #(.select (.-target %))}]
-      [button/styled-button {:variant :flat :size :s :on-click #(some-> js/navigator .-clipboard (.writeText url))} "Copy"]])
-   (when (not= "viewer" role)
-     [:label {:style {:display :flex :gap "6px" :align-items :center :font-size "13px"}}
-      [:input {:type :checkbox :checked (boolean (:allow-anonymous? s)) :data-wc :share-allow-anonymous
-               :on-change #(flow/dispatch ::state/set-share-anonymous item-id share-id (.. % -target -checked))}]
-      (str "Allow anonymous comments" (when (= "editor" role) " and edits"))])])
 
 (defn- shares-list [item-id]
   (let [shares (<sub ::state/shares item-id)]
@@ -205,17 +195,11 @@
                [:li {:data-wc :share-row
                      :style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
                              :border-bottom "1px solid rgba(128,128,128,.25)"}}
-                [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}} (share-label s)
-                 (when (:password? s) [:span {:data-wc :share-has-password :style {:opacity 0.7}} " (password protected)"])]
+                [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}} (share-label s)]
                 [:span {:style {:opacity 0.7}} (case role "editor" "Can edit" "commenter" "Can comment" "Can view")]
-                (when (= "link" (:kind s))
-                  [link-password-buttons item-id s])
                 [button/styled-button {:variant :flat :size :s :data-wc :share-remove
                                        :on-click #(flow/dispatch ::state/unshare item-id share-id)}
-                 "Remove"]]))
-       (doall
-        (for [s shares :when (= "link" (:kind s))]
-          ^{:key (str "link-" (:share-id s))} [link-extras item-id s]))])))
+                 "Remove"]]))])))
 
 (defn- access-requests [item-id]
   (let [requests (<sub ::state/access-requests item-id)]
@@ -271,7 +255,7 @@
         [:<>
          [person-form item-id]
          [team-form item-id]
-         [link-form item-id]
+         [public-form item-id]
          (when embed? [board-link item-id])])
       (when error [:div {:role :alert :data-wc :share-error :style {:color "crimson"}} error])
       (when-not (and embed? (= :embed @tab))
@@ -289,6 +273,7 @@
   waiting, the workspace's link access) when an item opens."
   [item-id]
   (r/with-let [_ (do (flow/dispatch ::state/load-shares item-id)
+                     (flow/dispatch ::state/load-public item-id)
                      (flow/dispatch ::state/load-access-requests item-id)
                      (flow/dispatch ::state/load-link-access))]
     nil))

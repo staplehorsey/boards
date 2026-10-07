@@ -1,7 +1,7 @@
 // The rest of sharing in the app: the Share button says who can open the
 // board (and shows a dot for requests waiting), a guest leaves a board shared
 // with them from its menu, and an admin turns public link access off in
-// Settings → General, after which the Share dialog makes no links.
+// Settings → General, after which the Share dialog offers no public access.
 //
 //   BOARDS_URL=http://localhost:8850 node tests/server/sharing-extras-ui.mjs
 import {BASE, api, assert, email, login, run, step, waitFor} from './lib.mjs';
@@ -20,7 +20,7 @@ await run('sharing extras UI', async browser => {
 
   await step('the Share button says who can open the board', async () => {
     assert.match(await tooltip(), /Current permissions: anyone in workspace can access/);
-    await api(page, 'items.share', {'item-id': board, role: 'commenter'});
+    await api(page, 'items.set-public-access', {'item-id': board, access: 'comment'});
     await page.reload();
     await page.waitForFunction(() => window.__boards?.connected(), null, {timeout: 20000});
     await waitFor(async () => /anyone with a link can comment/.test(await tooltip()), {message: 'the link in the tooltip'});
@@ -28,6 +28,8 @@ await run('sharing extras UI', async browser => {
 
   let bo;
   await step('a request for access shows a dot and the count', async () => {
+    // Public access would let Bo in without asking.
+    await api(page, 'items.set-public-access', {'item-id': board, access: 'disabled'});
     bo = await login(browser, 'XtraBo');
     await api(bo.page, 'items.request-access', {'item-id': board, message: 'Please'});
     await page.reload();
@@ -52,7 +54,7 @@ await run('sharing extras UI', async browser => {
     assert.equal(res, 403);
   });
 
-  await step('an admin turns public link access off; the Share dialog then makes no links', async () => {
+  await step('an admin turns public link access off; the Share dialog then offers no public access', async () => {
     await page.getByRole('button', {name: 'Workspace menu'}).click();
     await page.getByRole('menuitem', {name: 'Settings'}).click();
     const dialog = page.getByRole('dialog', {name: 'Workspace settings'});
@@ -63,6 +65,6 @@ await run('sharing extras UI', async browser => {
     await page.keyboard.press('Escape');
     await page.locator('[data-wc="share-button"]').click();
     await page.locator('[data-wc="share-links-disabled"]').waitFor();
-    assert.equal(await page.locator('[data-wc="share-create-link"]').count(), 0);
+    assert.equal(await page.locator('[data-wc="share-public-access"]').count(), 0);
   });
 });
