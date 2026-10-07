@@ -9,7 +9,9 @@
 //   3. File → Export… writes the open board as a .boards file;
 //   4. File → Import… reads it back as a copy;
 //   5. File → Connect to a Server… opens a server in its own window;
-//   6. after a restart the library is still there and the tour isn't.
+//   6. File → Sync with a Server… signs the library in to a server (its
+//      /auth/connect page, in a window the main process watches);
+//   7. after a restart the library is still there and the tour isn't.
 //
 // Needs the client in desktop/app (npm run client) and a display: on Linux
 // without one it runs itself under xvfb-run.
@@ -48,8 +50,25 @@ if (!process.env.BOARDS_E2E_EXECUTABLE && !existsSync(path.join(DESKTOP, 'app/in
 const userData = mkdtempSync(path.join(os.tmpdir(), 'boards-desktop-e2e-'));
 const exported = path.join(userData, 'Exported.boards');
 
-// A stand-in Boards server for File → Connect to a Server….
+// A stand-in Boards server for File → Connect to a Server… and Sync with a
+// Server…: its page, /app-config, /auth/connect (which allows at once) and
+// account.get-user for the token it hands out.
 const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type,accept'};
+  const json = body => { res.writeHead(200, {'content-type': 'application/json', ...cors}); res.end(JSON.stringify(body)); };
+  if (req.method === 'OPTIONS') { res.writeHead(204, {...cors, 'access-control-allow-methods': 'GET,POST'}); res.end(); return; }
+  if (url.pathname === '/app-config') return json({auth: 'builtin', connect: true, protocol: 1, 'min-client-protocol': 1, version: 'test'});
+  if (url.pathname === '/auth/connect') {
+    res.writeHead(302, {location: `/auth/connect/done#token=desktop-token&state=${url.searchParams.get('state')}`});
+    res.end();
+    return;
+  }
+  if (url.pathname === '/api/account.get-user') {
+    if (req.headers.authorization !== 'Bearer desktop-token') { res.writeHead(401, cors); res.end('{}'); return; }
+    return json({'user-id': '0f8fad5b-d9cb-469f-a165-70867728950e', email: 'desk@test.dev', name: 'Desk',
+                 workspaces: [{'workspace-id': '7c9e6679-7425-40de-944b-e07fc1f90ae7', name: 'Desk', role: 'owner'}]});
+  }
   res.writeHead(200, {'content-type': 'text/html'});
   res.end('<!doctype html><title>Stand-in server</title><h1>Boards server</h1>');
 });
@@ -161,6 +180,19 @@ await check('File → Connect to a Server… opens the server in its own window'
   assert.equal(await remote.locator('h1').innerText(), 'Boards server');
   assert.equal(await remote.evaluate(() => typeof window.boardsDesktop), 'undefined', 'servers get no desktop bridge');
   await remote.close();
+});
+
+await check('File → Sync with a Server… signs the library in to a server', async () => {
+  await menu(app, 'sync');
+  await page.locator('[data-wc=server-sync-dialog]').waitFor({timeout: 10000});
+  await page.locator('[data-wc=sync-server-address]').fill(serverUrl);
+  await page.locator('[data-wc=sync-sign-in]').click();
+  await page.waitForFunction(() => window.__boardsLocalSync?.connected(), null, {timeout: 15000});
+  await page.locator('[data-wc=sync-board-list]').waitFor();
+  assert.match(await page.locator('[data-wc=server-sync-dialog]').innerText(), /desk@test\.dev/);
+  for (let i = 0; i < 20 && app.windows().length > 1; i++) await page.waitForTimeout(100);
+  assert.equal(app.windows().length, 1, 'the sign-in window closed');
+  await page.keyboard.press('Escape');
 });
 
 errors.push(...page.errors);
