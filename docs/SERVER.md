@@ -253,7 +253,33 @@ The client reads `GET /app-config` first:
 - **Email** (optional): `SMTP_URL` (`smtps://user:pass@smtp.example.com`,
   or `smtp://host:587?tls=required`) and `SMTP_FROM`. Invitations
   (`workspace.invite` answers `emailed`) and reset links go out by email;
-  without it the app shows the links to copy.
+  without it the app shows the links to copy. Every message goes through a
+  queue (the `mail_outbox` table, `mail.rs`): a request only adds a row, a
+  worker sends it, a failed send is tried again after 1, 5, 15 and 60
+  minutes and then every 3 hours (8 tries), and several servers can share
+  the queue. In development (`DEV_AUTH=1` without `SMTP_URL`) mail is
+  captured instead: `GET /auth/dev-mail?to=<email>` lists what was queued
+  for an address (`&run=1` first turns pending notifications into mail and
+  runs the daily digest as at `&at=<RFC 3339 time>`, ignoring the delay).
+
+### Email notifications
+
+People get email for what reaches their inbox (mentions, replies and
+comments, assignments), for reactions to their comments, when a board or
+folder is shared with them (a file invitation), and, as admins, for access
+requests, editor role requests and people joining by email domain; plus a
+daily digest. `notify_mail.rs` decides with the person's preferences, kept
+in their user data as the original's settings page keeps them
+(`[:notifications :channels :email]`, `[:notifications :settings :email
+:notifications.preference/<type>]`; the client's Settings → Notifications
+tab): every type is on by default except assignments and reactions. An
+inbox notification is emailed `NOTIFY_EMAIL_DELAY` seconds (default 60)
+after it was made, and only if it is still unread. The digest goes out at
+8:00 in the person's time zone (the app reports it at boot with
+`account.update-profile {tz-region, gmt-offset}`; `account.get-user`
+answers both) with the unread notifications since the last digest, when
+there are any. Each email has a one-click unsubscribe link
+(`List-Unsubscribe`, `GET`/`POST /unsubscribe/{token}?type=`).
 
 ### Sign-in settings (every edition)
 

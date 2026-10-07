@@ -36,12 +36,30 @@
   .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .error { color: var(--warn-fg); background: var(--warn-bg); padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; }
   [hidden] { display: none !important; }
+  nav.tabs { display: flex; gap: 4px; margin-bottom: 16px; }
+  nav.tabs button[aria-selected=true] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  tr.report { cursor: pointer; }
+  tr.report:hover td, tr.report[aria-selected=true] td { background: var(--chip); }
+  .excerpt { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .detail { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-top: 16px; }
+  .detail h2 { font-size: 16px; margin: 0 0 8px; }
+  .detail pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); padding: 10px; border-radius: 8px; font: 13px/1.45 ui-monospace, monospace; margin: 6px 0 12px; }
+  .detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 12px; }
+  .detail dt { color: var(--muted); font-size: 12px; }
+  .detail dd { margin: 0; word-break: break-word; }
+  .detail textarea { width: 100%; min-height: 60px; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: inherit; }
 </style>
 </head>
 <body>
 <header><h1>Platform admin</h1><span class="muted" id="billing"></span><a href="/">Back to Boards</a></header>
 <main>
   <div class="error" role="alert" hidden></div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="workspaces" aria-selected="true">Workspaces</button>
+    <button role="tab" data-tab="reports" aria-selected="false">Reports <span id="open-reports"></span></button>
+  </nav>
+  <section id="workspaces-tab">
   <div class="stats" id="stats"></div>
   <input type="search" id="filter" placeholder="Filter by workspace, owner or plan" aria-label="Filter workspaces">
   <div class="table">
@@ -50,6 +68,21 @@
       <tbody id="rows"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
     </table>
   </div>
+  </section>
+  <section id="reports-tab" hidden>
+    <div class="filters">
+      <select id="report-kind" aria-label="Kind"><option value="">All kinds</option><option value="bug">Bugs</option><option value="abuse">Abuse</option></select>
+      <select id="report-status" aria-label="Status"><option value="">Any status</option><option value="new" selected>New</option><option value="triaged">Triaged</option><option value="resolved">Resolved</option></select>
+      <span class="muted" id="report-counts"></span>
+    </div>
+    <div class="table">
+      <table>
+        <thead><tr><th>Sent</th><th>Kind</th><th>Status</th><th>From</th><th>Workspace</th><th>Description</th></tr></thead>
+        <tbody id="report-rows"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="detail" id="report-detail" hidden></div>
+  </section>
 </main>
 <script>
 (() => {
@@ -129,7 +162,98 @@
     } catch (err) { showError(err); b.disabled = false; }
   });
   $('#filter').addEventListener('input', render);
+
+  // ---- Reports (bug and abuse reports from the app)
+  const KIND = {bug: 'Bug', abuse: 'Abuse'};
+  const STATUS = {new: 'New', triaged: 'Triaged', resolved: 'Resolved'};
+  const when = t => t ? new Date(t).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '—';
+  let reports = [];
+  let selected = null;
+  const statusChip = s => `<span class="chip ${s === 'new' ? 'warn' : s === 'resolved' ? 'ok' : ''}">${esc(STATUS[s] || s)}</span>`;
+
+  async function loadReports() {
+    try {
+      const r = await call('platform.list-reports', {kind: $('#report-kind').value, status: $('#report-status').value});
+      reports = r.reports;
+      const open = r.counts.filter(c => c.status === 'new').reduce((n, c) => n + c.count, 0);
+      $('#open-reports').textContent = open ? `(${open} new)` : '';
+      $('#report-counts').textContent = r.counts.map(c => `${KIND[c.kind] || c.kind} ${STATUS[c.status] || c.status}: ${c.count}`).join(' · ');
+      $('#report-rows').innerHTML = reports.length ? reports.map(r => `<tr class="report" tabindex="0" data-report="${esc(r['report-id'])}" aria-selected="${r['report-id'] === selected}">
+        <td>${when(r.created)}</td><td><span class="chip">${esc(KIND[r.kind] || r.kind)}</span></td><td>${statusChip(r.status)}</td>
+        <td>${esc(r['reporter-name'] || '')}<div class="muted">${esc(r['reporter-email'] || 'deleted account')}</div></td>
+        <td>${esc(r['workspace-name'] || '—')}</td><td><div class="excerpt">${esc(r.description || '(no description)')}</div></td></tr>`).join('')
+        : '<tr><td colspan="6" class="muted">No reports.</td></tr>';
+      showError(null);
+      if (selected) await showReport(selected);
+    } catch (e) { showError(e); }
+  }
+
+  async function showReport(id) {
+    selected = id;
+    document.querySelectorAll('tr.report').forEach(tr => tr.setAttribute('aria-selected', tr.dataset.report === id));
+    const r = await call('platform.get-report', {'report-id': id});
+    const ctx = r.context || {};
+    const item = r.item ? `${esc(r.item.title || 'Untitled')}${r.item.deleted ? ' <span class="chip warn">deleted</span>' : ''}` : esc(ctx['item-title'] || '—');
+    const el = $('#report-detail');
+    el.hidden = false;
+    el.dataset.report = id;
+    el.innerHTML = `<h2>${esc(KIND[r.kind])} report ${statusChip(r.status)}</h2>
+      <dl>
+        <dt>Sent</dt><dd>${when(r.created)}</dd>
+        <dt>From</dt><dd>${esc(r['reporter-name'] || '')} &lt;${esc(r['reporter-email'] || 'deleted account')}&gt;</dd>
+        <dt>Workspace</dt><dd>${esc(r['workspace-name'] || '—')} <span class="muted">${esc(r['workspace-id'] || '')}</span></dd>
+        ${r.kind === 'abuse' ? `<dt>Reported item</dt><dd>${item} <span class="muted">${esc(r['item-id'] || '')}</span></dd>` : ''}
+        ${r.kind === 'bug' ? `<dt>Support access</dt><dd>${r['allow-support-access?'] ? 'Allowed' : 'Not allowed'}</dd>` : ''}
+        ${Object.entries(ctx).filter(([k]) => k !== 'item-title').map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
+        ${r['state-url'] ? `<dt>App state</dt><dd><a href="${esc(r['state-url'])}" download>Download snapshot</a> <span class="muted">${Math.round(r['state-size'] / 1024)} KB, gzipped EDN</span></dd>` : ''}
+        ${r['handled-by'] ? `<dt>Last handled by</dt><dd>${esc(r['handled-by'])} <span class="muted">${when(r.updated)}</span></dd>` : ''}
+      </dl>
+      <div class="muted">Description</div><pre>${esc(r.description || '(no description)')}</pre>
+      <label class="muted" for="report-note">Note (admins only)</label>
+      <textarea id="report-note">${esc(r.note || '')}</textarea>
+      <div class="actions" style="margin-top:8px">
+        ${r.status !== 'triaged' ? '<button data-status="triaged" class="primary">Mark triaged</button>' : ''}
+        ${r.status !== 'resolved' ? '<button data-status="resolved">Mark resolved</button>' : ''}
+        ${r.status !== 'new' ? '<button data-status="new">Reopen</button>' : ''}
+        <button data-status="">Save note</button>
+      </div>`;
+  }
+
+  $('#report-rows').addEventListener('click', e => {
+    const tr = e.target.closest('tr.report');
+    if (tr) showReport(tr.dataset.report).catch(showError);
+  });
+  $('#report-rows').addEventListener('keydown', e => {
+    const tr = e.target.closest('tr.report');
+    if (tr && e.key === 'Enter') showReport(tr.dataset.report).catch(showError);
+  });
+  $('#report-detail').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-status]');
+    if (!b) return;
+    b.disabled = true;
+    try {
+      const params = {'report-id': $('#report-detail').dataset.report, note: $('#report-note').value};
+      if (b.dataset.status) params.status = b.dataset.status;
+      await call('platform.update-report', params);
+      await loadReports();
+    } catch (err) { showError(err); b.disabled = false; }
+  });
+  ['#report-kind', '#report-status'].forEach(s => $(s).addEventListener('change', () => { selected = null; $('#report-detail').hidden = true; loadReports(); }));
+
+  function showTab(tab) {
+    document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
+    $('#workspaces-tab').hidden = tab !== 'workspaces';
+    $('#reports-tab').hidden = tab !== 'reports';
+    if (tab === 'reports') loadReports();
+    history.replaceState(null, '', tab === 'reports' ? '#reports' : location.pathname);
+  }
+  document.querySelector('nav.tabs').addEventListener('click', e => {
+    const b = e.target.closest('button[data-tab]');
+    if (b) showTab(b.dataset.tab);
+  });
+
   load();
+  if (location.hash === '#reports') showTab('reports'); else loadReports();
 })();
 </script>
 </body>

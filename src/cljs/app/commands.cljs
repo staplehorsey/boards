@@ -9,6 +9,7 @@
   The new-item commands include Create new doc; the spelling commands (hEe) are
   Check spelling, Spelling settings and a language each."
   (:require [ai.chat.state]
+            [app.report.bug.state]
             [app.api :as api]
             [app.pane.layout.state]
             [app.server :as server]
@@ -37,9 +38,15 @@
     :on-invoke-event [:command.cmd.help/open-help-url "https://x.com/boards"]}
    {:id :go-to-linkedin :title "LinkedIn" :icon :linkedin-20 :category :help
     :on-invoke-event [:command.cmd.help/open-help-url "https://www.linkedin.com/company/boards/"]}
-   ;; The contact form (kre) and the bug report (lre) need the server.
+   ;; The contact form (kre) needs the hosted help desk; the bug report (lre) is `report-command`.
    {:id :download-desktop-app :title command.cmd.help/download-title :icon :download-app-20 :category :help
     :hidden? false :on-invoke-event [:command.cmd.help/open-download-desktop-app]}])
+
+(def ^:private report-command
+  "Report an issue… (with a server). Original: lre."
+  {:id :report-bug :title "Report an issue…" :icon :alert-triangle-20 :category :help
+   :aliases ["feedback" "bug" "feature request"] :when :kb-pred/logged-in
+   :on-invoke-event [:app.report.bug.state/show-report-bug-modal]})
 
 (def ^:private color-mode-ids
   "Original: Zme."
@@ -149,7 +156,11 @@
 (defn- commands* []
   (let [current (<sub :color-mode.state/color-mode)
         options (<sub :color-mode.state/color-mode-options)]
-    [registry/commands (vec (concat help-commands (color-mode-commands current options) (navigation-commands) (new-item-commands) (spelling-commands)
+    [registry/commands (vec (concat (butlast help-commands)
+                                    ;; Original order: lre comes before the download (mre).
+                                    (when (<sub :app.api/server-mode?) [report-command])
+                                    [(last help-commands)]
+                                    (color-mode-commands current options) (navigation-commands) (new-item-commands) (spelling-commands)
                                   (when (<sub :app.api/server-mode?) (server-commands))))]))
 
 (defn app-commands [] [commands*])

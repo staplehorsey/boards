@@ -21,6 +21,9 @@ pub struct Config {
     pub smtp_url: Option<String>,
     /// `SMTP_FROM`: the sender of those emails.
     pub smtp_from: String,
+    /// `NOTIFY_EMAIL_DELAY` (seconds, default 60): how long a notification
+    /// waits before it is emailed (it isn't if it was read meanwhile).
+    pub notify_email_delay_secs: u64,
     /// `PLATFORM_ADMINS`: emails of the people who run this deployment
     /// (Platform edition): they see and manage every workspace.
     pub platform_admins: Vec<String>,
@@ -122,6 +125,10 @@ impl Config {
             auth,
             smtp_url: var("SMTP_URL"),
             smtp_from: var("SMTP_FROM").unwrap_or_else(|| "Boards <boards@localhost>".into()),
+            notify_email_delay_secs: match var("NOTIFY_EMAIL_DELAY") {
+                None => 60,
+                Some(v) => v.parse().context("NOTIFY_EMAIL_DELAY is a number of seconds")?,
+            },
             item_log_retention_days: match var("ITEM_LOG_RETENTION_DAYS") {
                 None => Some(90),
                 Some(v) => match v.parse::<u32>().context("ITEM_LOG_RETENTION_DAYS is a number of days (0 keeps everything)")? {
