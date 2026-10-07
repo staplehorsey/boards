@@ -46,7 +46,10 @@
 
 ;; The page's title and icon come from the server (link.enrich, the original's
 ;; links.enrich IZe); without a server, or when it fails, the link keeps its
-;; address and the fallback icon. Original: enrich-fail.
+;; address and the fallback icon. A shim that changes nothing, kept so a failed
+;; or skipped enrich dispatches the original's event: its enrich-fail only
+;; clears the per-object "enriching" flag the original keeps while the request
+;; runs, and we keep no such flag. Original: enrich-fail (HZe).
 (flow/reg-event ::enrich-fail (fn [db & _] db))
 
 (defn enrich
