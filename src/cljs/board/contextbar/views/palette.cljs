@@ -583,13 +583,13 @@
 ;; object has a thread the button says "View comment", so one object has one thread
 ;; unless comments are placed freely.
 (defn- comment-buttons
-  "Original: nbn."
-  [id vk]
+  "Original: nbn. `target` is what the comment is on, the object by default."
+  [id vk target]
   [:div {:class "us-095ad1d2 us-70486abe"}
    [wide-divider]
    [button {:icon :comment-outline-20 :aria-label :comment :tooltip "Add comment"
             :shortcut [c/mod-key c/alt-key "M"]
-            :on-click #(flow/dispatch :board.comment.state/start-comment vk id)}]])
+            :on-click #(flow/dispatch :board.comment.state/start-comment vk (or target id))}]])
 
 (defn- overflow-menu
   "The More button, opening the board's context menu. Original: aJg."
@@ -668,12 +668,12 @@
 (defn more-buttons
   "Duplicate, comment and the overflow menu. Original: B6 / pbn (one object)
   and obn (several)."
-  [ids vk & {:keys [separator? duplicate? comment?] :or {separator? true duplicate? true comment? true}}]
+  [ids vk & {:keys [separator? duplicate? comment? comment-target] :or {separator? true duplicate? true comment? true}}]
   (if (= 1 (count ids))
     [:<>
      (when separator? [wide-divider])
      (when duplicate? [duplicate-button vk])
-     (when comment? [comment-buttons (first ids) vk])
+     (when comment? [comment-buttons (first ids) vk comment-target])
      [wide-divider]
      [overflow-menu vk]]
     [:<>

@@ -11,6 +11,7 @@
             [common.table.editor.state]
             [common.table.state.ops]
             [editor.core.state.hover]
+            [common.table.comment.state]
             [common.table.selection.state]
             [board.wireframe.icon.state]
             [board.connector.state]
@@ -485,7 +486,8 @@
                 ;; With one object selected it comments on that; else it places a
                 ;; comment at the pointer. Original: zVg.
                 (if-let [id (flow/sub @flow/app-db :board.selection.state/single-selected-object-id viewport-key)]
-                  (flow/dispatch :board.comment.state/start-comment viewport-key id)
+                  (flow/dispatch :board.comment.state/start-comment viewport-key
+                                 (common.table.comment.state/target @flow/app-db id))
                   (do
                     ;; (Measured afresh: the canvas may have moved with the sidebar.)
                     (flow/dispatch-sync :board.viewport.state/refresh-viewport-rect viewport-key)

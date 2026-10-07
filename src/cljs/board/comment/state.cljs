@@ -37,6 +37,7 @@
             [board.tool.state :as tool]
             [board.tool.views :as tool-views]
             [board.undo.state]
+            [common.table.comment.state :as table-comment]
             [board.viewport.state :as viewport]
             [items.state.select]
             [uni.flow :as flow]))
@@ -123,7 +124,8 @@
      :data (cond-> {:content (text->content text) :draft-content nil
                     :published now :user-id user-id}
              attached-to-id (assoc :attached-to-id attached-to-id)
-             (and root? attached-to-id) (assoc :rpos nil)
+             ;; (A cell's comment has no :rpos.)
+             (and root? attached-to-id (not (table-comment/cell-target? db attached-to-id))) (assoc :rpos nil)
              pos (assoc :pos pos))}))
 
 (defn start-comment
@@ -131,7 +133,9 @@
   comment of a new one. Original: the context bar's Add comment (eN)."
   [db vk object-id]
   (let [thread (thread-for-object-in (items/children db (:file-id vk)) object-id)]
-    (-> (selection/unselect-objects db vk)
+    (-> (cond-> db
+          ;; (A table keeps its selected cell while the cell is commented on.)
+          (not (table-comment/cell-target? db object-id)) (selection/unselect-objects vk))
         (assoc ::open {:object-id object-id :thread-id (:item-id thread) :reply? (some? thread)})
         load-recipients)))
 
@@ -335,7 +339,7 @@
 
 (flow/reg-sub ::object
               ;; (The object a part's comments are on is the compound.)
-              (fn [children _board-id item-id] (get children (model/target-id item-id)))
+              (fn [children _board-id item-id] (model/target-object children item-id))
               (fn [board-id _] [:items.state/parent-children board-id]))
 
 ;; ---------------------------------------------------------------------------
@@ -343,7 +347,7 @@
 
 (defn- thread-head [children root]
   (let [object-id (get-in root [:data :attached-to-id])
-        object (get children (model/target-id object-id))
+        object (model/target-object children object-id)
         at (anchor object (:data root))]
     (when at {:id (:item-id root) :object-id (when object object-id) :pos at})))
 
@@ -357,7 +361,7 @@
               (fn [{:keys [heads zoom children]} _vk]
                 (cluster/clusters heads zoom
                                   (fn [object-id]
-                                    (when-let [o (get children (model/target-id object-id))]
+                                    (when-let [o (model/target-object children object-id)]
                                       (anchor o {:attached-to-id object-id})))))
               (fn [vk] {:heads [::heads vk] :zoom [::viewport/zoom vk] :children [::children vk]}))
 
@@ -432,7 +436,7 @@
     (let [children (items/children db (:file-id vk))
           db (cond-> db (not from-sidebar?) (viewport/set-zoom vk 1))
           zoom (flow/sub db ::viewport/zoom vk)
-          at (anchor (get children (model/target-id (get-in root [:data :attached-to-id]))) (:data root))
+          at (anchor (model/target-object children (get-in root [:data :attached-to-id])) (:data root))
           db (open-thread db root-id)]
       (if at
         ;; The badge and the box beside it (400 wide).

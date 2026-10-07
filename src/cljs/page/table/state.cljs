@@ -238,3 +238,31 @@
     db))
 
 (flow/reg-event ::type-into type-into)
+
+;; ---------------------------------------------------------------------------
+;; The table as a block of the page: its indent and quote level
+
+(flow/reg-sub ::block (fn [db id] (get-in (items/get-item db id) [:data :block])))
+
+(defn- update-block
+  "The :block of table `id` (where it sits and how: :indent, :quote-level)
+  changed by `f`, an undo step of its own."
+  [db id f]
+  (let [head (items/get-item db id)]
+    (-> (upd/update-object db (update-in head [:data :block] f))
+        (undo-state/reg-checkpoint id))))
+
+(defn indent
+  "Table `id` indented `step` levels more (or less)."
+  [db id step]
+  (update-block db id (fn [block]
+                        (let [n (max 0 (min 8 (+ (:indent block 0) step)))]
+                          (if (zero? n) (dissoc block :indent) (assoc block :indent n))))))
+
+(defn set-quote-level
+  "Table `id` quoted to `level` (0: not quoted)."
+  [db id level]
+  (update-block db id (fn [block] (if (pos? level) (assoc block :quote-level level) (dissoc block :quote-level)))))
+
+(flow/reg-event ::indent indent)
+(flow/reg-event ::set-quote-level set-quote-level)
