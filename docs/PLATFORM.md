@@ -50,6 +50,7 @@ Only Caddy listens publicly (80 and 443).
 | `SMTP_URL`, `SMTP_FROM` | invitations, password resets, notifications |
 | `ITEM_LOG_RETENTION_DAYS` | how much board history every workspace keeps |
 | `HUB_BUS` | `postgres` when several `boards` containers share the database (see Scaling) |
+| `GROUP_COMMIT` | on by default: a workspace's writes that arrive together are committed together, one transaction for all (`server/src/commit.rs`; none is acknowledged before the commit, one that fails is retried alone); `off` commits each on its own |
 | `ANTHROPIC_API_KEY` | AI ideas, for every workspace |
 | custom domains | customers add and verify them in Settings → Domains; Caddy asks the server (`/internal/tls-allowed`) before getting a certificate, so only verified domains get one |
 

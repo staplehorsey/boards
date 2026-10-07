@@ -443,6 +443,52 @@ while an editor writes ~16 times a second to one board, 4 at a time,
 That is 65% less server CPU a load (the rest is mostly the benchmark's own
 gunzip).
 
+### Group commit
+
+The writes to a workspace that arrive while one of its writes is being
+committed wait, and are then committed together (server/src/commit.rs): one
+transaction, each write after the other in the order they came (each its
+own stags), one commit. Nothing waits on purpose: a write that finds none
+ahead of it is committed at once, alone. `GROUP_COMMIT=off` turns it off.
+
+No write can be lost or half-written for it:
+
+- a write is acknowledged (`written`) only after the commit of the
+  transaction that holds it;
+- a write that fails rolls the whole transaction back, and the others are
+  then written one at a time, each in its own transaction (as without group
+  commit); the failed one gets its own error (tests/server/group-commit.mjs:
+  80 writes at once on 8 sockets, 5 of them bad);
+- a commit whose outcome is unknown answers every write in it with an
+  error: none is acknowledged, the clients write them again (writes are
+  upserts);
+- a process killed mid-batch has committed none of the batch and
+  acknowledged none: `perf/crash-test.mjs` kills a server (SIGKILL) while 16
+  sockets write 4 at a time each, 5 times. Each time every acknowledged
+  write was there, whole, no write was there in part, and the writes not
+  acknowledged (64 each time, a few of them committed before the kill),
+  written again, were all there. 30–53 batches were committed together in
+  each round before the kill.
+
+The same server with it on (`gc`) and off (`gc-off`), rooms on, 2
+interleaved runs each, machine load 5–10:
+
+| editors | viewers | edit pause | writes/s | ack p50 / p99 | items → editors p50 / p99 | server CPU | DB transactions/s | unacknowledged after 20 s |
+|---|---|---|---|---|---|---|---|---|
+| 100 | 100 | 150 ms | 296 | 57 ms / 914 ms | 73 ms / 1.1 s | 67 | 1,236 | 0 |
+| 100 | 100 | 150 ms (gc) | 300 | 47 ms / 208 ms | 55 ms / 256 ms | 52 | 1,013 | 0 |
+| 200 | 100 | 150 ms | 346–355 | 6.6–6.7 s / 16 s | 7.0 s / 16.4 s | 64 | 1,361–1,401 | 1,515–1,574 |
+| 200 | 100 | 150 ms (gc) | 339–366 | 4.7–5.0 s / 13.4–13.8 s | 5.0–5.3 s / 13.6–14.1 s | 46 | 1,136–1,217 | 0 |
+| 50 | 2,000 | 1 s | 60–64 | 61–84 ms / 220–322 ms | 74–103 ms / 248–392 ms | 131–135 | ~945 | 0 |
+
+At 300 writes a second to one workspace, the p99 of an acknowledgement is
+a quarter of what it was, and the server works a fifth less. At 200 editors
+both fall behind on this machine; with group commit the backlog is written
+within the 20 s after the run, without it 1,500 writes are still waiting.
+At the usual 60 writes a second it makes no difference (few writes arrive
+together). Several processes (`HUB_BUS=postgres`) batch too: each notifies
+its writes inside the batch's transaction, in order.
+
 ## Limits that remain
 
 These are what the runs show, or what the code says will come next.
@@ -459,9 +505,11 @@ These are what the runs show, or what the code says will come next.
    writes a second per workspace; 100 editors make ~120. Past that, stags
    would have to come from somewhere else (a sequence per workspace with
    the publish ordered by stag in the hub).
-3. **Each write is its own transaction.** 100 editors are ~300 commits a
-   second (each a WAL flush). Batching writes from several connections into
-   one transaction (group commit) would cut that, at a few ms of latency.
+3. **(Done: group commit.)** Each write was its own transaction; the
+   writes to a workspace that arrive together are now committed together
+   ("Group commit"). Past ~350 writes a second to one workspace this
+   machine still falls behind: each write is its own statements, one after
+   the other, under the workspace's stag lock.
 4. **(Done: rooms per board.)** A workspace was one broadcast channel. Every connection heard every
    board's changes in its workspace and drops what isn't for it. With many
    boards busy at once, or the local editions' sockets (lane D: one per

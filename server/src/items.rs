@@ -117,13 +117,61 @@ pub async fn write_unchecked(
         kept.reverse();
         kept
     };
+    // Several writes to a workspace at once are committed together (commit.rs).
+    if let Some(c) = hub.committer() {
+        return c.write(workspace, user, items, origin).await;
+    }
+    let mut tx = db.begin().await?;
+    let mut applied = apply(&mut tx, hub, workspace, user, items, origin).await?;
+    tx.commit().await?;
+    applied.publish(hub, workspace);
+    Ok(applied.notify(db, hub, workspace, user).await)
+}
+
+/// A write done in a transaction, to publish once it is committed.
+pub(crate) struct Applied {
+    pub out: Vec<Item>,
+    before: Vec<Option<(String, bool)>>,
+    /// What to publish here (with several server processes, Postgres
+    /// delivers it at the commit instead: bus.rs).
+    event: Option<(Event, Vec<Vec<Uuid>>)>,
+}
+
+impl Applied {
+    /// Publishes it (once committed).
+    pub(crate) fn publish(&mut self, hub: &Hub, workspace: Uuid) {
+        if let Some((event, lineage)) = self.event.take() {
+            hub.publish_with(workspace, event, lineage);
+        }
+    }
+
+    /// Mentions, replies and assignments notify the people they name (a
+    /// failure here doesn't fail the write, committed already). The items.
+    pub(crate) async fn notify(self, db: &PgPool, hub: &Hub, workspace: Uuid, user: Uuid) -> Vec<Item> {
+        let changes: Vec<(&Item, Option<&(String, bool)>)> = self.out.iter().zip(self.before.iter()).map(|(i, b)| (i, b.as_ref())).collect();
+        if let Err(e) = crate::notifications::after_write(db, hub, workspace, user, &changes).await {
+            eprintln!("notifications: {e}");
+        }
+        self.out
+    }
+}
+
+/// The statements of one write (checked, one version of each item), in `tx`:
+/// its items take the workspace's next stags.
+pub(crate) async fn apply(
+    tx: &mut sqlx::PgConnection,
+    hub: &Hub,
+    workspace: Uuid,
+    user: Uuid,
+    items: Vec<ItemWrite>,
+    origin: Option<Uuid>,
+) -> ApiResult<Applied> {
     let n = items.len() as i64;
     let ids: Vec<Uuid> = items.iter().map(|i| i.item_id).collect();
     // A workspace's writes take its stags one after the other: the row of
     // `workspaces` is locked from taking them to the commit. So what can be
     // read before is, and the write itself is one statement: the lock is
     // held for two round trips to the database, however many items.
-    let mut tx = db.begin().await?;
     // What the items were: an item can't move between workspaces, and the
     // notifications of comments and tasks compare with what they were (other
     // items' data isn't read back).
@@ -216,21 +264,11 @@ pub async fn write_unchecked(
         // Several server processes: every one (this one too) publishes it as
         // Postgres delivers it, at the commit, in commit order (bus.rs).
         Some(bus) => {
-            bus.notify_in(&mut tx, workspace, &event, &lineage).await?;
-            tx.commit().await?;
+            bus.notify_in(&mut *tx, workspace, &event, &lineage).await?;
+            Ok(Applied { out, before, event: None })
         }
-        None => {
-            tx.commit().await?;
-            hub.publish_with(workspace, event, lineage);
-        }
+        None => Ok(Applied { out, before, event: Some((event, lineage)) }),
     }
-    // Mentions, replies and assignments notify the people they name. A failure
-    // here must not fail the write that already committed.
-    let changes: Vec<(&Item, Option<&(String, bool)>)> = out.iter().zip(before.iter()).map(|(i, b)| (i, b.as_ref())).collect();
-    if let Err(e) = crate::notifications::after_write(db, hub, workspace, user, &changes).await {
-        eprintln!("notifications: {e}");
-    }
-    Ok(out)
 }
 
 /// Forgets the history older than `days`: every change superseded by a newer

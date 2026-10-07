@@ -20,6 +20,9 @@ pub struct Config {
     /// `HUB_BUS=postgres`: live updates cross to the other server processes
     /// sharing the database (bus.rs).
     pub hub_bus: bool,
+    /// `GROUP_COMMIT=off`: each write in its own transaction, instead of the
+    /// writes that arrive together committed together (commit.rs).
+    pub group_commit: bool,
     /// `DATABASE_POOL_SIZE` (default 20): connections this process opens at
     /// most. Several processes on one database share its `max_connections`.
     pub database_pool_size: u32,
@@ -152,6 +155,7 @@ impl Config {
             stripe,
             dev_auth: var("DEV_AUTH").as_deref() == Some("1"),
             hub_bus: var("HUB_BUS").as_deref() == Some("postgres"),
+            group_commit: var("GROUP_COMMIT").as_deref() != Some("off"),
             database_pool_size: var("DATABASE_POOL_SIZE").and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(20),
             auth,
             smtp_url: var("SMTP_URL"),

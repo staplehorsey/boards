@@ -19,6 +19,7 @@ mod assets;
 mod auth;
 mod billing;
 mod bus;
+mod commit;
 mod billing_plans;
 mod config;
 mod connect;
@@ -207,6 +208,9 @@ async fn main() -> anyhow::Result<()> {
         let bus = bus::start(state.hub.clone(), state.db.clone()).await?;
         tracing::info!(node = %bus.node, "live updates shared with the other processes (HUB_BUS=postgres)");
         state.hub.set_bus(bus);
+    }
+    if state.config.group_commit {
+        state.hub.set_committer(commit::Committer::new(state.db.clone(), &state.hub));
     }
     if let Some(days) = state.config.item_log_retention_days {
         let db = state.db.clone();
