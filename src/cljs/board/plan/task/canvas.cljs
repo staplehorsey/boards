@@ -11,7 +11,8 @@
             [red.content-size]
             [board.plan.note.canvas :as note-canvas]
             [board.text.layout :as layout]
-            [items.state]
+            [items.model :as model]
+            [items.state :as items]
             [board.plan.task.object :as object]
             [board.voting.gfx :as vote-gfx]
             [red.canvas.draw :as canvas-draw]
@@ -25,6 +26,22 @@
          (when-let [task-id (get-in object [:data :task-ref :item-id])]
            {:unread (note-canvas/unread-comment-count vk (<sub :items.state/parent-children (:file-id vk)) task-id)})))
 
+(defn- embedded-from
+  "The name of the board the task of card `object` is on, when that is not
+  the board `board-id` the card is on."
+  [db object board-id]
+  (let [source (get-in object [:data :task-container-ref :parent-id])]
+    (when (and source (not= source board-id))
+      (let [t (model/item-label (items/get-item db source))]
+        (if (seq t) t "untitled")))))
+
+(defn- embedded-gfx
+  "\"Embedded task from <board>\" above the card. Original: the line of Ukh."
+  [object board-title]
+  (let [{:keys [x y]} (get-in object [:data :rect])]
+    [:text {:x x :y (- y 8) :font-size 12 :font-family "Dinsical, system-ui, sans-serif" :fill "oklch(47% 0.032202 248)"}
+     (str "Embedded task from " board-title)]))
+
 (defmethod draw/draw-object :task [ctx object rect deps flags scale on-load]
   (let [drawn ((get-method draw/draw-object :default) ctx object rect deps flags scale on-load)]
     (when (and drawn (not (get-in object [:data :overflow?])))
@@ -35,7 +52,10 @@
                                               :unread (:unread deps)
                                               :measure layout/measure
                                               :initials #(some-> (flow/sub db :account.avatar.state/user-avatar %) :initials)})]
-        (canvas-draw/draw! ctx footer :color-mapping (:color-mapping flags) :on-load on-load)))
+        (canvas-draw/draw! ctx footer :color-mapping (:color-mapping flags) :on-load on-load)
+        ;; A card of a task that is on another board says where from.
+        (when-let [from (embedded-from db object board-id)]
+          (canvas-draw/draw! ctx (embedded-gfx object from) :color-mapping (:color-mapping flags) :on-load on-load))))
     ;; The votes on it, last. Original: l1g.
     (when drawn (vote-gfx/draw-bubble! ctx object (:vote-bubble deps) (:color-mapping flags)))
     drawn))

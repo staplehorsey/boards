@@ -19,6 +19,7 @@
             [board.object.state.add :as object-add]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
+            [task.state.index :as task-index]
             [board.selection.state :as selection]
             [board.simple-note.state :as simple-note]
             [board.simple-note.state :as simple-note]
@@ -167,8 +168,12 @@
     {:x (snap (:x c)) :y (snap (:y c))}))
 
 (defn- add-link
+  "A link to a task of another board shows the task as a card there; any
+  other link is a link object."
   [db vk url pos]
-  (link-add/add-link db vk url :pos (when pos (start-at db vk pos))))
+  (if-let [task (task-index/task-from-url db url)]
+    (flow/call-event db (keyword "board.plan.task.state" "add-embedded-task") vk task :pos (when pos (start-at db vk pos)))
+    (link-add/add-link db vk url :pos (when pos (start-at db vk pos)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Into the selected object

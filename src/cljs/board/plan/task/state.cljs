@@ -22,7 +22,10 @@
             [board.movable.views.add :as add-views]
             [board.canvas.events :as events]
             [board.canvas.views.overlay :as overlay]
+            [board.object.state.add :as object-add]
             [board.object.state.del]
+            [board.selection.state :as selection]
+            [board.undo.state :as undo]
             [items.url :as url]
             [red.router :as router]
             [board.group.object.state :as group-object]
@@ -44,6 +47,7 @@
             [uni.core.str-index]
             [theme.model :as theme-model]
             [theme.model.token :as token]
+            [task.state.index :as task-index]
             [theme.state]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -123,6 +127,37 @@
      :updated-from nil :stag nil :nodes nodes :created (:created task)
      :thumbnail-path (str "/thumbnail?item-id=" (model/short-id (:item-id task)) "&version-id=")}))
 
+(defn- task-container-ref [container-id board-id]
+  {:item-id container-id :parent-id board-id :title nil :nodes nil
+   :ref-type :task-container :statuses nil :icon-name nil
+   :icon-color :dark-purple :item-slug (model/short-id container-id)})
+
+(defn add-embedded-task
+  "Shows the task item `task`, which is on another board, as a card on the
+  board of viewport `vk`: in the middle of the view, or at `pos` (a board
+  point), selected. The card is a view of the task, not a copy: its
+  :task-ref names the task and its :task-container-ref the board the task is
+  on, which the card says (\"Embedded task from\"). Original: the task
+  reference a pasted task link makes (task.state.index)."
+  [db vk task & {:keys [pos]}]
+  (let [file-id (:file-id vk)
+        container (items/get-item db (:parent-id task))
+        card (-> (add/new-object db {:type :task} file-id)
+                 (assoc-in [:data :task-ref] (task-ref db task))
+                 (assoc-in [:data :task-container-ref] (task-container-ref (:item-id container) (:parent-id container)))
+                 (cond-> (get-in task [:data :card-color]) (assoc-in [:data :style :color] (get-in task [:data :card-color]))))
+        {:keys [width height]} (get-in card [:data :rect])
+        center (or pos (flow/sub db ::viewport/visible-canvas-center vk))
+        at (add/snap-point db vk {:x (- (:x center) (/ width 2)) :y (- (:y center) (/ height 2))} (:item-id card))
+        card (-> card
+                 (assoc-in [:data :rect] (merge (get-in card [:data :rect]) at))
+                 (->> (#(render/render-object % (placeholder/render-context db file-id)))))
+        db (object-add/add-object db card)]
+    (-> (selection/select-object db vk (get-in db [:items file-id :woc :items (:item-id card)]))
+        (undo/reg-checkpoint))))
+
+(flow/reg-event ::add-embedded-task add-embedded-task)
+
 (defn- sibling-orders
   "The order of the cards already in the container."
   [db container-id]
@@ -155,10 +190,7 @@
             db (items/upsert-item-and-sync db task)]
         (upd/update-object db (-> object
                                   (assoc-in [:data :task-ref] (task-ref db task))
-                                  (assoc-in [:data :task-container-ref]
-                                            {:item-id container-id :parent-id board-id :title nil :nodes nil
-                                             :ref-type :task-container :statuses nil :icon-name nil
-                                             :icon-color :dark-purple :item-slug (model/short-id container-id)}))))
+                                  (assoc-in [:data :task-container-ref] (task-container-ref container-id board-id)))))
       db)))
 
 ;; Copying, pasting or duplicating a card gives the copy a task item of its own
@@ -287,11 +319,22 @@
              %)
           (vals (items/children db board-id)))))
 
-(defn- update-card [db task-id f]
-  (if-let [card (card-of db task-id)]
-    (let [ctx (placeholder/render-context db (:parent-id card))]
-      (upd/update-object db (render/render-object (f card) ctx)))
-    db))
+(defn- update-one-card [db card f]
+  (let [ctx (placeholder/render-context db (:parent-id card))]
+    (upd/update-object db (render/render-object (f card) ctx))))
+
+(defn- update-card
+  "Changes the card of task `task-id` on its board with `f`, and the cards of
+  it on other boards (task.state.index)."
+  [db task-id f]
+  (let [db (if-let [card (card-of db task-id)] (update-one-card db card f) db)]
+    (reduce (fn [db {:keys [object-id file-id]}]
+              (let [card (get-in db (items/item-path file-id object-id))]
+                (if (and card (= :task (get-in card [:data :object-type])) (not (:deleted card)))
+                  (update-one-card db card f)
+                  db)))
+            db
+            (filter #(= task-id (:task-id %)) (task-index/references db)))))
 
 (flow/reg-sub ::threads
               (fn [children _board-id task-id] (vec (filter #(= task-id (get-in % [:data :attached-to-id])) (comment-state/threads-in children))))

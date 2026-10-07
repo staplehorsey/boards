@@ -11,12 +11,16 @@
   The discussion's threads can be replied to, edited, quoted and resolved from
   this page (board.comment.discussion)."
   (:require [board.plan.fields :as fields]
+            [board.plan.task.field-views :as field-views]
             [account.state.user]
             [app.api :as api]
             [board.comment.discussion :as discussion]
             [board.editor.views :as editor-views]
             [board.plan.task.object :as task-object]
             [board.plan.task.state :as state]
+            [task.state.index]
+            [task.state.text-options.full-screen]
+            [red.keyboard.views :as kb]
             [editor.core.state.focus]
             [editor.core.views.input :as input]
             [common.icon :as icon]
@@ -24,6 +28,7 @@
             [items.state.ops]
             [items.state.pinlist]
             [items.url]
+            [red.router]
             [items.views.content :as content]
             [reagent.core :as r]
             [theme.model]
@@ -142,6 +147,8 @@
                        :on-click (when can? #(flow/dispatch :items.state.pinlist/toggle-favorite id))}
          [icon/icon {:icon (if in? :obj-star-fill-20 :obj-star-outline-20)}]])
       [delete-button id]]
+     ;; The custom fields (Status, Lead, Member), once the container has a config.
+     [field-views/fields-block task]
      [:div
       [:label {:class "us-86e79ae0 us-68b53c54 us-697757cf us-6c6b3e92 us-25a13ba8 us-d568c145"} "Assignee"]
       [:div {:class "us-a7164f45 us-ead932ae"}
@@ -155,6 +162,24 @@
       [:div {:class "us-095ad1d2 us-8153fe30 us-005f8337" :role "radiogroup"}
        (for [c fields/colors]
          ^{:key c} [fields/swatch theme c (= c color) #(flow/dispatch :items.state.ops/update-item id (fn [t] (assoc-in t [:data :card-color] c)))])]]]))
+
+(defn- references
+  "Where else the task is shown (cards on other boards, docs that embed it):
+  \"Referenced in\" and a link to each. Nothing when it is shown nowhere else.
+  Original: the references of task.state.index (item-ids-referencing-task-id)."
+  [task]
+  (let [files (->> (<sub :task.state.index/item-ids-referencing-task-id (:item-id task))
+                   (keep #(<sub :items.state/item %))
+                   (sort-by #(str (items.model/item-label %))))]
+    (when (seq files)
+      [:div {:data-wc "task-references" :style {:margin "0 50px 24px"}}
+       [:label {:class "us-86e79ae0 us-68b53c54 us-697757cf us-6c6b3e92 us-25a13ba8 us-d568c145"} "Referenced in"]
+       [:div {:style {:display "flex" :flex-direction "column" :gap 4 :margin-top 4}}
+        (for [f files]
+          ^{:key (str (:item-id f))}
+          [:a {:href (red.router/path (<sub :items.url/labeled-route f)) :style {:color "inherit" :font-size 14}
+               :on-click (fn [^js e] (.preventDefault e) (flow/dispatch :red.router/go (<sub :items.url/labeled-route f)))}
+           (let [t (items.model/item-label f)] (if (seq t) t "untitled"))])]])))
 
 (defn- discussion [task board-id]
   [:<>
@@ -213,7 +238,7 @@
                           (when (:editor.core.state.focus/focused-editor-id @flow/app-db)
                             (flow/dispatch :editor.core.state.focus/clear-focus))))
              :on-key-down (fn [^js e] (.stopPropagation e))}
-       (when draft [editor-views/comment-editor-view {:file-id nil :page? true} draft])])
+       (when draft [editor-views/comment-editor-view {:file-id nil :page? true :text-options :task} draft])])
     (finally
       (save!)
       (swap! flow/app-db input/drop-draft draft-id))))
@@ -226,11 +251,18 @@
       [:div {:data-wc "task-view"
              :class "us-70486abe us-095ad1d2 us-a7164f45 us-4bff2973 us-e876de3c us-4286499f us-5fceb550 us-53606eab"
              :style {:background "var(--us-bg-page-b93984ee)"}}
-       [:div {:class "us-095ad1d2 us-4c8942f4 us-c54375ed us-969368ba us-8a5ccbd4" :style {:width 800}}
+       ;; (The text size and width: mod = larger, mod - smaller.)
+       [kb/bindings {"defmod-=" #(do (flow/dispatch :task.state.text-options.full-screen/scale-up) true)
+                     "defmod-+" #(do (flow/dispatch :task.state.text-options.full-screen/scale-up) true)
+                     "defmod--" #(do (flow/dispatch :task.state.text-options.full-screen/scale-down) true)}]
+       [:div {:class "us-095ad1d2 us-4c8942f4 us-c54375ed us-969368ba us-8a5ccbd4"
+              ;; (The page is as wide as the text, and the margins round it.)
+              :style {:width (+ 100 (:ideal-text-width (<sub :task.state.text-options.full-screen/metrics)))}}
         (when (:deleted task) [deleted-banner (:item-id task)])
         [:div {:class "us-4bff2973 us-44a0e978"}
          [title-field task]
          (when (api/server-mode?) [:div {:style {:margin "6px 50px 16px"}} [description-field task]])]
+        [references task]
         [:div {:class "us-ae439469" :style {:margin-left 50 :margin-right 50 :margin-bottom 50}}
          [discussion task board-id]]]
        [:div {:class "us-dfd90de8 us-1eb654e6 us-61bb2c20"}]

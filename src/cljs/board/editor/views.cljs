@@ -69,6 +69,7 @@
             [editor.core.model.nodes :as nodes]
             [editor.blockument.comment.state]
             [board.plan.note.editor.state.text-options]
+            [task.state.text-options.full-screen]
             [page.text-options.state]
             [page.zen-mode.state]
             [items.state]
@@ -506,9 +507,11 @@
       (flow/dispatch :page.zen-mode.state/set-zen-mode (:item-id object) false))
     (when (and (:page? vk) mod? (#{"=" "+" "-"} key))
       (.preventDefault e)
-      (flow/dispatch (if (= :note (:text-options vk))
-                       (if (= "-" key) :board.plan.note.editor.state.text-options/scale-down :board.plan.note.editor.state.text-options/scale-up)
-                       (if (= "-" key) :page.text-options.state/scale-down :page.text-options.state/scale-up))))
+      (flow/dispatch (let [down? (= "-" key)]
+                       (case (:text-options vk)
+                         :note (if down? :board.plan.note.editor.state.text-options/scale-down :board.plan.note.editor.state.text-options/scale-up)
+                         :task (if down? :task.state.text-options.full-screen/scale-down :task.state.text-options.full-screen/scale-up)
+                         (if down? :page.text-options.state/scale-down :page.text-options.state/scale-up)))))
     (when (and (:page? vk) mod? (.-shiftKey e) (= "m" (.toLowerCase key)))
       (.preventDefault e)
       (when-let [[anchor focus] (sel)]
@@ -716,11 +719,13 @@
   {"--page-fs" (px font-size) "--page-lh" (px line-height) "--ideal-text-width" (px ideal-text-width)})
 
 (defn- text-metrics-sub
-  "The subscription of the text size and width of the doc or note editor
-  `vk` is of (a note's description has its own: :text-options :note)."
+  "The subscription of the text size and width of the doc, note or task editor
+  `vk` is of (a note's description has its own: :text-options :note, a task
+  page's :text-options :task)."
   [vk]
-  (if (= :note (:text-options vk))
-    :board.plan.note.editor.state.text-options/metrics
+  (case (:text-options vk)
+    :note :board.plan.note.editor.state.text-options/metrics
+    :task :task.state.text-options.full-screen/metrics
     :page.text-options.state/metrics))
 
 (def ^:private page-block-style
@@ -1503,7 +1508,7 @@
             only-title? (and (not comment?) (<= (count (get-in object [:data :content])) 1))
             reorder-handlers (reorder-views/handlers vk content-ref)
             pointer-handlers (block-button/pointer-handlers content-ref)
-            note? (= :note (:text-options vk))
+            note? (contains? #{:note :task} (:text-options vk))
             page-metrics (when (or (not comment?) note?) (<sub (text-metrics-sub vk)))
             typewriter? (when-not comment? (<sub :page.zen-mode.state/typewriter-active? (:item-id object)))
             paragraph-focus? (when-not comment? (<sub :page.zen-mode.state/paragraph-focus-active? (:item-id object)))

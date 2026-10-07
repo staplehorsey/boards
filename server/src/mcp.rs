@@ -217,13 +217,13 @@ pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: 
                 // As a board is made in the app: its font and the id of its task container.
                 let container = Uuid::new_v4();
                 writes.push(ItemWrite { item_id: container, parent_id: Some(id), item_type: "task-container".into(),
-                    data: transit::encode(&json!({ ":from-snapshot": { ":item-id": id, ":stag": 0 } })), title: String::new(), deleted: false });
+                    data: transit::encode(&crate::task_config::new_container_data(id, 0)), title: String::new(), deleted: false });
                 ("file", json!({ ":file-type": ":board", ":title": title, ":font-family": "Dinsical", ":task-container-id": container }))
             } else if tabbed {
                 // A tabbed folder starts with its first page, an untitled board (items.new.state.actions/new-tabbed-folder).
                 let (page, container) = (Uuid::new_v4(), Uuid::new_v4());
                 writes.push(ItemWrite { item_id: container, parent_id: Some(page), item_type: "task-container".into(),
-                    data: transit::encode(&json!({ ":from-snapshot": { ":item-id": page, ":stag": 0 } })), title: String::new(), deleted: false });
+                    data: transit::encode(&crate::task_config::new_container_data(page, 0)), title: String::new(), deleted: false });
                 writes.push(ItemWrite { item_id: page, parent_id: Some(id), item_type: "file".into(),
                     data: transit::encode(&json!({ ":title": "", ":file-type": ":board", ":font-family": "Dinsical", ":task-container-id": container, ":order": [1] })),
                     title: String::new(), deleted: false });
