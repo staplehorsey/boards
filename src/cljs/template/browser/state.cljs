@@ -15,6 +15,7 @@
             [items.url]
             [red.router]
             [template.browser.model :as model]
+            [template.builtin :as builtin]
             [template.state :as template]
             [template.state.importer :as importer]
             [uni.flow :as flow]
@@ -46,14 +47,16 @@
 
 (flow/reg-sub ::results
               ;; The templates for a query (by default the current one). Original: S6d.
-              (fn [{:keys [current available recent-ids]} query]
-                (model/results (or query current) available recent-ids shuffle))
-              (fn [& _] {:current [::query] :available [::template/templates] :recent-ids [::template/recent-template-ids]}))
+              (fn [{:keys [current available recent-ids builtin]} query]
+                (model/results (or query current) available recent-ids shuffle builtin))
+              (fn [& _] {:current [::query] :available [::template/templates] :recent-ids [::template/recent-template-ids]
+                         :builtin [::builtin/items]}))
 
 (flow/reg-sub ::no-results? (fn [results] (empty? results)) [::results])
 
 (flow/reg-sub ::template-to-preview
-              (fn [db] (some->> (get-in db [::root :template-id-to-preview]) (items/get-item db))))
+              (fn [db] (when-let [id (get-in db [::root :template-id-to-preview])]
+                         (or (items/get-item db id) (builtin/item-by-id id)))))
 
 (defn init
   "The browser opens. Original: z6d."

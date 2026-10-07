@@ -20,6 +20,7 @@
             [items.state :as items]
             [items.state.select :as select]
             [red.content-size]
+            [template.builtin :as builtin]
             [template.state :as template]
             [template.state.importer :as importer]
             [uni.flow :as flow]))
@@ -111,8 +112,9 @@
               (fn [_file-id] [::template/templates]))
 
 (flow/reg-sub ::suggested-templates
-              (fn [{:keys [available recent-ids]} _file-id] (model/suggestions available recent-ids))
-              (fn [file-id] {:available [::available-templates file-id] :recent-ids [::template/recent-template-ids]}))
+              (fn [{:keys [available recent-ids builtin]} _file-id] (model/suggestions available recent-ids builtin))
+              (fn [file-id] {:available [::available-templates file-id] :recent-ids [::template/recent-template-ids]
+                             :builtin [::builtin/items]}))
 
 (flow/reg-sub ::importing-template? (fn [root] (boolean (:importing-template? root))) [::root])
 

@@ -271,8 +271,9 @@ and thumbnails live on the server, so a bundled starter set would have to be wri
 - **Kinds**: Artifact, Example, Snippet, Tutorial.
 - The sidebar's first group is a random sample of "Getting Started" templates (3, plus up to 8 more).
 
-Decision for the user: ship a small bundled set (say a dozen boards across Popular, Diagrams, Project management,
-Whiteboarding and Wireframes), or leave the gallery to the users' own templates.
+Decided: the port ships a starter set of its own (29 boards, our own layouts and words, as data in
+`template.builtin.data.*`, with categories, tags, a description and a picture each), listed in the browser and the
+sidebar in every edition; a server hides it with `BUILTIN_TEMPLATES=off`. The vendor's own templates are still missing.
 
 ## Out of scope
 

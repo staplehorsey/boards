@@ -120,7 +120,7 @@
   `:transparent?` leaves the canvas color out, `:content-only?` and `:frames?`
   bound a frame's export by its content (board.share.layout) and `:watermark?`
   adds the Boards mark under the content."
-  [children {:keys [color-mapping progress on-load ids scale max-pixels transparent? content-only? frames? watermark?]
+  [children {:keys [color-mapping progress on-load ids scale max-pixels transparent? content-only? frames? watermark? frame-names?]
              :or {scale max-scale max-pixels max-pixels-default}}]
   (let [objects (cond->> (drawable-objects children)
                   ids (filter #(contains? ids (:item-id %))))
@@ -154,6 +154,14 @@
                  (doseq [[i o] (map-indexed vector objects)]
                    (draw-one! ctx children o flags on-load)
                    (when progress (progress (/ (inc i) (max n 1)))))
+                 ;; The names of the sections above them (the canvas has them apart from the frames).
+                 (when frame-names?
+                   (doseq [o objects :when (and (= :frame (draw/object-type o)) (seq (get-in o [:data :text])))]
+                     (let [{fx :x fy :y} (draw/object-rect o)]
+                       (set! (.-font ctx) "600 22px Dinsical, system-ui, sans-serif")
+                       (set! (.-fillStyle ctx) "#697d8f")
+                       (set! (.-textBaseline ctx) "alphabetic")
+                       (.fillText ctx (get-in o [:data :text]) (+ fx 2) (- fy 10)))))
                  (when mark-rect
                    (.drawImage ctx mark (:x mark-rect) (:y mark-rect) (:width mark-rect) (:height mark-rect)))
                  (when progress (progress 1))

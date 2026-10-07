@@ -10,6 +10,8 @@
             [items.url]
             [items.views.meta :as meta]
             [red.router :as router]
+            [template.builtin :as builtin]
+            [template.builtin.views :as builtin-views]
             [reagent.core :as r]
             [uni.core :refer [cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -54,7 +56,7 @@
                              "us-98bca82b us-6e6dc28a us-aafc85dd us-43792061 us-27c07008 us-193fa91d us-399dbe41 us-23d15ea3 us-5d2f0bd5")
                   :on-click #(on-use template)}
          "Use"]]
-       [link {:href (router/path (<sub :items.url/labeled-route template))
+       [link {:href (if (builtin/builtin? template) "#" (router/path (<sub :items.url/labeled-route template)))
               :draggable true :data-wc "item-card"
               :class "us-16168584 us-70ba5c6d us-193fa91d us-65cc9983 us-095ad1d2 us-4c8942f4 us-d98ead1f us-3965c3a6 us-14d2eb58"
               :on-click (fn [^js e]
@@ -66,7 +68,7 @@
                           :class (if (str/blank? label) "us-41de6933" "us-68b53c54")}]
         [grid/card-thumbnail
          [:<>
-          [grid/item-thumbnail template]
+          (if (builtin/builtin? template) [builtin-views/card-picture template] [grid/item-thumbnail template])
           [:span {:class (cx "us-697757cf us-95a8f4e2 us-1b811766" (when-not hover "us-ef238612")
                              "us-29a0b051 us-0b3f6bfc us-7c7ae000 us-31d0fb16")}]]]
         [:span {:class overlay-wrap :style style}
