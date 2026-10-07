@@ -44,6 +44,8 @@
             [editor.callout.views :as callout-views]
             [editor.embed.views :as embed-views]
             [editor.image.views :as image-views]
+            [page.search.state]
+            [page.search.views :as page-search-views]
             [editor.link.bubble.state :as link-bubble-state]
             [editor.multiplayer.views :as doc-presence]
             [editor.link.bubble.views :as link-bubble-views]
@@ -871,6 +873,9 @@
                        underlined)
                      underlined)
         page? (= :page (object-type object))
+        ;; The toggles a search opened show open (the doc keeps them collapsed).
+        opened (when page? (<sub :page.search.state/expanded))
+        bs (cond->> bs (seq opened) (mapv (fn [[id b :as it]] (if (contains? opened id) [id (assoc b :collapsed? false)] it))))
         ;; The blocks under a collapsed toggle (deeper than it) are hidden.
         bs (if page?
              (second (reduce (fn [[hide-below out] [_ b :as it]]
@@ -1556,6 +1561,7 @@
            [metrics content-cls nil]
            [synthetic-cursor (when-not link-box cursor)]
            (when-not comment? [doc-presence/others (:item-id object) interactive-ref])
+           (when-not comment? [page-search-views/layer (:item-id object) interactive-ref])
            (when (and link-box (not comment?)) [link-menu vk (:item-id object) link-box close-link!])]
           (when-let [bar (when-not comment? @page-selection-bar)]
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
