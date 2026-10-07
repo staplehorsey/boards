@@ -93,7 +93,7 @@ pub async fn call(
             let (tz, offset): (Option<String>, Option<i32>) =
                 sqlx::query_as("SELECT tz_region, gmt_offset FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let mut out = json!({ "user-id": me, "email": email, "name": name, "photo-url": photo, "data": data, "workspaces": workspaces,
-                "ai?": crate::ai::enabled(&st) && !user.visitor, "builtin-templates?": st.config.builtin_templates, "tz-region": tz, "gmt-offset": offset, "visitor?": user.visitor,
+                "ai?": crate::ai::enabled(&st) && !user.visitor, "ai-server-key?": st.config.anthropic.is_some(), "builtin-templates?": st.config.builtin_templates, "tz-region": tz, "gmt-offset": offset, "visitor?": user.visitor,
                 "emails": if user.visitor { json!([]) } else { crate::user_emails::list(db, me).await? } });
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
@@ -156,6 +156,7 @@ pub async fn call(
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
         "ai.usage" => crate::ai_usage::usage(&st, &user, &p).await?,
+        a if crate::ai_keys::handles(a) => crate::ai_keys::call(&st, &user, a, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
         a if crate::ai_credits::handles(a) => crate::ai_credits::call(&st, &user, a, &p).await?,
         a if crate::offboarding::handles(a) => crate::offboarding::call(&st, &user, a, &p).await?,
@@ -192,7 +193,7 @@ pub async fn call(
             let existing: Vec<String> = opt_param(&p, "existing")?.unwrap_or_default();
             let count: usize = opt_param(&p, "count")?.unwrap_or(5);
             let existing: Vec<String> = existing.into_iter().take(40).map(|e| e.chars().take(200).collect()).collect();
-            json!({ "ideas": crate::ai::generate_ideas(&st, (user.user_id, w), &topic, &existing, count).await? })
+            json!({ "ideas": crate::ai::generate_ideas(&st, &user, w, &topic, &existing, count).await? })
         }
         "account.update-user-data" => {
             // `data` is a (nested) transit map of the settings to change, as

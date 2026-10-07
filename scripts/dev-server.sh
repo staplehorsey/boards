@@ -24,6 +24,8 @@ export PUBLIC_URL="${PUBLIC_URL:-http://localhost:$port}"
 export BIND="127.0.0.1:$port"
 export CLIENT_DIR="$client"
 export DEV_AUTH="${DEV_AUTH:-1}"
+# A development key for the AI keys people bring (ai_keys.rs); never use it in production.
+export AI_KEYS_SECRET="${AI_KEYS_SECRET:-0000000000000000000000000000000000000000000000000000000000000000}"
 # A development server gates nothing by plan unless asked (BILLING=on, for
 # tests/server/plans.mjs and billing.mjs): the server itself turns billing on
 # whenever Stripe keys are in the environment.

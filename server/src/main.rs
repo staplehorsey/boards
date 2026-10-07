@@ -7,6 +7,8 @@ mod account_settings;
 mod agent;
 mod ai_credits;
 mod ai_usage;
+mod ai_provider;
+mod ai_keys;
 mod agent_mermaid;
 mod agent_more;
 mod ai;
