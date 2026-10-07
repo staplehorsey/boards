@@ -61,10 +61,12 @@
   (let [w (workspace-id @flow/app-db)]
     (flow/dispatch :workspace.state.members/load-members w)
     (ignore (.then (call "workspace.list-members" {:workspace-id w}) #(put! :members %)))
-    (when (flow/sub @flow/app-db :workspace.state.get/admin?)
+    ;; Admins see every pending invitation; editors who may invite, their own.
+    (when (flow/sub @flow/app-db :workspace.state.get/can-invite?)
       (-> (api/call! "workspace.get-pending-invitations" {:workspace-id w})
           (.then #(put! :invitations %))
-          ignore)
+          ignore))
+    (when (flow/sub @flow/app-db :workspace.state.get/admin?)
       (load-role-requests!))))
 
 (defn load-role-requests!
@@ -92,6 +94,17 @@
 
 (defn revoke-invitation! [invitation-id]
   (-> (call "workspace.revoke-invitation" {:invitation-id invitation-id}) (.then load-members!) ignore))
+
+(defn resend-invitation!
+  "A new link for a pending (or expired) invitation, emailed again.
+  Original: \"Invite resent\" (guests.resend-invite for item invitations)."
+  [{:keys [invitation-id email]}]
+  (-> (call "workspace.resend-invitation" {:invitation-id invitation-id})
+      (.then (fn [{:keys [invite-url]}]
+               (put! :invite {:email email :url invite-url :resent? true})
+               (put! :notice "Invite resent")
+               (load-members!)))
+      ignore))
 
 (defn update-member! [user-id role]
   (-> (call "workspace.update-member" {:workspace-id (workspace-id @flow/app-db) :user-id user-id :role role})

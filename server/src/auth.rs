@@ -17,6 +17,9 @@ pub struct CurrentUser {
     pub user_id: Uuid,
     /// Set when the call came with an API token scoped to one workspace.
     pub token_workspace: Option<Uuid>,
+    /// The hash of the session cookie the call came with (none for API
+    /// tokens and development headers).
+    pub session: Option<String>,
     /// An anonymous visitor of a share link (visitors.rs): no workspace, and
     /// only what links grant visitors.
     pub visitor: bool,
@@ -96,24 +99,26 @@ impl FromRequestParts<AppState> for CurrentUser {
             .fetch_optional(&state.db)
             .await?;
             if let Some((user_id, token_workspace)) = row {
-                return Ok(CurrentUser { user_id, token_workspace, visitor: false });
+                return Ok(CurrentUser { user_id, token_workspace, visitor: false, session: None });
             }
             // An OAuth access token (oauth.rs), for the MCP endpoint only.
             let user_id = crate::oauth::bearer(state, &token, parts.uri.path()).await?.ok_or(ApiError::Unauthorized)?;
-            return Ok(CurrentUser { user_id, token_workspace: None, visitor: false });
+            return Ok(CurrentUser { user_id, token_workspace: None, visitor: false, session: None });
         }
         // Session cookie.
         if let Some(session) = cookie(parts, SESSION_COOKIE) {
+            let session = hash_secret(&session);
             let row: Option<(Uuid, bool, bool)> = sqlx::query_as(
                 "SELECT s.user_id, s.needs_totp, u.visitor FROM sessions s JOIN users u USING (user_id) WHERE s.session_hash = $1 AND s.expires > now()",
             )
-            .bind(hash_secret(&session))
+            .bind(&session)
             .fetch_optional(&state.db)
             .await?;
             if let Some((user_id, needs_totp, visitor)) = row {
                 // A workspace requires two-factor sign-in and this account
                 // hasn't set it up: only that is allowed until it is.
-                const ALLOWED: &[&str] = &["/api/account.get-user", "/api/account.setup-totp", "/api/account.enable-totp", "/auth/logout"];
+                const ALLOWED: &[&str] = &["/api/account.get-user", "/api/account.setup-totp", "/api/account.enable-totp",
+                    "/api/account.list-mfas", "/api/account.add-mfa", "/api/account.verify-mfa", "/auth/logout"];
                 if needs_totp && !ALLOWED.contains(&parts.uri.path()) {
                     return Err(ApiError::Coded(
                         axum::http::StatusCode::FORBIDDEN,
@@ -121,7 +126,7 @@ impl FromRequestParts<AppState> for CurrentUser {
                         "Your workspace requires two-factor sign-in: set it up first.".into(),
                     ));
                 }
-                return Ok(CurrentUser { user_id, token_workspace: None, visitor });
+                return Ok(CurrentUser { user_id, token_workspace: None, visitor, session: Some(session) });
             }
         }
         // An anonymous visitor's session (a share link opened without signing in).
@@ -133,14 +138,14 @@ impl FromRequestParts<AppState> for CurrentUser {
             .fetch_optional(&state.db)
             .await?;
             if let Some(user_id) = row {
-                return Ok(CurrentUser { user_id, token_workspace: None, visitor: true });
+                return Ok(CurrentUser { user_id, token_workspace: None, visitor: true, session: None });
             }
         }
         // Development: x-dev-user: email.
         if state.config.dev_auth {
             if let Some(email) = parts.headers.get("x-dev-user").and_then(|v| v.to_str().ok()) {
                 let user_id = upsert_user(&state.db, &format!("dev:{email}"), email, email).await?;
-                return Ok(CurrentUser { user_id, token_workspace: None, visitor: false });
+                return Ok(CurrentUser { user_id, token_workspace: None, visitor: false, session: None });
             }
         }
         Err(ApiError::Unauthorized)

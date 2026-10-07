@@ -65,16 +65,51 @@ pub async fn private_audience(db: &PgPool, item: Uuid) -> ApiResult<Option<HashS
 }
 
 /// Fails when `writes` touch an item `user` may not see, or put one into a
-/// private team's section they aren't in.
+/// private team's section they aren't in; or change something in a team's
+/// section where `user` may only read (a viewer of the team, or someone
+/// outside an open team whose default member role is viewer).
 pub async fn check_writes(db: &PgPool, workspace: Uuid, user: Uuid, writes: &[ItemWrite]) -> ApiResult<()> {
     let hidden = hidden_items(db, workspace, user).await?;
-    if hidden.is_empty() {
-        return Ok(());
-    }
     if writes.iter().any(|w| hidden.contains(&w.item_id) || w.parent_id.is_some_and(|p| hidden.contains(&p))) {
         return Err(ApiError::Forbidden("this belongs to a private team".into()));
     }
+    let read_only = read_only_items(db, workspace, user).await?;
+    if writes.iter().any(|w| read_only.contains(&w.item_id) || w.parent_id.is_some_and(|p| read_only.contains(&p))) {
+        return Err(ApiError::Forbidden("you can only view this team's boards".into()));
+    }
     Ok(())
+}
+
+/// The items `user` may read but not change: the sections (and what is in
+/// them) of the teams where they are a viewer, or which they aren't in while
+/// the team's default member role is viewer. Workspace admins and team admins
+/// are never limited. Empty (and cheap) when no team limits anyone.
+pub async fn read_only_items(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult<HashSet<Uuid>> {
+    let roots: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT t.section_id FROM teams t
+         LEFT JOIN team_members tm ON tm.team_id = t.team_id AND tm.user_id = $2
+         WHERE t.workspace_id = $1 AND t.section_id IS NOT NULL
+           AND (tm.role = 'viewer' OR (tm.role IS NULL AND t.default_role = 'viewer'))
+           AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.role IN ('admin', 'owner'))",
+    )
+    .bind(workspace)
+    .bind(user)
+    .fetch_all(db)
+    .await?;
+    if roots.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "WITH RECURSIVE down(item_id, depth) AS (
+             SELECT item_id, 0 FROM items WHERE item_id = ANY($1)
+             UNION
+             SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)
+         SELECT item_id FROM down",
+    )
+    .bind(&roots)
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().chain(roots).collect())
 }
 
 #[derive(sqlx::FromRow)]
@@ -86,14 +121,19 @@ struct TeamRow {
     color: Option<String>,
     private: bool,
     section_id: Option<Uuid>,
+    home_item_id: Option<Uuid>,
+    default_role: String,
+    hide_home_tab_intro: bool,
 }
 
-const TEAM_COLUMNS: &str = "team_id, workspace_id, name, icon, color, private, section_id";
+const TEAM_COLUMNS: &str = "team_id, workspace_id, name, icon, color, private, section_id, home_item_id, default_role, hide_home_tab_intro";
 
 /// `role` is the caller's role in the team, `admin` whether they manage it (a team admin, or a workspace admin).
 fn team_json(row: &TeamRow, members: i64, role: Option<&str>, admin: bool) -> Value {
     json!({ "team-id": row.team_id, "name": row.name, "member-count": members, "icon": row.icon, "color": row.color,
-            "private?": row.private, "section-id": row.section_id, "member?": role.is_some(), "admin?": admin || role == Some("admin") })
+            "private?": row.private, "section-id": row.section_id, "member?": role.is_some(), "admin?": admin || role == Some("admin"),
+            "role": role, "home-item-id": row.home_item_id, "default-role": row.default_role,
+            "hide-home-tab-intro?": row.hide_home_tab_intro })
 }
 
 async fn team_row(db: &PgPool, team: Uuid) -> ApiResult<TeamRow> {
@@ -264,14 +304,43 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             if private && !row.private {
                 require_private_plan(st, row.workspace_id).await?;
             }
-            sqlx::query("UPDATE teams SET name = $2, icon = $3, color = $4, private = $5 WHERE team_id = $1")
-                .bind(team)
-                .bind(&name)
-                .bind(icon)
-                .bind(color)
-                .bind(private)
-                .execute(db)
-                .await?;
+            // The team's home tab: a board or doc right in its section (null removes it).
+            // Original: team.state.home (set-team-home, remove-team-home).
+            let home = if p.get("home-item-id").is_some() {
+                match p["home-item-id"].as_str() {
+                    None => None,
+                    Some(s) => {
+                        let id = Uuid::parse_str(s).map_err(|_| ApiError::BadRequest("home-item-id".into()))?;
+                        let item = items::get(db, id).await?;
+                        if item.item_type != "file" || item.deleted.is_some() || item.parent_id.is_none() || item.parent_id != row.section_id {
+                            return Err(ApiError::BadRequest("a team's home is a board or doc in its section".into()));
+                        }
+                        Some(id)
+                    }
+                }
+            } else {
+                row.home_item_id
+            };
+            let default_role = match p.get("default-role").and_then(Value::as_str).map(|r| r.trim_start_matches(':')) {
+                Some(r @ ("editor" | "viewer")) => r.to_string(),
+                Some(_) => return Err(ApiError::BadRequest("default-role is editor or viewer".into())),
+                None => row.default_role.clone(),
+            };
+            let hide_intro = p.get("hide-home-tab-intro?").and_then(Value::as_bool).unwrap_or(row.hide_home_tab_intro);
+            sqlx::query(
+                "UPDATE teams SET name = $2, icon = $3, color = $4, private = $5, home_item_id = $6, default_role = $7,
+                        hide_home_tab_intro = $8 WHERE team_id = $1",
+            )
+            .bind(team)
+            .bind(&name)
+            .bind(icon)
+            .bind(color)
+            .bind(private)
+            .bind(home)
+            .bind(&default_role)
+            .bind(hide_intro)
+            .execute(db)
+            .await?;
             // The section is named after the team.
             if let (Some(section), true) = (row.section_id, name != row.name) {
                 items::write_unchecked(db, &st.hub, row.workspace_id, user.user_id, vec![section_write(section, row.workspace_id, team, &name, false)], None)
@@ -308,14 +377,16 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             require_team_admin(st, team, user).await?;
             let w = team_workspace(st, team).await?;
             let users: Vec<Uuid> = get(p, "user-ids")?;
+            let joiner_role = if team_row(db, team).await?.default_role == "viewer" { "viewer" } else { "member" };
             for u in &users {
                 // Only workspace members can join a team.
                 if ws::role(db, w, *u).await?.is_none() {
                     return Err(ApiError::BadRequest(format!("{u} isn't a member of the workspace")));
                 }
-                sqlx::query("INSERT INTO team_members (team_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
                     .bind(team)
                     .bind(u)
+                    .bind(joiner_role)
                     .execute(db)
                     .await?;
             }
@@ -331,9 +402,10 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             if row.private {
                 return Err(ApiError::Forbidden("a private team takes members by invitation".into()));
             }
-            sqlx::query("INSERT INTO team_members (team_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
                 .bind(team)
                 .bind(user.user_id)
+                .bind(if row.default_role == "viewer" { "viewer" } else { "member" })
                 .execute(db)
                 .await?;
             announce(st, row.workspace_id, &[]);
@@ -344,8 +416,9 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             require_team_admin(st, team, user).await?;
             let target: Uuid = get(p, "user-id")?;
             let role: String = get(p, "role")?;
-            if role != "admin" && role != "member" {
-                return Err(ApiError::BadRequest("role is admin or member".into()));
+            let role = if role == "editor" { "member".to_string() } else { role };
+            if !["admin", "member", "viewer"].contains(&role.as_str()) {
+                return Err(ApiError::BadRequest("role is admin, member (editor) or viewer".into()));
             }
             sqlx::query("UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2")
                 .bind(team)
@@ -360,6 +433,25 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let target: Uuid = get(p, "user-id")?;
             if target != user.user_id {
                 require_team_admin(st, team, user).await?;
+            } else {
+                // Leaving a team (the original's Leave team): its last admin, with others still in it,
+                // makes someone else an admin first, unless a workspace admin manages it anyway.
+                let (admins, others): (i64, i64) = sqlx::query_as(
+                    "SELECT count(*) FILTER (WHERE role = 'admin' AND user_id <> $2), count(*) FILTER (WHERE user_id <> $2)
+                     FROM team_members WHERE team_id = $1",
+                )
+                .bind(team)
+                .bind(target)
+                .fetch_one(db)
+                .await?;
+                let me_admin = team_role(db, team, target).await?.as_deref() == Some("admin");
+                if me_admin && admins == 0 && others > 0 {
+                    return Err(ApiError::Coded(
+                        axum::http::StatusCode::CONFLICT,
+                        "last-team-admin",
+                        "Make someone else a team admin before you leave.".into(),
+                    ));
+                }
             }
             sqlx::query("DELETE FROM team_members WHERE team_id = $1 AND user_id = $2").bind(team).bind(target).execute(db).await?;
             let row = team_row(db, team).await?;

@@ -63,8 +63,8 @@ pub async fn call(
     let out = match action.as_str() {
         // ---- account
         "account.get-user" => {
-            let (email, name): (String, String) =
-                sqlx::query_as("SELECT email, name FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
+            let (email, name, photo): (String, String, Option<String>) =
+                sqlx::query_as("SELECT email, name, avatar_url FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let mut workspaces = vec![];
             for info in ws::list_for_user(db, me).await? {
                 workspaces.push(billing::describe(&st, info).await?);
@@ -72,35 +72,12 @@ pub async fn call(
             let data: String = sqlx::query_scalar("SELECT data FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let (tz, offset): (Option<String>, Option<i32>) =
                 sqlx::query_as("SELECT tz_region, gmt_offset FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
-            let mut out = json!({ "user-id": me, "email": email, "name": name, "data": data, "workspaces": workspaces,
+            let mut out = json!({ "user-id": me, "email": email, "name": name, "photo-url": photo, "data": data, "workspaces": workspaces,
                 "ai?": crate::ai::enabled(&st) && !user.visitor, "tz-region": tz, "gmt-offset": offset, "visitor?": user.visitor });
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
             }
             out
-        }
-        "account.update-profile" => {
-            // `name`, and the time zone the app reports (`tz-region`,
-            // `gmt-offset` in seconds, the browser's getTimezoneOffset() * 60),
-            // which the daily digest goes by (notify_mail.rs).
-            if let Some(name) = opt_param::<String>(&p, "name")? {
-                sqlx::query("UPDATE users SET name = $2 WHERE user_id = $1").bind(me).bind(name).execute(db).await?;
-            }
-            let tz: Option<String> = opt_param(&p, "tz-region")?;
-            let offset: Option<i32> = opt_param(&p, "gmt-offset")?;
-            if tz.is_some() || offset.is_some() {
-                if offset.is_some_and(|o| o.abs() > 16 * 3600) || tz.as_ref().is_some_and(|t| t.len() > 64) {
-                    return Err(ApiError::BadRequest("time zone".into()));
-                }
-                sqlx::query("UPDATE users SET tz_region = COALESCE($2, tz_region), gmt_offset = COALESCE($3, gmt_offset) WHERE user_id = $1")
-                    .bind(me)
-                    .bind(tz)
-                    .bind(offset)
-                    .execute(db)
-                    .await?;
-            }
-            account_events::user_changed(&st.hub, me);
-            json!({})
         }
         "account.get-avatar" => {
             // Someone who shares a workspace with the user: for avatars of people no longer in the open one.
@@ -110,19 +87,21 @@ pub async fn call(
             if visitor {
                 return Ok(Json(json!({ "user-id": id, "name": "Anonymous viewer", "first-name": "Anonymous", "last-name": "viewer", "email": "", "visitor?": true })));
             }
-            let row: Option<(String, String)> = sqlx::query_as(
-                "SELECT u.name, u.email FROM users u WHERE u.user_id = $1 AND ($1 = $2 OR EXISTS (
+            let row: Option<(String, String, Option<String>)> = sqlx::query_as(
+                "SELECT u.name, u.email, u.avatar_url FROM users u WHERE u.user_id = $1 AND ($1 = $2 OR EXISTS (
                    SELECT 1 FROM members a JOIN members b USING (workspace_id) WHERE a.user_id = $1 AND b.user_id = $2))",
             )
             .bind(id)
             .bind(me)
             .fetch_optional(db)
             .await?;
-            let (name, email) = row.ok_or_else(|| ApiError::NotFound("user".into()))?;
+            let (name, email, photo) = row.ok_or_else(|| ApiError::NotFound("user".into()))?;
             let (first, last) = name.trim().split_once(char::is_whitespace).unwrap_or((name.trim(), ""));
-            json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email })
+            json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email, "photo-url": photo })
         }
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
+        a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
+        a if crate::people::handles(a) => crate::people::call(&st, &user, a, &p).await?,
         a if crate::reports::handles(a) => crate::reports::call(&st, &user, a, &p).await?,
         a if crate::emojis::handles(a) => crate::emojis::call(&st, &user, a, &p).await?,
         a if crate::favorites::handles(a) => crate::favorites::call(&st, &user, a, &p).await?,
@@ -203,10 +182,29 @@ pub async fn call(
         "workspace.update" => {
             let w: Uuid = param(&p, "workspace-id")?;
             ws::require(db, w, &user, Role::Admin).await?;
-            let name: String = param(&p, "name")?;
-            sqlx::query("UPDATE workspaces SET name = $2 WHERE workspace_id = $1").bind(w).bind(name).execute(db).await?;
+            // The name and the policy switches (`data`, the original's workspace data: who may
+            // invite, uploads, sharing outside the workspace).
+            if let Some(name) = opt_param::<String>(&p, "name")?.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+                sqlx::query("UPDATE workspaces SET name = $2 WHERE workspace_id = $1").bind(w).bind(name).execute(db).await?;
+            }
+            if let Some(delta) = p.get("data").filter(|d| !d.is_null()) {
+                let mut tx = db.begin().await?;
+                let current: Value = sqlx::query_scalar("SELECT settings FROM workspaces WHERE workspace_id = $1 FOR UPDATE")
+                    .bind(w)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                let next = ws::merge_settings(&current, delta)?;
+                sqlx::query("UPDATE workspaces SET settings = $2 WHERE workspace_id = $1").bind(w).bind(&next).execute(&mut *tx).await?;
+                // Sharing nothing outside the workspace includes its public links (the Security
+                // settings' "Public link access", workspace.set-link-access): turning it on turns
+                // them off too. Turning it off leaves the links as the admin set them.
+                if delta.get("prevent-external-sharing?").and_then(Value::as_bool) == Some(true) {
+                    sqlx::query("UPDATE workspaces SET external_links = false WHERE workspace_id = $1").bind(w).execute(&mut *tx).await?;
+                }
+                tx.commit().await?;
+            }
             account_events::workspace_changed(&st, w).await;
-            json!({})
+            json!({ "data": ws::settings(db, w).await?.to_value() })
         }
         "workspace.delete" => {
             let w: Uuid = param(&p, "workspace-id")?;
@@ -234,49 +232,21 @@ pub async fn call(
         }
         "workspace.invite" | "workspace.create-invitation" => {
             let w: Uuid = param(&p, "workspace-id")?;
-            ws::require(db, w, &user, Role::Admin).await?;
+            // Admins invite; when the workspace allows it (allow-invites "all"), so do
+            // its editors, as editors or below.
+            let admin_only = ws::settings(db, w).await?.admin_only_invites;
+            let mine = ws::require(db, w, &user, if admin_only { Role::Admin } else { Role::Member }).await?;
             billing::check_can_add_member(&st, w).await?;
             let email: String = param(&p, "email")?;
             let role = Role::parse(&opt_param::<String>(&p, "role")?.unwrap_or_else(|| "member".into()))?;
+            if role > mine.min(Role::Admin) || (mine < Role::Admin && role > Role::Member) {
+                return Err(ApiError::Forbidden(format!("you can't invite people as {}", role.as_str())));
+            }
             let token = ws::invite(db, w, me, &email, role).await?;
             let url = format!("{}/invite/{}", st.config.public_url, token);
             // With email set up, the invitation is also emailed.
-            let emailed = crate::mail::enabled(&st) && {
-                let (inviter, wname): (String, String) = sqlx::query_as(
-                    "SELECT u.name, w.name FROM users u, workspaces w WHERE u.user_id = $1 AND w.workspace_id = $2",
-                )
-                .bind(me)
-                .bind(w)
-                .fetch_one(db)
-                .await?;
-                crate::mail::send(&st, email.trim(), &format!("{inviter} invited you to {wname} on Boards"), &format!(
-                    "{inviter} invited you to the {wname} workspace on Boards.\n\nJoin here:\n{url}\n\nThe link works for 14 days."
-                )).await
-            };
+            let emailed = crate::people::email_invitation(&st, me, w, &email, &url).await?;
             json!({ "invite-url": url, "emailed": emailed })
-        }
-        "workspace.get-pending-invitations" => {
-            let w: Uuid = param(&p, "workspace-id")?;
-            ws::require(db, w, &user, Role::Admin).await?;
-            let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
-                "SELECT invitation_id, email, role FROM invitations
-                 WHERE workspace_id = $1 AND accepted IS NULL AND revoked IS NULL ORDER BY created",
-            )
-            .bind(w)
-            .fetch_all(db)
-            .await?;
-            json!(rows.into_iter().map(|(id, email, role)| json!({"invitation-id": id, "email": email, "role": role})).collect::<Vec<_>>())
-        }
-        "workspace.revoke-invitation" => {
-            let id: Uuid = param(&p, "invitation-id")?;
-            let w: Uuid = sqlx::query_scalar("SELECT workspace_id FROM invitations WHERE invitation_id = $1")
-                .bind(id)
-                .fetch_optional(db)
-                .await?
-                .ok_or_else(|| ApiError::NotFound("invitation".into()))?;
-            ws::require(db, w, &user, Role::Admin).await?;
-            sqlx::query("UPDATE invitations SET revoked = now() WHERE invitation_id = $1").bind(id).execute(db).await?;
-            json!({})
         }
         "workspace.accept-invitation" => {
             let token: String = param(&p, "token")?;
@@ -288,17 +258,37 @@ pub async fn call(
             let w: Uuid = param(&p, "workspace-id")?;
             let mine = ws::require(db, w, &user, Role::Admin).await?;
             let target: Uuid = param(&p, "user-id")?;
-            let role = Role::parse(&param::<String>(&p, "role")?)?;
-            if role == Role::Owner && mine != Role::Owner {
-                return Err(ApiError::Forbidden("only the owner can hand over ownership".into()));
+            // A role, or the original's {admin, editor} switches.
+            let role = match opt_param::<String>(&p, "role")? {
+                Some(r) => Role::parse(&r)?,
+                None => match (opt_param::<bool>(&p, "admin")?, opt_param::<bool>(&p, "editor")?) {
+                    (Some(true), _) => Role::Admin,
+                    (_, Some(true)) => Role::Member,
+                    (_, Some(false)) => Role::Viewer,
+                    _ => return Err(ApiError::BadRequest("role is required".into())),
+                },
+            };
+            let theirs = ws::role(db, w, target).await?.ok_or_else(|| ApiError::NotFound("member".into()))?;
+            if (role == Role::Owner || theirs == Role::Owner) && mine != Role::Owner {
+                return Err(ApiError::Forbidden("only the owner can hand over ownership or change the owner's role".into()));
+            }
+            if theirs == Role::Owner && role != Role::Owner {
+                // The owner steps down only by handing ownership to someone else.
+                return Err(ApiError::Forbidden("make someone else the owner first".into()));
+            }
+            let mut tx = db.begin().await?;
+            if role == Role::Owner && target != me {
+                // One owner: handing over makes the previous owner an admin.
+                sqlx::query("UPDATE members SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2").bind(w).bind(me).execute(&mut *tx).await?;
             }
             sqlx::query("UPDATE members SET role = $3 WHERE workspace_id = $1 AND user_id = $2")
                 .bind(w)
                 .bind(target)
                 .bind(role.as_str())
-                .execute(db)
+                .execute(&mut *tx)
                 .await?;
-            account_events::members_changed(&st.hub, w, &[target]);
+            tx.commit().await?;
+            account_events::members_changed(&st.hub, w, &[target, me]);
             json!({})
         }
         "workspace.remove-member" => {
@@ -311,7 +301,10 @@ pub async fn call(
             if ws::role(db, w, target).await? == Some(Role::Owner) {
                 return Err(ApiError::Forbidden("the owner can't be removed".into()));
             }
-            sqlx::query("DELETE FROM members WHERE workspace_id = $1 AND user_id = $2").bind(w).bind(target).execute(db).await?;
+            let delay: Option<String> = opt_param(&p, "offboarding-delay")?;
+            let mut tx = db.begin().await?;
+            ws::offboard(&mut tx, w, target, delay.as_deref()).await?;
+            tx.commit().await?;
             account_events::members_changed(&st.hub, w, &[target]);
             json!({})
         }
@@ -351,6 +344,7 @@ pub async fn call(
 
         "assets.presign" | "imager.presign-object-request" | "bucket.presign" => crate::assets::presign(&st, &user, &p).await?,
         "attachment.initiate-upload" => crate::assets::initiate(&st, &user, &p).await?,
+        "attachment.top-list" => crate::assets::top_list(&st, &user, &p).await?,
         "attachment.complete-upload" => crate::assets::complete(&st, &user, &p).await?,
         "attachment.download" => crate::assets::download_url(&st, &user, &p).await?,
         "assets.get-link-access" => crate::assets::link_access(&st, &user, false, &p).await?,
@@ -360,7 +354,7 @@ pub async fn call(
         a if a.starts_with("team.") => teams::call(&st, &user, a, &p).await?,
         a @ ("workspace.create-domain" | "workspace.get-domain-info" | "workspace.verify-domain"
             | "workspace.update-domain" | "workspace.delete-domain" | "workspace.list-domain-joinable"
-            | "workspace.join-by-domain") => domains::call(&st, &user, a, &p).await?,
+            | "workspace.join-by-domain" | "workspace.list-joinable-member-photos") => domains::call(&st, &user, a, &p).await?,
 
         // ---- items
         "items.get-last-stag" => {

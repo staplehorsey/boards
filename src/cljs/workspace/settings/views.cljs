@@ -13,11 +13,15 @@
   (workspace.invite and friends, main.js:241926-246067, 462517, 516688);
   this is a compact single-dialog version of them in the app's styles."
   (:require [account.state.user]
+            [app.root.state]
             [app.api]
             [clojure.string :as str]
             [common.button :refer [styled-button]]
             [common.reactions.state :as reactions]
             [reagent.core :as r]
+            [settings.account.views :as account]
+            [settings.prefs.views :as prefs]
+            [settings.workspace.views :as workspace-settings]
             [settings.account.integrations.views :as integrations]
             [settings.security.public-link-access :as link-access]
             [settings.prefs.notifs.views :as notifs]
@@ -89,12 +93,16 @@
        [:div {:style {:display :flex :gap "8px"}}
         [text-input {:value @email :on-change #(reset! email %) :on-enter submit :placeholder "Email address"
                      :aria-label "Email address" :style (assoc input-style :flex 1)}]
-        [role-select {:value @role :on-change #(reset! role %) :aria-label "Invite as"}]
+        [role-select {:value @role :on-change #(reset! role %) :aria-label "Invite as"
+                      ;; Editors who may invite (allow-invites "all") invite up to editors.
+                      :options (cond-> [["member" "Member"] ["commenter" "Commenter"] ["viewer" "Viewer"]]
+                                 (<sub :workspace.state.get/admin?) (->> (cons ["admin" "Admin"]) vec))}]
         [primary {:on-click submit :disabled? (str/blank? @email)} "Invite"]]
        (when invite
          [:div {:style {:margin-top "10px" :padding "10px" :background bg-subtlest :border-radius "6px"}
                 :data-invite-url (:url invite)}
           [:div {:style {:font-size "13px" :margin-bottom "6px"}}
+           (when (:resent? invite) "Invite resent. ")
            "Send " [:b (:email invite)] " this link to join the workspace:"]
           [:div {:style {:display :flex :gap "8px"}}
            [:input {:read-only true :value (:url invite) :aria-label "Invite link"
@@ -107,7 +115,7 @@
           me (<sub :account.state.user/user-id)
           my-role (:role (<sub :workspace.state.get/active-workspace))]
       [:div
-       (when admin? [invite-form])
+       (when (<sub :workspace.state.get/can-invite?) [invite-form])
        (when (and admin? (seq (get-value :role-requests)))
          [:div {:style {:margin-bottom "20px"} :data-wc "role-requests"}
           [heading "Editor access requests"]
@@ -135,12 +143,17 @@
        (when (seq (get-value :invitations))
          [:div {:style {:margin-top "20px"}}
           [heading "Pending invitations"]
-          (for [{:keys [invitation-id email role]} (get-value :invitations)]
+          (for [{:keys [invitation-id email role invited-by] expired? :expired? :as invitation} (get-value :invitations)]
             ^{:key (str invitation-id)}
             [row
-             [person {:email email}]
+             [person {:email email :name nil}]
+             [:span {:style {:color (if expired? danger fg-subtle) :font-size "13px"} :data-wc "invitation-status"}
+              (if expired? "Invite expired" "Invited")
+              (when invited-by (str " by " invited-by))]
              [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}} role]
-             [button {:on-click #(settings/revoke-invitation! invitation-id) :aria-label (str "Revoke " email)} "Revoke"]])])])))
+             [button {:on-click #(settings/resend-invitation! invitation) :aria-label (str "Resend " email)} "Resend"]
+             [button {:on-click #(settings/revoke-invitation! invitation-id) :aria-label (str (if expired? "Remove expired invitation for " "Revoke ") email)}
+              (if expired? "Remove" "Revoke")]])])])))
 
 ;; ---------------------------------------------------------------------------
 ;; Teams
@@ -522,7 +535,8 @@
 ;; The dialog
 
 (defn- tabs []
-  (cond-> [[:general "General"] [:members "Members"] [:teams "Teams"] [:sign-in "Sign-in"] [:domains "Domains"]]
+  (cond-> [[:account "Account settings"] [:prefs "Preferences"] [:general "General"] [:members "Members"] [:teams "Teams"] [:guests "Guests"] [:security "Security"]
+           [:uploads "Uploads"] [:sign-in "Sign-in"] [:domains "Domains"]]
     (<sub :app.api/billing?) (conj [:billing "Billing"])
     true (conj [:notifications "Notifications"] [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
 
@@ -547,10 +561,11 @@
   (let [tab (<sub ::settings/tab)
         workspace (<sub :workspace.state.get/active-workspace)
         error (<sub ::settings/get :error)]
-    [:div {:style {:position :fixed :inset 0 :z-index 10000 :display :flex :align-items :center :justify-content :center
+    [:div {:style {:position :fixed :inset 0 :z-index 999 :display :flex :align-items :center :justify-content :center
                    :background "rgba(15, 20, 30, .45)"}
            :on-mouse-down #(when (= (.-target %) (.-currentTarget %)) (flow/dispatch ::settings/close-settings))
-           :on-key-down #(when (= "Escape" (.-key %)) (flow/dispatch ::settings/close-settings))}
+           :on-key-down #(when (and (= "Escape" (.-key %)) (not (flow/sub @flow/app-db :app.root.state/current-modal?)))
+                           (flow/dispatch ::settings/close-settings))}
      [:div {:role :dialog :aria-label (if (= :create tab) "Create a workspace" "Workspace settings")
             :style (merge font {:position :relative :background bg :color fg :border-radius "12px" :box-shadow shadow
                                 :width "min(760px, calc(100vw - 32px))" :max-height "calc(100vh - 64px)"
@@ -584,6 +599,11 @@
             :developers ^{:key :developers} [developers-tab]
             :export ^{:key :export} [export-tab]
             :emojis ^{:key :emojis} [emojis-tab]
+            :account ^{:key :account} [account/page]
+            :prefs ^{:key :prefs} [prefs/page]
+            :security ^{:key :security} [workspace-settings/security-page]
+            :guests ^{:key :guests} [workspace-settings/guests-page]
+            :uploads ^{:key :uploads} [workspace-settings/uploads-page]
             :notifications ^{:key :notifications} [notifs/notification-settings]
             nil)]])]]))
 
