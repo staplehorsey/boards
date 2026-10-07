@@ -4,7 +4,7 @@
   pointer, the handles at the ends of the selected event (and of the event
   end the pointer is at), the participant an end being dragged would go to,
   and, as the pointer moves near the lifelines and between the participants,
-  the places to add a part (see board.sequence-diagram.compound.quickadd).
+  the places to add a part (board.sequence-diagram.compound.quickadd).
   Original: uLg for :sequence-diagram (OGh with NGh, MGh, QGh, UGh; main.js:
   333205-333355, 499641-499646)."
   (:require [board.compound.selection :as selection-state]
@@ -12,6 +12,7 @@
             [board.selection.views :as selection-views]
             [board.movable.views.selection :as sel]
             [board.sequence-diagram.compound :as compound]
+            [board.sequence-diagram.compound.quickadd :as quickadd]
             [board.sequence-diagram.compound.drag :as drag]
             [board.sequence-diagram.diagram :as diagram]
             [board.sequence-diagram.drag :as model]
@@ -87,4 +88,6 @@
      (when (= :end (:type dragging))
        (when-let [r (some-> (:target dragging) (as-> t (compound/part-rect object t)))]
          [:rect (merge r {:fill :none :stroke selection-color :stroke-width (* zoom 3) :pointer-events :none
-                          :stroke-linecap :round :stroke-linejoin :round :rx 8 :ry 8 :opacity 0.7})]))]))
+                          :stroke-linecap :round :stroke-linejoin :round :rx 8 :ry 8 :opacity 0.7})]))
+     ;; The places to add a participant or an event. Original: LGh.
+     [quickadd/hover-layer vk object]]))

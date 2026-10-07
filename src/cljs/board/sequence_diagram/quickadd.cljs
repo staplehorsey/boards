@@ -153,7 +153,7 @@
 (def ^:private pill-fill "oklch(33% 0.029558 248)")
 (def ^:private pill-hover-fill "oklch(58% 0.230702 301)")
 
-(defn- half
+(defn half
   "One half of the pill, to its `side`; it lights when the pointer is on it."
   [side hover? on-mouse-down expanded?]
   (let [path (if (= :left side)
