@@ -195,3 +195,11 @@
                               other))
                  (conj seen id)))))))
 
+
+(def actor-gap "How far an actor added beside another sits from it. Original: J7e." 96)
+
+(defn beside-rect
+  "The rect of an actor added to the `dir` (:left or :right) of `actor`."
+  [actor dir]
+  (let [{:keys [x width] :as r} (rect-of actor)]
+    (assoc r :x (if (= :left dir) (- x actor-gap width) (+ x width actor-gap)))))

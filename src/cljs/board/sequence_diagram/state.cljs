@@ -128,6 +128,8 @@
         height (max (- y (get-in object [:data :rect :y])) (model/min-stem-height object (connector-dys db object)))]
     (upd/update-object db (model/with-stem-height object height))))
 
+(defmethod sel/quickadd* :sd-actor [object vk] [quickadd/side-buttons object vk])
+
 (defmethod sel/extra-handles :sd-actor [object vk]
   (let [zoom (<sub :board.viewport.state/zoom vk)
         {:keys [x y]} (model/stem-end object)

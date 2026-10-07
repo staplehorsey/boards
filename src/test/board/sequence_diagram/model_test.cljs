@@ -127,3 +127,9 @@
         children (board a b c d (link :ab :a :b) (link :bc :c :b))]
     (is (= #{:a :b :c} (set (map :item-id (m/connected children :a)))) "through b to c")
     (is (= #{:d} (set (map :item-id (m/connected children :d)))) "d joins none")))
+
+(deftest an-actor-added-beside-sits-96px-away-in-the-same-row
+  (let [a (actor-at :a 100)
+        {:keys [x y width height]} (m/rect-of a)]
+    (is (= {:x (+ x width 96) :y y :width width :height height} (m/beside-rect a :right)))
+    (is (= {:x (- x 96 width) :y y :width width :height height} (m/beside-rect a :left)))))

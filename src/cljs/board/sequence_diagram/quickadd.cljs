@@ -8,6 +8,15 @@
   mHh, nHh (main.js:333437-333560)."
   (:require [board.connector.state.add :as connector-add]
             [board.grid.state]
+            [board.input.state :as input]
+            [board.movable.views.selection :as sel]
+            [board.object.state.add :as object-add]
+            [board.object.state.bounds]
+            [board.selection.state :as selection]
+            [board.undo.state :as undo]
+            [board.movable.state.add]
+            [board.object.render]
+            [board.placeholder.state]
             [board.guides.state.toggle]
             [board.object.model.default-style :as style-model]
             [board.object.state.upd :as upd]
@@ -187,3 +196,69 @@
                (when right
                  [:g {:on-mouse-enter #(reset! hover :right)}
                   [half :right (= :right @hover) #(press! vk % id :right y) expanded?]])]]]))))))
+
+;; ---------------------------------------------------------------------------
+;; Adding an actor beside one
+
+(defn side-free?
+  "Whether nothing is in the way of an actor added to the `dir` of `actor`:
+  the 24px beside it and the room the new actor would take. Original: WGh."
+  [db vk actor dir]
+  (let [r (model/rect-of actor)
+        probe (if (= :left dir)
+                (assoc r :x (- (:x r) 24) :width 24)
+                (assoc r :x (+ (:x r) (:width r)) :width 24))]
+    (empty? (remove #{(:item-id actor)}
+                    (flow/sub db :board.object.state.bounds/objects-touching-rect (:file-id vk) probe)))))
+
+(defn new-actor
+  "An actor like `actor` (its style and size, not its icon or text) at `rect`.
+  Original: J7e."
+  [db actor rect]
+  (let [fresh (board.movable.state.add/new-object db {:type :sd-actor} (:parent-id actor))]
+    (-> fresh
+        (update :data merge (-> (:data actor)
+                                (dissoc :icon-name :icon-deco :content :hitboxes :gfx)
+                                (select-keys [:style :stem-height])))
+        (assoc-in [:data :rect] rect))))
+
+(defn add-actor-beside
+  "Adds an actor to the `dir` of actor `actor-id`, selected and opened for its
+  text. Original: K7e."
+  [db vk actor-id dir]
+  (let [actor (items/get-item db actor-id)
+        fresh (new-actor db actor (model/beside-rect actor dir))
+        db (-> (object-add/add-object db fresh) (selection/select-object vk fresh))]
+    (-> (undo/reg-checkpoint db :operation :undo/add)
+        (input/set-input-object-id (:item-id fresh) vk :force? true :first-edit? true :autoselect :all))))
+
+(flow/reg-event ::add-actor-beside add-actor-beside)
+
+(defn- side-button [_object _vk _dir]
+  (let [hover? (r/atom false)]
+    (fn [object vk dir]
+      (let [zoom (<sub :board.viewport.state/zoom vk)
+            r (model/rect-of object)
+            center {:x (if (= :left dir) (- (:x r) (* 24 zoom)) (+ (:x r) (:width r) (* 24 zoom)))
+                    :y (+ (:y r) (/ (:height r) 2))}]
+        [:g
+         (when @hover?
+           (let [copy (new-actor @flow/app-db object (model/beside-rect object dir))
+                 copy (board.object.render/render-object copy (board.placeholder.state/render-context @flow/app-db (:parent-id object)))]
+             ^{:key "ghost"} [:g {:opacity 0.5 :pointer-events :none} (get-in copy [:data :gfx])]))
+         [sel/overlay-button {:viewport-key vk :center center :icon :quickadd-plus-20 :pos dir :mini-pos dir
+                              :button-hover?- hover? :data-wc (str "sd-actor-add-" (name dir))
+                              :on-mouse-down (fn [^js e]
+                                               (.preventDefault e)
+                                               (.stopPropagation e)
+                                               (flow/dispatch ::add-actor-beside vk (:item-id object) dir))}]]))))
+
+(defn side-buttons
+  "The add-beside buttons on the free sides of a selected actor. Original: bHh."
+  [object vk]
+  (let [db @flow/app-db]
+    [:g
+     (doall
+      (for [dir [:left :right]
+            :when (side-free? db vk object dir)]
+        ^{:key dir} [side-button object vk dir]))]))
