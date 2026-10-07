@@ -8,6 +8,9 @@
             [board.table.clipboard]
             [clojure.string :as str]
             [board.table.select]
+            [common.table.editor.state]
+            [editor.core.state.hover]
+            [common.table.selection.state]
             [board.wireframe.icon.state]
             [board.connector.state]
             [board.connector.state.add]
@@ -99,12 +102,20 @@
     (flow/sub @flow/app-db :board.comment.state/open)
     (do (flow/dispatch :board.comment.state/close) true)
 
+    ;; A table's cell in input mode leaves it (the table editor plugin's esc).
+    (let [id (flow/sub @flow/app-db :board.input.state/input-object-id)]
+      (and id (= :fresh-table (get-in (items-state/get-item @flow/app-db id) [:data :object-type]))))
+    (do (flow/dispatch :common.table.editor.state/exit-input-mode (flow/sub @flow/app-db :board.input.state/input-object-id))
+        true)
+
     (input-active?)
     (do (flow/dispatch :board.input.state/unset-input-object-id) true)
 
-    ;; Selected cells of a table: Escape goes back to the table.
+    ;; Selected cells of a table: Escape goes back to the table (the table
+    ;; editor plugin's esc, select-table).
     (flow/sub @flow/app-db :board.table.select/active? viewport-key)
-    (do (flow/dispatch :board.table.select/clear
+    (do (flow/dispatch :editor.core.state.hover/set-hover-block-id nil)
+        (flow/dispatch :common.table.selection.state/select-table
                        (first (flow/sub @flow/app-db :board.selection.state/selected-object-ids viewport-key)))
         true)
 
