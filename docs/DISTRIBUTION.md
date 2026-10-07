@@ -151,7 +151,8 @@ repository root.
   writes live (they do on the next `items.sync`). Fan-out through Postgres
   `LISTEN/NOTIFY` (or Redis) is needed before running replicas behind a load
   balancer. (Lane Q owns `hub.rs`.)
-- [ ] Uploads on object storage (S3-compatible) instead of `/data/assets`, for
+- [x] Uploads on object storage (S3-compatible: `S3_BUCKET` and friends,
+  server/src/storage.rs; local disk stays the default) instead of `/data/assets`, for
   replicas and for size. Files: `server/src/assets.rs`.
 - [ ] Per-workspace usage in `/admin` (storage, objects this month) and an
   export of the list (CSV).

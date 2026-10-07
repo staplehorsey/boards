@@ -12,7 +12,7 @@ the editions; docs/SERVER.md documents the server and every setting.
 
 | Service | Image | Does | Volume |
 |---|---|---|---|
-| `boards` | `boards:<version>` (`npm run dist:server`) | the server and the client | `assets` (uploads) |
+| `boards` | `boards:<version>` (`npm run dist:server`) | the server and the client | `assets` (uploads, unless they're in a bucket) |
 | `db` | `postgres:16-alpine` | Boards' database and Zitadel's | `db` |
 | `zitadel` | `ghcr.io/zitadel/zitadel` | sign-in, organizations, SSO, MFA | `zitadel-secrets` (the server's service token) |
 | `caddy` | `caddy:2-alpine` | HTTPS for `BOARDS_DOMAIN`, `AUTH_DOMAIN` and verified custom domains | `caddy` (certificates) |
@@ -77,7 +77,8 @@ into their workspace.
 
 - Database: `docker compose … exec -T db pg_dumpall -U boards > boards-$(date +%F).sql`
   (both databases, Boards' and Zitadel's).
-- Uploads: the `assets` volume (`/data/assets` in the `boards` container).
+- Uploads: the `assets` volume (`/data/assets` in the `boards` container), or
+  the bucket when `S3_BUCKET` is set.
 - `deploy/platform.env` (the secrets; without `ZITADEL_MASTERKEY` Zitadel's
   data can't be read).
 
@@ -90,12 +91,16 @@ machine: live sync is in memory, and Postgres does the rest.
   about a quarter of the machine's) and fast disk, or move it to a managed
   Postgres (set `DATABASE_URL` in platform.yml and drop the `db` service; Zitadel
   needs its own database there too). The server opens up to 20 connections.
-- **More than one `boards` container is not supported yet.** Live sync (the
-  hub in `server/src/hub.rs`) is in-process: people on different containers
-  would only see each other's changes on their next sync, and uploads live on
-  one container's volume. Before scaling out: hub fan-out through Postgres
-  `LISTEN/NOTIFY`, uploads on S3-compatible storage, and sticky WebSocket
-  sessions in the load balancer (docs/DISTRIBUTION.md, Platform TODO).
+- **Uploads in a bucket.** Set `S3_BUCKET` and its keys in platform.env
+  (any S3-compatible service: AWS S3, Cloudflare R2, Backblaze B2, MinIO; see
+  docs/SERVER.md, "Uploaded files") so the files don't live on one
+  container's volume. Reads still go through the server's access checks; the
+  bucket stays private. Back the bucket up (or turn on its versioning) with
+  the database.
+- **More than one `boards` container** also needs live sync shared between
+  them (the hub in `server/src/hub.rs`, through Postgres `LISTEN/NOTIFY`) and
+  sticky WebSocket sessions in the load balancer (docs/DISTRIBUTION.md,
+  Platform TODO). Uploads must then be in a bucket.
 - **Zitadel** scales separately (it's stateless next to its database).
 - Page snapshots (`SNAPSHOTS=1`) run a Chromium per snapshot, at most two at
   a time: give the container 1 GB more memory if you turn them on.

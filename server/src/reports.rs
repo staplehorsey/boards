@@ -53,8 +53,9 @@ pub fn handles_admin(action: &str) -> bool {
     matches!(action, "platform.list-reports" | "platform.get-report" | "platform.update-report")
 }
 
-fn dir() -> std::path::PathBuf {
-    crate::assets::dir().join("reports")
+/// Where a report's snapshot is kept in the storage (storage.rs).
+fn snapshot_key(id: Uuid) -> String {
+    format!("reports/{id}.edn.gz")
 }
 
 fn limited() -> ApiError {
@@ -314,9 +315,7 @@ pub async fn upload(State(st): State<AppState>, Path(id): Path<Uuid>, Query(q): 
     if n == 0 {
         return Err(ApiError::Forbidden("this upload link was used or is wrong".into()));
     }
-    let d = dir();
-    tokio::fs::create_dir_all(&d).await.map_err(|e| ApiError::Internal(e.into()))?;
-    tokio::fs::write(d.join(format!("{id}.edn.gz")), &body).await.map_err(|e| ApiError::Internal(e.into()))?;
+    crate::storage::get().put(&snapshot_key(id), &body).await.map_err(|e| ApiError::Internal(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -327,7 +326,10 @@ pub async fn download(State(st): State<AppState>, user: Option<CurrentUser>, Pat
     if !crate::platform::is_admin(&st, &user).await? {
         return Err(ApiError::NotFound("report".into()));
     }
-    let bytes = tokio::fs::read(dir().join(format!("{id}.edn.gz"))).await.map_err(|_| ApiError::NotFound("snapshot".into()))?;
+    let bytes = crate::storage::get()
+        .read(&snapshot_key(id))
+        .await.map_err(|e| ApiError::Internal(e))?
+        .ok_or_else(|| ApiError::NotFound("snapshot".into()))?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/gzip".to_string()),
