@@ -97,7 +97,9 @@
    [prefocus]
    [settings/settings-layer]
    ;; With a server: the SSO session notice (Cme).
-   (when (app.api/server-mode?) [session-notice/session-notice])])
+   (when (app.api/server-mode?) [session-notice/session-notice])
+   ;; With a server: the update popup (tde) after the server was upgraded.
+   (when (app.api/server-mode?) [session-notice/update-notice])])
 
 (defn- technical-issue
   "What Qre shows once rendering has failed. Original: Wqe (the status page
