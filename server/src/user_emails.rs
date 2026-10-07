@@ -109,9 +109,9 @@ async fn send_code(st: &AppState, me: Uuid, email: &str) -> ApiResult<()> {
     let text = format!(
         "Your Boards verification code is {code}.\n\nEnter it in Boards to add {email} to your account. It works for 30 minutes.\n\nIf you didn't ask for this, ignore this email."
     );
-    // Without SMTP_URL, DEV_AUTH keeps the mail for /auth/dev-mail (queue answers false then).
+    // With email off nothing is queued (development captures it for /auth/dev-mail).
     let queued = crate::mail::queue(st, crate::mail::Mail::plain(email, &format!("{code} is your Boards verification code"), &text, "verify-email")).await;
-    if !queued && !(st.config.dev_auth && !crate::mail::enabled(st)) {
+    if !queued {
         return Err(ApiError::BadRequest("Email isn't set up on this server, so the email can't be verified.".into()));
     }
     Ok(())

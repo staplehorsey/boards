@@ -8,7 +8,8 @@
 
   Slack is left out: the port has no Slack integration (docs/feature-gaps.md),
   so its row and column never show."
-  (:require [notifications.preference :as preference]
+  (:require [app.api :as api]
+            [notifications.preference :as preference]
             [page.switch :as switch]
             [settings.prefs.notifs.views.state :as state]
             [uni.flow :as flow :refer [<sub]]))
@@ -77,12 +78,17 @@
 (defn notification-settings
   "The section. Original: I7i with F7i."
   []
-  (let [enabled (<sub ::state/enabled-notification-channels)
+  (let [email? (<sub ::api/email?)
+        enabled (cond-> (<sub ::state/enabled-notification-channels) (not email?) (assoc :email false))
         channels (filterv #(get enabled %) type-channels)]
     [:section {:id "notification-settings"}
      [:h3 {:style {:margin "0 0 4px" :font-size "16px" :font-weight 600}} "Notifications"]
-     (for [channel listed-channels]
+     ;; A server without email: only the inbox, and no email settings or digest.
+     (for [channel (if email? listed-channels [:inbox])]
        ^{:key channel} [channel-row channel (get enabled channel true)])
+     (when-not email?
+       [:p {:data-wc :email-off :style {:font-size "13px" :color fg-subtle :margin "12px 0 0"}}
+        "This server doesn't send email, so notifications stay in your inbox."])
      (when (seq channels)
        [:table {:style {:width "100%" :border-collapse :collapse :margin-top "16px" :font-size "14px"}}
         (for [{:keys [title types]} groups]

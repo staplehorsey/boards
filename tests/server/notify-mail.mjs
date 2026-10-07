@@ -34,7 +34,8 @@ const mention = (id, name) => [':ref', {'user-id': uuid(id)}, name];
 async function mail(who, {at} = {}) {
   const res = await fetch(`${BASE}/auth/dev-mail?to=${encodeURIComponent(who.email)}&run=1${at ? `&at=${encodeURIComponent(at)}` : ''}`);
   assert.equal(res.status, 200, 'GET /auth/dev-mail needs DEV_AUTH=1');
-  return res.json();
+  // Invitations (kind "other") are captured too; these are about notifications.
+  return (await res.json()).filter(m => m.kind !== 'other');
 }
 const kinds = list => list.map(m => m.kind);
 // Sets one of the person's notification preferences (as the settings page does).
