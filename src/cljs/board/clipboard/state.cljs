@@ -31,6 +31,7 @@
             [goog.string :as gstring]
             [board.object.state.add :as object-add]
             [board.object.state.upd :as upd]
+            [board.object.model.move :as move-model]
             [board.object.state.move :as move]
             [board.selection.state :as selection]
             [board.undo.state :as undo]
@@ -57,7 +58,10 @@
       (dissoc :created :deleted)
       ;; Copies go on top.
       (update :data dissoc :order)
-      (update-in [:data :rect] #(-> % (update :x + (:x delta)) (update :y + (:y delta))))
+      ;; A connector's path and points move with it (those of a free one are its own).
+      (as-> o (if (= :connector (get-in o [:data :object-type]))
+                (move-model/translate-object o delta)
+                (update-in o [:data :rect] #(-> % (update :x + (:x delta)) (update :y + (:y delta))))))
       (cond-> (get-in object [:data :parent-object-id])
         (update-in [:data :parent-object-id] #(get ids % %)))
       ;; A copied connector joins the copies of what it joined (if copied).
@@ -370,7 +374,7 @@
   selected, which takes them. Their parent is that section or the group
   entered; where they lie then gives them a parent. Original: Vlf / Slf with
   D9e."
-  [db vk {:keys [objects copy-id to-pos table-items color-defs]}]
+  [db vk {:keys [objects copy-id to-pos table-items color-defs center?]}]
   (let [file-id (:file-id vk)
         ;; The colors the objects were drawn in, which this board's theme may not have.
         [db mapping] (if (seq color-defs) (theme/adopt-colors db file-id color-defs) [db nil])
@@ -392,6 +396,8 @@
                    duplicate-step)
             ;; Out of sight: the middle of the view, on the grid (g6f).
             delta (cond
+                    ;; Drawings of other apps go in the middle of the view.
+                    center? (centered-delta bounds visible)
                     ;; Pasted at a spot (the board menu's Paste): its top left there.
                     to-pos {:x (- (:x to-pos) (:x bounds)) :y (- (:y to-pos) (:y bounds))}
                     section (centered-in bounds (get-in section [:data :rect]))
