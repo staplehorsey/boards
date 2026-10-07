@@ -4,6 +4,7 @@
   H3h, L3h, F3h, A3h, s3h, z3h, o3h; main.js:343770-344010, 503440-503600)
   and the file menu content (main.js:505589-505680)."
   (:require [account.avatar.state]
+            [items.removed.views :as removed]
             [items.state.pinlist.leave :as leave]
             [app.api :as api]
             [app.snackbar.state]
@@ -245,8 +246,7 @@
 
 ;; Original: H3h :file. Items for features the local library doesn't have
 ;; render nothing there and are left out: template defaults (Y5h, Iue),
-;; publishing (ghi, fhi), locking (hhi), team homes (Rai),
-;; and trashed-files (ahi).
+;; publishing (ghi, fhi), locking (hhi) and team homes (Rai).
 (defmethod item-type-menu-content* :file [{:keys [item] :as props}]
   (let [doc-or-board? (#{:page :board} (file/file-type item))]
     [:<>
@@ -268,7 +268,10 @@
         (when-not doc-or-board? [copy-link item])
         [menu-separator]
         [delete-item item]
-        [leave-item item]])]))
+        [leave-item item]
+        [menu-separator]
+        ;; Original: ahi.
+        [removed/menu-row item (if (= :page (file/file-type item)) "Show deleted nested files" "Show deleted files")]])]))
 
 ;; Original: H3h :folder.
 (defmethod item-type-menu-content* :folder [{:keys [item] :as props}]
@@ -285,14 +288,15 @@
    [delete-item item]
    [leave-item item]])
 
-;; Original: H3h :multipage. Its template-defaults (Y5h), trashed
-;; pages (ahi) and leaving shared items (dhi) don't apply locally.
+;; Original: H3h :multipage. Its template-defaults (Y5h) and leaving
+;; shared items (dhi) don't apply locally.
 (defmethod item-type-menu-content* :multipage [{:keys [item] :as props}]
   [:<>
    [favorite-item item]
    [move-to props]
    [copy-to props]
    [menu-separator]
+   [removed/menu-row item "Show deleted pages"]
    [delete-item item]])
 
 ;; The private section (My boards): the local backup menu, as the reference

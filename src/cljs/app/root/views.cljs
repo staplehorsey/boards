@@ -14,6 +14,7 @@
             [common.banner :as banner]
             [common.tooltip :as tooltip]
             [editor.ref.preview.views :as ref-preview]
+            [items.removed.views :as removed]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow]
@@ -96,6 +97,7 @@
    [commands/app-commands]
    [modals {}]
    [ref-preview/card]
+   [removed/panel]
    [prefocus]
    [settings/settings-layer]
    ;; With a server: the SSO session notice (Cme).
