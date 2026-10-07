@@ -179,11 +179,6 @@
    :access (or (:access file) :readwrite) :owned? (if (contains? file :owned?) (:owned? file) true)
    :data data})
 
-(defn empty-block-data
-  "The :data of the empty paragraph a doc ends with."
-  []
-  (block->data nil {:tag :p :idx (str-index/with-site "1") :content []}))
-
 (defn page-file? [item]
   (and (= :file (:item-type item)) (= :page (get-in item [:data :file-type]))))
 

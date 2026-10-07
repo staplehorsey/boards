@@ -53,7 +53,7 @@
      [navbar/toggle-command]
      ;; Dyh mounts the search popup (Fue); here the titlebar's search button mounts it (search.views).
      ;; AAg (the image lightbox, app.lightbox.state/expand-image) is opened by expanding an image in
-     ;; comments, which lane F's comments bring.
+     ;; comments.
      [sync-status]
      ;; The AI chat sidebar (Rog), on the right while it is open.
      [ai-chat/sidebar]

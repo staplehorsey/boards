@@ -67,7 +67,7 @@
   are initialized before their children are added."
   [db {:keys [item-id] :as item}]
   (-> db
-      ;; (A doc made just now already has its blocks.)
+      ;; A doc keeps the blocks it already has: its working copy is not reset.
       (assoc-in [:items item-id :woc :items] (if (page-model/page-file? item) (get-in db [:items item-id :woc :items] {}) {}))
       (assoc-in [:items item-id :sync] {:lock false})
       (sync/reset-dirty :items item-id)

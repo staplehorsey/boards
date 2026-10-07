@@ -488,7 +488,7 @@
            :on-drag-start (when renaming? #(.preventDefault %))}
      [:div {:class (css :display :flex :position :relative :min-width 0 :width :fit-content :max-width "100%")}
       [title-button (assoc props :renaming? renaming?)]
-      ;; Titles that hold rich text nodes (the editor's pages, lane A) use the title editor (pBg);
+      ;; Titles that hold rich text nodes (the editor's pages) use the title editor (pBg);
       ;; the plain input covers the others.
       (when renaming? [rename-input props])]]))
 

@@ -55,7 +55,7 @@
         ref (react/use-ref nil)]
     (when (or (nil? selected) (= :board (file/file-type selected)))
       ;; Original: the share menu (Vfi), opened with {:initial-tab :export}; here the Export
-      ;; dialog (items.export.*) sits beside lane G's Share button.
+      ;; dialog (items.export.*) sits beside the Share button.
       [:<>
        [kb/bindings {"defmod-shift-e" #(do (flow/dispatch :items.export.state/show-export-menu {:initial-tab :export}) true)}]
        ;; The commands the original registers beside the button (jgi-mgi, without Share and Embed).

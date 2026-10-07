@@ -68,7 +68,7 @@
       :on-invoke-event [:items.new.state.actions/new-folder {:parent-id parent-id}]}
      {:id :new-tabbed-folder :title "Create new tabbed folder" :icon :folder-outline-tabbed-20 :category :workspace
       :on-invoke-event [:items.new.state.actions/new-tabbed-folder {:parent-id parent-id}]}
-     ;; Opens the template browser (lane G's dialog) like the modal's "From template…".
+     ;; Opens the template browser like the modal's "From template…".
      {:id :new-from-template :title "Create new from template…" :icon :template-20 :category :workspace
       :on-invoke-event [:items.new.modal.state/go-to-template-screen {:parent-id parent-id}]}]))
 
