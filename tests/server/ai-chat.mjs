@@ -51,8 +51,12 @@ await run('ai-chat', async () => {
     const [first, second] = calls.slice(-2);
     assert.equal(first.url, '/v1/messages');
     assert.equal(first.key, 'test-key');
-    assert.equal(first.body.model, 'claude-opus-5-5');
-    assert.match(first.body.system, new RegExp(board.id));
+    assert.equal(first.body.model, 'claude-sonnet-5-5');
+    assert.match([].concat(first.body.system).map(b => b.text ?? b).join('\n'), new RegExp(board.id));
+    // Prompt caching: the fixed instructions (after the tools) and the conversation.
+    assert.deepEqual(first.body.system[0].cache_control, {type: 'ephemeral'});
+    assert.doesNotMatch(first.body.system[0].text, new RegExp(board.id));
+    assert.deepEqual(first.body.cache_control, {type: 'ephemeral'});
     assert.ok(first.body.tools.some(t => t.name === 'add_objects' && t.input_schema));
     assert.ok(!first.body.tools.some(t => ['delete_item', 'invite_member', 'share_item'].includes(t.name)));
     // The tool's result went back as the next turn.
