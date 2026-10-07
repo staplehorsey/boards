@@ -19,9 +19,9 @@
 # (v1.2.0-beta.1) is the beta channel (image tag :beta, a pre-release).
 name: Release
 
+# Manual only until the release setup is decided (docs/DISTRIBUTION.md):
+# then restore `push: {tags: ["v*"]}`.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:

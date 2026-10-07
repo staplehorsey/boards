@@ -4,10 +4,11 @@
 # On every push and pull request: the gates the lanes run by hand.
 name: CI
 
+# Manual only until the project decides to run CI on GitHub Actions
+# (docs/DISTRIBUTION.md): then restore `push: {branches: ["**"]}` and
+# `pull_request:`.
 on:
-  push:
-    branches: ["**"]
-  pull_request:
+  workflow_dispatch:
   # The release workflow runs these first.
   workflow_call:
 
