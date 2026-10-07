@@ -127,7 +127,9 @@ Each is its own commit, with its numbers in the message.
 | C | A connection costs 16 KiB of memory, not 250 | Small buffers for a user's own room and for the socket. | RSS per idle connection 246 → 16 KiB; 2,000 viewers: 693 → 79 MB. |
 | D | Presence gathered per board and sent every 50 ms, in one frame | The hub batches presence per room and board: each connection's latest state, one `presences` frame per tick per board, encoded once (client change: applies a batch in one event, skips its own). | 50 editors + 2,000 viewers: items → viewers p50 258 → 101 ms; presence frames per viewer 500/s → 20/s; editors' writes no longer starved (41 → 59/s). |
 | E | Writes: half the database round trips | No second private-team check, no plan query without billing, previous data read and decoded only for comments and tasks. | DB transactions per write ~4.5 → ~2.5. |
-| F | Viewers hear presence less often in a crowd | Those who can't edit subscribe to a viewer presence channel: every tick up to 100 of them, every 2nd up to 1,000, every 4th beyond (5/s). Editors keep 20/s. | See below. |
+| F | Viewers hear presence less often in a crowd (dde64b9, numbers in d913f90) | Those who can't edit subscribe to a viewer presence channel: every tick up to 100 of them, every 2nd up to 1,000, every 4th beyond (5/s). Editors keep 20/s. | 50 editors + 2,000 viewers: items → viewers p50 614 → 82 ms, ack 658 → 74 ms (one pair at load ~15). |
+| – | Live sync: a burst of more than 256 events no longer loses one | A bug in fix A: the socket loop's last turn of a batch took one more event off the channel and dropped it. Found by the convergence check at 100 editors (one client kept an old version, no resync). | No divergence since. |
+| G | Writes: the workspace's stag lock held for two round trips | What the items were and the parents' lineage read before the lock; stag, upserts and log in one statement. | 100 editors at load 13–20: items → editors p50 377–508 → 67–99 ms. |
 
 RESULTS_TABLE
 
@@ -151,4 +153,60 @@ client.
 
 ## Limits that remain
 
-LIMITS
+These are what the runs show, or what the code says will come next.
+
+1. **Presence volume at 50 editors × thousands of viewers.** Batched and
+   thinned for viewers (fixes D, F), presence is still most of the bytes:
+   50 cursors × ~200 bytes × 5 a second × 5,000 viewers ≈ 250 MB/s. One
+   server's NIC and the kernel's copies can carry it, but it is the first
+   thing to give. Next steps, in order of payoff: send only what changed in
+   a presence state (pointer moves are ~40 bytes; the view, selection and
+   name repeat every time: a client change, merging deltas, with a full
+   state every second for those who join); show viewers only the cursors
+   near their view; and let viewers not send presence at all unless they
+   are pointing (today a moving viewer's pointer goes to everyone).
+2. **One workspace's writes are serial.** Stags are taken under a row lock
+   (`workspaces.last_stag`); fix G shrinks it to two round trips. On a
+   dedicated database (~0.5 ms a round trip) that is roughly 500–1,000
+   writes a second per workspace; 100 editors make ~120. Past that, stags
+   would have to come from somewhere else (a sequence per workspace with
+   the publish ordered by stag in the hub).
+3. **Each write is its own transaction.** 100 editors are ~300 commits a
+   second (each a WAL flush). Batching writes from several connections into
+   one transaction (group commit) would cut that, at a few ms of latency.
+4. **A workspace is one broadcast channel.** Every connection hears every
+   board's changes in its workspace and drops what isn't for it. With many
+   boards busy at once, or the local editions' sockets (lane D: one per
+   synced board set, token-authenticated, mostly idle), the fan-out grows
+   with the workspace, not the board. Rooms per board (with the tree events
+   per workspace) would fix it. Idle sockets themselves are cheap now
+   (~16 KiB each).
+5. **First loads** are cached for 2 s per board and role, gzipped once.
+   A real board compresses less than the test board; a viewer storm on a
+   board with large images or docs would still be bounded by the database
+   read every 2 s and the bytes.
+6. **Loads of the whole workspace** (members, `items.sync` from 0) are
+   cached too, per workspace and hidden sections, but a member's first load
+   is still every item of the workspace, of every board.
+7. **The mail worker** (main's 0030) polls the database every 15 s when
+   mail is set up: negligible next to these numbers (it was off in these
+   runs).
+
+## Beyond one server
+
+What one process can't do, and what it would take (none of it is built):
+
+- **Several server processes behind a load balancer.** The hub is in
+  memory: a write on one process must reach the sockets on the others.
+  Postgres `LISTEN/NOTIFY` (payload: workspace and stag; each process reads
+  the items once and fans out) needs nothing new to run; Redis or NATS
+  pub/sub carries the events themselves and scales further. Presence can
+  stay per process with a cross-process relay at the tick (it is lossy by
+  design). Sticky routing by board would keep most traffic local.
+- **Viewers at the edge.** First loads are the same bytes for every guest
+  of a board for 2 s: a CDN (or any HTTP cache) in front of a versioned
+  snapshot URL (`/snapshot/<board>/<stag>`) would take them off the server.
+  Live updates for read-only viewers could go through a separate fan-out
+  tier (the processes above, or a managed pub/sub with WebSocket edges).
+- **The database.** Reads for first loads could go to a replica; writes stay
+  on the primary, one workspace serial (see 2).
