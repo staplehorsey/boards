@@ -103,7 +103,7 @@
         (-> (placeholder/set-placeholder-dragging db true)
             (placeholder/update-placeholder-object (-> object
                                                        (assoc-in [:data :rect] (assoc r :width width :height height))
-                                                       (update :data dissoc :autosize)
+                                                       (update :data dissoc :autosize :arrow-position)
                                                        on-add-move)
                                                    :visible? true)))
       db)))

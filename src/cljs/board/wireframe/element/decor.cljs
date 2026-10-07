@@ -10,6 +10,7 @@
             [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.hover.state :as hover]
+            [board.object.model :as object-model]
             [board.object.model.move :as move-model]
             [board.object.render :as render]
             [board.resize.state :as resize]
@@ -301,42 +302,64 @@
 (defn- points-d [points]
   (apply str (map-indexed (fn [i [x y]] (str (if (zero? i) "M" "L") x "," y " ")) points)))
 
+(def ^:private annotation-padding
+  "How far the text of an annotation lies from its box's left, top, right and bottom, by size.
+  Original: GTg."
+  {:xs [8 9 8 9] :s [10 11 10 11] :m [12 13 12 13] :l0 [14 15 14 15] :l1 [18 20 18 20] :l2 [24 26 24 26]})
+
+(def ^:private annotation-number-font
+  "The size of the number of a numbered annotation, by size. Original: KTg."
+  {:xs 18 :s 23 :m 27 :l0 32 :l1 41 :l2 54})
+
 (defmethod render/render-object :w-annotation [object {:keys [theme]}]
   (let [{:keys [x y width height]} (get-in object [:data :rect])
         autosize? (get-in object [:data :autosize])
         color (get-in object [:data :style :color] :purple)
-        ;; An icon takes a 50px square before the text (the icon, 24px, in its middle).
+        ;; The text sits in the padding its size says; the box is at least a line and the padding high.
+        ;; Original: ETg, GTg and MTg, by the size of the annotation.
+        size (kit/size object)
+        px (kit/text-size object)
+        line (kit/line-height object)
+        [pad-left pad-top pad-right pad-bottom] (get annotation-padding size)
+        least (+ line pad-top pad-bottom)
+        ;; An icon takes a square before the text (the icon, a line high, in its middle).
         ;; Original: QTg, RTg and PTg (with MTg, JTg).
         icon-name (get-in object [:data :icon-name])
-        left-pad (if icon-name 50 12)
-        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object (if autosize? (- 240 left-pad 12) (max 1 (- width left-pad 12))))
-        ;; A numbered annotation has its number in a 50px strip before the text.
+        left-pad (if icon-name least pad-left)
+        {:keys [laid-out] text-w :width text-h :height} (kit/laid-out-text object px (if autosize? (- 240 left-pad pad-right) (max 1 (- width left-pad pad-right))))
+        ;; A numbered annotation has its number in a strip before the text.
         number (when (get-in object [:data :annotation-number?]) (get-in object [:data :annotation-number]))
-        number-w (when number (binding [layout/*style* {:bold? true}] (layout/measure (str number) 27)))
-        w (cond number (if autosize? (if (zero? text-w) 50 (+ 50 text-w 12)) (max 50 width))
-                autosize? (max 50 (+ text-w left-pad 12))
-                :else (max 50 width))
-        h (if autosize? (max 50 (+ text-h 26)) (max 50 height (+ text-h 26)))
+        number-font (get annotation-number-font size)
+        number-w (when number (binding [layout/*style* {:bold? true}] (layout/measure (str number) number-font)))
+        w (cond number (if autosize? (if (zero? text-w) least (+ least text-w pad-right)) (max least width))
+                autosize? (max least (+ text-w left-pad pad-right))
+                :else (max least width))
+        h (max least (+ text-h pad-top pad-bottom))
         ;; Typing grows the box to the left and about its middle: the arrow's
         ;; tip stays.
         x (+ x (- width w))
-        y (+ y (/ (- height h) 2))
+        y (if autosize? (+ y (/ (- height h) 2)) y)
         rect {:x x :y y :width w :height h}
-        anchor [(+ x w 20) (+ y (/ h 2))]
+        ;; The arrow's tip is where it was put (the original keeps it in :arrow-position, which
+        ;; a pasted callout brings), else beside the box. Original: X5, CTg.
+        stored (get-in object [:data :arrow-position])
+        anchor (if (and (number? (:x stored)) (number? (:y stored)))
+                 [(:x stored) (:y stored)]
+                 [(+ x w 20) (+ y (/ h 2))])
         {:keys [start shaft-end head collision-path]} (arrow-geometry rect anchor)
-        text-box {:x (if number (- (+ x w) 12 text-w) (+ x left-pad)) :y (+ y 13) :width text-w :height text-h}
+        text-box {:x (if number (- (+ x w) pad-right text-w) (+ x left-pad)) :y (+ y pad-top) :width text-w :height text-h}
         fill? (= :fill (get-in object [:data :style :deco]))
         [stroke-tok stroke] (kit/color-of theme (if fill? :bg :stroke-outline) color)
         [fill-tok fill] (kit/color-of theme (if fill? :bg :fill-outline) color)
         [text-tok text-fill] (kit/color-of theme (if fill? :text-auto :text) color)
-        icon-el (when-let [match (and icon-name (not number) (render/match-icon icon-name 24 :fill))]
-                  (render/icon-gfx match {:x (+ x 13) :y (+ y (/ (- 50 24) 2)) :size 24 :id (:item-id object)
+        icon-el (when-let [match (and icon-name (not number) (render/match-icon icon-name line :fill))]
+                  (render/icon-gfx match {:x (+ x (/ (- least line) 2)) :y (+ y (/ (- least line) 2)) :size line :id (:item-id object)
                                           :color [text-tok text-fill]}))]
     (-> object
         (kit/with-block-rects laid-out text-box text-box)
         (update :data assoc
-                :rect rect :text-rect text-box :number-text-rect {:width (if number (js/Math.ceil number-w) 0) :height 24}
-                :arrow-position {:x (first anchor) :y (second anchor)}
+                :rect rect :text-rect text-box :number-text-rect {:width (if number (js/Math.ceil number-w) 0) :height line}
+                :arrow-position (or stored {:x (first anchor) :y (second anchor)})
                 :collision-path collision-path
                 :gfx [:g
                       [:g
@@ -347,13 +370,19 @@
                                 (not fill?) (assoc :data-stroke stroke-tok :stroke stroke :stroke-width 4))]
                        (when number
                          [:text {:class "always-visible" :data-fill text-tok :fill text-fill
-                                 :font-family layout/font-family :font-size 27 :font-weight :bold :text-anchor :middle
-                                 :x (+ x 25) :y (+ y (/ h 2) 9)}
+                                 :font-family layout/font-family :font-size number-font :font-weight :bold :text-anchor :middle
+                                 :x (+ x (/ least 2)) :y (+ y (/ h 2) (/ number-font 3))}
                           (str number)])
                        nil nil]
                       icon-el
-                      (render/text-gfx laid-out (:y text-box) kit/font-size (constantly (:x text-box))
+                      (render/text-gfx laid-out (:y text-box) px (constantly (:x text-box))
                                        (kit/color-of theme (if fill? :text-auto :text) color))]))))
+
+;; What an annotation covers is its box and the tip of its arrow. Original: the :w-annotation full-rect (wJ).
+(defmethod object-model/full-rect :w-annotation [object]
+  (when-let [{:keys [x y width height] :as r} (get-in object [:data :rect])]
+    (let [tip (get-in object [:data :arrow-position] {:x (+ x width 20) :y (+ y (/ height 2))})]
+      (rect/bounding-rect [r {:x (:x tip) :y (:y tip) :width 0 :height 0}]))))
 
 ;; A resized annotation keeps its size, no longer sized to its text.
 (defmethod resize/on-resize :w-annotation [object] (update object :data dissoc :autosize))
@@ -361,18 +390,20 @@
 ;; Moving an annotation takes its arrow with it.
 (defmethod move-model/translate-object :w-annotation [object {dx :x dy :y :as delta}]
   (let [moved ((get-method move-model/translate-object :default) object delta)
-        {:keys [rect arrow-position]} (:data moved)]
-    (if (and rect arrow-position (get-in moved [:data :gfx]))
-      ;; The arrow is worked out again at its new place, as the original's
-      ;; render after a move does, rather than moved with its rounded numbers.
-      (let [{:keys [start shaft-end head collision-path]}
-            (arrow-geometry rect [(+ (:x arrow-position) dx) (+ (:y arrow-position) dy)])]
+        {:keys [rect arrow-position]} (:data moved)
+        arrow (when arrow-position (-> arrow-position (update :x + dx) (update :y + dy)))]
+    (cond
+      (nil? arrow) moved
+      ;; The arrow is worked out again at its new place, as the original's render after a move does,
+      ;; rather than moved with its rounded numbers.
+      (and rect (get-in moved [:data :gfx]))
+      (let [{:keys [start shaft-end head collision-path]} (arrow-geometry rect [(:x arrow) (:y arrow)])]
         (-> moved
-            (update-in [:data :arrow-position] #(hash-map :x (+ (:x %) dx) :y (+ (:y %) dy)))
+            (assoc-in [:data :arrow-position] arrow)
             (assoc-in [:data :collision-path] collision-path)
             (assoc-in [:data :gfx 1 1 2 1 :d] (points-d [start shaft-end]))
             (assoc-in [:data :gfx 1 1 3 1 :d] (str (points-d head) " z"))))
-      moved)))
+      :else (assoc-in moved [:data :arrow-position] arrow))))
 
 ;; An annotation is hit on its box, near its arrow's shaft, or on its head.
 ;; Original: cUg with bUg.

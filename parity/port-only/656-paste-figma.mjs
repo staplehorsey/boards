@@ -4,5 +4,5 @@
 import {checkPastes} from '../lib/clipboard-apps.mjs';
 
 export default {
-  run: ctx => checkPastes(ctx, ['figma-basic', 'figma-shapes', 'figma-stickies', 'figma-text', 'figma-sections', 'figma-connectors'])
+  run: ctx => checkPastes(ctx, ['figma-basic', 'figma-shapes', 'figma-stickies', 'figma-text', 'figma-sections', 'figma-connectors', 'figma-tables', 'figma-code', 'figma-widgets', 'figma-bubbles', 'figma-drawings', 'figma-stamps', 'figma-components', 'figma-mindmap'])
 };

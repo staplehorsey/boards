@@ -7,10 +7,13 @@
   board.clipboard.apps)."
   (:require [board.clipboard.data :as data]
             [board.editor.state :as editor]
+            [board.freehand.model :as freehand]
             [board.object.render :as render]
             [board.text.state :as text-state]
             [clojure.string :as str]
+            [editor.code-block.languages :as languages]
             [editor.core.model.html :as html]
+            [geom.paper :as paper]
             [geom.rect :as rect]
             [uni.core.str-index :as str-index]))
 
@@ -152,3 +155,46 @@
                      (when o
                        (cond-> o p (assoc-in [:data :parent-object-id] (:item-id (get objects p))))))))
                order))))
+
+(defn code-syntax
+  "The syntax a code block of language `name` (FigJam's PLAINTEXT, JAVASCRIPT, ...) has: that of the
+  same name the editor has, plain for PLAINTEXT, else the one that is guessed. Original: rEf."
+  [name]
+  (let [k (when (string? name) (keyword (str/lower-case name)))]
+    (cond (= "PLAINTEXT" name) :plain
+          (contains? (set (map first languages/all)) k) k
+          :else :auto)))
+
+(defn link-object
+  "A link object of board `file-id` to `url`, saying `title` (the address without one). Original: R0d with :link."
+  [file-id url title]
+  {:item-id (random-uuid) :parent-id file-id :item-type :object
+   :data {:object-type :link :link-type :web :url url :enrich-title nil :icon-url nil :v 91
+          :content (lines-content (if (str/blank? title) url title))
+          :style {:vertical-align :center :text-align :left}
+          :rect {:x 0 :y 0 :width 24 :height 24}}})
+
+(defn cell-content
+  "The content of `blocks` for a cell of a table: the blocks and marks a cell has, each block with its
+  indent (0 where it has none). Original: LD with nEf."
+  [blocks]
+  (update-vals (data/blocks->content (html/restrict blocks {:block-tags #{:ul :code-block :block-quote :divider :ol :checklist :image :p}
+                                                            :inline-tags #{:emoji :ref :highlight :block-placeholder :s :code :b :soft-return :i :a}}))
+               #(update % :indent (fnil identity 0))))
+
+(defn pen-style
+  "The style of a freehand stroke `weight` wide: a marker for a highlighter, else a pen that is filled
+  (thick) when it is wide. Original: xzf with HOg."
+  [weight highlight?]
+  (if highlight?
+    {:type :marker}
+    {:type :pen :deco (if (> weight 6) :fill :outline)}))
+
+(defn pen-object
+  "A freehand stroke of `style` along `path` (a paper path) in board `file-id`, in `rect` unless it has none (the
+  rect that holds the stroke at its width). Original: xzf."
+  [file-id path style rect]
+  (let [rect (or rect (freehand/stroke-rect (freehand/bounds (paper/segments-of path)) (freehand/stroke-width style)))]
+    {:item-id (random-uuid) :parent-id file-id :item-type :object
+     :data {:object-type :freehand :style style :path path :v 91 :content nil :angle 0
+            :rect rect :ideal-size (select-keys rect [:width :height])}}))

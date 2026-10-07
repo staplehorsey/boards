@@ -4,5 +4,5 @@
 import {checkPastes} from '../lib/clipboard-apps.mjs';
 
 export default {
-  run: ctx => checkPastes(ctx, ['miro-basic', 'miro-shapes', 'miro-frame', 'miro-lines', 'miro-misc', 'miro-lists', 'miro-grid', 'miro-datatable', 'miro-tsv'])
+  run: ctx => checkPastes(ctx, ['miro-basic', 'miro-shapes', 'miro-frame', 'miro-lines', 'miro-misc', 'miro-lists', 'miro-grid', 'miro-datatable', 'miro-tsv', 'miro-slides', 'miro-callouts'])
 };

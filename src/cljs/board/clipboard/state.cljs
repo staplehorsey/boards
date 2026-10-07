@@ -24,6 +24,7 @@
             [board.group.object.state]
             [board.guides.model :as guides]
             [board.input.state]
+            [board.object.model :as object-model]
             [board.object.render :as render]
             [board.object.model.default-style :as default-style]
             [board.placeholder.state :as placeholder]
@@ -60,8 +61,9 @@
       (dissoc :created :deleted)
       ;; Copies go on top.
       (update :data dissoc :order)
-      ;; A connector's path and points move with it (those of a free one are its own).
-      (as-> o (if (= :connector (get-in o [:data :object-type]))
+      ;; A connector's path and points move with it (those of a free one are its own), an annotation's arrow
+      ;; and a stroke's path too.
+      (as-> o (if (contains? #{:connector :w-annotation :freehand} (get-in o [:data :object-type]))
                 (move-model/translate-object o delta)
                 (update-in o [:data :rect] #(-> % (update :x + (:x delta)) (update :y + (:y delta))))))
       (cond-> (get-in object [:data :parent-object-id])
@@ -392,7 +394,8 @@
         [db mapping] (if (seq color-defs) (theme/adopt-colors db file-id color-defs) [db nil])
         objects (remap-colors (limit-attachments db file-id (remove :deleted objects)) mapping)
         top (top-level objects)
-        bounds (rect/bounding-rect (map #(get-in % [:data :rect]) top))]
+        ;; Of all the objects, what lies in another one too, each as far as it reaches (AHc of Nlf's objects).
+        bounds (rect/bounding-rect (keep object-model/full-rect objects))]
     (if-not bounds
       db
       (let [visible (flow/sub db ::viewport/visible-canvas-rect vk)

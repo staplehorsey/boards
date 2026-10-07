@@ -25,5 +25,5 @@
 
 (deftest titles-of-the-menu
   (is (= "Python" (state/title-of :python)))
-  (is (= "Plain text" (state/title-of :plain-text)))
+  (is (= "Plain text" (state/title-of :plain)))
   (is (= "Auto" (state/title-of :nope))))

@@ -13,7 +13,6 @@
             [board.clipboard.apps.build :as build]
             [board.clipboard.apps.connector :as connector]
             [board.clipboard.apps.palette :as palette]
-            [board.freehand.model :as freehand]
             [geom.paper :as paper]
             [geom.rect :as rect]
             [board.movable.state.add :as movable-add]
@@ -304,16 +303,10 @@
                              (* (if (and (rect/finite-number? (:strokeWidth el)) (pos? (:strokeWidth el))) (:strokeWidth el) 1)
                                 (if (= "constant" (get-in el [:strokeOptions :variability])) 2.8 4.25))
                              (if (rect/finite-number? (:strokeWidth el)) (:strokeWidth el) 2)))
-            deco (if (> width 6) :fill :outline)
             smooth? (if draw? (> (count pts) 2) (some? (:roundness el)))
-            path (stroke-path pts smooth? (and (not draw?) (true? (:polygon el))))
-            segs (paper/segments-of path)
-            style {:type :pen :deco deco}
-            r (freehand/stroke-rect (freehand/bounds segs) (freehand/stroke-width style))]
-        {:item-id (random-uuid) :parent-id file-id :item-type :object
-         :data (cond-> {:object-type :freehand :style (cond-> style color (assoc :color color))
-                        :path path :v 91 :content nil :angle 0
-                        :rect r :ideal-size (select-keys r [:width :height])})}))))
+            path (stroke-path pts smooth? (and (not draw?) (true? (:polygon el))))]
+        (cond-> (build/pen-object file-id path (build/pen-style width false) nil)
+          color (assoc-in [:data :style :color] color))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Arrows and lines
