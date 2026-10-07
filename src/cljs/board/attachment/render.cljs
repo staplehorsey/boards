@@ -5,6 +5,7 @@
   (SUe / RUe, main.js:257338-257400) with the card's drawing (QUe)."
   (:require [board.attachment.model :as model]
             [board.object.render :as render]
+            [geom.rect :as rect]
             [clojure.string :as str]
             [theme.model.token :as token]))
 
@@ -20,21 +21,45 @@
   (get-in (model/attachment object) [:metadata :thumbnail-url]))
 
 (defn- picture-gfx
-  "Original: the :svg.image group of an image attachment. A cropped picture
-  (`crop`, fractions of the whole) is drawn larger than the rect, shifted so
-  the cropped part fills it; the svg clips the rest."
-  [{:keys [x y width height]} url crop]
-  [:g nil
-   [:svg.image {:x x :y y :width width :height height :view-box (str "0 0 " width " " height)}
-    ;; The transform's attributes are strings in the original's data.
-    (let [iw (if crop (/ width (:width crop)) width)
-          ih (if crop (/ height (:height crop)) height)
-          ix (if crop (- (* (:x crop) iw)) 0)
-          iy (if crop (- (* (:y crop) ih)) 0)]
+  "Original: the :svg.image group of an image attachment, with the frame
+  behind it. A cropped picture (`crop`, fractions of the whole) is drawn
+  larger than the rect, shifted so the cropped part fills it; the svg clips
+  the rest. A turned picture (angle) is drawn in its own axes, turned about
+  its middle, and the svg's view box shows the turned picture; a flipped one
+  is mirrored the same way (scale -1)."
+  [object url theme]
+  (let [rect (get-in object [:data :rect])
+        framed? (model/framed? object)
+        {:keys [x y width height]} (if framed? (rect/inset rect (let [p model/frame-padding] {:left p :top p :right p :bottom p})) rect)
+        crop (get-in object [:data :crop])
+        angle (get-in object [:data :angle] 0)
+        turned? (model/turned? object)
+        flip-x (if (get-in object [:data :flip-h]) -1 1)
+        flip-y (if (get-in object [:data :flip-v]) -1 1)
+        ;; The picture's own axes: its size as it was added (the svg's view box
+        ;; scales it to the rect), or the rect's, a quarter turn swapping its sides.
+        size (get-in object [:data :size])
+        [w h] (if (and size (not crop) (pos? (:width size)) (pos? (:height size)))
+                [(:width size) (:height size)]
+                (if turned? [height width] [width height]))
+        [vw vh] (if turned? [h w] [w h])
+        iw (if crop (/ w (:width crop)) w)
+        ih (if crop (/ h (:height crop)) h)
+        ix (if crop (- (* (:x crop) iw)) 0)
+        iy (if crop (- (* (:y crop) ih)) 0)
+        plain? (and (zero? angle) (= 1 flip-x flip-y))
+        [ox oy] (if (or plain? (not crop)) [(+ ix (/ iw 2)) (+ iy (/ ih 2))] [(/ w 2) (/ h 2)])
+        [bg-tok bg] (render/color-of theme :attachment-bg :default)]
+    [:g
+     (when framed?
+       [:rect (assoc (select-keys rect [:x :y :width :height]) :rx 3 :ry 3 :data-fill bg-tok :fill bg)])
+     [:svg.image {:x x :y y :width width :height height
+                  :view-box (str (/ (- w vw) 2) " " (/ (- h vh) 2) " " vw " " vh)}
+      ;; The transform's attributes are strings in the original's data.
       [:image {:x ix :y iy :width iw :height ih :xlink-href url
-               "transform-origin" (str (+ ix (/ iw 2)) " " (+ iy (/ ih 2)))
-               "transform" "rotate(0) scale(1 1)"}])]
-   nil])
+               "transform-origin" (str ox " " oy)
+               "transform" (str "rotate(" angle ") scale(" flip-x " " flip-y ")")}]]
+     nil]))
 
 (def ^:private icon-paths
   ["M3 4L6 1L16 1C16.5523 1 17 1.44772 17 2V4"
@@ -100,7 +125,7 @@
       (let [url (picture-url object)]
         (-> object
             (assoc-in [:data :gfx] (if (and url (pos? (:width rect)) (pos? (:height rect)))
-                                     (picture-gfx rect url (get-in object [:data :crop]))
+                                     (picture-gfx object url theme)
                                      [:g nil nil nil]))
             (update :data merge {:text-anchor nil :text-rect nil :hitboxes nil :ref-item-deps nil})))
       (-> object

@@ -211,4 +211,21 @@
   (-> (api/service! "attachment.download" (merge {:attachment-id attachment-id} (workspace-params)))
       (.then (fn [body] (:url body)))))
 
+(defn save-as!
+  "Saves what lies at `url` as file `name`. Original: $W.NNg."
+  [url name]
+  (let [a (js/document.createElement "a")]
+    (set! (.-href a) url)
+    (set! (.-download a) (or name "file"))
+    (js/document.body.appendChild a)
+    (.click a)
+    (.remove a)))
+
+(defn download!
+  "Saves the file of `attachment` under its name. Original: PNg."
+  [{:keys [attachment-id file-name]}]
+  (-> (download-url attachment-id)
+      (.then #(save-as! % file-name))
+      (.catch #(js/console.warn "Could not get the file" %))))
+
 (defn error-code [e] (->error-code e))

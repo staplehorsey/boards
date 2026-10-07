@@ -133,9 +133,18 @@
       (.setAttribute el "transform" s)
       (some-> (.consolidate (.. el -transform -baseVal)) .-matrix))))
 
-(defn- apply-transform! [^js ctx s]
-  (when-let [m (parse-transform s)]
-    (.transform ctx (.-a m) (.-b m) (.-c m) (.-d m) (.-e m) (.-f m))))
+(defn- apply-transform!
+  "Applies transform attribute `s`; with `origin` (\"x y\", the transform-origin
+  attribute) about that point, not about 0 0."
+  ([^js ctx s] (apply-transform! ctx s nil))
+  ([^js ctx s origin]
+   (when-let [m (parse-transform s)]
+     (let [[ox oy] (when (string? origin) (map js/parseFloat (str/split (str/trim origin) #"[ ,]+")))]
+       (if (and ox oy (not (js/isNaN ox)) (not (js/isNaN oy)))
+         (do (.translate ctx ox oy)
+             (.transform ctx (.-a m) (.-b m) (.-c m) (.-d m) (.-e m) (.-f m))
+             (.translate ctx (- ox) (- oy)))
+         (.transform ctx (.-a m) (.-b m) (.-c m) (.-d m) (.-e m) (.-f m)))))))
 
 (defn- clip-rect! [^js ctx {:keys [x y width height]}]
   (.beginPath ctx)
@@ -268,10 +277,14 @@
      (cond
        (vector? form)
        (let [[tag own children] (normalize form)
+             ;; The transform of a picture is stored with string keys.
+             own (if (and (map? own) (contains? own "transform"))
+                   (assoc own :transform (get own "transform") :transform-origin (get own "transform-origin"))
+                   own)
              isolate? (or (:transform own) (:opacity own) (:clip-path own) (:text-anchor own))
              _ (when isolate?
                  (.save ctx)
-                 (apply-transform! ctx (:transform own))
+                 (apply-transform! ctx (:transform own) (:transform-origin own))
                  (opacity! ctx (:opacity own))
                  (apply-clip! ctx defs (:clip-path own)))
              hovered? (or hover? (and (some? hover-id) (= (:id own) hover-id)))

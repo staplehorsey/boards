@@ -22,6 +22,7 @@
             [board.wireframe.tabs.state]
             [board.template.views]
             [template.browser.views]
+            [common.attachment.views.pdf]
             [editor.spelling.settings.views]
             [app.report.views]
             [board.viewport.state]
