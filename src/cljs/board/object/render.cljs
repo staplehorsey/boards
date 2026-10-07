@@ -6,12 +6,13 @@
   output for paragraphs and lists of marked and linked text.
   The wireframe components, annotation and table render in
   board.wireframe.element.* and board.table.render.
-  Every object type with a renderer in the original has one in the port: the
-  groups' (Twg: their rect is their children's) is board.group.state.upd, the
-  icons' board.icon.object, the sequence diagram's, tasks', stacks', notes',
-  links', attachments' and freehand's are in their own namespaces. Not ported
-  here: the legacy :image and :code object types (an image is an :attachment
-  here, and there is no way to make a code object)."
+  The other types render where they live: the groups' (Twg: their rect is their
+  children's) in board.group.state.upd, the icons' in board.icon.object, and the
+  sequence diagram's, tasks', stacks', notes', links', attachments' and
+  freehand's in their own namespaces.
+  TODO(port): the :code object (the Code tool's block of code, y1f, which the
+  port's Code tool does not make yet) and the legacy :image type (an image is an
+  :attachment here)."
   (:require ["/geom/unipath.js" :as unipath]
             [board.frame.model :as frame]
             [board.text.layout :as layout]
