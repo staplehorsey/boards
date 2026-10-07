@@ -8,7 +8,9 @@
   (board.sequence-diagram.state).
   Wireframe components, annotations and tables have their on-resize methods
   in their own namespaces (board.wireframe.element.*, board.table.render).
-  TODO(port): keeping the content's minimum size from the left or top (M9e)."
+  A resized object whose content makes it larger than the rect it was
+  resized to keeps the edge opposite the handle (the end of m7b; M9e's
+  content minimum for the right and bottom is the rendering itself)."
   (:require [board.attachment.model :as attachment]
             [board.connector.model :as connector]
             [board.frame.model :as frame]
@@ -19,6 +21,7 @@
             [board.guides.state.spacing :as spacing]
             [board.group.state :as group]
             [board.object.state.add :as object-add]
+            [board.resize.model :refer [align opposite anchor-rendered content-min-size fits? from-left-or-top? with-content-min]]
             [board.resize.state.info :as info]
             [board.tool.state]
             [red.hooks :as hooks]
@@ -107,6 +110,9 @@
                           (seq (:edges d)) (update :edges (fn [es] (mapv (fn [e] (cond-> e (some? (:x e)) (update :x x) (some? (:y e)) (update :y y))) es))))))
         (update-in [:data :rect] (fn [r] (when r (let [r (assoc r :x (x (:x r)) :y (y (:y r)))] (assoc r :width (* sx (:width r)) :height (* sy (:height r))))))))))
 
+;; A shape's text sets its smallest size when resized from the left or top.
+(defmethod content-min-size :shape [object] (render/shape-content-min object))
+
 (defmulti adjust-resized
   "`resized` (an object after on-resize and rendering) adjusted by what
   surrounds it: `ctx` is the resize's {:objects :sel-rect :new-sel-rect}
@@ -119,12 +125,20 @@
   "Original: Y9e."
   [db object new-rect & [prepare ctx]]
   (if-let [current (get-in db [:items (:parent-id object) :woc :items (:item-id object)])]
-    (let [resized (-> (cond-> current prepare prepare)
-                      (assoc-in [:data :rect] new-rect)
-                      on-resize
+    (let [sized (-> (cond-> current prepare prepare)
+                    (assoc-in [:data :rect] new-rect)
+                    on-resize)
+          ;; A shape resized from the left or top keeps room for its text; with
+          ;; its aspect locked, it doesn't resize where the text won't fit (zUe).
+          left-top? (and ctx (from-left-or-top? ctx))
+          content-min (when left-top? (content-min-size sized))
+          unfit? (and (:lock-aspect? ctx) (not (fits? new-rect content-min)))
+          new-rect (if (:lock-aspect? ctx) new-rect (with-content-min new-rect content-min ctx))
+          resized (-> (assoc-in sized [:data :rect] new-rect)
                       (render/render-object (placeholder/render-context db (:parent-id object)))
+                      (anchor-rendered new-rect ctx)
                       (as-> r (adjust-resized db r object ctx)))]
-      (if (= resized current)
+      (if (or unfit? (= resized current))
         db
         (-> (upd/update-object db resized)
             (object-add/sync-children resized :resizing? true)
@@ -137,7 +151,8 @@
   [db {:keys [axis delta objects]}]
   (reduce (fn [db object]
             (let [r (get-in object [:data :rect])]
-              (resize-object db object (update r axis + delta))))
+              (resize-object db object (update r axis + delta) nil
+                             {:horiz (if (= axis :width) :right :center) :vert (if (= axis :height) :bottom :center)})))
           db objects))
 
 (flow/reg-event ::resize-objects-inplace resize-objects-inplace)
@@ -207,26 +222,6 @@
                              :spacing-snap-points (vec (flow/sub db ::spacing/active-snap-points viewport-key)))))
 
 (flow/reg-event ::resize-start resize-start)
-
-(defn- opposite
-  "Original: Gq."
-  [side]
-  (case side :top :bottom :bottom :top :left :right :right :left side))
-
-(defn- align
-  "`r` placed against `b` by its `x-align`/`y-align` side. Original: Lq."
-  [r b x-align y-align]
-  (assoc r
-         :x (case x-align
-              :left (:x b)
-              :center (- (+ (:x b) (/ (:width b) 2)) (/ (:width r) 2))
-              :right (- (+ (:x b) (:width b)) (:width r))
-              (:x r))
-         :y (case y-align
-              :top (:y b)
-              :center (- (+ (:y b) (/ (:height b) 2)) (/ (:height r) 2))
-              :bottom (- (+ (:y b) (:height b)) (:height r))
-              (:y r))))
 
 (defn- keep-aspect
   "`r` (resized from `orig`) at `orig`'s aspect ratio: by an edge, that
@@ -323,7 +318,9 @@
                       ;; (From the object as the resize started, not as the last step left it.)
                       (resize-object db object (get-in scaled [:data :rect]) (fn [_] scaled)))
                     (resize-object db object (scale-rect (get-in object [:data :rect]) sel-rect new-sel) nil
-                                   {:objects objects :sel-rect sel-rect :new-sel-rect new-sel})))
+                                   {:objects objects :sel-rect sel-rect :new-sel-rect new-sel
+                                    :horiz horiz :vert vert :symmetric? symmetric?
+                                    :lock-aspect? (or shift? (every? lock-aspect? objects))})))
                 ;; (Children last: a group then fits around them.)
                 db' (concat objects nested))))
     db))

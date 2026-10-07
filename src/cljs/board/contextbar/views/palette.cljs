@@ -21,6 +21,7 @@
             [app.context-menu.views :as context-menu]
             [board.ai.state]
             [account.state.user]
+            [app.api :as api]
             [board.comment.state]
             [board.plan.stack.panel-state]
             [board.plan.stack.state]
@@ -57,12 +58,14 @@
             [board.plan.note.state]
             [board.compound.selection]
             [board.sequence-diagram.compound.combine]
+            [board.sequence-diagram.compound.comment.state]
             [board.sequence-diagram.compound.state]
             [board.sequence-diagram.diagram :as diagram]
             [board.simple-note.state]
             [board.text.layout]
             [board.text.state :as text]
             [editor.core.state.upd :as editor-upd]
+            [editor.core.model.nodes :as editor-nodes]
             [editor.core.views.input :as editor-input]
             [editor.code-block.state :as code-block]
             [editor.ref.plugins.search-menu.state :as search-state]
@@ -404,18 +407,45 @@
        ;; In a code block: its language (cOg).
        [code-language ids vk]])))
 
-;; (The link menu for objects that aren't being edited is link-edit.)
+;; (An object that is not being edited has its editor opened first, by link-button.)
 (declare link-edit)
 
+(defn- text-linked?
+  "Whether any of `object`'s text is a link."
+  [object]
+  (boolean (some (fn [[_ block]]
+                   (some #(some (fn [m] (= :a (editor-nodes/mark-key m))) (:marks %))
+                         (editor-nodes/leaves (:content block))))
+                 (get-in object [:data :content]))))
+
+(defn- open-link-menu-when-editing!
+  "Opens the editor's link menu on the object's selection once its editor is
+  up (it takes a moment to mount). Original: PEd, which waits for the editor
+  and then ES."
+  [id]
+  (let [tries (atom 0)]
+    (letfn [(try! []
+              (if-let [open! (some-> (editing-selection [id]) :open-link!)]
+                (open!)
+                (when (< (swap! tries inc) 60) (js/setTimeout try! 50))))]
+      (js/setTimeout try! 50))))
+
 (defn link-button
-  "Opens the editor's link menu on its selection; outside the editor, the
-  menu of the whole object's link. Original: zNg."
+  "Opens the editor's link menu on its selection; outside the editor, it starts
+  editing the object with all of its text selected and opens the menu on that.
+  Original: zNg."
   [id vk]
-  (if (editing-selection [id])
+  (let [editing? (editing-selection [id])
+        object (first (<sub ::objects [id] vk))]
     [:div {:class "us-4bff2973"}
-     [button {:icon :link-20 :tooltip "Add link" :shortcut [c/mod-key c/shift-key "U"] :with-subopts? true
-              :on-click (fn [_] (some-> (editing-selection [id]) :open-link! (apply [])))}]]
-    [link-edit [id] vk {:tooltip "Add link" :active? (some? (get-in (first (<sub ::objects [id] vk)) [:data :url]))}]))
+     [button {:icon :link-20 :tooltip (when-not editing? (if (text-linked? object) "Edit link" "Add link"))
+              :shortcut (when-not editing? [c/mod-key c/shift-key "U"]) :with-subopts? true
+              :active? (and (not editing?) (text-linked? object))
+              :on-click (fn [_]
+                          (if editing?
+                            (some-> (editing-selection [id]) :open-link! (apply []))
+                            (do (flow/dispatch-sync :board.input.state/set-input-object-id id vk :force? true :autoselect :all)
+                                (open-link-menu-when-editing! id))))}]]))
 
 (defn mention-button
   "Types an @ at the selection, which opens the mention menu there; an object
@@ -1445,6 +1475,32 @@
                      :first? (= size :xs) :last? (= size :l0)
                      :on-click #(flow/dispatch :board.text.state/set-text-size ids size)}]))))
 
+(defn- tags-button
+  "Adds tags to the cards' tasks: with a server a field opens to name one (the
+  first tag makes the page's Tags field appear); without, the button is
+  disabled as in the original. Original: YBh."
+  [task-ids]
+  (r/with-let [open? (r/atom false)]
+    (if-not (api/server-mode?)
+      [:div {:class "us-4bff2973"}
+       [button {:icon :tag-20 :with-subopts? true :disabled? true :force-tooltip? true
+                :tooltip "Unable to edit tags in tasks without editor access"}]]
+      [:div {:class "us-4bff2973"}
+       [button {:icon :tag-20 :with-subopts? true :tooltip (when-not @open? "Add tags")
+                :on-click #(swap! open? not)}]
+       (when @open?
+         [c/popover {:arrow-pos :bottom :class "us-edfd5303 us-63afd5f5 us-e8150d53"}
+          [:input {:placeholder "Add tag…" :auto-focus true :data-wc "card-tag-input"
+                   :style {:padding "6px 8px" :width 180 :background "transparent" :color "inherit" :border 0 :outline 0}
+                   :on-key-down (fn [^js e]
+                                  (.stopPropagation e)
+                                  (case (.-key e)
+                                    "Enter" (let [v (.. e -target -value)]
+                                              (doseq [t task-ids] (flow/dispatch :board.plan.task.state/add-tag t v))
+                                              (reset! open? false))
+                                    "Escape" (reset! open? false)
+                                    nil))}]])])))
+
 (defmethod options* :task [_ ids vk]
   [frame {:ids ids :viewport-key vk}
    [filter-selection ids vk]
@@ -1471,9 +1527,7 @@
      [assignee/assignee-button {:board-id (:file-id vk) :assigned assigned
                                 :on-assign (fn [user-id] (doseq [t task-ids] (flow/dispatch :board.plan.task.state/assign t user-id)))}])
    [wide-divider]
-   [:div {:class "us-4bff2973"}
-    [button {:icon :tag-20 :with-subopts? true :disabled? true :force-tooltip? true
-             :tooltip "Unable to edit tags in tasks without editor access"}]]
+   [tags-button (keep #(get-in % [:data :task-ref :item-id]) (<sub ::objects ids vk))]
    [wide-divider]
    [duplicate-button vk]
    [wide-divider]
@@ -1535,9 +1589,50 @@
                                                (reset! open? false)
                                                (flow/dispatch :board.sequence-diagram.compound.state/set-part-color id sub color))}])]]))
 
+(defn- participant-type-glyph
+  "The icon of participant type `type`: its icon, or a box for a plain
+  participant. Original: nEh."
+  [type size]
+  (if-let [icon-name (diagram/type-icons type)]
+    [icon-views/glyph {:icon-name icon-name :size size}]
+    [:svg {:width size :height size :viewBox "0 0 16 16" :fill "none" :xmlns "http://www.w3.org/2000/svg"}
+     [:rect {:x 2 :y 3 :width 12 :height 10 :rx 2 :stroke "currentColor" :stroke-width 1.5 :fill "none"}]]))
+
+(defn- participant-type-button
+  "A button opening the types a participant has, showing its own. Original:
+  vEh with sEh, which sets it with M6e."
+  [id sub object]
+  (r/with-let [open? (r/atom false)]
+    (let [current (diagram/participant-type object (:identifier sub))]
+      [:div {:class "us-4bff2973" :style {:position "relative"}}
+       [button {:tooltip (when-not @open? "Participant type") :on-click #(c/toggle-on-click % open?)
+                :raw-contents? true :width 40 :active? @open?}
+        [:span {:style {:display :flex :align-items :center :justify-content :center :width 40 :height 28}}
+         [participant-type-glyph current 16]]]
+       [c/menu {:visible? @open?}
+        [:div {:style {:display :flex :flex-wrap :wrap :width 128}}
+         (for [type diagram/participant-types]
+           ^{:key type}
+           [common.tooltip/tooltip {:tooltip (diagram/type-labels type) :alignment :top :distance 10}
+            [c/grid-item {:selected? (= type current) :size 32
+                          :on-click (fn []
+                                      (reset! open? false)
+                                      (flow/dispatch :board.sequence-diagram.compound.state/set-participant-type
+                                                     id (:identifier sub) type))
+                          :style {:color (if (= type current) "var(--us-fg-on-color-31249f46)" "var(--us-fg-base-elevated-88b39708)")}}
+             [participant-type-glyph type 16]]])]]])))
+
 (defn- edit-part-button [id vk]
   [button {:icon :text-24 :tooltip "Edit text" :shortcut ["Enter"]
            :on-click #(flow/dispatch :board.sequence-diagram.compound.state/edit-selected vk id)}])
+
+(defn- comment-part-button
+  "Add comment on the part, or View comment once it has one. Original: iEh."
+  [id sub vk]
+  (let [commented? (<sub :board.sequence-diagram.compound.comment.state/sub-object-comment? (:file-id vk) id (:identifier sub))]
+    [button {:icon :comment-outline-20 :aria-label :comment :tooltip (if commented? "View comment" "Add comment")
+             :active? commented?
+             :on-click #(flow/dispatch :board.sequence-diagram.compound.comment.state/comment-part vk id (:identifier sub))}]))
 
 (defn- delete-part-button [id sub]
   [button {:icon :delete-outline-20 :tooltip "Delete" :shortcut ["Delete"]
@@ -1553,12 +1648,15 @@
        [wide-divider]
        [part-color-button id sub]
        [wide-divider]
+       [participant-type-button id sub (first (<sub ::objects ids vk))]
+       [wide-divider]
        [group
         [button {:icon :arrow-left-16 :tooltip "Add participant left" :shortcut [c/alt-key "←"] :in-group? true :first? true
                  :on-click #(flow/dispatch :board.sequence-diagram.compound.state/add-participant-beside vk id (:identifier sub) :left)}]
         [button {:icon :arrow-right-16 :tooltip "Add participant right" :shortcut [c/alt-key "→"] :in-group? true :last? true
                  :on-click #(flow/dispatch :board.sequence-diagram.compound.state/add-participant-beside vk id (:identifier sub) :right)}]]
        [wide-divider]
+       [comment-part-button id sub vk]
        [delete-part-button id sub]]
 
       :event
@@ -1573,6 +1671,7 @@
        [button {:icon :flip-horizontal-20 :tooltip "Flip endpoints" :shortcut ["F"]
                 :on-click #(flow/dispatch :board.sequence-diagram.compound.state/flip-event id (:identifier sub))}]
        [wide-divider]
+       [comment-part-button id sub vk]
        [delete-part-button id sub]]
 
       ;; The diagram: split back into actors and connectors.

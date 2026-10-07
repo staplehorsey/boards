@@ -73,6 +73,35 @@
               {:identifier id :content (block-content (str "Participant " (inc (count ps))))
                :style {:color (participant-color index)} :order (order-at ps index)})))
 
+(def participant-types
+  "The types a participant has, in the order the type picker lists them; a
+  plain participant has none. Original: rEh."
+  [:participant :actor :database :boundary :control :queue :collections])
+
+(def type-labels
+  "Original: qEh."
+  {:participant "Participant" :actor "Actor" :database "Database" :boundary "Boundary" :control "Control"
+   :queue "Queue" :collections "Collections"})
+
+(def type-icons
+  "The icon of each type but the plain participant, by Lucide's names. The
+  original's (K8e) are names of its own icon set: single-05, circle-out,
+  loop-30, database, layers-2 and list-numbers."
+  {:actor "user" :boundary "circle-arrow-out-up-right" :control "repeat" :database "database"
+   :collections "layers-2" :queue "list-ordered"})
+
+(defn participant-type
+  "The type of participant `id`: :participant when it has none. Original: C6e's :type (gf)."
+  [object id]
+  (or (:type (participant object id)) :participant))
+
+(defn set-participant-type
+  "Participant `id` of `type` (a :participant has none). Original: M6e."
+  [object id type]
+  (if (= :participant type)
+    (update-in object [:data :diagram :participants id] dissoc :type)
+    (assoc-in object [:data :diagram :participants id :type] type)))
+
 (defn remove-participant
   "Original: S6e. The events at the participant go with it."
   [object id]
