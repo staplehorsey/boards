@@ -19,6 +19,7 @@
             [board.present.primary.state]
             [board.present.state]
             [board.sidebar.templates.state :as templates]
+            [board.sidebar.templates.views]
             [board.toolbar.mode.state :as mode]
             [board.object.state]
             [board.viewport.state :as viewport]

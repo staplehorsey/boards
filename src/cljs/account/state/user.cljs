@@ -12,6 +12,12 @@
 
 (flow/reg-sub ::user-data user-data [::user])
 
+(flow/reg-sub ::feature?
+              ;; Whether the user has `feature` (the server grants them to users, such as
+              ;; :show-template-sidebar); locally none are granted. Original: uKb.
+              (fn [user feature] (boolean (get-in user [:features feature])))
+              [::user])
+
 (defonce ^{:doc "How many settings writes the server hasn't answered: while any is out, the
   server's own copy of the settings isn't taken back (it may be older)."}
   pending-writes (atom 0))
