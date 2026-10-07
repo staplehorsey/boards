@@ -4,7 +4,8 @@
   The original builds a reitit router from the full route table (main.js:453221).
   The local app has no teams, settings or account routes, so this table holds
   the item routes it uses and `url->route` matches URLs back to them."
-  (:require [clojure.string :as str]
+  (:require [app.base :as base]
+            [clojure.string :as str]
             [uni.flow :as flow]))
 
 (def ^:private templates
@@ -17,10 +18,12 @@
    :items.routes/->workspace-home "/:workspace-key"})
 
 (defn path
-  "The URL path (with query string) for a route."
+  "The URL path (with query string) for a route, under the app's base
+  (app.base)."
   [[route-name params query]]
   (when-let [template (get templates route-name)]
-    (str (str/replace template #":([\w-]+)" (fn [[_ k]] (js/encodeURIComponent (str (get params (keyword k))))))
+    (str base/path
+         (str/replace template #":([\w-]+)" (fn [[_ k]] (js/encodeURIComponent (str (get params (keyword k))))))
          (when (seq query)
            (str "?" (str/join "&" (for [[k v] query] (str (js/encodeURIComponent (name k)) "=" (js/encodeURIComponent (str v))))))))))
 
@@ -29,7 +32,7 @@
   the templates in order of specificity; nil when none matches. The inverse of
   `path`. Original: heb (main.js:186303 reads the matched route)."
   [url]
-  (let [[p q] (str/split (or url "") #"\?" 2)
+  (let [[p q] (str/split (base/strip (or url "")) #"\?" 2)
         segments (vec (remove str/blank? (str/split p #"/")))
         decode #(js/decodeURIComponent %)
         query (when-not (str/blank? q)

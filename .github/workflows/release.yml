@@ -1,0 +1,175 @@
+# DRAFT (docs/DISTRIBUTION.md, "CI and releases"): GitHub Actions, the CDN,
+# the registry, signing identities and the update server aren't decided yet.
+# Until they are, this builds every target and attaches the files to a draft
+# GitHub release; each publishing step is skipped unless its placeholder is
+# set:
+#
+#   Repository variables (Settings → Variables):
+#     BOARDS_IMAGE         the image to push, e.g. <registry>/<org>/boards (unset: build only)
+#     WEB_DEPLOY_COMMAND   a shell command that uploads dist/web to the CDN (unset: artifact only)
+#   Repository secrets (Settings → Secrets), all optional:
+#     REGISTRY_USERNAME, REGISTRY_PASSWORD     for BOARDS_IMAGE's registry
+#     WEB_DEPLOY_TOKEN                         read by WEB_DEPLOY_COMMAND
+#     CSC_LINK, CSC_KEY_PASSWORD               macOS Developer ID certificate (.p12, base64)
+#     APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID   macOS notarization
+#     WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD       Windows code signing
+#   Without the signing secrets the installers are unsigned.
+#
+# Versions: the tag is v<root package.json version>; a pre-release
+# (v1.2.0-beta.1) is the beta channel (image tag :beta, a pre-release).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "The tag ${GITHUB_REF_NAME} isn't v${version} (package.json)"; exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          case "$version" in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Gates
+    uses: ./.github/workflows/ci.yml
+
+  web:
+    name: Web edition
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run dist:web
+      - run: npx playwright install --with-deps chromium && npm run test:web
+      - run: tar -czf boards-web-${{ needs.version.outputs.version }}.tar.gz -C dist/web .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: boards-web-*.tar.gz
+      - name: Deploy to the CDN
+        if: ${{ vars.WEB_DEPLOY_COMMAND != '' }}
+        env:
+          WEB_DEPLOY_TOKEN: ${{ secrets.WEB_DEPLOY_TOKEN }}
+          BOARDS_CHANNEL: ${{ needs.version.outputs.prerelease == 'true' && 'beta' || 'stable' }}
+        run: ${{ vars.WEB_DEPLOY_COMMAND }}
+
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    needs: [version, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: --linux
+          - os: macos-latest
+            target: --mac
+          - os: windows-latest
+            target: --win
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Build the installers
+        run: node scripts/dist-desktop.mjs ${{ matrix.target }} -- --publish never
+        env:
+          # Empty secrets leave the build unsigned (electron-builder skips signing).
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' && 'true' || 'false' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            desktop/release/*.AppImage
+            desktop/release/*.deb
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.exe
+            desktop/release/*.yml
+          if-no-files-found: error
+
+  server:
+    name: Server image
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to the registry
+        if: ${{ vars.BOARDS_IMAGE != '' }}
+        run: echo "${{ secrets.REGISTRY_PASSWORD }}" | docker login "${BOARDS_IMAGE%%/*}" -u "${{ secrets.REGISTRY_USERNAME }}" --password-stdin
+        env:
+          BOARDS_IMAGE: ${{ vars.BOARDS_IMAGE }}
+      - name: Build (and push, with BOARDS_IMAGE)
+        run: |
+          if [ -n "${BOARDS_IMAGE}" ]; then
+            node scripts/dist-server.mjs --tag "${BOARDS_IMAGE}" --platform linux/amd64,linux/arm64 --push
+          else
+            node scripts/dist-server.mjs --tag boards -- --load
+            docker save boards:${{ needs.version.outputs.version }} | gzip > boards-image-${{ needs.version.outputs.version }}.tar.gz
+          fi
+        env:
+          BOARDS_IMAGE: ${{ vars.BOARDS_IMAGE }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ vars.BOARDS_IMAGE == '' }}
+        with:
+          name: server-image
+          path: boards-image-*.tar.gz
+
+  release:
+    name: Draft release
+    needs: [version, web, desktop, server]
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create a draft release with the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" --draft --title "Boards ${{ needs.version.outputs.version }}" \
+            --generate-notes ${{ needs.version.outputs.prerelease == 'true' && '--prerelease' || '' }} \
+            $(find artifacts -type f)

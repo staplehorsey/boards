@@ -61,7 +61,9 @@ pub async fn subscribe(
         }
         (None, None) => return Err(crate::error::ApiError::BadRequest("workspace-id or item-id".into())),
     };
-    Ok(upgrade.on_upgrade(move |socket| run(st, socket, workspace, user.user_id, role, root)))
+    // A client that signs in with a token (`Sec-WebSocket-Protocol: boards,
+    // bearer.<token>`, auth.rs) gets the `boards` protocol back.
+    Ok(upgrade.protocols(["boards"]).on_upgrade(move |socket| run(st, socket, workspace, user.user_id, role, root)))
 }
 
 /// Whether `item` (or, for a new item, its parent) lies inside `root`.
