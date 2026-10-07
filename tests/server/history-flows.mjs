@@ -148,4 +148,35 @@ await run('history flows', async browser => {
     await waitFor(async () => (await live()).join() === 'Alpha,Beta', {message: `the copy: ${await live()}`});
   });
 
+  // A doc's history is the log of its blocks: looking back puts the doc as it was.
+  await step('a doc: looking back shows it as it was, and restoring brings that back', async () => {
+    const workspaceId = await page.evaluate(() => window.__boards.workspaceId());
+    const doc = (await mcp('create_doc', {workspace_id: workspaceId, title: 'Hist doc', blocks: ['First paragraph']})).structuredContent.id;
+    await settle(200);
+    await mcp('update_doc', {doc_id: doc, blocks: [{tag: 'h2', text: 'Added later'}], append: true});
+    await settle(200);
+    await mcp('update_doc', {doc_id: doc, title: 'Hist doc renamed'});
+    const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    let n = BigInt('0x' + doc.replace(/-/g, ''));
+    let short = '';
+    while (n > 0n) { short = ALPHABET[Number(n % 58n)] + short; n /= 58n; }
+    await page.goto(`${BASE}/hist-doc-renamed-${short}`);
+    await ready(page);
+    await page.locator('[data-wc=page-viewport] [data-block-id]', {hasText: 'Added later'}).waitFor();
+    await page.locator('[aria-label="Version history"]').click();
+    await page.locator('[data-wc="history-timeline"] button').first().waitFor();
+    const shown = async () => (await page.locator('[data-wc=editor-page-history]').innerText().catch(() => ''));
+    await waitFor(async () => (await shown()).includes('Added later'), {message: 'the newest change shows the doc as it is'});
+    let seen = await shown();
+    assert.ok(seen.includes('Hist doc renamed'), seen);
+    // Back until the added heading is gone: the doc as it was, with its first paragraph.
+    for (let i = 0; i < 15 && (await shown()).includes('Added later'); i++) await step_(prev());
+    seen = await shown();
+    assert.ok(!seen.includes('Added later') && seen.includes('First paragraph'), `before the heading: ${seen}`);
+    // Restoring that change makes the doc as it was.
+    await page.getByRole('button', {name: /Restore/}).first().click();
+    await waitFor(async () => !(await page.locator('[data-wc=page-viewport]').innerText()).includes('Added later'), {message: 'the restored doc'});
+    const texts = (await mcp('get_doc', {doc_id: doc})).structuredContent.blocks.map(b => b.text);
+    assert.ok(!texts.includes('Added later') && texts.includes('First paragraph'), texts.join(' | '));
+  });
 });
