@@ -14,6 +14,7 @@
             [items.state]
             [items.state.access]
             [items.views.titlebar :as titlebar]
+            [local.sync-views :as sync-views]
             [red.keyboard.views :as kb]
             [reagent.core :as r]
             [team.state.workspace-teams]
@@ -198,11 +199,16 @@
 ;; The titlebar's Share button
 
 (defn share-button
-  "Opens the Share dialog of `item`. Only in server mode, and for those who
-  can change the item. Original: ogi / the share menu button."
+  "Opens the Share dialog of `item`, for those who can change the item. In
+  server mode; in the local editions (outside parity runs) it says sharing
+  needs a server and offers one (local.sync-views). Original: ogi / the
+  share menu button."
   [{:keys [item]}]
-  (when (and (app.api/server-mode?) (<sub :items.state.access/can-write-content? (:item-id item)))
-    [titlebar/group-button {:tooltip "Share" :tooltip-delay 0 :selected? false :data-wc "share-button"
-                            :on-click #(flow/dispatch ::state/show-share-menu (:item-id item))}
-     [icon {:icon :person-add-outline-20}]
-     "Share"]))
+  (let [server? (app.api/server-mode?)]
+    (when (and (or server? (sync-views/enabled?)) (<sub :items.state.access/can-write-content? (:item-id item)))
+      [titlebar/group-button {:tooltip "Share" :tooltip-delay 0 :selected? false :data-wc "share-button"
+                              :on-click #(if server?
+                                           (flow/dispatch ::state/show-share-menu (:item-id item))
+                                           (sync-views/prompt! :share (:item-id item)))}
+       [icon {:icon :person-add-outline-20}]
+       "Share"])))

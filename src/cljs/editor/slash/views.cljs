@@ -6,10 +6,10 @@
             [uni.flow :as flow :refer [<sub]]))
 
 (defn panel
-  "The list of block types: a search line (`query`) and the `options`
-  ([id title icon shortcut]), the one at index `selected` lit; `on-choose`
-  gets the id of the one clicked."
-  [{:keys [query options selected on-choose style]}]
+  "The list of block types: a search line (`query`, or the `header` element
+  that takes its place) and the `options` ([id title icon shortcut]), the one
+  at index `selected` lit; `on-choose` gets the id of the one clicked."
+  [{:keys [query header options selected on-choose style]}]
   [:div {:data-wc "slash-menu" :on-mouse-down #(.preventDefault %)
          :style (merge {:width "215px" :z-index 500
                         :background "oklch(0.33 0.029558 248)" :border-radius "8px" :overflow :hidden
@@ -17,7 +17,7 @@
                         :font-family "Dinsical,system-ui,sans-serif" :font-weight 500}
                        style)}
    [:div {:style {:background "oklch(0.2 0.02 248)" :padding "11px 14px" :color "oklch(0.7 0.02 248)"}}
-    (if (seq query) query "Search blocks")]
+    (or header (if (seq query) query "Search blocks"))]
    [:div {:style {:padding "5px" :max-height "420px" :overflow-y :auto}}
     (if (empty? options)
       [:div {:style {:padding "8px" :opacity 0.6}} "No results"]

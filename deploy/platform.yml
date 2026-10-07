@@ -1,0 +1,127 @@
+# Boards Platform: many teams and workspaces on one deployment
+# (docs/PLATFORM.md). Every multi-tenant setting is in platform.env:
+#
+#   cp deploy/platform.env.example deploy/platform.env    # then fill it in
+#   docker compose -f deploy/platform.yml --env-file deploy/platform.env up -d
+#
+# Runs Boards (server and client), Postgres (Boards' and Zitadel's databases),
+# Zitadel (sign-in: an organization per workspace, SSO, MFA) and Caddy
+# (HTTPS for BOARDS_DOMAIN and AUTH_DOMAIN, and on-demand certificates for
+# workspaces' verified custom domains). Only Caddy is published (80, 443).
+
+name: boards-platform
+
+services:
+  boards:
+    image: ${BOARDS_IMAGE:-boards:latest}
+    build:
+      context: ..
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${BOARDS_DOMAIN:?set BOARDS_DOMAIN}
+      DATABASE_URL: postgres://boards:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/boards
+      AUTH: zitadel
+      ZITADEL_ISSUER: https://${AUTH_DOMAIN:?set AUTH_DOMAIN}
+      ZITADEL_INTERNAL_URL: http://zitadel:8080
+      ZITADEL_SERVICE_TOKEN_FILE: /zitadel-secrets/pat.txt
+      PLATFORM_ADMINS: ${PLATFORM_ADMINS:?set PLATFORM_ADMINS}
+      SMTP_URL: ${SMTP_URL:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      BILLING: ${BILLING:-on}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_SOLO: ${STRIPE_PRICE_SOLO:-}
+      STRIPE_PRICE_TEAMS: ${STRIPE_PRICE_TEAMS:-}
+      ITEM_LOG_RETENTION_DAYS: ${ITEM_LOG_RETENTION_DAYS:-90}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SNAPSHOTS: ${SNAPSHOTS:-}
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      # Uploads (STORAGE_DIR=/data/assets). Back this up with the database.
+      - assets:/data
+      - zitadel-secrets:/zitadel-secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      zitadel:
+        condition: service_started
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: boards
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: boards
+    # Sized for a few thousand workspaces on one machine; see docs/PLATFORM.md.
+    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}", "-c", "shared_buffers=${POSTGRES_SHARED_BUFFERS:-512MB}"]
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boards"]
+      interval: 5s
+      retries: 20
+
+  zitadel:
+    image: ghcr.io/zitadel/zitadel:v4.19.4
+    restart: unless-stopped
+    command: start-from-init --masterkeyFromEnv --tlsMode external
+    environment:
+      ZITADEL_MASTERKEY: ${ZITADEL_MASTERKEY:?set ZITADEL_MASTERKEY (32 characters)}
+      ZITADEL_EXTERNALDOMAIN: ${AUTH_DOMAIN}
+      ZITADEL_EXTERNALPORT: 443
+      ZITADEL_EXTERNALSECURE: "true"
+      ZITADEL_DATABASE_POSTGRES_HOST: db
+      ZITADEL_DATABASE_POSTGRES_PORT: 5432
+      ZITADEL_DATABASE_POSTGRES_DATABASE: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_USERNAME: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: ${POSTGRES_PASSWORD}
+      ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: disable
+      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: boards
+      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: ${POSTGRES_PASSWORD}
+      ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: disable
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: "false"
+      ZITADEL_FIRSTINSTANCE_ORG_NAME: ${PLATFORM_NAME:-Boards}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: ${ADMIN_EMAIL:?set ADMIN_EMAIL}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_ADDRESS: ${ADMIN_EMAIL}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_VERIFIED: "true"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "true"
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: boards-server
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: Boards server
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
+      ZITADEL_FIRSTINSTANCE_PATPATH: /zitadel-secrets/pat.txt
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: Login client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
+      ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH: /zitadel-secrets/login-client.pat
+    user: "0"
+    volumes:
+      - zitadel-secrets:/zitadel-secrets
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      BOARDS_DOMAIN: ${BOARDS_DOMAIN}
+      AUTH_DOMAIN: ${AUTH_DOMAIN}
+      ACME_EMAIL: ${ADMIN_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      - boards
+      - zitadel
+
+volumes:
+  assets:
+  db:
+  zitadel-secrets:
+  caddy:

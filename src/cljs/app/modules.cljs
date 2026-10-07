@@ -23,6 +23,7 @@
             [board.template.views]
             [template.browser.views]
             [editor.spelling.settings.views]
+            [app.report.views]
             [board.viewport.state]
             [board.views.board]
             [page.views]
