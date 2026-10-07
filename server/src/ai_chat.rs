@@ -1,22 +1,33 @@
 //! The AI chat (the original's agent panel, `defmod-.`): a conversation with
-//! Claude (model `claude-sonnet-5-5`, Messages API) that can read and edit the
-//! user's boards with the same tools the MCP endpoint offers, as that user.
+//! Claude (Messages API) that can read and edit the user's boards with the
+//! same tools the MCP endpoint offers, as that user.
 //!
-//! `ai.chat {workspace-id, board-id?, messages: [{role, content}]}` →
-//! `{message, tool-calls: [{name, input, error?}], stop}`: `messages` is the
-//! conversation so far (`user` and `assistant` turns, text; up to 40 of them),
-//! `board-id` the board the person has open (the agent is told). The server
-//! runs the model's tool calls (up to 8 rounds) and answers its final text.
-//! Member role or more (the tools write); 501 `ai-disabled` without
-//! `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails. The tools
-//! leave out what can't be undone from a chat: deleting items, inviting,
-//! sharing, and importing or exporting files.
+//! Two ways to call `ai.chat`:
+//!
+//! - Saved chats (the panel): `{workspace-id, board-id?, chat-id?, text,
+//!   images?, model?}` adds the person's turn to their chat (a new one without
+//!   `chat-id`), runs the agent and keeps its answer, so the chat can be
+//!   opened again on any device (`ai.list-chats`, `ai.get-chat`,
+//!   `ai.delete-chat`). Deleting (`delete_objects`, `delete_item`) asks first:
+//!   the answer is then `{chat-id, confirm: {confirmation-id, title, items,
+//!   count, ...}}` and the panel answers with `{chat-id, confirmation: {id,
+//!   approve, always?, timeout?}}` ("Always Allow" stops asking in that chat;
+//!   no answer within 20 s is a timeout, told to the model as such).
+//! - Without saving (scripts, the earlier panel): `{workspace-id, board-id?,
+//!   messages: [{role, content}]}`, where nothing is deleted.
+//!
+//! Either answers `{message, tool-calls: [{name, input, error?}], stop}`.
+//! `model` is one of the server's `AI_MODELS` (`ai.models`). Images: up to 5
+//! per turn, png/jpeg/gif/webp, 5 MB each, base64. Member role or more (the
+//! tools write); 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502
+//! `ai-unavailable` when the API fails. Inviting, sharing, and importing or
+//! exporting files are never offered.
 
 use axum::http::StatusCode;
+use base64::Engine;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::ai::MODEL;
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -25,16 +36,34 @@ use crate::workspaces::{self as ws, Role};
 const MAX_ROUNDS: usize = 8;
 const MAX_MESSAGES: usize = 40;
 const MAX_CHARS: usize = 20_000;
+/// Images per turn, and the bytes of one (the Messages API's limit).
+const MAX_IMAGES: usize = 5;
+const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+/// Images sent with a request, the newest; older ones are named in words.
+const MAX_IMAGES_SENT: usize = 10;
+const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// Turns a saved chat keeps.
+const MAX_SAVED: usize = 200;
 
-/// Tools the chat doesn't offer.
-const WITHHELD: &[&str] = &["delete_item", "invite_member", "import", "export", "share_item", "unshare_item", "delete_objects"];
+/// Tools the chat never offers.
+const WITHHELD: &[&str] = &["invite_member", "import", "export", "share_item", "unshare_item"];
+/// Tools a saved chat offers after the person confirms (the original's
+/// `delete` tool with its "Delete items?" confirmation); never without saving.
+pub const CONFIRMED: &[&str] = &["delete_objects", "delete_item"];
+/// How long a confirmation waits (the original's 20 s), and the grace after
+/// it for the answer to arrive.
+pub const CONFIRM_SECS: i64 = 20;
+const CONFIRM_GRACE_SECS: i64 = 10;
+pub const TIMED_OUT: &str = "Cancelled: confirmation timed out (no response within 20s). The user did not respond. You can retry if needed.";
+pub const DENIED: &str = "Cancelled by user.";
 
 pub fn system_prompt(workspace: Uuid, board: Option<Uuid>) -> String {
     let mut s = String::from(
         "You are the Boards agent, an assistant inside a whiteboard app. People ask you about their boards and to \
-         change them: add stickies, shapes, text, mind maps, cards and more, tidy a board, summarize it, or answer \
-         questions about what is on it. Use the tools to read before you edit, and to make the changes asked for; \
-         do not claim a change you did not make. Be brief and plain; no headings. Coordinates are board pixels.",
+         change them: add stickies, shapes, text, mind maps, flowcharts, sequence diagrams, cards and more, tidy a \
+         board, summarize it, or answer questions about what is on it. Use the tools to read before you edit, and to \
+         make the changes asked for; do not claim a change you did not make. Be brief and plain; no headings. \
+         Coordinates are board pixels.",
     );
     s.push_str(&format!("\n\nThe workspace is {workspace}."));
     if let Some(b) = board {
@@ -43,12 +72,24 @@ pub fn system_prompt(workspace: Uuid, board: Option<Uuid>) -> String {
     s
 }
 
-/// The tools for the Messages API: the MCP tools in its format.
-pub fn api_tools() -> Vec<Value> {
+/// The tools for the Messages API: the MCP tools in its format. With
+/// `confirmed`, the deleting tools too, with a `reason` for the person.
+pub fn api_tools(confirmed: bool) -> Vec<Value> {
     crate::mcp::tools()
         .into_iter()
-        .filter(|t| !WITHHELD.contains(&t["name"].as_str().unwrap_or_default()))
-        .map(|t| json!({ "name": t["name"], "description": t["description"], "input_schema": t["inputSchema"] }))
+        .filter_map(|t| {
+            let name = t["name"].as_str().unwrap_or_default();
+            if WITHHELD.contains(&name) || (!confirmed && CONFIRMED.contains(&name)) {
+                return None;
+            }
+            let mut schema = t["inputSchema"].clone();
+            let mut description = t["description"].as_str().unwrap_or_default().to_string();
+            if CONFIRMED.contains(&name) {
+                schema["properties"]["reason"] = json!({"type": "string", "description": "Why, in one short sentence; the person sees it when asked to confirm."});
+                description.push_str(" The person is asked to confirm first; deleting can be undone.");
+            }
+            Some(json!({ "name": name, "description": description, "input_schema": schema }))
+        })
         .collect()
 }
 
@@ -56,31 +97,112 @@ pub fn api_tools() -> Vec<Value> {
 /// user's, empty turns dropped, consecutive turns of one role joined.
 pub fn clean_messages(raw: &Value) -> ApiResult<Vec<Value>> {
     let Some(list) = raw.as_array() else { return Err(ApiError::BadRequest("messages: a list".into())) };
-    let mut out: Vec<(String, String)> = vec![];
-    for m in list.iter().rev().take(MAX_MESSAGES).collect::<Vec<_>>().into_iter().rev() {
+    let mut turns = vec![];
+    for m in list {
         let role = m["role"].as_str().unwrap_or_default();
         if role != "user" && role != "assistant" {
             return Err(ApiError::BadRequest("messages: roles are user and assistant".into()));
         }
-        let text: String = m["content"].as_str().unwrap_or_default().chars().take(MAX_CHARS).collect();
-        if text.trim().is_empty() {
+        turns.push(json!({ "role": role, "text": m["content"] }));
+    }
+    let out = api_messages(&turns);
+    if out.last().map(|m| m["role"] == "user") != Some(true) {
+        return Err(ApiError::BadRequest("messages: end with something to answer".into()));
+    }
+    Ok(out)
+}
+
+/// A saved chat's turns (`{role, text, images?, error?}`) as the API takes
+/// them: the last 40, errors left out, starting with the person's, one role
+/// at a time; the newest images go as image blocks before the text, older
+/// ones are named.
+pub fn api_messages(saved: &[Value]) -> Vec<Value> {
+    let mut out: Vec<(String, String, Vec<Value>)> = vec![];
+    let kept: Vec<&Value> = saved.iter().filter(|m| m["error"].as_bool() != Some(true)).collect();
+    for m in kept.iter().rev().take(MAX_MESSAGES).rev() {
+        let role = m["role"].as_str().unwrap_or_default();
+        if role != "user" && role != "assistant" {
+            continue;
+        }
+        let text: String = m["text"].as_str().unwrap_or_default().chars().take(MAX_CHARS).collect();
+        let images: Vec<Value> = if role == "user" { m["images"].as_array().cloned().unwrap_or_default() } else { vec![] };
+        if text.trim().is_empty() && images.is_empty() {
             continue;
         }
         match out.last_mut() {
-            Some((r, t)) if r == role => {
-                t.push_str("\n\n");
-                t.push_str(&text);
+            Some((r, t, i)) if r == role => {
+                if !text.trim().is_empty() {
+                    if !t.is_empty() {
+                        t.push_str("\n\n");
+                    }
+                    t.push_str(&text);
+                }
+                i.extend(images);
             }
-            _ => out.push((role.to_string(), text)),
+            _ => out.push((role.to_string(), if text.trim().is_empty() { String::new() } else { text }, images)),
         }
     }
-    while out.first().is_some_and(|(r, _)| r != "user") {
+    while out.first().is_some_and(|(r, _, _)| r != "user") {
         out.remove(0);
     }
-    if out.last().map(|(r, _)| r.as_str()) != Some("user") {
-        return Err(ApiError::BadRequest("messages: end with something to answer".into()));
+    // The newest images are sent; older ones are named.
+    let mut budget = MAX_IMAGES_SENT;
+    let mut msgs = vec![];
+    for (role, text, images) in out.into_iter().rev() {
+        if images.is_empty() {
+            msgs.push(json!({ "role": role, "content": text }));
+            continue;
+        }
+        let mut content = vec![];
+        let mut named = 0;
+        for img in &images {
+            if budget > 0 {
+                budget -= 1;
+                content.push(json!({ "type": "image", "source": { "type": "base64", "media_type": img["media-type"], "data": img["data"] } }));
+            } else {
+                named += 1;
+            }
+        }
+        let mut text = text;
+        if named > 0 {
+            text = format!("({named} earlier image{} not shown again)\n\n{text}", if named == 1 { "" } else { "s" });
+        }
+        if !text.trim().is_empty() {
+            content.push(json!({ "type": "text", "text": text.trim_end() }));
+        }
+        msgs.push(json!({ "role": role, "content": content }));
     }
-    Ok(out.into_iter().map(|(role, content)| json!({ "role": role, "content": content })).collect())
+    msgs.reverse();
+    msgs
+}
+
+/// The images of a turn: `[{media-type, data}]`, base64 data of a type the
+/// model reads, up to `MAX_IMAGES` of `MAX_IMAGE_BYTES` each.
+pub fn read_images(v: &Value) -> ApiResult<Vec<Value>> {
+    let list = match v {
+        Value::Null => return Ok(vec![]),
+        Value::Array(l) => l,
+        _ => return Err(ApiError::BadRequest("images: a list".into())),
+    };
+    if list.len() > MAX_IMAGES {
+        return Err(ApiError::BadRequest(format!("images: at most {MAX_IMAGES} at a time")));
+    }
+    let mut out = vec![];
+    for img in list {
+        let media = img["media-type"].as_str().unwrap_or_default();
+        if !IMAGE_TYPES.contains(&media) {
+            return Err(ApiError::BadRequest("images: png, jpeg, gif or webp".into()));
+        }
+        let data = img["data"].as_str().unwrap_or_default();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|_| ApiError::BadRequest("images: data is base64".into()))?;
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+            return Err(ApiError::BadRequest("images: each up to 5 MB".into()));
+        }
+        out.push(json!({ "media-type": media, "data": data }));
+    }
+    Ok(out)
 }
 
 /// What one model answer holds: its text, and the tools it asks for.
@@ -118,17 +240,38 @@ fn result_text(v: &Value) -> String {
     }
 }
 
-async fn ask(st: &AppState, system: &str, messages: &[Value], tools: &[Value]) -> ApiResult<Value> {
-    let Some(ai) = &st.config.anthropic else {
-        return Err(ApiError::Coded(StatusCode::NOT_IMPLEMENTED, "ai-disabled", "AI is not set up on this server.".into()));
-    };
+fn disabled() -> ApiError {
+    ApiError::Coded(StatusCode::NOT_IMPLEMENTED, "ai-disabled", "AI is not set up on this server.".into())
+}
+
+/// `ai.models`: the models the chat offers, the first the default.
+pub fn models(st: &AppState) -> Value {
+    let list = st.config.anthropic.as_ref().map(|a| a.models.clone()).unwrap_or_default();
+    json!({
+        "models": list.iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
+        "default": list.first().map(|(id, _)| id.clone()),
+    })
+}
+
+/// The model asked for (one the server offers), or the default.
+fn model_for(st: &AppState, v: &Value) -> ApiResult<String> {
+    let Some(ai) = &st.config.anthropic else { return Err(disabled()) };
+    match v.as_str() {
+        None | Some("") => Ok(ai.models.first().map(|(id, _)| id.clone()).unwrap_or_else(|| crate::ai::MODEL.to_string())),
+        Some(m) if ai.models.iter().any(|(id, _)| id == m) => Ok(m.to_string()),
+        Some(_) => Err(ApiError::BadRequest("model: not one this server offers (ai.models)".into())),
+    }
+}
+
+async fn ask(st: &AppState, model: &str, system: &str, messages: &[Value], tools: &[Value]) -> ApiResult<Value> {
+    let Some(ai) = &st.config.anthropic else { return Err(disabled()) };
     let res = st
         .http
         .post(format!("{}/v1/messages", ai.base_url.trim_end_matches('/')))
         .header("x-api-key", &ai.api_key.0)
         .header("anthropic-version", "2023-06-01")
-        .timeout(std::time::Duration::from_secs(120))
-        .json(&json!({ "model": MODEL, "max_tokens": 4096, "system": system, "messages": messages, "tools": tools }))
+        .timeout(std::time::Duration::from_secs(300))
+        .json(&json!({ "model": model, "max_tokens": 8192, "system": system, "messages": messages, "tools": tools }))
         .send()
         .await
         .map_err(|e| ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", format!("The AI service did not answer: {}", e.without_url())))?;
@@ -139,16 +282,22 @@ async fn ask(st: &AppState, system: &str, messages: &[Value], tools: &[Value]) -
     res.json().await.map_err(|e| ApiError::Internal(e.into()))
 }
 
-pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
+fn uuid_of(v: &Value, what: &str) -> ApiResult<Option<Uuid>> {
+    match v {
+        Value::Null => Ok(None),
+        v => serde_json::from_value(v.clone()).map(Some).map_err(|e| ApiError::BadRequest(format!("{what}: {e}"))),
+    }
+}
+
+/// The workspace (the caller a member of it, AI on) and the board the
+/// person has open (one they may open there).
+async fn scope(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<(Uuid, Option<Uuid>)> {
     let w: Uuid = serde_json::from_value(p["workspace-id"].clone()).map_err(|e| ApiError::BadRequest(format!("workspace-id: {e}")))?;
     ws::require(&st.db, w, user, Role::Member).await?;
     if st.config.anthropic.is_none() {
-        return Err(ApiError::Coded(StatusCode::NOT_IMPLEMENTED, "ai-disabled", "AI is not set up on this server.".into()));
+        return Err(disabled());
     }
-    let board: Option<Uuid> = match p.get("board-id") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| ApiError::BadRequest(format!("board-id: {e}")))?),
-    };
+    let board = uuid_of(&p["board-id"], "board-id")?;
     if let Some(b) = board {
         // The agent only learns of a board the person may open here.
         let item = crate::items::get(&st.db, b).await?;
@@ -157,12 +306,334 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
         }
         crate::sharing::require_item(st, &item, user, Role::Viewer).await?;
     }
+    Ok((w, board))
+}
+
+pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
+    if !p["messages"].is_null() {
+        return chat_unsaved(st, user, p).await;
+    }
+    let (w, board) = scope(st, user, p).await?;
+    let model = model_for(st, &p["model"])?;
+    let chat_id = uuid_of(&p["chat-id"], "chat-id")?;
+    if !p["confirmation"].is_null() {
+        let Some(chat_id) = chat_id else { return Err(ApiError::BadRequest("chat-id: the chat that asked".into())) };
+        return resume(st, user, w, chat_id, &p["confirmation"]).await;
+    }
+    let text: String = p["text"].as_str().unwrap_or_default().chars().take(MAX_CHARS).collect();
+    let images = read_images(&p["images"])?;
+    if text.trim().is_empty() && images.is_empty() {
+        return Err(ApiError::BadRequest("text: something to answer".into()));
+    }
+    let mut turn = json!({ "role": "user", "text": text.trim() });
+    if !images.is_empty() {
+        turn["images"] = json!(images);
+    }
+    // The chat: the caller's own, or a new one (the panel names it up front,
+    // so a turn that fails still lands in it).
+    let chat_id = chat_id.unwrap_or_else(Uuid::new_v4);
+    let row: Option<(Value, Option<Value>)> =
+        sqlx::query_as("SELECT messages, pending FROM ai_chats WHERE chat_id = $1 AND user_id = $2 AND workspace_id = $3")
+            .bind(chat_id)
+            .bind(user.user_id)
+            .bind(w)
+            .fetch_optional(&st.db)
+            .await?;
+    let mut messages: Vec<Value> = match row {
+        Some((messages, pending)) => {
+            let mut messages: Vec<Value> = messages.as_array().cloned().unwrap_or_default();
+            if let Some(pending) = pending {
+                // A confirmation nobody answered: that turn ends there.
+                messages.push(json!({ "role": "assistant", "text": "Stopped: the delete wasn't confirmed.",
+                                      "tool-calls": pending["calls"] }));
+            }
+            messages
+        }
+        None => {
+            let made = sqlx::query(
+                "INSERT INTO ai_chats (chat_id, workspace_id, user_id, title) VALUES ($1, $2, $3, $4) ON CONFLICT (chat_id) DO NOTHING",
+            )
+            .bind(chat_id)
+            .bind(w)
+            .bind(user.user_id)
+            .bind(title_of(&text))
+            .execute(&st.db)
+            .await?;
+            if made.rows_affected() == 0 {
+                // Someone else's chat (or another workspace's).
+                return Err(ApiError::NotFound("chat".into()));
+            }
+            vec![]
+        }
+    };
+    messages.push(turn);
+    save(st, chat_id, &messages, None).await?;
+    let t = Turn { convo: api_messages(&messages), results: vec![], queue: vec![], calls: vec![], round: 0, text: String::new(),
+                   model, board, workspace: w };
+    run(st, user, chat_id, messages, t, None).await
+}
+
+/// A chat's name: its first question, on one line, up to 40 characters.
+/// Original: the chat item's title ("New chat" until there is one).
+pub fn title_of(text: &str) -> String {
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() > 40 {
+        format!("{}…", one_line.chars().take(39).collect::<String>())
+    } else {
+        one_line
+    }
+}
+
+async fn save(st: &AppState, chat: Uuid, messages: &[Value], pending: Option<&Value>) -> ApiResult<()> {
+    let start = messages.len().saturating_sub(MAX_SAVED);
+    sqlx::query("UPDATE ai_chats SET messages = $2, pending = $3, updated_at = now() WHERE chat_id = $1")
+        .bind(chat)
+        .bind(json!(&messages[start..]))
+        .bind(pending)
+        .execute(&st.db)
+        .await?;
+    Ok(())
+}
+
+/// A turn in flight: the conversation as the API has it, the results of
+/// this round's tools so far and the tools still to run, the calls made.
+struct Turn {
+    convo: Vec<Value>,
+    results: Vec<Value>,
+    queue: Vec<(String, String, Value)>,
+    calls: Vec<Value>,
+    round: usize,
+    /// What the model said with the tool calls of this round.
+    text: String,
+    model: String,
+    board: Option<Uuid>,
+    workspace: Uuid,
+}
+
+impl Turn {
+    fn to_json(&self) -> Value {
+        json!({ "convo": self.convo, "results": self.results,
+                "queue": self.queue.iter().map(|(id, n, i)| json!({ "id": id, "name": n, "input": i })).collect::<Vec<_>>(),
+                "calls": self.calls, "round": self.round, "text": self.text, "model": self.model,
+                "board": self.board, "workspace": self.workspace })
+    }
+
+    fn from_json(v: &Value) -> Option<Turn> {
+        Some(Turn {
+            convo: v["convo"].as_array()?.clone(),
+            results: v["results"].as_array()?.clone(),
+            queue: v["queue"]
+                .as_array()?
+                .iter()
+                .map(|q| (q["id"].as_str().unwrap_or_default().to_string(), q["name"].as_str().unwrap_or_default().to_string(), q["input"].clone()))
+                .collect(),
+            calls: v["calls"].as_array()?.clone(),
+            round: v["round"].as_u64()? as usize,
+            text: v["text"].as_str().unwrap_or_default().to_string(),
+            model: v["model"].as_str()?.to_string(),
+            board: serde_json::from_value(v["board"].clone()).ok().flatten(),
+            workspace: serde_json::from_value(v["workspace"].clone()).ok()?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Decision {
+    Approve,
+    Deny,
+    TimedOut,
+}
+
+/// Runs the agent until it answers, or a delete waits for the person.
+async fn run(st: &AppState, user: &CurrentUser, chat: Uuid, mut messages: Vec<Value>, mut t: Turn, mut decision: Option<Decision>) -> ApiResult<Value> {
+    let system = system_prompt(t.workspace, t.board);
+    let tools = api_tools(true);
+    loop {
+        while let Some((id, name, input)) = t.queue.first().cloned() {
+            if CONFIRMED.contains(&name.as_str()) && decision.is_none() {
+                let allowed: bool = sqlx::query_scalar("SELECT allow_delete FROM ai_chats WHERE chat_id = $1")
+                    .bind(chat)
+                    .fetch_one(&st.db)
+                    .await?;
+                if !allowed {
+                    if let Some(mut confirm) = describe(st, user, &name, &input).await {
+                        let cid = Uuid::new_v4();
+                        confirm["confirmation-id"] = json!(cid);
+                        confirm["timeout-seconds"] = json!(CONFIRM_SECS);
+                        let mut pending = t.to_json();
+                        pending["id"] = json!(cid.to_string());
+                        pending["asked-at"] = json!(chrono::Utc::now().timestamp());
+                        pending["confirm"] = confirm.clone();
+                        save(st, chat, &messages, Some(&pending)).await?;
+                        return Ok(json!({ "chat-id": chat, "confirm": confirm, "tool-calls": t.calls, "stop": "confirm" }));
+                    }
+                }
+            }
+            t.queue.remove(0);
+            let told = if CONFIRMED.contains(&name.as_str()) {
+                match decision.take() {
+                    Some(Decision::Deny) => Some(DENIED),
+                    Some(Decision::TimedOut) => Some(TIMED_OUT),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(s) = told {
+                // Told to the model as the outcome, not as a failure.
+                t.calls.push(json!({ "name": name, "input": input, "error": s }));
+                t.results.push(json!({ "type": "tool_result", "tool_use_id": id, "content": s }));
+                continue;
+            }
+            let out = if WITHHELD.contains(&name.as_str()) {
+                Err(ApiError::Forbidden("that tool isn't available in the chat".into()))
+            } else {
+                crate::mcp::call_tool(st, user, &name, &input).await
+            };
+            match out {
+                Ok(v) => {
+                    t.calls.push(json!({ "name": name, "input": input }));
+                    t.results.push(json!({ "type": "tool_result", "tool_use_id": id, "content": result_text(&v) }));
+                }
+                Err(e) => {
+                    t.calls.push(json!({ "name": name, "input": input, "error": e.to_string() }));
+                    t.results.push(json!({ "type": "tool_result", "tool_use_id": id, "content": e.to_string(), "is_error": true }));
+                }
+            }
+        }
+        if !t.results.is_empty() {
+            t.convo.push(json!({ "role": "user", "content": std::mem::take(&mut t.results) }));
+        }
+        if t.round >= MAX_ROUNDS {
+            return finish(st, chat, &mut messages, "I ran out of steps before finishing. Ask me to continue and I'll pick up from here.",
+                          t.calls, "max-rounds").await;
+        }
+        t.round += 1;
+        let body = match ask(st, &t.model, &system, &t.convo, &tools).await {
+            Ok(b) => b,
+            Err(e) => {
+                let text = match &e {
+                    ApiError::Coded(_, _, m) => m.clone(),
+                    e => e.to_string(),
+                };
+                messages.push(json!({ "role": "assistant", "text": text, "tool-calls": t.calls, "error": true }));
+                save(st, chat, &messages, None).await?;
+                return Err(e);
+            }
+        };
+        let step = read_step(&body);
+        if step.tool_uses.is_empty() {
+            return finish(st, chat, &mut messages, step.text.trim(), t.calls, &step.stop).await;
+        }
+        t.convo.push(json!({ "role": "assistant", "content": body["content"] }));
+        t.text = step.text;
+        t.queue = step.tool_uses;
+    }
+}
+
+async fn finish(st: &AppState, chat: Uuid, messages: &mut Vec<Value>, text: &str, calls: Vec<Value>, stop: &str) -> ApiResult<Value> {
+    messages.push(json!({ "role": "assistant", "text": text, "tool-calls": calls }));
+    save(st, chat, messages, None).await?;
+    Ok(json!({ "chat-id": chat, "message": text, "tool-calls": calls, "stop": stop }))
+}
+
+/// What a delete would remove, for the person to confirm: `{title, items:
+/// [{label, kind}], count, confirm-label, explanation?}`, of items they may
+/// edit. None when there is nothing they could delete (the tool then fails
+/// on its own).
+async fn describe(st: &AppState, user: &CurrentUser, name: &str, input: &Value) -> Option<Value> {
+    let mut items = vec![];
+    match name {
+        "delete_item" => {
+            let id: Uuid = serde_json::from_value(input["item_id"].clone()).ok()?;
+            let item = crate::items::get(&st.db, id).await.ok()?;
+            if item.deleted.is_some() {
+                return None;
+            }
+            crate::sharing::require_item(st, &item, user, Role::Member).await.ok()?;
+            let label = if item.title.trim().is_empty() { "Untitled".to_string() } else { item.title.clone() };
+            items.push(json!({ "label": label, "kind": "workspace-item" }));
+        }
+        "delete_objects" => {
+            let board: Uuid = serde_json::from_value(input["board_id"].clone()).ok()?;
+            let ids: Vec<Uuid> = serde_json::from_value(input["ids"].clone()).ok()?;
+            let b = crate::items::get(&st.db, board).await.ok()?;
+            crate::sharing::require_item(st, &b, user, Role::Member).await.ok()?;
+            let children = crate::items::children(&st.db, board).await.ok()?;
+            for id in ids {
+                let Some(c) = children.iter().find(|c| c.item_id == id && c.deleted.is_none()) else { continue };
+                let s = crate::agent_more::summarize(c, false);
+                let text = s["text"].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+                let kind = s["type"].as_str().unwrap_or("object").replace('_', " ");
+                let label = if text.is_empty() {
+                    let mut k = kind.chars();
+                    k.next().map(|f| f.to_uppercase().collect::<String>() + k.as_str()).unwrap_or_default()
+                } else if text.chars().count() > 60 {
+                    format!("{}…", text.chars().take(59).collect::<String>())
+                } else {
+                    text
+                };
+                items.push(json!({ "label": label, "kind": "board-object" }));
+            }
+        }
+        _ => return None,
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let n = items.len();
+    let mut out = json!({ "title": "Delete items?", "category": "delete", "items": items, "count": n,
+                          "confirm-label": format!("Delete {n} {}", if n == 1 { "item" } else { "items" }) });
+    if let Some(r) = input["reason"].as_str().map(str::trim).filter(|r| !r.is_empty()) {
+        out["explanation"] = json!(r.chars().take(200).collect::<String>());
+    }
+    Some(out)
+}
+
+/// The person's answer to a confirmation: the turn goes on from there.
+async fn resume(st: &AppState, user: &CurrentUser, w: Uuid, chat: Uuid, c: &Value) -> ApiResult<Value> {
+    let id = c["id"].as_str().unwrap_or_default();
+    // Taken once: a second answer finds nothing.
+    let row: Option<(Value, Value)> = sqlx::query_as(
+        "UPDATE ai_chats c SET pending = NULL
+           FROM (SELECT chat_id, pending AS taken FROM ai_chats
+                  WHERE chat_id = $1 AND user_id = $2 AND workspace_id = $3 AND pending->>'id' = $4 FOR UPDATE) o
+          WHERE c.chat_id = o.chat_id AND c.pending->>'id' = $4
+         RETURNING o.taken, c.messages",
+    )
+    .bind(chat)
+    .bind(user.user_id)
+    .bind(w)
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some((pending, messages)) = row else {
+        return Err(ApiError::Coded(StatusCode::CONFLICT, "confirmation-gone", "That confirmation isn't waiting any more.".into()));
+    };
+    let Some(t) = Turn::from_json(&pending) else { return Err(ApiError::Internal(anyhow::anyhow!("a pending turn that doesn't read"))) };
+    let late = chrono::Utc::now().timestamp() - pending["asked-at"].as_i64().unwrap_or(0) > CONFIRM_SECS + CONFIRM_GRACE_SECS;
+    let decision = match (c["approve"].as_bool() == Some(true), c["timeout"].as_bool() == Some(true) || late) {
+        (_, true) => Decision::TimedOut,
+        (true, false) => Decision::Approve,
+        (false, false) => Decision::Deny,
+    };
+    if decision == Decision::Approve && c["always"].as_bool() == Some(true) {
+        sqlx::query("UPDATE ai_chats SET allow_delete = true WHERE chat_id = $1").bind(chat).execute(&st.db).await?;
+    }
+    let messages = messages.as_array().cloned().unwrap_or_default();
+    run(st, user, chat, messages, t, Some(decision)).await
+}
+
+/// `ai.chat` without saving: the conversation comes with the call.
+async fn chat_unsaved(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
+    let (w, board) = scope(st, user, p).await?;
+    let model = model_for(st, &p["model"])?;
     let mut messages = clean_messages(&p["messages"])?;
     let system = system_prompt(w, board);
-    let tools = api_tools();
+    let tools = api_tools(false);
     let mut calls = vec![];
     for _ in 0..MAX_ROUNDS {
-        let body = ask(st, &system, &messages, &tools).await?;
+        let body = ask(st, &model, &system, &messages, &tools).await?;
         let step = read_step(&body);
         if step.tool_uses.is_empty() {
             return Ok(json!({ "message": step.text.trim(), "tool-calls": calls, "stop": step.stop }));
@@ -170,7 +641,7 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
         messages.push(json!({ "role": "assistant", "content": body["content"] }));
         let mut results = vec![];
         for (id, name, input) in step.tool_uses {
-            let out = if WITHHELD.contains(&name.as_str()) {
+            let out = if WITHHELD.contains(&name.as_str()) || CONFIRMED.contains(&name.as_str()) {
                 Err(ApiError::Forbidden("that tool isn't available in the chat".into()))
             } else {
                 crate::mcp::call_tool(st, user, &name, &input).await
@@ -190,6 +661,66 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
     }
     Ok(json!({ "message": "I ran out of steps before finishing. Ask me to continue and I'll pick up from here.",
                "tool-calls": calls, "stop": "max-rounds" }))
+}
+
+pub fn handles(action: &str) -> bool {
+    matches!(action, "ai.models" | "ai.list-chats" | "ai.get-chat" | "ai.delete-chat")
+}
+
+/// `ai.models`, and the saved chats: `ai.list-chats {workspace-id}` → the
+/// caller's chats there, newest first; `ai.get-chat {chat-id}` → one with its
+/// turns (and the confirmation it waits for, while it does);
+/// `ai.delete-chat {chat-id}`. Only ever the caller's own chats.
+pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) -> ApiResult<Value> {
+    if action == "ai.models" {
+        return Ok(models(st));
+    }
+    if action == "ai.list-chats" {
+        let w: Uuid = serde_json::from_value(p["workspace-id"].clone()).map_err(|e| ApiError::BadRequest(format!("workspace-id: {e}")))?;
+        ws::require(&st.db, w, user, Role::Member).await?;
+        let rows: Vec<(Uuid, String, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+            "SELECT chat_id, title, created_at, updated_at FROM ai_chats WHERE user_id = $1 AND workspace_id = $2
+             ORDER BY updated_at DESC LIMIT 100",
+        )
+        .bind(user.user_id)
+        .bind(w)
+        .fetch_all(&st.db)
+        .await?;
+        return Ok(json!(rows
+            .into_iter()
+            .map(|(id, title, created, updated)| json!({ "chat-id": id, "title": title, "created": created, "updated": updated }))
+            .collect::<Vec<_>>()));
+    }
+    let chat: Uuid = serde_json::from_value(p["chat-id"].clone()).map_err(|e| ApiError::BadRequest(format!("chat-id: {e}")))?;
+    let row: Option<(Uuid, String, Value, Option<Value>, chrono::DateTime<chrono::Utc>)> =
+        sqlx::query_as("SELECT workspace_id, title, messages, pending, updated_at FROM ai_chats WHERE chat_id = $1 AND user_id = $2")
+            .bind(chat)
+            .bind(user.user_id)
+            .fetch_optional(&st.db)
+            .await?;
+    let Some((w, title, messages, pending, updated)) = row else { return Err(ApiError::NotFound("chat".into())) };
+    // Someone who left the workspace no longer reads its chats.
+    ws::require(&st.db, w, user, Role::Member).await?;
+    match action {
+        "ai.get-chat" => {
+            let mut out = json!({ "chat-id": chat, "workspace-id": w, "title": title, "messages": messages, "updated": updated });
+            if let Some(p) = pending {
+                let age = chrono::Utc::now().timestamp() - p["asked-at"].as_i64().unwrap_or(0);
+                if age < CONFIRM_SECS {
+                    let mut confirm = p["confirm"].clone();
+                    confirm["timeout-seconds"] = json!(CONFIRM_SECS - age);
+                    out["confirm"] = confirm;
+                    out["tool-calls"] = p["calls"].clone();
+                }
+            }
+            Ok(out)
+        }
+        "ai.delete-chat" => {
+            sqlx::query("DELETE FROM ai_chats WHERE chat_id = $1 AND user_id = $2").bind(chat).bind(user.user_id).execute(&st.db).await?;
+            Ok(json!({}))
+        }
+        other => Err(ApiError::BadRequest(format!("unknown action {other}"))),
+    }
 }
 
 #[cfg(test)]
@@ -228,11 +759,53 @@ mod tests {
 
     #[test]
     fn destructive_tools_are_withheld() {
-        let names: Vec<String> = api_tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        let names: Vec<String> = api_tools(false).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
         assert!(names.contains(&"get_board".to_string()));
         assert!(names.contains(&"add_objects".to_string()));
-        for w in WITHHELD {
+        for w in WITHHELD.iter().chain(CONFIRMED) {
             assert!(!names.iter().any(|n| n == w), "{w}");
         }
+        // A saved chat offers deleting (the person confirms), with a reason to show.
+        let saved = api_tools(true);
+        let del = saved.iter().find(|t| t["name"] == "delete_objects").unwrap();
+        assert!(del["input_schema"]["properties"]["reason"].is_object());
+        assert!(!saved.iter().any(|t| t["name"] == "share_item"));
+    }
+
+    #[test]
+    fn saved_turns_go_with_their_images() {
+        let img = |n: usize| json!({"media-type": "image/png", "data": format!("i{n}")});
+        let saved = vec![
+            json!({"role": "user", "text": "first", "images": (0..8).map(img).collect::<Vec<_>>()}),
+            json!({"role": "assistant", "text": "seen", "tool-calls": []}),
+            json!({"role": "assistant", "text": "boom", "error": true}),
+            json!({"role": "user", "text": "", "images": (8..12).map(img).collect::<Vec<_>>()}),
+        ];
+        let m = api_messages(&saved);
+        assert_eq!(m.len(), 3);
+        // The newest images are sent, before the text; the rest are named.
+        let last = m[2]["content"].as_array().unwrap();
+        assert_eq!(last.len(), 4);
+        assert_eq!(last[0]["source"], json!({"type": "base64", "media_type": "image/png", "data": "i8"}));
+        let first = m[0]["content"].as_array().unwrap();
+        assert_eq!(first.iter().filter(|c| c["type"] == "image").count(), 6);
+        assert_eq!(first.last().unwrap()["text"], "(2 earlier images not shown again)\n\nfirst");
+        assert_eq!(m[1], json!({"role": "assistant", "content": "seen"}));
+    }
+
+    #[test]
+    fn images_are_checked() {
+        let ok = json!([{"media-type": "image/png", "data": "aGVsbG8="}]);
+        assert_eq!(read_images(&ok).unwrap().len(), 1);
+        assert!(read_images(&json!([{"media-type": "image/svg+xml", "data": "aGVsbG8="}])).is_err());
+        assert!(read_images(&json!([{"media-type": "image/png", "data": "not base64!"}])).is_err());
+        assert!(read_images(&json!((0..6).map(|_| ok[0].clone()).collect::<Vec<_>>())).is_err());
+        assert!(read_images(&Value::Null).unwrap().is_empty());
+    }
+
+    #[test]
+    fn titles_are_one_short_line() {
+        assert_eq!(title_of("  Make a\n mind map "), "Make a mind map");
+        assert_eq!(title_of(&"x".repeat(50)).chars().count(), 40);
     }
 }

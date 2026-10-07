@@ -27,7 +27,8 @@ pub struct Config {
     /// `PLATFORM_ADMINS`: emails of the people who run this deployment
     /// (Platform edition): they see and manage every workspace.
     pub platform_admins: Vec<String>,
-    /// `ANTHROPIC_API_KEY` (and `ANTHROPIC_BASE_URL`): AI idea generation.
+    /// `ANTHROPIC_API_KEY` (and `ANTHROPIC_BASE_URL`, `AI_MODELS`): AI idea
+    /// generation and the agent chat.
     pub anthropic: Option<crate::ai::Anthropic>,
     /// `LINK_ENRICH_ALLOW_PRIVATE=1`: link.enrich may fetch private addresses (tests only).
     pub link_allow_private: bool,
@@ -140,6 +141,7 @@ impl Config {
             anthropic: var("ANTHROPIC_API_KEY").map(|key| crate::ai::Anthropic {
                 api_key: crate::ai::Secret(key),
                 base_url: var("ANTHROPIC_BASE_URL").unwrap_or_else(|| "https://api.anthropic.com".into()),
+                models: crate::ai::parse_models(var("AI_MODELS").as_deref()),
             }),
             platform_admins: var("PLATFORM_ADMINS")
                 .map(|v| v.split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).collect())
