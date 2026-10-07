@@ -9,8 +9,10 @@
             [editor.embed.state :as state]
             [editor.nest.views :as nest-views]
             [items.model :as items-model]
+            [items.state]
             [reagent.core :as r]
-            [uni.flow :as flow]))
+            [task.embed.views :as task-views]
+            [uni.flow :as flow :refer [<sub]]))
 
 (def ^:private width "var(--ideal-text-width)")
 
@@ -98,12 +100,20 @@
           :class "selection-trap us-02a20706 us-3d0e5c37 us-3d8ee0f3 us-a7b331c0 us-e2682575 us-29a0b051 us-968353c9 us-4286499f"}
    "﻿"])
 
+(defn- item-embed
+  "An item embedded: a task as its card (task.embed.views), any other in the nest frame."
+  [attrs item-id]
+  (let [item (<sub :items.state/item item-id)]
+    (if (= :task (:item-type item))
+      [:div attrs trap [task-views/task-embed item] trap]
+      [nest-views/nest-block attrs {:item-id item-id :mode :embed}])))
+
 (defn block
   "The embed block `block` of doc `editor-id` inside the block element `attrs`."
   [attrs editor-id block-id {:keys [item-id url]}]
   (let [attrs (-> attrs (update :class str " embed") (dissoc :style) (assoc :style {:margin "13px auto" :position :relative}))]
     (cond
-      item-id [nest-views/nest-block attrs {:item-id item-id :mode :embed}]
+      item-id [item-embed attrs item-id]
       url [:div attrs trap [:div {:data-wc "embed" :content-editable false}
                             (if-let [f (model/frame url)] [player f url] [link-card url])]
            trap]

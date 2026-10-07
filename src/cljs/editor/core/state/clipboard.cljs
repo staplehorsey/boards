@@ -19,6 +19,7 @@
             [editor.core.model.html :as html-model]
             [editor.core.model.ser.mrkdwn :as mrkdwn]
             [editor.core.views.input :as input]
+            [editor.embed.state :as embed]
             [editor.link.state :as link]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
@@ -58,7 +59,9 @@
   quotes and code too, where the editor has them). Original: SKd."
   [db vk object-id anchor focus text]
   (if (url? text)
-    (paste-link db vk object-id anchor focus text)
+    ;; A link to a task embeds it in a doc.
+    (or (embed/paste-task-link db vk object-id anchor focus text)
+        (paste-link db vk object-id anchor focus text))
     (input/insert-blocks! db vk object-id anchor focus
                           (kept (vec (mrkdwn/parse-blocks text {:structure? true})) (target db vk object-id)))))
 

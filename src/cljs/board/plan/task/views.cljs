@@ -18,6 +18,7 @@
             [board.editor.views :as editor-views]
             [board.plan.task.object :as task-object]
             [board.plan.task.state :as state]
+            [task.state.index]
             [task.state.text-options.full-screen]
             [red.keyboard.views :as kb]
             [editor.core.state.focus]
@@ -27,6 +28,7 @@
             [items.state.ops]
             [items.state.pinlist]
             [items.url]
+            [red.router]
             [items.views.content :as content]
             [reagent.core :as r]
             [theme.model]
@@ -161,6 +163,24 @@
        (for [c fields/colors]
          ^{:key c} [fields/swatch theme c (= c color) #(flow/dispatch :items.state.ops/update-item id (fn [t] (assoc-in t [:data :card-color] c)))])]]]))
 
+(defn- references
+  "Where else the task is shown (cards on other boards, docs that embed it):
+  \"Referenced in\" and a link to each. Nothing when it is shown nowhere else.
+  Original: the references of task.state.index (item-ids-referencing-task-id)."
+  [task]
+  (let [files (->> (<sub :task.state.index/item-ids-referencing-task-id (:item-id task))
+                   (keep #(<sub :items.state/item %))
+                   (sort-by #(str (items.model/item-label %))))]
+    (when (seq files)
+      [:div {:data-wc "task-references" :style {:margin "0 50px 24px"}}
+       [:label {:class "us-86e79ae0 us-68b53c54 us-697757cf us-6c6b3e92 us-25a13ba8 us-d568c145"} "Referenced in"]
+       [:div {:style {:display "flex" :flex-direction "column" :gap 4 :margin-top 4}}
+        (for [f files]
+          ^{:key (str (:item-id f))}
+          [:a {:href (red.router/path (<sub :items.url/labeled-route f)) :style {:color "inherit" :font-size 14}
+               :on-click (fn [^js e] (.preventDefault e) (flow/dispatch :red.router/go (<sub :items.url/labeled-route f)))}
+           (let [t (items.model/item-label f)] (if (seq t) t "untitled"))])]])))
+
 (defn- discussion [task board-id]
   [:<>
    [:div {:class "us-a603c1c2 us-68b53c54"}
@@ -242,6 +262,7 @@
         [:div {:class "us-4bff2973 us-44a0e978"}
          [title-field task]
          (when (api/server-mode?) [:div {:style {:margin "6px 50px 16px"}} [description-field task]])]
+        [references task]
         [:div {:class "us-ae439469" :style {:margin-left 50 :margin-right 50 :margin-bottom 50}}
          [discussion task board-id]]]
        [:div {:class "us-dfd90de8 us-1eb654e6 us-61bb2c20"}]

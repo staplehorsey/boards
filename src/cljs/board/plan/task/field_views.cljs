@@ -19,7 +19,7 @@
 (def ^:private chip-class
   "us-978cff86 us-0874e10e us-089367ae us-9d6e4626 chip-86 us-86e79ae0 us-18c54492 us-74dc83da us-854b0364 us-49cc43dd us-68b53c54 us-095ad1d2 us-53606eab us-6c6b3e92 us-9eb61ebb us-5a2febe5")
 
-(defn- option-icon
+(defn option-icon
   "The option's icon in its color; a dot in the color while the icon library hasn't loaded."
   [{:keys [color icon]}]
   (let [style (select-keys (icon-state/color-style color false) [:color])
@@ -153,6 +153,17 @@
              [icon/icon {:icon :avatar-outline-20}]
              [:span {:style {:flex 1}} (person-name members u me)]
              (when (some #{u} ids) [icon/icon {:icon :check-20}])])])]]]))
+
+(defn status-chip
+  "The status of `task` as a small chip (icon and label), nil when its
+  container has no status field."
+  [task]
+  (when-let [config (<sub :task.state.fields/config (:parent-id task))]
+    (when-let [field (first (filter #(= :status (:type %)) (vals (:fields config))))]
+      (when-let [current (get-in field [:options (fields/field-value task field)])]
+        [:span {:data-wc "task-status" :style {:display "inline-flex" :align-items "center" :gap 4 :font-size 13}}
+         [option-icon (:label current)]
+         (get-in current [:label :text])]))))
 
 (defn fields-block
   "The custom fields of the task, in the config of its container; nothing
