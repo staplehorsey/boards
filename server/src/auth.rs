@@ -17,6 +17,9 @@ pub struct CurrentUser {
     pub user_id: Uuid,
     /// Set when the call came with an API token scoped to one workspace.
     pub token_workspace: Option<Uuid>,
+    /// The hash of the session cookie the call came with (none for API
+    /// tokens and development headers).
+    pub session: Option<String>,
 }
 
 /// A fresh random secret (for sessions, tokens and invitations), as hex.
@@ -76,20 +79,22 @@ impl FromRequestParts<AppState> for CurrentUser {
             .fetch_optional(&state.db)
             .await?;
             let (user_id, token_workspace) = row.ok_or(ApiError::Unauthorized)?;
-            return Ok(CurrentUser { user_id, token_workspace });
+            return Ok(CurrentUser { user_id, token_workspace, session: None });
         }
         // Session cookie.
         if let Some(session) = cookie(parts, SESSION_COOKIE) {
+            let session = hash_secret(&session);
             let row: Option<(Uuid, bool)> = sqlx::query_as(
                 "SELECT user_id, needs_totp FROM sessions WHERE session_hash = $1 AND expires > now()",
             )
-            .bind(hash_secret(&session))
+            .bind(&session)
             .fetch_optional(&state.db)
             .await?;
             if let Some((user_id, needs_totp)) = row {
                 // A workspace requires two-factor sign-in and this account
                 // hasn't set it up: only that is allowed until it is.
-                const ALLOWED: &[&str] = &["/api/account.get-user", "/api/account.setup-totp", "/api/account.enable-totp", "/auth/logout"];
+                const ALLOWED: &[&str] = &["/api/account.get-user", "/api/account.setup-totp", "/api/account.enable-totp",
+                    "/api/account.list-mfas", "/api/account.add-mfa", "/api/account.verify-mfa", "/auth/logout"];
                 if needs_totp && !ALLOWED.contains(&parts.uri.path()) {
                     return Err(ApiError::Coded(
                         axum::http::StatusCode::FORBIDDEN,
@@ -97,14 +102,14 @@ impl FromRequestParts<AppState> for CurrentUser {
                         "Your workspace requires two-factor sign-in: set it up first.".into(),
                     ));
                 }
-                return Ok(CurrentUser { user_id, token_workspace: None });
+                return Ok(CurrentUser { user_id, token_workspace: None, session: Some(session) });
             }
         }
         // Development: x-dev-user: email.
         if state.config.dev_auth {
             if let Some(email) = parts.headers.get("x-dev-user").and_then(|v| v.to_str().ok()) {
                 let user_id = upsert_user(&state.db, &format!("dev:{email}"), email, email).await?;
-                return Ok(CurrentUser { user_id, token_workspace: None });
+                return Ok(CurrentUser { user_id, token_workspace: None, session: None });
             }
         }
         Err(ApiError::Unauthorized)

@@ -61,42 +61,37 @@ pub async fn call(
     let out = match action.as_str() {
         // ---- account
         "account.get-user" => {
-            let (email, name): (String, String) =
-                sqlx::query_as("SELECT email, name FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
+            let (email, name, photo): (String, String, Option<String>) =
+                sqlx::query_as("SELECT email, name, avatar_url FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let mut workspaces = vec![];
             for info in ws::list_for_user(db, me).await? {
                 workspaces.push(billing::describe(&st, info).await?);
             }
             let data: String = sqlx::query_scalar("SELECT data FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
-            let mut out = json!({ "user-id": me, "email": email, "name": name, "data": data, "workspaces": workspaces,
+            let mut out = json!({ "user-id": me, "email": email, "name": name, "photo-url": photo, "data": data, "workspaces": workspaces,
                 "ai?": crate::ai::enabled(&st) });
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
             }
             out
         }
-        "account.update-profile" => {
-            let name: String = param(&p, "name")?;
-            sqlx::query("UPDATE users SET name = $2 WHERE user_id = $1").bind(me).bind(name).execute(db).await?;
-            account_events::user_changed(&st.hub, me);
-            json!({})
-        }
         "account.get-avatar" => {
             // Someone who shares a workspace with the user: for avatars of people no longer in the open one.
             let id: Uuid = opt_param(&p, "user-id")?.unwrap_or(me);
-            let row: Option<(String, String)> = sqlx::query_as(
-                "SELECT u.name, u.email FROM users u WHERE u.user_id = $1 AND ($1 = $2 OR EXISTS (
+            let row: Option<(String, String, Option<String>)> = sqlx::query_as(
+                "SELECT u.name, u.email, u.avatar_url FROM users u WHERE u.user_id = $1 AND ($1 = $2 OR EXISTS (
                    SELECT 1 FROM members a JOIN members b USING (workspace_id) WHERE a.user_id = $1 AND b.user_id = $2))",
             )
             .bind(id)
             .bind(me)
             .fetch_optional(db)
             .await?;
-            let (name, email) = row.ok_or_else(|| ApiError::NotFound("user".into()))?;
+            let (name, email, photo) = row.ok_or_else(|| ApiError::NotFound("user".into()))?;
             let (first, last) = name.trim().split_once(char::is_whitespace).unwrap_or((name.trim(), ""));
-            json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email })
+            json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email, "photo-url": photo })
         }
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
+        a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
         a if crate::reports::handles(a) => crate::reports::call(&st, &user, a, &p).await?,
         a if crate::emojis::handles(a) => crate::emojis::call(&st, &user, a, &p).await?,
         a if crate::favorites::handles(a) => crate::favorites::call(&st, &user, a, &p).await?,
@@ -284,7 +279,10 @@ pub async fn call(
             if ws::role(db, w, target).await? == Some(Role::Owner) {
                 return Err(ApiError::Forbidden("the owner can't be removed".into()));
             }
-            sqlx::query("DELETE FROM members WHERE workspace_id = $1 AND user_id = $2").bind(w).bind(target).execute(db).await?;
+            let delay: Option<String> = opt_param(&p, "offboarding-delay")?;
+            let mut tx = db.begin().await?;
+            ws::offboard(&mut tx, w, target, delay.as_deref()).await?;
+            tx.commit().await?;
             account_events::members_changed(&st.hub, w, &[target]);
             json!({})
         }
@@ -333,7 +331,7 @@ pub async fn call(
         a if a.starts_with("team.") => teams::call(&st, &user, a, &p).await?,
         a @ ("workspace.create-domain" | "workspace.get-domain-info" | "workspace.verify-domain"
             | "workspace.update-domain" | "workspace.delete-domain" | "workspace.list-domain-joinable"
-            | "workspace.join-by-domain") => domains::call(&st, &user, a, &p).await?,
+            | "workspace.join-by-domain" | "workspace.list-joinable-member-photos") => domains::call(&st, &user, a, &p).await?,
 
         // ---- items
         "items.get-last-stag" => {

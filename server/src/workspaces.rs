@@ -153,6 +153,8 @@ pub struct Member {
     pub email: String,
     pub name: String,
     pub role: String,
+    /// The profile photo (`/avatars/…`), if any.
+    pub photo_url: Option<String>,
     /// The first word of the name, and the rest (the client names people so).
     #[sqlx(skip)]
     pub first_name: String,
@@ -162,7 +164,7 @@ pub struct Member {
 
 pub async fn members(db: &PgPool, workspace: Uuid) -> ApiResult<Vec<Member>> {
     let mut members: Vec<Member> = sqlx::query_as(
-        "SELECT u.user_id, u.email, u.name, m.role FROM members m JOIN users u USING (user_id)
+        "SELECT u.user_id, u.email, u.name, m.role, u.avatar_url AS photo_url FROM members m JOIN users u USING (user_id)
          WHERE m.workspace_id = $1 ORDER BY m.joined",
     )
     .bind(workspace)
@@ -230,4 +232,26 @@ pub async fn accept_invitation(db: &PgPool, token: &str, user: Uuid) -> ApiResul
     .await?;
     tx.commit().await?;
     Ok(workspace)
+}
+
+/// Takes `user` out of workspace `w` (a member leaving or removed, or an
+/// account deleted): their membership, their teams there, the API tokens
+/// scoped to it, their favorites, notifications and role request there.
+/// `delay` is the original's `offboarding-delay` (`move-now`, `move-later`,
+/// `leave-alone`) for what they made; the port keeps every board in the
+/// workspace's sections, which stay with the workspace, so nothing moves.
+pub async fn offboard(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, w: Uuid, user: Uuid, _delay: Option<&str>) -> ApiResult<()> {
+    sqlx::query("DELETE FROM team_members tm USING teams t WHERE tm.team_id = t.team_id AND t.workspace_id = $1 AND tm.user_id = $2")
+        .bind(w)
+        .bind(user)
+        .execute(&mut **tx)
+        .await?;
+    for table in ["api_tokens", "favorites", "notifications", "role_requests", "members"] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE workspace_id = $1 AND user_id = $2"))
+            .bind(w)
+            .bind(user)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }

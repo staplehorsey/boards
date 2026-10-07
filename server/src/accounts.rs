@@ -190,13 +190,13 @@ pub fn totp_ok(secret: &str, code: &str, now: u64) -> bool {
     [step.saturating_sub(1), step, step + 1].iter().any(|&s| hotp(&key, s, 6) == code)
 }
 
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 // ---- helpers
 
-fn require_builtin(st: &AppState) -> ApiResult<()> {
+pub(crate) fn require_builtin(st: &AppState) -> ApiResult<()> {
     if st.config.auth == AuthMode::Builtin {
         Ok(())
     } else {
@@ -377,7 +377,10 @@ pub async fn password(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Va
         if code.is_empty() {
             return Err(ApiError::Coded(StatusCode::UNAUTHORIZED, "totp-required", "Enter the code from your authenticator app.".into()));
         }
-        if !totp_ok(totp_secret.as_deref().unwrap_or(""), code, now_secs()) {
+        // A recovery code (account settings) works once in place of the app's code.
+        if !totp_ok(totp_secret.as_deref().unwrap_or(""), code, now_secs())
+            && !crate::account_settings::use_recovery_code(&st.db, user, code).await?
+        {
             return Err(ApiError::Coded(StatusCode::UNAUTHORIZED, "invalid-totp", "That code isn't right. Try the current one.".into()));
         }
     }
@@ -441,7 +444,7 @@ pub async fn signup(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Valu
 }
 
 /// Makes a one-time reset link for `user`, valid for `hours`.
-async fn reset_link(st: &AppState, user: Uuid, by: Option<Uuid>, hours: i32) -> ApiResult<String> {
+pub(crate) async fn reset_link(st: &AppState, user: Uuid, by: Option<Uuid>, hours: i32) -> ApiResult<String> {
     let token = new_secret();
     sqlx::query(
         "INSERT INTO password_resets (token_hash, user_id, created_by, expires) VALUES ($1, $2, $3, now() + make_interval(hours => $4))",

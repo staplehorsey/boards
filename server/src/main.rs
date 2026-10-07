@@ -3,6 +3,7 @@
 #![recursion_limit = "512"]
 
 mod account_events;
+mod account_settings;
 mod agent;
 mod agent_more;
 mod ai;
@@ -69,6 +70,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", get(oidc::login))
         .route("/setup", get(|| async { oidc::redirect("/auth/login") }))
         .route("/admin", get(platform::page))
+        .route("/avatars/{id}", get(account_settings::photo))
         .route("/admin/reports/{id}/state", get(reports::download))
         .route("/reports/{id}/state", axum::routing::put(reports::upload).layer(DefaultBodyLimit::max(17 * 1024 * 1024)))
         .route("/auth/callback", get(oidc::callback))
