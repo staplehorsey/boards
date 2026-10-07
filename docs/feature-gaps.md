@@ -169,7 +169,7 @@ connectors, compound drag, wireframe parts, voting, the debug overlays and the l
 
 | Feature | Class | What it does for the user | Evidence | Size | Server work |
 |---|---|---|---|---|---|
-| Scoped search | PARTIAL | "Search in Private…" or "Search in Team…" from a section | `search.state.context` (`here-search?`) | S | none |
+| Scoped search | DONE ("Search in Private…", "Search in Team…", "Search in this folder…" on folder pages; searches the subtree) | "Search in Private…" or "Search in Team…" from a section | `search.state.context` (`here-search?`) | S | none |
 | Backlinks | MISSING | see Docs | | | |
 
 ## AI

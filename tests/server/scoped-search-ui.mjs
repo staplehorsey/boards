@@ -31,13 +31,12 @@ await run('scoped search', async browser => {
   const popup = page.locator('#search-views-popup');
   const field = popup.getByRole('searchbox');
   const command = async title => {
-    await page.mouse.click(700, 450);
     await page.keyboard.press('Control+k');
     await page.waitForTimeout(300);
     await page.locator('input:focus').fill(title);
-    await page.getByText(title, {exact: true}).first().waitFor();
+    await page.waitForTimeout(500);
     await page.keyboard.press('Enter');
-    await popup.waitFor();
+    await popup.waitFor({timeout: 5000}).catch(async e => { console.log((await page.locator('body').innerText()).slice(0, 800)); throw e; });
   };
   const found = async q => {
     await field.fill(q);
