@@ -370,7 +370,7 @@ fn task_ref(task: Uuid, container: Uuid, title: &str, color: &str, user: Uuid) -
     json!({
         ":item-id": task, ":parent-id": container, ":ref-type": ":task",
         ":item-slug": item_slug(title, task), ":title": title, ":card-color": color, ":icon-color": ":silver",
-        ":icon-name": ":todo", ":embeddable?": true, ":deleted?": false, ":archived?": false, ":description?": false,
+        ":icon-name": ":todo", ":embeddable?": true, ":deleted?": false, ":archived?": false, ":description?": false, ":tags": [],
         ":followers": { "#set": [user] }, ":comments": null, ":assigned-to": null, ":completion": null, ":status": {},
         ":updated-from": null, ":stag": null, ":nodes": title_nodes(title), ":created": now_value(),
         ":thumbnail-path": format!("/thumbnail?item-id={}&version-id=", short_id(task)),

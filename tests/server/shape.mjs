@@ -25,8 +25,10 @@ function flat(x, path, out) {
 }
 
 // The differences between the app's `client` data and MCP's `mcp` data.
-// What the client draws into an object of one kind and nothing else does.
-const DRAWN_BY_KIND = {':w-lorem': [':seed', ':text']};
+// What the client draws into an object of one kind and nothing else does, or
+// what MCP marks for the client to work out (a mind map's agent-written nodes
+// are laid out by the page, which then clears the mark).
+const DRAWN_BY_KIND = {':w-lorem': [':seed', ':text'], ':mindmap': [':needs-relayout?']};
 
 export function shapeDiff(client, mcp) {
   for (const k of DRAWN_BY_KIND[client[':object-type']] || []) { client = {...client}; mcp = {...mcp}; delete client[k]; delete mcp[k]; }
