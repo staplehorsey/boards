@@ -13,6 +13,9 @@
             [uni.flow :as flow :refer [<sub]]
             [workspace.state.get]
             [workspace.state.guests]
+            [navbar.views.workspace]
+            [settings.workspace.avatar.state]
+            [settings.workspace.key.state]
             [workspace.state.update]))
 
 (def ^:private title-class
@@ -195,3 +198,69 @@
            (<sub :workspace.state.guests/loading?) [:div {:class (css :padding "16px")} [loader/centered {}]]
            (empty? guests) [:div {:class (css :padding "16px" :color (v :fg-subtle))} "No guests."]
            :else (for [g guests] ^{:key (str (:user-id g))} [guest-row g]))]]])))
+
+;; ---------------------------------------------------------------------------
+;; Avatar and URL key
+
+(defn- avatar-row
+  "Original: the workspace avatar row (settings.workspace.avatar.state)."
+  [workspace admin?]
+  (r/with-let [file-input (atom nil)]
+    [l/row {:class (css :align-items :center) :data-wc "workspace-avatar-setting"}
+     [l/label {} "Avatar"]
+     [l/value {:action (when admin? (if (:photo-url workspace) "Change" "Upload")) :action-wc :upload-workspace-avatar
+               :on-action #(some-> @file-input .click)}
+      [:div {:class (css :flex-grow 1)}
+       [navbar.views.workspace/workspace-avatar workspace 32]
+       [:input {:type "file" :accept ".jpg, .jpeg, .png, .gif, .webp" :aria-label "Workspace avatar"
+                :ref #(when % (reset! file-input %)) :class (css :display :none)
+                :on-change (fn [^js e]
+                             (flow/dispatch :settings.workspace.avatar.state/update-avatar (aget (.. e -target -files) 0))
+                             (set! (.. e -target -value) ""))}]]
+      (when (and admin? (:photo-url workspace))
+        [l/action-button {:tint :red :class (css :margin-right "12px")
+                          :on-click #(flow/dispatch :settings.workspace.avatar.state/remove-avatar)}
+         "Remove"])]]))
+
+(defn- key-row
+  "The workspace URL. Original: the settings.workspace.key form."
+  [workspace admin?]
+  (let [{:keys [editing? workspace-key state submitting? error]} (<sub :settings.workspace.key.state/form)
+        base (str js/location.origin "/w/")]
+    [l/row {:class (css :align-items :center) :data-wc "workspace-key-setting"}
+     [l/label {} "URL"]
+     (if editing?
+       [l/form {:class (css :flex-grow 1) :on-submit #(flow/dispatch :settings.workspace.key.state/update-ws-key)}
+        [:div {:class (css :display :flex :align-items :center :gap "4px")}
+         [:span {:class (css :color (v :fg-subtle))} base]
+         [l/input {:value workspace-key :aria-label "Workspace URL" :auto-focus true :size :s
+                   :on-change #(flow/dispatch :settings.workspace.key.state/set-ws-key (str/lower-case %))}]]
+        [:div {:data-wc "workspace-key-state" :class (css :margin-block "6px" :color (v :fg-subtle))}
+         (case state
+           :validating "Checking…"
+           :available "Available"
+           :current "This is the workspace's URL"
+           :taken "That URL is taken"
+           :invalid "Use 3 to 40 lowercase letters, numbers and dashes"
+           :error "Couldn't check it"
+           nil)]
+        [l/form-error error]
+        [l/buttons {:class (css :gap "8px")}
+         [l/submit-button {:value "Save" :disabled? (or submitting? (not (#{:available} state)))}]
+         [l/cancel-button {:on-click #(flow/dispatch :settings.workspace.key.state/hide-ws-key-form)}]]]
+       [l/value {:action (when admin? "Change") :action-wc :change-workspace-key
+                 :on-action #(flow/dispatch :settings.workspace.key.state/show-ws-key-form)}
+        [l/text {:id "workspace-url"}
+         (if-let [k (:workspace-key workspace)] (str base k) "Not set")]])]))
+
+(defn identity-settings
+  "The workspace's avatar and URL key (in General)."
+  []
+  (let [workspace (<sub :workspace.state.get/active-workspace)
+        admin? (<sub :workspace.state.get/admin?)]
+    [:div {:class (css :margin-bottom "20px")}
+     [l/card {}
+      [avatar-row workspace admin?]
+      [key-row workspace admin?]]
+     (when-let [error (<sub :settings.workspace.avatar.state/error)]
+       [:div {:role :alert :class (css :color (v :fg-accent-danger) :margin-top "8px")} error])]))

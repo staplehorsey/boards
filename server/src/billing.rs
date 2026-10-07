@@ -183,6 +183,7 @@ pub async fn describe(st: &AppState, info: workspaces::WorkspaceInfo) -> ApiResu
     let features = plan_features(st.config.billing, &info.plan);
     let mut v = serde_json::to_value(&info).map_err(|e| ApiError::Internal(e.into()))?;
     v["data"] = workspaces::Settings::from_value(&info.settings).to_value();
+    v["photo-url"] = json!(info.photo_updated.map(|u| crate::workspace_identity::photo_url(info.workspace_id, u)));
     v["limits"] = limits;
     v["plan-features"] = features;
     Ok(v)

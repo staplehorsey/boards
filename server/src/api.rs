@@ -101,6 +101,7 @@ pub async fn call(
         }
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
+        a if crate::workspace_identity::handles(a) => crate::workspace_identity::call(&st, &user, a, &p).await?,
         a if crate::people::handles(a) => crate::people::call(&st, &user, a, &p).await?,
         a if crate::reports::handles(a) => crate::reports::call(&st, &user, a, &p).await?,
         a if crate::emojis::handles(a) => crate::emojis::call(&st, &user, a, &p).await?,
@@ -203,8 +204,11 @@ pub async fn call(
                 }
                 tx.commit().await?;
             }
+            // The URL key and the avatar.
+            let mut out = crate::workspace_identity::update(&st, w, &p).await?;
             account_events::workspace_changed(&st, w).await;
-            json!({ "data": ws::settings(db, w).await?.to_value() })
+            out["data"] = ws::settings(db, w).await?.to_value();
+            out
         }
         "workspace.delete" => {
             let w: Uuid = param(&p, "workspace-id")?;

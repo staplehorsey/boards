@@ -45,6 +45,7 @@ mod transit;
 mod version;
 mod visitors;
 mod voting;
+mod workspace_identity;
 mod workspaces;
 mod zitadel;
 mod ws;
@@ -83,6 +84,8 @@ pub fn router(state: AppState) -> Router {
         .route("/setup", get(|| async { oidc::redirect("/auth/login") }))
         .route("/admin", get(platform::page))
         .route("/avatars/{id}", get(account_settings::photo))
+        .route("/workspace-avatars/{id}", get(workspace_identity::photo))
+        .route("/w/{key}", get(workspace_identity::open))
         .route("/auth/connect", get(connect::start).post(connect::allow))
         .route("/auth/connect/done", get(connect::done))
         .route("/auth/connect/revoke", post(connect::revoke))

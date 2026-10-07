@@ -9,7 +9,7 @@
 
 (def ^:private size 140)
 
-(defn- resize!
+(defn resize!
   "A promise of `file` drawn into a size×size square (covering it), as a
   PNG data URL."
   [^js file]

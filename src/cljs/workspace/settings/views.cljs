@@ -377,6 +377,7 @@
                      :style (assoc input-style :flex 1) :on-enter #(settings/rename-workspace! @name)}]
         (when admin? [primary {:on-click #(settings/rename-workspace! @name)} "Rename"])]
        (when-let [notice (get-value :notice)] [hint notice])
+       [workspace-settings/identity-settings]
        (when admin? [link-access/link-access-setting])
        (if (= "owner" role)
          [:div
