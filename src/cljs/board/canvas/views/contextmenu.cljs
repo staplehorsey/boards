@@ -38,6 +38,7 @@
             [board.state.access]
             [board.table.ops]
             [board.table.select :as table-select]
+            [common.table.state.ops]
             [board.viewport.state :as viewport]
             [common.clipboard.state]
             [common.icon :refer [icon]]
@@ -411,26 +412,26 @@
        :cols
        (let [{:keys [cols]} (table-select/selected-ids table sel)]
          [:<>
-          [menu-item {:title "Insert column left" :icon :table-insert-col-left-20 :on-click (insert :board.table.ops/insert-column c0)}]
-          [menu-item {:title "Insert column right" :icon :table-insert-col-right-20 :on-click (insert :board.table.ops/insert-column (inc c1))}]
+          [menu-item {:title "Insert column left" :icon :table-insert-col-left-20 :on-click (insert :common.table.state.ops/insert-column c0)}]
+          [menu-item {:title "Insert column right" :icon :table-insert-col-right-20 :on-click (insert :common.table.state.ops/insert-column (inc c1))}]
           [menu-separator]
           [menu-item {:title (if (< 1 (count cols)) "Remove columns" "Remove column") :icon :delete-outline-20
                       :shortcut [c/mod-key "Delete"]
-                      :on-click #(flow/dispatch :board.table.ops/remove-columns item-id cols)}]])
+                      :on-click #(flow/dispatch :common.table.state.ops/delete-selected-columns item-id cols)}]])
        :rows
        (let [{:keys [rows]} (table-select/selected-ids table sel)]
          [:<>
-          [menu-item {:title "Insert row above" :icon :table-insert-row-above-20 :on-click (insert :board.table.ops/insert-row r0)}]
-          [menu-item {:title "Insert row below" :icon :table-insert-row-below-20 :on-click (insert :board.table.ops/insert-row (inc r1))}]
+          [menu-item {:title "Insert row above" :icon :table-insert-row-above-20 :on-click (insert :common.table.state.ops/insert-row r0)}]
+          [menu-item {:title "Insert row below" :icon :table-insert-row-below-20 :on-click (insert :common.table.state.ops/insert-row (inc r1))}]
           [menu-separator]
           [menu-item {:title (if (< 1 (count rows)) "Remove rows" "Remove row") :icon :delete-outline-20
                       :shortcut [c/mod-key "Delete"]
-                      :on-click #(flow/dispatch :board.table.ops/remove-rows item-id rows)}]])
+                      :on-click #(flow/dispatch :common.table.state.ops/delete-selected-rows item-id rows)}]])
        [:<>
-        [menu-item {:title "Insert row above" :icon :table-insert-row-above-20 :on-click (insert :board.table.ops/insert-row r0)}]
-        [menu-item {:title "Insert row below" :icon :table-insert-row-below-20 :on-click (insert :board.table.ops/insert-row (inc r1))}]
-        [menu-item {:title "Insert column left" :icon :table-insert-col-left-20 :on-click (insert :board.table.ops/insert-column c0)}]
-        [menu-item {:title "Insert column right" :icon :table-insert-col-right-20 :on-click (insert :board.table.ops/insert-column (inc c1))}]])]))
+        [menu-item {:title "Insert row above" :icon :table-insert-row-above-20 :on-click (insert :common.table.state.ops/insert-row r0)}]
+        [menu-item {:title "Insert row below" :icon :table-insert-row-below-20 :on-click (insert :common.table.state.ops/insert-row (inc r1))}]
+        [menu-item {:title "Insert column left" :icon :table-insert-col-left-20 :on-click (insert :common.table.state.ops/insert-column c0)}]
+        [menu-item {:title "Insert column right" :icon :table-insert-col-right-20 :on-click (insert :common.table.state.ops/insert-column (inc c1))}]])]))
 
 (defn- direction-item [title icon shortcut on-click]
   [menu-item {:title title :icon icon :shortcut shortcut :on-click on-click}])

@@ -15,6 +15,7 @@
             [board.table.select :as select]
             [board.table.style :as style]
             [common.table.head.state.deco]
+            [common.table.state.ops]
             [common.table.state.undo]
             [items.state :as items]
             [reagent.core :as r]
@@ -93,10 +94,20 @@
               (= :hide (get-in head [:data :head-style :deco])) (get-in head [:data :head-style :color] :white)
               :else :white))))
 
+(defn- update-cells!
+  "Changes the selected cells of table `id` by `f`, which is an undoable step of
+  its own: update-selected-cells, then the checkpoint."
+  [id f operation]
+  (flow/dispatch-sync :common.table.state.ops/update-selected-cells id f)
+  (flow/dispatch-sync :common.table.state.undo/reg-checkpoint operation))
+
+(defn- toggle-mark! [id mark]
+  (update-cells! id (format/mark-fn @flow/app-db id mark) :undo/toggle-mark))
+
 (defn- mark-button [id mark icon tooltip first? last?]
   [button {:icon icon :tooltip tooltip :first? first? :last? last?
            :active? (boolean (format/marked? @flow/app-db id mark))
-           :on-click #(flow/dispatch ::format/toggle-mark id mark)}])
+           :on-click #(toggle-mark! id mark)}])
 
 (defn- more-formatting [id]
   (r/with-let [open? (r/atom false)]
@@ -107,7 +118,7 @@
       (for [[mark icon title] more-marks]
         ^{:key mark}
         [c/menu-item {:icon icon :title title :selected? (boolean (format/marked? @flow/app-db id mark))
-                      :on-click #(flow/dispatch ::format/toggle-mark id mark)}])]]))
+                      :on-click #(toggle-mark! id mark)}])]]))
 
 (def ^:private aligns
   [[:left :text-align-left-20 "Align to left" "ctx-bar-align-left"]
@@ -142,18 +153,18 @@
                           ^{:key value}
                           [button {:icon icon :tooltip tooltip :data-wc wc :first? (zero? i) :last? (= i 2)
                                    :active? (= value align)
-                                   :on-click #(flow/dispatch ::format/set-cell-style id :text-align (when (not= value :left) value))}]))
+                                   :on-click #(update-cells! id (format/style-fn :text-align (when (not= value :left) value)) :undo/set-table-cell-style)}]))
            aligns)
      [wide-divider]
      [color-picker ids vk {:fill-fn swatch-fill
                            :value-fn (constantly (or color :white))
-                           :on-select (fn [_ color] (flow/dispatch ::format/set-cell-style id :color color))}]
+                           :on-select (fn [_ color] (update-cells! id (format/style-fn :color color) :undo/set-table-cell-style))}]
      [wide-divider]
      [group
       [button {:icon :obj-square-fill-20 :tooltip "Fill" :first? true :active? (= deco :fill)
-               :on-click #(flow/dispatch ::format/set-cell-style id :deco :fill)}]
+               :on-click #(update-cells! id (format/style-fn :deco :fill) :undo/set-table-cell-style)}]
       [button {:icon :obj-style-transparent-20 :tooltip "Outline" :last? true :active? (= deco :outline)
-               :on-click #(flow/dispatch ::format/set-cell-style id :deco :outline)}]]
+               :on-click #(update-cells! id (format/style-fn :deco :outline) :undo/set-table-cell-style)}]]
      [wide-divider]
      (let [cells (format/cells-of @flow/app-db id)
            names (distinct (keep :icon-name cells))
@@ -161,20 +172,20 @@
        [palette/add-icon-button ids
         :show-deco? false
         :icon-names names
-        :on-pick #(flow/dispatch ::format/set-cell-icon id %)
+        :on-pick #(update-cells! id (format/icon-fn @flow/app-db id %) :undo/set-icon)
         :footer [palette/icon-footer ids
                  :override? true :placement placement :show-remove? (boolean (seq names))
-                 :on-placement #(flow/dispatch ::format/set-cell-icon-placement id %)
-                 :on-remove #(flow/dispatch ::format/remove-cell-icon id)]])
+                 :on-placement #(update-cells! id (format/placement-fn %) :undo/set-icon-placement)
+                 :on-remove #(update-cells! id (format/remove-icon-fn) :undo/remove-icon)]])
      (cond
        columns?
        [:<>
         [wide-divider]
         [button {:icon :sort-ascending-20 :tooltip "Sort ascending"
-                 :on-click #(flow/dispatch :board.table.ops/sort-rows id (first (:cols selected)) false)}]
+                 :on-click #(flow/dispatch :common.table.state.ops/sort-rows-by-column id (first (:cols selected)) false)}]
         [wide-divider]
         [button {:icon :delete-outline-20 :tooltip (if (> (count (:cols selected)) 1) "Remove columns" "Remove column")
-                 :on-click #(flow/dispatch :board.table.ops/remove-columns id (:cols selected))}]
+                 :on-click #(flow/dispatch :common.table.state.ops/delete-selected-columns id (:cols selected))}]
         [more-buttons ids vk :separator? true :duplicate? false :comment? false]]
 
        all?
@@ -188,7 +199,7 @@
        [:<>
         [wide-divider]
         [button {:icon :delete-outline-20 :tooltip (if (> (count (:rows selected)) 1) "Remove rows" "Remove row")
-                 :on-click #(flow/dispatch :board.table.ops/remove-rows id (:rows selected))}]
+                 :on-click #(flow/dispatch :common.table.state.ops/delete-selected-rows id (:rows selected))}]
         [more-buttons ids vk :separator? true :duplicate? false :comment? false]]
 
        header-only?

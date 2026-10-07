@@ -10,6 +10,7 @@
   block of both directions is left to the browser's moves."
   (:require [editor.core.model.nodes :as nodes]
             [editor.core.views.input :as input]
+            [editor.selection.state]
             [uni.flow :as flow]))
 
 (def ^:private rtl-re (js/RegExp. "[\\u0590-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFF]"))
@@ -114,3 +115,18 @@
       :else (input/set-caret db end))))
 
 (flow/reg-event ::move-to-document-end move-to-document-end)
+
+(defn collapse-selection
+  "The selection of editor `editor-id` is a caret at board point `pos` (where
+  the pointer pressed). Original: Swl."
+  [db editor-id pos]
+  (assoc-in db [:editor.selection.state/editors editor-id :caret-at] pos))
+
+(flow/reg-event ::collapse-selection collapse-selection)
+
+(defn set-orientation-from-point
+  "How the text the caret was put in reads, :ltr, :rtl or :mixed. Original: Ajl."
+  [db editor-id text]
+  (assoc-in db [:editor.selection.state/editors editor-id :orientation] (text-orientation (or text ""))))
+
+(flow/reg-event ::set-orientation-from-point set-orientation-from-point)

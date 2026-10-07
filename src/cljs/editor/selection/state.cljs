@@ -34,3 +34,18 @@
             {:to to :position position :margin margin :behavior behavior}))
 
 (flow/reg-event ::scroll-to scroll-to)
+
+(defn start-drag-select
+  "The pointer went down in the editor's text: a selection is being dragged.
+  Original: zQk."
+  [db editor-id]
+  (assoc-in db [::editors editor-id :dragging?] true))
+
+(flow/reg-event ::start-drag-select start-drag-select)
+
+(defn end-drag-select
+  "The selection is let go of. Original: qwl."
+  [db editor-id]
+  (assoc-in db [::editors editor-id :dragging?] false))
+
+(flow/reg-event ::end-drag-select end-drag-select)
