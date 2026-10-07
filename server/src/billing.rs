@@ -433,6 +433,20 @@ async fn handle_event(st: &AppState, event: &Value) -> ApiResult<()> {
             .bind(obj["customer"].as_str())
             .execute(&st.db)
             .await?;
+            // What it pays, for the cost and revenue table (usage.rs).
+            let storage = |i: &&Value| {
+                let id = i["price"]["id"].as_str().unwrap_or_default();
+                st.config.stripe.as_ref().is_some_and(|s| s.price_storage.as_deref() == Some(id) || s.price_storage_annual.as_deref() == Some(id))
+            };
+            let items: Vec<&Value> = obj["items"]["data"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+            if let Some(item) = items.iter().find(|i| !storage(i)) {
+                sqlx::query("UPDATE workspaces SET billed_quantity = $2, billing_interval = $3 WHERE workspace_id = $1")
+                    .bind(w)
+                    .bind(item["quantity"].as_i64().unwrap_or(1) as i32)
+                    .bind(item["price"]["recurring"]["interval"].as_str())
+                    .execute(&st.db)
+                    .await?;
+            }
             crate::account_events::workspace_changed(st, w).await;
         }
         _ => {}

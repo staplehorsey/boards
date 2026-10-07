@@ -156,6 +156,7 @@ pub async fn call(
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
+        a if crate::usage::handles(a) => crate::usage::call(&st, &user, a, &p).await?,
         a if crate::ai_credits::handles(a) => crate::ai_credits::call(&st, &user, a, &p).await?,
         a if crate::offboarding::handles(a) => crate::offboarding::call(&st, &user, a, &p).await?,
         a if crate::billing_plans::handles(a) => crate::billing_plans::call(&st, &user, a, &p).await?,
@@ -467,7 +468,9 @@ pub async fn call(
                 // A first load: the whole workspace, built once for everyone loading it now.
                 if since == 0 {
                     let hidden = teams::hidden_roots(db, w, me).await?;
-                    return st.loads.workspace(db, w, &hidden, &headers).await;
+                    let res = st.loads.workspace(db, w, &hidden, &headers).await?;
+                    crate::usage::egress(w, response_size(&res));
+                    return Ok(res);
                 }
             } else {
                 let role = ws::require(db, w, &user, Role::Commenter).await?;
@@ -522,7 +525,11 @@ pub async fn call(
             let item = items::get(db, param(&p, "item-id")?).await?;
             let role = sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             match opt_param::<i64>(&p, "since")?.filter(|s| *s > 0) {
-                None => return st.loads.shared(db, &item, role.as_str(), &headers).await,
+                None => {
+                    let res = st.loads.shared(db, &item, role.as_str(), &headers).await?;
+                    crate::usage::egress(item.workspace_id, response_size(&res));
+                    return Ok(res);
+                }
                 Some(since) => {
                     let stag = crate::loads::last_stag(db, item.workspace_id).await?;
                     let changed = sharing::subtree_since(db, item.item_id, since).await?;
@@ -537,4 +544,10 @@ pub async fn call(
         other => return Err(ApiError::UnknownAction(other.to_string())),
     };
     Ok(Json(out).into_response())
+}
+
+/// The bytes a ready response sends (its body is in memory): egress, for usage.rs.
+fn response_size(res: &axum::response::Response) -> usize {
+    use http_body::Body as _;
+    res.body().size_hint().exact().unwrap_or(0) as usize
 }

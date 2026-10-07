@@ -823,7 +823,7 @@
 
 (defn- tabs []
   (cond-> [[:account "Account settings"] [:prefs "Preferences"] [:general "General"] [:members "Members"] [:teams "Teams"] [:guests "Guests"] [:security "Security"]
-           [:uploads "Uploads"] [:sign-in "Sign-in"] [:domains "Domains"]]
+           [:uploads "Uploads"] [:usage "Usage"] [:sign-in "Sign-in"] [:domains "Domains"]]
     (<sub :app.api/billing?) (conj [:billing "Billing"])
     true (conj [:notifications "Notifications"] [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
 
@@ -891,6 +891,7 @@
             :security ^{:key :security} [workspace-settings/security-page]
             :guests ^{:key :guests} [workspace-settings/guests-page]
             :uploads ^{:key :uploads} [workspace-settings/uploads-page]
+            :usage ^{:key :usage} [workspace-settings/usage-page]
             :notifications ^{:key :notifications} [notifs/notification-settings]
             nil)]])]]))
 

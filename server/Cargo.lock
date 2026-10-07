@@ -218,6 +218,7 @@ dependencies = [
  "futures",
  "hex",
  "hmac",
+ "http-body",
  "lettre",
  "qrcode",
  "rand 0.8.8",

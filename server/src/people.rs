@@ -57,10 +57,12 @@ pub async fn email_invitation(st: &AppState, by: Uuid, w: Uuid, email: &str, url
             .bind(w)
             .fetch_one(&st.db)
             .await?;
-    Ok(crate::mail::send(st, email.trim(), &format!("{inviter} invited you to {wname} on Boards"), &format!(
-        "{inviter} invited you to the {wname} workspace on Boards.\n\nJoin here:\n{url}\n\nThe link works for {INVITATION_DAYS} days."
-    ))
-    .await)
+    let text = format!("{inviter} invited you to the {wname} workspace on Boards.\n\nJoin here:\n{url}\n\nThe link works for {INVITATION_DAYS} days.");
+    let mail = crate::mail::Mail {
+        workspace: Some(w),
+        ..crate::mail::Mail::plain(email, &format!("{inviter} invited you to {wname} on Boards"), &text, "invite")
+    };
+    Ok(crate::mail::queue(st, mail).await)
 }
 
 /// The workspace of invitation `id` and who sent it; the caller must be an

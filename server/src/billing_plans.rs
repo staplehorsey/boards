@@ -267,6 +267,7 @@ pub async fn sync_seats(st: &AppState, w: Uuid) -> ApiResult<Option<i64>> {
         &[f("items[0][id]", &sub.item), f("items[0][quantity]", want), f("proration_behavior", behavior)],
     )
     .await?;
+    sqlx::query("UPDATE workspaces SET billed_quantity = $2 WHERE workspace_id = $1").bind(w).bind(want as i32).execute(&st.db).await?;
     tracing::info!(workspace = %w, from = sub.quantity, to = want, "Teams editors billed changed");
     Ok(Some(want))
 }
@@ -423,11 +424,15 @@ pub async fn call(st: &AppState, user: &crate::auth::CurrentUser, action: &str, 
             )
             .await?;
             if updated["status"].as_str() == Some("active") || updated["status"].as_str() == Some("trialing") {
-                sqlx::query("UPDATE workspaces SET plan = $2, plan_status = 'active' WHERE workspace_id = $1 AND NOT comped")
-                    .bind(w)
-                    .bind(&plan)
-                    .execute(&st.db)
-                    .await?;
+                sqlx::query(
+                    "UPDATE workspaces SET plan = $2, plan_status = 'active', billing_interval = $3, billed_quantity = $4 WHERE workspace_id = $1 AND NOT comped",
+                )
+                .bind(w)
+                .bind(&plan)
+                .bind(&interval)
+                .bind(seats(st, w, &plan).await? as i32)
+                .execute(&st.db)
+                .await?;
                 crate::account_events::workspace_changed(st, w).await;
             }
             json!({ "plan": plan, "interval": interval })
