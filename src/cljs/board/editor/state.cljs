@@ -2,15 +2,18 @@
   "The text editor of the object being edited (board.input.state): set up
   when the editor mounts, finished when it unmounts. Original:
   board.editor.state (initialize, teardown).
-  The editor keeps its text in the object and its selection in the DOM;
-  its marks to type with and its undo history are in editor.core.views.input.
+  The editor keeps its text in the object; its selection is in the db as positions in
+  the text (editor.core.views.input/selection: [block-id offset] anchor and focus),
+  written as the DOM's selection moves, and placed in the DOM from ::input/caret when
+  an edit sets it. Its marks to type with and its undo history are in
+  editor.core.views.input.
   A doc is stored as the original stores it (a :block item under the file for
   each block, its text a node for each character: page.model, page.state); the
   editor takes it as the object's content, which page.state makes of those
   items and writes back into them.
   TODO(port): the original's own editor state (editor.core.*) works on the
-  nodes themselves and keeps the selection as positions in them; here the
-  editor works on the content made of them, and the selection is the DOM's."
+  nodes themselves; here the editor works on the content made of them, and the
+  DOM's selection, not the model's, is what the user moves (the model's follows it)."
   (:require [board.object.model :as model]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
