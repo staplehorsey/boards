@@ -95,6 +95,9 @@ pub async fn initiate(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
     if size < 0 || size as usize > MAX_BYTES {
         return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "content-length limit exceeded".into()));
     }
+    if !ws::settings(&st.db, w).await?.attachments {
+        return Err(ApiError::Coded(StatusCode::FORBIDDEN, "uploads-disabled", "File uploads are turned off in this workspace.".into()));
+    }
     crate::billing::check_upload(st, w, size).await?;
     let item = owning_item(st, user, w, p).await?;
     let token = new_secret();
@@ -320,4 +323,41 @@ pub async fn download(State(st): State<AppState>, user: Option<CurrentUser>, Pat
         bytes,
     )
         .into_response())
+}
+
+/// `attachment.top-list {workspace-id}` (admins): the workspace's largest
+/// files and its storage use, for the Uploads settings (the original's
+/// settings.uploads.state): `{attachments: [{attachment-id, item-id,
+/// item-type, title, file-details {file-name, file-size, content-type},
+/// uploaded-by, created}], used, limit}` (bytes; limit null without one).
+pub async fn top_list(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
+    let w = workspace_of(p)?;
+    ws::require(&st.db, w, user, Role::Admin).await?;
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(Uuid, Option<Uuid>, Option<String>, Option<String>, Option<String>, String, i64, Option<String>, chrono::DateTime<chrono::Utc>)> =
+        sqlx::query_as(
+            "SELECT a.asset_id, a.item_id, i.item_type, i.title, a.file_name, a.content_type, COALESCE(a.size, a.declared_size, 0),
+                    u.email, a.created
+             FROM assets a LEFT JOIN items i ON i.item_id = a.item_id AND i.deleted IS NULL
+                           LEFT JOIN users u ON u.user_id = a.uploaded_by
+             WHERE a.workspace_id = $1 AND a.completed IS NOT NULL
+             ORDER BY COALESCE(a.size, a.declared_size, 0) DESC, a.created DESC LIMIT 20",
+        )
+        .bind(w)
+        .fetch_all(&st.db)
+        .await?;
+    let used: i64 = sqlx::query_scalar("SELECT COALESCE(sum(COALESCE(size, declared_size, 0)), 0)::bigint FROM assets WHERE workspace_id = $1")
+        .bind(w)
+        .fetch_one(&st.db)
+        .await?;
+    let limit = crate::billing::storage_limit(st, w).await?;
+    Ok(json!({
+        "attachments": rows.into_iter().map(|(id, item, item_type, title, file_name, ct, size, by, created)| json!({
+            "attachment-id": id, "item-id": item, "item-type": item_type, "title": title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Untitled".into()),
+            "file-details": {"file-name": file_name.unwrap_or_else(|| "Image".into()), "file-size": size, "content-type": ct},
+            "uploaded-by": by, "created": created,
+        })).collect::<Vec<_>>(),
+        "used": used,
+        "limit": limit,
+    }))
 }

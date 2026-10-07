@@ -10,7 +10,8 @@
   edits come back through live sync). The chat is kept in this browser per
   workspace. With no ANTHROPIC_API_KEY on the server (`ai?` false) the chat
   is not available: no command, no panel, no width."
-  (:require [app.api :as api]
+  (:require [account.state.user]
+            [app.api :as api]
             [app.pane.layout.state]
             [clojure.string :as str]
             [uni.flow :as flow]
@@ -50,6 +51,13 @@
 ;; What the panel shows
 
 (flow/reg-sub ::root (fn [db] (::root db)))
+
+;; Sending a message with ⌘/Ctrl+Enter (Enter makes a new line) instead of
+;; Enter (Shift+Enter makes a new line): a preference. Original: QMe, RMe, SMe.
+(def ^:private submit-path [:ai-chat :submit-with-defmod-enter?])
+(flow/reg-sub ::submit-with-defmod-enter? (fn [user] (boolean (get-in user (into [:data] submit-path)))) [:account.state.user/user])
+(flow/reg-event ::set-submit-with-defmod-enter
+                (fn [db on?] (account.state.user/update-user-data db submit-path on?)))
 
 ;; Whether this server has an agent: the user's ai? flag. Original: ai.chat.state/available?.
 (flow/reg-sub ::available?

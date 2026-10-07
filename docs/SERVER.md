@@ -433,6 +433,11 @@ connected apps (Settings → Developers → Connected apps):
 `installations.get` → `{installations: [{installation-id, client-name, scope,
 created, last-used}]}`, `installations.remove {installation-id}`.
 
+- **Diagrams from text** (`agent_mermaid.rs`, the original's agent tools):
+  `flowchart_create` (Mermaid flowchart: shapes by brackets, labeled links,
+  subgraphs as sections, laid out in layers; one connected graph per call),
+  `sequence_diagram_create` (Mermaid `sequenceDiagram`), `mindmap_create`
+  (an indented outline).
 - **Workspace and tree:** `list_workspaces`, `list_items` (folders, boards,
   docs and tabbed folders), `search`, `create_board`, `create_folder`
   (`tabbed: true` makes a tabbed folder whose boards are its tabs),
@@ -712,6 +717,19 @@ anonymous setting tells the guests' open sockets, which check their access
 again and close when it is gone (the account event `shares` on the
 workspace channel). `items.list-shares` answers a link's `url` and `token`
 again to the item's editors (links made before this keep only a hash).
+
+**Leaving and the workspace's link policy**: a guest gives back what was
+shared with them with `guests.leave-item {item-id}` (their own share and the
+links of it they opened; "Leave board" in its menus). `workspace.get-link-access
+{workspace-id}` (members) and `workspace.set-link-access {workspace-id,
+workspace-external-links: allowed|disabled}` (admins; Settings → General,
+"Public link access"): disabled, no link can be made and every link of the
+workspace stops working at once (its guests' sockets close); people and teams
+can still be given access. A change to an item's shares tells the guest sockets
+of it and of what is inside it (account event `shares:<item-id>`, or `shares`
+for the workspace's setting); members' sockets don't pass it on. A visitor's
+session also fails closed on the routes that aren't for them: exports and
+imports, the task export, `/auth/connect`, MCP and the Platform admin pages.
 
 **Embeds**: the Share dialog's Embed tab (the board menu's Embed…) shows
 `<iframe … src="/embed/{token}?color-mode=light|dark|system[&presentation=1][&vw=…]">`;

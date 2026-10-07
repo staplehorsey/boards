@@ -31,6 +31,9 @@ protocol.registerSchemesAsPrivileged([{
 
 let settings;
 let mainWindow = null;
+// What the page says its menus can do now (local/desktop.cljs, menu-state).
+let menuState = {canCreateTab: true, multipleTabs: false, canReopenTabs: false, multipleTabsToReopen: false,
+  canGoBack: false, canGoForward: false};
 let rendererReady = false;
 const pendingFiles = [];
 const serverWindows = new Set();
@@ -158,6 +161,13 @@ function createMainWindow() {
   // A reload or a crash means the page must say it's ready again.
   win.webContents.on('did-start-navigation', (details) => { if (details.isMainFrame && !details.isSameDocument) rendererReady = false; });
   secureContents(win.webContents, {origin: APP_ORIGIN, windowOptions: appWindowOptions});
+  // The app's own links that ask for a new window (Open in new tab) open in a new tab.
+  win.webContents.setWindowOpenHandler(({url: target}) => {
+    const url = parseUrl(target);
+    if (url && originOf(url) === APP_ORIGIN) win.webContents.send('boards:command', 'open-in-new-tab', url.href);
+    else openExternal(target);
+    return {action: 'deny'};
+  });
 
   if (!fs.existsSync(path.join(APP_ROOT, 'index.html'))) {
     dialog.showErrorBox('Boards is missing its app files', 'Run `npm run client` in the desktop folder, then start Boards again.');
@@ -253,6 +263,13 @@ function registerIpc() {
     if (!fromAppPage(event) || !mainWindow || event.sender !== mainWindow.webContents) return;
     rendererReady = true;
     flushPending();
+  });
+
+  ipcMain.on('boards:menu-state', (event, state) => {
+    if (!fromAppPage(event) || !state || typeof state !== 'object') return;
+    const next = {};
+    for (const k of Object.keys(menuState)) next[k] = Boolean(state[k]);
+    if (JSON.stringify(next) !== JSON.stringify(menuState)) { menuState = next; buildMenu(); }
   });
 
   ipcMain.on('boards:open-paths', (event, paths) => {
@@ -395,7 +412,8 @@ function buildMenu() {
   const file = {
     label: 'File',
     submenu: [
-      {id: 'new-board', label: 'New Board', accelerator: 'CmdOrCtrl+N', click: () => sendCommand('new-board')},
+      {id: 'new-tab', label: 'New Tab', accelerator: 'CmdOrCtrl+T', enabled: menuState.canCreateTab, click: () => sendCommand('new-tab')},
+      {id: 'new-board', label: 'New Board', accelerator: 'CmdOrCtrl+Alt+N', click: () => sendCommand('new-board')},
       {type: 'separator'},
       {id: 'import', label: 'Import…', accelerator: 'CmdOrCtrl+O', click: async () => {
         const chosen = await chooseBoardsFile(BrowserWindow.getFocusedWindow() || mainWindow);
@@ -412,7 +430,37 @@ function buildMenu() {
            {label: 'Clear Recent Servers', click: () => { settings.clearRecentServers(); buildMenu(); }}]
         : [{label: 'No Recent Servers', enabled: false}]},
       {type: 'separator'},
-      isMac ? {role: 'close'} : {role: 'quit'}
+      menuState.multipleTabs
+        ? {id: 'close-tab', label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: () => sendCommand('close-tab')}
+        : {id: 'close-window', label: 'Close Window', accelerator: 'CmdOrCtrl+W', click: (_item, win) => win?.close()},
+      ...(isMac ? [] : [{role: 'quit'}])
+    ]
+  };
+  // Original: the History menu (desktop.menu.mac) with desktop.tabs.state's back, forward and reopen.
+  const historyMenu = {
+    label: 'History',
+    submenu: [
+      {id: 'back', label: 'Back', accelerator: 'CmdOrCtrl+[', enabled: menuState.canGoBack, click: () => sendCommand('back')},
+      {id: 'forward', label: 'Forward', accelerator: 'CmdOrCtrl+]', enabled: menuState.canGoForward, click: () => sendCommand('forward')},
+      {type: 'separator'},
+      {id: 'reopen-tabs', label: 'Reopen Last Closed Tab' + (menuState.multipleTabsToReopen ? 's' : ''), accelerator: 'CmdOrCtrl+Shift+T',
+       enabled: menuState.canReopenTabs, click: () => sendCommand('reopen-tabs')}
+    ]
+  };
+  const windowMenu = {
+    role: 'windowMenu',
+    submenu: [
+      {role: 'minimize'},
+      {role: 'zoom'},
+      {type: 'separator'},
+      {id: 'previous-tab', label: 'Show Previous Tab', accelerator: 'CmdOrCtrl+Shift+[', click: () => sendCommand('previous-tab')},
+      {id: 'next-tab', label: 'Show Next Tab', accelerator: 'CmdOrCtrl+Shift+]', click: () => sendCommand('next-tab')},
+      // Ctrl+Tab and Ctrl+Shift+Tab too, and CmdOrCtrl+1…9 (9: the last tab), as the original.
+      {label: 'Show Next Tab', accelerator: 'Ctrl+Tab', visible: false, acceleratorWorksWhenHidden: true, click: () => sendCommand('next-tab')},
+      {label: 'Show Previous Tab', accelerator: 'Ctrl+Shift+Tab', visible: false, acceleratorWorksWhenHidden: true, click: () => sendCommand('previous-tab')},
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({label: `Tab ${n}`, accelerator: `CmdOrCtrl+${n}`, visible: false,
+        acceleratorWorksWhenHidden: true, click: () => sendCommand('select-tab', n)})),
+      ...(isMac ? [{type: 'separator'}, {role: 'front'}] : [])
     ]
   };
   const view = {
@@ -440,7 +488,8 @@ function buildMenu() {
     file,
     {role: 'editMenu'},
     view,
-    {role: 'windowMenu'},
+    historyMenu,
+    windowMenu,
     help
   ]));
 }
