@@ -176,7 +176,8 @@ await run('history flows', async browser => {
     // Restoring that change makes the doc as it was.
     await page.getByRole('button', {name: /Restore/}).first().click();
     await waitFor(async () => !(await page.locator('[data-wc=page-viewport]').innerText()).includes('Added later'), {message: 'the restored doc'});
-    const texts = (await mcp('get_doc', {doc_id: doc})).structuredContent.blocks.map(b => b.text);
-    assert.ok(!texts.includes('Added later') && texts.includes('First paragraph'), texts.join(' | '));
+    const docTexts = async () => (await mcp('get_doc', {doc_id: doc})).structuredContent.blocks.map(b => b.text);
+    await waitFor(async () => !(await docTexts()).includes('Added later'), {message: 'the restored doc on the server'});
+    assert.ok((await docTexts()).includes('First paragraph'));
   });
 });
