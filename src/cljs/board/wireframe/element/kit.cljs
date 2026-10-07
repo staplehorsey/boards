@@ -53,10 +53,7 @@
   (defmethod text/supported-text-sizes t [_] sizes)
   (defmethod text/set-font-size t [o s] (assoc-in o [:data :size] (display->stored s))))
 
-(defn color-of
-  "[token-string css-color] of token `tok` for `color` in the light theme."
-  [theme tok color]
-  [(token/token-str tok color) (token/token->csscol tok color theme :light)])
+(def color-of render/color-of)
 
 (defn alpha-color-of
   "As `color-of`, with the color's alpha set to `alpha`; the token string

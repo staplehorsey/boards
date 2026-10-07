@@ -49,7 +49,7 @@
                     :data-icon-name icon-name :data-icon-partition partition}
              css (assoc :data-icon-color css :data-fill tok))]]))
 
-(defn- color-of
+(defn color-of
   "The light-mode color of token `tok` for `color`, with its token string."
   [theme tok color]
   [(token/token-str tok color) (token/token->csscol tok color theme :light)])
