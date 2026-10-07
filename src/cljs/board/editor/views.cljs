@@ -39,6 +39,7 @@
             [editor.ref.plugins.display-as-menu.views :as display-as-views]
             [editor.ref.plugins.search-menu.state :as search-state]
             [editor.ref.plugins.search-menu.views :as search-views]
+            [editor.a11y.views :as a11y-views]
             [editor.block-button.views :as block-button]
             [editor.callout.state :as callout-state]
             [editor.callout.views :as callout-views]
@@ -1572,6 +1573,7 @@
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
           (when-not comment? [doc-presence/sender (:item-id object)])
+          (when-not comment? [a11y-views/region vk (:item-id object)])
           (when-not comment? [block-menu-views/menu vk])
           (when-not comment? [callout-views/menu vk])
           (when-not comment? [image-views/lightbox])
