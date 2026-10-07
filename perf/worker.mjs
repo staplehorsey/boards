@@ -1,0 +1,297 @@
+// A load-generator worker (forked by perf/load.mjs): runs a share of the
+// clients, each speaking the app's live sync protocol like the client does
+// (items.realtime.state):
+//
+// - load: items.sync from 0 (a member) or items.sync-shared (a link guest);
+// - the socket /api/events.sub, and on open items.sync since its stag again
+//   (a guest: items.sync-shared again), and the same on every `resync`;
+// - editors write {"type":"write","items":[…]} and send presence (pointer,
+//   view, selection, and :moving while dragging) at the client's rate.
+//
+// Tracking clients keep the items they have (by stag) to check convergence;
+// the others read only what they need (the latency marks) from the frames.
+import WebSocket from 'ws';
+import {randomUUID} from 'node:crypto';
+import {api, Hist, MARK_RE, now, PRESENCE_RE, sticky, sleep} from './lib.mjs';
+
+let cfg;
+const clients = [];
+const stats = {
+  msgsIn: 0, bytesIn: 0, msgsOut: 0, bytesOut: 0, loadBytes: 0,
+  writes: 0, writeItems: 0, acked: 0, errors: 0, resyncs: 0, syncs: 0, syncBytes: 0, closes: 0, connectFailures: 0,
+  marksSeen: 0, presenceSeen: 0,
+};
+let hist = newHists();
+function newHists() {
+  return {itemsToEditor: new Hist(), itemsToViewer: new Hist(), presenceToEditor: new Hist(), presenceToViewer: new Hist(), ack: new Hist()};
+}
+const setup = [];   // {total, load, socket, bytes}
+let running = false;
+
+const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
+
+class Client {
+  constructor(spec) {
+    Object.assign(this, spec);   // {kind, idx, cookie, track}
+    this.stag = 0;
+    this.items = this.track ? new Map() : null;
+    this.pending = [];   // send times of writes awaiting `written`
+    this.seq = 0;
+    this.mine = [];
+    this.pos = {x: Math.random() * 4000, y: Math.random() * 3000};
+  }
+
+  get editor() { return this.kind === 'editor'; }
+
+  // What the client loads: the workspace's items (member) or the shared board's (guest).
+  async fetchSync() {
+    const shared = cfg.mode === 'link' && !this.editor;
+    const res = shared
+      ? await api(cfg.base, this.cookie, 'items.sync-shared', {'item-id': cfg.boardId}, {raw: true})
+      : await api(cfg.base, this.cookie, 'items.sync', {'workspace-id': cfg.workspaceId, since: this.stag}, {raw: true});
+    stats.syncs++;
+    stats.syncBytes += res.bytes;
+    this.absorb(res.body);
+    return res.bytes;
+  }
+
+  absorb(body) {
+    if (this.track) {
+      const j = JSON.parse(body);
+      if (typeof j.stag === 'number') this.stag = Math.max(this.stag, j.stag);
+      for (const it of j.items) this.apply(it);
+    } else {
+      const m = body.match(/"stag":(\d+)\}?$/) || body.match(/"stag":(\d+)/);
+      if (m) this.stag = Math.max(this.stag, +m[1]);
+    }
+  }
+
+  apply(it) {
+    if (it.stag > this.stag && !this.track) this.stag = it.stag;
+    const have = this.items.get(it['item-id']);
+    if (!have || have.stag < it.stag) this.items.set(it['item-id'], {stag: it.stag, data: it.data, deleted: !!it.deleted, parent: it['parent-id']});
+  }
+
+  async connect() {
+    const t0 = now();
+    const loadBytes = await this.fetchSync();
+    const t1 = now();
+    stats.loadBytes += loadBytes;
+    await new Promise((resolve, reject) => {
+      const q = cfg.mode === 'link' && !this.editor ? `item-id=${cfg.boardId}` : `workspace-id=${cfg.workspaceId}`;
+      const ws = new WebSocket(`${cfg.base.replace('http', 'ws')}/api/events.sub?${q}`, {headers: {cookie: this.cookie}, perMessageDeflate: false});
+      this.ws = ws;
+      let opened = false;
+      ws.on('message', (data, isBinary) => this.onMessage(isBinary ? data : data.toString(), resolve));
+      ws.on('open', () => {
+        opened = true;
+        // The client catches up on what it missed while connecting.
+        this.fetchSync().catch(() => {});
+      });
+      ws.on('error', e => { if (!opened) reject(e); });
+      ws.on('close', () => { if (opened && !this.closing) stats.closes++; this.closed = true; resolve(); });
+    });
+    const t2 = now();
+    setup.push({total: t2 - t0, load: t1 - t0, socket: t2 - t1, bytes: loadBytes});
+  }
+
+  send(obj) {
+    if (this.ws?.readyState !== 1) return;
+    const s = JSON.stringify(obj);
+    this.ws.send(s);
+    stats.msgsOut++;
+    stats.bytesOut += s.length;
+  }
+
+  onMessage(text, onHello) {
+    stats.msgsIn++;
+    stats.bytesIn += text.length;
+    const t = now();
+    if (text.startsWith('{"type":"items"')) {
+      const m = /^\{"type":"items","stag":(\d+)/.exec(text);
+      if (m && !this.track) this.stag = Math.max(this.stag, +m[1]);
+      if (running) {
+        for (const mk of text.matchAll(MARK_RE)) {
+          if (this.editor && +mk[2] === this.idx) continue;   // our own write coming back
+          stats.marksSeen++;
+          (this.editor ? hist.itemsToEditor : hist.itemsToViewer).add(t - +mk[4]);
+        }
+      }
+      if (this.track) {
+        const j = JSON.parse(text);
+        this.stag = Math.max(this.stag, j.stag);
+        for (const it of j.items) this.apply(it);
+      }
+      return;
+    }
+    if (text.startsWith('{"type":"presence"') || text.startsWith('{"type":"presences"')) {
+      if (running) {
+        for (const m of text.matchAll(/"t":([\d.]+)/g)) {
+          stats.presenceSeen++;
+          (this.editor ? hist.presenceToEditor : hist.presenceToViewer).add(t - +m[1]);
+        }
+      }
+      return;
+    }
+    const msg = JSON.parse(text);
+    switch (msg.type) {
+      case 'hello':
+        this.connection = msg.connection;
+        onHello();
+        break;
+      case 'written': {
+        const sent = this.pending.shift();
+        if (sent !== undefined) { stats.acked++; if (running) hist.ack.add(t - sent); }
+        break;
+      }
+      case 'error':
+        this.pending.shift();
+        stats.errors++;
+        if (stats.errors < 5) console.error(`[worker] ${this.kind}${this.idx} error:`, msg.message);
+        break;
+      case 'resync':
+        stats.resyncs++;
+        this.fetchSync().catch(() => {});
+        break;
+    }
+  }
+
+  // ---- what an editor does
+
+  mark() { return `e|${this.idx}|${++this.seq}|${now().toFixed(2)}`; }
+
+  write(items) {
+    this.pending.push(now());
+    stats.writes++;
+    stats.writeItems += items.length;
+    this.send({type: 'write', items});
+  }
+
+  presence(extra = {}) {
+    this.pos.x += (Math.random() - 0.5) * 40;
+    this.pos.y += (Math.random() - 0.5) * 40;
+    this.send({type: 'presence', 'board-id': cfg.boardId, state: {
+      pos: {x: Math.round(this.pos.x), y: Math.round(this.pos.y)},
+      selection: this.selection || [],
+      name: `${this.kind} ${this.idx}`,
+      view: {x: Math.round(this.pos.x - 700), y: Math.round(this.pos.y - 400), width: 1400, height: 800},
+      ...extra, t: +now().toFixed(2), s: this.idx}});
+  }
+
+  pick() {
+    const ids = this.mine.length && Math.random() < 0.5 ? this.mine : cfg.objectIds;
+    return ids[Math.floor(Math.random() * ids.length)];
+  }
+
+  async act() {
+    const r = Math.random();
+    if (r < 0.5 && cfg.objectIds.length) {
+      {
+        // Drag an object: :moving in the presence while dragging, then the write.
+        const id = this.pick();
+        this.selection = [id];
+        const origin = {x: Math.round(this.pos.x), y: Math.round(this.pos.y)};
+        const steps = 6;
+        for (let i = 1; i <= steps && running; i++) {
+          this.dragDelta = {x: i * 15, y: i * 10};
+          await sleep(100);
+        }
+        this.dragDelta = null;
+        this.write([sticky(cfg.boardId, {id, x: origin.x + 90, y: origin.y + 60, text: 'Moved', mark: this.mark()})]);
+        return;
+      }
+    }
+    if (r < 0.8) {
+      // Type into a sticky: the client writes about every 100ms while typing.
+      const id = this.pick();
+      this.selection = [id];
+      let text = '';
+      for (let i = 0; i < 4 && running; i++) {
+        text += 'word ';
+        this.write([sticky(cfg.boardId, {id, x: this.pos.x, y: this.pos.y, text, mark: this.mark()})]);
+        await sleep(150);
+      }
+      return;
+    }
+    // Add a sticky.
+    const id = randomUUID();
+    this.mine.push(id);
+    this.selection = [id];
+    this.write([sticky(cfg.boardId, {id, x: this.pos.x, y: this.pos.y, text: 'New', mark: this.mark()})]);
+  }
+
+  async editLoop() {
+    while (running) {
+      await sleep(-Math.log(1 - Math.random()) * cfg.editIntervalMs);
+      if (!running) break;
+      await this.act();
+    }
+  }
+
+  presenceLoop(hz) {
+    if (!hz) return;
+    const tick = () => {
+      if (!running) return;
+      this.presence(this.dragDelta ? {moving: {ids: this.selection, origin: this.pos, delta: this.dragDelta}} : {});
+      this.presenceTimer = setTimeout(tick, 1000 / hz * (0.8 + Math.random() * 0.4));
+    };
+    this.presenceTimer = setTimeout(tick, Math.random() * 1000 / hz);
+  }
+
+  digest() {
+    const out = {};
+    for (const [id, it] of this.items) if (it.parent === cfg.boardId || id === cfg.boardId) out[id] = `${it.stag}:${it.deleted ? 'd' : ''}${fnv(it.data)}`;
+    return out;
+  }
+}
+
+process.on('message', async msg => {
+  try {
+    if (msg.cmd === 'init') {
+      cfg = msg.cfg;
+      for (const spec of msg.clients) clients.push(new Client(spec));
+      process.send({type: 'ready'});
+    } else if (msg.cmd === 'connect') {
+      // Connect at `rate` per second (this worker's share), `concurrency` at a time.
+      const {rate, concurrency} = msg;
+      const gap = rate ? 1000 / rate : 0;
+      let inflight = 0;
+      const all = [];
+      for (const c of clients) {
+        while (inflight >= concurrency) await sleep(5);
+        inflight++;
+        all.push(c.connect().catch(e => { stats.connectFailures++; if (stats.connectFailures < 5) console.error('[worker] connect:', e.message); }).finally(() => inflight--));
+        if (gap) await sleep(gap);
+      }
+      await Promise.all(all);
+      process.send({type: 'connected', setup});
+    } else if (msg.cmd === 'run') {
+      // Counters restart for the measured window.
+      for (const k of Object.keys(stats)) stats[k] = 0;
+      hist = newHists();
+      running = true;
+      for (const c of clients) {
+        if (c.editor) { c.editLoop(); c.presenceLoop(cfg.presenceHz); } else c.presenceLoop(cfg.viewerPresenceHz);
+      }
+      process.send({type: 'running'});
+    } else if (msg.cmd === 'stop') {
+      running = false;
+      // Wait for the writes in flight to be acknowledged.
+      const until = Date.now() + 20000;
+      while (clients.some(c => c.pending.length && !c.closed) && Date.now() < until) await sleep(50);
+      process.send({type: 'stopped', unacked: clients.reduce((n, c) => n + c.pending.length, 0)});
+    } else if (msg.cmd === 'report') {
+      const cpu = process.cpuUsage();
+      process.send({type: 'report', stats, hist: Object.fromEntries(Object.entries(hist).map(([k, h]) => [k, h.counts])),
+        digests: clients.filter(c => c.track).map(c => ({kind: c.kind, idx: c.idx, closed: !!c.closed, digest: c.digest()})),
+        cpu: (cpu.user + cpu.system) / 1000});
+    } else if (msg.cmd === 'close') {
+      for (const c of clients) { c.closing = true; c.ws?.close(); }
+      await sleep(200);
+      process.exit(0);
+    }
+  } catch (e) {
+    console.error('[worker]', e);
+    process.send({type: 'fatal', error: String(e.stack || e)});
+  }
+});
