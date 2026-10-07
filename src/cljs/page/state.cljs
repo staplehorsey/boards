@@ -115,7 +115,7 @@
         content (cond-> content
                   (and first-block (not= :title (:tag first-block))) (assoc-in [first-id :tag] :title))
         [last-id last-block] (peek blocks)
-        content (if (and last-block (not= last-id first-id) (seq (layout/block-text last-block)))
+        content (if (and last-block (not= last-id first-id) (or (seq (layout/block-text last-block)) (= :embed (:tag last-block))))
                   (assoc content (random-uuid) {:tag :p :idx (str-index/key-between (:idx last-block) nil) :content []})
                   content)]
     (-> item

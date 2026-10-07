@@ -39,6 +39,15 @@
             [editor.ref.plugins.display-as-menu.views :as display-as-views]
             [editor.ref.plugins.search-menu.state :as search-state]
             [editor.ref.plugins.search-menu.views :as search-views]
+            [editor.block-button.views :as block-button]
+            [editor.callout.state :as callout-state]
+            [editor.callout.views :as callout-views]
+            [editor.embed.views :as embed-views]
+            [editor.link.bubble.state :as link-bubble-state]
+            [editor.multiplayer.views :as doc-presence]
+            [editor.link.bubble.views :as link-bubble-views]
+            [editor.block-menu.views :as block-menu-views]
+            [editor.reorder.views :as reorder-views]
             [editor.slash.views :as slash-views]
             [editor.toggle.state]
             [editor.spelling.hover-menu.views :as spell-menu]
@@ -715,20 +724,6 @@
    :h2 [:h3 (page-fs 1.35) (page-lh 1.13) (page-lh 0.66) "0px"]
    :h3 [:h4 (page-fs 1.1) (page-lh 1) (page-lh 0.8) "0px"]})
 
-(def ^:private handle-icons
-  {:p :text-paragraph-20 :h1 :text-h1-20 :h2 :text-h2-20 :h3 :text-h3-20 :code-block :text-code-20
-   :ul :text-list-unordered-20 :ol :text-list-ordered-20 :checklist :text-checklist-20})
-
-(defn- block-handle
-  "The block's handle, left of the hovered block of a doc. Original: the
-  block button plugin (page.block-button)."
-  [tag]
-  [:span {:content-editable false :data-wc "block-handle"
-          :style {:position :absolute :left "-28px" :top "3px" :width "20px" :height "20px" :user-select :none
-                  :color "oklch(62% 0.03 248)" :pointer-events :none}}
-   [common.icon/icon {:icon (handle-icons tag :text-paragraph-20)}]])
-
-
 (defn- page-rules
   "The rules of a doc's text theme for the content class `content-cls`: its
   colors, the selection wash, the placeholder and the colors of the editor's
@@ -740,6 +735,7 @@
        ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
        "." content-cls "::selection{background-color:transparent}"
        "." content-cls " ::selection{background:var(--native-selection-background)}"
+       "." content-cls " a{color:rgb(26,125,204);text-decoration:none}"
        "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}"
        ;; The colors of the editor's own context bar.
        ".contextbar-theme-pages{--button:oklch(61% 0.148288 249);--button-hover:oklch(65% 0.136676 249)"
@@ -776,7 +772,9 @@
   [object eid font-size underlined i n [id block]]
   (let [tag (:tag block :p)
         page? (= :page (object-type object))
-        handle (when (and page? (= id (<sub :editor.core.state.hover/hover-block-id))) [block-handle tag])
+        pointer? (and page? (= id (<sub :editor.core.state.hover/pointer-block-id)))
+        handle (when (and page? (or pointer? (= id (<sub :editor.core.state.hover/hover-block-id))))
+                 [block-button/handle (:item-id object) id tag pointer? (pos? (:callout-level block 0))])
         mistakes (get underlined id)
         block (cond-> block (get-in underlined [::tokens id]) (assoc :syntax-tokens (get-in underlined [::tokens id])))
         level (:indent block 0)
@@ -811,6 +809,7 @@
                           handle (block-content object eid i n block mistakes)])
       (:image :attachment) ^{:key (str id)} [attachment-block attrs block]
       :table ^{:key (str id)} [@table-block-view attrs block]
+      :embed ^{:key (str id)} [embed-views/block attrs (:item-id object) id block]
       :nest ^{:key (str id)} [nest-views/nest-block (-> attrs (update :class str " nest default-nest") (dissoc :style)) block]
       :divider ^{:key (str id)}
       [:div (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)" :margin (str (page-lh 1) " auto")
@@ -931,11 +930,15 @@
                               blocks)))
                         (partition-by (fn [[_ b]] (pos? (:quote-level b 0))) callout-run)))]
              (if callout?
-               [^{:key (str "c" (ffirst callout-run))}
-                [:div {:class (str block-class " " (:callout metrics-classes))
-                       :style {:margin "13px auto" :max-width "var(--ideal-text-width)" :padding "7px 12px 7px 40px"
-                               :background "oklch(0.9 0.0377 249)" :border-radius "3px"}}
-                 inner]]
+               (let [[first-id first-block] (first callout-run)]
+                 [^{:key (str "c" first-id)}
+                  [:div {:role "note" :class (str block-class " " (:callout metrics-classes)) :data-callout-id (str first-id)
+                         :style {:position :relative :margin "13px auto" :max-width "var(--ideal-text-width)"
+                                 :padding "7px 12px 7px 40px" :border-radius "3px"
+                                 :background (callout-state/background (:callout-color first-block callout-state/default-color))}}
+                   [callout-views/button (:item-id object) first-id (:callout-color first-block callout-state/default-color)
+                    (:callout-icon first-block callout-state/default-icon)]
+                   inner]])
                inner)))
          (partition-by (fn [[_ b]] (pos? (:callout-level b 0))) bs)))))))
 
@@ -1410,7 +1413,8 @@
                                              cur
                                              (assoc cur :anchor a :focus f))))
                           ;; The menu of the mention of an item follows the caret.
-                          (swap! flow/app-db display-as-state/selection-changed (:item-id object) vk a f)))]
+                          (swap! flow/app-db display-as-state/selection-changed (:item-id object) vk a f)
+                          (swap! flow/app-db link-bubble-state/selection-changed (:item-id object) vk a f)))]
          (reset! selection-dom/current
                  {:object-id (:item-id object)
                   :place-caret! (fn []
@@ -1493,6 +1497,8 @@
             content-cls (str theme-cls "-content")
             eid (str "page-" (:item-id object))
             only-title? (and (not comment?) (<= (count (get-in object [:data :content])) 1))
+            reorder-handlers (reorder-views/handlers vk content-ref)
+            pointer-handlers (block-button/pointer-handlers content-ref)
             note? (= :note (:text-options vk))
             page-metrics (when (or (not comment?) note?) (<sub (text-metrics-sub vk)))
             typewriter? (when-not comment? (<sub :page.zen-mode.state/typewriter-active? (:item-id object)))
@@ -1517,6 +1523,7 @@
          ;; The rules the editor's plugins add (plugin-css).
          [:style (plugin-views/rules->css theme-cls (plugin-views/css-of (:item-id object)))]
          [:style (page-rules content-cls)]
+         [reorder-views/styles content-cls]
          ;; Paragraph focus (focus mode): the blocks beside the ones with the
          ;; selection dim. Original: the zen-mode plugin's block styles (Htd).
          (when (and (not comment?) paragraph-focus? (seq focused-ids))
@@ -1543,6 +1550,10 @@
             [:div {:class (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)
                    :ref #(set! (.-current content-ref) %)
                    :content-editable true
+                   :on-mouse-move (:on-mouse-move pointer-handlers)
+                   :on-mouse-leave (:on-mouse-leave pointer-handlers)
+                   :on-drag-over (:on-drag-over reorder-handlers)
+                   :on-drop (:on-drop reorder-handlers)
                    ;; Back in the text after the bar let go of it: the editor has the keyboard again.
                    :on-focus #(when (false? (flow/sub @flow/app-db :editor.core.state.focus/dom-focus? (:item-id object)))
                                 (flow/dispatch :editor.core.state.focus/set-dom-focus (:item-id object) true))
@@ -1571,12 +1582,18 @@
             extra]
            [scale-ruler eid]
            [metrics content-cls nil]
-           [synthetic-cursor cursor]]
+           [synthetic-cursor (when-not link-box cursor)]
+           (when-not comment? [doc-presence/others (:item-id object) interactive-ref])
+           (when (and link-box (not comment?)) [link-menu vk (:item-id object) link-box close-link!])]
           (when-let [bar (when-not comment? @page-selection-bar)]
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
+          (when-not comment? [doc-presence/sender (:item-id object)])
+          (when-not comment? [block-menu-views/menu vk])
+          (when-not comment? [callout-views/menu vk])
           [search-views/menu]
           [display-as-views/menu]
+          (when-not (or link-box comment?) [link-bubble-views/bubble open-link!])
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)

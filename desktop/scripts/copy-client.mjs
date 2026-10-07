@@ -15,6 +15,7 @@
 import {execFileSync} from 'node:child_process';
 import {cp, mkdir, rm, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {buildInfo, closureDefines} from '../../scripts/version.mjs';
 
 const DESKTOP = path.resolve(new URL('..', import.meta.url).pathname);
 const ROOT = path.resolve(DESKTOP, '..');
@@ -22,10 +23,11 @@ const APP = path.join(DESKTOP, 'app');
 const RELEASE = path.join(ROOT, 'target/desktop/js');
 const args = process.argv.slice(2);
 const exists = file => stat(file).then(() => true, () => false);
+const info = await buildInfo();
 
 if (!args.includes('--skip-build') || !(await exists(path.join(RELEASE, 'main.js')))) {
   console.log('Building the client (shadow-cljs release)…');
-  execFileSync('npx', ['shadow-cljs', 'release', 'app', '--config-merge', '{:output-dir "target/desktop/js"}'],
+  execFileSync('npx', ['shadow-cljs', 'release', 'app', '--config-merge', `{:output-dir "target/desktop/js" :closure-defines ${closureDefines(info)}}`],
     {cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32'});
 }
 
@@ -38,5 +40,5 @@ await cp(path.join(ROOT, 'public/s'), path.join(APP, 's'), {
   filter: src => !src.includes(`${path.sep}dictionaries`)
 });
 await cp(path.join(ROOT, 'public/fonts'), path.join(APP, 'fonts'), {recursive: true});
-await writeFile(path.join(APP, 'BUILD.json'), JSON.stringify({builtAt: new Date().toISOString(), client: 'release'}, null, 2));
+await writeFile(path.join(APP, 'BUILD.json'), JSON.stringify({...info, client: 'release'}, null, 2));
 console.log(`Copied the client into ${path.relative(ROOT, APP)}/`);

@@ -253,7 +253,33 @@ The client reads `GET /app-config` first:
 - **Email** (optional): `SMTP_URL` (`smtps://user:pass@smtp.example.com`,
   or `smtp://host:587?tls=required`) and `SMTP_FROM`. Invitations
   (`workspace.invite` answers `emailed`) and reset links go out by email;
-  without it the app shows the links to copy.
+  without it the app shows the links to copy. Every message goes through a
+  queue (the `mail_outbox` table, `mail.rs`): a request only adds a row, a
+  worker sends it, a failed send is tried again after 1, 5, 15 and 60
+  minutes and then every 3 hours (8 tries), and several servers can share
+  the queue. In development (`DEV_AUTH=1` without `SMTP_URL`) mail is
+  captured instead: `GET /auth/dev-mail?to=<email>` lists what was queued
+  for an address (`&run=1` first turns pending notifications into mail and
+  runs the daily digest as at `&at=<RFC 3339 time>`, ignoring the delay).
+
+### Email notifications
+
+People get email for what reaches their inbox (mentions, replies and
+comments, assignments), for reactions to their comments, when a board or
+folder is shared with them (a file invitation), and, as admins, for access
+requests, editor role requests and people joining by email domain; plus a
+daily digest. `notify_mail.rs` decides with the person's preferences, kept
+in their user data as the original's settings page keeps them
+(`[:notifications :channels :email]`, `[:notifications :settings :email
+:notifications.preference/<type>]`; the client's Settings → Notifications
+tab): every type is on by default except assignments and reactions. An
+inbox notification is emailed `NOTIFY_EMAIL_DELAY` seconds (default 60)
+after it was made, and only if it is still unread. The digest goes out at
+8:00 in the person's time zone (the app reports it at boot with
+`account.update-profile {tz-region, gmt-offset}`; `account.get-user`
+answers both) with the unread notifications since the last digest, when
+there are any. Each email has a one-click unsubscribe link
+(`List-Unsubscribe`, `GET`/`POST /unsubscribe/{token}?type=`).
 
 ### Sign-in settings (every edition)
 
@@ -379,12 +405,33 @@ picks the workspace (and its login branding).
 
 ## MCP
 
-`/mcp` (MCP over streamable HTTP; bearer API token) lets an agent do what a
+`/mcp` (MCP over streamable HTTP; a bearer API token or OAuth) lets an agent do what a
 person does in the app, with every tool answering structured JSON. Every
 write goes through the same sync path as the client's (and the history log),
 so open clients see an agent's edits live and the data has exactly the shape
 the client writes: objects arrive without `:gfx` and the client draws them,
 connector routes and mind map layouts are computed there.
+
+**Signing in with OAuth** (`oauth.rs`, the MCP authorization spec), so a
+client such as a Claude.ai connector needs only the MCP URL: `/mcp` without a
+token answers 401 with `WWW-Authenticate: Bearer
+resource_metadata="<PUBLIC_URL>/.well-known/oauth-protected-resource/mcp"`;
+that document (RFC 9728) names this server as the authorization server, whose
+metadata is at `/.well-known/oauth-authorization-server` (RFC 8414). Clients
+register at `POST /oauth/register` (RFC 7591: https, loopback http or app-scheme
+redirect URIs; public, or confidential with a secret), send the person to
+`GET /oauth?response_type=code&client_id&redirect_uri&code_challenge&code_challenge_method=S256&state&scope&resource`
+(the app's consent page, `oauth.views`: "What will <app> be able to do?",
+Cancel or Allow; actions `oauth.get-client-name`, `oauth.approve`,
+`oauth.deny`, which answer `redirect-url`), and trade the code at `POST
+/oauth/token` (`authorization_code` with the PKCE verifier, S256 only, a code
+works once and a reused code revokes what it gave; `refresh_token`, which
+rotates). Access tokens last an hour and work at `/mcp` only; refresh tokens 30
+days. `POST /oauth/revoke` (RFC 7009) revokes a token (a refresh token ends the
+connection). An app acts as the person in all their workspaces. The person's
+connected apps (Settings → Developers → Connected apps):
+`installations.get` → `{installations: [{installation-id, client-name, scope,
+created, last-used}]}`, `installations.remove {installation-id}`.
 
 - **Workspace and tree:** `list_workspaces`, `list_items` (folders, boards,
   docs and tabbed folders), `search`, `create_board`, `create_folder`
@@ -636,8 +683,43 @@ is the shared item, read-only for a viewer and editable for an editor (a
 role change applies on the next load). A reload while a guest stays there
 until the user switches workspace. Boards and folders have a Share button
 (people by email, workspace teams, links, remove) and the navbar lists what
-other workspaces shared with the user (`items.list-shared-with-me`). Share
-links log people in first, so there are no logged-out visitors.
+other workspaces shared with the user (`items.list-shared-with-me`).
+
+### Public links, anonymous visitors and embeds
+
+A share link (`/share/{token}`) opens without an account. Someone not signed
+in becomes an anonymous **visitor** (`visitors.rs`): a `users` row flagged
+`visitor` with a session in the `boards_visitor` cookie (`SameSite=None;
+Secure; Partitioned` over HTTPS, so it works in an embed; at most 30 new
+visitors per address an hour; forgotten 30 days after their session ends).
+A visitor is a guest of the shared item and nothing more:
+
+- only link shares reach them, and only as viewers unless the link allows
+  anonymous visitors its access (`items.share {…, allow-anonymous}` or
+  `items.set-share-anonymous {share-id, allow}`, editors of the item; the
+  original's "Allow anonymous comments (and edits)", off by default);
+  signed-in people with the link get its access either way;
+- the API answers a visitor only `visitors::ACTIONS` (reading what is
+  shared, opening links, mention suggestions, the user's own settings);
+  everything else is 403 `sign-in-required`; MCP, invitations and API tokens
+  are for accounts; writes go through the guest socket with the role above;
+- `account.get-user` answers `visitor?: true` and no workspaces;
+  `account.get-avatar` names a visitor "Anonymous viewer".
+
+A link with a password asks visitors for it too (10 tries per person and
+100 in all per 10 minutes). Removing a link, changing its password or its
+anonymous setting tells the guests' open sockets, which check their access
+again and close when it is gone (the account event `shares` on the
+workspace channel). `items.list-shares` answers a link's `url` and `token`
+again to the item's editors (links made before this keep only a hash).
+
+**Embeds**: the Share dialog's Embed tab (the board menu's Embed…) shows
+`<iframe … src="/embed/{token}?color-mode=light|dark|system[&presentation=1][&vw=…]">`;
+`GET /embed/{token}` lets the visitor in like `/share/` and opens
+`/?item=<id>&embed=1&…`, where the app shows the board alone
+(`board.embed.state`). HTML pages may be framed by any site with `embed=1`
+in the address and only by the app itself otherwise (`Content-Security-Policy:
+frame-ancestors`).
 
 ### AI
 
@@ -696,6 +778,30 @@ board is enough): `Title, Status, Assignee, Due date, Tags, Followers, Created, 
 (the sign-in page). With `DEV_AUTH=1` only:
 `GET /auth/dev-login?email=&name=&next=` logs in as `email` without Zitadel
 (the same user `x-dev-user: email` acts as).
+
+### Local editions: `/auth/connect`, CORS and the version handshake
+
+The standalone web app and the desktop app sign in to a server to sync
+boards with it (docs/DISTRIBUTION.md, `server/src/connect.rs`):
+
+- `GET /auth/connect?origin=&state=&client=` sends the signed-out to sign in,
+  then asks "Allow Boards at `origin` to use your account?" (`origin` is the
+  app's own: `https://…`, `http://…` or the desktop's `boards://app`).
+  `POST /auth/connect` (that form: Allow or Cancel) creates an API token for the
+  account named `<client> (<origin>)` and redirects to
+  `/auth/connect/done#token=&state=&origin=&server=`, whose page hands the
+  fragment to `window.opener` with `postMessage` to `origin` only (the desktop
+  reads the URL itself).
+- `POST /auth/connect/revoke` with `Authorization: Bearer <token>` revokes that
+  token (the app's Sign out).
+- Live sync takes the token too: a browser can't give a WebSocket headers, so
+  `/api/events.sub` also reads it from `Sec-WebSocket-Protocol: boards,
+  bearer.<token>` and answers the `boards` protocol.
+- Every route answers CORS for any origin without credentials, so a page
+  elsewhere can call `/api/*` with a bearer token but never with the session.
+- `GET /app-config` also answers `version` (the release), `protocol` and
+  `min-client-protocol` (`server/src/version.rs`, `app.version`) and
+  `connect: true`.
 
 ## The client against the server
 
@@ -850,6 +956,12 @@ container a whole Personal or Team server; everything it keeps is under
 - Without `ZITADEL_ISSUER` sign-in is built in, and the first visit asks for
   the owner account.
 - `boards-server healthcheck` is the image's `HEALTHCHECK`.
+
+Backups of a single container: the database with
+`docker exec <container> runuser -u postgres -- pg_dump -h /run/postgresql -U boards boards > boards.sql`
+(or `pg_dump` against `DATABASE_URL` when it's external), and the uploads in
+`/data/assets` (`docker cp <container>:/data/assets ./assets`). Restoring is
+the reverse into a fresh `/data` volume, before the first start.
 
 `docker-compose.yml` runs that container alone by default. Its `platform`
 profile adds Postgres, Zitadel and Caddy (custom domains with on-demand

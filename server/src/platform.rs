@@ -28,6 +28,10 @@ pub fn handles(action: &str) -> bool {
 
 /// Whether `user` runs this server (and isn't calling with an API token).
 pub async fn is_admin(st: &AppState, user: &CurrentUser) -> ApiResult<bool> {
+    // An anonymous visitor runs nothing (visitors.rs).
+    if user.visitor {
+        return Ok(false);
+    }
     if user.token_workspace.is_some() || st.config.platform_admins.is_empty() {
         return Ok(false);
     }
@@ -42,6 +46,9 @@ fn workspace_param(p: &Value) -> ApiResult<Uuid> {
 pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) -> ApiResult<Value> {
     if !is_admin(st, user).await? {
         return Err(ApiError::Forbidden("only the people who run this server (PLATFORM_ADMINS) can do this".into()));
+    }
+    if crate::reports::handles_admin(action) {
+        return crate::reports::admin_call(st, user, action, p).await;
     }
     let db = &st.db;
     let changed = |n: u64| if n == 0 { Err(ApiError::NotFound("workspace".into())) } else { Ok(json!({})) };

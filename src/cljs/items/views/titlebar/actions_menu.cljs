@@ -4,6 +4,7 @@
   H3h, L3h, F3h, A3h, s3h, z3h, o3h; main.js:343770-344010, 503440-503600)
   and the file menu content (main.js:505589-505680)."
   (:require [account.avatar.state]
+            [items.state.pinlist.leave :as leave]
             [app.api :as api]
             [app.snackbar.state]
             [app.views.snacks :as snacks]
@@ -27,6 +28,7 @@
             [items.views.copy-move :as copy-move]
             [local.portability :as portability]
             [local.sample :as sample]
+            [local.sync-views :as sync-views]
             [template.state :as template]
             [local.tour :as tour]
             [reagent.core :as r]
@@ -93,6 +95,16 @@
                             (flow/dispatch-sync :items.state.ops/remove-item
                                                 @(flow/subscribe :items.state/item (:item-id item))))}]))
 
+(defn leave-item
+  "A guest gives back a board or folder shared with them. Original: dhi (and qSe
+  in the navbar's menu)."
+  [item]
+  (when (<sub ::leave/can-leave-item? (:item-id item))
+    [menu-item {:title (str "Leave " (model/item-type-name item))
+                :icon :exit-right-20
+                :container-props {:data-wc :leave-item-menu-item}
+                :on-click #(leave/confirm-leave! item)}]))
+
 (defn- move-to
   "Opens the destination picker (items.views.copy-move). Original: q5h."
   [{:keys [item push-menu]}]
@@ -115,11 +127,18 @@
   "Saves a copy of a board as a template (template.state). Original: the Save
   as template item (PAg)."
   [item]
-  ;; Only with a server: the local app's file menu is the original's, which has no such item.
-  (when (and (api/server-mode?) (= :board (file/file-type item)) (not (template/template? item)))
-    [menu-item {:title "Save as template" :icon :template-20
-                :container-props {:data-wc :save-template-menu-item}
-                :on-click #(flow/dispatch :template.state/save-as-template (:item-id item))}]))
+  ;; Only with a server: the local app's file menu is the original's, which has no such item;
+  ;; the local editions (outside parity runs) say a server does it (local.sync-views).
+  (when (and (= :board (file/file-type item)) (not (template/template? item)))
+    (cond
+      (api/server-mode?)
+      [menu-item {:title "Save as template" :icon :template-20
+                  :container-props {:data-wc :save-template-menu-item}
+                  :on-click #(flow/dispatch :template.state/save-as-template (:item-id item))}]
+      (sync-views/enabled?)
+      [menu-item {:title "Save as template…" :icon :template-20
+                  :container-props {:data-wc :save-template-local-menu-item}
+                  :on-click #(sync-views/prompt! :templates (:item-id item))}])))
 
 (defn export-item
   "Saves a board or folder, with everything in it, as a `.boards` file
@@ -155,6 +174,16 @@
        [action "Export this board" :export-board-menu-item #(portability/export! (:item-id selected))])
      [action "Export all boards" :export-all-menu-item #(portability/export!)]
      [action "Import boards…" :import-boards-menu-item #(portability/import!)]
+     ;; What a server adds (local.sync-views): not in parity runs.
+     (when (sync-views/enabled?)
+       [:<>
+        [menu-separator]
+        [menu-item {:title "Sync with a server…" :icon :exit-right-up-20
+                    :container-props {:data-wc :sync-server-menu-item} :on-click sync-views/show-sync!}]
+        [menu-item {:title "Invite people…" :icon :person-add-outline-20
+                    :container-props {:data-wc :invite-local-menu-item} :on-click #(sync-views/prompt! :invite)}]
+        [menu-item {:title "AI agents (MCP)…" :icon :ask-ai-outline-20
+                    :container-props {:data-wc :mcp-local-menu-item} :on-click #(sync-views/prompt! :ai)}]])
      [menu-separator]
      (when (sample/available?)
        [menu-item {:title "Open the sample board" :icon :template-20
@@ -217,7 +246,7 @@
 ;; Original: H3h :file. Items for features the local library doesn't have
 ;; render nothing there and are left out: template defaults (Y5h, Iue),
 ;; publishing (ghi, fhi), locking (hhi), team homes (Rai),
-;; trashed-files (ahi) and leaving shared items (dhi).
+;; and trashed-files (ahi).
 (defmethod item-type-menu-content* :file [{:keys [item] :as props}]
   (let [doc-or-board? (#{:page :board} (file/file-type item))]
     [:<>
@@ -238,7 +267,8 @@
         [favorite-item item]
         (when-not doc-or-board? [copy-link item])
         [menu-separator]
-        [delete-item item]])]))
+        [delete-item item]
+        [leave-item item]])]))
 
 ;; Original: H3h :folder.
 (defmethod item-type-menu-content* :folder [{:keys [item] :as props}]
@@ -252,7 +282,8 @@
    [export-item item]
    [import-item item]
    [menu-separator]
-   [delete-item item]])
+   [delete-item item]
+   [leave-item item]])
 
 ;; Original: H3h :multipage. Its template-defaults (Y5h), trashed
 ;; pages (ahi) and leaving shared items (dhi) don't apply locally.

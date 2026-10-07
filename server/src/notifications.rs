@@ -166,7 +166,10 @@ pub async fn after_write(
         let data = transit::decode(&item.data);
         let old = before.filter(|(_, live)| *live).map(|(d, _)| transit::decode(d));
         match item.item_type.as_str() {
-            "comment" => comment_drafts(db, workspace, item, &data, old.as_ref(), &mut drafts).await?,
+            "comment" => {
+                comment_drafts(db, workspace, item, &data, old.as_ref(), &mut drafts).await?;
+                crate::notify_mail::after_comment_write(db, workspace, actor, item.item_id, item.parent_id, &data, old.as_ref()).await;
+            }
             "task" => {
                 let assigned = uuid_at(&data[":assigned-to"]);
                 let was = old.as_ref().and_then(|o| uuid_at(&o[":assigned-to"]));

@@ -12,6 +12,7 @@
             [board.contextbar.views.controls :as c]
             [board.editor.views :as editor]
             [board.history.state :as history]
+            [common.backlinks.views :as backlinks]
             [common.icon :refer [icon]]
             [common.menu :as menu]
             [editor.blockument.comment.state :as comment-state]
@@ -148,7 +149,9 @@
      [:div {:style {:flex 1 :overflow-y :auto :scrollbar-gutter :stable :position :relative :background-color "oklch(0.98 0.0025 248)"} :data-wc "page-viewport"}
       (if history?
         [history-view pane-id item]
-        [editor/page-editor vk item (when-not zen? [page-comments/discussion vk item-id])])
+        [editor/page-editor vk item (when-not zen? [:<>
+                                                    [page-comments/discussion vk item-id]
+                                                    [backlinks/panel item-id nil]])])
       (when-not history? [page-comments/gutter vk item-id])]
      (when-not (or zen? history?) [outline/outline item-id])
      (when-not (or zen? history? discussion?) [discussion-prompt item-id])

@@ -16,8 +16,11 @@ contextBridge.exposeInMainWorld('boardsDesktop', {
   // Asks for a .boards file; resolves with {name, data} or null.
   openFile: () => ipcRenderer.invoke('boards:open-file'),
   showMessage: message => ipcRenderer.send('boards:show-message', String(message)),
+  // Opens a server's /auth/connect page (`url`) in a sign-in window; resolves
+  // with {token, state, server}, {error, state}, or null if it was closed.
+  connectServer: url => ipcRenderer.invoke('boards:connect-server', String(url)),
   // `handler(command, payload)` runs the native menus' commands: new-board,
-  // import, export-library, export-current, open-sample, show-tour,
+  // import, export-library, export-current, open-sample, show-tour, show-sync,
   // open-file ({name, data}).
   onCommand: handler => { commandHandler = typeof handler === 'function' ? handler : null; },
   // The page is listening; files opened before now are delivered.

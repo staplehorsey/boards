@@ -27,6 +27,11 @@
 
 (defn round-point [p] (assoc p :x (js/Math.round (:x p)) :y (js/Math.round (:y p))))
 
+(defn round-out
+  "`r` rounded outwards to whole units: the position down, the size up. Original: Sq."
+  [{:keys [x y width height]}]
+  {:x (js/Math.floor x) :y (js/Math.floor y) :width (js/Math.ceil width) :height (js/Math.ceil height)})
+
 (defn contains-point? [r p]
   (when (and r p)
     (and (<= (left r) (:x p) (right r)) (<= (top r) (:y p) (bottom r)))))

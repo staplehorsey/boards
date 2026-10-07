@@ -5,7 +5,8 @@
 //! - `workspace.request-role-change {workspace-id, role?}` → `{}`: a viewer
 //!   asks the admins for editor access (`role` is `editor`, the default).
 //!   400 `already-editor` for anyone who can already edit. The admins hear it
-//!   (account event `role-requests`, and an email with `SMTP_URL`).
+//!   (account event `role-requests`, and an email with `SMTP_URL` unless
+//!   they turned editor role request emails off).
 //! - `workspace.get-role-request {workspace-id}` → `{requested}`: whether the
 //!   caller has a request waiting.
 //! - `workspace.list-role-requests {workspace-id}` (admins) →
@@ -67,15 +68,6 @@ async fn admins(st: &AppState, w: Uuid) -> ApiResult<Vec<(Uuid, String, String)>
     .await?)
 }
 
-async fn email_admins(st: &AppState, w: Uuid, subject: &str, body: &str) {
-    if !crate::mail::enabled(st) {
-        return;
-    }
-    for (_, _, email) in admins(st, w).await.unwrap_or_default() {
-        crate::mail::send(st, &email, subject, body).await;
-    }
-}
-
 fn requests_changed(st: &AppState, w: Uuid, kind: &str) {
     st.hub.publish(w, Event::Account { event: kind.into(), workspace_id: Some(w) });
 }
@@ -110,11 +102,16 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .bind(w)
             .fetch_one(db)
             .await?;
-            email_admins(
+            let link = format!("{}/?workspace={w}", st.config.public_url);
+            crate::notify_mail::notify_admins(
                 st,
                 w,
+                me,
+                crate::notify_mail::Pref::RoleRequest,
                 &format!("{name} asked for editor access to {wname}"),
-                &format!("{name} ({email}) is a viewer of the {wname} workspace on Boards and asked to become an editor.\n\nApprove or deny it in the workspace's Members settings:\n{}", st.config.public_url),
+                &format!("{name} ({email}) is a viewer of the {wname} workspace on Boards and asked to become an editor. Approve or deny it in the workspace's Members settings."),
+                None,
+                ("Open Boards", &link),
             )
             .await;
             json!({})
@@ -216,11 +213,17 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .await?;
             requests_changed(st, item.workspace_id, "access-requests");
             let (name, email): (String, String) = sqlx::query_as("SELECT name, email FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
-            email_admins(
+            let title = if item.title.is_empty() { "a board".to_string() } else { item.title.clone() };
+            let link = format!("{}/?item={}", st.config.public_url, item.item_id);
+            crate::notify_mail::notify_admins(
                 st,
                 item.workspace_id,
-                &format!("{name} asked for access to {}", if item.title.is_empty() { "a board" } else { &item.title }),
-                &format!("{name} ({email}) asked for access to {}.\n\n{message}\n\n{}/?item={}", item.title, st.config.public_url, item.item_id),
+                me,
+                crate::notify_mail::Pref::FileAccessRequest,
+                &format!("{name} asked for access to {title}"),
+                &format!("{name} ({email}) asked for access to {title}."),
+                Some(&message),
+                ("Review the request", &link),
             )
             .await;
             json!({})

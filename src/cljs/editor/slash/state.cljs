@@ -16,10 +16,10 @@
   Template opens the templates for docs (board.template.views).
   Table makes a 2x2 table: a :tb-head item under the doc whose :data :block is
   {:tag :table ...}, and a :tb-row item for each row (page.table.model).
-  TODO(port): the Embed item of the original's menu; it shows nothing in the
-  reference offline (its page errors), so there is nothing to compare with."
+  Embed makes the block an embed block (editor.embed.*)."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
+            [editor.callout.state :as callout]
             [editor.core.views.input :as input]
             [file.model :as file]
             [file.state.create :as create]
@@ -65,6 +65,7 @@
    [:workspace-link "Workspace link" :arrow-right-20 ["@"]]
    [:table "Table" :obj-table-20 nil]
    [:board "Board" :file-outline-board-20 nil]
+   [:embed "Embed" :embed-outline-20 nil]
    [:doc "Doc" :file-doc-outline-2-20 nil]
    [:folder "Folder" :folder-outline-20 nil]
    [:external-link "External link" :link-20 ["Ctrl" "Shift" "U"]]
@@ -75,8 +76,8 @@
   groups)."
   [[:p :h1 :h2 :h3]
    [:ul :ol :checklist]
-   [:code-block :callout :quote :table :togglelist :board :doc :folder]
-   [:image :video :file :template]
+   [:code-block :callout :quote :table :togglelist]
+   [:board :doc :folder :embed :image :video :file :template]
    [:section-divider :line-divider]
    [:workspace-link :external-link :emoji]])
 
@@ -217,72 +218,79 @@
       ;; The first cell takes the typing.
       (table-state/focus-cell db head-id (table-state/first-cell db head-id) true))))
 
+(defn apply-kind
+  "Turns block `block-id` of doc `editor-id` into the kind `kind` of the menu:
+  its text gone, or kept (`keep-text?`, for the kinds that are text blocks); a
+  file item opens the file picker, the link item the link menu."
+  [db vk editor-id block-id kind keep-text?]
+  (let [o (input/object db vk editor-id)]
+    (cond
+      (and kind o (= :template kind))
+      (let [o (assoc-in o [:data :content block-id :content] [])
+            db (input/before-edit db o nil [[block-id 1] [block-id 1]])]
+        ;; The templates for docs open over the doc.
+        (-> (input/save-object db vk o)
+            (dissoc ::open)
+            (assoc ::input/caret [block-id 0])
+            (flow/call-event (keyword "board.template.state" "open-doc-template-dialog"))))
+
+      (and kind o (#{:board :doc :folder} kind))
+      (make-nest db vk editor-id block-id kind)
+
+      (and kind o (= :table kind))
+      (make-table db vk editor-id block-id)
+
+      (and kind o (#{:image :video :file :external-link :workspace-link :emoji} kind))
+      (let [o (assoc-in o [:data :content block-id :content] [])
+            db (input/before-edit db o nil [[block-id 1] [block-id 1]])
+            db (-> (input/save-object db vk o) (dissoc ::open) (assoc ::input/caret [block-id 0]))
+            at [block-id 0]]
+        (when (#{:image :video :file} kind) (js/setTimeout #(pick-files! vk editor-id block-id kind) 0))
+        (case kind
+          :external-link (flow/call-event db :editor.link.plugin.insert-link.state/open editor-id at at)
+          :workspace-link (search/type-trigger db vk editor-id "@" at at)
+          :emoji (-> (input/insert-replacement-text! db vk editor-id at at ":")
+                     (search/open vk editor-id block-id 0 ":" :emoji))
+          db))
+
+      :else
+    (if (and kind o)
+      (let [db (input/before-edit db o nil [[block-id 1] [block-id 1]])
+            block (get-in o [:data :content block-id])
+            block (-> block
+                      (cond-> (not keep-text?) (assoc :content []))
+                      (dissoc :checked? :quote-level :callout-level :deco)
+                      (merge (case kind
+                               :callout {:tag :p :callout-level 1 :indent 0 :callout-icon callout/default-icon :callout-color callout/default-color}
+                               :quote {:tag :p :quote-level 1}
+                               :code-block {:tag :code-block :indent 0 :syntax :auto}
+                               (:h1 :h2 :h3) {:tag kind :indent 0}
+                               :checklist {:tag :checklist :checked? false}
+                               :section-divider {:tag :divider}
+                               :line-divider {:tag :divider :deco :line}
+                               {:tag kind})))
+            o (assoc-in o [:data :content block-id] block)
+            divider? (= :divider (:tag block))
+            new-id (random-uuid)
+            ;; A divider has no text: the caret goes to a new paragraph after it.
+            o (if divider?
+                (-> (input/split-at o [block-id 0] new-id)
+                    (assoc-in [:data :content new-id] (-> (get-in (input/split-at o [block-id 0] new-id) [:data :content new-id])
+                                                          (assoc :tag :p) (dissoc :deco))))
+                o)]
+        (-> (input/save-object db vk o)
+            (dissoc ::open)
+            (assoc ::input/caret [(if divider? new-id block-id) 0])))
+      (dissoc db ::open)))))
+
 (defn choose
-  "Turns the menu's block into the kind `kind-id` (the selected one when
-  nil), its slash text gone; a file item opens the file picker, the link item
-  the link menu."
+  "Turns the slash menu's block into the kind `kind-id` (the selected one when
+  nil), its slash text gone."
   [db vk kind-id]
   (if-let [{:keys [editor-id block-id selected] :as open} (::open db)]
-    (let [kind (or kind-id (first (nth (matches (query-of db open)) selected nil)))
-          o (input/object db vk editor-id)]
-      (cond
-        (and kind o (= :template kind))
-        (let [o (assoc-in o [:data :content block-id :content] [])
-              db (input/before-edit db o nil [[block-id 1] [block-id 1]])]
-          ;; The templates for docs open over the doc.
-          (-> (input/save-object db vk o)
-              (dissoc ::open)
-              (assoc ::input/caret [block-id 0])
-              (flow/call-event (keyword "board.template.state" "open-doc-template-dialog"))))
-
-        (and kind o (#{:board :doc :folder} kind))
-        (make-nest db vk editor-id block-id kind)
-
-        (and kind o (= :table kind))
-        (make-table db vk editor-id block-id)
-
-        (and kind o (#{:image :video :file :external-link :workspace-link :emoji} kind))
-        (let [o (assoc-in o [:data :content block-id :content] [])
-              db (input/before-edit db o nil [[block-id 1] [block-id 1]])
-              db (-> (input/save-object db vk o) (dissoc ::open) (assoc ::input/caret [block-id 0]))
-              at [block-id 0]]
-          (when (#{:image :video :file} kind) (js/setTimeout #(pick-files! vk editor-id block-id kind) 0))
-          (case kind
-            :external-link (flow/call-event db :editor.link.plugin.insert-link.state/open editor-id at at)
-            :workspace-link (search/type-trigger db vk editor-id "@" at at)
-            :emoji (-> (input/insert-replacement-text! db vk editor-id at at ":")
-                       (search/open vk editor-id block-id 0 ":" :emoji))
-            db))
-
-        :else
-      (if (and kind o)
-        (let [db (input/before-edit db o nil [[block-id 1] [block-id 1]])
-              block (get-in o [:data :content block-id])
-              block (-> block
-                        (assoc :content [])
-                        (dissoc :checked? :quote-level :callout-level :deco)
-                        (merge (case kind
-                                 :callout {:tag :p :callout-level 1}
-                                 :quote {:tag :p :quote-level 1}
-                                 :code-block {:tag :code-block :indent 0 :syntax :auto}
-                                 (:h1 :h2 :h3) {:tag kind :indent 0}
-                                 :checklist {:tag :checklist :checked? false}
-                                 :section-divider {:tag :divider}
-                                 :line-divider {:tag :divider :deco :line}
-                                 {:tag kind})))
-              o (assoc-in o [:data :content block-id] block)
-              divider? (= :divider (:tag block))
-              new-id (random-uuid)
-              ;; A divider has no text: the caret goes to a new paragraph after it.
-              o (if divider?
-                  (-> (input/split-at o [block-id 0] new-id)
-                      (assoc-in [:data :content new-id] (-> (get-in (input/split-at o [block-id 0] new-id) [:data :content new-id])
-                                                            (assoc :tag :p) (dissoc :deco))))
-                  o)]
-          (-> (input/save-object db vk o)
-              (dissoc ::open)
-              (assoc ::input/caret [(if divider? new-id block-id) 0])))
-        (dissoc db ::open))))
+    (apply-kind db vk editor-id block-id
+                (or kind-id (first (nth (matches (query-of db open)) selected nil)))
+                false)
     db))
 
 (flow/reg-event ::choose choose)

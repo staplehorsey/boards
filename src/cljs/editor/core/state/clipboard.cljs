@@ -51,7 +51,7 @@
 (defn paste-link
   "A pasted URL becomes a link. Original: MKd."
   [db vk object-id anchor focus url]
-  (link/insert-link db vk object-id url anchor focus))
+  (link/insert-link db vk object-id url anchor focus (when (= anchor focus) :url)))
 
 (defn paste-text
   "Pasted text: a URL links, other text is read as markdown (its headings,

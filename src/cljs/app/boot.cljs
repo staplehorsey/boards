@@ -2,7 +2,9 @@
   "Application startup: builds the app-db from the saved library, then opens
   the linked, last selected, or first board (creating one if there is none).
   Mirrors the local host adapter of the reference build (src/bridge.js)."
-  (:require [app.pane.layout.state :as layout]
+  (:require [account.state.user]
+            [app.pane.layout.state :as layout]
+            [board.embed.state :as embed]
             [board.viewport.state :as viewport]
             [items.url]
             [board.comment.state]
@@ -206,7 +208,11 @@
                (cond-> (and section-id (nil? preferences)) (section/set-section-expanded section-id true))
                (load-server-items items)
                (with-section-policy workspace-id (:user-id user))
-               (rebuild-order-indexes))]
+               (rebuild-order-indexes)
+               ;; The daily digest goes out in the person's morning. Original: BKb.
+               (flow/dispatch-next :account.state.user/save-timezone)
+               ;; Opened by an Embed… code: the app shows the board alone (board.embed.state).
+               (embed/init selected-id))]
     (if item-error
       ;; An item the user was sent to can't be opened (no access, or it needs a link's
       ;; password): its pane shows why. Original: the item loading error pages (jBi).

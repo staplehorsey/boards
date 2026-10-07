@@ -1,0 +1,75 @@
+# DRAFT (docs/DISTRIBUTION.md, "CI and releases"): GitHub Actions isn't
+# confirmed as this project's CI yet. Self-contained: no secrets.
+#
+# On every push and pull request: the gates the lanes run by hand.
+name: CI
+
+# Manual only until the project decides to run CI on GitHub Actions
+# (docs/DISTRIBUTION.md): then restore `push: {branches: ["**"]}` and
+# `pull_request:`.
+on:
+  workflow_dispatch:
+  # The release workflow runs these first.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  client:
+    name: Client (lint, tests, parity boot)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run lint:requires
+      - name: Compile (no warnings)
+        run: |
+          npx shadow-cljs compile app 2>&1 | tee compile.log
+          grep -q ", 0 warnings" compile.log
+      - run: npm run next:test
+      - name: Parity 01-boot
+        run: |
+          npx playwright install --with-deps chromium
+          node parity/run.mjs --only 01-boot
+
+  desktop:
+    name: Desktop unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm --prefix desktop ci --no-audit --no-fund
+      - run: npm --prefix desktop test
+
+  server:
+    name: Server (cargo test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - run: cargo test --locked
