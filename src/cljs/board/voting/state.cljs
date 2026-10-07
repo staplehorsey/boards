@@ -14,6 +14,7 @@
             [app.snackbar.state]
             [board.viewport.state]
             [board.state.access]
+            [local.sync-views :as sync-views]
             [board.tool.state :as tool]
             [uni.flow :as flow]))
 
@@ -89,6 +90,9 @@
   (let [file-id (active-file-id db)]
     (when (and (api/server-mode?) file-id)
       (call! file-id "voting.start" (when-let [n (flow/sub db ::votes-per-person)] {:votes-per-person n})))
+    ;; The local editions (not parity runs): voting needs a server (local.sync-views).
+    (when (and (not (api/server-mode?)) file-id (sync-views/enabled?))
+      (sync-views/prompt! :voting file-id))
     (if (and (api/server-mode?) file-id) (close-start-panel db) db)))
 
 (flow/reg-event ::start-voting start-voting)

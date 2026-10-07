@@ -49,12 +49,21 @@ repository root.
   caching for hashed files, no-cache for `index.html`/`sw.js`), and a
   `version.json`. Files: `scripts/dist-web.mjs`, `src/html/sw.js`,
   `package.json`.
-- [x] The base path: the bundle is served at the root of an origin
-  (`https://boards.example.com/`). `dist:web` refuses a sub-path because the
-  client's absolute paths would break; a sub-path build is a TODO below.
-- [ ] Sub-path deployments (`https://example.com/boards/`): a base-path
-  closure define used by every `/s/…` reference, the router and the service
-  worker scope. Files: `src/cljs/**` (many lanes), `src/html/*`.
+- [x] The base path: by default the bundle is served at the root of an
+  origin (`https://boards.example.com/`); see the sub-path item below.
+- [x] Sub-path deployments: `npm run dist:web -- --base /boards` builds for
+  `https://example.com/boards/`. The client gets the base as `app.base/path`
+  (the router prefixes its paths with it and strips it from URLs; the service
+  worker registers there); the static files' absolute paths (`"/s/…"`,
+  `url(/fonts/…)`, `src="/js/…"`) are rewritten; `_redirects`/`_headers` name
+  the base. The worker asks for the whole origin's scope so it can still
+  answer the library's `/local/assets/<id>` (the host sends
+  `Service-Worker-Allowed: /` with `sw.js`, which `_headers` does); without
+  it, it settles for the base, and uploaded images still draw on boards
+  (they are read from IndexedDB) but not where the page loads them by URL.
+  `npm run test:web -- dist/web` checks either build. Files:
+  `src/cljs/app/base.cljs`, `src/cljs/red/router.cljs`,
+  `src/cljs/local/service_worker.cljs`, `src/html/sw.js`, `scripts/dist-web.mjs`.
 - [x] `--no-dictionaries` for hosts with file-count or size limits (the
   spelling packs are 149 MB; they load only when a language is chosen).
 - [ ] CDN deploy: a CI job that uploads `dist/web/` (see "CI and releases").
@@ -201,7 +210,7 @@ TODO:
   offline, and the link syncs whenever the server can be reached.
 - **The protocol** is the server's `items.sync` (docs/SERVER.md): one call
   writes our changes and answers everything that changed after the last
-  `stag`. Items are converted with `items.sync.wire` (the same wire format and
+  `stag`; the live socket says when to ask. Items are converted with `items.sync.wire` (the same wire format and
   `writable-types` as live sync in `items.realtime.state`), and the server's
   changes are merged in with live sync's own `apply-remote-items`. A sync runs
   every 15 s while the page is visible, when the browser comes back online,
@@ -241,14 +250,21 @@ TODO:
   browser test of a local page signing in to a dev server and syncing both
   ways, with a conflict and a reload (`tests/editions/local-sync.mjs`), and
   the desktop's sign-in window (`desktop/test/electron-e2e.mjs`).
-- [ ] Live updates while connected: subscribe to `/api/events.sub` with the
-  token (the server reads `Sec-WebSocket-Protocol: boards, bearer.<token>`),
-  and pull on each `items` frame, instead of the timer. (Small change in
-  `server/src/ws.rs`, lane Q.)
-- [ ] Uploaded files in synced boards: `/local/assets/<id>` URLs need
-  uploading to `/assets/<id>` and rewriting on the way out, and downloading on
-  the way in (the `.boards` import already does this rewrite). Until then, a
-  synced board's images stay on the computer that added them.
+- [x] Live updates while connected: while boards are linked, the client keeps
+  a socket on `/api/events.sub` with the token as a WebSocket protocol
+  (`["boards", "bearer.<token>"]`: `auth.rs` reads `bearer.<token>` from
+  `Sec-WebSocket-Protocol`, `ws.rs` answers the `boards` protocol), and an
+  `items` frame from another connection starts a round at once (its own
+  writes carry its connection, so their echo doesn't). The 15 s timer only
+  runs while the socket is down; it reconnects with backoff.
+- [x] Uploaded files in synced boards (`local.sync.assets`): a file keeps its
+  id on both sides. Going up, `/local/assets/<id>` reads `/assets/<id>` and
+  each file a write refers to (by URL or `:attachment-id`) is uploaded first
+  (`attachment.initiate-upload` with that id, one part, complete) unless the
+  server has it; coming down, the server's `/assets/<id>` reads
+  `/local/assets/<id>` and missing files are downloaded into the library
+  first. A file that fails to upload is reported in the dialog and tried
+  again next round; the library's own extras (`<id>.thumbnail`) stay local.
 - [ ] Boards created on the server (or by others) inside a linked folder come
   down (they do), but whole new server boards outside linked folders are not
   offered: a "Download from server" list.
@@ -267,6 +283,9 @@ instead of hiding it or failing:
 | Inbox and email notifications | the sidebar's Inbox |
 | AI ideas and agents (MCP) | the My boards menu → AI agents (MCP)… |
 | Save as template for a team | the board's menu → Save as template… |
+| Comments from others | the comments panel's foot |
+| Voting | the voting panel's Start voting |
+| History (the time machine) | the action bar's time machine |
 
 Each opens the same dialog. Signed out: **Sign in to a server** (the sign-in
 above) or **Set up your own** (two commands: clone and `docker compose up -d`,
@@ -280,9 +299,10 @@ TODO:
   `src/cljs/local/sync_views.cljs`, and a few lines in each feature's view:
   `items/share/views.cljs`, `navbar/views.cljs`,
   `items/views/titlebar/actions_menu.cljs` (other lanes' files).
-- [ ] Prompts for comments from others, voting and history (the time machine)
-  where those panels show locally. Files: `board/comment/`, `board/voting/`,
-  `board/actionbar/` (lanes H, T).
+- [x] Prompts for comments from others (a line at the foot of the comments
+  panel), voting (Start voting) and history (the time machine button). Files:
+  `board/comment/sidebar.cljs`, `board/voting/state.cljs`,
+  `board/actionbar/views.cljs` (a few lines each).
 - [ ] Once signed in, those entry points act on the *server copy* of a
   synced board (share it, open its comments) instead of prompting.
 
@@ -320,7 +340,8 @@ TODO:
 
 ## CI and releases
 
-Nothing runs in CI today (there is no `.github/`). Proposed workflow
+Drafted, not yet confirmed: `.github/workflows/ci.yml` (the gates, on every push and pull
+request) and `.github/workflows/release.yml`. The release workflow
 (`.github/workflows/release.yml`), on a tag `v<version>`:
 
 | Job | Runs on | Does | Artifacts |
@@ -341,7 +362,15 @@ Nothing runs in CI today (there is no `.github/`). Proposed workflow
   token, `CSC_LINK`/`CSC_KEY_PASSWORD`, `APPLE_ID`/
   `APPLE_APP_SPECIFIC_PASSWORD`/`APPLE_TEAM_ID`, `WIN_CSC_LINK`/
   `WIN_CSC_KEY_PASSWORD`.
-- [ ] Write the workflow once the decisions below are made.
+- [x] Draft the workflows (GitHub Actions, unconfirmed). Every publishing step
+  is skipped until its placeholder is set: `vars.BOARDS_IMAGE` (+
+  `REGISTRY_USERNAME`/`REGISTRY_PASSWORD`) pushes the multi-arch image;
+  `vars.WEB_DEPLOY_COMMAND` (+ `WEB_DEPLOY_TOKEN`) uploads `dist/web`; the
+  signing secrets sign the installers. Without them a tag gives a draft GitHub
+  release with the web tarball, the unsigned installers and the image as a
+  tarball.
+- [ ] Desktop auto-update (`electron-updater`, a `publish` provider): waits for
+  the update-server decision.
 
 ## Decisions needed
 

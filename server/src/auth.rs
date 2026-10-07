@@ -60,29 +60,46 @@ pub async fn upsert_user(db: &sqlx::PgPool, subject: &str, email: &str, name: &s
     .await?)
 }
 
+/// The bearer API token of a request: `Authorization: Bearer <token>`, or,
+/// for a WebSocket (which a browser can't give headers), the
+/// `bearer.<token>` entry of `Sec-WebSocket-Protocol` (the local editions'
+/// live sync, docs/DISTRIBUTION.md).
+fn bearer_token(parts: &Parts) -> Option<String> {
+    if let Some(t) = parts
+        .headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+    {
+        return Some(t.to_string());
+    }
+    parts
+        .headers
+        .get_all(axum::http::header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .find_map(|p| p.trim().strip_prefix("bearer.").map(str::to_string))
+}
+
 impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         // Bearer API token.
-        if let Some(token) = parts
-            .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-        {
+        if let Some(token) = bearer_token(parts) {
             let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
                 "UPDATE api_tokens SET last_used = now()
                  WHERE token_hash = $1 AND revoked IS NULL RETURNING user_id, workspace_id",
             )
-            .bind(hash_secret(token))
+            .bind(hash_secret(&token))
             .fetch_optional(&state.db)
             .await?;
             if let Some((user_id, token_workspace)) = row {
                 return Ok(CurrentUser { user_id, token_workspace, visitor: false });
             }
             // An OAuth access token (oauth.rs), for the MCP endpoint only.
-            let user_id = crate::oauth::bearer(state, token, parts.uri.path()).await?.ok_or(ApiError::Unauthorized)?;
+            let user_id = crate::oauth::bearer(state, &token, parts.uri.path()).await?.ok_or(ApiError::Unauthorized)?;
             return Ok(CurrentUser { user_id, token_workspace: None, visitor: false });
         }
         // Session cookie.
@@ -156,5 +173,22 @@ impl axum::extract::OptionalFromRequestParts<AppState> for CurrentUser {
             Err(ApiError::Unauthorized) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bearer_token;
+
+    fn parts(name: &str, value: &str) -> axum::http::request::Parts {
+        axum::http::Request::builder().header(name, value).body(()).unwrap().into_parts().0
+    }
+
+    #[test]
+    fn bearer_from_the_header_or_the_websocket_protocol() {
+        assert_eq!(bearer_token(&parts("authorization", "Bearer bds_1")).as_deref(), Some("bds_1"));
+        assert_eq!(bearer_token(&parts("sec-websocket-protocol", "boards, bearer.bds_2")).as_deref(), Some("bds_2"));
+        assert_eq!(bearer_token(&parts("sec-websocket-protocol", "boards")), None);
+        assert_eq!(bearer_token(&parts("cookie", "boards_session=x")), None);
     }
 }

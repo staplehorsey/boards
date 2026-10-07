@@ -794,6 +794,9 @@ boards with it (docs/DISTRIBUTION.md, `server/src/connect.rs`):
   reads the URL itself).
 - `POST /auth/connect/revoke` with `Authorization: Bearer <token>` revokes that
   token (the app's Sign out).
+- Live sync takes the token too: a browser can't give a WebSocket headers, so
+  `/api/events.sub` also reads it from `Sec-WebSocket-Protocol: boards,
+  bearer.<token>` and answers the `boards` protocol.
 - Every route answers CORS for any origin without credentials, so a page
   elsewhere can call `/api/*` with a bearer token but never with the session.
 - `GET /app-config` also answers `version` (the release), `protocol` and
