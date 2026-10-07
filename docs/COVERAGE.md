@@ -117,8 +117,8 @@ Tables in docs are lane T's (see the table engine).
 | Backlinks on docs and boards | common.backlinks.* | port-only 538 | ported |
 | Other people's carets and selections in docs (rides the presence message: :anchor and :focus) | editor.multiplayer.* | server test collab.mjs | ported |
 | Images: select, resize handles, caption, align left/center/fit to text, crop, download, replace, lightbox; paste of image data | editor.image.*, editor.core.state.clipboard | 532; port-only 539 | ported (bar's Add comment and More menu left out) |
-| Page search (Find in doc): highlights, count, Enter / shift-Enter, opening collapsed toggles | page.search.*, editor.toggle.state | port-only 540 | ported |
-| Toggle list arrow: alt (peers), shift (inside), alt-shift (both) | editor.toggle.state | port-only 541 | ported |
+| Page search (Find in doc): highlights, count, Enter / shift-Enter, opening collapsed toggles | page.search.*, editor.toggle.state | port-only 693 | ported |
+| Toggle list arrow: alt (peers), shift (inside), alt-shift (both) | editor.toggle.state | port-only 694 | ported |
 | Emoji picker (":" menu, skin tone) and the @ search menu (people, teams, files) | editor.ref.plugins.search-menu.* | 533 | ported (the people and teams need our server; the reference's list is empty offline) |
 | Spelling settings: Check spelling, language search, Your dictionary (Edit, Save) | editor.spelling.settings.views | port-only 691 | ported |
 | Mention hint: one-time "Mentioned people are not notified" popup under a person's chip | editor.ref.plugins.people-chip.* | unit test only (needs people from a server) | ported |

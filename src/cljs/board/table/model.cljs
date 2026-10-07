@@ -124,10 +124,13 @@
   {:r0 (min ar fr) :r1 (max ar fr) :c0 (min ac fc) :c1 (max ac fc)})
 
 (defn selected-ids
-  "{:rows [row-id…] :cols [col-id…]} that `sel` takes in."
+  "{:rows [row-id…] :cols [col-id…]} that `sel` takes in (those of them the
+  table still has: undo may have taken the rest out)."
   [table sel]
   (let [[row-ids col-ids] (dims table)
-        {:keys [r0 r1 c0 c1]} (bounds sel)]
+        {:keys [r0 r1 c0 c1]} (bounds sel)
+        r1 (min r1 (dec (count row-ids))) c1 (min c1 (dec (count col-ids)))
+        r0 (min r0 r1) c0 (min c0 c1)]
     {:rows (subvec row-ids r0 (inc r1)) :cols (subvec col-ids c0 (inc c1))}))
 
 (defn all-selected?

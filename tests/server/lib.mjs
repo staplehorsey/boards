@@ -75,3 +75,21 @@ export async function step(label, fn) {
   await fn();
   console.log(`  ✓ ${label} (${Date.now() - started}ms)`);
 }
+
+// Opens the settings dialog with a command menu command (e.g. "Workspace
+// settings"), trying again while the app is still settling; answers the dialog.
+export async function openSettings(page, command = 'Workspace settings') {
+  const dialog = page.getByRole('dialog', {name: 'Workspace settings'});
+  for (let attempt = 0; attempt < 5 && !(await dialog.isVisible()); attempt++) {
+    await page.keyboard.press('Escape');
+    await page.mouse.click(700, 450);
+    await page.keyboard.press('Control+k');
+    await page.waitForTimeout(300);
+    await page.keyboard.type(command);
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Enter');
+    await dialog.waitFor({timeout: 5000}).catch(() => {});
+  }
+  await dialog.waitFor();
+  return dialog;
+}

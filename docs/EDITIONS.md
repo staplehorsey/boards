@@ -20,9 +20,12 @@ and configured. Data moves between all of them as `.boards` files.
 Install it and start drawing; no account, nothing to configure. Boards save
 on your computer. A short tour shows the way around, and **Help → Open the
 Sample Board** imports a board with one of every kind of object. **File → Export** writes a `.boards` file and **File →
-Import** opens one. **File → Connect to a server…** signs in to any Boards
-server and opens your workspaces there. Moving a board between your desktop
-and a server is export → import.
+Import** opens one. **File → Sync with a Server…** signs in to a Boards
+server and keeps the boards you pick in sync with your workspace there: they
+stay on your computer and work offline (docs/DISTRIBUTION.md). **File →
+Connect to a server…** opens a server's own app in a window. Sharing,
+inviting people, the inbox and agents say they need a server, and offer to
+sign in to one or set one up.
 
 ### Personal: "my own Boards, anywhere"
 ```

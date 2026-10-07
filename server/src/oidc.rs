@@ -185,7 +185,7 @@ pub async fn callback(State(st): State<AppState>, headers: HeaderMap, Query(q): 
         let w = workspaces::create(&st.db, user, &label).await?;
         crate::zitadel::create_org(&st, w, &label, &info.sub).await;
     }
-    let session = auth::start_session(&st.db, user).await?;
+    let session = auth::start_sso_session(&st.db, user, "/auth/login").await?;
     let next = url::form_urlencoded::parse(format!("n={next}").as_bytes())
         .find(|(k, _)| k == "n")
         .map(|(_, v)| v.into_owned());
@@ -214,7 +214,8 @@ pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult
 
 /// `GET /invite/{token}`: joins the workspace, logging in first if needed.
 pub async fn invite(State(st): State<AppState>, Path(token): Path<String>, user: Option<CurrentUser>) -> ApiResult<Response> {
-    match user {
+    // An anonymous visitor signs in (or up) first.
+    match user.filter(|u| !u.visitor) {
         Some(u) => {
             let workspace = workspaces::accept_invitation(&st.db, &token, u.user_id).await?;
             crate::account_events::members_changed(&st.hub, workspace, &[u.user_id]);
@@ -227,26 +228,13 @@ pub async fn invite(State(st): State<AppState>, Path(token): Path<String>, user:
     }
 }
 
-/// `GET /share/{token}`: opens a link share (logging in first if needed).
-pub async fn share_link(State(st): State<AppState>, Path(token): Path<String>, user: Option<CurrentUser>) -> ApiResult<Response> {
-    let Some(u) = user else {
-        return Ok(redirect(&format!("/auth/login?next={}", urlencode(&format!("/share/{token}")))));
-    };
-    let opened = match crate::sharing::call(&st, &u, "items.open-share-link", &serde_json::json!({ "token": token })).await {
-        Ok(opened) => opened,
-        // A link with a password: the app asks for it (the password page), then opens the item.
-        Err(ApiError::Coded(StatusCode::LOCKED, "password-required", _)) => return Ok(redirect(&format!("/?share={}", urlencode(&token)))),
-        Err(e) => return Err(e),
-    };
-    let item = opened["item-id"].as_str().unwrap_or_default();
-    Ok(redirect(&format!("/?item={item}")))
-}
-
 #[derive(Deserialize)]
 pub struct DevLoginQuery {
     email: String,
     name: Option<String>,
     next: Option<String>,
+    /// `sso=1`: a session as single sign-on makes them (its workspaces' SSO session timeout applies).
+    sso: Option<String>,
 }
 
 /// `GET /auth/dev-login?email=&name=&next=` (only with `DEV_AUTH=1`): logs in
@@ -262,7 +250,11 @@ pub async fn dev_login(State(st): State<AppState>, Query(q): Query<DevLoginQuery
     if workspaces::list_for_user(&st.db, user).await?.is_empty() {
         workspaces::create(&st.db, user, &format!("{name}'s workspace")).await?;
     }
-    let session = auth::start_session(&st.db, user).await?;
+    let session = if q.sso.is_some() {
+        auth::start_sso_session(&st.db, user, "/auth/login").await?
+    } else {
+        auth::start_session(&st.db, user).await?
+    };
     let mut res = redirect(&safe_next(q.next));
     res.headers_mut().append(SET_COOKIE, cookie(SESSION_COOKIE, &session, 30 * 24 * 3600, false));
     Ok(res)

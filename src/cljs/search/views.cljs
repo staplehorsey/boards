@@ -59,7 +59,8 @@
       detail])])
 
 (defn- results [text scope]
-  (let [{:keys [items objects]} (<sub ::menu/results text)]
+  (let [{:keys [items objects]} (<sub ::menu/results text)
+        file-scope? (= :file (:item-type scope))]
     [:div {:class (css :overscroll-behavior :contain :overflow-y :auto)}
      (cond
        (str/blank? text) nil
@@ -71,17 +72,18 @@
           [:<> [heading "Boards and folders"]
            (for [i items] ^{:key (:item-id i)} [row {:item i :title (model/item-label i)}])])
         (when (seq objects)
-          [:<> [heading (if scope (str "In this " (model/item-type-name scope)) "On boards")]
+          [:<> [heading (if file-scope? (str "In this " (model/item-type-name scope)) "On boards")]
            (for [{:keys [object board text]} objects]
              ^{:key (:item-id object)}
-             [row (if scope
+             [row (if file-scope?
                     {:item board :title text :on-click #(flow/dispatch ::menu/go-to-object object)}
                     {:item board :title text :detail (model/item-label board)})])])])]))
 
 (defn- popup []
   (let [text (<sub ::menu/search-text)
         ;; The file a search is limited to (Search in this board…, file-find).
-        scope (when-let [id (<sub ::menu/scope-id)] (<sub :items.state/item id))]
+        scope (when-let [id (<sub ::menu/scope-id)] (<sub :items.state/item id))
+        label (<sub ::menu/scope-label scope)]
     [:div {:id "search-views-popup"
            :class (css :position :fixed :top "43px" :right "20px" :width "400px" :max-width "calc(100% - 16px)" :z-index 900)}
      [kb/bindings {"esc" #(do (close!) true)}]
@@ -90,7 +92,7 @@
                          :flex-direction :column :min-height 0 :box-shadow (v :shadow-subtle-elevated) :overflow :visible)}
       [:div {:class (css :position :relative)}
        [fancy-input {:variant :search :auto-focus true :max-length 512
-                     :placeholder (if scope (str "Search in this " (model/item-type-name scope)) "Search workspace")
+                     :placeholder (if scope (str "Search in " label) "Search workspace")
                      :aria-label "search text" :type :search :auto-complete "off" :spell-check false
                      :value text
                      ;; Letters are the field's, not the board's tool keys.
@@ -120,7 +122,9 @@
                               :align-items :center :display :flex :padding-block "4px" :padding-inline "8px"
                               :border-radius "4px" :white-space :nowrap :color (v :fg-base-elevated)
                               :background-color (v :bg-menu-item-elevated-hover) :box-shadow (v :shadow-subtler-elevated))}
-         (if scope (str/capitalize (model/item-type-name scope)) "Workspace")]]]
+         (cond (#{"Private" "Team"} label) label
+               scope (str/capitalize (model/item-type-name scope))
+               :else "Workspace")]]]
       [results text scope]]]))
 
 (defn search-popup

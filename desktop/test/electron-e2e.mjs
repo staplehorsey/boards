@@ -9,7 +9,9 @@
 //   3. File → Export… writes the open board as a .boards file;
 //   4. File → Import… reads it back as a copy;
 //   5. File → Connect to a Server… opens a server in its own window;
-//   6. after a restart the library is still there and the tour isn't.
+//   6. File → Sync with a Server… signs the library in to a server (its
+//      /auth/connect page, in a window the main process watches);
+//   7. after a restart the library is still there and the tour isn't.
 //
 // Needs the client in desktop/app (npm run client) and a display: on Linux
 // without one it runs itself under xvfb-run.
@@ -48,8 +50,25 @@ if (!process.env.BOARDS_E2E_EXECUTABLE && !existsSync(path.join(DESKTOP, 'app/in
 const userData = mkdtempSync(path.join(os.tmpdir(), 'boards-desktop-e2e-'));
 const exported = path.join(userData, 'Exported.boards');
 
-// A stand-in Boards server for File → Connect to a Server….
+// A stand-in Boards server for File → Connect to a Server… and Sync with a
+// Server…: its page, /app-config, /auth/connect (which allows at once) and
+// account.get-user for the token it hands out.
 const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type,accept'};
+  const json = body => { res.writeHead(200, {'content-type': 'application/json', ...cors}); res.end(JSON.stringify(body)); };
+  if (req.method === 'OPTIONS') { res.writeHead(204, {...cors, 'access-control-allow-methods': 'GET,POST'}); res.end(); return; }
+  if (url.pathname === '/app-config') return json({auth: 'builtin', connect: true, protocol: 1, 'min-client-protocol': 1, version: 'test'});
+  if (url.pathname === '/auth/connect') {
+    res.writeHead(302, {location: `/auth/connect/done#token=desktop-token&state=${url.searchParams.get('state')}`});
+    res.end();
+    return;
+  }
+  if (url.pathname === '/api/account.get-user') {
+    if (req.headers.authorization !== 'Bearer desktop-token') { res.writeHead(401, cors); res.end('{}'); return; }
+    return json({'user-id': '0f8fad5b-d9cb-469f-a165-70867728950e', email: 'desk@test.dev', name: 'Desk',
+                 workspaces: [{'workspace-id': '7c9e6679-7425-40de-944b-e07fc1f90ae7', name: 'Desk', role: 'owner'}]});
+  }
   res.writeHead(200, {'content-type': 'text/html'});
   res.end('<!doctype html><title>Stand-in server</title><h1>Boards server</h1>');
 });
@@ -107,7 +126,7 @@ const coloredPixels = page => page.evaluate(() => {
 const results = [];
 const check = async (name, fn) => {
   try { await fn(); results.push(['ok', name]); console.log('ok  ', name); }
-  catch (e) { results.push(['FAIL', name]); console.log('FAIL', name, '\n     ', e.message.split('\n')[0]); }
+  catch (e) { results.push(['FAIL', name]); console.log('FAIL', name, '\n     ', e.message.split('\n').slice(0, 6).join(' | ')); }
 };
 
 let {app, page} = await launch();
@@ -148,6 +167,88 @@ await check('File → Import… reads a .boards file back as a copy', async () =
   assert.equal(await title(page), 'Sample board');
 });
 
+const tabTitles = page => page.locator('[data-wc=desktop-tab]').allInnerTexts();
+
+await check('tabs: new, close, reopen, duplicate, pin, next and previous, back', async () => {
+  await page.locator('[data-wc=desktop-tab-bar]').waitFor();
+  assert.equal((await tabTitles(page)).length, 1);
+  const first = await title(page);
+  await menu(app, 'new-tab');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wc=desktop-tab]').length === 2);
+  assert.match(await page.locator('[data-wc=desktop-tab][aria-selected=true]').innerText(), /^My boards/);
+  await menu(app, 'previous-tab');
+  await page.waitForFunction(t => document.querySelector('[aria-description="Click to rename"]')?.textContent.includes(t), first, {timeout: 10000});
+  // Each tab keeps its place: the board's tab shows the board again.
+  await menu(app, 'next-tab');
+  await page.waitForFunction(() => document.querySelector('[data-wc=desktop-tab][aria-selected=true]')?.textContent.includes('My boards'));
+  await menu(app, 'close-tab');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wc=desktop-tab]').length === 1);
+  await app.evaluate(({Menu}) => { if (!Menu.getApplicationMenu().getMenuItemById('reopen-tabs').enabled) throw new Error('Reopen is off'); });
+  await menu(app, 'reopen-tabs');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wc=desktop-tab]').length === 2);
+  // The tab's menu: duplicate, pin.
+  await page.locator('[data-wc=desktop-tab]').first().click({button: 'right'});
+  await page.locator('[data-wc=duplicate-tab]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-wc=desktop-tab]').length === 3);
+  await page.locator('[data-wc=desktop-tab]').last().click({button: 'right'});
+  await page.locator('[data-wc=pin-tab]').click();
+  await page.waitForFunction(() => !document.querySelector('[data-wc=desktop-tab]').querySelector('[data-wc=desktop-tab-close]'));
+  // Close the extra tabs again: back to the board alone.
+  await page.locator('[data-wc=desktop-tab]').first().click({button: 'right'});
+  await page.locator('[data-wc=pin-tab]').click();
+  const boardTab = page.locator('[data-wc=desktop-tab]', {hasText: first}).first();
+  await boardTab.click({button: 'right'});
+  await page.locator('[data-wc=close-other-tabs]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-wc=desktop-tab]').length === 1);
+  await page.waitForFunction(t => document.querySelector('[aria-description="Click to rename"]')?.textContent.includes(t), first, {timeout: 10000});
+  // The tab's history: a new board, then Back.
+  await menu(app, 'new-board');
+  await page.waitForFunction(t => !document.querySelector('[aria-description="Click to rename"]')?.textContent.includes(t), first, {timeout: 10000});
+  await menu(app, 'back');
+  await page.waitForFunction(t => document.querySelector('[aria-description="Click to rename"]')?.textContent.includes(t), first, {timeout: 10000});
+});
+
+await check('menus: Interface Scale, Keyboard Shortcuts, Find, Paste and Match Style', async () => {
+  const zoom = () => app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+  await menu(app, 'interface-zoom-in');
+  assert.equal(await zoom(), 1.1);
+  const label = await app.evaluate(({Menu}) => Menu.getApplicationMenu().getMenuItemById('current-interface-scale').label);
+  assert.equal(label, '110%');
+  await menu(app, 'interface-reset-zoom');
+  assert.equal(await zoom(), 1);
+  await menu(app, 'keyboard-shortcuts');
+  await page.locator('#kb-shortcuts-title').waitFor({timeout: 5000});
+  await page.keyboard.press('Escape');
+  const items = await app.evaluate(({Menu}) => ['find', 'search', 'paste-and-match-style', 'toggle-sidebar', 'zoom-in', 'new-window', 'reset-app-data']
+    .filter(id => !Menu.getApplicationMenu().getMenuItemById(id)));
+  assert.deepEqual(items, [], 'menu items there');
+  // Toggle Sidebar presses CmdOrCtrl+E in the page (its own shortcut).
+  const navbarShown = () => page.evaluate(() => { const r = document.querySelector('[id^=navbar]')?.getBoundingClientRect(); return !!r && r.right > 10; });
+  const shown = await navbarShown();
+  await menu(app, 'toggle-sidebar');
+  await page.waitForFunction(s => { const r = document.querySelector('[id^=navbar]')?.getBoundingClientRect(); return (!!r && r.right > 10) !== s; }, shown, {timeout: 5000});
+  await menu(app, 'toggle-sidebar');
+  await page.waitForFunction(s => { const r = document.querySelector('[id^=navbar]')?.getBoundingClientRect(); return (!!r && r.right > 10) === s; }, shown, {timeout: 5000});
+  const updates = await app.evaluate(({Menu}) => !!Menu.getApplicationMenu().getMenuItemById('check-for-updates'));
+  assert.equal(updates, false, 'no update check without an update feed');
+});
+
+await check('File → New Window opens another window on the same library', async () => {
+  const opened = app.waitForEvent('window');
+  await menu(app, 'new-window');
+  const second = await opened;
+  await second.locator('[aria-description="Create new…"]').first().waitFor({timeout: 30000});
+  const count = async p => (await boardTitles(p)).length;
+  await second.waitForFunction(n => document.querySelectorAll('[id^=navbar] [data-wc=item]').length === n, await count(page), {timeout: 10000});
+  // A board made in the first window shows in the second.
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('window='))?.focus());
+  const before = await count(second);
+  await menu(app, 'new-board');
+  await second.waitForFunction(n => document.querySelectorAll('[id^=navbar] [data-wc=item]').length === n + 1, before, {timeout: 10000});
+  assert.equal(await second.evaluate(() => document.querySelectorAll('[data-wc=desktop-tab]').length), 1, 'its own tabs');
+  await second.close();
+});
+
 await check('File → Connect to a Server… opens the server in its own window', async () => {
   const dialogWindow = app.waitForEvent('window');
   await menu(app, 'connect');
@@ -163,6 +264,30 @@ await check('File → Connect to a Server… opens the server in its own window'
   await remote.close();
 });
 
+await check('File → Sync with a Server… signs the library in to a server', async () => {
+  await menu(app, 'sync');
+  await page.locator('[data-wc=server-sync-dialog]').waitFor({timeout: 10000});
+  await page.locator('[data-wc=sync-server-address]').fill(serverUrl);
+  await page.locator('[data-wc=sync-sign-in]').click();
+  await page.waitForFunction(() => window.__boardsLocalSync?.connected(), null, {timeout: 15000});
+  await page.locator('[data-wc=sync-board-list]').waitFor();
+  assert.match(await page.locator('[data-wc=server-sync-dialog]').innerText(), /desk@test\.dev/);
+  for (let i = 0; i < 20 && app.windows().length > 1; i++) await page.waitForTimeout(100);
+  assert.equal(app.windows().length, 1, 'the sign-in window closed');
+  await page.keyboard.press('Escape');
+});
+
+await check('a boards://open link opens the server page in its own window, as the desktop app', async () => {
+  const opened = app.waitForEvent('window');
+  const target = `${serverUrl}/plan-abc123`;
+  await app.evaluate(({app}, url) => app.emit('open-url', {preventDefault() {}}, url), 'boards://open?url=' + encodeURIComponent(target));
+  const remote = await opened;
+  await remote.waitForLoadState();
+  assert.equal(remote.url(), target);
+  assert.match(await remote.evaluate(() => navigator.userAgent), / BoardsDesktop\//);
+  await remote.close();
+});
+
 errors.push(...page.errors);
 await app.close();
 ({app, page} = await launch());
@@ -171,6 +296,7 @@ await check('after a restart the library is still there, without the tour', asyn
   await page.waitForTimeout(2500);
   assert.equal((await boardTitles(page)).filter(t => t === 'Sample board').length, 2);
   assert.equal(await page.locator('[data-wc=tour]').count(), 0);
+  assert.equal((await tabTitles(page)).length, 1, 'the tabs are kept');
   await shot(page, 'restarted');
   const recent = await app.evaluate(({Menu}) => Menu.getApplicationMenu().items
     .find(i => i.label === 'File').submenu.items.find(i => i.label === 'Recent Servers').submenu.items.map(i => i.label));

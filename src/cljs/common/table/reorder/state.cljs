@@ -6,8 +6,8 @@
   (:require [board.pointer.state.busy]
             [board.table.model :as model]
             [board.table.ops :as ops]
+            [common.table.state.table :as table-state]
             [common.table.state.undo]
-            [items.state :as items]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::dragging? (fn [db] (boolean (::dnd db))))
@@ -26,7 +26,7 @@
   "The pointer is over board point `pos` with the grips taken up."
   [db pos]
   (if-let [d (::dnd db)]
-    (assoc-in db [::dnd :target] (model/drop-target (items/get-item db (:id d)) d pos))
+    (assoc-in db [::dnd :target] (model/drop-target (table-state/table db (:id d)) d pos))
     db))
 
 (flow/reg-event ::set-drop-target-from-window-coords set-drop-target-from-window-coords)

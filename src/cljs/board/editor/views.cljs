@@ -25,6 +25,7 @@
             [editor.core.state.input]
             [editor.core.state.hover]
             [editor.plugin.hooks :as hooks]
+            [editor.ref.preview.state]
             [editor.selection.dom :as selection-dom]
             [editor.spelling.state]
             [editor.core.views.input :as input]
@@ -97,6 +98,11 @@
   which registers itself: its controls are in the context bar's namespaces,
   which need this one."}
   page-selection-bar
+  (atom nil))
+
+(defonce ^{:doc "The view of a doc's table block ((fn [attrs block]); page.table.views), which
+  registers itself: it draws the table with the table engine's chrome, which needs this namespace."}
+  table-block-view
   (atom nil))
 
 (def text-style
@@ -624,7 +630,16 @@
                                                              :style {:background "oklch(72% 0.154803 301 / 15%)" :border-radius "4px"
                                                                      :color "oklch(55% 0.17 301)" :padding "0 2px"}
                                                              :on-click (when (:item-id attrs)
-                                                                         (fn [_] (flow/dispatch (keyword "app.boot" "open-item") (:item-id attrs)))))
+                                                                         (fn [_]
+                                                                           (flow/dispatch :editor.ref.preview.state/close)
+                                                                           (flow/dispatch (keyword "app.boot" "open-item") (:item-id attrs))))
+                                                             ;; A board's or doc's preview card. Original: preview-ref.
+                                                             :on-mouse-enter (when (:item-id attrs)
+                                                                               (fn [^js e]
+                                                                                 (let [r (.getBoundingClientRect (.-currentTarget e))]
+                                                                                   (flow/dispatch :editor.ref.preview.state/hover (:item-id attrs)
+                                                                                                  {:x (.-left r) :y (.-top r) :width (.-width r) :height (.-height r)}))))
+                                                             :on-mouse-leave (when (:item-id attrs) #(flow/dispatch :editor.ref.preview.state/leave)))
                                            (= :comment k) (assoc :data-comment-tag (str (:id attrs))
                                                                  :on-click (fn [_] (flow/dispatch :editor.blockument.comment.state/open-tag
                                                                                                   (:page attrs) (:id attrs)))))]
@@ -784,6 +799,7 @@
                                                    :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
       (:image :attachment) ^{:key (str id)} [image-views/block attrs (:item-id object) id block]
+      :table ^{:key (str id)} [@table-block-view attrs block]
       :embed ^{:key (str id)} [embed-views/block attrs (:item-id object) id block]
       :nest ^{:key (str id)} [nest-views/nest-block (-> attrs (update :class str " nest default-nest") (dissoc :style)) block]
       :divider ^{:key (str id)}

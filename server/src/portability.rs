@@ -650,6 +650,7 @@ fn content_disposition(name: &str) -> String {
 
 /// `POST /api/workspace.export`: the `.boards` file.
 pub async fn export_route(State(st): State<AppState>, user: CurrentUser, Query(q): Query<PortQuery>, body: Bytes) -> ApiResult<Response> {
+    crate::visitors::require_account(&user)?;
     let p: Value = serde_json::from_slice::<Value>(&body).ok().map(|b| b["params"].clone()).unwrap_or(Value::Null);
     let uuid = |k: &str| p.get(k).and_then(Value::as_str).map(|s| Uuid::parse_str(s).map_err(|e| bad(format!("{k}: {e}")))).transpose();
     let w = uuid("workspace-id")?.or(q.workspace_id);
@@ -665,6 +666,7 @@ pub async fn export_route(State(st): State<AppState>, user: CurrentUser, Query(q
 /// `POST /api/workspace.import?workspace-id=…&parent-id=…` with the file as
 /// the body.
 pub async fn import_route(State(st): State<AppState>, user: CurrentUser, Query(q): Query<PortQuery>, body: Bytes) -> ApiResult<Json<Value>> {
+    crate::visitors::require_account(&user)?;
     Ok(Json(import(&st, &user, q.workspace_id, q.parent_id, &body).await?))
 }
 

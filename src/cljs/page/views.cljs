@@ -27,6 +27,7 @@
             [page.history.state :as page-history]
             [page.outline.views :as outline]
             [page.state :as page-state]
+            [page.table.views]
             [page.text-options.state :as text-options]
             [page.zen-mode.state :as zen]
             [page.zen-mode.views :as zen-views]

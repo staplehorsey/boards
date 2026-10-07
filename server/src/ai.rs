@@ -30,6 +30,32 @@ impl std::fmt::Debug for Secret {
 pub struct Anthropic {
     pub api_key: Secret,
     pub base_url: String,
+    /// The models the agent chat offers (`AI_MODELS`), as (id, label); the
+    /// first is the default.
+    pub models: Vec<(String, String)>,
+}
+
+/// The chat's models when `AI_MODELS` doesn't say: the current Claude models.
+pub const DEFAULT_MODELS: &[(&str, &str)] =
+    &[("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-4-5", "Haiku 4.5")];
+
+/// `AI_MODELS`: `id=Label` pairs separated by commas (a bare id is its own
+/// label); the first is the default. Empty or unset: `DEFAULT_MODELS`.
+pub fn parse_models(v: Option<&str>) -> Vec<(String, String)> {
+    let out: Vec<(String, String)> = v
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|pair| {
+            let (id, label) = pair.split_once('=').unwrap_or((pair, pair));
+            let (id, label) = (id.trim(), label.trim());
+            (!id.is_empty()).then(|| (id.to_string(), if label.is_empty() { id } else { label }.to_string()))
+        })
+        .collect();
+    if out.is_empty() {
+        DEFAULT_MODELS.iter().map(|(i, l)| (i.to_string(), l.to_string())).collect()
+    } else {
+        out
+    }
 }
 
 pub fn enabled(st: &AppState) -> bool {
@@ -119,7 +145,17 @@ mod tests {
 
     #[test]
     fn the_key_is_not_printed() {
-        let a = Anthropic { api_key: Secret("sk-secret".into()), base_url: "x".into() };
+        let a = Anthropic { api_key: Secret("sk-secret".into()), base_url: "x".into(), models: vec![] };
         assert!(!format!("{a:?}").contains("sk-secret"));
+    }
+
+    #[test]
+    fn the_models_come_from_ai_models() {
+        assert_eq!(parse_models(None)[0].0, "claude-opus-5-5");
+        assert_eq!(parse_models(Some(" ")).len(), 3);
+        assert_eq!(
+            parse_models(Some("claude-haiku-4-5=Fast, claude-opus-5-5")),
+            vec![("claude-haiku-4-5".to_string(), "Fast".to_string()), ("claude-opus-5-5".to_string(), "claude-opus-5-5".to_string())]
+        );
     }
 }

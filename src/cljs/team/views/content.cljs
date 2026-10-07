@@ -98,6 +98,21 @@
                           :on-click #(flow/dispatch :team.state.workspace-teams/join-team team-id)}
    [:span {:class (css :padding-inline "4px")} "Join team"]])
 
+(defn- leave-button
+  "Original: vdj (Leave team)."
+  [{:keys [team-id]}]
+  [titlebar/group-button {:tooltip "Leave team" :data-wc "leave-team"
+                          :on-click #(settings/leave-team! team-id)}
+   [:span {:class (css :padding-inline "4px")} "Leave team"]])
+
+(defn- home-button
+  "Opens the team's home board or doc. Original: the team's home tab (team.state.home)."
+  [team]
+  [titlebar/group-button {:tooltip "Team home" :data-wc "team-home"
+                          :on-click #(settings/open-team! team)}
+   [icon {:icon :home-20 :width 20 :height 20}]
+   [:span {:class (css :padding-inline "4px")} "Home"]])
+
 (defn- agent-button
   "Opens the AI agent, where there is one. Original: rdi."
   []
@@ -119,8 +134,10 @@
      (when (and team (not mini?)) [private-badge team])
      (when (and team (not mini?))
        [:<>
+        (when (:home-item-id team) [home-button team])
         (when (and (not (:member? team)) (not (:private? team))) [join-button team])
-        [members-button team]])
+        [members-button team]
+        (when (:member? team) [leave-button team])])
      [file-titlebar/search-button]
      [agent-button]]))
 

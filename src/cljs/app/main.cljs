@@ -1,6 +1,8 @@
 (ns app.main
   "Entry point. `boot` loads the saved library and starts the app."
-  (:require [account.state.events]
+  (:require [oauth.state]
+            [oauth.views]
+            [account.state.events]
             [icon.state :as icon-state]
             [app.api :as api]
             [app.boot :as boot]
@@ -8,12 +10,15 @@
             [app.modules]
             [app.root.views :as root]
             [app.server :as server]
+            [desktop.links.views :as desktop-links]
+            [app.version :as version]
             [items.realtime.state :as realtime]
             [local.backups :as backups]
             [local.desktop :as desktop]
             [local.library :as library]
             [local.portability :as portability]
             [local.service-worker :as service-worker]
+            [local.sync-views :as sync-views]
             [notifications.state]
             [local.tour :as tour]
             [parity.probe :as probe]
@@ -66,6 +71,7 @@
   (portability/install!)
   (desktop/install!)
   (tour/install!)
+  (sync-views/install!)
   (probe/mark-ready!))
 
 (defn- boot-local []
@@ -92,14 +98,18 @@
   (content-size/watch-viewport-size!)
   (load-workspace-data!)
   (flow/dispatch :notifications.state/start)
+  ;; /oauth: an app asks to connect (oauth.state).
+  (flow/dispatch :oauth.state/start)
   (server/watch-client-state!)
   (server/install-test-hooks!)
   (realtime/start! @flow/app-db items)
   (render!)
+  (desktop-links/install!)
   (tour/install!)
   (probe/mark-ready!))
 
 (defn- boot-server []
+  (version/check-served-by-server! @api/server-config)
   (-> (server/load!)
       (.then start-server!)
       (.catch (fn [error]

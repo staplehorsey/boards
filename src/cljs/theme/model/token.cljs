@@ -723,3 +723,10 @@
 
 (defn dark-color-map [theme]
   (fn [s] (dark-token-csscol s theme)))
+
+;; A mention's chip on the canvas (board.object.render): the purple of the
+;; original's :ref element (its CSS background and color).
+(defmethod token->light-csscol :mention-bg [_ _color _theme] "oklch(72% 0.154803 301 / 15%)")
+(defmethod token->dark-csscol :mention-bg [_ _color _theme] "oklch(72% 0.154803 301 / 25%)")
+(defmethod token->light-csscol :mention-text [_ _color _theme] "oklch(55% 0.17 301)")
+(defmethod token->dark-csscol :mention-text [_ _color _theme] "oklch(80% 0.11 301)")

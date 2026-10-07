@@ -93,3 +93,29 @@
     (is (= "Home page" (apply str (map #(get-in % [:content 0]) (vals (get-in o [:data :content]))))))
     (is (re-find #"Home" (pr-str (get-in o [:data :gfx]))) "drawn instead of the address")
     (is (not (re-find #"example\.com" (pr-str (get-in o [:data :gfx :children])))) "not the address")))
+
+(defn- board-link [data]
+  (link-object (merge {:link-type :boards :url "/board-abc" :thumbnail-url "/board-abc/thumbnail" :icon-name "wx-boards-board-v3"
+                       :content {(random-uuid) {:tag :p :idx "12" :content ["Plan"]}}
+                       :rect {:x 120 :y 240 :width 302 :height 204}}
+                      data)))
+
+(deftest a-link-to-a-board-is-its-title-over-its-thumbnail
+  (let [o (render/render-object (board-link {}) context)
+        {:keys [rect content-rect text-rect tsized style]} (:data o)]
+    (testing "a card as wide as the thumbnail with the room round it, as high as the title and thumbnail need on the grid"
+      (is (= {:x 120 :y 240 :width 302 :height 204} rect))
+      (is (zero? (mod (:height rect) 12)))
+      (is (true? tsized)))
+    (testing "the title is after the icon, at the top of the room it has"
+      (is (= {:x 120 :y 240 :width 302 :height 46} content-rect))
+      (is (= {:x 162 :y 249 :height 24} (select-keys text-rect [:x :y :height]))))
+    (is (= {:vertical-align :top :text-align :left} (select-keys style [:vertical-align :text-align])))
+    (is (link/resizable? o))
+    (is (not (link/resizable? (render/render-object (link-object {:url "https://example.com/"}) context))))))
+
+(deftest a-card-keeps-the-width-it-is-resized-to
+  (let [o (render/render-object (board-link {:tsized true :rect {:x 0 :y 0 :width 402 :height 204}}) context)]
+    (is (= 402 (get-in o [:data :rect :width])))
+    (is (= 0 (mod (get-in o [:data :rect :height]) 12)))
+    (is (< 204 (get-in o [:data :rect :height])) "taller with its wider picture")))

@@ -11,6 +11,7 @@ export default {
     const add = page.locator('[data-wc=multipage-add-page]');
     if (!(await add.count())) return;
     await add.click();
+    await page.locator('[data-wc=folder-new-tab]').getByText('Board', {exact: true}).click();
     await page.waitForTimeout(800);
     await checkpoint('two-tabs');
     const tabs = page.locator('[data-wc=multipage-tab]');

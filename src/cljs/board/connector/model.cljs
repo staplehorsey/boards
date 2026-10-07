@@ -354,13 +354,20 @@
           ;; A text color of its own, picked in the label's context bar. Original: vL.
           text-color (get-in connector [:data :style :text-color] :default)
           [text-token text-key] (if (= :default text-color) [:text color] [:text-col text-color])
-          laid (when text? (render/lay-out connector label-font-size nil))
+          ;; The size, and the side of the anchor, its style says (the middle by default). Original:
+          ;; tBd with tQc.
+          size (get render/text-font-sizes (get-in connector [:data :style :font-size]) label-font-size)
+          x-align (get-in connector [:data :style :text-align] :center)
+          y-align (get-in connector [:data :style :vertical-align] :center)
+          {:keys [left top right bottom]} (label-padding-for connector)
+          laid (when text? (render/lay-out connector size nil))
           lines (mapcat :lines laid)
           ;; An empty label being edited keeps room for its "Add text" hint.
-          w (if text? (layout/text-width lines) (layout/measure "Add text" label-font-size))
-          h (* (layout/line-height label-font-size) (if text? (count lines) 1))
-          r {:x (- ax (/ w 2)) :y (- ay (/ h 2)) :width w :height h}
-          {:keys [left top right bottom]} (label-padding-for connector)
+          w (if text? (layout/text-width lines) (layout/measure "Add text" size))
+          h (* (layout/line-height size) (if text? (count lines) 1))
+          r {:x (case x-align :left (+ ax left) :right (- ax w right) (- ax (/ w 2)))
+             :y (case y-align :top (+ ay top) :bottom (- ay h bottom) (- ay (/ h 2)))
+             :width w :height h}
           split (without-rect path {:x (- (:x r) left) :y (- (:y r) top)
                                     :width (+ w left right) :height (+ h top bottom)})
           parts (.subpaths ^js split)
@@ -375,8 +382,8 @@
       {:text-rect r
        :path path
        :content (when text?
-                  (render/text-gfx laid (:y r) label-font-size
-                                   (fn [line] (+ (:x r) (/ (- w (:width line)) 2)))
+                  (render/text-gfx laid (:y r) size
+                                   (fn [line] (+ (:x r) (case x-align :left 0 :right (- w (:width line)) (/ (- w (:width line)) 2))))
                                    [(token/token-str text-token text-key) (token/token->csscol text-token text-key theme :light)]))})))
 
 ;; ---------------------------------------------------------------------------
