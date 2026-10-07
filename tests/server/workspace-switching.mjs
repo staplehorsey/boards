@@ -82,7 +82,7 @@ await run('workspace switching', async browser => {
     const dialog = page.locator('[data-wc=leave-workspace-dialog]');
     await dialog.getByText(/stays in the workspace, hidden from everyone/).waitFor();
     await dialog.getByRole('button', {name: 'Leave workspace'}).click();
-    await waitFor(() => page.evaluate(w => window.__boards?.workspaceId?.() === w, own), {message: 'home after leaving', timeout: 20000});
+    await waitFor(() => page.evaluate(w => window.__boards?.workspaceId?.() === w, own).catch(() => false), {message: 'home after leaving', timeout: 20000});
     const ws = (await bob.call('account.get-user')).workspaces.map(w => w['workspace-id']);
     assert.ok(!ws.includes(studio));
     // The owner has no Leave (they hand the workspace over first).

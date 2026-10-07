@@ -19,7 +19,7 @@ await run('usage', async browser => {
   const name = `Usage ${Date.now().toString(36)}`;
   const w = await ann.workspace(name);
   await join(ann, w, bob, 'viewer');
-  let page;
+  let page, billing;
 
   await step('storage and egress: an upload counts its size; each download counts', async () => {
     const id = await uploadPng(ann, w, bytes);
@@ -33,6 +33,8 @@ await run('usage', async browser => {
     assert.equal(u.storage.used, bytes.length);
     assert.ok(u['egress-bytes'] >= 2 * bytes.length, `egress ${u['egress-bytes']}`);
     assert.deepEqual([u.editors, u['free-members']], [1, 1], 'the viewer is free');
+    billing = u.billing;
+    if (billing) assert.deepEqual([u.plan, u.seats, u.lapsed, u.billed['month-cents']], ['trial', 3, null, 0], 'a trial: 3 seats, no charge');
     assert.ok(u.trend.some(d => d['storage-bytes'] === bytes.length), JSON.stringify(u.trend));
     // Viewers don't see it.
     await rejects(bob.call('workspace.get-usage', {'workspace-id': w}), 403);
@@ -101,6 +103,10 @@ await run('usage', async browser => {
     await usage.getByText('AI credits').waitFor();
     await usage.getByText(/1 viewers and commenters \(free\)/).waitFor();
     await usage.locator('[data-wc=usage-trend]').waitFor();
+    if (billing) {
+      await usage.getByText('1 of 3 seats').waitFor();
+      await usage.getByText('Trial: no charge').waitFor();
+    }
     assert.equal(await usage.getByText(/margin|cost/i).count(), 0, 'no internal costs');
   });
 
