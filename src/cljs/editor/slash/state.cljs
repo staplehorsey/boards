@@ -9,13 +9,12 @@
   link menu.
   The Workspace link item types an @ (the mention menu opens), the Emoji item
   opens the emoji menu.
-  TODO(port): the items Table, Board, Doc, Folder, Embed and Template of the
-  original's menu (between Quote and Section divider). Board, Doc and Folder
-  make an item under the doc (a :file whose :block is {:tag :nest :mode
-  :embed|:nest ...}, a folder named at random) that is opened for its title
-  and shown in the doc as a nest block with a title bar and a preview; Table,
-  Embed and Template need the doc's table, embed and template blocks. All
-  of them are blocks that are items, which come with the doc's storage."
+  Board, Doc and Folder make an item under the doc (a :file or :folder whose
+  :data :block is {:tag :nest ...}, a folder named at random), take the slash
+  paragraph's place, and open it; the doc shows it as a nest block
+  (editor.nest.views).
+  TODO(port): the items Table, Embed and Template of the original's menu: they
+  need the doc's table, embed and template blocks."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.views.input :as input]
