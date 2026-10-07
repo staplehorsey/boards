@@ -123,8 +123,10 @@ impl Audience {
 
 /// What connection `me` with `audience` sends for `p`, if anything: the
 /// event as encoded once for everyone, or (when only some of its items may
-/// be heard of) those items, encoded for this connection.
-async fn outgoing(st: &AppState, audience: &Audience, me: Uuid, p: &Published) -> Option<Utf8Bytes> {
+/// be heard of) those items, encoded for this connection. Presence of the
+/// connections `gone` (that left, as this connection has heard) is left out.
+/// (A connection hears its own presence in a batch, and skips it.)
+async fn outgoing(st: &AppState, audience: &Audience, gone: &HashSet<Uuid>, p: &Published) -> Option<Utf8Bytes> {
     match &p.event {
         Event::Items { stag, items, origin } => {
             let mut keep = Vec::with_capacity(items.len());
@@ -143,15 +145,32 @@ async fn outgoing(st: &AppState, audience: &Audience, me: Uuid, p: &Published) -
                 serde_json::to_string(&Event::Items { stag: *stag, items: kept, origin: *origin }).ok().map(Into::into)
             }
         }
-        // A connection doesn't hear its own presence.
-        Event::Presence { connection, .. } if *connection == me => None,
-        Event::Presence { board_id, .. } | Event::Voting { board_id, .. } => {
+        Event::Presences { board_id, presences } => {
+            let sees = match p.lineage.first().filter(|l| !l.is_empty()) {
+                Some(l) => audience.sees(l),
+                None => audience.sees_in_db(st, *board_id, None).await,
+            };
+            if !sees {
+                None
+            } else if presences.iter().any(|s| gone.contains(&s.connection)) {
+                let kept: Vec<_> = presences.iter().filter(|s| !gone.contains(&s.connection)).cloned().collect();
+                if kept.is_empty() {
+                    return None;
+                }
+                serde_json::to_string(&Event::Presences { board_id: *board_id, presences: kept }).ok().map(Into::into)
+            } else {
+                Some(p.json())
+            }
+        }
+        Event::Voting { board_id, .. } => {
             let sees = match p.lineage.first().filter(|l| !l.is_empty()) {
                 Some(l) => audience.sees(l),
                 None => audience.sees_in_db(st, *board_id, None).await,
             };
             sees.then(|| p.json())
         }
+        // (Presence is heard in batches.)
+        Event::Presence { .. } => None,
         Event::Account { .. } if audience.root.is_some() => None,
         Event::Closed => None,
         Event::Account { .. } | Event::Left { .. } => Some(p.json()),
@@ -222,7 +241,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                                 }
                                 _ => {}
                             }
-                            if let Some(text) = outgoing(&st, &audience, connection, &p).await { out.push(text); }
+                            if let Some(text) = outgoing(&st, &audience, &gone, &p).await { out.push(text); }
                         }
                         // Fell behind: tell the client to resync from its stag.
                         Err(RecvError::Lagged(_)) => out.push(json!({"type": "resync"}).to_string().into()),
@@ -241,10 +260,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                 let mut pv = pv.ok();
                 for _ in 0..BATCH {
                     let Some(p) = pv.take() else { break };
-                    let left = matches!(&p.event, Event::Presence { connection: c, .. } if gone.contains(c));
-                    if !left {
-                        if let Some(text) = outgoing(&st, &audience, connection, &p).await { out.push(text); }
-                    }
+                    if let Some(text) = outgoing(&st, &audience, &gone, &p).await { out.push(text); }
                     pv = sub.presence.try_recv().ok();
                 }
                 if !send_all(&mut tx, &mut out).await { break; }

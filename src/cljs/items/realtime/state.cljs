@@ -320,6 +320,13 @@
                    (flow/dispatch ::apply-remote-items (aget body "items")))))
         (.catch (fn [e] (js/console.warn "items.sync failed" e))))))
 
+(defn set-presences
+  "The presence of connections on `board-id`: [connection user-id state]s."
+  [db board-id presences]
+  (reduce (fn [db [connection user-id state]] (mp/set-presence db board-id connection user-id state)) db presences))
+
+(flow/reg-event ::set-presences set-presences)
+
 (defn- on-message [^js e]
   (let [^js msg (js/JSON.parse (.-data e))]
     (case (.-type msg)
@@ -334,11 +341,16 @@
       "account" (flow/dispatch (keyword "account.state.events" "account-event") (aget msg "event")
                                (some-> (aget msg "workspace-id") uuid))
       "voting" (flow/dispatch (keyword "board.voting.state" "session-changed") (uuid (aget msg "board-id")))
-      "presence" (do (flow/dispatch ::mp/set-presence (uuid (aget msg "board-id")) (aget msg "connection")
-                                    (uuid (aget msg "user-id"))
-                                    (js->clj (aget msg "state") :keywordize-keys true))
-                     ;; Their moves, if any, move the objects here too.
-                     (flow/dispatch :board.multiplayer.moves/sync))
+      ;; Everyone's latest presence on a board, gathered by the server (ours among it).
+      "presences" (let [me (:connection @state)
+                        others (remove #(= me (aget % "connection")) (aget msg "presences"))]
+                    (when (seq others)
+                      (flow/dispatch ::set-presences (uuid (aget msg "board-id"))
+                                     (mapv (fn [^js p] [(aget p "connection") (uuid (aget p "user-id"))
+                                                        (js->clj (aget p "state") :keywordize-keys true)])
+                                           others))
+                      ;; Their moves, if any, move the objects here too.
+                      (flow/dispatch :board.multiplayer.moves/sync)))
       "left" (do (flow/dispatch ::mp/remove-connection (aget msg "connection"))
                  (flow/dispatch :board.multiplayer.moves/sync))
       "written" (do (written! (aget msg "stag"))

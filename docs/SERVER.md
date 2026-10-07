@@ -661,8 +661,10 @@ makes a new board from it.
 
 - Server → client: `{"type":"hello","connection":uuid}`; `{"type":"items",
   "stag":n,"items":[...],"origin":uuid|null}` for every commit in the
-  workspace (a client skips its own `origin`); `{"type":"presence",
-  "board-id","user-id","connection","state"}`; `{"type":"left",
+  workspace (a client skips its own `origin`); `{"type":"presences",
+  "board-id","presences":[{"user-id","connection","state"}]}` every 50 ms
+  while people on a board move, with the latest state of each connection
+  that changed (the client's own among them: it skips it); `{"type":"left",
   "connection"}`; `{"type":"voting","board-id","session-id"}` (a voting
   session started or ended); `{"type":"account","event","workspace-id"}` (see
   "Account events"); `{"type":"resync"}` (fell behind: call `items.sync` from

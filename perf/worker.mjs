@@ -20,7 +20,7 @@ const clients = [];
 const stats = {
   msgsIn: 0, bytesIn: 0, msgsOut: 0, bytesOut: 0, loadBytes: 0,
   writes: 0, writeItems: 0, acked: 0, errors: 0, resyncs: 0, syncs: 0, syncBytes: 0, closes: 0, connectFailures: 0,
-  marksSeen: 0, presenceSeen: 0,
+  marksSeen: 0, presenceSeen: 0, presenceFrames: 0,
 };
 let hist = newHists();
 function newHists() {
@@ -84,7 +84,22 @@ class Client {
       const ws = new WebSocket(`${cfg.base.replace('http', 'ws')}/api/events.sub?${q}`, {headers: {cookie: this.cookie}, perMessageDeflate: false});
       this.ws = ws;
       let opened = false;
-      ws.on('message', (data, isBinary) => this.onMessage(isBinary ? data : data.toString(), resolve));
+      ws.on('message', (data, isBinary) => {
+        // A viewer that doesn't measure reads only the frame's start (type
+        // and stag): decoding every frame of thousands of viewers would make
+        // the load generator the bottleneck.
+        if (!this.measure && data.length > 200) {
+          const head = data.toString('latin1', 0, 48);
+          if (head.startsWith('{"type":"presences"') || head.startsWith('{"type":"items"')) {
+            stats.msgsIn++;
+            stats.bytesIn += data.length;
+            const m = /^\{"type":"items","stag":(\d+)/.exec(head);
+            if (m) this.stag = Math.max(this.stag, +m[1]);
+            return;
+          }
+        }
+        this.onMessage(data.toString(), resolve);
+      });
       ws.on('open', () => {
         opened = true;
         // The client catches up on what it missed while connecting.
@@ -128,9 +143,18 @@ class Client {
     }
     if (text.startsWith('{"type":"presence"') || text.startsWith('{"type":"presences"')) {
       if (running) {
-        for (const m of text.matchAll(/"t":([\d.]+)/g)) {
-          stats.presenceSeen++;
-          (this.editor ? hist.presenceToEditor : hist.presenceToViewer).add(t - +m[1]);
+        stats.presenceFrames++;
+        // Each presence state has its sender ("s") and when it was sent ("t"),
+        // in either order: they come in pairs. (Our own is skipped.)
+        let s = null, sent = null;
+        for (const m of text.matchAll(/"s":(\d+)|"t":([\d.]+)/g)) {
+          if (m[1] !== undefined) s = +m[1]; else sent = +m[2];
+          if (s === null || sent === null) continue;
+          if (!(this.editor && s === this.idx)) {
+            stats.presenceSeen++;
+            (this.editor ? hist.presenceToEditor : hist.presenceToViewer).add(t - sent);
+          }
+          s = sent = null;
         }
       }
       return;
