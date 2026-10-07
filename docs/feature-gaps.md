@@ -199,10 +199,10 @@ server.
 
 | Feature | Class | What it does for the user | Evidence | Size | Server work |
 |---|---|---|---|---|---|
-| Tours | PARTIAL (a first-run tour in `local.tour`) | A tour for people invited to a board ("invited to file tour"), an inbox tour | `onboarding.tour.state`, `onboarding.tour.invite-to-file.*`, `notifications.tour.state` | S | none |
-| Feature videos | MISSING | Short how-to videos that pop up the first time a feature is used ("Watch video") | `onboarding.simple.state.video` (21 names) | S | none (needs hosted videos) |
+| Tours | DONE for the invited-to-file tour (onboarding.tour; once per account, new accounts invited to a file). The inbox tour has no content in the reference (only its id, `notifications.tour.state/inbox`; no view is registered for it), so there is nothing to port | A tour for people invited to a board ("invited to file tour"), an inbox tour | `onboarding.tour.state`, `onboarding.tour.invite-to-file.*`, `notifications.tour.state` | S | none |
+| Feature videos | NOT PORTABLE: dist/ has no video files (no .mp4/.webm/.mov/.gif anywhere) and the bundle's video catalogue is an empty map (`Qle`/`Kle` look ids up in `{}`), so the original build shows none either | Short how-to videos that pop up the first time a feature is used ("Watch video") | `onboarding.simple.state.video` (21 names) | S | none (needs hosted videos) |
 | Template sidebar on new boards | MISSING | An empty new board opens a "Start with a template" sidebar | `board.sidebar.templates.state` (a no-op shim in the port) | S | depends on the template gallery |
-| Team home intro | MISSING | "Give your team a home": "Start with a doc template" or "Start with a board template" | strings at main.js:365611-365638 | S | depends on team home |
+| Team home intro | DONE ("Give your team a home" on a team page for its admins: a doc or board home, or "Hide the home tab"; the original's template service is absent, so the home starts empty) | "Give your team a home": "Start with a doc template" or "Start with a board template" | strings at main.js:365611-365638 | S | depends on team home |
 
 ## Templates
 

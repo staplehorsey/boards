@@ -521,7 +521,7 @@ agents send `Authorization: Bearer <token>`.
 
 | Action | Params | Answer |
 |---|---|---|
-| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended, limits, plan-features}], has-password, totp-enabled, platform-admin, auth, ai?}` |
+| `account.get-user` | — | `{user-id, email, name, workspaces: [{workspace-id, name, plan, plan-status, role, suspended, limits, plan-features}], has-password, totp-enabled, platform-admin, auth, ai?, created, invite-data: {shared-item-ids, inviter}}` (`invite-data`: what was shared with the person and by whom, for the invited-to-file tour) |
 | `account.update-profile` | `name` | `{}` |
 | `account.update-user-data` | `data` (transit text of a nested map of settings) | `{}`: merged into the user's settings (`account.get-user` answers them as `data`, transit text); the user's other browsers hear it |
 | `items.list-log` | `item-id` (a board), `before-ktag`?, `limit`? (at most 500), `forward?`, `after-ktag`? | `[{ktag, time (ms), user-id, type (created, updated, deleted), item-id, before, item}]`, newest first (or with `forward?` oldest first after `after-ktag`): the changes to the board's items (objects and the board), `item` as saved (its `stag` is the `ktag`), `before` the item's previous logged version (null when created). Written with every items write into `item_log` (kept as described under History retention); read access to the board is enough |

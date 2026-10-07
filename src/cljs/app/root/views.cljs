@@ -15,6 +15,7 @@
             [common.tooltip :as tooltip]
             [editor.ref.preview.views :as ref-preview]
             [items.removed.views :as removed]
+            [onboarding.tour.views :as tours]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow]
@@ -98,6 +99,7 @@
    [modals {}]
    [ref-preview/card]
    [removed/panel]
+   [tours/host]
    [prefocus]
    [settings/settings-layer]
    ;; With a server: the SSO session notice (Cme).
