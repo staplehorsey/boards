@@ -114,8 +114,14 @@
   (-> (call "workspace.update-member" {:workspace-id (workspace-id @flow/app-db) :user-id user-id :role role})
       (.then load-members!) ignore))
 
-(defn remove-member! [user-id]
-  (-> (call "workspace.remove-member" {:workspace-id (workspace-id @flow/app-db) :user-id user-id})
+(defn remove-member!
+  "With the workspace's offboarding folder on, `delay` says when the member's
+  private files move there: move-now, move-later (72 hours) or leave-files.
+  Original: gUb."
+  [user-id & [delay]]
+  (put! :removing nil)
+  (-> (call "workspace.remove-member" (cond-> {:workspace-id (workspace-id @flow/app-db) :user-id user-id}
+                                        delay (assoc :offboarding-delay delay)))
       (.then load-members!) ignore))
 
 ;; ---------------------------------------------------------------------------

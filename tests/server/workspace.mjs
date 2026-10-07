@@ -138,6 +138,8 @@ await run('workspace administration', async browser => {
   await step('Alice removes Bob from the workspace', async () => {
     await dialog(page).getByRole('tab', {name: 'Members'}).click();
     await dialog(page).getByRole('button', {name: `Remove ${email('Bob')}`}).click();
+    // Removing asks to confirm (and, with an offboarding folder, when Bob's files move).
+    await dialog(page).locator('[data-wc=remove-member-panel]').getByRole('button', {name: 'Remove', exact: true}).click();
     await dialog(page).getByLabel(`Role of ${email('Bob')}`).waitFor({state: 'detached'});
     await dialog(page).getByRole('button', {name: 'Close'}).click();
   });

@@ -180,7 +180,7 @@ await run('mcp shapes', async browser => {
     const home = async () => {
       if (!sidebar) await page.keyboard.press('ControlOrMeta+e');
       sidebar = true;
-      await page.locator('[id^=navbar]').getByRole('link', {name: 'My boards', exact: true}).first().click();
+      await page.locator('[id^=navbar]').getByRole('link', {name: 'Private', exact: true}).first().click();
       await s.settle();
     };
     const known = new Set((await tree()).map(i => i.id));

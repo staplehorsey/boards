@@ -86,6 +86,28 @@
 ;; ---------------------------------------------------------------------------
 ;; Members
 
+(defn- remove-member-panel
+  "Removing a member: with an offboarding folder, when their Private files
+  move there. Original: the remove dialog with its offboarding choice."
+  [{:keys [user-id email delay] :as removing}]
+  (let [offboarding? (<sub :workspace.state.get/workspace-data [:user-offboarding :enabled?])]
+    [:div {:role :dialog :aria-label (str "Remove " email) :data-wc "remove-member-panel"
+           :style {:margin "12px 0" :padding "14px" :border (str "1px solid " border) :border-radius "8px"}}
+     [:div {:style {:font-weight 600 :margin-bottom "8px"}} (str "Remove " email "?")]
+     (when offboarding?
+       [:div {:role :radiogroup :aria-label "When to move their files" :style {:margin-bottom "8px"}}
+        [:p {:style {:margin "0 0 6px"}} "You have an offboarding folder enabled. When would you like to move the user's files?"]
+        (for [[v label] [["move-now" "Now"] ["move-later" "In 72 hours"] ["leave-files" "Leave files alone"]]]
+          ^{:key v}
+          [:label {:style {:display :flex :align-items :center :gap "6px" :margin "4px 0"}}
+           [:input {:type :radio :name "offboarding-delay" :value v :checked (= v delay)
+                    :on-change #(flow/dispatch ::settings/set-value :removing (assoc removing :delay v))}]
+           label])])
+     [hint "This cannot be undone."]
+     [:div {:style {:display :flex :gap "8px"}}
+      [styled-button {:variant :primary :tint :red :size :s :on-click #(settings/remove-member! user-id (when offboarding? delay))} "Remove"]
+      [button {:on-click #(flow/dispatch ::settings/set-value :removing nil)} "Cancel"]]]))
+
 (defn- invite-form []
   (r/with-let [email (r/atom "") role (r/atom "member")]
     (let [invite (get-value :invite)
@@ -141,7 +163,9 @@
             [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}}
              (str role (when (= user-id me) " (you)"))])
           (when (and admin? (not= role "owner") (not= user-id me))
-            [button {:on-click #(settings/remove-member! user-id) :aria-label (str "Remove " (:email m))} "Remove"])])
+            [button {:on-click #(flow/dispatch ::settings/set-value :removing {:user-id user-id :email (:email m) :delay "move-later"})
+                     :aria-label (str "Remove " (:email m))} "Remove"])])
+       (when-let [removing (get-value :removing)] [remove-member-panel removing])
        (when (seq (get-value :invitations))
          [:div {:style {:margin-top "20px"}}
           [heading "Pending invitations"]

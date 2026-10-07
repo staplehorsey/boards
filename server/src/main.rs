@@ -31,10 +31,12 @@ mod mcp;
 mod notifications;
 mod notify_mail;
 mod oauth;
+mod offboarding;
 mod oidc;
 mod pages;
 mod people;
 mod platform;
+mod private_sections;
 mod portability;
 mod reports;
 mod requests;
@@ -202,6 +204,7 @@ async fn main() -> anyhow::Result<()> {
         });
     }
     mail::spawn_worker(state.clone());
+    offboarding::spawn_worker(state.clone());
     visitors::spawn_purge(state.clone());
     let listener = tokio::net::TcpListener::bind(&state.config.bind).await?;
     tracing::info!(bind = %state.config.bind, billing = state.config.billing, auth = state.config.auth.as_str(), "boards-server listening");

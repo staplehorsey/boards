@@ -36,6 +36,7 @@ pub fn handles(action: &str) -> bool {
         action,
         "workspace.get-pending-invitations" | "workspace.resend-invitation" | "workspace.revoke-invitation"
             | "guests.list" | "guests.promote" | "guests.remove"
+            | "account.list-invitations" | "account.accept-invitation" | "account.decline-invitation"
     )
 }
 
@@ -98,10 +99,77 @@ async fn is_guest(st: &AppState, w: Uuid, user: Uuid) -> ApiResult<bool> {
     .await?)
 }
 
+/// SQL: the open invitations addressed to an email of account $1 (its
+/// default email or a verified one), to workspaces it isn't in.
+const MY_INVITATIONS: &str = "
+    SELECT i.invitation_id FROM invitations i JOIN workspaces w USING (workspace_id)
+     WHERE i.accepted IS NULL AND i.revoked IS NULL AND i.created > now() - make_interval(days => 14)
+       AND w.deleted IS NULL
+       AND lower(i.email) IN (SELECT lower(email) FROM users WHERE user_id = $1
+                              UNION SELECT lower(email) FROM user_emails WHERE user_id = $1 AND verified IS NOT NULL)
+       AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = i.workspace_id AND m.user_id = $1)";
+
 pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) -> ApiResult<Value> {
     let db = &st.db;
     let me = user.user_id;
+    if action.starts_with("account.") && (user.visitor || user.token_workspace.is_some()) {
+        return Err(ApiError::Forbidden("sign in to see your invitations".into()));
+    }
     Ok(match action {
+        "account.list-invitations" => {
+            // Invitations to the account's emails: joined from the workspace menu
+            // without the link (the email shows they are the person invited).
+            let rows: Vec<(Uuid, Uuid, String, String, Option<String>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(&format!(
+                "SELECT i.invitation_id, i.workspace_id, w.name, i.role, u.name, i.created
+                   FROM invitations i JOIN workspaces w USING (workspace_id) LEFT JOIN users u ON u.user_id = i.invited_by
+                  WHERE i.invitation_id IN ({MY_INVITATIONS}) ORDER BY i.created DESC"
+            ))
+            .bind(me)
+            .fetch_all(db)
+            .await?;
+            json!(rows
+                .into_iter()
+                .map(|(id, w, name, role, by, created)| json!({
+                    "invitation-id": id, "workspace-id": w, "workspace-name": name, "role": role,
+                    "invited-by": by, "created": created }))
+                .collect::<Vec<_>>())
+        }
+        "account.accept-invitation" => {
+            let id = uuid_param(p, &["invitation-id"])?;
+            let mut tx = db.begin().await?;
+            let row: Option<(Uuid, String)> = sqlx::query_as(&format!(
+                "UPDATE invitations SET accepted = now() WHERE invitation_id = $2 AND invitation_id IN ({MY_INVITATIONS})
+                 RETURNING workspace_id, role"
+            ))
+            .bind(me)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let (w, role) = row.ok_or_else(|| ApiError::NotFound("invitation".into()))?;
+            crate::billing::check_can_add_member(st, w).await?;
+            sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (workspace_id, user_id) DO NOTHING")
+                .bind(w)
+                .bind(me)
+                .bind(role)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            crate::account_events::members_changed(&st.hub, w, &[me]);
+            json!({ "workspace-id": w })
+        }
+        "account.decline-invitation" => {
+            let id = uuid_param(p, &["invitation-id"])?;
+            let n = sqlx::query(&format!("UPDATE invitations SET revoked = now() WHERE invitation_id = $2 AND invitation_id IN ({MY_INVITATIONS})"))
+                .bind(me)
+                .bind(id)
+                .execute(db)
+                .await?
+                .rows_affected();
+            if n == 0 {
+                return Err(ApiError::NotFound("invitation".into()));
+            }
+            json!({})
+        }
         "workspace.get-pending-invitations" => {
             let w = uuid_param(p, &["workspace-id"])?;
             let role = ws::require(db, w, user, Role::Viewer).await?;

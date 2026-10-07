@@ -84,7 +84,7 @@ await run('onboarding', async browser => {
     const item = await api(a, 'items.get', {'item-id': home});
     assert.equal(item.title, 'Design Home');
     assert.equal(item['parent-id'], section);
-    await a.locator('[id^=navbar]').getByRole('link', {name: 'My boards', exact: true}).first().click();
+    await a.locator('[id^=navbar]').getByRole('link', {name: 'Private', exact: true}).first().click();
     await openTeam('Design');
     await a.locator('[data-wc="team-home"]').waitFor();
     assert.equal(await intro.count(), 0);

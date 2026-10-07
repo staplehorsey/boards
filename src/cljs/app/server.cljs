@@ -130,13 +130,16 @@
     (storage-set! workspace-key (str workspace-id))
     (-> (realtime/load-items workspace-id access)
         (.then (fn [items]
-                 (let [;; My boards: the workspace's own section, not a team's (those carry their :team-id).
-                       section (some #(when (and (= :section (:item-type %)) (not (get-in % [:data :team-id]))) %) items)
+                 (let [;; The member's private section and the workspace's shared one come with the
+                       ;; account (account.get-user); a server from before them: the workspace's own
+                       ;; section (not a team's, those carry their :team-id).
+                       section-id (or (:private-section-id workspace)
+                                      (:item-id (some #(when (and (= :section (:item-type %)) (not (get-in % [:data :team-id]))) %) items)))
                        trash (some #(when (= :trash (:item-type %)) %) items)
                        user (update user :workspaces
                                     (fn [wss] (mapv #(cond-> %
                                                        (= workspace-id (:workspace-id %))
-                                                       (assoc :private-section-id (:item-id section)
+                                                       (assoc :private-section-id section-id
                                                               :trash-id (:item-id trash)))
                                                     wss)))]
                    {:user user

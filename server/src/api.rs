@@ -70,12 +70,22 @@ pub async fn call(
                 sqlx::query_as("SELECT email, name, avatar_url FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let mut workspaces = vec![];
             let member_emails = crate::user_emails::workspace_emails(db, me).await?;
+            // Each member's private section, and the section every member sees.
+            if !user.visitor {
+                crate::private_sections::ensure(&st, me).await?;
+            }
+            let private = crate::private_sections::of_user(db, me).await?;
+            let shared = crate::private_sections::shared_of_user(db, me).await?;
             for info in ws::list_for_user(db, me).await? {
                 let id = info.workspace_id;
                 let mut w = billing::describe(&st, info).await?;
                 // The email this workspace's notifications go to (settings.account.workspaces).
                 if let (Some(o), Some(e)) = (w.as_object_mut(), member_emails.get(&id)) {
                     o.insert("email".into(), json!(e));
+                }
+                if let Some(o) = w.as_object_mut() {
+                    o.insert("private-section-id".into(), json!(private.get(&id)));
+                    o.insert("shared-section-id".into(), json!(shared.get(&id)));
                 }
                 workspaces.push(w);
             }
@@ -146,6 +156,7 @@ pub async fn call(
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
+        a if crate::offboarding::handles(a) => crate::offboarding::call(&st, &user, a, &p).await?,
         a if crate::billing_plans::handles(a) => crate::billing_plans::call(&st, &user, a, &p).await?,
         a if crate::user_emails::handles(a) => crate::user_emails::call(&st, &user, a, &p).await?,
         a if crate::workspace_identity::handles(a) => crate::workspace_identity::call(&st, &user, a, &p).await?,
@@ -242,6 +253,12 @@ pub async fn call(
                     .fetch_one(&mut *tx)
                     .await?;
                 let next = ws::merge_settings(&current, delta)?;
+                // The offboarding folder: a folder or section every admin sees.
+                if let Some(parent) = next["user-offboarding"]["parent-id"].as_str().and_then(|s| s.parse::<Uuid>().ok()) {
+                    if delta.get("user-offboarding").is_some() {
+                        crate::offboarding::check_folder(db, w, me, parent).await?;
+                    }
+                }
                 sqlx::query("UPDATE workspaces SET settings = $2 WHERE workspace_id = $1").bind(w).bind(&next).execute(&mut *tx).await?;
                 // Sharing nothing outside the workspace includes its public links (the Security
                 // settings' "Public link access", workspace.set-link-access): turning it on turns
@@ -352,12 +369,19 @@ pub async fn call(
             if ws::role(db, w, target).await? == Some(Role::Owner) {
                 return Err(ApiError::Forbidden("the owner can't be removed".into()));
             }
-            let delay: Option<String> = opt_param(&p, "offboarding-delay")?;
+            // What happens to their private section's files (an admin removing someone
+            // chooses; someone leaving gets the default, move-later).
+            let delay: Option<String> = if target != me { opt_param(&p, "offboarding-delay")? } else { None };
+            let was_member = ws::role(db, w, target).await?.is_some();
             let mut tx = db.begin().await?;
             ws::offboard(&mut tx, w, target, delay.as_deref()).await?;
             tx.commit().await?;
             account_events::members_changed(&st.hub, w, &[target]);
-            json!({})
+            if was_member {
+                crate::offboarding::schedule(&st, w, target, me, delay.as_deref()).await?
+            } else {
+                json!({})
+            }
         }
         "workspace.bump-last-active" => {
             let w: Uuid = param(&p, "workspace-id")?;
@@ -467,7 +491,13 @@ pub async fn call(
             let parent: Uuid = param(&p, "parent-id")?;
             let item = items::get(db, parent).await?;
             sharing::require_item(&st, &item, &user, Role::Viewer).await?;
-            json!(items::children(db, parent).await?)
+            let mut children = items::children(db, parent).await?;
+            // Private teams' and other members' private sections stay out of a member's list.
+            let hidden = teams::hidden_roots(db, item.workspace_id, me).await?;
+            if !hidden.is_empty() {
+                children.retain(|c| !hidden.contains(&c.item_id));
+            }
+            json!(children)
         }
         "items.sync-shared" => {
             // A shared board or folder and everything in it; with `since`,

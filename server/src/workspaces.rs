@@ -246,9 +246,8 @@ pub async fn accept_invitation(db: &PgPool, token: &str, user: Uuid) -> ApiResul
 /// Takes `user` out of workspace `w` (a member leaving or removed, or an
 /// account deleted): their membership, their teams there, the API tokens
 /// scoped to it, their favorites, notifications and role request there.
-/// `delay` is the original's `offboarding-delay` (`move-now`, `move-later`,
-/// `leave-alone`) for what they made; the port keeps every board in the
-/// workspace's sections, which stay with the workspace, so nothing moves.
+/// What was in their private section moves (or not) by the workspace's
+/// offboarding folder and the `offboarding-delay` (offboarding.rs).
 pub async fn offboard(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, w: Uuid, user: Uuid, _delay: Option<&str>) -> ApiResult<()> {
     sqlx::query("DELETE FROM team_members tm USING teams t WHERE tm.team_id = t.team_id AND t.workspace_id = $1 AND tm.user_id = $2")
         .bind(w)
@@ -269,8 +268,8 @@ pub async fn offboard(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, w: Uuid, u
 /// workspace `:data`), with their defaults.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    /// Only admins invite people (`allow-invites` "admin", the default), or
-    /// any member who can edit ("all").
+    /// Only admins invite people (`allow-invites` "admin"), or any member
+    /// who can edit ("all", the original's default).
     pub admin_only_invites: bool,
     /// Files may be uploaded (`attachments` {"enabled?"}, on by default).
     pub attachments: bool,
@@ -279,15 +278,22 @@ pub struct Settings {
     pub prevent_external_sharing: bool,
     /// How long a single sign-on session lasts, in seconds (none: 30 days).
     pub sso_session_secs: Option<i64>,
+    /// The offboarding folder (`user-offboarding` {enabled?, parent-id}; offboarding.rs).
+    pub offboarding: serde_json::Value,
 }
 
 impl Settings {
     pub fn from_value(v: &serde_json::Value) -> Settings {
         Settings {
-            admin_only_invites: v["allow-invites"].as_str() != Some("all"),
+            admin_only_invites: v["allow-invites"].as_str() == Some("admin"),
             attachments: v["attachments"]["enabled?"].as_bool().unwrap_or(true),
             prevent_external_sharing: v["prevent-external-sharing?"].as_bool().unwrap_or(false),
             sso_session_secs: v["saml"]["custom-timeout-secs"].as_i64(),
+            offboarding: if v["user-offboarding"].is_object() {
+                v["user-offboarding"].clone()
+            } else {
+                serde_json::json!({ "enabled?": false, "parent-id": null })
+            },
         }
     }
 
@@ -298,6 +304,7 @@ impl Settings {
             "attachments": { "enabled?": self.attachments },
             "prevent-external-sharing?": self.prevent_external_sharing,
             "saml": { "custom-timeout-secs": self.sso_session_secs },
+            "user-offboarding": self.offboarding,
         })
     }
 }
@@ -340,6 +347,19 @@ pub fn merge_settings(current: &serde_json::Value, delta: &serde_json::Value) ->
                     out[k] = serde_json::json!({ "custom-timeout-secs": n.round() as i64 });
                 }
             }
+            // The offboarding folder (offboarding.rs): {enabled?, parent-id}.
+            "user-offboarding" => {
+                let enabled = v["enabled?"].as_bool().ok_or_else(|| bad(k))?;
+                let parent = match &v["parent-id"] {
+                    serde_json::Value::Null => serde_json::Value::Null,
+                    serde_json::Value::String(s) if uuid::Uuid::parse_str(s).is_ok() => serde_json::Value::String(s.clone()),
+                    _ => return Err(bad(k)),
+                };
+                if enabled && parent.is_null() {
+                    return Err(bad(k));
+                }
+                out[k] = serde_json::json!({ "enabled?": enabled, "parent-id": parent });
+            }
             // Kept as the client sends it (the search index's language).
             "search-index" => {
                 out[k] = v.clone();
@@ -358,7 +378,9 @@ mod settings_tests {
     #[test]
     fn defaults_and_changes() {
         let s = Settings::from_value(&json!({}));
-        assert!(s.admin_only_invites && s.attachments && !s.prevent_external_sharing && s.sso_session_secs.is_none());
+        assert!(!s.admin_only_invites && s.attachments && !s.prevent_external_sharing && s.sso_session_secs.is_none());
+        let v = merge_settings(&json!({}), &json!({"allow-invites": ":admin"})).unwrap();
+        assert!(Settings::from_value(&v).admin_only_invites);
         let v = merge_settings(&json!({}), &json!({"saml": {"custom-timeout-secs": 7200}})).unwrap();
         assert_eq!(Settings::from_value(&v).sso_session_secs, Some(7200));
         assert!(merge_settings(&json!({}), &json!({"saml": {"custom-timeout-secs": 60}})).is_err());

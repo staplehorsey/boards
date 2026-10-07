@@ -178,14 +178,14 @@
      [items/section-header {:section-id section-id :scrollbar-visible? scrollbar-visible? :editor? editor?
                             :on-context-menu #(app.context-menu.views/show! % [:navbar :section] {:item-id section-id})
                             :route route
-                            :title "My boards"
+                            :title (if (app.api/server-mode?) "Private" "My boards")
                             :action [items/create-child-button
                                      {:data-wc "create-new-child"
                                       :tooltip (str "Create new in " (items.model/item-label item) " …")
                                       :scrollbar-visible? scrollbar-visible?
                                       :on-click #(flow/dispatch :items.new.state/show-new-item-modal {:context :navbar-section-title :location item})}]
                             :top-level? true :expandable? true
-                            :tooltip "Boards and folders saved in this browser"}]]))
+                            :tooltip (if (app.api/server-mode?) "Only you see what is in Private" "Boards and folders saved in this browser")}]]))
 
 (defn- section-children
   "Original: BXe. The section's team home item is left out of the rows."
@@ -200,10 +200,37 @@
 (defn- section [{:keys [workspace style] :as props}]
   (let [section-id (:private-section-id workspace)
         expanded? (flow/<sub :workspace.state.section/section-expanded? section-id)]
-    [:div {:class (css :display :flex :flex-direction :column :gap "2px") :style style}
+    [:div {:class (css :display :flex :flex-direction :column :gap "2px") :style style :data-wc "private-section"}
      [my-boards-section (assoc props :section-id section-id)]
      (when expanded?
        [section-children section-id props])]))
+
+(defn- shared-section
+  "The workspace's shared section: every member sees what is in it. The
+  original shows it as the everyone team, named after the workspace."
+  [{:keys [workspace scrollbar-visible?] :as props}]
+  (let [section-id (:shared-section-id workspace)
+        item (flow/<sub :items.state/item section-id)
+        editor? (and (flow/<sub :workspace.state.get/editor?) (flow/<sub :items.state.access/can-write-content? section-id))
+        route (flow/<sub :items.url/best-route section-id)
+        expanded? (flow/<sub :workspace.state.section/section-expanded? section-id)]
+    (when item
+      [:div {:class (css :display :flex :flex-direction :column :gap "2px") :data-wc "shared-section"}
+       [items/dnd-item {:context :navbar :could-accept-drop? editor? :draggable? false :item item
+                        :class (css :padding-block 0) :track-hover? true}
+        [items/section-header {:section-id section-id :scrollbar-visible? scrollbar-visible? :editor? editor?
+                               :on-context-menu #(app.context-menu.views/show! % [:navbar :section] {:item-id section-id})
+                               :route route
+                               :title (:name workspace)
+                               :action [items/create-child-button
+                                        {:data-wc "create-new-child"
+                                         :tooltip (str "Create new in " (:name workspace) " …")
+                                         :scrollbar-visible? scrollbar-visible?
+                                         :on-click #(flow/dispatch :items.new.state/show-new-item-modal {:context :navbar-section-title :location item})}]
+                               :top-level? true :expandable? true
+                               :tooltip (str "Everyone in " (:name workspace) " sees what is here")}]]
+       (when expanded?
+         [section-children section-id props])])))
 
 (defn- team-section
   "A team's section: its icon and name, with the section's items under it.
@@ -321,6 +348,7 @@
    ;; PUe (the favorites pinlist) needs :logged-in? (Ev): a server's users have it.
    (when-not (:guest workspace) [favorites-section])
    (when-not (:guest workspace) [section {:workspace workspace}])
+   (when (and (not (:guest workspace)) (:shared-section-id workspace)) [shared-section {:workspace workspace}])
    (when-not (:guest workspace) [teams-section {}])
    ;; A guest's tree is what is shared with them: the shared board or folder.
    (when (:guest workspace)

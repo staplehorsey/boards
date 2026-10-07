@@ -33,7 +33,7 @@ await run('agent entry points', async browser => {
   const input = page.locator('[data-wc="ai-chat-input"]');
   const context = page.locator('[data-wc="ai-create-context"]');
   const workspaceId = await page.evaluate(() => window.__boards.workspaceId());
-  const myBoards = () => page.locator('[id^=navbar]').getByRole('link', {name: 'My boards', exact: true}).first().click();
+  const myBoards = () => page.locator('[id^=navbar]').getByRole('link', {name: 'Private', exact: true}).first().click();
 
   await step('"+ Ask agent" in a folder opens a new chat that makes things there', async () => {
     await myBoards();

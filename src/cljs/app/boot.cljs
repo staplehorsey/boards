@@ -88,9 +88,12 @@
   (or (:private-section-id (flow/sub db :workspace.state.get/active-workspace)) library/folder-id))
 
 (defn create-board
-  "Creates a board at the end of My boards and opens it."
+  "Creates a board at the end of My boards and opens it. With a server, the
+  workspace's first board goes in its shared section (every member sees it);
+  boards made later go where they are made (the private section by default)."
   [db title]
-  (let [parent (items/get-item db (private-section-id db))
+  (let [parent (items/get-item db (or (:shared-section-id (flow/sub db :workspace.state.get/active-workspace))
+                                      (private-section-id db)))
         board (-> (file/new-file parent :board {:title (or title "Untitled board")})
                   (assoc :stag 0)
                   (items.tree/with-default-order parent db))]
