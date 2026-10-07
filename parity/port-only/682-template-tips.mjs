@@ -40,7 +40,7 @@ export default {
     });
     await settle();
     assert.equal(await sub(page, 'items.state.tip/can-set-in-file?', ':board'), true, 'an admin can set tips on a template');
-    assert.equal(await sub(page, 'items.state.tip/has-tips?', ':board'), false);
+    assert.equal(Object.keys(await sub(page, 'items.state.tip/tips', ':board')).length, 0);
 
     await page.evaluate(id => {
       const c = $CLJS.cljs.core, flow = $CLJS.uni.flow, kw = (n, ns) => c.keyword(ns, n);
@@ -48,7 +48,7 @@ export default {
       flow.dispatch_sync(kw('toggle-tip', 'items.state.tip'), board, $CLJS.cljs.core.uuid(id));
     }, stickyId);
     await settle();
-    assert.equal(await sub(page, 'items.state.tip/has-tips?', ':board'), true, 'the sticky is a tip');
+    assert.equal(Object.keys(await sub(page, 'items.state.tip/tips', ':board')).length, 1, 'the sticky is a tip');
     assert.equal(await sub(page, 'items.state.tip/file-highlight-type', ':board'), null, 'not highlighted yet');
 
     await update(page, () => {
@@ -82,7 +82,7 @@ export default {
       flow.dispatch_sync(kw('set-remove-tips-hovered', 'items.state.tip'), false);
     });
     await settle();
-    assert.equal(await sub(page, 'items.state.tip/has-tips?', ':board'), false, 'the tips are gone');
+    assert.equal(Object.keys(await sub(page, 'items.state.tip/tips', ':board')).length, 0, 'the tips are gone');
     const deleted = await page.evaluate(id => {
       const c = $CLJS.cljs.core, flow = $CLJS.uni.flow, kw = n => c.keyword(n);
       const db = c.deref(flow.app_db);

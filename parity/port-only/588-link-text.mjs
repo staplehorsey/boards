@@ -23,7 +23,10 @@ export default {
     await rest(page);
     await checkpoint('text', {doc: false});
     if (!(await docText(page)).includes('Docs home')) throw new Error('the link did not take the text');
-    // The bar now says Edit text.
+    // The bar now says Edit text. (A button's aria-description is replaced by
+    // aria-describedby while its tooltip shows, so the pointer goes away first.)
+    await page.mouse.move(300, 900);
+    await settle();
     if (!(await page.locator('[aria-description="Edit text"]').count())) throw new Error('the bar still says Add text');
   }
 };

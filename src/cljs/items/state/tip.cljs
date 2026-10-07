@@ -60,9 +60,13 @@
 (flow/reg-event ::toggle-highlight-tips-enabled toggle-highlight-tips-enabled)
 
 (defn set-remove-tips-hovered
-  "Original: v5d."
+  "Original: v5d, dispatched as the pointer enters and leaves its Delete template
+  guidance button. Here that is a command with no hover, so nothing in the app
+  dispatches the event; port-only 682 drives it."
   [db hovered?]
   (assoc-in db [::root :remove-tips-hovered?] (boolean hovered?)))
+
+(flow/reg-event ::set-remove-tips-hovered set-remove-tips-hovered)
 
 ;; Opening another file turns the highlight off. Original: tVm, the hook
 ;; ::clear-highlight-tips-enabled-hook on did-select-item-hook.
