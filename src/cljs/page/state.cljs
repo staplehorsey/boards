@@ -54,12 +54,26 @@
   [children]
   (filter #(and (= :block (:item-type %)) (not (:deleted %))) (vals children)))
 
+(defn nest-item?
+  "Whether `item` is a board, doc or folder that sits in the doc as a block: its
+  :data :block says where. Original: the :nest blocks of a page."
+  [item]
+  (and (#{:file :folder :multipage} (:item-type item)) (map? (get-in item [:data :block]))))
+
+(defn live-nests [children]
+  (filter #(and (nest-item? %) (not (:deleted %))) (vals children)))
+
+(defn- nest-of
+  "The editor's block of the item that sits in the doc."
+  [item]
+  (-> (get-in item [:data :block]) (dissoc :parent-id) (assoc :item-id (:item-id item) :content [])))
+
 (defn content-of
   "The content map of doc `file` with `children` (a map of its items)."
   [file children]
-  (into {(:item-id file) {:tag :title :content (title-content file)}}
-        (map (juxt :item-id block-of))
-        (live-blocks children)))
+  (-> {(:item-id file) {:tag :title :content (title-content file)}}
+      (into (map (juxt :item-id block-of)) (live-blocks children))
+      (into (map (juxt :item-id nest-of)) (live-nests children))))
 
 (defn hydrate
   "Doc `file` with its blocks as :content, as the editor takes it."
@@ -112,6 +126,17 @@
                                          (assoc old :data data :deleted nil)
                                          (model/block-item file id data)))))))
 
+(defn- save-nest
+  "The item that sits in doc `file` as nest block `block`, saved when the
+  block's place or mode changed (or it was deleted and is back)."
+  [db file-id id block]
+  (if-let [item (items/get-item db id)]
+    (let [data (-> block (dissoc :content :item-id) (assoc :parent-id file-id))]
+      (if (and (= data (get-in item [:data :block])) (not (:deleted item)))
+        db
+        (items/upsert-item-and-sync db (-> item (assoc-in [:data :block] data) (assoc :deleted nil)))))
+    db))
+
 (defn save
   "Saves the edited page item (changes by the editor): its file, and the blocks
   that changed, marked for sync. A block the editor no longer has is deleted."
@@ -126,9 +151,13 @@
                  (update :data model/title-data text (title-block-text content)))
         children (items/children db file-id)
         body (remove (fn [[id _]] (= id title-id)) content)
-        db (reduce (fn [db [id block]] (save-block db file id block (get children id))) db body)
+        db (reduce (fn [db [id block]]
+                     (if (= :nest (:tag block))
+                       (save-nest db file-id id block)
+                       (save-block db file id block (get children id))))
+                   db body)
         gone (remove #(or (:deleted %) (contains? content (:item-id %)))
-                     (filter #(= :block (:item-type %)) (vals children)))
+                     (filter #(or (= :block (:item-type %)) (nest-item? %)) (vals children)))
         db (reduce (fn [db b] (items/upsert-item-and-sync db (assoc b :deleted (transit/now)))) db gone)]
     (if (= file (items/get-item db file-id))
       db

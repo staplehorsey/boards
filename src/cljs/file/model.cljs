@@ -15,7 +15,7 @@
 
 (defmulti orderable-tree-file? file-type)
 (defmethod orderable-tree-file? :default [_] true)
-(defmethod tree/orderable-tree-item? :file [item] (orderable-tree-file? item))
+(defmethod tree/orderable-tree-item? :file [item] (and (orderable-tree-file? item) (nil? (get-in item [:data :block]))))
 
 (defmulti index-file-children? file-type)
 (defmethod index-file-children? :default [_] false)

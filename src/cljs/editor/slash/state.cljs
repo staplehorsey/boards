@@ -19,6 +19,11 @@
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.views.input :as input]
+            [file.model :as file]
+            [file.state.create :as create]
+            [folder.state :as folder]
+            [items.new.state.actions :as actions]
+            [uni.core.str-index :as str-index]
             [editor.plugin.behavior :as behavior]
             [editor.link.plugin.insert-link.state]
             [editor.plugin.hooks :as hooks]
@@ -52,6 +57,9 @@
    [:video "Video" :obj-video-20 nil]
    [:file "File" :paperclip-20 nil]
    [:workspace-link "Workspace link" :arrow-right-20 ["@"]]
+   [:board "Board" :file-outline-board-20 nil]
+   [:doc "Doc" :file-doc-outline-2-20 nil]
+   [:folder "Folder" :folder-outline-20 nil]
    [:external-link "External link" :link-20 ["Ctrl" "Shift" "U"]]
    [:emoji "Emoji" :smiley-20 [":"]]])
 
@@ -60,7 +68,7 @@
   groups)."
   [[:p :h1 :h2 :h3]
    [:ul :ol :checklist]
-   [:code-block :callout :quote :togglelist]
+   [:code-block :callout :quote :togglelist :board :doc :folder]
    [:image :video :file]
    [:section-divider :line-divider]
    [:workspace-link :external-link :emoji]])
@@ -77,6 +85,8 @@
 
 (defn- page? [db editor-id]
   (= :page (get-in (items/get-item db editor-id) [:data :file-type])))
+
+(defn- val-of [blocks i] (some-> (get blocks i) val))
 
 (defn- caret-block [db]
   (let [c (input/caret db)] (when (vector? c) (first c))))
@@ -145,6 +155,28 @@
                                           [block-id 0] [block-id 0] (vec (array-seq (.-files input)))))))
     (.click input)))
 
+(defn- make-nest
+  "Takes the menu's block out of the doc and makes a board, doc or folder
+  (`kind`) in its place, as an item under the doc whose :block says where it
+  sits, and opens it. Original: the Board, Doc and Folder items of the slash
+  menu (a :file or :folder whose :data :block is {:tag :nest :mode ...})."
+  [db vk editor-id block-id kind]
+  (let [o (input/object db vk editor-id)
+        blocks (input/sorted-blocks o)
+        i (input/block-index blocks block-id)
+        idx (str-index/key-between (:idx (val-of blocks i)) (:idx (val-of blocks (inc i))))
+        block (cond-> {:tag :nest :mode (if (= :board kind) :embed :nest) :idx idx :parent-id editor-id}
+                (= :board kind) (assoc :aspect-ratio (/ 4 3)))
+        parent (items/get-item db editor-id)
+        o' (update-in o [:data :content] dissoc block-id)
+        db (-> (input/before-edit db o nil [[block-id 1] [block-id 1]])
+               (input/save-object vk o')
+               (dissoc ::open))]
+    (case kind
+      :board (create/create-file db (file/new-file parent :board {:block block}) {} {})
+      :doc (create/create-file db (file/new-file parent :page {:block block}) {} {})
+      :folder (folder/upsert-new-folder db (actions/new-folder-item parent {:block block}) {:rename-in-titlebar? true}))))
+
 (defn choose
   "Turns the menu's block into the kind `kind-id` (the selected one when
   nil), its slash text gone; a file item opens the file picker, the link item
@@ -154,6 +186,9 @@
     (let [kind (or kind-id (first (nth (matches (query-of db open)) selected nil)))
           o (input/object db vk editor-id)]
       (cond
+        (and kind o (#{:board :doc :folder} kind))
+        (make-nest db vk editor-id block-id kind)
+
         (and kind o (#{:image :video :file :external-link :workspace-link :emoji} kind))
         (let [o (assoc-in o [:data :content block-id :content] [])
               db (input/before-edit db o nil [[block-id 1] [block-id 1]])

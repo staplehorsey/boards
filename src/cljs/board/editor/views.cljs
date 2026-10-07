@@ -31,6 +31,7 @@
             [editor.link.search :as search]
             [editor.link.state :as link-state]
             [editor.plugin.behavior :as behavior]
+            [editor.nest.views :as nest-views]
             [editor.plugin.views :as plugin-views]
             [editor.ref.plugins.search-menu.state :as search-state]
             [editor.ref.plugins.search-menu.views :as search-views]
@@ -802,6 +803,7 @@
                                                    :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
       (:image :attachment) ^{:key (str id)} [attachment-block attrs block]
+      :nest ^{:key (str id)} [nest-views/nest-block (-> attrs (update :class str " nest default-nest") (dissoc :style)) block]
       :divider ^{:key (str id)}
       [:div (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)" :margin (str (page-lh 1) " auto")
                                  :height "16px" :padding-left 0 :color "oklch(0.75 0.015 248)"})

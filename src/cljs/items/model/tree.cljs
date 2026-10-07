@@ -22,7 +22,8 @@
 (defmethod orderable-tree-item? :task [_] true)
 (defmethod orderable-tree-item? :trash [_] false)
 (defmethod orderable-tree-item? :folder [item]
-  (not= :library (get-in item [:data :folder-type])))
+  ;; (An item that sits in a doc as a block has no place in the tree.)
+  (and (not= :library (get-in item [:data :folder-type])) (nil? (get-in item [:data :block]))))
 
 (defmulti add-child-by-default-on-top?
   "Whether new children of an item of this type go first rather than last."
