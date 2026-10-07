@@ -42,7 +42,7 @@ System clipboard, paste-as, pasting between boards, alt-drag duplicate, scrollin
 Connectors and children following moves, fast-move sprites, no-snap, guides and snapping, object limits during moves.
 
 - [ ] `board/debug/state.cljs:9` the debug sidebar's other tabs (board.debug.views.sidebar: snapping, health, fake movements and cursors, objects, settings).
-- [ ] `board/editor/state.cljs:14` the original's own editor state (editor.core.*) works on the nodes themselves; here the editor works on the content made of them, and the DOM's selection, not the model's, is what the user moves (the model's follows it).
+- [ ] `board/editor/state.cljs:16` the original's own editor state (editor.core.*) works on the nodes themselves and the DOM's selection is derived from the model's. Here the editor works on the content made of the nodes, and the DOM's selection is what the user moves
 
 <a id="server-backed"></a>
 ## Server-backed features (our Rust server) (P2, 1)

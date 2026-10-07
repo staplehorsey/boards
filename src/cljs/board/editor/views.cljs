@@ -287,6 +287,16 @@
       (flow/dispatch :editor.core.state.dimensions/update-dims object-id
                      (assoc (measure-blocks (get @content-els object-id)) :editor-rect r)))))
 
+(defn- pending-ref
+  "An atom-like view of the selection waiting to be placed in editor `editor-id`, which the
+  db keeps."
+  [editor-id]
+  (reify
+    IDeref
+    (-deref [_] (input/pending @flow/app-db editor-id))
+    IReset
+    (-reset! [_ v] (swap! flow/app-db input/set-pending editor-id v) v)))
+
 (defn- selection-now
   "[anchor focus] of the editor's selection: the one the last edit left
   until it is rendered (the DOM selection lags behind it), else the DOM's."
@@ -1234,7 +1244,10 @@
   (let [props {:item-id (:item-id object) :viewport-key vk}
         editor-id (:item-id object)
         content-ref (react/use-ref nil)
-        pending-caret (react/use-ref (atom nil))
+        ;; The selection waiting to be placed is in the db (editor.core.views.input/pending); this
+        ;; reads and writes it as an atom would.
+        pending-caret (react/use-ref nil)
+        restore-ref (react/use-ref nil)
         mounted (react/use-ref false)
         table? (= :fresh-table (object-type object))
         underlined-ref (react/use-ref nil)
@@ -1278,11 +1291,12 @@
     (<sub ::editor/editor-context editor-id vk)
     ;; Underlining words rebuilds the text's elements, which takes the caret
     ;; with them: the selection is put back after the render.
+    (set! (.-current pending-caret) (pending-ref editor-id))
     (when-not (= underlined (.-current underlined-ref))
       (set! (.-current underlined-ref) underlined)
       (when-not @(.-current pending-caret)
         (when-let [[a f] (some-> (.-current content-ref) dom-selection)]
-          (reset! (.-current pending-caret) {:anchor a :focus f}))))
+          (set! (.-current restore-ref) {:anchor a :focus f}))))
     (react/use-effect
      (fn []
        ;; (A comment draft's editor starts quietly, and so does a table cell's,
@@ -1435,7 +1449,8 @@
          (js/document.addEventListener "selectionchange" update!)
          #(do (js/document.removeEventListener "selectionchange" update!)
               (swap! selection-dom/current (fn [cur] (when-not (= (:object-id cur) (:item-id object)) cur)))
-              (swap! flow/app-db input/clear-selection (:item-id object)))))
+              (swap! flow/app-db (fn [db] (-> db (input/clear-selection (:item-id object))
+                                              (input/set-pending (:item-id object) nil)))))))
      #js [(str (:item-id object)) font-size])
     ;; Native beforeinput: React's onBeforeInput carries no inputType.
     (react/use-effect
@@ -1489,8 +1504,9 @@
      #js [(str (:item-id object)) (str (get-in object [:data :edit-cell]))])
     (react/use-layout-effect
      (fn []
-       (when-let [pos @(.-current pending-caret)]
+       (when-let [pos (or @(.-current pending-caret) (.-current restore-ref))]
          (reset! (.-current pending-caret) nil)
+         (set! (.-current restore-ref) nil)
          (some-> (.-current content-ref) (place-caret! pos)))
        js/undefined)
      ;; After every render.
