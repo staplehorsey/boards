@@ -83,28 +83,93 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                     })
                 })
                 .collect();
+            // The custom (Enterprise) plans' terms.
+            let custom: Vec<(Uuid, Option<i32>, Option<i32>, Option<i32>, Option<i64>, Option<String>, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+                "SELECT workspace_id, custom_seats, custom_storage_gb, custom_ai_credits, custom_price_cents, custom_note, trial_ends FROM workspaces WHERE deleted IS NULL",
+            )
+            .fetch_all(db)
+            .await?;
+            let terms: std::collections::HashMap<Uuid, Value> = custom
+                .into_iter()
+                .map(|(id, seats, gb, ai, cents, note, trial)| (id, json!({ "seats": seats, "storage-gb": gb, "ai-credits": ai, "price-cents": cents, "note": note, "trial-ends": trial })))
+                .collect();
+            let list: Vec<Value> = list
+                .into_iter()
+                .map(|mut w| {
+                    let id = w["workspace-id"].as_str().and_then(|s| s.parse::<Uuid>().ok());
+                    if let Some(t) = id.and_then(|id| terms.get(&id)) {
+                        w["custom"] = t.clone();
+                    }
+                    w
+                })
+                .collect();
             Ok(json!({
                 "workspaces": list,
                 "billing": st.config.billing,
-                "plans": ["free", "solo", "teams"],
+                "plans": ["trial", "solo", "teams", "custom"],
             }))
         }
         "platform.comp-plan" => {
             let w = workspace_param(p)?;
             let plan = p["plan"].as_str().unwrap_or_default();
-            if !["free", "solo", "teams"].contains(&plan) {
-                return Err(ApiError::BadRequest("plan is free, solo or teams".into()));
+            if !["trial", "solo", "teams"].contains(&plan) {
+                return Err(ApiError::BadRequest("plan is trial, solo or teams (custom plans: platform.set-custom-plan)".into()));
             }
+            // Comping the trial extends it 14 days; Solo and Team are free of charge until uncomped.
             let n = sqlx::query(
-                "UPDATE workspaces SET plan = $2, plan_status = 'active', comped = ($2 <> 'free')
+                "UPDATE workspaces SET plan = $2, plan_status = 'active', comped = ($2 <> 'trial'),
+                        trial_ends = CASE WHEN $2 = 'trial' THEN now() + make_interval(days => $3) ELSE trial_ends END
                  WHERE workspace_id = $1 AND deleted IS NULL",
             )
             .bind(w)
             .bind(plan)
+            .bind(crate::billing::TRIAL_DAYS as i32)
             .execute(db)
             .await?
             .rows_affected();
             tracing::info!(admin = %user.user_id, workspace = %w, plan, "comped a plan");
+            crate::account_events::workspace_changed(st, w).await;
+            changed(n)
+        }
+        // A custom (Enterprise) plan, set by hand without Stripe: seats, and
+        // optionally storage, AI credits a month, a yearly price (for the
+        // cost table) and a note.
+        "platform.set-custom-plan" => {
+            let w = workspace_param(p)?;
+            let int = |k: &str| p[k].as_i64().filter(|n| *n >= 0);
+            let seats = int("seats").filter(|n| *n >= 1).ok_or_else(|| ApiError::BadRequest("seats (1 or more) is required".into()))?;
+            let n = sqlx::query(
+                "UPDATE workspaces SET plan = 'custom', plan_status = 'active', comped = false, custom_seats = $2, custom_storage_gb = $3,
+                        custom_ai_credits = $4, custom_price_cents = $5, custom_note = $6
+                 WHERE workspace_id = $1 AND deleted IS NULL",
+            )
+            .bind(w)
+            .bind(seats as i32)
+            .bind(int("storage-gb").map(|n| n as i32))
+            .bind(int("ai-credits").map(|n| n as i32))
+            .bind(int("price-cents"))
+            .bind(p["note"].as_str().map(str::trim).filter(|s| !s.is_empty()))
+            .execute(db)
+            .await?
+            .rows_affected();
+            tracing::info!(admin = %user.user_id, workspace = %w, seats, "set a custom plan");
+            crate::account_events::workspace_changed(st, w).await;
+            changed(n)
+        }
+        // Set when a trial ends: in `days` from now (0 ends it now: the workspace turns read-only).
+        "platform.set-trial" => {
+            let w = workspace_param(p)?;
+            let days = p["days"].as_i64().filter(|d| (0..=365).contains(d)).ok_or_else(|| ApiError::BadRequest("days: 0 to 365".into()))?;
+            let n = sqlx::query(
+                "UPDATE workspaces SET plan = 'trial', comped = false, trial_ends = now() + make_interval(days => $2)
+                 WHERE workspace_id = $1 AND deleted IS NULL AND plan IN ('trial', 'free')",
+            )
+            .bind(w)
+            .bind(days as i32)
+            .execute(db)
+            .await?
+            .rows_affected();
+            tracing::info!(admin = %user.user_id, workspace = %w, days, "set a trial's end");
             crate::account_events::workspace_changed(st, w).await;
             changed(n)
         }

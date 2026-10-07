@@ -39,8 +39,6 @@ pub async fn workspace_changed(st: &AppState, w: Uuid) {
 /// Members joined, left or changed role in `w`; `users` are the ones
 /// concerned, who learn of it in their account's workspace list too.
 pub fn members_changed(hub: &Hub, w: Uuid, users: &[Uuid]) {
-    // Teams bills its editors: the quantity follows (billing_plans.rs).
-    crate::billing_plans::seats_changed(w);
     hub.publish(w, event("members", Some(w)));
     for u in users {
         hub.publish(*u, event("workspaces", Some(w)));

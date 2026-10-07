@@ -117,9 +117,11 @@ pub async fn list_for_user(db: &PgPool, user: Uuid) -> ApiResult<Vec<WorkspaceIn
 pub async fn create(db: &PgPool, owner: Uuid, name: &str) -> ApiResult<Uuid> {
     let workspace = Uuid::new_v4();
     let mut tx = db.begin().await?;
-    sqlx::query("INSERT INTO workspaces (workspace_id, name, last_stag) VALUES ($1, $2, 3)")
+    // A new workspace starts its 14-day trial (billing.rs; with billing off it's never limited).
+    sqlx::query("INSERT INTO workspaces (workspace_id, name, last_stag, plan, trial_ends) VALUES ($1, $2, 3, 'trial', now() + make_interval(days => $3))")
         .bind(workspace)
         .bind(name)
+        .bind(crate::billing::TRIAL_DAYS as i32)
         .execute(&mut *tx)
         .await?;
     sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'owner')")

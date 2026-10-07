@@ -5,6 +5,8 @@
   the notice icons of /s/images/notice-icons."
   (:require [app.state.actionbar :as actionbar]
             [app.version.state]
+            [workspace.state.get]
+            [workspace.settings.state]
             [common.button :refer [styled-button centered]]
             [reagent.core :as r]
             [uni.flow :as flow :refer [<sub]]))
@@ -71,3 +73,25 @@
                                :on-click #(flow/dispatch ::actionbar/clear-saml-session-expiry-notice)}
                 [centered "Dismiss"]])]]])))
     (finally (js/clearInterval timer))))
+
+(defn plan-notice
+  "A workspace whose trial ended or whose subscription lapsed is read-only:
+  a bar says so and offers to choose a plan (admins) or whom to ask.
+  Nothing is deleted."
+  []
+  (let [ws (<sub :workspace.state.get/active-workspace)
+        lapsed (get-in ws [:entitlement :lapsed])]
+    (when (and lapsed (not (:guest ws)))
+      [:div {:role :alert :data-wc "plan-notice"
+             :style {:position :fixed :left "50%" :top "10px" :transform "translateX(-50%)" :z-index 998 :max-width "640px"
+                     :padding "10px 14px" :border-radius "8px" :display :flex :gap "12px" :align-items :center
+                     :background "var(--us-bg-menu-elevated-78ed26b8, #1b2129)" :color "var(--us-fg-base-elevated-88b39708, #f4f6f8)"
+                     :box-shadow "0 6px 24px rgba(0,0,0,.3)" :font "14px/1.4 Dinsical,system-ui,sans-serif"}}
+       [:div {:style {:flex 1}}
+        [:b (if (= "trial-ended" lapsed) "Your trial has ended." "This workspace's subscription has ended.")]
+        " " (:name ws) " is read-only until it has a plan; nothing is deleted."]
+       (if (:admin ws)
+         [styled-button {:variant :primary :tint :green :size :s
+                         :on-click #(flow/dispatch :workspace.settings.state/open-settings :billing)}
+          [centered "Choose a plan"]]
+         [:span {:style {:opacity 0.8}} "Ask an admin to choose a plan."])])))

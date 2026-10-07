@@ -213,7 +213,6 @@ async fn main() -> anyhow::Result<()> {
     }
     mail::spawn_worker(state.clone());
     offboarding::spawn_worker(state.clone());
-    billing_plans::spawn_seat_worker(state.clone());
     usage::spawn_worker(state.clone());
     visitors::spawn_purge(state.clone());
     // Uploads' storage (storage.rs): the settings are read and the folder or

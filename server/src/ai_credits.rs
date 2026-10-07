@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::auth::CurrentUser;
-use crate::billing::{self, f, plan_of, stripe, stripe_post, AI_CREDITS_PER_PACK, FREE_AI_CREDITS, PAID_AI_CREDITS};
+use crate::billing::{self, f, stripe, stripe_post, AI_CREDITS_PER_PACK};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::workspaces::{self as ws, Role};
@@ -34,19 +34,10 @@ fn month_bounds(now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
     (start, Utc.with_ymd_and_hms(y, m, 1, 0, 0, 0).unwrap())
 }
 
-/// The monthly allowance of `w`: None (no limit) with billing off.
+/// The monthly allowance of `w`: None (no limit) with billing off. Solo
+/// and the trial 25; Team 25 per purchased seat, pooled; custom as set.
 pub async fn allowance(st: &AppState, w: Uuid) -> ApiResult<Option<i64>> {
-    if !st.config.billing {
-        return Ok(None);
-    }
-    let p = plan_of(st, w).await?;
-    let paid = billing::paid(&p);
-    Ok(Some(match p.plan.as_str() {
-        "teams" if paid => PAID_AI_CREDITS * billing::editors(&st.db, w).await?.max(1),
-        "solo" if paid => PAID_AI_CREDITS,
-        _ if p.comped => PAID_AI_CREDITS * billing::editors(&st.db, w).await?.max(1),
-        _ => FREE_AI_CREDITS,
-    }))
+    Ok(billing::entitlement(st, w).await?.ai_credits)
 }
 
 /// The state of `w`'s credits: (allowance, used this month, bought left).

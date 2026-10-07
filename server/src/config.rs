@@ -71,18 +71,17 @@ pub struct Zitadel {
 pub struct Stripe {
     pub secret_key: String,
     pub webhook_secret: Option<String>,
-    /// Solo, by the year ($48; STRIPE_PRICE_SOLO_ANNUAL). Solo is annual only.
+    /// Solo, by the year ($48; STRIPE_PRICE_SOLO_ANNUAL).
     pub price_solo_annual: Option<String>,
-    /// Teams per editor: by the month ($8; STRIPE_PRICE_TEAMS) and by the
-    /// year ($72; STRIPE_PRICE_TEAMS_ANNUAL).
-    pub price_teams: Option<String>,
-    pub price_teams_annual: Option<String>,
+    /// Team's base, by the year, with 10 editor seats ($600; STRIPE_PRICE_TEAM).
+    pub price_team: Option<String>,
+    /// A pack of 10 more Team seats, by the year ($500; STRIPE_PRICE_TEAM_PACK).
+    pub price_team_pack: Option<String>,
     /// 100 AI credits, one-time ($8; STRIPE_PRICE_AI_CREDITS).
     pub price_ai_credits: Option<String>,
-    /// A block of extra storage, by the month and the year to go with the
-    /// plan's interval (STRIPE_PRICE_STORAGE, STRIPE_PRICE_STORAGE_ANNUAL).
+    /// A block of 100 GB extra storage, by the year ($15.60, $1.30 a month;
+    /// STRIPE_PRICE_STORAGE).
     pub price_storage: Option<String>,
-    pub price_storage_annual: Option<String>,
     /// Where Stripe's API is (STRIPE_API_BASE; tests point it at a stand-in).
     pub api_base: String,
 }
@@ -119,11 +118,10 @@ impl Config {
             secret_key,
             webhook_secret: var("STRIPE_WEBHOOK_SECRET"),
             price_solo_annual: var("STRIPE_PRICE_SOLO_ANNUAL"),
-            price_teams: var("STRIPE_PRICE_TEAMS"),
-            price_teams_annual: var("STRIPE_PRICE_TEAMS_ANNUAL"),
+            price_team: var("STRIPE_PRICE_TEAM"),
+            price_team_pack: var("STRIPE_PRICE_TEAM_PACK"),
             price_ai_credits: var("STRIPE_PRICE_AI_CREDITS"),
             price_storage: var("STRIPE_PRICE_STORAGE"),
-            price_storage_annual: var("STRIPE_PRICE_STORAGE_ANNUAL"),
             api_base: var("STRIPE_API_BASE").unwrap_or_else(|| "https://api.stripe.com".into()).trim_end_matches('/').to_string(),
         });
         let auth = match var("AUTH").as_deref() {

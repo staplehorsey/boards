@@ -105,7 +105,7 @@
 </main>
 <script>
 (() => {
-  const PLAN = {free: 'Free', solo: 'Solo', teams: 'Teams'};
+  const PLAN = {trial: 'Trial', solo: 'Solo', teams: 'Team', custom: 'Custom'};
   let data = {workspaces: [], plans: ['free', 'solo', 'teams']};
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -139,6 +139,8 @@
         : `<span class="chip ok">Active</span>`;
       const plan = `<span class="chip">${esc(PLAN[w.plan] || w.plan)}</span>`
         + (w.comped ? '<span class="chip ok">Comped</span>' : '')
+        + (w.plan === 'custom' && w.custom ? `<div class="muted">${esc(w.custom.seats)} seats${w.custom['price-cents'] != null ? ', $' + (w.custom['price-cents'] / 100).toFixed(2) + '/yr' : ''}${w.custom.note ? ' · ' + esc(w.custom.note) : ''}</div>` : '')
+        + (w.plan === 'trial' && w.custom && w.custom['trial-ends'] ? `<div class="muted">Trial ends ${day(w.custom['trial-ends'])}</div>` : '')
         + (w['plan-status'] !== 'active' ? `<span class="chip warn">${esc(w['plan-status'])}</span>` : '')
         + (w['stripe-customer'] ? '<div class="muted">Stripe customer</div>' : '');
       return `<tr data-workspace="${id}">
@@ -147,7 +149,7 @@
         <td>${status}</td>
         <td><div class="actions">
           <select aria-label="Plan for ${esc(w.name)}">${data.plans.map(p => `<option value="${p}" ${p === w.plan ? 'selected' : ''}>${PLAN[p] || p}</option>`).join('')}</select>
-          <button data-act="comp" class="primary">Comp plan</button>
+          <button data-act="comp" class="primary">Set plan</button>
           ${w.comped ? '<button data-act="uncomp">Back to Stripe</button>' : ''}
           ${w.suspended ? '<button data-act="unsuspend">Unsuspend</button>' : '<button data-act="suspend">Suspend</button>'}
         </div></td></tr>`;
@@ -166,7 +168,14 @@
     const name = row.querySelector('b').textContent;
     b.disabled = true;
     try {
-      if (b.dataset.act === 'comp') {
+      if (b.dataset.act === 'comp' && row.querySelector('select').value === 'custom') {
+        const seats = prompt(`Custom plan for ${name}: editor seats`, '300');
+        if (seats === null) { b.disabled = false; return; }
+        const price = prompt('Price a year in dollars (for the cost table; empty: none)', '');
+        const note = prompt('Note (terms, invoice reference)', '') || '';
+        await call('platform.set-custom-plan', {'workspace-id': id, seats: Number(seats),
+          ...(price ? {'price-cents': Math.round(Number(price) * 100)} : {}), note});
+      } else if (b.dataset.act === 'comp') {
         await call('platform.comp-plan', {'workspace-id': id, plan: row.querySelector('select').value});
       } else if (b.dataset.act === 'uncomp') {
         await call('platform.uncomp', {'workspace-id': id});

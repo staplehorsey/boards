@@ -28,13 +28,13 @@ await run('billing', async browser => {
 
   await step('the plan and the upgrades show', async () => {
     await dialog(page).getByRole('tab', {name: 'Billing'}).click();
-    await dialog(page).locator('[data-plan="free"]').waitFor();
-    await dialog(page).getByRole('button', {name: 'Upgrade to Teams'}).waitFor();
-    await dialog(page).getByRole('button', {name: 'Upgrade to Solo'}).waitFor();
+    await dialog(page).locator('[data-plan="trial"]').waitFor();
+    await dialog(page).getByRole('button', {name: 'Choose Team'}).waitFor();
+    await dialog(page).getByRole('button', {name: 'Choose Solo'}).waitFor();
   });
 
   await step('Upgrade goes to Stripe Checkout', async () => {
-    await dialog(page).getByRole('button', {name: 'Upgrade to Teams'}).click();
+    await dialog(page).getByRole('button', {name: 'Choose Team'}).click();
     await page.waitForURL(/checkout\.stripe\.com/, {timeout: 20000, waitUntil: 'commit'});
     assert.match(stripe.at(-1), /^https:\/\/checkout\.stripe\.com\/c\/pay\//);
   });

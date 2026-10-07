@@ -273,27 +273,25 @@ async fn meters(db: &PgPool, w: Uuid, start: NaiveDate, next: NaiveDate) -> ApiR
     Ok(Meters { gb_days: bytes_days / gb, egress_gb: egress / gb, editor_hours: secs / 3600.0, peak_sockets: peak as i64, emails })
 }
 
-/// What workspace `w` pays a month, in cents, from its plan as Stripe bills it:
-/// Solo $48 a year; Teams per editor ($6 yearly, $8 monthly); extra storage;
-/// and the AI credits bought in the month. Comped: nothing.
+/// What workspace `w` pays a month, in cents: Solo $48 a year; Team $600 a
+/// year and $500 a pack; a custom plan's price; storage blocks; and the AI
+/// credits bought in the month. The trial and comped plans: nothing.
 async fn revenue_cents(db: &PgPool, w: Uuid, start: NaiveDate, next: NaiveDate) -> ApiResult<f64> {
-    let (plan, status, comped, quantity, interval, blocks): (String, String, bool, Option<i32>, Option<String>, i32) = sqlx::query_as(
-        "SELECT plan, plan_status, comped, billed_quantity, billing_interval, storage_blocks FROM workspaces WHERE workspace_id = $1",
+    let (plan, status, comped, packs, blocks, custom): (String, String, bool, i32, i32, Option<i64>) = sqlx::query_as(
+        "SELECT plan, plan_status, comped, seat_packs, storage_blocks, custom_price_cents FROM workspaces WHERE workspace_id = $1",
     )
     .bind(w)
     .fetch_one(db)
     .await?;
-    if comped || status == "canceled" {
+    if comped || (status == "canceled" && plan != "custom") {
         return Ok(0.0);
     }
-    let q = quantity.unwrap_or(1).max(1) as f64;
-    let plan_cents = match (plan.as_str(), interval.as_deref()) {
-        ("solo", _) => crate::billing::SOLO_YEAR_CENTS as f64 / 12.0,
-        ("teams", Some("month")) => crate::billing::TEAMS_MONTH_CENTS as f64 * q,
-        ("teams", _) => crate::billing::TEAMS_YEAR_CENTS as f64 / 12.0 * q,
+    let plan_cents = match plan.as_str() {
+        "solo" | "teams" => crate::billing_plans::plan_cents(&plan, packs as i64) as f64 / 12.0,
+        "custom" => custom.unwrap_or(0) as f64 / 12.0,
         _ => 0.0,
     };
-    let storage = if plan == "free" { 0.0 } else { blocks as f64 * crate::billing_plans::STORAGE_BLOCK_MONTH_CENTS as f64 };
+    let storage = if plan == "trial" { 0.0 } else { blocks as f64 * crate::billing_plans::STORAGE_BLOCK_MONTH_CENTS as f64 };
     let credits: f64 = sqlx::query_scalar(
         "SELECT coalesce(sum(credits), 0)::float8 FROM ai_credit_grants WHERE workspace_id = $1 AND created >= $2 AND created < $3 AND stripe_session IS NOT NULL",
     )

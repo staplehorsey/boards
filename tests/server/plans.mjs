@@ -1,8 +1,7 @@
 // Plans and limits, against a server with billing on (BILLING=on, and
 // PLATFORM_ADMINS=admin@test.dev to comp a plan), for the chosen pricing
 // (docs/PRICING.md): boards and their objects are unlimited on every plan;
-// Free has 10 MB files and 1 GB; a paid plan has 64 MB files and 10 GB per
-// editor.
+// files up to 64 MB; the trial has 5 GB, Team 10 GB per editor seat.
 //
 //   BOARDS_URL=http://localhost:8732 node tests/server/plans.mjs
 import {BASE, api, assert, login, objects, run, step, waitFor} from './lib.mjs';
@@ -25,19 +24,19 @@ await run('plans', async browser => {
   const boardId = await alice.page.evaluate(() => window.__boards.selectedId());
   const {token} = await api(alice.page, 'account.create-api-token', {name: 'limits'});
 
-  await step('Free: no limit on objects; 10 MB files and 1 GB', async () => {
+  await step('the trial: no limit on objects; 64 MB files and 5 GB', async () => {
     const info = await api(alice.page, 'workspace.get-plan-info', {'workspace-id': workspaceId});
-    assert.equal(info.plan, 'free');
+    assert.equal(info.plan, 'trial');
     assert.deepEqual(info.limits, {});
-    assert.equal(info['plan-features']['attachment-size-limit'], 10);
-    assert.equal(info['storage-limit'], 1024 ** 3);
-    await assert.rejects(upload(alice.page, workspaceId, 11 * 1024 * 1024), /413/);
+    assert.equal(info['storage-limit'], 5 * 1024 ** 3);
+    await upload(alice.page, workspaceId, 11 * 1024 * 1024);
+    await assert.rejects(upload(alice.page, workspaceId, 65 * 1024 * 1024), /413/);
     const added = await addStickies(token, boardId, 60, 'Note');
     assert.ok(!added.result?.isError, JSON.stringify(added));
     await waitFor(async () => (await objects(alice.page)).filter(o => !o.deleted).length >= 60, {message: '60 objects at Alice'});
   });
 
-  await step('a paid plan: 64 MB files and 10 GB per editor', async () => {
+  await step('Team: 10 GB per editor seat (10 seats)', async () => {
     // The platform admin is admin@test.dev (or owner@example.com).
     const adminCtx = await browser.newContext();
     const page = await adminCtx.newPage();
@@ -47,8 +46,7 @@ await run('plans', async browser => {
     await api(page, 'platform.comp-plan', {'workspace-id': workspaceId, plan: 'teams'});
     const info = await api(alice.page, 'workspace.get-plan-info', {'workspace-id': workspaceId});
     assert.equal(info.plan, 'teams');
-    assert.equal(info['storage-limit'], 10 * 1024 ** 3);
-    await upload(alice.page, workspaceId, 11 * 1024 * 1024);
+    assert.equal(info['storage-limit'], 100 * 1024 ** 3);
     await adminCtx.close();
   });
 });

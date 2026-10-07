@@ -35,7 +35,7 @@ Only Caddy listens publicly (80 and 443).
 5. Billing: with the Stripe keys set,
    `docker compose -f deploy/platform.yml --env-file deploy/platform.env run --rm boards boards-server stripe-setup`
    creates the Solo and Teams prices; put the printed ids in
-   `STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAMS`, `STRIPE_PRICE_TEAMS_ANNUAL`, `STRIPE_PRICE_AI_CREDITS`, `STRIPE_PRICE_STORAGE(_ANNUAL)`, add a Stripe webhook to
+   `STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAM`, `STRIPE_PRICE_TEAM_PACK`, `STRIPE_PRICE_AI_CREDITS`, `STRIPE_PRICE_STORAGE`, add a Stripe webhook to
    `https://BOARDS_DOMAIN/stripe/webhook` (its signing secret is
    `STRIPE_WEBHOOK_SECRET`), and `up -d` again.
 6. Open `https://BOARDS_DOMAIN`, sign in as `ADMIN_EMAIL` (you'll change the

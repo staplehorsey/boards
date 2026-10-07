@@ -420,8 +420,13 @@ pub async fn call(
             let w: Uuid = param(&p, "workspace-id")?;
             ws::require(db, w, &user, Role::Admin).await?;
             let plan: String = param(&p, "plan")?;
-            let interval = p["interval"].as_str().unwrap_or("month");
-            json!({ "url": billing::checkout(&st, w, me, &plan, interval).await? })
+            let plan = if plan == "team" { "teams".to_string() } else { plan };
+            // Team: the packs asked for, or enough for the editors now.
+            let packs = match p["packs"].as_i64() {
+                Some(n) => n,
+                None => crate::billing_plans::packs_for(billing::editors(db, w).await?),
+            };
+            json!({ "url": billing::checkout(&st, w, me, &plan, packs).await? })
         }
         "account.create-customer-portal-session" => {
             let w: Uuid = param(&p, "workspace-id")?;

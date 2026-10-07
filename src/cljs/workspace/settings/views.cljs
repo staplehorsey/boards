@@ -325,7 +325,7 @@
   (when (and secs (pos? secs))
     (.toLocaleDateString (js/Date. (* 1000 secs)) "en-US" #js {:year "numeric" :month "long" :day "numeric"})))
 
-(def ^:private plan-names {"solo" "Boards Solo" "teams" "Boards Teams" "free" "Free"})
+(def ^:private plan-names {"solo" "Boards Solo" "teams" "Boards Team" "trial" "Trial" "custom" "Custom"})
 (defn- plan-label [plan interval]
   (str (get plan-names plan plan) (when interval (if (= "year" interval) " (yearly)" " (monthly)"))))
 
@@ -403,33 +403,27 @@
           "Cancel subscription…"])])))
 
 (def ^:private plan-features
-  "What each plan includes (docs/PRICING.md, \"Chosen pricing\"). Every plan
-  has every feature; viewers and commenters are always free."
-  {"free" ["One editor; viewers and commenters free" "Unlimited boards and docs" "10 MB files, 1 GB storage" "5 AI credits a month"]
-   "solo" ["One editor; viewers and commenters free" "Unlimited boards and docs" "10 GB storage" "25 AI credits a month"]
-   "teams" ["Pay only for editors: viewers, commenters and guests are free" "Single sign-on (OIDC and SAML) and full history"
-            "10 GB storage per editor, pooled" "25 AI credits per editor a month, pooled"]})
+  "What each plan includes (docs/PRICING.md, \"Chosen pricing\"). Viewers,
+  commenters and guests are always free."
+  {"solo" ["One editor; viewers and commenters free" "Unlimited boards and docs" "10 GB storage" "25 AI credits a month"]
+   "teams" ["10 editor seats; viewers, commenters and guests free" "10 more seats for $500 a year, up to 250"
+            "Single sign-on (OIDC and SAML) and full history" "10 GB storage and 25 AI credits a month per seat, pooled"]})
 
 (defn- plan-action
-  "Upgrade (Checkout, without a subscription), or Switch (with one)."
-  [p interval name {:keys [subscription]} current-plan]
+  "Choose (Checkout, without a subscription), or Switch (with one)."
+  [p name {:keys [subscription]} current-plan]
   (cond
-    (and subscription (= p (:plan subscription)) (= interval (:interval subscription)) (not= "canceled" (:status subscription)))
+    (and subscription (= p (:plan subscription)) (not= "canceled" (:status subscription)))
     [:span {:style {:color accent :font-weight 500}} "Your plan"]
-
-    (and (nil? subscription) (= p current-plan))
-    [:span {:style {:color accent :font-weight 500}} "Your plan"]
-
-    (= "free" p) nil
 
     (and subscription (not= "canceled" (:status subscription)))
-    [button {:on-click #(settings/preview-plan! p interval) :aria-label (str "Switch to " (plan-label p interval))} "Switch"]
+    [button {:on-click #(settings/preview-plan! p "year") :aria-label (str "Switch to " name)} "Switch"]
 
-    :else [primary {:on-click #(settings/checkout! p interval)} (str "Upgrade to " name)]))
+    :else [primary {:on-click #(settings/checkout! p "year") :aria-label (str "Choose " name)} (str "Choose " name)]))
 
 (defn- plan-card [{:keys [plan title price-line note action]}]
   [:div {:data-plan-option plan
-         :style {:flex "1 1 0" :min-width "170px" :padding "14px" :border (str "1px solid " border) :border-radius "8px"
+         :style {:flex "1 1 0" :min-width "200px" :padding "14px" :border (str "1px solid " border) :border-radius "8px"
                  :display :flex :flex-direction :column :gap "6px"}}
    [:div {:style {:font-weight 600}} title]
    [:div {:style {:font-size "15px"}} price-line]
@@ -438,45 +432,58 @@
          (for [f (get plan-features plan)] [:li f]))
    [:div {:style {:margin-top :auto}} action]])
 
+(defn- trial-status [{:keys [plan trial-ends lapsed]}]
+  (when (= "trial" plan)
+    [:div {:data-wc "trial-status" :role (when lapsed :alert)
+           :style {:margin "8px 0" :padding "10px 12px" :border-radius "8px" :background bg-subtlest}}
+     (if lapsed
+       [:<> [:b "Your trial has ended."] " The workspace is read-only until you choose Solo or Team; nothing is deleted."]
+       (let [days (js/Math.max 0 (js/Math.ceil (/ (- (.getTime (js/Date. trial-ends)) (js/Date.now)) 86400000)))]
+         [:<> [:b (str "Trial: " days (if (= 1 days) " day" " days") " left.")]
+          " Team features with 3 editors, 5 GB and 25 AI credits. Choose a plan to keep going."]))]))
+
+(defn- seats-bar
+  "Editor seats used of those purchased, and buying 10 more."
+  [{{:keys [used purchased packs-next]} :seats {:keys [cents can-buy? max-seats]} :pack :as info}]
+  (when purchased
+    (let [full? (>= used purchased)]
+      [:div {:data-wc "seats" :style {:margin-top "16px"}}
+       [:div {:style {:font-weight 600}} "Editor seats"]
+       [:div {:role :meter :aria-valuenow used :aria-valuemax purchased :aria-label "Editor seats used"
+              :style {:height "8px" :border-radius "4px" :background bg-subtlest :margin "6px 0" :overflow :hidden}}
+        [:div {:style {:height "100%" :width (str (min 100 (* 100 (/ used (max 1 purchased)))) "%")
+                       :background (if full? danger accent)}}]]
+       [hint (str used " of " purchased " seats used. Viewers, commenters and guests are free and don't use a seat.")
+        (when packs-next
+          (str " From " (date (/ (.getTime (js/Date. (:from packs-next))) 1000)) ": "
+               (+ 10 (* 10 (:packs packs-next))) " seats."))]
+       (when can-buy?
+         [:div {:style {:display :flex :gap "8px" :align-items :center}}
+          (if (< purchased max-seats)
+            [primary {:on-click #(settings/set-seat-packs! (inc (get-in info [:seats :packs])))}
+             (str "Buy 10 more seats (" (money cents) " a year)")]
+            [hint "250 seats is the most for Team."])
+          (when (pos? (get-in info [:seats :packs]))
+            [button {:on-click #(settings/set-seat-packs! (dec (get-in info [:seats :packs])))} "Remove 10 seats at renewal"])])])))
+
 (defn- compare-plans
-  "Free, Solo and Teams side by side; Teams by the month or the year.
-  Original: settings.plans."
-  [plan {:keys [prices subscription editors free-members] :as billing-info}]
-  (r/with-let [shown-interval (r/atom nil)]
-    (let [interval (or @shown-interval (when (= "teams" (:plan subscription)) (:interval subscription)) "year")
-          teams-prices (filter #(= "teams" (:plan %)) prices)
-          teams (or (first (filter #(= interval (:interval %)) teams-prices)) (first teams-prices))
-          other (first (remove #(= (:interval teams) (:interval %)) teams-prices))
-          solo (first (filter #(= "solo" (:plan %)) prices))
-          seats (max 1 (or editors 1))
-          per-month (fn [{:keys [price-cents interval]}] (if (= "year" interval) (/ price-cents 12) price-cents))]
-      [:div {:data-wc "compare-plans" :style {:margin-top "16px"}}
-       [:p {:style {:margin "0 0 10px"}} [:b "Viewers and commenters are free on every plan."]
-        " You pay only for the people who edit: " editors (if (= 1 editors) " editor" " editors") " here now"
-        (when (pos? (or free-members 0)) (str ", and " free-members " free"))]
-       (when (> (count teams-prices) 1)
-         [:div {:role :radiogroup :aria-label "Billing period" :style {:display :flex :gap "6px" :margin-bottom "8px"}}
-          (for [[v label] [["year" "Yearly"] ["month" "Monthly"]]]
-            ^{:key v}
-            [styled-button {:variant (if (= v (:interval teams)) :primary :secondary) :tint (if (= v (:interval teams)) :purple :neutral)
-                            :size :xs :role :radio :aria-checked (= v (:interval teams)) :on-click #(reset! shown-interval v)}
-             label])])
-       [:div {:style {:display :flex :gap "10px" :flex-wrap :wrap}}
-        [plan-card {:plan "free" :title "Free" :price-line "$0"
-                    :action [plan-action "free" "month" "Free" billing-info plan]}]
-        (when solo
-          [plan-card {:plan "solo" :title "Solo" :price-line (str (money (:price-cents solo)) " a year")
-                      :note "Billed yearly"
-                      :action [plan-action "solo" "year" "Solo" billing-info plan]}])
-        (when teams
-          [plan-card {:plan "teams" :title "Teams"
-                      :price-line (str (money (per-month teams)) " per editor a month")
-                      :note (str (if (= "year" (:interval teams))
-                                   (str "Billed yearly: " (money (* seats (:price-cents teams))) " a year for " seats (if (= 1 seats) " editor" " editors"))
-                                   (str "Billed monthly: " (money (* seats (:price-cents teams))) " a month for " seats (if (= 1 seats) " editor" " editors")))
-                                 (when other (str " (" (money (per-month other)) " " (if (= "year" (:interval other)) "billed yearly" "billed monthly") ")"))
-                                 ". No minimum.")
-                      :action [plan-action "teams" (:interval teams) "Teams" billing-info plan]}])]])))
+  "Solo and Team, both by the year. Original: settings.plans."
+  [plan {:keys [prices editors free-members] :as billing-info}]
+  (let [solo (first (filter #(= "solo" (:plan %)) prices))
+        team (first (filter #(= "teams" (:plan %)) prices))]
+    [:div {:data-wc "compare-plans" :style {:margin-top "16px"}}
+     [:p {:style {:margin "0 0 10px"}} [:b "Viewers and commenters are free on every plan."]
+      " Seats are for the people who edit: " editors (if (= 1 editors) " editor" " editors") " here now"
+      (when (pos? (or free-members 0)) (str ", and " free-members " free"))]
+     [:div {:style {:display :flex :gap "10px" :flex-wrap :wrap}}
+      (when solo
+        [plan-card {:plan "solo" :title "Solo" :price-line (str (money (:price-cents solo)) " a year")
+                    :note "One editor, billed yearly"
+                    :action [plan-action "solo" "Solo" billing-info plan]}])
+      (when team
+        [plan-card {:plan "teams" :title "Team" :price-line (str (money (:price-cents team)) " a year")
+                    :note "10 editor seats, billed yearly. $5 per seat a month."
+                    :action [plan-action "teams" "Team" billing-info plan]}])]]))
 
 (defn- storage-section
   "Extra storage in blocks of 100 GB, billed with the plan."
@@ -487,7 +494,7 @@
        [:div {:style {:font-weight 600}} "Storage"]
        [hint (str "Your plan's storage" (when (pos? blocks) (str " plus " (* blocks block-gb) " GB extra")) ": "
                   (when limit (str (js/Math.round (/ limit 1024 1024 1024)) " GB")) ". "
-                  "Extra storage is " (money block-month-cents) " a month per " block-gb " GB, close to what it costs us.")]
+                  "Extra storage is " (money block-month-cents) " a month per " block-gb " GB (billed yearly with the plan), close to what it costs us.")]
        (when can-buy?
          [:div {:style {:display :flex :align-items :center :gap "8px"}}
           [button {:aria-label "Fewer storage blocks" :disabled? (zero? shown) :on-click #(reset! n (max 0 (dec shown)))} "−"]
@@ -511,7 +518,7 @@
 
 (defn- billing-tab []
   (r/with-let [_ (settings/load-plan!)]
-    (let [{:keys [billing plan status members editors max-editors] :as info} (get-value :plan)
+    (let [{:keys [billing plan status entitlement] :as info} (get-value :plan)
           admin? (<sub :workspace.state.get/admin?)
           billing-info (get-value :billing-info)
           preview (get-value :plan-preview)]
@@ -522,26 +529,31 @@
          (not billing) [hint "Billing is off on this server: every workspace has every feature."]
          :else
          [:div
-          [:p {:style {:margin "0 0 6px"}} "Current plan: " [:b {:data-plan plan} (str/capitalize plan)]
-           (when (and status (not= status "active")) (str " (" status ")"))]
-          [hint (str editors (if (= 1 editors) " editor" " editors")
-                     (when max-editors (str " of " max-editors " allowed"))
-                     ", " (- members editors) " viewers and commenters (free)")]
+          [:p {:style {:margin "0 0 6px"}} "Current plan: "
+           [:b {:data-plan plan} (case plan "teams" "Team" "solo" "Solo" "trial" "Trial" "custom" "Custom" plan)]
+           (when (and status (not= status "active") (not= plan "trial")) (str " (" status ")"))]
+          [trial-status entitlement]
+          (when (and (:lapsed entitlement) (not= "trial" plan))
+            [:div {:role :alert :style {:margin "8px 0"}}
+             "The subscription has ended: the workspace is read-only until you choose a plan. Nothing is deleted."])
           (when-let [notice (get-value :notice)] [hint notice])
           (when (and admin? billing-info) [subscription-status billing-info])
-          (if (and admin? billing-info (seq (:prices billing-info)))
-            [compare-plans plan billing-info]
-            [hint "Viewers and commenters are free on every plan. Ask an admin to change the plan."])
+          (when (and admin? billing-info) [seats-bar billing-info])
+          (cond
+            (= "custom" plan) [hint "This workspace has a custom plan. Contact us to change it."]
+            (and admin? billing-info (seq (:prices billing-info))) [compare-plans plan billing-info]
+            :else [hint "Viewers and commenters are free on every plan. Ask an admin to choose the plan."])
           (when preview [plan-summary preview])
           (when (and admin? billing-info) [storage-section billing-info])
           (when (and admin? billing-info) [ai-credits-section billing-info])
           (when (and admin? billing-info) [cancel-section billing-info])
+          (when (and admin? billing-info (:near-cap? billing-info) (:contact-url billing-info))
+            [:p {:data-wc "enterprise-contact"} "More than 250 editors? "
+             [:a {:href (:contact-url billing-info) :style {:color accent}} "Contact us for a custom plan, invoicing or an SLA"] "."])
           (when admin?
             [:div {:style {:margin-top "16px"}}
              [button {:on-click settings/manage-billing!} "Manage billing"]
-             [hint "Invoices, payment methods and tax details are in Stripe's billing portal."
-              (when-let [url (:contact-url billing-info)]
-                [:<> " " [:a {:href url :style {:color accent}} "Contact us for invoicing or an SLA"] "."])]])])])))
+             [hint "Invoices, payment methods and tax details are in Stripe's billing portal."]])])])))
 
 ;; ---------------------------------------------------------------------------
 ;; Domains

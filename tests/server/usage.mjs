@@ -65,7 +65,7 @@ await run('usage', async browser => {
     assert.ok(row['peak-sockets'] >= 1);
     assert.ok(row.emails >= 1, `emails ${row.emails}`);
     assert.equal(row.editors, 1);
-    assert.ok(row.cost > 0 && row.revenue === 0 && row.margin < 0, 'Free costs a little and pays nothing');
+    assert.ok(row.cost > 0 && row.revenue === 0 && row.margin < 0, "a trial costs a little and pays nothing");
     assert.ok(Object.keys(row['cost-parts']).includes('overhead'));
     assert.ok(t.totals.cost >= row.cost);
     // Unit costs: an admin's setting changes the estimate; null goes back to the default.
@@ -85,7 +85,7 @@ await run('usage', async browser => {
     assert.match(res.headers.get('content-type'), /text\/csv/);
     const text = await res.text();
     assert.ok(text.startsWith('workspace-id,name,plan,editors,storage-gb-days'), text.slice(0, 80));
-    assert.ok(text.includes(`${w},${name},free,1,`));
+    assert.ok(text.includes(`${w},${name},trial,1,`));
     assert.ok(text.includes(`${evil['workspace-id']},"'=HYPERLINK(""x"")",`), 'quoted, with a leading apostrophe');
     assert.match(text.trim().split('\n').at(-1), /^total,/);
     assert.equal((await fetch(`${BASE}/admin/usage.csv`, {headers: {'x-dev-user': ann.email}})).status, 403);

@@ -60,20 +60,32 @@ await run('platform admin', async browser => {
     await admin.getByLabel('Filter workspaces').fill(tag);
     const row = admin.locator(`tr[data-workspace="${acme}"]`);
     await row.waitFor();
-    assert.match(await row.innerText(), new RegExp(`${otherName}[\\s\\S]*acme-${tag}@example.com[\\s\\S]*Free[\\s\\S]*Active`));
+    assert.match(await row.innerText(), new RegExp(`${otherName}[\\s\\S]*acme-${tag}@example.com[\\s\\S]*Trial[\\s\\S]*Active`));
   });
 
   const row = () => admin.locator(`tr[data-workspace="${acme}"]`);
 
   await step('comp the Teams plan', async () => {
     await row().getByLabel(`Plan for ${otherName}`).selectOption('teams');
-    await row().getByRole('button', {name: 'Comp plan'}).click();
+    await row().getByRole('button', {name: 'Set plan'}).click();
     await row().getByText('Comped').waitFor();
     const plan = (await api(other, 'workspace.get-plan-info', {'workspace-id': acme})).body;
     assert.equal(plan.comped, true);
     assert.equal(plan.status, 'active');
     await row().getByRole('button', {name: 'Back to Stripe'}).click();
     await row().getByText('Comped').waitFor({state: 'detached'});
+  });
+
+  await step('a custom (Enterprise) plan, by hand without Stripe: seats, price and note', async () => {
+    const answers = ['300', '30000', 'Invoice yearly, SLA'];
+    const onDialog = d => d.accept(answers.shift());
+    admin.on('dialog', onDialog);
+    await row().getByLabel(`Plan for ${otherName}`).selectOption('custom');
+    await row().getByRole('button', {name: 'Set plan'}).click();
+    await row().getByText(/300 seats, \$30000\.00\/yr · Invoice yearly, SLA/).waitFor();
+    admin.off('dialog', onDialog);
+    const listed = (await api(admin, 'platform.list-workspaces')).body.workspaces.find(w => w['workspace-id'] === acme);
+    assert.deepEqual([listed.plan, listed.custom.seats, listed.custom['price-cents']], ['custom', 300, 3000000]);
   });
 
   await step('suspend: nobody can open the workspace; unsuspend: back to normal', async () => {
