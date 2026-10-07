@@ -199,6 +199,7 @@ await run('comments', async browser => {
     const discussion = alice.page.locator('[data-wc="discussion"]');
     await discussion.waitFor();
     await discussion.getByText('Start a new thread…').click();
+    await alice.page.waitForFunction(() => document.activeElement?.isContentEditable, null, {timeout: 20000});
     await alice.page.keyboard.type('Who takes this?');
     await alice.page.locator('[data-wc="comment-save-button"]').click();
     const thread = discussion.locator('[data-wc="discussion-thread"]');
@@ -206,6 +207,7 @@ await run('comments', async browser => {
     assert.match(await thread.textContent(), /Who takes this\?/);
     // Replying happens under the comment.
     await thread.getByText('Reply…').click();
+    await alice.page.waitForFunction(() => document.activeElement?.isContentEditable, null, {timeout: 20000});
     await alice.page.keyboard.type('I do');
     await alice.page.locator('[data-wc="comment-save-button"]').click();
     await waitFor(async () => (await thread.locator('[data-wc="comment-container"]').count()) === 2, {message: 'the reply shows'});

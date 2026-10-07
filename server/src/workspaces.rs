@@ -90,11 +90,20 @@ pub struct WorkspaceInfo {
     pub plan_status: String,
     pub role: String,
     pub suspended: bool,
+    /// The policy switches (described to the client as `data`).
+    #[serde(skip)]
+    pub settings: serde_json::Value,
+    /// The URL key (`/w/{key}`).
+    pub workspace_key: Option<String>,
+    /// When the avatar last changed, if there is one (described as `photo-url`).
+    #[serde(skip)]
+    pub photo_updated: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 pub async fn list_for_user(db: &PgPool, user: Uuid) -> ApiResult<Vec<WorkspaceInfo>> {
     Ok(sqlx::query_as(
-        "SELECT w.workspace_id, w.name, w.plan, w.plan_status, m.role, w.suspended IS NOT NULL AS suspended
+        "SELECT w.workspace_id, w.name, w.plan, w.plan_status, m.role, w.suspended IS NOT NULL AS suspended, w.settings,
+                w.workspace_key, (SELECT p.updated FROM workspace_photos p WHERE p.workspace_id = w.workspace_id) AS photo_updated
          FROM workspaces w JOIN members m USING (workspace_id)
          WHERE m.user_id = $1 AND w.deleted IS NULL ORDER BY w.created",
     )
@@ -153,6 +162,8 @@ pub struct Member {
     pub email: String,
     pub name: String,
     pub role: String,
+    /// The profile photo (`/avatars/…`), if any.
+    pub photo_url: Option<String>,
     /// The first word of the name, and the rest (the client names people so).
     #[sqlx(skip)]
     pub first_name: String,
@@ -162,7 +173,7 @@ pub struct Member {
 
 pub async fn members(db: &PgPool, workspace: Uuid) -> ApiResult<Vec<Member>> {
     let mut members: Vec<Member> = sqlx::query_as(
-        "SELECT u.user_id, u.email, u.name, m.role FROM members m JOIN users u USING (user_id)
+        "SELECT u.user_id, u.email, u.name, m.role, u.avatar_url AS photo_url FROM members m JOIN users u USING (user_id)
          WHERE m.workspace_id = $1 ORDER BY m.joined",
     )
     .bind(workspace)
@@ -230,4 +241,131 @@ pub async fn accept_invitation(db: &PgPool, token: &str, user: Uuid) -> ApiResul
     .await?;
     tx.commit().await?;
     Ok(workspace)
+}
+
+/// Takes `user` out of workspace `w` (a member leaving or removed, or an
+/// account deleted): their membership, their teams there, the API tokens
+/// scoped to it, their favorites, notifications and role request there.
+/// `delay` is the original's `offboarding-delay` (`move-now`, `move-later`,
+/// `leave-alone`) for what they made; the port keeps every board in the
+/// workspace's sections, which stay with the workspace, so nothing moves.
+pub async fn offboard(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, w: Uuid, user: Uuid, _delay: Option<&str>) -> ApiResult<()> {
+    sqlx::query("DELETE FROM team_members tm USING teams t WHERE tm.team_id = t.team_id AND t.workspace_id = $1 AND tm.user_id = $2")
+        .bind(w)
+        .bind(user)
+        .execute(&mut **tx)
+        .await?;
+    for table in ["api_tokens", "favorites", "notifications", "role_requests", "members"] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE workspace_id = $1 AND user_id = $2"))
+            .bind(w)
+            .bind(user)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// A workspace's policy switches, from its `settings` (the original's
+/// workspace `:data`), with their defaults.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// Only admins invite people (`allow-invites` "admin", the default), or
+    /// any member who can edit ("all").
+    pub admin_only_invites: bool,
+    /// Files may be uploaded (`attachments` {"enabled?"}, on by default).
+    pub attachments: bool,
+    /// Nothing is shared with people outside the workspace (no guests, no
+    /// links): `prevent-external-sharing?`, off by default.
+    pub prevent_external_sharing: bool,
+    /// How long a single sign-on session lasts, in seconds (none: 30 days).
+    pub sso_session_secs: Option<i64>,
+}
+
+impl Settings {
+    pub fn from_value(v: &serde_json::Value) -> Settings {
+        Settings {
+            admin_only_invites: v["allow-invites"].as_str() != Some("all"),
+            attachments: v["attachments"]["enabled?"].as_bool().unwrap_or(true),
+            prevent_external_sharing: v["prevent-external-sharing?"].as_bool().unwrap_or(false),
+            sso_session_secs: v["saml"]["custom-timeout-secs"].as_i64(),
+        }
+    }
+
+    /// The settings as the client reads them (every key, defaults filled in).
+    pub fn to_value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "allow-invites": if self.admin_only_invites { "admin" } else { "all" },
+            "attachments": { "enabled?": self.attachments },
+            "prevent-external-sharing?": self.prevent_external_sharing,
+            "saml": { "custom-timeout-secs": self.sso_session_secs },
+        })
+    }
+}
+
+pub async fn settings(db: &PgPool, workspace: Uuid) -> ApiResult<Settings> {
+    let v: Option<serde_json::Value> = sqlx::query_scalar("SELECT settings FROM workspaces WHERE workspace_id = $1")
+        .bind(workspace)
+        .fetch_optional(db)
+        .await?;
+    Ok(Settings::from_value(&v.unwrap_or_default()))
+}
+
+/// `current` with the changes in `delta` (workspace.update's `data`); only
+/// the known switches, each checked.
+pub fn merge_settings(current: &serde_json::Value, delta: &serde_json::Value) -> ApiResult<serde_json::Value> {
+    let bad = |k: &str| ApiError::BadRequest(format!("data: {k}"));
+    let mut out = if current.is_object() { current.clone() } else { serde_json::json!({}) };
+    let Some(delta) = delta.as_object() else { return Err(bad("must be a map")) };
+    for (k, v) in delta {
+        match k.as_str() {
+            "allow-invites" => {
+                let s = v.as_str().map(|s| s.trim_start_matches(':')).filter(|s| *s == "admin" || *s == "all").ok_or_else(|| bad(k))?;
+                out[k] = serde_json::Value::String(s.into());
+            }
+            "attachments" => {
+                let on = v["enabled?"].as_bool().ok_or_else(|| bad(k))?;
+                out[k] = serde_json::json!({ "enabled?": on });
+            }
+            "prevent-external-sharing?" => {
+                out[k] = serde_json::Value::Bool(v.as_bool().ok_or_else(|| bad(k))?);
+            }
+            // The SSO session timeout (the original's saml.custom-timeout-secs):
+            // between an hour and 30 days, or null for none.
+            "saml" => {
+                let secs = &v["custom-timeout-secs"];
+                if secs.is_null() {
+                    out[k] = serde_json::json!({});
+                } else {
+                    let n = secs.as_f64().filter(|n| (3600.0..=30.0 * 24.0 * 3600.0).contains(n)).ok_or_else(|| bad(k))?;
+                    out[k] = serde_json::json!({ "custom-timeout-secs": n.round() as i64 });
+                }
+            }
+            // Kept as the client sends it (the search index's language).
+            "search-index" => {
+                out[k] = v.clone();
+            }
+            other => return Err(bad(other)),
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn defaults_and_changes() {
+        let s = Settings::from_value(&json!({}));
+        assert!(s.admin_only_invites && s.attachments && !s.prevent_external_sharing && s.sso_session_secs.is_none());
+        let v = merge_settings(&json!({}), &json!({"saml": {"custom-timeout-secs": 7200}})).unwrap();
+        assert_eq!(Settings::from_value(&v).sso_session_secs, Some(7200));
+        assert!(merge_settings(&json!({}), &json!({"saml": {"custom-timeout-secs": 60}})).is_err());
+        let v = merge_settings(&json!({}), &json!({"allow-invites": ":all", "attachments": {"enabled?": false}})).unwrap();
+        let s = Settings::from_value(&v);
+        assert!(!s.admin_only_invites && !s.attachments);
+        assert!(merge_settings(&json!({}), &json!({"allow-invites": "everyone"})).is_err());
+        assert!(merge_settings(&json!({}), &json!({"owner": "me"})).is_err());
+    }
 }

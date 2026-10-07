@@ -30,6 +30,7 @@
             [local.remote :as remote]
             [local.sync.assets :as assets]
             [local.sync.merge :as rules]
+            [local.windows :as windows]
             [reagent.core :as r]
             [uni.flow :as flow]))
 
@@ -303,6 +304,7 @@
   (cond
     @running @running
     (not (remote/connected?)) (js/Promise.resolve nil)
+    (windows/secondary?) (js/Promise.resolve nil)
     (empty? (:links @sync-state)) (js/Promise.resolve nil)
     :else
     (do (swap! status assoc :running? true :file-error nil)
@@ -446,7 +448,8 @@
   when the server's live socket says something changed (or, without it,
   every 15 s while the page is visible), and when the network comes back."
   []
-  (when-not @installed?
+  ;; Other desktop windows than the main one leave syncing to it (local.windows).
+  (when-not (or @installed? (windows/secondary?))
     (reset! installed? true)
     (-> (js/Promise.all #js [(remote/load!) (load!)])
         (.then (fn [_]

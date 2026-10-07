@@ -51,18 +51,39 @@
   (when (and (every? number? [x y width height]) (pos? width) (pos? height))
     (select-keys v [:x :y :width :height])))
 
+(defn- cell-selection
+  "A table's selected cells as a connection sent them ({:anchor [row col]
+  :focus [row col] :kind}), when they make sense."
+  [{:keys [anchor focus kind]}]
+  (let [index? (fn [[r c]] (and (nat-int? r) (nat-int? c)))]
+    (when (and (vector? anchor) (vector? focus) (index? anchor) (index? focus))
+      {:anchor (vec anchor) :focus (vec focus) :kind (keyword (or kind :cells))})))
+
+(defn- cells-of [cells]
+  (into {} (keep (fn [[id sel]] (when-let [sel (cell-selection sel)] [(object-id (cljs.core/name id)) sel]))) cells))
+
+(defn- text-point
+  "[block-id offset] of a caret in a doc, as it arrives: [\"id\" n]."
+  [[block-id offset]]
+  (when-let [id (object-id block-id)]
+    (when (number? offset) [id offset])))
+
 (defn presence-user
   "What a connection's presence message says, as the user shown for it:
-  its :pos, :selection (a set of object ids), :name, the :view (the board
+  its :pos, :selection (a set of object ids), :cells (the selected cells of
+  the tables it has selected: {table-id {:anchor :focus :kind}}), :name, the :view (the board
   rect it has on screen, for following it) and, when set, the object
   it edits (:input-object), the objects it is moving (:moving {:ids :origin
-  :delta}) and the selection rect it drags (:selection-rect {:origin}).
+  :delta}) and the selection rect it drags (:selection-rect {:origin}); in a
+  doc, the :anchor and :focus ([block-id offset]) of its selection.
   Object ids arrive as strings; items are keyed by uuid."
-  [user-id {:keys [pos selection name input-object moving selection-rect view]}]
+  [user-id {:keys [pos selection name input-object moving selection-rect view anchor focus cells]}]
   (cond-> {:user-id user-id :name name :color (user-color user-id)
            :pos (point pos)
            :selection (into #{} (keep object-id) selection)}
+    (and (text-point anchor) (text-point focus)) (assoc :anchor (text-point anchor) :focus (text-point focus))
     (view-rect view) (assoc :view (view-rect view))
+    (seq (cells-of cells)) (assoc :cells (cells-of cells))
     (object-id input-object) (assoc :input-object (object-id input-object))
     (seq (:ids moving)) (assoc :moving {:ids (into [] (keep object-id) (:ids moving))
                                         :origin (point (:origin moving))

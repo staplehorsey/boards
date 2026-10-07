@@ -54,6 +54,7 @@ await run('AI chat UI', async browser => {
     assert.equal(await page.locator('[data-wc="ai-tool-call"]').count(), 1);
     assert.match(await page.locator('[data-wc="ai-tool-call"]').innerText(), /Used add_objects/);
     await page.locator('[data-wc="ai-tool-call"] button').click();
+    await page.locator('[data-wc="ai-tool-call"]').getByText('Arguments').waitFor();
     assert.match(await page.locator('[data-wc="ai-tool-call"]').innerText(), /Arguments[\s\S]*Agent note/);
     assert.equal(await page.locator('[data-wc="ai-chat-title"]').innerText(), 'Add a sticky that says Agent note');
     // The agent was told which board is open.

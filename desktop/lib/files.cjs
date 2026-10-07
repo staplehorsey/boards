@@ -78,6 +78,22 @@ function normalizeServerUrl(input) {
   return url.href;
 }
 
+// "Open in desktop app" links (desktop.links in the client):
+// boards://open?url=<http(s) address of a server's page>. Returns that
+// address, or null for anything else. The OS hands such links to the app
+// (the boards: protocol, electron-builder.yml `protocols`).
+const LINK_PREFIX = 'boards://open';
+function desktopLinkTarget(input) {
+  const text = String(input || '');
+  if (!text.toLowerCase().startsWith(LINK_PREFIX)) return null;
+  let link;
+  try { link = new URL(text); } catch { return null; }
+  const target = normalizeServerUrl(link.searchParams.get('url'));
+  return target && /^https?:\/\//i.test(link.searchParams.get('url') || '') ? target : null;
+}
+
+const desktopLinksIn = argv => argv.map(desktopLinkTarget).filter(Boolean);
+
 // The origin of a URL (string or URL), comparable with APP_ORIGIN. Node's URL
 // gives every non-web scheme the opaque origin "null", which would make
 // boards://app pages look foreign; here such URLs get scheme://host.
@@ -89,4 +105,5 @@ function originOf(input) {
   return url.host ? `${url.protocol}//${url.host}` : null;
 }
 
-module.exports = {SCHEME, HOST, APP_ORIGIN, CSP, mimeType, resolveAppFile, boardsFilesIn, normalizeServerUrl, originOf};
+module.exports = {SCHEME, HOST, APP_ORIGIN, CSP, mimeType, resolveAppFile, boardsFilesIn, normalizeServerUrl, originOf,
+  desktopLinkTarget, desktopLinksIn};

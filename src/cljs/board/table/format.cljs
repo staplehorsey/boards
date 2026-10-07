@@ -8,6 +8,7 @@
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.table.model :as model]
+            [common.table.state.table :as table-state]
             [editor.core.model.nodes :as nodes]
             [items.state :as items]
             [uni.flow]))
@@ -47,14 +48,19 @@
                                    (nodes/leaves content)))))]))
         blocks))
 
-(defn- rendered [db id]
-  (upd/update-object-f db id (fn [o] (render/render-object o (placeholder/render-context db (:parent-id o))))))
+(defn- rendered
+  "Board table `id` drawn again from its items (a table in a doc is drawn from
+  them as they are)."
+  [db id]
+  (if (table-state/doc-table? db id)
+    db
+    (upd/update-object-f db id (fn [o] (render/render-object o (placeholder/render-context db (:parent-id o)))))))
 
 (defn update-cells
   "`f` applied to each selected cell (a map, empty if the cell has none yet)
   of table `id`, written to its row, then the table drawn again."
   [db id f]
-  (let [table (items/get-item db id)
+  (let [table (table-state/table db id)
         sel (get-in db [model/selection-key id])
         {:keys [rows cols]} (model/selected-ids table sel)
         db (reduce (fn [db row-id]
@@ -75,7 +81,7 @@
 (defn cells-of
   "The cells (maps, empty where there are none yet) the table `id`'s selection covers."
   [db id]
-  (let [table (items/get-item db id)
+  (let [table (table-state/table db id)
         sel (get-in db [model/selection-key id])
         {:keys [rows cols]} (when sel (model/selected-ids table sel))]
     (for [r rows c cols] (get-in (items/get-item db r) [:data :cells c] {}))))
@@ -98,7 +104,7 @@
 (defn marked?
   "Whether every selected cell of table `id` has `mark`."
   [db id mark]
-  (let [table (items/get-item db id)
+  (let [table (table-state/table db id)
         sel (get-in db [model/selection-key id])]
     (when sel
       (let [{:keys [rows cols]} (model/selected-ids table sel)]
@@ -110,7 +116,7 @@
   off when every cell has it."
   [db id mark]
   (let [on? (not (marked? db id mark))
-        table (items/get-item db id)]
+        table (table-state/table db id)]
     (fn [row-id col-id cell]
       (let [marks (or (:marks cell) (marks-of db table row-id col-id))]
         (cond-> (assoc cell :marks ((if on? conj disj) marks mark))

@@ -1,7 +1,9 @@
 //! `POST /mcp`: a Model Context Protocol server (JSON-RPC over streamable
 //! HTTP, JSON responses), so AI agents can read and edit everything the
 //! token's user can. Authenticate with `Authorization: Bearer <api token>`
-//! (`account.create-api-token`).
+//! (`account.create-api-token`) or an OAuth access token (oauth.rs: MCP
+//! clients sign in through the authorization server described at
+//! `/.well-known/oauth-protected-resource/mcp`).
 //!
 //! Edits go through the same item store and sync as the app's, so people with
 //! the board open see an agent's changes live.
@@ -50,10 +52,21 @@ pub(crate) fn tools() -> Vec<Value> {
              &["workspace_id", "file_base64"]),
     ];
     all.extend(crate::agent_more::tools());
+    all.extend(crate::agent_mermaid::tools());
     all
 }
 
-pub async fn handle(State(st): State<AppState>, user: CurrentUser, Json(req): Json<Value>) -> Response {
+pub async fn handle(State(st): State<AppState>, user: Option<CurrentUser>, Json(req): Json<Value>) -> Response {
+    // Without a token: where to get one (OAuth, oauth.rs; or an API token).
+    let Some(user) = user else {
+        let mut res = ApiError::Unauthorized.into_response();
+        res.headers_mut().insert(axum::http::header::WWW_AUTHENTICATE, crate::oauth::challenge(&st));
+        return res;
+    };
+    // MCP is for accounts (an anonymous visitor's cookie doesn't reach it).
+    if let Err(e) = crate::visitors::require_account(&user) {
+        return e.into_response();
+    }
     let id = req.get("id").cloned();
     let method = req["method"].as_str().unwrap_or_default().to_string();
     // Notifications get no answer.
@@ -124,6 +137,9 @@ pub(crate) async fn item_for(st: &AppState, user: &CurrentUser, id: Uuid, min: R
 }
 
 pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> ApiResult<Value> {
+    if let Some(v) = crate::agent_mermaid::call(st, user, name, a).await? {
+        return Ok(v);
+    }
     if let Some(v) = crate::agent_more::call(st, user, name, a).await? {
         return Ok(v);
     }

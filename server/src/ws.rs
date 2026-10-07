@@ -76,7 +76,7 @@ pub async fn subscribe(
         .write_buffer_size(16 * 1024)
         .max_write_buffer_size(64 * 1024 * 1024)
         .protocols(["boards"])
-        .on_upgrade(move |socket| run(st, socket, workspace, user.user_id, role, root)))
+        .on_upgrade(move |socket| run(st, socket, workspace, user, role, root)))
 }
 
 /// Whether `item` (or, for a new item, its parent) lies inside `root`.
@@ -174,6 +174,8 @@ async fn outgoing(st: &AppState, audience: &Audience, gone: &HashSet<Uuid>, p: &
         }
         // (Presence is heard in batches.)
         Event::Presence { .. } => None,
+        // Share changes are for the socket itself (guests), not the client.
+        Event::Account { event, .. } if event.starts_with("shares") => None,
         Event::Account { .. } if audience.root.is_some() => None,
         Event::Closed => None,
         Event::Account { .. } | Event::Left { .. } => Some(p.json()),
@@ -203,8 +205,15 @@ async fn send_all(tx: &mut SplitSink<WebSocket, Message>, out: &mut Vec<Utf8Byte
     matches!(tokio::time::timeout(SEND_TIMEOUT, sending).await, Ok(Ok(())))
 }
 
-async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role: Role, root: Option<Uuid>) {
+async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser, role: Role, root: Option<Uuid>) {
+    let user = who.user_id;
     let mut role = role;
+    // A guest's shared item and what it is inside, once: a change to the shares
+    // of one of them is what may change the guest's access (sharing.rs).
+    let root_lineage: Vec<Uuid> = match root {
+        Some(r) => crate::sharing::lineage(&st.db, r).await.unwrap_or_default(),
+        None => vec![],
+    };
     let connection = Uuid::new_v4();
     // Who can't edit only watches: in a crowd they hear presence less often.
     let mut sub = st.hub.subscribe(workspace, role < Role::Member);
@@ -243,6 +252,28 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                                 // Private teams changed: what is hidden from this member may have.
                                 Event::Account { event, .. } if root.is_none() && event == "teams" => {
                                     audience.hidden = crate::teams::hidden_roots(&st.db, workspace, user).await.unwrap_or_default();
+                                }
+                                // The shares of the guest's item (or what it is in) changed
+                                // (sharing.rs): a guest whose access went (a link removed, a new
+                                // password) is let go; a changed access applies to what they may write.
+                                Event::Account { event, .. } if event.starts_with("shares") => {
+                                    if let Some(r) = root {
+                                        let concerned = match event.strip_prefix("shares") {
+                                            Some("") => true,
+                                            Some(id) => id.strip_prefix(':').and_then(|i| i.parse::<Uuid>().ok()).is_some_and(|i| root_lineage.contains(&i)),
+                                            None => false,
+                                        };
+                                        if concerned {
+                                            let access = match items::get(&st.db, r).await {
+                                                Ok(item) => crate::sharing::require_item(&st, &item, &who, Role::Viewer).await.ok(),
+                                                Err(_) => None,
+                                            };
+                                            match access {
+                                                Some(a) => role = a,
+                                                None => { closed = true; break; }
+                                            }
+                                        }
+                                    }
                                 }
                                 _ => {}
                             }

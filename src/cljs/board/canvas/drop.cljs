@@ -6,6 +6,8 @@
   data read as a paste), I1f (dropping the dragged items) and ZZe, O1f (their
   place while over the board)."
   (:require [board.attachment.state]
+            [board.grid.state]
+            [board.link.item :as link-item]
             [board.link.object :as link]
             [board.link.state.add :as link-add]
             [board.placeholder.state :as placeholder]
@@ -34,37 +36,68 @@
        (or (some? (flow/sub @flow/app-db ::navitem/drag-state))
            (let [ts (types e)] (some ts ["Files" "text/plain" "text/html"])))))
 
+(defn- snapped
+  "Board point `pos` on the grid of the board. Original: where the placeholder is put (X1d)."
+  [db vk pos]
+  (let [g (flow/sub db :board.grid.state/grid-size vk)
+        snap (fn [v] (* g (js/Math.round (/ v g))))]
+    {:x (snap (:x pos)) :y (snap (:y pos))}))
+
+(def ^:private card-step "How far under each other the links to dragged items go." 216)
+
 (defn- drop-items
-  "A link to each of the dragged items at `pos`, one under the other. Original: I1f."
+  "A link to each of the dragged items, its corner at `pos`, one under the other. Original: I1f."
   [vk ids pos]
   (let [db @flow/app-db
-        step 96]
+        pos (snapped db vk pos)]
     (doseq [[i id] (map-indexed vector ids)]
-      (when-let [url (flow/sub db :items.url/labeled-url (flow/sub db :items.state/item id))]
-        (flow/dispatch ::add-item-link vk url {:x (:x pos) :y (+ (:y pos) (* i step))})))))
+      (let [item (flow/sub db :items.state/item id)
+            at {:x (:x pos) :y (+ (:y pos) (* i card-step))}]
+        (if-let [object (link-item/object item (:file-id vk) at)]
+          (flow/dispatch ::add-item-object vk object)
+          (when-let [url (flow/sub db :items.url/labeled-url item)]
+            (flow/dispatch ::add-item-link vk url at)))))))
 
 (flow/reg-event ::add-item-link
                 (fn [db vk url pos]
                   (-> (link-add/add-link db vk url :pos pos)
                       (undo/reg-checkpoint :operation :undo/add))))
 
+(flow/reg-event ::add-item-object
+                (fn [db vk object]
+                  (-> (link-add/add-object-link db vk object)
+                      (undo/reg-checkpoint :operation :undo/add))))
+
 (defn- preview-object
-  "The link card that stands for the dragged items while they are over the board."
-  [db file-id url]
-  {:item-id (random-uuid) :parent-id file-id :item-type :object
-   :data {:object-type :link :link-type :web :url (link/normalize-url url) :enrich-title nil :icon-url nil :v 91
-          :rect {:x 0 :y 0 :width link/icon-size :height link/icon-size}}})
+  "The link card that stands for the dragged items while they are over the board: the card of the first
+  (its corner at `pos`), else a link to its address (centered on `pos`). Original: ZZe."
+  [db file-id item pos]
+  (or (link-item/object item file-id pos)
+      (when-let [url (flow/sub db :items.url/labeled-url item)]
+        {:item-id (random-uuid) :parent-id file-id :item-type :object
+         :data {:object-type :link :link-type :web :url (link/normalize-url url) :enrich-title nil :icon-url nil :v 91
+                :rect {:x (- (:x pos) (/ link/icon-size 2)) :y (- (:y pos) (/ link/icon-size 2))
+                       :width link/icon-size :height link/icon-size}}})))
 
 (defn show-preview
-  "Shows the link card of the first dragged item at board point `pos` (the
-  placeholder, as the original's ZZe makes it and O1f moves it)."
+  "Shows the link card of the first dragged item at board point `pos` (the placeholder, as the
+  original's ZZe makes it and O1f moves it)."
   [db {:keys [file-id] :as vk} pos]
-  (let [ids (:dragged-item-ids (flow/sub db ::navitem/drag-state))
-        url (some->> (first ids) (flow/sub db :items.state/item) (flow/sub db :items.url/labeled-url))]
-    (if (and url pos)
-      (let [object (or (placeholder/placeholder-object db) (preview-object db file-id url))
-            at {:x (- (:x pos) (/ link/icon-size 2)) :y (- (:y pos) (/ link/icon-size 2))}]
-        (placeholder/update-placeholder-object db (update-in object [:data :rect] merge at) :visible? true))
+  (let [pos (when pos (snapped db vk pos))
+        ids (:dragged-item-ids (flow/sub db ::navitem/drag-state))
+        item (some->> (first ids) (flow/sub db :items.state/item))
+        shown (placeholder/placeholder-object db)]
+    (if (and item pos)
+      (if-let [object (or (when shown
+                            (update-in shown [:data :rect] merge
+                                       (if (= :link (get-in shown [:data :object-type]))
+                                         (if (link/web-link? shown)
+                                           {:x (- (:x pos) (/ link/icon-size 2)) :y (- (:y pos) (/ link/icon-size 2))}
+                                           (select-keys pos [:x :y]))
+                                         {})))
+                          (preview-object db file-id item pos))]
+        (placeholder/update-placeholder-object db object :visible? true)
+        db)
       db)))
 
 (defn hide-preview [db] (placeholder/update-placeholder-object db nil :visible? false))

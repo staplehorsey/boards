@@ -163,6 +163,7 @@ pub fn csv(
 }
 
 pub async fn fetch(State(st): State<AppState>, Query(q): Query<Params>, user: CurrentUser) -> ApiResult<Response> {
+    crate::visitors::require_account(&user)?;
     let db = &st.db;
     let board = items::get(db, q.project_id).await?;
     if board.workspace_id != q.workspace_id || board.item_type != "file" {

@@ -5,17 +5,20 @@
                            it holds none, {:error {:reason kw}} when it can't be used, else the
                            data to convert;
     (convert db vk data)   its objects for the board of `vk`: {:objects [...] :copy-id id
-                           :items [...]}, nil when there is nothing to make of it.
+                           :table-items [...]}, nil when there is nothing to make of it
+                           (the head and row items of the tables among the objects).
   They are tried in the order the original does (A4b). Original: the :board method of nsd (the
   clipboard's apps), with Ard for the messages."
   (:require [app.snackbar.state :as snackbar]
             [board.clipboard.apps.excalidraw :as excalidraw]
+            [board.clipboard.apps.figma :as figma]
             [board.clipboard.apps.lucid :as lucid]
             [board.clipboard.apps.miro :as miro]
             [board.clipboard.state :as state]))
 
 (def ^:private apps
   [{:read-clip miro/read-clip :convert miro/convert}
+   {:read-clip figma/read-clip :convert figma/convert}
    {:read-clip lucid/read-clip :convert lucid/convert}
    {:read-clip excalidraw/read-clip :convert excalidraw/convert}])
 
@@ -38,11 +41,13 @@
                              :duration 10000}))
 
 (defn paste
-  "The board `db` with what the clipboard holds of another app's objects pasted, nil when it holds none."
-  [db vk {:keys [pos] :as clip}]
+  "The board `db` with what the clipboard holds of another app's objects pasted, nil when it holds none
+  (or only data that can't be read, with files to paste instead)."
+  [db vk {:keys [pos files?] :as clip}]
   (when-let [[app data] (some (fn [app] (when-let [data ((:read-clip app) clip)] [app data])) apps)]
     (if-let [reason (get-in data [:error :reason])]
-      (refuse db reason)
+      ;; Data that can't be read is only complained of when there is nothing else to paste (D4b).
+      (when-not files? (refuse db reason))
       (let [{:keys [objects error] :as made} ((:convert app) db vk data)]
         (cond
           (:reason error) (refuse db (:reason error))

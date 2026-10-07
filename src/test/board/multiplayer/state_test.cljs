@@ -47,3 +47,12 @@
         db (mp/notify-pointer-pos {} board (uuid b) {:x 1 :y 2})]
     (is (= {:x 1 :y 2} (:pos (flow/sub db ::mp/local-presence board))))
     (is (nil? (flow/sub db ::mp/local-presence (uuid b))))))
+
+(deftest a-doc-presence-has-the-caret-and-the-selection
+  (let [id "00000000-0000-4000-8000-0000000000b1"
+        u (mp/presence-user "u1" {:name "Ada" :anchor [id 2] :focus [id 5]})]
+    (is (= [(uuid id) 2] (:anchor u)))
+    (is (= [(uuid id) 5] (:focus u))))
+  (is (nil? (:focus (mp/presence-user "u1" {:name "Ada" :anchor ["" 1] :focus ["" 1]}))) "no block id")
+  (is (nil? (:anchor (mp/presence-user "u1" {:name "Ada"})))))
+

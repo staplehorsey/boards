@@ -9,12 +9,11 @@
             [account.userevent.state :as userevent]
             [app.api :as api]
             [app.root.state :as root]
+            [app.version :as version]
             [icon.state]
             [red.router]
             [workspace.state.get]
             [uni.flow :as flow]))
-
-(goog-define app-version "dev")
 
 ;; The last 20 dispatched events, for the report. Original: F1a.
 (defonce ^:private recent-events (atom []))
@@ -73,7 +72,7 @@
              :user-id (flow/sub current-db :account.state.user/user-id)
              :created (js/Date.)
              :user-agent (.-userAgent js/navigator)
-             :app-version app-version)
+             :app-version (str version/version (when (seq version/build) (str " (" version/build ")"))))
       (assoc :db (dissoc db ::flow/dispatch-next :red.router/router :red.router/routes-internal :icon.state/root))))
 
 (flow/reg-event ::close
@@ -111,7 +110,7 @@
                       (userevent/track :help-menu {:type :submit-bug-report}))))
 
 (defn- workspace-context []
-  {:page-url (.-href js/location) :user-agent (.-userAgent js/navigator) :app-version app-version})
+  {:page-url (.-href js/location) :user-agent (.-userAgent js/navigator) :app-version (str version/version (when (seq version/build) (str " (" version/build ")")))})
 
 (flow/reg-event ::notify
                 ;; Original: Oec (its Sentry id is for a hosted error tracker this server doesn't have).

@@ -21,12 +21,15 @@
 (defn- initial [name] (or (some-> name not-empty (subs 0 1) .toUpperCase) "W"))
 
 (defn workspace-avatar
-  "A workspace's initial on a colored square. Original: JX."
-  [{:keys [name workspace-id]} size]
-  [:div {:style {:width size :height size :border-radius "5px" :flex-shrink 0 :display :flex :align-items :center
-                 :justify-content :center :font-size (* 0.55 size) :font-weight 600 :color "#fff"
-                 :background (mp/user-color workspace-id)}}
-   (initial name)])
+  "A workspace's avatar, or its initial on a colored square. Original: JX."
+  [{:keys [name workspace-id photo-url]} size]
+  (if photo-url
+    [:img {:src photo-url :alt "" :draggable false :data-wc "workspace-avatar"
+           :style {:width size :height size :border-radius "5px" :flex-shrink 0 :object-fit :cover}}]
+    [:div {:style {:width size :height size :border-radius "5px" :flex-shrink 0 :display :flex :align-items :center
+                   :justify-content :center :font-size (* 0.55 size) :font-weight 600 :color "#fff"
+                   :background (mp/user-color workspace-id)}}
+     (initial name)]))
 
 (defn- open-settings [tab] (flow/dispatch :workspace.settings.state/open-settings tab))
 
@@ -34,6 +37,13 @@
   (let [active (<sub :workspace.state.get/active-workspace)
         workspaces (<sub :workspace.state.get/workspaces)
         user (<sub :account.state.user/user)]
+    (if (:visitor? user)
+      ;; An anonymous visitor of a share link: they can sign in (or up). Original: hte.
+      [:div {:role :menu :aria-label "Workspaces" :style {:min-width "240px"}}
+       [menu-item {:icon :person-20 :title "Anonymous viewer" :disabled? true}]
+       [menu-separator]
+       [menu-item {:icon :exit-right-20 :title "Log in" :on-click api/go-to-login!}]
+       [menu-item {:icon :person-add-outline-20 :title "Sign up" :on-click api/go-to-login!}]]
     [:div {:role :menu :aria-label "Workspaces" :style {:min-width "240px"}}
      (for [{:keys [workspace-id name] :as ws} workspaces]
        ^{:key (str workspace-id)}
@@ -51,7 +61,7 @@
      [menu-item {:icon :person-20 :title (or (:email user) (:name user)) :disabled? true}]
      (when (:platform-admin user)
        [menu-item {:icon :settings-outline-20 :title "Platform admin" :on-click #(js/location.assign "/admin")}])
-     [menu-item {:icon :exit-right-20 :title "Log out" :on-click api/logout!}]]))
+     [menu-item {:icon :exit-right-20 :title "Log out" :on-click api/logout!}]])))
 
 (defn workspace-button
   "The active workspace's name; opens the workspace menu. Original: Gze."

@@ -15,6 +15,8 @@
             [board.object.state.moving]
             [red.color :as colors]
             [board.selection.state]
+            [board.table.model :as table-model]
+            [common.table.selection.state :as table-selection]
             [board.viewport.state :as viewport]
             [items.realtime.state :as realtime]
             [items.state]
@@ -87,6 +89,17 @@
               :when object]
           ^{:key (str id)} [outline object color scale nil])))
 
+(defn- cell-outlines
+  "What someone has selected of a table's cells, outlined in their color."
+  [file-id {:keys [cells color]} scale]
+  (into [:g]
+        (for [[id sel] cells
+              :let [table (shown-object file-id id)]
+              :when (and table (= :fresh-table (get-in table [:data :object-type])))
+              :let [{:keys [x y width height]} (table-model/selection-rect table sel)]]
+          ^{:key (str id)} [:rect {:x x :y y :width width :height height :fill :none :stroke color
+                                   :stroke-width (* 2 scale) :rx 2}])))
+
 (defn- input-tag
   "The outline of the object someone is editing, and under it a tag with
   their name and a pencil. Original: Vbh with Sbh and Rbh."
@@ -136,6 +149,8 @@
     [:g
      (for [[connection user] users]
        ^{:key (str "s" connection)} [selection-outlines file-id user moving-ids scale])
+     (for [[connection user] users]
+       ^{:key (str "c" connection)} [cell-outlines file-id user scale])
      (for [[connection user] users]
        ^{:key (str "i" connection)} [input-tag file-id user scale])
      (for [[connection user] users]
@@ -216,12 +231,17 @@
   (let [selection (<sub :board.selection.state/selected-object-ids vk)
         user (<sub :account.state.user/user)
         local (<sub ::mp/local-presence file-id)
+        ;; The cells selected in the tables selected.
+        cells (into {} (keep (fn [id] (when-let [sel (<sub ::table-selection/selection id)]
+                                        [(str id) (select-keys sel [:anchor :focus :kind])])))
+                    selection)
         view (some-> (<sub ::viewport/visible-canvas-rect vk) (select-keys [:x :y :width :height]))]
     (when (api/server-mode?)
       (realtime/send-presence! file-id (cond-> {:pos (:pos local)
                                                :selection (mapv str selection)
                                                :name (or (not-empty (:name user)) (:email user))
                                                :view (some->> view (into {} (map (fn [[k v]] [k (js/Math.round v)]))))}
+                                        (seq cells) (assoc :cells cells)
                                         (:input-object local) (assoc :input-object (str (:input-object local)))
                                         (:moving local) (assoc :moving (:moving local))
                                         (:selection-rect local) (assoc :selection-rect (:selection-rect local)))))

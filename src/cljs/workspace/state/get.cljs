@@ -29,6 +29,14 @@
 (flow/reg-sub ::feature? feature? [::active-workspace])
 (flow/reg-sub ::can-request-editor-access? (fn [ws] (and (viewer? ws) (feature? ws :non-admins))) [::active-workspace])
 (flow/reg-sub ::workspace-locked? (fn [ws] (get-in ws [:data :locked])) [::active-workspace])
+;; The active workspace's data (its policy switches) at `path`. Original: workspace-data.
+(flow/reg-sub ::workspace-data (fn [ws path] (get-in ws (into [:data] path))) [::active-workspace])
+;; File uploads are on unless an admin turned them off. Original: bOb.
+(flow/reg-sub ::attachments-enabled? (fn [ws] (not= false (get-in ws [:data :attachments :enabled?]))) [::active-workspace])
+;; Whether the user may invite people: admins, and editors when the workspace allows it.
+(flow/reg-sub ::can-invite?
+              (fn [ws] (boolean (or (:admin ws) (and (editor? ws) (not (guest? ws)) (= "all" (get-in ws [:data :allow-invites]))))))
+              [::active-workspace])
 
 ;; ---------------------------------------------------------------------------
 ;; Plan limits
