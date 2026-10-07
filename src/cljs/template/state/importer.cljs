@@ -6,6 +6,7 @@
   at once. A file type takes the content its own way (import-content): a board
   adds the objects, in board.template.state."
   (:require [file.model :as file]
+            [file.state.create :as create]
             [items.state :as items]
             [items.state.ops]
             [items.state.select :as select]
@@ -62,6 +63,25 @@
           (not-importing args)))))
 
 (flow/reg-event ::got-items got-items)
+
+(defn create-from-template
+  "Makes a new board in `parent-id` from template `template-id`, titled `title`,
+  and opens it: it keeps the template's color and icon, is marked made from a
+  template (which keeps the templates sidebar away) and gets the template's objects,
+  the view fitted to them. Original: N5d."
+  [db {:keys [parent-id title template-id without-tips?] :as args}]
+  (let [template (items/get-item db template-id)
+        parent (items/get-item db parent-id)
+        item (file/new-file parent :board
+                            (cond-> {:created-from-template? true}
+                              title (assoc :title title)
+                              (get-in template [:data :color]) (assoc :color (get-in template [:data :color]))
+                              (get-in template [:data :icon-name]) (assoc :icon-name (get-in template [:data :icon-name]))))]
+    (-> (create/create-file db item {:source (:source args)})
+        (flow/dispatch-next ::import-template {:file-id (:item-id item) :template-id template-id
+                                               :without-tips? without-tips? :fit? true :source (:source args)}))))
+
+(flow/reg-event ::create-from-template create-from-template)
 
 (defn import-failed
   "Original: G5d."

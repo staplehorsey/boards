@@ -58,7 +58,7 @@ export default {
 
     const recent = await page.evaluate(() => {
       const c = $CLJS.cljs.core, flow = $CLJS.uni.flow;
-      return c.count(flow.sub(c.deref(flow.app_db), c.keyword('board.sidebar.templates.state', 'recent-template-ids')));
+      return c.count(flow.sub(c.deref(flow.app_db), c.keyword('template.state', 'recent-template-ids')));
     });
     assert.equal(recent, 1, 'the template is the last one used');
 

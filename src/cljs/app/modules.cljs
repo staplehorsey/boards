@@ -21,6 +21,7 @@
             [board.wireframe.element.plugins]
             [board.wireframe.tabs.state]
             [board.template.views]
+            [template.browser.views]
             [editor.spelling.settings.views]
             [board.viewport.state]
             [board.views.board]

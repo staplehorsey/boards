@@ -6,15 +6,10 @@
   THh, WHh and XHh for ZMh, in main.js:333762-333880, 499845-499880)."
   (:require [board.sidebar.templates.state :as state]
             [common.button :as button]
-            [common.link :refer [link]]
             [file.sidebar.state]
             [file.sidebar.views :as sidebar]
             [items.state.select]
-            [folder.views.grid :as grid]
-            [items.model :as model]
-            [items.url]
-            [items.views.meta :as meta]
-            [clojure.string :as str]
+            [template.views.card :as card]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -27,76 +22,6 @@
   (flow/dispatch ::state/show-tourtip-if-not-seen)
   (flow/dispatch ::state/track-close))
 
-(def ^:private overlay-button-position
-  (css :bottom "1px" :border-bottom-right-radius "3px" :border-bottom-left-radius "3px" :display :flex :align-items :center
-       :justify-content :center :left "1px" :padding-bottom "10px" :pointer-events :none :position :absolute
-       :width "calc(100% - 2px)"))
-
-(def ^:private overlay-button
-  (cx (css :border-radius "3px" :box-shadow "0 3px 25px #0000001f" :cursor :pointer :display :block
-           :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 500 :line-height 1
-           :line-height "28px" :width "96px" :outline-style :none :text-align :center
-           :transition "opacity,transform" :transition-duration ".1s")
-      "us-31d0fb16"
-      (css :pointer-events :auto)))
-
-(defn- template-card
-  "One suggested template. Original: THh over the item card zHh."
-  [file-id template]
-  (r/with-let [hover? (r/atom false)]
-    (let [hover @hover?
-          label (model/item-label template)]
-      [:li {:class (cx (css :user-select :none :box-shadow (v :shadow-subtle))
-                       "us-bb3272d9"
-                       (css :border-radius "3px" :display :flex :flex-direction :column :justify-content :stretch
-                            :position :relative :margin-bottom "12px"))
-            :on-mouse-enter #(reset! hover? true)
-            :on-mouse-leave #(reset! hover? false)
-            :on-focus #(reset! hover? true)
-            :on-blur #(reset! hover? false)}
-       [:span {:class (cx overlay-button-position (css :z-index 2)) :style {:aspect-ratio "300 / 157"}}
-        [:button {:type :button
-                  :class (cx overlay-button
-                             (css :background-color (v :bg-button-blue) :color (v :fg-button-on-color))
-                             "us-aafc85dd"
-                             (css :border-color (v :bg-button-blue) :border-width "2px" :border-style :solid)
-                             "us-399dbe41 us-23d15ea3 us-5d2f0bd5"
-                             (if hover
-                               (css :transform "translateY(-20px)")
-                               (css :opacity 0 :transform "translateY(-12px)")))
-                  :on-click #(flow/dispatch ::state/import-template file-id template)}
-         "Use"]]
-       [link {:route (<sub :items.url/labeled-route template)
-              :draggable true :data-wc "item-card"
-              :class (css :border-color "var(--item-card-border-color,var(--border-base))" :border-width "1px"
-                          :border-style :solid :border-radius "3px" :display :flex :flex-direction :column
-                          :justify-content :stretch :outline-style :none :overflow :hidden)
-              :on-click (fn [^js e]
-                          (when (and (zero? (.-button e)) (not (or (.-metaKey e) (.-ctrlKey e) (.-shiftKey e) (.-altKey e))))
-                            (.preventDefault e)
-                            (flow/dispatch ::state/preview-template file-id template)))}
-        [grid/card-label {:text (if (str/blank? label) "untitled" label)
-                          :icon [meta/item-icon template]
-                          :class (if (str/blank? label) "us-41de6933" "us-68b53c54")}]
-        [grid/card-thumbnail
-         [:<>
-          [grid/item-thumbnail template]
-          [:span {:class (cx (if hover
-                               (css :display :block :inset 0 :background-color "oklab(100% 0 5.96046e-8/.4)"
-                                    :position :absolute :transition-property :opacity :transition-duration ".1s")
-                               (css :display :block :inset 0 :background-color "oklab(100% 0 5.96046e-8/.4)" :opacity 0
-                                    :position :absolute :transition-property :opacity :transition-duration ".1s"))
-                             "us-31d0fb16")}]]]
-        [:span {:class overlay-button-position :style {:aspect-ratio "300 / 157"}}
-         [:span {:class (cx overlay-button
-                            (css :background-color (v :bg-raised) :border-color (v :bg-raised) :border-width "2px"
-                                 :border-style :solid :color (v :fg-base))
-                            "us-3a287d28"
-                            (if hover
-                              (css :transform "translateY(20px)")
-                              (css :opacity 0 :transform "translateY(28px)")))}
-          "Preview"]]]])))
-
 (defn- template-list
   "Original: VHh."
   [file-id]
@@ -104,7 +29,11 @@
     [:div {:class (cx "us-a1de7c0e" (css :flex-grow 1 :overflow-y :scroll :position :relative))}
      (when-not (<sub ::state/importing-template?)
        (into [:ul {:class (css :list-style-type :none :margin 0 :padding "20px 20px 8px")}]
-             (map (fn [template] ^{:key (:item-id template)} [template-card file-id template]))
+             (map (fn [template]
+                    ^{:key (:item-id template)}
+                    [card/card {:template template :size :small
+                                :on-use #(flow/dispatch ::state/import-template file-id %)
+                                :on-preview #(flow/dispatch ::state/preview-template file-id %)}]))
              templates))]))
 
 (defn- browse-button

@@ -5,7 +5,7 @@
             [board.clipboard.state :as clipboard]
             [board.state.access]
             [board.tool.state :as tool]
-            [board.viewport.state]
+            [board.viewport.state :as viewport]
             [common.shortcut :as shortcut]
             [geom.rect :as rect]
             [items.state :as items]
@@ -39,7 +39,9 @@
   (root/set-modal-view db ::template-dialog (assoc opts :viewport-key (open-board-vk db))))
 
 (flow/reg-event ::open-template-dialog
-                (fn [db & _] (open-browser db {})))
+                ;; The Template tool: the templates go into the open board. Original: PYg.
+                (fn [db & _]
+                  (open-browser db {:source :import-board-toolbar :file-id (:file-id (open-board-vk db))})))
 
 (flow/reg-event ::open-doc-template-dialog
                 ;; The slash menu's Template item: the templates for docs.
@@ -70,27 +72,16 @@
     centered))
 
 (defmethod importer/import-content :board
-  [db file children _opts]
+  [db file children {:keys [fit?]}]
   (let [vk (open-board-vk db)
         objects (filter #(= :object (:item-type %)) children)
         ;; A table's head and rows are items of the template of their own.
         table-items (filterv #(#{:tb-head :tb-row} (:item-type %)) children)
         bounds (rect/bounding-rect (map #(get-in % [:data :rect]) objects))]
     (if (and (seq objects) bounds (= (:file-id vk) (:item-id file)) (flow/sub db :board.state.access/readwrite? vk))
-      (clipboard/paste-objects db vk {:objects (vec objects) :table-items table-items :copy-id (str (random-uuid))
-                                      :to-pos (placement db vk bounds)})
+      ;; The new board's view fits what came in; an open board's shows it. Original: nLc, E0c.
+      (-> (clipboard/paste-objects db vk {:objects (vec objects) :table-items table-items :copy-id (str (random-uuid))
+                                          :to-pos (placement db vk bounds)})
+          (cond-> fit? (viewport/zoom-to-content vk)
+                  (not fit?) (viewport/scroll-selected-objects-into-view vk)))
       db)))
-
-(defn insert-template
-  "Adds a copy of the objects of template `template-id` to the board of
-  viewport `vk`, and closes the browser."
-  [db template-id vk]
-  (-> (root/close-modal db)
-      (importer/import-template {:file-id (:file-id vk) :template-id template-id})))
-
-(flow/reg-event ::insert-template insert-template)
-
-(flow/reg-event ::use-template
-                (fn [db template-id]
-                  (-> (root/close-modal db)
-                      (template/use-template template-id))))

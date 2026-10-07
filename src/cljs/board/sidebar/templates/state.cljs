@@ -110,14 +110,9 @@
               (fn [templates _file-id] templates)
               (fn [_file-id] [::template/templates]))
 
-(flow/reg-sub ::recent-template-ids
-              ;; Original: zOc: the workspace's last used templates, newest first.
-              (fn [db]
-                (get-in (items/get-item db (:workspace-id (items/get-item db (select/item-id db)))) [:data :recent-templates])))
-
 (flow/reg-sub ::suggested-templates
               (fn [{:keys [available recent-ids]} _file-id] (model/suggestions available recent-ids))
-              (fn [file-id] {:available [::available-templates file-id] :recent-ids [::recent-template-ids]}))
+              (fn [file-id] {:available [::available-templates file-id] :recent-ids [::template/recent-template-ids]}))
 
 (flow/reg-sub ::importing-template? (fn [root] (boolean (:importing-template? root))) [::root])
 

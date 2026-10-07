@@ -11,6 +11,7 @@
             [items.model :as model]
             [items.state :as items]
             [items.state.ops :as ops]
+            [items.state.select :as select]
             [items.state.ops.copy :as copy]
             [uni.flow :as flow]
             [workspace.state.get]))
@@ -29,6 +30,16 @@
 (defn- templates-folder [db]
   (some #(when (and (= :folder (:item-type %)) (get-in % [:data :templates-folder?]) (not (:deleted %))) %)
         (vals (items/children db (private-section-id db)))))
+
+(defn library-folder
+  "The folder the user's templates are kept in, if there is one yet."
+  [db]
+  (templates-folder db))
+
+(flow/reg-sub ::recent-template-ids
+              ;; The templates last used in the workspace, newest first. Original: zOc.
+              (fn [db]
+                (get-in (items/get-item db (:workspace-id (items/get-item db (select/item-id db)))) [:data :recent-templates])))
 
 (flow/reg-sub ::templates
               ;; The saved templates: boards flagged as templates, not in the trash, by name.
@@ -56,12 +67,8 @@
 
 (flow/reg-event ::save-as-template save-as-template)
 
-(defn use-template
-  "A new board from `template-id` in the Private section, opened."
-  [db template-id]
-  (let [item (items/get-item db template-id)]
-    (if item
-      (copy/copy-item db (update item :data dissoc :template?) (private-section-id db) :select? true)
-      db)))
-
-(flow/reg-event ::use-template use-template)
+(defn default-parent-id
+  "Where a new board from a template goes when the dialog was not given a place:
+  the private section."
+  [db]
+  (private-section-id db))
