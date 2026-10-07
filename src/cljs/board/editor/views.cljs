@@ -841,9 +841,15 @@
       [:div (assoc attrs :style (if page?
                                   {:position :relative :font-family "ui-monospace, monospace" :white-space "pre-wrap"
                                    :padding "0 8px" :min-height (page-lh 1) :font-size (page-fs 0.8333) :line-height (page-lh 1)}
-                                  {:font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
-                                   :font-size (px (* 0.85 font-size)) :line-height (px (layout/line-height font-size))}))
-       handle (block-content object eid i n block mistakes)]
+                                  (cond-> {:font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
+                                           :font-size (px (* 0.85 font-size)) :line-height (px (layout/line-height font-size))}
+                                    (:gutter block) (assoc :position :relative :padding-left (px (:pad (:gutter block)))))))
+       handle
+       (when-let [g (:gutter block)]
+         [:span {:aria-hidden true :style {:position :absolute :left 0 :top 0 :width (px (:width g)) :text-align :center
+                                           :user-select :none :pointer-events :none :color "oklch(0% 0 248 / 30%)"}}
+          (:line-n block)])
+       (block-content object eid i n block mistakes)]
       (:ul :ol) ^{:key (str id)} [:li (assoc attrs :aria-level (inc level))
                                   [:span {:aria-hidden true :class (str counter-class " " ind-class "-" level)}]
                                   (block-content object eid i n block mistakes)]
@@ -948,9 +954,13 @@
 
 (defn- flat-blocks-view
   [object eid font-size underlined bs n index]
-  (let [render (fn [[id _ :as it]] (block-view object eid font-size underlined (index id) n it))]
+  (let [render (fn [[id _ :as it]] (block-view object eid font-size underlined (index id) n it))
+        code-object? (= :code (object-type object))
+        numbered? (fn [run] (or (get-in object [:data :line-numbers?]) (:line-numbers? (second (first run)))))]
     (mapcat (fn [run]
-              (let [tag (:tag (second (first run)))]
+              (let [tag (:tag (second (first run)))
+                    gutter (when (and (= :code-block tag) (numbered? run))
+                             (render/code-gutter (* 0.85 font-size) (count run)))]
                 (cond
                   (#{:ul :ol :checklist} tag)
                   [(with-meta (list-group tag 0 run render) {:key (str "g" (first (first run)))})]
@@ -960,9 +970,13 @@
                           :style (if (= :page (object-type object))
                                    {:max-width "var(--ideal-text-width)" :margin (str (page-lh 0.66) " auto 0") :padding "8px 0"
                                     :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"}
-                                   {:padding "8px 0" :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"
-                                    :border "1px solid oklch(0% 0 248 / 10%)" :box-sizing "border-box" :width "fit-content"})}
-                    (map render run)]]
+                                   {:position :relative :padding "8px 0" :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"
+                                    :border "1px solid oklch(0% 0 248 / 10%)" :box-sizing "border-box"
+                                    :width (if code-object? "100%" "fit-content")})}
+                    (when gutter
+                      [:div {:aria-hidden true :style {:position :absolute :top 0 :bottom 0 :left (:width gutter)
+                                                       :border-left "1px solid oklch(0% 0 248 / 10%)" :pointer-events :none}}])
+                    (doall (map-indexed (fn [i [id b]] (render [id (cond-> b gutter (assoc :gutter gutter :line-n (inc i)))])) run))]]
                   :else (map render run))))
             (partition-by (fn [[_ b]] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) bs))))
 
