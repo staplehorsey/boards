@@ -28,7 +28,12 @@
 (defn update-object
   "Saves `object`. Original: TJ.
   Callers render the object before saving it (the original's engine BMc
-  re-renders by type here) and sync parents themselves (hHc).
+  re-renders by type here) and sync parents themselves (hHc). The original's
+  TJ calls hHc after an update unless :skip-sync-parent? (hSc), but hands it
+  the object where hHc takes a vector of ids (JA maps the board's items over
+  them, so an object's entries find nothing): where the original syncs is
+  where the move ends and the like call hHc with ids, as the port's callers do
+  (board.object.state.move/sync-parents); the options below are not needed.
   TODO(port): the spatial index BK (queries scan the board; the hover and parent
   lookups use their own grid, board.group.state/candidate-index, and hover's
   near-enough? prefilter), broadcasting,

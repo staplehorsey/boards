@@ -13,6 +13,7 @@
             [board.object.state.moving :as moving]
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
+            [board.plan.stack.panel-state]
             [board.viewport.state :as viewport]
             [geom.rect :as rect]
             [red.hooks :as hooks]
@@ -60,7 +61,9 @@
 (defn sync-parents
   "Puts each of objects `ids` in the object it now lies in. Original: hHc."
   [db file-id ids & opts]
-  (reduce upd/update-object db (apply group/reparented (get-in db [:items file-id :woc :items]) ids opts)))
+  (reduce upd/update-object db
+          (apply group/reparented (get-in db [:items file-id :woc :items]) ids
+                 :open-stack-id (flow/sub db :board.plan.stack.panel-state/open-stack-id) opts)))
 
 (defn will-move-objects
   "Starts moving objects `ids` of the viewport's board, grabbed at board

@@ -6,7 +6,9 @@
   Parents that aren't rects take what lies in their outline (ADc).
   Clip rects (pEc) are honoured. An occluding object (kEc: only :w-overlay)
   hides what lies under it from auto-grouping, frames aside (lEc).
-  TODO(port): the per-type rules for links, mind maps, notes and tasks."
+  The per-type rules: links (xJ: not while it has a snapshot), mind maps (xJ,
+  nEc, oEc, fHc), stacks (nEc: tasks and notes only), notes (fHc: they keep
+  their parent), tasks (fHc: a card over a stack, wyf) and freehand (oEc)."
   (:require [board.frame.model :as frame]
             [uni.flow :as flow]
             [board.object.outline :as outline]
@@ -18,8 +20,10 @@
   board.group.model/auto-group? (xJ)."
   (fn [object] (get-in object [:data :object-type])))
 (defmethod auto-group? :default [_] false)
-(doseq [t [:frame :image :attachment :stack :simple-note :shape :w-shape]]
+(doseq [t [:frame :image :attachment :stack :simple-note :shape :w-shape :mindmap]]
   (defmethod auto-group? t [_] true))
+;; A link takes children only while it has no snapshot (xJ for :link, DEc).
+(defmethod auto-group? :link [object] (not (get-in object [:data :snapshot])))
 
 (defmulti occludes-auto-grouping?
   "Whether an object hides what lies under it from taking children (the frames
@@ -133,8 +137,15 @@
   child is the placeholder (:placeholder?). Original: eligible-parent? (nEc)."
   (fn [parent _child _ctx] (get-in parent [:data :object-type])))
 
-(defmethod eligible-parent? :default [parent child _]
-  (and (inside? (rect-of child) (rect-of parent))
+(defn- ancestor-ids [items o] (into #{} (map :item-id) (ancestors-of items o)))
+
+(defn- cycle? [parent child {:keys [items]}]
+  ;; The child is one of the objects the parent is in (uJ).
+  (and items (contains? (ancestor-ids items parent) (:item-id child))))
+
+(defmethod eligible-parent? :default [parent child ctx]
+  (and (not (cycle? parent child ctx))
+       (inside? (rect-of child) (rect-of parent))
        ;; A parent that isn't a rect takes what lies in its outline: the
        ;; child's (a little smaller) overlaps it and its center lies in it
        ;; (the original tests the line from the child's center to the
@@ -148,6 +159,31 @@
                  cout (if (outline/curved? child) (outline/outline child) (outline/outline (assoc-in child [:data :rect] shrunk)))]
              (and (outline/overlap? cout pout)
                   (.contains ^js pout (clj->js (center cr))))))))
+
+;; A mind map takes mind maps (a node joins another map) that are not above it.
+;; Original: nEc :mindmap.
+(defmethod eligible-parent? :mindmap [parent child ctx]
+  (and (= :mindmap (get-in child [:data :object-type])) (not (cycle? parent child ctx))))
+
+;; A stack takes tasks and notes. Original: nEc :stack (LUc).
+(defmethod eligible-parent? :stack [_ child _]
+  (contains? #{:task :note} (get-in child [:data :object-type])))
+
+(defmulti eligible-child?
+  "Whether `child` may go in `parent`, once `parent` takes it. Original:
+  eligible-child? (oEc), by the child's type."
+  (fn [child _parent] (get-in child [:data :object-type])))
+
+;; Its rect isn't its parent's, unless the parent is a frame.
+(defmethod eligible-child? :default [child parent]
+  (or (not= (rect-of child) (rect-of parent)) (frame? parent)))
+(defmethod eligible-child? :frame [child parent]
+  (and (frame? parent) (not= (rect-of child) (rect-of parent))))
+(defmethod eligible-child? :mindmap [_ parent] (frame? parent))
+(defmethod eligible-child? :freehand [child parent]
+  (let [{cx :x cy :y cw :width ch :height} (rect-of child) {px :x py :y pw :width ph :height} (rect-of parent)]
+    (and (>= cx px) (<= (+ cx cw) (+ px pw)) (>= cy py) (<= (+ cy ch) (+ py ph)))))
+(defmethod eligible-child? :note [_ parent] (= :stack (get-in parent [:data :object-type])))
 
 ;; A frame takes what lies within its clip rect (a device's screen); an
 ;; object dragged by the pointer joins the frame the pointer is over, and
@@ -199,7 +235,8 @@
   "The topmost object around `object` that takes children and takes it,
   else its nearest group. Original: rEc."
   [items object ctx]
-  (let [r (get-in object [:data :rect])
+  (let [ctx' (assoc ctx :items items)
+        r (get-in object [:data :rect])
         group-id (nearest-group-id items object)
         own (:item-id object)
         candidates (for [o (if-let [index (:index ctx)] (when r (keep #(get items (:item-id %)) (indexed-candidates index r))) (vals items))
@@ -217,7 +254,7 @@
         ordered (sort-by #(absolute-order items %) (comp - vindex/compare-keys) candidates)
         [above below] (split-with (complement occludes-auto-grouping?) ordered)
         visible (concat above (filter frame? below))]
-    (or (:item-id (first (filter #(and (auto-group? %) (eligible-parent? % object ctx)) visible)))
+    (or (:item-id (first (filter #(and (auto-group? %) (eligible-parent? % object ctx') (eligible-child? object %)) visible)))
         group-id)))
 
 (defn- common-parent-id
@@ -245,13 +282,45 @@
                         (containing-parent-id items (update o :data dissoc :parent-object-id) ctx))
       :else (or active (containing-parent-id items (update o :data dissoc :parent-object-id) ctx)))))
 
+(defmulti calc-parent-id*
+  "The parent `object` belongs in, by its type. `ctx` as for eligible-parent?.
+  Original: calc-parent-id (fHc)."
+  (fn [_items object _ctx] (get-in object [:data :object-type])))
+
+(defmethod calc-parent-id* :default [items object ctx]
+  (containing-parent-id items object ctx))
+
+(defmethod calc-parent-id* :connector [items object ctx]
+  (connector-parent-id items object ctx))
+
+;; A mind map moved with the pointer keeps its parent (a node being dragged
+;; is placed by the mind map's own move); else it's placed like any object.
+;; Original: fHc :mindmap (with-pointer? L4c, direct-ids gUc).
+(defmethod calc-parent-id* :mindmap [items object ctx]
+  (if (and (:pointer-pos ctx) (contains? (:direct-ids ctx) (:item-id object)))
+    (parent-id object)
+    (containing-parent-id items object ctx)))
+
+;; A note keeps its parent (a stack's note is placed by the stack). Original: fHc :note.
+(defmethod calc-parent-id* :note [_ object _] (parent-id object))
+
+;; A task is placed like any object, but over a stack the pointer decides
+;; (the card's stack is board.plan.stack.state's): with no pointer it keeps
+;; its parent, and not into the stack whose panel is open (its list takes it).
+;; Original: fHc :task (qEc, wyf with hit-pos cJc).
+(defmethod calc-parent-id* :task [items object ctx]
+  (let [id (containing-parent-id items object ctx)]
+    (if (= :stack (get-in (get items id) [:data :object-type]))
+      (cond
+        (nil? (:pointer-pos ctx)) (parent-id object)
+        (and id (not= id (:open-stack-id ctx))) id)
+      id)))
+
 (defn calc-parent-id
   "The parent `object` belongs in among `items` (the board's objects).
   `ctx` as for eligible-parent?. Original: calc-parent-id (fHc)."
   [items object & {:as ctx}]
-  (if (connector? object)
-    (connector-parent-id items object ctx)
-    (containing-parent-id items object ctx)))
+  (calc-parent-id* items object ctx))
 
 (defn- keeps-parent?
   "Objects whose parent is part of their structure."
@@ -262,9 +331,12 @@
   "The objects of `ids` whose parent changes, with their new parents. With
   :adopt-only? an object only moves into a new parent, never out of its own
   (an object aligned out of its parent keeps it). Original: hHc (connectors
-  last).
-  TODO(port): the original's update-object (TJ) parent syncing, which
-  :adopt-only? stands in for."
+  last). The original runs it where a move ends (c$e, g$e, C9e), on the
+  objects and their descendants, and its update-object (TJ) runs it again
+  unless :skip-sync-parent? (hSc) is set, but with the stored object's
+  map as its id list (JA maps the board's items over it: no ids, so nothing
+  syncs); hence callers sync here and :adopt-only? is for the align, which
+  only adopts."
   [items ids & {:keys [adopt-only?] :as ctx}]
   (let [args (mapcat identity (assoc (dissoc ctx :adopt-only?) :index (or (:index ctx) (candidate-index items))))]
     (second
