@@ -42,6 +42,25 @@ export default {
       const frame = page.locator('[data-wc=nest-frame]');
       assert.equal(await frame.count(), 1, 'a frame for it');
       assert.equal(await page.locator('[data-wc=page-viewport] [data-block-id]').count() >= 3, true, 'its title, the frame, the paragraph the doc ends with');
+      if (label === 'Board') {
+        // Taking the block out of the doc sends its item to the Trash (not deleted); undo brings it back.
+        const removed = () => page.evaluate(title => {
+          const c = $CLJS.cljs.core, flow = $CLJS.uni.flow, kw = (n, ns) => c.keyword(ns, n);
+          const db = c.deref(flow.app_db);
+          const id = c.get(c.first(c.filter(i => c.get_in(i, c.vector(kw('data'), kw('title'))) === title, $CLJS.items.state.all_items(db))), kw('item-id'));
+          const nest = c.first(c.filter(i => c.get_in(i, c.vector(kw('data'), kw('block'), kw('tag'))), c.vals(c.get_in(db, c.vector(kw('items'), id, kw('woc'), kw('items'))))));
+          return {removed: c.get_in(nest, c.vector(kw('data'), kw('removed'))) != null, deleted: c.get(nest, kw('deleted')) != null};
+        }, title);
+        await page.locator('[data-wc=page-viewport] p[data-block-id]').last().click({force: true});
+        await page.keyboard.press('Backspace');
+        await settle();
+        assert.equal(await page.locator('[data-wc=nest-frame]').count(), 0, 'the block is gone');
+        assert.deepEqual(await removed(), {removed: true, deleted: false}, 'its board is in the Trash');
+        await page.keyboard.press('ControlOrMeta+z');
+        await settle();
+        assert.equal(await page.locator('[data-wc=nest-frame]').count(), 1, 'undo brings it back');
+        assert.deepEqual(await removed(), {removed: false, deleted: false});
+      }
       const button = frame.locator('[data-wc=nest-expand-collapse]');
       assert.equal(await button.getAttribute('aria-expanded'), String(mode === 'embed'), `${label} starts ${mode === 'embed' ? 'expanded' : 'collapsed'}`);
       assert.equal(await frame.locator('[data-wc=board-embed-content]').count(), mode === 'embed' ? 1 : 0);

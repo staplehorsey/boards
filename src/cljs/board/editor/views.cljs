@@ -34,6 +34,8 @@
             [editor.plugin.behavior :as behavior]
             [editor.nest.views :as nest-views]
             [editor.plugin.views :as plugin-views]
+            [editor.ref.plugins.display-as-menu.state :as display-as-state]
+            [editor.ref.plugins.display-as-menu.views :as display-as-views]
             [editor.ref.plugins.search-menu.state :as search-state]
             [editor.ref.plugins.search-menu.views :as search-views]
             [editor.slash.views :as slash-views]
@@ -904,16 +906,17 @@
                              [nil []] bs))
              bs)]
     (if-not page?
-      (flat-blocks-view object eid font-size underlined bs (count bs) (into {} (map-indexed (fn [i [id _]] [id i]) bs)))
+      (doall (flat-blocks-view object eid font-size underlined bs (count bs) (into {} (map-indexed (fn [i [id _]] [id i]) bs))))
       (let [n (count bs)
             index (into {} (map-indexed (fn [i [id _]] [id i]) bs))]
-        (mapcat
+        (doall
+         (mapcat
          (fn [callout-run]
            (let [callout? (pos? (:callout-level (second (first callout-run)) 0))
-                 inner (mapcat
+                 inner (doall (mapcat
                         (fn [quote-run]
                           (let [quote? (pos? (:quote-level (second (first quote-run)) 0))
-                                blocks (flat-blocks-view object eid font-size underlined quote-run n index)]
+                                blocks (doall (flat-blocks-view object eid font-size underlined quote-run n index))]
                             (if quote?
                               [^{:key (str "q" (ffirst quote-run))}
                                [:blockquote {:class (str block-class " " (:quote-block metrics-classes))
@@ -921,7 +924,7 @@
                                                      :box-shadow "inset 3px 0 0 rgb(35,134,222)"}}
                                 blocks]]
                               blocks)))
-                        (partition-by (fn [[_ b]] (pos? (:quote-level b 0))) callout-run))]
+                        (partition-by (fn [[_ b]] (pos? (:quote-level b 0))) callout-run)))]
              (if callout?
                [^{:key (str "c" (ffirst callout-run))}
                 [:div {:class (str block-class " " (:callout metrics-classes))
@@ -929,7 +932,7 @@
                                :background "oklch(0.9 0.0377 249)" :border-radius "3px"}}
                  inner]]
                inner)))
-         (partition-by (fn [[_ b]] (pos? (:callout-level b 0))) bs))))))
+         (partition-by (fn [[_ b]] (pos? (:callout-level b 0))) bs)))))))
 
 (defn- flat-blocks-view
   [object eid font-size underlined bs n index]
@@ -1400,7 +1403,9 @@
                           (swap! selection-dom/current
                                  (fn [cur] (if (and (= (:anchor cur) a) (= (:focus cur) f))
                                              cur
-                                             (assoc cur :anchor a :focus f))))))]
+                                             (assoc cur :anchor a :focus f))))
+                          ;; The menu of the mention of an item follows the caret.
+                          (swap! flow/app-db display-as-state/selection-changed (:item-id object) vk a f)))]
          (reset! selection-dom/current
                  {:object-id (:item-id object)
                   :place-caret! (fn []
@@ -1566,6 +1571,7 @@
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
           [search-views/menu]
+          [display-as-views/menu]
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)
@@ -1587,6 +1593,7 @@
                       :font-weight (if bold? :bold :normal) :line-height (if frame? "16px" (px lh)) :text-align align}]
       [:<>
        [search-views/menu]
+       [display-as-views/menu]
        [:div {:data-wc "fresh-editor"
               :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
               :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))

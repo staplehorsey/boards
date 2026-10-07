@@ -33,6 +33,10 @@
                 (fn [db & _]
                   (root/set-modal-view db ::template-dialog {:viewport-key (open-board-vk db)})))
 
+(flow/reg-event ::open-doc-template-dialog
+                ;; The slash menu's Template item: the templates for docs.
+                (fn [db & _] (root/set-modal-view db ::doc-template-dialog {})))
+
 (defn insert-template
   "Adds a copy of the objects of template `template-id` to the board of
   viewport `vk`, and closes the browser."

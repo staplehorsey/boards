@@ -13,8 +13,11 @@
   :data :block is {:tag :nest ...}, a folder named at random), take the slash
   paragraph's place, and open it; the doc shows it as a nest block
   (editor.nest.views).
-  TODO(port): the items Table, Embed and Template of the original's menu: they
-  need the doc's table, embed and template blocks."
+  Template opens the templates for docs (board.template.views).
+  TODO(port): the items Table and Embed of the original's menu. Table inserts a
+  2x2 table block backed by :tb-head/:tb-row items under the doc (needs the
+  table engine in docs); Embed shows nothing in the reference offline (its
+  page errors), so there is nothing to compare with."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.views.input :as input]
@@ -26,6 +29,7 @@
             [editor.plugin.behavior :as behavior]
             [editor.link.plugin.insert-link.state]
             [editor.plugin.hooks :as hooks]
+            [editor.selection.dom :as selection-dom]
             [editor.ref.plugins.search-menu.state :as search]
             [items.state :as items]
             [page.state :as page]
@@ -55,6 +59,7 @@
   [[:image "Image" :image-outline-20 nil]
    [:video "Video" :obj-video-20 nil]
    [:file "File" :paperclip-20 nil]
+   [:template "Template" :template-20 nil]
    [:workspace-link "Workspace link" :arrow-right-20 ["@"]]
    [:board "Board" :file-outline-board-20 nil]
    [:doc "Doc" :file-doc-outline-2-20 nil]
@@ -68,7 +73,7 @@
   [[:p :h1 :h2 :h3]
    [:ul :ol :checklist]
    [:code-block :callout :quote :togglelist :board :doc :folder]
-   [:image :video :file]
+   [:image :video :file :template]
    [:section-divider :line-divider]
    [:workspace-link :external-link :emoji]])
 
@@ -86,6 +91,12 @@
   (= :page (get-in (items/get-item db editor-id) [:data :file-type])))
 
 (defn- val-of [blocks i] (some-> (get blocks i) val))
+
+(defn- selection-block
+  "The block the DOM's selection of editor `editor-id` is in."
+  [editor-id]
+  (let [{:keys [object-id focus]} @selection-dom/current]
+    (when (and (= object-id editor-id) (vector? focus)) (first focus))))
 
 (defn- caret-block [db]
   (let [c (input/caret db)] (when (vector? c) (first c))))
@@ -112,9 +123,14 @@
   (if-not (page? db editor-id)
     db
     (let [open (::open db)
-          bid (caret-block db)
           o (page/editable db editor-id)
-          text (some-> (get-in o [:data :content bid]) layout/block-text)]
+          text-of (fn [id] (some-> (get-in o [:data :content id]) layout/block-text))
+          ;; The caret the last edit left is one keystroke behind: the first key
+          ;; typed after the doc was opened again, or the caret was moved, is typed
+          ;; where the DOM's selection was.
+          bid (or (some #(when (= "/" (text-of %)) %) [(caret-block db) (selection-block editor-id)])
+                  (caret-block db))
+          text (text-of bid)]
       (cond
         (and open (= bid (:block-id open)) (some? (query-of db open)))
         (update-in db [::open :selected] #(min (or % 0) (max 0 (dec (count (matches (query-of db open)))))))
@@ -185,6 +201,15 @@
     (let [kind (or kind-id (first (nth (matches (query-of db open)) selected nil)))
           o (input/object db vk editor-id)]
       (cond
+        (and kind o (= :template kind))
+        (let [o (assoc-in o [:data :content block-id :content] [])
+              db (input/before-edit db o nil [[block-id 1] [block-id 1]])]
+          ;; The templates for docs open over the doc.
+          (-> (input/save-object db vk o)
+              (dissoc ::open)
+              (assoc ::input/caret [block-id 0])
+              (flow/call-event (keyword "board.template.state" "open-doc-template-dialog"))))
+
         (and kind o (#{:board :doc :folder} kind))
         (make-nest db vk editor-id block-id kind)
 

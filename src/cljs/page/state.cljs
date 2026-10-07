@@ -6,9 +6,11 @@
   doc's), made from those items by `editable` and written back into them by
   `save`. An empty paragraph always ends the page. Original: the page
   editor's document (main.js n3) and its title plugin."
-  (:require [app.transit :as transit]
+  (:require [account.state.user]
+            [app.transit :as transit]
             [board.text.layout :as layout]
             [items.state :as items]
+            [items.state.ops :as ops]
             [page.model :as model]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
@@ -61,7 +63,7 @@
   (and (#{:file :folder :multipage} (:item-type item)) (map? (get-in item [:data :block]))))
 
 (defn live-nests [children]
-  (filter #(and (nest-item? %) (not (:deleted %))) (vals children)))
+  (filter #(and (nest-item? %) (not (:deleted %)) (not (items/removed? %))) (vals children)))
 
 (defn- nest-of
   "The editor's block of the item that sits in the doc."
@@ -132,9 +134,10 @@
   [db file-id id block]
   (if-let [item (items/get-item db id)]
     (let [data (-> block (dissoc :content :item-id) (assoc :parent-id file-id))]
-      (if (and (= data (get-in item [:data :block])) (not (:deleted item)))
+      (if (and (= data (get-in item [:data :block])) (not (:deleted item)) (not (items/removed? item)))
         db
-        (items/upsert-item-and-sync db (-> item (assoc-in [:data :block] data) (assoc :deleted nil)))))
+        ;; (A block that is back takes its item out of the Trash again.)
+        (items/upsert-item-and-sync db (-> item (assoc-in [:data :block] data) (assoc :deleted nil) (ops/with-removed false nil)))))
     db))
 
 (defn save
@@ -156,9 +159,15 @@
                        (save-nest db file-id id block)
                        (save-block db file id block (get children id))))
                    db body)
-        gone (remove #(or (:deleted %) (contains? content (:item-id %)))
+        gone (remove #(or (:deleted %) (items/removed? %) (contains? content (:item-id %)))
                      (filter #(or (= :block (:item-type %)) (nest-item? %)) (vals children)))
-        db (reduce (fn [db b] (items/upsert-item-and-sync db (assoc b :deleted (transit/now)))) db gone)]
+        user-id (flow/sub db :account.state.user/user-id)
+        ;; A block takes its item away with it: a board, doc or folder goes to the
+        ;; Trash (where it can be restored), as in the original.
+        db (reduce (fn [db b]
+                     (items/upsert-item-and-sync
+                      db (if (nest-item? b) (ops/with-removed b true user-id) (assoc b :deleted (transit/now)))))
+                   db gone)]
     (if (= file (items/get-item db file-id))
       db
       (items/upsert-item-and-sync db file))))
