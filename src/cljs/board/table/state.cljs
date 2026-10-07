@@ -19,6 +19,8 @@
             [board.table.render :as render-table]
             [board.tool.views :as tool-views]
             [board.undo.state :as undo]
+            [common.table.dims.state]
+            [common.table.dims.views]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]
             [items.state :as items]
@@ -55,7 +57,14 @@
       (render/render-object (placeholder/render-context db (:parent-id object)))))
 
 (defmethod placeholder/after-add-placeholder :fresh-table [db object]
-  (reduce upd/update-object db (model/new-items object (:parent-id object))))
+  (let [id (:item-id object)]
+    (as-> (reduce upd/update-object db (model/new-items object (:parent-id object))) db
+      ;; The table mounts: each of its rows is to have its height measured (the row
+      ;; is new, SVi), and the table measures its dims when it mounts and for each
+      ;; of the two elements its resize observer watches (tWi, W6).
+      (reduce #(flow/call-event %1 :common.table.dims.state/schedule-refresh-row-height id %2)
+              db (model/ordered-ids (get-in object [:data :rows]) :y))
+      (reduce (fn [db _] (flow/call-event db :common.table.dims.views/refresh-dims id)) db (range 3)))))
 
 ;; The head and rows go with the table.
 (defn- table-items [db {:keys [parent-id] :as table}]

@@ -1216,6 +1216,7 @@
         content-ref (react/use-ref nil)
         pending-caret (react/use-ref (atom nil))
         mounted (react/use-ref false)
+        table? (= :fresh-table (object-type object))
         underlined-ref (react/use-ref nil)
         interactive-ref (react/use-ref nil)
         typewriter-prev (react/use-ref nil)
@@ -1264,17 +1265,23 @@
           (reset! (.-current pending-caret) {:anchor a :focus f}))))
     (react/use-effect
      (fn []
-       ;; (A comment draft's editor starts quietly.)
-       (if (:draft-id vk)
+       ;; (A comment draft's editor starts quietly, and so does a table cell's,
+       ;; whose editor was ready when the cell took the focus.)
+       (if (or (:draft-id vk) table?)
          (swap! flow/app-db editor/initialize props)
          (flow/dispatch-sync ::editor/initialize props))
        (let [el (.-current content-ref)
              draft? (some? (:draft-id vk))
-             remark-frame (atom nil)]
+             remark-frame (atom nil)
+             ;; A cell's editor is the one the cell had ready: it measures and
+             ;; takes the keyboard without the events of a mount, and engages.
+             fire (if table?
+                    (fn [event & args] (swap! flow/app-db #(apply flow/apply-event % event args)))
+                    flow/dispatch)]
          ;; The original editor's mount sequence: measure, focus, spellcheck.
          ;; A doc's editor has the full plugins, with the emoji plugin.
          (when (or (:page? vk) (:draft-id vk)) (flow/dispatch :common.reactions.state.emoji/load-emojis))
-         (flow/dispatch :editor.selection.state/set-first-click-has-happened editor-id false)
+         (when-not table? (flow/dispatch :editor.selection.state/set-first-click-has-happened editor-id false))
          (swap! content-els assoc editor-id el)
          ;; A comment draft takes the keyboard before it measures, with its caret
          ;; at the end of the text. Original: the draft editor's mount
@@ -1287,11 +1294,11 @@
            (flow/dispatch :editor.core.state.focus/engage-editor editor-id)
            (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false)
            (flow/dispatch :editor.selection.state/scroll-to editor-id :cursor))
-         (flow/dispatch :editor.core.state.dimensions/update-dims editor-id
-                        (assoc (measure-blocks el)
-                               :editor-rect (some-> el .getBoundingClientRect (as-> r {:x (.-x r) :y (.-y r) :width (.-width r)
-                                                                                       :height (.-height r)}))))
-         (flow/dispatch :editor.plugin.hooks/on-first-measure editor-id)
+         (fire :editor.core.state.dimensions/update-dims editor-id
+               (assoc (measure-blocks el)
+                      :editor-rect (some-> el .getBoundingClientRect (as-> r {:x (.-x r) :y (.-y r) :width (.-width r)
+                                                                              :height (.-height r)}))))
+         (fire :editor.plugin.hooks/on-first-measure editor-id)
          (when el
            (when-not draft?
              (.focus el)
@@ -1301,16 +1308,18 @@
                                 [block-id (count (layout/block-text (get-in object [:data :content block-id])))]
                                 (last-position object))]
                  (place-caret! el pos)))
-             (flow/dispatch :editor.core.state.focus/request-focus editor-id))
+             (fire :editor.core.state.focus/request-focus editor-id))
            (if (= :first (.-current mounted))
-             (do (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)
-                 (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id))
-             (do (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id)
-                 (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)))
+             (do (fire :editor.spelling.state/spellcheck-dirty-blocks editor-id)
+                 (fire :editor.spelling.state/mark-all-blocks-dirty editor-id))
+             (do (fire :editor.spelling.state/mark-all-blocks-dirty editor-id)
+                 (fire :editor.spelling.state/spellcheck-dirty-blocks editor-id)))
            (when-not draft?
-             (flow/dispatch :editor.core.state.focus/set-dom-focus editor-id true)
-             (flow/dispatch :editor.selection.dom/sync-selection! editor-id)
-             (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false))
+             (fire :editor.core.state.focus/set-dom-focus editor-id true)
+             (fire :editor.selection.dom/sync-selection! editor-id)
+             (fire :editor.core.state.focus/set-focus-dom-input-on-update editor-id false))
+           ;; The cell in input mode: its editor takes the keyboard.
+           (when table? (flow/dispatch :editor.core.state.focus/engage-editor editor-id))
            ;; Once the editor has rendered again (after the context bar measures),
            ;; its blocks are checked again (and, in the page's first editor, marked
            ;; again first). In the original this is the spellcheck sub (G_d)
@@ -1326,8 +1335,8 @@
            ;; The spelling plugin's pending check goes with the editor.
            (flow/cancel-debounced! :editor.spelling.state/spellcheck-dirty-blocks)
            (swap! content-els dissoc editor-id)
-           ;; (A comment draft's editor goes quietly.)
-           (if (:draft-id vk)
+           ;; (A comment draft's editor goes quietly, and so does a table cell's.)
+           (if (or (:draft-id vk) table?)
              (swap! flow/app-db editor/teardown props)
              (flow/dispatch-sync ::editor/teardown props)))))
      ;; A table's editor starts over when it moves to another cell.
