@@ -91,8 +91,8 @@
 (defn invite! [email role]
   (when-not (str/blank? email)
     (-> (call "workspace.invite" {:workspace-id (workspace-id @flow/app-db) :email (str/trim email) :role role})
-        (.then (fn [{:keys [invite-url]}]
-                 (put! :invite {:email (str/trim email) :url invite-url})
+        (.then (fn [{:keys [invite-url emailed]}]
+                 (put! :invite {:email (str/trim email) :url invite-url :emailed? emailed})
                  (load-members!)))
         ignore)))
 
@@ -104,8 +104,8 @@
   Original: \"Invite resent\" (guests.resend-invite for item invitations)."
   [{:keys [invitation-id email]}]
   (-> (call "workspace.resend-invitation" {:invitation-id invitation-id})
-      (.then (fn [{:keys [invite-url]}]
-               (put! :invite {:email email :url invite-url :resent? true})
+      (.then (fn [{:keys [invite-url emailed]}]
+               (put! :invite {:email email :url invite-url :resent? true :emailed? emailed})
                (put! :notice "Invite resent")
                (load-members!)))
       ignore))

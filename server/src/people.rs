@@ -48,7 +48,7 @@ fn uuid_param(p: &Value, keys: &[&str]) -> ApiResult<Uuid> {
 
 /// Emails an invitation link (when email is set up). Whether it went.
 pub async fn email_invitation(st: &AppState, by: Uuid, w: Uuid, email: &str, url: &str) -> ApiResult<bool> {
-    if !crate::mail::enabled(st) {
+    if !crate::mail::on(st) {
         return Ok(false);
     }
     let (inviter, wname): (String, String) =

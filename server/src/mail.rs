@@ -15,7 +15,16 @@
 //!
 //! In development (`DEV_AUTH=1` without `SMTP_URL`) mail is captured instead
 //! of sent: it is queued and marked sent without leaving the server, and
-//! `GET /auth/dev-mail?to=` lists it (see `dev_mail`).
+//! `GET /auth/dev-mail?to=` lists it (see `dev_mail`). `DEV_MAIL=off` turns
+//! the capture off, to try the server as it is without email.
+//!
+//! With neither, email is off (`on` is false) and everything that would send
+//! it says so instead: no queue worker and nothing queued or recorded for
+//! email, `/app-config` `email: false` (the app hides the notification email
+//! settings and the digest, and the sign-in page says to ask an admin for a
+//! password reset), invitations answer `emailed: false` with their link to
+//! pass on, `/auth/forgot` says to ask an admin, a new password's link is
+//! shown rather than mailed, and requests and notifications aren't mailed.
 
 use std::time::Duration;
 
@@ -39,7 +48,21 @@ pub fn enabled(st: &AppState) -> bool {
 
 /// Whether mail is kept for `GET /auth/dev-mail` instead of sent.
 fn capturing(st: &AppState) -> bool {
-    st.config.smtp_url.is_none() && st.config.dev_auth
+    st.config.smtp_url.is_none() && st.config.dev_auth && std::env::var("DEV_MAIL").as_deref() != Ok("off")
+}
+
+/// Whether the server does email at all: sends it, or captures it in
+/// development. Off, nothing is queued and the app offers no email.
+pub fn on(st: &AppState) -> bool {
+    enabled(st) || capturing(st)
+}
+
+/// `on`, for code without the state at hand (set when the server starts).
+static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether email is on (see `on`), as set at start.
+pub fn is_on() -> bool {
+    ON.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A message to send.
@@ -62,10 +85,10 @@ impl Mail {
 }
 
 /// Queues `mail` and wakes the worker. Answers whether it will reach the
-/// person (false without `SMTP_URL`, when nothing is queued except in
-/// development). Never waits on the mail server.
+/// person (false with email off, when nothing is queued; captured mail in
+/// development counts as reaching them). Never waits on the mail server.
 pub async fn queue(st: &AppState, mail: Mail) -> bool {
-    if !enabled(st) && !capturing(st) {
+    if !on(st) {
         return false;
     }
     if mail.to.parse::<Mailbox>().is_err() {
@@ -87,7 +110,7 @@ pub async fn queue(st: &AppState, mail: Mail) -> bool {
     match done {
         Ok(_) => {
             st.mail_wake.notify_one();
-            enabled(st)
+            true
         }
         Err(e) => {
             tracing::warn!(error = %e, "couldn't queue email");
@@ -229,7 +252,9 @@ pub async fn send_due(st: &AppState, limit: i64, only_to: Option<&str>) -> anyho
 /// woken by `queue` or every 15 seconds, turns notifications into email
 /// (notify_mail.rs) and forgets old sent mail.
 pub fn spawn_worker(st: AppState) {
-    if !enabled(&st) && !capturing(&st) {
+    ON.store(on(&st), std::sync::atomic::Ordering::Relaxed);
+    if !on(&st) {
+        tracing::info!("email is off (no SMTP_URL): no mail queue");
         return;
     }
     tokio::spawn(async move {
@@ -276,7 +301,7 @@ pub async fn dev_mail(State(st): State<AppState>, Query(q): Query<DevMailQuery>)
     if !st.config.dev_auth {
         return axum::http::StatusCode::NOT_FOUND.into_response();
     }
-    if q.run.is_some() {
+    if q.run.is_some() && on(&st) {
         let at = q.at.as_deref().and_then(|a| DateTime::parse_from_rfc3339(a).ok()).map(|d| d.with_timezone(&Utc)).unwrap_or_else(Utc::now);
         if let Err(e) = crate::notify_mail::run_pass(&st, at, true).await {
             return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();

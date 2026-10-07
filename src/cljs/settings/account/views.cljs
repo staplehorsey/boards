@@ -10,6 +10,7 @@
   which are in settings.account.modals."
   (:require [account.state.email]
             [account.state.joinable-workspaces]
+            [app.api :as api]
             [account.state.mfa]
             [account.state.reauth]
             [account.state.user]
@@ -204,8 +205,11 @@
         [l/field-label {:for "new-password"} "New password"]
         [l/input {:id "new-password" :type :password :auto-complete "new-password" :min-length 8 :max-length 64
                   :value new-password :on-change #(set-value :new-password %) :class (css :margin-bottom "16px")}]
-        [:a {:href "/auth/login?forgot=1" :class (css :display :block :margin-bottom "16px" :color (v :fg-accent-blue))}
-         "Forgot your password?"]
+        (if (api/email?)
+          [:a {:href "/auth/login?forgot=1" :class (css :display :block :margin-bottom "16px" :color (v :fg-accent-blue))}
+           "Forgot your password?"]
+          [:p {:data-wc :forgot-ask-admin :class (css :margin-bottom "16px")}
+           "Forgot your password? Ask an admin of your workspace for a reset link."])
         [l/buttons {:class (css :margin-top "5px" :gap "8px")}
          [l/submit-button {:value "Save" :class (css :width "80px")
                            :disabled? (or submitting? (str/blank? old-password) (< (count new-password) 8))}]

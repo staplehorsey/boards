@@ -33,6 +33,16 @@
 (flow/reg-sub ::server-mode? (fn [_] (server-mode?)))
 (flow/reg-sub ::billing? (fn [_] (boolean (:billing @server-config))))
 
+(defn email?
+  "Whether the server sends email (/app-config `email`: SMTP_URL, or the
+  development capture). A server without it offers no notification email,
+  digest or reset by email. The local app keeps the original's settings
+  page as it is."
+  []
+  (or (not (server-mode?)) (boolean (:email @server-config))))
+
+(flow/reg-sub ::email? (fn [_] (email?)))
+
 (defn- parity-run? []
   (.has (js/URLSearchParams. js/location.search) "parity"))
 

@@ -235,8 +235,9 @@ The client reads `GET /app-config` first:
 ```
 
 - `auth` is `builtin` (show the app's own forms) or `zitadel` (send people to
-  `login-url`). `email` says whether the server can send email (`SMTP_URL`),
-  so "Forgot password?" makes sense.
+  `login-url`). `email` says whether the server does email (`SMTP_URL`, or
+  the development capture), so "Forgot password?" makes sense; without it
+  the page says to ask an admin for a reset link.
 - **First run:** while `setup-needed` is true, the page shows "create the
   owner account" and calls `POST /auth/setup {email, name, password, workspace-name?}`.
   It creates the owner and their workspace and signs them in. It's refused
@@ -289,7 +290,17 @@ The client reads `GET /app-config` first:
   the queue. In development (`DEV_AUTH=1` without `SMTP_URL`) mail is
   captured instead: `GET /auth/dev-mail?to=<email>` lists what was queued
   for an address (`&run=1` first turns pending notifications into mail and
-  runs the daily digest as at `&at=<RFC 3339 time>`, ignoring the delay).
+  runs the daily digest as at `&at=<RFC 3339 time>`, ignoring the delay);
+  `DEV_MAIL=off` turns the capture off.
+- **Without email** (no `SMTP_URL`, no capture) it turns off cleanly: no
+  queue worker, nothing queued or recorded for email, `/app-config` `email:
+  false`, so the app shows no notification email settings or digest (only
+  the inbox), invitations show their link to copy (`emailed: false`), a
+  forgotten password is for an admin to reset (the sign-in page and
+  `/auth/forgot` say so; `workspace.reset-member-password` answers the
+  link), a new password's link is shown rather than mailed, and requests and
+  notifications aren't mailed. `tests/server/mail-off.mjs` checks it (a
+  server with `DEV_MAIL=off`).
 
 ### Email notifications
 

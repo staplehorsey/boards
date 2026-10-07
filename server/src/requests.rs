@@ -163,7 +163,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 account_events::members_changed(&st.hub, w, &[target]);
             }
             requests_changed(st, w, "role-requests");
-            if crate::mail::enabled(st) {
+            if crate::mail::on(st) {
                 let row: Option<(String, String)> = sqlx::query_as("SELECT u.email, w.name FROM users u, workspaces w WHERE u.user_id = $1 AND w.workspace_id = $2")
                     .bind(target)
                     .bind(w)
@@ -279,7 +279,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .execute(db)
                 .await?;
             requests_changed(st, item.workspace_id, "access-requests");
-            if crate::mail::enabled(st) {
+            if crate::mail::on(st) {
                 let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE user_id = $1").bind(requester).fetch_optional(db).await?;
                 if let Some(email) = email {
                     let (subject, body) = if approve {

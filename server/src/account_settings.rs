@@ -269,7 +269,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             if has {
                 return Err(ApiError::BadRequest("this account has a password: change it instead".into()));
             }
-            if crate::mail::enabled(st) {
+            if crate::mail::on(st) {
                 // The link goes to the account's email: whoever chooses the password reads it.
                 let link = crate::accounts::reset_link(st, me, Some(me), 24).await?;
                 let sent = crate::mail::send(st, &email, "Create your Boards password", &format!(

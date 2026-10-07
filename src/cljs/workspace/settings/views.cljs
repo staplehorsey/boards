@@ -127,7 +127,10 @@
                 :data-invite-url (:url invite)}
           [:div {:style {:font-size "13px" :margin-bottom "6px"}}
            (when (:resent? invite) "Invite resent. ")
-           "Send " [:b (:email invite)] " this link to join the workspace:"]
+           ;; Without email on the server, the link is the invitation: pass it on.
+           (if (:emailed? invite)
+             [:span {:data-wc :invite-emailed} "We emailed " [:b (:email invite)] " an invitation. You can also send them this link:"]
+             [:span {:data-wc :invite-link-only} "Send " [:b (:email invite)] " this link to join the workspace:"])]
           [:div {:style {:display :flex :gap "8px"}}
            [:input {:read-only true :value (:url invite) :aria-label "Invite link"
                     :style (assoc input-style :flex 1) :on-focus #(.select (.-target %))}]
