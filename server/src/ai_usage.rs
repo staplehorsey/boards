@@ -18,6 +18,10 @@
 //! credits UI: `{metered, period-start, credits-used, credits-left,
 //! allowance, mine, by-model: [{model, requests, credits, input-tokens,
 //! output-tokens, cache-read-tokens, cache-write-tokens}]}`.
+//!
+//! For what each workspace costs us (usage.rs), `cost_usd` prices the
+//! recorded tokens per model, and `byo_turns` counts turns on people's own
+//! keys (shown apart; they cost us nothing).
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, TimeZone, Utc};
@@ -196,4 +200,52 @@ mod tests {
         let t = Tokens::of_anthropic(&json!({"input_tokens": 12, "output_tokens": 30, "cache_read_input_tokens": 2000, "cache_creation_input_tokens": 400}));
         assert_eq!(t, Tokens { input: 12, output: 30, cache_read: 2000, cache_write: 400 });
     }
+}
+
+/// Model prices in US dollars per million tokens: (input, cache write,
+/// cache read, output). Anthropic's prices, read 2026-10-07 (docs/PRICING.md,
+/// section 1.4); anything else is priced as Sonnet.
+pub fn price_per_mtok(model: &str) -> (f64, f64, f64, f64) {
+    let m = model.to_ascii_lowercase();
+    if m.contains("opus") {
+        (4.0, 5.0, 0.20, 20.0)
+    } else if m.contains("haiku") {
+        (1.0, 1.25, 0.10, 5.0)
+    } else {
+        (2.0, 2.50, 0.20, 10.0)
+    }
+}
+
+/// What the AI requests of `workspace` cost us between `since` and `until`,
+/// in US dollars, from the recorded tokens and each model's price. Requests
+/// on someone's own key cost us nothing.
+pub async fn cost_usd(db: &PgPool, workspace: Uuid, since: DateTime<Utc>, until: DateTime<Utc>) -> f64 {
+    let rows: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT model, COALESCE(sum(input_tokens), 0)::int8, COALESCE(sum(cache_write_tokens), 0)::int8,
+                COALESCE(sum(cache_read_tokens), 0)::int8, COALESCE(sum(output_tokens), 0)::int8
+         FROM ai_usage WHERE workspace_id = $1 AND created >= $2 AND created < $3 AND source <> 'byo' GROUP BY model",
+    )
+    .bind(workspace)
+    .bind(since)
+    .bind(until)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    rows.iter()
+        .map(|(model, i, cw, cr, o)| {
+            let (pi, pcw, pcr, po) = price_per_mtok(model);
+            (*i as f64 * pi + *cw as f64 * pcw + *cr as f64 * pcr + *o as f64 * po) / 1_000_000.0
+        })
+        .sum()
+}
+
+/// The turns of `workspace` since `since` made on someone's own key (BYO),
+/// shown apart from the credits.
+pub async fn byo_turns(db: &PgPool, workspace: Uuid, since: DateTime<Utc>) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM ai_usage WHERE workspace_id = $1 AND created >= $2 AND source = 'byo'")
+        .bind(workspace)
+        .bind(since)
+        .fetch_one(db)
+        .await
+        .unwrap_or(0)
 }

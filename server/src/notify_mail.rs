@@ -302,6 +302,7 @@ fn compose(to: &str, subject: &str, lead: &str, quote: Option<&str>, link: (&str
         text,
         unsubscribe: Some(unsubscribe.to_string()),
         kind,
+        workspace: None,
     }
 }
 
@@ -368,7 +369,7 @@ pub async fn run_pass(st: &AppState, now: DateTime<Utc>, immediate: bool) -> any
                     let link = format!("{}/inbox/{id}?workspace={w}", st.config.public_url);
                     let token = mail_token(db, user).await?;
                     let quote = (reason != "assignment").then_some(excerpt.as_str());
-                    let mail = compose(&email, &lead, &lead, quote, ("Open in Boards", &link), &unsubscribe_url(st, &token, pref), pref.name());
+                    let mail = Mail { workspace: Some(w), ..compose(&email, &lead, &lead, quote, ("Open in Boards", &link), &unsubscribe_url(st, &token, pref), pref.name()) };
                     if mail::queue(st, mail).await { "queued" } else { "not-sent" }
                 }
                 (Some(_), Some(_)) => "off",
@@ -404,7 +405,7 @@ pub async fn run_pass(st: &AppState, now: DateTime<Utc>, immediate: bool) -> any
                     None => format!("{}/?workspace={w}", st.config.public_url),
                 };
                 let token = mail_token(db, user).await?;
-                let mail = compose(&email, &lead, &lead, excerpt.as_deref(), ("Open in Boards", &link), &unsubscribe_url(st, &token, Pref::Reaction), "reaction");
+                let mail = Mail { workspace: Some(w), ..compose(&email, &lead, &lead, excerpt.as_deref(), ("Open in Boards", &link), &unsubscribe_url(st, &token, Pref::Reaction), "reaction") };
                 if mail::queue(st, mail).await { "queued" } else { "not-sent" }
             }
             Some(_) => "off",
@@ -516,7 +517,7 @@ async fn digests(st: &AppState, now: DateTime<Utc>) -> anyhow::Result<()> {
         text.push_str(&format!("\nOpen your inbox: {link}\n\n--\n{footer}\nUnsubscribe: {unsubscribe}\n"));
         let lead = format!("Good morning! You have {count} unread notification{}.{items_html}", if count == 1 { "" } else { "s" });
         let html = html(&lead, None, ("Open your inbox", &link), footer, Some(&unsubscribe));
-        mail::queue(st, Mail { to: email, subject, text, html: Some(html), unsubscribe: Some(unsubscribe), kind: "digest" }).await;
+        mail::queue(st, Mail { to: email, subject, text, html: Some(html), unsubscribe: Some(unsubscribe), kind: "digest", workspace: Some(first_workspace) }).await;
     }
     Ok(())
 }

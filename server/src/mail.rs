@@ -76,6 +76,8 @@ pub struct Mail {
     pub unsubscribe: Option<String>,
     /// What it is, for the logs and tests (`invite`, `mention`, `digest`, …).
     pub kind: &'static str,
+    /// The workspace it is sent for, if any (counted in its usage).
+    pub workspace: Option<uuid::Uuid>,
 }
 
 impl Mail {
@@ -94,6 +96,9 @@ pub async fn queue(st: &AppState, mail: Mail) -> bool {
     if mail.to.parse::<Mailbox>().is_err() {
         tracing::warn!(kind = mail.kind, "not queueing mail to an invalid address");
         return false;
+    }
+    if let Some(w) = mail.workspace {
+        crate::usage::email(w);
     }
     let done = sqlx::query(
         "INSERT INTO mail_outbox (mail_id, to_email, subject, body_text, body_html, unsubscribe_url, kind) VALUES ($1, $2, $3, $4, $5, $6, $7)",

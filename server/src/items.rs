@@ -235,7 +235,7 @@ pub async fn write_unchecked(
 pub async fn purge_log(db: &PgPool, days: u32, keep_paid: bool) -> ApiResult<u64> {
     let cutoff = Utc::now() - chrono::Duration::days(days as i64);
     let mut removed = 0;
-    let paid = "AND NOT (l.workspace_id = ANY(SELECT workspace_id FROM workspaces WHERE comped OR (plan <> 'free' AND plan_status <> 'canceled')))";
+    let paid = "AND NOT (l.workspace_id = ANY(SELECT workspace_id FROM workspaces WHERE comped OR plan = 'custom' OR (plan IN ('solo', 'teams') AND plan_status <> 'canceled')))";
     let keep = if keep_paid { paid } else { "" };
     for sql in [
         format!(

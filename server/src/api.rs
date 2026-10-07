@@ -157,6 +157,7 @@ pub async fn call(
         a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
         "ai.usage" => crate::ai_usage::usage(&st, &user, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
+        a if crate::usage::handles(a) => crate::usage::call(&st, &user, a, &p).await?,
         a if crate::ai_credits::handles(a) => crate::ai_credits::call(&st, &user, a, &p).await?,
         a if crate::offboarding::handles(a) => crate::offboarding::call(&st, &user, a, &p).await?,
         a if crate::billing_plans::handles(a) => crate::billing_plans::call(&st, &user, a, &p).await?,
@@ -419,8 +420,13 @@ pub async fn call(
             let w: Uuid = param(&p, "workspace-id")?;
             ws::require(db, w, &user, Role::Admin).await?;
             let plan: String = param(&p, "plan")?;
-            let interval = p["interval"].as_str().unwrap_or("month");
-            json!({ "url": billing::checkout(&st, w, me, &plan, interval).await? })
+            let plan = if plan == "team" { "teams".to_string() } else { plan };
+            // Team: the packs asked for, or enough for the editors now.
+            let packs = match p["packs"].as_i64() {
+                Some(n) => n,
+                None => crate::billing_plans::packs_for(billing::editors(db, w).await?),
+            };
+            json!({ "url": billing::checkout(&st, w, me, &plan, packs).await? })
         }
         "account.create-customer-portal-session" => {
             let w: Uuid = param(&p, "workspace-id")?;
@@ -468,7 +474,9 @@ pub async fn call(
                 // A first load: the whole workspace, built once for everyone loading it now.
                 if since == 0 {
                     let hidden = teams::hidden_roots(db, w, me).await?;
-                    return st.loads.workspace(db, w, &hidden, &headers).await;
+                    let res = st.loads.workspace(db, w, &hidden, &headers).await?;
+                    crate::usage::egress(w, response_size(&res));
+                    return Ok(res);
                 }
             } else {
                 let role = ws::require(db, w, &user, Role::Commenter).await?;
@@ -530,7 +538,9 @@ pub async fn call(
                 None => {
                     // Opened by its public access: it is listed as shared with them.
                     sharing::note_public_visit(&st, &item, &user).await?;
-                    return st.loads.shared(db, &item, role.as_str(), &headers).await;
+                    let res = st.loads.shared(db, &item, role.as_str(), &headers).await?;
+                    crate::usage::egress(item.workspace_id, response_size(&res));
+                    return Ok(res);
                 }
                 Some(since) => {
                     let stag = crate::loads::last_stag(db, item.workspace_id).await?;
@@ -546,4 +556,10 @@ pub async fn call(
         other => return Err(ApiError::UnknownAction(other.to_string())),
     };
     Ok(Json(out).into_response())
+}
+
+/// The bytes a ready response sends (its body is in memory): egress, for usage.rs.
+fn response_size(res: &axum::response::Response) -> usize {
+    use http_body::Body as _;
+    res.body().size_hint().exact().unwrap_or(0) as usize
 }

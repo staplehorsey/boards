@@ -105,7 +105,9 @@
    ;; With a server: the SSO session notice (Cme).
    (when (app.api/server-mode?) [session-notice/session-notice])
    ;; With a server: the update popup (tde) after the server was upgraded.
-   (when (app.api/server-mode?) [session-notice/update-notice])])
+   (when (app.api/server-mode?) [session-notice/update-notice])
+   ;; With a server: the bar of a workspace whose trial or subscription lapsed.
+   (when (app.api/server-mode?) [session-notice/plan-notice])])
 
 (defn- technical-issue
   "What Qre shows once rendering has failed. Original: Wqe (the status page

@@ -36,7 +36,8 @@
   client keeps it under the user's :workspaces."
   [index {:keys [role] :as ws}]
   (assoc ws
-         :editor (not (contains? #{"viewer" "commenter"} role))
+         ;; A workspace whose trial ended or subscription lapsed is read-only until a plan is chosen.
+         :editor (and (not (contains? #{"viewer" "commenter"} role)) (not (:read-only? ws)))
          :commenter (= "commenter" role)
          :admin (contains? #{"admin" "owner"} role)
          :guest false

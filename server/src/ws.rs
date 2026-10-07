@@ -242,6 +242,8 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
     let connection = Uuid::new_v4();
     // Who can't edit only watches: in a crowd they hear presence less often.
     let mut sub = st.hub.subscribe(workspace, role < Role::Member);
+    // Editor-hours and sockets open, for the workspace's usage (usage.rs).
+    let _usage = crate::usage::socket(workspace, role >= Role::Member && root.is_none());
     // The account's own events (profile, settings, the list of workspaces).
     let mut account = st.hub.subscribe_account(user);
     let mut audience = Audience { root, workspace, user, sections: HashMap::new() };

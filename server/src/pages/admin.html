@@ -58,6 +58,7 @@
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="workspaces" aria-selected="true">Workspaces</button>
     <button role="tab" data-tab="reports" aria-selected="false">Reports <span id="open-reports"></span></button>
+    <button role="tab" data-tab="costs" aria-selected="false">Costs</button>
   </nav>
   <section id="workspaces-tab">
   <div class="stats" id="stats"></div>
@@ -83,10 +84,28 @@
     </div>
     <div class="detail" id="report-detail" hidden></div>
   </section>
+  <section id="costs-tab" hidden>
+    <div class="filters">
+      <label>Month <input type="month" id="cost-month" aria-label="Month"></label>
+      <a id="cost-csv" href="/admin/usage.csv" download>Download CSV</a>
+      <span class="muted">Estimated cost from the meters and the unit costs below; revenue from the plans as Stripe bills them.</span>
+    </div>
+    <div class="stats" id="cost-totals"></div>
+    <div class="table">
+      <table>
+        <thead><tr><th>Workspace</th><th>Plan</th><th>Editors</th><th>Storage GB-days</th><th>Egress GB</th><th>Editor-hours</th><th>Peak sockets</th><th>Emails</th><th>AI credits</th><th>AI cost</th><th>Cost</th><th>Revenue</th><th>Margin</th></tr></thead>
+        <tbody id="cost-rows"><tr><td colspan="13" class="muted">Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="detail">
+      <h2>Unit costs (US dollars)</h2>
+      <form id="cost-units"></form>
+    </div>
+  </section>
 </main>
 <script>
 (() => {
-  const PLAN = {free: 'Free', solo: 'Solo', teams: 'Teams'};
+  const PLAN = {trial: 'Trial', solo: 'Solo', teams: 'Team', custom: 'Custom'};
   let data = {workspaces: [], plans: ['free', 'solo', 'teams']};
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -120,6 +139,8 @@
         : `<span class="chip ok">Active</span>`;
       const plan = `<span class="chip">${esc(PLAN[w.plan] || w.plan)}</span>`
         + (w.comped ? '<span class="chip ok">Comped</span>' : '')
+        + (w.plan === 'custom' && w.custom ? `<div class="muted">${esc(w.custom.seats)} seats${w.custom['price-cents'] != null ? ', $' + (w.custom['price-cents'] / 100).toFixed(2) + '/yr' : ''}${w.custom.note ? ' · ' + esc(w.custom.note) : ''}</div>` : '')
+        + (w.plan === 'trial' && w.custom && w.custom['trial-ends'] ? `<div class="muted">Trial ends ${day(w.custom['trial-ends'])}</div>` : '')
         + (w['plan-status'] !== 'active' ? `<span class="chip warn">${esc(w['plan-status'])}</span>` : '')
         + (w['stripe-customer'] ? '<div class="muted">Stripe customer</div>' : '');
       return `<tr data-workspace="${id}">
@@ -128,7 +149,7 @@
         <td>${status}</td>
         <td><div class="actions">
           <select aria-label="Plan for ${esc(w.name)}">${data.plans.map(p => `<option value="${p}" ${p === w.plan ? 'selected' : ''}>${PLAN[p] || p}</option>`).join('')}</select>
-          <button data-act="comp" class="primary">Comp plan</button>
+          <button data-act="comp" class="primary">Set plan</button>
           ${w.comped ? '<button data-act="uncomp">Back to Stripe</button>' : ''}
           ${w.suspended ? '<button data-act="unsuspend">Unsuspend</button>' : '<button data-act="suspend">Suspend</button>'}
         </div></td></tr>`;
@@ -147,7 +168,14 @@
     const name = row.querySelector('b').textContent;
     b.disabled = true;
     try {
-      if (b.dataset.act === 'comp') {
+      if (b.dataset.act === 'comp' && row.querySelector('select').value === 'custom') {
+        const seats = prompt(`Custom plan for ${name}: editor seats`, '300');
+        if (seats === null) { b.disabled = false; return; }
+        const price = prompt('Price a year in dollars (for the cost table; empty: none)', '');
+        const note = prompt('Note (terms, invoice reference)', '') || '';
+        await call('platform.set-custom-plan', {'workspace-id': id, seats: Number(seats),
+          ...(price ? {'price-cents': Math.round(Number(price) * 100)} : {}), note});
+      } else if (b.dataset.act === 'comp') {
         await call('platform.comp-plan', {'workspace-id': id, plan: row.querySelector('select').value});
       } else if (b.dataset.act === 'uncomp') {
         await call('platform.uncomp', {'workspace-id': id});
@@ -240,12 +268,45 @@
   });
   ['#report-kind', '#report-status'].forEach(s => $(s).addEventListener('change', () => { selected = null; $('#report-detail').hidden = true; loadReports(); }));
 
+  // Costs: each workspace's month, estimated cost against revenue.
+  const money = n => (n < 0 ? '−$' : '$') + Math.abs(n ?? 0).toFixed(2);
+  const num = (n, d = 2) => Number(n ?? 0).toFixed(d);
+  async function loadCosts() {
+    try {
+      const month = $('#cost-month').value || undefined;
+      const t = await call('platform.usage-costs', month ? {month} : {});
+      if (!$('#cost-month').value) $('#cost-month').value = t.month;
+      $('#cost-csv').href = '/admin/usage.csv?month=' + encodeURIComponent(t.month);
+      $('#cost-totals').innerHTML = [['Revenue', money(t.totals.revenue)], ['Cost', money(t.totals.cost)], ['Margin', money(t.totals.margin)]]
+        .map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
+      $('#cost-rows').innerHTML = t.rows.length ? t.rows.map(r => `<tr data-cost-row="${esc(r['workspace-id'])}">
+        <td>${esc(r.name)}</td><td>${esc(PLAN[r.plan] || r.plan)}</td><td>${r.editors}</td>
+        <td>${num(r['storage-gb-days'])}</td><td>${num(r['egress-gb'], 3)}</td><td>${num(r['editor-hours'])}</td><td>${r['peak-sockets']}</td>
+        <td>${r.emails}</td><td>${num(r['ai-credits'], 1)}</td><td>${money(r['ai-cost'])}</td>
+        <td>${money(r.cost)}</td><td>${money(r.revenue)}</td><td>${money(r.margin)}${r['margin-percent'] != null ? ` (${num(r['margin-percent'], 0)}%)` : ''}</td></tr>`).join('')
+        : '<tr><td colspan="13" class="muted">No workspaces.</td></tr>';
+      $('#cost-units').innerHTML = Object.entries(t.units).map(([k, v]) =>
+        `<label style="display:flex;gap:8px;align-items:center;margin:4px 0"><span style="min-width:240px">${esc(t['unit-labels'][k] || k)}</span>
+         <input type="number" step="any" min="0" name="${esc(k)}" value="${esc(v)}" aria-label="${esc(t['unit-labels'][k] || k)}"></label>`).join('')
+        + '<button type="submit" class="primary">Save unit costs</button>';
+      showError(null);
+    } catch (e) { showError(e); }
+  }
+  $('#cost-month').addEventListener('change', loadCosts);
+  $('#cost-units').addEventListener('submit', async e => {
+    e.preventDefault();
+    const units = Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, Number(v)]));
+    try { await call('platform.set-cost-units', {units}); await loadCosts(); } catch (err) { showError(err); }
+  });
+
   function showTab(tab) {
     document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
     $('#workspaces-tab').hidden = tab !== 'workspaces';
     $('#reports-tab').hidden = tab !== 'reports';
+    $('#costs-tab').hidden = tab !== 'costs';
     if (tab === 'reports') loadReports();
-    history.replaceState(null, '', tab === 'reports' ? '#reports' : location.pathname);
+    if (tab === 'costs') loadCosts();
+    history.replaceState(null, '', tab === 'workspaces' ? location.pathname : '#' + tab);
   }
   document.querySelector('nav.tabs').addEventListener('click', e => {
     const b = e.target.closest('button[data-tab]');
@@ -253,7 +314,9 @@
   });
 
   load();
-  if (location.hash === '#reports') showTab('reports'); else loadReports();
+  if (location.hash === '#reports') showTab('reports');
+  else if (location.hash === '#costs') showTab('costs');
+  else loadReports();
 })();
 </script>
 </body>

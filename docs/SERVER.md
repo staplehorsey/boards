@@ -431,74 +431,143 @@ picks the workspace (and its login branding).
 
 ## Billing (Stripe)
 
-The plans are in docs/PRICING.md, "Chosen pricing".
+The plans are in docs/PRICING.md, "Chosen pricing". All of them are annual.
 
-- **Free**: one editor (viewers and commenters free), 10 MB files, 1 GB
-  storage, 5 AI credits a month.
-- **Solo**: $48 a year, annual only. One editor, 10 GB storage, 25 AI
-  credits a month.
-- **Teams**: $6 per editor a month billed yearly ($72), or $8 monthly. The
-  Stripe quantity is the number of editors (owner, admins, members), at
-  least one; viewers, commenters and guests are free. 10 GB storage and 25
-  AI credits per editor, pooled. SSO and full history.
-- **Extra AI credits**: $8 per 100, one-time (Checkout in payment mode),
-  kept until used.
-- **Extra storage**: $1.30 per 100 GB a month, billed with the plan.
+**Trial.** A new workspace starts a 14-day trial: Team features, 3 editors,
+5 GB, 25 AI credits, no card (`plan` `trial`, `trial_ends`). Then it chooses
+Solo or Team, or turns read-only (402 `trial-ended` on writes; the client
+shows "Choose a plan"). Nothing is deleted.
 
-Price ids come from env (`STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAMS`,
-`STRIPE_PRICE_TEAMS_ANNUAL`, `STRIPE_PRICE_AI_CREDITS`,
-`STRIPE_PRICE_STORAGE`, `STRIPE_PRICE_STORAGE_ANNUAL`).
+**Solo**: $48 a year, one editor, 10 GB, 25 AI credits a month.
+
+**Team**: $600 a year with 10 editor seats, plus 10-seat packs at $500 a year,
+up to 250 seats.
+
+- Editors (owner, admins, members) take seats; viewers, commenters and
+  guests are free.
+- Each purchased seat brings 10 GB and 25 AI credits a month, pooled. SSO
+  and full history are included.
+- An editor beyond the seats is refused with 402 `seat-limit` ("Buy 10 more
+  seats"). This applies to invitations, accepting one, role changes, and
+  joining by email domain or SSO.
+
+**Custom** (Enterprise, above 250 seats): set by a platform admin with
+`platform.set-custom-plan {workspace-id, seats, storage-gb?, ai-credits?,
+price-cents?, note?}`, without Stripe. `platform.set-trial {workspace-id,
+days}` moves a trial's end (0 ends it).
+
+**Top-ups**: extra AI credits at $8 per 100 (one-time), and extra storage at
+$1.30 per 100 GB a month, billed yearly with the plan.
+
+**Stripe prices** come from env:
+
+- `STRIPE_PRICE_SOLO_ANNUAL`
+- `STRIPE_PRICE_TEAM` (the base)
+- `STRIPE_PRICE_TEAM_PACK`
+- `STRIPE_PRICE_AI_CREDITS`
+- `STRIPE_PRICE_STORAGE`
+
 `boards-server stripe-setup` creates the products and prices in a Stripe
 (sandbox) account and prints them.
 
-- **Editors billed** (`billing_plans.rs`). Every membership change
-  (`account_events::members_changed`) marks the workspace, and a worker
-  sets the Teams quantity to its editors every two seconds:
-  - more editors are charged now, prorated (`always_invoice`);
-  - fewer apply from the next renewal (`proration_behavior=none`).
+**`billing::entitlement`** is what a workspace may use now: seats, storage,
+AI credits, SSO, the trial's end, and why it is read-only.
+`get-user`'s workspaces carry it, with `read-only?`.
 
-  On Free and Solo, a second editor is refused with 402 `editor-limit`
-  ("needs the Teams plan"). This applies to invitations, accepting one, a
-  role change, and joining by email domain or SSO. Viewers and commenters
-  are never limited.
-- **Billing in the app** (owners and admins):
-  - `workspace.get-billing-info`: the subscription with its quantity, the
-    prices, the editors and free members, storage, AI credits, and
-    `contact-url` (`BILLING_CONTACT_URL`, default the first platform
-    admin's email).
-  - `workspace.preview-plan`: Stripe's invoice preview, with the editors.
-  - `workspace.confirm-switch-plan`: upgrades start at once, the prorated
-    difference charged to the card on file.
-  - `workspace.downgrade-subscription` and `workspace.cancel-downgrade`:
-    downgrades wait for the period's end through a subscription schedule,
-    with no refund. Solo needs one editor.
-  - `workspace.cancel` and `workspace.resume`: at the period's end.
-  - `workspace.set-storage-blocks {blocks}`: a second subscription item
-    with the storage price for the subscription's interval.
-- **AI credits** (`ai_credits.rs`):
-  - `workspace.get-ai-credits`: the allowance, used this month, bought credits
-    left, the total left, and when it renews.
-  - `workspace.buy-ai-credits {packs}`: a Checkout in payment mode. The
-    `checkout.session.completed` webhook adds the credits, once per session.
-  - A month's use comes out of its allowance, then out of bought credits.
-  - Usage comes from the AI meter (`ai_usage::credits_used`). The meter asks
-    `billing::ai_credits_left` before a turn and answers 402
-    `ai-credits-exhausted` at zero.
-- `workspace.checkout` makes a Checkout session (`plan`, `interval`; Solo is
-  yearly) for the workspace's editors. `account.create-customer-portal-session`
-  opens the portal for invoices, payment methods and tax details. Webhooks
-  (`/stripe/webhook`, verified with `STRIPE_WEBHOOK_SECRET`) update the
-  workspace's plan and status, and its customer.
-- **Limits with billing on**:
-  - Boards and objects are unlimited on every plan.
-  - Storage: Free 1 GB, Solo 10 GB, Teams 10 GB per editor, plus bought
-    blocks.
-  - Single sign-on: adding a provider needs Teams (402 `sso-needs-teams`).
-  - History: paid plans keep all of it; Free keeps `ITEM_LOG_RETENTION_DAYS`.
-  - A lapsed subscription turns the workspace read-only.
-- With `BILLING=off` (self-hosting) everything is unlocked and unmetered.
-- `STRIPE_API_BASE` points the server at another Stripe API.
-  `tests/server/billing-details.mjs` runs a stand-in.
+**Billing in the app** (owners and admins, `billing_plans.rs`):
+
+- `workspace.get-billing-info`: the plan, seats used and purchased, packs
+  (and fewer from the renewal), the trial's end, the subscription, prices,
+  storage, AI credits, and the contact link near the cap.
+- `workspace.set-seat-packs {packs}`: more packs now, prorated to the
+  renewal; fewer from the renewal, and the seats stay until then.
+- `workspace.preview-plan`: Stripe's invoice preview of Solo to Team.
+- `workspace.confirm-switch-plan`: Solo to Team, now.
+- `workspace.downgrade-subscription` and `workspace.cancel-downgrade`:
+  Team to Solo at the renewal, through a subscription schedule. Solo needs
+  one editor.
+- `workspace.cancel` and `workspace.resume`: at the period's end.
+- `workspace.set-storage-blocks {blocks}`: extra storage.
+
+**AI credits** (`ai_credits.rs`):
+
+- `workspace.get-ai-credits`: the allowance, used this month, bought credits
+  left, the total left, and when it renews.
+- `workspace.buy-ai-credits {packs}`: a Checkout in payment mode. The
+  `checkout.session.completed` webhook adds the credits, once per session.
+- A month's use comes out of its allowance, then out of bought credits.
+- The AI meter (`ai_usage.rs`) asks `billing::ai_credits_left` before a turn
+  and answers 402 `ai-credits-exhausted` at zero.
+
+**Checkout and the portal.** `workspace.checkout {plan, packs?}` makes a
+Checkout session: Solo, or Team's base plus its packs (by default, enough
+for the editors). `account.create-customer-portal-session` opens the portal
+for invoices, payment methods and tax details.
+
+**Webhooks.** `/stripe/webhook`, verified with `STRIPE_WEBHOOK_SECRET`,
+updates the workspace's plan, status, customer and packs.
+
+**Other limits with billing on:**
+
+- Boards and objects are unlimited, and files may be up to 64 MB.
+- Adding an SSO provider needs Team, the trial or a custom plan (402
+  `sso-needs-teams`).
+- Paid plans keep their whole history; the trial keeps
+  `ITEM_LOG_RETENTION_DAYS`.
+
+**Billing off** (`BILLING=off`, self-hosting): everything is unlocked and
+unmetered.
+
+**Testing.** `STRIPE_API_BASE` points the server at another Stripe API.
+`tests/server/billing-details.mjs` runs a stand-in.
+
+## Usage and cost
+
+What each workspace costs us to serve (`usage.rs`, migration 0090; docs/PRICING.md, "Chosen pricing").
+
+**Meters.** `usage_daily` has one row per workspace and day:
+
+- **storage**: the day's largest total of its files, measured hourly; GB-days add up from it;
+- **egress**: bytes served for file downloads, first loads (members' and guests') and exports;
+- **realtime**: editor-seconds (sockets of people who can edit) and the most sockets open at once;
+- **emails**: notification, digest and invitation emails.
+
+The counters are kept in memory and written every minute. `GET /auth/dev-usage` (DEV_AUTH only) writes them at once, for tests.
+
+**AI.** AI usage is lane S's `ai_usage` table:
+
+- `ai_usage::cost_usd` prices the tokens per model at Anthropic's prices.
+- Requests on people's own keys (BYO) cost us nothing and are counted apart (`byo_turns`).
+
+**Unit costs.** `cost_units` holds the platform admin's settings; `COST_<KEY>` env variables override the defaults. Defaults, from the Hetzner model, in US dollars:
+
+| Key | Default |
+|---|---|
+| `storage-gb-month` | 0.0102 |
+| `egress-gb` | 0.00117 |
+| `editor-hour` | 0.002 |
+| `email` | 0.0015 |
+| `seat-overhead-month` (a share of fixed costs, per editor) | 0.42 |
+| `stripe-percent` (of revenue) | 3.6 |
+
+**Revenue** comes from the plan as Stripe bills it: `billed_quantity` and `billing_interval` are kept by the webhook and the editors worker, plus extra storage and the AI credits bought that month.
+
+**Platform admin** (the Costs tab of `/admin`):
+
+- `platform.usage-costs {month?}` answers each workspace's meters, estimated cost (with its parts), revenue and margin, plus totals.
+- `platform.get-cost-units` and `platform.set-cost-units {units}` read and set the unit costs; `null` goes back to the default.
+- `GET /admin/usage.csv?month=YYYY-MM` gives the same table as CSV. Text cells that look like formulas start with `'`.
+
+**Workspace owners and admins** (Settings → Usage): `workspace.get-usage {workspace-id}` answers:
+
+- storage used against the allowance;
+- data served this month;
+- AI credits used and left, with BYO requests apart;
+- editors billed and free members, and editor-hours;
+- their bill a month;
+- a 30-day storage and egress trend.
+
+It never shows our costs.
 
 ## MCP
 
@@ -720,9 +789,8 @@ A socket whose user was removed from its workspace is closed after the event.
 With `BILLING=off` nothing is limited. With billing on, every plan has every
 feature and unlimited boards and objects (`limits` is `{}`):
 
-- Free uploads files up to 10 MB and 1 GB in all.
-- Solo has 10 GB.
-- Teams has 10 GB per editor (see "Billing (Stripe)").
+- Storage: the trial has 5 GB, Solo 10 GB, and Team 10 GB per purchased seat
+  (see "Billing (Stripe)").
 
 `plan-features` lists what the plan restricts (the client's local library has
 everything).
@@ -1006,8 +1074,9 @@ The client (`src/cljs`) runs in one of two modes, chosen at boot
     (a role, a plan, the members, the settings), and it reads the account again
     (`account.state.events`). A role change turns the open workspace read-only
     or editable at once.
-  - **Plans and limits**: a workspace without a paid plan has the free
-    upload and storage limits and one editor (billing on only).
+  - **Plans and limits**: a trial or plan's seats and storage (billing on
+    only). A workspace whose trial ended or whose subscription lapsed is
+    read-only, with a "Choose a plan" bar.
   - **Images and files**: the File and Image tools, paste and drop upload
     through `attachment.*`; images are `:attachment` objects. **Crop** works on
     the object alone (`:crop`, fractions of the picture): the context bar's
@@ -1090,9 +1159,9 @@ Settings come from environment variables; `.env.example` lists them all:
 `ZITADEL_ISSUER`, `ZITADEL_INTERNAL_URL`, `ZITADEL_CLIENT_ID`,
 `ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN(_FILE)`, `SMTP_URL`,
 `SMTP_FROM`, `PLATFORM_ADMINS`, `STRIPE_SECRET_KEY`,
-`STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAMS`,
-`STRIPE_PRICE_TEAMS_ANNUAL`, `STRIPE_PRICE_AI_CREDITS`, `STRIPE_PRICE_STORAGE`,
-`STRIPE_PRICE_STORAGE_ANNUAL`, `STRIPE_API_BASE`, `BILLING_CONTACT_URL`,
+`STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAM`,
+`STRIPE_PRICE_TEAM_PACK`, `STRIPE_PRICE_AI_CREDITS`, `STRIPE_PRICE_STORAGE`,
+`STRIPE_API_BASE`, `BILLING_CONTACT_URL`,
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
 `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT`,
 `S3_PREFIX`, `S3_CREATE_BUCKET` (uploads in an S3-compatible bucket; see "Uploaded files"),

@@ -52,6 +52,7 @@ mod task_config;
 mod task_export;
 mod teams;
 mod transit;
+mod usage;
 mod user_emails;
 mod version;
 mod visitors;
@@ -103,6 +104,8 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/connect/done", get(connect::done))
         .route("/auth/connect/revoke", post(connect::revoke))
         .route("/admin/reports/{id}/state", get(reports::download))
+        .route("/admin/usage.csv", get(usage::csv))
+        .route("/auth/dev-usage", get(usage::dev_flush))
         .route("/reports/{id}/state", axum::routing::put(reports::upload).layer(DefaultBodyLimit::max(17 * 1024 * 1024)))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
@@ -216,7 +219,7 @@ async fn main() -> anyhow::Result<()> {
     }
     mail::spawn_worker(state.clone());
     offboarding::spawn_worker(state.clone());
-    billing_plans::spawn_seat_worker(state.clone());
+    usage::spawn_worker(state.clone());
     visitors::spawn_purge(state.clone());
     // Uploads' storage (storage.rs): the settings are read and the folder or
     // bucket answers before anyone uploads.

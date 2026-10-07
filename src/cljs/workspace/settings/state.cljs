@@ -203,8 +203,8 @@
                    (when (and (:billing info) (flow/sub @flow/app-db :workspace.state.get/admin?))
                      (load-billing-info!))))))
 
-(defn checkout! [plan & [interval]]
-  (-> (call "workspace.checkout" {:workspace-id (workspace-id @flow/app-db) :plan plan :interval (or interval "month")})
+(defn checkout! [plan & [_interval]]
+  (-> (call "workspace.checkout" {:workspace-id (workspace-id @flow/app-db) :plan plan})
       (.then (fn [{:keys [url]}] (js/location.assign url)))
       ignore))
 
@@ -234,6 +234,13 @@
             {:workspace-id (workspace-id @flow/app-db) :plan plan :interval interval})
       (.then (fn [_] (after-change! (if (= "now" when*) "Your plan was changed." "Your plan changes at the end of the period."))))
       (.finally #(put! :billing-busy? false))
+      ignore))
+
+(defn set-seat-packs!
+  "Team's 10-seat packs: more now, prorated; fewer at the renewal."
+  [packs]
+  (-> (call "workspace.set-seat-packs" {:workspace-id (workspace-id @flow/app-db) :packs packs})
+      (.then (fn [{:keys [from]}] (after-change! (if from "The seats change at the renewal." "10 more seats are yours."))))
       ignore))
 
 (defn set-storage-blocks!

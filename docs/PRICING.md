@@ -15,44 +15,54 @@ This document keeps two kinds of statements apart:
 
 ---
 
-## Chosen pricing (approved 2026-10-07)
+## Chosen pricing (approved 2026-10-07, revised the same day)
 
-The aim is to be the "Kirkland" of shared diagramming: a few plans with
-everything included, low prices, and no feature gates to upsell. These
-replace the old plans outright. There are no users yet, so nothing is
-grandfathered or migrated. The research behind the numbers follows this
+The aim is to be the "Kirkland" of shared diagramming: few plans,
+everything included, low prices, no feature gates to upsell, and simple
+billing. These replace the earlier plans outright (there are no users yet,
+so nothing is grandfathered). The research behind the numbers follows this
 section, from section 0 on.
 
 | Plan | Price | Includes |
 |---|---|---|
-| **Free** | $0 | unlimited boards and docs; **one editor** (viewers and commenters free; inviting a second editor offers Teams); 10 MB files; 1 GB storage; 5 AI credits a month; history kept for the server's `ITEM_LOG_RETENTION_DAYS` |
-| **Solo** | **$48 a year**, annual only | one editor (viewers and commenters free); 10 GB storage; 25 AI credits a month; full history |
-| **Teams** | **$6 per editor a month billed yearly ($72)**, or **$8 billed monthly**; no seat minimum | only editors count (owner, admins, members); viewers, commenters and guests are free; SSO (OIDC and SAML, no extra tier); full history; **10 GB per editor**, pooled; **25 AI credits per editor a month**, pooled |
-| **Extra AI credits** | **$8 per 100**, one-time | kept until used; spent after the month's allowance |
-| **Extra storage** | **$1.30 per 100 GB a month**, billed with the plan (yearly plans: $15.60 a year) | priced at cost plus a thin margin (below) |
-| Enterprise | none | a "Contact us for invoicing or an SLA" link (`BILLING_CONTACT_URL`, default the first platform admin's email) |
+| **Trial** (hosted) | free for **14 days**, no card | Team features, trial-sized: **3 editors**, 5 GB, 25 AI credits. Then the workspace chooses Solo or Team, or turns **read-only** with "Choose a plan" prompts. Nothing is deleted. |
+| **Solo** | **$48 a year** | one editor (viewers and commenters free), 10 GB, 25 AI credits a month, full history |
+| **Team** | **$600 a year with 10 editor seats**; **+10 seats for $500 a year**, up to **250 seats** | seats go to any editor; viewers, commenters and guests are free and uncounted; SSO (OIDC and SAML); full history; **10 GB** and **25 AI credits a month per purchased seat**, pooled |
+| **Enterprise** | contact us, above 250 seats | a custom plan a platform admin sets by hand (seats, storage, AI credits, price and a note), without Stripe |
+| Extra AI credits | **$8 per 100**, one-time | kept until used; spent after the month's allowance |
+| Extra storage | **$1.30 per 100 GB a month**, billed yearly with the plan ($15.60) | at cost plus a thin margin (below) |
 
-AI credits: a Sonnet turn is 1 credit, Opus 2, Haiku 0.5. A turn on the
-workspace's own key (BYO) costs nothing.
+Rules:
 
-**Why these numbers (the value-provider reasoning).** Boards is open source.
-Its hosted service competes on being the low-cost, honest default, not on
-lock-in:
+- A pack added mid-term is charged now, prorated to the renewal.
+- Packs removed take effect at the renewal; the seats stay until then.
+- An editor beyond the seats bought is refused with 402 `seat-limit`; admins see "Buy 10 more seats".
+- AI credits: a Sonnet turn is 1 credit, Opus 2, Haiku 0.5. Turns on a workspace's own key (BYO) cost nothing.
 
-- **Pay only for editors.** People who only look or comment cost little to
-  serve (section 1.1: a viewer is a socket and a gzipped first load), so
-  charging for them would be rent, not cost. Free viewers also make the
-  product spread inside a company.
-- **No seat minimum, no Enterprise tier.** SSO is the classic upsell
-  ("the SSO tax"). It costs nothing extra to serve, so it comes with Teams.
-- **Prices under the field** (section 3):
-  - Teams at $6 a month billed yearly is below Miro Starter ($8), Mural, Lucid and FigJam.
-  - Solo at $48 a year is below Excalidraw+ ($72) and AFFiNE Pro.
-- **Margin from scale, not squeeze.** The model below gives Teams ~65%
-  gross margin at 100 seats and ~80% or more from 1,000. That is enough to
-  run the service and fund the work. AI and storage are where heavy use
-  costs real money, so they have allowances and at-cost top-ups instead of
-  higher plan prices.
+**There is no hosted Free plan.** The editor is already free locally, in
+the desktop app and when self-hosted, with every feature. A free hosted
+tier would mostly subsidise storage and AI for people who never pay.
+
+**Why this shape:**
+
+- **Simple billing.** One yearly invoice per workspace, in packs of ten.
+  Adding someone doesn't touch Stripe until a pack is full. There's no
+  per-head proration on every invite, no monthly churn, and the Stripe fixed
+  fee is paid once a year instead of twelve times. Customers buy a number
+  they can budget ("Team, 30 seats") instead of a meter.
+- **Capturing the mid-market.** Teams of 11-250 are what buys this kind of tool.
+  - The first 10 seats cost $5 per seat a month; every pack after that costs
+    $4.17. A 50-editor company pays $2,600 a year, about $4.33 per editor a
+    month, which is less than half of Miro Business or Lucid Team.
+  - With free viewers, a whole company can be in the workspace while only
+    the people who draw take seats.
+  - The 250-seat cap keeps self-serve for teams. Above it, the workspace is
+    an Enterprise conversation (invoicing, SLA, custom limits) with a human,
+    without a separate tier to maintain.
+- **Value-provider, not upsell.** SSO, history and every feature are in
+  every paid plan. The only things that scale with use are the two that
+  cost us money with use, AI and storage, and their top-ups are priced at or
+  near cost.
 
 ### Hosting basis: Hetzner (cheapest cloud) **[F]/[A]**
 
@@ -83,22 +93,34 @@ third-party pages had the numbers, the row says so:
 | Email (Postmark), monitoring | $25 | $87 | $580 |
 | **Fixed total** | **~$118** | **~$415** | **~$1,440** |
 
-**Cost and margin per paying seat a month [A]**, with typical AI use from
-section 1.4 ($0.66) and Stripe at ~3.6% for yearly invoices:
+**Cost and margin per seat a month [A]**, with typical AI use from
+section 1.4 ($0.66) and Stripe at ~3.6% plus 30¢ on one yearly invoice:
 
 | | 100 seats | 1,000 seats | 10,000 seats |
 |---|---|---|---|
 | Infrastructure / seat | $1.18 | $0.42 | $0.14 |
-| AI (typical) + Stripe | $0.88 | $0.88 | $0.88 |
-| **Cost per seat** | **~$2.06** | **~$1.30** | **~$1.02** |
-| **Teams yearly ($6)** gross margin | **66%** | **78%** | **83%** |
-| Teams monthly ($8) | 74% | 84% | 87% |
-| Solo ($4 a month equivalent) | 50% | 69% | 76% |
-| Teams yearly, every editor using their full 25 credits (~$1.75) | 48% | 60% | 64% |
+| AI (typical) | $0.66 | $0.66 | $0.66 |
+| Stripe (Team, yearly invoice, ~20 seats) | $0.16 | $0.16 | $0.16 |
+| **Cost per seat** | **~$2.00** | **~$1.24** | **~$0.96** |
 
-The margins stay healthy on Hetzner, so the approved prices are kept. Two
-things would move them: AI use above the modelled turn cost (section 7), and
-Hetzner's next repricing.
+| Gross margin | 100 seats | 1,000 seats | 10,000 seats |
+|---|---|---|---|
+| Team base, 10 seats used ($5.00/seat) | **60%** | **75%** | **81%** |
+| Team packs ($4.17/seat) | 52% | 70% | 77% |
+| Team, a typical 50-editor company ($4.33/seat) | 54% | 71% | 78% |
+| Solo ($4/mo) | 50% | 69% | 76% |
+| Team, every seat using its full 25 credits (~$1.75) | 38% | 53% | 59% |
+
+Seats bought but not filled (a pack holds up to 10 editors) only raise these
+margins. They are lower than the per-editor plan the research proposed,
+because a full pack costs $4.17 a seat instead of $6-8. They stay healthy
+from ~300 seats on. That is the price of being the cheap, simple choice.
+What would move them is AI use above the modelled turn cost (section 7); the
+allowance and the $8 top-ups cap that exposure.
+
+**The trial** costs about $1-2 per workspace: 14 days of infrastructure
+share, and at most 25 AI credits (~$1.75). It pays for itself at a
+conversion of ~3% to a $600 Team.
 
 **Extra storage at cost.** For a 100 GB block a month:
 
@@ -109,8 +131,8 @@ Hetzner's next repricing.
 | Stripe: ~3.6%, no fixed fee because it rides on the plan's invoice | $0.05 |
 | **Cost** | **~$1.10** |
 
-At **$1.30** the margin is ~15%. Yearly plans add the block at 12× the
-monthly price ($15.60), because a Stripe subscription has one interval.
+At **$1.30 a month** ($15.60 a year, billed with the plan) the margin is
+~15%.
 
 **Per-payer cost accounting.** Each workspace's storage, egress, AI,
 realtime and email use is metered in daily rollups. A unit-cost table turns
@@ -119,16 +141,16 @@ against the workspace's revenue (docs/SERVER.md, "Usage and cost").
 
 ### Code
 
-- `server/src/billing.rs`: the plans, limits, Checkout, the webhook and
+- `server/src/billing.rs`: the plans, the trial, `entitlement` (seats,
+  storage, AI credits, read-only), Checkout, the webhook and
   `stripe-setup`.
-- `server/src/billing_plans.rs`: plan changes, editors billed and extra
-  storage.
-- `server/src/ai_credits.rs`: the AI allowance, bought credits and the
-  balance.
-- `stripe-setup` prints `STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAMS`,
-  `STRIPE_PRICE_TEAMS_ANNUAL`, `STRIPE_PRICE_AI_CREDITS`,
-  `STRIPE_PRICE_STORAGE` ($1.30 a month) and `STRIPE_PRICE_STORAGE_ANNUAL`
-  ($15.60 a year).
+- `server/src/billing_plans.rs`: plan changes, seat packs and storage blocks.
+- `server/src/ai_credits.rs`: the AI allowance and bought credits.
+- `platform.set-custom-plan` and `platform.set-trial` are the platform
+  admin's.
+- `stripe-setup` prints `STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAM`,
+  `STRIPE_PRICE_TEAM_PACK`, `STRIPE_PRICE_AI_CREDITS` and
+  `STRIPE_PRICE_STORAGE`.
 
 ---
 
