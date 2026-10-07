@@ -11,7 +11,7 @@
             [board.contextbar.views.controls :as c :refer [divider wide-divider group button]]
             [board.contextbar.views.palette :as palette :refer [frame text-size color-picker more-buttons selection-value]]
             [board.table.format :as format]
-            [board.table.ops]
+            [board.table.ops :as ops]
             [board.table.select :as select]
             [board.table.style :as style]
             [common.table.head.state.deco]
@@ -201,8 +201,11 @@
        columns?
        [:<>
         [wide-divider]
-        [button {:icon :sort-ascending-20 :tooltip "Sort ascending"
-                 :on-click #(flow/dispatch :common.table.state.ops/sort-rows-by-column id (first (:cols selected)) false)}]
+        (let [col (first (:cols selected))
+              ascending? (ops/sorted-ascending? db id col)]
+          [button {:icon (if ascending? :sort-descending-20 :sort-ascending-20)
+                   :tooltip (if ascending? "Sort descending" "Sort ascending")
+                   :on-click #(flow/dispatch :common.table.state.ops/sort-rows-by-column id col ascending?)}])
         [wide-divider]
         [button {:icon :delete-outline-20 :tooltip (if (> (count (:cols selected)) 1) "Remove columns" "Remove column")
                  :on-click #(flow/dispatch :common.table.state.ops/delete-selected-columns id (:cols selected))}]

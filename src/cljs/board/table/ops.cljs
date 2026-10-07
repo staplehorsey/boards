@@ -167,6 +167,20 @@
     (-> (doc-ops/remove-columns db id col-ids) (flow/call-event :common.table.state.undo/reg-checkpoint :undo/delete-table-columns))
     (board-remove-columns db id col-ids)))
 
+(defn sorted-ascending?
+  "Whether the body rows of table `id` are in ascending order of the text of
+  column `col-id` already (the bar then offers to sort descending). Original:
+  the sort button of the column bar (nSi: Sort descending / Sort ascending)."
+  [db id col-id]
+  (let [table (table-state/table db id)
+        [row-ids _] (model/dims table)
+        body (if (header-shown? db table) (rest row-ids) row-ids)
+        text-of (fn [row-id]
+                  (apply str (map (comp nodes/text :content val)
+                                  (sort-by (comp str :idx val) (get-in (items/get-item db row-id) [:data :cells col-id :blocks])))))
+        keys (map (comp sort-key text-of) body)]
+    (and (< 1 (count body)) (= keys (sort keys)))))
+
 (defn- board-sort-rows
   "The body rows of table `id` ordered by the text of column `col-id`."
   [db id col-id descending?]
