@@ -157,6 +157,27 @@ pub async fn start_session(db: &sqlx::PgPool, user: Uuid) -> Result<String, ApiE
     start_session_with(db, user, false).await
 }
 
+/// A session signed in through single sign-on: it lasts as long as the
+/// shortest SSO session timeout of the user's workspaces (settings
+/// saml.custom-timeout-secs), else 30 days; `renew` is where to sign in again.
+pub async fn start_sso_session(db: &sqlx::PgPool, user: Uuid, renew: &str) -> Result<String, ApiError> {
+    let secret = new_secret();
+    sqlx::query(
+        "INSERT INTO sessions (session_hash, user_id, expires, sso_renew)
+         SELECT $1, $2, now() + make_interval(secs => COALESCE(
+             (SELECT min((w.settings->'saml'->>'custom-timeout-secs')::double precision)
+              FROM members m JOIN workspaces w USING (workspace_id)
+              WHERE m.user_id = $2 AND w.deleted IS NULL AND w.settings->'saml' ? 'custom-timeout-secs'),
+             30 * 24 * 3600)), $3",
+    )
+    .bind(hash_secret(&secret))
+    .bind(user)
+    .bind(renew)
+    .execute(db)
+    .await?;
+    Ok(secret)
+}
+
 /// A session that, with `needs_totp`, may only set up two-factor sign-in.
 pub async fn start_session_with(db: &sqlx::PgPool, user: Uuid, needs_totp: bool) -> Result<String, ApiError> {
     let secret = new_secret();
