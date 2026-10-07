@@ -57,7 +57,7 @@ const CONFIRM_GRACE_SECS: i64 = 10;
 pub const TIMED_OUT: &str = "Cancelled: confirmation timed out (no response within 20s). The user did not respond. You can retry if needed.";
 pub const DENIED: &str = "Cancelled by user.";
 
-pub fn system_prompt(workspace: Uuid, board: Option<Uuid>) -> String {
+pub fn system_prompt(workspace: Uuid, board: Option<Uuid>, folder: Option<&(Uuid, String)>) -> String {
     let mut s = String::from(
         "You are the Boards agent, an assistant inside a whiteboard app. People ask you about their boards and to \
          change them: add stickies, shapes, text, mind maps, flowcharts, sequence diagrams, cards and more, tidy a \
@@ -68,6 +68,12 @@ pub fn system_prompt(workspace: Uuid, board: Option<Uuid>) -> String {
     s.push_str(&format!("\n\nThe workspace is {workspace}."));
     if let Some(b) = board {
         s.push_str(&format!(" The person has the board {b} open; unless they say otherwise, \"this board\" means it."));
+    }
+    if let Some((f, title)) = folder {
+        s.push_str(&format!(
+            " They asked from the folder {f} ({:?}): unless they say otherwise, make new boards, docs and folders in it (parent_id {f}).",
+            title
+        ));
     }
     s
 }
@@ -291,7 +297,7 @@ fn uuid_of(v: &Value, what: &str) -> ApiResult<Option<Uuid>> {
 
 /// The workspace (the caller a member of it, AI on) and the board the
 /// person has open (one they may open there).
-async fn scope(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<(Uuid, Option<Uuid>)> {
+async fn scope(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<(Uuid, Option<Uuid>, Option<(Uuid, String)>)> {
     let w: Uuid = serde_json::from_value(p["workspace-id"].clone()).map_err(|e| ApiError::BadRequest(format!("workspace-id: {e}")))?;
     ws::require(&st.db, w, user, Role::Member).await?;
     if st.config.anthropic.is_none() {
@@ -306,14 +312,27 @@ async fn scope(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<(Uuid,
         }
         crate::sharing::require_item(st, &item, user, Role::Viewer).await?;
     }
-    Ok((w, board))
+    // The folder the person asked from ("Ask agent..."), where new files go:
+    // one they may add to here.
+    let folder = match uuid_of(&p["parent-id"], "parent-id")? {
+        None => None,
+        Some(f) => {
+            let item = crate::items::get(&st.db, f).await?;
+            if item.workspace_id != w || item.deleted.is_some() {
+                return Err(ApiError::NotFound("folder".into()));
+            }
+            crate::sharing::require_item(st, &item, user, Role::Member).await?;
+            Some((f, item.title))
+        }
+    };
+    Ok((w, board, folder))
 }
 
 pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
     if !p["messages"].is_null() {
         return chat_unsaved(st, user, p).await;
     }
-    let (w, board) = scope(st, user, p).await?;
+    let (w, board, folder) = scope(st, user, p).await?;
     let model = model_for(st, &p["model"])?;
     let chat_id = uuid_of(&p["chat-id"], "chat-id")?;
     if !p["confirmation"].is_null() {
@@ -369,7 +388,7 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
     messages.push(turn);
     save(st, chat_id, &messages, None).await?;
     let t = Turn { convo: api_messages(&messages), results: vec![], queue: vec![], calls: vec![], round: 0, text: String::new(),
-                   model, board, workspace: w };
+                   model, board, folder, workspace: w };
     run(st, user, chat_id, messages, t, None).await
 }
 
@@ -407,6 +426,7 @@ struct Turn {
     text: String,
     model: String,
     board: Option<Uuid>,
+    folder: Option<(Uuid, String)>,
     workspace: Uuid,
 }
 
@@ -415,7 +435,7 @@ impl Turn {
         json!({ "convo": self.convo, "results": self.results,
                 "queue": self.queue.iter().map(|(id, n, i)| json!({ "id": id, "name": n, "input": i })).collect::<Vec<_>>(),
                 "calls": self.calls, "round": self.round, "text": self.text, "model": self.model,
-                "board": self.board, "workspace": self.workspace })
+                "board": self.board, "folder": self.folder, "workspace": self.workspace })
     }
 
     fn from_json(v: &Value) -> Option<Turn> {
@@ -432,6 +452,7 @@ impl Turn {
             text: v["text"].as_str().unwrap_or_default().to_string(),
             model: v["model"].as_str()?.to_string(),
             board: serde_json::from_value(v["board"].clone()).ok().flatten(),
+            folder: serde_json::from_value(v["folder"].clone()).ok().flatten(),
             workspace: serde_json::from_value(v["workspace"].clone()).ok()?,
         })
     }
@@ -446,7 +467,7 @@ enum Decision {
 
 /// Runs the agent until it answers, or a delete waits for the person.
 async fn run(st: &AppState, user: &CurrentUser, chat: Uuid, mut messages: Vec<Value>, mut t: Turn, mut decision: Option<Decision>) -> ApiResult<Value> {
-    let system = system_prompt(t.workspace, t.board);
+    let system = system_prompt(t.workspace, t.board, t.folder.as_ref());
     let tools = api_tools(true);
     loop {
         while let Some((id, name, input)) = t.queue.first().cloned() {
@@ -626,10 +647,10 @@ async fn resume(st: &AppState, user: &CurrentUser, w: Uuid, chat: Uuid, c: &Valu
 
 /// `ai.chat` without saving: the conversation comes with the call.
 async fn chat_unsaved(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
-    let (w, board) = scope(st, user, p).await?;
+    let (w, board, folder) = scope(st, user, p).await?;
     let model = model_for(st, &p["model"])?;
     let mut messages = clean_messages(&p["messages"])?;
-    let system = system_prompt(w, board);
+    let system = system_prompt(w, board, folder.as_ref());
     let tools = api_tools(false);
     let mut calls = vec![];
     for _ in 0..MAX_ROUNDS {

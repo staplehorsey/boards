@@ -82,6 +82,12 @@
 (flow/reg-sub ::attachments (fn [root] (:attachments root)) [::root])
 (flow/reg-sub ::models (fn [root] (:models root)) [::root])
 (flow/reg-sub ::model (fn [root] (:model root)) [::root])
+(flow/reg-sub ::create-parent-id (fn [root] (:create-parent-id root)) [::root])
+(flow/reg-sub ::input-highlighted? (fn [root] (boolean (:input-highlighted? root))) [::root])
+
+;; Whether "Ask agent..." is offered (create menus, the folder's create row,
+;; a tabbed folder's add-page menu). Original: ask-agent-available?.
+(flow/reg-sub ::ask-agent-available? identity [::available?])
 
 ;; The room the open panel takes from the page. Original: current-sidebar-width.
 (flow/reg-sub ::current-sidebar-width
@@ -191,7 +197,7 @@
   (let [{:keys [workspace-id] :as root} (::root db)
         wanted (:chat-id (read-prefs workspace-id))
         chat (or (some #(when (= wanted (str (:chat-id %))) %) chats) (first chats))]
-    (if (and chat (nil? (:chat-id root)) (empty? (:messages root)))
+    (if (and chat (:restore? root) (nil? (:chat-id root)) (empty? (:messages root)))
       (do (fetch-chat! workspace-id (:chat-id chat))
           (assoc-in db [::root :chat-id] (:chat-id chat)))
       db)))
@@ -226,7 +232,8 @@
           (-> (api/call! "ai.models" {}) (.then #(flow/dispatch ::models-loaded %)) (.catch (fn [_] nil))))
         (fetch-chats! w restore-chat)
         (update db ::root assoc :workspace-id w :chat-id nil :messages [] :chats [] :confirm nil :attachments []
-                :in-turn? false :turn nil :starter-dismissed? (boolean (:starter-dismissed? prefs)))))))
+                :in-turn? false :turn nil :starter-dismissed? (boolean (:starter-dismissed? prefs))
+                :restore? (nil? (get-in db [::root :create-parent-id])))))))
 
 (flow/reg-event ::load-chat load-chat)
 
@@ -234,7 +241,7 @@
   "Opens a saved chat. Original: the chat menu's rows (Igg)."
   [db id]
   (let [w (get-in db [::root :workspace-id])
-        db (update db ::root assoc :chat-id id :messages [] :confirm nil :in-turn? false :turn nil)]
+        db (update db ::root assoc :chat-id id :messages [] :confirm nil :in-turn? false :turn nil :create-parent-id nil)]
     (save-prefs! db)
     (fetch-chat! w id)
     db))
@@ -355,11 +362,30 @@
   "Starts again with an empty conversation (it is saved with its first
   question). Original: new-chat."
   [db]
-  (let [db (update db ::root assoc :chat-id nil :messages [] :in-turn? false :turn nil :confirm nil :attachments [])]
+  (let [db (update db ::root assoc :chat-id nil :messages [] :in-turn? false :turn nil :confirm nil :attachments []
+                   :create-parent-id nil)]
     (save-prefs! db)
     db))
 
 (flow/reg-event ::new-chat new-chat)
+
+(defn ask-agent
+  "\"Ask agent...\" from a folder: a new chat whose new boards, docs and
+  folders go in that folder, with the input ready. Original: Fgg
+  (ai.chat.state.agent/ask-agent with the create context)."
+  [db {:keys [parent-id]}]
+  (if (flow/sub db ::available?)
+    (-> db
+        new-chat
+        (set-open true)
+        (update ::root assoc :create-parent-id parent-id :input-highlighted? true :focus-input (random-uuid)))
+    db))
+
+(flow/reg-event ::ask-agent ask-agent)
+
+(flow/reg-event ::clear-create-context (fn [db] (update db ::root dissoc :create-parent-id)))
+(flow/reg-event ::clear-input-highlight (fn [db] (update db ::root dissoc :input-highlighted?)))
+(flow/reg-sub ::focus-input (fn [root] (:focus-input root)) [::root])
 
 (defn- open-board-id
   "The board the user has open, which the agent is told about."
@@ -423,14 +449,16 @@
             chat-id (or (get-in db [::root :chat-id]) (random-uuid))
             board (open-board-id db)
             model (get-in db [::root :model])
+            parent (get-in db [::root :create-parent-id])
             db (-> db
                    (update-in [::root :messages] (fnil conj []) (cond-> {:role :user :text text} (seq images) (assoc :images images)))
-                   (update ::root assoc :in-turn? true :turn turn :chat-id chat-id :attachments []))]
+                   (update ::root assoc :in-turn? true :turn turn :chat-id chat-id :attachments [] :input-highlighted? false))]
         (save-prefs! db)
         (send! turn (cond-> {:workspace-id w :chat-id chat-id :text text}
                       (seq images) (assoc :images images)
                       board (assoc :board-id board)
-                      model (assoc :model model)))
+                      model (assoc :model model)
+                      parent (assoc :parent-id parent)))
         db))))
 
 (flow/reg-event ::submit submit)

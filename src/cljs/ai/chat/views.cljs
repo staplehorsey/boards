@@ -22,6 +22,8 @@
             [common.dialog :as dialog]
             [common.icon :refer [icon]]
             [common.tooltip :refer [tooltip]]
+            [items.model]
+            [items.state]
             [red.react :as react]
             [reagent.core :as r]
             [uni.flow :as flow :refer [<sub]]
@@ -316,6 +318,21 @@
 (defn- image-files [^js list]
   (filterv #(.startsWith (.-type ^js %) "image/") (array-seq list)))
 
+(defn- create-context
+  "Where the agent puts what it makes, after \"Ask agent...\" from a folder.
+  Original: the chat's create context (create-context-parent-id)."
+  []
+  (when-let [parent-id (<sub ::state/create-parent-id)]
+    (let [item (<sub :items.state/item parent-id)
+          title (or (not-empty (str (items.model/item-label item))) "this folder")]
+      [:div {:data-wc "ai-create-context"
+             :style {:display :flex :align-items :center :gap "6px" :margin-bottom "8px" :font-size "12px" :color fg-subtle}}
+       [:span {:style {:flex 1 :min-width 0 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
+        (str "New files go in " title)]
+       [:button {:type :button :aria-label "Remove" :on-click #(flow/dispatch ::state/clear-create-context)
+                 :style {:border :none :background :transparent :padding 0 :cursor :pointer :color fg-subtle :display :flex}}
+        [icon {:icon :close-20 :width 14 :height 14}]]])))
+
 (defn- composer []
   (let [in-turn? (<sub ::state/in-turn?)
         uploading? (<sub ::state/uploading?)
@@ -323,15 +340,27 @@
         [value set-value] (react/use-state "")
         ta (react/use-ref nil)
         file-input (react/use-ref nil)
+        highlighted? (<sub ::state/input-highlighted?)
+        focus (<sub ::state/focus-input)
         can-send? (and (or (seq (.trim value)) has-images?) (not in-turn?) (not uploading?))
         send! (fn []
                 (when can-send?
                   (flow/dispatch ::state/submit value)
                   (set-value "")))]
-    ;; Focus on open.
-    (react/use-effect (fn [] (some-> (.-current ta) .focus) js/undefined) #js [])
+    ;; Focus on open, and when "Ask agent..." asks for the input.
+    (react/use-effect (fn [] (some-> (.-current ta) .focus) js/undefined) #js [(str focus)])
+    ;; The highlight fades. Original: highlight-input, clear-input-highlight.
+    (react/use-effect (fn []
+                        (when highlighted?
+                          (let [t (js/setTimeout #(flow/dispatch ::state/clear-input-highlight) 1500)]
+                            #(js/clearTimeout t))))
+                      #js [highlighted?])
     [:div {:style {:padding "12px 16px 16px" :flex-shrink 0 :border-top (str "1px solid " border)}}
-     [:div {:style {:border (str "1px solid " border) :border-radius "10px" :padding "8px" :background bg}}
+     [create-context]
+     [:div {:data-wc "ai-chat-composer" :data-highlighted (when highlighted? "true")
+            :style {:border (str "1px solid " (if highlighted? "oklch(60% 0.1061 184)" border)) :border-radius "10px" :padding "8px"
+                    :background bg :transition "border-color .3s, box-shadow .3s"
+                    :box-shadow (when highlighted? "0 0 0 3px oklch(60% 0.1061 184 / .25)")}}
       [attachments]
       [:div {:style {:display :flex :align-items :flex-end :gap "8px"}}
        [:textarea {:ref #(set! (.-current ta) %) :data-wc "ai-chat-input" :aria-label "Ask Boards agent…" :placeholder "Ask Boards agent…"

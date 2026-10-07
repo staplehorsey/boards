@@ -181,7 +181,7 @@ connectors, compound drag, wireframe parts, voting, the debug overlays and the l
 | Chat attachments | DONE (pick, paste or drop; scaled to 2048 px) | Attach or drop images into the agent chat | `ai.chat.attachments.*`; "Attach image", "Drop image to attach" | S–M | image content blocks in `ai.chat` |
 | Chat sessions | PARTIAL (saved on the server, restored on any device, chat menu; no live streaming to other devices) | Chats saved on the server and restored on any device; other viewers see a streaming answer live | `ai.chat.state.session` (`ensure-chat-container`, `restore-chat`), `ai.chat.state.stream` (`remote-streams`) | M | chat storage and broadcast over the socket |
 | Model choice | DONE (`AI_MODELS`, current model ids; picker in the panel) | Pick Haiku, Sonnet or Opus for the agent | "Haiku 4.5", "Sonnet 4.6", "Opus 4.7" | S | pass the model through |
-| Agent entry points | PARTIAL | "Ask agent to add page" in a tabbed folder's add-page menu, "Visualize ideas quickly with AI" | strings at main.js:503832, 354380 | S | none |
+| Agent entry points | DONE ("+ Ask agent" in a folder's create row, Ask agent... in the create-new modal, a tabbed folder's add-page menu and empty state; the chat puts new files in that folder) | "Ask agent to add page" in a tabbed folder's add-page menu, "Visualize ideas quickly with AI" | strings at main.js:503832, 354380 | S | none |
 
 ## Desktop
 

@@ -213,6 +213,20 @@ await run('ai-chats', async () => {
     assert.equal((await eve.call('items.get', {'item-id': secret.id}))['item-id'], secret.id);
   });
 
+  await step('"Ask agent..." from a folder: the model is told it, and only of one the person may add to', async () => {
+    script = [call => {
+      assert.match(call.body.system, new RegExp(`from the folder ${board.id} \\("Chats board"\\)`));
+      return text('OK.')();
+    }];
+    await alice.call('ai.chat', {'workspace-id': w, 'chat-id': uuid(), text: 'Add a page', 'parent-id': board.id});
+    const ew = await eve.workspace();
+    const elsewhere = boardWrite({title: 'Eve folder'});
+    await eve.write(ew, [elsewhere.item]);
+    await rejects(alice.call('ai.chat', {'workspace-id': w, 'chat-id': uuid(), text: 'x', 'parent-id': elsewhere.id}), 404);
+    // A viewer of the workspace can't chat at all; a member who can't edit the folder is refused.
+    await rejects(eve.call('ai.chat', {'workspace-id': w, 'chat-id': uuid(), text: 'x', 'parent-id': board.id}), 403);
+  });
+
   await step('images are checked', async () => {
     const bad = async (images, re) => {
       const e = await rejects(alice.call('ai.chat', {'workspace-id': w, 'chat-id': uuid(), text: 'x', images}), 400);
