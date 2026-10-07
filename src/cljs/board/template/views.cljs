@@ -17,7 +17,7 @@
 
 (defn- close! [] (flow/dispatch :app.root.state/close-modal))
 
-(defn- template-row [{:keys [item-id] :as item} vk]
+(defn- template-row [{:keys [item-id] :as item} vk location-id]
   [:li {:data-wc :template-row
         :style {:display :flex :align-items :center :gap "8px" :padding "8px 4px"
                 :border-bottom "1px solid rgba(128,128,128,.25)"}}
@@ -28,10 +28,10 @@
                             :on-click #(flow/dispatch ::state/insert-template item-id vk)}
       "Insert"])
    [button/styled-button {:variant :primary :size :s :data-wc :template-use
-                          :on-click #(flow/dispatch ::state/use-template item-id)}
+                          :on-click #(flow/dispatch ::state/use-template item-id location-id)}
     "Use"]])
 
-(defn- template-dialog [{:keys [viewport-key]}]
+(defn- template-dialog [{:keys [viewport-key location-id]}]
   (r/with-let [text (r/atom "")]
     (let [q (str/lower-case (str/trim @text))
           templates (filter #(str/includes? (str/lower-case (str (model/item-label %))) q) (<sub ::template/templates))]
@@ -52,7 +52,7 @@
                  :on-change #(reset! text (.. % -target -value))}]
         (if (seq templates)
           (into [:ul {:style {:list-style :none :margin 0 :padding 0 :overflow :auto}}]
-                (map (fn [item] ^{:key (:item-id item)} [template-row item viewport-key]))
+                (map (fn [item] ^{:key (:item-id item)} [template-row item (when-not location-id viewport-key) location-id]))
                 templates)
           [:p {:data-wc :no-templates :style {:opacity 0.7 :margin 0}}
            (if (str/blank? q)

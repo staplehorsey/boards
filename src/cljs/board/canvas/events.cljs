@@ -24,6 +24,7 @@
             [board.pointer.state.busy]
             [board.state.access]
             [clojure.string :as str]
+            [editor.ref.preview.state :as ref-preview]
             [geom.rect :as rect]
             [items.state.access]
             [red.router :as router]
@@ -258,6 +259,14 @@
   board.editor.canvas/on-mouse-leave (T1m)."
   (fn [_db hitbox _vk _object _pos] (get-in hitbox [:element :tag])))
 (defmethod hitbox-mouse-leave :default [db _ _ _ _] db)
+
+;; A mention of a board or doc: its preview card after a moment. Original:
+;; the :ref S1m and T1m (item-hover-preview).
+(defmethod hitbox-mouse-enter :ref [db hitbox _ _ _]
+  (if-let [item-id (get-in hitbox [:element :item-id])]
+    (ref-preview/hover db item-id nil)
+    db))
+(defmethod hitbox-mouse-leave :ref [db _ _ _ _] (ref-preview/leave db))
 
 (defmulti on-mouse-move
   "(on-mouse-move db vk object board-pos) -> db, for the object under the

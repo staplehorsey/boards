@@ -30,8 +30,10 @@
 ;; The template browser: the saved templates, each used for a new board or
 ;; inserted into the open one. Its view is template.views.
 (flow/reg-event ::open-template-dialog
-                (fn [db & _]
-                  (root/set-modal-view db ::template-dialog {:viewport-key (open-board-vk db)})))
+                ;; With :location-id (a tabbed folder's From template), Use makes the board there.
+                (fn [db & [{:keys [location-id]}]]
+                  (root/set-modal-view db ::template-dialog (cond-> {:viewport-key (open-board-vk db)}
+                                                              location-id (assoc :location-id location-id)))))
 
 (flow/reg-event ::open-doc-template-dialog
                 ;; The slash menu's Template item: the templates for docs.
@@ -53,6 +55,6 @@
 (flow/reg-event ::insert-template insert-template)
 
 (flow/reg-event ::use-template
-                (fn [db template-id]
+                (fn [db template-id & [location-id]]
                   (-> (root/close-modal db)
-                      (template/use-template template-id))))
+                      (template/use-template template-id location-id))))

@@ -57,11 +57,13 @@
 (flow/reg-event ::save-as-template save-as-template)
 
 (defn use-template
-  "A new board from `template-id` in the Private section, opened."
-  [db template-id]
-  (let [item (items/get-item db template-id)]
-    (if item
-      (copy/copy-item db (update item :data dissoc :template?) (private-section-id db) :select? true)
-      db)))
+  "A new board from `template-id` in `location-id` (by default the Private
+  section), opened."
+  ([db template-id] (use-template db template-id nil))
+  ([db template-id location-id]
+   (let [item (items/get-item db template-id)]
+     (if item
+       (copy/copy-item db (update item :data dissoc :template?) (or location-id (private-section-id db)) :select? true)
+       db))))
 
 (flow/reg-event ::use-template use-template)
