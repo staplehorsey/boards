@@ -190,7 +190,7 @@ server.
 
 | Feature | Class | What it does for the user | Evidence | Size | Server work |
 |---|---|---|---|---|---|
-| Tabs | MISSING | Several boards and docs in tabs: new, close, close others, reopen closed, duplicate, pin, drag to reorder, next and previous tab, per-tab back and forward history | `desktop.tabs.state` (63 names), `desktop.tabs.{history,new,preview}.*`, `desktop.tabs.views`; "Duplicate tab", "Pin tab", "Close other tabs", "Reopen Last Closed Tab" | L | none |
+| Tabs | PORTED | desktop.tabs.state, desktop.tabs.history.state, desktop.tabs.views (src/cljs/desktop/tabs/): new, close, close others, reopen closed, duplicate, pin, drag to reorder, next and previous (menus, Ctrl+Tab, CmdOrCtrl+1…9), a pane and a back/forward history per tab, kept per workspace. A new tab shows My boards (the original's new-tab page isn't ported); the bar sits above the app instead of in a frameless title bar | | | |
 | Native menus | PARTIAL | New Window, Close Tab, Find in Page, Interface Scale (Make Larger, Make Smaller, Reset), Toggle Sidebar, Paste and Match Style, Check for Updates, Troubleshooting, Reset App Data. The port's menus have New Board, Import, Export, Connect to a Server and the sample board and tour | `desktop.menu.{mac,windows,state}`; labels at main.js:237028, 299169 | S–M | none |
 | Auto-update | MISSING | "Boards is ready to update", "Check for updates" | `app.version.state/new-desktop-version-available?` | M | a release feed |
 | Open links in the app | MISSING | "Open in desktop app?" from the browser, with "Remember choice" | `desktop.links.state`, `account.state.desktop/link-preference` | M | none |
