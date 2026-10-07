@@ -17,6 +17,8 @@
             [board.editor.views :as editor-views]
             [board.plan.task.object :as task-object]
             [board.plan.task.state :as state]
+            [task.state.text-options.full-screen]
+            [red.keyboard.views :as kb]
             [editor.core.state.focus]
             [editor.core.views.input :as input]
             [common.icon :as icon]
@@ -213,7 +215,7 @@
                           (when (:editor.core.state.focus/focused-editor-id @flow/app-db)
                             (flow/dispatch :editor.core.state.focus/clear-focus))))
              :on-key-down (fn [^js e] (.stopPropagation e))}
-       (when draft [editor-views/comment-editor-view {:file-id nil :page? true} draft])])
+       (when draft [editor-views/comment-editor-view {:file-id nil :page? true :text-options :task} draft])])
     (finally
       (save!)
       (swap! flow/app-db input/drop-draft draft-id))))
@@ -226,7 +228,13 @@
       [:div {:data-wc "task-view"
              :class "us-70486abe us-095ad1d2 us-a7164f45 us-4bff2973 us-e876de3c us-4286499f us-5fceb550 us-53606eab"
              :style {:background "var(--us-bg-page-b93984ee)"}}
-       [:div {:class "us-095ad1d2 us-4c8942f4 us-c54375ed us-969368ba us-8a5ccbd4" :style {:width 800}}
+       ;; (The text size and width: mod = larger, mod - smaller.)
+       [kb/bindings {"defmod-=" #(do (flow/dispatch :task.state.text-options.full-screen/scale-up) true)
+                     "defmod-+" #(do (flow/dispatch :task.state.text-options.full-screen/scale-up) true)
+                     "defmod--" #(do (flow/dispatch :task.state.text-options.full-screen/scale-down) true)}]
+       [:div {:class "us-095ad1d2 us-4c8942f4 us-c54375ed us-969368ba us-8a5ccbd4"
+              ;; (The page is as wide as the text, and the margins round it.)
+              :style {:width (+ 100 (:ideal-text-width (<sub :task.state.text-options.full-screen/metrics)))}}
         (when (:deleted task) [deleted-banner (:item-id task)])
         [:div {:class "us-4bff2973 us-44a0e978"}
          [title-field task]
