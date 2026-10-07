@@ -148,8 +148,9 @@
   bar, and the link menu is the insert-link state.
   The search menu plugin (mentions of people, teams, files and items, as
   chips) is editor.ref.plugins.search-menu.
-  TODO(port): the display-as menu that switches a ref to an item between a
-  mention and a card (a nest block, editor.nest.views)."
+  The display-as menu of a mention of an item (Workspace link, Link, Title) is
+  editor.ref.plugins.display-as-menu.
+  TODO(port): the menu's Embed option, which shows the item as a nest block."
   [object-type]
   (filterv some?
            [slash/plugin
