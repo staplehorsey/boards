@@ -800,10 +800,15 @@
                                               :display :flex :align-items :center :justify-content :center}}
         [:button {:type "button" :aria-expanded (not (:collapsed? block)) :aria-description (if (:collapsed? block) "Expand" "Collapse")
                   :on-mouse-down #(.preventDefault %)
-                  :on-click (fn [_]
+                  :on-click (fn [^js e]
                               (flow/dispatch :editor.core.state.hover/set-hover-block-id id)
                               (flow/dispatch :editor.core.state.hover/set-hover-closest-block-id id)
-                              (flow/dispatch :editor.toggle.state/toggle-block-id (:item-id object) id))
+                              ;; With alt the toggles beside it follow, with shift the ones inside it.
+                              (flow/dispatch (cond (and (.-altKey e) (.-shiftKey e)) :editor.toggle.state/toggle-peers-recursively
+                                                   (.-altKey e) :editor.toggle.state/toggle-peers
+                                                   (.-shiftKey e) :editor.toggle.state/toggle-recursively
+                                                   :else :editor.toggle.state/toggle-block-id)
+                                             (:item-id object) id))
                   :style {:width "16px" :height "16px" :border 0 :background :none :cursor :pointer :padding 0
                           :color "rgb(26,125,204)" :display :flex :align-items :center :justify-content :center}}
          [:svg {:width 5 :height 9 :fill "currentColor"
