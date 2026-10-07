@@ -11,7 +11,11 @@
   "The categories of the standard templates, in the order the browser lists them
   (the original's bej). A template belongs to those of its :tags."
   [[:popular "Popular"] [:diagrams "Diagrams"] [:product-docs "Product docs"]
-   [:project-management "Project management"] [:whiteboarding "Whiteboarding"] [:wireframes "Wireframes"]])
+   [:project-management "Project management"] [:whiteboarding "Whiteboarding"] [:wireframes "Wireframes"]
+   ;; More the built-in set (template.builtin) is sorted into: the original's older categories and uses.
+   [:getting-started "Getting started"] [:brainstorming "Brainstorming"] [:retrospective "Retrospectives"]
+   [:planning "Planning"] [:strategy "Strategy"] [:research "Research"] [:team-building "Team building"]
+   [:meetings "Meetings"]])
 
 (def suggestion-limit
   "How many templates the suggested view lists at most (eK of Z5d)."
@@ -33,10 +37,12 @@
   (`recent-ids`, up to 6), the newest of the user's (3) and a few more of them
   (6, at random, `shuffle`). Original: Z5d with O6d, P6d and R6d (the standard
   library's groups have no templates here)."
-  [available recent-ids shuffle]
-  (let [by-id (into {} (map (juxt :item-id identity)) available)
+  [available recent-ids shuffle & [builtin]]
+  (let [by-id (into {} (map (juxt :item-id identity)) (concat available builtin))
         groups [{:limit 6 :templates (keep by-id recent-ids)}
                 {:limit 3 :templates (newest-first available)}
+                ;; The built-in set stands for the standard library's random group (8).
+                {:limit 8 :templates (shuffle builtin)}
                 {:limit 6 :templates (shuffle available)}]]
     (loop [groups groups taken [] left suggestion-limit]
       (if (or (zero? left) (empty? groups))
@@ -71,13 +77,14 @@
 
 (defn results
   "The templates `available` lists for `query`. Original: S6d."
-  [{:keys [type query] :as _query} available recent-ids shuffle]
-  (case type
-    :suggested (suggestions available recent-ids shuffle)
-    :workspace (by-name available)
-    :search (search (by-name available) query)
-    :all (by-name available)
-    (filterv #(in-category? type %) (by-name available))))
+  [{:keys [type query] :as _query} available recent-ids shuffle & [builtin]]
+  (let [everything (concat available builtin)]
+    (case type
+      :suggested (suggestions available recent-ids shuffle builtin)
+      :workspace (by-name available)
+      :search (search (by-name everything) query)
+      :all (by-name everything)
+      (filterv #(in-category? type %) (by-name everything)))))
 
 (defn searching?
   "Whether `query` is a search for some text. Original: t6d."

@@ -68,6 +68,33 @@
                   :on-key-down #(when (= "Enter" (.-key %)) (save!))}]
          (when admin? [l/action-button {:on-click save! :disabled? (nil? @hours)} "Save"])]]])))
 
+(defn- user-offboarding
+  "Where departing members' Private files go. Original: the Security
+  settings' User offboarding (\"Automatically move departing users' files\")."
+  [admin?]
+  (let [{:keys [enabled? parent-id]} (<sub :workspace.state.get/workspace-data [:user-offboarding])
+        folders (<sub :workspace.state.update/offboarding-folders)]
+    [l/section
+     [l/heading {} "User offboarding"]
+     [l/card {:data-wc "user-offboarding"}
+      [switch-row {:title "Automatically move departing users' files" :data-wc "offboarding-switch"
+                   :description "Choose where departing users' \"Private\" files are moved. When someone leaves or is removed, their Private files move into a folder of their own there."
+                   :on? (boolean enabled?)
+                   :disabled? (not admin?)
+                   :on-click #(flow/dispatch :workspace.state.update/set-offboarding {:enabled? (not enabled?)})}]
+      (when enabled?
+        [:<>
+         [divider {}]
+         [:div {:class (css :align-items :center :display :flex :justify-content :space-between :padding "16px" :gap "16px")}
+          [:span {:class title-class} "Offboarding folder"]
+          [:select {:aria-label "Offboarding folder" :disabled (not admin?) :value (str parent-id)
+                    :style {:max-width "300px" :font "inherit" :padding "4px"}
+                    :on-change #(let [v (.. % -target -value)]
+                                  (when (seq v) (flow/dispatch :workspace.state.update/set-offboarding {:enabled? true :parent-id v})))}
+           [:option {:value ""} "Choose a folder…"]
+           (for [{:keys [item-id label]} folders]
+             ^{:key (str item-id)} [:option {:value (str item-id)} label])]]])]]))
+
 (defn security-page
   "Original: B$i (only admins invite) with x$i's public link access."
   []
@@ -87,6 +114,7 @@
                     :on? (boolean (<sub :workspace.state.get/workspace-data [:prevent-external-sharing?]))
                     :disabled? (not admin?)
                     :on-click #(flow/dispatch :workspace.state.update/toggle-external-sharing)}]]]
+     [user-offboarding admin?]
      [sso-session-timeout admin?]
      (when-let [{:keys [message]} (<sub :workspace.state.update/error)]
        [:div {:role :alert :class (css :color (v :fg-accent-danger))} message])]))

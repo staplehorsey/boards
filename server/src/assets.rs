@@ -1,5 +1,6 @@
-//! Uploads: images and attachments on boards. Files live under
-//! `STORAGE_DIR` (default `./data/assets`), by asset id.
+//! Uploads: images and attachments on boards. Files are kept by asset id in
+//! the storage (storage.rs: a folder, `STORAGE_DIR`, or an S3-compatible
+//! bucket), and always read through `GET /assets/{id}` and its access check.
 //!
 //! Two ways up, both ending in `GET /assets/{id}`:
 //!
@@ -30,8 +31,8 @@ use crate::workspaces::{self as ws, Role};
 /// The largest file (and the largest single request).
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
-pub(crate) fn dir() -> std::path::PathBuf {
-    std::env::var("STORAGE_DIR").map(Into::into).unwrap_or_else(|_| "data/assets".into())
+fn storage() -> &'static crate::storage::Storage {
+    crate::storage::get()
 }
 
 fn workspace_of(p: &Value) -> ApiResult<Uuid> {
@@ -134,9 +135,7 @@ pub async fn store(st: &AppState, user: &CurrentUser, workspace: Uuid, item: Opt
     }
     crate::billing::check_upload(st, workspace, bytes.len() as i64).await?;
     let id = Uuid::new_v4();
-    let d = dir();
-    tokio::fs::create_dir_all(&d).await.map_err(|e| ApiError::Internal(e.into()))?;
-    tokio::fs::write(d.join(id.to_string()), bytes).await.map_err(|e| ApiError::Internal(e.into()))?;
+    storage().put(&id.to_string(), bytes).await.map_err(|e| ApiError::Internal(e))?;
     sqlx::query(
         "INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, file_name, num_parts, declared_size, size, completed, item_id)
          VALUES ($1, $2, $3, $4, $5, 1, $6, $6, now(), $7)",
@@ -166,20 +165,20 @@ pub async fn complete(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
     if done {
         return Ok(json!({}));
     }
-    let d = dir();
     let mut joined: Vec<u8> = Vec::new();
     for n in 1..=parts {
-        let part = tokio::fs::read(d.join(format!("{id}.part-{n}")))
-            .await
-            .map_err(|_| ApiError::BadRequest(format!("part {n} was not uploaded")))?;
+        let part = storage()
+            .read(&format!("{id}.part-{n}"))
+            .await.map_err(|e| ApiError::Internal(e))?
+            .ok_or_else(|| ApiError::BadRequest(format!("part {n} was not uploaded")))?;
         joined.extend_from_slice(&part);
         if joined.len() > MAX_BYTES {
             return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "content-length limit exceeded".into()));
         }
     }
-    tokio::fs::write(d.join(id.to_string()), &joined).await.map_err(|e| ApiError::Internal(e.into()))?;
+    storage().put(&id.to_string(), &joined).await.map_err(|e| ApiError::Internal(e))?;
     for n in 1..=parts {
-        let _ = tokio::fs::remove_file(d.join(format!("{id}.part-{n}"))).await;
+        let _ = storage().delete(&format!("{id}.part-{n}")).await;
     }
     sqlx::query("UPDATE assets SET completed = now(), size = $2, upload_hash = NULL WHERE asset_id = $1")
         .bind(id)
@@ -272,8 +271,6 @@ pub async fn upload(State(st): State<AppState>, Path(id): Path<Uuid>, Query(q): 
     if body.len() > MAX_BYTES {
         return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "files can be up to 64 MB".into()));
     }
-    let d = dir();
-    tokio::fs::create_dir_all(&d).await.map_err(|e| ApiError::Internal(e.into()))?;
     if let Some(part) = q.part {
         let parts: Option<i32> = sqlx::query_scalar("SELECT num_parts FROM assets WHERE asset_id = $1 AND upload_hash = $2 AND completed IS NULL")
             .bind(id)
@@ -283,9 +280,20 @@ pub async fn upload(State(st): State<AppState>, Path(id): Path<Uuid>, Query(q): 
         if !parts.is_some_and(|n| (1..=n).contains(&part)) {
             return Err(ApiError::Forbidden("this upload link was used or is wrong".into()));
         }
-        tokio::fs::write(d.join(format!("{id}.part-{part}")), &body).await.map_err(|e| ApiError::Internal(e.into()))?;
+        storage().put(&format!("{id}.part-{part}"), &body).await.map_err(|e| ApiError::Internal(e))?;
         return Ok(StatusCode::OK);
     }
+    // The link must be good before anything is kept; the file is kept before
+    // the upload counts as complete, so a reader never finds it missing.
+    let open: Option<Uuid> = sqlx::query_scalar("SELECT asset_id FROM assets WHERE asset_id = $1 AND upload_hash = $2")
+        .bind(id)
+        .bind(hash_secret(&q.token))
+        .fetch_optional(&st.db)
+        .await?;
+    if open.is_none() {
+        return Err(ApiError::Forbidden("this upload link was used or is wrong".into()));
+    }
+    storage().put(&id.to_string(), &body).await.map_err(|e| ApiError::Internal(e))?;
     let n = sqlx::query("UPDATE assets SET completed = now(), size = $3, upload_hash = NULL WHERE asset_id = $1 AND upload_hash = $2")
         .bind(id)
         .bind(hash_secret(&q.token))
@@ -296,7 +304,6 @@ pub async fn upload(State(st): State<AppState>, Path(id): Path<Uuid>, Query(q): 
     if n == 0 {
         return Err(ApiError::Forbidden("this upload link was used or is wrong".into()));
     }
-    tokio::fs::write(d.join(id.to_string()), &body).await.map_err(|e| ApiError::Internal(e.into()))?;
     Ok(StatusCode::OK)
 }
 
@@ -310,7 +317,7 @@ pub async fn download(State(st): State<AppState>, user: Option<CurrentUser>, Pat
         .bind(id)
         .fetch_one(&st.db)
         .await?;
-    let bytes = tokio::fs::read(dir().join(id.to_string())).await.map_err(|_| ApiError::NotFound("file".into()))?;
+    let bytes = storage().read(&id.to_string()).await.map_err(|e| ApiError::Internal(e))?.ok_or_else(|| ApiError::NotFound("file".into()))?;
     // Uploads are the users' files, served from the app's own origin: never
     // let one run as a page (an SVG or HTML file opened directly).
     Ok((

@@ -19,6 +19,8 @@
             [red.react :as react]
             [reagent.core :as r]
             [template.browser.state :as state]
+            [template.builtin :as builtin]
+            [template.builtin.views :as builtin-views]
             [theme.state.token :as token]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -46,6 +48,14 @@
                        :z-index 5 :background-color (v :bg-actionbar) :box-shadow (v :shadow-subtler))}
      [button "Zoom out" :minus-20 true (<= zoom (or @initial-zoom zoom)) #(flow/dispatch ::viewport/zoom-out vk)]
      [button "Zoom in" :plus-20 false false #(flow/dispatch ::viewport/zoom-in vk)]]))
+
+(defn- builtin-picture
+  "A built-in template is not a board of the library: its picture stands for the canvas."
+  [template size]
+  (let [{:keys [height]} size]
+    [:div {:class (css :border-top-right-radius "10px" :overflow :hidden :position :relative)
+           :style {:height height :max-height "524px" :background-color (token/theme-csscol nil :canvas)}}
+     [builtin-views/preview-picture template]]))
 
 (defn- template-canvas
   "The template's board, read-only, to zoom and pan. Original: kej."
@@ -79,14 +89,14 @@
     [:span {:class "us-65b66b62 us-41de6933 us-697757cf us-a37c2fbf us-a9d02b25 us-14d2eb58 us-af45ab3d us-55dfc0f6"}
      [icon/icon {:icon :building-16 :class (css :color (v :fg-subtlest) :display :inline-block :margin-right "6px"
                                                 :position :relative :top "-2px" :vertical-align :middle)}]
-     (str workspace " template")]))
+     (if (builtin/builtin? template) "Starter template" (str workspace " template"))]))
 
 (defn- use-buttons
   "Use template, and without the tips the template has. Original: Mej with Jej, Kej, Lej."
   [template]
   (r/with-let [more? (r/atom false)]
     (let [id (:item-id template)
-          tips? (seq (<sub :items.state.tip/tips id))]
+          tips? (if (builtin/builtin? template) (builtin/tips? template) (seq (<sub :items.state.tip/tips id)))]
       [:div {:class (css :margin-bottom "20px" :position :relative)}
        [:div {:class (css :display :flex)}
         [button/styled-button {:variant :primary :tint :blue :size :l :data-wc "use-template"
@@ -115,7 +125,10 @@
         [kb/bindings {"esc" (fn [] (flow/dispatch ::state/preview-template nil) true)}]
         [back]
         [:div {:class (css :overflow-x :hidden :overflow-y :scroll :position :relative :width "100%" :z-index 1)}
-         (when (pos? width) [template-canvas template {:width width :height canvas-height}])
+         (when (pos? width)
+           (if (builtin/builtin? template)
+             [builtin-picture template {:width width :height canvas-height}]
+             [template-canvas template {:width width :height canvas-height}]))
          [:div {:class (css :padding "40px")}
           [:div {:class (css :display :flex :margin-bottom "32px")}
            [:div {:class (css :color (v :fg-base) :flex-grow 1)}

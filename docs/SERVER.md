@@ -163,6 +163,33 @@ context bar has the switch, "Anyone with the link" (an attachment's thumbnail
 is turned with it). Turning it off takes effect at once, apart from copies the
 browser has cached.
 
+Where the files are kept (`server/src/storage.rs`): a folder by default,
+`STORAGE_DIR` (`data/assets`; `/data/assets` in the container), or an
+S3-compatible bucket, which several server processes can share. Every upload
+(images, attachments and their thumbnails, an upload's parts while it comes
+in, imported files, agents' images, bug reports' snapshots under `reports/`)
+goes there by id, and every read still goes through `GET /assets/{id}` (or the
+report download) and its access check: the bucket stays private, and the
+server streams the file from it. (Presigned bucket addresses would skip that
+check for as long as they last, and break "turning link access off takes effect
+at once".)
+
+| Setting | |
+|---|---|
+| `S3_BUCKET` | use this bucket (unset: the folder) |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | its keys (required with a bucket) |
+| `S3_REGION` | default `us-east-1`; Cloudflare R2 takes `auto` |
+| `S3_ENDPOINT` | default `https://s3.<region>.amazonaws.com`; R2 `https://<account>.r2.cloudflarestorage.com`, Backblaze B2 `https://s3.<region>.backblazeb2.com`, MinIO `http://minio:9000` |
+| `S3_PREFIX` | a folder in the bucket (optional) |
+| `S3_CREATE_BUCKET=1` | create the bucket at start if it's missing (development) |
+
+Requests are signed with AWS Signature Version 4, path-style
+(`<endpoint>/<bucket>/<key>`). The server checks the folder or bucket at
+start and refuses to start without it. Moving an existing server's files to a
+bucket is a copy: every file in `STORAGE_DIR` (and `reports/`) to the same
+key in the bucket (`aws s3 sync /data/assets s3://<bucket>/<prefix>`, or
+`mc mirror`), then restart with the settings.
+
 ### Permissions
 
 The workspace role (`viewer`, `commenter`, `member`, `admin`, `owner`) sets
@@ -797,6 +824,13 @@ command palette, server mode) copies the board; the toolbar's Template tool
 opens the browser, which inserts a template's objects into the open board or
 makes a new board from it.
 
+The browser also lists the **built-in starter set** (about thirty boards the client
+carries as data, `template.builtin.data.*`: retrospectives, brainstorm, kanban, story
+map, flowchart, org chart, SWOT, lean canvas and so on), made into objects when they
+are shown or used; nothing of them is stored on the server. `BUILTIN_TEMPLATES=off`
+hides them for everyone (`account.get-user` answers `builtin-templates?: false`);
+they are on by default.
+
 ### Live sync: `GET /api/events.sub?workspace-id=…` (WebSocket)
 
 - Server → client: `{"type":"hello","connection":uuid}`; `{"type":"items",
@@ -982,6 +1016,15 @@ node tests/server/billing.mjs        # with billing on and Stripe sandbox prices
 node tests/server/zitadel-login.mjs  # the real login through Zitadel
 ```
 
+Uploads in a bucket: the dev compose has MinIO (`docker compose --env-file
+deploy/dev.env -f docker-compose.yml -f deploy/docker-compose.dev.yml up -d
+minio`); `STORAGE=s3 scripts/dev-server.sh` points the server at it (bucket
+`boards`, made at start). `cargo test storage` signs a request like AWS's own
+example and, with `S3_TEST_ENDPOINT=http://127.0.0.1:9000 S3_TEST_BUCKET=boards-test
+S3_TEST_ACCESS_KEY_ID=boardsdev S3_TEST_SECRET_ACCESS_KEY=devpassword`, stores,
+reads and deletes in it; the browser tests that upload (`asset-access`,
+`attachments`, `imager`, `portability`, `reports`) run against either storage.
+
 ## Configuration
 
 Settings come from environment variables; `.env.example` lists them all:
@@ -992,6 +1035,8 @@ Settings come from environment variables; `.env.example` lists them all:
 `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
 `STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAMS_ANNUAL`, `STRIPE_API_BASE`,
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
+`S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT`,
+`S3_PREFIX`, `S3_CREATE_BUCKET` (uploads in an S3-compatible bucket; see "Uploaded files"),
 `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `AI_MODELS` (AI ideas and the agent chat),
 `ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
 `LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich and link.snapshot may fetch private addresses),
@@ -1025,7 +1070,8 @@ container a whole Personal or Team server; everything it keeps is under
 - Without `DATABASE_URL` it starts Postgres inside the container
   (`/data/postgres`, created on first start, reachable only through a socket
   inside the container) and stops it cleanly on `docker stop`.
-- Uploads go to `/data/assets`.
+- Uploads go to `/data/assets`, or to an S3-compatible bucket with
+  `S3_BUCKET` (see "Uploaded files").
 - `DOMAIN=boards.example.com` (with ports 80 and 443 published) runs Caddy
   inside the container for an automatic certificate; `PUBLIC_URL` then
   defaults to `https://$DOMAIN`.

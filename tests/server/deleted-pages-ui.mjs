@@ -21,7 +21,7 @@ await run('deleted pages', async browser => {
   let multipage;
 
   await step('a deleted page is listed under "Show deleted pages", with its count', async () => {
-    await page.locator('[id^=navbar]').getByRole('link', {name: 'My boards', exact: true}).first().click();
+    await page.locator('[id^=navbar]').getByRole('link', {name: 'Private', exact: true}).first().click();
     await page.getByRole('button', {name: '+ New tabbed folder'}).click();
     const add = page.locator('[data-wc=multipage-add-page]');
     await add.waitFor();
