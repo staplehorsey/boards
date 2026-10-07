@@ -208,6 +208,47 @@ await check('tabs: new, close, reopen, duplicate, pin, next and previous, back',
   await page.waitForFunction(t => document.querySelector('[aria-description="Click to rename"]')?.textContent.includes(t), first, {timeout: 10000});
 });
 
+await check('menus: Interface Scale, Keyboard Shortcuts, Find, Paste and Match Style', async () => {
+  const zoom = () => app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+  await menu(app, 'interface-zoom-in');
+  assert.equal(await zoom(), 1.1);
+  const label = await app.evaluate(({Menu}) => Menu.getApplicationMenu().getMenuItemById('current-interface-scale').label);
+  assert.equal(label, '110%');
+  await menu(app, 'interface-reset-zoom');
+  assert.equal(await zoom(), 1);
+  await menu(app, 'keyboard-shortcuts');
+  await page.locator('#kb-shortcuts-title').waitFor({timeout: 5000});
+  await page.keyboard.press('Escape');
+  const items = await app.evaluate(({Menu}) => ['find', 'search', 'paste-and-match-style', 'toggle-sidebar', 'zoom-in', 'new-window', 'reset-app-data']
+    .filter(id => !Menu.getApplicationMenu().getMenuItemById(id)));
+  assert.deepEqual(items, [], 'menu items there');
+  // Toggle Sidebar presses CmdOrCtrl+E in the page (its own shortcut).
+  const navbarShown = () => page.evaluate(() => { const r = document.querySelector('[id^=navbar]')?.getBoundingClientRect(); return !!r && r.right > 10; });
+  const shown = await navbarShown();
+  await menu(app, 'toggle-sidebar');
+  await page.waitForFunction(s => { const r = document.querySelector('[id^=navbar]')?.getBoundingClientRect(); return (!!r && r.right > 10) !== s; }, shown, {timeout: 5000});
+  await menu(app, 'toggle-sidebar');
+  await page.waitForFunction(s => { const r = document.querySelector('[id^=navbar]')?.getBoundingClientRect(); return (!!r && r.right > 10) === s; }, shown, {timeout: 5000});
+  const updates = await app.evaluate(({Menu}) => !!Menu.getApplicationMenu().getMenuItemById('check-for-updates'));
+  assert.equal(updates, false, 'no update check without an update feed');
+});
+
+await check('File → New Window opens another window on the same library', async () => {
+  const opened = app.waitForEvent('window');
+  await menu(app, 'new-window');
+  const second = await opened;
+  await second.locator('[aria-description="Create new…"]').first().waitFor({timeout: 30000});
+  const count = async p => (await boardTitles(p)).length;
+  await second.waitForFunction(n => document.querySelectorAll('[id^=navbar] [data-wc=item]').length === n, await count(page), {timeout: 10000});
+  // A board made in the first window shows in the second.
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('window='))?.focus());
+  const before = await count(second);
+  await menu(app, 'new-board');
+  await second.waitForFunction(n => document.querySelectorAll('[id^=navbar] [data-wc=item]').length === n + 1, before, {timeout: 10000});
+  assert.equal(await second.evaluate(() => document.querySelectorAll('[data-wc=desktop-tab]').length), 1, 'its own tabs');
+  await second.close();
+});
+
 await check('File → Connect to a Server… opens the server in its own window', async () => {
   const dialogWindow = app.waitForEvent('window');
   await menu(app, 'connect');

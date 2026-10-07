@@ -6,6 +6,10 @@
   main process only through the preload bridge `window.boardsDesktop`
   (desktop/preload.cjs)."
   (:require [app.boot]
+            [app.keyboard.views.help]
+            [file.model :as file]
+            [items.state :as items]
+            [local.windows :as windows]
             [desktop.tabs.history.state]
             [desktop.tabs.state :as tabs]
             [desktop.tabs.views :as tabs-views]
@@ -40,6 +44,7 @@
     "next-tab" (flow/dispatch ::tabs/show-next-tab)
     "previous-tab" (flow/dispatch ::tabs/show-previous-tab)
     "select-tab" (if (= 9 payload) (flow/dispatch ::tabs/select-last-tab) (flow/dispatch ::tabs/select-tab-n payload))
+    "keyboard-shortcuts" (flow/dispatch :app.keyboard.views.help/toggle)
     "back" (flow/dispatch ::tabs/back)
     "forward" (flow/dispatch ::tabs/forward)
     "open-in-new-tab" (open-path-in-new-tab payload)
@@ -54,7 +59,9 @@
    :canReopenTabs (flow/sub db ::tabs/can-reopen-tabs?)
    :multipleTabsToReopen (flow/sub db :desktop.tabs.history.state/multiple-tabs-to-reopen?)
    :canGoBack (flow/sub db ::tabs/back-button-enabled?)
-   :canGoForward (flow/sub db ::tabs/forward-button-enabled?)})
+   :canGoForward (flow/sub db ::tabs/forward-button-enabled?)
+   ;; View's zoom items say Larger/Smaller Text on a doc.
+   :fileType (some-> (items/get-item db (:items.state.select/selected-item-id db)) file/file-type name)})
 
 (defn- watch-menu-state!
   "Sends the menus' state to the main process when it changes."
@@ -69,6 +76,7 @@
     (add-watch flow/app-db ::menu-state
                (fn [_ _ old new]
                  (when (or (not (identical? (:desktop.tabs.state/root old) (:desktop.tabs.state/root new)))
+                           (not= (:items.state.select/selected-item-id old) (:items.state.select/selected-item-id new))
                            (not (identical? (:desktop.tabs.history.state/root old) (:desktop.tabs.history.state/root new))))
                    (send! new))))))
 
@@ -78,6 +86,7 @@
   []
   (when-let [bridge (portability/bridge)]
     (tabs-views/install!)
+    (windows/install!)
     (.onCommand bridge run-command)
     (watch-menu-state! bridge)
     (.ready bridge)))
