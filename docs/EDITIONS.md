@@ -57,7 +57,7 @@ use an external Postgres instead of the one inside.
 ### Platform: "Boards as a service I sell"
 `docker compose --profile platform up` adds Zitadel (each workspace is its
 own organization with its own SSO and MFA), Caddy (TLS for every customer's
-custom domain) and Stripe billing (Solo $2.99, Teams $299/month). The
+custom domain) and Stripe billing (Solo $48 a year; Teams $6 per editor a month yearly or $8 monthly; viewers free: docs/PRICING.md). The
 **Platform admin** page (`/admin`, for the emails in `PLATFORM_ADMINS`)
 lists every workspace with its owner, plan, members, boards and status, and
 can comp a plan (Stripe then leaves it alone) or suspend a workspace (nobody

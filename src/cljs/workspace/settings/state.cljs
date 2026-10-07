@@ -236,6 +236,20 @@
       (.finally #(put! :billing-busy? false))
       ignore))
 
+(defn set-storage-blocks!
+  "Extra storage, in blocks of 100 GB, billed with the plan."
+  [blocks]
+  (-> (call "workspace.set-storage-blocks" {:workspace-id (workspace-id @flow/app-db) :blocks blocks})
+      (.then (fn [_] (after-change! "Storage changed.")))
+      ignore))
+
+(defn buy-ai-credits!
+  "Checkout for `packs` × 100 AI credits."
+  [packs]
+  (-> (call "workspace.buy-ai-credits" {:workspace-id (workspace-id @flow/app-db) :packs packs})
+      (.then (fn [{:keys [url]}] (js/location.assign url)))
+      ignore))
+
 (defn cancel-downgrade!
   "Original: Krc."
   []
