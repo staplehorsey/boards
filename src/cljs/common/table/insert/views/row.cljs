@@ -8,8 +8,8 @@
             [board.table.select :as select]
             [common.table.cell.views.scroll :as scroll]
             [common.table.dims.views]
+            [common.table.state.table :as table-state]
             [common.table.state.undo]
-            [items.state :as items]
             [uni.flow :as flow]))
 
 (defn drag-update-rows-start
@@ -30,15 +30,15 @@
   many rows of the base height are at the end of the table, at least one, the
   first of them with the focus."
   [db vk table-id delta-y]
-  (let [table (items/get-item db table-id)
+  (let [table (table-state/table db table-id)
         n (max 1 (js/Math.round (/ delta-y (base-row-height table))))
         at (count (get-in table [:data :rows]))
         db (reduce #(ops/insert-row* %1 table-id (+ at %2)) (dissoc db ::dragging) (range n))
-        table (items/get-item db table-id)
+        table (table-state/table db table-id)
         [row-ids col-ids] (model/dims table)
         rect (model/cell-rect table (nth row-ids at) (first col-ids))]
     (-> (select/select db table-id [at 0] [at 0] :cells)
-        (scroll/scroll-rect-into-view vk rect)
+        (cond-> (not (:to-local vk)) (scroll/scroll-rect-into-view vk rect))
         (flow/call-event :common.table.dims.views/refresh-dims table-id)
         (flow/call-event :common.table.state.undo/reg-checkpoint :undo/add-table-row))))
 

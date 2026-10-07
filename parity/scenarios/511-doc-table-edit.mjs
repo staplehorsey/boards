@@ -17,12 +17,12 @@ export default {
     await settle();
     await page.keyboard.press('Enter');
     await settle();
-    await page.keyboard.type('Head');
-    await page.keyboard.press('Tab');
-    await page.keyboard.type('Other');
-    await page.keyboard.press('Tab');
-    await page.keyboard.type('Body');
-    await settle();
+    // Each cell is let take its text before the next key (the original's editors mount as the focus moves).
+    for (const [i, text] of ['Head', 'Other', 'Body'].entries()) {
+      if (i) { await page.keyboard.press('Tab'); await settle(); }
+      await page.keyboard.type(text);
+      await settle();
+    }
     await page.mouse.move(1000, 800);
     await rest(page);
     await checkpoint('typed');

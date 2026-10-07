@@ -15,6 +15,7 @@
             [board.table.select :as select]
             [board.table.style :as style]
             [common.table.head.state.deco]
+            [common.table.state.table :as table-state]
             [common.table.state.ops]
             [common.table.state.undo]
             [items.state :as items]
@@ -32,21 +33,33 @@
    [:hide :outline :table-no-header-20 "Table without header"]
    [:hide :fill :obj-square-fill-20 "Filled table without header"]])
 
+(defn- table-of
+  "The table `o` (an object of a board, or the head of a table in a doc) as the
+  table engine takes it."
+  [o]
+  (table-state/table @flow/app-db (:item-id o)))
+
 (defn- current-deco [ids vk]
-  (selection-value ids vk #(style/deco-of @flow/app-db %)))
+  (selection-value ids vk #(style/deco-of @flow/app-db (table-of %))))
 
 (defn- swatch-fill [theme color]
   (red.color/tint (theme.model/csscol theme color) 0.3))
 
-(defn- table-bar [ids vk]
+(defn table-bar-content
+  "What the bar of a selected table holds: its text size (a board's), the color
+  and style of its header, and what `more` (a function of the options of
+  palette/more-buttons) gives."
+  [ids vk more]
   (let [[head-deco :as current] (current-deco ids vk)
         n (count heads)]
-    [frame {:ids ids :viewport-key vk}
-     [text-size ids vk {}]
-     [wide-divider]
+    [:<>
+     (when-not (:to-local vk)
+       [:<>
+        [text-size ids vk {}]
+        [wide-divider]])
      [color-picker ids vk {:tooltip (if (= :hide head-deco) "Table color" "Header color")
                            :fill-fn swatch-fill
-                           :value-fn #(style/color-of @flow/app-db %)
+                           :value-fn #(style/color-of @flow/app-db (table-of %))
                            :on-select (fn [ids color] (flow/dispatch :board.table.style/set-color ids color))}]
      [divider]
      (into [group]
@@ -59,7 +72,11 @@
                                     (flow/dispatch :common.table.head.state.deco/set-style-decos ids head table)
                                     (flow/dispatch :common.table.state.undo/reg-checkpoint :undo/set-table-style))}]))
            heads)
-     [more-buttons ids vk]]))
+     (more)]))
+
+(defn- table-bar [ids vk]
+  [frame {:ids ids :viewport-key vk}
+   [table-bar-content ids vk #(vector more-buttons ids vk)]])
 
 ;; ---------------------------------------------------------------------------
 ;; The bar of selected cells
@@ -125,10 +142,13 @@
    [:center :text-align-center-20 "Center horizontally" "ctx-bar-align-center"]
    [:right :text-align-right-20 "Align to right" "ctx-bar-align-right"]])
 
-(defn- cell-bar [ids vk sel]
+(defn cell-bar-content
+  "What the bar of selected cells `sel` of table `ids` holds. `more` gives, for
+  the options of palette/more-buttons, what ends the bar."
+  [ids vk sel more]
   (let [id (first ids)
         db @flow/app-db
-        table (items/get-item db id)
+        table (table-state/table db id)
         align (or (same (cell-values db table sel (fn [_ _ cell] (:text-align cell :left)))) :none)
         deco (same (cell-values db table sel (fn [r _ cell] (cell-deco db table r cell))))
         color (same (cell-values db table sel (fn [r _ cell] (cell-color db table r cell))))
@@ -139,7 +159,7 @@
         columns? (and (= :cols (:kind sel)) (not all?))
         rows? (and (= :rows (:kind sel)) (not header-only?))
         selected (select/selected-ids table sel)]
-    [frame {:ids ids :viewport-key vk}
+    [:<>
      [button {:icon :table-select-20 :tooltip "Table options" :shortcut ["Esc"]
               :on-click #(flow/dispatch ::select/clear id)}]
      [wide-divider]
@@ -186,27 +206,31 @@
         [wide-divider]
         [button {:icon :delete-outline-20 :tooltip (if (> (count (:cols selected)) 1) "Remove columns" "Remove column")
                  :on-click #(flow/dispatch :common.table.state.ops/delete-selected-columns id (:cols selected))}]
-        [more-buttons ids vk :separator? true :duplicate? false :comment? false]]
+        (more :separator? true :duplicate? false :comment? false)]
 
        all?
        [:<>
         [wide-divider]
         [button {:icon :table-equalize-cols-20 :tooltip "Resize columns equally"
                  :on-click #(flow/dispatch :board.table.ops/equalize-columns id)}]
-        [more-buttons ids vk :separator? true :duplicate? false :comment? false]]
+        (more :separator? true :duplicate? false :comment? false)]
 
        rows?
        [:<>
         [wide-divider]
         [button {:icon :delete-outline-20 :tooltip (if (> (count (:rows selected)) 1) "Remove rows" "Remove row")
                  :on-click #(flow/dispatch :common.table.state.ops/delete-selected-rows id (:rows selected))}]
-        [more-buttons ids vk :separator? true :duplicate? false :comment? false]]
+        (more :separator? true :duplicate? false :comment? false)]
 
        header-only?
-       [more-buttons ids vk :separator? true :duplicate? false :comment? false]
+       (more :separator? true :duplicate? false :comment? false)
 
        :else
-       [more-buttons ids vk :separator? false :duplicate? false])]))
+       (more :separator? false :duplicate? false))]))
+
+(defn- cell-bar [ids vk sel]
+  [frame {:ids ids :viewport-key vk}
+   [cell-bar-content ids vk sel #(into [more-buttons ids vk] %&)]])
 
 (defmethod contextbar-state/input-contextbar :fresh-table [_] nil)
 

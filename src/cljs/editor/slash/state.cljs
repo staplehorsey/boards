@@ -34,6 +34,7 @@
             [items.state :as items]
             [page.state :as page]
             [page.table.model :as table-model]
+            [page.table.state :as table-state]
             [uni.flow :as flow]))
 
 (def plugin {:id :editor.slash.state/plugin})
@@ -209,8 +210,12 @@
                (input/save-object vk o')
                (dissoc ::open))]
     ;; The table is an edit of its own, which the next edit is not part of.
-    (-> (reduce items/upsert-item-and-sync db (table-model/new-table parent idx 2 2))
-        (input/reg-checkpoint editor-id))))
+    (let [table (table-model/new-table parent idx 2 2)
+          head-id (:item-id (first table))
+          db (-> (reduce items/upsert-item-and-sync db table)
+                 (input/reg-checkpoint editor-id))]
+      ;; The first cell takes the typing.
+      (table-state/focus-cell db head-id (table-state/first-cell db head-id) true))))
 
 (defn choose
   "Turns the menu's block into the kind `kind-id` (the selected one when
