@@ -61,7 +61,8 @@
                 "oklch(85% 0.019119 248)"
                 (or (get-in neutral-colors [k :stroke]) (own theme k))))
    :sticky-fill (fn [theme k] (token/token->csscol :sticky-fill k theme :light))
-   :frame-bg (fn [theme k] (token/token->csscol :frame-bg k theme :light))})
+   :frame-bg (fn [theme k] (token/token->csscol :frame-bg k theme :light))
+   :table-cell-bg (fn [theme k] (token/token->csscol :table-cell-bg k theme :light))})
 
 (def roles
   {:fill [:own :tint]

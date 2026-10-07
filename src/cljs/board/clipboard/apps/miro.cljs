@@ -5,17 +5,20 @@
   the objects they were drawn between; widgets inside a frame or group are placed in it.
   Their colors go to the theme's nearest (board.clipboard.apps.palette).
   A widget of a kind that has no object (a picture, a card) is a plain shape, as in the original.
-  TODO(port): the tables (grid and data table widgets), the layout of slides (DUf: a slide
-  container is made a frame without it) and the callouts (annotations; they are rectangles).
+  Grids and data tables are tables (board.clipboard.apps.table).
+  TODO(port): the layout of slides (DUf: a slide container is made a frame without it) and the
+  callouts (annotations; they are rectangles).
   Original: DZf with sUf, gVf, tWf, AXf, WXf, HYf and their helpers (main.js:263904-264905)."
   (:require [board.clipboard.apps.build :as build]
             [board.clipboard.apps.miro.read :as read]
             [board.clipboard.apps.palette :as palette]
+            [board.clipboard.apps.table :as table]
             [board.clipboard.data :as data]
             [board.connector.state.add :as connector-add]
             [board.movable.state.add :as movable-add]
             [board.object.model.move :as move-model]
             [board.simple-note.state :as simple-note]
+            [board.text.state :as text-state]
             [clojure.string :as str]
             [geom.rect :as rect]
             [goog.string :as gstring]
@@ -484,12 +487,127 @@
       (:no-fill? found) (assoc-in [:data :style :no-fill?] true))))
 
 ;; ---------------------------------------------------------------------------
+;; Tables
+
+(defn- lookup
+  "What `m` holds for `k`, by its text or as a keyword. Original: JYf."
+  [m k]
+  (let [k (if (keyword? k) (name k) (str k))]
+    (or (get m k) (get m (keyword k)))))
+
+(defn- grid-widths
+  "How wide each column of a table of `total` is, as the columns `sizes` say, the whole of them 45 a
+  column at least. Original: pzf."
+  [total sizes]
+  (let [n (count sizes)
+        width (max (* n 45) (- total (* (inc n) 2)))
+        sum (reduce + sizes)]
+    (if (pos? sum)
+      (mapv #(* (/ % sum) width) sizes)
+      (vec (repeat n (/ width n))))))
+
+(defn- grid-entry
+  "{:key :record :object :items} of grid widget `r` (number `i` of `records`): a table of its columns and
+  rows, the cells' text in the grid_text widgets that lie in it. Original: pZf."
+  [db file-id theme records i r]
+  (let [{:keys [columnsOrder columns rowsOrder style cellStyles]} (:gridRoot (json r))
+        rect (placement r)
+        key (key-of r i)]
+    (when (and rect (seq columnsOrder) (seq rowsOrder) (<= (* (count columnsOrder) (count rowsOrder)) 2000))
+      (let [texts (into {} (keep (fn [x]
+                                   (let [p (:_position (json x))]
+                                     (when (and (= "grid_text" (type-of x)) (= key (:key (parent-reference x)))
+                                                (string? (:column p)) (string? (:row p)))
+                                       [[(:column p) (:row p)] x]))))
+                        records)
+            sizes (mapv (fn [c] (let [s (:size (lookup columns c))] (if (and (number-of? s) (pos? s)) s 0))) columnsOrder)
+            {:keys [object items]}
+            (table/make db file-id rect (grid-widths (:width rect) sizes)
+                        {:head-style {:deco :hide :color :white} :table-style {:deco :outline}}
+                        rowsOrder
+                        (fn [row-key _ _ ci _]
+                          (let [col-key (nth columnsOrder ci)]
+                            (table/cell theme (some-> (get texts [col-key row-key]) json :html table/blocks-of)
+                                        (merge style (lookup (lookup cellStyles col-key) row-key))))))
+            size (build/font-size-key object (if (number-of? (:fontSize style)) (:fontSize style) 14))]
+        {:key key :record r :items items
+         :object (cond-> object size (text-state/set-font-size size))}))))
+
+(defn- style-text
+  "The value of the CSS property `prop` in the style attribute of `element`, nil without it. Original: tZf."
+  [^js element prop]
+  (second (re-find (js/RegExp. (str "(?:^|;)\\s*" prop "\\s*:\\s*([^;]+?)\\s*(?:;|$)") "i") (or (.getAttribute element "style") ""))))
+
+(defn- cell-style
+  "How the CSS of cell `td` says its text and background are. Original: uZf."
+  [^js td]
+  (let [weight (some-> (style-text td "font-weight") str/lower-case)
+        decoration (style-text td "text-decoration")]
+    {:backgroundColor (or (style-text td "background-color") (style-text td "background"))
+     :textAlign (or (.getAttribute td "align") (style-text td "text-align"))
+     :textBold (contains? #{"600" "bolder" "700" "bold" "900" "800"} weight)
+     :textItalic (contains? #{"oblique" "italic"} (some-> (style-text td "font-style") str/lower-case))
+     :textStrike (boolean (some-> decoration (str/includes? "line-through")))
+     :textHighlight (some? (style-text td "text-highlight"))}))
+
+(defn- table-rows
+  "The rows (their cell elements, th and td) of the HTML `table` element. Original: sZf, qZf."
+  [^js table]
+  (let [cells (fn [^js tr] (filterv #(#{"TD" "TH"} (.-tagName ^js %)) (array-seq (.-children tr))))
+        trs (mapcat (fn [^js child]
+                      (case (.-tagName child)
+                        "TR" [child]
+                        ("THEAD" "TBODY" "TFOOT") (filter #(= "TR" (.-tagName ^js %)) (array-seq (.-children child)))
+                        nil))
+                    (array-seq (.-children table)))]
+    (mapv cells trs)))
+
+(defn- cell-width
+  "The width the cell element `td` says it has, in px. Original: wZf."
+  [^js td]
+  (when-let [w (or (.getAttribute td "width") (style-text td "width") (style-text td "min-width"))]
+    (when-let [[_ n] (re-find #"^\s*([0-9]+(?:\.[0-9]+)?)(?:px)?\s*$" (str w))]
+      (let [n (js/parseFloat n)] (when (pos? n) n)))))
+
+(defn- data-table-entry
+  "{:key :record :object :items} of data table widget `r` (number `i`): the first table of the HTML the
+  clipboard holds, its columns as wide as their first cells say (180 where they don't) and in a rect
+  around the widget's position. Original: yZf."
+  [db file-id theme source-html i r]
+  (when (string? source-html)
+    (let [doc (.parseFromString (js/DOMParser.) source-html "text/html")
+          ^js table (.querySelector doc "table")
+          parsed (some-> (data/html-items source-html) (->> (filter #(= :table (:type %))) first :table))]
+      (when (and table parsed)
+        (let [elements (table-rows table)
+              rows (:rows parsed)
+              n-rows (count rows) n-cols (count (first rows))
+              j (json r)
+              scale (let [s (or (get-in j [:scale :scale]) 1)] (if (and (number-of? s) (pos? s)) s 1))
+              {px :x py :y} (get-in j [:_position :offsetPx])]
+          (when (and (pos? n-rows) (pos? n-cols) (<= (* n-rows n-cols) 2000) (number-of? px) (number-of? py))
+            (let [widths (mapv (fn [c] (* scale (or (some-> (get (first elements) c) cell-width) 180))) (range n-cols))
+                  w (+ (reduce + widths) (* (inc n-cols) 2))
+                  h (+ (* n-rows 36) (* (inc n-rows) 2))
+                  {:keys [object items]}
+                  (table/make db file-id {:x (- px (/ w 2)) :y (- py (/ h 2)) :width w :height h} widths
+                              {:head-style {:deco (if (:header? parsed) :outline :hide)} :table-style {}}
+                              rows
+                              (fn [row ri _ ci _]
+                                (let [{:keys [blocks align]} (get row ci)
+                                      style (cond-> (if-let [td (get-in elements [ri ci])] (cell-style td) {})
+                                              align (assoc :textAlign (name align)))]
+                                  (table/cell theme (some-> blocks data/blocks->content not-empty) style))))]
+              {:key (key-of r i) :record r :items items
+               :object (text-state/set-font-size object :s)})))))))
+
+;; ---------------------------------------------------------------------------
 ;; The conversion
 
 (defn convert
   "The objects of the Miro widgets read from the clipboard (`read-clip`) for the board of `vk`:
   {:objects [object] :copy-id id}, nil when it holds none that can be made. Original: DZf."
-  [db {:keys [file-id] :as vk} {:keys [payload fingerprint]}]
+  [db {:keys [file-id] :as vk} {:keys [payload fingerprint source-html]}]
   (try
     (let [records (vec (get-in payload [:data :objects]))
           theme (flow/sub db :theme.state/theme file-id)
@@ -507,7 +625,9 @@
                                            (when-let [e (get by-key (key-of r i))]
                                              (document-entry db file-id r i (:key e) (:object e)))))
                                        records))
-          entries (into entries documents)
+          tables (vec (concat (keep-indexed #(when (= "grid" (type-of %2)) (grid-entry db file-id theme records %1 %2)) records)
+                              (keep-indexed #(when (= "data_table_widget" (type-of %2)) (data-table-entry db file-id theme source-html %1 %2)) records)))
+          entries (into (into entries documents) (map #(dissoc % :items)) tables)
           objects (into {} (map (juxt (comp :item-id :object) :object)) entries)
           lines (vec (keep-indexed (fn [i r]
                                      (when (= "line" (type-of r))
@@ -517,6 +637,7 @@
           placed (place-in-parents (into entries lines) ids records)]
       (when (seq placed)
         {:objects (mapv (fn [{:keys [record object]}] (colored theme object record)) placed)
+         :table-items (vec (mapcat :items tables))
          :copy-id [:miro file-id fingerprint]}))
     (catch :default e
       (js/console.warn "Failed to prepare Miro clipboard" e)
