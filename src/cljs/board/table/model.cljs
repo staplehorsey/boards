@@ -12,9 +12,6 @@
 (def margin "Round the cells." 1)
 (def cell-height "A row's smallest height." 38)
 (def column-width "A column's width in a new table." 94)
-(def cell-padding-x 12)
-(def cell-padding-y 7)
-
 (defn grid-size
   "How many columns and rows a table dragged out to `width` by `height`
   has: a column takes at least 96, a row 40."

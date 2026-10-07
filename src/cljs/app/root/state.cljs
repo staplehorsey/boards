@@ -7,11 +7,6 @@
 (defn root-view-id [db] (:root-view-id db))
 (flow/reg-sub ::root-view-id root-view-id)
 
-(defn set-cursor
-  "Forces a page-wide cursor (e.g. while resizing), or clears it with nil."
-  [db cursor]
-  (if cursor (assoc db ::cursor cursor) (dissoc db ::cursor)))
-
 (flow/reg-sub ::cursor ::cursor)
 
 ;; ---------------------------------------------------------------------------

@@ -73,16 +73,6 @@
 
 (flow/reg-event ::edit-first-cell edit-first-cell)
 
-(defn move-cell
-  "Edits the cell `step` cells on from the one being edited. The Tab key
-  (common.table.selection.views/move-anchor-focus) does this."
-  [db vk table-id step]
-  (let [table (item db (:file-id vk) table-id)
-        cell (get-in table [:data :edit-cell])]
-    (if-let [[row-id col-id] (when cell (model/next-cell table cell step))]
-      (start-edit db vk table-id row-id col-id)
-      db)))
-
 ;; Each save of the table while a cell is edited writes the cell's blocks and
 ;; its row's height to the row item.
 (hooks/add-hook :board.object.state.upd/did-modify-object-hook ::save-cell

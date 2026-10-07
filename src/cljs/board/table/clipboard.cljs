@@ -44,9 +44,6 @@
        (map (comp nodes/text :content val))
        (str/join "\n")))
 
-(defn- cell-blocks [db row-id col-id]
-  (table-render/row-cells (items/get-item db row-id) col-id))
-
 (defn payload
   "What copying the selected cells puts on the clipboard: {:text :html}, nil
   without selected cells."

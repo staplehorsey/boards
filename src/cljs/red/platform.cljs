@@ -13,8 +13,6 @@
       "tablet" (boolean (re-find #"(?i)iPad|Tablet|Android(?!.*Mobile)" ua)))))
 
 (def mobile? (matches-device? "mobile"))
-(def tablet? (matches-device? "tablet"))
-
 (def touch?
   "A touch-capable device (touch events follow with emulated mouse events)."
   (or (and (exists? js/window) (exists? js/window.ontouchstart)) (pos? (.-maxTouchPoints js/navigator))))

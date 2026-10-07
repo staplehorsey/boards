@@ -19,7 +19,6 @@
             [items.model :as model]))
 
 (def format-id "boards/1")
-(def legacy-format "boards-backup-v1")
 
 ;; ---------------------------------------------------------------------------
 ;; Bytes
