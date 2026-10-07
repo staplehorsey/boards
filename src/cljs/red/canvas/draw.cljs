@@ -237,6 +237,11 @@
   (doseq [f (vals @release-handlers)] (f url))
   nil)
 
+(defn image-failed?
+  "Whether the image at `url` could not be loaded. Original: NQb."
+  [url]
+  (= :error (get @images url)))
+
 (defn- loaded-image [on-load url]
   (when url
     (let [img (get @images url)]
