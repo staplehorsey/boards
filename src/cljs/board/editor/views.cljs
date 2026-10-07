@@ -1492,9 +1492,12 @@
      js/undefined)
     (if (or (:page? vk) (:draft-id vk))
       (let [comment? (:draft-id vk)
-            theme-cls "theme-pages-pages-light"
+            ;; Names as the original's: the item and its pane; the theme's name ends in a number.
+            theme-cls (if comment? "theme-pages-pages-light" "theme-pages-pages-light-m1")
             content-cls (str theme-cls "-content")
-            eid (str "page-" (:item-id object))
+            eid (if (and (not comment?) (:pane-id vk))
+                  (str (:item-id object) "-" (name (:pane-id vk)))
+                  (str "page-" (:item-id object)))
             only-title? (and (not comment?) (<= (count (get-in object [:data :content])) 1))
             reorder-handlers (reorder-views/handlers vk content-ref)
             pointer-handlers (block-button/pointer-handlers content-ref)
@@ -1536,17 +1539,19 @@
              (when (seq tags)
                [:style (str (apply str (interpose "," (for [t tags] (str "." content-cls " [data-comment-tag=\"" t "\"]"))))
                             "{background:oklch(80% 0.1551 89 / 25%);border-radius:2px;cursor:pointer}")])))
-         [:div {:class (cx interactive-class (css :position :relative :min-height "100%"))
+         [:div {:class (if comment? (cx interactive-class (css :position :relative :min-height "100%")) (cx interactive-class "us-4bff2973 us-44a0e978"))
                 :data-wc "editor-interactive-content"}
-          [:div {:class (cx interactive-dom-class (css :min-height "100%"))
+          [:div {:class (if comment? (cx interactive-dom-class (css :min-height "100%")) (cx interactive-dom-class "us-44a0e978"))
                  :data-wc "editor-interactive-content-wrapper"
                  :id (str "interactive-" eid)
                  :ref #(set! (.-current interactive-ref) %)
                  :style {:line-height (if (and comment? (not note?)) "22px" "var(--page-lh, 26px)") :font-style :normal
                          :font-size (if (and comment? (not note?)) "16px" "var(--page-fs, 18px)") :font-weight :normal
                          :font-family layout/font-family}}
-           [:div {:class (css :min-height "100%")}
-            [:div {:class (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)
+           [:div {:class (if comment? (css :min-height "100%") "us-44a0e978")}
+            [:div {:class (if comment?
+                            (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)
+                            (str content-class " us-3965c3a6 us-44a0e978 " content-cls " us-1aef13be us-ead1f97b"))
                    :ref #(set! (.-current content-ref) %)
                    :content-editable true
                    :on-mouse-move (:on-mouse-move pointer-handlers)
@@ -1562,11 +1567,10 @@
                    :spell-check false
                    :style (if comment?
                            {:caret-color :transparent :padding "7px 10px" :min-height "44px"}
-                           (cond-> {:caret-color :transparent :padding "76px 65px"}
+                           (cond-> {:caret-color :transparent}
                              ;; Focus mode's typewriter: room above and below for the caret's line to
                              ;; stay at the middle of the page. Original: zen mode's padding.
-                             typewriter? (assoc :padding "50vh 65px")
-                             (not extra) (assoc :min-height "calc(100vh - 100px)")))}
+                             typewriter? (assoc :padding "50vh 65px")))}
              ^{:key ime-version} [:<> (blocks-view object eid font-size underlined)]]
             (when only-title?
               [:div {:class "page-empty-hint" :content-editable false
