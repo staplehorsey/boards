@@ -97,6 +97,13 @@
    :visible? false
    :v 91})
 
+(defmethod new-object-data :w-cross [_ _]
+  ;; Original: the cross's entry of the wireframe defaults (red, 192 by 96).
+  {:object-type :w-cross
+   :style {:color :red}
+   :rect {:width 192 :height 96}
+   :v 91})
+
 (defmethod new-object-data :text [_ _]
   {:object-type :text
    :autosize true

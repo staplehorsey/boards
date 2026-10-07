@@ -41,7 +41,7 @@
                   :icon :obj-annotation-20 :special? true :sec-tool :w-annotation-add}]
     [:divider {:tooltip "Line" :shortcut ["L"] :shortcut-mode #{:wireframe :flowchart :board}
                :icon :divider-solid-20 :special? true :sec-tool :w-divider-add :tags ["divider"]}]
-    [:cross {:tooltip "Cross" :icon :obj-cross-20 :special? true :tags ["cross" "x"]}]
+    [:cross {:tooltip "Cross" :icon :obj-cross-20 :special? true :sec-tool :w-cross-add :tags ["cross" "x"]}]
     [:left-brace {:tooltip "Bracket" :shortcut ["B"] :icon :obj-bracket-20 :rotatable? true}]
     [:cloud {:tooltip "Cloud" :shortcut ["J"] :icon :obj-cloud-20}]
     [:star {:tooltip "Star" :shortcut ["V"] :icon :obj-explosion-20}]
@@ -58,6 +58,11 @@
 
 ;; Lines are wireframe dividers: their tool places one (the shape type's
 ;; :sec-tool).
+;; A cross is a wireframe object of its own too.
+(defmethod tool/pri-tool :w-cross-add [k]
+  {:key k :type :w-cross :icon :obj-cross-20 :tooltip "Cross" :cursor add/crosshair-cursor
+   :no-object-select? true})
+
 (defmethod tool/pri-tool :w-divider-add [k]
   {:key k :type :w-divider :icon :divider-solid-20 :tooltip "Line" :cursor add/crosshair-cursor
    :no-object-select? true})
@@ -98,7 +103,7 @@
 ;; local app sends usage events nowhere.
 (flow/reg-event ::select-shape-tool
                 (fn [db shape-type & {:as opts}]
-                  (if-let [sec-tool (#{:w-divider-add :w-annotation-add :table-add :sd-actor-add} (get-in tool-info [shape-type :sec-tool]))]
+                  (if-let [sec-tool (#{:w-divider-add :w-cross-add :w-annotation-add :table-add :sd-actor-add} (get-in tool-info [shape-type :sec-tool]))]
                     ;; A special shape is an object of its own, placed by its own tool.
                     (add/select-placement-tool db sec-tool opts)
                     (let [q (or shape-type (flow/sub db ::selected-shape-type))

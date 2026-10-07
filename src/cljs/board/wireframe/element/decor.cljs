@@ -67,7 +67,7 @@
 (defmethod add-views/finish-event :w-divider [_] :board.wireframe.divider.state/add-finish)
 
 
-(doseq [t [:w-lorem :w-overlay :w-pattern :w-annotation]]
+(doseq [t [:w-lorem :w-overlay :w-pattern :w-annotation :w-cross]]
   (defmethod tool-views/tool-mouse-move t [db _ vk info] (add-views/update-placeholder-pos db vk info))
   (defmethod tool-views/tool-mouse-leave t [db _ _ _] (add-views/preadd-leave-canvas db))
   (defmethod tool-views/tool-mouse-down t [_ vk e] (add-views/start-placement! vk e)))

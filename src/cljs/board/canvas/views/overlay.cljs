@@ -5,6 +5,9 @@
   SVG in board coordinates. Original: Ieh (main.js:319733), ceh/beh/aeh
   (main.js:319596-319620, 493651) and the mouse handlers feh/oeh/keh/qeh."
   (:require [app.context-menu.views :as context-menu]
+            [board.attachment.deleted-overlay :as deleted-overlay]
+            [board.debug.views.overlay :as debug-overlay]
+            [common.clipboard.state]
             [board.canvas.events :as events]
             [board.canvas.views.contextmenu :as contextmenu]
             [board.canvas.pointer.views :as pointer]
@@ -24,6 +27,7 @@
             [board.object.state.moving]
             [board.selection.views :as selection-views]
             [board.state.access]
+            [board.canvas.drop :as drop]
             [board.tool.state]
             [board.tool.views :as tool]
             [board.viewport.pan.state]
@@ -133,6 +137,12 @@
   (reset! viewport/pointer-window-pos (page-pos e))
   (flow/dispatch ::on-mouse-move' vk (event-info e) :quiet))
 
+(defn- on-drag-enter-or-leave
+  "Original: zeh, Beh."
+  [^js e]
+  (.preventDefault e)
+  (.stopPropagation e))
+
 (defn svg-layer
   "An SVG in board coordinates over the canvas. Original: beh."
   [vk {:keys [class style]} & children]
@@ -148,10 +158,10 @@
   The movement overlays (WOf) are sprites, see board.canvas.facets.movement.
   Other people's moving, selected and edited objects (ech) are drawn with their
   cursors by board.multiplayer.views/cursors (board.viewport.views).
-  The videos (Ydh) are board.video.views and the image cropping (Hbh)
-  board.image.crop.views, mounted by board.viewport.views.
-  TODO(port): the debug overlay (Iah) and the notice over attachments whose upload was deleted
-  (p$g: an upload state :deleted, which the server here never sets)."
+  The videos' players (Ydh) and the image cropping (Hbh) are DOM and SVG over the
+  board in board.viewport.views (board.video.views, board.image.crop.views), the
+  debug overlay (Iah) is board.debug.views.overlay and the deleted attachments'
+  notices (p$g) board.attachment.deleted-overlay."
   [vk]
   (let [history? (<sub :board.history.state/history-mode? (:pane-id vk))]
     [:<>
@@ -167,9 +177,9 @@
        ^{:key "guides"} [guides-views/guides-layer vk])
      (when-not history?
        ^{:key "measurement-guides"} [guides-views/measurement-guides vk])
-     ;; Stands in for the debug overlay (Iah → Hah → Eah).
-     ^{:key "debug"} [:g [:g]]
+     ^{:key "debug"} [:g [debug-overlay/debug-overlay vk]]
      ^{:key "present"} [present-views/highlight]
+     ^{:key "deleted-attachments"} [deleted-overlay/deleted-attachments vk]
      ^{:key "eraser"} [eraser/eraser-circle vk]]))
 
 (defn- svg-layers
@@ -205,9 +215,11 @@
   "Original: Ieh.
   The press, click and double click on objects (feh, heh, oeh, teh) are here, and
   the layers show for a restricted change as for any other (it only blurs).
-  Drops of files, text and sidebar items are board.canvas.drop (weh, xeh, Ceh).
+  What is dropped on the canvas (Ceh, Aeh, zeh, Beh) is added to the board by
+  board.canvas.drop: files, text and pages where they are dropped, sidebar items
+  as links. The touch handlers (weh, xeh, yeh) are board.canvas.views.touch.
   TODO(port): the link card that follows the pointer while sidebar items are dragged over
-  the board (zeh, Aeh, Beh: ZZe and O1f), which the drop alone replaces here."
+  the board (ZZe and O1f), which the drop alone replaces here."
   [vk active?]
   (let [controller (pointer/use-controller vk active?)
         el (react/use-ref nil)]
@@ -227,6 +239,10 @@
            :on-click #(on-click vk %)
            :on-double-click #(on-double-click vk %)
            :on-context-menu #(on-context-menu vk %)
+           :on-drag-enter on-drag-enter-or-leave
+           :on-drag-leave on-drag-enter-or-leave
+           :on-drag-over #(drop/on-drag-over vk %)
+           :on-drop #(drop/on-drop vk %)
            :on-mouse-leave #(flow/dispatch ::on-mouse-leave' vk (event-info %))
            :data-wc "canvas-overlay"
            :style {:cursor (<sub ::overlay/mouse-cursor vk)}

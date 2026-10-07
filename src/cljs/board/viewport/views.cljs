@@ -4,7 +4,6 @@
   (:require [app.api :as api]
             [board.actionbar.views :as actionbar]
             [board.attachment.state :as attachment]
-            [board.canvas.drop :as drop]
             [board.canvas.views :as canvas]
             [board.canvas.views.overlay :as overlay]
             [board.canvas.views.touch :as touch]
@@ -183,9 +182,7 @@
     [:div {:ref (touch/viewport-ref vk)
            :class (cx viewport-class (css :position :relative :flex-grow 1))
            :style {:background-color bg}
-           ;; Files, text and sidebar items dropped on the board are added to it (board.canvas.drop).
-           :on-drag-over #(drop/on-drag-over vk %)
-           :on-drop #(drop/on-drop vk %)
+           ;; What is dropped on the board is added to it by the overlay (Ceh).
            "data-editor-scroll-mode" "board"}
      ;; d1h (stats) is a debug overlay the local app does not have.
      ^{:key "kb"} [:f> keyboard vk]

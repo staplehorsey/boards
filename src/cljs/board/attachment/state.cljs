@@ -320,20 +320,3 @@
                                     (nil? pos) (assoc :center (or (frame-center db vk)
                                                                   (flow/sub db ::viewport/visible-canvas-center vk)))))
                     db)))
-
-(defn files-in-drag?
-  "Whether a drag event carries files. Original: Aid."
-  [^js e]
-  (boolean (some-> (.-dataTransfer e) .-types (.includes "Files"))))
-
-(defn drop-files!
-  "Adds the files dropped on viewport `vk` where they were dropped. Original:
-  Ceh (through psd and the paste handler)."
-  [vk ^js e]
-  (let [data (.-dataTransfer e)
-        files (vec (array-seq (.-files data)))
-        pos (flow/sub @flow/app-db ::viewport/window->board-pos vk {:x (.-clientX e) :y (.-clientY e)})]
-    (when (seq files)
-      (flow/dispatch :common.clipboard.state/handle-paste vk {:files files :pos pos
-                                                              :html (.getData data "text/html")
-                                                              :text (.getData data "text/plain")}))))

@@ -6,6 +6,7 @@
   (:require [board.print.state :as print-state]
             [board.mermaid.export :as mermaid]
             [board.share.copy-as :as copy-as]
+            [items.state.tip]
             [board.attachment.state :as attachment]
             [board.clipboard.state]
             [board.clipboard.paste]
@@ -385,6 +386,26 @@
 ;; ---------------------------------------------------------------------------
 ;; Edit (p7h)
 
+(defn- template-tip-commands
+  "The admin's template tip tools, in templates only (qVf, vVf, uVf; the
+  original has them in the page editor's menus)."
+  [vk]
+  (let [file-id (:file-id vk)
+        ids (<sub :board.selection.state/selected-object-ids vk)
+        can-set? (<sub :items.state.tip/can-set-in-file? file-id)
+        can-remove? (<sub :items.state.tip/can-remove-all? file-id)
+        highlight? (<sub :items.state.tip/highlight-tips-enabled?)]
+    (commands
+     [{:id :board-edit-set-template-tip :title "Set as Template Tip" :category :edit :icon :info-20
+       :hidden? (not can-set?) :disabled? (empty? ids) :when :kb-pred/readwrite
+       :on-invoke-fn #(doseq [id ids] (flow/dispatch :items.state.tip/toggle-tip file-id id))}
+      {:id :board-edit-highlight-tips :title (str (if highlight? "Hide" "Show") " all tips in this file") :category :edit
+       :icon :info-20 :hidden? (not can-set?)
+       :on-invoke-event [:items.state.tip/toggle-highlight-tips-enabled]}
+      {:id :board-edit-remove-tips :title "Delete template guidance" :category :edit :icon :delete-outline-20
+       :hidden? (not can-remove?) :when :kb-pred/readwrite
+       :on-invoke-event [:items.state.tip/remove-tips file-id]}])))
+
 (defn- edit-commands
   "Original: p7h (h0h … F0h, V5i)."
   [vk]
@@ -442,7 +463,8 @@
                           (flow/dispatch :board.selection.state/delete-selected-objects vk)
                           (flow/dispatch :board.undo.state/reg-checkpoint :selected-object-ids ids :operation :undo/delete)))}
        {:id :board-edit-select-all :title "Select all" :category :edit :icon :select-all-items-20 :shortcut "defmod-a"
-        :on-invoke-event [:board.selection.state/select-all vk]}])]))
+        :on-invoke-event [:board.selection.state/select-all vk]}])
+     (template-tip-commands vk)]))
 
 ;; ---------------------------------------------------------------------------
 ;; View (C7h)
