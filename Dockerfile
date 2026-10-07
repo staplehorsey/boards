@@ -11,7 +11,9 @@ COPY src/test src/test
 COPY src/html src/html
 COPY public/s public/s
 COPY public/fonts public/fonts
-RUN npx shadow-cljs release app \
+# The release (scripts/dist-server.mjs passes the root package.json's).
+ARG BOARDS_VERSION=dev
+RUN npx shadow-cljs release app --config-merge "{:closure-defines {app.version/version \"${BOARDS_VERSION}\"}}" \
  && mkdir -p /client \
  && cp -r public/s public/fonts /client/ \
  && cp -r target/next/js /client/js \
@@ -22,7 +24,9 @@ WORKDIR /src
 COPY server/Cargo.toml server/Cargo.lock ./
 COPY server/migrations migrations
 COPY server/src src
-RUN cargo build --release
+COPY server/build.rs build.rs
+ARG BOARDS_VERSION=
+RUN BOARDS_VERSION="${BOARDS_VERSION}" cargo build --release
 
 # One container for Personal and Team (docs/EDITIONS.md): the server, the
 # client, Postgres (used when DATABASE_URL isn't set) and Caddy (used when

@@ -27,6 +27,7 @@
             [items.views.copy-move :as copy-move]
             [local.portability :as portability]
             [local.sample :as sample]
+            [local.sync-views :as sync-views]
             [template.state :as template]
             [local.tour :as tour]
             [reagent.core :as r]
@@ -115,11 +116,18 @@
   "Saves a copy of a board as a template (template.state). Original: the Save
   as template item (PAg)."
   [item]
-  ;; Only with a server: the local app's file menu is the original's, which has no such item.
-  (when (and (api/server-mode?) (= :board (file/file-type item)) (not (template/template? item)))
-    [menu-item {:title "Save as template" :icon :template-20
-                :container-props {:data-wc :save-template-menu-item}
-                :on-click #(flow/dispatch :template.state/save-as-template (:item-id item))}]))
+  ;; Only with a server: the local app's file menu is the original's, which has no such item;
+  ;; the local editions (outside parity runs) say a server does it (local.sync-views).
+  (when (and (= :board (file/file-type item)) (not (template/template? item)))
+    (cond
+      (api/server-mode?)
+      [menu-item {:title "Save as template" :icon :template-20
+                  :container-props {:data-wc :save-template-menu-item}
+                  :on-click #(flow/dispatch :template.state/save-as-template (:item-id item))}]
+      (sync-views/enabled?)
+      [menu-item {:title "Save as template…" :icon :template-20
+                  :container-props {:data-wc :save-template-local-menu-item}
+                  :on-click #(sync-views/prompt! :templates (:item-id item))}])))
 
 (defn export-item
   "Saves a board or folder, with everything in it, as a `.boards` file
@@ -155,6 +163,16 @@
        [action "Export this board" :export-board-menu-item #(portability/export! (:item-id selected))])
      [action "Export all boards" :export-all-menu-item #(portability/export!)]
      [action "Import boards…" :import-boards-menu-item #(portability/import!)]
+     ;; What a server adds (local.sync-views): not in parity runs.
+     (when (sync-views/enabled?)
+       [:<>
+        [menu-separator]
+        [menu-item {:title "Sync with a server…" :icon :exit-right-up-20
+                    :container-props {:data-wc :sync-server-menu-item} :on-click sync-views/show-sync!}]
+        [menu-item {:title "Invite people…" :icon :person-add-outline-20
+                    :container-props {:data-wc :invite-local-menu-item} :on-click #(sync-views/prompt! :invite)}]
+        [menu-item {:title "AI agents (MCP)…" :icon :ask-ai-outline-20
+                    :container-props {:data-wc :mcp-local-menu-item} :on-click #(sync-views/prompt! :ai)}]])
      [menu-separator]
      (when (sample/available?)
        [menu-item {:title "Open the sample board" :icon :template-20

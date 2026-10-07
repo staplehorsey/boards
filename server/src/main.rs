@@ -13,6 +13,7 @@ mod assets;
 mod auth;
 mod billing;
 mod config;
+mod connect;
 mod doc;
 mod domains;
 mod emojis;
@@ -39,6 +40,7 @@ mod state;
 mod task_export;
 mod teams;
 mod transit;
+mod version;
 mod voting;
 mod workspaces;
 mod zitadel;
@@ -71,6 +73,9 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", get(oidc::login))
         .route("/setup", get(|| async { oidc::redirect("/auth/login") }))
         .route("/admin", get(platform::page))
+        .route("/auth/connect", get(connect::start).post(connect::allow))
+        .route("/auth/connect/done", get(connect::done))
+        .route("/auth/connect/revoke", post(connect::revoke))
         .route("/admin/reports/{id}/state", get(reports::download))
         .route("/reports/{id}/state", axum::routing::put(reports::upload).layer(DefaultBodyLimit::max(17 * 1024 * 1024)))
         .route("/auth/callback", get(oidc::callback))
@@ -93,7 +98,21 @@ pub fn router(state: AppState) -> Router {
         let index = format!("{dir}/index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));
     }
-    app.layer(DefaultBodyLimit::max(64 * 1024 * 1024)).layer(TraceLayer::new_for_http()).with_state(state)
+    app.layer(DefaultBodyLimit::max(64 * 1024 * 1024)).layer(cors()).layer(TraceLayer::new_for_http()).with_state(state)
+}
+
+/// The standalone web app and the desktop app call this server from another
+/// origin, with an API token (docs/DISTRIBUTION.md, "Connecting a local
+/// edition"). Any origin may, but never with cookies: without
+/// `Access-Control-Allow-Credentials` a browser neither sends the session to
+/// a cross-origin call that asks for it nor lets the page read the answer.
+fn cors() -> tower_http::cors::CorsLayer {
+    use axum::http::{header, Method};
+    tower_http::cors::CorsLayer::new()
+        .allow_origin(tower_http::cors::Any)
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::HEAD])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
+        .max_age(std::time::Duration::from_secs(3600))
 }
 
 #[tokio::main]

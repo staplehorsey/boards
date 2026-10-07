@@ -14,6 +14,7 @@
             [common.avatar :as avatar]
             [common.icon :as icon]
             [common.shortcut :as shortcut]
+            [local.sync-views :as sync-views]
             [reagent.core :as r]
             [uni.core :refer [cx]]
             [uni.flow :as flow :refer [<sub]]))
@@ -137,4 +138,10 @@
          [:div {:style {:flex 1 :overflow-y "auto"}}
           (for [root threads]
             ^{:key (:item-id root)} [thread-row vk root (= (:item-id root) (:thread-id open))])])
+       ;; The local editions (not parity runs): others' comments need a server (local.sync-views).
+       (when (sync-views/enabled?)
+         [:button {:type "button" :data-wc "comments-server-prompt" :on-click #(sync-views/prompt! :comments file-id)
+                   :style {:border 0 :background "transparent" :cursor "pointer" :color fg-subtle :font-size 13
+                           :padding "8px 20px" :text-align "left"}}
+          "Comments stay with this board. To discuss it with others, use a server…"])
        [settings file-id]])))

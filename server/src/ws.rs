@@ -69,10 +69,13 @@ pub async fn subscribe(
     // Small buffers: a connection mostly waits, and thousands of them may
     // (the defaults, 128 KiB each way, came to 300 KiB a connection). They
     // grow for a large message; the write buffer is flushed as it fills.
+    // A client that signs in with a token (`Sec-WebSocket-Protocol: boards,
+    // bearer.<token>`, auth.rs) gets the `boards` protocol back.
     Ok(upgrade
         .read_buffer_size(8 * 1024)
         .write_buffer_size(16 * 1024)
         .max_write_buffer_size(64 * 1024 * 1024)
+        .protocols(["boards"])
         .on_upgrade(move |socket| run(st, socket, workspace, user.user_id, role, root)))
 }
 
