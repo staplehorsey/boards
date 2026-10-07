@@ -3,6 +3,7 @@
   (or the color mode) changes. Original: lYh/fYh/jYh and $W.bYh
   (main.js:341368-341480)."
   (:require [board.canvas.draw :as draw]
+            [board.voting.session]
             [board.frame.model :as frame]
             [board.group.state :as group]
             [board.canvas.facet :as facet]
@@ -286,6 +287,9 @@
                                                                :stack-slot (when (= :stack (get-in object [:data :object-type]))
                                                                              (<sub :board.plan.stack.state/hover-slot vk id))
                                                                :input? (<sub :board.input.state/is-input-object-id? id vk)
+                                                               ;; The votes on a note or card (board.voting.gfx).
+                                                               :vote-bubble (when (#{:simple-note :task :note} (get-in object [:data :object-type]))
+                                                                              (<sub :board.voting.session/sprite-bubble vk id))
                                                                :draw-editor-canvas-content?
                                                                (<sub :board.input.state/draw-editor-canvas-content? id vk))
                                                   :dirty-tracker dirty

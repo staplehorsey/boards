@@ -61,9 +61,14 @@ async fn owning_item(st: &AppState, user: &CurrentUser, w: Uuid, p: &Value) -> A
 pub async fn presign(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
     let w = workspace_of(p)?;
     ws::require(&st.db, w, user, Role::Member).await?;
-    let content_type = p["content-type"].as_str().unwrap_or("application/octet-stream");
+    // `imager.presign-object-request` names the image it asks for (the image of the
+    // objects a copy put on the clipboard); the page that reads it from the
+    // clipboard finds it at `/assets/{request-key}`.
+    let (id, content_type) = match p["request-key"].as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+        Some(id) => (id, "image/png"),
+        None => (Uuid::new_v4(), p["content-type"].as_str().unwrap_or("application/octet-stream")),
+    };
     let item = owning_item(st, user, w, p).await?;
-    let id = Uuid::new_v4();
     let token = new_secret();
     sqlx::query("INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, upload_hash, item_id) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(id)

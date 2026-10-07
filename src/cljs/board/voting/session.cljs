@@ -6,10 +6,10 @@
   (:require [app.api]
             [board.clipboard.state :as clipboard]
             [board.hover.state]
-            [board.plan.note.object :as note]
             [board.selection.state]
             [board.state.access]
             [board.viewport.state]
+            [board.voting.gfx :as gfx]
             [board.voting.state :as state]
             [clojure.string :as str]
             [items.state]
@@ -23,6 +23,25 @@
   once it has ended."
   [{:keys [running?] :as session}]
   (into {} (map (fn [[k n]] [(id-of k) n])) (if running? (:mine session) (:votes session))))
+
+(flow/reg-sub ::sprite-bubble
+              ;; What object `id` wears on its sprite: the caller's own votes while the session
+              ;; runs (the hovered object shows the interactive bubble instead), the votes of
+              ;; everyone with the most any object got once it has ended. Original: k1g.
+              (fn [db {:keys [file-id] :as vk} id]
+                (when (app.api/server-mode?)
+                  (when-let [session (flow/sub db ::state/session file-id)]
+                    (let [shown (votes-shown session)
+                          n (get shown id 0)]
+                      (cond
+                        (:running? session)
+                        (when (and (pos? n)
+                                   (or (not (flow/sub db :board.state.access/readwrite? vk))
+                                       (not= id (flow/sub db :board.hover.state/top-hover-object-id vk))))
+                          {:count n})
+
+                        (not (flow/sub db ::state/dismissed? file-id))
+                        (when (pos? n) {:count n :max (apply max (vals shown))})))))))
 
 (defn- seconds-left [{:keys [ends-at running?]} now]
   (when (and running? ends-at) (max 0 (js/Math.ceil (/ (- ends-at now) 1000)))))
@@ -102,27 +121,13 @@
         (when (and session (or (:running? session) (not dismissed?)))
           ^{:key (:session-id session)} [bar-contents vk session])))))
 
-(defmulti bubble-geometry
-  "Where an object's vote bubble is and how big, in board units, for a board
-  seen at `scale` (the bubble keeps its size on the screen): {:cx :cy :r}.
-  By default at the top right corner of the object. A note keeps it clear in
-  its bottom right corner, 40 wide, by what its size reserves (JZm, cqf).
-  Original: cqf and its methods."
-  (fn [object _scale] (get-in object [:data :object-type])))
-
-(defmethod bubble-geometry :default [object scale]
-  (let [{:keys [x y width]} (get-in object [:data :rect])]
-    {:cx (+ x width) :cy y :r (* 11 scale) :font (* 12 scale) :scale scale}))
-
-(defmethod bubble-geometry :note [object scale]
-  (assoc (note/vote-circle object) :font 18 :scale scale))
-
 (defn- bubble
-  "One bubble: its votes, drawn in the voting accent. While voting runs, the
-  hovered object's bubble votes when clicked and a smaller one beside it
-  takes a vote back."
-  [file-id id n {:keys [cx cy r font scale]} {:keys [can-vote? can-unvote? on-enter on-leave]}]
-  (let [minus-r (* 0.8 r)]
+  "One bubble at the top right corner of an object: its votes, drawn in the
+  voting accent. While voting runs, the hovered object's bubble votes when
+  clicked and a smaller one beside it takes a vote back."
+  [file-id id n object scale {:keys [can-vote? can-unvote? on-enter on-leave]}]
+  (let [{:keys [cx cy]} (gfx/bubble-circle object)
+        r 17]
     [:g {:transform (str "translate(" cx " " cy ")")}
      [:g (cond-> {:data-wc "vote-bubble"}
            can-vote? (assoc :pointer-events :all :cursor :pointer
@@ -131,46 +136,42 @@
                             :on-click (fn [^js e] (.stopPropagation e) (flow/dispatch ::state/vote file-id id 1))))
       [:circle {:r r :fill "#6c4cf0" :stroke "#fff" :stroke-width scale}]
       [:text {:text-anchor :middle :dominant-baseline :central :fill "#fff" :font-weight 600 :pointer-events :none
-              :font-size font :font-family "Dinsical, system-ui, sans-serif"}
+              :font-size (* 12 scale) :font-family "Dinsical, system-ui, sans-serif"}
        (if (and can-vote? (zero? n)) "+" (str n))]]
      (when can-unvote?
-       [:g {:data-wc "vote-bubble-minus" :transform (str "translate(" (- (+ r minus-r (* 4 scale))) " 0)")
+       [:g {:data-wc "vote-bubble-minus" :transform (str "translate(" (- (* 26 scale)) " 0)")
             :pointer-events :all :cursor :pointer
             :on-mouse-enter on-enter :on-mouse-leave on-leave
             :on-mouse-down #(.stopPropagation %)
             :on-click (fn [^js e] (.stopPropagation e) (flow/dispatch ::state/vote file-id id -1))}
-        [:circle {:r minus-r :fill "#fff" :stroke "#6c4cf0" :stroke-width scale}]
+        [:circle {:r (* 9 scale) :fill "#fff" :stroke "#6c4cf0" :stroke-width scale}]
         [:text {:text-anchor :middle :dominant-baseline :central :fill "#6c4cf0" :font-weight 700 :pointer-events :none
-                :font-size (* 1.08 font) :font-family "Dinsical, system-ui, sans-serif"}
+                :font-size (* 13 scale) :font-family "Dinsical, system-ui, sans-serif"}
          "\u2212"]])]))
 
 (defn bubbles
-  "The votes on objects as bubbles at their top right corners (in the board's
-  SVG layer). While voting runs, hovering an object shows its bubble, and
-  clicking it puts a vote on the object, as in the original. Original: l1g."
+  "The hovered object's bubble while voting runs, in the board's SVG layer:
+  clicking it puts a vote on the object, and a smaller one beside it takes a
+  vote back. The votes the objects wear are drawn on their sprites
+  (board.voting.gfx). Original: l1g."
   [{:keys [file-id] :as vk}]
   (when (app.api/server-mode?)
     (r/with-let [stuck (r/atom nil)]
       (when-let [session (<sub ::state/session file-id)]
-        (let [scale (<sub :board.viewport.state/zoom vk)
-              shown (votes-shown session)
-              running? (:running? session)
-              can-vote? (and running? (<sub :board.state.access/readwrite? vk)
-                             (not= 0 (:votes-left session)))
-              hovered (when running? (<sub :board.hover.state/top-hover-object-id vk))
-              ;; The bubble stays while the pointer is on it, though it leaves the object.
-              hover-id (or hovered @stuck)
-              ids (cond-> (set (keys shown)) hover-id (conj hover-id))]
-          (into [:g {:data-wc "vote-bubbles" :pointer-events :none}]
-                (for [id ids
-                      :let [o (<sub :items.state/item file-id id)
-                            rect (when (and o (not (:deleted o)) (= :object (:item-type o))) (get-in o [:data :rect]))
-                            n (get shown id 0)
-                            hovering? (= id hover-id)]
-                      :when (and rect (or (pos? n) (and hovering? can-vote?)))]
-                  ^{:key (str id)}
-                  [bubble file-id id n (bubble-geometry o scale)
-                   {:can-vote? (and can-vote? hovering?)
-                    :can-unvote? (and running? hovering? (pos? n))
-                    :on-enter #(reset! stuck id)
-                    :on-leave #(reset! stuck nil)}])))))))
+        (when (and (:running? session) (<sub :board.state.access/readwrite? vk))
+          (let [scale (<sub :board.viewport.state/zoom vk)
+                shown (votes-shown session)
+                can-vote? (not= 0 (:votes-left session))
+                ;; The bubble stays while the pointer is on it, though it leaves the object.
+                id (or (<sub :board.hover.state/top-hover-object-id vk) @stuck)
+                o (when id (<sub :items.state/item file-id id))
+                n (get shown id 0)]
+            (when (and o (not (:deleted o)) (= :object (:item-type o)) (get-in o [:data :rect])
+                       (or (pos? n) can-vote?))
+              [:g {:data-wc "vote-bubbles" :pointer-events :none}
+               ^{:key (str id)}
+               [bubble file-id id n o scale
+                {:can-vote? can-vote?
+                 :can-unvote? (pos? n)
+                 :on-enter #(reset! stuck id)
+                 :on-leave #(reset! stuck nil)}]])))))))

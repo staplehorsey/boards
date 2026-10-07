@@ -4,7 +4,8 @@
   under the fixed base neutrals. Colors are looked up by key; dark mode uses
   the :dark-* variants or derives them by shifting OKLCH lightness."
   (:require [clojure.string :as str]
-            [red.color :as color]))
+            [red.color :as color]
+            [uni.core.str-index :as str-index]))
 
 (defn deep-merge [& maps]
   (let [maps (filter identity maps)]
@@ -177,6 +178,39 @@
        (filter (fn [[_ c]] (and (custom? c) (not (deleted? c)))))
        (sort-by (comp :idx val))
        (mapv key)))
+
+(defn new-custom-color
+  "A custom color after the last one, random unless `base` gives its css
+  color. Original: XGb."
+  [theme base]
+  (let [last-idx (some->> (custom-color-keys theme) peek (theme-color theme) :idx)
+        [h s v] [(rand) (+ 0.4 (rand 0.4)) (+ 0.5 (rand 0.4))]]
+    (merge {:name "Custom color" :css-color (color/hsv->hex h s v) :dark-text? (color/hsv-dark-text? h s v)
+            :custom? true :idx (str-index/key-between last-idx nil)}
+           base)))
+
+(defn adopt-colors
+  "The saved theme `saved` with the colors `defs` ({key {:css-color …}}, those
+  of objects copied from another board) it hasn't got: a color it has by the
+  same value stands for it, a color whose key it uses for another color gets a
+  key of its own, the rest are added as they are. Returns [saved' mapping], the
+  mapping from a key to the key to use where it differs. Original: EHb (with
+  AHb and XGb)."
+  [saved defs]
+  (reduce (fn [[saved mapping] [k def]]
+            (let [theme (resolve-theme saved)
+                  css (:css-color def)
+                  same (when css (some (fn [[ck c]] (when (and (= css (:css-color c)) (not (deleted? c))) ck))
+                                       (:colors theme)))]
+              (cond
+                same [saved (cond-> mapping (not= same k) (assoc k same))]
+                (nil? css) [saved mapping]
+                (contains? (:colors theme) k)
+                (let [k' (keyword (str "custom-" (random-uuid)))]
+                  [(assoc-in saved [:colors k'] (new-custom-color theme (-> def (dissoc :idx :name) (assoc :custom? true))))
+                   (assoc mapping k k')])
+                :else [(assoc-in saved [:colors k] (assoc def :custom? true :idx (:idx (new-custom-color theme nil)))) mapping])))
+          [saved {}] defs))
 
 (defn color-name
   "A color's name; a custom color is \"Custom N\" by its place among the

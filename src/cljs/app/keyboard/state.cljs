@@ -6,6 +6,7 @@
             [app.pane.layout.state]
             [board.input.state]
             [red.keyboard :as keyboard]
+            [red.platform :as platform]
             [uni.flow :as flow]))
 
 (defn- pane-id [opts] (get-in opts [:viewport-key :pane-id]))
@@ -54,7 +55,7 @@
   (js/console.warn "Unknown keyboard predicate" (str pred))
   false)
 (defmethod kb-pred :kb-pred/logged-in [_ _] (flow/<sub :app.api/logged-in?))
-(defmethod kb-pred :kb-pred/ipad [_ _] false)
+(defmethod kb-pred :kb-pred/ipad [_ _] platform/ios?)
 (defmethod kb-pred :kb-pred/input-active [_ _] (flow/<sub :board.input.state/input-active?))
 
 (defn holds?

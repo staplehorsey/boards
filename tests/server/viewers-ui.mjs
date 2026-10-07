@@ -40,6 +40,10 @@ await run('viewers UI', async browser => {
     assert.match(await menu.locator('[data-wc="viewer-row"]').innerText(), /ViewBob/);
     await menu.getByRole('button', {name: 'Follow ViewBob'}).click();
     await menu.getByRole('button', {name: 'Stop following ViewBob'}).waitFor();
+    // The board says whom the view follows.
+    const badge = a.locator('[data-wc="following-badge"]');
+    await badge.waitFor();
+    assert.match(await badge.innerText(), /Following[\s\S]*ViewBob/);
   });
 
   await step('Bob zooms and Alice\'s view goes with him', async () => {
@@ -57,6 +61,7 @@ await run('viewers UI', async browser => {
     await waitFor(async () => (await zoomOf(a)) !== (await zoomOf(b)), {message: 'Alice to move away from Bob'});
     await a.locator('[data-wc="viewers"]').click();
     await a.locator('[data-wc="viewers-menu"]').getByRole('button', {name: 'Follow ViewBob'}).waitFor();
+    assert.equal(await a.locator('[data-wc="following-badge"]').count(), 0, 'the badge goes with the following');
   });
 
   await step('when Bob leaves the avatar goes', async () => {

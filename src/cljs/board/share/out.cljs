@@ -7,11 +7,13 @@
   The objects are drawn from their stored :gfx like on the canvas
   (board.canvas.draw), clipped to the frames around them, on a canvas-colored
   background (the content's bounds are the spatial index's, Sdc/Ndc).
-  TODO(port): the watermark and background options of the export dialog."
+  The export dialog's options (a transparent background, the frames' content
+  only, the watermark) are in render-image."
   (:require [account.avatar.state]
             [board.canvas.draw :as draw]
             [board.frame.model :as frame]
             [board.group.state :as group]
+            [board.share.layout :as layout]
             [board.object.model :as object-model]
             [color-mode.state :as color-mode]
             [geom.rect :as rect]
@@ -19,9 +21,9 @@
             [reagent.core :as r]
             [theme.model.token :as token]
             [theme.state :as theme]
-            [uni.flow :as flow]))
+            [uni.flow :as flow]
+            [workspace.state.get]))
 
-(def ^:private margin 8)
 (def ^:private max-pixels-default (* 512 512))
 (def ^:private max-dimension 32767)
 (def ^:private max-scale 2)
@@ -93,44 +95,69 @@
       (catch :default e (js/console.error "render-gfx error" e)))
     (.restore ctx)))
 
+(defonce ^:private mark-image
+  (delay (js/Promise. (fn [resolve _]
+                        (let [img (js/Image.)]
+                          (set! (.-onload img) #(resolve img))
+                          (set! (.-onerror img) #(resolve nil))
+                          (set! (.-src img) "/s/images/boards-export-mark.svg"))))))
+
+(defn watermark?
+  "Whether the exports carry the Boards mark: the workspace has neither the
+  advanced export, a trial nor a subscription. Original: yQf with the
+  advanced-export, active-trial? and account-sub-id features."
+  [db]
+  (let [ws (flow/sub db :workspace.state.get/active-workspace)
+        features (:plan-features ws)]
+    (not (or (get features :advanced-export) (get features :active-trial?) (:account-sub-id ws)))))
+
 (defn render-image
   "A promise of a PNG blob of the board's objects, or nil for an empty board.
   `progress` is called with 0..1. Original: FRf. Options: `:ids` limits it to
   those objects (the selection, bounded by their own rects instead of the
   index's), `:scale` and `:max-pixels` bound the image (the thumbnails' 2x
-  and 512*512, the export's size and 32767 by 32767 / 2^28 pixels, WQf), and
-  `:transparent?` leaves the canvas color out."
-  [children {:keys [color-mapping progress on-load ids scale max-pixels transparent?]
+  and 512*512, the export's size and 32767 by 32767 / 2^28 pixels, WQf),
+  `:transparent?` leaves the canvas color out, `:content-only?` and `:frames?`
+  bound a frame's export by its content (board.share.layout) and `:watermark?`
+  adds the Boards mark under the content."
+  [children {:keys [color-mapping progress on-load ids scale max-pixels transparent? content-only? frames? watermark?]
              :or {scale max-scale max-pixels max-pixels-default}}]
   (let [objects (cond->> (drawable-objects children)
                   ids (filter #(contains? ids (:item-id %))))
         content (if ids
-                  (rect/bounding-rect (keep object-model/full-rect objects))
+                  (rect/bounding-rect (keep #(layout/object-bounds {:content-only? content-only? :frames? frames?} %) objects))
                   (content-rect objects))]
     (if-not content
       (js/Promise.resolve nil)
-      (let [{:keys [x y width height]} (rect/outset content {:left margin :top margin :right margin :bottom margin})
-            scale (max (js/Math.min scale (/ max-dimension width) (/ max-dimension height)
-                                    (js/Math.sqrt (/ max-pixels (* width height))))
-                       0)
-            canvas (js/document.createElement "canvas")]
-        (set! (.-width canvas) (js/Math.max 1 (js/Math.round (* width scale))))
-        (set! (.-height canvas) (js/Math.max 1 (js/Math.round (* height scale))))
-        (let [ctx (.getContext canvas "2d")
-              n (count objects)
-              flags {:color-mapping color-mapping}]
-          (.scale ctx scale scale)
-          (.translate ctx (- x) (- y))
-          (when progress (progress 0))
-          ;; The board's canvas color behind the objects (GRc with the canvas data-fill).
-          (when (and color-mapping (not transparent?))
-            (set! (.-fillStyle ctx) (color-mapping (token/token-str :canvas :canvas)))
-            (.fillRect ctx x y width height))
-          (doseq [[i o] (map-indexed vector objects)]
-            (draw-one! ctx children o flags on-load)
-            (when progress (progress (/ (inc i) (max n 1)))))
-          (when progress (progress 1))
-          (js/Promise. (fn [resolve _] (.toBlob canvas resolve "image/png"))))))))
+      (-> (if watermark? @mark-image (js/Promise.resolve nil))
+          (.then
+           (fn [mark]
+             (let [{mark-rect :mark bounds :rect}
+                   (when mark (layout/watermark-layout content {:width (.-width mark) :height (.-height mark)}))
+                   {:keys [x y width height]} (or bounds (layout/plain-rect content content-only?))
+                   scale (max (js/Math.min scale (/ max-dimension width) (/ max-dimension height)
+                                           (js/Math.sqrt (/ max-pixels (* width height))))
+                              0)
+                   canvas (js/document.createElement "canvas")]
+               (set! (.-width canvas) (js/Math.max 1 (js/Math.round (* width scale))))
+               (set! (.-height canvas) (js/Math.max 1 (js/Math.round (* height scale))))
+               (let [ctx (.getContext canvas "2d")
+                     n (count objects)
+                     flags {:color-mapping color-mapping}]
+                 (.scale ctx scale scale)
+                 (.translate ctx (- x) (- y))
+                 (when progress (progress 0))
+                 ;; The board's canvas color behind the objects (GRc with the canvas data-fill).
+                 (when (and color-mapping (not transparent?))
+                   (set! (.-fillStyle ctx) (color-mapping (token/token-str :canvas :canvas)))
+                   (.fillRect ctx x y width height))
+                 (doseq [[i o] (map-indexed vector objects)]
+                   (draw-one! ctx children o flags on-load)
+                   (when progress (progress (/ (inc i) (max n 1)))))
+                 (when mark-rect
+                   (.drawImage ctx mark (:x mark-rect) (:y mark-rect) (:width mark-rect) (:height mark-rect)))
+                 (when progress (progress 1))
+                 (js/Promise. (fn [resolve _] (.toBlob canvas resolve "image/png")))))))))))
 
 (defn color-mapping
   "The token colors of the board's theme in the current color mode."

@@ -10,6 +10,7 @@
             [uni.flow :as flow]))
 
 (flow/reg-sub ::image-url (fn [db] (get-in db [::image :url])))
+(flow/reg-sub ::image-error? (fn [db] (boolean (get-in db [::image :error?]))))
 (flow/reg-sub ::copy-state (fn [db] (get db ::copy :ready)))
 
 (defn- board-id [db] (flow/sub db :items.state.select/item-id))
@@ -23,6 +24,7 @@
      :scale (flow/sub db ::core/size)
      :max-pixels 268435456
      :transparent? (not (flow/sub db ::core/include-background?))
+     :watermark? (out/watermark? db)
      :color-mapping (out/color-mapping db (board-id db))}))
 
 (defn render-image

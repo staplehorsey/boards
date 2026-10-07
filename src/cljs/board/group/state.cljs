@@ -4,10 +4,14 @@
   else in its nearest group. Original: board.group.state (calc-parent-id fHc,
   qEc, eligible-parent? nEc) and board.object.state.upd/sync-parent (hHc).
   Parents that aren't rects take what lies in their outline (ADc).
-  Clip rects (pEc) are honoured. An occluding object (kEc: only :w-overlay)
-  hides what lies under it from auto-grouping, frames aside (lEc).
-  TODO(port): the per-type rules for links, mind maps, notes and tasks."
-  (:require [board.frame.model :as frame]
+  Clip rects (pEc) are honoured.
+  The per-type rules (the original's methods of auto-group?, occludes-auto-grouping?
+  kEc, eligible-parent? nEc, eligible-child? oEc and calc-parent-id fHc) are
+  below; a task dropped on a stack and a mind map node dragged as a branch
+  find their parents in board.plan.stack.state and board.mindmap.state.move,
+  where the original's fHc methods get them from the same moves."
+  (:require [board.attachment.model :as attachment]
+            [board.frame.model :as frame]
             [uni.flow :as flow]
             [board.object.outline :as outline]
             [clojure.set]
@@ -18,17 +22,19 @@
   board.group.model/auto-group? (xJ)."
   (fn [object] (get-in object [:data :object-type])))
 (defmethod auto-group? :default [_] false)
-(doseq [t [:frame :image :attachment :stack :simple-note :shape :w-shape]]
+(doseq [t [:frame :image :mindmap :stack :simple-note :shape :w-shape]]
   (defmethod auto-group? t [_] true))
+;; An attachment takes children when it shows a picture or a video, a link when it has
+;; a snapshot.
+(defmethod auto-group? :attachment [object] (boolean (attachment/media? object)))
+(defmethod auto-group? :link [object] (boolean (get-in object [:data :snapshot])))
 
 (defmulti occludes-auto-grouping?
-  "Whether an object hides what lies under it from taking children (the frames
-  under it still do). Original: board.group.model/occludes-auto-grouping? (kEc)."
+  "Whether the objects under this one can't be auto-grouped into, frames
+  aside. Original: board.group.model/occludes-auto-grouping? (kEc)."
   (fn [object] (get-in object [:data :object-type])))
 (defmethod occludes-auto-grouping? :default [_] false)
 (defmethod occludes-auto-grouping? :w-overlay [_] true)
-
-(defn- candidate? [o] (or (auto-group? o) (occludes-auto-grouping? o)))
 
 (defmulti exempt-from-parent-clip?
   "Whether the object draws outside the frame clipping it. Original:
@@ -134,7 +140,8 @@
   (fn [parent _child _ctx] (get-in parent [:data :object-type])))
 
 (defmethod eligible-parent? :default [parent child _]
-  (and (inside? (rect-of child) (rect-of parent))
+  (and (auto-group? parent)
+       (inside? (rect-of child) (rect-of parent))
        ;; A parent that isn't a rect takes what lies in its outline: the
        ;; child's (a little smaller) overlaps it and its center lies in it
        ;; (the original tests the line from the child's center to the
@@ -148,6 +155,21 @@
                  cout (if (outline/curved? child) (outline/outline child) (outline/outline (assoc-in child [:data :rect] shrunk)))]
              (and (outline/overlap? cout pout)
                   (.contains ^js pout (clj->js (center cr))))))))
+
+(defmulti eligible-child?
+  "Whether `child` may go in `parent`, by the child's type. Original:
+  eligible-child? (oEc, called with the child first)."
+  (fn [child _parent] (get-in child [:data :object-type])))
+
+(defmethod eligible-child? :default [child parent]
+  (or (not= (rect-of child) (rect-of parent)) (frame? parent)))
+;; Frames and mind map nodes go in frames only, a freehand drawing in what holds it.
+(defmethod eligible-child? :frame [child parent]
+  (and (frame? parent) (not= (rect-of child) (rect-of parent))))
+(defmethod eligible-child? :mindmap [_ parent] (frame? parent))
+(defmethod eligible-child? :freehand [child parent] (contained? (rect-of child) (rect-of parent)))
+;; A note goes in a stack.
+(defmethod eligible-child? :note [_ parent] (= :stack (get-in parent [:data :object-type])))
 
 ;; A frame takes what lies within its clip rect (a device's screen); an
 ;; object dragged by the pointer joins the frame the pointer is over, and
@@ -178,7 +200,7 @@
   [items]
   (reduce (fn [cells o]
             (let [{:keys [x y width height]} (get-in o [:data :rect])]
-              (if (and (number? x) (not (:deleted o)) (candidate? o))
+              (if (and (number? x) (not (:deleted o)) (or (auto-group? o) (occludes-auto-grouping? o)))
                 (reduce (fn [cells cell] (update cells cell (fnil conj []) o))
                         cells
                         (for [i (range (js/Math.floor (/ x cell-size)) (inc (js/Math.floor (/ (+ x width) cell-size))))
@@ -204,7 +226,8 @@
         own (:item-id object)
         candidates (for [o (if-let [index (:index ctx)] (when r (keep #(get items (:item-id %)) (indexed-candidates index r))) (vals items))
                          :let [pr (get-in o [:data :rect])]
-                         :when (and (not= own (:item-id o)) (not (:deleted o)) (candidate? o) pr r
+                         :when (and (not= own (:item-id o)) (not (:deleted o))
+                                    (or (auto-group? o) (occludes-auto-grouping? o)) pr r
                                     ;; Only objects it touches (the spatial index's query),
                                     ;; where they show.
                                     (overlapping? pr r)
@@ -213,11 +236,11 @@
                                     (not-any? #(= own (:item-id %)) (ancestors-of items o))
                                     (= group-id (nearest-group-id items o)))]
                      o)
-        ;; Topmost first; an occluder hides what is under it but frames (lEc).
-        ordered (sort-by #(absolute-order items %) (comp - vindex/compare-keys) candidates)
-        [above below] (split-with (complement occludes-auto-grouping?) ordered)
-        visible (concat above (filter frame? below))]
-    (or (:item-id (first (filter #(and (auto-group? %) (eligible-parent? % object ctx)) visible)))
+        ;; Topmost first; what an occluding object lies over takes nothing but frames. Original: lEc.
+        sorted (sort-by #(absolute-order items %) (comp - vindex/compare-keys) candidates)
+        [above below] (split-with (complement occludes-auto-grouping?) sorted)
+        reachable (concat above (filter frame? below))]
+    (or (:item-id (some #(when (and (eligible-parent? % object ctx) (eligible-child? object %)) %) reachable))
         group-id)))
 
 (defn- common-parent-id
@@ -254,19 +277,33 @@
     (containing-parent-id items object ctx)))
 
 (defn- keeps-parent?
-  "Objects whose parent is part of their structure."
+  "Objects whose parent is part of their structure: a note keeps its own
+  (the :note method of fHc), and so do a mind map node (its parent is the
+  node it hangs under) and a group's member."
   [o]
-  (contains? #{:mindmap :group} (get-in o [:data :object-type])))
+  (contains? #{:mindmap :group :note} (get-in o [:data :object-type])))
+
+(defn- dependents
+  "The connectors tied to one of `ids` and not among them. Original: the dependents
+  update-object (TJ) syncs the parents of after it saves an object."
+  [items ids]
+  (let [id-set (set ids)]
+    (when (seq id-set)
+      (for [o (vals items)
+            :when (and (connector? o) (not (:deleted o)) (not (contains? id-set (:item-id o)))
+                       (let [{:keys [from-id to-id]} (:data o)]
+                         (or (contains? id-set from-id) (contains? id-set to-id))))]
+        (:item-id o)))))
 
 (defn reparented
-  "The objects of `ids` whose parent changes, with their new parents. With
-  :adopt-only? an object only moves into a new parent, never out of its own
-  (an object aligned out of its parent keeps it). Original: hHc (connectors
-  last).
-  TODO(port): the original's update-object (TJ) parent syncing, which
-  :adopt-only? stands in for."
+  "The objects of `ids`, and the connectors tied to them, whose parent changes,
+  with their new parents. With :adopt-only? an object only moves into a new
+  parent, never out of its own (an object aligned out of its parent keeps it).
+  Original: hHc (connectors last), which update-object (TJ) runs for an object and
+  the connectors that depend on it."
   [items ids & {:keys [adopt-only?] :as ctx}]
-  (let [args (mapcat identity (assoc (dissoc ctx :adopt-only?) :index (or (:index ctx) (candidate-index items))))]
+  (let [args (mapcat identity (assoc (dissoc ctx :adopt-only?) :index (or (:index ctx) (candidate-index items))))
+        ids (concat ids (dependents items ids))]
     (second
      (reduce (fn [[items out :as acc] id]
                (let [o (get items id)

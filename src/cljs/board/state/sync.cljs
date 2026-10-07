@@ -22,9 +22,14 @@
 (defn did-sync-board-items
   "Upserts each synced object into the render copy and the z-order index; a
   deleted one leaves both.
-  TODO(port): the original also keeps the children index (aEc, a cache; children
-  are found by scanning here) and handles local changes and rollbacks,
-  upgrades, and remote-change hooks."
+  The original's hook also keeps the children index (aEc, a cache: children are
+  found by scanning here) and applies the local changes and rollbacks of its own
+  sync engine (items.realtime.state keeps the pending, in-flight and
+  rejected objects here).
+  TODO(port): items.model.upgrade (the version-gated migrations of objects
+  older than v91, t_c's :object method) and the did-update-object methods
+  (EQm: a sticky's open editor taking the remote text, a mind map's
+  needs-relayout? flag)."
   [db board-id objects]
   (let [db (update-in db (object-index-path board-id) #(or % (vindex/empty-index)))]
     (reduce (fn [db object]

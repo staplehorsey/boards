@@ -152,6 +152,8 @@
     ;; Uploads go to the browser's own store (the service worker, /local/assets).
     "bucket.presign" (let [id (random-uuid)]
                        {:url (local-asset-url id) :upload-url (local-asset-url id) :s3-key (str id)})
+    ;; The image of a copy's objects goes to the browser's own store under the name it asked for.
+    "imager.presign-object-request" {:url (local-asset-url (:request-key params)) :upload-url (local-asset-url (:request-key params))}
     "attachment.initiate-upload" (let [id (:attachment-id params)]
                                    {:parts (vec (for [i (range 1 (inc (:num-of-parts params)))]
                                                   {:part-number i :url (str (local-asset-url id) ".part-" i)}))})

@@ -29,6 +29,45 @@
         items (into {} (map (juxt :item-id identity)) [wide inside])]
     (is (= :wide (group/calc-parent-id items inside :index (group/candidate-index items))))))
 
+(defn- obj [id type x y w h order & [parent]]
+  {:item-id id :parent-id :board :item-type :object
+   :data (cond-> {:object-type type :rect {:x x :y y :width w :height h} :order [order]}
+           parent (assoc :parent-object-id parent))})
+
+(defn- table [& os] (into {} (map (juxt :item-id identity)) os))
+
+(deftest an-overlay-hides-what-lies-under-it-from-auto-grouping
+  (let [sticky (obj :sticky :simple-note 0 0 500 500 1)
+        overlay (obj :overlay :w-overlay 0 0 500 500 2)
+        child (obj :child :simple-note 100 100 50 50 3)
+        items (table sticky overlay child)]
+    (is (nil? (group/calc-parent-id items child)) "the sticky is under the overlay")
+    (is (= :sticky (group/calc-parent-id (table sticky child) child)) "without the overlay it takes the child")))
+
+(deftest an-overlay-lets-frames-under-it-take-children
+  (let [frame (obj :frame :frame 0 0 500 500 1)
+        overlay (obj :overlay :w-overlay 0 0 500 500 2)
+        child (obj :child :simple-note 100 100 50 50 3)]
+    (is (= :frame (group/calc-parent-id (table frame overlay child) child)))))
+
+(deftest an-object-with-the-rect-of-another-does-not-go-in-it
+  (let [a (obj :a :simple-note 0 0 100 100 1)
+        b (obj :b :simple-note 0 0 100 100 2)]
+    (is (nil? (group/calc-parent-id (table a b) b)))
+    (is (= :frame (group/calc-parent-id (table (obj :frame :frame 0 0 100 100 1) b) b)) "a frame takes it")))
+
+(deftest frames-go-in-frames-only
+  (let [shape (obj :shape :shape 0 0 500 500 1)
+        frame (obj :f :frame 100 100 50 50 2)]
+    (is (nil? (group/calc-parent-id (table shape frame) frame)))
+    (is (= :outer (group/calc-parent-id (table (obj :outer :frame 0 0 500 500 1) frame) frame)))))
+
+(deftest what-takes-children
+  (is (true? (group/auto-group? (obj :a :mindmap 0 0 1 1 1))))
+  (is (false? (group/auto-group? (obj :a :link 0 0 1 1 1))))
+  (is (true? (group/auto-group? (assoc-in (obj :a :link 0 0 1 1 1) [:data :snapshot] {:url "x"}))))
+  (is (false? (group/auto-group? (obj :a :text 0 0 1 1 1)))))
+
 (defn- shape [id type x y w h order]
   {:item-id id :parent-id :board :item-type :object
    :data {:object-type type :rect {:x x :y y :width w :height h} :order [order]}})
