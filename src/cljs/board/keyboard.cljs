@@ -337,8 +337,8 @@
 (defn- paste!
   "Pastes the clipboard (board objects, or text) on the board. Original: the
   paste window event (through common.clipboard.state/handle-paste).
-  Pasted files (images) are added to the board.
-  TODO(port): other apps' content."
+  Pasted files (images) are added to the board, and other apps' content
+  (Miro, FigJam, Lucidchart, Excalidraw) is converted by board.clipboard.apps."
   [vk ^js e]
   (when-not (editable? js/document.activeElement)
     (.preventDefault e)
