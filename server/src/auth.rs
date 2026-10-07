@@ -17,6 +17,9 @@ pub struct CurrentUser {
     pub user_id: Uuid,
     /// Set when the call came with an API token scoped to one workspace.
     pub token_workspace: Option<Uuid>,
+    /// An anonymous visitor of a share link (visitors.rs): no workspace, and
+    /// only what links grant visitors.
+    pub visitor: bool,
 }
 
 /// A fresh random secret (for sessions, tokens and invitations), as hex.
@@ -30,7 +33,7 @@ pub fn hash_secret(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
 }
 
-fn cookie(parts: &Parts, name: &str) -> Option<String> {
+pub(crate) fn cookie(parts: &Parts, name: &str) -> Option<String> {
     parts
         .headers
         .get_all(axum::http::header::COOKIE)
@@ -93,17 +96,17 @@ impl FromRequestParts<AppState> for CurrentUser {
             .fetch_optional(&state.db)
             .await?;
             let (user_id, token_workspace) = row.ok_or(ApiError::Unauthorized)?;
-            return Ok(CurrentUser { user_id, token_workspace });
+            return Ok(CurrentUser { user_id, token_workspace, visitor: false });
         }
         // Session cookie.
         if let Some(session) = cookie(parts, SESSION_COOKIE) {
-            let row: Option<(Uuid, bool)> = sqlx::query_as(
-                "SELECT user_id, needs_totp FROM sessions WHERE session_hash = $1 AND expires > now()",
+            let row: Option<(Uuid, bool, bool)> = sqlx::query_as(
+                "SELECT s.user_id, s.needs_totp, u.visitor FROM sessions s JOIN users u USING (user_id) WHERE s.session_hash = $1 AND s.expires > now()",
             )
             .bind(hash_secret(&session))
             .fetch_optional(&state.db)
             .await?;
-            if let Some((user_id, needs_totp)) = row {
+            if let Some((user_id, needs_totp, visitor)) = row {
                 // A workspace requires two-factor sign-in and this account
                 // hasn't set it up: only that is allowed until it is.
                 const ALLOWED: &[&str] = &["/api/account.get-user", "/api/account.setup-totp", "/api/account.enable-totp", "/auth/logout"];
@@ -114,14 +117,26 @@ impl FromRequestParts<AppState> for CurrentUser {
                         "Your workspace requires two-factor sign-in: set it up first.".into(),
                     ));
                 }
-                return Ok(CurrentUser { user_id, token_workspace: None });
+                return Ok(CurrentUser { user_id, token_workspace: None, visitor });
+            }
+        }
+        // An anonymous visitor's session (a share link opened without signing in).
+        if let Some(session) = cookie(parts, crate::visitors::VISITOR_COOKIE) {
+            let row: Option<Uuid> = sqlx::query_scalar(
+                "SELECT s.user_id FROM sessions s JOIN users u USING (user_id) WHERE s.session_hash = $1 AND s.expires > now() AND u.visitor",
+            )
+            .bind(hash_secret(&session))
+            .fetch_optional(&state.db)
+            .await?;
+            if let Some(user_id) = row {
+                return Ok(CurrentUser { user_id, token_workspace: None, visitor: true });
             }
         }
         // Development: x-dev-user: email.
         if state.config.dev_auth {
             if let Some(email) = parts.headers.get("x-dev-user").and_then(|v| v.to_str().ok()) {
                 let user_id = upsert_user(&state.db, &format!("dev:{email}"), email, email).await?;
-                return Ok(CurrentUser { user_id, token_workspace: None });
+                return Ok(CurrentUser { user_id, token_workspace: None, visitor: false });
             }
         }
         Err(ApiError::Unauthorized)

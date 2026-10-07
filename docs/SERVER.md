@@ -662,8 +662,43 @@ is the shared item, read-only for a viewer and editable for an editor (a
 role change applies on the next load). A reload while a guest stays there
 until the user switches workspace. Boards and folders have a Share button
 (people by email, workspace teams, links, remove) and the navbar lists what
-other workspaces shared with the user (`items.list-shared-with-me`). Share
-links log people in first, so there are no logged-out visitors.
+other workspaces shared with the user (`items.list-shared-with-me`).
+
+### Public links, anonymous visitors and embeds
+
+A share link (`/share/{token}`) opens without an account. Someone not signed
+in becomes an anonymous **visitor** (`visitors.rs`): a `users` row flagged
+`visitor` with a session in the `boards_visitor` cookie (`SameSite=None;
+Secure; Partitioned` over HTTPS, so it works in an embed; at most 30 new
+visitors per address an hour; forgotten 30 days after their session ends).
+A visitor is a guest of the shared item and nothing more:
+
+- only link shares reach them, and only as viewers unless the link allows
+  anonymous visitors its access (`items.share {…, allow-anonymous}` or
+  `items.set-share-anonymous {share-id, allow}`, editors of the item; the
+  original's "Allow anonymous comments (and edits)", off by default);
+  signed-in people with the link get its access either way;
+- the API answers a visitor only `visitors::ACTIONS` (reading what is
+  shared, opening links, mention suggestions, the user's own settings);
+  everything else is 403 `sign-in-required`; MCP, invitations and API tokens
+  are for accounts; writes go through the guest socket with the role above;
+- `account.get-user` answers `visitor?: true` and no workspaces;
+  `account.get-avatar` names a visitor "Anonymous viewer".
+
+A link with a password asks visitors for it too (10 tries per person and
+100 in all per 10 minutes). Removing a link, changing its password or its
+anonymous setting tells the guests' open sockets, which check their access
+again and close when it is gone (the account event `shares` on the
+workspace channel). `items.list-shares` answers a link's `url` and `token`
+again to the item's editors (links made before this keep only a hash).
+
+**Embeds**: the Share dialog's Embed tab (the board menu's Embed…) shows
+`<iframe … src="/embed/{token}?color-mode=light|dark|system[&presentation=1][&vw=…]">`;
+`GET /embed/{token}` lets the visitor in like `/share/` and opens
+`/?item=<id>&embed=1&…`, where the app shows the board alone
+(`board.embed.state`). HTML pages may be framed by any site with `embed=1`
+in the address and only by the app itself otherwise (`Content-Security-Policy:
+frame-ancestors`).
 
 ### AI
 

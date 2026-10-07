@@ -63,7 +63,7 @@ pub async fn subscribe(
     };
     // A client that signs in with a token (`Sec-WebSocket-Protocol: boards,
     // bearer.<token>`, auth.rs) gets the `boards` protocol back.
-    Ok(upgrade.protocols(["boards"]).on_upgrade(move |socket| run(st, socket, workspace, user.user_id, role, root)))
+    Ok(upgrade.protocols(["boards"]).on_upgrade(move |socket| run(st, socket, workspace, user, role, root)))
 }
 
 /// Whether `item` (or, for a new item, its parent) lies inside `root`.
@@ -80,7 +80,8 @@ async fn inside(st: &AppState, root: Uuid, item: Uuid, parent: Option<Uuid>) -> 
     }
 }
 
-async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role: Role, root: Option<Uuid>) {
+async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser, role: Role, root: Option<Uuid>) {
+    let user = who.user_id;
     let mut role = role;
     let connection = Uuid::new_v4();
     let mut events = st.hub.subscribe(workspace);
@@ -144,7 +145,22 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                         if !inside(&st, r, board_id, None).await { continue; }
                         Event::Voting { board_id, session_id }
                     }
-                    (Some(_), Event::Account { .. }) => continue,
+                    // The item's shares changed (sharing.rs): a guest whose access
+                    // went (a link removed, a new password) is let go; a changed
+                    // access applies to what they may write.
+                    (Some(r), Event::Account { event, .. }) => {
+                        if event == "shares" {
+                            let access = match items::get(&st.db, r).await {
+                                Ok(item) => crate::sharing::require_item(&st, &item, &who, Role::Viewer).await.ok(),
+                                Err(_) => None,
+                            };
+                            match access {
+                                Some(a) => role = a,
+                                None => break,
+                            }
+                        }
+                        continue;
+                    }
                     (_, ev) => ev,
                 };
                 let Ok(text) = serde_json::to_string(&ev) else { continue };

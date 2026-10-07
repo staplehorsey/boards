@@ -5,6 +5,8 @@
   Server mode only: the local app has nobody to share with."
   (:require [app.api]
             [app.root.state]
+            [board.views.embed :as embed]
+            [command.registry :as registry]
             [app.root.views :as root-views]
             [clojure.string :as str]
             [common.button :as button]
@@ -77,7 +79,8 @@
     (let [url (<sub ::state/new-link)]
       [section "Link"
        [:div {:style {:opacity 0.7 :font-size "13px"}}
-        "Anyone with the link can open this once they log in."]
+        "Anyone with the link can open this, without an account. People who aren't signed in only view, "
+        "unless the link allows anonymous comments."]
        [row
         [role-select @role #(reset! role %) "Link access"]
         [:input {:type :password :placeholder "Password (optional)" :aria-label "Link password" :value @password
@@ -132,6 +135,24 @@
                                   :on-click #(flow/dispatch ::state/set-share-password item-id share-id nil)}
             "Remove password"])]))))
 
+(defn- link-extras
+  "A link's address to copy again, and whether people who aren't signed in may
+  do what the link allows (comment, or edit) or only view. Original: the
+  share menu's \"Allow anonymous comments\" (and edits) switch (DTf,
+  `:allow-visitor-updates`)."
+  [item-id {:keys [share-id role url] :as s}]
+  [:div {:style {:display :flex :flex-direction :column :gap "4px" :padding "0 0 6px"}}
+   (when url
+     [row
+      [:input {:type :text :read-only true :value url :aria-label "Link address" :data-wc :share-link-url
+               :style {:flex 1 :padding "4px" :font "inherit" :min-width 0} :on-focus #(.select (.-target %))}]
+      [button/styled-button {:variant :flat :size :s :on-click #(some-> js/navigator .-clipboard (.writeText url))} "Copy"]])
+   (when (not= "viewer" role)
+     [:label {:style {:display :flex :gap "6px" :align-items :center :font-size "13px"}}
+      [:input {:type :checkbox :checked (boolean (:allow-anonymous? s)) :data-wc :share-allow-anonymous
+               :on-change #(flow/dispatch ::state/set-share-anonymous item-id share-id (.. % -target -checked))}]
+      (str "Allow anonymous comments" (when (= "editor" role) " and edits"))])])
+
 (defn- shares-list [item-id]
   (let [shares (<sub ::state/shares item-id)]
     (when (seq shares)
@@ -144,12 +165,15 @@
                              :border-bottom "1px solid rgba(128,128,128,.25)"}}
                 [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}} (share-label s)
                  (when (:password? s) [:span {:data-wc :share-has-password :style {:opacity 0.7}} " (password protected)"])]
-                [:span {:style {:opacity 0.7}} (if (= "editor" role) "Can edit" "Can view")]
+                [:span {:style {:opacity 0.7}} (case role "editor" "Can edit" "commenter" "Can comment" "Can view")]
                 (when (= "link" (:kind s))
                   [link-password-buttons item-id s])
                 [button/styled-button {:variant :flat :size :s :data-wc :share-remove
                                        :on-click #(flow/dispatch ::state/unshare item-id share-id)}
-                 "Remove"]]))])))
+                 "Remove"]]))
+       (doall
+        (for [s shares :when (= "link" (:kind s))]
+          ^{:key (str "link-" (:share-id s))} [link-extras item-id s]))])))
 
 (defn- access-requests [item-id]
   (let [requests (<sub ::state/access-requests item-id)]
@@ -172,9 +196,18 @@
                                        :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id false nil)}
                  "Deny"]]))])))
 
-(defn- share-dialog [{:keys [item-id]}]
+(defn- tab-button [tab id label]
+  [:button {:type :button :role :tab :aria-selected (= id @tab) :on-click #(reset! tab id)
+            :style {:border :none :background :none :font "inherit" :cursor :pointer :padding "4px 0"
+                    :font-weight (if (= id @tab) 600 400) :opacity (if (= id @tab) 1 0.6)
+                    :border-bottom (if (= id @tab) "2px solid currentColor" "2px solid transparent")}}
+   label])
+
+(defn- share-dialog [{:keys [item-id initial-tab]}]
+  (r/with-let [tab (r/atom (or initial-tab :share))]
   (let [item (<sub :items.state/item item-id)
-        error (<sub ::state/error)]
+        error (<sub ::state/error)
+        embed? (and item (embed/embeddable? item))]
     [:div {:role :dialog :aria-modal true :data-wc :share-dialog
            :style {:position :absolute :top 0 :left 0 :width "100%" :height "100%" :display :flex
                    :justify-content :center :align-items :flex-start :padding "12vh 16px"
@@ -186,12 +219,22 @@
                     :gap "16px" :box-shadow "0 6px 24px rgba(0,0,0,.3)"}
             :on-mouse-down #(.stopPropagation %)}
       [:strong (str "Share " (if item (model/item-label item) "this"))]
-      [person-form item-id]
-      [team-form item-id]
-      [link-form item-id]
+      ;; The original's share menu has tabs; the port's Export is a dialog of its own.
+      (when embed?
+        [:div {:role :tablist :style {:display :flex :gap "16px"}}
+         [tab-button tab :share "Share"]
+         [tab-button tab :embed "Embed"]])
+      (if (and embed? (= :embed @tab))
+        [embed/embed-tab item-id]
+        [:<>
+         [person-form item-id]
+         [team-form item-id]
+         [link-form item-id]])
       (when error [:div {:role :alert :data-wc :share-error :style {:color "crimson"}} error])
-      [access-requests item-id]
-      [shares-list item-id]]]))
+      (when-not (and embed? (= :embed @tab))
+        [:<>
+         [access-requests item-id]
+         [shares-list item-id]])]])))
 
 (defmethod root-views/modal-view* state/modal-id [_ args] [share-dialog args])
 
@@ -206,9 +249,14 @@
   [{:keys [item]}]
   (let [server? (app.api/server-mode?)]
     (when (and (or server? (sync-views/enabled?)) (<sub :items.state.access/can-write-content? (:item-id item)))
-      [titlebar/group-button {:tooltip "Share" :tooltip-delay 0 :selected? false :data-wc "share-button"
-                              :on-click #(if server?
-                                           (flow/dispatch ::state/show-share-menu (:item-id item))
-                                           (sync-views/prompt! :share (:item-id item)))}
-       [icon {:icon :person-add-outline-20}]
-       "Share"])))
+      [:<>
+       ;; Original: lgi, the Embed… command beside the share menu (boards only, with a server).
+       (when (and server? (embed/embeddable? item))
+         [registry/command {:id :embed-item :title "Embed…" :icon :embed-outline-20 :category :file
+                            :on-invoke-fn #(flow/dispatch ::state/show-share-menu (:item-id item) {:initial-tab :embed})}])
+       [titlebar/group-button {:tooltip "Share" :tooltip-delay 0 :selected? false :data-wc "share-button"
+                               :on-click #(if server?
+                                            (flow/dispatch ::state/show-share-menu (:item-id item))
+                                            (sync-views/prompt! :share (:item-id item)))}
+        [icon {:icon :person-add-outline-20}]
+        "Share"]])))
