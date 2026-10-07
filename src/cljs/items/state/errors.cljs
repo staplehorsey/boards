@@ -17,9 +17,3 @@
   [db item-id error & [details]]
   (assoc-in db [::errors item-id] {:error error :details details}))
 
-(flow/reg-event ::set-item-error set-item-error)
-
-(defn clear-item-error [db item-id]
-  (update db ::errors dissoc item-id))
-
-(flow/reg-event ::clear-item-error clear-item-error)

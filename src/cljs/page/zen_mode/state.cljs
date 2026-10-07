@@ -63,8 +63,6 @@
   []
   (boolean (and (exists? js/document) (.-fullscreenEnabled js/document) (not (touch-device?)))))
 
-(flow/reg-sub ::fullscreen-supported? (fn [_] (fullscreen-supported?)))
-
 (flow/reg-sub ::fullscreen-enabled?
               ;; Original: LWf.
               (fn [{:keys [options]} _] (boolean (and (fullscreen-supported?) (option options :fullscreen?))))
