@@ -55,7 +55,7 @@ repository root.
 - [ ] Sub-path deployments (`https://example.com/boards/`): a base-path
   closure define used by every `/s/…` reference, the router and the service
   worker scope. Files: `src/cljs/**` (many lanes), `src/html/*`.
-- [ ] `--no-dictionaries` for hosts with file-count or size limits (the
+- [x] `--no-dictionaries` for hosts with file-count or size limits (the
   spelling packs are 149 MB; they load only when a language is chosen).
 - [ ] CDN deploy: a CI job that uploads `dist/web/` (see "CI and releases").
   **Decision needed:** which host (Cloudflare Pages, Netlify, S3 +
@@ -118,7 +118,7 @@ repository root.
   name (GHCR under which org?).
 - [ ] An image without Chromium (`--build-arg SNAPSHOTS=0`) for small
   servers: Chromium is most of the runtime image and only page snapshots use it.
-- [ ] Backups: document `pg_dump` from the internal Postgres
+- [x] Backups: document `pg_dump` from the internal Postgres
   (`docker exec … pg_dump`) and `/data/assets`. Files: docs/SERVER.md.
 
 ## 4. Platform: many teams and workspaces

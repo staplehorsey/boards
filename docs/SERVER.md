@@ -898,6 +898,12 @@ container a whole Personal or Team server; everything it keeps is under
   the owner account.
 - `boards-server healthcheck` is the image's `HEALTHCHECK`.
 
+Backups of a single container: the database with
+`docker exec <container> runuser -u postgres -- pg_dump -h /run/postgresql -U boards boards > boards.sql`
+(or `pg_dump` against `DATABASE_URL` when it's external), and the uploads in
+`/data/assets` (`docker cp <container>:/data/assets ./assets`). Restoring is
+the reverse into a fresh `/data` volume, before the first start.
+
 `docker-compose.yml` runs that container alone by default. Its `platform`
 profile adds Postgres, Zitadel and Caddy (custom domains with on-demand
 TLS); `.env.example`'s Platform section points the container at them and
