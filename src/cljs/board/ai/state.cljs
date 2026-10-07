@@ -60,10 +60,15 @@
               (.then (fn [{:keys [ideas]}]
                        (flow/dispatch ::done)
                        (flow/dispatch ::add-ideas vk id ideas)))
-              (.catch (fn [_]
+              (.catch (fn [e]
                         (flow/dispatch ::done)
-                        (flow/dispatch :app.snackbar.state/show-error {:title "Couldn't generate ideas"
-                                                                       :description "Try again in a moment."}))))
+                        (flow/dispatch :app.snackbar.state/show-error
+                                       (case (get-in e [:body :error])
+                                         ;; No key yet: where to add one (Settings → AI).
+                                         "ai-no-key" {:title "Add an AI key to generate ideas"
+                                                      :description "Add your own key in Settings → My AI."}
+                                         "ai-credits-exhausted" {:title "You’ve used all of your AI credits."}
+                                         {:title "Couldn't generate ideas" :description "Try again in a moment."})))))
           (assoc db ::generating? true)))))
 
 (flow/reg-event ::generate-ideas generate-ideas)

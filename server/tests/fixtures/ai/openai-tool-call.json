@@ -1,0 +1,42 @@
+{
+  "id": "chatcmpl-AB12",
+  "object": "chat.completion",
+  "created": 1759800000,
+  "model": "gpt-5",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "refusal": null,
+        "annotations": [],
+        "tool_calls": [
+          {
+            "id": "call_Qm1eXv",
+            "type": "function",
+            "function": {
+              "name": "add_objects",
+              "arguments": "{\"board_id\": \"b1\", \"objects\": [{\"type\": \"sticky\", \"text\": \"Hello\"}]}"
+            }
+          }
+        ]
+      },
+      "logprobs": null,
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1200,
+    "completion_tokens": 40,
+    "total_tokens": 1240,
+    "prompt_tokens_details": {
+      "cached_tokens": 1024,
+      "audio_tokens": 0
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  },
+  "system_fingerprint": "fp_1"
+}

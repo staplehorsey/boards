@@ -22,6 +22,8 @@
             [items.state]
             [reagent.core :as r]
             [settings.account.views :as account]
+            [settings.ai.views :as ai-settings]
+            [ai.chat.state]
             [settings.prefs.views :as prefs]
             [settings.workspace.views :as workspace-settings]
             [settings.account.integrations.views :as integrations]
@@ -837,8 +839,12 @@
 ;; The dialog
 
 (defn- tabs []
-  (cond-> [[:account "Account settings"] [:prefs "Preferences"] [:general "General"] [:members "Members"] [:teams "Teams"] [:guests "Guests"] [:security "Security"]
-           [:uploads "Uploads"] [:usage "Usage"] [:sign-in "Sign-in"] [:domains "Domains"]]
+  (cond-> [[:account "Account settings"] [:prefs "Preferences"]]
+    ;; Bring your own AI: the person's own key, and the workspace's.
+    (<sub :ai.chat.state/available?) (conj [:my-ai "My AI"])
+    true (into [[:general "General"] [:members "Members"] [:teams "Teams"] [:guests "Guests"] [:security "Security"]
+           [:uploads "Uploads"] [:usage "Usage"] [:sign-in "Sign-in"] [:domains "Domains"]])
+    (<sub :ai.chat.state/available?) (conj [:ai "AI"])
     (<sub :app.api/billing?) (conj [:billing "Billing"])
     true (conj [:notifications "Notifications"] [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
 
@@ -863,7 +869,8 @@
   (let [tab (<sub ::settings/tab)
         workspace (<sub :workspace.state.get/active-workspace)
         error (<sub ::settings/get :error)]
-    [:div {:style {:position :fixed :inset 0 :z-index 999 :display :flex :align-items :center :justify-content :center
+    ;; Above the agent panel (z-index 1000), which opens it (AI keys, credits).
+    [:div {:style {:position :fixed :inset 0 :z-index 1050 :display :flex :align-items :center :justify-content :center
                    :background "rgba(15, 20, 30, .45)"}
            :on-mouse-down #(when (= (.-target %) (.-currentTarget %)) (flow/dispatch ::settings/close-settings))
            :on-key-down #(when (and (= "Escape" (.-key %)) (not (flow/sub @flow/app-db :app.root.state/current-modal?)))
@@ -908,6 +915,8 @@
             :uploads ^{:key :uploads} [workspace-settings/uploads-page]
             :usage ^{:key :usage} [workspace-settings/usage-page]
             :notifications ^{:key :notifications} [notifs/notification-settings]
+            :ai ^{:key :ai} [ai-settings/page :workspace]
+            :my-ai ^{:key :my-ai} [ai-settings/page :personal]
             nil)]])]]))
 
 (defn settings-layer

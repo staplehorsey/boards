@@ -59,8 +59,10 @@ pub fn parse_models(v: Option<&str>) -> Vec<(String, String)> {
     }
 }
 
+/// Whether AI shows in the app: the server has a key, or people may bring
+/// their own (ai_keys.rs; without one the app shows how to add it).
 pub fn enabled(st: &AppState) -> bool {
-    st.config.anthropic.is_some()
+    st.config.anthropic.is_some() || crate::ai_keys::byo_possible(st)
 }
 
 fn prompt(topic: &str, existing: &[String], count: usize) -> String {
@@ -94,35 +96,22 @@ pub fn parse_ideas(text: &str, count: usize) -> Vec<String> {
         .collect()
 }
 
-pub async fn generate_ideas(st: &AppState, who: (uuid::Uuid, uuid::Uuid), topic: &str, existing: &[String], count: usize) -> Result<Vec<String>, ApiError> {
-    let Some(ai) = &st.config.anthropic else {
-        return Err(ApiError::Coded(StatusCode::NOT_IMPLEMENTED, "ai-disabled", "AI is not set up on this server.".into()));
-    };
-    crate::ai_usage::require_credits(st, who.1).await?;
+pub async fn generate_ideas(st: &AppState, user: &crate::auth::CurrentUser, w: uuid::Uuid, topic: &str, existing: &[String], count: usize) -> Result<Vec<String>, ApiError> {
+    let ai = crate::ai_keys::resolve(st, user, w).await?;
+    if !ai.byo {
+        crate::ai_usage::require_credits(st, w).await?;
+    }
+    // Ideas take Sonnet on the server's key; on someone's own, their model.
+    let model = if ai.byo { ai.model.clone() } else { MODEL.to_string() };
     let topic = topic.trim();
     if topic.is_empty() || topic.chars().count() > MAX_TOPIC {
         return Err(ApiError::BadRequest("topic: give some text to start from".into()));
     }
     let count = count.clamp(1, MAX_IDEAS);
-    let res = st
-        .http
-        .post(format!("{}/v1/messages", ai.base_url.trim_end_matches('/')))
-        .header("x-api-key", &ai.api_key.0)
-        .header("anthropic-version", "2023-06-01")
-        .json(&json!({
-            "model": MODEL,
-            "max_tokens": 1024,
-            "messages": [{ "role": "user", "content": prompt(topic, existing, count) }],
-        }))
-        .send()
-        .await
-        .map_err(|e| ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", format!("The AI service did not answer: {}", e.without_url())))?;
-    if !res.status().is_success() {
-        tracing::warn!("anthropic answered {}", res.status());
-        return Err(ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", "The AI service refused the request.".into()));
-    }
-    let body: Value = res.json().await.map_err(|e| ApiError::Internal(e.into()))?;
-    let request = crate::ai_usage::Request { user: Some(who.0), workspace: who.1, kind: "ideas", model: MODEL, first: true, byo: false };
+    let messages = [json!({ "role": "user", "content": prompt(topic, existing, count) })];
+    let req = crate::ai_provider::Request { model: &model, system: &[], messages: &messages, tools: &[], max_tokens: 1024 };
+    let body = crate::ai_provider::complete(st, &ai.endpoint, &req).await?;
+    let request = crate::ai_usage::Request { user: Some(user.user_id), workspace: w, kind: "ideas", model: &model, first: true, byo: ai.byo };
     crate::ai_usage::record(&st.db, &request, crate::ai_usage::Tokens::of_anthropic(&body["usage"])).await;
     let text: String = body["content"]
         .as_array()

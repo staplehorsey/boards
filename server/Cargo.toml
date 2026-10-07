@@ -15,6 +15,7 @@ chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 futures = "0.3"
 hex = "0.4"
+aes-gcm = "0.10"
 hmac = "0.12"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls-tls", "builder", "hostname"] }
 rand = "0.8"

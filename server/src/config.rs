@@ -39,6 +39,9 @@ pub struct Config {
     /// `ANTHROPIC_API_KEY` (and `ANTHROPIC_BASE_URL`, `AI_MODELS`): AI idea
     /// generation and the agent chat.
     pub anthropic: Option<crate::ai::Anthropic>,
+    /// `AI_KEYS_SECRET` (32 bytes, base64 or hex): encrypts the AI keys
+    /// people bring (ai_keys.rs); without it they can't add any.
+    pub ai_keys_secret: Option<[u8; 32]>,
     /// `LINK_ENRICH_ALLOW_PRIVATE=1`: link.enrich may fetch private addresses (tests only).
     pub link_allow_private: bool,
     /// `ITEM_LOG_RETENTION_DAYS` (default 90; 0 keeps everything): how long
@@ -165,6 +168,10 @@ impl Config {
                 },
             },
             link_allow_private: var("LINK_ENRICH_ALLOW_PRIVATE").as_deref() == Some("1"),
+            ai_keys_secret: match var("AI_KEYS_SECRET") {
+                None => None,
+                Some(v) => Some(crate::ai_keys::parse_secret(&v).context("AI_KEYS_SECRET is 32 bytes, as base64 or hex")?),
+            },
             anthropic: var("ANTHROPIC_API_KEY").map(|key| crate::ai::Anthropic {
                 api_key: crate::ai::Secret(key),
                 base_url: var("ANTHROPIC_BASE_URL").unwrap_or_else(|| "https://api.anthropic.com".into()),

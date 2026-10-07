@@ -1,0 +1,38 @@
+{
+  "id": "a1b2c3",
+  "object": "chat.completion",
+  "created": 1759800000,
+  "model": "grok-x",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Adding a note.",
+        "refusal": null,
+        "tool_calls": [
+          {
+            "id": "call_88123456",
+            "function": {
+              "name": "add_objects",
+              "arguments": "{\"board_id\": \"b1\", \"objects\": [{\"type\": \"sticky\", \"text\": \"Hello\"}]}"
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 800,
+    "completion_tokens": 25,
+    "total_tokens": 825,
+    "prompt_tokens_details": {
+      "text_tokens": 800,
+      "audio_tokens": 0,
+      "image_tokens": 0,
+      "cached_tokens": 640
+    }
+  }
+}
