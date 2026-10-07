@@ -8,6 +8,7 @@
   (set-select-cell-mouse-pressed Exl/hgf, unfocus-cells Kzk/Hff, select-table
   e5j/Iff, set-focus-cell-id and move-anchor-focus; main.js:254055-254135)."
   (:require [board.table.model :as model]
+            [common.reactions.state.emoji]
             [items.state :as items]
             [uni.flow :as flow]))
 
@@ -50,6 +51,39 @@
   "The table is selected as a whole: no cell of it is. Original: Iff (the cells
   are unfocused, Hff, and the table, JCc of its state, is selected again)."
   [db table-id]
-  (update db model/selection-key dissoc table-id))
+  (-> (update db model/selection-key dissoc table-id)
+      (flow/call-event :common.reactions.state.emoji/load-emojis)))
 
 (flow/reg-event ::select-table select-table)
+
+(defn- anchor-focus-ids
+  "Selects the columns (or rows) from `anchor-id` to `focus-id` of table
+  `table-id`: every cell of them."
+  [db table-id kind anchor-id focus-id]
+  (let [[row-ids col-ids] (model/dims (items/get-item db table-id))
+        ids (if (= :cols kind) col-ids row-ids)
+        a (model/index-of ids anchor-id)
+        f (model/index-of ids focus-id)
+        n (if (= :cols kind) (count row-ids) (count col-ids))]
+    (if (and a f)
+      (if (= :cols kind)
+        (focus-cell db table-id [0 a] [(dec n) f] :cols)
+        (focus-cell db table-id [a 0] [f (dec n)] :rows))
+      db)))
+
+(defn set-focus-anchor-col-id
+  "The columns from `anchor-col-id` to `focus-col-id` are selected (a press on
+  a column's grip, shift taking in those between). Original:
+  set-focus-anchor-col-id (WDl)."
+  [db table-id anchor-col-id focus-col-id]
+  (anchor-focus-ids db table-id :cols anchor-col-id focus-col-id))
+
+(flow/reg-event ::set-focus-anchor-col-id set-focus-anchor-col-id)
+
+(defn set-focus-anchor-row-id
+  "The rows from `anchor-row-id` to `focus-row-id` are selected. Original:
+  set-focus-anchor-row-id (tnk)."
+  [db table-id anchor-row-id focus-row-id]
+  (anchor-focus-ids db table-id :rows anchor-row-id focus-row-id))
+
+(flow/reg-event ::set-focus-anchor-row-id set-focus-anchor-row-id)

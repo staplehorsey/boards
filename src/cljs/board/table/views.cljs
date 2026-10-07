@@ -13,12 +13,14 @@
             [board.input.state]
             [board.selection.state]
             [board.selection.views :as selection-views]
+            [board.table.edit :as edit]
             [board.table.model :as model]
             [board.table.ops]
             [board.table.render :as table-render]
             [board.table.undo.state]
             [common.reactions.state.emoji]
             [common.table.dims.state :as dims-state]
+            [common.table.state.ops]
             [common.table.dims.views]
             [common.table.editor.state :as editor-state]
             [common.table.pointer.state :as pointer]
@@ -197,13 +199,16 @@
            (when (and taken? (not @dragging?) (< 3 d))
              (reset! dragging? true)
              (flow/dispatch-sync ::reorder/set-dragged-ids id kind moved))
-           ;; The drop target follows the pointer at most every 16 ms (the original's throttle).
-           (when (and @dragging? (<= 16 (- (js/Date.now) @last-target)))
+           ;; The drop target follows the pointer as the browser's drag over events come:
+           ;; one in a hundred milliseconds or so.
+           (when (and @dragging? (<= 100 (- (js/Date.now) @last-target)))
              (reset! last-target (js/Date.now))
              (flow/dispatch-sync ::reorder/set-drop-target-from-window-coords p))))
        (fn [^js ev]
          (if @dragging?
            (do (flow/dispatch-sync ::reorder/set-drop-target-from-window-coords (board-pos vk ev))
+               ;; The editor of the cell takes the keyboard again as the grips are dropped.
+               (flow/dispatch :editor.core.state.focus/request-focus id)
                (flow/dispatch-sync ::reorder/drag-end)
                ;; The click that follows a drag is not a press of the grip.
                (js/setTimeout #(reset! suppress-click? false) 0)
@@ -228,7 +233,7 @@
   cell's marks, its row's height to measure again, the editor's dims and the
   block it is in); when another cell was ready, its edit is done with first (a
   checkpoint) and its row measured again."
-  [table-id row-id col-id]
+  [table-id row-id col-id kind]
   (let [db @flow/app-db
         prev (editor-state/ready-cell db table-id)
         rect (editor-state/cell-rect db table-id [row-id col-id])
@@ -241,6 +246,8 @@
     (when (and prev (not= prev [row-id col-id]))
       (flow/dispatch :board.table.undo.state/reg-checkpoint table-id)
       (flow/dispatch :common.table.dims.state/schedule-refresh-row-height table-id (first prev)))
+    ;; The grips of columns or rows give the cell's editor the keyboard.
+    (when (not= :cells kind) (flow/dispatch :editor.core.state.focus/request-focus table-id))
     (flow/dispatch :common.table.editor.state/ensure-marks table-id row-id col-id)
     (flow/dispatch :common.table.dims.state/schedule-refresh-row-height table-id row-id)
     (flow/dispatch :editor.core.state.dimensions/update-dims table-id {:editor-rect rect})
@@ -258,6 +265,12 @@
         cell (editor-state/ready-cell db table-id)]
     (cond
       (flow/sub db ::selection-state/select-cell-mouse-pressed?) nil
+      ;; Grips are taken up: the cell is done with, and mounts again when they are dropped.
+      (flow/sub db ::reorder/dragging?)
+      (do (swap! flow/app-db editor-state/set-ready-cell table-id nil)
+          (when cell
+            (flow/dispatch :board.table.undo.state/reg-checkpoint table-id)
+            (flow/dispatch :common.table.dims.state/schedule-refresh-row-height table-id (first cell))))
       (and (selection-state/selection db table-id)
            (flow/sub db :board.selection.state/selected-only-object-id? vk table-id))
       (swap! flow/app-db editor-state/set-ready-cell table-id nil)
@@ -270,9 +283,9 @@
 
 (defn- cell-editor*
   "The editor of the cell that has the focus, while the mouse is up."
-  [vk table-id row-id col-id]
+  [vk table-id row-id col-id kind]
   (react/use-effect
-   (fn [] (mount-cell-editor! table-id row-id col-id) js/undefined)
+   (fn [] (mount-cell-editor! table-id row-id col-id kind) js/undefined)
    #js [(str table-id row-id col-id)])
   ;; A press anywhere but on the cell takes the keyboard from its editor (the
   ;; DOM focus goes, as the browser has it).
@@ -286,6 +299,27 @@
                    (flow/dispatch :editor.core.state.focus/clear-focus))))]
        (.addEventListener js/window "mousedown" h true)
        #(.removeEventListener js/window "mousedown" h true)))
+   #js [(str table-id row-id col-id)])
+  ;; Typing on the cell that has the focus starts its input: the cell's editor
+  ;; has the keyboard, and a character typed into it is the first of the text.
+  (react/use-effect
+   (fn []
+     (let [h (fn [^js e]
+               (let [^js t (.-target e)
+                     editable? (and t (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName t)) (.-isContentEditable t)))]
+                 (when (and (= 1 (count (.-key e))) (not editable?)
+                            (not (.-metaKey e)) (not (.-ctrlKey e)) (not (.-altKey e))
+                            (or (not (flow/sub @flow/app-db :board.input.state/is-input-object-id? table-id vk))
+                                ;; Typed before the cell's editor is there to take it.
+                                (some? (get-in @flow/app-db [:common.table.editor.state/first-text table-id]))))
+                   (.preventDefault e)
+                   (swap! flow/app-db
+                          (fn [db]
+                            (let [typed (get-in db [:common.table.editor.state/first-text table-id])]
+                              (cond-> (assoc-in db [:common.table.editor.state/first-text table-id] (str typed (.-key e)))
+                                (nil? typed) (edit/start-edit vk table-id row-id col-id))))))))]
+       (.addEventListener js/window "keydown" h)
+       #(.removeEventListener js/window "keydown" h)))
    #js [(str table-id row-id col-id)])
   (react/use-effect
    (fn [] (fn [] (leave-cell-editor! vk table-id)))
@@ -308,8 +342,13 @@
         rows-sel? (or all? (= :rows (:kind sel)))
         ;; A press takes in `from` to `to`; with shift, from where the selection began.
         take-in (fn [kind from to ^js e]
-                  (let [anchor (if (and (.-shiftKey e) (= kind (:kind sel))) (:anchor sel) from)]
-                    (flow/dispatch ::select/select id anchor to kind)))
+                  (let [anchor (if (and (.-shiftKey e) (= kind (:kind sel))) (:anchor sel) from)
+                        ids (if (= :cols kind) col-ids row-ids)
+                        at (if (= :cols kind) second first)]
+                    (flow/dispatch (if (= :cols kind)
+                                     :common.table.selection.state/set-focus-anchor-col-id
+                                     :common.table.selection.state/set-focus-anchor-row-id)
+                                   id (nth ids (at anchor)) (nth ids (at to)))))
         top {:x (dec x) :y (- y 30) :width (+ width 2) :height 20}
         left {:x (- x 30) :y (dec y) :width 20 :height (+ height 2)}
         col-box (fn [i] (let [{cx :x cw :width} (get-in table [:data :cols (nth col-ids i)])]
@@ -341,7 +380,7 @@
          true #(take-in :cols [0 c0] [(dec nr) c1] %) (if all? dash-icon (bars-icon true)) #(grip-drag! vk table :cols c0 sel %)])
       ;; The plus on the line between two grips the pointer is at.
       (when-let [i hover-col]
-        [insert-plus {:x (col-line i) :y (:y top)} #(flow/dispatch :board.table.ops/insert-column id i)])]
+        [insert-plus {:x (col-line i) :y (:y top)} #(flow/dispatch :common.table.state.ops/insert-column id i)])]
      [strip vk left
       (for [i (range nr)
             :when (not (and rows-sel? (<= r0 i r1)))]
@@ -357,7 +396,7 @@
                :else (bars-icon false))
          #(grip-drag! vk table :rows r0 sel %)])
       (when-let [i hover-row]
-        [insert-plus {:x (:x left) :y (row-line i)} #(flow/dispatch :board.table.ops/insert-row id i)])
+        [insert-plus {:x (:x left) :y (row-line i)} #(flow/dispatch :common.table.state.ops/insert-row id i)])
       (when (and all? (pos? nr))
         ;; The header's grip shows through the merged button.
         (let [b (row-box 0)]
@@ -417,12 +456,15 @@
         (when-not (or (<sub ::dims-state/resizing?) (<sub ::reorder/dragging?)) ^{:key :tracker} [pointer-tracker])
         ^{:key :grips} [grips vk object sel]])
      ;; The cell that has the focus has its editor ready, once the mouse is up.
-     (when (and sel (= :cells (:kind sel)) (= (:anchor sel) (:focus sel))
-                (not (<sub ::selection-state/select-cell-mouse-pressed?)))
+     (when (and sel (not (<sub ::selection-state/select-cell-mouse-pressed?)) (not (<sub ::reorder/dragging?)))
        (let [[row-ids col-ids] (select/dims object)
-             [r c] (:focus sel)]
-         (when (and (< -1 r (count row-ids)) (< -1 c (count col-ids)))
-           ^{:key :cell-editor} [:f> cell-editor* vk (:item-id object) (nth row-ids r) (nth col-ids c)])))]))
+             ;; The cell the focus is in, or the first of the columns or rows the grips took in.
+             [r c] (case (:kind sel)
+                     :cells (:focus sel)
+                     (:cols :rows) (:anchor sel)
+                     nil)]
+         (when (and r (< -1 r (count row-ids)) (< -1 c (count col-ids)))
+           ^{:key :cell-editor} [:f> cell-editor* vk (:item-id object) (nth row-ids r) (nth col-ids c) (:kind sel)])))]))
 
 ;; The bar of grips along the table's top, which the context bar stays clear of.
 (defmethod frame/contextbar-collision-rects :fresh-table [object]

@@ -12,6 +12,14 @@
             [board.selection.views.multiselect :as multiselect]
             [board.table.edit :as edit]
             [board.table.model :as model]
+            [board.table.render :as table-render]
+            [common.reactions.state.emoji]
+            [editor.core.model.nodes :as nodes]
+            [editor.core.state.hover]
+            [editor.core.state.undo]
+            [editor.selection.move]
+            [editor.selection.state]
+            [items.state :as items]
             [board.viewport.auto-pan.views :as auto-pan]
             [board.viewport.state :as viewport]
             [common.table.editor.plugin]
@@ -122,19 +130,59 @@
 ;; rect in the selection chrome (board.table.views).
 (defn pressable?
   "Whether a press on table `object` is the table's own: it is the only thing
-  selected and no cell of it is in input mode."
+  selected."
   [vk object ^js e]
   (let [db @flow/app-db id (:item-id object)]
     (and (zero? (.-button e))
-         (flow/sub db ::selection/selected-only-object-id? vk id)
-         (not (flow/sub db :board.input.state/is-input-object-id? id vk)))))
+         (flow/sub db ::selection/selected-only-object-id? vk id))))
+
+(defn- click-into-cell!
+  "The press on the cell whose editor is ready: the editor puts the caret where
+  the pointer is and the cell goes into input mode (set-input-cell-id), the
+  events of the original's editor on that click."
+  [vk id cell-ids pos]
+  (let [[row-id col-id] cell-ids
+        db @flow/app-db
+        blocks (table-render/row-cells (items/get-item db row-id) col-id)
+        block-id (ffirst (sort-by (comp str :idx val) blocks))
+        text (apply str (map (comp nodes/text :content val) (sort-by (comp str :idx val) blocks)))]
+    (flow/dispatch :editor.core.state.hover/set-hover-closest-block-id block-id)
+    (flow/dispatch :editor.core.state.undo/reg-checkpoint vk id)
+    (flow/dispatch :editor.selection.state/set-first-click-has-happened id false)
+    (flow/dispatch :editor.selection.move/collapse-selection id pos)
+    (flow/dispatch :editor.selection.state/start-drag-select id)
+    (flow/dispatch :editor.core.state.focus/request-focus id)
+    (flow/dispatch :common.table.editor.state/set-input-cell-id id cell-ids)
+    (quiet! edit/start-edit vk id row-id col-id :click-pos pos)
+    (flow/dispatch :editor.core.state.focus/request-focus id)
+    (flow/dispatch :editor.selection.state/end-drag-select id)
+    ;; The cell's editor context is built again as it goes into input mode.
+    (flow/dispatch :common.reactions.state.emoji/load-emojis)
+    (flow/dispatch :common.reactions.state.emoji/load-emojis)
+    (flow/dispatch :editor.selection.move/set-orientation-from-point id text)
+    (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update id false)))
+
+(declare press-cell-or-gap!)
 
 (defn press!
   "The press `e` at board `pos` on the selected table `object`."
   [vk object ^js e pos]
   (let [db @flow/app-db
         id (:item-id object)]
-    (.stopPropagation e)
+    ;; A press on the cell in input mode is its editor's.
+    (when-not (and (flow/sub db :board.input.state/is-input-object-id? id vk)
+                   (= (get-in object [:data :edit-cell])
+                      (when-let [[r c] (cell-index object pos)]
+                        (let [[row-ids col-ids] (dims object)] [(nth row-ids r) (nth col-ids c)]))))
+      (.stopPropagation e)
+      (when (flow/sub db :board.input.state/is-input-object-id? id vk)
+        ;; Another cell is pressed: the cell in input mode is left (it is no event).
+        (quiet! editor-state/exit-input-mode id))
+      (press-cell-or-gap! vk object e pos))))
+
+(defn- press-cell-or-gap! [vk object ^js e pos]
+  (let [db @flow/app-db
+        id (:item-id object)]
     (when-let [cell (cell-index object pos)]
       (let [sel (get-in db [model/selection-key id])
             [row-ids col-ids] (dims object)
@@ -143,16 +191,16 @@
         (cond
           ;; The cell whose editor is ready is pressed: its editor takes the press.
           (and (= ready cell-ids) (not (.-shiftKey e)))
-          (quiet! edit/start-edit vk id (first cell-ids) (second cell-ids) :click-pos pos)
+          (click-into-cell! vk id cell-ids pos)
 
-          ;; Shift takes in the cells up to this one; no editor is ready for a range.
-          (and (.-shiftKey e) sel)
-          (do (when ready (flow/dispatch :editor.core.state.focus/set-dom-focus id false))
-              (quiet! select id (:anchor sel) cell :cells))
-
+          ;; Any other press on a cell is a press as on an object (the pointer is
+          ;; pressed on the cells, the auto-pan runs); shift takes in the cells up to
+          ;; this one, the focus cell being this one.
           :else
           (do (flow/dispatch :common.table.selection.state/set-select-cell-mouse-pressed true)
-              (when-not (and sel (in-selection? sel cell) (not= (:anchor sel) (:focus sel)))
+              (cond
+                (and (.-shiftKey e) sel) (quiet! select id (:anchor sel) cell :cells)
+                (not (and sel (in-selection? sel cell) (not= (:anchor sel) (:focus sel))))
                 (quiet! select id cell cell :cells))
               (press-cell! vk id e)
               (when ready (flow/dispatch :editor.core.state.focus/set-dom-focus id false))

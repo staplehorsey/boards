@@ -13,6 +13,7 @@
   (:require [board.attachment.model :as attachment-model]
             [board.editor.state :as editor]
             [board.input.state]
+            [common.table.editor.state]
             [board.mindmap.state]
             [board.object.render :as render]
             [board.text.layout :as layout]
@@ -1322,6 +1323,12 @@
              (fire :editor.core.state.focus/set-focus-dom-input-on-update editor-id false))
            ;; The cell in input mode: its editor takes the keyboard.
            (when table? (flow/dispatch :editor.core.state.focus/engage-editor editor-id))
+           ;; A cell started by typing on it begins with that character.
+           (when-let [text (get-in @flow/app-db [:common.table.editor.state/first-text editor-id])]
+             (swap! flow/app-db update :common.table.editor.state/first-text dissoc editor-id)
+             (when-let [[a f] (selection-now el (.-current pending-caret))]
+               (flow/dispatch-sync ::input/insert-replacement-text! vk editor-id a f text)
+               (caret-after! (.-current pending-caret))))
            ;; Once the editor has rendered again (after the context bar measures),
            ;; its blocks are checked again (and, in the page's first editor, marked
            ;; again first). In the original this is the spellcheck sub (G_d)
@@ -1330,8 +1337,8 @@
                    (js/requestAnimationFrame
                     (fn []
                       (when (= :first (.-current mounted))
-                        (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id))
-                      (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)))))
+                        (fire :editor.spelling.state/mark-all-blocks-dirty editor-id))
+                      (fire :editor.spelling.state/spellcheck-dirty-blocks editor-id)))))
          (fn []
            (some-> @remark-frame js/cancelAnimationFrame)
            ;; The spelling plugin's pending check goes with the editor.

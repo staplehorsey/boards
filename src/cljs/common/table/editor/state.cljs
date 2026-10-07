@@ -13,6 +13,7 @@
   (:require [board.input.state :as input]
             [board.table.format :as format]
             [board.table.model :as model]
+            [common.reactions.state.emoji]
             [editor.selection.state]
             [items.state :as items]
             [uni.flow :as flow]))
@@ -55,6 +56,9 @@
     (let [vk (get-in db [::input/root :viewport-key])
           [row-id col-id] (get-in (items/get-item db table-id) [:data :edit-cell])]
       (-> (input/unset-input-object-id db)
+          ;; The cell's editor context is built again, which asks for the emojis the
+          ;; full plugins want.
+          (flow/call-event :common.reactions.state.emoji/load-emojis)
           ;; The cell stays in view.
           (as-> db (if-let [rect (and row-id (cell-rect db table-id [row-id col-id]))]
                      (flow/call-event db :editor.selection.state/scroll-to-cursor vk rect)
@@ -70,3 +74,11 @@
                   (get-in (items/get-item db table-id) [:data :edit-cell]))))
 
 (flow/reg-sub ::input? (fn [db table-id] (some? (flow/sub db ::input-cell table-id))))
+
+(defn set-input-cell-id
+  "Cell [row-id col-id] of table `table-id` is the one in input mode (nil: none).
+  Original: set-input-cell-id (P3k)."
+  [db table-id cell]
+  (if cell (assoc-in db [::input-cell-id table-id] cell) (update db ::input-cell-id dissoc table-id)))
+
+(flow/reg-event ::set-input-cell-id set-input-cell-id)
