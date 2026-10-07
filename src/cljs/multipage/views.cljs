@@ -10,6 +10,7 @@
             [common.menu :as menu]
             [common.link :refer [link]]
             [common.tooltip :refer [tooltip]]
+            [board.template.state]
             [file.state.create]
             [file.titlebar.views :as file-titlebar]
             [items.model :as model]
@@ -18,6 +19,7 @@
             [items.views.content :as content]
             [folder.state.tabbed-layout]
             [items.views.meta]
+            [items.new.state.actions]
             [items.views.titlebar :as titlebar]
             [multipage.state :as state]
             [reagent.core :as r]
@@ -27,43 +29,48 @@
 (defmethod content/wrap-in-parent-content? :multipage [_] true)
 
 (def ^:private add-options
-  "What a page can be, where the agent is. Original: v5h (Board \"Add board
-  page\", Doc \"Add doc page\", Ask agent... \"Ask agent to add page\"; From
-  template and Folder pages are not ported)."
-  [{:title "Board" :hint "Add board page" :icon :file-outline-board-20
+  "What a new page can be. Original: the new-tab menu oxi (folder-new-tab):
+  Board, Doc, Folder, From template, and Ask agent... where the agent is
+  (mxi, ask-agent-available?)."
+  [{:title "Board" :icon :file-outline-board-20
     :on-click #(flow/dispatch ::state/add-page %)}
-   {:title "Doc" :hint "Add doc page" :icon :file-doc-outline-2-20
+   {:title "Doc" :icon :file-doc-outline-2-20
     :on-click #(flow/dispatch :file.state.create/create-file-in % :page nil {:from :multipage-tabs})}
-   {:title "Ask agent..." :hint "Ask agent to add page" :icon :ask-ai-outline-20
+   {:title "Folder" :icon :folder-outline-20
+    :on-click #(flow/dispatch :items.new.state.actions/new-folder {:parent-id % :from :multipage-tabs})}
+   {:title "From template" :icon :template-20
+    :on-click #(flow/dispatch :board.template.state/open-template-dialog {:location-id %})}
+   {:title "Ask agent..." :icon :ask-ai-outline-20 :agent? true
     :on-click #(flow/dispatch :ai.chat.state/ask-agent {:parent-id % :from :multipage-tabs})}])
 
 (defn- add-menu [multipage-id close!]
-  [:<>
-   [:div {:style {:position :fixed :inset 0 :z-index 10} :on-click close!}]
-   [:div {:role :menu :data-wc "multipage-add-menu"
-          :style {:position :absolute :top "32px" :right 0 :z-index 11 :min-width "180px" :padding "4px" :border-radius "8px"
-                  :background-color "var(--us-bg-base-4315fdef)" :border "1px solid var(--us-border-base-1a2a8605)"
-                  :box-shadow "0 4px 16px rgba(15,18,21,.12)"}}
-    (for [{:keys [title hint icon on-click]} add-options]
-      ^{:key title}
-      [menu/menu-item {:icon icon :title title :container-props {:title hint}
-                       :on-click #(do (close!) (on-click multipage-id))}])]])
+  (let [agent? (<sub :ai.chat.state/ask-agent-available?)]
+    [:<>
+     [:div {:style {:position :fixed :inset 0 :z-index 10} :on-click close!}]
+     [:div {:role :menu :data-wc "folder-new-tab"
+            :style {:position :absolute :top "32px" :left 0 :z-index 11 :width "160px" :padding "4px" :border-radius "8px"
+                    :background-color "var(--us-bg-base-4315fdef)" :border "1px solid var(--us-border-base-1a2a8605)"
+                    :box-shadow "0 4px 16px rgba(15,18,21,.12)"}}
+      (for [{:keys [title icon on-click] :as o} add-options
+            :when (or agent? (not (:agent? o)))]
+        ^{:key title}
+        [menu/menu-item {:icon icon :title title
+                         :on-click #(do (close!) (on-click multipage-id))}])]]))
 
 (defn- add-page-button
-  "The + after the tabs: a new board page, or, where the agent is, a menu of
-  what to add. Original: the add-page menu (v5h)."
+  "The + after the tabs opens what to add. Original: qxi (the new-tab button
+  and its menu)."
   [multipage-id]
   (r/with-let [open? (r/atom false)]
-    (let [menu? (<sub :ai.chat.state/ask-agent-available?)]
-      [:div {:style {:position :relative}}
-       [tooltip {:tooltip "Add page" :alignment :bottom :distance 8}
-        [:button {:type :button :data-wc "multipage-add-page" :aria-label "Add page" :aria-haspopup (when menu? :menu)
-                  :on-click #(if menu? (swap! open? not) (flow/dispatch ::state/add-page multipage-id))
-                  :class (css :display :flex :align-items :center :justify-content :center :width "28px" :height "28px"
-                              :margin-bottom "2px" :border-radius "4px" :color (v :fg-subtle)
-                              "&:hover" {:background-color (v :bg-navbar-hover)})}
-         [icon {:icon :add-16}]]]
-       (when (and menu? @open?) [add-menu multipage-id #(reset! open? false)])])))
+    [:div {:style {:position :relative}}
+     [tooltip {:tooltip "Add page" :alignment :bottom :distance 8}
+      [:button {:type :button :data-wc "multipage-add-page" :aria-label "Add page" :aria-haspopup :menu :aria-expanded @open?
+                :on-click #(swap! open? not)
+                :class (css :display :flex :align-items :center :justify-content :center :width "28px" :height "28px"
+                            :margin-bottom "2px" :border-radius "4px" :color (v :fg-subtle)
+                            "&:hover" {:background-color (v :bg-navbar-hover)})}
+       [icon {:icon :add-16}]]]
+     (when @open? [add-menu multipage-id #(reset! open? false)])]))
 
 (defn- tab
   "One page. Original: the tab of the tab row. A tab of a writable folder is

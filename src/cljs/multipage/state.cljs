@@ -31,7 +31,8 @@
 (defmethod tree/can-parent? :multipage [_] true)
 (defmethod tree/orderable-tree-item? :multipage [_] true)
 
-(defn- page? [item] (and (= :file (:item-type item)) (not (items/removed? item)) (not (items/deleted? item))))
+;; A page is a board, a doc or a folder (original: "Add folder page").
+(defn- page? [item] (and (#{:file :folder} (:item-type item)) (not (items/removed? item)) (not (items/deleted? item))))
 
 (flow/reg-sub ::page-ids
               ;; The ordered pages of tabbed folder `id`. Original: the tabs of mpX.
@@ -86,7 +87,7 @@
 (defn page-selected
   "Called when a page opens: remembers it in its tabbed folder."
   [db item]
-  (if (and (= :file (:item-type item)) (= :multipage (:item-type (items/get-item db (:parent-id item)))))
+  (if (and (#{:file :folder} (:item-type item)) (= :multipage (:item-type (items/get-item db (:parent-id item)))))
     (remember-page db (:parent-id item) (:item-id item))
     db))
 
