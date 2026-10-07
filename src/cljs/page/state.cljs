@@ -1,18 +1,18 @@
 (ns page.state
-  "A doc page's content: the blocks of its editor, kept in the file item
-  (:data :content). The first block is the title, which is also the file's
-  title, and an empty paragraph always ends the page. Original: the page
-  editor's document (main.js n3) and its title plugin.
-  TODO(port): the original keeps the document as items of their own: each
-  block is a :block item under the page (its :tag, :idx and its text as a map
-  of nodes, a character each, keyed by index) and the page's title is the
-  file's :nodes; here the blocks are one :content map in the file item (and
-  text is runs of strings), so a doc saved by the original is not read, nor
-  does ours read as one."
-  (:require [clojure.string :as str]
+  "A doc page's content. The doc is stored as the original stores it (see
+  page.model): its file item has the title, and each other block is a :block
+  item under it with its text as nodes. The editor works on the doc as one
+  content map (:data :content: the first block is the title, whose id is the
+  doc's), made from those items by `editable` and written back into them by
+  `save`. An empty paragraph always ends the page. Original: the page
+  editor's document (main.js n3) and its title plugin."
+  (:require [app.transit :as transit]
             [board.text.layout :as layout]
+            [clojure.string :as str]
             [items.state :as items]
-            [uni.core.str-index :as str-index]))
+            [page.model :as model]
+            [uni.core.str-index :as str-index]
+            [uni.flow :as flow]))
 
 (defn- sorted [content] (sort-by (comp str :idx val) content))
 
@@ -20,6 +20,59 @@
   "The text of the first block: the doc's title."
   [content]
   (some-> (first (sorted content)) val layout/block-text (str/replace #"\s*[\r\n]\s*" " ") str/trim))
+
+(defn page? [item] (model/page-file? item))
+
+;; ---------------------------------------------------------------------------
+;; Reading
+
+(defonce ^{:private true :doc "Block item -> the editor's block made of it, so a block that didn't change is
+  the same value (and the editor can tell)."}
+  made (js/WeakMap.))
+
+(defn- block-of [item]
+  (or (.get made item)
+      (let [block (model/data->block (:data item))]
+        (.set made item block)
+        block)))
+
+(defn- title-content [file]
+  (let [title (get-in file [:data :title])
+        text (if (string? title) title (model/title-text (get-in file [:data :nodes])))]
+    (if (seq text) [text] [])))
+
+(defn live-blocks
+  "The block items among `children` (a map of items) that are not deleted."
+  [children]
+  (filter #(and (= :block (:item-type %)) (not (:deleted %))) (vals children)))
+
+(defn content-of
+  "The content map of doc `file` with `children` (a map of its items)."
+  [file children]
+  (into {(:item-id file) {:tag :title :content (title-content file)}}
+        (map (juxt :item-id block-of))
+        (live-blocks children)))
+
+(defn hydrate
+  "Doc `file` with its blocks as :content, as the editor takes it."
+  [file children]
+  (assoc-in file [:data :content] (content-of file children)))
+
+(defn editable
+  "The doc `id` as the editor takes it: its file with its blocks as :content."
+  [db id]
+  (when-let [file (items/get-item db id)]
+    (when (page? file) (hydrate file (items/children db id)))))
+
+(flow/reg-sub ::doc
+              ;; The doc `page-id` with its blocks as :content.
+              (fn [{:keys [file children]} _]
+                (when (and file (page? file)) (hydrate file children)))
+              (fn [page-id] {:file [:items.state/item page-id]
+                             :children [:items.state/parent-children page-id]}))
+
+;; ---------------------------------------------------------------------------
+;; Writing
 
 (defn with-title-and-tail
   "Page file `item` with its first block a title, an empty paragraph at the
@@ -38,9 +91,37 @@
         (assoc-in [:data :content] content)
         (assoc-in [:data :title] (or (title-text content) "")))))
 
-(defn page? [item] (= :page (get-in item [:data :file-type])))
+(defn- save-block
+  "The block item of `block` (an editor block) of doc `file`, saved over
+  `old` (its item, if it has one) when it changed."
+  [db file id block old]
+  (if (and old (not (:deleted old)) (identical? block (.get made old)))
+    db
+    (let [data (model/block->data (get-in old [:data :nodes]) block)]
+      (if (and old (not (:deleted old)) (= data (:data old)))
+        db
+        (items/upsert-item-and-sync db (if old
+                                         (assoc old :data data :deleted nil)
+                                         (model/block-item file id data)))))))
 
 (defn save
-  "Saves the edited page item (changes by the editor), marked for sync."
+  "Saves the edited page item (changes by the editor): its file, and the blocks
+  that changed, marked for sync. A block the editor no longer has is deleted."
   [db item]
-  (items/upsert-item-and-sync db (with-title-and-tail item)))
+  (let [item (with-title-and-tail item)
+        content (get-in item [:data :content])
+        file-id (:item-id item)
+        [title-id title-block] (first (sorted content))
+        text (title-text content)
+        file (-> item
+                 (update :data dissoc :content)
+                 (update :data model/title-data text))
+        children (items/children db file-id)
+        body (remove (fn [[id _]] (= id title-id)) content)
+        db (reduce (fn [db [id block]] (save-block db file id block (get children id))) db body)
+        gone (remove #(or (:deleted %) (contains? content (:item-id %)))
+                     (filter #(= :block (:item-type %)) (vals children)))
+        db (reduce (fn [db b] (items/upsert-item-and-sync db (assoc b :deleted (transit/now)))) db gone)]
+    (if (= file (items/get-item db file-id))
+      db
+      (items/upsert-item-and-sync db file))))

@@ -14,6 +14,7 @@
             [editor.spelling.model]
             [editor.spelling.packs :as packs]
             [items.state :as items]
+            [page.state :as page]
             [uni.flow :as flow]))
 
 (defn- language-code
@@ -180,7 +181,7 @@
   `slice-ms` leaves the blocks it hasn't reached to the next event (:todo).
   Original: M_d."
   [db editor-id & _]
-  (let [object (when (contains? (::root db) editor-id) (some-> (items/get-item db editor-id) frame/editable))
+  (let [object (when (contains? (::root db) editor-id) (some-> (or (page/editable db editor-id) (items/get-item db editor-id)) frame/editable))
         content (get-in object [:data :content])]
     (if-not (map? content)
       (update db ::root dissoc editor-id)

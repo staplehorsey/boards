@@ -24,6 +24,7 @@
             [editor.plugin.hooks :as hooks]
             [editor.ref.plugins.search-menu.state :as search]
             [items.state :as items]
+            [page.state :as page]
             [uni.flow :as flow]))
 
 (def plugin {:id :editor.slash.state/plugin})
@@ -91,7 +92,7 @@
 (defn query-of
   "What is typed after the slash in the menu's block."
   [db {:keys [editor-id block-id]}]
-  (let [o (items/get-item db editor-id)
+  (let [o (page/editable db editor-id)
         text (some-> (get-in o [:data :content block-id]) layout/block-text)]
     (when (and text (str/starts-with? text "/")) (subs text 1))))
 
@@ -103,7 +104,7 @@
     db
     (let [open (::open db)
           bid (caret-block db)
-          o (items/get-item db editor-id)
+          o (page/editable db editor-id)
           text (some-> (get-in o [:data :content bid]) layout/block-text)]
       (cond
         (and open (= bid (:block-id open)) (some? (query-of db open)))
