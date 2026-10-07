@@ -49,12 +49,21 @@ repository root.
   caching for hashed files, no-cache for `index.html`/`sw.js`), and a
   `version.json`. Files: `scripts/dist-web.mjs`, `src/html/sw.js`,
   `package.json`.
-- [x] The base path: the bundle is served at the root of an origin
-  (`https://boards.example.com/`). `dist:web` refuses a sub-path because the
-  client's absolute paths would break; a sub-path build is a TODO below.
-- [ ] Sub-path deployments (`https://example.com/boards/`): a base-path
-  closure define used by every `/s/…` reference, the router and the service
-  worker scope. Files: `src/cljs/**` (many lanes), `src/html/*`.
+- [x] The base path: by default the bundle is served at the root of an
+  origin (`https://boards.example.com/`); see the sub-path item below.
+- [x] Sub-path deployments: `npm run dist:web -- --base /boards` builds for
+  `https://example.com/boards/`. The client gets the base as `app.base/path`
+  (the router prefixes its paths with it and strips it from URLs; the service
+  worker registers there); the static files' absolute paths (`"/s/…"`,
+  `url(/fonts/…)`, `src="/js/…"`) are rewritten; `_redirects`/`_headers` name
+  the base. The worker asks for the whole origin's scope so it can still
+  answer the library's `/local/assets/<id>` (the host sends
+  `Service-Worker-Allowed: /` with `sw.js`, which `_headers` does); without
+  it, it settles for the base, and uploaded images still draw on boards
+  (they are read from IndexedDB) but not where the page loads them by URL.
+  `npm run test:web -- dist/web` checks either build. Files:
+  `src/cljs/app/base.cljs`, `src/cljs/red/router.cljs`,
+  `src/cljs/local/service_worker.cljs`, `src/html/sw.js`, `scripts/dist-web.mjs`.
 - [x] `--no-dictionaries` for hosts with file-count or size limits (the
   spelling packs are 149 MB; they load only when a language is chosen).
 - [ ] CDN deploy: a CI job that uploads `dist/web/` (see "CI and releases").
