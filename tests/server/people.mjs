@@ -72,8 +72,8 @@ await run('people', async browser => {
     await owner.call('items.share', {'item-id': plans.id, email: guest.email, role: 'editor'});
     await owner.call('items.share', {'item-id': notes.id, email: 'not-yet@example.com', role: 'viewer'});
     const visitor = user('PplVisitor');
-    const link = await owner.call('items.share', {'item-id': notes.id, role: 'viewer'});
-    await visitor.call('items.open-share-link', {token: link.url.split('/').pop()});
+    await owner.call('items.set-public-access', {'item-id': notes.id, access: 'view'});
+    await visitor.call('items.open-public', {'item-id': notes.id});
     const guests = await owner.call('guests.list', {'workspace-id': w});
     assert.deepEqual(guests.map(g => g.email).sort(), [guest.email, 'not-yet@example.com', visitor.email].sort());
     assert.deepEqual(guests.find(g => g.email === guest.email)['shared-items'].map(s => [s.title, s.role]), [['Plans', 'editor']]);
@@ -97,6 +97,10 @@ await run('people', async browser => {
     ownerPage.once('dialog', d => d.accept());
     await ownerPage.locator(`[data-wc=guest-row][data-email="${visitor.email}"]`).getByRole('button', {name: 'Remove'}).click();
     await ownerPage.locator(`[data-wc=guest-row][data-email="${visitor.email}"]`).waitFor({state: 'detached'});
+    assert.ok(!(await owner.call('guests.list', {'workspace-id': w})).some(g => g.email === visitor.email));
+    assert.ok(!(await visitor.call('items.list-shared-with-me')).some(i => i['item-id'] === notes.id));
+    // The board is still open to anyone with its link until its public access is off.
+    await owner.call('items.set-public-access', {'item-id': notes.id, access: 'disabled'});
     await rejects(visitor.call('items.sync-shared', {'item-id': notes.id}), 403);
     // Someone who is no guest can't be "promoted" into the workspace.
     await rejects(owner.call('guests.promote', {'workspace-id': w, 'user-id': (await user('PplStranger').call('account.get-user'))['user-id'], role: 'member'}), 404);

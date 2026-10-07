@@ -80,8 +80,10 @@ per-item version). The server stores items the same way:
   `data`: the user's settings as transit text), `sessions`, `api_tokens`,
   `stripe_events` (webhook idempotency), `settings`, `sso_providers`,
   `password_resets`.
-- `shares` (a board or folder shared with a user, a team or a link, as viewer
-  or editor; a link may have a password) and `share_visits` (who opened a link share).
+- `shares` (a board or folder shared with a user or a team, as viewer,
+  commenter or editor), `item_public` (an item's public access: `access`,
+  the password's hash, `allow_visitor_updates`; migration `0035`) and
+  `public_visits` (who opened an item by it, and entered its password).
 - `emojis`, `favorites`, `role_requests` and `access_requests` (migration `0015`).
 - `assets` (uploads: parts, size, state) and the files themselves under
   `STORAGE_DIR`.
@@ -580,7 +582,9 @@ agents send `Authorization: Bearer <token>`.
 | `favorites.list` / `add` / `remove` / `reorder` | `workspace-id` / `+ item-id` / `+ item-id` / `+ item-id, before-id?` | `{items: [{item-id, idx}]}`: the caller's own pinlist, in order |
 | `workspace.request-role-change` | `workspace-id`, `role`? (`editor`) | `{}`: a viewer asks the admins for editor access (400 `already-editor`); `workspace.get-role-request` → `{requested}`; admins: `workspace.list-role-requests` → `[{user-id, name, email, role, created}]` and `workspace.resolve-role-request {workspace-id, user-id, approve}` |
 | `items.get-access-info` / `request-access` / `list-access-requests` / `resolve-access-request` | `item-id` / `item-id, message?` (250 chars) / `item-id` / `request-id, approve, role?` | `{has-access, owners, requested}` / `{}` / `[{request-id, user-id, name, email, message, created}]` / `{}` (approving shares the item with the person) |
-| `items.set-share-password` | `share-id`, `password`? (none: off) | `{password?}`; link shares take a `password` in `items.share` too, and `items.list-shares` says `password?`. `items.open-share-link {token, password?}` answers 423 `password-required` / `wrong-password` until unlocked (once per person) |
+| `items.get-public-access` | `item-id` | `{access (disabled\|view\|comment\|readwrite), password?, allow-visitor-updates, url, links-allowed?, can-change?, inherited-from?}` (anyone who can open it; never the password) |
+| `items.set-public-access` | `item-id`, `access`?, `password`? (8+ characters; null or "" takes it off), `allow-visitor-updates`? | the same three; editors of the item, a board, doc or folder; 403 `public-links-disabled` / `external-sharing-disabled` to turn it on where the workspace doesn't allow it. A new password asks everyone again |
+| `items.open-public` | `item-id`, `password`? | `{item-id, workspace-id, member?}`: opens it by its public access; 423 `password-required` / `wrong-password` until entered (once per person; 10 tries per person, 100 in all per 10 minutes, then 429); 404 when it has none |
 | `account.get-avatar` | `user-id`? | `{user-id, name, first-name, last-name, email}` of someone who shares a workspace with you (404 otherwise) |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
 | `account.create-customer-portal-session` | `workspace-id` | `{url}` |
@@ -599,7 +603,7 @@ agents send `Authorization: Bearer <token>`.
 | `team.join` | `team-id` | `{}` (an open team) |
 | `team.add-members` / `update-member` / `remove-member` | `team-id, user-ids` / `team-id, user-id, role` | |
 | `items.sync` | `workspace-id, since?, items?, connection?` | `{stag, items: [item]}` |
-| `items.share` | `item-id` and `email` / `team-id` / neither (a link), `role` (`viewer`/`commenter`/`editor`) | `{share-id, url?}` |
+| `items.share` | `item-id` and `email` / `team-id`, `role` (`viewer`/`commenter`/`editor`) | `{share-id}` (400 with neither: anyone with the link is the item's public access) |
 | `notifications.list` | `workspace-id`, `limit`? (1-200, default 100), `cursor`? (the `created` ms of the last one seen) | `{notifications: [{notification-id, notification-reason (mention, reply, comment, assignment), actors: [{user-id, name}], item-id, item-type, title, board-id, board-title, comment-id, thread-id, excerpt, created (ms), read, removed}], total-count, unread-count, has-more?, cursor}`, newest first, the caller's own |
 | `notifications.get` | `workspace-id`, `notification-ids` | the same, for those |
 | `notifications.set-read` | `workspace-id`, `notification-ids` or `all?`, `flag`? (false: unread) | `{total-count, unread-count}` |
@@ -608,7 +612,6 @@ agents send `Authorization: Bearer <token>`.
 | `items.comments.recipients` | `item-id` (an object, a task, a page or a comment of a thread) | `{members: [{kind: user, user-id, name, email}], teams: [{kind: team, team-id, name, member-count}], participant-ids, notified-ids}`: who can be mentioned (a guest sees only the thread's people) and who a new comment there tells |
 | `items.list-mention-suggestions` | `item-id`, `search-text`, `limit`? (default 20), `self-first?` | `{suggestions: [member or team, as above]}`, those whose name or email matches, the best first (a prefix, then the thread's people) |
 | `items.list-shares` / `unshare` | `item-id` / `share-id` | |
-| `items.open-share-link` | `token` (from `/share/{token}`) | `{item-id}` |
 | `items.list-shared-with-me` / `items.sync-shared` | — / `item-id` | items shared with a guest / `{role, items}` (the subtree) |
 | `assets.presign` (`bucket.presign`, `imager.presign-object-request`) | `workspace-id, content-type, item-id?` | `{asset-id, upload-url, url}`: PUT the file to `upload-url` (once), show it from `url` |
 | `attachment.initiate-upload` | `workspace-id, attachment-id, content-type, file-name, file-size, num-of-parts` | `{attachment-id, parts: [{part-number, url}]}`: PUT each part (up to 10 MiB) to its `url`; 413 `attachment-size-limit` when the file is over the plan's limit, 402 `attachment-storage-limit` when the workspace's storage is full |
@@ -723,51 +726,60 @@ board's undo.
 
 ### Sharing in the client
 
-`/?item=<id>` (where `/share/{token}` and share emails lead) opens the shared
+`/?item=<id>` (where share emails lead), or a board's own address for someone
+outside its workspace (`items.open-public`), opens the shared
 board or folder. A member of its workspace gets it in their workspace; anyone
 else is a guest: the page reads it with `items.sync-shared`, follows it on
 `/api/events.sub?item-id=`, and shows a "Shared with you" workspace whose tree
 is the shared item, read-only for a viewer and editable for an editor (a
 role change applies on the next load). A reload while a guest stays there
 until the user switches workspace. Boards and folders have a Share button
-(people by email, workspace teams, links, remove) and the navbar lists what
+(people by email, workspace teams, anyone with the link, remove) and the navbar lists what
 other workspaces shared with the user (`items.list-shared-with-me`).
 
-### Public links, anonymous visitors and embeds
+### Public access, anonymous visitors and embeds
 
-A share link (`/share/{token}`) opens without an account. Someone not signed
-in becomes an anonymous **visitor** (`visitors.rs`): a `users` row flagged
+As in the original (`[:policy :public {:access :password
+:allow-visitor-updates}]`), an item's own address opens for anyone when its
+**public access** is on (the Share dialog's "Anyone with a link": no access,
+can view, can comment, can edit; the nearest item up the tree with a setting
+decides). There are no secret link tokens: the item's id is its address, and
+the setting is the whole of who may open it. Someone not signed in who opens
+it gets a visitor session from `POST /api/account.get-visitor-token
+{item-id}` (a uuid or the labeled URL's short id; 404 and no session for an
+item nobody may open) and becomes an anonymous **visitor** (`visitors.rs`): a `users` row flagged
 `visitor` with a session in the `boards_visitor` cookie (`SameSite=None;
 Secure; Partitioned` over HTTPS, so it works in an embed; at most 30 new
 visitors per address an hour; forgotten 30 days after their session ends).
 A visitor is a guest of the shared item and nothing more:
 
-- only link shares reach them, and only as viewers unless the link allows
-  anonymous visitors its access (`items.share {…, allow-anonymous}` or
-  `items.set-share-anonymous {share-id, allow}`, editors of the item; the
-  original's "Allow anonymous comments (and edits)", off by default);
-  signed-in people with the link get its access either way;
+- only public access reaches them, and only as viewers unless it allows
+  visitor updates (`items.set-public-access {…, allow-visitor-updates}`,
+  editors of the item; the original's "Allow anonymous comments (and
+  edits)", off by default); signed-in people get its access either way;
 - the API answers a visitor only `visitors::ACTIONS` (reading what is
-  shared, opening links, mention suggestions, the user's own settings);
-  everything else is 403 `sign-in-required`; MCP, invitations and API tokens
-  are for accounts; writes go through the guest socket with the role above;
+  shared, opening it, mention suggestions, the user's own settings);
+  everything else is 403 `sign-in-required` (also reports: only accounts
+  report); MCP, invitations and API tokens are for accounts; writes go
+  through the guest socket with the role above;
 - `account.get-user` answers `visitor?: true` and no workspaces;
   `account.get-avatar` names a visitor "Anonymous viewer".
 
-A link with a password asks visitors for it too (10 tries per person and
-100 in all per 10 minutes). Removing a link, changing its password or its
-anonymous setting tells the guests' open sockets, which check their access
+Public access with a password asks for it (`items.open-public`; 10 tries
+per person and 100 in all per 10 minutes); members never need it, and the
+hash never leaves the server. Turning it off, changing its password or its
+visitor updates tells the guests' open sockets, which check their access
 again and close when it is gone (the account event `shares` on the
-workspace channel). `items.list-shares` answers a link's `url` and `token`
-again to the item's editors (links made before this keep only a hash).
+workspace channel). Link shares and their tokens from before migration
+`0035` are gone; their old `/share/` addresses no longer open anything.
 
 **Leaving and the workspace's link policy**: a guest gives back what was
-shared with them with `guests.leave-item {item-id}` (their own share and the
-links of it they opened; "Leave board" in its menus). `workspace.get-link-access
+shared with them with `guests.leave-item {item-id}` (their own share and
+their visit by its public access; "Leave board" in its menus). `workspace.get-link-access
 {workspace-id}` (members) and `workspace.set-link-access {workspace-id,
 workspace-external-links: allowed|disabled}` (admins; Settings → General,
-"Public link access"): disabled, no link can be made and every link of the
-workspace stops working at once (its guests' sockets close); people and teams
+"Public link access"): disabled, no public access can be turned on and every
+item's stops working at once (its guests' sockets close); people and teams
 can still be given access. A change to an item's shares tells the guest sockets
 of it and of what is inside it (account event `shares:<item-id>`, or `shares`
 for the workspace's setting); members' sockets don't pass it on. A visitor's
@@ -775,8 +787,9 @@ session also fails closed on the routes that aren't for them: exports and
 imports, the task export, `/auth/connect`, MCP and the Platform admin pages.
 
 **Embeds**: the Share dialog's Embed tab (the board menu's Embed…) shows
-`<iframe … src="/embed/{token}?color-mode=light|dark|system[&presentation=1][&vw=…]">`;
-`GET /embed/{token}` lets the visitor in like `/share/` and opens
+`<iframe … src="/embed/{short id}?color-mode=light|dark|system[&presentation=1][&vw=…]">`
+(the original's address); `GET /embed/{id}` makes a visitor for an item
+anyone may open (404 otherwise; a signed-in caller as themselves) and opens
 `/?item=<id>&embed=1&…`, where the app shows the board alone
 (`board.embed.state`). HTML pages may be framed by any site with `embed=1`
 in the address and only by the app itself otherwise (`Content-Security-Policy:
@@ -857,7 +870,7 @@ board is enough): `Title, Status, Assignee, Due date, Tags, Followers, Created, 
 
 `GET /auth/login?next=&org=`, `GET /auth/callback`, `POST /auth/logout`,
 `GET /invite/{token}` (joins, then opens `/?workspace=<id>`),
-`GET /share/{token}` (opens the shared item at `/?item=<id>`), `GET /app-config`,
+`GET /embed/{id}` (an item's embed), `POST /api/account.get-visitor-token`, `GET /app-config`,
 `POST /stripe/webhook`, `GET /internal/tls-allowed?domain=` (Caddy),
 `POST /mcp`, `GET /healthz`, `GET /admin` (Platform admin), `GET /setup`
 (the sign-in page). With `DEV_AUTH=1` only:
@@ -984,7 +997,7 @@ node tests/server/mcp.mjs            # an agent builds a board with every object
 node tests/server/notifications.mjs  # mentions, replies, assignments, the inbox actions, commenters, recipients and mention search
 node tests/server/comments.mjs       # the comment tool, clusters, the inbox, comment links, the comments panel, discussions
 node tests/server/mcp-shapes.mjs     # MCP writes the same data as the app, object type by object type
-node tests/server/asset-access.mjs    # who reads an uploaded file: members, share links, private teams, anyone with the link; agent lookups of hidden ids
+node tests/server/asset-access.mjs    # who reads an uploaded file: members, public access, private teams, anyone with the link; agent lookups of hidden ids
 node tests/server/team-sections.mjs   # team sections, icons, private teams hidden from non-members (items, socket, reads)
 node tests/server/team-sections-ui.mjs # the sidebar's Teams, the team page, the icon picker, Join team
 node tests/server/workspace.mjs      # invites, members, teams, domains, workspaces, logout (BILLING=off)

@@ -80,13 +80,14 @@ async fn invitation_for_change(st: &AppState, user: &CurrentUser, id: Uuid) -> A
 }
 
 /// Users outside workspace `w` (not members) who have something in it
-/// shared with them, directly or by opening a link.
+/// shared with them, directly or by opening it by its public access.
 const GUESTS: &str = "
     SELECT s.grantee_id AS user_id, s.item_id, s.role, 'user' AS via FROM shares s JOIN items i USING (item_id)
      WHERE i.workspace_id = $1 AND i.deleted IS NULL AND s.grantee_kind = 'user'
     UNION ALL
-    SELECT v.user_id, s.item_id, s.role, 'link' AS via FROM share_visits v JOIN shares s USING (share_id) JOIN items i USING (item_id)
-     WHERE i.workspace_id = $1 AND i.deleted IS NULL AND s.grantee_kind = 'link'";
+    SELECT v.user_id, v.item_id, CASE p.access WHEN 'readwrite' THEN 'member' WHEN 'comment' THEN 'commenter' ELSE 'viewer' END,
+           'link' AS via FROM public_visits v JOIN item_public p USING (item_id) JOIN items i USING (item_id)
+     WHERE i.workspace_id = $1 AND i.deleted IS NULL AND p.access <> 'disabled'";
 
 async fn is_guest(st: &AppState, w: Uuid, user: Uuid) -> ApiResult<bool> {
     Ok(sqlx::query_scalar(&format!(
@@ -288,8 +289,8 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .execute(&mut *tx)
             .await?;
             sqlx::query(
-                "DELETE FROM share_visits v USING shares s, items i
-                 WHERE v.share_id = s.share_id AND s.item_id = i.item_id AND i.workspace_id = $1 AND v.user_id = $2",
+                "DELETE FROM public_visits v USING items i
+                 WHERE v.item_id = i.item_id AND i.workspace_id = $1 AND v.user_id = $2",
             )
             .bind(w)
             .bind(target)

@@ -59,16 +59,17 @@ await run('sharing', async browser => {
     await page.locator('[data-wc="share-email"]').fill(email('Carol'));
     await page.locator('[data-wc="share-add-person"]').click();
     await waitFor(async () => (await page.locator('[data-wc="share-row"]').count()) === 2, {message: 'two shares'});
-    await page.locator('[data-wc="share-create-link"]').click();
+    // Anyone with a link: the board's own address opens for anyone.
+    await page.locator('[data-wc="share-public-access"]').selectOption('view');
+    await waitFor(async () => (await api(page, 'items.get-public-access', {'item-id': boardId})).access === 'view', {message: 'public access on'});
     const link = await page.locator('[data-wc="share-link"]').inputValue();
-    assert.match(link, /\/share\/\w+/);
-    await waitFor(async () => (await page.locator('[data-wc="share-row"]').count()) === 3, {message: 'three shares'});
+    assert.ok(link.endsWith(new URL(await page.locator('[data-wc="share-board-link"]').inputValue()).pathname), link);
     const shares = await api(page, 'items.list-shares', {'item-id': boardId});
-    assert.deepEqual(shares.map(s => s.kind).sort(), ['link', 'user', 'user']);
+    assert.deepEqual(shares.map(s => s.kind).sort(), ['user', 'user']);
     await page.locator('[data-wc="share-row"]').filter({hasText: email('Carol')}).locator('[data-wc="share-remove"]').click();
     await waitFor(async () => (await page.locator('[data-wc="share-row"]').count()) === 2, {message: 'back to two'});
 
-    // Opening the link makes the board the opener's: Dave gets it as a guest.
+    // Opening its address makes the board the opener's: Dave gets it as a guest.
     const dave = await login(browser, 'Dave', new URL(link).pathname);
     await waitFor(async () => (await account(dave.page)).guest === true, {message: 'Dave a guest'});
     await waitFor(async () => (await texts(dave.page)).includes('Shared note'), {message: 'the note at Dave'});

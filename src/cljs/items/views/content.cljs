@@ -106,17 +106,17 @@
    :border-radius "6px" :font "inherit" :background "var(--us-bg-base-4315fdef)" :color "var(--us-fg-base-3a2db074)"})
 
 (defn- password-page
-  "A link share with a password: asks for it, then opens the item. The icon is
-  a locked folder, an open lock once it is right. Original: jBi :password-required
-  with jzi (the lock and \"This link is password protected.\") and hzi (the
-  field and the Unlock button)."
-  [{:keys [share-token]}]
+  "An item whose public access has a password: asks for it, then opens the
+  item. The icon is a locked folder, an open lock once it is right.
+  Original: jBi :password-required with jzi (the lock and \"This link is
+  password protected.\") and hzi (the field and the Unlock button)."
+  [{:keys [item-id]}]
   (r/with-let [password (r/atom "") problem (r/atom nil) busy? (r/atom false) unlocked? (r/atom false)]
     (let [unlock! (fn []
                     (when (and (seq @password) (not @busy?))
                       (reset! busy? true)
                       (reset! problem nil)
-                      (-> (api/call! "items.open-share-link" {:token share-token :password @password})
+                      (-> (api/call! "items.open-public" {:item-id item-id :password @password})
                           (.then (fn [{:keys [item-id]}]
                                    (reset! unlocked? true)
                                    (js/setTimeout #(js/location.assign (str "/?item=" item-id)) 300)))

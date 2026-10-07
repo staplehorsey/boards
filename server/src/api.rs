@@ -505,7 +505,11 @@ pub async fn call(
             let item = items::get(db, param(&p, "item-id")?).await?;
             let role = sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             match opt_param::<i64>(&p, "since")?.filter(|s| *s > 0) {
-                None => return st.loads.shared(db, &item, role.as_str(), &headers).await,
+                None => {
+                    // Opened by its public access: it is listed as shared with them.
+                    sharing::note_public_visit(&st, &item, &user).await?;
+                    return st.loads.shared(db, &item, role.as_str(), &headers).await;
+                }
                 Some(since) => {
                     let stag = crate::loads::last_stag(db, item.workspace_id).await?;
                     let changed = sharing::subtree_since(db, item.item_id, since).await?;
@@ -513,7 +517,7 @@ pub async fn call(
                 }
             }
         }
-        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link" | "items.set-share-password" | "items.set-share-anonymous" | "guests.leave-item"
+        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.get-public-access" | "items.set-public-access" | "items.open-public" | "guests.leave-item"
             | "workspace.get-link-access" | "workspace.set-link-access"
             | "items.list-shared-with-me") => sharing::call(&st, &user, a, &p).await?,
 
