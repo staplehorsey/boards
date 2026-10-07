@@ -43,6 +43,8 @@
             [editor.callout.state :as callout-state]
             [editor.callout.views :as callout-views]
             [editor.embed.views :as embed-views]
+            [editor.link.bubble.state :as link-bubble-state]
+            [editor.link.bubble.views :as link-bubble-views]
             [editor.block-menu.views :as block-menu-views]
             [editor.reorder.views :as reorder-views]
             [editor.slash.views :as slash-views]
@@ -727,6 +729,7 @@
        ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
        "." content-cls "::selection{background-color:transparent}"
        "." content-cls " ::selection{background:var(--native-selection-background)}"
+       "." content-cls " a{color:rgb(26,125,204);text-decoration:none}"
        "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}"
        ;; The colors of the editor's own context bar.
        ".contextbar-theme-pages{--button:oklch(61% 0.148288 249);--button-hover:oklch(65% 0.136676 249)"
@@ -1403,7 +1406,8 @@
                                              cur
                                              (assoc cur :anchor a :focus f))))
                           ;; The menu of the mention of an item follows the caret.
-                          (swap! flow/app-db display-as-state/selection-changed (:item-id object) vk a f)))]
+                          (swap! flow/app-db display-as-state/selection-changed (:item-id object) vk a f)
+                          (swap! flow/app-db link-bubble-state/selection-changed (:item-id object) vk a f)))]
          (reset! selection-dom/current
                  {:object-id (:item-id object)
                   :place-caret! (fn []
@@ -1571,7 +1575,8 @@
             extra]
            [scale-ruler eid]
            [metrics content-cls nil]
-           [synthetic-cursor cursor]]
+           [synthetic-cursor (when-not link-box cursor)]
+           (when (and link-box (not comment?)) [link-menu vk (:item-id object) link-box close-link!])]
           (when-let [bar (when-not comment? @page-selection-bar)]
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
@@ -1579,6 +1584,7 @@
           (when-not comment? [callout-views/menu vk])
           [search-views/menu]
           [display-as-views/menu]
+          (when-not (or link-box comment?) [link-bubble-views/bubble open-link!])
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])
     (let [r (editor-rect object)
           {:keys [x y]} (<sub ::viewport/board->viewport-rect vk r)

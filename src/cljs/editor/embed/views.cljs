@@ -12,13 +12,24 @@
             [reagent.core :as r]
             [uni.flow :as flow]))
 
-(def ^:private width "calc(var(--ideal-text-width) - 0)")
+(def ^:private width "var(--ideal-text-width)")
 
 (defn- icon-of [item]
   (case (:item-type item)
     :folder :folder-outline-20
     :multipage :folder-outline-tabbed-20
     (if (= :page (get-in item [:data :file-type])) :file-doc-outline-2-20 :file-outline-board-20)))
+
+(defn- keep-native-events!
+  "The field sits in the doc's editable content, whose native listeners (input,
+  copy, paste, composition) would take what is typed in the field: they never
+  hear of it. What is typed is read here, before the event stops."
+  [^js el on-input]
+  (when (and el (not (.-keepsNativeEvents el)))
+    (set! (.-keepsNativeEvents el) true)
+    (doseq [type ["beforeinput" "copy" "cut" "paste" "compositionstart" "compositionend"]]
+      (.addEventListener el type (fn [^js e] (.stopPropagation e))))
+    (.addEventListener el "input" (fn [^js e] (on-input (.-value el)) (.stopPropagation e)))))
 
 (defn- input-mode
   "The field of a new embed. Enter embeds the address or embed code typed, or
@@ -32,10 +43,10 @@
         [:div {:data-wc "embed-input" :content-editable false
                :style {:width width :margin "0 auto" :box-sizing :border-box :border "1px solid oklch(90% 0.01 248)"
                        :border-radius "6px" :background "white" :padding "6px 12px" :font-size "var(--page-fs)"}}
-         [:input {:type :text :auto-focus true :value @text :placeholder "Enter URL, embed code, or search…"
+         [:input {:type :text :auto-focus true :default-value "" :ref #(keep-native-events! % (fn [v] (reset! text v) (reset! selected 0))) :placeholder "Enter URL, embed code, or search…"
                   :aria-label "Enter URL, embed code, or search…"
-                  :on-change #(do (reset! text (.. % -target -value)) (reset! selected 0))
                   :on-key-down (fn [^js e]
+                                 (.stopPropagation e)
                                  (case (.-key e)
                                    "Enter" (do (.preventDefault e)
                                                (if (model/address @text)
@@ -74,12 +85,13 @@
 
 (defn- player [{:keys [src aspect-ratio height]} url]
   [:div {:data-wc "embed-frame" :content-editable false
-         :style {:position :relative :width width :margin "0 auto" :overflow :hidden :border-radius "6px"
-                 :height (some-> height (str "px")) :padding-top (when aspect-ratio (str (/ 100 aspect-ratio) "%"))}}
-   [:iframe {:src src :title (or (model/host-of url) "Embed") :loading "lazy" :frame-border 0
-             :allow "fullscreen; picture-in-picture; encrypted-media; clipboard-write"
-             :sandbox "allow-scripts allow-same-origin allow-popups allow-presentation allow-forms"
-             :style {:position :absolute :inset 0 :width "100%" :height "100%" :border 0}}]])
+         :style {:width width :margin "0 auto"}}
+   [:div {:style {:position :relative :overflow :hidden :border-radius "6px"
+                  :height (some-> height (str "px")) :padding-top (when aspect-ratio (str (/ 100 aspect-ratio) "%"))}}
+    [:iframe {:src src :title (or (model/host-of url) "Embed") :loading "lazy" :frame-border 0
+              :allow "fullscreen; picture-in-picture; encrypted-media; clipboard-write"
+              :sandbox "allow-scripts allow-same-origin allow-popups allow-presentation allow-forms"
+              :style {:position :absolute :inset 0 :width "100%" :height "100%" :border 0}}]]])
 
 (def ^:private trap
   [:span {:content-editable true
