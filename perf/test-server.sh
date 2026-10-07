@@ -9,7 +9,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 port="${PORT:-8191}"
 db="${TEST_DB:-lane_q_t}"
 docker exec boards-db-1 psql -U boards -tc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
-  || docker exec boards-db-1 psql -U boards -c "CREATE DATABASE $db"
+  || docker exec boards-db-1 psql -U boards -c "CREATE DATABASE $db" || true
 client="$(node "$root/scripts/client-dir.mjs")"
 export DATABASE_URL="postgres://boards:devpassword@127.0.0.1:5434/$db"
 export BIND="127.0.0.1:$port" PUBLIC_URL="http://localhost:$port" CLIENT_DIR="$client" DEV_AUTH=1 BILLING="${BILLING:-off}"

@@ -203,7 +203,8 @@ async fn send_all(tx: &mut SplitSink<WebSocket, Message>, out: &mut Vec<Utf8Byte
 async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role: Role, root: Option<Uuid>) {
     let mut role = role;
     let connection = Uuid::new_v4();
-    let mut sub = st.hub.subscribe(workspace);
+    // Who can't edit only watches: in a crowd they hear presence less often.
+    let mut sub = st.hub.subscribe(workspace, role < Role::Member);
     // The account's own events (profile, settings, the list of workspaces).
     let mut account = st.hub.subscribe_account(user);
     let hidden = if root.is_none() {

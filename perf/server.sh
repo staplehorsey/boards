@@ -9,7 +9,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 port="${PORT:-8190}"
 db="${PERF_DB:-lane_q}"
 docker exec boards-db-1 psql -U boards -tc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
-  || docker exec boards-db-1 psql -U boards -c "CREATE DATABASE $db"
+  || docker exec boards-db-1 psql -U boards -c "CREATE DATABASE $db" || true
 (cd "$root/server" && cargo build --release -q)
 mkdir -p "$root/perf/.cache"
 export DATABASE_URL="postgres://boards:devpassword@127.0.0.1:5434/$db"

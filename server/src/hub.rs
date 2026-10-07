@@ -8,7 +8,9 @@
 //! batch, and every `PRESENCE_TICK` the room sends one `presences` event per
 //! board with the latest state of each connection that changed. However many
 //! people move their pointers, a connection gets a frame a tick per board,
-//! not one per pointer move.
+//! not one per pointer move. Those who only watch (viewers) hear it less
+//! often when there are many of them (`viewer_ticks`): each of their frames
+//! then has the latest of several ticks.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -91,6 +93,28 @@ struct BoardBatch {
     states: Vec<PresenceState>,
 }
 
+impl BoardBatch {
+    fn put(&mut self, state: PresenceState) {
+        match self.states.iter_mut().find(|s| s.connection == state.connection) {
+            Some(s) => *s = state,
+            None => self.states.push(state),
+        }
+    }
+}
+
+/// Puts `state` in `boards` on `board_id`, taking the connection's presence
+/// off any other board (a connection is on one board).
+fn put(boards: &mut HashMap<Uuid, BoardBatch>, board_id: Uuid, lineage: Vec<Uuid>, state: PresenceState) {
+    for (b, board) in boards.iter_mut() {
+        if *b != board_id {
+            board.states.retain(|s| s.connection != state.connection);
+        }
+    }
+    let board = boards.entry(board_id).or_default();
+    board.lineage = lineage;
+    board.put(state);
+}
+
 #[derive(Default)]
 struct Batch {
     boards: HashMap<Uuid, BoardBatch>,
@@ -101,6 +125,8 @@ struct Batch {
 struct Room {
     events: broadcast::Sender<Arc<Published>>,
     presence: broadcast::Sender<Arc<Published>>,
+    /// Presence for those who only watch (see `viewer_ticks`).
+    viewer_presence: broadcast::Sender<Arc<Published>>,
     batch: Arc<Mutex<Batch>>,
 }
 
@@ -118,6 +144,18 @@ const PRESENCE_TICK: Duration = Duration::from_millis(50);
 /// next presence starts it again).
 const IDLE_TICKS: u32 = 200;
 
+/// Every how many ticks those who only watch hear presence, with `viewers`
+/// of them: each tick for a few, down to 5 a second for thousands (the
+/// presence of fifty people moving, sent to five thousand twenty times a
+/// second, would be half a gigabyte a second).
+fn viewer_ticks(viewers: usize) -> u32 {
+    match viewers {
+        0..=100 => 1,
+        101..=1000 => 2,
+        _ => 4,
+    }
+}
+
 #[derive(Default)]
 pub struct Hub {
     channels: Mutex<HashMap<Uuid, Room>>,
@@ -126,17 +164,18 @@ pub struct Hub {
 }
 
 impl Hub {
-    /// Subscribes to the events of workspace `key`.
-    pub fn subscribe(&self, key: Uuid) -> Subscription {
-        self.subscribe_with(key, EVENTS_BUFFER, PRESENCE_BUFFER)
+    /// Subscribes to the events of workspace `key`; `viewing`: as one who
+    /// only watches (who hears presence less often in a crowd).
+    pub fn subscribe(&self, key: Uuid, viewing: bool) -> Subscription {
+        self.subscribe_with(key, EVENTS_BUFFER, PRESENCE_BUFFER, viewing)
     }
 
     /// Subscribes to the events of user `key`'s own account.
     pub fn subscribe_account(&self, key: Uuid) -> Subscription {
-        self.subscribe_with(key, ACCOUNT_BUFFER, 1)
+        self.subscribe_with(key, ACCOUNT_BUFFER, 1, false)
     }
 
-    fn subscribe_with(&self, key: Uuid, events: usize, presence: usize) -> Subscription {
+    fn subscribe_with(&self, key: Uuid, events: usize, presence: usize, viewing: bool) -> Subscription {
         let mut channels = self.channels.lock().unwrap();
         // Rooms nobody listens to any more go, now and then (not on every
         // subscription: there is one room per connected user as well).
@@ -146,9 +185,11 @@ impl Hub {
         let room = channels.entry(key).or_insert_with(|| Room {
             events: broadcast::channel(events).0,
             presence: broadcast::channel(presence).0,
+            viewer_presence: broadcast::channel(presence).0,
             batch: Default::default(),
         });
-        Subscription { events: room.events.subscribe(), presence: room.presence.subscribe() }
+        let presence = if viewing { room.viewer_presence.subscribe() } else { room.presence.subscribe() };
+        Subscription { events: room.events.subscribe(), presence }
     }
 
     pub fn publish(&self, key: Uuid, event: Event) {
@@ -164,21 +205,10 @@ impl Hub {
         match event {
             Event::Presence { board_id, user_id, connection, state } => {
                 let mut batch = room.batch.lock().unwrap();
-                // A connection is on one board: a newer presence elsewhere replaces this one.
-                for (b, board) in batch.boards.iter_mut() {
-                    if *b != board_id {
-                        board.states.retain(|s| s.connection != connection);
-                    }
-                }
-                let board = batch.boards.entry(board_id).or_default();
-                board.lineage = lineage.into_iter().next().unwrap_or_default();
-                match board.states.iter_mut().find(|s| s.connection == connection) {
-                    Some(s) => s.state = state,
-                    None => board.states.push(PresenceState { user_id, connection, state }),
-                }
+                put(&mut batch.boards, board_id, lineage.into_iter().next().unwrap_or_default(), PresenceState { user_id, connection, state });
                 if !batch.ticking {
                     batch.ticking = true;
-                    tokio::spawn(tick(room.batch.clone(), room.presence.clone()));
+                    tokio::spawn(tick(room.batch.clone(), room.presence.clone(), room.viewer_presence.clone()));
                 }
             }
             event => {
@@ -193,19 +223,24 @@ impl Hub {
     }
 }
 
-/// Sends a room's gathered presence every tick, until it has had none for a while.
-async fn tick(batch: Arc<Mutex<Batch>>, tx: broadcast::Sender<Arc<Published>>) {
+/// Sends a room's gathered presence every tick (to those who only watch,
+/// every `viewer_ticks`), until it has had none for a while.
+async fn tick(batch: Arc<Mutex<Batch>>, tx: broadcast::Sender<Arc<Published>>, viewers: broadcast::Sender<Arc<Published>>) {
     let mut interval = tokio::time::interval(PRESENCE_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut idle = 0;
+    let mut n: u32 = 0;
+    // What the viewers haven't heard yet, when they hear less often.
+    let mut held: HashMap<Uuid, BoardBatch> = HashMap::new();
     loop {
         interval.tick().await;
+        n = n.wrapping_add(1);
         let boards = {
             let mut b = batch.lock().unwrap();
             let boards: Vec<(Uuid, BoardBatch)> = b.boards.drain().filter(|(_, board)| !board.states.is_empty()).collect();
-            if boards.is_empty() {
+            if boards.is_empty() && held.is_empty() {
                 idle += 1;
-                if idle >= IDLE_TICKS || tx.receiver_count() == 0 {
+                if idle >= IDLE_TICKS || tx.receiver_count() + viewers.receiver_count() == 0 {
                     b.ticking = false;
                     return;
                 }
@@ -214,8 +249,27 @@ async fn tick(batch: Arc<Mutex<Batch>>, tx: broadcast::Sender<Arc<Published>>) {
             }
             boards
         };
+        let every = viewer_ticks(viewers.receiver_count());
+        let event = |board_id, board: BoardBatch| Arc::new(Published::new(Event::Presences { board_id, presences: board.states }, vec![board.lineage]));
+        if every == 1 && held.is_empty() {
+            // The viewers hear what the others do, as the others do.
+            for (board_id, board) in boards {
+                let p = event(board_id, board);
+                let _ = tx.send(p.clone());
+                let _ = viewers.send(p);
+            }
+            continue;
+        }
         for (board_id, board) in boards {
-            let _ = tx.send(Arc::new(Published::new(Event::Presences { board_id, presences: board.states }, vec![board.lineage])));
+            for state in &board.states {
+                put(&mut held, board_id, board.lineage.clone(), state.clone());
+            }
+            let _ = tx.send(event(board_id, board));
+        }
+        if n % every == 0 {
+            for (board_id, board) in held.drain().filter(|(_, board)| !board.states.is_empty()) {
+                let _ = viewers.send(event(board_id, board));
+            }
         }
     }
 }
@@ -255,7 +309,7 @@ mod tests {
         let hub = super::Hub::default();
         let (w, board, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        let mut sub = hub.subscribe(w);
+        let mut sub = hub.subscribe(w, false);
         let presence = |connection, board_id, n| Event::Presence { board_id, user_id: connection, connection, state: serde_json::json!({ "n": n }) };
         for n in 0..5 {
             hub.publish_with(w, presence(a, board, n), vec![vec![board, w]]);
@@ -274,5 +328,21 @@ mod tests {
         got.sort_by_key(|(b, _)| *b != board);
         assert_eq!(got, vec![(board, vec![(a, 4)]), (other, vec![(b, 1)])]);
         assert!(matches!(sub.events.recv().await.unwrap().event, Event::Left { .. }));
+    }
+
+    /// Those who only watch hear the same presence (a few of them, each tick);
+    /// in a crowd they hear it less often, the latest of several ticks.
+    #[tokio::test]
+    async fn viewers_hear_presence_too() {
+        assert_eq!((super::viewer_ticks(10), super::viewer_ticks(500), super::viewer_ticks(5000)), (1, 2, 4));
+        let hub = super::Hub::default();
+        let (w, board, a) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut viewer = hub.subscribe(w, true);
+        let mut editor = hub.subscribe(w, false);
+        hub.publish_with(w, Event::Presence { board_id: board, user_id: a, connection: a, state: serde_json::json!({"n": 1}) }, vec![vec![board, w]]);
+        for sub in [&mut viewer, &mut editor] {
+            let p = tokio::time::timeout(std::time::Duration::from_secs(2), sub.presence.recv()).await.unwrap().unwrap();
+            assert!(matches!(&p.event, Event::Presences { presences, .. } if presences[0].state["n"] == 1));
+        }
     }
 }
