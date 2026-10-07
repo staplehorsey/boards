@@ -159,6 +159,12 @@ await run('bring your own AI', async () => {
   await step('a workspace key: admins only; members use their own unless admins require the workspace\'s', async () => {
     await rejects(mia.call('ai.set-key', {'workspace-id': w, scope: 'workspace', provider: 'openai-compatible', 'base-url': STUB, key: WORKSPACE, model: 'qwen-test'}), 403);
     await ann.call('ai.set-key', {'workspace-id': w, scope: 'workspace', provider: 'openai-compatible', 'base-url': STUB, key: WORKSPACE, model: 'qwen-test'});
+    // The saved key never goes elsewhere: not tested or listed by members, not sent
+    // to another address without being given again.
+    await rejects(mia.call('ai.test-connection', {'workspace-id': w, scope: 'workspace'}), 403);
+    await rejects(mia.call('ai.list-provider-models', {'workspace-id': w, scope: 'workspace', provider: 'openai-compatible', 'base-url': `${STUB}/elsewhere`}), 403);
+    await rejects(ann.call('ai.list-provider-models', {'workspace-id': w, scope: 'workspace', provider: 'openai-compatible', 'base-url': `${STUB}/elsewhere`}), 400);
+    await rejects(ann.call('ai.set-key', {'workspace-id': w, scope: 'workspace', provider: 'openai-compatible', 'base-url': `${STUB}/elsewhere`, model: 'qwen-test'}), 400);
     const asMember = await mia.call('ai.get-settings', {'workspace-id': w});
     assert.equal(asMember.workspace.model, 'qwen-test');
     assert.equal(asMember.workspace['key-last4'], null, 'members don\'t see even the last 4');

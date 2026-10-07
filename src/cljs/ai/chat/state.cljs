@@ -81,6 +81,9 @@
 (flow/reg-sub ::confirm (fn [root] (:confirm root)) [::root])
 (flow/reg-sub ::attachments (fn [root] (:attachments root)) [::root])
 (flow/reg-sub ::models (fn [root] (:models root)) [::root])
+;; No AI key anywhere yet (neither the server's, the workspace's nor the
+;; person's): the panel shows how to add one (Settings → AI, ai_keys.rs).
+(flow/reg-sub ::setup? (fn [root] (boolean (:setup? root))) [::root])
 (flow/reg-sub ::model (fn [root] (:model root)) [::root])
 (flow/reg-sub ::create-parent-id (fn [root] (:create-parent-id root)) [::root])
 (flow/reg-sub ::input-highlighted? (fn [root] (boolean (:input-highlighted? root))) [::root])
@@ -215,10 +218,20 @@
                     db)))
 
 (flow/reg-event ::models-loaded
-                (fn [db {:keys [models default]}]
+                (fn [db {:keys [models default setup?]}]
                   (let [saved (storage-get model-key)
                         model (if (some #(= saved (:id %)) models) saved default)]
-                    (update db ::root assoc :models (vec models) :model model))))
+                    (update db ::root assoc :models (vec models) :model model :setup? (boolean setup?)))))
+
+(defn load-models
+  "The models of the key in use in the workspace (ai.models): the server's,
+  or the person's or workspace's own (ai_keys.rs)."
+  [db]
+  (when-let [w (workspace-id db)]
+    (-> (api/call! "ai.models" {:workspace-id w}) (.then #(flow/dispatch ::models-loaded %)) (.catch (fn [_] nil))))
+  db)
+
+(flow/reg-event ::load-models load-models)
 
 (defn load-chat
   "When the panel shows for a workspace: the models, the chats, and the chat
@@ -228,8 +241,7 @@
     (if (or (nil? w) (= w (get-in db [::root :workspace-id])) (not (flow/sub db ::available?)))
       db
       (let [prefs (read-prefs w)]
-        (when-not (seq (get-in db [::root :models]))
-          (-> (api/call! "ai.models" {}) (.then #(flow/dispatch ::models-loaded %)) (.catch (fn [_] nil))))
+        (load-models db)
         (fetch-chats! w restore-chat)
         (update db ::root assoc :workspace-id w :chat-id nil :messages [] :chats [] :confirm nil :attachments []
                 :in-turn? false :turn nil :starter-dismissed? (boolean (:starter-dismissed? prefs))
@@ -422,6 +434,7 @@
       "ai-disabled" "AI isn't set up on this server."
       ;; Original: "You’ve used all of your AI credits." (lhg), on the server's 402.
       "ai-credits-exhausted" "You’ve used all of your AI credits."
+      "ai-no-key" "Add an AI key to use the agent."
       "ai-unavailable" (or (get-in e [:body :message]) "The AI service didn't answer. Try again in a moment.")
       (or (get-in e [:body :message]) "Something went wrong. Try again."))))
 
@@ -438,7 +451,9 @@
       (.catch (fn [e]
                 (flow/dispatch ::finish-turn turn (cond-> {:role :assistant :text (error-text e) :error? true}
                                                     (= "ai-credits-exhausted" (get-in e [:body :error]))
-                                                    (assoc :credits-exhausted? true)))))))
+                                                    (assoc :credits-exhausted? true)
+                                                    (= "ai-no-key" (get-in e [:body :error]))
+                                                    (assoc :no-key? true)))))))
 
 (defn submit
   "Asks the agent `text`, with the images attached, in the open chat (a new

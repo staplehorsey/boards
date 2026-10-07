@@ -932,6 +932,41 @@ exports. Without the key `account.get-user` says `ai?: false` and the panel show
 - Not done: the original streams a turn live to the person's other open devices; here another device sees a turn
   once it is saved (when it opens the chat).
 
+### Bring your own AI
+
+A workspace (its admins, Settings → AI) or a person (Settings → My AI, for every workspace that allows it) can use
+their own key instead of the server's (`ai_keys.rs`, `ai_provider.rs`, migration `0037`). Providers: Anthropic,
+OpenRouter, OpenAI, Google Gemini, xAI, Mistral, and any OpenAI-compatible base URL (Ollama, LM Studio and other
+local servers; the key is optional there). Each key has its model, picked from the provider's model list API
+(`ai.list-provider-models`) or typed by id; "Test connection" sends one tiny request (`ai.test-connection`).
+
+- **Which key a turn uses:** the person's own, unless the workspace's admins require the workspace's
+  (`ai.set-policy {workspace-id, allow-personal}`); else the workspace's; else the server's `ANTHROPIC_API_KEY`
+  (metered by credits); else 501 `ai-no-key`, and the agent panel and the ideas button say how to add one.
+  `account.get-user` answers `ai?` (AI shows: a server key, or keys can be added) and `ai-server-key?`;
+  `ai.models {workspace-id}` the models of the key in use (`setup?` without any).
+- **Provider layer:** the agent's conversation stays in the Messages API's shape; for OpenAI-style providers
+  `ai_provider.rs` maps messages (system, text, images as data URLs), tools (functions), tool calls and results
+  (`tool_calls` / `tool` messages) and stop reasons both ways, and reads their usage (cached prompt tokens as
+  cache reads). Anthropic keeps its prompt caching breakpoints; OpenAI-style providers cache on their own. Turns
+  are whole requests (no streaming), as the agent's always were. Recorded fixtures of each provider's tool call
+  answer (`server/tests/fixtures/ai/`) are read in `cargo test`, so a mapping change can't silently break one.
+- **Billing:** turns on someone's own key spend no credits; their usage is recorded with `source` `byo`.
+- **Keys** are encrypted at rest with AES-256-GCM (`AI_KEYS_SECRET`: 32 bytes as base64 or 64 hex characters; each
+  key bound to its workspace or person), never answered back after saving (only `key-last4`; members see the
+  workspace's provider and model, not even that), never logged (a provider's error is passed on with the key taken
+  out), and aren't part of exports or the app's state (so not of bug-report snapshots). Without `AI_KEYS_SECRET`
+  keys can't be added (`ai-keys-off`); `scripts/dev-server.sh` sets a development one.
+- **OpenAI-compatible addresses** must be http(s) and, on a server with billing on, public (no private, local or
+  link-local address, checked when saved and when called, without redirects); a self-hosted server (billing off)
+  or `AI_ALLOW_PRIVATE_URLS=1` allows local ones such as `http://localhost:11434/v1`.
+- Actions: `ai.providers`, `ai.get-settings {workspace-id}` (`{byo?, server-key?, allow-personal?, admin?,
+  workspace, personal, using}`), `ai.set-key {workspace-id, scope: workspace|personal, provider, key?, model?,
+  base-url?}` (workspace: admins; no `key` keeps the saved one for the same provider), `ai.remove-key
+  {workspace-id, scope}`, `ai.set-policy`, `ai.list-provider-models`, `ai.test-connection` (`{ok, model, error?}`;
+  the workspace's key: admins only). A saved key is only ever sent to the address it was saved for: another
+  address needs the key given again.
+
 ### Other routes
 
 `GET /api/task-export.fetch?workspace-id=&project-id=&include-comments=` answers a board's tasks as a CSV file (read access to the
@@ -1097,6 +1132,7 @@ Settings come from environment variables; `.env.example` lists them all:
 `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT`,
 `S3_PREFIX`, `S3_CREATE_BUCKET` (uploads in an S3-compatible bucket; see "Uploaded files"),
 `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `AI_MODELS` (AI ideas and the agent chat),
+`AI_KEYS_SECRET` (encrypts the AI keys people bring) and `AI_ALLOW_PRIVATE_URLS` (local OpenAI-compatible servers with billing on),
 `ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
 `LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich and link.snapshot may fetch private addresses),
 `CHROMIUM_PATH` (the browser for page snapshots; else `chromium`, `chromium-browser` or `google-chrome` on the PATH).

@@ -256,6 +256,10 @@ async fn asked_endpoint(st: &AppState, p: &Value, owner: (Option<Uuid>, Option<U
     let key = match p["key"].as_str().map(str::trim).filter(|k| !k.is_empty()) {
         Some(k) => Some(Secret(k.to_string())),
         None => match saved.as_ref().filter(|r| r.provider == pid) {
+            // The saved key goes only to the address it was saved for.
+            Some(r) if base.is_some() && base != r.base_url.as_ref().and_then(|u| reqwest::Url::parse(u).ok()).map(|u| u.to_string()) => {
+                return Err(ApiError::BadRequest("key: give the key again for another server address".into()));
+            }
             Some(r) => endpoint_of(st, r)?.0.key,
             None => None,
         },
@@ -325,8 +329,12 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                     return Err(ApiError::BadRequest("key: an API key".into()));
                 }
                 Some(k) => (Some(encrypt(&master, &aad, k)), Some(k.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<String>())),
-                // Unchanged: the saved key, for the same provider.
+                // Unchanged: the saved key, for the same provider and address (it
+                // never moves to another server without being given again).
                 None => match saved.as_ref().filter(|r| r.provider == pid) {
+                    Some(r) if r.key_ciphertext.is_some() && r.base_url != base_url => {
+                        return Err(ApiError::BadRequest("key: give the key again for another server address".into()));
+                    }
                     Some(r) => (r.key_ciphertext.clone(), r.key_last4.clone()),
                     None => (None, None),
                 },
@@ -375,13 +383,15 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             Ok(json!({ "allow-personal?": allow }))
         }
         "ai.list-provider-models" => {
-            let owner = scope_owner(st, user, p, w, false).await?;
+            // The workspace's key is its admins' to test or list with.
+            let owner = scope_owner(st, user, p, w, true).await?;
             let (ep, _) = asked_endpoint(st, p, owner).await?;
             let models = provider::list_models(st, &ep).await?;
             Ok(json!({ "models": models.iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>() }))
         }
         "ai.test-connection" => {
-            let owner = scope_owner(st, user, p, w, false).await?;
+            // The workspace's key is its admins' to test or list with.
+            let owner = scope_owner(st, user, p, w, true).await?;
             let (ep, model) = match asked_endpoint(st, p, owner).await {
                 Ok(x) => x,
                 Err(e) => return Ok(json!({ "ok": false, "error": e.to_string() })),

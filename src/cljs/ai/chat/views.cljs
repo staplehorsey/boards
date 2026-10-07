@@ -196,7 +196,25 @@
      [:div {:style {:color fg-subtle :text-align :center}}
       "Use Boards with " [tool-link "Claude"] ", " [tool-link "ChatGPT"] " or other " [tool-link "AI tools"]]]))
 
-(defn- message [{:keys [role text tool-calls error? images credits-exhausted?]}]
+(defn- add-a-key
+  "No AI key yet: how to add one (Settings → AI). Bring your own AI."
+  []
+  (let [admin? (<sub :workspace.state.get/admin?)]
+    [:div {:data-wc "ai-add-key" :style {:display :flex :flex-direction :column :align-items :center :gap "8px" :margin "8px 0"
+                                          :text-align :center}}
+     [:div {:style {:font-weight 500}} "Add an AI key to use the agent"]
+     [:div {:style {:color fg-subtle :font-size "13px"}}
+      "Use your own key from Anthropic, OpenRouter, OpenAI, Google Gemini, xAI or Mistral, or a model you run yourself (Ollama, LM Studio)."]
+     [:div {:style {:display :flex :gap "8px"}}
+      [button/styled-button {:variant :primary :size :s :data-wc :ai-add-my-key
+                             :on-click #(flow/dispatch :workspace.settings.state/open-settings :my-ai)}
+       "Add your key"]
+      (when admin?
+        [button/styled-button {:variant :secondary :size :s :data-wc :ai-add-workspace-key
+                               :on-click #(flow/dispatch :workspace.settings.state/open-settings :ai)}
+         "Add a workspace key"])]]))
+
+(defn- message [{:keys [role text tool-calls error? images credits-exhausted? no-key?]}]
   (if (= :user role)
     [:div {:style {:align-self :flex-end :max-width "85%" :display :flex :flex-direction :column :gap "6px" :align-items :flex-end}}
      (when (seq images) [message-images images])
@@ -207,8 +225,10 @@
     [:div {:data-wc "ai-message-agent" :style {:display :flex :flex-direction :column :gap "8px" :max-width "100%"}}
      (for [[i c] (map-indexed vector tool-calls)]
        ^{:key i} [tool-call c])
-     (if credits-exhausted?
-       [credits-exhausted]
+     (cond
+       credits-exhausted? [credits-exhausted]
+       no-key? [add-a-key]
+       :else
        [:div {:style {:white-space :pre-wrap :word-break :break-word :color (when error? danger)}} text])]))
 
 (defn- starter-prompts []
@@ -229,8 +249,11 @@
    [:div {:style {:display :flex :flex-direction :column :align-items :center :gap "8px" :color fg-subtle :text-align :center}}
     [icon {:icon :ask-ai-outline-20 :width 32 :height 32}]
     [:div "Ask the agent about your boards, or to change them."]]
-   (if (<sub ::state/show-starter-prompts?)
+   (cond
+     (<sub ::state/setup?) [add-a-key]
+     (<sub ::state/show-starter-prompts?)
      [starter-prompts]
+     :else
      [:button {:type :button :on-click #(flow/dispatch ::state/undismiss-starter-prompts)
                :style {:align-self :center :border :none :background :transparent :color fg-subtle :cursor :pointer :font "inherit"
                        :text-decoration :underline}}
