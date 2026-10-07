@@ -50,7 +50,7 @@ function initScript({fixture}) {
 }
 
 // Serializes the whole body (portals render outside #root) as indented lines.
-function serializeDom() {
+export function serializeDom() {
   const KEEP = /^(class|role|aria-[\w-]+|d|points|x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|width|height|transform|viewBox|fill|stroke|stroke-width|stroke-dasharray|href|xlink:href|type|placeholder|contenteditable|title|tabindex|data-[\w-]+|src|alt|value|disabled|draggable|id|for|name|opacity|font-size|font-family|font-weight|font-style|text-anchor|dominant-baseline|style|spellcheck|autocomplete)$/;
   const num = s => s.replace(/-?\d+\.\d+/g, m => String(Math.round(parseFloat(m) * 100) / 100)).replace(/blob:[^"') ]+/g, '<blob>');
   const lines = [];

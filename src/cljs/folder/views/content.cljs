@@ -15,6 +15,7 @@
             [items.state :as items]
             [items.state.access]
             [local.portability :as portability]
+            [page.import-markdown :as import-markdown]
             [items.trash.views]
             [items.views.content :as content]
             [multipage.views]
@@ -33,10 +34,12 @@
 (defn- drop-zone
   "Accepts files dropped from the desktop. Original: Eqi."
   [{:keys [item data-wc]} & children]
-  ;; Dropping desktop files (Aid) imports our `.boards` files into the folder (local.portability);
-  ;; the original's .whi boards and markdown importers (ppi, rwc/opi) are the hosted app's.
+  ;; Dropping desktop files (Aid, ppi) imports our `.boards` files into the folder (local.portability),
+  ;; and markdown files as docs (page.import-markdown); the original's .whi importer (rwc) is the hosted app's.
   (r/with-let [over? (r/atom false)]
-    (let [files (fn [^js e] (filter portability/importable-file? (array-seq (.. e -dataTransfer -files))))
+    (let [files (fn [^js e] (filter #(or (portability/importable-file? %) (import-markdown/markdown-file? %))
+                                    (array-seq (.. e -dataTransfer -files))))
+          progress (<sub ::import-markdown/progress (:item-id item))
           has-files? (fn [^js e] (some #(= "Files" %) (array-seq (.. e -dataTransfer -types))))
           can? (<sub :items.state.access/can-write-content? (:item-id item))]
       [:div {:class (cx drop-zone-class (css :position :relative) "us-4f9e728c us-4275dd15")
@@ -48,8 +51,19 @@
                         (reset! over? false)
                         (when (and can? (seq (files e)))
                           (.preventDefault e)
-                          (portability/import-files! (files e) (:item-id item))))}
-       (into [:<>] children)])))
+                          (let [fs (files e)]
+                            (when-let [boards (seq (filter portability/importable-file? fs))]
+                              (portability/import-files! boards (:item-id item)))
+                            (import-markdown/import-files! fs (:item-id item)))))}
+       (into [:<>] children)
+       ;; Original: qpi, the import's progress over the folder.
+       (when-let [{:keys [total left]} progress]
+         [:div {:data-wc "markdown-import-progress" :role :progressbar
+                :aria-valuenow (- total left) :aria-valuemax total
+                :style {:position :absolute :top 0 :left 0 :right 0 :height "3px" :z-index 10
+                        :background "rgba(124,92,255,.15)"}}
+          [:div {:style {:height "100%" :background "oklch(58% .230702 301)"
+                         :width (str (* 100 (/ (- total left) (max total 1))) "%")}}]])])))
 
 (defonce ^:private pending-dispatch (atom nil))
 

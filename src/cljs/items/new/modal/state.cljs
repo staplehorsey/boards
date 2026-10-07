@@ -56,7 +56,8 @@
 
 (flow/reg-event ::go-to-template-screen
                 ;; The template browser takes the modal's place; a template becomes a new board.
-                (fn [db & _] (root/set-modal-view db :board.template.state/template-dialog {})))
+                (fn [db {:keys [parent-id]}]
+                  (root/set-modal-view db :board.template.state/template-dialog {:source :new-from-template :parent-id parent-id})))
 
 (flow/reg-sub ::options
               ;; Original: abe. Separators come before Doc, Ask agent... and Folder;

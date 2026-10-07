@@ -1,0 +1,158 @@
+{
+ "label": "cmpF-e100-v10",
+ "at": "2026-10-07T06:43:05.945Z",
+ "opt": {
+  "db": "lane_q",
+  "editors": 100,
+  "viewers": 10,
+  "mode": "link",
+  "objects": 2000,
+  "duration": 30,
+  "editIntervalMs": 1000,
+  "presenceHz": 10,
+  "viewerPresenceHz": 0,
+  "workers": 3,
+  "track": 20,
+  "connectRate": 300,
+  "sample": 200,
+  "label": "cmpF-e100-v10",
+  "guestSince": true
+ },
+ "git": "c66734c",
+ "machine": {
+  "cpus": 4,
+  "loadAvg": [
+   14.64,
+   15.12,
+   20.63
+  ]
+ },
+ "connect": {
+  "clients": 110,
+  "connected": 110,
+  "failures": 0,
+  "secs": 2.3,
+  "totalMs": {
+   "p50": 338.2,
+   "p95": 1208.2,
+   "p99": 1255.1,
+   "max": 1312.4
+  },
+  "loadMs": {
+   "p50": 174.4,
+   "p95": 830.3,
+   "p99": 953.8,
+   "max": 1092.9
+  },
+  "socketMs": {
+   "p50": 155.7,
+   "p95": 854.3,
+   "p99": 989.4,
+   "max": 1046.1
+  },
+  "loadKB": 98
+ },
+ "run": {
+  "secs": 30.3,
+  "writes": 3781,
+  "acked": 3781,
+  "errors": 0,
+  "unacked": 0,
+  "writesPerSec": 124.8,
+  "msgsInPerSec": 16023,
+  "mbInPerSec": 59.73,
+  "msgsOutPerSec": 1110,
+  "kbOutPerSec": 548,
+  "resyncs": 0,
+  "syncs": 0,
+  "syncMB": 0,
+  "closes": 0,
+  "marksSeen": 409697,
+  "presenceSeen": 2538695,
+  "presenceFrames": 65406
+ },
+ "latency": {
+  "itemsToEditor": {
+   "n": 372097,
+   "p50": 376.99,
+   "p95": 1677.03,
+   "p99": 2423.44,
+   "max": 4315.9
+  },
+  "itemsToViewer": {
+   "n": 37600,
+   "p50": 308.96,
+   "p95": 1416.05,
+   "p99": 2129.38,
+   "max": 3046.66
+  },
+  "presenceToEditor": {
+   "n": 2305585,
+   "p50": 53.62,
+   "p95": 632.48,
+   "p99": 1281.93,
+   "max": 3985.66
+  },
+  "presenceToViewer": {
+   "n": 233110,
+   "p50": 40.58,
+   "p95": 245.76,
+   "p99": 1009.6,
+   "max": 2841.67
+  },
+  "ack": {
+   "n": 3757,
+   "p50": 299.88,
+   "p95": 1416.05,
+   "p99": 2087.43,
+   "max": 3046.66
+  }
+ },
+ "server": {
+  "rssBeforeConnectMB": 17,
+  "rssAfterConnectMB": 40,
+  "kbPerConnection": 221,
+  "cpuPct": 21,
+  "rssMB": 44,
+  "rssMaxMB": 44,
+  "fds": 207,
+  "threads": 5,
+  "cpuPctPeak": "26"
+ },
+ "db": {
+  "commitsPerSec": 296,
+  "rowsReadPerSec": 4348,
+  "insertsPerSec": 136,
+  "updatesPerSec": 235,
+  "backends": 21
+ },
+ "loadgen": {
+  "workers": [
+   {
+    "cpuPct": 15,
+    "loopDelayP99": 22.7,
+    "loopDelayMax": 86.9
+   },
+   {
+    "cpuPct": 17,
+    "loopDelayP99": 26.1,
+    "loopDelayMax": 64.9
+   },
+   {
+    "cpuPct": 16,
+    "loopDelayP99": 26.6,
+    "loopDelayMax": 57.6
+   }
+  ]
+ },
+ "correctness": {
+  "tracked": 30,
+  "serverItems": 2388,
+  "diverged": 0,
+  "examples": [],
+  "divergedAfter": 0,
+  "convergedAfterSecs": 3,
+  "stillDiverged": [],
+  "lostEdits": 0
+ }
+}

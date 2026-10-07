@@ -9,15 +9,18 @@
       {::root {:open? bool :text string :scope-id item-id}}
 
   :scope-id narrows the search to the objects of one file (the command
-  \"Search in this board…\", Original: file-find, aPd); without it the
-  workspace is searched."
+  \"Search in this board…\", Original: file-find, aPd), or to what a folder
+  holds, at any depth (\"Search in Private…\", \"Search in Team…\", \"Search
+  in this folder…\", Original: gqi with aPd); without it the workspace is
+  searched."
   (:require [board.selection.state]
             [board.text.layout :as layout]
             [board.viewport.state]
             [clojure.string :as str]
             [items.model :as model]
             [items.state :as items]
-            [uni.flow :as flow]))
+            [uni.flow :as flow]
+            [workspace.state.get]))
 
 (flow/reg-sub ::root ::root)
 (flow/reg-sub ::open? :open? [::root])
@@ -31,6 +34,34 @@
   "Opens the search over the objects of file `file-id`. Original: aPd."
   [db file-id]
   (update db ::root assoc :open? true :scope-id file-id :text ""))
+
+(defn open-folder-search
+  "Opens the search over what folder (or section) `folder-id` holds. Original: gqi, aPd."
+  [db folder-id]
+  (update db ::root assoc :open? true :scope-id folder-id :text ""))
+
+(flow/reg-event ::open-folder-search open-folder-search)
+
+(defn scope-label
+  "How a search's scope is named: Private (the person's own section), Team
+  (a team's section), or this folder, board, doc… Original: gqi."
+  [db item]
+  (cond
+    (= (:item-id item) (:private-section-id (flow/sub db :workspace.state.get/active-workspace))) "Private"
+    (and (= :section (:item-type item)) (some? (get-in item [:data :team-id]))) "Team"
+    :else (str "this " (model/item-type-name item))))
+
+(flow/reg-sub ::scope-label (fn [db item] (when item (scope-label db item))))
+
+(defn- within
+  "The ids of everything under `root-id`, at any depth."
+  [db root-id]
+  (let [by-parent (group-by :parent-id (items/all-items db))]
+    (loop [todo [root-id] seen #{}]
+      (if-let [id (peek todo)]
+        (let [kids (remove seen (map :item-id (get by-parent id)))]
+          (recur (into (pop todo) kids) (into seen kids)))
+        seen))))
 
 (defn close [db] (assoc-in db [::root :open?] false))
 (defn reset [db] (dissoc db ::root))
@@ -61,9 +92,14 @@
   (let [q (str/lower-case (str/trim (or text "")))]
     (if (str/blank? q)
       {:items [] :objects []}
-      (let [all (filter listed? (items/all-items db))
-            all (if scope-id (filter #(= scope-id (:parent-id %)) all) all)]
-        {:items (if scope-id
+      (let [scope (when scope-id (items/get-item db scope-id))
+            file-scope? (= :file (:item-type scope))
+            all (filter listed? (items/all-items db))
+            all (cond
+                  file-scope? (filter #(= scope-id (:parent-id %)) all)
+                  scope (let [ids (within db scope-id)] (filter #(contains? ids (:item-id %)) all))
+                  :else all)]
+        {:items (if file-scope?
                   []
                   (vec (take 20 (filter #(and (#{:file :folder} (:item-type %)) (includes? (model/item-label %) q)) all))))
          :objects (vec (take 20 (for [o all

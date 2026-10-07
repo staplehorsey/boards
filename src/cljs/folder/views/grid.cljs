@@ -45,6 +45,7 @@
             [red.dom :as dom]
             [red.keyboard.views :as kb]
             [red.react :as react]
+            [search.state.combined-menu]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -574,7 +575,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Cards (grid view)
 
-(defn- card-label
+(defn card-label
   "Original: tHh."
   [{:keys [text icon class]}]
   [:span {:class (cx (css :align-items :flex-start :background-color (v :bg-panel)
@@ -589,7 +590,7 @@
                                  :padding-right "16px" :padding-bottom "13px" :padding-left "8px"))}
     text]])
 
-(defn- board-thumbnail
+(defn board-thumbnail
   "A board's objects as an image. Original: Tbi/Sbi."
   [item]
   (let [id (:item-id item)
@@ -601,7 +602,7 @@
       [:div {:class (css :background-size :cover "us-276da2af")
              :style {:background-image (str "url(" url ")") :padding-bottom "52.3333%"}}])))
 
-(defn- item-thumbnail
+(defn item-thumbnail
   "The preview of an item in its card. Original: item-thumbnail*. A tabbed
   folder shows its first page (multipage.views.thumbnail: thumbnail-item)."
   [item]
@@ -611,7 +612,7 @@
                  [item-thumbnail (<sub :items.state/item id)])
     nil))
 
-(defn- card-thumbnail
+(defn card-thumbnail
   "Original: vHh."
   [child]
   [:span {:class (css :background-color (v :bg-canvas) :border-bottom-left-radius "3px" :border-bottom-right-radius "3px"
@@ -902,8 +903,8 @@
   (and item (not (get-in item [:data :removed])) (not (:deleted item))))
 
 (defn- folder-commands*
-  "The view, sort and selection commands of a folder page. Original: Xpi, eqi
-  and jqi. (Search in this folder, gqi, needs the global search.)"
+  "The view, sort, search and selection commands of a folder page. Original:
+  Xpi, eqi, gqi and jqi."
   [parent]
   (let [pane-id (:pane-id (:pane (react/use-context pane-views/pane-context)))
         parent-id (:item-id parent)
@@ -925,6 +926,9 @@
       (sort-by :sort-by-modifier "Sort by modifier" :updated-by)
       {:id :invert-sort :title "Invert sort order" :icon :arrow-switch-horizontal-20 :category :view
        :on-invoke-event [::explorer/set-sort-mode parent sort-mode]}
+      {:id :find-in-folder :title (str "Search in " (<sub :search.state.combined-menu/scope-label parent) "…")
+       :icon :search-20 :aliases ["find"] :category :file
+       :on-invoke-event [:search.state.combined-menu/open-folder-search parent-id]}
       {:id :delete-selected :title "Delete selected" :icon :delete-outline-20 :category :edit
        :hidden? (not (<sub ::multiselect/can-delete? pane-id))
        :on-invoke-event [::multiselect/delete-selected-items parent-id pane-id]}

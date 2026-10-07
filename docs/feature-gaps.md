@@ -73,9 +73,9 @@ These namespaces are missing, but the feature is there:
 | Feature | Class | What it does for the user | Evidence | Size | Server work |
 |---|---|---|---|---|---|
 | Paste from FigJam, Miro and Lucidchart | PARTIAL (Excalidraw done) | Copy shapes in those apps and paste them as native board objects | `board.clipboard.figjam.normalize`, `common.clipboard.miro`; "Lucid import rejected", "Clipboard import rejected"; `board/clipboard/state.cljs:14` TODO | M | none |
-| Image and file attachment actions | PARTIAL (crop done) | Replace an image, video or file in place, flip it, scale it to 100%, download it, open a PDF in a viewer | `common.attachment.views.pdf` (`pdf-viewer-modal`); "Replace image", "Replace video", "Replace file", "Flip horizontal", "Scale to 100%" | M | none (`attachment.download` exists) |
+| Image and file attachment actions | DONE on boards (docs: lane H) | Done: the bar of a picture (download, add text as a caption, frame, scale to 100%, crop, rotate, flip horizontal, replace), of a video (download, text, frame, scale, replace) and of a file (preview a PDF in the viewer, download, rename, replace). Not on boards in the original either: a lightbox (it is for docs and comments only). Missing: the "Sorry, this image is missing" notice over a picture whose file will not load | `common.attachment.views.pdf` (`pdf-viewer-modal`), `board.image.state` (`toggle-frame`, `reset-scale`); `board/attachment/editing.cljs`, `board/attachment/model.cljs` | S | none |
 | Copy link options | PARTIAL | The share link's "Include board position" and "Open in presentation mode" switches | `board.share.views.link` (`include-pos?`, `presentation?`); `items.url.opts` already parses the position | S | none |
-| Hover preview of linked items | MISSING | Hovering a board, doc or folder mention on the canvas (or in a doc) shows a preview card | `board.editor.element.ref.preview.canvas/item-hover-preview`, `editor.ref.preview.state`; `:ref-icon` TODO at `board/canvas/draw.cljs:276` | M | none (thumbnails exist) |
+| Hover preview of linked items | DONE (boards and docs, in docs and on the canvas, after 400 ms; folders have none, as in the original, whose previewable? needs a file thumbnail) | Hovering a board, doc or folder mention on the canvas (or in a doc) shows a preview card | `board.editor.element.ref.preview.canvas/item-hover-preview`, `editor.ref.preview.state`; `:ref-icon` TODO at `board/canvas/draw.cljs:276` | M | none (thumbnails exist) |
 
 The board editor itself is close to complete. Its namespaces in the missing list are internals of ported tools:
 connectors, compound drag, wireframe parts, voting, the debug overlays and the like.
@@ -93,8 +93,8 @@ connectors, compound drag, wireframe parts, voting, the debug overlays and the l
 | Callout blocks | PARTIAL (one fixed blue style) | Callout colors and icon presets (Info, Tip, Warning, Red Flag), the icon picker with recent icons, nested callout levels | `editor.callout.state` (`set-callout`, `update-callout`, `shift-callout-level`, `existing-callout-styles`), `editor.callout.plugin` (`existing-callout-presets`); "Red Flag", "Recently selected", "In this doc" | S | none |
 | How links show in docs | PARTIAL (inserting links is done) | Show an external link as its URL, its page title or a card | `editor.link.plugin.display-as-menu.*`; "View as URL", "View as title", "View as card" | S–M | none (`link.enrich`, `link.snapshot` exist) |
 | Find in doc | PARTIAL | Matches are highlighted in the doc, including inside collapsed toggles and nested items, while you step through them | `page.search.{state,plugin}` (`text-ranges`, `local-expansion-choices`); the port's "Search in this doc" goes through the global search popup | S | none |
-| Markdown import | MISSING | Drop `.md` files into a folder (or import them) to make docs | `page.state.import-markdown` (`import-markdown-files`); `folder/views/content.cljs:37` notes it isn't ported | S–M | none on the client path; optional `workspace.import` support |
-| Deleted pages | MISSING | "Show deleted files/pages" inside a tabbed folder or doc, with Restore and Permanently delete | `items.removed.{state,views}`; "Deleted pages", "Show deleted nested files", "Permanently delete" | S | none (trash ops exist) |
+| Markdown import | DONE (drop .md/.markdown on a folder page; front matter as callouts; 1 MB limit; progress bar) | Drop `.md` files into a folder (or import them) to make docs | `page.state.import-markdown` (`import-markdown-files`); `folder/views/content.cljs:37` notes it isn't ported | S–M | none on the client path; optional `workspace.import` support |
+| Deleted pages | DONE ("Show deleted pages/files/nested files" in the menu with the count, the command Show/Hide deleted files, the panel with Restore and Permanently delete) | "Show deleted files/pages" inside a tabbed folder or doc, with Restore and Permanently delete | `items.removed.{state,views}`; "Deleted pages", "Show deleted nested files", "Permanently delete" | S | none (trash ops exist) |
 | Toggle list shortcuts | PARTIAL | alt-, shift- and alt-shift-click on a toggle to collapse or expand all, siblings or a whole level | "Collapse all", "Expand siblings", "Collapse level" | S | none |
 | Spelling dictionary | PARTIAL | "Your dictionary": words spellcheck should ignore; searching the language list | `editor.spelling.settings.state` (`search-text`); "Your dictionary", "Separate words with space or comma.", "Search languages…" | S | none (kept in user data) |
 | Mention hint | PARTIAL (mentions done) | A one-time popup on a person chip in a doc: "Mentioned people are not notified" | `editor.ref.plugins.people-chip.*` | S | none |
@@ -169,7 +169,7 @@ connectors, compound drag, wireframe parts, voting, the debug overlays and the l
 
 | Feature | Class | What it does for the user | Evidence | Size | Server work |
 |---|---|---|---|---|---|
-| Scoped search | PARTIAL | "Search in Private…" or "Search in Team…" from a section | `search.state.context` (`here-search?`) | S | none |
+| Scoped search | DONE ("Search in Private…", "Search in Team…", "Search in this folder…" on folder pages; searches the subtree) | "Search in Private…" or "Search in Team…" from a section | `search.state.context` (`here-search?`) | S | none |
 | Backlinks | MISSING | see Docs | | | |
 
 ## AI
@@ -193,7 +193,7 @@ server.
 | Tabs | PORTED | desktop.tabs.state, desktop.tabs.history.state, desktop.tabs.views (src/cljs/desktop/tabs/): new, close, close others, reopen closed, duplicate, pin, drag to reorder, next and previous (menus, Ctrl+Tab, CmdOrCtrl+1…9), a pane and a back/forward history per tab, kept per workspace. A new tab shows My boards (the original's new-tab page isn't ported); the bar sits above the app instead of in a frameless title bar | | | |
 | Native menus | PORTED | desktop/main.cjs, as desktop.menu.mac/windows: New Window (another window on the same library; local/windows.cljs keeps them the same), New Tab, Close Tab/Window, Paste and Match Style, Find in Page and Search, Zoom In/Out/100% (Larger/Smaller Text on a doc), Interface Scale (75–300%, kept), Toggle Sidebar, History (Back, Forward, Reopen), tab switching, Learn Boards, Keyboard Shortcuts, Troubleshooting → Reset App Data (offers to export first). Check for Updates shows only with an update feed set (BOARDS_UPDATE_URL), off by default; Account and Workspace Settings are server-only and not in the local app's menus | | | |
 | Auto-update | MISSING | "Boards is ready to update", "Check for updates" | `app.version.state/new-desktop-version-available?` | M | a release feed |
-| Open links in the app | MISSING | "Open in desktop app?" from the browser, with "Remember choice" | `desktop.links.state`, `account.state.desktop/link-preference` | M | none |
+| Open links in the app | PORTED | desktop.links.state and .views (src/cljs/desktop/links/): a server's page in the desktop app marks the account (user data :installed-desktop-app); in a browser, a board or inbox link from elsewhere asks "Open in desktop app?" (Open in app, Dismiss, Remember choice, kept in localStorage; "always" opens at once). Open in app goes to boards://open?url=…, the protocol the desktop app registers (electron-builder `protocols`; from source, setAsDefaultProtocolClient), which opens that page in a server window. The original found the app through a localhost server; this uses the protocol only | | | |
 
 ## Onboarding
 
@@ -251,6 +251,28 @@ In order:
     dictionary, leaving a shared item, table cell comments (M), Sort descending.
 17. Larger and less central: Slack (L), SCIM (L), desktop tabs (L), FigJam, Miro and Lucid paste (M), AI agent
     diagram tools (M).
+
+## What the reference's template service would provide
+
+The browser and sidebar are built (`template.browser.*`, `board.sidebar.templates.*`). The vendor's own templates come from a
+server folder (`standard-template-folder-id`) that is not shipped, so the port lists only the user's own templates. The
+bundle holds the *vocabulary* of that library (main.js:445686-445698) but not the templates themselves: their names, boards
+and thumbnails live on the server, so a bundled starter set would have to be written from scratch. The vocabulary:
+
+- **Categories** (the browser's left list, `bej`): Popular, Diagrams, Product docs, Project management, Whiteboarding,
+  Wireframes. Older ones kept as "[LEGACY]": Getting started, Design, Flowchart / diagram, Project management,
+  Brainstorming, Strategy, Team ops, Research.
+- **Uses** (`iNm`): Customer success, Data analytics, Design, Education / student, Engineering, IT, Leadership,
+  Marketing, Operations, Product management, Sales.
+- **Tags** (`jNm`, 27): Agile, Analysis, Just for fun, Launch plans, Mind maps, Notes, Org charts, Planning,
+  Presentation, Prioritization, Process, Productivity, Product roadmaps, Project one-pagers, Remote teams, Retrospective,
+  System architecture, Team building, Timeline, User flows, Wiki / knowledge base, Wireframe, Boards picks, Workshop and
+  three hidden partner groups (Reforge, Webflow, Lenny Rachitsky).
+- **Kinds**: Artifact, Example, Snippet, Tutorial.
+- The sidebar's first group is a random sample of "Getting Started" templates (3, plus up to 8 more).
+
+Decision for the user: ship a small bundled set (say a dozen boards across Popular, Diagrams, Project management,
+Whiteboarding and Wireframes), or leave the gallery to the users' own templates.
 
 ## Out of scope
 

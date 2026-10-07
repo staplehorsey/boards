@@ -277,6 +277,17 @@ await check('File → Sync with a Server… signs the library in to a server', a
   await page.keyboard.press('Escape');
 });
 
+await check('a boards://open link opens the server page in its own window, as the desktop app', async () => {
+  const opened = app.waitForEvent('window');
+  const target = `${serverUrl}/plan-abc123`;
+  await app.evaluate(({app}, url) => app.emit('open-url', {preventDefault() {}}, url), 'boards://open?url=' + encodeURIComponent(target));
+  const remote = await opened;
+  await remote.waitForLoadState();
+  assert.equal(remote.url(), target);
+  assert.match(await remote.evaluate(() => navigator.userAgent), / BoardsDesktop\//);
+  await remote.close();
+});
+
 errors.push(...page.errors);
 await app.close();
 ({app, page} = await launch());

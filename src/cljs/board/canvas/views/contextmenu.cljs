@@ -317,16 +317,6 @@
                                                    (assoc-in board [:data :thumbnail-object-id] item-id))
                                                  (assoc-in [:data :version-id] (random-uuid)))))}]]))
 
-(defn- save-as!
-  "Downloads `url` as file `name`."
-  [url name]
-  (let [a (js/document.createElement "a")]
-    (set! (.-href a) url)
-    (set! (.-download a) (or name "file"))
-    (js/document.body.appendChild a)
-    (.click a)
-    (.remove a)))
-
 (defn- open-items
   "Downloading and opening a file, opening a link, for an attachment or an object
   with an address. Original: aIg."
@@ -339,7 +329,7 @@
       [:<>
        [menu-separator]
        [menu-item {:title "Download file" :icon :download-20 :disabled? (not ready?)
-                   :on-click (with-url #(save-as! % (:file-name att)))}]
+                   :on-click (with-url #(upload/save-as! % (:file-name att)))}]
        [menu-item {:title "Open in new tab" :icon :exit-right-up-20 :disabled? (not ready?)
                    :on-click (with-url #(js/window.open % "_blank" "noopener,noreferrer"))}]])
     (when-let [url (get-in object [:data :url])]

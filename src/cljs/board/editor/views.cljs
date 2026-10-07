@@ -25,6 +25,7 @@
             [editor.core.state.input]
             [editor.core.state.hover]
             [editor.plugin.hooks :as hooks]
+            [editor.ref.preview.state]
             [editor.selection.dom :as selection-dom]
             [editor.spelling.state]
             [editor.core.views.input :as input]
@@ -625,7 +626,16 @@
                                                              :style {:background "oklch(72% 0.154803 301 / 15%)" :border-radius "4px"
                                                                      :color "oklch(55% 0.17 301)" :padding "0 2px"}
                                                              :on-click (when (:item-id attrs)
-                                                                         (fn [_] (flow/dispatch (keyword "app.boot" "open-item") (:item-id attrs)))))
+                                                                         (fn [_]
+                                                                           (flow/dispatch :editor.ref.preview.state/close)
+                                                                           (flow/dispatch (keyword "app.boot" "open-item") (:item-id attrs))))
+                                                             ;; A board's or doc's preview card. Original: preview-ref.
+                                                             :on-mouse-enter (when (:item-id attrs)
+                                                                               (fn [^js e]
+                                                                                 (let [r (.getBoundingClientRect (.-currentTarget e))]
+                                                                                   (flow/dispatch :editor.ref.preview.state/hover (:item-id attrs)
+                                                                                                  {:x (.-left r) :y (.-top r) :width (.-width r) :height (.-height r)}))))
+                                                             :on-mouse-leave (when (:item-id attrs) #(flow/dispatch :editor.ref.preview.state/leave)))
                                            (= :comment k) (assoc :data-comment-tag (str (:id attrs))
                                                                  :on-click (fn [_] (flow/dispatch :editor.blockument.comment.state/open-tag
                                                                                                   (:page attrs) (:id attrs)))))]
@@ -1015,11 +1025,13 @@
   the text of the object being edited to it. Original: the --color-text of
   the editor's theme."
   [object]
-  (some (fn walk [x]
-          (when (vector? x)
-            (or (when (and (= :text (first x)) (map? (second x))) (:fill (second x)))
-                (some walk (rest x)))))
-        (get-in object [:data :gfx])))
+  ;; (A file card's first text is the white type on its icon: its name has the default color.)
+  (when-not (= :attachment (object-type object))
+    (some (fn walk [x]
+            (when (vector? x)
+              (or (when (and (= :text (first x)) (map? (second x))) (:fill (second x)))
+                  (some walk (rest x)))))
+          (get-in object [:data :gfx]))))
 
 (defn- metrics
   "Hidden samples of each block type the editor measures. Original: the

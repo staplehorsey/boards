@@ -25,6 +25,7 @@ mod favorites;
 mod hub;
 mod items;
 mod links;
+mod loads;
 mod mail;
 mod mcp;
 mod notifications;
@@ -178,6 +179,7 @@ async fn main() -> anyhow::Result<()> {
         hub: Arc::new(hub::Hub::default()),
         http,
         limiter: Default::default(),
+        loads: Default::default(),
         mail_wake: Default::default(),
     };
     match std::env::args().nth(1).as_deref() {

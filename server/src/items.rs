@@ -110,80 +110,102 @@ pub async fn write_unchecked(
             return Err(ApiError::BadRequest(format!("items of type {} can't be written", it.item_type)));
         }
     }
+    // One version of each item (a later one in the batch wins).
+    let items = {
+        let mut seen = std::collections::HashSet::new();
+        let mut kept: Vec<ItemWrite> = items.into_iter().rev().filter(|i| seen.insert(i.item_id)).collect();
+        kept.reverse();
+        kept
+    };
+    let n = items.len() as i64;
+    let ids: Vec<Uuid> = items.iter().map(|i| i.item_id).collect();
+    // A workspace's writes take its stags one after the other: the row of
+    // `workspaces` is locked from taking them to the commit. So what can be
+    // read before is, and the write itself is one statement: the lock is
+    // held for two round trips to the database, however many items.
     let mut tx = db.begin().await?;
-    let last: i64 = sqlx::query_scalar(
-        "UPDATE workspaces SET last_stag = last_stag + $2 WHERE workspace_id = $1 AND deleted IS NULL AND suspended IS NULL RETURNING last_stag",
-    )
-    .bind(workspace)
-    .bind(items.len() as i64)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| ApiError::NotFound("workspace".into()))?;
-    let first = last - items.len() as i64 + 1;
-    let mut out = Vec::with_capacity(items.len());
-    // What each comment and task was before this write, for notifications.
-    let mut before: Vec<Option<(String, bool)>> = Vec::with_capacity(items.len());
-    for (i, it) in items.into_iter().enumerate() {
-        // An item can't move between workspaces.
-        let other: Option<(Uuid, String, Option<DateTime<Utc>>)> =
-            sqlx::query_as("SELECT workspace_id, data, deleted FROM items WHERE item_id = $1")
-                .bind(it.item_id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        if other.as_ref().is_some_and(|(w, _, _)| *w != workspace) {
-            return Err(ApiError::Forbidden("item belongs to another workspace".into()));
-        }
-        before.push(other.map(|(_, data, deleted)| (data, deleted.is_none())));
-        let row: Item = sqlx::query_as(
-            "INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, deleted)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9 THEN now() END)
+    // What the items were: an item can't move between workspaces, and the
+    // notifications of comments and tasks compare with what they were (other
+    // items' data isn't read back).
+    let notifying: Vec<Uuid> = items.iter().filter(|i| matches!(i.item_type.as_str(), "comment" | "task")).map(|i| i.item_id).collect();
+    let existing: Vec<(Uuid, Uuid, Option<String>, Option<DateTime<Utc>>)> =
+        sqlx::query_as("SELECT item_id, workspace_id, CASE WHEN item_id = ANY($2) THEN data END, deleted FROM items WHERE item_id = ANY($1)")
+            .bind(&ids)
+            .bind(&notifying)
+            .fetch_all(&mut *tx)
+            .await?;
+    if existing.iter().any(|(_, w, _, _)| *w != workspace) {
+        return Err(ApiError::Forbidden("item belongs to another workspace".into()));
+    }
+    let was: std::collections::HashMap<Uuid, (String, bool)> =
+        existing.into_iter().map(|(id, _, data, deleted)| (id, (data.unwrap_or_default(), deleted.is_none()))).collect();
+    // Where each item lies, so that each connection decides whether it may
+    // hear of it without asking the database (see ws): the lineage of the
+    // parents, as they are. When the write moves containers (folders,
+    // boards…) it is read again after, inside the transaction.
+    let moves_containers = items.iter().any(|i| !matches!(i.item_type.as_str(), "object" | "block" | "comment" | "task" | "tag" | "user-item" | "timer"));
+    let mut parents: Vec<Uuid> = items.iter().filter_map(|i| i.parent_id).collect();
+    parents.sort();
+    parents.dedup();
+    let mut above = if moves_containers { Default::default() } else { crate::sharing::lineages(&mut *tx, &parents).await? };
+    let out: Vec<Item> = sqlx::query_as(
+        "WITH s AS (
+             UPDATE workspaces SET last_stag = last_stag + $2
+             WHERE workspace_id = $1 AND deleted IS NULL AND suspended IS NULL RETURNING last_stag),
+         input AS (
+             SELECT * FROM unnest($3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::bool[])
+               WITH ORDINALITY AS t(item_id, parent_id, item_type, data, title, del, ord)),
+         up AS (
+             INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, deleted)
+             SELECT item_id, $1, parent_id, item_type, data, title, s.last_stag - $2 + ord, $9, CASE WHEN del THEN now() END
+             FROM input, s
              ON CONFLICT (item_id) DO UPDATE SET
                parent_id = EXCLUDED.parent_id, item_type = EXCLUDED.item_type, data = EXCLUDED.data,
                title = EXCLUDED.title, stag = EXCLUDED.stag, updated = now(),
-               deleted = CASE WHEN $9 THEN COALESCE(items.deleted, now()) END
-             RETURNING item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted",
-        )
-        .bind(it.item_id)
-        .bind(workspace)
-        .bind(it.parent_id)
-        .bind(&it.item_type)
-        .bind(&it.data)
-        .bind(&it.title)
-        .bind(first + i as i64)
-        .bind(user)
-        .bind(it.deleted)
-        .fetch_one(&mut *tx)
-        .await?;
-        // The board's log (history mode): objects and boards.
-        let board = match row.item_type.as_str() {
-            "object" | "block" => row.parent_id,
-            "file" => Some(row.item_id),
-            _ => None,
-        };
-        if let Some(board) = board {
-            sqlx::query(
-                "INSERT INTO item_log (workspace_id, ktag, board_id, item_id, parent_id, item_type, data, title, created, updated, deleted, user_id)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
-            )
-            .bind(workspace)
-            .bind(row.stag)
-            .bind(board)
-            .bind(row.item_id)
-            .bind(row.parent_id)
-            .bind(&row.item_type)
-            .bind(&row.data)
-            .bind(&row.title)
-            .bind(row.created)
-            .bind(row.updated)
-            .bind(row.deleted)
-            .bind(user)
-            .execute(&mut *tx)
-            .await?;
-        }
-        out.push(row);
+               deleted = CASE WHEN EXCLUDED.deleted IS NOT NULL THEN COALESCE(items.deleted, now()) END
+             WHERE items.workspace_id = $1
+             RETURNING item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted),
+         -- The board's log (history mode): objects and boards.
+         logged AS (
+             INSERT INTO item_log (workspace_id, ktag, board_id, item_id, parent_id, item_type, data, title, created, updated, deleted, user_id)
+             SELECT workspace_id, stag, CASE WHEN item_type = 'file' THEN item_id ELSE parent_id END,
+                    item_id, parent_id, item_type, data, title, created, updated, deleted, $9
+             FROM up WHERE item_type = 'file' OR (item_type IN ('object', 'block') AND parent_id IS NOT NULL))
+         SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted FROM up ORDER BY stag",
+    )
+    .bind(workspace)
+    .bind(n)
+    .bind(&ids)
+    .bind(items.iter().map(|i| i.parent_id).collect::<Vec<_>>())
+    .bind(items.iter().map(|i| i.item_type.clone()).collect::<Vec<_>>())
+    .bind(items.iter().map(|i| i.data.clone()).collect::<Vec<_>>())
+    .bind(items.iter().map(|i| i.title.clone()).collect::<Vec<_>>())
+    .bind(items.iter().map(|i| i.deleted).collect::<Vec<_>>())
+    .bind(user)
+    .fetch_all(&mut *tx)
+    .await?;
+    if out.len() as i64 != n {
+        // The workspace is gone (or suspended), or an item turned out to be
+        // another workspace's: nothing is written.
+        return Err(match out.is_empty() {
+            true => ApiError::NotFound("workspace".into()),
+            false => ApiError::Forbidden("item belongs to another workspace".into()),
+        });
     }
+    let last = out.last().map(|i| i.stag).unwrap_or_default();
+    if moves_containers {
+        above = crate::sharing::lineages(&mut *tx, &parents).await?;
+    }
+    let lineage = out
+        .iter()
+        .map(|i| match i.parent_id {
+            None => vec![i.item_id],
+            Some(p) => above.get(&p).map(|l| std::iter::once(i.item_id).chain(l.iter().copied()).collect()).unwrap_or_default(),
+        })
+        .collect();
+    let before: Vec<Option<(String, bool)>> = out.iter().map(|i| was.get(&i.item_id).cloned()).collect();
     tx.commit().await?;
-    hub.publish(workspace, Event::Items { stag: last, items: out.clone(), origin });
+    hub.publish_with(workspace, Event::Items { stag: last, items: out.clone(), origin }, lineage);
     // Mentions, replies and assignments notify the people they name. A failure
     // here must not fail the write that already committed.
     let changes: Vec<(&Item, Option<&(String, bool)>)> = out.iter().zip(before.iter()).map(|(i, b)| (i, b.as_ref())).collect();
@@ -326,6 +348,55 @@ pub async fn list_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A write takes one stag per item (the later of two versions of an item
+    /// in one batch wins), logs objects, keeps a deletion's time, and writes
+    /// nothing when an item is another workspace's.
+    /// Needs a database (DATABASE_URL, migrated); skipped without one.
+    #[tokio::test]
+    async fn a_write_is_one_statement_with_its_stags() {
+        let Ok(url) = std::env::var("DATABASE_URL") else { return };
+        let db = sqlx::PgPool::connect(&url).await.unwrap();
+        let hub = Hub::default();
+        let (w, other, user, board, a, b) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        for ws in [w, other] {
+            sqlx::query("INSERT INTO workspaces (workspace_id, name) VALUES ($1, 'write test')").bind(ws).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO users (user_id, idp_subject, email) VALUES ($1, $2, 'w@test.dev')").bind(user).bind(format!("test:{user}")).execute(&db).await.unwrap();
+        let write = |item_id, parent_id: Option<Uuid>, item_type: &str, data: &str, deleted| ItemWrite {
+            item_id, parent_id, item_type: item_type.into(), data: data.into(), title: String::new(), deleted,
+        };
+        let last = |db: sqlx::PgPool, ws: Uuid| async move {
+            sqlx::query_scalar::<_, i64>("SELECT last_stag FROM workspaces WHERE workspace_id = $1").bind(ws).fetch_one(&db).await.unwrap()
+        };
+        let start = last(db.clone(), w).await;
+        let out = write_unchecked(&db, &hub, w, user, vec![
+            write(board, Some(w), "file", "{}", false),
+            write(a, Some(board), "object", "one", false),
+            write(a, Some(board), "object", "two", false),
+        ], None).await.unwrap();
+        assert_eq!(out.iter().map(|i| (i.item_id, i.stag)).collect::<Vec<_>>(), vec![(board, start + 1), (a, start + 2)]);
+        assert_eq!(out[1].data, "two");
+        assert_eq!(last(db.clone(), w).await, start + 2);
+        let logged: i64 = sqlx::query_scalar("SELECT count(*) FROM item_log WHERE workspace_id = $1").bind(w).fetch_one(&db).await.unwrap();
+        assert_eq!(logged, 2, "the board and its object");
+        // Deleted, and deleted again: the first time stays.
+        let gone = write_unchecked(&db, &hub, w, user, vec![write(a, Some(board), "object", "two", true)], None).await.unwrap();
+        let again = write_unchecked(&db, &hub, w, user, vec![write(a, Some(board), "object", "two", true)], None).await.unwrap();
+        assert!(gone[0].deleted.is_some() && again[0].deleted == gone[0].deleted);
+        let back = write_unchecked(&db, &hub, w, user, vec![write(a, Some(board), "object", "three", false)], None).await.unwrap();
+        assert!(back[0].deleted.is_none());
+        // An item of another workspace: nothing is written.
+        write_unchecked(&db, &hub, other, user, vec![write(b, Some(other), "folder", "{}", false)], None).await.unwrap();
+        let before = last(db.clone(), w).await;
+        let err = write_unchecked(&db, &hub, w, user, vec![write(Uuid::new_v4(), Some(board), "object", "x", false), write(b, Some(w), "folder", "{}", false)], None).await;
+        assert!(matches!(err, Err(ApiError::Forbidden(_))));
+        assert_eq!(last(db.clone(), w).await, before);
+        for ws in [w, other] {
+            sqlx::query("DELETE FROM workspaces WHERE workspace_id = $1").bind(ws).execute(&db).await.unwrap();
+        }
+        sqlx::query("DELETE FROM users WHERE user_id = $1").bind(user).execute(&db).await.unwrap();
+    }
 
     /// Needs a database (DATABASE_URL, migrated); skipped without one.
     #[tokio::test]

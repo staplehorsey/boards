@@ -144,7 +144,7 @@
   (let [ms (set (map nodes/mark-key marks))
         link? (and (contains? ms :a) links)
         [data-fill fill] (cond done? (:done-text links)
-                               (contains? ms :ref) ["mention-text" "oklch(55% 0.17 301)"]
+                               (contains? ms :ref) ["mention-text/default" "oklch(55% 0.17 301)"]
                                link? (:link links)
                                (:syntax run) (get-in links [:syntax (:syntax run)] [data-fill fill])
                                :else [data-fill fill])
@@ -1200,7 +1200,14 @@
   [object]
   (if-not (has-text? object)
     object
-    (let [{:keys [width height] :as r} (get-in object [:data :rect])
+    (let [ideal (get-in object [:data :ideal-size])
+          ;; The size it was drawn or resized to is what the text grows it from, so
+          ;; that it is that size again when the text is less. Original: YTe's
+          ;; (merge rect ideal-size).
+          {:keys [width height] :as r} (cond-> (get-in object [:data :rect])
+                                         (and (number? (:width ideal)) (number? (:height ideal)))
+                                         (merge (select-keys ideal [:width :height])))
+          object (assoc-in object [:data :rect] r)
           box (shape-text-box object)
           lines (mapcat :lines (lay-out object (shape-font-size object) (:width box)))
           widest (js/Math.ceil (reduce max 0 (map :width lines)))
