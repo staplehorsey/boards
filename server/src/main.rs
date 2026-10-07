@@ -4,6 +4,7 @@
 
 mod account_events;
 mod agent;
+mod agent_mermaid;
 mod agent_more;
 mod ai;
 mod ai_chat;

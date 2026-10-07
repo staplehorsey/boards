@@ -52,6 +52,7 @@ pub(crate) fn tools() -> Vec<Value> {
              &["workspace_id", "file_base64"]),
     ];
     all.extend(crate::agent_more::tools());
+    all.extend(crate::agent_mermaid::tools());
     all
 }
 
@@ -136,6 +137,9 @@ pub(crate) async fn item_for(st: &AppState, user: &CurrentUser, id: Uuid, min: R
 }
 
 pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> ApiResult<Value> {
+    if let Some(v) = crate::agent_mermaid::call(st, user, name, a).await? {
+        return Ok(v);
+    }
     if let Some(v) = crate::agent_more::call(st, user, name, a).await? {
         return Ok(v);
     }
