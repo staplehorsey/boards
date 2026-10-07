@@ -13,4 +13,6 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Sign-in attempts per client address.
     pub limiter: Arc<crate::accounts::Limiter>,
+    /// Wakes the mail worker when a message is queued (mail.rs).
+    pub mail_wake: Arc<tokio::sync::Notify>,
 }
