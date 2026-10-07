@@ -11,7 +11,7 @@
             [board.tool.views :as tool-views]
             [board.wireframe.element.kit :as kit]
             [geom.paper :as paper]
-            [uni.flow :as flow]))
+            [uni.flow]))
 
 (def caption-padding-top "Original: mL of the icon types (top 4)." 4)
 

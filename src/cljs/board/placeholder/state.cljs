@@ -5,17 +5,17 @@
   Original: board.placeholder.state (main.js:214842-214900, 446574-446650)."
   (:require [account.state.user]
             [board.connector.model :as connector]
-            [app.transit :as transit]
+            [app.transit]
             [board.group.object.state :as group-object]
             [board.group.state :as group]
             [board.object.state.add :as add]
             [board.object.render :as render]
-            [board.object.state.upd :as upd]
+            [board.object.state.upd]
             [board.tool.state]
             [board.viewport.state]
             [red.hooks :as hooks]
             [theme.state]
-            [uni.core.vindex :as vindex]
+            [uni.core.vindex]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::root ::root)

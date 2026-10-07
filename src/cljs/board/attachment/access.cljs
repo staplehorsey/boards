@@ -7,7 +7,7 @@
   (:require [app.api :as api]
             [board.contextbar.views.controls :as c]
             [reagent.core :as r]
-            [uni.flow :as flow :refer [<sub]]
+            [uni.flow :refer [<sub]]
             [workspace.state.get]))
 
 (defn asset-ids

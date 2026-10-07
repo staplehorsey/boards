@@ -7,7 +7,7 @@
             [board.debug.state.search :as search]
             [board.viewport.state :as viewport]
             [geom.paper :as paper]
-            [uni.flow :as flow :refer [<sub]]))
+            [uni.flow :refer [<sub]]))
 
 (defmulti highlighted-thing
   "How a highlighted thing of a type draws. Original: highlighted-thing* (Gah)."

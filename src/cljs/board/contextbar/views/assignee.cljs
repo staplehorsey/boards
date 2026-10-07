@@ -7,7 +7,7 @@
   `items.list-mention-suggestions`); without a server there are none and the
   list says \"No Results\", as the reference's does offline."
   (:require [board.contextbar.views.controls :as c :refer [button]]
-            [clojure.string :as str]
+            [clojure.string]
             [common.avatar :as avatar]
             [board.contextbar.state.select-user :as select-user]
             [items.state.mention-suggestions :as suggestions]

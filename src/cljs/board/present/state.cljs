@@ -14,7 +14,7 @@
             [board.viewport-data.state :as viewport-data]
             [board.viewport.state :as viewport]
             [color-mode.state]
-            [geom.rect :as rect]
+            [geom.rect]
             [items.state]
             [reagent.core :as r]
             [red.hooks :as hooks]

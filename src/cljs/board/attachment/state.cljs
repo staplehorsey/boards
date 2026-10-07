@@ -9,7 +9,7 @@
   (main.js:310716-310729).
   An object is inserted once its thumbnail is stored and its upload is
   initiated (state :initiated); it is :completed when the file is stored."
-  (:require [app.snackbar.state :as snackbar]
+  (:require [app.snackbar.state]
                         [board.attachment.model :as model]
             [board.attachment.canvas]
             [board.attachment.render]
