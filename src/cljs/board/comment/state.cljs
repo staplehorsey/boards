@@ -45,7 +45,7 @@
   "What the open comment box is about: its thread, else its object."
   [db]
   (let [{:keys [thread-id object-id]} (::open db)]
-    (or thread-id object-id)))
+    (or thread-id (model/target-id object-id))))
 
 (defn- load-recipients
   "Asks (next) for the recipients of the open comment."
@@ -171,7 +171,8 @@
   "The object a comment placed at board point `pos` goes on: the topmost object
   there. Original: the comment tool's target (Q1j, set by p6 as the pointer moves)."
   [db vk pos]
-  (:item-id (hover/top-object-at db (:file-id vk) pos (complement hover/group?))))
+  (when-let [o (hover/top-object-at db (:file-id vk) pos (complement hover/group?))]
+    (or (model/sub-object-target o pos) (:item-id o))))
 
 (defmethod tool-views/tool-mouse-down :comment [_ vk ^js e]
   ;; A press with the comment tool puts the tool away and opens a comment on the
@@ -333,7 +334,8 @@
               (fn [vk _root-id] [::children vk]))
 
 (flow/reg-sub ::object
-              (fn [children _board-id item-id] (get children item-id))
+              ;; (The object a part's comments are on is the compound.)
+              (fn [children _board-id item-id] (get children (model/target-id item-id)))
               (fn [board-id _] [:items.state/parent-children board-id]))
 
 ;; ---------------------------------------------------------------------------
@@ -341,8 +343,9 @@
 
 (defn- thread-head [children root]
   (let [object-id (get-in root [:data :attached-to-id])
-        at (anchor (get children object-id) (:data root))]
-    (when at {:id (:item-id root) :object-id (when (get children object-id) object-id) :pos at})))
+        object (get children (model/target-id object-id))
+        at (anchor object (:data root))]
+    (when at {:id (:item-id root) :object-id (when object object-id) :pos at})))
 
 (flow/reg-sub ::heads
               ;; The visible threads that have a place on the board, as the clusters see them.
@@ -353,7 +356,9 @@
               ;; Original: free-standing-clusters with the object clusters, merged (ZZh).
               (fn [{:keys [heads zoom children]} _vk]
                 (cluster/clusters heads zoom
-                                  (fn [object-id] (when-let [o (get children object-id)] (anchor o nil)))))
+                                  (fn [object-id]
+                                    (when-let [o (get children (model/target-id object-id))]
+                                      (anchor o {:attached-to-id object-id})))))
               (fn [vk] {:heads [::heads vk] :zoom [::viewport/zoom vk] :children [::children vk]}))
 
 (flow/reg-sub ::cluster-of
@@ -427,7 +432,7 @@
     (let [children (items/children db (:file-id vk))
           db (cond-> db (not from-sidebar?) (viewport/set-zoom vk 1))
           zoom (flow/sub db ::viewport/zoom vk)
-          at (anchor (get children (get-in root [:data :attached-to-id])) (:data root))
+          at (anchor (get children (model/target-id (get-in root [:data :attached-to-id]))) (:data root))
           db (open-thread db root-id)]
       (if at
         ;; The badge and the box beside it (400 wide).

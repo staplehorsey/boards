@@ -8,11 +8,12 @@
   Actors are drawn by `render` (the box, the text, the lifeline), the
   activation boxes along the lifeline where connectors meet it by
   `draw-object` (they follow the connectors, which render themselves).
-  An actor has no icon here: the original's icon beside the name (:icon-name,
-  the icon picker of the contextbar) is not ported."
+  An actor with an :icon-name (a participant of a type, see
+  board.sequence-diagram.diagram/type-icons) has the icon beside its name,
+  the two centered together in the box (G7e, C7e)."
   (:require [board.canvas.draw :as draw]
-            [board.sequence-diagram.model :refer [activation-boxes connection-dys default-width font-px full-rect min-width
-                                                  padding rect-of stem-height stem-rect]]
+            [board.sequence-diagram.model :refer [activation-boxes connection-dys default-width font-px full-rect icon-gap icon-name
+                                                  icon-size min-width padding rect-of stem-height stem-rect text-padding]]
             [board.editor.canvas]
             [items.state]
             [board.guides.model :as guides]
@@ -44,11 +45,12 @@
   (let [{:keys [x y]} (rect-of object)
         width (max (min-width object) (or (:width (rect-of object)) default-width))
         px (font-px object)
-        inner-w (- width (:left padding) (:right padding))
+        {pad-left :left pad-right :right} (text-padding object)
+        inner-w (- width pad-left pad-right)
         {:keys [laid-out height] :as text} (kit/laid-out-text object px inner-w)
         h (max 24 (+ height (:top padding) (:bottom padding)))
         box {:x x :y y :width width :height h}
-        text-box {:x (+ x (:left padding)) :y (+ y (/ (- h height) 2)) :width inner-w :height height}
+        text-box {:x (+ x pad-left) :y (+ y (/ (- h height) 2)) :width inner-w :height height}
         color (color-of object)
         fill? (filled? object)
         [text-tok text-col] (kit/color-of theme (if fill? :text-auto :text-col) color)
@@ -59,7 +61,16 @@
                    (assoc-in [:data :rect] box)
                    (assoc-in [:data :stem-height] stem-h))
         line-x (fn [{:keys [width indent] :or {indent 0}}]
-                 (+ x (:left padding) (/ (- inner-w width indent) 2)))]
+                 (+ x pad-left (/ (- inner-w width indent) 2)))
+        ;; The icon and the name, centered together in the box: the icon on
+        ;; the first line's height, then the space, then the name. Original: G7e.
+        icon (when-let [match (some-> (icon-name object) (render/match-icon (icon-size object) :fill))]
+               (let [size (icon-size object)
+                     total (if (:empty? text) size (+ size (icon-gap object) (:width text)))
+                     inner (- width (:left padding) (:right padding))]
+                 (render/icon-gfx match {:x (+ x (:left padding) (/ (- inner total) 2))
+                                         :y (+ y (:top padding) (/ (- (layout/line-height px) size) 2))
+                                         :size size :id (:item-id object) :color [text-tok text-col]})))]
     (-> (kit/with-block-rects object laid-out box text-box)
         (assoc-in [:data :text-rect] text-box)
         (assoc-in [:data :gfx]
@@ -75,7 +86,8 @@
                            [ftok fc] (kit/color-of theme :fill-outline color)]
                        [:rect.border (assoc box :rx 8 :ry 8 :stroke-width 2 :data-stroke stok :stroke sc
                                             :data-fill ftok :fill fc)]))
-                   (render/text-gfx laid-out (:y text-box) px line-x [text-tok text-col])]))))
+                   (render/text-gfx laid-out (:y text-box) px line-x [text-tok text-col])
+                   icon]))))
 
 ;; ---------------------------------------------------------------------------
 ;; Per-type facts

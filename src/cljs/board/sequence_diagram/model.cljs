@@ -54,10 +54,36 @@
   (boolean (or (some-> (rect-of object) (rect/contains-point? pos))
                (rect/contains-point? (hit-rect object) pos))))
 
+(def icon-gaps
+  "The space between an icon and the name by text size. Original: v7e."
+  {:xs 8 :s 10 :m 12 :l0 14 :l1 16 :l2 18})
+
+(defn icon-name "The icon beside the name, if any. Original: CJ." [object] (get-in object [:data :icon-name]))
+
+(defn icon-size
+  "The icon's size: the name's, four more for a multicolor icon. Original: u7e."
+  [object]
+  (+ (font-px object) (if (= :multicolor (get-in object [:data :style :icon-deco])) 4 0)))
+
+(defn icon-gap [object] (get icon-gaps (get-in object [:data :style :font-size] :m) 12))
+
+(defn icon-room
+  "How much room an icon and its space take beside the name (0 without
+  one). Original: C7e adds it to the left padding."
+  [object]
+  (if (icon-name object) (+ (icon-size object) (icon-gap object)) 0))
+
+(defn text-padding
+  "The padding of the name: `padding`, with the icon's room on the left.
+  Original: C7e."
+  [object]
+  (update padding :left + (icon-room object)))
+
 (defn min-width
   "The narrowest an actor goes. Original: the :sd-actor ux."
-  [_object]
-  (+ 24 (:left padding) (:right padding)))
+  [object]
+  (let [{:keys [left right]} (text-padding object)]
+    (+ 24 left right)))
 
 (defn min-stem-height
   "The shortest the lifeline is: below its box and below the lowest
@@ -101,3 +127,79 @@
                 (conj boxes {:x -3 :y (- dy 12) :width 6 :height 24}))))
           []
           (sort (distinct (filter #(and (>= % (+ box-height 12 6)) (<= % (+ (- stem-h 12) 2))) dys)))))
+
+;; ---------------------------------------------------------------------------
+;; Finding actors, for the quick-add pill
+
+(defn- sd-actor? [o] (and (= :sd-actor (get-in o [:data :object-type])) (not (:deleted o))))
+
+(defn center-x [actor] (let [{:keys [x width]} (rect-of actor)] (+ x (/ width 2))))
+
+(defn on-lifeline?
+  "Whether height `y` is on the lifeline of `actor`, clear of its ends.
+  Original: L7e."
+  [y actor]
+  (let [r (rect-of actor)]
+    (<= (+ (rect/bottom r) 6 12) y (- (+ (:y r) (stem-height actor)) 12 1))))
+
+(defn nearest-actor
+  "The nearest actor to the `dir` (:left or :right) of `actor` within 800px
+  whose lifeline is at height `y`; nil when none. Original: N7e."
+  [children actor dir y]
+  (let [w (:width (rect-of actor))
+        {:keys [x] :as r} (full-rect actor)
+        region (cond-> (assoc r :width 800) (= :left dir) (assoc :x (- x (- 800 w))))
+        cx (center-x actor)]
+    (->> (vals children)
+         (filter sd-actor?)
+         (remove #(= (:item-id %) (:item-id actor)))
+         (filter #(on-lifeline? y %))
+         (filter #(rect/intersects? region (full-rect %)))
+         (filter #(case dir :left (< (center-x %) cx) :right (> (center-x %) cx)))
+         (sort-by #(js/Math.abs (- (center-x %) cx)))
+         first)))
+
+(defn- end-dy
+  "The height below the actor's top that connector `c` meets `actor` at."
+  [c actor-id]
+  (let [{:keys [from-id to-id from-rel to-rel]} (:data c)]
+    (cond (= from-id actor-id) (:dy from-rel) (= to-id actor-id) (:dy to-rel))))
+
+(defn nearest-connector
+  "The first connector at `actor` (from the top) that is at or above height
+  `y`, else the last, whose style a new one copies. Original: P7e."
+  [children actor y]
+  (let [top (:y (rect-of actor))
+        id (:item-id actor)
+        at (->> (vals children)
+                (filter #(and (= :connector (get-in % [:data :object-type])) (not (:deleted %))))
+                (keep (fn [c] (when-let [dy (end-dy c id)] [dy c])))
+                (sort-by first))]
+    (some-> (or (first (filter #(<= (+ top (first %)) y) at)) (last at)) second)))
+
+(defn connected
+  "The actors joined to `actor` by connectors, directly or through others,
+  with it. Original: Q7e."
+  [children actor-id]
+  (loop [todo [actor-id] seen #{}]
+    (if (empty? todo)
+      (keep children seen)
+      (let [id (peek todo) todo (pop todo)]
+        (if (seen id)
+          (recur todo seen)
+          (recur (into todo (for [c (vals children)
+                                  :when (and (= :connector (get-in c [:data :object-type])) (not (:deleted c)))
+                                  :let [{:keys [from-id to-id]} (:data c)]
+                                  other (cond (= from-id id) [to-id] (= to-id id) [from-id])
+                                  :when (and other (contains? children other))]
+                              other))
+                 (conj seen id)))))))
+
+
+(def actor-gap "How far an actor added beside another sits from it. Original: J7e." 96)
+
+(defn beside-rect
+  "The rect of an actor added to the `dir` (:left or :right) of `actor`."
+  [actor dir]
+  (let [{:keys [x width] :as r} (rect-of actor)]
+    (assoc r :x (if (= :left dir) (- x actor-gap width) (+ x width actor-gap)))))
