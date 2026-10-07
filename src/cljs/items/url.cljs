@@ -39,6 +39,11 @@
   [slug]
   (:vw (opts/decode (second (clojure.string/split (or slug "") #"@")))))
 
+(defn presentation-from-slug
+  "Whether a link opens the board presenting (the :p option after the @)."
+  [slug]
+  (boolean (:presentation? (opts/decode (second (clojure.string/split (or slug "") #"@"))))))
+
 (defn anchor-from-slug
   "The block the slug's link is to (after its @), if any."
   [slug]
@@ -54,7 +59,11 @@
       (-> (assoc db ::anchor-block-id (anchor-from-slug item-slug))
           ;; A link to a board position: the board opens at that view (board.viewport.state).
           (viewport/set-linked-view (:item-id item) (view-from-slug item-slug))
-          (flow/dispatch-next open-item-event (:item-id item)))
+          (flow/dispatch-next open-item-event (:item-id item))
+          ;; A link that opens in presentation mode starts presenting once the board shows.
+          (as-> db (if (presentation-from-slug item-slug)
+                     (flow/dispatch-delayed db 800 (keyword "board.present.primary.state" "start-presenting") :no-fullscreen? true)
+                     db)))
       db)))
 
 (flow/reg-sub ::anchor-block-id (fn [db _] (::anchor-block-id db)))

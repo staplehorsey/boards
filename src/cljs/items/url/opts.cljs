@@ -56,13 +56,17 @@
   (into [0xca 0xf7 0xcd] (write-string (name k))))
 
 (defn encode
-  "The base58 of the options `{:vw {:x :y :width :height}}` as the original
-  writes them, nil when there are none."
-  [{:keys [vw]}]
-  (when vw
-    (let [{:keys [x y width height]} vw
-          items (into (write-keyword :v) (mapcat write-number) [x y width height])]
-      (model/base58 (into [(+ 0xe4 5)] items)))))
+  "The base58 of the options `{:vw {:x :y :width :height} :presentation? true}` as the
+  original writes them (a list of the elements of each: :v and its four numbers, :p and
+  true), nil when there are none."
+  [{:keys [vw presentation?]}]
+  (let [items (cond-> []
+                vw (into (let [{:keys [x y width height]} vw]
+                           (into (write-keyword :v) (mapcat write-number) [x y width height])))
+                presentation? (into (conj (write-keyword :p) 0xf5)))
+        n (+ (if vw 5 0) (if presentation? 2 0))]
+    (when (pos? n)
+      (model/base58 (into [(+ 0xe4 n)] items)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading
@@ -93,18 +97,33 @@
           [(keyword (.decode (js/TextDecoder.) (js/Uint8Array. (clj->js (subvec bytes start (+ start n))))))
            (+ start n)])))))
 
+(defn- read-numbers
+  "[numbers next-index] of the `n` numbers from `i`, nil if there are not so many."
+  [bytes i n]
+  (loop [i i vals []]
+    (if (= n (count vals))
+      [vals i]
+      (when-let [[v j] (read-int-or-number bytes i)]
+        (recur j (conj vals v))))))
+
 (defn decode
-  "The options of a link, {:vw {:x :y :width :height}} (the ones this port
-  knows), or nil when it is not a list of options it can read."
+  "The options of a link, {:vw {:x :y :width :height} :presentation? true} (the ones
+  this port knows), or nil when it is not a list of options it can read."
   [s]
   (try
     (when-let [bytes (base58->bytes s)]
       (when (<= 0xe4 (first bytes) 0xeb)
-        (let [[k i] (read-keyword bytes 1)]
-          (when (= :v k)
-            (loop [i i vals []]
-              (if (= 4 (count vals))
-                (let [[x y w h] vals] {:vw {:x x :y y :width w :height h}})
-                (when-let [[v j] (read-int-or-number bytes i)]
-                  (recur j (conj vals v)))))))))
+        (let [total (- (first bytes) 0xe4)]
+          (loop [i 1 left total opts {}]
+            (cond
+              (zero? left) (not-empty opts)
+              :else
+              (let [[k j] (read-keyword bytes i)]
+                (case k
+                  :v (when (>= left 5)
+                       (when-let [[[x y w h] j'] (read-numbers bytes j 4)]
+                         (recur j' (- left 5) (assoc opts :vw {:x x :y y :width w :height h}))))
+                  :p (when (and (>= left 2) (= 0xf5 (nth bytes j nil)))
+                       (recur (inc j) (- left 2) (assoc opts :presentation? true)))
+                  nil)))))))
     (catch :default _ nil)))

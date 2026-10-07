@@ -148,6 +148,8 @@
       (cond-> db
         (linked-item db) (viewport/set-linked-view (:item-id selected)
                                                    (items.url/view-from-slug (last (clojure.string/split js/location.pathname #"/"))))
+        (and (linked-item db) (items.url/presentation-from-slug (last (clojure.string/split js/location.pathname #"/"))))
+        (flow/dispatch-delayed 800 (keyword "board.present.primary.state" "start-presenting") :no-fullscreen? true)
         true (open-item (:item-id selected)))
       (seq (boards db)) (open-item db (:item-id (first (boards db))))
       :else (create-board db "Untitled board"))))
