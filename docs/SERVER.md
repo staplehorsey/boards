@@ -986,6 +986,24 @@ they are on by default.
 A guest (shared with, not a member) subscribes with `?item-id=` instead of
 `?workspace-id=` and hears and writes only inside that item.
 
+**Rooms per board** (`&rooms=1`, what the web client does; server/src/hub.rs):
+the socket says which boards and docs it has open, `{"type":"rooms",
+"board-ids":[…]}` (at most 8; again whenever that changes), and is answered
+`{"type":"opened","board-ids":[those it may see],"at":{id: stag}}`. It then
+hears the objects of those boards (`items` with `"board-id"`) and their
+presence, and the rest of the workspace as before (the tree, docs' blocks,
+comments, tasks; an object moved between boards, with `"moved"`). Of other
+boards' objects it hears only `{"type":"changed","stag","board-ids"}` (at
+most every 250 ms a board, and once until it sends `rooms` again), and reads
+them (`items.sync` from `stag` − 1) when it next opens a board, at once when
+the board is open already. `resync` carries `since`: read from there. A
+socket without `rooms=1` hears everything, as above.
+
+First loads of a workspace (`items.sync` from 0) are kept in parts, one per
+board's objects and one for the rest (server/src/loads.rs): when the
+workspace changed, only the changes since are read and the boards whose
+objects changed are read again; any other change reads it all again.
+
 ### AI chat
 
 `ai.chat` (the app's agent panel, `defmod-.`) is Claude (Messages API with the same `ANTHROPIC_API_KEY` as the ideas)

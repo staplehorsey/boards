@@ -4,6 +4,14 @@
 //! An event is published once, with what it takes to decide who may hear it,
 //! and encoded once: the connections only filter and send.
 //!
+//! Rooms per board: a connection that says which boards it has open (ws.rs,
+//! `rooms=1`) hears the workspace's `light` channel (everything but the
+//! objects on boards) and, for each board it has open, the board's room (its
+//! objects as they change, the presence on it). Of a board it doesn't have
+//! open it hears that it changed (`Changed`, at most once until it opens
+//! boards again), and catches up when it opens it. A connection that
+//! doesn't say hears everything, as before.
+//!
 //! Presence is gathered: what each connection sends goes into its room's
 //! tables (presence.rs), and every `PRESENCE_TICK` the room sends a frame per
 //! board with what changed, each entry encoded once; each socket sends its
@@ -29,7 +37,20 @@ use crate::items::Item;
 #[serde(tag = "type", rename_all = "kebab-case", rename_all_fields = "kebab-case")]
 pub enum Event {
     /// Items committed at `stag` (by `origin`, the writing connection, if any).
-    Items { stag: i64, items: Vec<Item>, origin: Option<Uuid> },
+    /// `board_id`: in a board's room, the board. `moved`: the items the write
+    /// moved to another parent (heard by everyone, not in a board's room).
+    Items {
+        stag: i64,
+        items: Vec<Item>,
+        origin: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        board_id: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        moved: Vec<Uuid>,
+    },
+    /// Objects on `board_ids` changed, from `stag` on (for those who don't
+    /// have the boards open: in their room, the objects themselves go).
+    Changed { stag: i64, board_ids: Vec<Uuid> },
     /// A user's pointer, selection or editing state on a board (as published;
     /// connections hear it in frames, presence.rs). `editor`: they may edit.
     Presence {
@@ -112,11 +133,215 @@ struct Batch {
 }
 
 struct Room {
+    /// Everything, for the connections that hear the whole workspace.
     events: broadcast::Sender<Arc<Published>>,
+    /// For the connections with board rooms: all but the objects on boards,
+    /// and `Changed`.
+    light: broadcast::Sender<Arc<Published>>,
     presence: broadcast::Sender<Arc<Published>>,
     /// Presence for those who only watch (see `viewer_ticks`).
     viewer_presence: broadcast::Sender<Arc<Published>>,
     batch: Arc<Mutex<Batch>>,
+    boards: Boards,
+    /// That boards' objects changed, as told on `light`.
+    notices: Notices,
+    /// The highest stag published here.
+    last_stag: i64,
+}
+
+/// A board's room: its objects as they are committed, and the presence on
+/// it, for the connections that have it open.
+struct BoardRoom {
+    events: broadcast::Sender<Arc<Published>>,
+    presence: broadcast::Sender<Arc<Published>>,
+    viewer_presence: broadcast::Sender<Arc<Published>>,
+}
+
+impl BoardRoom {
+    fn listened(&self) -> bool {
+        self.events.receiver_count() > 0
+    }
+}
+
+type Boards = Arc<Mutex<HashMap<Uuid, BoardRoom>>>;
+
+/// At most how often a board's change is told (`Changed`): a busy board
+/// would otherwise wake every connection in the workspace at every write,
+/// the ones that have it open too.
+const NOTICE_EVERY: Duration = Duration::from_millis(250);
+
+/// The `Changed` told on a room's light channel: for each board, when last,
+/// and what changed since (from which stag, where it lies), told when
+/// `NOTICE_EVERY` has passed.
+#[derive(Clone, Default)]
+struct Notices(Arc<Mutex<NoticeState>>);
+
+#[derive(Default)]
+struct NoticeState {
+    boards: HashMap<Uuid, Notice>,
+    /// Whether a task tells what waits.
+    flushing: bool,
+}
+
+struct Notice {
+    last: std::time::Instant,
+    waiting: Option<(i64, Vec<Uuid>)>,
+}
+
+impl Notices {
+    /// `told`: boards whose objects changed (from a stag, with where they lie).
+    fn tell(&self, told: Vec<(Uuid, i64, Vec<Uuid>)>, light: &broadcast::Sender<Arc<Published>>) {
+        let now = std::time::Instant::now();
+        let mut out: Vec<(Uuid, i64, Vec<Uuid>)> = vec![];
+        let mut start = false;
+        {
+            let mut n = self.0.lock().unwrap();
+            if n.boards.len() > 4096 {
+                n.boards.retain(|_, b| b.waiting.is_some() || now.duration_since(b.last) < NOTICE_EVERY);
+            }
+            for (b, from, lineage) in told {
+                let e = n.boards.entry(b).or_insert(Notice { last: now.checked_sub(NOTICE_EVERY).unwrap_or(now), waiting: None });
+                if e.waiting.is_none() && now.duration_since(e.last) >= NOTICE_EVERY {
+                    e.last = now;
+                    out.push((b, from, lineage));
+                } else {
+                    e.waiting = Some(match e.waiting.take() {
+                        Some((f, l)) => (f.min(from), l),
+                        None => (from, lineage),
+                    });
+                    if !n.flushing {
+                        n.flushing = true;
+                        start = true;
+                    }
+                }
+            }
+        }
+        send_changed(out, light);
+        if start {
+            let (notices, light) = (self.clone(), light.clone());
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(NOTICE_EVERY / 2).await;
+                    let now = std::time::Instant::now();
+                    let (out, done) = {
+                        let mut n = notices.0.lock().unwrap();
+                        let mut out = vec![];
+                        for (b, e) in n.boards.iter_mut() {
+                            if e.waiting.is_some() && now.duration_since(e.last) >= NOTICE_EVERY {
+                                let (from, lineage) = e.waiting.take().unwrap();
+                                e.last = now;
+                                out.push((*b, from, lineage));
+                            }
+                        }
+                        let done = n.boards.values().all(|e| e.waiting.is_none());
+                        if done {
+                            n.flushing = false;
+                        }
+                        (out, done)
+                    };
+                    send_changed(out, &light);
+                    if done {
+                        return;
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// One `Changed` for these boards, from the lowest of their stags.
+fn send_changed(told: Vec<(Uuid, i64, Vec<Uuid>)>, light: &broadcast::Sender<Arc<Published>>) {
+    let Some(from) = told.iter().map(|(_, f, _)| *f).min() else { return };
+    let (ids, lineages) = told.into_iter().map(|(b, _, l)| (b, l)).unzip();
+    let _ = light.send(Arc::new(Published::new(Event::Changed { stag: from, board_ids: ids }, lineages)));
+}
+
+/// The board whose room hears of `item`'s change: a board's objects, unless
+/// the write moved it (then everyone hears of it, where it was too).
+fn board_of(item: &Item, moved: &[Uuid]) -> Option<Uuid> {
+    if item.item_type == "object" && !moved.contains(&item.item_id) {
+        item.parent_id
+    } else {
+        None
+    }
+}
+
+impl Room {
+    fn new(events: usize, presence: usize) -> Room {
+        Room {
+            events: broadcast::channel(events).0,
+            light: broadcast::channel(events).0,
+            presence: broadcast::channel(presence).0,
+            viewer_presence: broadcast::channel(presence).0,
+            batch: Default::default(),
+            boards: Default::default(),
+            notices: Default::default(),
+            last_stag: 0,
+        }
+    }
+
+    fn listened(&self) -> bool {
+        self.events.receiver_count() + self.light.receiver_count() > 0
+    }
+
+    /// Sends `event` to whoever hears it here: everything to `events`; to
+    /// the connections with board rooms, a board's objects to its room (and
+    /// that they changed to `light`), the rest to `light`.
+    fn send(&mut self, event: Event, lineage: Vec<Vec<Uuid>>) {
+        let Event::Items { stag, items, origin, moved, .. } = &event else {
+            let p = Arc::new(Published::new(event, lineage));
+            let _ = self.light.send(p.clone());
+            let _ = self.events.send(p);
+            return;
+        };
+        self.last_stag = self.last_stag.max(*stag);
+        if self.light.receiver_count() > 0 {
+            let mut rest: (Vec<Item>, Vec<Vec<Uuid>>) = Default::default();
+            let mut on: Vec<(Uuid, Vec<Item>, Vec<Vec<Uuid>>)> = vec![];
+            for (i, item) in items.iter().enumerate() {
+                let l = lineage.get(i).cloned().unwrap_or_default();
+                match board_of(item, moved) {
+                    Some(b) => match on.iter_mut().find(|(x, _, _)| *x == b) {
+                        Some((_, is, ls)) => {
+                            is.push(item.clone());
+                            ls.push(l);
+                        }
+                        None => on.push((b, vec![item.clone()], vec![l])),
+                    },
+                    None => {
+                        rest.0.push(item.clone());
+                        rest.1.push(l);
+                    }
+                }
+            }
+            if !on.is_empty() {
+                let boards = self.boards.lock().unwrap();
+                // That they changed: from which stag, and where each board lies (its
+                // objects' lineage, but for the object).
+                let told: Vec<(Uuid, i64, Vec<Uuid>)> = on
+                    .iter()
+                    .map(|(b, is, ls)| {
+                        let from = is.iter().map(|i| i.stag).min().unwrap_or(*stag);
+                        (*b, from, ls.first().filter(|l| l.len() > 1).map(|l| l[1..].to_vec()).unwrap_or_default())
+                    })
+                    .collect();
+                self.notices.tell(told, &self.light);
+                for (b, is, ls) in on {
+                    if let Some(room) = boards.get(&b).filter(|r| r.listened()) {
+                        let stag = is.iter().map(|i| i.stag).max().unwrap_or(*stag);
+                        let e = Event::Items { stag, items: is, origin: *origin, board_id: Some(b), moved: vec![] };
+                        let _ = room.events.send(Arc::new(Published::new(e, ls)));
+                    }
+                }
+            }
+            if !rest.0.is_empty() {
+                let stag = rest.0.iter().map(|i| i.stag).max().unwrap_or(*stag);
+                let e = Event::Items { stag, items: rest.0, origin: *origin, board_id: None, moved: moved.clone() };
+                let _ = self.light.send(Arc::new(Published::new(e, rest.1)));
+            }
+        }
+        let _ = self.events.send(Arc::new(Published::new(event, lineage)));
+    }
 }
 
 /// How many events a connection may fall behind before it is told to
@@ -166,15 +391,15 @@ impl Hub {
 
     /// Tells every connection here to read what changed (see `Event::Resync`).
     pub fn resync_all(&self) {
-        for room in self.channels.lock().unwrap().values() {
-            let _ = room.events.send(Arc::new(Published::new(Event::Resync, vec![])));
+        for room in self.channels.lock().unwrap().values_mut() {
+            room.send(Event::Resync, vec![]);
         }
     }
 
     /// Publishes here what another process published (bus.rs).
     pub fn deliver(&self, key: Uuid, event: Event, lineage: Vec<Vec<Uuid>>) {
-        let channels = self.channels.lock().unwrap();
-        let Some(room) = channels.get(&key) else { return };
+        let mut channels = self.channels.lock().unwrap();
+        let Some(room) = channels.get_mut(&key) else { return };
         match event {
             Event::Presences { board_id, presences } => {
                 let mut batch = room.batch.lock().unwrap();
@@ -184,15 +409,64 @@ impl Hub {
                 }
                 if !batch.ticking {
                     batch.ticking = true;
-                    tokio::spawn(tick(key, self.bus.get().cloned(), room.batch.clone(), room.presence.clone(), room.viewer_presence.clone()));
+                    tokio::spawn(tick(key, self.bus.get().cloned(), room.batch.clone(), room.presence.clone(), room.viewer_presence.clone(), room.boards.clone()));
                 }
             }
             event => {
                 if let Event::Left { connection } = &event {
                     room.batch.lock().unwrap().tables.left(*connection);
                 }
-                let _ = room.events.send(Arc::new(Published::new(event, lineage)));
+                room.send(event, lineage);
             }
+        }
+    }
+
+    /// Subscribes to workspace `key`'s `light` channel, for a connection with
+    /// board rooms (`join_board`); its presence is the board rooms'.
+    pub fn subscribe_light(&self, key: Uuid) -> broadcast::Receiver<Arc<Published>> {
+        let mut channels = self.channels.lock().unwrap();
+        self.clear_away(&mut channels);
+        channels.entry(key).or_insert_with(|| Room::new(EVENTS_BUFFER, PRESENCE_BUFFER)).light.subscribe()
+    }
+
+    /// Opens `board`'s room in workspace `key`, with the highest stag
+    /// published there so far (what was published before the room was open
+    /// came as `Changed`, if anything).
+    pub fn join_board(&self, key: Uuid, board: Uuid, viewing: bool) -> (Subscription, i64) {
+        let mut channels = self.channels.lock().unwrap();
+        let room = channels.entry(key).or_insert_with(|| Room::new(EVENTS_BUFFER, PRESENCE_BUFFER));
+        let mut boards = room.boards.lock().unwrap();
+        boards.retain(|_, b| b.listened());
+        let b = boards.entry(board).or_insert_with(|| BoardRoom {
+            events: broadcast::channel(EVENTS_BUFFER).0,
+            presence: broadcast::channel(PRESENCE_BUFFER).0,
+            viewer_presence: broadcast::channel(PRESENCE_BUFFER).0,
+        });
+        let presence = if viewing { b.viewer_presence.subscribe() } else { b.presence.subscribe() };
+        (Subscription { events: b.events.subscribe(), presence }, room.last_stag)
+    }
+
+    /// Leaves a board's room: the events already sent to it (and whether
+    /// some were missed), taken while nothing is published, so that each
+    /// event of the board is either here or, after, a `Changed`.
+    pub fn leave_board(&self, mut sub: Subscription) -> (Vec<Arc<Published>>, bool) {
+        let _publishing = self.channels.lock().unwrap();
+        let (mut out, mut lagged) = (vec![], false);
+        loop {
+            match sub.events.try_recv() {
+                Ok(p) => out.push(p),
+                Err(broadcast::error::TryRecvError::Lagged(_)) => lagged = true,
+                Err(_) => break,
+            }
+        }
+        (out, lagged)
+    }
+
+    /// Rooms nobody listens to any more go, now and then (not on every
+    /// subscription: there is one room per connected user as well).
+    fn clear_away(&self, channels: &mut HashMap<Uuid, Room>) {
+        if self.subscribed.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
+            channels.retain(|_, r| r.listened());
         }
     }
 
@@ -209,17 +483,8 @@ impl Hub {
 
     fn subscribe_with(&self, key: Uuid, events: usize, presence: usize, viewing: bool) -> Subscription {
         let mut channels = self.channels.lock().unwrap();
-        // Rooms nobody listens to any more go, now and then (not on every
-        // subscription: there is one room per connected user as well).
-        if self.subscribed.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
-            channels.retain(|_, r| r.events.receiver_count() > 0);
-        }
-        let room = channels.entry(key).or_insert_with(|| Room {
-            events: broadcast::channel(events).0,
-            presence: broadcast::channel(presence).0,
-            viewer_presence: broadcast::channel(presence).0,
-            batch: Default::default(),
-        });
+        self.clear_away(&mut channels);
+        let room = channels.entry(key).or_insert_with(|| Room::new(events, presence));
         let presence = if viewing { room.viewer_presence.subscribe() } else { room.presence.subscribe() };
         Subscription { events: room.events.subscribe(), presence }
     }
@@ -232,15 +497,15 @@ impl Hub {
     /// Presence goes into the room's batch; a connection leaving takes its
     /// presence out of it.
     pub fn publish_with(&self, key: Uuid, event: Event, lineage: Vec<Vec<Uuid>>) {
-        let channels = self.channels.lock().unwrap();
-        let Some(room) = channels.get(&key) else { return };
+        let mut channels = self.channels.lock().unwrap();
+        let Some(room) = channels.get_mut(&key) else { return };
         match event {
             Event::Presence { board_id, user_id, connection, state, editor } => {
                 let mut batch = room.batch.lock().unwrap();
                 batch.tables.put(board_id, lineage.into_iter().next().unwrap_or_default(), connection, user_id, editor, state, false);
                 if !batch.ticking {
                     batch.ticking = true;
-                    tokio::spawn(tick(key, self.bus.get().cloned(), room.batch.clone(), room.presence.clone(), room.viewer_presence.clone()));
+                    tokio::spawn(tick(key, self.bus.get().cloned(), room.batch.clone(), room.presence.clone(), room.viewer_presence.clone(), room.boards.clone()));
                 }
             }
             event => {
@@ -250,7 +515,7 @@ impl Hub {
                 if let Some(bus) = self.bus.get() {
                     bus.send(key, &event, &lineage);
                 }
-                let _ = room.events.send(Arc::new(Published::new(event, lineage)));
+                room.send(event, lineage);
             }
         }
     }
@@ -259,7 +524,7 @@ impl Hub {
 /// Sends a room's presence every tick (to those who only watch, every
 /// `viewer_ticks`), until it has had none for a while. What changed here goes
 /// to the other processes too (`bus`).
-async fn tick(key: Uuid, bus: Option<crate::bus::Bus>, batch: Arc<Mutex<Batch>>, tx: broadcast::Sender<Arc<Published>>, viewers: broadcast::Sender<Arc<Published>>) {
+async fn tick(key: Uuid, bus: Option<crate::bus::Bus>, batch: Arc<Mutex<Batch>>, tx: broadcast::Sender<Arc<Published>>, viewers: broadcast::Sender<Arc<Published>>, boards: Boards) {
     let mut interval = tokio::time::interval(PRESENCE_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut idle = 0;
@@ -267,14 +532,19 @@ async fn tick(key: Uuid, bus: Option<crate::bus::Bus>, batch: Arc<Mutex<Batch>>,
     loop {
         interval.tick().await;
         n = n.wrapping_add(1);
-        let every = viewer_ticks(viewers.receiver_count());
+        // Those listening: here, and in the board rooms.
+        let (in_rooms, watching_in_rooms) = {
+            let boards = boards.lock().unwrap();
+            boards.values().fold((0, 0), |(n, v), b| (n + b.presence.receiver_count() + b.viewer_presence.receiver_count(), v + b.viewer_presence.receiver_count()))
+        };
+        let every = viewer_ticks(viewers.receiver_count() + watching_in_rooms);
         let (frames, out, for_viewers) = {
             let mut b = batch.lock().unwrap();
             let (frames, out) = b.tables.tick(0, bus.is_some());
             let for_viewers = if n % every == 0 { b.tables.tick(1, false).0 } else { vec![] };
             if frames.is_empty() && for_viewers.is_empty() {
                 idle += 1;
-                if (idle >= IDLE_TICKS && b.tables.is_empty()) || tx.receiver_count() + viewers.receiver_count() == 0 {
+                if (idle >= IDLE_TICKS && b.tables.is_empty()) || tx.receiver_count() + viewers.receiver_count() + in_rooms == 0 {
                     b.ticking = false;
                     return;
                 }
@@ -289,12 +559,24 @@ async fn tick(key: Uuid, bus: Option<crate::bus::Bus>, batch: Arc<Mutex<Batch>>,
                 bus.send(key, &Event::Presences { board_id, presences }, &[lineage]);
             }
         }
+        let rooms = (in_rooms > 0).then(|| boards.lock().unwrap());
         for (frame, lineage) in frames {
-            let _ = tx.send(Arc::new(Published::frame(frame, lineage)));
+            let board = frame.board;
+            let p = Arc::new(Published::frame(frame, lineage));
+            if let Some(room) = rooms.as_ref().and_then(|r| r.get(&board)) {
+                let _ = room.presence.send(p.clone());
+            }
+            let _ = tx.send(p);
         }
         for (frame, lineage) in for_viewers {
-            let _ = viewers.send(Arc::new(Published::frame(frame, lineage)));
+            let board = frame.board;
+            let p = Arc::new(Published::frame(frame, lineage));
+            if let Some(room) = rooms.as_ref().and_then(|r| r.get(&board)) {
+                let _ = room.viewer_presence.send(p.clone());
+            }
+            let _ = viewers.send(p);
         }
+        drop(rooms);
     }
 }
 
@@ -375,5 +657,57 @@ mod tests {
             let p = tokio::time::timeout(std::time::Duration::from_secs(2), sub.presence.recv()).await.unwrap().unwrap();
             assert_eq!(entries(&p)[0].1["n"], 1);
         }
+    }
+
+    fn item(id: Uuid, parent: Uuid, item_type: &str, stag: i64) -> crate::items::Item {
+        let now = chrono::Utc::now();
+        crate::items::Item { item_id: id, workspace_id: Uuid::nil(), parent_id: Some(parent), item_type: item_type.into(), data: "{}".into(), title: String::new(), stag, created: now, updated: now, deleted: None }
+    }
+
+    /// Rooms per board: a board's objects go to its room, and that they
+    /// changed to the light channel; the rest (and moved objects) to the
+    /// light channel; everything still to those who hear the whole workspace.
+    #[tokio::test]
+    async fn a_boards_objects_go_to_its_room() {
+        let hub = super::Hub::default();
+        let (w, a, b, section) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut whole = hub.subscribe(w, false);
+        let mut light = hub.subscribe_light(w);
+        let (mut on_a, joined) = hub.join_board(w, a, false);
+        assert_eq!(joined, 0);
+        let (o1, o2, moved, board) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let items = vec![item(o1, a, "object", 5), item(o2, b, "object", 6), item(moved, a, "object", 7), item(board, section, "file", 8)];
+        let lineage = vec![vec![o1, a, section, w], vec![o2, b, section, w], vec![moved, a, section, w], vec![board, section, w]];
+        hub.publish_with(w, Event::Items { stag: 8, items, origin: None, board_id: None, moved: vec![moved] }, lineage);
+        let next = |r: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<super::Published>>| r.try_recv().unwrap();
+        // The whole workspace: as it was.
+        assert!(matches!(&next(&mut whole.events).event, Event::Items { items, .. } if items.len() == 4));
+        // Board a's room: its object (not the one moved there).
+        match &next(&mut on_a.events).event {
+            Event::Items { items, board_id, stag, .. } => {
+                assert_eq!((items.iter().map(|i| i.item_id).collect::<Vec<_>>(), *board_id, *stag), (vec![o1], Some(a), 5));
+            }
+            e => panic!("{e:?}"),
+        }
+        assert!(on_a.events.try_recv().is_err());
+        // The light channel: that a and b changed (from 5 on, with where they lie), then the rest.
+        let changed = next(&mut light);
+        match &changed.event {
+            Event::Changed { stag, board_ids } => assert_eq!((*stag, board_ids.clone()), (5, vec![a, b])),
+            e => panic!("{e:?}"),
+        }
+        assert_eq!(changed.lineage, vec![vec![a, section, w], vec![b, section, w]]);
+        match &next(&mut light).event {
+            Event::Items { items, board_id, moved: m, .. } => {
+                assert_eq!(items.iter().map(|i| i.item_id).collect::<Vec<_>>(), vec![moved, board]);
+                assert_eq!((*board_id, m.clone()), (None, vec![moved]));
+            }
+            e => panic!("{e:?}"),
+        }
+        // Rejoining tells the stag published so far; leaving takes what was waiting.
+        hub.publish_with(w, Event::Items { stag: 9, items: vec![item(o1, a, "object", 9)], origin: None, board_id: None, moved: vec![] }, vec![vec![o1, a, section, w]]);
+        let (rest, lagged) = hub.leave_board(on_a);
+        assert_eq!((rest.len(), lagged), (1, false));
+        assert_eq!(hub.join_board(w, a, true).1, 9);
     }
 }

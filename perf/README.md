@@ -20,13 +20,21 @@ node perf/summarize.mjs          # one line per run in results/runs.jsonl (a reg
   editor's actions, 1,000), `--presence-hz H` (an editor's pointer updates,
   10/s), `--viewer-presence-hz` (0), `--workers W` (3 processes),
   `--track T` (clients of each kind keeping full state, 20), `--sample S`
-  (viewers that measure latency, 200), `--connect-rate R` (300/s).
+  (viewers that measure latency, 200), `--connect-rate R` (300/s),
+  `--boards B` (B boards in the workspace, each with K objects, the clients
+  spread over them, 1), `--rooms 1` (clients say which board they have
+  open, as the web client does: rooms per board; off by default, since a
+  server from before them refuses it).
 - `perf/ramp.sh <prefix> "E V" …` runs several scenarios;
   `perf/compare.sh "<name>=<binary>[:<database>] …" "E V" …` runs them
   against several server binaries, interleaved, `REPS` times (2), restarting
-  the server for each (`perf/restart.sh`; `BIN=` picks the binary);
+  the server for each (`perf/restart.sh`; `BIN=` picks the binary; `OPTS`
+  are load.mjs options for all, `OPTS_<name>` for one);
   `perf/campaign.sh` is the set behind the tables below, and
   `node perf/table.mjs <since> <label prefix> …` makes the table.
+- `perf/loads-bench.mjs`: first loads of a workspace while one of its
+  boards is busy (`perf/campaign-loads.sh "<name>=<binary> …"` compares
+  binaries).
 - `perf/test-server.sh` and `perf/gates.sh`: the realtime browser suites
   (collab, remote-moves, remote-edit-in-editor, viewers-ui, history-flows,
   sharing, access) against this checkout on :8191 (database lane_q_t).
@@ -380,6 +388,61 @@ tables above this section), 50 editors and 2,000 viewers, one run each:
 81 ms, server CPU 120 and 124. A socket that has said nothing of its own
 board hears no presence now: the client always says it when a board opens.
 
+### Rooms per board
+
+A workspace was one broadcast channel: every socket heard every board's
+objects and dropped what wasn't for it (a guest), or kept it (a member's
+client keeps the whole workspace). Now a socket says which boards it has
+open (`rooms=1`, docs/SERVER.md "Live sync") and hears (server/src/hub.rs,
+ws.rs, items.realtime.state):
+
+- the objects of the boards it has open, in each board's room, and the
+  presence on them;
+- the rest of the workspace on a light channel: the tree (sections,
+  folders, boards), docs' blocks, comments, tasks, an object moved between
+  boards (also heard where it was), account events;
+- of another board's objects, only that they changed (`changed`, at most
+  every 250 ms a board, once until it opens boards again). The client reads
+  them (`items.sync` from that stag) when it next opens a board. Every
+  object change is either heard in a room or told: leaving a room takes
+  what was waiting in it while nothing is published, and the stag at which
+  a room was opened says which `changed` came before it.
+
+50 editors and 2,000 viewers (members), viewers sending their view every
+2 s, `p3b` before, `p4b` with rooms; 2 interleaved runs each, load 4–9:
+
+| editors | viewers | boards | server | MB/s to all clients | presence → viewers p50 / p99 | items → editors p50 / p99 | items → viewers p50 / p99 | server CPU (100 = a core) | server RSS MB | diverged at the end |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 50 | 500 | 10 | p3b | 91 | 59 ms / 130 ms | 17 ms / 62 ms | 13 ms / 57 ms | 53 | 75 | 0/40 (1 run) |
+| 50 | 500 | 10 | p4b | 13 | 53 ms / 105 ms | 10 ms / 53 ms | 8 ms / 40 ms | 37 | 79 | 0/40, 0/40 |
+| 50 | 2000 | 10 | p3b | 344 | 94 ms / 236 ms | 82 ms / 359 ms | 74 ms / 300 ms | 124 | 165 | 0/40, 0/40 |
+| 50 | 2000 | 10 | p4b | 41 | 68 ms / 139 ms | 20 ms / 86 ms | 17 ms / 65 ms | 83 | 152 | 0/40, 0/40 |
+| 50 | 2000 | 1 (public link) | p3b | 396 | 95 ms / 239 ms | 83 ms / 381 ms | 74 ms / 288 ms | 132 | 164 | 0/40, 0/40 |
+| 50 | 2000 | 1 (public link) | p4b | 402 | 96 ms / 210 ms | 88 ms / 266 ms | 80 ms / 229 ms | 138 | 180 | 0/40, 0/40 |
+
+With ten busy boards each socket now gets a tenth of the traffic (−88%),
+items arrive 3–4× sooner and the server works a third less. One board is
+as before. (A first version told every change on the light channel: every
+socket was woken twice a write, and one board got 1.5–2× slower; telling a
+board's change at most every 250 ms fixed it.)
+
+First loads of a workspace are kept in parts: one per board's objects and
+one for the rest. When the workspace has changed since, the server reads
+only what changed (by stag) and the boards whose objects changed, and
+puts the parts together (each deflated on its own, so the gzip is only put
+together); a change to the tree reads everything again. A member's first
+load of a workspace with 10 boards of 1,000 objects (500 KB gzipped)
+while an editor writes ~16 times a second to one board, 4 at a time,
+`perf/loads-bench.mjs`, 2 interleaved runs each:
+
+| server | load p50 / p95 | loads a second | server CPU while loading | writes p50 / p95 |
+|---|---|---|---|---|
+| p3b (rebuilt at each write) | 318–332 ms / 388–402 ms | 12.2–12.8 | 90 | 13 ms / 42–44 ms |
+| p4b (the busy board read again) | 159–180 ms / 271–296 ms | 21.2–22.6 | 56–57 | 13 ms / 24–26 ms |
+
+That is 65% less server CPU a load (the rest is mostly the benchmark's own
+gunzip).
+
 ## Limits that remain
 
 These are what the runs show, or what the code says will come next.
@@ -399,14 +462,14 @@ These are what the runs show, or what the code says will come next.
 3. **Each write is its own transaction.** 100 editors are ~300 commits a
    second (each a WAL flush). Batching writes from several connections into
    one transaction (group commit) would cut that, at a few ms of latency.
-4. **A workspace is one broadcast channel.** Every connection hears every
+4. **(Done: rooms per board.)** A workspace was one broadcast channel. Every connection heard every
    board's changes in its workspace and drops what isn't for it. With many
    boards busy at once, or the local editions' sockets (lane D: one per
    synced board set, token-authenticated, mostly idle), the fan-out grows
    with the workspace, not the board. Rooms per board (with the tree events
    per workspace) would fix it. Idle sockets themselves are cheap now
    (~16 KiB each).
-5. **First loads** are built once per board and role, gzipped once, and
+5. **First loads** (a workspace's now kept per board: see "Rooms per board") are built once per board and role, gzipped once, and
    reused until the workspace is written to (never older than the stag the
    request arrived at). While a board is busy, each build serves everyone
    who asked before it started: a viewer storm during heavy editing costs

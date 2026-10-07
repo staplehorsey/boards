@@ -11,7 +11,13 @@
     socket (re)connects, `items.sync` fetches what changed since the last
     stag.
   - Presence: this client's pointer and selection on the open board go out
-    throttled; others' land in board.multiplayer.state."
+    throttled; others' land in board.multiplayer.state.
+  - Rooms per board (server/src/hub.rs): the socket hears the objects of
+    the boards open here (`watch!`) as they change; of another board's, only
+    that they changed (`changed`): this client then reads them
+    (`items.sync`) when it opens a board. The stag it reads from is the
+    lowest it may lack: of the workspace's other items (`:stag`), of each
+    board open (`:room-stags`), of the boards told of (`:behind`)."
   (:require [app.api :as api]
             [app.snackbar.state]
             [app.transit]
@@ -43,6 +49,12 @@
          :acked {}
          ;; ids of the items the server has
          :on-server #{}
+         ;; Rooms per board: board-id -> how many views have it open here
+         :rooms {}
+         ;; board-id -> the highest stag heard in its room (or since it was opened)
+         :room-stags {}
+         ;; the lowest stag of objects on boards not open here, told of and not read yet
+         :behind nil
          :attempt 0}))
 
 (defonce ^:private flush-timer (atom nil))
@@ -197,15 +209,18 @@
 
 (defn- keep-local
   "Leaves out items with local changes not yet written or acknowledged
-  (those win), and versions older than our last acknowledged write of them
-  (e.g. a sync answer that crossed our write)."
+  (those win), versions older than our last acknowledged write of them
+  (e.g. a sync answer that crossed our write), and versions older than the
+  one heard (what a board's room and the rest of the workspace say may come
+  in another order)."
   [items]
-  (let [{:keys [pending inflight acked]} @state
+  (let [{:keys [pending inflight acked known]} @state
         inflight? (fn [id] (some #(contains? % id) inflight))]
     (remove (fn [{:keys [item-id stag]}]
               (or (contains? pending item-id)
                   (inflight? item-id)
-                  (when-let [ours (get acked item-id)] (and (number? stag) (<= stag ours)))))
+                  (when-let [ours (get acked item-id)] (and (number? stag) (<= stag ours)))
+                  (when-let [had (:stag (get known item-id))] (and (number? stag) (number? had) (< stag had)))))
             items)))
 
 (defn apply-remote-items
@@ -332,14 +347,67 @@
   (remember! loaded)
   (queue! (changed-items nil db (:known @state))))
 
-(defn- sync-since! []
-  (let [{:keys [workspace-id stag]} @state]
-    (-> (fetch-sync workspace-id stag)
-        (.then (fn [^js body]
-                 (note-stag! (aget body "stag"))
-                 (when (pos? (.-length (aget body "items")))
-                   (flow/dispatch ::apply-remote-items (aget body "items")))))
-        (.catch (fn [e] (js/console.warn "items.sync failed" e))))))
+(defn- read-from
+  "The stag to read what changed from: the lowest this client may lack
+  (`since`: what the server says may have been missed)."
+  [{:keys [stag rooms room-stags behind]} since]
+  (reduce min stag (cond-> (keep #(get room-stags %) (keys rooms))
+                     behind (conj (dec behind))
+                     (number? since) (conj since))))
+
+(defn- sync-since!
+  "Reads what changed since this client last heard (from `since` at the
+  latest)."
+  ([] (sync-since! nil))
+  ([since]
+   (let [{:keys [workspace-id behind] :as s} @state
+         from (max 0 (read-from s since))]
+     ;; Told of boards' changes from now on, they are read again later.
+     (swap! state assoc :behind nil)
+     (-> (fetch-sync workspace-id from)
+         (.then (fn [^js body]
+                  (let [stag (aget body "stag")]
+                    (note-stag! stag)
+                    ;; All up to it is read: the boards open too.
+                    (when (number? stag)
+                      (swap! state update :room-stags
+                             (fn [rs] (into rs (map (fn [[b n]] [b (max n stag)])) rs)))))
+                  (when (pos? (.-length (aget body "items")))
+                    (flow/dispatch ::apply-remote-items (aget body "items")))))
+         (.catch (fn [e]
+                   (when behind (swap! state update :behind #(if % (min % behind) behind)))
+                   (js/console.warn "items.sync failed" e)))))))
+
+(defn- note-behind! [stag]
+  (when (number? stag) (swap! state update :behind #(if % (min % stag) stag))))
+
+(defn- send-rooms!
+  "Tells the server the boards open here (rooms per board)."
+  []
+  (send! {:type "rooms" :board-ids (mapv str (keys (:rooms @state)))}))
+
+(defonce ^:private rooms-timer (atom nil))
+
+(defn- rooms-changed! []
+  (when-not @rooms-timer
+    (reset! rooms-timer (js/setTimeout (fn [] (reset! rooms-timer nil) (send-rooms!)) 0))))
+
+(defn watch!
+  "A view has board `board-id` open: its objects are heard as they change."
+  [board-id]
+  (let [id (str board-id)]
+    (swap! state update-in [:rooms id] (fnil inc 0))
+    (when (= 1 (get-in @state [:rooms id])) (rooms-changed!))))
+
+(defn unwatch!
+  "A view closed board `board-id`."
+  [board-id]
+  (let [id (str board-id)
+        n (dec (get-in @state [:rooms id] 1))]
+    (if (pos? n)
+      (swap! state assoc-in [:rooms id] n)
+      (do (swap! state (fn [s] (-> s (update :rooms dissoc id) (update :room-stags dissoc id))))
+          (rooms-changed!)))))
 
 (defn set-presences
   "The presence of connections on `board-id`: [connection user-id state]s; a
@@ -376,13 +444,29 @@
   (let [^js msg (js/JSON.parse (.-data e))]
     (case (.-type msg)
       "hello" (do (swap! state assoc :connection (aget msg "connection"))
-                  ;; The presence this client has (the board it is on), for the others to see: a
-                  ;; board opened before the socket was, or before it reconnected, said nothing yet.
+                  ;; The boards open here, and the presence this client has (the board it is on),
+                  ;; for the others to see: a board opened before the socket was, or before it
+                  ;; reconnected, said nothing yet.
+                  (send-rooms!)
                   (resend-presence!))
-      "items" (do (note-stag! (aget msg "stag"))
+      "items" (do (if-let [board-id (aget msg "board-id")]
+                    (when (number? (aget msg "stag"))
+                      (swap! state update-in [:room-stags board-id] (fnil max 0) (aget msg "stag")))
+                    (note-stag! (aget msg "stag")))
                   (when-not (= (aget msg "origin") (:connection @state))
                     (flow/dispatch ::apply-remote-items (aget msg "items"))))
-      "resync" (sync-since!)
+      ;; Objects on boards not open here changed: read when a board opens; at once if one
+      ;; is open (they changed before it was).
+      "changed" (do (note-behind! (aget msg "stag"))
+                    (when (some #(contains? (:rooms @state) %) (aget msg "board-ids"))
+                      (sync-since!)))
+      ;; The boards open in the server's rooms (from the stags in `at` on): what changed on
+      ;; them before, as told, is read.
+      "opened" (let [at (js->clj (aget msg "at"))]
+                 (swap! state update :room-stags
+                        (fn [rs] (merge-with (fn [heard from] heard) rs (select-keys at (keys (:rooms @state))))))
+                 (when (:behind @state) (sync-since!)))
+      "resync" (sync-since! (aget msg "since"))
       "account" (flow/dispatch (keyword "account.state.events" "account-event") (aget msg "event")
                                (some-> (aget msg "workspace-id") uuid))
       "voting" (flow/dispatch (keyword "board.voting.state" "session-changed") (uuid (aget msg "board-id")))
@@ -435,7 +519,7 @@
   []
   (let [{:keys [workspace-id guest-item]} @state
         proto (if (= "https:" js/location.protocol) "wss:" "ws:")
-        socket (js/WebSocket. (str proto "//" js/location.host "/api/events.sub?"
+        socket (js/WebSocket. (str proto "//" js/location.host "/api/events.sub?rooms=1&"
                                    (if guest-item (str "item-id=" guest-item) (str "workspace-id=" workspace-id))))]
     (swap! state assoc :socket socket)
     (set! (.-onopen socket)

@@ -128,17 +128,24 @@ pub async fn write_unchecked(
     // notifications of comments and tasks compare with what they were (other
     // items' data isn't read back).
     let notifying: Vec<Uuid> = items.iter().filter(|i| matches!(i.item_type.as_str(), "comment" | "task")).map(|i| i.item_id).collect();
-    let existing: Vec<(Uuid, Uuid, Option<String>, Option<DateTime<Utc>>)> =
-        sqlx::query_as("SELECT item_id, workspace_id, CASE WHEN item_id = ANY($2) THEN data END, deleted FROM items WHERE item_id = ANY($1)")
+    let existing: Vec<(Uuid, Uuid, Option<String>, Option<DateTime<Utc>>, Option<Uuid>)> =
+        sqlx::query_as("SELECT item_id, workspace_id, CASE WHEN item_id = ANY($2) THEN data END, deleted, parent_id FROM items WHERE item_id = ANY($1)")
             .bind(&ids)
             .bind(&notifying)
             .fetch_all(&mut *tx)
             .await?;
-    if existing.iter().any(|(_, w, _, _)| *w != workspace) {
+    if existing.iter().any(|(_, w, _, _, _)| *w != workspace) {
         return Err(ApiError::Forbidden("item belongs to another workspace".into()));
     }
+    // The items this write moves to another parent (hub.rs: heard by
+    // everyone, not only in the room of the board they go to).
+    let moved: Vec<Uuid> = existing
+        .iter()
+        .filter(|(id, _, _, _, parent)| items.iter().any(|i| i.item_id == *id && i.parent_id != *parent))
+        .map(|(id, _, _, _, _)| *id)
+        .collect();
     let was: std::collections::HashMap<Uuid, (String, bool)> =
-        existing.into_iter().map(|(id, _, data, deleted)| (id, (data.unwrap_or_default(), deleted.is_none()))).collect();
+        existing.into_iter().map(|(id, _, data, deleted, _)| (id, (data.unwrap_or_default(), deleted.is_none()))).collect();
     // Where each item lies, so that each connection decides whether it may
     // hear of it without asking the database (see ws): the lineage of the
     // parents, as they are. When the write moves containers (folders,
@@ -204,7 +211,7 @@ pub async fn write_unchecked(
         })
         .collect();
     let before: Vec<Option<(String, bool)>> = out.iter().map(|i| was.get(&i.item_id).cloned()).collect();
-    let event = Event::Items { stag: last, items: out.clone(), origin };
+    let event = Event::Items { stag: last, items: out.clone(), origin, board_id: None, moved };
     match hub.bus() {
         // Several server processes: every one (this one too) publishes it as
         // Postgres delivers it, at the commit, in commit order (bus.rs).
