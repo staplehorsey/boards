@@ -291,7 +291,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                     Ok(ClientMsg::Write { items: writes }) => {
                         let result = async {
                             items::check_writer(&st.db, role, user, &writes).await?;
-                            crate::teams::check_writes(&st.db, workspace, user, &writes).await?;
+                            // (items::write checks the private teams.)
                             if let Some(r) = root {
                                 for w in &writes {
                                     if !inside(&st, r, w.item_id, w.parent_id).await {
@@ -305,13 +305,17 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                         }.await;
                         match result {
                             Ok(written) => {
-                                // The plan's limits, now (the objects used so far).
-                                let plan: String = sqlx::query_scalar("SELECT plan FROM workspaces WHERE workspace_id = $1")
-                                    .bind(workspace)
-                                    .fetch_one(&st.db)
-                                    .await
-                                    .unwrap_or_default();
-                                let limits = billing::limits(&st, workspace, &plan).await.unwrap_or_else(|_| json!({}));
+                                // The plan's limits, now (the objects used so far); none without billing.
+                                let limits = if st.config.billing {
+                                    let plan: String = sqlx::query_scalar("SELECT plan FROM workspaces WHERE workspace_id = $1")
+                                        .bind(workspace)
+                                        .fetch_one(&st.db)
+                                        .await
+                                        .unwrap_or_default();
+                                    billing::limits(&st, workspace, &plan).await.unwrap_or_else(|_| json!({}))
+                                } else {
+                                    json!({})
+                                };
                                 json!({"type": "written", "stag": written.last().map(|i| i.stag), "limits": limits})
                             }
                             Err(e) => {

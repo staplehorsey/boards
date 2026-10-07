@@ -124,16 +124,20 @@ pub async fn write_unchecked(
     // What each comment and task was before this write, for notifications.
     let mut before: Vec<Option<(String, bool)>> = Vec::with_capacity(items.len());
     for (i, it) in items.into_iter().enumerate() {
-        // An item can't move between workspaces.
-        let other: Option<(Uuid, String, Option<DateTime<Utc>>)> =
-            sqlx::query_as("SELECT workspace_id, data, deleted FROM items WHERE item_id = $1")
+        // An item can't move between workspaces. (What it was matters only
+        // to the notifications of comments and tasks: other items' data
+        // isn't read back.)
+        let notifying = matches!(it.item_type.as_str(), "comment" | "task");
+        let other: Option<(Uuid, Option<String>, Option<DateTime<Utc>>)> =
+            sqlx::query_as("SELECT workspace_id, CASE WHEN $2 THEN data END, deleted FROM items WHERE item_id = $1")
                 .bind(it.item_id)
+                .bind(notifying)
                 .fetch_optional(&mut *tx)
                 .await?;
         if other.as_ref().is_some_and(|(w, _, _)| *w != workspace) {
             return Err(ApiError::Forbidden("item belongs to another workspace".into()));
         }
-        before.push(other.map(|(_, data, deleted)| (data, deleted.is_none())));
+        before.push(other.map(|(_, data, deleted)| (data.unwrap_or_default(), deleted.is_none())));
         let row: Item = sqlx::query_as(
             "INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, deleted)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9 THEN now() END)
