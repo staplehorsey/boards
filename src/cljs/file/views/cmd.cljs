@@ -10,6 +10,7 @@
             [command.registry :as registry]
             [file.model :as file]
             [items.model :as items-model]
+            [items.removed.state]
             [items.state.access]
             [items.state.ops]
             [items.url]
@@ -41,6 +42,10 @@
       {:id :file-insert-template :title "Insert template" :category :file :icon :template-20
        :disabled? (not can-insert?)
        :on-invoke-event [:board.template.state/open-template-dialog]}
+      ;; Original: GNi ("Show deleted files" / "Hide deleted files", the removed-items aside).
+      {:id :show-deleted-files :title (if (<sub :items.removed.state/open? item-id) "Hide deleted files" "Show deleted files")
+       :category :view :icon :delete-outline-20 :disabled? (not= :readwrite (:access item))
+       :on-invoke-event [:items.removed.state/toggle item-id]}
       {:id :file-open-in-new-tab :title "Open in new tab" :category :file :icon :exit-right-up-20
        :on-invoke-fn #(js/window.open (flow/<sub :items.url/labeled-url item) "_blank")}
       {:id :file-copy-link :title "Copy link" :category :file :icon :link-20
