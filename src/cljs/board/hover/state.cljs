@@ -282,7 +282,7 @@
               (fn [{:keys [pos hover?]} _ _] (when hover? pos))
               (fn [vk id] {:pos [::viewport/pointer-pos vk] :hover? [::hover-object-id? vk id]}))
 
-(flow/reg-sub ::top-hover-object-id(fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
+(flow/reg-sub ::top-hover-object-id (fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
 
 (defn active-top-hover-object
   "The object a press at window point `window-pos` lands on (groups aside),
