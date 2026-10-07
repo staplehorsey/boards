@@ -14,7 +14,7 @@
             [board.text.state :as text]
             [board.undo.state :as undo]
             [items.state]
-            [board.viewport.state]
+            [board.viewport.state :as viewport]
             [uni.flow :as flow :refer [<sub]]
             [board.resize.state :as resize]
             [board.tool.views :as tool-views]
@@ -515,9 +515,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Handles
 
-(defn- board-pos [vk ^js e]
-  (flow/sub @flow/app-db :board.viewport.state/window->board-pos vk {:x (.-pageX e) :y (.-pageY e)}))
-
 (defn- nearest-edge
   "The side of `rect` nearest `pos`, and how far along it the nearest point
   is."
@@ -553,7 +550,7 @@
                                         (when (zero? (.-button e))
                                           (.stopPropagation e)
                                           (handle/start! vk e {:start [(fn [db] db)]
-                                                               :move (fn [^js ev] [move-tip id (board-pos vk ev)])
+                                                               :move (fn [^js ev] [move-tip id (viewport/event-board-pos vk ev)])
                                                                :finish [(fn [db] (undo/reg-checkpoint db :operation :undo/set-arrow))]
                                                                :cancel [(fn [db] db)]})))}]))
 
@@ -580,7 +577,7 @@
                 (when (zero? (.-button e))
                   (.stopPropagation e)
                   (handle/start! vk e {:start [(fn [db] db)]
-                                       :move (fn [^js ev] [set-value id (board-pos vk ev)])
+                                       :move (fn [^js ev] [set-value id (viewport/event-board-pos vk ev)])
                                        :finish [(fn [db] (undo/reg-checkpoint db :operation :undo/set-slider))]
                                        :cancel [(fn [db] db)]})))]
     (if (= :slider slider-type)

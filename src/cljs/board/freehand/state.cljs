@@ -244,18 +244,15 @@
 (flow/reg-event ::draw-move draw-move)
 (flow/reg-event ::draw-finish draw-finish)
 
-(defn- board-pos [vk ^js e]
-  (flow/sub @flow/app-db ::viewport/window->board-pos vk {:x (.-pageX e) :y (.-pageY e)} :precise? true))
-
 (defn start-drawing!
   "A press with the freehand tool."
   [vk ^js e]
   (when (zero? (.-button e))
     (let [listeners (atom nil)]
-      (flow/dispatch-sync ::draw-start vk (board-pos vk e))
+      (flow/dispatch-sync ::draw-start vk (viewport/event-board-pos vk e :precise? true))
       (reset! listeners
               ;; Pointer events carry fractional positions; mouse events are whole pixels.
-              {"pointermove" (fn [^js e] (flow/dispatch-sync ::draw-move vk (board-pos vk e)))
+              {"pointermove" (fn [^js e] (flow/dispatch-sync ::draw-move vk (viewport/event-board-pos vk e :precise? true)))
                "mouseup" (fn [^js e]
                            (when (zero? (.-button e))
                              (doseq [[t h] @listeners] (.removeEventListener js/window t h))
@@ -272,7 +269,7 @@
   (let [db @flow/app-db
         selected (flow/sub db :board.selection.state/selected-object-ids vk)]
     (if (and (seq selected)
-             (some (comp selected :item-id) (hover/objects-at db (:file-id vk) (board-pos vk e))))
+             (some (comp selected :item-id) (hover/objects-at db (:file-id vk) (viewport/event-board-pos vk e :precise? true))))
       :default
       (start-drawing! vk e))))
 ;; The eraser is in board.freehand.state.eraser.

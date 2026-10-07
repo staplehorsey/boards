@@ -118,9 +118,6 @@
 (flow/reg-event ::erase-finish erase-finish)
 (flow/reg-event ::erase-cancel erase-cancel)
 
-(defn- board-pos [vk ^js e]
-  (flow/sub @flow/app-db ::viewport/window->board-pos vk {:x (.-pageX e) :y (.-pageY e)} :precise? true))
-
 (defmethod tool-views/tool-mouse-down :freehand/eraser [_ vk ^js e]
   ;; Original: o6 :freehand/eraser. A checkpoint first, so the strokes cut
   ;; are one undo step.
@@ -129,7 +126,7 @@
           listeners (atom nil)
           stop! (fn [] (doseq [[t h] @listeners] (.removeEventListener js/window t h)))]
       (reset! listeners
-              {"pointermove" (fn [^js e] (flow/dispatch-sync ::erase vk (board-pos vk e) touch?))
+              {"pointermove" (fn [^js e] (flow/dispatch-sync ::erase vk (viewport/event-board-pos vk e :precise? true) touch?))
                "mouseup" (fn [^js e]
                            (when (zero? (.-button e))
                              (stop!)
@@ -140,7 +137,7 @@
                                 (flow/dispatch-sync ::erase-cancel)))})
       (flow/dispatch-sync :board.undo.state/reg-checkpoint)
       (doseq [[t h] @listeners] (.addEventListener js/window t h))
-      (flow/dispatch-sync ::erase vk (board-pos vk e) touch?)
+      (flow/dispatch-sync ::erase vk (viewport/event-board-pos vk e :precise? true) touch?)
       (.stopPropagation e)
       nil)))
 
