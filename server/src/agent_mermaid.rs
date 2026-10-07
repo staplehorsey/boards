@@ -481,6 +481,8 @@ pub fn sequence_spec(src: &str) -> ApiResult<Value> {
     }
     let mut participants: Vec<(String, String)> = vec![]; // (alias, name)
     let mut events = vec![];
+    // Participants declared `actor`: a person icon (:type :actor), as the original's.
+    let mut actors: HashSet<String> = HashSet::new();
     let add = |alias: &str, name: Option<&str>, ps: &mut Vec<(String, String)>| {
         let alias = alias.trim().to_string();
         match ps.iter_mut().find(|(a, _)| *a == alias) {
@@ -501,6 +503,9 @@ pub fn sequence_spec(src: &str) -> ApiResult<Value> {
         let word = line.split_whitespace().next().unwrap_or("");
         if word == "participant" || word == "actor" {
             let rest = line[word.len()..].trim();
+            if word == "actor" {
+                actors.insert(rest.split_once(" as ").map(|(a, _)| a).unwrap_or(rest).trim().to_string());
+            }
             match rest.split_once(" as ") {
                 Some((alias, name)) => add(alias, Some(name), &mut participants),
                 None => add(rest, None, &mut participants),
@@ -537,7 +542,7 @@ pub fn sequence_spec(src: &str) -> ApiResult<Value> {
     let unique = names.iter().collect::<HashSet<_>>().len() == names.len();
     Ok(json!({
         "type": "sequence_diagram",
-        "participants": names,
+        "participants": participants.iter().map(|(a, n)| if actors.contains(a) { json!({ "name": n, "type": "actor" }) } else { json!(n) }).collect::<Vec<_>>(),
         "events": events.iter().map(|(f, t, text, dashed, head)| json!({
             "from": if unique { json!(name_of(f)) } else { json!(index_of(f)) },
             "to": if unique { json!(name_of(t)) } else { json!(index_of(t)) },
@@ -672,7 +677,7 @@ mod tests {
     #[test]
     fn sequence_diagrams() {
         let s = sequence_spec("sequenceDiagram\n participant A as Alice\n actor B\n A->>B: Hello\n B-->>A: Hi back\n A-xB: gone\n Note over A: x\n").unwrap();
-        assert_eq!(s["participants"], json!(["Alice", "B"]));
+        assert_eq!(s["participants"], json!(["Alice", {"name": "B", "type": "actor"}]), "an actor has the person icon");
         assert_eq!(s["events"][0], json!({"from": "Alice", "to": "B", "text": "Hello", "dashed": false, "head": "arrow"}));
         assert_eq!(s["events"][1]["dashed"], json!(true));
         assert_eq!(s["events"][2]["head"], json!("cross"));

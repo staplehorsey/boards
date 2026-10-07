@@ -20,6 +20,7 @@
             [app.api :as api]
             [app.pane.layout.state]
             [app.snackbar.state]
+            [board.selection.state]
             [clojure.string :as str]
             [uni.flow :as flow]
             [workspace.state.get]))
@@ -405,6 +406,18 @@
   (let [item (flow/sub db :app.pane.layout.state/active-item)]
     (when (and item (= :file (:item-type item))) (:item-id item))))
 
+(defn- selected-ids
+  "The objects selected on board `board` (in any of its viewports), which the
+  agent is told about: \"this\" means them (e.g. a sequence diagram it then
+  reads and edits, server/src/agent_sequence.rs)."
+  [db board]
+  (when board
+    (->> (vals (get-in db [:items board :woc :viewports]))
+         (mapcat #(get-in % [:board.selection.state/root :selected-object-ids]))
+         distinct
+         (take 20)
+         (mapv str))))
+
 (defn- finish-turn
   "The agent's answer to turn `turn`, unless the user stopped or started over."
   [db turn message]
@@ -476,6 +489,7 @@
         (send! turn (cond-> {:workspace-id w :chat-id chat-id :text text}
                       (seq images) (assoc :images images)
                       board (assoc :board-id board)
+                      (seq (selected-ids db board)) (assoc :selected-ids (selected-ids db board))
                       model (assoc :model model)
                       parent (assoc :parent-id parent)))
         db))))
