@@ -6,7 +6,9 @@
   data read as a paste), I1f (dropping the dragged items) and ZZe, O1f (their
   place while over the board)."
   (:require [board.attachment.state :as attachment]
+            [board.link.object :as link]
             [board.link.state.add :as link-add]
+            [board.placeholder.state :as placeholder]
             [board.state.access]
             [board.undo.state :as undo]
             [common.clipboard.state]
@@ -46,12 +48,46 @@
                   (-> (link-add/add-link db vk url :pos pos)
                       (undo/reg-checkpoint :operation :undo/add))))
 
+(defn- preview-object
+  "The link card that stands for the dragged items while they are over the board."
+  [db file-id url]
+  {:item-id (random-uuid) :parent-id file-id :item-type :object
+   :data {:object-type :link :link-type :web :url (link/normalize-url url) :enrich-title nil :icon-url nil :v 91
+          :rect {:x 0 :y 0 :width link/icon-size :height link/icon-size}}})
+
+(defn show-preview
+  "Shows the link card of the first dragged item at board point `pos` (the
+  placeholder, as the original's ZZe makes it and O1f moves it)."
+  [db {:keys [file-id] :as vk} pos]
+  (let [ids (:dragged-item-ids (flow/sub db ::navitem/drag-state))
+        url (some->> (first ids) (flow/sub db :items.state/item) (flow/sub db :items.url/labeled-url))]
+    (if (and url pos)
+      (let [object (or (placeholder/placeholder-object db) (preview-object db file-id url))
+            at {:x (- (:x pos) (/ link/icon-size 2)) :y (- (:y pos) (/ link/icon-size 2))}]
+        (placeholder/update-placeholder-object db (update-in object [:data :rect] merge at) :visible? true))
+      db)))
+
+(defn hide-preview [db] (placeholder/update-placeholder-object db nil :visible? false))
+
+(flow/reg-event ::show-preview show-preview)
+(flow/reg-event ::hide-preview (fn [db] (hide-preview db)))
+
+(defn on-drag-leave
+  "The pointer left the board: the preview goes. Original: Beh."
+  [vk ^js e]
+  (.preventDefault e)
+  (.stopPropagation e)
+  (when (flow/sub @flow/app-db ::navitem/drag-state)
+    (flow/dispatch ::hide-preview)))
+
 (defn on-drag-over
-  "Lets the drop happen. Original: xeh."
+  "Lets the drop happen, and moves the preview of dragged items. Original: xeh, Aeh."
   [vk ^js e]
   (when (accepts? vk e)
     (.preventDefault e)
-    (set! (.. e -dataTransfer -dropEffect) (if (flow/sub @flow/app-db ::navitem/drag-state) "move" "copy"))))
+    (set! (.. e -dataTransfer -dropEffect) (if (flow/sub @flow/app-db ::navitem/drag-state) "move" "copy"))
+    (when (flow/sub @flow/app-db ::navitem/drag-state)
+      (flow/dispatch ::show-preview vk (flow/sub @flow/app-db ::viewport/window->board-pos vk {:x (.-clientX e) :y (.-clientY e)})))))
 
 (defn on-drop
   "Adds what was dropped where it was dropped. Original: Ceh."
@@ -63,7 +99,8 @@
           pos (flow/sub db ::viewport/window->board-pos vk {:x (.-clientX e) :y (.-clientY e)})
           ids (:dragged-item-ids (flow/sub db ::navitem/drag-state))]
       (if (seq ids)
-        (do (drop-items vk ids pos)
+        (do (flow/dispatch ::hide-preview)
+            (drop-items vk ids pos)
             (flow/dispatch :items.dnd.state/drag-end))
         (let [files (vec (array-seq (.-files data)))
               html (.getData data "text/html")
