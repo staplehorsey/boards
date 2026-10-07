@@ -63,14 +63,10 @@
                  request-delay-ms)
   (update-in db [::root item-id] assoc :search-text search-text :loaded? false))
 
-(flow/reg-event ::set-search-text set-search-text)
-
 (defn clear-results
   "The mention menu closed. Original: Djd."
   [db item-id]
   (update db ::root dissoc item-id))
-
-(flow/reg-event ::clear-results clear-results)
 
 (def mention-node
   "The element a mention of a suggestion is. Original: the :ref mark of the search menu's pick."

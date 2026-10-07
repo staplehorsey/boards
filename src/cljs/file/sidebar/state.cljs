@@ -12,8 +12,6 @@
 
 (flow/reg-sub ::sidebar sidebar)
 (flow/reg-sub ::sidebar-open? (fn [s key] (= key (:key s))) [::sidebar])
-(flow/reg-sub ::sidebar-rect (fn [db] (:rect (sidebar db))))
-
 ;; The sidebar's own :min-width wins; otherwise the app's. Original: Wzd.
 (flow/reg-sub ::sidebar-width
               (fn [{:keys [sidebar app-width]}] (or (get-in sidebar [:args :min-width]) app-width))
@@ -64,5 +62,4 @@
 (flow/reg-event ::set-sidebar-rect set-sidebar-rect)
 (flow/reg-event ::did-close-sidebar did-close-sidebar)
 (flow/reg-event ::did-open-sidebar did-open-sidebar)
-(flow/reg-event ::show-sidebar show-sidebar)
 (flow/reg-event ::close-sidebar close-sidebar)

@@ -136,7 +136,7 @@
                    {:user user
                     :workspace-id workspace-id
                     :items items
-                    :preferences (:data user)
+                    :preferences (not-empty (:data user))
                     :selected-id (or selected-id (some-> (storage-get (selected-key workspace-id)) uuid))}))))))
 
 (defn- load-guest
@@ -146,7 +146,7 @@
   (let [workspace (guest-workspace workspace-id role item-id)
         user (update user :workspaces conj workspace)]
     {:user user :workspace-id workspace-id :items items :guest? true
-     :preferences (:data user) :selected-id item-id}))
+     :preferences (not-empty (:data user)) :selected-id item-id}))
 
 (defn- url-share-token
   "?share=<token> is where a link share with a password sends people (the server

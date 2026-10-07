@@ -35,8 +35,6 @@
   (-> (assoc db ::root {:title title :location-id location-id})
       (root/set-modal-view modal-id)))
 
-(flow/reg-event ::show-modal show-modal)
-
 (defn set-location-id
   "Original: j4d."
   [db location-id]

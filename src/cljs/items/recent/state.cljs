@@ -25,8 +25,6 @@
   (update-in db [::recent-items workspace-id]
              (fn [m] (reduce (fn [m {:keys [item-id last-viewed]}] (assoc m item-id last-viewed)) (or m {}) entries))))
 
-(flow/reg-event ::update-recent-items-cache update-cache)
-
 (defn- library-folder? [item] (= :library (get-in item [:data :folder-type])))
 
 (defn- recent-item?
@@ -47,8 +45,6 @@
              (flow/sub db :items.state/synced-item? item-id))
       (update-cache db workspace-id [{:item-id item-id :last-viewed (js/Date.now)}])
       db)))
-
-(flow/reg-event ::update-recent update-recent)
 
 (defn fetch-recent-items-success
   "Original: RBc (wWj)."

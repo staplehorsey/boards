@@ -36,10 +36,3 @@
 
 (flow/reg-event ::engage-editor engage-editor)
 
-(defn disengage-editor
-  "The editor lets go of the keyboard. Original: wJk (i8c)."
-  [db editor-id & _]
-  (-> (assoc-in db [::editors editor-id :engaged?] false)
-      (as-> db (hooks/run hooks/on-disengage-hook db editor-id))))
-
-(flow/reg-event ::disengage-editor disengage-editor)

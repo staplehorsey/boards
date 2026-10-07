@@ -59,16 +59,10 @@
           (sync/mark-dirty :user-items updated)
           (flow/dispatch-next ::sync-user-items parent-id nil :quiet)))))
 
-(flow/reg-event ::update-user-item-data update-user-item-data)
-
 (defn assoc-in-user-item-data [db user-item path value]
   (update-user-item-data db user-item assoc-in path value))
 
 (flow/reg-event ::assoc-in-user-item-data assoc-in-user-item-data)
-
-(flow/reg-sub ::active-workspace-item identity
-              [::user-item {:parent-id [:workspace.state.get/active-workspace-id]
-                            :item-id [:workspace.state.get/active-workspace-id]}])
 
 (flow/reg-sub ::settings-item-data :data
               [::user-item {:parent-id [:account.state.user/user-id] :item-id [:account.state.user/user-id]}])
@@ -79,4 +73,3 @@
   (let [uid (flow/sub db :account.state.user/user-id)]
     (update-user-item-data db {:parent-id uid :item-id uid} #(apply f % args))))
 
-(flow/reg-event ::update-settings-item update-settings-item)

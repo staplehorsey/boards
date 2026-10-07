@@ -24,9 +24,6 @@
 
 (defn- ids-of [body] (mapv :item-id (:items body)))
 
-(flow/reg-sub ::favorites-loaded?
-              (fn [db] (contains? (::favorites db) (active-workspace-id db))))
-
 ;; The favorite items' ids of the open workspace, in order. Original: iQm (ordered-item-ids).
 (flow/reg-sub ::ordered-item-ids
               (fn [db] (get-in db [::favorites (active-workspace-id db)] [])))
@@ -89,8 +86,6 @@
           (update-in db [::favorites w] #(if (some #{item-id} %) (vec %) (conj (vec %) item-id))))
       db)))
 
-(flow/reg-event ::add-favorite add-favorite)
-
 (defn remove-favorite
   "Takes `item-id` out of the favorites. Original: JAk with vwc."
   [db item-id]
@@ -99,8 +94,6 @@
       (do (call! w "favorites.remove" {:item-id item-id})
           (update-in db [::favorites w] #(vec (remove #{item-id} %))))
       db)))
-
-(flow/reg-event ::remove-favorite remove-favorite)
 
 (defn reorder-item
   "Moves favorite `item-id` before `before-id`, or to the end. Original: atm (eDe)."
@@ -114,8 +107,6 @@
                              at (or (some (fn [[i id]] (when (= id before-id) i)) (map-indexed vector ids)) (count ids))]
                          (into (subvec ids 0 at) (cons item-id (subvec ids at)))))))
       db)))
-
-(flow/reg-event ::reorder-item reorder-item)
 
 (defn toggle-favorite
   "Adds or removes `item-id`, and says so (the actions menu's entry and the

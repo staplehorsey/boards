@@ -23,23 +23,15 @@
 (defn plugin-id [state plugin & _] (:id plugin))
 
 
-(defmulti on-before-set-content-hook plugin-id)
 (defmulti on-content-changed-hook plugin-id)
-(defmulti on-checkpoint-hook plugin-id)
 (defmulti on-selection-changed-hook plugin-id)
 (defmulti on-insert-nodes-at-focus-hook plugin-id)
-(defmulti on-insert-new-line-at-focus-hook plugin-id)
-(defmulti on-set-cursor-click-hook plugin-id)
-(defmulti on-dom-focus-hook plugin-id)
 (defmulti on-engage-hook plugin-id)
-(defmulti on-disengage-hook plugin-id)
 (defmulti on-first-measure-hook plugin-id)
 (defmulti transform-keyboard-input plugin-id)
 
-(doseq [hook [on-before-set-content-hook on-content-changed-hook on-checkpoint-hook
-              on-selection-changed-hook on-insert-nodes-at-focus-hook
-              on-insert-new-line-at-focus-hook on-set-cursor-click-hook
-              on-dom-focus-hook on-engage-hook on-disengage-hook on-first-measure-hook
+(doseq [hook [on-content-changed-hook on-selection-changed-hook on-insert-nodes-at-focus-hook
+              on-engage-hook on-first-measure-hook
               transform-keyboard-input]]
   (-add-method hook :default (fn [state _plugin & _] state)))
 

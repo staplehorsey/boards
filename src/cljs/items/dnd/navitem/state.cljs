@@ -165,8 +165,6 @@
                  (:before-item-id state) (assoc :before-item-id id)))
         db))))
 
-(flow/reg-event ::drop-items drop-items)
-
 (defn check-to-clear-multiselection
   "Dropping several selected items somewhere else deselects them. Original:
   UAe (D_k)."
@@ -176,8 +174,6 @@
                  (or parent-id (target-parent-id db state))))
     (multiselect/clear-selection db origin-pane-id)
     db))
-
-(flow/reg-event ::check-to-clear-multiselection check-to-clear-multiselection)
 
 (defn on-drop-default
   "Original: VAe (P4j)."
