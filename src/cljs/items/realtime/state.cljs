@@ -390,7 +390,12 @@
       ;; The presence near this client's view on its board, gathered by the
       ;; server; others' as who they are (server/src/presence.rs).
       "presences" (let [me (:connection @state)
-                        others (remove #(= me (aget % "connection")) (aget msg "presences"))]
+                        others (remove #(= me (aget % "connection")) (aget msg "presences"))
+                        watching (aget msg "watching")]
+                    ;; How many watch in a crowd (this client among them, if it can't edit).
+                    (when (number? watching)
+                      (flow/dispatch ::mp/set-watching (uuid (aget msg "board-id"))
+                                     (if (= :readwrite (:access @state)) watching (max 0 (dec watching)))))
                     (when (seq others)
                       (flow/dispatch ::set-presences (uuid (aget msg "board-id")) (mapv presence-entry others))
                       ;; Their moves, if any, move the objects here too.

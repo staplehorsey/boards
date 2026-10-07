@@ -69,8 +69,9 @@
   (r/with-let [open- (r/atom false) anchor- (atom nil)]
     (let [viewers (viewer-state/viewers-in (<sub ::mp/file-users file-id))
           shown (take max-avatars viewers)
-          more (- (count viewers) (count shown))]
-      (when (seq viewers)
+          ;; A crowd watching is counted, not listed.
+          more (+ (- (count viewers) (count shown)) (<sub ::mp/watching file-id))]
+      (when (or (seq viewers) (pos? more))
         [:<>
          [tooltip {:tooltip (when-not @open- (viewer-state/online-text viewers)) :alignment :bottom :distance 13}
           [:button {:type :button :ref #(reset! anchor- %) :data-wc "viewers" :aria-expanded @open-

@@ -301,9 +301,9 @@ async fn tick(key: Uuid, bus: Option<crate::bus::Bus>, batch: Arc<Mutex<Batch>>,
 impl Hub {
     /// Everyone on `board` in room `key`, as last shown (`viewing`: to those
     /// who only watch), for a socket that has just come or moved its view.
-    pub fn presence_on(&self, key: Uuid, board: Uuid, viewing: bool) -> Vec<Arc<crate::presence::Shown>> {
+    pub fn presence_on(&self, key: Uuid, board: Uuid, viewing: bool) -> (Vec<Arc<crate::presence::Shown>>, usize) {
         let channels = self.channels.lock().unwrap();
-        let Some(room) = channels.get(&key) else { return vec![] };
+        let Some(room) = channels.get(&key) else { return (vec![], 0) };
         let b = room.batch.lock().unwrap();
         b.tables.shown(board, if viewing { 1 } else { 0 })
     }
@@ -359,7 +359,7 @@ mod tests {
         assert_eq!(got, vec![(board, vec![(a, 4)]), (other, vec![(b, 1)])]);
         assert!(matches!(sub.events.recv().await.unwrap().event, Event::Left { .. }));
         // What everyone on the board is, for a socket that comes now.
-        assert_eq!(hub.presence_on(w, board, false).len(), 1);
+        assert_eq!(hub.presence_on(w, board, false).0.len(), 1);
     }
 
     /// Those who only watch hear presence too.

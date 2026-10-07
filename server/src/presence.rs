@@ -15,12 +15,15 @@
 //! gets its light entry again (its cursor goes). A frame is the encoded
 //! entries put together, not encoded per socket.
 //!
-//! In a crowd, the pointers of those who can't edit stay to themselves: on
-//! a board with more than `CROWD` of them, only their light entry goes out.
+//! In a crowd, those who can't edit stay to themselves: on a board with more
+//! than `CROWD` of them, they aren't listed one by one (as many as there are
+//! watchers, to as many: it doesn't scale), only how many they are
+//! (`watching`), when it changes.
 //!
 //! On the wire: `{"type":"presences","board-id":…,"presences":[{"connection",
 //! "user-id","state":{…},"full":true}|{"connection","user-id","state":{changed
-//! fields}}|{"connection","state":null}]}`, the last one: gone from the board.
+//! fields}}|{"connection","state":null}],"watching"?:n}`; `state: null`: gone
+//! from the board (or from the list, into the crowd).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -70,7 +73,8 @@ pub struct Shown {
     pub connection: Uuid,
     pub pos: Option<(f64, f64)>,
     pub view: Option<Rect>,
-    /// Only the light entry goes out (a pointer in a crowd, see `CROWD`).
+    /// Not listed (a watcher in a crowd, see `CROWD`): out of the list of
+    /// those who had it.
     pub hidden: bool,
     pub full: Arc<str>,
     pub light: Arc<str>,
@@ -84,6 +88,8 @@ pub struct Frame {
     pub board: Uuid,
     pub entries: Vec<Arc<Shown>>,
     pub gone: Vec<Uuid>,
+    /// How many watch in the crowd, when it changed.
+    pub watching: Option<usize>,
 }
 
 /// One connection on a board.
@@ -104,6 +110,8 @@ struct Board {
     lineage: Vec<Uuid>,
     conns: HashMap<Uuid, Conn>,
     gone: [Vec<Uuid>; 2],
+    /// How many watch in the crowd, as last sent on each channel.
+    watching: [usize; 2],
 }
 
 /// The presence of one room, by board.
@@ -196,7 +204,16 @@ impl Tables {
         for (board, b) in self.boards.iter_mut() {
             let watchers = b.conns.values().filter(|c| !c.editor).count();
             let crowd = watchers > CROWD;
-            let mut frame = Frame { board: *board, entries: vec![], gone: std::mem::take(&mut b.gone[ch]) };
+            let in_crowd = if crowd { watchers } else { 0 };
+            // A crowd now, or no more: the watchers leave the list, or come back to it.
+            if (in_crowd == 0) != (b.watching[ch] == 0) {
+                for c in b.conns.values_mut().filter(|c| !c.editor) {
+                    c.dirty[ch] = true;
+                }
+            }
+            let watching = (in_crowd != b.watching[ch]).then_some(in_crowd);
+            b.watching[ch] = in_crowd;
+            let mut frame = Frame { board: *board, entries: vec![], gone: std::mem::take(&mut b.gone[ch]), watching };
             let mut changed = vec![];
             for (id, c) in b.conns.iter_mut() {
                 if !c.dirty[ch] {
@@ -207,7 +224,28 @@ impl Tables {
                     changed.push((*id, c.user_id, c.editor, Value::Object(c.state.clone())));
                 }
                 let hidden = crowd && !c.editor;
-                let shows = if hidden { light_state(&c.state) } else { c.state.clone() };
+                if hidden {
+                    // In the crowd: once, out of the list (of those who had it).
+                    if c.shown[ch].as_ref().is_some_and(|(s, _)| s.hidden) {
+                        continue;
+                    }
+                    let was_listed = c.shown[ch].is_some();
+                    let marker = Arc::new(Shown {
+                        connection: *id,
+                        pos: None,
+                        view: None,
+                        hidden: true,
+                        full: "".into(),
+                        light: "".into(),
+                        delta: None,
+                    });
+                    c.shown[ch] = Some((marker.clone(), Map::new()));
+                    if was_listed {
+                        frame.entries.push(marker);
+                    }
+                    continue;
+                }
+                let shows = c.state.clone();
                 let before = c.shown[ch].as_ref().map(|(_, s)| s.clone()).unwrap_or_default();
                 let delta = diff(&before, &shows);
                 if delta.is_empty() && c.shown[ch].is_some() {
@@ -226,7 +264,7 @@ impl Tables {
                 c.shown[ch] = Some((shown.clone(), shows));
                 frame.entries.push(shown);
             }
-            if !frame.entries.is_empty() || !frame.gone.is_empty() {
+            if !frame.entries.is_empty() || !frame.gone.is_empty() || frame.watching.is_some() {
                 frames.push((frame, b.lineage.clone()));
             }
             if !changed.is_empty() {
@@ -236,13 +274,18 @@ impl Tables {
         (frames, out)
     }
 
-    /// Everyone on `board` as last shown on channel `ch` (for a socket that
-    /// has just come, or moved its view).
-    pub fn shown(&self, board: Uuid, ch: usize) -> Vec<Arc<Shown>> {
-        self.boards
-            .get(&board)
-            .map(|b| b.conns.values().filter_map(|c| c.shown[ch].as_ref().or(c.shown[0].as_ref()).map(|(s, _)| s.clone())).collect())
-            .unwrap_or_default()
+    /// Everyone listed on `board` as last shown on channel `ch`, and how
+    /// many watch in the crowd (for a socket that has just come, or moved
+    /// its view).
+    pub fn shown(&self, board: Uuid, ch: usize) -> (Vec<Arc<Shown>>, usize) {
+        let Some(b) = self.boards.get(&board) else { return (vec![], 0) };
+        let listed = b
+            .conns
+            .values()
+            .filter_map(|c| c.shown[ch].as_ref().or(c.shown[0].as_ref()).map(|(s, _)| s.clone()))
+            .filter(|s| !s.hidden)
+            .collect();
+        (listed, b.watching[ch])
     }
 }
 
@@ -259,11 +302,13 @@ pub struct Seen {
     view: Option<Rect>,
     following: Option<Uuid>,
     known: HashMap<Uuid, Known>,
+    /// How many watch in the crowd, as sent.
+    watching: usize,
 }
 
 impl Seen {
     pub fn new(me: Uuid) -> Seen {
-        Seen { me, board: None, view: None, following: None, known: HashMap::new() }
+        Seen { me, board: None, view: None, following: None, known: HashMap::new(), watching: 0 }
     }
 
     /// This socket's own presence: its board, view and whom it follows.
@@ -274,6 +319,7 @@ impl Seen {
         let moved = self.board != Some(board) || self.view != view || self.following != following;
         if self.board != Some(board) {
             self.known.clear();
+            self.watching = 0;
         }
         self.board = Some(board);
         self.view = view;
@@ -284,6 +330,7 @@ impl Seen {
     /// Whatever was sent may be lost (the socket fell behind): all again.
     pub fn forget(&mut self) {
         self.known.clear();
+        self.watching = 0;
     }
 
     fn near(&self, e: &Shown) -> bool {
@@ -300,6 +347,12 @@ impl Seen {
 
     fn one(&mut self, e: &Shown, delta: bool, out: &mut Vec<Arc<str>>) {
         if e.connection == self.me {
+            return;
+        }
+        if e.hidden {
+            if self.known.remove(&e.connection).is_some() {
+                out.push(format!("{{\"connection\":\"{}\",\"state\":null}}", e.connection).into());
+            }
             return;
         }
         let near = self.near(e);
@@ -321,8 +374,8 @@ impl Seen {
         }
     }
 
-    fn frame(board: Uuid, parts: Vec<Arc<str>>) -> Option<String> {
-        if parts.is_empty() {
+    fn frame(board: Uuid, parts: Vec<Arc<str>>, watching: Option<usize>) -> Option<String> {
+        if parts.is_empty() && watching.is_none() {
             return None;
         }
         let mut s = String::with_capacity(64 + parts.iter().map(|p| p.len() + 1).sum::<usize>());
@@ -335,8 +388,20 @@ impl Seen {
             }
             s.push_str(p);
         }
-        s.push_str("]}");
+        s.push(']');
+        if let Some(n) = watching {
+            s.push_str(&format!(",\"watching\":{n}"));
+        }
+        s.push('}');
         Some(s)
+    }
+
+    /// The crowd's count, if it changed from what was sent.
+    fn watching(&mut self, n: usize) -> Option<usize> {
+        (n != self.watching).then(|| {
+            self.watching = n;
+            n
+        })
     }
 
     /// What this socket sends of a tick's `frame` (none when it isn't on that board).
@@ -354,18 +419,20 @@ impl Seen {
         for e in frame.entries.iter().filter(|e| !gone.contains(&e.connection)) {
             self.one(e, true, &mut parts);
         }
-        Self::frame(frame.board, parts)
+        let watching = frame.watching.and_then(|n| self.watching(n));
+        Self::frame(frame.board, parts, watching)
     }
 
     /// What this socket sends of everyone on its board as they are (`shown`):
     /// those newly near in full, those newly out of reach light.
-    pub fn of_all(&mut self, shown: &[Arc<Shown>]) -> Option<String> {
+    pub fn of_all(&mut self, (shown, watching): &(Vec<Arc<Shown>>, usize)) -> Option<String> {
         let board = self.board?;
         let mut parts = vec![];
         for e in shown {
             self.one(e, false, &mut parts);
         }
-        Self::frame(board, parts)
+        let watching = self.watching(*watching);
+        Self::frame(board, parts, watching)
     }
 }
 
@@ -432,21 +499,44 @@ mod tests {
         assert_eq!(got[0]["full"], true);
     }
 
-    /// In a crowd of watchers, their pointers stay to themselves; editors' don't.
+    /// In a crowd of watchers, they stay to themselves (only how many they
+    /// are goes out, and those listed before leave the list); editors don't.
     #[test]
-    fn a_crowd_of_watchers_keeps_its_pointers() {
+    fn a_crowd_of_watchers_keeps_to_itself() {
         let (board, me, editor) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let mut t = Tables::default();
         let mut seen = Seen::new(me);
         seen.own(board, &st(0.0, 0.0, "Me"));
         t.put(board, vec![], editor, editor, true, st(10.0, 10.0, "Editor"), false);
         let watchers: Vec<Uuid> = (0..=CROWD).map(|_| Uuid::new_v4()).collect();
-        for w in &watchers {
+        // A few first: listed.
+        for w in &watchers[..3] {
             t.put(board, vec![], *w, *w, false, st(10.0, 10.0, "Watcher"), false);
         }
         let got = parsed(seen.of_frame(&t.tick(0, false).0[0].0, &Default::default()));
-        let by = |c: Uuid| got.iter().find(|e| e["connection"] == c.to_string()).cloned().unwrap();
-        assert!(by(editor)["state"].get("pos").is_some());
-        assert_eq!(by(watchers[0])["state"], json!({"name": "Watcher"}));
+        assert_eq!(got.len(), 4);
+        // Then a crowd: the editor stays, the watchers listed leave the list, the count comes.
+        for w in &watchers[3..] {
+            t.put(board, vec![], *w, *w, false, st(10.0, 10.0, "Watcher"), false);
+        }
+        t.put(board, vec![], editor, editor, true, st(20.0, 10.0, "Editor"), false);
+        let frame = t.tick(0, false).0.remove(0).0;
+        let text = seen.of_frame(&frame, &Default::default()).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["watching"], CROWD + 1);
+        let got = v["presences"].as_array().unwrap();
+        let by = |c: Uuid| got.iter().find(|e| e["connection"] == c.to_string()).cloned();
+        assert_eq!(by(editor).unwrap()["state"]["pos"]["x"], 20.0);
+        assert_eq!(by(watchers[0]).unwrap()["state"], Value::Null, "out of the list");
+        assert!(by(watchers[CROWD]).is_none(), "never listed");
+        assert_eq!(got.len(), 4);
+        // Watchers moving: nothing goes out.
+        t.put(board, vec![], watchers[5], watchers[5], false, st(99.0, 10.0, "Watcher"), false);
+        assert!(t.tick(0, false).0.is_empty());
+        // A socket that comes: the editor, and the count.
+        let mut late = Seen::new(Uuid::new_v4());
+        late.own(board, &st(0.0, 0.0, "Late"));
+        let v: Value = serde_json::from_str(&late.of_all(&t.shown(board, 0)).unwrap()).unwrap();
+        assert_eq!((v["presences"].as_array().unwrap().len(), v["watching"].as_u64()), (1, Some(CROWD as u64 + 1)));
     }
 }

@@ -100,9 +100,17 @@
 
 (defn remove-connection [db connection] (update db ::mp without-connection connection))
 
-(defn clear-presence [db] (dissoc db ::mp ::following))
+(defn clear-presence [db] (dissoc db ::mp ::following ::watching))
+
+(defn set-watching
+  "How many others watch board `board-id` in a crowd, not listed one by one
+  (server/src/presence.rs)."
+  [db board-id n]
+  (assoc-in db [::watching board-id] n))
 
 (flow/reg-event ::set-presence set-presence)
+(flow/reg-event ::set-watching set-watching)
+(flow/reg-sub ::watching (fn [db file-id] (get-in db [::watching file-id] 0)))
 (flow/reg-event ::remove-connection remove-connection)
 (flow/reg-event ::clear-presence clear-presence)
 

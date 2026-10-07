@@ -965,9 +965,16 @@ they are on by default.
 - Server → client: `{"type":"hello","connection":uuid}`; `{"type":"items",
   "stag":n,"items":[...],"origin":uuid|null}` for every commit in the
   workspace (a client skips its own `origin`); `{"type":"presences",
-  "board-id","presences":[{"user-id","connection","state"}]}` every 50 ms
-  while people on a board move, with the latest state of each connection
-  that changed (the client's own among them: it skips it); `{"type":"left",
+  "board-id","presences":[…],"watching"?:n}` every 50 ms (every 100–200 ms
+  to viewers of a busy board) while people on its board move, with what
+  changed of the others near its view (server/src/presence.rs): an entry
+  `{"connection","user-id","state":{…},"full":true}` is a whole state, one
+  without `full` only the fields that changed (a removed one null) to merge
+  into the last, `{"connection","state":null}` someone gone (from the
+  board, or into a crowd); those not near come with their name only (no
+  pointer). On a board with more than 25 who can't edit, those aren't
+  listed one by one: `watching` is how many they are, when it changes;
+  `{"type":"left",
   "connection"}`; `{"type":"voting","board-id","session-id"}` (a voting
   session started or ended); `{"type":"account","event","workspace-id"}` (see
   "Account events"); `{"type":"resync"}` (fell behind: call `items.sync` from

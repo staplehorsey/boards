@@ -53,7 +53,8 @@ class Client {
     this.pending = [];   // send times of writes awaiting `written`
     this.seq = 0;
     this.mine = [];
-    this.pos = {x: Math.random() * 4000, y: Math.random() * 3000};
+    this.senders = new Map();  // presence: connection → its sender ("s")
+    this.pos ={x: Math.random() * 4000, y: Math.random() * 3000};
   }
 
   get editor() { return this.kind === 'editor'; }
@@ -238,10 +239,14 @@ class Client {
       if (running) {
         stats.presenceFrames++;
         // Each presence state has its sender ("s") and when it was sent ("t"),
-        // in either order: they come in pairs. (Our own is skipped.)
-        let s = null, sent = null;
-        for (const m of text.matchAll(/"s":(\d+)|"t":([\d.]+)/g)) {
-          if (m[1] !== undefined) s = +m[1]; else sent = +m[2];
+        // in either order: they come in pairs — or, in a delta (only the
+        // changed fields), "t" alone: the sender is the one its connection
+        // last said. (Our own is skipped.)
+        let s = null, sent = null, conn = null;
+        for (const m of text.matchAll(/"connection":"([0-9a-f-]{36})"|"s":(\d+)|"t":([\d.]+)/g)) {
+          if (m[1] !== undefined) { conn = m[1]; s = sent = null; continue; }
+          if (m[2] !== undefined) { s = +m[2]; if (conn) this.senders.set(conn, s); } else sent = +m[3];
+          if (s === null && sent !== null && conn) s = this.senders.get(conn) ?? null;
           if (s === null || sent === null) continue;
           if (!(this.editor && s === this.idx)) {
             stats.presenceSeen++;
