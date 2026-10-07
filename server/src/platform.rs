@@ -43,6 +43,9 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
     if !is_admin(st, user).await? {
         return Err(ApiError::Forbidden("only the people who run this server (PLATFORM_ADMINS) can do this".into()));
     }
+    if crate::reports::handles_admin(action) {
+        return crate::reports::admin_call(st, user, action, p).await;
+    }
     let db = &st.db;
     let changed = |n: u64| if n == 0 { Err(ApiError::NotFound("workspace".into())) } else { Ok(json!({})) };
     match action {

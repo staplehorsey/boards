@@ -1,0 +1,23 @@
+# The image builds from package*.json, shadow-cljs.edn, src/{cljs,js,test,html},
+# public/{s,fonts}, server/{Cargo.*,migrations,src} and deploy/ (Dockerfile).
+# Everything else stays out of the build context.
+.git
+**/node_modules
+node_modules
+target
+server/target
+dist
+desktop
+parity
+restoration
+tests
+tools
+.shadow-cljs
+.cache
+.local-data
+.nightshift
+.claude
+.env
+public/generated
+src/recovered
+**/*.swp

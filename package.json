@@ -33,7 +33,14 @@
     "desktop:dist": "npm run desktop:install && npm --prefix desktop run dist",
     "desktop:dist:mac": "npm run desktop:install && npm --prefix desktop run dist:mac",
     "desktop:dist:win": "npm run desktop:install && npm --prefix desktop run dist:win",
-    "desktop:dist:linux": "npm run desktop:install && npm --prefix desktop run dist:linux"
+    "desktop:dist:linux": "npm run desktop:install && npm --prefix desktop run dist:linux",
+    "dist:web": "node scripts/dist-web.mjs",
+    "dist:desktop": "node scripts/dist-desktop.mjs",
+    "dist:desktop:linux": "node scripts/dist-desktop.mjs --linux",
+    "dist:desktop:mac": "node scripts/dist-desktop.mjs --mac",
+    "dist:desktop:win": "node scripts/dist-desktop.mjs --win",
+    "dist:server": "node scripts/dist-server.mjs",
+    "test:web": "node tests/editions/web.mjs"
   },
   "devDependencies": {
     "acorn": "8.18.0",

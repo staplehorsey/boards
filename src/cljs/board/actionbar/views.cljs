@@ -7,6 +7,10 @@
             [account.userevent.state :as userevent]
             [app.pane.views :as pane-views]
             [common.menu :as menu]
+            [items.state.select]
+            [local.sync-views :as sync-views]
+            [app.api]
+            [app.report.menu]
             [board.actionbar.state :as actionbar]
             [board.contextbar.views.controls]
             [board.grid.state]
@@ -174,7 +178,10 @@
                    :tracking-name :time-machine
                    :left? true
                    :right? true
-                   :on-click #(flow/dispatch ::history/enter-history-mode pane-id)}]])
+                   ;; The local editions keep no history (not parity runs): it needs a server (local.sync-views).
+                   :on-click #(if (sync-views/enabled?)
+                                (sync-views/prompt! :history (flow/sub @flow/app-db :items.state.select/item-id))
+                                (flow/dispatch ::history/enter-history-mode pane-id))}]])
 
 ;; ---------------------------------------------------------------------------
 ;; History mode (the time machine's bar). Original: PSh with KSh, NSh, BSh,
@@ -373,20 +380,38 @@
 (defn- body-portal
   "Renders its children into document.body. Original: YP with document.body."
   [props]
-  (react-dom/createPortal (r/as-element (into [:<>] (.-children props))) js/document.body))
+  (let [children (.-children props)]
+    ;; React passes a lone child as itself, several as an array.
+    (react-dom/createPortal (r/as-element (into [:<>] (if (array? children) children [children]))) js/document.body)))
+
+(defn- help-menu-position
+  "Above the help button, aligned to its right edge. Original: hhe."
+  [^js rect]
+  {:bottom (+ (- js/window.innerHeight (.-y rect)) 14)
+   :right (- js/window.innerWidth (+ (.-x rect) (.-width rect)))})
 
 (defn- help-menu
-  "Original: fhe."
-  []
-  [:> body-portal
-   [menu/menu-item {:title ["Boards"] :disabled? true}]
-   [menu/menu-separator]
-   [menu/menu-item {:title ["Backups: My boards → More"] :disabled? true}]])
+  "Original: fhe. The local build renders its rows bare; with a server they
+  sit in a menu above the button (where the hosted build puts them), with
+  the report row (Tde) at the end."
+  [anchor-rect]
+  (let [rows [:<>
+              [menu/menu-item {:title ["Boards"] :disabled? true}]
+              [menu/menu-separator]
+              [menu/menu-item {:title ["Backups: My boards → More"] :disabled? true}]]]
+    (if (and (app.api/server-mode?) anchor-rect)
+      [:> body-portal
+       [board.contextbar.views.controls/popover {:class (css :position :fixed :z-index 1000)
+                                                 :style (help-menu-position anchor-rect)}
+        rows
+        [menu/menu-separator]
+        [app.report.menu/report-menu-item]]]
+      [:> body-portal rows])))
 
 (defn- help-button
   "Original: Kme."
   [{:keys [left? right?]}]
-  (r/with-let [open? (r/atom false)]
+  (r/with-let [open? (r/atom false) anchor (r/atom nil)]
     [:<>
      [action-button {:tooltip (when-not @open? "Help & feedback")
                      :sprite-icon :question-mark-20
@@ -394,8 +419,10 @@
                      :active? @open?
                      :left? left?
                      :right? right?
-                     :on-click #(board.contextbar.views.controls/toggle-on-click % open? :hide-on-escape? true)}]
-     (when @open? [help-menu])]))
+                     :on-click (fn [^js e]
+                                 (reset! anchor (.getBoundingClientRect (.-currentTarget e)))
+                                 (board.contextbar.views.controls/toggle-on-click e open? :hide-on-escape? true))}]
+     (when @open? [help-menu @anchor])]))
 
 (defn help
   "Original: Lme."

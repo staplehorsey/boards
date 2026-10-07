@@ -7,7 +7,7 @@
 .local-data/
 .shadow-cljs/
 dist/
-node_modules/
+node_modules
 parity/out/
 parity/out-port-only/
 public/generated/
