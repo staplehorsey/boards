@@ -85,7 +85,7 @@ async fn new_visitor(st: &AppState, ip: &ClientIp) -> ApiResult<(CurrentUser, St
         .execute(&st.db)
         .await?;
     let session = auth::start_session(&st.db, id).await?;
-    Ok((CurrentUser { user_id: id, token_workspace: None, visitor: true }, session))
+    Ok((CurrentUser { user_id: id, token_workspace: None, visitor: true, session: None }, session))
 }
 
 /// `GET /share/{token}` and `GET /embed/{token}?…`: opens a link share,
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn visitors_may_only_call_their_actions() {
-        let visitor = CurrentUser { user_id: Uuid::nil(), token_workspace: None, visitor: true };
+        let visitor = CurrentUser { user_id: Uuid::nil(), token_workspace: None, visitor: true, session: None };
         let account = CurrentUser { visitor: false, ..visitor.clone() };
         assert!(check_action(&visitor, "items.sync-shared").is_ok());
         for action in ["items.share", "workspace.create", "workspace.accept-invitation", "api-token.create", "assets.presign", "items.request-access"] {

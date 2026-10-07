@@ -12,8 +12,7 @@
   What else the clipboard holds (text, tables, links, pictures) is
   board.clipboard.paste's; what other apps copied (Miro, Excalidraw, ...) is
   board.clipboard.apps', which pastes it as objects of another origin (external-origin?:
-  in the middle of the view the first time).
-  TODO(port): the Figma clipboard (the original's nsd :board method)."
+  in the middle of the view the first time)."
   (:require [board.table.model :as table-model]
             [app.snackbar.state :as snackbar]
             [app.transit :as transit]

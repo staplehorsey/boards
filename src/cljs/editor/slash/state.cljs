@@ -14,10 +14,10 @@
   paragraph's place, and open it; the doc shows it as a nest block
   (editor.nest.views).
   Template opens the templates for docs (board.template.views).
-  TODO(port): the items Table and Embed of the original's menu. Table inserts a
-  2x2 table block backed by :tb-head/:tb-row items under the doc (needs the
-  table engine in docs); Embed shows nothing in the reference offline (its
-  page errors), so there is nothing to compare with."
+  Embed makes the block an embed block (editor.embed.*).
+  TODO(port): the item Table of the original's menu inserts a 2x2 table block
+  backed by :tb-head/:tb-row items under the doc (needs the table engine in
+  docs)."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.callout.state :as callout]
@@ -63,6 +63,7 @@
    [:template "Template" :template-20 nil]
    [:workspace-link "Workspace link" :arrow-right-20 ["@"]]
    [:board "Board" :file-outline-board-20 nil]
+   [:embed "Embed" :embed-outline-20 nil]
    [:doc "Doc" :file-doc-outline-2-20 nil]
    [:folder "Folder" :folder-outline-20 nil]
    [:external-link "External link" :link-20 ["Ctrl" "Shift" "U"]]
@@ -73,8 +74,8 @@
   groups)."
   [[:p :h1 :h2 :h3]
    [:ul :ol :checklist]
-   [:code-block :callout :quote :togglelist :board :doc :folder]
-   [:image :video :file :template]
+   [:code-block :callout :quote :togglelist]
+   [:board :doc :folder :embed :image :video :file :template]
    [:section-divider :line-divider]
    [:workspace-link :external-link :emoji]])
 

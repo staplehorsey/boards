@@ -112,7 +112,9 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                     .await?
                     .ok_or_else(|| ApiError::NotFound("domain".into()))?;
             ws::require(db, w, user, Role::Admin).await?;
-            let found = txt_records(st, &domain).await?.iter().any(|r| *r == format!("boards-verify={token}"));
+            // Tests (DEV_AUTH=1) use the reserved .test domains, which have no DNS: they verify as they are.
+            let found = (st.config.dev_auth && domain.ends_with(".test"))
+                || txt_records(st, &domain).await?.iter().any(|r| *r == format!("boards-verify={token}"));
             if found {
                 sqlx::query("UPDATE domains SET verified = COALESCE(verified, now()) WHERE domain = $1").bind(&domain).execute(db).await?;
             }
@@ -133,16 +135,46 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             // Workspaces the caller may join through a verified email domain.
             let email: String = sqlx::query_scalar("SELECT email FROM users WHERE user_id = $1").bind(user.user_id).fetch_one(db).await?;
             let at = email.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()).unwrap_or_default();
-            let rows: Vec<(Uuid, String)> = sqlx::query_as(
-                "SELECT w.workspace_id, w.name FROM domains d JOIN workspaces w USING (workspace_id)
-                 WHERE d.domain = $1 AND d.kind = 'join' AND d.verified IS NOT NULL AND w.deleted IS NULL
-                   AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = w.workspace_id AND m.user_id = $2)",
+            let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
+                "SELECT w.workspace_id, w.name, (SELECT count(*) FROM members m WHERE m.workspace_id = w.workspace_id)
+                 FROM domains d JOIN workspaces w USING (workspace_id)
+                 WHERE d.domain = $1 AND d.kind = 'join' AND d.verified IS NOT NULL AND w.deleted IS NULL AND w.suspended IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = w.workspace_id AND m.user_id = $2)
+                 ORDER BY w.name",
             )
             .bind(at)
             .bind(user.user_id)
             .fetch_all(db)
             .await?;
-            json!(rows.into_iter().map(|(id, name)| json!({"workspace-id": id, "name": name})).collect::<Vec<_>>())
+            // The original's account.state.joinable-workspaces reads workspace-name and member-count.
+            json!(rows
+                .into_iter()
+                .map(|(id, name, count)| json!({"workspace-id": id, "name": name, "workspace-name": name, "member-count": count}))
+                .collect::<Vec<_>>())
+        }
+        "workspace.list-joinable-member-photos" => {
+            // A few members of a workspace the caller may join, to show who is there.
+            let w: Uuid = get(p, "workspace-id")?;
+            let email: String = sqlx::query_scalar("SELECT email FROM users WHERE user_id = $1").bind(user.user_id).fetch_one(db).await?;
+            let at = email.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()).unwrap_or_default();
+            let ok: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM domains WHERE workspace_id = $1 AND domain = $2 AND kind = 'join' AND verified IS NOT NULL)",
+            )
+            .bind(w)
+            .bind(at)
+            .fetch_one(db)
+            .await?;
+            if !ok {
+                return Err(ApiError::Forbidden("your email domain can't join this workspace".into()));
+            }
+            let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+                "SELECT u.user_id, u.name, u.avatar_url FROM members m JOIN users u USING (user_id)
+                 WHERE m.workspace_id = $1 ORDER BY m.last_active DESC NULLS LAST LIMIT 5",
+            )
+            .bind(w)
+            .fetch_all(db)
+            .await?;
+            json!(rows.into_iter().map(|(id, name, photo)| json!({"user-id": id, "name": name, "photo-url": photo})).collect::<Vec<_>>())
         }
         "workspace.join-by-domain" => {
             let w: Uuid = get(p, "workspace-id")?;
@@ -159,6 +191,13 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 return Err(ApiError::Forbidden("your email domain can't join this workspace".into()));
             }
             crate::billing::check_can_add_member(st, w).await?;
+            let suspended: bool = sqlx::query_scalar("SELECT suspended IS NOT NULL OR deleted IS NOT NULL FROM workspaces WHERE workspace_id = $1")
+                .bind(w)
+                .fetch_one(db)
+                .await?;
+            if suspended {
+                return Err(crate::workspaces::suspended());
+            }
             let joined = sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING")
                 .bind(w)
                 .bind(user.user_id)

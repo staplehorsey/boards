@@ -345,7 +345,11 @@
                                    (.preventDefault e)
                                    (flow/dispatch ::state/add-files files))))
                    :on-key-down (fn [^js e]
-                                  (when (and (= "Enter" (.-key e)) (not (.-shiftKey e)) (not (.. e -nativeEvent -isComposing)))
+                                  (when (and (= "Enter" (.-key e)) (not (.. e -nativeEvent -isComposing))
+                                             ;; The Agent preference: ⌘/Ctrl+Enter sends, or Enter (Shift+Enter is a new line).
+                                             (if (flow/sub @flow/app-db ::state/submit-with-defmod-enter?)
+                                               (or (.-metaKey e) (.-ctrlKey e))
+                                               (not (.-shiftKey e))))
                                     (.preventDefault e)
                                     (send!)))}]]
       [:div {:style {:display :flex :align-items :center :gap "4px" :margin-top "6px"}}

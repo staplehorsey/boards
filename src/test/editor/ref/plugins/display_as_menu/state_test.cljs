@@ -38,3 +38,48 @@
 
 (deftest a-workspace-link-is-as-it-is
   (is (= content (get-in (state/choose (caret-at 8) :workspace-link) [::input/drafts draft-id :data :content block-id :content]))))
+
+(deftest embedding-takes-the-mention-out-and-adds-an-embed-block-after-the-text
+  (let [db (state/choose (caret-at 8) :embed)
+        blocks (get-in db [::input/drafts draft-id :data :content])
+        embed (first (filter #(= :embed (:tag %)) (vals blocks)))]
+    (is (= ["see !"] (:content (get blocks block-id))))
+    (is (= board-id (:item-id embed)))
+    (is (> (compare (:idx embed) "1") 0) "after it")))
+
+(deftest a-mention-alone-in-its-block-becomes-the-embed
+  (let [db (-> db
+               (assoc-in [::input/drafts draft-id :data :content block-id :content] [[:ref {:item-id board-id} "Roadmap"]])
+               (state/selection-changed draft-id vk [block-id 3] [block-id 3])
+               (state/choose :embed))
+        blocks (get-in db [::input/drafts draft-id :data :content])]
+    (is (= 1 (count blocks)))
+    (is (= {:tag :embed :idx "1" :item-id board-id :content []} (get blocks block-id)))))
+
+(def link-content ["go " [:a {:href "https://example.com/a" :display :url} "https://example.com/a"] " now"])
+
+(def link-db
+  (assoc-in db [::input/drafts draft-id :data :content block-id :content] link-content))
+
+(defn- link-caret [offset] (state/selection-changed link-db draft-id vk [block-id offset] [block-id offset]))
+
+(deftest a-link-shown-as-its-address-has-the-view-options
+  (is (= :link (:kind (state/ref-at link-content 10))))
+  (is (= ["View as URL" "View as title" "View as card"] (map second (state/options-of (::state/at (link-caret 10))))))
+  (is (= :url (state/current-option (::state/at (link-caret 10)))))
+  (is (nil? (state/ref-at ["go " [:a {:href "https://example.com/a"} "https://example.com/a"]] 5)) "a link made in the link menu has none")
+  (is (= :title (state/current-option (state/ref-at ["go " [:a {:href "https://example.com/a" :display :title} "A page"]] 5)))))
+
+(deftest a-link-viewed-as-a-card-becomes-an-embed-block
+  (let [db (state/choose (link-caret 10) :card)
+        blocks (get-in db [::input/drafts draft-id :data :content])
+        embed (first (filter #(= :embed (:tag %)) (vals blocks)))]
+    (is (= ["go  now"] (:content (get blocks block-id))))
+    (is (= "https://example.com/a" (:url embed)))))
+
+(deftest a-link-takes-the-text-of-the-page-title
+  (let [db (state/set-link-text link-db vk draft-id block-id "https://example.com/a" "Example page" :title)
+        [_ attrs text] (get-in db [::input/drafts draft-id :data :content block-id :content 1])]
+    (is (= "Example page" text))
+    (is (= {:href "https://example.com/a" :enrich-status :enriched :display :title} attrs))))
+

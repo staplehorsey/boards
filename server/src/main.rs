@@ -3,6 +3,7 @@
 #![recursion_limit = "512"]
 
 mod account_events;
+mod account_settings;
 mod agent;
 mod agent_mermaid;
 mod agent_more;
@@ -30,6 +31,7 @@ mod notify_mail;
 mod oauth;
 mod oidc;
 mod pages;
+mod people;
 mod platform;
 mod portability;
 mod reports;
@@ -81,6 +83,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", get(oidc::login))
         .route("/setup", get(|| async { oidc::redirect("/auth/login") }))
         .route("/admin", get(platform::page))
+        .route("/avatars/{id}", get(account_settings::photo))
         .route("/auth/connect", get(connect::start).post(connect::allow))
         .route("/auth/connect/done", get(connect::done))
         .route("/auth/connect/revoke", post(connect::revoke))
