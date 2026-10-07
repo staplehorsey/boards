@@ -67,27 +67,50 @@ for (let i = 0; i < 5; i++) {
   }
 }
 
-// Snapshots: a first load as a signed URL, served to anyone who has it (no
-// cookies: a CDN may keep it), kept a year; the same items as inline; a
-// changed URL is refused; and a write moves the next load to a new URL.
+// Snapshots: a first load as a signed URL with an expiry (the end of the
+// hour), served to anyone who has it until then; the same items as inline; a
+// changed or expired URL is refused; a write moves the next load to a new
+// URL. Kept by anyone in between (a CDN) only for a board open to anyone
+// (public access, no password); a members-only one only by the browser.
 {
+  const cacheOf = res => res.headers.get('cache-control') || '';
+  const maxAge = res => +(/max-age=(\d+)/.exec(cacheOf(res)) || [])[1];
   const inline = await load();
   const asked = await alice.call('items.sync', {'workspace-id': w, since: 0, 'snapshot?': true});
   check(typeof asked.snapshot === 'string' && asked.snapshot.startsWith('/snapshots/'), 'a first load names its snapshot');
   const res = await fetch(`${BASE}${asked.snapshot}`);
   check(res.status === 200, `the snapshot is served to anyone with its URL: ${res.status}`);
-  check(/max-age=31536000/.test(res.headers.get('cache-control') || '') && /public/.test(res.headers.get('cache-control')), 'kept a year, by anyone');
+  check(/^private/.test(cacheOf(res)), `a members' snapshot isn't kept in between: ${cacheOf(res)}`);
+  check(maxAge(res) > 0 && maxAge(res) <= 7200, `kept until it expires, not longer: ${cacheOf(res)}`);
   const snap = await res.json();
   const together = new Set([...snap.items, ...asked.items].map(i => i['item-id']));
   check(together.size === ids(inline).size && [...ids(inline)].every(id => together.has(id)), 'the snapshot and the caller\'s own items are the inline load');
-  const forged = asked.snapshot.replace(/\/[0-9a-f]{32}\.json$/, '/' + '0'.repeat(32) + '.json');
+  const [, exp, sig] = /\/(\d+)-([0-9a-f]{32})\.json$/.exec(asked.snapshot);
+  const forged = asked.snapshot.replace(/[0-9a-f]{32}\.json$/, '0'.repeat(32) + '.json');
   check((await fetch(`${BASE}${forged}`)).status === 404, 'a changed URL is refused');
+  const expired = asked.snapshot.replace(`/${exp}-${sig}`, `/${Math.floor(Date.now() / 1000) - 60}-${sig}`);
+  check((await fetch(`${BASE}${expired}`)).status === 404, 'an expired URL is refused');
   await alice.write(w, [board(uuid(), section)]);
   const after = await alice.call('items.sync', {'workspace-id': w, since: 0, 'snapshot?': true});
   check(after.snapshot !== asked.snapshot, 'after a write, a new snapshot');
-  // A guest's: the shared board.
-  const guest = await bob.call('items.sync-shared', {'item-id': (await load()).items.find(i => i['item-type'] === 'file')['item-id'], 'snapshot?': true}).catch(() => null);
-  if (guest) check(typeof guest.snapshot === 'string' && guest.role, 'a guest\'s first load names its snapshot too');
+  // A board shared with Bob alone: his snapshot isn't kept in between either.
+  const own = uuid();
+  await alice.write(w, [board(own, section)]);
+  await alice.call('items.share', {'item-id': own, email: bob.email, role: 'viewer'});
+  const guest = await bob.call('items.sync-shared', {'item-id': own, 'snapshot?': true});
+  check(typeof guest.snapshot === 'string' && guest.role === 'viewer', 'a guest\'s first load names its snapshot too');
+  const guestRes = await fetch(`${BASE}${guest.snapshot}`);
+  check(guestRes.status === 200 && /^private/.test(cacheOf(guestRes)), `a members-only board isn't public-cacheable: ${cacheOf(guestRes)}`);
+  // Open to anyone with its link: kept in between (by a CDN), until it expires.
+  await alice.call('items.set-public-access', {'item-id': own, access: 'view'});
+  const open = await bob.call('items.sync-shared', {'item-id': own, 'snapshot?': true});
+  const openRes = await fetch(`${BASE}${open.snapshot}`);
+  check(openRes.status === 200 && /^public/.test(cacheOf(openRes)) && maxAge(openRes) <= 7200, `a public board's snapshot is public-cacheable: ${cacheOf(openRes)}`);
+  // With a password, it isn't.
+  await alice.call('items.set-public-access', {'item-id': own, access: 'view', password: 'secret word'});
+  const locked = await bob.call('items.sync-shared', {'item-id': own, 'snapshot?': true});
+  const lockedRes = await fetch(`${BASE}${locked.snapshot}`);
+  check(/^private/.test(cacheOf(lockedRes)), `a board behind a password isn't public-cacheable: ${cacheOf(lockedRes)}`);
 }
 
 assert.equal(failures, 0, `${failures} first loads missed what was written just before, or had what isn't the caller's`);

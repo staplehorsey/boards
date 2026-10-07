@@ -270,35 +270,61 @@ impl Loads {
     }
 
     /// The URL of the snapshot of `id` (`w`: a workspace without its private
-    /// sections; `s`: a shared item and what is in it) at stag `stag`.
+    /// sections; `s`: a shared item and what is in it) at stag `stag`, good
+    /// until the end of the hour (see `expiry`).
     fn snapshot_url(&self, kind: char, id: Uuid, stag: i64) -> String {
+        let exp = expiry(now());
         let path = format!("{kind}/{id}/{stag}");
-        format!("/snapshots/{path}/{}.json", self.sign(&path))
+        format!("/snapshots/{path}/{exp}-{}.json", self.sign(&format!("{path}/{exp}")))
     }
 
-    /// `GET /snapshots/{kind}/{id}/{stag}/{sig}.json`: the snapshot a first
-    /// load named, to whoever has its (signed) URL — a CDN in front keeps it
-    /// for a year (the URL changes with the stag) — or one newer, which is as
-    /// good: it says its own stag.
-    pub async fn serve_snapshot(&self, db: &PgPool, kind: &str, id: Uuid, stag: i64, sig: &str, headers: &HeaderMap) -> ApiResult<Response> {
-        let sig = sig.strip_suffix(".json").unwrap_or(sig);
-        let path = format!("{kind}/{id}/{stag}");
-        let expected = self.sign(&path);
-        if self.secret.get().is_none() || !constant_eq(sig.as_bytes(), expected.as_bytes()) {
+    /// Whether `last` (`<expiry>-<signature>.json`) is a signature this server
+    /// made for `path`, not expired at `at`; its expiry when it is.
+    fn verified(&self, path: &str, last: &str, at: i64) -> Option<i64> {
+        let (exp, sig) = last.strip_suffix(".json").unwrap_or(last).split_once('-')?;
+        let exp: i64 = exp.parse().ok()?;
+        let expected = self.sign(&format!("{path}/{exp}"));
+        (self.secret.get().is_some() && exp > at && constant_eq(sig.as_bytes(), expected.as_bytes())).then_some(exp)
+    }
+
+    /// `GET /snapshots/{kind}/{id}/{stag}/{expiry}-{sig}.json`: the snapshot a
+    /// first load named, to whoever has its signed URL until it expires — or
+    /// one newer, which is as good: it says its own stag. Kept until it
+    /// expires: by anyone in between (a CDN) for a board open to anyone
+    /// (public access on, no password), else only by the browser.
+    pub async fn serve_snapshot(&self, db: &PgPool, kind: &str, id: Uuid, stag: i64, last: &str, headers: &HeaderMap) -> ApiResult<Response> {
+        let at = now();
+        let Some(exp) = self.verified(&format!("{kind}/{id}/{stag}"), last, at) else {
             return Err(ApiError::NotFound("snapshot".into()));
-        }
-        let built = match kind {
-            "w" => self.workspace_built(db, id, stag).await?.0,
+        };
+        let (built, public) = match kind {
+            "w" => (self.workspace_built(db, id, stag).await?.0, false),
             "s" => {
                 let item = crate::items::get(db, id).await?;
-                self.shared_built(db, id, item.workspace_id, stag).await?
+                let public = crate::sharing::open_to_anyone(db, id).await?;
+                (self.shared_built(db, id, item.workspace_id, stag).await?, public)
             }
             _ => return Err(ApiError::NotFound("snapshot".into())),
         };
         let gzip = accepts_gzip(headers);
         let (json, gz) = built.snapshot()?;
-        Ok(respond(if gzip { gz } else { json }, gzip, true))
+        let mut res = respond(if gzip { gz } else { json }, gzip, false);
+        let cache = format!("{}, max-age={}", if public { "public" } else { "private" }, exp - at);
+        res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_str(&cache).expect("a header"));
+        Ok(res)
     }
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// When a snapshot URL made at `at` (unix seconds) expires: the end of the
+/// hour (so those joining within an hour share one), or of the next when this
+/// one ends in less than 10 minutes (so a URL is good for 10 minutes at least).
+fn expiry(at: i64) -> i64 {
+    let end = (at / 3600 + 1) * 3600;
+    if end - at < 600 { end + 3600 } else { end }
 }
 
 fn constant_eq(a: &[u8], b: &[u8]) -> bool {
@@ -355,17 +381,13 @@ fn accepts_gzip(headers: &HeaderMap) -> bool {
         .any(|v| v.split(',').any(|e| e.trim().split(';').next() == Some("gzip")))
 }
 
-/// `cacheable`: a snapshot (its URL names its version: kept a year, by
-/// anyone in between); else per caller, never kept.
-fn respond(body: Bytes, gzip: bool, cacheable: bool) -> Response {
+/// A first load, never kept (a snapshot sets its own `Cache-Control`).
+fn respond(body: Bytes, gzip: bool, _cacheable: bool) -> Response {
     let mut res = body.into_response();
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     h.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
-    h.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static(if cacheable { "public, max-age=31536000, immutable" } else { "no-store" }),
-    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     if gzip {
         h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     }
@@ -383,6 +405,27 @@ mod tests {
             item_id: Uuid::new_v4(), workspace_id: Uuid::nil(), parent_id: None, item_type: "object".into(),
             data: format!("[\"^ \",\"~:n\",{n}]"), title: String::new(), stag: n, created: now, updated: now, deleted: None,
         }
+    }
+
+    /// A snapshot URL is good until its hour ends (10 minutes at least),
+    /// and only as signed.
+    #[test]
+    fn snapshot_urls_expire_and_are_signed() {
+        assert_eq!(expiry(3600 * 5 + 10), 3600 * 6);
+        assert_eq!(expiry(3600 * 6 - 60), 3600 * 7, "near the end of the hour: the next one");
+        let loads = Loads::default();
+        loads.set_secret(b"key".to_vec());
+        let url = loads.snapshot_url('s', Uuid::nil(), 42);
+        let last = url.rsplit('/').next().unwrap().to_string();
+        let path = format!("s/{}/42", Uuid::nil());
+        let at = now();
+        assert!(loads.verified(&path, &last, at).is_some());
+        let exp = loads.verified(&path, &last, at).unwrap();
+        assert!(loads.verified(&path, &last, exp).is_none(), "expired");
+        assert!(loads.verified(&format!("s/{}/43", Uuid::nil()), &last, at).is_none(), "another stag");
+        let (e, sig) = last.split_once('-').unwrap();
+        let later = format!("{}-{sig}", e.parse::<i64>().unwrap() + 3600);
+        assert!(loads.verified(&path, &later, at).is_none(), "a moved expiry");
     }
 
     /// An answer is the shared part with each caller's own items and end,

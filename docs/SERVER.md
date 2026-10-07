@@ -103,15 +103,19 @@ per-item version). The server stores items the same way:
 - First loads (`items.sync` from 0, `items.sync-shared`) are built once for
   everyone asking while nothing changes (server/src/loads.rs), never older
   than the stag the request came at. With `snapshot?: true` the bulk comes
-  as a URL: `{snapshot: "/snapshots/<w|s>/<id>/<stag>/<sig>.json", items,
-  stag}` (`items`: what is the caller's own, e.g. their private sections).
-  `GET` on that URL answers `{items, stag}` to anyone who has it (it is
-  signed with a key kept in `settings`, shared by every process), gzipped,
-  with `Cache-Control: public, max-age=31536000, immutable`: a CDN in front
-  may keep it; the server serves it itself without one. Its stag says what
-  it holds (a newer one than its URL names is as good); the client catches up
-  from there. A URL stays valid for whoever kept it: it shows what the board
-  was at that stag, nothing newer.
+  as a URL: `{snapshot: "/snapshots/<w|s>/<id>/<stag>/<expiry>-<sig>.json",
+  items, stag}` (`items`: what is the caller's own, e.g. their private
+  sections). `GET` on that URL answers `{items, stag}` to anyone who has it
+  until it expires (it is signed, expiry included, with a key kept in
+  `settings`, shared by every process; changed or expired: 404), gzipped.
+  The expiry is the end of the hour (the next one when less than 10 minutes
+  are left), so everyone joining within the hour shares one URL; it is kept
+  until then (`max-age` = the time left): by anyone in between (`public`, a
+  CDN) only for a board open to anyone (public access on, no password),
+  else only by the browser (`private`). The server serves it itself without
+  a CDN. Its stag says what it holds (a newer one than its URL names is as
+  good); the client catches up from there, and asks for the load inline
+  when the snapshot can't be had (expired meanwhile).
 - Writes are item-level upserts with the version the client last saw. On a
   conflict, the later write wins per item (the original's model), and the
   loser receives the winning item.

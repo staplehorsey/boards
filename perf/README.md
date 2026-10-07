@@ -248,9 +248,10 @@ when the shared database refused new connections; it didn't happen again.
 ### First loads as snapshot URLs
 
 A first load can come as a signed URL (`snapshot?`, docs/SERVER.md "Sync"):
-`/snapshots/<w|s>/<id>/<stag>/<sig>.json`, kept a year by anyone in
-between (`public, max-age=31536000, immutable`), served by the server
-itself when there is no CDN. Every viewer joining a board while nothing
+`/snapshots/<w|s>/<id>/<stag>/<expiry>-<sig>.json`, good until the end of
+the hour and kept until then (`max-age` = the time left): by anyone in
+between (`public`, a CDN) for a board open to anyone, else by the browser
+only (`private`); served by the server itself when there is no CDN. Every viewer joining a board while nothing
 changes is handed the same URL: in these runs 2,050 clients joining named 2
 snapshots (one for the members, one for the shared board), so a CDN in
 front would fetch 2 bodies of 4.3 MB from the server, not 2,050. While

@@ -253,30 +253,36 @@
 (defn- with-snapshot
   "A first load's answer with the items of the snapshot it names (a URL a CDN
   may serve; the server serves it too) before its own (the caller's private
-  sections): what the answer would have been inline."
-  [^js body]
+  sections): what the answer would have been inline. When the snapshot can't
+  be had (its URL expired meanwhile, say), `inline` (the load asked again
+  without a snapshot)."
+  [^js body inline]
   (if-let [url (aget body "snapshot")]
     (-> (js/fetch url #js {:credentials "omit"})
         (.then (fn [^js res]
-                 (if (.-ok res) (.json res) (throw (js/Error. (str "snapshot: " (.-status res)))))))
-        (.then (fn [^js snapshot]
-                 (aset body "items" (.concat (aget snapshot "items") (or (aget body "items") #js [])))
-                 body)))
+                 (if (.-ok res)
+                   (.then (.json res)
+                          (fn [^js snapshot]
+                            (aset body "items" (.concat (aget snapshot "items") (or (aget body "items") #js [])))
+                            body))
+                   (inline)))))
     body))
 
 (defn- fetch-sync
   "items.sync since `since`, as the raw JSON answer. A guest (someone a board
   or folder is shared with, who is not a member of its workspace) reads the
   shared item and what in it changed since `since` (items.sync-shared;
-  everything from 0) instead. A first load (from 0) comes as a snapshot."
-  [workspace-id since]
+  everything from 0) instead. A first load (from 0) comes as a snapshot,
+  unless `snapshot?` is false."
+  ([workspace-id since] (fetch-sync workspace-id since (zero? since)))
+  ([workspace-id since snapshot?]
   (-> (js/fetch (if-let [item-id (:guest-item @state)] "/api/items.sync-shared" "/api/items.sync")
                 #js {:method "POST" :credentials "same-origin"
                      :headers #js {"content-type" "application/json"}
                      :body (js/JSON.stringify
                             #js {:params (if-let [item-id (:guest-item @state)]
-                                           #js {"item-id" (str item-id) "since" since "snapshot?" (zero? since)}
-                                           #js {"workspace-id" (str workspace-id) "since" since "snapshot?" (zero? since)})})})
+                                           #js {"item-id" (str item-id) "since" since "snapshot?" snapshot?}
+                                           #js {"workspace-id" (str workspace-id) "since" since "snapshot?" snapshot?})})})
       (.then (fn [^js res]
                (when (= 401 (.-status res)) (api/go-to-login!))
                (cond
@@ -288,7 +294,7 @@
                               (when (= "totp-setup-required" (.-error body)) (api/go-to-2fa-setup!))
                               (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))
                  :else (throw (doto (js/Error. (str "items.sync: " (.-status res))) (aset "status" (.-status res)))))))
-      (.then with-snapshot)))
+      (.then #(with-snapshot % (fn [] (fetch-sync workspace-id since false)))))))
 
 (defn load-items
   "All items of `workspace-id` (items.sync from 0), as client items;

@@ -88,6 +88,13 @@ pub struct PublicAccess {
     pub allow_visitor_updates: bool,
 }
 
+/// Whether `item` is open to anyone with its link, without a password (what
+/// a snapshot of it may be cached publicly for, loads.rs).
+pub async fn open_to_anyone(db: &PgPool, item: Uuid) -> ApiResult<bool> {
+    let ids = lineage(db, item).await?;
+    Ok(public_access(db, &ids).await?.is_some_and(|p| p.access != "disabled" && p.password_hash.is_none()))
+}
+
 async fn public_access(db: &PgPool, ids: &[Uuid]) -> ApiResult<Option<PublicAccess>> {
     let rows: Vec<(Uuid, String, Option<String>, bool)> =
         sqlx::query_as("SELECT item_id, access, password_hash, allow_visitor_updates FROM item_public WHERE item_id = ANY($1)")
