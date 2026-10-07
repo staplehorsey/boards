@@ -132,6 +132,9 @@ async function join(cookie, role) {
   const {['invite-url']: url} = await api(opt.base, owner, 'workspace.invite', {'workspace-id': workspaceId, email: `x${randomUUID()}@perf.test`, role});
   const res = await request(opt.base, new URL(url).pathname, {headers: {cookie}});
   if (res.status !== 303 && res.status !== 302 && res.status !== 307) throw new Error(`invite: ${res.status} ${res.body.slice(0, 200)}`);
+  // The client reads the account when it boots: that makes the member's
+  // private section in the workspace (server/src/private_sections.rs).
+  await api(opt.base, cookie, 'account.get-user');
 }
 await pool(editorCookies, 16, c => join(c, 'member'));
 if (opt.mode === 'member') {

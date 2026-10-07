@@ -5,7 +5,7 @@
 // with the load warmed up just before so a cached one is there to be wrong.
 //
 //   node tests/server/first-loads.mjs     (needs a server: see tests/server/lib-api.mjs)
-import {assert, user, transit} from './lib-api.mjs';
+import {assert, join, user, transit} from './lib-api.mjs';
 
 const alice = user('Alice');
 const bob = user('Bob');
@@ -45,5 +45,27 @@ for (let i = 0; i < 5; i++) {
   check((await bob.call('items.sync-shared', {'item-id': b})).role === 'member', `round ${i}: Bob's new role in his first load`);
 }
 
-assert.equal(failures, 0, `${failures} first loads missed what was written just before`);
+// Members' private sections: the load the members share has none; each has
+// their own added, at once, and never anyone else's.
+{
+  const carol = user('Carol');
+  await join(alice, w, carol, 'member');
+  const sections = async who => (await who.call('account.get-user')).workspaces.find(x => x['workspace-id'] === w);
+  const alicePrivate = (await sections(alice))['private-section-id'];
+  const carolPrivate = (await sections(carol))['private-section-id'];
+  for (let i = 0; i < 3; i++) {
+    const carolLoad = () => carol.call('items.sync', {'workspace-id': w, since: 0});
+    await load(); await carolLoad();
+    const mine = uuid(), hers = uuid();
+    await alice.write(w, [board(mine, alicePrivate)]);
+    await carol.write(w, [board(hers, carolPrivate)]);
+    const [a, c] = [ids(await load()), ids(await carolLoad())];
+    check(a.has(mine) && a.has(alicePrivate), `round ${i}: Alice's private board in her first load`);
+    check(c.has(hers) && c.has(carolPrivate), `round ${i}: Carol's private board in hers`);
+    check(!a.has(hers) && !a.has(carolPrivate), `round ${i}: nothing of Carol's private section in Alice's load`);
+    check(!c.has(mine) && !c.has(alicePrivate), `round ${i}: nothing of Alice's private section in Carol's load`);
+  }
+}
+
+assert.equal(failures, 0, `${failures} first loads missed what was written just before, or had what isn't the caller's`);
 console.log('ok first-loads');

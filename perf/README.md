@@ -208,6 +208,35 @@ At 50 editors and 5,000 viewers the load generator itself was saturated
 the ~65 writes/s they meant to; the viewers' presence then (before fix F)
 was ~450 MB/s. This is the scale that needs what "Beyond one server" says.
 
+### A private section per member
+
+With a private section for every member (lane R), every member hides a
+different set of sections. A first load cached per hidden set was then one
+per member (500 members: 500 builds of the whole workspace, 4 MB each), and
+the hidden-items lookup on every write and sync walked everything inside
+every other member's section. Now (`loads.rs`, `teams::within_roots`, the
+socket's per-section classification):
+
+- one first load per workspace leaves out every private section (and is
+  keyed by that set, so making a team private or open rebuilds it); each
+  member's own private sections are read per request and spliced onto the
+  shared gzip stream;
+- writes and catch-up syncs check the lineage of just the items involved;
+- a socket classifies each top-level section the first time an event shows
+  it (so a member's new private section is hidden from the others from its
+  first item on), and forgets that when teams or members change.
+
+Pure main (`mainR`) against this (`laneR`), members as viewers, every member
+with a private section, 2 interleaved runs each, machine load 2–7:
+
+| editors | viewers | viewers come in as | server | runs | connect: setup p50 / p95 | writes/s | items → editors p50 / p99 | items → viewers p50 / p99 | presence → viewers p50 / p99 | server CPU (100 = a core) | server RSS MB | DB transactions/s | diverged at the end (after 60 s) | machine load |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 50 | 10 | members | mainR | 2 | 925 ms / 1.2 s | 61 | 12 ms / 60 ms | 9 ms / 59 ms | 30 ms / 80 ms | 16 | 412 | 273 | 0/30 (0), 0/30 (0) | 4, 3 |
+| 50 | 10 | members | laneR | 2 | 736 ms / 830 ms | 64 | 12 ms / 55 ms | 8 ms / 51 ms | 30 ms / 79 ms | 13 | 31 | 297 | 0/30 (0), 0/30 (0) | 6, 2 |
+| 10 | 500 | members | mainR | 2 | 3.2 s / 4.6 s | 13 | 23 ms / 72 ms | 18 ms / 61 ms | 54 ms / 112 ms | 20 | 582 | 77 | 0/30 (0), 0/30 (0) | 7, 4 |
+| 10 | 500 | members | laneR | 2 | 77 ms / 1.4 s | 11 | 14 ms / 58 ms | 12 ms / 33 ms | 54 ms / 108 ms | 17 | 52 | 87 | 0/30 (0), 0/30 (0) | 4, 5 |
+
+
 ## What correctness looks like
 
 The baseline falls behind and stays behind: at 50 editors all 30 tracked
