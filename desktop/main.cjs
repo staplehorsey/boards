@@ -260,6 +260,11 @@ function registerIpc() {
     for (const file of paths) if (typeof file === 'string' && /\.boards$/i.test(file)) openBoardsFile(file);
   });
 
+  ipcMain.handle('boards:connect-server', async (event, url) => {
+    if (!fromAppPage(event)) throw new Error('Not allowed');
+    return signInToServer(String(url || ''), windowOf(event));
+  });
+
   ipcMain.handle('connect:recent-servers', () => settings.recentServers());
   ipcMain.on('connect:connect', (event, url) => {
     BrowserWindow.fromWebContents(event.sender)?.close();
@@ -328,6 +333,57 @@ function connectToServer(input) {
   return win;
 }
 
+// Signing the app window's library in to a server, to sync boards with it
+// (docs/DISTRIBUTION.md, "Connecting a local edition"). `connectUrl` is the
+// server's /auth/connect page; the person signs in there and allows the app,
+// and the server redirects to /auth/connect/done#token=…&state=…, which is
+// read here (the page never gets to run). Resolves with {token, state, server}
+// or {error, state}, or null when the window is closed first.
+function signInToServer(connectUrl, parent) {
+  const url = parseUrl(connectUrl);
+  if (!url || !isWebUrl(url) || url.pathname !== '/auth/connect') return Promise.resolve(null);
+  const origin = originOf(url);
+  const partition = serverPartition(origin);
+  limitPermissions(session.fromPartition(partition));
+  const options = () => ({
+    width: 520, height: 700, minWidth: 420, minHeight: 520, title: `Sign in to ${url.host}`, autoHideMenuBar: true,
+    webPreferences: {partition, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true}
+  });
+  const win = new BrowserWindow({...options(), parent: parent || undefined});
+  win.setMenu(null);
+  secureContents(win.webContents, {origin, allowWebNavigation: true, windowOptions: options});
+  return new Promise(resolve => {
+    let answered = false;
+    const answer = value => {
+      if (answered) return;
+      answered = true;
+      resolve(value);
+      if (!win.isDestroyed()) win.close();
+    };
+    const check = (event, target) => {
+      const done = parseUrl(target);
+      if (!done || originOf(done) !== origin || done.pathname !== '/auth/connect/done') return;
+      event?.preventDefault?.();
+      const params = new URLSearchParams(done.hash.slice(1));
+      answer(params.get('token')
+        ? {token: params.get('token'), state: params.get('state'), server: origin}
+        : {error: params.get('error') || 'cancelled', state: params.get('state')});
+    };
+    win.webContents.on('will-redirect', check);
+    win.webContents.on('will-navigate', check);
+    win.webContents.on('did-navigate', (_event, target) => check(null, target));
+    win.webContents.on('did-fail-load', (_e, code, description, failed, isMainFrame) => {
+      if (isMainFrame && code !== -3 && !answered) {
+        dialog.showErrorBox('Could not reach the server', `${failed}\n${description}`);
+        answer(null);
+      }
+    });
+    win.on('closed', () => answer(null));
+    win.loadURL(url.href);
+    settings.addRecentServer(origin);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Menus. Shortcuts avoid the app's own (it uses Cmd/Ctrl with 0, A, B, D, E,
 // G, I, J, K, R, Y, Z and arrows, Shift+Cmd/Ctrl+D/G/I/Z, Alt+Cmd/Ctrl+N);
@@ -348,6 +404,7 @@ function buildMenu() {
       {id: 'export', label: 'Export…', accelerator: 'CmdOrCtrl+Shift+S', click: () => sendCommand('export-current')},
       {id: 'export-library', label: 'Export All Boards…', click: () => sendCommand('export-library')},
       {type: 'separator'},
+      {id: 'sync', label: 'Sync with a Server…', click: () => sendCommand('show-sync')},
       {id: 'connect', label: 'Connect to a Server…', click: showConnectDialog},
       {label: 'Recent Servers', submenu: recent.length
         ? [...recent.map(({url}) => ({label: url, click: () => connectToServer(url)})),

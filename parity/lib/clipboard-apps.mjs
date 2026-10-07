@@ -3,9 +3,11 @@
 // (<name>.expected.json) are what the reference makes of the same paste, recorded with
 // parity/fixtures/record-clip.mjs. A summary says what the objects are, where they lie relative to each
 // other, their text and their colors; where the whole lies on the board depends on the view.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {items} from './doc.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const FIXTURES = path.join(here, '..', 'fixtures');
@@ -60,4 +62,31 @@ export async function pasteClip(page, clip) {
   }, clip);
   await page.mouse.move(700, 500);
   await page.keyboard.press('ControlOrMeta+v');
+}
+
+// Pastes each fixture (parity/fixtures/<name>.clip.json) into the board, one after the other, and checks
+// that the objects it made are what the reference made of it (<name>.expected.json).
+export async function checkPastes({page, checkpoint, settle}, names) {
+  await page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
+  await page.waitForTimeout(600);
+  for (const name of names) {
+    const {clip, expected} = readFixture(name);
+    assert.ok(expected, `${name} has what the reference made of it`);
+    await page.mouse.click(1380, 940);
+    await page.keyboard.press('Escape');
+    await pasteClip(page, clip);
+    await page.waitForTimeout(1200);
+    const all = await items(page);
+    const mine = all.filter(i => i['item-type'] === 'object' && !i.deleted);
+    // Each paste adds to the board: the objects of this paste are the last ones added.
+    const these = mine.slice(-expected.length).map(i => i.data);
+    assert.deepEqual(summarize(these), expected, name);
+    await checkpoint(name, {doc: false});
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('Delete');
+      await settle();
+    }
+  }
 }

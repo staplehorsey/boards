@@ -758,6 +758,27 @@ board is enough): `Title, Status, Assignee, Due date, Tags, Followers, Created, 
 `GET /auth/dev-login?email=&name=&next=` logs in as `email` without Zitadel
 (the same user `x-dev-user: email` acts as).
 
+### Local editions: `/auth/connect`, CORS and the version handshake
+
+The standalone web app and the desktop app sign in to a server to sync
+boards with it (docs/DISTRIBUTION.md, `server/src/connect.rs`):
+
+- `GET /auth/connect?origin=&state=&client=` sends the signed-out to sign in,
+  then asks "Allow Boards at `origin` to use your account?" (`origin` is the
+  app's own: `https://…`, `http://…` or the desktop's `boards://app`).
+  `POST /auth/connect` (that form: Allow or Cancel) creates an API token for the
+  account named `<client> (<origin>)` and redirects to
+  `/auth/connect/done#token=&state=&origin=&server=`, whose page hands the
+  fragment to `window.opener` with `postMessage` to `origin` only (the desktop
+  reads the URL itself).
+- `POST /auth/connect/revoke` with `Authorization: Bearer <token>` revokes that
+  token (the app's Sign out).
+- Every route answers CORS for any origin without credentials, so a page
+  elsewhere can call `/api/*` with a bearer token but never with the session.
+- `GET /app-config` also answers `version` (the release), `protocol` and
+  `min-client-protocol` (`server/src/version.rs`, `app.version`) and
+  `connect: true`.
+
 ## The client against the server
 
 The client (`src/cljs`) runs in one of two modes, chosen at boot
@@ -911,6 +932,12 @@ container a whole Personal or Team server; everything it keeps is under
 - Without `ZITADEL_ISSUER` sign-in is built in, and the first visit asks for
   the owner account.
 - `boards-server healthcheck` is the image's `HEALTHCHECK`.
+
+Backups of a single container: the database with
+`docker exec <container> runuser -u postgres -- pg_dump -h /run/postgresql -U boards boards > boards.sql`
+(or `pg_dump` against `DATABASE_URL` when it's external), and the uploads in
+`/data/assets` (`docker cp <container>:/data/assets ./assets`). Restoring is
+the reverse into a fresh `/data` volume, before the first start.
 
 `docker-compose.yml` runs that container alone by default. Its `platform`
 profile adds Postgres, Zitadel and Caddy (custom domains with on-demand
