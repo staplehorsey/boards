@@ -148,8 +148,10 @@
   The movement overlays (WOf) are sprites, see board.canvas.facets.movement.
   Other people's moving, selected and edited objects (ech) are drawn with their
   cursors by board.multiplayer.views/cursors (board.viewport.views).
-  TODO(port): videos (Ydh), image cropping (Hbh), the debug overlay (Iah) and
-  deleted attachments (p$g)."
+  The videos (Ydh) are board.video.views and the image cropping (Hbh)
+  board.image.crop.views, mounted by board.viewport.views.
+  TODO(port): the debug overlay (Iah) and the notice over attachments whose upload was deleted
+  (p$g: an upload state :deleted, which the server here never sets)."
   [vk]
   (let [history? (<sub :board.history.state/history-mode? (:pane-id vk))]
     [:<>
@@ -203,8 +205,9 @@
   "Original: Ieh.
   The press, click and double click on objects (feh, heh, oeh, teh) are here, and
   the layers show for a restricted change as for any other (it only blurs).
-  TODO(port): drag and drop and paste on the canvas (weh, xeh, yeh, zeh, Aeh,
-  Beh, Ceh: files and the clipboard)."
+  Drops of files, text and sidebar items are board.canvas.drop (weh, xeh, Ceh).
+  TODO(port): the link card that follows the pointer while sidebar items are dragged over
+  the board (zeh, Aeh, Beh: ZZe and O1f), which the drop alone replaces here."
   [vk active?]
   (let [controller (pointer/use-controller vk active?)
         el (react/use-ref nil)]

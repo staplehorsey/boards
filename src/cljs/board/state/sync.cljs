@@ -1,7 +1,9 @@
 (ns board.state.sync
   "Bringing synced objects into a board. Original: the
   :board.state.sync/did-sync-board-items post-process hook (main.js:445107)."
-  (:require [board.object.render :as render]
+  (:require [board.mindmap.layout :as mindmap-layout]
+            [board.object.render :as render]
+            [board.object.state.upd :as upd]
             [board.object.state.transient :as transient]
             [board.placeholder.state :as placeholder]
             [items.state :as items]
@@ -19,6 +21,20 @@
                      (vindex/assoc-id index item-id order)
                      index))))))
 
+(defmulti did-update-object
+  "The board after `object` was brought in from a sync. Original: EQm
+  (board.state.sync/did-update-object)."
+  (fn [_db _board-id object] (get-in object [:data :object-type])))
+(defmethod did-update-object :default [db _ _] db)
+
+(defmethod did-update-object :mindmap [db board-id object]
+  ;; Original: the :mindmap method: needs-relayout? is cleared and the map laid out (Rnf).
+  (let [current (get-in db [:items board-id :woc :items (:item-id object)])]
+    (if (get-in current [:data :needs-relayout?])
+      (let [db (upd/update-object db (update current :data dissoc :needs-relayout?))]
+        (mindmap-layout/relayout db board-id (get-in db [:items board-id :woc :items (:item-id object)])))
+      db)))
+
 (defn did-sync-board-items
   "Upserts each synced object into the render copy and the z-order index; a
   deleted one leaves both.
@@ -26,13 +42,18 @@
   found by scanning here) and applies the local changes and rollbacks of its own
   sync engine (items.realtime.state keeps the pending, in-flight and
   rejected objects here).
-  TODO(port): items.model.upgrade (the version-gated migrations of objects
-  older than v91, t_c's :object method) and the did-update-object methods
-  (EQm: a sticky's open editor taking the remote text, a mind map's
-  needs-relayout? flag)."
+  After the upserts each object's did-update-object method runs (EQm): a mind map
+  marked needs-relayout? (an agent writes its nodes with a first guess of
+  their places) is laid out and the mark cleared. A sticky's open editor takes
+  the remote text because the editor reads it from the object (checked by
+  tests/server/remote-edit-in-editor.mjs).
+  TODO(port): items.model.upgrade (the version-gated migrations of objects older than v91:
+  t_c's :object method, ten steps (oGi, CFc, DGi, E$e, Utj, dGi, the :attachment one below v63, the
+  height one below v81, CGi below v84, EGi) over the original's op pipeline, for the legacy formats
+  of libraries it saved; everything written here is v91 already)."
   [db board-id objects]
-  (let [db (update-in db (object-index-path board-id) #(or % (vindex/empty-index)))]
-    (reduce (fn [db object]
+  (let [db (update-in db (object-index-path board-id) #(or % (vindex/empty-index)))
+        db (reduce (fn [db object]
               (if (:deleted object)
                 (-> db (transient/remove-object object)
                     (update-in (object-index-path board-id)
@@ -40,6 +61,9 @@
                                              (vindex/dissoc-id index (:item-id object))
                                              index))))
                 (-> db (transient/upsert object) (index-object board-id object))))
+                   db objects)]
+    ;; Once the whole batch is in, each object's own did-update-object.
+    (reduce (fn [db object] (if (:deleted object) db (did-update-object db board-id object)))
             db objects)))
 
 (defn sync-board!

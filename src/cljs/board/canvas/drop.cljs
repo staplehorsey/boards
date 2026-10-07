@@ -1,0 +1,73 @@
+(ns board.canvas.drop
+  "What is dropped on the board: files and text (read as a paste where they were
+  dropped, add-files and the text handlers) and items dragged from the sidebar
+  (a link to each, where they were dropped). Original: Ieh's drag handlers weh,
+  xeh, yeh, zeh, Aeh, Beh and Ceh (main.js:319677-319722) with psd (the drop's
+  data read as a paste), I1f (dropping the dragged items) and ZZe, O1f (their
+  place while over the board)."
+  (:require [board.attachment.state :as attachment]
+            [board.link.state.add :as link-add]
+            [board.state.access]
+            [board.undo.state :as undo]
+            [common.clipboard.state]
+            [items.dnd.state]
+            [items.state]
+            [board.viewport.state :as viewport]
+            [items.dnd.navitem.state :as navitem]
+            [items.url]
+            [uni.flow :as flow]))
+
+(defn- types [^js e] (some-> (.-dataTransfer e) .-types array-seq set))
+
+(defn- in-editable? [^js e]
+  (let [t (.-target e)]
+    (boolean (and t (.-closest t) (.closest t "input, textarea, [contenteditable=true]")))))
+
+(defn accepts?
+  "Whether a drag of `e` can be dropped on the board: files, text, a page or the
+  items dragged from the sidebar, when the board can be edited. Original: weh, xeh."
+  [vk ^js e]
+  (and (flow/sub @flow/app-db :board.state.access/readwrite? vk)
+       (not (in-editable? e))
+       (or (some? (flow/sub @flow/app-db ::navitem/drag-state))
+           (let [ts (types e)] (some ts ["Files" "text/plain" "text/html"])))))
+
+(defn- drop-items
+  "A link to each of the dragged items at `pos`, one under the other. Original: I1f."
+  [vk ids pos]
+  (let [db @flow/app-db
+        step 96]
+    (doseq [[i id] (map-indexed vector ids)]
+      (when-let [url (flow/sub db :items.url/labeled-url (flow/sub db :items.state/item id))]
+        (flow/dispatch ::add-item-link vk url {:x (:x pos) :y (+ (:y pos) (* i step))})))))
+
+(flow/reg-event ::add-item-link
+                (fn [db vk url pos]
+                  (-> (link-add/add-link db vk url :pos pos)
+                      (undo/reg-checkpoint :operation :undo/add))))
+
+(defn on-drag-over
+  "Lets the drop happen. Original: xeh."
+  [vk ^js e]
+  (when (accepts? vk e)
+    (.preventDefault e)
+    (set! (.. e -dataTransfer -dropEffect) (if (flow/sub @flow/app-db ::navitem/drag-state) "move" "copy"))))
+
+(defn on-drop
+  "Adds what was dropped where it was dropped. Original: Ceh."
+  [vk ^js e]
+  (when (accepts? vk e)
+    (.preventDefault e)
+    (let [db @flow/app-db
+          data (.-dataTransfer e)
+          pos (flow/sub db ::viewport/window->board-pos vk {:x (.-clientX e) :y (.-clientY e)})
+          ids (:dragged-item-ids (flow/sub db ::navitem/drag-state))]
+      (if (seq ids)
+        (do (drop-items vk ids pos)
+            (flow/dispatch :items.dnd.state/drag-end))
+        (let [files (vec (array-seq (.-files data)))
+              html (.getData data "text/html")
+              text (.getData data "text/plain")]
+          (when (or (seq files) (seq html) (seq text))
+            (flow/dispatch :common.clipboard.state/handle-paste vk
+                           {:files files :pos pos :html html :text text})))))))
