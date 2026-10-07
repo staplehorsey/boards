@@ -68,6 +68,17 @@
       (recur (get items (parent-id p)) (conj acc p) (inc n))
       acc)))
 
+(defn descendant-ids
+  "Ids of the live objects nested (at any depth) in the objects `ids` of
+  `items`, not counting `ids` themselves."
+  [items ids]
+  (let [by-parent (group-by parent-id (remove :deleted (vals items)))]
+    (loop [todo (vec ids) seen (set ids) out []]
+      (if-let [id (peek todo)]
+        (let [kids (remove (comp seen :item-id) (get by-parent id))]
+          (recur (into (pop todo) (map :item-id kids)) (into seen (map :item-id kids)) (into out (map :item-id kids))))
+        out))))
+
 (defn nearest-group-id
   "The closest group `o` is in. Original: object-nearest-group-id (jEc)."
   [items o]

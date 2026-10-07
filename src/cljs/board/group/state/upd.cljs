@@ -36,16 +36,6 @@
          (filter #(and (= id (parent-object-id %)) (not (:deleted %))))
          (sort-by #(get-in % [:data :order]) (comp - vindex/compare-keys)))))
 
-(defn- descendant-ids
-  "`ids` and the ids of everything nested in them."
-  [items ids]
-  (let [by-parent (group-by parent-object-id (remove :deleted (vals items)))]
-    (loop [todo (vec ids) seen (set ids)]
-      (if-let [id (peek todo)]
-        (let [kids (remove (comp seen :item-id) (get by-parent id))]
-          (recur (into (pop todo) (map :item-id kids)) (into seen (map :item-id kids))))
-        seen))))
-
 (defn groupable-selected-objects
   "The selected objects, topmost first, when there are at least two that can
   be grouped: none locked or ungroupable (can-group?), leaving out
@@ -55,7 +45,8 @@
   [db vk]
   (let [items (objects db (:file-id vk))
         selected (flow/sub db ::selection/selected-objects vk)
-        inside (descendant-ids items (map :item-id selected))
+        ids (map :item-id selected)
+        inside (into (set ids) (group/descendant-ids items ids))
         end-inside? (fn [id] (or (nil? id) (contains? inside id)))
         os (when (every? #(and (group/can-group? %) (not (get-in % [:data :locked]))) selected)
              (->> selected
