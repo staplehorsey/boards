@@ -100,8 +100,6 @@
         (recur db parent (conj seen (:item-id parent)))
         db))))
 
-(flow/reg-event ::restore-item restore-item)
-
 (defn restore-items
   "Original: zsc."
   [db item-ids]
@@ -117,8 +115,6 @@
       (-> (upsert-item db item)
           (hooks/apply-hooks ::cleanup-deleted-item-hook (:item-id item))))
     db))
-
-(flow/reg-event ::delete-permanently delete-permanently)
 
 (defn- move-user-item
   "Moves the user's data for the item to its new parent. Original: bnc."

@@ -65,6 +65,5 @@
   (let [parent (flow/sub db ::items/item parent-id)]
     (create/create-file db (file/new-file parent file-type {}) {:from from} {:replace-visit? replace-visit?})))
 
-(flow/reg-event ::new-file new-file)
 (flow/reg-event ::new-board (fn [db opts] (new-file db (assoc opts :file-type :board))))
 (flow/reg-event ::new-doc (fn [db opts] (new-file db (assoc opts :file-type :page))))

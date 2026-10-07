@@ -111,8 +111,6 @@
 (flow/reg-sub ::parent-id (fn [head _] (:parent-id head))
               (fn [item-or-id] [::item-head (if (map? item-or-id) (:item-id item-or-id) item-or-id)]))
 (flow/reg-sub ::parent-item (fn [item _] item) (fn [item-or-id] [::item [::parent-id item-or-id]]))
-(flow/reg-sub ::grandparent-item (fn [item _] item) (fn [item-or-id] [::parent-item [::parent-id item-or-id]]))
-
 ;; Walks up the heads to the workspace. `seen` guards against cycles.
 (flow/reg-sub ::item-head-workspace-id'
               (fn [workspace-id _ _] workspace-id)
@@ -128,4 +126,3 @@
 (flow/reg-sub ::item-workspace-id (fn [workspace-id _] workspace-id)
               (fn [item-id] [::item-head-workspace-id [::item-head item-id]]))
 
-(flow/reg-event ::register-head register-head)

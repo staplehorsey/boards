@@ -10,9 +10,6 @@
 (flow/reg-sub ::renaming-item? (fn [[item-id context] id ctx] (and (= id item-id) (= ctx context)))
               [[::renaming-item-id] [::rename-context]])
 
-(flow/reg-sub ::rename-item-id? (fn [id item-id] (and (some? item-id) (= item-id id))) [::root :item-id])
-(flow/reg-sub ::rename-context? (fn [context c] (and (some? c) (= c context))) [::rename-context])
-
 (defn begin-rename-item
   "Original: iV."
   ([db item context] (begin-rename-item db item context nil))
@@ -36,4 +33,3 @@
 (flow/reg-event ::begin-rename-item begin-rename-item)
 (flow/reg-event ::finish-rename-item finish-rename-item)
 (flow/reg-event ::rename-item rename-item)
-(flow/reg-event ::update-options (fn [db f & args] (if (::data db) (apply update-in db [::data :options] f args) db)))

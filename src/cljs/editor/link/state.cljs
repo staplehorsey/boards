@@ -101,4 +101,3 @@
               (assoc ::input/caret end)))))
     db))
 
-(flow/reg-event ::insert-link insert-link)

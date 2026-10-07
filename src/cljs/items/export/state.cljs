@@ -18,5 +18,3 @@
 
 (flow/reg-event ::show-export-menu show-export-menu)
 (flow/reg-event ::hide-export-menu hide-export-menu)
-(flow/reg-event ::toggle-export-menu
-                (fn [db opts] (if (::export-menu db) (hide-export-menu db) (show-export-menu db opts))))
