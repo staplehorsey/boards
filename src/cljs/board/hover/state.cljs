@@ -37,7 +37,7 @@
 (defn frame-label-rect
   "The part of a frame's label that is hit: its last line, at least 48px (on
   screen) wide, scaled by `zoom` (the label is drawn at screen size).
-  Original: Jmf (also board.frame.state/title-hit-rect)."
+  Original: Jmf."
   [object zoom]
   (let [r (get-in object [:data :rect])
         t (get-in object [:data :text-rect])
