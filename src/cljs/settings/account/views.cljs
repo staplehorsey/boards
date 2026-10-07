@@ -8,7 +8,8 @@
   r1i, p1i, h1i, g1i and z1i; main.js:370037-370923, 516552-516640) and the
   modals C0i (two-factor), jIe (re-authentication, main.js:249641-249748),
   which are in settings.account.modals."
-  (:require [account.state.joinable-workspaces]
+  (:require [account.state.email]
+            [account.state.joinable-workspaces]
             [account.state.mfa]
             [account.state.reauth]
             [account.state.user]
@@ -17,6 +18,7 @@
             [common.avatar :refer [avatar]]
             [common.button :refer [styled-button centered]]
             [common.icon]
+            [common.menu :as menu]
             [navbar.views.workspace :refer [workspace-avatar]]
             [reagent.core :as r]
             [settings.account.photo.state]
@@ -82,13 +84,94 @@
                  :on-action #(flow/dispatch :account.state.user/show-name-form)}
         [l/text {:id "account-name"} (:name user)]])]))
 
+(defn- popup
+  "A small menu under its button, closed by a click outside. Original: $W.AQ."
+  [open? & items]
+  (when @open?
+    [:<>
+     [:div {:class (css :position :fixed :inset 0 :z-index 1) :on-click #(reset! open? false)}]
+     (into [:div {:role :menu
+                  :class (css :position :absolute :right 0 :top "100%" :z-index 2 :min-width "220px" :padding "6px"
+                              :border-radius "8px")
+                  :style {:background "var(--us-bg-menu-elevated-78ed26b8, #fff)"
+                          :color "var(--us-fg-base-elevated-88b39708)"
+                          :box-shadow "0 6px 24px rgba(0,0,0,.18)"}
+                  :on-click #(reset! open? false)}]
+           items)]))
+
+(defn- email-menu
+  "Make default, Verify email, Remove. Original: L_i."
+  [{:keys [email default? email-confirmed]} open?]
+  [popup open?
+   (when (and (not default?) email-confirmed)
+     [menu/menu-item {:title "Make default" :icon :obj-star-outline-20
+                      :on-click #(flow/dispatch :account.state.email/change-primary-email email)}])
+   (when-not email-confirmed
+     [menu/menu-item {:title "Verify email" :icon :check-2-20
+                      :on-click #(flow/dispatch :account.state.email/send-verification-email email)}])
+   (when-not default?
+     [menu/menu-item {:title "Remove" :icon :remove-round-outline-20
+                      :on-click #(flow/dispatch :account.state.email/remove-email email)}])])
+
+(defn- email-badge [text tooltip]
+  [:span {:title tooltip
+          :class (cx body-text (css :color (v :fg-subtler) :margin-left "8px" :flex-shrink 0))}
+   text])
+
+(defn- email-entry
+  "One email: the menu (when there's something to do), Default, or Verify.
+  Original: S_i with Q_i and P_i."
+  [{:keys [email default? email-confirmed] :as info}]
+  (r/with-let [open? (r/atom false)]
+    (let [pending? (<sub :account.state.email/pending email)
+          menu? (or (not default?) (not email-confirmed))]
+      [:div {:class (css :display :flex :align-items :center :position :relative :min-width 0 :margin-bottom "8px")
+             :data-wc "account-email" :data-email email}
+       (if menu?
+         [:span {:role :button :tab-index 0 :aria-haspopup "menu" :aria-label (str "Email options for " email)
+                 :class (cx body-text (css :cursor :pointer :min-width 0 :overflow :hidden :text-overflow :ellipsis))
+                 :on-click #(swap! open? not)
+                 :on-key-down (fn [^js e] (when (#{"Enter" " "} (.-key e)) (.preventDefault e) (swap! open? not)))}
+          email (if pending? " …" " ▾")]
+         [:span {:class (cx body-text (css :min-width 0 :overflow :hidden :text-overflow :ellipsis))} email])
+       (when default?
+         [email-badge "Default" "The default email is where monthly product updates are sent. It’s also used as a fallback if an email connected to a workspace is removed."])
+       (when-not email-confirmed
+         [:button {:type :button :class (cx body-text (css :margin-left "8px" :cursor :pointer :color (v :fg-accent-blue)))
+                   :style {:border "none" :background "none" :padding 0}
+                   :title "Verify your email address to confirm that it's receiving emails correctly."
+                   :on-click #(flow/dispatch :account.state.email/send-verification-email email)}
+          "Verify"])
+       [email-menu info open?]])))
+
+(defn- add-email-form
+  "Original: N_i."
+  []
+  (let [{:keys [email submitting? error]} (<sub :account.state.email/add-form)]
+    [l/form {:class (css :flex-grow 1 :margin-top "8px") :on-submit #(flow/dispatch :account.state.email/add-email)}
+     [l/form-error error]
+     [l/input {:value email :type :email :placeholder "name@example.com" :aria-label "New email" :auto-focus true
+               :on-change #(flow/dispatch :account.state.email/set-value account.state.email/add-form-path :email %)
+               :class (css :margin-bottom "16px")}]
+     [l/buttons {:class (css :gap "8px")}
+      [l/submit-button {:value "Add" :class (css :width "80px") :disabled? (or submitting? (str/blank? email))}]
+      [l/cancel-button {:class (css :width "80px") :on-click #(flow/dispatch :account.state.email/hide-email-form)}]]]))
+
 (defn- email-row
-  "Original: V_i (one email; several emails per account aren't ported)."
+  "Original: V_i."
   [user]
-  [l/row {}
-   [l/label {:class (css :flex-shrink 0)} "Email"]
-   [l/value {:class (css :align-items :center)}
-    [l/text {:class (css :min-width 0)} (:email user)]]])
+  (let [emails (<sub :account.state.email/sorted-user-emails)
+        adding? (:active? (<sub :account.state.email/add-form))]
+    [l/row {:data-wc "account-emails"}
+     [l/label {:class (css :flex-shrink 0)} "Email"]
+     [l/value {:action (when-not adding? "Add email") :action-wc :add-email
+               :on-action #(flow/dispatch :account.state.email/show-add-email-form)}
+      [:div {:class (css :display :flex :flex-direction :column :min-width 0 :flex-grow 1)}
+       (for [e emails] ^{:key (:email e)} [email-entry e])
+       (when adding?
+         (if (or (:has-password user) (not= "builtin" (:auth user)))
+           [add-email-form]
+           [:p {:class (cx body-text (css :color (v :fg-subtle)))} "To add additional emails, please create a password."]))]]]))
 
 (defn- profile [user]
   [l/section
@@ -185,16 +268,36 @@
                       (css :color (v :fg-base) :min-width 0 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap :margin-left "6px"))}
     (:name workspace)]])
 
+(defn- workspace-email
+  "The email a workspace uses, with a menu of the verified ones. Original: Y0i with X0i and V0i."
+  [workspace]
+  (r/with-let [open? (r/atom false)]
+    (let [email (<sub :account.state.email/workspace-email (:workspace-id workspace))
+          verified (<sub :account.state.email/verified-emails)]
+      [:div {:class (css :position :relative :min-width 0)}
+       [styled-button {:variant :secondary :size :xs :on-click #(swap! open? not)
+                       :aria-label (str "Email for " (:name workspace))}
+        [:span {:class (cx body-text (css :min-width 0 :overflow :hidden :text-overflow :ellipsis))} email " ▾"]]
+       [popup open?
+        (for [e verified]
+          ^{:key e}
+          [menu/menu-item {:title e :icon (when (= e email) :check-2-20)
+                           :on-click #(when (not= e email)
+                                        (flow/dispatch :account.state.email/update-member-email (:workspace-id workspace) e))}])
+        [menu/menu-separator]
+        [menu/menu-item {:title "Add new email…" :icon :add-20
+                         :on-click #(flow/dispatch :account.state.email/show-add-email-form)}]]])))
+
 (defn- workspace-row
-  "Original: c1i (the email each workspace uses isn't ported: one email per account)."
-  [workspace email]
+  "Original: c1i."
+  [workspace _email]
   [l/row {:class (css :position :relative :align-items :center) :data-wc "current-workspace"}
    [l/text {:class (css :flex-shrink 1 :flex-basis "50%" :min-width 0 :display :flex :align-items :center :padding-right "16px")}
     [workspace-name-cell workspace]
     (when (:admin workspace)
       [:span {:class (cx body-text (css :color (v :fg-subtler) :margin-left "6px" :flex-shrink 0))} "(Admin)"])]
    [:div {:class (css :flex :auto :flex-basis "50%" :min-width 0 :display :flex :justify-content :flex-end)}
-    [:span {:class (cx body-text (css :color (v :fg-base) :min-width 0 :overflow :hidden :text-overflow :ellipsis))} email]]])
+    [workspace-email workspace]]])
 
 (defn- workspaces [user]
   [l/section

@@ -66,14 +66,22 @@ pub async fn call(
             let (email, name, photo): (String, String, Option<String>) =
                 sqlx::query_as("SELECT email, name, avatar_url FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let mut workspaces = vec![];
+            let member_emails = crate::user_emails::workspace_emails(db, me).await?;
             for info in ws::list_for_user(db, me).await? {
-                workspaces.push(billing::describe(&st, info).await?);
+                let id = info.workspace_id;
+                let mut w = billing::describe(&st, info).await?;
+                // The email this workspace's notifications go to (settings.account.workspaces).
+                if let (Some(o), Some(e)) = (w.as_object_mut(), member_emails.get(&id)) {
+                    o.insert("email".into(), json!(e));
+                }
+                workspaces.push(w);
             }
             let data: String = sqlx::query_scalar("SELECT data FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let (tz, offset): (Option<String>, Option<i32>) =
                 sqlx::query_as("SELECT tz_region, gmt_offset FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let mut out = json!({ "user-id": me, "email": email, "name": name, "photo-url": photo, "data": data, "workspaces": workspaces,
-                "ai?": crate::ai::enabled(&st) && !user.visitor, "tz-region": tz, "gmt-offset": offset, "visitor?": user.visitor });
+                "ai?": crate::ai::enabled(&st) && !user.visitor, "tz-region": tz, "gmt-offset": offset, "visitor?": user.visitor,
+                "emails": if user.visitor { json!([]) } else { crate::user_emails::list(db, me).await? } });
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
             }
@@ -116,6 +124,7 @@ pub async fn call(
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
+        a if crate::user_emails::handles(a) => crate::user_emails::call(&st, &user, a, &p).await?,
         a if crate::workspace_identity::handles(a) => crate::workspace_identity::call(&st, &user, a, &p).await?,
         a if crate::people::handles(a) => crate::people::call(&st, &user, a, &p).await?,
         a if crate::reports::handles(a) => crate::reports::call(&st, &user, a, &p).await?,

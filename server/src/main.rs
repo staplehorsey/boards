@@ -43,6 +43,7 @@ mod state;
 mod task_export;
 mod teams;
 mod transit;
+mod user_emails;
 mod version;
 mod visitors;
 mod voting;
