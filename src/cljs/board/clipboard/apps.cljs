@@ -10,16 +10,19 @@
   clipboard's apps), with Ard for the messages."
   (:require [app.snackbar.state :as snackbar]
             [board.clipboard.apps.excalidraw :as excalidraw]
+            [board.clipboard.apps.lucid :as lucid]
             [board.clipboard.apps.miro :as miro]
             [board.clipboard.state :as state]))
 
 (def ^:private apps
   [{:read-clip miro/read-clip :convert miro/convert}
+   {:read-clip lucid/read-clip :convert lucid/convert}
    {:read-clip excalidraw/read-clip :convert excalidraw/convert}])
 
 (def ^:private messages
   "What a refused paste says. Original: Ard."
   {:too-deep "Clipboard data exceeds the nesting limit of 32 levels."
+   :invalid-hierarchy "The selection contains invalid or excessively nested groups."
    :too-large "The selection is too large to import. Try copying fewer objects."
    :invalid-envelope "The clipboard data wrapper is malformed or unsupported."
    :invalid-data "The clipboard data could not be decoded or parsed."

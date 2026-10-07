@@ -199,12 +199,7 @@
         stroke-width (:strokeWidth el)
         stroke (when-not (and (rect/finite-number? stroke-width) (<= stroke-width 0)) (css-color (:strokeColor el)))
         stroke (when (and stroke (not= stroke fill)) stroke)]
-    (cond
-      stroke {:color (palette/nearest theme (or fill stroke) (if fill :fill :stroke))
-              :deco (if (dashed? el) :dashes :outline)
-              :no-fill? (nil? fill)}
-      fill {:color (palette/nearest theme fill :fill) :deco :fill :no-fill? false}
-      :else {})))
+    (palette/look theme {:fill fill :stroke stroke :dashed? (dashed? el)} true)))
 
 (defn- stroke-color
   "The theme color of the stroke, nil for none. Original: eBf."

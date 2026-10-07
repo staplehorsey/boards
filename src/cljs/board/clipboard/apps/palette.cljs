@@ -60,7 +60,8 @@
               (if (= :white k)
                 "oklch(85% 0.019119 248)"
                 (or (get-in neutral-colors [k :stroke]) (own theme k))))
-   :sticky-fill (fn [theme k] (token/token->csscol :sticky-fill k theme :light))})
+   :sticky-fill (fn [theme k] (token/token->csscol :sticky-fill k theme :light))
+   :frame-bg (fn [theme k] (token/token->csscol :frame-bg k theme :light))})
 
 (def roles
   {:fill [:own :tint]
@@ -122,3 +123,19 @@
   (if (grey? css)
     (match theme css [:sticky-fill :own :tint] (filter neutral? (palette-keys theme)))
     (match theme css [:sticky-fill :own :tint])))
+
+(defn look
+  "The color, deco and whether it has no fill of a shape drawn with the CSS colors `fill` and
+  `stroke` (nil for none): the fill's nearest color (the stroke's without a fill), outlined
+  or dashed when it has a stroke, else filled; white and outlined when it has neither.
+  `grey-aware?`: whether a grey takes any color and anything else only colors that aren't
+  neutral. Original: fzf with Xyf and $yf."
+  [theme {:keys [fill stroke dashed?]} grey-aware?]
+  (let [key-of (fn [css role]
+                 (if grey-aware?
+                   (nearest theme css role)
+                   (:key (match theme css (roles role)))))]
+    (cond
+      stroke {:color (key-of (or fill stroke) (if fill :fill :stroke)) :deco (if dashed? :dashes :outline) :no-fill? (nil? fill)}
+      fill {:color (key-of fill :fill) :deco :fill :no-fill? false}
+      :else {:color :white :deco :outline :no-fill? true})))
