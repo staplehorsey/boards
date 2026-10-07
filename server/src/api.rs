@@ -114,6 +114,7 @@ pub async fn call(
             json!({ "user-id": id, "name": name, "first-name": first, "last-name": last.trim(), "email": email, "photo-url": photo })
         }
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
+        a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
         a if crate::workspace_identity::handles(a) => crate::workspace_identity::call(&st, &user, a, &p).await?,
         a if crate::people::handles(a) => crate::people::call(&st, &user, a, &p).await?,

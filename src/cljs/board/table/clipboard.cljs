@@ -16,6 +16,7 @@
             [cljs.reader :as reader]
             [common.clipboard.state]
             [common.table.state.ops]
+            [common.table.state.table :as table-state]
             [common.table.state.undo]
             [editor.core.model.nodes :as nodes]
             [goog.string :as gstring]
@@ -26,17 +27,22 @@
 
 (def ^:private attr "data-whi-clipboard")
 
+(defn cells-of
+  "The table `id` and its selected cells {:table :sel :rows :cols}, nil when it
+  has none selected."
+  [db id]
+  (let [table (table-state/table db id)
+        sel (get-in db [model/selection-key id])]
+    (when (and sel (= :fresh-table (get-in table [:data :object-type])))
+      (assoc (model/selected-ids table sel) :table table :sel sel))))
+
 (defn selected-cells
   "The table and its selected cells {:table :sel :rows :cols} when exactly
-  one table is selected and has cells selected, else nil."
+  one table is selected on the board of `vk` and has cells selected, else nil."
   [db vk]
   (let [ids (flow/sub db :board.selection.state/selected-object-ids vk)]
     (when (= 1 (count ids))
-      (let [id (first ids)
-            table (items/get-item db id)
-            sel (get-in db [model/selection-key id])]
-        (when (and sel (= :fresh-table (get-in table [:data :object-type])))
-          (assoc (model/selected-ids table sel) :table table :sel sel))))))
+      (cells-of db (first ids)))))
 
 (defn- cell-text [db row-id col-id]
   (->> (table-render/row-cells (items/get-item db row-id) col-id)
@@ -44,11 +50,11 @@
        (map (comp nodes/text :content val))
        (str/join "\n")))
 
-(defn payload
-  "What copying the selected cells puts on the clipboard: {:text :html}, nil
-  without selected cells."
-  [db vk]
-  (when-let [{:keys [table rows cols]} (selected-cells db vk)]
+(defn payload-of
+  "What copying the selected cells of table `id` puts on the clipboard: {:text
+  :html}, nil without selected cells."
+  [db id]
+  (when-let [{:keys [table rows cols]} (cells-of db id)]
     (let [head (items/get-item db (get-in table [:data :head-id]))
           texts (mapv (fn [r] (mapv #(cell-text db r %) cols)) rows)
           hiccup {:table-hiccup {:head-style (:head-style (:data head))
@@ -87,21 +93,34 @@
       (upd/update-object db (assoc-in row [:data :cells col-id] value))
       (upd/update-object db (update-in row [:data :cells] dissoc col-id)))))
 
-(defn clear
-  "Empties the selected cells (cut)."
+(defn payload
+  "What copying the selected cells of the board `vk` puts on the clipboard."
   [db vk]
-  (if-let [{:keys [table rows cols]} (selected-cells db vk)]
+  (when-let [{:keys [table]} (selected-cells db vk)]
+    (payload-of db (:item-id table))))
+
+(defn clear-of
+  "Empties the selected cells of table `id` (cut)."
+  [db id]
+  (if-let [{:keys [table rows cols]} (cells-of db id)]
     (-> (reduce (fn [db [r c]] (set-cell db r c "")) db (for [r rows c cols] [r c]))
         (ops/rendered (:item-id table))
         (flow/call-event :common.table.state.undo/reg-checkpoint :undo/clear-table-cells))
     db))
 
-(defn paste
-  "Puts the clipboard's lines into the cells from the selected one on (those
-  past the table are left out); nil when no cells are selected or it holds
-  nothing to put there."
-  [db vk {:keys [html text]}]
-  (when-let [{:keys [table sel]} (selected-cells db vk)]
+(defn clear
+  "Empties the selected cells of the board `vk` (cut)."
+  [db vk]
+  (if-let [{:keys [table]} (selected-cells db vk)]
+    (clear-of db (:item-id table))
+    db))
+
+(defn paste-into
+  "Puts the clipboard's lines into table `id`'s cells from the selected one on
+  (those past the table are left out); nil when no cells are selected or it
+  holds nothing to put there."
+  [db id {:keys [html text]}]
+  (when-let [{:keys [table sel]} (cells-of db id)]
     (when-let [lines (or (parse-html html) (when (string? text) (parse-text text)))]
       (let [[row-ids col-ids] (select/dims table)
             {:keys [r0 c0]} (select/bounds sel)
@@ -118,6 +137,12 @@
                              [(min (dec (count row-ids)) (+ r0 (dec (count lines))))
                               (min (dec (count col-ids)) (+ c0 (dec (apply max (map count lines)))))] :cells)
               (undo/reg-checkpoint :operation :undo/paste)))))))
+
+(defn paste
+  "`paste-into` the table of the board `vk` that has cells selected."
+  [db vk data]
+  (when-let [{:keys [table]} (selected-cells db vk)]
+    (paste-into db (:item-id table) data)))
 
 (flow/reg-event :common.table.state.ops/clear-selected-cells clear)
 

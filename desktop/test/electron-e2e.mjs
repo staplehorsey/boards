@@ -126,7 +126,7 @@ const coloredPixels = page => page.evaluate(() => {
 const results = [];
 const check = async (name, fn) => {
   try { await fn(); results.push(['ok', name]); console.log('ok  ', name); }
-  catch (e) { results.push(['FAIL', name]); console.log('FAIL', name, '\n     ', e.message.split('\n')[0]); }
+  catch (e) { results.push(['FAIL', name]); console.log('FAIL', name, '\n     ', e.message.split('\n').slice(0, 6).join(' | ')); }
 };
 
 let {app, page} = await launch();
@@ -167,6 +167,88 @@ await check('File → Import… reads a .boards file back as a copy', async () =
   assert.equal(await title(page), 'Sample board');
 });
 
+const tabTitles = page => page.locator('[data-wc=desktop-tab]').allInnerTexts();
+
+await check('tabs: new, close, reopen, duplicate, pin, next and previous, back', async () => {
+  await page.locator('[data-wc=desktop-tab-bar]').waitFor();
+  assert.equal((await tabTitles(page)).length, 1);
+  const first = await title(page);
+  await menu(app, 'new-tab');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wc=desktop-tab]').length === 2);
+  assert.match(await page.locator('[data-wc=desktop-tab][aria-selected=true]').innerText(), /^My boards/);
+  await menu(app, 'previous-tab');
+  await page.waitForFunction(t => document.querySelector('[aria-description="Click to rename"]')?.textContent.includes(t), first, {timeout: 10000});
+  // Each tab keeps its place: the board's tab shows the board again.
+  await menu(app, 'next-tab');
+  await page.waitForFunction(() => document.querySelector('[data-wc=desktop-tab][aria-selected=true]')?.textContent.includes('My boards'));
+  await menu(app, 'close-tab');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wc=desktop-tab]').length === 1);
+  await app.evaluate(({Menu}) => { if (!Menu.getApplicationMenu().getMenuItemById('reopen-tabs').enabled) throw new Error('Reopen is off'); });
+  await menu(app, 'reopen-tabs');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wc=desktop-tab]').length === 2);
+  // The tab's menu: duplicate, pin.
+  await page.locator('[data-wc=desktop-tab]').first().click({button: 'right'});
+  await page.locator('[data-wc=duplicate-tab]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-wc=desktop-tab]').length === 3);
+  await page.locator('[data-wc=desktop-tab]').last().click({button: 'right'});
+  await page.locator('[data-wc=pin-tab]').click();
+  await page.waitForFunction(() => !document.querySelector('[data-wc=desktop-tab]').querySelector('[data-wc=desktop-tab-close]'));
+  // Close the extra tabs again: back to the board alone.
+  await page.locator('[data-wc=desktop-tab]').first().click({button: 'right'});
+  await page.locator('[data-wc=pin-tab]').click();
+  const boardTab = page.locator('[data-wc=desktop-tab]', {hasText: first}).first();
+  await boardTab.click({button: 'right'});
+  await page.locator('[data-wc=close-other-tabs]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-wc=desktop-tab]').length === 1);
+  await page.waitForFunction(t => document.querySelector('[aria-description="Click to rename"]')?.textContent.includes(t), first, {timeout: 10000});
+  // The tab's history: a new board, then Back.
+  await menu(app, 'new-board');
+  await page.waitForFunction(t => !document.querySelector('[aria-description="Click to rename"]')?.textContent.includes(t), first, {timeout: 10000});
+  await menu(app, 'back');
+  await page.waitForFunction(t => document.querySelector('[aria-description="Click to rename"]')?.textContent.includes(t), first, {timeout: 10000});
+});
+
+await check('menus: Interface Scale, Keyboard Shortcuts, Find, Paste and Match Style', async () => {
+  const zoom = () => app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+  await menu(app, 'interface-zoom-in');
+  assert.equal(await zoom(), 1.1);
+  const label = await app.evaluate(({Menu}) => Menu.getApplicationMenu().getMenuItemById('current-interface-scale').label);
+  assert.equal(label, '110%');
+  await menu(app, 'interface-reset-zoom');
+  assert.equal(await zoom(), 1);
+  await menu(app, 'keyboard-shortcuts');
+  await page.locator('#kb-shortcuts-title').waitFor({timeout: 5000});
+  await page.keyboard.press('Escape');
+  const items = await app.evaluate(({Menu}) => ['find', 'search', 'paste-and-match-style', 'toggle-sidebar', 'zoom-in', 'new-window', 'reset-app-data']
+    .filter(id => !Menu.getApplicationMenu().getMenuItemById(id)));
+  assert.deepEqual(items, [], 'menu items there');
+  // Toggle Sidebar presses CmdOrCtrl+E in the page (its own shortcut).
+  const navbarShown = () => page.evaluate(() => { const r = document.querySelector('[id^=navbar]')?.getBoundingClientRect(); return !!r && r.right > 10; });
+  const shown = await navbarShown();
+  await menu(app, 'toggle-sidebar');
+  await page.waitForFunction(s => { const r = document.querySelector('[id^=navbar]')?.getBoundingClientRect(); return (!!r && r.right > 10) !== s; }, shown, {timeout: 5000});
+  await menu(app, 'toggle-sidebar');
+  await page.waitForFunction(s => { const r = document.querySelector('[id^=navbar]')?.getBoundingClientRect(); return (!!r && r.right > 10) === s; }, shown, {timeout: 5000});
+  const updates = await app.evaluate(({Menu}) => !!Menu.getApplicationMenu().getMenuItemById('check-for-updates'));
+  assert.equal(updates, false, 'no update check without an update feed');
+});
+
+await check('File → New Window opens another window on the same library', async () => {
+  const opened = app.waitForEvent('window');
+  await menu(app, 'new-window');
+  const second = await opened;
+  await second.locator('[aria-description="Create new…"]').first().waitFor({timeout: 30000});
+  const count = async p => (await boardTitles(p)).length;
+  await second.waitForFunction(n => document.querySelectorAll('[id^=navbar] [data-wc=item]').length === n, await count(page), {timeout: 10000});
+  // A board made in the first window shows in the second.
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('window='))?.focus());
+  const before = await count(second);
+  await menu(app, 'new-board');
+  await second.waitForFunction(n => document.querySelectorAll('[id^=navbar] [data-wc=item]').length === n + 1, before, {timeout: 10000});
+  assert.equal(await second.evaluate(() => document.querySelectorAll('[data-wc=desktop-tab]').length), 1, 'its own tabs');
+  await second.close();
+});
+
 await check('File → Connect to a Server… opens the server in its own window', async () => {
   const dialogWindow = app.waitForEvent('window');
   await menu(app, 'connect');
@@ -203,6 +285,7 @@ await check('after a restart the library is still there, without the tour', asyn
   await page.waitForTimeout(2500);
   assert.equal((await boardTitles(page)).filter(t => t === 'Sample board').length, 2);
   assert.equal(await page.locator('[data-wc=tour]').count(), 0);
+  assert.equal((await tabTitles(page)).length, 1, 'the tabs are kept');
   await shot(page, 'restarted');
   const recent = await app.evaluate(({Menu}) => Menu.getApplicationMenu().items
     .find(i => i.label === 'File').submenu.items.find(i => i.label === 'Recent Servers').submenu.items.map(i => i.label));

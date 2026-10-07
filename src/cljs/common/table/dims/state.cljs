@@ -9,6 +9,7 @@
   the table again and clears them."
   (:require [board.object.state.transient :as transient]
             [board.pointer.state.busy]
+            [common.table.state.table :as table-state]
             [common.table.state.undo]
             [items.state :as items]
             [uni.flow :as flow]))
@@ -21,7 +22,7 @@
 (defn start-resizing
   "Column `col-id` of table `id` is taken by its line."
   [db id col-id]
-  (let [table (items/get-item db id)]
+  (let [table (table-state/table db id)]
     (assoc db ::resizing {:id id :col-id col-id :width (get-in table [:data :cols col-id :width])})))
 
 (defn update-resizing
@@ -40,7 +41,7 @@
     (let [db (dissoc db ::resizing)]
       (if changed?
         (flow/dispatch-next db :common.table.state.undo/reg-checkpoint :undo/resize-table-columns)
-        (transient/upsert db (items/get-item db id))))
+        (cond-> db (not (table-state/doc-table? db id)) (transient/upsert (items/get-item db id)))))
     db))
 
 (flow/reg-event ::start-resizing start-resizing)

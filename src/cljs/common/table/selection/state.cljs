@@ -9,7 +9,7 @@
   e5j/Iff, set-focus-cell-id and move-anchor-focus; main.js:254055-254135)."
   (:require [board.table.model :as model]
             [common.reactions.state.emoji]
-            [items.state :as items]
+            [common.table.state.table :as table-state]
             [uni.flow :as flow]))
 
 (flow/reg-event ::set-select-cell-mouse-pressed
@@ -34,7 +34,7 @@
   [db table-id]
   (let [{:keys [anchor focus kind]} (selection db table-id)]
     (when (and (= :cells kind) (= anchor focus))
-      (let [[row-ids col-ids] (model/dims (items/get-item db table-id))
+      (let [[row-ids col-ids] (model/dims (table-state/table db table-id))
             [r c] focus]
         (when (and (< -1 r (count row-ids)) (< -1 c (count col-ids)))
           [(nth row-ids r) (nth col-ids c)])))))
@@ -60,7 +60,7 @@
   "Selects the columns (or rows) from `anchor-id` to `focus-id` of table
   `table-id`: every cell of them."
   [db table-id kind anchor-id focus-id]
-  (let [[row-ids col-ids] (model/dims (items/get-item db table-id))
+  (let [[row-ids col-ids] (model/dims (table-state/table db table-id))
         ids (if (= :cols kind) col-ids row-ids)
         a (model/index-of ids anchor-id)
         f (model/index-of ids focus-id)

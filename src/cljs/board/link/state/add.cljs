@@ -31,3 +31,9 @@
         (flow/dispatch-next :board.link.state/enrich file-id (:item-id object)))))
 
 (flow/reg-event ::add-link add-link)
+
+(defn add-object-link
+  "Adds the link `object` (made by board.link.item) to its board and selects it."
+  [db vk object]
+  (let [db (object-add/add-object db object)]
+    (selection/select-object db vk (get-in db [:items (:parent-id object) :woc :items (:item-id object)]))))

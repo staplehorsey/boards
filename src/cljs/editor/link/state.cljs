@@ -22,7 +22,10 @@
                   (or (re-find #"^https?://[^/]+\.[^/]+" t)
                       (re-find #"^[^/:@]+\.[a-zA-Z]{2,}(/.*)?$" t))))))
 
-(defn- link-mark [href] [:a {:href href :enrich-status :enriched}])
+(defn- link-mark
+  "The link mark to `href`; `display` (:url, :title) says how the link is shown."
+  [href display]
+  [:a (cond-> {:href href :enrich-status :enriched} display (assoc :display display))])
 
 (defn- link-href [leaf]
   (some #(when (= :a (nodes/mark-key %)) (:href (second %))) (:marks leaf)))
@@ -41,7 +44,7 @@
               (some link-href (nodes/slice (get-in o [:data :content id :content]) from to)))
             (upd/segments o start end)))))
 
-(defn- link-run
+(defn link-run
   "[from to] of the run of text around `off` in `content` linked to one address."
   [content off]
   (let [spans (second (reduce (fn [[at out] leaf]
@@ -78,14 +81,15 @@
 
 (defn insert-link
   "Links the selection from `anchor` to `focus` to `href`, or, at a caret,
-  inserts `href` as linked text; the caret ends after it. Original:
-  insert-link (wKd) with link-selection (iKd)."
-  [db vk object-id href anchor focus]
+  inserts `href` as linked text; the caret ends after it. `display` (:url for a
+  pasted address) says how the link is shown (the display-as menu is for those).
+  Original: insert-link (wKd) with link-selection (iKd)."
+  [db vk object-id href anchor focus & [display]]
   (if-let [o (input/object db vk object-id)]
     (let [db (input/before-edit db o nil)]
       (if (= anchor focus)
         (let [[id off] anchor
-              marks (conj (vec (input/marks-for db o anchor)) (link-mark href))
+              marks (conj (vec (input/marks-for db o anchor)) (link-mark href display))
               o (input/insert-at o anchor href marks)]
           (-> (input/save-object db vk o)
               (dissoc ::input/pending-marks)
@@ -94,7 +98,7 @@
               o (reduce (fn [o [id from to]]
                           (update-in o [:data :content id :content]
                                      #(-> (nodes/set-mark % from to :a false)
-                                          (nodes/set-mark from to (link-mark href) true))))
+                                          (nodes/set-mark from to (link-mark href display) true))))
                         o (upd/segments o start end))]
           (-> (input/save-object db vk o)
               ;; Original: collapse-to-right.
