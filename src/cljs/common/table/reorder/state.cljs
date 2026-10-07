@@ -6,6 +6,7 @@
   (:require [board.pointer.state.busy]
             [board.table.model :as model]
             [board.table.ops :as ops]
+            [common.table.state.undo]
             [items.state :as items]
             [uni.flow :as flow]))
 
@@ -36,8 +37,11 @@
   (if-let [{:keys [id kind ids target]} (::dnd db)]
     (let [db (dissoc db ::dnd)]
       (cond (nil? target) db
-            (= :cols kind) (ops/move-columns db id ids target)
-            :else (ops/move-rows db id ids target)))
+            ;; The move is undoable by the checkpoint that follows it.
+            (= :cols kind) (-> (ops/move-columns* db id ids target)
+                               (flow/dispatch-next :common.table.state.undo/reg-checkpoint :undo/reorder-table-columns))
+            :else (-> (ops/move-rows* db id ids target)
+                      (flow/dispatch-next :common.table.state.undo/reg-checkpoint :undo/reorder-table-rows))))
     db))
 
 (flow/reg-event ::drag-end drag-end)

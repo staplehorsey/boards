@@ -1140,6 +1140,30 @@
                      (text-gfx laid-out top shape-font-size (line-x text-cx) text-col)
                      icon-el])))))
 
+(defn shape-content-min
+  "The smallest {:width :height} a shape's text fits in when the shape is
+  resized to its rect: the text laid out as at that rect (as wide as its
+  widest line, as tall as its lines) plus what the shape keeps around its
+  text (the padding of its text box, its text inset, content padding); nil
+  without text. Original: cUe over the text engine's ZTe/YTe, which
+  `m7b` takes as the :content-min-fn of a shape resized from the left or top."
+  [object]
+  (when (has-text? object)
+    (let [r (get-in object [:data :rect])
+          laid-out (lay-out object shape-font-size (:width (shape-text-box object)))
+          lines (mapcat :lines laid-out)
+          widest (js/Math.ceil (reduce max 0 (map :width lines)))
+          text-h (layout/lines-height lines)
+          {:keys [top bottom] :or {top 0 bottom 0}} (content-padding object)
+          with-rect (fn [k v] (assoc-in object [:data :rect k] v))
+          ;; (The text box and the inset grow with the shape: the smallest
+          ;; shape whose box holds the text.)
+          width (some #(when (>= (:width (shape-text-box (with-rect :width %))) widest) %)
+                      (range widest (+ (* 4 widest) 400)))
+          height (some #(when (>= (- % (* 2 (text-inset-vertical (with-rect :height %))) top bottom) text-h) %)
+                       (range (js/Math.ceil text-h) (+ (* 4 text-h) 400)))]
+      {:width (or width (:width r)) :height (or height (:height r))})))
+
 ;; ---------------------------------------------------------------------------
 ;; Dividers (lines)
 

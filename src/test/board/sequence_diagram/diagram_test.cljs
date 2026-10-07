@@ -136,3 +136,18 @@
 (deftest plain-text
   (let [o (-> (diagram-of) (d/add-event :e :a :b 0 :content (d/block-content "hello")))]
     (is (= "Participant 1\nParticipant 2\nParticipant 3\nParticipant 1 -> Participant 2: hello" (d/plain-text o)))))
+
+;; Original: M6e, K8e and rEh.
+(deftest participants-have-a-type-which-is-an-icon
+  (let [o (diagram-of)]
+    (is (= :participant (d/participant-type o :a)) "a plain participant")
+    (let [o (d/set-participant-type o :a :database)]
+      (is (= :database (d/participant-type o :a)))
+      (is (= :database (get-in o [:data :diagram :participants :a :type])))
+      (is (= :participant (d/participant-type o :b)) "the others are left")
+      (is (not (contains? (get-in (d/set-participant-type o :a :participant) [:data :diagram :participants :a]) :type))
+          "a plain participant has no type")
+      (is (= :queue (d/participant-type (d/set-participant-type o :a :queue) :a))))
+    (is (= [:participant :actor :database :boundary :control :queue :collections] d/participant-types))
+    (is (= (set (rest d/participant-types)) (set (keys d/type-icons))) "every type but the plain one has an icon")
+    (is (= (set d/participant-types) (set (keys d/type-labels))))))

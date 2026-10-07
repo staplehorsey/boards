@@ -49,6 +49,7 @@
             [editor.selection.state]
             [editor.core.model.nodes :as nodes]
             [editor.blockument.comment.state]
+            [board.plan.note.editor.state.text-options]
             [page.text-options.state]
             [page.zen-mode.state]
             [items.state]
@@ -483,7 +484,9 @@
       (flow/dispatch :page.zen-mode.state/set-zen-mode (:item-id object) false))
     (when (and (:page? vk) mod? (#{"=" "+" "-"} key))
       (.preventDefault e)
-      (flow/dispatch (if (= "-" key) :page.text-options.state/scale-down :page.text-options.state/scale-up)))
+      (flow/dispatch (if (= :note (:text-options vk))
+                       (if (= "-" key) :board.plan.note.editor.state.text-options/scale-down :board.plan.note.editor.state.text-options/scale-up)
+                       (if (= "-" key) :page.text-options.state/scale-down :page.text-options.state/scale-up))))
     (when (and (:page? vk) mod? (.-shiftKey e) (= "m" (.toLowerCase key)))
       (.preventDefault e)
       (when-let [[anchor focus] (sel)]
@@ -680,6 +683,14 @@
   proportion to it for the others."
   [{:keys [font-size line-height ideal-text-width]}]
   {"--page-fs" (px font-size) "--page-lh" (px line-height) "--ideal-text-width" (px ideal-text-width)})
+
+(defn- text-metrics-sub
+  "The subscription of the text size and width of the doc or note editor
+  `vk` is of (a note's description has its own: :text-options :note)."
+  [vk]
+  (if (= :note (:text-options vk))
+    :board.plan.note.editor.state.text-options/metrics
+    :page.text-options.state/metrics))
 
 (def ^:private page-block-style
   "A paragraph of a doc page: as wide as the page's ideal text width, centred."
@@ -1323,7 +1334,7 @@
      #js [(str (:item-id object)) (str (get-in object [:data :edit-cell]))])
     ;; A doc's text size and width are its theme: the editor measures its blocks
     ;; again when they change (the original mounts the editor over the new theme).
-    (let [size-key (when (:page? vk) (pr-str (<sub :page.text-options.state/metrics)))
+    (let [size-key (when (:page? vk) (pr-str (<sub (text-metrics-sub vk))))
           measured-for (react/use-ref size-key)]
       (react/use-effect
        (fn []
@@ -1454,7 +1465,8 @@
             content-cls (str theme-cls "-content")
             eid (str "page-" (:item-id object))
             only-title? (and (not comment?) (<= (count (get-in object [:data :content])) 1))
-            page-metrics (when-not comment? (<sub :page.text-options.state/metrics))
+            note? (= :note (:text-options vk))
+            page-metrics (when (or (not comment?) note?) (<sub (text-metrics-sub vk)))
             typewriter? (when-not comment? (<sub :page.zen-mode.state/typewriter-active? (:item-id object)))
             paragraph-focus? (when-not comment? (<sub :page.zen-mode.state/paragraph-focus-active? (:item-id object)))
             focused-ids (when paragraph-focus?
@@ -1496,7 +1508,8 @@
                  :data-wc "editor-interactive-content-wrapper"
                  :id (str "interactive-" eid)
                  :ref #(set! (.-current interactive-ref) %)
-                 :style {:line-height (if comment? "22px" "var(--page-lh, 26px)") :font-style :normal :font-size (if comment? "16px" "var(--page-fs, 18px)") :font-weight :normal
+                 :style {:line-height (if (and comment? (not note?)) "22px" "var(--page-lh, 26px)") :font-style :normal
+                         :font-size (if (and comment? (not note?)) "16px" "var(--page-fs, 18px)") :font-weight :normal
                          :font-family layout/font-family}}
            [:div {:class (css :min-height "100%")}
             [:div {:class (str content-class " " (css :outline-style :none :min-height "100%") " " content-cls)

@@ -2,6 +2,7 @@
   "window.__parity: the observation API the differential harness
   (parity/run.mjs) reads from both builds. Enabled only with ?parity in the URL."
   (:require [board.viewport.main.state]
+            [clojure.walk]
             [board.viewport.state]
             [items.state.select]
             [local.library :as library]
@@ -40,5 +41,8 @@
                                         :window (when (and vk rect) (flow/sub db :board.viewport.state/board->window-rect vk rect))}))))
                :dispatch (fn [event & args]
                            (apply flow/dispatch (keyword event)
-                                  (map (fn [a] (if (and (string? a) (re-matches #"[0-9a-f]{8}-[0-9a-f]{4}-.*" a)) (uuid a) (js->clj a :keywordize-keys true)))
+                                  (map (fn [a] (clojure.walk/postwalk (fn [x] (cond (and (string? x) (re-matches #"[0-9a-f]{8}-[0-9a-f]{4}-.*" x)) (uuid x)
+                                                      (and (string? x) (re-matches #":[a-z][a-z0-9?!-]*" x)) (keyword (subs x 1))
+                                                      :else x))
+                                                     (js->clj a :keywordize-keys true)))
                                        args)))})))
