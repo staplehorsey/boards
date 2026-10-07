@@ -1337,8 +1337,8 @@
                    (js/requestAnimationFrame
                     (fn []
                       (when (= :first (.-current mounted))
-                        (flow/dispatch :editor.spelling.state/mark-all-blocks-dirty editor-id))
-                      (flow/dispatch :editor.spelling.state/spellcheck-dirty-blocks editor-id)))))
+                        (fire :editor.spelling.state/mark-all-blocks-dirty editor-id))
+                      (fire :editor.spelling.state/spellcheck-dirty-blocks editor-id)))))
          (fn []
            (some-> @remark-frame js/cancelAnimationFrame)
            ;; The spelling plugin's pending check goes with the editor.
