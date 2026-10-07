@@ -1,26 +1,25 @@
 (ns board.clipboard.apps.build
   "What the converters of other apps' clipboards (Excalidraw, Miro, Lucidchart, Figma) have in
-  common: the sizes of text they pick from, text made of lines, a group, and the text of an
-  object as the editor of its type reads it. A converter makes the objects of the board it
-  pastes into ({:objects [...] :copy-id id}, see board.clipboard.apps)."
+  common, apart from connectors (board.clipboard.apps.connector) and tables (board.clipboard.apps.table):
+  the sizes of text they pick from, text made of lines or of blocks, an object placed in a rect, drawn
+  in a look, turned to a quarter turn, a group, and the objects put in the group or frame they lie in.
+  A converter makes the objects of the board it pastes into ({:objects [...] :copy-id id}, see
+  board.clipboard.apps)."
   (:require [board.clipboard.data :as data]
             [board.editor.state :as editor]
+            [board.object.render :as render]
             [board.text.state :as text-state]
             [clojure.string :as str]
             [editor.core.model.html :as html]
             [geom.rect :as rect]
             [uni.core.str-index :as str-index]))
 
-(def text-px
-  "The pixel size of each text size. Original: oxb."
-  {:xs 13 :s 15 :m 18 :l0 21 :l1 27 :l2 36 :l3 60 :l4 90 :l5 126 :l6 220 :l7 385 :l8 675})
-
 (defn font-size-key
   "The text size of `object` nearest to `px`, the larger on a tie. Original: ozf."
   [object px]
   (when (and (rect/finite-number? px) (pos? px))
     (->> (map-indexed vector (text-state/supported-text-sizes object))
-         (sort-by (fn [[i k]] [(js/Math.abs (- px (text-px k))) (- i)]))
+         (sort-by (fn [[i k]] [(js/Math.abs (- px (render/text-font-sizes k))) (- i)]))
          first second)))
 
 (defn lines-content
