@@ -77,6 +77,13 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('the time machine says history needs a server', async () => {
+    await page.locator('[aria-description="Time machine"]').first().click();
+    await page.waitForSelector('[data-wc="server-prompt-dialog"]');
+    assert.match(await page.locator('[data-wc="server-prompt-dialog"]').textContent(), /History/);
+    await page.keyboard.press('Escape');
+  });
+
   await step('signs in to the server through its consent page', async () => {
     await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'})));
     // The My boards menu → Sync with a server…
@@ -128,6 +135,31 @@ try {
     await page.evaluate(() => window.__boardsLocalSync.syncNow());
     await waitFor(async () => (await serverCall('items.get', {'item-id': boardId})).title === 'Renamed here',
       {message: 'the rename on the server'});
+  });
+
+  await step("a board's files go up with it, and the server's come down", async () => {
+    const up = crypto.randomUUID();
+    await page.evaluate(([id]) => window.__boardsLocalSync.putFile(id, '<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml'), [up]);
+    const objectId = await page.evaluate(([board, id]) => window.__boardsLocalSync.addObject(board, {'object-type': 'image', src: `/local/assets/${id}`}), [boardId, up]);
+    await page.evaluate(() => window.__boardsLocalSync.syncNow());
+    await waitFor(async () => (await fetch(`${BASE}/assets/${up}`, {headers: {'x-dev-user': who}})).ok, {message: 'the file on the server'});
+    const object = await serverCall('items.get', {'item-id': objectId});
+    assert.ok(object.data.includes(`"/assets/${up}"`) && !object.data.includes('/local/'), `the server's copy says /assets/: ${object.data}`);
+
+    // A file added on the server, by its own upload.
+    const down = crypto.randomUUID();
+    const {parts} = await serverCall('attachment.initiate-upload', {'workspace-id': workspaceId, 'attachment-id': down,
+      'content-type': 'text/plain', 'file-name': 'note.txt', 'file-size': 5, 'num-of-parts': 1, 'item-id': boardId});
+    assert.ok((await fetch(parts[0].url, {method: 'PUT', body: 'hello'})).ok);
+    await serverCall('attachment.complete-upload', {'workspace-id': workspaceId, 'attachment-id': down});
+    const fileObject = crypto.randomUUID();
+    await serverCall('items.sync', {'workspace-id': workspaceId, since: 0, items: [{
+      'item-id': fileObject, 'parent-id': boardId, 'item-type': 'object',
+      data: JSON.stringify(['^ ', '~:object-type', '~:image', '~:src', `${BASE}/assets/${down}`]), title: '', deleted: false
+    }]});
+    await page.evaluate(() => window.__boardsLocalSync.syncNow());
+    await waitFor(async () => (await page.evaluate(id => window.__boardsLocalSync.readFile(id), down)) === 'hello',
+      {message: 'the file in the library'});
   });
 
   await step('changes in both places keep both', async () => {

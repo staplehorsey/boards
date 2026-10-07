@@ -18,6 +18,7 @@
             [items.state :as items]
             [items.state.ops]
             [items.state.select]
+            [local.browser-db :as browser-db]
             [local.library :as library]
             [local.remote :as remote]
             [local.sync :as sync]
@@ -183,7 +184,7 @@
          [button/styled-button {:variant :flat :size :s :on-click #(sync/dismiss-conflict! c)} "Keep mine"]])]]))
 
 (defn- status-line []
-  (let [{:keys [running? last-sync error offline?]} @sync/status
+  (let [{:keys [running? last-sync error offline? file-error]} @sync/status
         links (:links @sync/sync-state)]
     [:div {:data-wc "sync-status" :style {:font-size "13px" :color (if error "#ff9b8f" text-muted) :margin-top "8px"}}
      (cond
@@ -191,6 +192,7 @@
        error error
        offline? "Can't reach the server: your changes are kept here and sync when it's back."
        (empty? links) "Pick boards to sync. They stay here too, and work offline."
+       (and last-sync file-error) (str "Synced at " (format-time last-sync) ", but a file didn't upload: " file-error)
        last-sync (str "Synced at " (format-time last-sync) ".")
        :else "Not synced yet.")]))
 
@@ -320,8 +322,19 @@
                                            {:id (str (:item-id item)) :type (name (:item-type item))
                                             :text (str (get-in item [:data :text]))
                                             :title (get-in item [:data :title])})))
+             ;; An object with `data` (JSON) on board `board-id`, as the library adds one.
+             :addObject (fn [board-id data]
+                          (let [id (random-uuid)]
+                            (flow/dispatch-sync ::test-add-object
+                                                {:item-id id :parent-id (uuid board-id) :item-type :object
+                                                 :data (js->clj data :keywordize-keys true)})
+                            (str id)))
+             :putFile (fn [id text type] (browser-db/put-value "assets" id (js/Blob. #js [text] #js {:type type})))
+             :readFile (fn [id] (-> (browser-db/get-value "assets" id) (.then #(some-> ^js % .text))))
              :rename (fn [id title]
                        (flow/dispatch-sync :items.state.ops/update-item (uuid id) #(assoc-in % [:data :title] title)))}))
+
+(flow/reg-event ::test-add-object (fn [db item] (items/upsert-item db item)))
 
 (defonce ^:private root (atom nil))
 

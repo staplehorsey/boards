@@ -28,6 +28,7 @@
             [local.browser-db :as browser-db]
             [local.library :as library]
             [local.remote :as remote]
+            [local.sync.assets :as assets]
             [local.sync.merge :as rules]
             [reagent.core :as r]
             [uni.flow :as flow]))
@@ -176,6 +177,8 @@
   [{:keys [links section-id]} item]
   (let [w (wire/item->wire item)]
     (when (contains? links (:item-id item)) (aset w "parent-id" (str section-id)))
+    ;; Uploads are /assets/<id> on the server (local.sync.assets).
+    (aset w "data" (assets/to-server (aget w "data")))
     w))
 
 (defn- delete-write [{:keys [item-id type parent]}]
@@ -210,6 +213,35 @@
   (loop [id (:parent-id item) n 0]
     (if (or (nil? id) (> n 64)) n (recur (:parent-id (items/get-item db id)) (inc n)))))
 
+(defn- localize
+  "Wire item `w` from `server` with its upload URLs as the library's."
+  [^js w server]
+  (let [copy (js/Object.assign #js {} w)]
+    (aset copy "data" (assets/to-local (aget w "data") server))
+    copy))
+
+(defn- upload-files!
+  "Uploads the files the items `push` refer to that the server doesn't have
+  yet (by this sync's account). A promise of the ids now there; a file that
+  fails is reported in the status and tried again next round."
+  [s db push]
+  (let [uploaded (set (:uploaded s))
+        wanted (distinct (for [item push
+                               id (assets/referenced (:data item))
+                               :when (not (uploaded id))]
+                           [id (or (linked-root db (:links s) (:item-id item)) (:item-id item))]))]
+    (reduce (fn [p [id owner]]
+              (.then p (fn [done]
+                         (-> (assets/upload! id (:workspace-id s) owner)
+                             (.then (fn [result] (cond-> done (#{:uploaded :missing} result) (conj id))))
+                             (.catch (fn [e]
+                                       (js/console.warn "Could not upload file" id e)
+                                       (swap! status assoc :file-error
+                                              (or (some-> (ex-data e) :body :message) (.-message e)))
+                                       done))))))
+            (js/Promise.resolve [])
+            wanted)))
+
 (defn- round!
   "One sync round (see the namespace doc). A promise."
   []
@@ -222,34 +254,43 @@
                 (let [db @flow/app-db
                       links (:links s)
                       local (local-items db links)
-                      remote (rules/ours (array-seq (aget body "items")) (into (set (keys (:base s))) (keys local)))
+                      pulled (map #(localize % (:server s)) (array-seq (aget body "items")))
+                      remote (rules/ours pulled (into (set (keys (:base s))) (keys local)))
                       {to-apply :apply new-conflicts :conflicts :keys [push delete base]} (rules/plan s local remote)
                       stag (max (:stag s) (or (aget body "stag") 0))]
-                  (when (seq to-apply)
-                    (flow/dispatch-sync ::realtime/apply-remote-items (into-array (map #(local-parent db links %) to-apply))))
-                  (let [db @flow/app-db
-                        writes (concat (map #(->write s %) (sort-by #(depth db %) push)) (map delete-write delete))
-                        now (js/Date.now)
-                        base (as-> base b
-                               (reduce (fn [b item]
-                                         (assoc b (:item-id item)
-                                                {:sig (rules/local-signature item (contains? links (:item-id item)))
-                                                 :type (name (:item-type item))
-                                                 :parent (if (contains? links (:item-id item)) (str (:section-id s)) (str (:parent-id item)))}))
-                                       b push)
-                               (apply dissoc b (map :item-id delete)))
-                        conflicts (into (vec (:conflicts s))
-                                        (for [{:keys [item-id remote]} new-conflicts]
-                                          {:item-id item-id :remote remote :at now
-                                           :board-id (linked-root db links item-id)
-                                           :title (conflict-title db remote)}))]
-                    (-> (push! s writes)
-                        (.then (fn [_]
-                                 ;; The stag stays at the pull's: our writes come back next time and
-                                 ;; match the base; anything that crossed them is merged then.
-                                 (swap! sync-state #(when % (assoc % :stag stag :base base :conflicts conflicts)))
-                                 (save!)
-                                 {:applied (count to-apply) :pushed (count writes) :conflicts (count new-conflicts)}))))))))))))
+                  (-> (assets/download-all! (distinct (mapcat #(assets/referenced (wire/decode-data (aget % "data"))) to-apply)))
+                      (.then (fn [_]
+                               (when (seq to-apply)
+                                 (flow/dispatch-sync ::realtime/apply-remote-items (into-array (map #(local-parent db links %) to-apply))))
+                               (upload-files! s @flow/app-db push)))
+                      (.then
+                       (fn [uploaded]
+                         (let [db @flow/app-db
+                               writes (concat (map #(->write s %) (sort-by #(depth db %) push)) (map delete-write delete))
+                               now (js/Date.now)
+                               base (as-> base b
+                                      (reduce (fn [b item]
+                                                (assoc b (:item-id item)
+                                                       {:sig (rules/local-signature item (contains? links (:item-id item)))
+                                                        :type (name (:item-type item))
+                                                        :parent (if (contains? links (:item-id item)) (str (:section-id s)) (str (:parent-id item)))}))
+                                              b push)
+                                      (apply dissoc b (map :item-id delete)))
+                               conflicts (into (vec (:conflicts s))
+                                               (for [{:keys [item-id remote]} new-conflicts]
+                                                 {:item-id item-id :remote remote :at now
+                                                  :board-id (linked-root db links item-id)
+                                                  :title (conflict-title db remote)}))]
+                           (-> (push! s writes)
+                               (.then (fn [_]
+                                        ;; The stag stays at the pull's: our writes come back next time and
+                                        ;; match the base; anything that crossed them is merged then.
+                                        (swap! sync-state #(when % (-> %
+                                                                       (assoc :stag stag :base base :conflicts conflicts)
+                                                                       (update :uploaded (fnil into []) uploaded))))
+                                        (save!)
+                                        {:applied (count to-apply) :pushed (count writes) :conflicts (count new-conflicts)
+                                         :files (count uploaded)})))))))))))))))
 
 (defn sync-now!
   "Runs a sync round now (or returns the one running). A promise."
@@ -259,7 +300,7 @@
     (not (remote/connected?)) (js/Promise.resolve nil)
     (empty? (:links @sync-state)) (js/Promise.resolve nil)
     :else
-    (do (swap! status assoc :running? true)
+    (do (swap! status assoc :running? true :file-error nil)
         (reset! running
                 (-> (round!)
                     (.then (fn [result]

@@ -245,10 +245,14 @@ TODO:
   token (the server reads `Sec-WebSocket-Protocol: boards, bearer.<token>`),
   and pull on each `items` frame, instead of the timer. (Small change in
   `server/src/ws.rs`, lane Q.)
-- [ ] Uploaded files in synced boards: `/local/assets/<id>` URLs need
-  uploading to `/assets/<id>` and rewriting on the way out, and downloading on
-  the way in (the `.boards` import already does this rewrite). Until then, a
-  synced board's images stay on the computer that added them.
+- [x] Uploaded files in synced boards (`local.sync.assets`): a file keeps its
+  id on both sides. Going up, `/local/assets/<id>` reads `/assets/<id>` and
+  each file a write refers to (by URL or `:attachment-id`) is uploaded first
+  (`attachment.initiate-upload` with that id, one part, complete) unless the
+  server has it; coming down, the server's `/assets/<id>` reads
+  `/local/assets/<id>` and missing files are downloaded into the library
+  first. A file that fails to upload is reported in the dialog and tried
+  again next round; the library's own extras (`<id>.thumbnail`) stay local.
 - [ ] Boards created on the server (or by others) inside a linked folder come
   down (they do), but whole new server boards outside linked folders are not
   offered: a "Download from server" list.
