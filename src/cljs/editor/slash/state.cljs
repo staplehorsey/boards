@@ -20,6 +20,7 @@
   page errors), so there is nothing to compare with."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
+            [editor.callout.state :as callout]
             [editor.core.views.input :as input]
             [file.model :as file]
             [file.state.create :as create]
@@ -232,7 +233,7 @@
                       (cond-> (not keep-text?) (assoc :content []))
                       (dissoc :checked? :quote-level :callout-level :deco)
                       (merge (case kind
-                               :callout {:tag :p :callout-level 1}
+                               :callout {:tag :p :callout-level 1 :indent 0 :callout-icon callout/default-icon :callout-color callout/default-color}
                                :quote {:tag :p :quote-level 1}
                                :code-block {:tag :code-block :indent 0 :syntax :auto}
                                (:h1 :h2 :h3) {:tag kind :indent 0}

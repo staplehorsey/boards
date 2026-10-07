@@ -40,6 +40,8 @@
             [editor.ref.plugins.search-menu.state :as search-state]
             [editor.ref.plugins.search-menu.views :as search-views]
             [editor.block-button.views :as block-button]
+            [editor.callout.state :as callout-state]
+            [editor.callout.views :as callout-views]
             [editor.block-menu.views :as block-menu-views]
             [editor.reorder.views :as reorder-views]
             [editor.slash.views :as slash-views]
@@ -762,7 +764,7 @@
         page? (= :page (object-type object))
         pointer? (and page? (= id (<sub :editor.core.state.hover/pointer-block-id)))
         handle (when (and page? (or pointer? (= id (<sub :editor.core.state.hover/hover-block-id))))
-                 [block-button/handle (:item-id object) id tag pointer?])
+                 [block-button/handle (:item-id object) id tag pointer? (pos? (:callout-level block 0))])
         mistakes (get underlined id)
         block (cond-> block (get-in underlined [::tokens id]) (assoc :syntax-tokens (get-in underlined [::tokens id])))
         level (:indent block 0)
@@ -916,11 +918,15 @@
                               blocks)))
                         (partition-by (fn [[_ b]] (pos? (:quote-level b 0))) callout-run)))]
              (if callout?
-               [^{:key (str "c" (ffirst callout-run))}
-                [:div {:class (str block-class " " (:callout metrics-classes))
-                       :style {:margin "13px auto" :max-width "var(--ideal-text-width)" :padding "7px 12px 7px 40px"
-                               :background "oklch(0.9 0.0377 249)" :border-radius "3px"}}
-                 inner]]
+               (let [[first-id first-block] (first callout-run)]
+                 [^{:key (str "c" first-id)}
+                  [:div {:role "note" :class (str block-class " " (:callout metrics-classes)) :data-callout-id (str first-id)
+                         :style {:position :relative :margin "13px auto" :max-width "var(--ideal-text-width)"
+                                 :padding "7px 12px 7px 40px" :border-radius "3px"
+                                 :background (callout-state/background (:callout-color first-block callout-state/default-color))}}
+                   [callout-views/button (:item-id object) first-id (:callout-color first-block callout-state/default-color)
+                    (:callout-icon first-block callout-state/default-icon)]
+                   inner]])
                inner)))
          (partition-by (fn [[_ b]] (pos? (:callout-level b 0))) bs)))))))
 
@@ -1568,6 +1574,7 @@
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
           (when-not comment? [block-menu-views/menu vk])
+          (when-not comment? [callout-views/menu vk])
           [search-views/menu]
           [display-as-views/menu]
           [:div {:class "contextbar-theme-pages"} [spell-menu/bar]]]])

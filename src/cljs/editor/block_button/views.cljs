@@ -44,10 +44,10 @@
 (defn handle
   "The handle of block `block-id` (of type `tag`) of doc `editor-id`; the one
   of the block the pointer is at is the darker."
-  [editor-id block-id tag pointer?]
+  [editor-id block-id tag pointer? in-callout?]
   [:span {:content-editable false :data-wc "block-handle" :role "button" :tab-index 0 :draggable true
           :aria-label "Change block" :aria-description "Change block"
-          :style {:position :absolute :left "-28px" :top "3px" :width "20px" :height "20px" :user-select :none
+          :style {:position :absolute :left (if in-callout? "-68px" "-28px") :top "3px" :width "20px" :height "20px" :user-select :none
                   :color (if pointer? "oklch(0.74 0.024853 248)" "oklch(0.85 0.019119 248)") :cursor :pointer}
           :on-mouse-down (fn [_] (reset! taken (dragged-ids editor-id block-id)))
           :on-click (fn [^js e]
