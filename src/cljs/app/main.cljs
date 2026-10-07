@@ -8,12 +8,14 @@
             [app.modules]
             [app.root.views :as root]
             [app.server :as server]
+            [app.version :as version]
             [items.realtime.state :as realtime]
             [local.backups :as backups]
             [local.desktop :as desktop]
             [local.library :as library]
             [local.portability :as portability]
             [local.service-worker :as service-worker]
+            [local.sync-views :as sync-views]
             [notifications.state]
             [local.tour :as tour]
             [parity.probe :as probe]
@@ -66,6 +68,7 @@
   (portability/install!)
   (desktop/install!)
   (tour/install!)
+  (sync-views/install!)
   (probe/mark-ready!))
 
 (defn- boot-local []
@@ -100,6 +103,7 @@
   (probe/mark-ready!))
 
 (defn- boot-server []
+  (version/check-served-by-server! @api/server-config)
   (-> (server/load!)
       (.then start-server!)
       (.catch (fn [error]

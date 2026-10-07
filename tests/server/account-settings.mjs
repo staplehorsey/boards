@@ -56,14 +56,20 @@ async function signIn(page, email, password, code) {
   return post(page, '/auth/password', code ? {email, password, code} : {email, password});
 }
 
+// Opens a settings page with the command menu (tries again while the app is still settling).
 async function openSettings(page, title) {
-  await page.mouse.click(700, 450);
-  await page.keyboard.press('Control+k');
-  await page.waitForTimeout(300);
-  await page.keyboard.type(title);
-  await page.waitForTimeout(300);
-  await page.keyboard.press('Enter');
-  await page.getByRole('dialog', {name: 'Workspace settings'}).waitFor();
+  const dialog = page.getByRole('dialog', {name: 'Workspace settings'});
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await page.keyboard.press('Escape');
+    await page.mouse.click(700, 450);
+    await page.keyboard.press('Control+k');
+    await page.waitForTimeout(300);
+    await page.keyboard.type(title);
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Enter');
+    try { await dialog.waitFor({timeout: 5000}); return; } catch {}
+  }
+  await dialog.waitFor();
 }
 
 await run('account settings', async browser => {

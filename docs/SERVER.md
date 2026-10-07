@@ -253,7 +253,33 @@ The client reads `GET /app-config` first:
 - **Email** (optional): `SMTP_URL` (`smtps://user:pass@smtp.example.com`,
   or `smtp://host:587?tls=required`) and `SMTP_FROM`. Invitations
   (`workspace.invite` answers `emailed`) and reset links go out by email;
-  without it the app shows the links to copy.
+  without it the app shows the links to copy. Every message goes through a
+  queue (the `mail_outbox` table, `mail.rs`): a request only adds a row, a
+  worker sends it, a failed send is tried again after 1, 5, 15 and 60
+  minutes and then every 3 hours (8 tries), and several servers can share
+  the queue. In development (`DEV_AUTH=1` without `SMTP_URL`) mail is
+  captured instead: `GET /auth/dev-mail?to=<email>` lists what was queued
+  for an address (`&run=1` first turns pending notifications into mail and
+  runs the daily digest as at `&at=<RFC 3339 time>`, ignoring the delay).
+
+### Email notifications
+
+People get email for what reaches their inbox (mentions, replies and
+comments, assignments), for reactions to their comments, when a board or
+folder is shared with them (a file invitation), and, as admins, for access
+requests, editor role requests and people joining by email domain; plus a
+daily digest. `notify_mail.rs` decides with the person's preferences, kept
+in their user data as the original's settings page keeps them
+(`[:notifications :channels :email]`, `[:notifications :settings :email
+:notifications.preference/<type>]`; the client's Settings → Notifications
+tab): every type is on by default except assignments and reactions. An
+inbox notification is emailed `NOTIFY_EMAIL_DELAY` seconds (default 60)
+after it was made, and only if it is still unread. The digest goes out at
+8:00 in the person's time zone (the app reports it at boot with
+`account.update-profile {tz-region, gmt-offset}`; `account.get-user`
+answers both) with the unread notifications since the last digest, when
+there are any. Each email has a one-click unsubscribe link
+(`List-Unsubscribe`, `GET`/`POST /unsubscribe/{token}?type=`).
 
 ### Sign-in settings (every edition)
 
@@ -697,6 +723,27 @@ board is enough): `Title, Status, Assignee, Due date, Tags, Followers, Created, 
 `GET /auth/dev-login?email=&name=&next=` logs in as `email` without Zitadel
 (the same user `x-dev-user: email` acts as).
 
+### Local editions: `/auth/connect`, CORS and the version handshake
+
+The standalone web app and the desktop app sign in to a server to sync
+boards with it (docs/DISTRIBUTION.md, `server/src/connect.rs`):
+
+- `GET /auth/connect?origin=&state=&client=` sends the signed-out to sign in,
+  then asks "Allow Boards at `origin` to use your account?" (`origin` is the
+  app's own: `https://…`, `http://…` or the desktop's `boards://app`).
+  `POST /auth/connect` (that form: Allow or Cancel) creates an API token for the
+  account named `<client> (<origin>)` and redirects to
+  `/auth/connect/done#token=&state=&origin=&server=`, whose page hands the
+  fragment to `window.opener` with `postMessage` to `origin` only (the desktop
+  reads the URL itself).
+- `POST /auth/connect/revoke` with `Authorization: Bearer <token>` revokes that
+  token (the app's Sign out).
+- Every route answers CORS for any origin without credentials, so a page
+  elsewhere can call `/api/*` with a bearer token but never with the session.
+- `GET /app-config` also answers `version` (the release), `protocol` and
+  `min-client-protocol` (`server/src/version.rs`, `app.version`) and
+  `connect: true`.
+
 ## The client against the server
 
 The client (`src/cljs`) runs in one of two modes, chosen at boot
@@ -850,6 +897,12 @@ container a whole Personal or Team server; everything it keeps is under
 - Without `ZITADEL_ISSUER` sign-in is built in, and the first visit asks for
   the owner account.
 - `boards-server healthcheck` is the image's `HEALTHCHECK`.
+
+Backups of a single container: the database with
+`docker exec <container> runuser -u postgres -- pg_dump -h /run/postgresql -U boards boards > boards.sql`
+(or `pg_dump` against `DATABASE_URL` when it's external), and the uploads in
+`/data/assets` (`docker cp <container>:/data/assets ./assets`). Restoring is
+the reverse into a fresh `/data` volume, before the first start.
 
 `docker-compose.yml` runs that container alone by default. Its `platform`
 profile adds Postgres, Zitadel and Caddy (custom domains with on-demand

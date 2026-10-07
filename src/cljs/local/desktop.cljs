@@ -7,6 +7,7 @@
             [items.state.select]
             [local.portability :as portability]
             [local.sample :as sample]
+            [local.sync-views :as sync-views]
             [local.tour :as tour]
             [uni.flow :as flow]))
 
@@ -18,6 +19,7 @@
     "export-current" (portability/export! (flow/sub @flow/app-db :items.state.select/item-id))
     "open-sample" (sample/open!)
     "show-tour" (tour/start!)
+    "show-sync" (sync-views/show-sync!)
     "open-file" (-> (portability/import-bytes! (.-data payload))
                     (.catch #(.showMessage (portability/bridge)
                                            (str "Could not import " (.-name payload) ": " (.-message %)))))

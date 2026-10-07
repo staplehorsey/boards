@@ -118,3 +118,25 @@
 (flow/reg-event ::delete-failed
                 (fn [db {:keys [status body]}]
                   (if (= 401 status) db (assoc db ::delete-error (or (:message body) "Couldn't delete the account.")))))
+
+(defn- browser-timezone
+  "{:tz-region :gmt-offset} as the browser reports them (the offset in
+  seconds, getTimezoneOffset() * 60)."
+  []
+  {:tz-region (.. (js/Intl.DateTimeFormat) resolvedOptions -timeZone)
+   :gmt-offset (* 60 (.getTimezoneOffset (js/Date.)))})
+
+(defn save-timezone
+  "Tells the server the browser's time zone when it differs from the one it
+  has (the daily digest goes out in the person's morning). Original: BKb."
+  [db]
+  (when (and (api/server-mode?) (api/logged-in? db))
+    (try
+      (let [stored (select-keys (:user db) [:tz-region :gmt-offset])
+            current (browser-timezone)]
+        (when (and (not= stored current) (number? (:gmt-offset current)))
+          (.catch (api/call! "account.update-profile" current) (fn [_] nil))))
+      (catch :default _ nil)))
+  db)
+
+(flow/reg-event ::save-timezone save-timezone)

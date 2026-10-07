@@ -27,6 +27,7 @@
             [navbar.state :as navbar]
             [notifications.state]
             [items.share.navbar]
+            [local.sync-views :as sync-views]
             [navbar.views.items :as items]
             [navbar.views.workspace :as workspace-views]
             [red.content-size]
@@ -311,6 +312,10 @@
    ;; Inbox, recents and shared-with-me are hosted features, empty locally.
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
     (when (and (app.api/server-mode?) (not (:guest workspace))) [inbox-row])
+    ;; The local editions (not in parity runs): the Inbox says it needs a server (local.sync-views).
+    (when (sync-views/enabled?)
+      [items/link-row {:title "Inbox" :icon :inbox-20 :selected? false :href "#inbox"
+                       :on-click (fn [^js e] (.preventDefault e) (sync-views/prompt! :notifications))}])
     (when (app.api/server-mode?)
       [items.share.navbar/shared-with-me :except (:shared-item-id workspace)])]
    ;; PUe (the favorites pinlist) needs :logged-in? (Ev): a server's users have it.

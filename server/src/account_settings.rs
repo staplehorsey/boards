@@ -196,6 +196,21 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 }
                 sqlx::query("UPDATE users SET name = $2 WHERE user_id = $1").bind(me).bind(name).execute(db).await?;
             }
+            // The time zone the app reports (`tz-region`, `gmt-offset` in seconds, the
+            // browser's getTimezoneOffset() * 60), which the daily digest goes by (notify_mail.rs).
+            let tz = p["tz-region"].as_str();
+            let offset = p["gmt-offset"].as_i64();
+            if tz.is_some() || offset.is_some() {
+                if offset.is_some_and(|o| o.abs() > 16 * 3600) || tz.is_some_and(|t| t.len() > 64) {
+                    return Err(ApiError::BadRequest("time zone".into()));
+                }
+                sqlx::query("UPDATE users SET tz_region = COALESCE($2, tz_region), gmt_offset = COALESCE($3, gmt_offset) WHERE user_id = $1")
+                    .bind(me)
+                    .bind(tz)
+                    .bind(offset.map(|o| o as i32))
+                    .execute(db)
+                    .await?;
+            }
             let mut photo = Value::Null;
             if p["remove-photo"].as_bool() == Some(true) {
                 sqlx::query("DELETE FROM user_photos WHERE user_id = $1").bind(me).execute(db).await?;

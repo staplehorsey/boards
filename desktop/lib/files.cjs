@@ -16,7 +16,8 @@ const CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "media-src 'self' data: blob:",
-  "connect-src 'self' data: blob:",
+  // Servers the library syncs with (local.remote): any web address.
+  "connect-src 'self' data: blob: https: http: wss: ws:",
   "worker-src 'self' blob:",
   "object-src 'none'",
   "frame-src 'none'",

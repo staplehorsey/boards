@@ -8,7 +8,7 @@
   (:require [app.snackbar.state :as snackbar]
             [board.attachment.state :as attachment]
             [board.clipboard.data :as data]
-            [board.clipboard.excalidraw :as excalidraw]
+            [board.clipboard.apps :as apps]
             [board.clipboard.state :as state]
             [board.input.state :as input]
             [board.link.state.add :as link-add]
@@ -38,21 +38,6 @@
 
 (defn- snap [v] (js/Math.round v))
 
-(defn blocks->content
-  "The content of a text object made of `blocks` ([{:tag :indent :checked?
-  :leaves}]). Original: LD."
-  [blocks]
-  (if (empty? blocks)
-    (movable-add/block)
-    (second (reduce (fn [[prev out] {:keys [tag indent checked? leaves]}]
-                      (let [k (str-index/key-between prev nil)
-                            tag (or tag :p)]
-                        [k (assoc out (random-uuid)
-                                  (cond-> {:tag tag :idx k :content (nodes/build leaves)}
-                                    (pos? (or indent 0)) (assoc :indent indent)
-                                    (= :checklist tag) (assoc :checked? (boolean checked?))))]))
-                    [nil {}] blocks))))
-
 (defn- bottom-left
   "Where the next piece goes under `object`. Original: wYa, with the gap."
   [object]
@@ -67,7 +52,7 @@
   [db file-id blocks at]
   (let [ctx (placeholder/render-context db file-id)
         o (-> (movable-add/new-object db {:type :text} file-id)
-              (assoc-in [:data :content] (blocks->content blocks))
+              (assoc-in [:data :content] (data/blocks->content blocks))
               (assoc-in [:data :rect :x] (:x at))
               (assoc-in [:data :rect :y] (:y at))
               (render/render-object ctx))
@@ -78,7 +63,7 @@
 ;; Tables
 
 (defn- cell-content [cell]
-  (when (seq (:blocks cell)) (blocks->content (:blocks cell))))
+  (when (seq (:blocks cell)) (data/blocks->content (:blocks cell))))
 
 (defn- column-widths
   "A column is as wide as its widest line of text, within 94 and 300. Original: the
@@ -203,7 +188,7 @@
     (when (and (seq objects) blocks)
       (let [ctx (placeholder/render-context db (:file-id vk))
             db (reduce (fn [db o]
-                         (upd/update-object db (render/render-object (assoc-in o [:data :content] (blocks->content blocks)) ctx)))
+                         (upd/update-object db (render/render-object (assoc-in o [:data :content] (data/blocks->content blocks)) ctx)))
                        db objects)]
         (-> (if (= 1 (count objects))
               (input/set-input-object-id db (:item-id (first objects)) vk :force? true :autoselect :all)
@@ -234,8 +219,8 @@
         markdown? (data/markdown? text)
         payload? (some? (state/read-payload html))
         ;; One object selected: the text goes into it (unless the clipboard has more than text).
-        drawing (when (and (not (or (seq files) payload? table)) (excalidraw/excalidraw? text))
-                  (excalidraw/convert db vk text))
+        app-paste (when-not (or (seq files) payload? table)
+                    (apps/paste db vk {:text text :html html :pos pos}))
         mermaid (when (not (or (seq files) payload? table))
                   (mermaid-import/paste db vk text (flow/sub db ::viewport/visible-canvas-center vk)))
         into-selected (when (and (not (seq files)) (not payload?) (not (data/url? text)) (not table))
@@ -247,8 +232,8 @@
 
       into-selected into-selected
 
-      ;; A drawing copied in Excalidraw.
-      drawing (state/paste-objects db vk (assoc drawing :center? true))
+      ;; What another app copied (Miro, Excalidraw, ...).
+      app-paste app-paste
 
       table
       (add-pieces db vk [{:type :table :table table}] (start-at db vk pos))
@@ -334,7 +319,7 @@
         [db ids]
         (reduce (fn [[db ids] [i {:keys [block children]}]]
                   (let [note (-> (simple-note/new-note db file-id {})
-                                 (assoc-in [:data :content] (blocks->content (into [(plain block)] (map (comp plain :block) children))))
+                                 (assoc-in [:data :content] (data/blocks->content (into [(plain block)] (map (comp plain :block) children))))
                                  (render/render-object ctx))
                         {:keys [width height]} (get-in note [:data :rect])
                         note (-> note

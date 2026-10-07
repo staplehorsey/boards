@@ -21,6 +21,7 @@
             [reagent.core :as r]
             [settings.account.views :as account]
             [settings.prefs.views :as prefs]
+            [settings.prefs.notifs.views :as notifs]
             [uni.flow :as flow :refer [<sub]]
             [workspace.settings.state :as settings]
             [workspace.state.get]))
@@ -521,7 +522,7 @@
 (defn- tabs []
   (cond-> [[:account "Account settings"] [:prefs "Preferences"] [:general "General"] [:members "Members"] [:teams "Teams"] [:sign-in "Sign-in"] [:domains "Domains"]]
     (<sub :app.api/billing?) (conj [:billing "Billing"])
-    true (conj [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
+    true (conj [:notifications "Notifications"] [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
 
 (defn- create-workspace []
   (r/with-let [name (r/atom "")]
@@ -584,6 +585,7 @@
             :emojis ^{:key :emojis} [emojis-tab]
             :account ^{:key :account} [account/page]
             :prefs ^{:key :prefs} [prefs/page]
+            :notifications ^{:key :notifications} [notifs/notification-settings]
             nil)]])]]))
 
 (defn settings-layer
