@@ -212,7 +212,8 @@
   [db vk pos over-canvas?]
   (if-let [object (placeholder/placeholder-object db)]
     (let [r (snapped-placeholder-rect db vk object pos)
-          object (assoc-in object [:data :rect] r)]
+          ;; An annotation's arrow goes with the box it is put with.
+          object (-> object (assoc-in [:data :rect] r) (update :data dissoc :arrow-position))]
       (-> (resize/set-resizing-object db object)
           (placeholder/update-placeholder-object object :visible? over-canvas?)))
     db))

@@ -316,13 +316,18 @@
         w (cond number (if autosize? (if (zero? text-w) 50 (+ 50 text-w 12)) (max 50 width))
                 autosize? (max 50 (+ text-w left-pad 12))
                 :else (max 50 width))
-        h (if autosize? (max 50 (+ text-h 26)) (max 50 height (+ text-h 26)))
+        h (max 50 (+ text-h 26))
         ;; Typing grows the box to the left and about its middle: the arrow's
         ;; tip stays.
         x (+ x (- width w))
-        y (+ y (/ (- height h) 2))
+        y (if autosize? (+ y (/ (- height h) 2)) y)
         rect {:x x :y y :width w :height h}
-        anchor [(+ x w 20) (+ y (/ h 2))]
+        ;; The arrow's tip is where it was put (the original keeps it in :arrow-position, which
+        ;; a pasted callout brings), else beside the box. Original: X5, CTg.
+        stored (get-in object [:data :arrow-position])
+        anchor (if (and (number? (:x stored)) (number? (:y stored)))
+                 [(:x stored) (:y stored)]
+                 [(+ x w 20) (+ y (/ h 2))])
         {:keys [start shaft-end head collision-path]} (arrow-geometry rect anchor)
         text-box {:x (if number (- (+ x w) 12 text-w) (+ x left-pad)) :y (+ y 13) :width text-w :height text-h}
         fill? (= :fill (get-in object [:data :style :deco]))
@@ -336,7 +341,7 @@
         (kit/with-block-rects laid-out text-box text-box)
         (update :data assoc
                 :rect rect :text-rect text-box :number-text-rect {:width (if number (js/Math.ceil number-w) 0) :height 24}
-                :arrow-position {:x (first anchor) :y (second anchor)}
+                :arrow-position (or stored {:x (first anchor) :y (second anchor)})
                 :collision-path collision-path
                 :gfx [:g
                       [:g
@@ -361,18 +366,20 @@
 ;; Moving an annotation takes its arrow with it.
 (defmethod move-model/translate-object :w-annotation [object {dx :x dy :y :as delta}]
   (let [moved ((get-method move-model/translate-object :default) object delta)
-        {:keys [rect arrow-position]} (:data moved)]
-    (if (and rect arrow-position (get-in moved [:data :gfx]))
-      ;; The arrow is worked out again at its new place, as the original's
-      ;; render after a move does, rather than moved with its rounded numbers.
-      (let [{:keys [start shaft-end head collision-path]}
-            (arrow-geometry rect [(+ (:x arrow-position) dx) (+ (:y arrow-position) dy)])]
+        {:keys [rect arrow-position]} (:data moved)
+        arrow (when arrow-position (-> arrow-position (update :x + dx) (update :y + dy)))]
+    (cond
+      (nil? arrow) moved
+      ;; The arrow is worked out again at its new place, as the original's render after a move does,
+      ;; rather than moved with its rounded numbers.
+      (and rect (get-in moved [:data :gfx]))
+      (let [{:keys [start shaft-end head collision-path]} (arrow-geometry rect [(:x arrow) (:y arrow)])]
         (-> moved
-            (update-in [:data :arrow-position] #(hash-map :x (+ (:x %) dx) :y (+ (:y %) dy)))
+            (assoc-in [:data :arrow-position] arrow)
             (assoc-in [:data :collision-path] collision-path)
             (assoc-in [:data :gfx 1 1 2 1 :d] (points-d [start shaft-end]))
             (assoc-in [:data :gfx 1 1 3 1 :d] (str (points-d head) " z"))))
-      moved)))
+      :else (assoc-in moved [:data :arrow-position] arrow))))
 
 ;; An annotation is hit on its box, near its arrow's shaft, or on its head.
 ;; Original: cUg with bUg.
