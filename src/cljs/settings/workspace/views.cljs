@@ -357,7 +357,7 @@
                _ (-> (api/call! "workspace.get-usage" {:workspace-id (flow/sub @flow/app-db :workspace.state.get/active-workspace-id)})
                      (.then #(reset! state %))
                      (.catch #(reset! state {:error (or (some-> % :body :message) "Only owners and admins see the usage.")})))]
-    (let [{:keys [loading? error storage editors free-members billed byo-turns egress-bytes editor-hours billing]
+    (let [{:keys [loading? error storage editors seats free-members billed byo-turns egress-bytes editor-hours billing plan lapsed]
            credits :ai-credits days :trend} @state]
       [:div {:data-wc "usage-settings" :class (css :max-width "600px")}
        [l/section
@@ -380,15 +380,16 @@
                    (str (:allowance credits) " a month" (when (pos? (:bought-left credits)) (str ", " (js/Math.floor (:bought-left credits)) " bought")) ". "))
                  (if (pos? byo-turns) (str byo-turns " turns on your own key (not counted)") "Turns on your own key aren't counted"))]
            [divider {}]
-           [usage-row "Editors" (str editors (when billing (str " billed")))
+           [usage-row "Editors" (if (and billing seats) (str editors " of " seats " seats") (str editors))
             (str free-members " viewers and commenters (free). " editor-hours " editor-hours this month.")]
            (when billing
              [:<>
               [divider {}]
               [usage-row "Your bill" (str (dollars (:month-cents billed)) " a month")
-               (case (:interval billed)
-                 "year" "Billed yearly"
-                 "month" "Billed monthly"
-                 "Free plan")]])
+               (cond
+                 lapsed "No plan: the workspace is read-only until one is chosen"
+                 (= plan "trial") "Trial: no charge"
+                 (= plan "custom") "Custom plan, invoiced separately"
+                 :else "Billed yearly, shown per month")]])
            (when (seq days)
              [:<> [divider {}] [usage-row "Storage, last 30 days" ""] [trend days]])])]])))

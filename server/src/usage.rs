@@ -427,8 +427,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
     let editors = crate::billing::editors(db, w).await?;
     let members = ws::member_count(db, w).await?;
     let p_ = crate::billing::plan_of(st, w).await?;
-    let (quantity, interval): (Option<i32>, Option<String>) =
-        sqlx::query_as("SELECT billed_quantity, billing_interval FROM workspaces WHERE workspace_id = $1").bind(w).fetch_one(db).await?;
+    let e = crate::billing::entitlement(st, w).await?;
     Ok(json!({
         "month": start.format("%Y-%m").to_string(),
         "billing": st.config.billing,
@@ -440,8 +439,10 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         "byo-turns": crate::ai_usage::byo_turns(db, w, at(start)).await,
         "editors": editors,
         "free-members": members - editors,
-        "billed": { "quantity": quantity, "interval": interval,
-                    "month-cents": revenue_cents(db, w, start, next).await? },
+        "seats": e.seats,
+        "trial-ends": e.trial_ends,
+        "lapsed": e.lapsed,
+        "billed": { "month-cents": revenue_cents(db, w, start, next).await? },
         "trend": trend.into_iter().map(|(d, s, e)| json!({ "day": d.to_string(), "storage-bytes": s, "egress-bytes": e })).collect::<Vec<_>>(),
     }))
 }
