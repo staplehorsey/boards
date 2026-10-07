@@ -391,4 +391,4 @@
                  "month" "Billed monthly"
                  "Free plan")]])
            (when (seq days)
-             [:<> [divider {}] [trend days]])])]])))
+             [:<> [divider {}] [usage-row "Storage, last 30 days" ""] [trend days]])])]])))

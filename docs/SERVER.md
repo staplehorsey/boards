@@ -500,6 +500,54 @@ Price ids come from env (`STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAMS`,
 - `STRIPE_API_BASE` points the server at another Stripe API.
   `tests/server/billing-details.mjs` runs a stand-in.
 
+## Usage and cost
+
+What each workspace costs us to serve (`usage.rs`, migration 0090; docs/PRICING.md, "Chosen pricing").
+
+**Meters.** `usage_daily` has one row per workspace and day:
+
+- **storage**: the day's largest total of its files, measured hourly; GB-days add up from it;
+- **egress**: bytes served for file downloads, first loads (members' and guests') and exports;
+- **realtime**: editor-seconds (sockets of people who can edit) and the most sockets open at once;
+- **emails**: notification, digest and invitation emails.
+
+The counters are kept in memory and written every minute. `GET /auth/dev-usage` (DEV_AUTH only) writes them at once, for tests.
+
+**AI.** AI usage is lane S's `ai_usage` table:
+
+- `ai_usage::cost_usd` prices the tokens per model at Anthropic's prices.
+- Requests on people's own keys (BYO) cost us nothing and are counted apart (`byo_turns`).
+
+**Unit costs.** `cost_units` holds the platform admin's settings; `COST_<KEY>` env variables override the defaults. Defaults, from the Hetzner model, in US dollars:
+
+| Key | Default |
+|---|---|
+| `storage-gb-month` | 0.0102 |
+| `egress-gb` | 0.00117 |
+| `editor-hour` | 0.002 |
+| `email` | 0.0015 |
+| `seat-overhead-month` (a share of fixed costs, per editor) | 0.42 |
+| `stripe-percent` (of revenue) | 3.6 |
+
+**Revenue** comes from the plan as Stripe bills it: `billed_quantity` and `billing_interval` are kept by the webhook and the editors worker, plus extra storage and the AI credits bought that month.
+
+**Platform admin** (the Costs tab of `/admin`):
+
+- `platform.usage-costs {month?}` answers each workspace's meters, estimated cost (with its parts), revenue and margin, plus totals.
+- `platform.get-cost-units` and `platform.set-cost-units {units}` read and set the unit costs; `null` goes back to the default.
+- `GET /admin/usage.csv?month=YYYY-MM` gives the same table as CSV. Text cells that look like formulas start with `'`.
+
+**Workspace owners and admins** (Settings → Usage): `workspace.get-usage {workspace-id}` answers:
+
+- storage used against the allowance;
+- data served this month;
+- AI credits used and left, with BYO requests apart;
+- editors billed and free members, and editor-hours;
+- their bill a month;
+- a 30-day storage and egress trend.
+
+It never shows our costs.
+
 ## MCP
 
 `/mcp` (MCP over streamable HTTP; a bearer API token or OAuth) lets an agent do what a
