@@ -156,6 +156,7 @@ pub async fn call(
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
+        a if crate::ai_credits::handles(a) => crate::ai_credits::call(&st, &user, a, &p).await?,
         a if crate::offboarding::handles(a) => crate::offboarding::call(&st, &user, a, &p).await?,
         a if crate::billing_plans::handles(a) => crate::billing_plans::call(&st, &user, a, &p).await?,
         a if crate::user_emails::handles(a) => crate::user_emails::call(&st, &user, a, &p).await?,
@@ -304,9 +305,10 @@ pub async fn call(
             // its editors, as editors or below.
             let admin_only = ws::settings(db, w).await?.admin_only_invites;
             let mine = ws::require(db, w, &user, if admin_only { Role::Admin } else { Role::Member }).await?;
-            billing::check_can_add_member(&st, w).await?;
             let email: String = param(&p, "email")?;
             let role = Role::parse(&opt_param::<String>(&p, "role")?.unwrap_or_else(|| "member".into()))?;
+            // Viewers and commenters are free; a second editor needs Teams.
+            billing::check_can_add(&st, w, role).await?;
             if role > mine.min(Role::Admin) || (mine < Role::Admin && role > Role::Member) {
                 return Err(ApiError::Forbidden(format!("you can't invite people as {}", role.as_str())));
             }
@@ -318,6 +320,18 @@ pub async fn call(
         }
         "workspace.accept-invitation" => {
             let token: String = param(&p, "token")?;
+            // An editor's invitation still needs room for an editor when it is taken.
+            let pending: Option<(Uuid, String)> = sqlx::query_as(
+                "SELECT workspace_id, role FROM invitations WHERE token_hash = $1 AND accepted IS NULL AND revoked IS NULL",
+            )
+            .bind(crate::auth::hash_secret(&token))
+            .fetch_optional(db)
+            .await?;
+            if let Some((iw, role)) = pending {
+                if ws::role(db, iw, me).await?.is_none() {
+                    billing::check_can_add(&st, iw, Role::parse(&role)?).await?;
+                }
+            }
             let w = ws::accept_invitation(db, &token, me).await?;
             account_events::members_changed(&st.hub, w, &[me]);
             json!({ "workspace-id": w })
@@ -337,6 +351,9 @@ pub async fn call(
                 },
             };
             let theirs = ws::role(db, w, target).await?.ok_or_else(|| ApiError::NotFound("member".into()))?;
+            if theirs < Role::Member && role >= Role::Member {
+                billing::check_can_add(&st, w, role).await?;
+            }
             if (role == Role::Owner || theirs == Role::Owner) && mine != Role::Owner {
                 return Err(ApiError::Forbidden("only the owner can hand over ownership or change the owner's role".into()));
             }
