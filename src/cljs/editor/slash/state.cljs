@@ -13,8 +13,11 @@
   :data :block is {:tag :nest ...}, a folder named at random), take the slash
   paragraph's place, and open it; the doc shows it as a nest block
   (editor.nest.views).
-  TODO(port): the items Table, Embed and Template of the original's menu: they
-  need the doc's table, embed and template blocks."
+  Template opens the templates for docs (board.template.views).
+  TODO(port): the items Table and Embed of the original's menu. Table inserts a
+  2x2 table block backed by :tb-head/:tb-row items under the doc (needs the
+  table engine in docs); Embed shows nothing in the reference offline (its
+  page errors), so there is nothing to compare with."
   (:require [board.text.layout :as layout]
             [clojure.string :as str]
             [editor.core.views.input :as input]
@@ -56,6 +59,7 @@
   [[:image "Image" :image-outline-20 nil]
    [:video "Video" :obj-video-20 nil]
    [:file "File" :paperclip-20 nil]
+   [:template "Template" :template-20 nil]
    [:workspace-link "Workspace link" :arrow-right-20 ["@"]]
    [:board "Board" :file-outline-board-20 nil]
    [:doc "Doc" :file-doc-outline-2-20 nil]
@@ -69,7 +73,7 @@
   [[:p :h1 :h2 :h3]
    [:ul :ol :checklist]
    [:code-block :callout :quote :togglelist :board :doc :folder]
-   [:image :video :file]
+   [:image :video :file :template]
    [:section-divider :line-divider]
    [:workspace-link :external-link :emoji]])
 
@@ -197,6 +201,15 @@
     (let [kind (or kind-id (first (nth (matches (query-of db open)) selected nil)))
           o (input/object db vk editor-id)]
       (cond
+        (and kind o (= :template kind))
+        (let [o (assoc-in o [:data :content block-id :content] [])
+              db (input/before-edit db o nil [[block-id 1] [block-id 1]])]
+          ;; The templates for docs open over the doc.
+          (-> (input/save-object db vk o)
+              (dissoc ::open)
+              (assoc ::input/caret [block-id 0])
+              (flow/call-event (keyword "board.template.state" "open-doc-template-dialog"))))
+
         (and kind o (#{:board :doc :folder} kind))
         (make-nest db vk editor-id block-id kind)
 
