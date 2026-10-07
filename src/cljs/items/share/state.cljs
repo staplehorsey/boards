@@ -7,6 +7,8 @@
   The local app shares nothing: there is nobody to share with."
   (:require [app.api :as api]
             [app.root.state :as root]
+            [items.state :as items]
+            [team.state.workspace-teams]
             [uni.flow :as flow]))
 
 (def modal-id ::share-dialog)
@@ -34,6 +36,8 @@
 (flow/reg-event ::shares-loaded (fn [db item-id shares] (assoc-in db [::shares item-id] (vec shares))))
 (flow/reg-event ::failed (fn [db message] (-> db (assoc ::error message) (dissoc ::busy?))))
 
+(declare load-link-access)
+
 (defn show-share-menu
   "Opens the Share dialog of item `item-id`, on `:initial-tab` (:share, or
   :embed for a board). Original: show-share-menu."
@@ -41,6 +45,7 @@
   (-> (dissoc db ::error ::new-link)
       (root/set-modal-view modal-id {:item-id item-id :initial-tab initial-tab})
       (load-shares item-id)
+      (load-link-access)
       (load-access-requests item-id)))
 
 (flow/reg-event ::show-share-menu show-share-menu)
@@ -129,3 +134,64 @@
                   (share! db item-id "items.resolve-access-request"
                           (cond-> {:request-id request-id :approve approve?} (and approve? role) (assoc :role role))
                           :on-success #(flow/dispatch ::load-access-requests item-id))))
+
+;; ---------------------------------------------------------------------------
+;; The workspace's public link access (Settings → General). Original: the
+;; Security settings' "Public link access", [:public :workspace-external-links].
+
+(flow/reg-sub ::link-access (fn [db] (get db ::link-access)))
+(flow/reg-sub ::links-allowed? (fn [access] (not= "disabled" access)) [::link-access])
+
+(defn load-link-access [db]
+  (when-let [w (:active-workspace-id db)]
+    (-> (api/service! "workspace.get-link-access" {:workspace-id w})
+        (.then #(flow/dispatch ::link-access-loaded (:workspace-external-links %)))
+        (.catch (fn [_] nil))))
+  db)
+
+(flow/reg-event ::load-link-access load-link-access)
+(flow/reg-event ::link-access-loaded (fn [db access] (assoc db ::link-access access)))
+
+(defn set-link-access
+  "\"allowed\" or \"disabled\" (admins)."
+  [db access]
+  (-> (api/service! "workspace.set-link-access" {:workspace-id (:active-workspace-id db) :workspace-external-links access})
+      (.then #(flow/dispatch ::link-access-loaded (:workspace-external-links %)))
+      (.catch #(flow/dispatch ::failed (message-of %))))
+  db)
+
+(flow/reg-event ::set-link-access set-link-access)
+
+;; ---------------------------------------------------------------------------
+;; Who can open an item: the Share button's tooltip. Original: hgi.
+
+(defn- section-id
+  "The section `item-id` is in (its topmost folder), or nil."
+  [db item-id]
+  (loop [id item-id n 0]
+    (let [item (items/get-item db id)]
+      (cond
+        (or (nil? item) (> n 64)) nil
+        (= :section (:item-type item)) (:item-id item)
+        :else (recur (:parent-id item) (inc n))))))
+
+(flow/reg-sub ::section-id section-id)
+
+(defn permission-summary
+  "What the Share button says about who can open the item: a link's access
+  first, else a team's members, else the workspace's. Original: hgi."
+  [{:keys [shares links-allowed? team-name requests]}]
+  (let [roles (if links-allowed? (set (keep #(when (= "link" (:kind %)) (:role %)) shares)) #{})
+        can (cond (roles "editor") "edit" (roles "commenter") "comment" (seq roles) "view")
+        n (count requests)]
+    (cond-> (cond can (str "Current permissions: anyone with a link can " can)
+                  team-name (str "Current permissions: shared with " team-name " team members")
+                  :else "Current permissions: anyone in workspace can access")
+      (pos? n) (str "\n" n " pending " (if (= 1 n) "request" "requests")))))
+
+(flow/reg-sub ::permission-summary
+              (fn [{:keys [shares links-allowed? team requests]} _]
+                (permission-summary {:shares shares :links-allowed? links-allowed? :team-name (:name team) :requests requests}))
+              (fn [item-id]
+                {:shares [::shares item-id] :links-allowed? [::links-allowed?] :requests [::access-requests item-id]
+                 :team [:team.state.workspace-teams/section-team [::section-id item-id]]}))

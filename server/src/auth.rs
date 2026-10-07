@@ -95,8 +95,12 @@ impl FromRequestParts<AppState> for CurrentUser {
             .bind(hash_secret(&token))
             .fetch_optional(&state.db)
             .await?;
-            let (user_id, token_workspace) = row.ok_or(ApiError::Unauthorized)?;
-            return Ok(CurrentUser { user_id, token_workspace, visitor: false });
+            if let Some((user_id, token_workspace)) = row {
+                return Ok(CurrentUser { user_id, token_workspace, visitor: false });
+            }
+            // An OAuth access token (oauth.rs), for the MCP endpoint only.
+            let user_id = crate::oauth::bearer(state, &token, parts.uri.path()).await?.ok_or(ApiError::Unauthorized)?;
+            return Ok(CurrentUser { user_id, token_workspace: None, visitor: false });
         }
         // Session cookie.
         if let Some(session) = cookie(parts, SESSION_COOKIE) {

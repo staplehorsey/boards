@@ -38,7 +38,10 @@ async function visit(url, {address = ip(), cookie} = {}) {
         const ws = new WebSocket(`${BASE.replace(/^http/, 'ws')}/api/events.sub?item-id=${itemId}`, {headers: {cookie: jar}});
         ws.replies = [];
         ws.on('message', d => { const m = JSON.parse(d); ws.replies.push(m); if (m.type === 'hello') resolve(ws); });
-        ws.on('unexpected-response', (_, r) => reject(Object.assign(new Error(`socket: ${r.statusCode}`), {status: r.statusCode})));
+        ws.on('unexpected-response', (req, r) => {
+          req.destroy();
+          reject(Object.assign(new Error(`socket: ${r.statusCode}`), {status: r.statusCode}));
+        });
         ws.on('error', reject);
       });
     },

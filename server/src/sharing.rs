@@ -45,7 +45,9 @@ async fn shared_role(db: &PgPool, item: Uuid, user: &CurrentUser) -> ApiResult<O
          WHERE s.item_id = ANY($1) AND (
              (s.grantee_kind = 'user' AND s.grantee_id = $2)
           OR (s.grantee_kind = 'team' AND EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = s.grantee_id AND tm.user_id = $2))
-          OR (s.grantee_kind = 'link' AND EXISTS (SELECT 1 FROM share_visits v WHERE v.share_id = s.share_id AND v.user_id = $2)))",
+          OR (s.grantee_kind = 'link' AND EXISTS (SELECT 1 FROM share_visits v WHERE v.share_id = s.share_id AND v.user_id = $2)
+              -- Links work only while the workspace allows public link access.
+              AND EXISTS (SELECT 1 FROM items i JOIN workspaces w USING (workspace_id) WHERE i.item_id = s.item_id AND w.external_links)))",
     )
     .bind(&ids)
     .bind(user.user_id)
@@ -207,7 +209,11 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .await?;
                 json!({ "share-id": share_id })
             } else {
-                // A link share, optionally behind a password.
+                // A link share, optionally behind a password; not where the
+                // workspace turned public link access off.
+                if !links_allowed(db, item.workspace_id).await? {
+                    return Err(links_disabled());
+                }
                 let secret = new_secret();
                 let password = match p.get("password").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     Some(pw) => Some(crate::accounts::hash_password(pw).await?),
@@ -300,6 +306,54 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             shares_changed(st, item.workspace_id);
             json!({ "allow-anonymous?": allow })
         }
+        "guests.leave-item" => {
+            // A guest gives back a board or folder shared with them: their own
+            // share of it, and the links of it they opened. Original:
+            // items.state.pinlist.leave (leave-item).
+            let item = items::get(db, get(p, "item-id")?).await?;
+            if !user.visitor && ws::role(db, item.workspace_id, me).await?.is_some() {
+                return Err(ApiError::BadRequest("You're a member of its workspace.".into()));
+            }
+            let shares = sqlx::query("DELETE FROM shares WHERE item_id = $1 AND grantee_kind = 'user' AND grantee_id = $2")
+                .bind(item.item_id)
+                .bind(me)
+                .execute(db)
+                .await?
+                .rows_affected();
+            let visits = sqlx::query(
+                "DELETE FROM share_visits v USING shares s WHERE v.share_id = s.share_id AND s.item_id = $1 AND v.user_id = $2",
+            )
+            .bind(item.item_id)
+            .bind(me)
+            .execute(db)
+            .await?
+            .rows_affected();
+            if shares + visits == 0 {
+                return Err(ApiError::NotFound("this isn't shared with you".into()));
+            }
+            shares_changed(st, item.workspace_id);
+            json!({})
+        }
+        "workspace.get-link-access" => {
+            // Original: the Security settings' "Public link access".
+            let w: Uuid = get(p, "workspace-id")?;
+            ws::require(db, w, user, Role::Viewer).await?;
+            json!({ "workspace-external-links": if links_allowed(db, w).await? { "allowed" } else { "disabled" } })
+        }
+        "workspace.set-link-access" => {
+            // `workspace-external-links`: "allowed" (editors may share files by link and
+            // embed them) or "disabled" (every link of the workspace stops working).
+            let w: Uuid = get(p, "workspace-id")?;
+            ws::require(db, w, user, Role::Admin).await?;
+            let allowed = match p.get("workspace-external-links").and_then(Value::as_str) {
+                Some("allowed") => true,
+                Some("disabled") => false,
+                _ => return Err(ApiError::BadRequest("workspace-external-links: allowed or disabled".into())),
+            };
+            sqlx::query("UPDATE workspaces SET external_links = $2 WHERE workspace_id = $1").bind(w).bind(allowed).execute(db).await?;
+            shares_changed(st, w);
+            json!({ "workspace-external-links": if allowed { "allowed" } else { "disabled" } })
+        }
         "items.unshare" => {
             let share: Uuid = get(p, "share-id")?;
             let item_id: Uuid = sqlx::query_scalar("SELECT item_id FROM shares WHERE share_id = $1")
@@ -324,6 +378,10 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                     .fetch_optional(db)
                     .await?
                     .ok_or_else(|| ApiError::NotFound("this link no longer works".into()))?;
+            let link_workspace: Uuid = sqlx::query_scalar("SELECT workspace_id FROM items WHERE item_id = $1").bind(item_id).fetch_one(db).await?;
+            if !links_allowed(db, link_workspace).await? {
+                return Err(links_disabled());
+            }
             if let Some(hash) = password {
                 let unlocked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM share_visits WHERE share_id = $1 AND user_id = $2)")
                     .bind(share)
@@ -375,6 +433,15 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         other => return Err(ApiError::UnknownAction(other.to_string())),
     })
+}
+
+/// Whether workspace `w` allows public link access.
+async fn links_allowed(db: &PgPool, w: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar("SELECT external_links FROM workspaces WHERE workspace_id = $1").bind(w).fetch_optional(db).await?.unwrap_or(false))
+}
+
+fn links_disabled() -> ApiError {
+    ApiError::Coded(StatusCode::FORBIDDEN, "public-links-disabled", "Public link access is turned off for this workspace.".into())
 }
 
 /// The shares of something in `w` changed: guests' open sockets check

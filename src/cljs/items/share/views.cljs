@@ -3,7 +3,8 @@
   the user. Original: the share menu (Vfi) and the navbar's shared-with-me
   group.
   Server mode only: the local app has nobody to share with."
-  (:require [app.api]
+  (:require [account.state.user]
+            [app.api]
             [app.root.state]
             [board.views.embed :as embed]
             [command.registry :as registry]
@@ -77,6 +78,10 @@
 (defn- link-form [item-id]
   (r/with-let [role (r/atom "viewer") password (r/atom "")]
     (let [url (<sub ::state/new-link)]
+      (if-not (<sub ::state/links-allowed?)
+        [section "Link"
+         [:div {:style {:opacity 0.7 :font-size "13px"} :data-wc :share-links-disabled}
+          "Public link access is turned off for this workspace."]]
       [section "Link"
        [:div {:style {:opacity 0.7 :font-size "13px"}}
         "Anyone with the link can open this, without an account. People who aren't signed in only view, "
@@ -100,7 +105,7 @@
                    :style {:flex 1 :padding "8px" :font "inherit"}}]
           [button/styled-button {:variant :flat :size :s
                                  :on-click #(some-> js/navigator .-clipboard (.writeText url))}
-           "Copy"]])])))
+           "Copy"]])]))))
 
 (defn- share-label [{:keys [kind email team-name]}]
   (case kind
@@ -241,22 +246,41 @@
 ;; ---------------------------------------------------------------------------
 ;; The titlebar's Share button
 
+(defn- share-loader
+  "Reads what the Share button's tooltip says (the item's shares, the requests
+  waiting, the workspace's link access) when an item opens."
+  [item-id]
+  (r/with-let [_ (do (flow/dispatch ::state/load-shares item-id)
+                     (flow/dispatch ::state/load-access-requests item-id)
+                     (flow/dispatch ::state/load-link-access))]
+    nil))
+
 (defn share-button
   "Opens the Share dialog of `item`, for those who can change the item. In
   server mode; in the local editions (outside parity runs) it says sharing
   needs a server and offers one (local.sync-views). Original: ogi / the
   share menu button."
   [{:keys [item]}]
-  (let [server? (app.api/server-mode?)]
-    (when (and (or server? (sync-views/enabled?)) (<sub :items.state.access/can-write-content? (:item-id item)))
+  (let [server? (app.api/server-mode?)
+        requests (when server? (seq (<sub ::state/access-requests (:item-id item))))]
+    ;; An anonymous visitor shares nothing (they may edit a board a link lets them edit).
+    (when (and (or server? (sync-views/enabled?)) (<sub :items.state.access/can-write-content? (:item-id item))
+               (not (:visitor? (<sub :account.state.user/user))))
       [:<>
+       (when server? ^{:key (str (:item-id item))} [share-loader (:item-id item)])
        ;; Original: lgi, the Embed… command beside the share menu (boards only, with a server).
        (when (and server? (embed/embeddable? item))
          [registry/command {:id :embed-item :title "Embed…" :icon :embed-outline-20 :category :file
                             :on-invoke-fn #(flow/dispatch ::state/show-share-menu (:item-id item) {:initial-tab :embed})}])
-       [titlebar/group-button {:tooltip "Share" :tooltip-delay 0 :selected? false :data-wc "share-button"
+       ;; The tooltip says who can open it (hgi); a dot means requests for access are waiting (igi).
+       [titlebar/group-button {:tooltip (if server? (<sub ::state/permission-summary (:item-id item)) "Share")
+                               :tooltip-delay 0 :selected? false :data-wc "share-button"
                                :on-click #(if server?
                                             (flow/dispatch ::state/show-share-menu (:item-id item))
                                             (sync-views/prompt! :share (:item-id item)))}
         [icon {:icon :person-add-outline-20}]
-        "Share"]])))
+        "Share"
+        (when requests
+          [:span {:data-wc :share-requests-dot :aria-label "Requests for access"
+                  :style {:width "6px" :height "6px" :border-radius "50%" :background "oklch(61% 0.148288 249)"
+                          :margin-left "4px"}}])]])))

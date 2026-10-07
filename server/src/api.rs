@@ -128,6 +128,7 @@ pub async fn call(
         a if crate::favorites::handles(a) => crate::favorites::call(&st, &user, a, &p).await?,
         a if crate::requests::handles(a) => crate::requests::call(&st, &user, a, &p).await?,
         a if crate::notifications::handles(a) => crate::notifications::call(&st, &user, a, &p).await?,
+        a if crate::oauth::handles(a) => crate::oauth::call(&st, &user, a, &p).await?,
         a @ ("voting.start" | "voting.get" | "voting.vote" | "voting.end") => crate::voting::call(&st, &user, a, &p).await?,
         "link.enrich" => {
             // The title and description of a public web page, for the link menu.
@@ -417,7 +418,8 @@ pub async fn call(
             sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             json!(items::children(db, parent).await?)
         }
-        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link" | "items.set-share-password" | "items.set-share-anonymous"
+        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link" | "items.set-share-password" | "items.set-share-anonymous" | "guests.leave-item"
+            | "workspace.get-link-access" | "workspace.set-link-access"
             | "items.list-shared-with-me" | "items.sync-shared") => sharing::call(&st, &user, a, &p).await?,
 
         other => return Err(ApiError::UnknownAction(other.to_string())),
