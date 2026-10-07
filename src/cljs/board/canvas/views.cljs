@@ -17,6 +17,7 @@
             [board.canvas.facets.placeholder :as placeholder]
             [board.canvas.facets.present :as present]
             [board.canvas.facets.stats :as stats]
+            [board.canvas.facets.tip :as tip]
             [board.canvas.facets.viewport :as viewport-facet]
             [board.canvas.views.overlay :as overlay]
             [board.viewport.state :as viewport]
@@ -43,9 +44,8 @@
                                   image/add
                                   grid/add
                                   present/add)
-                     ;; TODO(port): blocked: the tip facet (UYh) highlights the ids a tip points at
-                     ;; (y5d), and there is no tip state to read them from.
-                     _ (.setHidden (unicanvas/createRectLayer uc))
+                     ;; The tip facet (UYh) highlights the template tips.
+                     instance (tip/add instance)
                      instance (assoc instance
                                      :sprite-layer (unicanvas/createSpriteLayer
                                                     uc (clj->js (if platform/ios?
