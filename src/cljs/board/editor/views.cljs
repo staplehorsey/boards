@@ -906,16 +906,17 @@
                              [nil []] bs))
              bs)]
     (if-not page?
-      (flat-blocks-view object eid font-size underlined bs (count bs) (into {} (map-indexed (fn [i [id _]] [id i]) bs)))
+      (doall (flat-blocks-view object eid font-size underlined bs (count bs) (into {} (map-indexed (fn [i [id _]] [id i]) bs))))
       (let [n (count bs)
             index (into {} (map-indexed (fn [i [id _]] [id i]) bs))]
-        (mapcat
+        (doall
+         (mapcat
          (fn [callout-run]
            (let [callout? (pos? (:callout-level (second (first callout-run)) 0))
-                 inner (mapcat
+                 inner (doall (mapcat
                         (fn [quote-run]
                           (let [quote? (pos? (:quote-level (second (first quote-run)) 0))
-                                blocks (flat-blocks-view object eid font-size underlined quote-run n index)]
+                                blocks (doall (flat-blocks-view object eid font-size underlined quote-run n index))]
                             (if quote?
                               [^{:key (str "q" (ffirst quote-run))}
                                [:blockquote {:class (str block-class " " (:quote-block metrics-classes))
@@ -923,7 +924,7 @@
                                                      :box-shadow "inset 3px 0 0 rgb(35,134,222)"}}
                                 blocks]]
                               blocks)))
-                        (partition-by (fn [[_ b]] (pos? (:quote-level b 0))) callout-run))]
+                        (partition-by (fn [[_ b]] (pos? (:quote-level b 0))) callout-run)))]
              (if callout?
                [^{:key (str "c" (ffirst callout-run))}
                 [:div {:class (str block-class " " (:callout metrics-classes))
@@ -931,7 +932,7 @@
                                :background "oklch(0.9 0.0377 249)" :border-radius "3px"}}
                  inner]]
                inner)))
-         (partition-by (fn [[_ b]] (pos? (:callout-level b 0))) bs))))))
+         (partition-by (fn [[_ b]] (pos? (:callout-level b 0))) bs)))))))
 
 (defn- flat-blocks-view
   [object eid font-size underlined bs n index]
