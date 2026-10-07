@@ -1,0 +1,136 @@
+{
+ "label": "fixB-e10-v500",
+ "at": "2026-10-07T03:22:54.867Z",
+ "opt": {
+  "db": "lane_q",
+  "editors": 10,
+  "viewers": 500,
+  "mode": "link",
+  "objects": 2000,
+  "duration": 30,
+  "editIntervalMs": 1000,
+  "presenceHz": 10,
+  "viewerPresenceHz": 0,
+  "workers": 3,
+  "track": 20,
+  "connectRate": 300,
+  "label": "fixB-e10-v500",
+  "guestSince": true
+ },
+ "git": "a1e07cb",
+ "machine": {
+  "cpus": 4,
+  "loadAvg": [
+   9.41,
+   12.35,
+   14.66
+  ]
+ },
+ "connect": {
+  "clients": 510,
+  "connected": 510,
+  "failures": 0,
+  "secs": 5.2,
+  "totalMs": {
+   "p50": 168.2,
+   "p95": 401.7,
+   "p99": 501.5,
+   "max": 538.3
+  },
+  "loadMs": {
+   "p50": 73.6,
+   "p95": 212.5,
+   "p99": 262.1,
+   "max": 345.3
+  },
+  "socketMs": {
+   "p50": 82,
+   "p95": 208.9,
+   "p99": 344.5,
+   "max": 381.2
+  },
+  "loadKB": 98
+ },
+ "run": {
+  "secs": 30.1,
+  "writes": 341,
+  "acked": 341,
+  "errors": 0,
+  "unacked": 0,
+  "writesPerSec": 11.3,
+  "msgsInPerSec": 54835,
+  "mbInPerSec": 32.52,
+  "msgsOutPerSec": 108,
+  "kbOutPerSec": 51.8,
+  "resyncs": 0,
+  "syncs": 0,
+  "syncMB": 0,
+  "closes": 0,
+  "marksSeen": 173521,
+  "presenceSeen": 1478083
+ },
+ "latency": {
+  "itemsToEditor": {
+   "n": 3067,
+   "p50": 40.18,
+   "p95": 111.98,
+   "p99": 160.21,
+   "max": 263.49
+  },
+  "itemsToViewer": {
+   "n": 170454,
+   "p50": 31.02,
+   "p95": 98.39,
+   "p99": 146.49,
+   "max": 248.22
+  },
+  "presenceToEditor": {
+   "n": 26129,
+   "p50": 15.46,
+   "p95": 61.03,
+   "p99": 104.44,
+   "max": 250.7
+  },
+  "presenceToViewer": {
+   "n": 1451954,
+   "p50": 9.49,
+   "p95": 42.65,
+   "p99": 79.05,
+   "max": 209.59
+  },
+  "ack": {
+   "n": 341,
+   "p50": 45.28,
+   "p95": 96.45,
+   "p99": 147.95,
+   "max": 184.16
+  }
+ },
+ "server": {
+  "cpuPct": 63,
+  "rssMB": 190,
+  "rssMaxMB": 190,
+  "fds": 615,
+  "threads": 5,
+  "cpuPctPeak": "74"
+ },
+ "db": {
+  "commitsPerSec": 64,
+  "rowsReadPerSec": 6753,
+  "insertsPerSec": 12,
+  "updatesPerSec": 21,
+  "backends": 21
+ },
+ "loadgen": {
+  "cpuPct": 71
+ },
+ "correctness": {
+  "tracked": 30,
+  "serverItems": 2036,
+  "diverged": 0,
+  "examples": [],
+  "divergedAfter": 0,
+  "convergedAfterSecs": 3,
+  "lostEdits": 0
+ }
+}

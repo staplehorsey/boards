@@ -160,7 +160,8 @@ pub async fn after_write(
 ) -> ApiResult<()> {
     let mut drafts: Vec<Draft> = vec![];
     for (item, before) in changes {
-        if item.deleted.is_some() {
+        // Only comments and tasks notify (the rest isn't decoded).
+        if item.deleted.is_some() || !matches!(item.item_type.as_str(), "comment" | "task") {
             continue;
         }
         let data = transit::decode(&item.data);

@@ -1,0 +1,150 @@
+{
+ "label": "probe",
+ "at": "2026-10-07T03:37:39.714Z",
+ "opt": {
+  "db": "lane_q",
+  "editors": 1,
+  "viewers": 1,
+  "mode": "link",
+  "objects": 10,
+  "duration": 2,
+  "editIntervalMs": 1000,
+  "presenceHz": 10,
+  "viewerPresenceHz": 0,
+  "workers": 3,
+  "track": 20,
+  "connectRate": 300,
+  "label": "probe",
+  "guestSince": true
+ },
+ "git": "47bde01",
+ "machine": {
+  "cpus": 4,
+  "loadAvg": [
+   8.29,
+   9.77,
+   11.4
+  ]
+ },
+ "connect": {
+  "clients": 2,
+  "connected": 2,
+  "failures": 0,
+  "secs": 0,
+  "totalMs": {
+   "p50": 36,
+   "p95": 37.1,
+   "p99": 37.1,
+   "max": 37.1
+  },
+  "loadMs": {
+   "p50": 24.2,
+   "p95": 27.3,
+   "p99": 27.3,
+   "max": 27.3
+  },
+  "socketMs": {
+   "p50": 9.9,
+   "p95": 11.7,
+   "p99": 11.7,
+   "max": 11.7
+  },
+  "loadKB": 0
+ },
+ "run": {
+  "secs": 2,
+  "writes": 1,
+  "acked": 1,
+  "errors": 0,
+  "unacked": 0,
+  "writesPerSec": 0.5,
+  "msgsInPerSec": 11,
+  "mbInPerSec": 0.01,
+  "msgsOutPerSec": 10,
+  "kbOutPerSec": 3.9,
+  "resyncs": 0,
+  "syncs": 0,
+  "syncMB": 0,
+  "closes": 0,
+  "marksSeen": 1,
+  "presenceSeen": 20
+ },
+ "latency": {
+  "itemsToEditor": {
+   "n": 0,
+   "p50": null,
+   "p95": null,
+   "p99": null,
+   "max": null
+  },
+  "itemsToViewer": {
+   "n": 1,
+   "p50": 10.08,
+   "p95": 10.08,
+   "p99": 10.08,
+   "max": 10.08
+  },
+  "presenceToEditor": {
+   "n": 0,
+   "p50": null,
+   "p95": null,
+   "p99": null,
+   "max": null
+  },
+  "presenceToViewer": {
+   "n": 20,
+   "p50": 0.6,
+   "p95": 2.27,
+   "p99": 2.5,
+   "max": 2.5
+  },
+  "ack": {
+   "n": 1,
+   "p50": 10.8,
+   "p95": 10.8,
+   "p99": 10.8,
+   "max": 10.8
+  }
+ },
+ "server": {
+  "rssBeforeConnectMB": 13,
+  "rssAfterConnectMB": 14,
+  "kbPerConnection": 468,
+  "cpuPct": 0,
+  "rssMB": 14,
+  "rssMaxMB": 14,
+  "fds": 19,
+  "threads": 6,
+  "cpuPctPeak": "0"
+ },
+ "db": {
+  "commitsPerSec": 24,
+  "rowsReadPerSec": 1909,
+  "insertsPerSec": 0,
+  "updatesPerSec": 1,
+  "backends": 5
+ },
+ "loadgen": {
+  "workers": [
+   {
+    "cpuPct": 1,
+    "loopDelayP99": 10.9,
+    "loopDelayMax": 11.4
+   },
+   {
+    "cpuPct": 1,
+    "loopDelayP99": 10.7,
+    "loopDelayMax": 12.3
+   }
+  ]
+ },
+ "correctness": {
+  "tracked": 2,
+  "serverItems": 11,
+  "diverged": 0,
+  "examples": [],
+  "divergedAfter": 0,
+  "convergedAfterSecs": 3,
+  "lostEdits": 0
+ }
+}

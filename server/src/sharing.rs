@@ -35,6 +35,25 @@ pub(crate) async fn lineage(db: &PgPool, item: Uuid) -> ApiResult<Vec<Uuid>> {
     .await?)
 }
 
+/// The lineage (as `lineage` gives it) of each of `items`, in one query.
+pub(crate) async fn lineages<'e>(db: impl sqlx::PgExecutor<'e>, items: &[Uuid]) -> ApiResult<std::collections::HashMap<Uuid, Vec<Uuid>>> {
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "WITH RECURSIVE up(start, item_id, parent_id, depth) AS (
+             SELECT item_id, item_id, parent_id, 0 FROM items WHERE item_id = ANY($1)
+             UNION ALL
+             SELECT up.start, i.item_id, i.parent_id, up.depth + 1 FROM items i JOIN up ON i.item_id = up.parent_id WHERE up.depth < 64)
+         SELECT start, item_id FROM up ORDER BY start, depth",
+    )
+    .bind(items)
+    .fetch_all(db)
+    .await?;
+    let mut out: std::collections::HashMap<Uuid, Vec<Uuid>> = std::collections::HashMap::new();
+    for (start, id) in rows {
+        out.entry(start).or_default().push(id);
+    }
+    Ok(out)
+}
+
 /// The access `user` has to `item` through shares (not workspace roles). A
 /// visitor (visitors.rs) is reached only by links, and only as a viewer
 /// unless the link allows anonymous visitors its access.
@@ -104,6 +123,22 @@ pub async fn subtree(db: &PgPool, item: Uuid) -> ApiResult<Vec<Item>> {
          FROM items i JOIN down USING (item_id) ORDER BY i.stag",
     )
     .bind(item)
+    .fetch_all(db)
+    .await?)
+}
+
+/// What in `item` (and it) changed after stag `since`.
+pub async fn subtree_since(db: &PgPool, item: Uuid, since: i64) -> ApiResult<Vec<Item>> {
+    Ok(sqlx::query_as(
+        "WITH RECURSIVE down(item_id, depth) AS (
+             SELECT item_id, 0 FROM items WHERE item_id = $1
+             UNION ALL
+             SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)
+         SELECT i.item_id, i.workspace_id, i.parent_id, i.item_type, i.data, i.title, i.stag, i.created, i.updated, i.deleted
+         FROM items i JOIN down USING (item_id) WHERE i.stag > $2 ORDER BY i.stag",
+    )
+    .bind(item)
+    .bind(since)
     .fetch_all(db)
     .await?)
 }
@@ -438,12 +473,6 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .fetch_all(db)
             .await?;
             json!(rows)
-        }
-        "items.sync-shared" => {
-            // A shared board or folder and everything in it.
-            let item = items::get(db, get(p, "item-id")?).await?;
-            let role = require_item(st, &item, user, Role::Viewer).await?;
-            json!({ "role": role.as_str(), "items": subtree(db, item.item_id).await? })
         }
         other => return Err(ApiError::UnknownAction(other.to_string())),
     })
