@@ -51,18 +51,9 @@
 
 (defn upsert-item
   "Adds or replaces `item` under its parent. With `:is-synced?` the item is
-  also recorded as the last synchronized version. A doc that still holds its
-  blocks as :content (as docs were saved before they were items) becomes its
-  file and a :block item for each block, keeping those the store has."
+  also recorded as the last synchronized version."
   [db item & {:keys [is-synced?]}]
-  (if (page-model/old-page? item)
-    (let [[file blocks] (page-model/upgrade item)]
-      (reduce (fn [db block]
-                (if (get-in db (item-path (:item-id file) (:item-id block)))
-                  db
-                  (upsert-one db block false)))
-              (upsert-one db file is-synced?) blocks))
-    (upsert-one db item is-synced?)))
+  (upsert-one db item is-synced?))
 
 (defmulti init-items-parent-type
   "Type-specific working-copy state for a container, e.g. a board's object indexes."

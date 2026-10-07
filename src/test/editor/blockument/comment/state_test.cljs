@@ -4,20 +4,22 @@
             [editor.core.model.nodes :as nodes]
             [editor.core.views.input :as input]
             [items.state :as items]
+            [page.model :as model]
             [uni.flow :as flow]))
 
 (def ^:private page-id #uuid "00000000-0000-4000-8000-000000000001")
 (def ^:private block-id #uuid "00000000-0000-4000-8000-0000000000b1")
 (def ^:private other-id #uuid "00000000-0000-4000-8000-0000000000b2")
 
-(defn- page [content]
-  {:item-id page-id :item-type :file :parent-id :folder
-   :data {:file-type :page :content content}})
+(def ^:private page
+  {:item-id page-id :item-type :file :parent-id :folder :data {:file-type :page}})
 
 (defn- db [content & comments]
   (reduce items/upsert-item
-          (-> {} (items/init-items-parent {:item-id :folder}) (items/init-items-parent (page content)))
-          (cons (page content) comments)))
+          (-> {} (items/init-items-parent {:item-id :folder}) (items/init-items-parent page))
+          (concat [page]
+                  (map (fn [[id b]] (model/block-item page id (model/block->data nil b))) content)
+                  comments)))
 
 (defn- block [idx content] {:tag :p :idx idx :content content})
 
