@@ -21,6 +21,7 @@
             [app.context-menu.views :as context-menu]
             [board.ai.state]
             [account.state.user]
+            [app.api :as api]
             [board.comment.state]
             [board.plan.stack.panel-state]
             [board.plan.stack.state]
@@ -1473,6 +1474,32 @@
                      :first? (= size :xs) :last? (= size :l0)
                      :on-click #(flow/dispatch :board.text.state/set-text-size ids size)}]))))
 
+(defn- tags-button
+  "Adds tags to the cards' tasks: with a server a field opens to name one (the
+  first tag makes the page's Tags field appear); without, the button is
+  disabled as in the original. Original: YBh."
+  [task-ids]
+  (r/with-let [open? (r/atom false)]
+    (if-not (api/server-mode?)
+      [:div {:class "us-4bff2973"}
+       [button {:icon :tag-20 :with-subopts? true :disabled? true :force-tooltip? true
+                :tooltip "Unable to edit tags in tasks without editor access"}]]
+      [:div {:class "us-4bff2973"}
+       [button {:icon :tag-20 :with-subopts? true :tooltip (when-not @open? "Add tags")
+                :on-click #(swap! open? not)}]
+       (when @open?
+         [c/popover {:arrow-pos :bottom :class "us-edfd5303 us-63afd5f5 us-e8150d53"}
+          [:input {:placeholder "Add tag…" :auto-focus true :data-wc "card-tag-input"
+                   :style {:padding "6px 8px" :width 180 :background "transparent" :color "inherit" :border 0 :outline 0}
+                   :on-key-down (fn [^js e]
+                                  (.stopPropagation e)
+                                  (case (.-key e)
+                                    "Enter" (let [v (.. e -target -value)]
+                                              (doseq [t task-ids] (flow/dispatch :board.plan.task.state/add-tag t v))
+                                              (reset! open? false))
+                                    "Escape" (reset! open? false)
+                                    nil))}]])])))
+
 (defmethod options* :task [_ ids vk]
   [frame {:ids ids :viewport-key vk}
    [filter-selection ids vk]
@@ -1499,9 +1526,7 @@
      [assignee/assignee-button {:board-id (:file-id vk) :assigned assigned
                                 :on-assign (fn [user-id] (doseq [t task-ids] (flow/dispatch :board.plan.task.state/assign t user-id)))}])
    [wide-divider]
-   [:div {:class "us-4bff2973"}
-    [button {:icon :tag-20 :with-subopts? true :disabled? true :force-tooltip? true
-             :tooltip "Unable to edit tags in tasks without editor access"}]]
+   [tags-button (keep #(get-in % [:data :task-ref :item-id]) (<sub ::objects ids vk))]
    [wide-divider]
    [duplicate-button vk]
    [wide-divider]

@@ -11,6 +11,7 @@
   The discussion's threads can be replied to, edited, quoted and resolved from
   this page (board.comment.discussion)."
   (:require [account.state.user]
+            [app.api :as api]
             [board.comment.discussion :as discussion]
             [board.editor.views :as editor-views]
             [board.plan.task.object :as task-object]
@@ -58,6 +59,11 @@
                              (when-let [t (items/get-item db id)]
                                (when-not (:deleted t) {:item-id id :label (get-in t [:data :label])})))
                            (get-in task [:data :tag-ids])))))
+
+(flow/reg-sub ::board-tags
+              ;; The tags the board's task container has; the Tags field shows once there is one.
+              (fn [db container-id]
+                (vec (filter #(and (= :tag (:item-type %)) (not (:deleted %))) (vals (items/children db container-id))))))
 
 (defn- delete-button
   "Delete task, asking first: a popover with Confirm delete. Original: P3g."
@@ -164,7 +170,7 @@
                  :on-click #(flow/dispatch ::state/assign id (when-not assigned user-id))}
         [icon/icon {:icon :avatar-outline-20}]
         (if assigned "Local user" "Assign")]]]
-     [tags-field task]
+     (when (seq (<sub ::board-tags (:parent-id task))) [tags-field task])
      [:div
       [:label {:class "us-86e79ae0 us-68b53c54 us-697757cf us-6c6b3e92 us-25a13ba8 us-d568c145"} "Color"]
       [:div {:class "us-095ad1d2 us-8153fe30 us-005f8337" :role "radiogroup"}
@@ -242,7 +248,7 @@
         (when (:deleted task) [deleted-banner (:item-id task)])
         [:div {:class "us-4bff2973 us-44a0e978"}
          [title-field task]
-         [:div {:style {:margin "6px 50px 16px"}} [description-field task]]]
+         (when (api/server-mode?) [:div {:style {:margin "6px 50px 16px"}} [description-field task]])]
         [:div {:class "us-ae439469" :style {:margin-left 50 :margin-right 50 :margin-bottom 50}}
          [discussion task board-id]]]
        [:div {:class "us-dfd90de8 us-1eb654e6 us-61bb2c20"}]
