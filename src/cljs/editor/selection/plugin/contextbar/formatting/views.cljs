@@ -251,7 +251,8 @@
   selection, while there is one. `container` is a function giving the element
   the bar is placed in."
   [vk object-id container]
-  (let [{cur-id :object-id :keys [anchor focus] :as cur} (<sub :editor.core.views.input/selection)
+  (let [{cur-id :object-id :keys [anchor focus] :as cur} (when-let [sel (<sub :editor.core.views.input/selection)]
+                                                           (merge @selection-dom/current sel))
         _ (<sub :page.state/doc object-id)
         o (when (and (= cur-id object-id) anchor (not= anchor focus) (<sub :editor.core.state.focus/dom-focus? object-id))
             (input/object @flow/app-db vk object-id))
