@@ -158,7 +158,7 @@ fn rate(st: &AppState, user: &CurrentUser, what: &str) -> ApiResult<()> {
 }
 
 /// A photo data URL (`data:image/png;base64,…`): its type and bytes.
-fn decode_photo(url: &str) -> ApiResult<(String, Vec<u8>)> {
+pub(crate) fn decode_photo(url: &str) -> ApiResult<(String, Vec<u8>)> {
     let bad = || ApiError::BadRequest("the photo must be a PNG, JPEG, WebP or GIF picture".into());
     let rest = url.strip_prefix("data:").ok_or_else(bad)?;
     let (meta, data) = rest.split_once(',').ok_or_else(bad)?;
