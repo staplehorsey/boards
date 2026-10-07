@@ -20,9 +20,11 @@ export default {
     assert.equal(shapes.length, 3, 'three shapes');
     assert.equal(objectsOfType(all, 'connector').length, 3, 'three connectors');
     const rect = text => shapes.find(s => JSON.stringify(s.data.content).includes(text)).data.rect;
-    assert.deepEqual([rect('Start').x, rect('Start').y], [636, 156]);
-    assert.deepEqual([rect('Decide').x, rect('Decide').y, rect('Decide').height], [636, 384, 144]);
-    assert.deepEqual([rect('Done').x, rect('Done').y], [612, 696]);
+    // The offsets between the shapes are those the original lays out for this text (the whole is
+    // centered on the view, whose width varies).
+    const start = rect('Start'), decide = rect('Decide'), done = rect('Done');
+    assert.deepEqual([decide.x - start.x, decide.y - start.y, decide.height], [0, 228, 144]);
+    assert.deepEqual([done.x - start.x, done.y - start.y], [-24, 540]);
     await checkpoint('pasted');
     // One undo takes all of it back.
     await page.keyboard.press('ControlOrMeta+z');

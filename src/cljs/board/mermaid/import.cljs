@@ -55,12 +55,13 @@
       (some-> (css->rgba css) (nth 3) zero?)))
 
 (defn- hsl
-  "[hue saturation lightness] of [r g b]: hue in degrees, the others 0 to 1."
+  "[hue saturation value] of [r g b]: hue in degrees, the others 0 to 1 (the
+  tuple JSa makes, read by KSa and hSa; checked against the reference's picks)."
   [[r g b]]
   (let [r (/ r 255) g (/ g 255) b (/ b 255)
         mx (max r g b) mn (min r g b) d (- mx mn)
-        l (/ (+ mx mn) 2)
-        s (if (zero? d) 0 (/ d (- 1 (js/Math.abs (- (* 2 l) 1)))))
+        l mx
+        s (if (zero? mx) 0 (/ d mx))
         h (cond (zero? d) 0
                 (= mx r) (* 60 (mod (/ (- g b) d) 6))
                 (= mx g) (* 60 (+ 2 (/ (- b r) d)))
@@ -74,19 +75,28 @@
 
 (defn- css-hsl [css] (hsl (or (css->rgba css) [255 255 255 1])))
 
+(def ^:private neutral-keys
+  "The theme colors the original's palette gives no CSS color: they read as white
+  there (checked: a fill of #ddd comes out white)."
+  #{:white :light-gray :silver :default})
+
+(defn- circular-distance [a b] (let [d (js/Math.abs (- a b))] (min d (- 360 d))))
+
 (defn nearest-color
   "The key of the theme's color nearest the CSS color `css`: a grey is matched on
-  lightness among the grey ones, any other on hue among the others; `default`
+  brightness among the grey ones, any other on hue among the others; `default`
   when `css` is missing or transparent. Original: XSa."
   [theme css default]
   (if (or (str/blank? css) (transparent? css))
     default
-    (let [[h _ l :as color] (css-hsl css)
+    (let [[h _ v :as color] (css-hsl css)
           grey (grey? color)
+          css-of (fn [[k c]] (when-not (neutral-keys k) (:css-color c)))
           colors (->> (:colors theme)
                       (remove (fn [[k _]] (= :text k)))
-                      (filter (fn [[_ c]] (= grey (grey? (css-hsl (:css-color c)))))))
-          pick (fn [[_ c]] (js/Math.abs (- (if grey l h) (nth (css-hsl (:css-color c)) (if grey 2 0)))))]
+                      (filter (fn [e] (= grey (grey? (css-hsl (css-of e)))))))
+          pick (fn [e] (let [[ch _ cv] (css-hsl (css-of e))]
+                         (if grey (js/Math.abs (- v cv)) (circular-distance h ch))))]
       (some-> (seq colors) (->> (sort-by pick)) ffirst))))
 
 ;; ---------------------------------------------------------------------------
@@ -230,6 +240,7 @@
                       [db ids])))
                 [db []] (map vector edges estyles))
         object-ids (into (mapv :item-id (concat (vals containers) (vals shapes))) connector-ids)
+        connector-index (zipmap connector-ids (range))
         order-index (into {} (map-indexed (fn [i id] [(:item-id (get shapes id)) i])) order)
         ;; ELK is given the nodes in the order they were written and the labels with
         ;; their padding (8 by 4, h_e). Original: k_e (o_e, p_e), m_e, h_e.
@@ -240,7 +251,7 @@
                                                          (order-index (:item-id (:object c))) (assoc :index (order-index (:item-id (:object c))))
                                                          (:children c) (update :children tweak)))
                                                      cs)))
-                    (update :edges (fn [es] (mapv (fn [e] (cond-> e (seq (:label e)) (label-size (:label e)))) es)))))
+                    (update :edges (fn [es] (->> es (sort-by #(get connector-index (:item-id (:connector %)) 0)) (mapv (fn [e] (cond-> e (seq (:label e)) (label-size (:label e))))))))))
         db (layout/layout-objects db file-id object-ids
                                   (case (or direction :td) :td :orientation/td :bt :orientation/bt :lr :orientation/lr :rl :orientation/rl)
                                   :center center :tweak tweak
