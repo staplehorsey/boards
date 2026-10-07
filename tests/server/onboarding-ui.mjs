@@ -22,6 +22,8 @@ async function loginWithTours(browser, name, path = '/') {
 await run('onboarding', async browser => {
   const alice = await login(browser, 'OnbAlice');
   const a = alice.page;
+  // The app's own first-run tour (local.tour) is not what this test is about.
+  await a.evaluate(() => localStorage.setItem('boards.tour.seen', '1'));
   const workspaceId = await a.evaluate(() => window.__boards.workspaceId());
   const boardId = await a.evaluate(() => window.__boards.selectedId());
   const tour = p => p.locator('[data-wc="invite-to-file-tour"]');
@@ -62,14 +64,17 @@ await run('onboarding', async browser => {
     await carol.ctx.close();
   });
 
-  const openTeam = async sectionId => {
-    await a.goto(`${BASE}/?item=${sectionId}`);
-    await ready(a);
+  // A team's page, from its row in the sidebar.
+  const openTeam = async name => {
+    const row = a.locator('[data-wc="team-section"]').filter({hasText: name});
+    await row.waitFor();
+    await row.getByText(name, {exact: true}).click();
+    await a.locator('h1', {hasText: name}).waitFor();
   };
 
   await step('a team without a home offers one to its admin; a doc home is made and opened', async () => {
     const {'team-id': team, 'section-id': section} = await api(a, 'team.create', {'workspace-id': workspaceId, name: 'Design'});
-    await openTeam(section);
+    await openTeam('Design');
     const intro = a.locator('[data-wc="team-home-intro"]');
     await intro.waitFor();
     assert.match(await intro.innerText(), /Give your team a home[\s\S]*This is a great place to highlight important team information\.[\s\S]*Start with a doc template[\s\S]*Start with a board template[\s\S]*Hide the home tab/);
@@ -79,14 +84,15 @@ await run('onboarding', async browser => {
     const item = await api(a, 'items.get', {'item-id': home});
     assert.equal(item.title, 'Design Home');
     assert.equal(item['parent-id'], section);
-    await openTeam(section);
+    await a.locator('[id^=navbar]').getByRole('link', {name: 'My boards', exact: true}).first().click();
+    await openTeam('Design');
     await a.locator('[data-wc="team-home"]').waitFor();
     assert.equal(await intro.count(), 0);
   });
 
   await step('"Hide the home tab" puts the offer away, and says where to find it', async () => {
     const {'team-id': team, 'section-id': section} = await api(a, 'team.create', {'workspace-id': workspaceId, name: 'Ops'});
-    await openTeam(section);
+    await openTeam('Ops');
     await a.locator('[data-wc="team-home-intro"]').waitFor();
     await a.locator('[data-wc="team-home-hide"]').click();
     await a.getByText('If you want to add a Team Home later, you can right-click any file.').waitFor();
