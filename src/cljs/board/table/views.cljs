@@ -13,6 +13,7 @@
             [board.input.state]
             [board.selection.state]
             [board.selection.views :as selection-views]
+            [board.table.edit :as edit]
             [board.table.model :as model]
             [board.table.ops]
             [board.table.render :as table-render]
@@ -287,6 +288,27 @@
                    (flow/dispatch :editor.core.state.focus/clear-focus))))]
        (.addEventListener js/window "mousedown" h true)
        #(.removeEventListener js/window "mousedown" h true)))
+   #js [(str table-id row-id col-id)])
+  ;; Typing on the cell that has the focus starts its input: the cell's editor
+  ;; has the keyboard, and a character typed into it is the first of the text.
+  (react/use-effect
+   (fn []
+     (let [h (fn [^js e]
+               (let [^js t (.-target e)
+                     editable? (and t (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName t)) (.-isContentEditable t)))]
+                 (when (and (= 1 (count (.-key e))) (not editable?)
+                            (not (.-metaKey e)) (not (.-ctrlKey e)) (not (.-altKey e))
+                            (or (not (flow/sub @flow/app-db :board.input.state/is-input-object-id? table-id vk))
+                                ;; Typed before the cell's editor is there to take it.
+                                (some? (get-in @flow/app-db [:common.table.editor.state/first-text table-id]))))
+                   (.preventDefault e)
+                   (swap! flow/app-db
+                          (fn [db]
+                            (let [typed (get-in db [:common.table.editor.state/first-text table-id])]
+                              (cond-> (assoc-in db [:common.table.editor.state/first-text table-id] (str typed (.-key e)))
+                                (nil? typed) (edit/start-edit vk table-id row-id col-id))))))))]
+       (.addEventListener js/window "keydown" h)
+       #(.removeEventListener js/window "keydown" h)))
    #js [(str table-id row-id col-id)])
   (react/use-effect
    (fn [] (fn [] (leave-cell-editor! vk table-id)))
