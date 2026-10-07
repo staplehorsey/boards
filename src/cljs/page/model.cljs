@@ -184,6 +184,13 @@
   []
   (block->data nil {:tag :p :idx (str-index/with-site "1") :content []}))
 
+(defn tail-id
+  "The id of the empty paragraph an upgrade gives the doc `file-id` that has no
+  blocks: made from the doc's id, so every client that upgrades the doc makes
+  the same item."
+  [file-id]
+  (uuid (str "ffffffff" (subs (str file-id) 8))))
+
 (defn page-file? [item]
   (and (= :file (:item-type item)) (= :page (get-in item [:data :file-type]))))
 
@@ -223,5 +230,5 @@
                  (update :data title-data (normalize-title (or text (get-in item [:data :title]))) (or text (get-in item [:data :title]))))
         blocks (if (seq rest-blocks)
                  (mapv (fn [[id b]] (block-item file id (block->data nil b))) rest-blocks)
-                 [(block-item file (random-uuid) (empty-block-data))])]
+                 [(block-item file (tail-id (:item-id file)) (empty-block-data))])]
     [file blocks]))

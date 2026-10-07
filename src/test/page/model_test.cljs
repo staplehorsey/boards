@@ -106,3 +106,11 @@
     (is (= :p (get-in (first blocks) [:data :tag])))
     (is (= {} (get-in (first blocks) [:data :nodes])))
     (is (= "" (get-in file [:data :title])))))
+
+(deftest the-empty-paragraph-of-an-upgrade-has-an-id-of-the-docs
+  (let [item {:item-id #uuid "12345678-0000-4000-8000-0000000000aa" :item-type :file
+              :data {:file-type :page :content {:t {:tag :title :content []}}}}
+        ids (fn [] (map :item-id (second (model/upgrade item))))]
+    (is (= (ids) (ids)) "the same every time")
+    (is (not= (:item-id item) (first (ids))))
+    (is (not= (ids) (map :item-id (second (model/upgrade (assoc item :item-id #uuid "12345678-0000-4000-8000-0000000000bb"))))))))
