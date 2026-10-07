@@ -155,6 +155,7 @@ pub async fn call(
         }
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
+        "ai.usage" => crate::ai_usage::usage(&st, &user, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
         a if crate::usage::handles(a) => crate::usage::call(&st, &user, a, &p).await?,
         a if crate::ai_credits::handles(a) => crate::ai_credits::call(&st, &user, a, &p).await?,
@@ -192,7 +193,7 @@ pub async fn call(
             let existing: Vec<String> = opt_param(&p, "existing")?.unwrap_or_default();
             let count: usize = opt_param(&p, "count")?.unwrap_or(5);
             let existing: Vec<String> = existing.into_iter().take(40).map(|e| e.chars().take(200).collect()).collect();
-            json!({ "ideas": crate::ai::generate_ideas(&st, &topic, &existing, count).await? })
+            json!({ "ideas": crate::ai::generate_ideas(&st, (user.user_id, w), &topic, &existing, count).await? })
         }
         "account.update-user-data" => {
             // `data` is a (nested) transit map of the settings to change, as
@@ -526,6 +527,8 @@ pub async fn call(
             let role = sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             match opt_param::<i64>(&p, "since")?.filter(|s| *s > 0) {
                 None => {
+                    // Opened by its public access: it is listed as shared with them.
+                    sharing::note_public_visit(&st, &item, &user).await?;
                     let res = st.loads.shared(db, &item, role.as_str(), &headers).await?;
                     crate::usage::egress(item.workspace_id, response_size(&res));
                     return Ok(res);
@@ -537,7 +540,7 @@ pub async fn call(
                 }
             }
         }
-        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link" | "items.set-share-password" | "items.set-share-anonymous" | "guests.leave-item"
+        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.get-public-access" | "items.set-public-access" | "items.open-public" | "guests.leave-item"
             | "workspace.get-link-access" | "workspace.set-link-access"
             | "items.list-shared-with-me") => sharing::call(&st, &user, a, &p).await?,
 

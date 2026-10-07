@@ -79,6 +79,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/workspace.export", post(portability::export_route))
         .route("/api/workspace.import", post(portability::import_route).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
         .route("/api/task-export.fetch", get(task_export::fetch))
+        // Someone not signed in, opening an item anyone may open (visitors.rs).
+        .route("/api/account.get-visitor-token", post(visitors::get_visitor_token))
         .route("/api/{action}", post(api::call))
         .route("/stripe/webhook", post(billing::webhook))
         .route("/internal/tls-allowed", get(domains::tls_allowed))
@@ -119,8 +121,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/sso/callback", get(sso::callback))
         .route("/auth/sso/{provider}", get(sso::start))
         .route("/invite/{token}", get(oidc::invite))
-        .route("/share/{token}", get(visitors::share_link))
-        .route("/embed/{token}", get(visitors::embed_link));
+        .route("/embed/{id}", get(visitors::embed_link));
     if let Some(dir) = state.config.client_dir.clone() {
         let index = format!("{dir}/index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));

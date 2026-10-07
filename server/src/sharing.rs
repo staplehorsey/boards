@@ -1,21 +1,24 @@
 //! Sharing boards and folders: with a person (by email; they become a guest
-//! if they aren't a member), a team, or anyone with the link. A share gives
-//! `viewer`, `commenter` (comments only) or `member` (can edit) access to the item and everything inside
-//! it.
+//! if they aren't a member) or a team, as `viewer`, `commenter` (comments
+//! only) or `member` (can edit), for the item and everything inside it; and
+//! public access on the item's own address, as the original has it
+//! (`:public {:access :password :allow-visitor-updates}`, with `:disabled`):
+//! anyone who opens the board or folder's URL gets its access, once they
+//! have entered its password if it has one.
 //!
-//! Anonymous visitors of a link (visitors.rs) view what it shares, or get
-//! its access when the link allows them (`allow-anonymous`).
+//! Anonymous visitors (visitors.rs) reach items only by public access, and
+//! only view unless it allows visitor updates (`allow-visitor-updates`).
 //!
-//! Access to an item is the best of: the caller's workspace role, and any
-//! share on the item or an ancestor that reaches them (directly, through a
-//! team, or through a link they've opened).
+//! Access to an item is the best of: the caller's workspace role, any share
+//! on the item or an ancestor that reaches them (directly or through a team),
+//! and the public access of the nearest item up the tree that says.
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::auth::{hash_secret, new_secret, CurrentUser};
+use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
 use crate::items::{self, Item};
 use crate::state::AppState;
@@ -54,37 +57,126 @@ pub(crate) async fn lineages<'e>(db: impl sqlx::PgExecutor<'e>, items: &[Uuid]) 
     Ok(out)
 }
 
-/// The access `user` has to `item` through shares (not workspace roles). A
-/// visitor (visitors.rs) is reached only by links, and only as a viewer
-/// unless the link allows anonymous visitors its access.
-async fn shared_role(db: &PgPool, item: Uuid, user: &CurrentUser) -> ApiResult<Option<Role>> {
-    let ids = lineage(db, item).await?;
-    let rows: Vec<(String, String, bool)> = sqlx::query_as(
-        "SELECT s.role, s.grantee_kind, s.allow_anonymous FROM shares s
+/// The access `user` has to `item` through shares to them or their teams
+/// (not workspace roles, not public access). A visitor has none.
+async fn shared_role(db: &PgPool, ids: &[Uuid], user: &CurrentUser) -> ApiResult<Option<Role>> {
+    if user.visitor {
+        return Ok(None);
+    }
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT s.role FROM shares s
          WHERE s.item_id = ANY($1) AND (
              (s.grantee_kind = 'user' AND s.grantee_id = $2)
-          OR (s.grantee_kind = 'team' AND EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = s.grantee_id AND tm.user_id = $2))
-          OR (s.grantee_kind = 'link' AND EXISTS (SELECT 1 FROM share_visits v WHERE v.share_id = s.share_id AND v.user_id = $2)
-              -- Links work only while the workspace allows public link access.
-              AND EXISTS (SELECT 1 FROM items i JOIN workspaces w USING (workspace_id) WHERE i.item_id = s.item_id AND w.external_links)))",
+          OR (s.grantee_kind = 'team' AND EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = s.grantee_id AND tm.user_id = $2)))",
     )
-    .bind(&ids)
+    .bind(ids)
     .bind(user.user_id)
     .fetch_all(db)
     .await?;
-    Ok(rows.iter().filter_map(|(role, kind, anonymous)| link_role(user.visitor, role, kind, *anonymous)).max())
+    Ok(rows.iter().filter_map(|r| Role::parse(r).ok()).max())
 }
 
-/// What one share gives: a visitor gets nothing but links, as a viewer
-/// unless the link allows anonymous visitors more.
-fn link_role(visitor: bool, role: &str, kind: &str, allow_anonymous: bool) -> Option<Role> {
-    let role = Role::parse(role).ok()?;
-    match (visitor, kind) {
-        (false, _) => Some(role),
-        (true, "link") if allow_anonymous => Some(role),
-        (true, "link") => Some(role.min(Role::Viewer)),
-        (true, _) => None,
+/// The public access that decides for an item: that of the nearest item up
+/// its tree (it first) with one. Original: the item's `[:policy :public]`.
+#[derive(Debug, Clone)]
+pub struct PublicAccess {
+    /// The item whose setting it is.
+    pub item_id: Uuid,
+    /// `disabled`, `view`, `comment` or `readwrite`.
+    pub access: String,
+    pub password_hash: Option<String>,
+    pub allow_visitor_updates: bool,
+}
+
+async fn public_access(db: &PgPool, ids: &[Uuid]) -> ApiResult<Option<PublicAccess>> {
+    let rows: Vec<(Uuid, String, Option<String>, bool)> =
+        sqlx::query_as("SELECT item_id, access, password_hash, allow_visitor_updates FROM item_public WHERE item_id = ANY($1)")
+            .bind(ids)
+            .fetch_all(db)
+            .await?;
+    Ok(ids.iter().find_map(|id| {
+        rows.iter().find(|r| r.0 == *id).map(|(item_id, access, password_hash, allow)| PublicAccess {
+            item_id: *item_id,
+            access: access.clone(),
+            password_hash: password_hash.clone(),
+            allow_visitor_updates: *allow,
+        })
+    }))
+}
+
+/// What public access gives: the role (a visitor views only, unless visitor
+/// updates are allowed), or nothing.
+fn public_role(access: &str, visitor: bool, allow_visitor_updates: bool) -> Option<Role> {
+    let role = match access {
+        "view" => Role::Viewer,
+        "comment" => Role::Commenter,
+        "readwrite" => Role::Member,
+        _ => return None,
+    };
+    Some(if visitor && !allow_visitor_updates { role.min(Role::Viewer) } else { role })
+}
+
+/// What `user` gets from the public access of `item` (whose lineage is
+/// `ids`): None when there is none (or the workspace turned public links
+/// off); `Err(public item)` when it is behind a password they haven't
+/// entered.
+async fn by_public(db: &PgPool, workspace: Uuid, ids: &[Uuid], user: &CurrentUser) -> ApiResult<Option<Result<Role, Uuid>>> {
+    let Some(p) = public_access(db, ids).await? else { return Ok(None) };
+    let Some(role) = public_role(&p.access, user.visitor, p.allow_visitor_updates) else { return Ok(None) };
+    if !links_allowed(db, workspace).await? {
+        return Ok(None);
     }
+    if p.password_hash.is_some() && !visited(db, p.item_id, user.user_id).await? {
+        return Ok(Some(Err(p.item_id)));
+    }
+    Ok(Some(Ok(role)))
+}
+
+async fn visited(db: &PgPool, item: Uuid, user: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public_visits WHERE item_id = $1 AND user_id = $2)")
+        .bind(item)
+        .bind(user)
+        .fetch_one(db)
+        .await?)
+}
+
+/// Remembers that `user` opened `item` by its public access (so it is
+/// listed as shared with them), unless they are a member of its workspace.
+pub async fn note_public_visit(st: &AppState, item: &Item, user: &CurrentUser) -> ApiResult<()> {
+    if ws::role(&st.db, item.workspace_id, user.user_id).await?.is_some() && !user.visitor {
+        return Ok(());
+    }
+    let ids = lineage(&st.db, item.item_id).await?;
+    if let Some(p) = public_access(&st.db, &ids).await? {
+        if public_role(&p.access, user.visitor, p.allow_visitor_updates).is_some() {
+            sqlx::query("INSERT INTO public_visits (item_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                .bind(p.item_id)
+                .bind(user.user_id)
+                .execute(&st.db)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether someone not signed in may open `item` (its public access lets
+/// visitors in, the workspace allows public links and guests): what a
+/// visitor session is made for.
+pub async fn anyone_may_open(db: &PgPool, item: Uuid) -> ApiResult<bool> {
+    let Some(workspace): Option<Uuid> = sqlx::query_scalar("SELECT workspace_id FROM items WHERE item_id = $1 AND deleted IS NULL")
+        .bind(item)
+        .fetch_optional(db)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let ids = lineage(db, item).await?;
+    let open = public_access(db, &ids).await?.is_some_and(|p| public_role(&p.access, true, p.allow_visitor_updates).is_some());
+    Ok(open && links_allowed(db, workspace).await? && !ws::settings(db, workspace).await?.prevent_external_sharing)
+}
+
+fn password_required() -> ApiError {
+    ApiError::Coded(StatusCode::LOCKED, "password-required", "This is password protected.".into())
 }
 
 /// The caller's access to `item`: workspace role or shares, whichever is
@@ -99,13 +191,23 @@ pub async fn require_item(st: &AppState, item: &Item, user: &CurrentUser, min: R
     if by_role.is_some() && crate::teams::hidden_items(&st.db, item.workspace_id, user.user_id).await?.contains(&item.item_id) {
         by_role = None;
     }
-    let mut by_share = shared_role(&st.db, item.item_id, user).await?;
+    let ids = lineage(&st.db, item.item_id).await?;
+    let mut by_share = shared_role(&st.db, &ids, user).await?;
+    let mut locked = None;
+    match by_public(&st.db, item.workspace_id, &ids, user).await? {
+        Some(Ok(r)) => by_share = by_share.max(Some(r)),
+        Some(Err(public_item)) => locked = Some(public_item),
+        None => {}
+    }
     // A workspace that shares nothing outside itself has no guests.
-    if by_role.is_none() && by_share.is_some() && ws::settings(&st.db, item.workspace_id).await?.prevent_external_sharing {
+    if by_role.is_none() && (by_share.is_some() || locked.is_some()) && ws::settings(&st.db, item.workspace_id).await?.prevent_external_sharing {
         by_share = None;
+        locked = None;
     }
     match by_role.max(by_share) {
         Some(r) if r >= min => Ok(r),
+        // More is behind a password they haven't entered.
+        _ if locked.is_some() => Err(password_required()),
         Some(_) => Err(ApiError::Forbidden(format!("needs {} access", min.as_str()))),
         None => Err(ApiError::Forbidden("this hasn't been shared with you".into())),
     }
@@ -178,9 +280,6 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let outside = || {
                 ApiError::Coded(StatusCode::FORBIDDEN, "external-sharing-disabled", "This workspace doesn't share outside itself.".into())
             };
-            if internal_only && p.get("email").and_then(Value::as_str).is_none() && p.get("team-id").and_then(Value::as_str).is_none() {
-                return Err(outside());
-            }
             if let Some(email) = p.get("email").and_then(Value::as_str) {
                 let email = email.trim().to_lowercase();
                 if !email.contains('@') {
@@ -258,45 +357,16 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .await?;
                 json!({ "share-id": share_id })
             } else {
-                // A link share, optionally behind a password; not where the
-                // workspace turned public link access off.
-                if !links_allowed(db, item.workspace_id).await? {
-                    return Err(links_disabled());
-                }
-                let secret = new_secret();
-                let password = match p.get("password").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                    Some(pw) => Some(crate::accounts::hash_password(pw).await?),
-                    None => None,
-                };
-                // Anonymous visitors only view, unless the link allows them its access
-                // (the original's "Allow anonymous comments (and edits)").
-                let anonymous = p.get("allow-anonymous").and_then(Value::as_bool).unwrap_or(false);
-                sqlx::query(
-                    "INSERT INTO shares (share_id, item_id, grantee_kind, link_hash, link_token, role, created_by, password_hash, allow_anonymous)
-                     VALUES ($1, $2, 'link', $3, $4, $5, $6, $7, $8)",
-                )
-                .bind(share_id)
-                .bind(item.item_id)
-                .bind(hash_secret(&secret))
-                .bind(link_token::seal(&secret))
-                .bind(role.as_str())
-                .bind(me)
-                .bind(&password)
-                .bind(anonymous)
-                .execute(db)
-                .await?;
-                json!({ "share-id": share_id, "url": format!("{}/share/{}", st.config.public_url, secret), "token": secret,
-                        "password?": password.is_some(), "allow-anonymous?": anonymous })
+                // Anyone with the link is the item's public access now
+                // (items.set-public-access).
+                return Err(ApiError::BadRequest("share with an email or a team; for anyone with the link, set the item's public access".into()));
             }
         }
         "items.list-shares" => {
             let item = items::get(db, get(p, "item-id")?).await?;
-            let mine = require_item(st, &item, user, Role::Viewer).await?;
-            // A link's address is for those who may share the item.
-            let editor = mine >= Role::Member;
-            let rows: Vec<(Uuid, String, Option<Uuid>, String, Option<String>, Option<String>, bool, bool, Option<String>)> = sqlx::query_as(
-                "SELECT s.share_id, s.grantee_kind, s.grantee_id, s.role, u.email, t.name, s.password_hash IS NOT NULL,
-                        s.allow_anonymous, s.link_token FROM shares s
+            require_item(st, &item, user, Role::Viewer).await?;
+            let rows: Vec<(Uuid, String, Option<Uuid>, String, Option<String>, Option<String>)> = sqlx::query_as(
+                "SELECT s.share_id, s.grantee_kind, s.grantee_id, s.role, u.email, t.name FROM shares s
                  LEFT JOIN users u ON s.grantee_kind = 'user' AND u.user_id = s.grantee_id
                  LEFT JOIN teams t ON s.grantee_kind = 'team' AND t.team_id = s.grantee_id
                  WHERE s.item_id = $1 ORDER BY s.created",
@@ -304,56 +374,143 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .bind(item.item_id)
             .fetch_all(db)
             .await?;
-            json!(rows.into_iter().map(|(id, kind, grantee, role, email, team, password, anonymous, token)| {
-                let token = token.filter(|_| editor).and_then(|t| link_token::open(&t));
-                json!({
-                "share-id": id, "kind": kind, "grantee-id": grantee, "role": match role.as_str() { "member" => "editor", "commenter" => "commenter", _ => "viewer" },
-                "email": email, "team-name": team, "password?": password, "allow-anonymous?": anonymous,
-                "url": token.as_ref().map(|t| format!("{}/share/{t}", st.config.public_url)), "token": token })
-            }).collect::<Vec<_>>())
+            json!(rows.into_iter().map(|(id, kind, grantee, role, email, team)| json!({
+                "share-id": id, "kind": kind, "grantee-id": grantee,
+                "role": match role.as_str() { "member" => "editor", "commenter" => "commenter", _ => "viewer" },
+                "email": email, "team-name": team })).collect::<Vec<_>>())
         }
-        "items.set-share-password" => {
-            // Puts a password on a link share, or (without `password`) takes it off.
-            // People who unlocked it with the old password have to enter the new one.
-            let share: Uuid = get(p, "share-id")?;
-            let (item_id, kind): (Uuid, String) = sqlx::query_as("SELECT item_id, grantee_kind FROM shares WHERE share_id = $1")
-                .bind(share)
-                .fetch_optional(db)
-                .await?
-                .ok_or_else(|| ApiError::NotFound("share".into()))?;
-            if kind != "link" {
-                return Err(ApiError::BadRequest("only link shares have a password".into()));
+        "items.get-public-access" => {
+            // The public access of the item's own address: its own setting, or
+            // (`inherited-from`) the one of the folder it is in that decides.
+            // Original: `[:policy :public]`.
+            let item = items::get(db, get(p, "item-id")?).await?;
+            let mine = require_item(st, &item, user, Role::Viewer).await?;
+            let ids = lineage(db, item.item_id).await?;
+            let public = public_access(db, &ids).await?;
+            let mut out = json!({ "access": "disabled", "password?": false, "allow-visitor-updates": false,
+                                  "url": format!("{}/?item={}", st.config.public_url, item.item_id),
+                                  "links-allowed?": links_allowed(db, item.workspace_id).await?,
+                                  "can-change?": mine >= Role::Member });
+            if let Some(pa) = public {
+                out["access"] = json!(pa.access);
+                out["password?"] = json!(pa.password_hash.is_some());
+                out["allow-visitor-updates"] = json!(pa.allow_visitor_updates);
+                if pa.item_id != item.item_id {
+                    out["inherited-from"] = json!(pa.item_id);
+                }
             }
-            let item = items::get(db, item_id).await?;
-            require_item(st, &item, user, Role::Member).await?;
-            let password = match p.get("password").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                Some(pw) => Some(crate::accounts::hash_password(pw).await?),
-                None => None,
+            out
+        }
+        "items.set-public-access" => {
+            // `access` (disabled, view, comment, readwrite), `password` (empty or
+            // null takes it off; absent keeps it), `allow-visitor-updates`. For
+            // editors, up to their own access; not where the workspace turned
+            // public links off or shares nothing outside itself.
+            let item = items::get(db, get(p, "item-id")?).await?;
+            if !matches!(item.item_type.as_str(), "file" | "folder" | "multipage") {
+                return Err(ApiError::BadRequest("only boards, docs and folders have public access".into()));
+            }
+            let mine = require_item(st, &item, user, Role::Member).await?;
+            let current: Option<(String, Option<String>, bool)> =
+                sqlx::query_as("SELECT access, password_hash, allow_visitor_updates FROM item_public WHERE item_id = $1")
+                    .bind(item.item_id)
+                    .fetch_optional(db)
+                    .await?;
+            let access = match p.get("access").and_then(Value::as_str) {
+                Some(a @ ("disabled" | "view" | "comment" | "readwrite")) => a.to_string(),
+                Some(other) => return Err(ApiError::BadRequest(format!("access is disabled, view, comment or readwrite, not {other}"))),
+                None => current.as_ref().map(|c| c.0.clone()).unwrap_or_else(|| "disabled".into()),
             };
-            sqlx::query("UPDATE shares SET password_hash = $2 WHERE share_id = $1").bind(share).bind(&password).execute(db).await?;
-            sqlx::query("DELETE FROM share_visits WHERE share_id = $1").bind(share).execute(db).await?;
-            shares_changed(st, item.workspace_id, Some(item.item_id));
-            json!({ "password?": password.is_some() })
-        }
-        "items.set-share-anonymous" => {
-            // Whether anonymous visitors of a link get its access (comments,
-            // edits) or only view. Original: "Allow anonymous comments"
-            // (`:allow-visitor-updates`).
-            let share: Uuid = get(p, "share-id")?;
-            let allow: bool = get(p, "allow")?;
-            let (item_id, kind): (Uuid, String) = sqlx::query_as("SELECT item_id, grantee_kind FROM shares WHERE share_id = $1")
-                .bind(share)
-                .fetch_optional(db)
-                .await?
-                .ok_or_else(|| ApiError::NotFound("share".into()))?;
-            if kind != "link" {
-                return Err(ApiError::BadRequest("only links have anonymous visitors".into()));
+            if access != "disabled" {
+                if ws::settings(db, item.workspace_id).await?.prevent_external_sharing {
+                    return Err(ApiError::Coded(StatusCode::FORBIDDEN, "external-sharing-disabled", "This workspace doesn't share outside itself.".into()));
+                }
+                if !links_allowed(db, item.workspace_id).await? {
+                    return Err(links_disabled());
+                }
+                if public_role(&access, false, true).is_some_and(|r| r > mine) {
+                    return Err(ApiError::Forbidden("you can't give more access than you have".into()));
+                }
             }
-            let item = items::get(db, item_id).await?;
-            require_item(st, &item, user, Role::Member).await?;
-            sqlx::query("UPDATE shares SET allow_anonymous = $2 WHERE share_id = $1").bind(share).bind(allow).execute(db).await?;
+            let (password, new_password) = match p.get("password") {
+                None => (current.as_ref().and_then(|c| c.1.clone()), false),
+                Some(Value::Null) => (None, true),
+                Some(Value::String(pw)) if pw.is_empty() => (None, true),
+                Some(Value::String(pw)) => {
+                    if pw.chars().count() < 8 {
+                        return Err(ApiError::BadRequest("a password has at least 8 characters".into()));
+                    }
+                    (Some(crate::accounts::hash_password(pw).await?), true)
+                }
+                Some(_) => return Err(ApiError::BadRequest("password: text".into())),
+            };
+            let allow = match p.get("allow-visitor-updates") {
+                None => current.as_ref().map(|c| c.2).unwrap_or(false),
+                Some(v) => v.as_bool().ok_or_else(|| ApiError::BadRequest("allow-visitor-updates: true or false".into()))?,
+            };
+            sqlx::query(
+                "INSERT INTO item_public (item_id, access, password_hash, allow_visitor_updates, updated_by) VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (item_id) DO UPDATE SET access = $2, password_hash = $3, allow_visitor_updates = $4, updated_by = $5, updated = now()",
+            )
+            .bind(item.item_id)
+            .bind(&access)
+            .bind(&password)
+            .bind(allow)
+            .bind(me)
+            .execute(db)
+            .await?;
+            // People who entered the old password enter the new one.
+            if new_password {
+                sqlx::query("DELETE FROM public_visits WHERE item_id = $1").bind(item.item_id).execute(db).await?;
+            }
             shares_changed(st, item.workspace_id, Some(item.item_id));
-            json!({ "allow-anonymous?": allow })
+            json!({ "access": access, "password?": password.is_some(), "allow-visitor-updates": allow })
+        }
+        "items.open-public" => {
+            // Opens an item by its public access, with its password when it has
+            // one (423 `password-required`, or `wrong-password`); the caller
+            // then has it as shared with them.
+            let item = items::get(db, get(p, "item-id")?).await?;
+            // A member opens it as any item of their workspace.
+            if !user.visitor && ws::role(db, item.workspace_id, me).await?.is_some() {
+                return Ok(json!({ "item-id": item.item_id, "workspace-id": item.workspace_id, "member?": true }));
+            }
+            let ids = lineage(db, item.item_id).await?;
+            let not_public = || ApiError::NotFound("this isn't shared".into());
+            let pa = public_access(db, &ids).await?.ok_or_else(not_public)?;
+            if public_role(&pa.access, user.visitor, pa.allow_visitor_updates).is_none() {
+                return Err(not_public());
+            }
+            if !links_allowed(db, item.workspace_id).await? {
+                return Err(links_disabled());
+            }
+            if let Some(hash) = &pa.password_hash {
+                if !visited(db, pa.item_id, me).await? {
+                    let Some(given) = p.get("password").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                        return Err(password_required());
+                    };
+                    // Ten tries per person, and a hundred in all (visitors are cheap to make).
+                    if !st.limiter.allow(&format!("public-password:{}:{me}", pa.item_id), 10, std::time::Duration::from_secs(600))
+                        || !st.limiter.allow(&format!("public-password:{}", pa.item_id), 100, std::time::Duration::from_secs(600))
+                    {
+                        return Err(ApiError::Coded(StatusCode::TOO_MANY_REQUESTS, "rate-limited", "Too many tries. Wait a few minutes.".into()));
+                    }
+                    if !crate::accounts::verify_password(given, Some(hash.clone())).await {
+                        return Err(ApiError::Coded(StatusCode::LOCKED, "wrong-password", "That password isn't right.".into()));
+                    }
+                }
+            }
+            // The workspace's own rules (no guests) still apply.
+            require_item(st, &item, user, Role::Viewer).await.or_else(|e| match e {
+                ApiError::Coded(StatusCode::LOCKED, ..) => Ok(Role::Viewer),
+                e => Err(e),
+            })?;
+            sqlx::query("INSERT INTO public_visits (item_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                .bind(pa.item_id)
+                .bind(me)
+                .execute(db)
+                .await?;
+            json!({ "item-id": item.item_id, "workspace-id": item.workspace_id, "member?": false })
         }
         "guests.leave-item" => {
             // A guest gives back a board or folder shared with them: their own
@@ -369,10 +526,9 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .execute(db)
                 .await?
                 .rows_affected();
-            let visits = sqlx::query(
-                "DELETE FROM share_visits v USING shares s WHERE v.share_id = s.share_id AND s.item_id = $1 AND v.user_id = $2",
-            )
-            .bind(item.item_id)
+            let ids = lineage(db, item.item_id).await?;
+            let visits = sqlx::query("DELETE FROM public_visits WHERE item_id = ANY($1) AND user_id = $2")
+            .bind(&ids)
             .bind(me)
             .execute(db)
             .await?
@@ -416,49 +572,6 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             shares_changed(st, item.workspace_id, Some(item.item_id));
             json!({})
         }
-        "items.open-share-link" => {
-            // Records that the caller opened a link share; answers the item.
-            // A link with a password asks for it once from each person (423
-            // `password-required`, or `wrong-password` for a bad one).
-            let secret: String = get(p, "token")?;
-            let (share, item_id, password): (Uuid, Uuid, Option<String>) =
-                sqlx::query_as("SELECT share_id, item_id, password_hash FROM shares WHERE link_hash = $1")
-                    .bind(hash_secret(&secret))
-                    .fetch_optional(db)
-                    .await?
-                    .ok_or_else(|| ApiError::NotFound("this link no longer works".into()))?;
-            let link_workspace: Uuid = sqlx::query_scalar("SELECT workspace_id FROM items WHERE item_id = $1").bind(item_id).fetch_one(db).await?;
-            if !links_allowed(db, link_workspace).await? {
-                return Err(links_disabled());
-            }
-            if let Some(hash) = password {
-                let unlocked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM share_visits WHERE share_id = $1 AND user_id = $2)")
-                    .bind(share)
-                    .bind(me)
-                    .fetch_one(db)
-                    .await?;
-                if !unlocked {
-                    let Some(given) = p.get("password").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-                        return Err(ApiError::Coded(StatusCode::LOCKED, "password-required", "This link is password protected.".into()));
-                    };
-                    // Ten tries per person, and a hundred in all (visitors are cheap to make).
-                    if !st.limiter.allow(&format!("share-password:{share}:{me}"), 10, std::time::Duration::from_secs(600))
-                        || !st.limiter.allow(&format!("share-password:{share}"), 100, std::time::Duration::from_secs(600))
-                    {
-                        return Err(ApiError::Coded(StatusCode::TOO_MANY_REQUESTS, "rate-limited", "Too many tries. Wait a few minutes.".into()));
-                    }
-                    if !crate::accounts::verify_password(given, Some(hash)).await {
-                        return Err(ApiError::Coded(StatusCode::LOCKED, "wrong-password", "That password isn't right.".into()));
-                    }
-                }
-            }
-            sqlx::query("INSERT INTO share_visits (share_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-                .bind(share)
-                .bind(me)
-                .execute(db)
-                .await?;
-            json!({ "item-id": item_id })
-        }
         "items.list-shared-with-me" => {
             let rows: Vec<Item> = sqlx::query_as(
                 "SELECT DISTINCT i.item_id, i.workspace_id, i.parent_id, i.item_type, i.data, i.title, i.stag, i.created, i.updated, i.deleted
@@ -466,7 +579,12 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                  WHERE i.deleted IS NULL AND (
                      (s.grantee_kind = 'user' AND s.grantee_id = $1)
                   OR (s.grantee_kind = 'team' AND EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = s.grantee_id AND tm.user_id = $1))
-                  OR (s.grantee_kind = 'link' AND EXISTS (SELECT 1 FROM share_visits v WHERE v.share_id = s.share_id AND v.user_id = $1)))
+                  )
+                   AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = i.workspace_id AND m.user_id = $1)
+                 UNION
+                 SELECT i.item_id, i.workspace_id, i.parent_id, i.item_type, i.data, i.title, i.stag, i.created, i.updated, i.deleted
+                 FROM public_visits v JOIN items i USING (item_id)
+                 WHERE v.user_id = $1 AND i.deleted IS NULL
                    AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = i.workspace_id AND m.user_id = $1)",
             )
             .bind(me)
@@ -476,21 +594,6 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         other => return Err(ApiError::UnknownAction(other.to_string())),
     })
-}
-
-/// How a link's token is kept so its editors can copy the link again
-/// (`shares.link_token`; `link_hash` is what opening a link checks). Kept in
-/// the clear for now: encrypting it at rest changes these two functions only.
-mod link_token {
-    /// What is stored for `token`.
-    pub fn seal(token: &str) -> String {
-        token.to_string()
-    }
-
-    /// The token back from what is stored (None if it can't be read).
-    pub fn open(stored: &str) -> Option<String> {
-        Some(stored.to_string())
-    }
 }
 
 /// Whether workspace `w` allows public link access.

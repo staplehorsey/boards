@@ -420,6 +420,8 @@
   (let [code (get-in e [:body :error])]
     (case code
       "ai-disabled" "AI isn't set up on this server."
+      ;; Original: "You’ve used all of your AI credits." (lhg), on the server's 402.
+      "ai-credits-exhausted" "You’ve used all of your AI credits."
       "ai-unavailable" (or (get-in e [:body :message]) "The AI service didn't answer. Try again in a moment.")
       (or (get-in e [:body :message]) "Something went wrong. Try again."))))
 
@@ -434,7 +436,9 @@
                                 {:role :assistant :text (if (str/blank? message) "Done." message)
                                  :tool-calls (mapv #(select-keys % [:name :input :error]) tool-calls)}))))
       (.catch (fn [e]
-                (flow/dispatch ::finish-turn turn {:role :assistant :text (error-text e) :error? true})))))
+                (flow/dispatch ::finish-turn turn (cond-> {:role :assistant :text (error-text e) :error? true}
+                                                    (= "ai-credits-exhausted" (get-in e [:body :error]))
+                                                    (assoc :credits-exhausted? true)))))))
 
 (defn submit
   "Asks the agent `text`, with the images attached, in the open chat (a new

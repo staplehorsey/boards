@@ -294,7 +294,7 @@ pub async fn app_config(State(st): State<AppState>, headers: axum::http::HeaderM
         "auth": st.config.auth.as_str(),
         "setup-needed": crate::accounts::setup_needed(&st).await,
         "sign-in": crate::sso::methods(&st, workspace).await,
-        "email": crate::mail::enabled(&st),
+        "email": crate::mail::on(&st),
         // The version handshake (docs/DISTRIBUTION.md): which Boards this is
         // and the oldest client protocol it serves.
         "version": crate::version::version(),

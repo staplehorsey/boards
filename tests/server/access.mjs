@@ -1,5 +1,5 @@
 // Asking for access: a viewer asks for editor access (admins approve or
-// deny), a person without access asks for a board, and a link share with a
+// deny), a person without access asks for a board, and public access with a
 // password asks for it once.
 //
 //   BOARDS_URL=http://localhost:8697 node tests/server/access.mjs
@@ -43,36 +43,33 @@ await run('access', async () => {
   const board = boardWrite({title: 'Secret plans'});
   await alice.write(w, [board.item]);
 
-  await step('a link share with a password asks for it', async () => {
-    const share = await alice.call('items.share', {'item-id': board.id, role: 'viewer', password: 'open-sesame'});
-    assert.equal(share['password?'], true);
-    const token = share.url.split('/').pop();
-    const listed = await alice.call('items.list-shares', {'item-id': board.id});
-    assert.equal(listed.find(s => s['share-id'] === share['share-id'])['password?'], true);
-    await rejects(eve.call('items.open-share-link', {token}), 423, 'password-required');
-    await rejects(eve.call('items.open-share-link', {token, password: 'nope-nope'}), 423, 'wrong-password');
-    await rejects(eve.call('items.sync-shared', {'item-id': board.id}), 403);
-    const opened = await eve.call('items.open-share-link', {token, password: 'open-sesame'});
+  await step('public access with a password asks for it', async () => {
+    const fay = user('AccFay');
+    await fay.workspace();
+    const set = await alice.call('items.set-public-access', {'item-id': board.id, access: 'view', password: 'open-sesame'});
+    assert.equal(set['password?'], true);
+    assert.equal((await alice.call('items.get-public-access', {'item-id': board.id}))['password?'], true);
+    await rejects(eve.call('items.open-public', {'item-id': board.id}), 423, 'password-required');
+    await rejects(eve.call('items.open-public', {'item-id': board.id, password: 'nope-nope'}), 423, 'wrong-password');
+    await rejects(eve.call('items.sync-shared', {'item-id': board.id}), 423, 'password-required');
+    const opened = await eve.call('items.open-public', {'item-id': board.id, password: 'open-sesame'});
     assert.equal(opened['item-id'], board.id);
     assert.equal((await eve.call('items.sync-shared', {'item-id': board.id})).role, 'viewer');
     // Unlocked once: no password the second time.
-    await eve.call('items.open-share-link', {token});
+    await eve.call('items.open-public', {'item-id': board.id});
     // The owner changes it: people have to unlock again.
-    await alice.call('items.set-share-password', {'share-id': share['share-id'], password: 'brand-new-one'});
-    await rejects(eve.call('items.open-share-link', {token}), 423, 'password-required');
-    await eve.call('items.open-share-link', {token, password: 'brand-new-one'});
+    await alice.call('items.set-public-access', {'item-id': board.id, password: 'brand-new-one'});
+    await rejects(eve.call('items.open-public', {'item-id': board.id}), 423, 'password-required');
+    await eve.call('items.open-public', {'item-id': board.id, password: 'brand-new-one'});
     // Without one, anyone signed in opens it.
-    await alice.call('items.set-share-password', {'share-id': share['share-id']});
-    await dee.call('items.open-share-link', {token});
-    await rejects(eve.call('items.set-share-password', {'share-id': share['share-id'], password: 'hijack-it-now'}), 403);
-  });
-
-  await step('the share link route sends a locked link to the password page', async () => {
-    const share = await alice.call('items.share', {'item-id': board.id, role: 'viewer', password: 'another-one-9'});
-    const token = share.url.split('/').pop();
-    const res = await cy.get(`/share/${token}`);
-    assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `/?share=${token}`);
+    await alice.call('items.set-public-access', {'item-id': board.id, password: null});
+    await fay.call('items.open-public', {'item-id': board.id});
+    // Members never need it, and only editors change it.
+    assert.equal((await cy.call('items.open-public', {'item-id': board.id}))['member?'], true);
+    await rejects(eve.call('items.set-public-access', {'item-id': board.id, password: 'hijack-it-now'}), 403);
+    await rejects(cy.call('items.set-public-access', {'item-id': board.id, password: 'hijack-it-now'}), 403);
+    await alice.call('items.set-public-access', {'item-id': board.id, access: 'disabled'});
+    await rejects(fay.call('items.sync-shared', {'item-id': board.id}), 403);
   });
 
   const fresh = boardWrite({title: 'Needs a request'});

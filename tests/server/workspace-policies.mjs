@@ -97,22 +97,22 @@ await run('workspace policies', async browser => {
     await attach(bob, w, 'more.txt', 10, board.id);
   });
 
-  await step('no sharing outside the workspace: guests lose access, no new outside shares or links', async () => {
+  await step('no sharing outside the workspace: guests lose access, no new outside shares or public access', async () => {
     await carl.call('account.get-user'); // Carl has an account (shares go to it).
     const board = boardWrite({title: 'Roadmap'});
     await ann.write(w, [board.item]);
     await ann.call('items.share', {'item-id': board.id, email: carl.email, role: 'viewer'});
-    const link = await ann.call('items.share', {'item-id': board.id, role: 'viewer'});
+    await ann.call('items.set-public-access', {'item-id': board.id, access: 'view'});
     assert.ok((await carl.call('items.sync-shared', {'item-id': board.id})));
     await openTab(annPage, 'Security');
     await annPage.locator('[data-wc=prevent-external-sharing]').getByRole('switch').click();
     await waitFor(async () => (await data(ann, w))['prevent-external-sharing?'] === true, {message: 'sharing blocked'});
     await rejects(carl.call('items.sync-shared', {'item-id': board.id}), 403);
     await rejects(ann.call('items.share', {'item-id': board.id, email: email('PolOut'), role: 'viewer'}), 403, 'external-sharing-disabled');
-    await rejects(ann.call('items.share', {'item-id': board.id, role: 'viewer'}), 403, 'external-sharing-disabled');
-    // A link made before opens nothing for someone outside.
+    await rejects(ann.call('items.set-public-access', {'item-id': board.id, access: 'comment'}), 403, 'external-sharing-disabled');
+    // Public access turned on before opens nothing for someone outside.
     const eve = user('PolEve');
-    await eve.call('items.open-share-link', {token: link.url.split('/').pop()}).catch(() => null);
+    await eve.call('items.open-public', {'item-id': board.id}).catch(() => null);
     await rejects(eve.call('items.sync-shared', {'item-id': board.id}), 403);
     // Members still share with each other.
     await ann.call('items.share', {'item-id': board.id, email: bob.email, role: 'editor'});

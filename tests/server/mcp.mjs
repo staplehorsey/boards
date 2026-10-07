@@ -214,12 +214,14 @@ await run('mcp', async browser => {
 
   await step('sharing and export', async () => {
     const shared = await tool('share_item', {item_id: boardId, email: email('Zed'), role: 'viewer'});
-    const link = await tool('share_item', {item_id: boardId, role: 'editor'});
-    assert.match(link.url, /\/share\//);
+    // Without an email or a team: anyone with the link, the board's public access.
+    const pub = await tool('share_item', {item_id: boardId, role: 'editor'});
+    assert.equal(pub.access, 'readwrite');
+    assert.ok(pub.url.includes(boardId), pub.url);
     const shares = await tool('list_shares', {item_id: boardId});
-    assert.equal(shares.length, 2);
+    assert.equal(shares.length, 1);
     await tool('unshare_item', {share_id: shared['share-id']});
-    assert.equal((await tool('list_shares', {item_id: boardId})).length, 1);
+    assert.equal((await tool('list_shares', {item_id: boardId})).length, 0);
     const exported = await tool('export', {item_id: boardId});
     const imported = await tool('import', {workspace_id: workspaceId, file_base64: exported.file_base64});
     assert.ok(imported.items >= 20 || imported['item-count'] >= 20 || JSON.stringify(imported).length > 2, JSON.stringify(imported));

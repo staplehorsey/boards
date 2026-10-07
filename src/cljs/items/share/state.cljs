@@ -1,9 +1,11 @@
 (ns items.share.state
-  "Sharing a board or folder with a person (by email), a team of the
-  workspace, or anyone with a link, as an editor or a viewer; and the items
-  shared with the user. Original: items.share.state (show-share-menu, the
-  share service) over the server's items.share, items.list-shares,
-  items.unshare and items.list-shared-with-me (docs/SERVER.md).
+  "Sharing a board or folder with a person (by email) or a team of the
+  workspace, as an editor, commenter or viewer; its public access (anyone
+  with its link: the item's own address, `:public {:access :password
+  :allow-visitor-updates}`); and the items shared with the user. Original:
+  items.share.state (show-share-menu, the share service) over the server's
+  items.share, items.list-shares, items.unshare, items.get-public-access,
+  items.set-public-access and items.list-shared-with-me (docs/SERVER.md).
   The local app shares nothing: there is nobody to share with."
   (:require [app.api :as api]
             [app.root.state :as root]
@@ -20,8 +22,6 @@
 
 (flow/reg-sub ::shares (fn [db item-id] (get-in db [::shares item-id])))
 (flow/reg-sub ::error (fn [db] (::error db)))
-;; The URL of the link share made last (the server keeps only its hash).
-(flow/reg-sub ::new-link (fn [db] (::new-link db)))
 (flow/reg-sub ::busy? (fn [db] (boolean (::busy? db))))
 
 (defn- message-of [e] (or (some-> e :body :message) "Something went wrong"))
@@ -36,15 +36,16 @@
 (flow/reg-event ::shares-loaded (fn [db item-id shares] (assoc-in db [::shares item-id] (vec shares))))
 (flow/reg-event ::failed (fn [db message] (-> db (assoc ::error message) (dissoc ::busy?))))
 
-(declare load-link-access)
+(declare load-link-access load-public)
 
 (defn show-share-menu
   "Opens the Share dialog of item `item-id`, on `:initial-tab` (:share, or
   :embed for a board). Original: show-share-menu."
   [db item-id & [{:keys [initial-tab]}]]
-  (-> (dissoc db ::error ::new-link)
+  (-> (dissoc db ::error)
       (root/set-modal-view modal-id {:item-id item-id :initial-tab initial-tab})
       (load-shares item-id)
+      (load-public item-id)
       (load-link-access)
       (load-access-requests item-id)))
 
@@ -71,27 +72,30 @@
                 (fn [db item-id team-id role]
                   (share! db item-id "items.share" {:item-id item-id :team-id team-id :role role})))
 
-(flow/reg-event ::create-link
-                ;; A link may have a password (items.share's `password`): people enter it once.
-                (fn [db item-id role & [password]]
-                  (share! db item-id "items.share" (cond-> {:item-id item-id :role role}
-                                                    (seq password) (assoc :password password))
-                          :on-success #(flow/dispatch ::link-made (:url %)))))
+;; ---------------------------------------------------------------------------
+;; Public access: anyone who opens the item's own address. Original: the share
+;; menu's "Anyone with a link" (PTf), its password (ATf) and "Allow anonymous
+;; comments" (DTf), over [:policy :public].
 
-;; Puts a password on a link share, or (without one) takes it off. Original: the share
-;; menu's password field (the :share-with-password plan feature).
-(flow/reg-event ::set-share-password
-                (fn [db item-id share-id password]
-                  (share! db item-id "items.set-share-password"
-                          (cond-> {:share-id share-id} (seq password) (assoc :password password)))))
+(flow/reg-sub ::public (fn [db item-id] (get-in db [::public item-id])))
 
-(flow/reg-event ::link-made (fn [db url] (assoc db ::new-link url)))
+(defn load-public [db item-id]
+  (-> (api/service! "items.get-public-access" {:item-id item-id})
+      (.then #(flow/dispatch ::public-loaded item-id %))
+      (.catch (fn [_] nil)))
+  db)
 
-;; Whether people who aren't signed in get the link's access (comments, edits)
-;; or only view. Original: "Allow anonymous comments" (:allow-visitor-updates).
-(flow/reg-event ::set-share-anonymous
-                (fn [db item-id share-id allow?]
-                  (share! db item-id "items.set-share-anonymous" {:share-id share-id :allow allow?})))
+(flow/reg-event ::load-public load-public)
+(flow/reg-event ::public-loaded (fn [db item-id public] (assoc-in db [::public item-id] public)))
+
+(flow/reg-event ::set-public-access
+                ;; `changes`: any of :access ("disabled" "view" "comment" "readwrite"),
+                ;; :password (nil takes it off), :allow-visitor-updates.
+                (fn [db item-id changes]
+                  (-> (api/service! "items.set-public-access" (assoc changes :item-id item-id))
+                      (.then (fn [_] (flow/dispatch ::done) (flow/dispatch ::load-public item-id)))
+                      (.catch #(flow/dispatch ::failed (message-of %))))
+                  (-> db (dissoc ::error) (assoc ::busy? true))))
 
 (flow/reg-event ::unshare
                 (fn [db item-id share-id]
@@ -178,11 +182,10 @@
 (flow/reg-sub ::section-id section-id)
 
 (defn permission-summary
-  "What the Share button says about who can open the item: a link's access
-  first, else a team's members, else the workspace's. Original: hgi."
-  [{:keys [shares links-allowed? team-name requests]}]
-  (let [roles (if links-allowed? (set (keep #(when (= "link" (:kind %)) (:role %)) shares)) #{})
-        can (cond (roles "editor") "edit" (roles "commenter") "comment" (seq roles) "view")
+  "What the Share button says about who can open the item: its public
+  access first, else a team's members, else the workspace's. Original: hgi."
+  [{:keys [public links-allowed? team-name requests]}]
+  (let [can (when links-allowed? ({"view" "view" "comment" "comment" "readwrite" "edit"} (:access public)))
         n (count requests)]
     (cond-> (cond can (str "Current permissions: anyone with a link can " can)
                   team-name (str "Current permissions: shared with " team-name " team members")
@@ -190,8 +193,8 @@
       (pos? n) (str "\n" n " pending " (if (= 1 n) "request" "requests")))))
 
 (flow/reg-sub ::permission-summary
-              (fn [{:keys [shares links-allowed? team requests]} _]
-                (permission-summary {:shares shares :links-allowed? links-allowed? :team-name (:name team) :requests requests}))
+              (fn [{:keys [public links-allowed? team requests]} _]
+                (permission-summary {:public public :links-allowed? links-allowed? :team-name (:name team) :requests requests}))
               (fn [item-id]
-                {:shares [::shares item-id] :links-allowed? [::links-allowed?] :requests [::access-requests item-id]
+                {:public [::public item-id] :links-allowed? [::links-allowed?] :requests [::access-requests item-id]
                  :team [:team.state.workspace-teams/section-team [::section-id item-id]]}))

@@ -498,7 +498,7 @@ pub async fn reset(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Value
 pub async fn forgot(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Value>) -> ApiResult<Json<Value>> {
     require_builtin(&st)?;
     limit(&st, &ip)?;
-    if !crate::mail::enabled(&st) {
+    if !crate::mail::on(&st) {
         return Ok(Json(json!({ "emailed": false, "message": "Ask an admin of your workspace for a reset link." })));
     }
     let email = str_param(&p, "email")?.trim().to_lowercase();
