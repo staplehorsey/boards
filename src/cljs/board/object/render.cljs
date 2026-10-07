@@ -245,6 +245,22 @@
         (recur (conj out (:gfx it)) (rest items)))
       out)))
 
+(def ^:dynamic *code-box*
+  "Bound to {:width w} while a code object is drawn: its code blocks' box is as wide as the object,
+  drawn over the canvas color. (Elsewhere a box is as wide as its code.)"
+  nil)
+
+(defn code-gutter
+  "The line numbers' room beside code at `font-size` px (the code's, 0.85 of the text's) in a run of
+  `lines` blocks: {:width (to the rule), :pad (to the text), :x (of the numbers' middle)}, as the original
+  makes them: two characters (three from 100 lines) and a character's width around, in whole units.
+  Original: xxc and its pad (main.js:209044, 490091)."
+  [font-size lines]
+  (let [c (* 0.6 font-size)
+        a (js/Math.round (/ c 2))
+        width (js/Math.round (+ a a (* (max 2 (count (str lines))) c)))]
+    {:width width :pad (+ width a) :x (/ width 2)}))
+
 (defn text-gfx
   "[:g.content …] for laid-out blocks (see `lay-out`); `line-x` gives a
   line's x, lines start at `top`; `fill` is a color or a function of a
@@ -271,22 +287,38 @@
                                                     ;; Headings and code lines sit one or two groups deeper.
                                                     (case tag
                                                       (:h1 :h2 :h3) [:g g]
-                                                      :code-block [:g nil [:g g]]
+                                                      :code-block [:g (when-let [{:keys [x n]} (:gutter b)]
+                                                                        [:text {:x (+ (line-x (first lines)) x) :y (+ y (:pad-top (first lines) 0) base)
+                                                                                :font-size bfs :font-family layout/code-font-family
+                                                                                :text-anchor :middle :data-fill "code-line-number/default"
+                                                                                :fill "oklch(0% 0 248 / 30%)"}
+                                                                         (str n)])
+                                                                    [:g g]]
                                                       g))))]))
                        [top []]
                        laid-out))
         code-box (fn [run]
                    ;; A run of code blocks in one box. Original: the code block
-                   ;; group's background (code-bg, code-border).
+                   ;; group's background (code-bg, code-border), and the rule of the line numbers.
                    (let [first-line (first (:lines (first run)))
                          x (line-x first-line)
-                         w (+ (:x layout/code-block-padding)
-                              (js/Math.ceil (reduce max 0 (mapcat #(map :width (:lines %)) run))))
-                         h (reduce + 0 (mapcat #(map :height (:lines %)) run))]
-                     (into [:g [:rect {:x (+ x 0.5) :y (+ (:top (first run)) 0.5) :width (dec w) :height (dec h) :rx 3.5 :ry 3.5
+                         pad (or (:pad (:gutter (first run))) (:x layout/code-block-padding))
+                         w (or (:width *code-box*)
+                               (+ pad (js/Math.ceil (reduce max 0 (mapcat #(map :width (:lines %)) run)))))
+                         top (:top (first run))
+                         h (reduce + 0 (mapcat #(map :height (:lines %)) run))
+                         gutter (:gutter (first run))]
+                     (-> [:g]
+                         (cond-> *code-box*
+                           (conj [:rect {:x (+ x 0.5) :y (+ top 0.5) :width (dec w) :height (dec h) :rx 3.5 :ry 3.5
+                                         :data-fill "canvas/canvas" :fill "#F0F4F7"}]))
+                         (conj [:rect {:x (+ x 0.5) :y (+ top 0.5) :width (dec w) :height (dec h) :rx 3.5 :ry 3.5
                                        :data-fill "code-bg/default" :fill "oklch(90% 0.014 248 / 50%)"
-                                       :data-stroke "code-border/default" :stroke "oklch(0% 0 248 / 10%)" :stroke-width 1}]]
-                           (map :gfx run))))]
+                                       :data-stroke "code-border/default" :stroke "oklch(0% 0 248 / 10%)" :stroke-width 1}])
+                         (cond-> gutter
+                           (conj [:line {:stroke-width 1 :x1 (+ x (:width gutter) 0.5) :y1 top :x2 (+ x (:width gutter) 0.5) :y2 (+ top h)
+                                         :data-stroke "code-border/default" :stroke "oklch(0% 0 248 / 10%)"}]))
+                         (into (map :gfx run)))))]
     (into [:g.content]
           (mapcat (fn [run]
                     (cond
@@ -359,6 +391,19 @@
                 (update-in [:lines (dec (count (:lines b)))] #(update % :height + pad)))))
           v))))
 
+(defn- code-gutters
+  "The line numbers of the runs of code blocks of `bs` ([[id block] …]) that have them (the object
+  says so, or the first block of the run): {block-id {:width :pad :x :n}}, n the number of the block in
+  its run. Original: wxc and the group's line count (Oy)."
+  [bs object font-size]
+  (into {}
+        (mapcat (fn [run]
+                  (when (and (= :code-block (:tag (second (first run))))
+                             (or (get-in object [:data :line-numbers?]) (:line-numbers? (second (first run)))))
+                    (let [g (code-gutter (:font-size (layout/block-style :code-block font-size)) (count run))]
+                      (map-indexed (fn [i [id _]] [id (assoc g :n (inc i))]) run)))))
+        (partition-by (fn [[_ b]] (if (= :code-block (:tag b)) :code (gensym))) bs)))
+
 (defn lay-out
   "The blocks of `object` laid out: [{:id :tag :level :indent :number
   :lines}], :indent being how far the text is indented (in px). Numbered
@@ -376,17 +421,19 @@
                                       [[] b out])))
                                 [[] nil {}] bs))]
     (pad-code-groups
-     (for [[id block] bs
+     (for [gutters [(code-gutters bs object font-size)]
+           [id block] bs
            :let [tokens (get (code-line-tokens bs) id)
+                 gutter (get gutters id)
                  level (:indent block 0)
                  tag (:tag block)
                  code? (= :code-block tag)
                  style (layout/block-style tag font-size)
                  indent (if code?
-                          (:x layout/code-block-padding)
+                          (or (:pad gutter) (:x layout/code-block-padding))
                           (* spacing (+ level (if (list-tags tag) 1 0))))]]
        {:id id :tag tag :level level :indent indent :number (numbers id) :checked? (:checked? block)
-        :style style
+        :style style :gutter gutter
         :lines (mapv #(cond-> (assoc % :idx (:idx block) :tag tag :indent indent :checked? (:checked? block) :style style)
                         ;; The room after a code line, inside its box.
                         code? (update :width + (:x layout/code-block-padding)))

@@ -120,7 +120,7 @@
   [style font-size]
   (let [lh (:lh style)]
     (cond (and (:bold? style) (not (:title? style))) (- (:font-size style) (if (> (:font-size style) 30) 0.2 0.1))
-          (:mono? style) (- lh (* (/ 7 24) lh))
+          (:mono? style) (/ (js/Math.ceil (* 2 (- lh (* (/ 7 24) lh)))) 2)
           :else (baseline font-size))))
 
 (defn block-text

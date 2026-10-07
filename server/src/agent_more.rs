@@ -47,7 +47,7 @@ fn object_schema() -> Value {
             "align": {"type": "string", "description": "text: left, center, right"},
             "frame_type": {"type": "string", "description": "frame: plain, desktop, iphone-14, iphone-x, iphone-8, android, android-tablet, ipad, apple-watch"},
             "parent": {"type": "string", "description": "a frame or section (id or ref) the object sits in"},
-            "participants": {"type": "array", "description": "sequence_diagram: the participants, left to right, each a name or {name, color}"},
+            "participants": {"type": "array", "description": "sequence_diagram: the participants, left to right, each a name or {name, color, type: actor|database|boundary|control|queue|collections}"},
             "events": {"type": "array", "description": "sequence_diagram: the messages, top to bottom, each {from, to, text, dashed, head: arrow|none|...}; from and to are participant names (or positions from 0)"},
             "children": {"type": "array", "description": "mindmap, mindmap_node: the branches, each {text, color?, children: [...]}"},
             "layout": {"type": "string", "description": "mindmap: horizontal or vertical"},

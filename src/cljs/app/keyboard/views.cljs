@@ -5,6 +5,7 @@
             [app.keyboard.state :as state]
             [app.root.state]
             [command.state]
+            [debug.sidebar.state]
             [items.new.state]
             [reagent.core :as r]
             [reagent.ratom :as ratom]
@@ -22,8 +23,8 @@
 
 (defn global-shortcuts
   "The app-wide shortcuts every frame binds. Renders no DOM. Original: Qie.
-  defmod-shift-f12 and defmod-shift-y only act with the debug feature, which the
-  local app lacks.
+  defmod-shift-f12 (the debug sidebar) and defmod-shift-y only act with the debug feature, which
+  the local app lacks unless the person is a platform admin or sets it in the local config.
   defmod-, opens the Preferences page, which the reference build shows nothing for locally.
   defmod-. opens or closes the AI chat (the command Agent), where the server has one;
   elsewhere it does nothing, as in the reference build locally."
@@ -34,6 +35,8 @@
     "defmod-k" #(consume! :command.state/open-cmd-menu)
     ;; Original: the Agent command's keybinding (n$m, "defmod-.").
     "defmod-." #(when (flow/<sub :ai.chat.state/available?) (consume! :ai.chat.state/toggle-open))
+    ;; The debug sidebar, for staff and developers.
+    "defmod-shift-f12" #(when (flow/<sub :debug.sidebar.state/debug?) (consume! :debug.sidebar.state/toggle-sidebar))
     ;; The browser's save page, except in Arc (whose command bar takes it).
     "defmod-s" (fn [] true)
     "defmod-esc" #(consume! :app.root.state/dispatch-go-to-parent)

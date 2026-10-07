@@ -618,8 +618,35 @@ created, last-used}]}`, `installations.remove {installation-id}`.
 - **Diagrams from text** (`agent_mermaid.rs`, the original's agent tools):
   `flowchart_create` (Mermaid flowchart: shapes by brackets, labeled links,
   subgraphs as sections, laid out in layers; one connected graph per call),
-  `sequence_diagram_create` (Mermaid `sequenceDiagram`), `mindmap_create`
-  (an indented outline).
+  `sequence_diagram_create` (Mermaid `sequenceDiagram`; `actor` sets the
+  person icon), `mindmap_create` (an indented outline).
+- **Sequence diagrams, read and edited** (`agent_sequence.rs`, the original's
+  `sequence_diagram_read` and `sequence_diagram_edit`; its `compound->ednl`,
+  Tqg). `sequence_diagram_read {sd_id}` returns the diagram as EDNL, one EDN
+  vector per line: participants left to right
+  (`[:participant {:id "2b9f4c" :type :actor :color :blue} "Alice"]`), then
+  messages top to bottom (`[:message {:id … :from … :to … :deco :dashes
+  :head :none} "label"]`). Ids are the shortest unique prefix, 6 or more
+  characters, of each part's UUID; whole UUIDs work too.
+  `sequence_diagram_edit {sd_id, delete?, update?, insert_after?, move_after?}`
+  applies its operations in that order:
+  - `delete`: participants (their messages go with them) or messages.
+  - `update`: `[[id, ednl]]` sets labels, `:type`, `:color`, a message's
+    `:from`/`:to`, `:deco` and `:head`.
+  - `insert_after`: `{participants, messages}` as `[[anchor, [ednl…]]]`. New
+    parts carry placeholder `:id`s that later lines and anchors can use. A
+    null anchor means the start; a deleted part's id means its place.
+  - `move_after`: `[[id, anchor]]`, the port's way to reorder participants
+    and messages.
+
+  The answer is the new EDNL, a summary, and the id each placeholder became.
+  Order keys are renumbered and `:gfx` is dropped, so the open app lays the
+  diagram out and draws it again. Mistakes go back to the model with what to
+  do ("Participant not found: … Use sequence_diagram_read …").
+- **The selection:** `ai.chat` takes `selected-ids`, the objects selected on
+  the open board (up to 20). Those on that board that the person may see are
+  named with their kinds in the agent's prompt, so "this" means them, and a
+  selected sequence diagram points the agent at the two tools above.
 - **Workspace and tree:** `list_workspaces`, `list_items` (folders, boards,
   docs and tabbed folders), `search`, `create_board`, `create_folder`
   (`tabbed: true` makes a tabbed folder whose boards are its tabs),

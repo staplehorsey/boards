@@ -67,10 +67,17 @@ pub const INSTRUCTIONS: &str = "You are the Boards agent, an assistant inside a 
 
 /// The part of the system prompt that names where the person is: after the
 /// cached instructions, as it differs between chats.
-pub fn scope_prompt(workspace: Uuid, board: Option<Uuid>, folder: Option<&(Uuid, String)>) -> String {
+pub fn scope_prompt(workspace: Uuid, board: Option<Uuid>, folder: Option<&(Uuid, String)>, selected: &[(Uuid, String)]) -> String {
     let mut s = format!("The workspace is {workspace}.");
     if let Some(b) = board {
         s.push_str(&format!(" The person has the board {b} open; unless they say otherwise, \"this board\" means it."));
+    }
+    if !selected.is_empty() {
+        let list: Vec<String> = selected.iter().map(|(id, kind)| format!("{id} ({kind})")).collect();
+        s.push_str(&format!(" Selected on it: {}; \"this\" or \"the selection\" means them.", list.join(", ")));
+        if selected.iter().any(|(_, k)| k == "sequence_diagram") {
+            s.push_str(" Read a sequence diagram with sequence_diagram_read and change it with sequence_diagram_edit.");
+        }
     }
     if let Some((f, title)) = folder {
         s.push_str(&format!(
@@ -350,6 +357,26 @@ async fn scope(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<(Uuid,
     Ok((w, board, folder))
 }
 
+/// The objects the person has selected on the open board (`selected-ids`),
+/// with their kinds, for the agent: "this" means them. Original: the chat's
+/// context of the selection. Only objects of that board count.
+async fn selection(st: &AppState, user: &CurrentUser, w: Uuid, board: Option<Uuid>, p: &Value) -> ApiResult<Vec<(Uuid, String)>> {
+    let Some(board) = board else { return Ok(vec![]) };
+    let ids: Vec<Uuid> = p["selected-ids"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()?.parse().ok()).take(MAX_SELECTED).collect()).unwrap_or_default();
+    let mut out = vec![];
+    for id in ids {
+        let Ok(item) = crate::mcp::lookup(st, w, user.user_id, id).await else { continue };
+        if item.parent_id == Some(board) && item.item_type == "object" && item.deleted.is_none() {
+            let kind = crate::agent_more::summarize(&item, false)["type"].as_str().unwrap_or("object").to_string();
+            out.push((id, kind));
+        }
+    }
+    Ok(out)
+}
+
+/// The most selected objects named to the agent.
+const MAX_SELECTED: usize = 20;
+
 pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
     if !p["messages"].is_null() {
         return chat_unsaved(st, user, p).await;
@@ -416,7 +443,7 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
     messages.push(turn);
     save(st, chat_id, &messages, None).await?;
     let t = Turn { convo: api_messages(&messages), results: vec![], queue: vec![], calls: vec![], round: 0, text: String::new(),
-                   model, board, folder, workspace: w };
+                   model, board, folder, workspace: w, selected: selection(st, user, w, board, p).await? };
     run(st, user, &ai, chat_id, messages, t, None).await
 }
 
@@ -456,6 +483,8 @@ struct Turn {
     board: Option<Uuid>,
     folder: Option<(Uuid, String)>,
     workspace: Uuid,
+    /// The selection on the board when the turn started.
+    selected: Vec<(Uuid, String)>,
 }
 
 impl Turn {
@@ -463,7 +492,7 @@ impl Turn {
         json!({ "convo": self.convo, "results": self.results,
                 "queue": self.queue.iter().map(|(id, n, i)| json!({ "id": id, "name": n, "input": i })).collect::<Vec<_>>(),
                 "calls": self.calls, "round": self.round, "text": self.text, "model": self.model,
-                "board": self.board, "folder": self.folder, "workspace": self.workspace })
+                "board": self.board, "folder": self.folder, "workspace": self.workspace, "selected": self.selected })
     }
 
     fn from_json(v: &Value) -> Option<Turn> {
@@ -482,6 +511,7 @@ impl Turn {
             board: serde_json::from_value(v["board"].clone()).ok().flatten(),
             folder: serde_json::from_value(v["folder"].clone()).ok().flatten(),
             workspace: serde_json::from_value(v["workspace"].clone()).ok()?,
+            selected: serde_json::from_value(v["selected"].clone()).unwrap_or_default(),
         })
     }
 }
@@ -495,7 +525,7 @@ enum Decision {
 
 /// Runs the agent until it answers, or a delete waits for the person.
 async fn run(st: &AppState, user: &CurrentUser, ai: &crate::ai_keys::Resolved, chat: Uuid, mut messages: Vec<Value>, mut t: Turn, mut decision: Option<Decision>) -> ApiResult<Value> {
-    let scope = scope_prompt(t.workspace, t.board, t.folder.as_ref());
+    let scope = scope_prompt(t.workspace, t.board, t.folder.as_ref(), &t.selected);
     let tools = api_tools(true);
     loop {
         while let Some((id, name, input)) = t.queue.first().cloned() {
@@ -685,7 +715,8 @@ async fn chat_unsaved(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
     if !ai.byo {
         crate::ai_usage::require_credits(st, w).await?;
     }
-    let scope = scope_prompt(w, board, folder.as_ref());
+    let selected = selection(st, user, w, board, p).await?;
+    let scope = scope_prompt(w, board, folder.as_ref(), &selected);
     let tools = api_tools(false);
     let mut calls = vec![];
     for round in 0..MAX_ROUNDS {
@@ -790,8 +821,8 @@ mod tests {
             let (system, tools) = (system_blocks(&scope), api_tools(true));
             crate::ai_provider::anthropic_body(&crate::ai_provider::Request { model: "claude-sonnet-5-5", system: &system, messages, tools: &tools, max_tokens: 8192 })
         };
-        let a = body(scope_prompt(w, None, None), &[json!({"role": "user", "content": "hi"})]);
-        let b = body(scope_prompt(Uuid::new_v4(), Some(w), None), &[]);
+        let a = body(scope_prompt(w, None, None, &[]), &[json!({"role": "user", "content": "hi"})]);
+        let b = body(scope_prompt(Uuid::new_v4(), Some(w), None, &[]), &[]);
         // A breakpoint on the fixed instructions, the same bytes for every chat.
         assert_eq!(a["system"][0]["cache_control"], json!({"type": "ephemeral"}));
         assert_eq!(a["system"][0], b["system"][0]);

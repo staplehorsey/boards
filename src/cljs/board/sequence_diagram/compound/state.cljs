@@ -16,9 +16,10 @@
   board.sequence-diagram.compound.comment.state.
   The hover quick-add of a selected diagram (the + slots and the pills along
   a lifeline) is board.sequence-diagram.compound.quickadd.
-  TODO(port): the AI tools' view of a diagram (Tqg; the port has no AI tool
-  framework). The same changes are made with the keys, the bar and the context
-  menu of the selected part."
+  The AI tools' view of a diagram (Tqg, compound->ednl; sequence_diagram_read
+  and sequence_diagram_edit) is the server's: server/src/agent_sequence.rs
+  reads and edits the :diagram as EDNL, and this client lays it out again
+  when the changed object loads."
   (:require [board.canvas.events :as events]
             [board.compound.selection :as selection-state :refer [clear-selection select-sub-object selected-sub-object]]
             [board.contextbar.state.frame :as contextbar-frame]

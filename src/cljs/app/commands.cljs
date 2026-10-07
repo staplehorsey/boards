@@ -15,6 +15,7 @@
             [app.server :as server]
             [workspace.settings.state]
             [color-mode.state]
+            [debug.sidebar.state]
             [command.cmd.help]
             [command.registry :as registry]
             [items.new.modal.state]
@@ -155,6 +156,15 @@
               :disabled? (= workspace-id (:workspace-id active))
               :on-invoke-fn #(server/switch-workspace! workspace-id)})))))
 
+(defn- debug-commands
+  "Open or close the debug sidebar, for staff and developers. Original: the command of Nre
+  (main.js:244023)."
+  []
+  (let [open? (<sub :debug.sidebar.state/open?)]
+    [{:id :toggle-debug-sidebar :title (if open? "Close debug sidebar" "Open debug sidebar") :icon :bug-20
+      :category :debug :shortcut "defmod-shift-f12" :disabled? (not (<sub :debug.sidebar.state/debug?))
+      :on-invoke-event [:debug.sidebar.state/toggle-sidebar]}]))
+
 (defn- commands* []
   (let [current (<sub :color-mode.state/color-mode)
         options (<sub :color-mode.state/color-mode-options)]
@@ -162,7 +172,7 @@
                                     ;; Original order: lre comes before the download (mre).
                                     (when (<sub :app.api/server-mode?) [report-command])
                                     [(last help-commands)]
-                                    (color-mode-commands current options) (navigation-commands) (new-item-commands) (spelling-commands)
+                                    (color-mode-commands current options) (navigation-commands) (debug-commands) (new-item-commands) (spelling-commands)
                                   (when (<sub :app.api/server-mode?) (server-commands))))]))
 
 (defn app-commands [] [commands*])

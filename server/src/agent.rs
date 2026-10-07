@@ -75,7 +75,7 @@ fn run_node(r: &Value) -> Value {
 }
 
 /// The block tags an object's text may have, and a doc's.
-const OBJECT_TAGS: &[&str] = &["p", "ul", "ol", "checklist"];
+pub const OBJECT_TAGS: &[&str] = &["p", "ul", "ol", "checklist"];
 
 fn block_of(spec: &Value, i: usize, allowed: &[&str]) -> ApiResult<(String, Value)> {
     let (tag, content, checked) = match spec {
@@ -484,7 +484,7 @@ fn make_mind_nodes(
 // Sequence diagrams
 
 /// The colors new participants take in turn (board.sequence-diagram.diagram/participant-colors).
-const PARTICIPANT_COLORS: [&str; 5] = ["dark-purple", "blue", "green", "orange", "red"];
+pub const PARTICIPANT_COLORS: [&str; 5] = ["dark-purple", "blue", "green", "orange", "red"];
 
 /// A sequence diagram object as the client makes it
 /// (board.sequence-diagram.compound.tool, diagram): its `:diagram` holds the
@@ -498,17 +498,21 @@ fn make_sequence_diagram(o: &Value, ctx: &mut Ctx) -> ApiResult<Made> {
     let mut participants = Map::new();
     let mut ids: Vec<(Uuid, String)> = vec![];
     for (i, p) in specs.iter().enumerate() {
-        let (name, color) = match p {
-            Value::String(s) => (s.clone(), None),
-            Value::Object(_) => (str_of(p, "name").or_else(|| str_of(p, "text")).unwrap_or("").to_string(), str_of(p, "color")),
-            _ => return Err(ApiError::BadRequest("a participant is a name or {name, color}".into())),
+        let (name, color, kind) = match p {
+            Value::String(s) => (s.clone(), None, None),
+            Value::Object(_) => (str_of(p, "name").or_else(|| str_of(p, "text")).unwrap_or("").to_string(), str_of(p, "color"), str_of(p, "type")),
+            _ => return Err(ApiError::BadRequest("a participant is a name or {name, color, type}".into())),
         };
         let id = Uuid::new_v4();
         let color = color.unwrap_or(PARTICIPANT_COLORS[i % PARTICIPANT_COLORS.len()]);
-        participants.insert(
-            id.to_string(),
-            json!({ ":identifier": id, ":content": content_of(&json!(name), OBJECT_TAGS)?, ":style": { ":color": kw(color) }, ":order": [i + 1] }),
-        );
+        let mut part = json!({ ":identifier": id, ":content": content_of(&json!(name), OBJECT_TAGS)?, ":style": { ":color": kw(color) }, ":order": [i + 1] });
+        // Its icon (board.sequence-diagram.diagram/participant-types); a plain one has none.
+        match kind {
+            None | Some("participant") => {}
+            Some(t @ ("actor" | "database" | "boundary" | "control" | "queue" | "collections")) => part[":type"] = json!(kw(t)),
+            Some(t) => return Err(ApiError::BadRequest(format!("participant type {t}: actor, database, boundary, control, queue or collections"))),
+        }
+        participants.insert(id.to_string(), part);
         ids.push((id, name));
     }
     let end = |v: &Value| -> ApiResult<Uuid> {
