@@ -10,8 +10,10 @@
   the desktop app's Help menu) shows it again."
   (:require [common.button :as button]
             [local.sample :as sample]
+            [onboarding.tour.state :as onboarding]
             [reagent.core :as r]
-            [reagent.dom.client :as rdc]))
+            [reagent.dom.client :as rdc]
+            [uni.flow :as flow]))
 
 (def ^:private seen-key "boards.tour.seen")
 
@@ -162,6 +164,8 @@
     (letfn [(attempt [tries]
               (cond
                 (storage-get seen-key) nil
+                ;; A tour of the app's (someone invited to a board) comes first.
+                (onboarding/tour-ahead? @flow/app-db) nil
                 (or (>= (count (available-steps)) 3) (zero? tries)) (when (seq (available-steps)) (start!))
                 :else (js/setTimeout #(attempt (dec tries)) 300)))]
       (js/setTimeout #(attempt 20) 600))))

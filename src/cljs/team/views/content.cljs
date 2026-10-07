@@ -18,6 +18,7 @@
             [items.views.titlebar :as titlebar]
             [red.content-size]
             [team.state.workspace-teams]
+            [team.views.home-intro :as home-intro]
             [team.views.icon :as team-icon]
             [workspace.settings.state :as settings]
             [uni.core :refer [css cx]]
@@ -162,6 +163,8 @@
   ;; The empty-state image (Jqi) comes from folder.views.grid/folder-items.
   [:div {:class (css :display :flex :flex-direction :column :height "100%" :width "100%")}
    [header {:section section :team team}]
+   ;; Original: QPi, the home tab's "Give your team a home".
+   [home-intro/intro team]
    [:div {:class (css :flex 1 :position :relative)}
     ;; Original: lQi (the banner's offset below a header without tabs).
     [folder/folder {:section section :multiselect-top (+ 48 74 -30)}]]])

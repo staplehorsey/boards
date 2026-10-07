@@ -77,6 +77,25 @@ pub async fn call(
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
             }
+            // When the account was made, and what was shared with the person, by
+            // whom: the tour for people invited to a file (original invite-data,
+            // onboarding.tour.invite-to-file).
+            let created: chrono::DateTime<chrono::Utc> =
+                sqlx::query_scalar("SELECT created FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
+            let shared: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+                "SELECT s.item_id, u.name FROM shares s LEFT JOIN users u ON u.user_id = s.created_by
+                  WHERE s.grantee_kind = 'user' AND s.grantee_id = $1 ORDER BY s.created DESC LIMIT 50",
+            )
+            .bind(me)
+            .fetch_all(db)
+            .await?;
+            if let Some(o) = out.as_object_mut() {
+                o.insert("created".into(), json!(created));
+                o.insert("invite-data".into(), json!({
+                    "shared-item-ids": shared.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+                    "inviter": shared.first().and_then(|(_, n)| n.clone()),
+                }));
+            }
             out
         }
         "account.get-avatar" => {
