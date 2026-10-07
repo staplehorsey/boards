@@ -150,7 +150,7 @@
   chips) is editor.ref.plugins.search-menu.
   The display-as menu of a mention of an item (Workspace link, Link, Title) is
   editor.ref.plugins.display-as-menu.
-  TODO(port): the menu's Embed option, which shows the item as a nest block."
+  Its Embed option shows the item as a nest frame (editor.embed.views, editor.nest.views)."
   [object-type]
   (filterv some?
            [slash/plugin

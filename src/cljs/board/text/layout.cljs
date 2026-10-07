@@ -131,6 +131,38 @@
 
 (defn- mark-set [marks] (set (map nodes/mark-key marks)))
 
+(def ^:private ref-sizes
+  "A mention's gap, icon and padding by font size: [padding gap icon]. Original: the
+  :board-text/<size> editor themes' PI, MI and NI (Z9 times each size's factor)."
+  {13 [2.5 2 10] 15 [3.75 3 14] 18 [5 4 16] 21 [6.25 5 18] 27 [7.5 6 24] 36 [8.75 7 32] 60 [12.5 10 48]
+   90 [20 16 64] 126 [35 28 96] 220 [50 40 192] 385 [80 64 320] 675 [120 96 512]})
+
+(defn ref-metrics
+  "The room a mention's chip takes at `font-size`: {:pad (before and after the
+  text), :gap (between the icon and the text), :icon (its size)}. The chip
+  starts with the padding, the icon and the gap, and ends with the padding.
+  Original: Izh and Gzh."
+  [font-size]
+  (let [[pad gap icon] (or (ref-sizes font-size)
+                           (let [k (/ font-size 27)] [(* 7.5 k) (* 6 k) (* 24 k)]))]
+    {:pad pad :gap gap :icon icon :left (+ pad gap icon) :right pad}))
+
+(defn- ref-mark [marks] (some #(when (= :ref (nodes/mark-key %)) %) marks))
+
+(defn- mark-refs
+  "`leaves` with :ref-first? and :ref-last? on the ones that start or end a
+  mention (a mention is the leaves in a row under the same :ref mark)."
+  [leaves]
+  (let [v (vec leaves)]
+    (vec (map-indexed
+          (fn [i l]
+            (if-let [m (ref-mark (:marks l))]
+              (assoc l
+                     :ref-first? (not= m (some-> (nth v (dec i) nil) :marks ref-mark))
+                     :ref-last? (not= m (some-> (nth v (inc i) nil) :marks ref-mark)))
+              l))
+          v))))
+
 (def code-padding
   "The room inline code takes beside its text: border and padding on each
   side, and its right margin. Original: the :code mark style (yD: 1px
@@ -146,18 +178,41 @@
           (contains? ms :code) (+ (measure text font-size ms) (:left code-padding) (:right code-padding))
           :else (measure text font-size ms))))
 
+(declare piece-width)
+
+(def ^:private ref-margin
+  "The room after a mention's chip, outside it. Original: Gzh's margin."
+  2)
+
+(defn- piece-advance
+  "How far a piece (or run) moves the line along: its width and the margin after a mention."
+  [{:keys [rmargin] :as piece} font-size]
+  (+ (piece-width piece font-size) (or rmargin 0)))
+
+(defn- piece-width
+  "The width of a piece (or run): its text and, as the part of a mention that
+  starts or ends it, the room of the chip's icon or its end."
+  [{:keys [text marks lpad rpad]} font-size]
+  (+ (measure-leaf text font-size marks) (or lpad 0) (or rpad 0)))
+
+(def ^:private ^:dynamic *font-size* 27)
+
 (defn- trim-end [s] (.replace s #"\s+$" ""))
 
 (defn- range-pieces
   "The parts of `leaves` (with their :start offsets) from `from` to `to`."
   [leaves from to]
-  (keep (fn [{:keys [start text] :as l}]
-          (let [a (max from start) b (min to (+ start (count text)))]
-            (when (< a b) (assoc l :text (subs text (- a start) (- b start))))))
+  (keep (fn [{:keys [start text ref-first? ref-last?] :as l}]
+          (let [end (+ start (count text))
+                a (max from start) b (min to end)]
+            (when (< a b)
+              (cond-> (assoc l :text (subs text (- a start) (- b start)))
+                (and ref-first? (= a start)) (assoc :lpad (:left (ref-metrics *font-size*)))
+                (and ref-last? (= b end)) (assoc :rpad (:right (ref-metrics *font-size*)) :rmargin ref-margin)))))
         leaves))
 
 (defn- pieces-width [pieces font-size]
-  (reduce + 0 (map #(measure-leaf (:text %) font-size (:marks %)) pieces)))
+  (reduce + 0 (map #(piece-advance % font-size) pieces)))
 
 (defn- fit-width
   "Width of the text from `from` to `to`, trailing white space left out."
@@ -171,7 +226,7 @@
   [runs font-size]
   (let [runs (loop [runs (vec runs)]
                (let [r (peek runs)]
-                 (if (and r (empty? (:marks r)) (re-find #"\s$" (:text r)))
+                 (if (and r (every? #(= :ref (nodes/mark-key %)) (:marks r)) (re-find #"\s$" (:text r)))
                    (let [t (trim-end (:text r))]
                      (if (empty? t) (recur (pop runs)) (conj (pop runs) (assoc r :text t))))
                    runs)))]
@@ -217,22 +272,29 @@
   [lines]
   (reduce + 0 (map :height lines)))
 
+(declare lay-out-block*)
+
 (defn lay-out-block
   "The lines of `content` (a block's :content) at `font-size`, no wider
   than `max-width` (nil: no limit): [{:text :width :runs}], each run
   {:text :marks :ids :x :width} with :x from the line's start. Lines keep
   their trailing spaces, as the original's do."
   [content font-size max-width]
-  (let [leaves (second (reduce (fn [[start out] l] [(+ start (count (:text l))) (conj out (assoc l :start start))])
-                               [0 []] (nodes/leaves-with-ids content)))
+  (binding [*font-size* font-size]
+    (lay-out-block* content font-size max-width)))
+
+(defn- lay-out-block*
+  [content font-size max-width]
+  (let [leaves (mark-refs (second (reduce (fn [[start out] l] [(+ start (count (:text l))) (conj out (assoc l :start start))])
+                                          [0 []] (nodes/leaves-with-ids content))))
         text (apply str (map :text leaves))]
     (if (empty? text)
       [{:text "" :width 0 :height (or (:lh *style*) (line-height font-size)) :runs [{:text "" :marks [] :ids [] :x 0 :width 0}]}]
       (mapv (fn [[from to]]
               (let [pieces (range-pieces leaves from to)
                     runs (second (reduce (fn [[x out] p]
-                                           (let [w (measure-leaf (:text p) font-size (:marks p))]
-                                             [(+ x w) (conj out (-> (select-keys p [:text :marks :ids]) (assoc :x x :width w)))]))
+                                           (let [w (piece-width p font-size)]
+                                             [(+ x w (or (:rmargin p) 0)) (conj out (-> (select-keys p [:text :marks :ids :lpad :rpad :rmargin]) (assoc :x x :width w)))]))
                                          [0 []] pieces))]
                 {:text (subs text from to) :runs runs :width (line-width runs font-size)
                  :height (run-line-height runs font-size)}))
