@@ -11,6 +11,7 @@
   The discussion's threads can be replied to, edited, quoted and resolved from
   this page (board.comment.discussion)."
   (:require [board.plan.fields :as fields]
+            [board.plan.task.field-views :as field-views]
             [account.state.user]
             [app.api :as api]
             [board.comment.discussion :as discussion]
@@ -144,6 +145,8 @@
                        :on-click (when can? #(flow/dispatch :items.state.pinlist/toggle-favorite id))}
          [icon/icon {:icon (if in? :obj-star-fill-20 :obj-star-outline-20)}]])
       [delete-button id]]
+     ;; The custom fields (Status, Lead, Member), once the container has a config.
+     [field-views/fields-block task]
      [:div
       [:label {:class "us-86e79ae0 us-68b53c54 us-697757cf us-6c6b3e92 us-25a13ba8 us-d568c145"} "Assignee"]
       [:div {:class "us-a7164f45 us-ead932ae"}

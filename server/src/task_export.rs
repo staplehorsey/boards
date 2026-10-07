@@ -115,7 +115,9 @@ pub fn csv(
     tasks: &[Item],
     names: &std::collections::HashMap<String, String>,
     comments: Option<&std::collections::HashMap<Uuid, Vec<String>>>,
+    container: &Value,
 ) -> String {
+    let labels = crate::task_config::status_labels(container);
     let mut head: Vec<String> = HEADER.iter().map(|s| s.to_string()).collect();
     if comments.is_some() {
         head.push("Comments".into());
@@ -129,11 +131,13 @@ pub fn csv(
             _ => t.title.clone(),
         };
         let status = if g("archived?") == Value::Bool(true) {
-            "Archived"
+            "Archived".to_string()
+        } else if let Some(label) = crate::task_config::status_of(&d, container, &labels) {
+            label
         } else if g("completed?") == Value::Bool(true) || g("done?") == Value::Bool(true) {
-            "Done"
+            "Done".to_string()
         } else {
-            "Open"
+            "Open".to_string()
         };
         let assignee = match (g("assignee-ids"), g("assigned-to")) {
             (Value::Null, other) => people(&other, names),
@@ -145,7 +149,7 @@ pub fn csv(
         };
         let mut cells = vec![
             title,
-            status.to_string(),
+            status,
             assignee,
             text_of(&g("due-date")),
             tags,
@@ -171,6 +175,10 @@ pub async fn fetch(State(st): State<AppState>, Query(q): Query<Params>, user: Cu
     }
     crate::sharing::require_item(&st, &board, &user, Role::Viewer).await?;
     let container = data(&board).get(":task-container-id").and_then(|v| v.as_str()).and_then(|s| s.parse::<Uuid>().ok());
+    let container_data = match container {
+        Some(c) => items::get(db, c).await.map(|i| data(&i)).unwrap_or(Value::Null),
+        None => Value::Null,
+    };
     let tasks: Vec<Item> = match container {
         Some(c) => sqlx::query_as(
             "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
@@ -195,7 +203,7 @@ pub async fn fetch(State(st): State<AppState>, Query(q): Query<Params>, user: Cu
         .await?;
     let names: std::collections::HashMap<String, String> = rows.into_iter().map(|(id, n)| (id.to_string(), n)).collect();
     let comments = if q.include_comments { Some(comments_by_task(&st, &board, &tasks, &names).await?) } else { None };
-    let body = csv(&st.config.public_url, &tasks, &names, comments.as_ref());
+    let body = csv(&st.config.public_url, &tasks, &names, comments.as_ref(), &container_data);
     let name: String = board.title.chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-' || *c == '_').collect();
     let name = if name.trim().is_empty() { "tasks".to_string() } else { format!("{} tasks", name.trim()) };
     let mut res = ([(header::CONTENT_TYPE, "text/csv; charset=utf-8")], body).into_response();
@@ -282,7 +290,7 @@ mod tests {
     fn the_file_has_a_header_and_a_row_per_task() {
         let names = std::collections::HashMap::new();
         let t = task("Ship it", r#"["^ ","~:title","Ship, now","~:archived?",false]"#);
-        let out = csv("https://b.test", &[t], &names, None);
+        let out = csv("https://b.test", &[t], &names, None, &Value::Null);
         let lines: Vec<&str> = out.trim_end().split("\r\n").collect();
         assert_eq!(lines[0], "Title,Status,Assignee,Due date,Tags,Followers,Created,Updated,Link");
         assert!(lines[1].starts_with("\"Ship, now\",Open,,,,,2026-03-04 05:06:07,2026-03-04 05:06:07,https://b.test/?item="), "{}", lines[1]);
@@ -293,7 +301,7 @@ mod tests {
         let t = task("T", r#"["^ ","~:archived?",true]"#);
         let mut c = std::collections::HashMap::new();
         c.insert(Uuid::nil(), vec!["Ann (2026-03-04): hi".to_string(), "Bo (2026-03-05): yo".to_string()]);
-        let out = csv("https://b.test", &[t], &Default::default(), Some(&c));
+        let out = csv("https://b.test", &[t], &Default::default(), Some(&c), &Value::Null);
         assert!(out.starts_with("Title,Status,Assignee,Due date,Tags,Followers,Created,Updated,Link,Comments\r\n"));
         assert!(out.contains(",Archived,"));
         assert!(out.contains("\"Ann (2026-03-04): hi\nBo (2026-03-05): yo\""));

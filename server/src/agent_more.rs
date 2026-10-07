@@ -200,7 +200,7 @@ async fn ensure_container(st: &AppState, ctx: &mut Ctx) -> ApiResult<()> {
         ctx.board_data_changed = Some(nd);
     }
     if missing {
-        let data = json!({ ":from-snapshot": { ":item-id": ctx.board.item_id, ":stag": ctx.board.stag } });
+        let data = crate::task_config::new_container_data(ctx.board.item_id, ctx.board.stag as i64);
         ctx.extra.push(ItemWrite { item_id: id, parent_id: Some(ctx.board.item_id), item_type: "task-container".into(),
                                    data: transit::encode(&data), title: String::new(), deleted: false });
     }

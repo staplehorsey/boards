@@ -42,6 +42,7 @@ mod sharing;
 mod snapshot;
 mod sso;
 mod state;
+mod task_config;
 mod task_export;
 mod teams;
 mod transit;

@@ -3,6 +3,7 @@
   the linked, last selected, or first board (creating one if there is none).
   Mirrors the local host adapter of the reference build (src/bridge.js)."
   (:require [account.state.user]
+            [app.api :as api]
             [app.pane.layout.state :as layout]
             [board.embed.state :as embed]
             [board.viewport.state :as viewport]
@@ -23,6 +24,7 @@
             [items.state.user-items :as user-items]
             [local.library :as library]
             [navbar.state :as navbar]
+            [task.state.fields]
             [uni.flow :as flow]
             [workspace.state.get]
             [workspace.state.section :as section]))
@@ -30,13 +32,17 @@
 (defn board? [item] (and (= :file (:item-type item)) (= :board (file/file-type item))))
 
 (defn ensure-task-container
-  "Every board has a task container for its cards; create it if missing."
+  "Every board has a task container for its cards; create it if missing. With
+  a server it carries the default task fields config (Status, Lead, Member),
+  as the server gives the containers it makes; offline it has none, and the
+  fields don't show, as in the original run offline."
   [db board]
   (let [id (file/task-container-id board)]
     (if (or (nil? id) (items/get-item db id))
       db
       (let [container {:item-id id :parent-id (:item-id board) :item-type :task-container :stag 0
-                       :data {:from-snapshot {:item-id (:item-id board) :stag (:stag board)}}}]
+                       :data (cond-> {:from-snapshot {:item-id (:item-id board) :stag (:stag board)}}
+                               (api/server-mode?) (assoc :config task.state.fields/default-config))}]
         (-> (items/upsert-item-and-sync db container)
             (items/init-items-parent container))))))
 
