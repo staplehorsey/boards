@@ -90,7 +90,7 @@ repository root.
   team id, notarization credentials) and a Windows code-signing certificate
   (or Azure Trusted Signing). Without them, macOS Gatekeeper and Windows
   SmartScreen warn on first launch.
-- [ ] Sign in to a server *from the app window* and sync boards (see
+- [x] Sign in to a server *from the app window* and sync boards (see
   "Connecting a local edition"), instead of only opening the server in a
   separate window. Files: `desktop/main.cjs`, `desktop/preload.cjs`.
 
@@ -151,14 +151,15 @@ repository root.
 
 ## Connecting a local edition to a server
 
-### Sign-in (planned)
+### Sign-in
 
 A local edition can't use the server's session cookie (another origin, or
 `boards://app`), so it signs in once and gets an **API token** for the
 account:
 
 1. The user enters a server address (**Sync with a server…** in the My
-   boards menu, the desktop's File menu, or any server-feature prompt).
+   boards menu, **File → Sync with a Server…** on the desktop, or any
+   server-feature prompt).
 2. The client reads `GET <server>/app-config` (CORS-enabled) to check it's a
    Boards server and that the versions are compatible (below).
 3. It opens `GET <server>/auth/connect?client=<name>&origin=<its origin>&state=<random>`
@@ -174,24 +175,25 @@ account:
    The server answers cross-origin requests that carry no cookies (CORS:
    any origin, `authorization` and `content-type` headers, no credentials),
    so a token is the only way in.
-6. **Sign out** revokes the token on the server and forgets it locally.
+6. **Sign out** revokes the token on the server (`POST /auth/connect/revoke`
+   with the token) and forgets it locally.
 
 TODO:
 
-- [ ] Server: `/auth/connect` (consent page) and `/auth/connect/done`, a
-  token per connected client. Files: `server/src/connect.rs` (new),
+- [x] Server: `/auth/connect` (consent page), `/auth/connect/done` and
+  `/auth/connect/revoke`, a token per connected client. Files: `server/src/connect.rs` (new),
   `server/src/main.rs` (routes).
-- [ ] Server: CORS for `/api/*`, `/app-config` and `/assets/*` (no
-  credentials). Files: `server/src/main.rs`.
-- [ ] Client: `app.api` calls with a base URL and a bearer token, for a
+- [x] Server: CORS (any origin, no credentials) for every route. Files:
+  `server/src/main.rs`.
+- [x] Client: `app.api` calls with a base URL and a bearer token, for a
   connection that isn't the page's own server. Files: `src/cljs/local/remote.cljs`
   (new).
-- [ ] Client: the connect dialog (address, version check, popup, result).
+- [x] Client: the connect dialog (address, version check, popup, result).
   Files: `src/cljs/local/sync_views.cljs` (new).
-- [ ] Desktop: a sign-in window that catches `/auth/connect/done`. Files:
+- [x] Desktop: a sign-in window that catches `/auth/connect/done`. Files:
   `desktop/main.cjs`, `desktop/preload.cjs`.
 
-### Sync of local boards (planned: `src/cljs/local/sync.cljs`)
+### Sync of local boards (`src/cljs/local/sync.cljs`)
 
 - **Choose boards to upload.** The sync dialog lists the library's boards and
   folders; the chosen ones are written to the server, with the same item ids,
@@ -200,12 +202,14 @@ TODO:
 - **The protocol** is the server's `items.sync` (docs/SERVER.md): one call
   writes our changes and answers everything that changed after the last
   `stag`. Items are converted with `items.sync.wire` (the same wire format and
-  `writable-types` as live sync in `items.realtime.state`). A sync runs on a
-  timer (every 10 s while the page is visible), when the browser comes back
-  online, and after local edits (debounced).
-- **The base.** For every linked item the client remembers the server's
-  version it last agreed with (its `stag` and content), so each side's change
-  is told apart from the other's:
+  `writable-types` as live sync in `items.realtime.state`), and the server's
+  changes are merged in with live sync's own `apply-remote-items`. A sync runs
+  every 15 s while the page is visible, when the browser comes back online,
+  and 2 s after local edits.
+- **The base.** For every linked item the client remembers a signature of
+  the version both sides last agreed on (`local.sync.merge`: type, parent,
+  deletion and data, independent of map order), so each side's change is told
+  apart from the other's:
 
   | Local since base | Server since base | Result |
   |---|---|---|
@@ -218,8 +222,8 @@ TODO:
 
 - **Conflicts lose nothing.** The local version wins on both sides (it's the
   one the person is looking at), and the server's version is kept in the
-  conflict list of the sync dialog with **Use the server's version** (which
-  puts it back) and **Dismiss**. The server also has the overwritten version in
+  conflict list of the sync dialog with **Use the server's** (which puts it
+  back, and syncs that) and **Keep mine**. The server also has the overwritten version in
   the board's history (time machine).
 - **Ids.** A board's items keep their ids on the server; a board belongs to
   one workspace (the server refuses an item from another), so a board is
@@ -229,13 +233,14 @@ TODO:
 
 TODO:
 
-- [ ] The engine: links, base, three-way merge, conflicts, persisted in
-  IndexedDB. Files: `src/cljs/local/sync.cljs` (new), `src/cljs/local/browser_db.cljs`.
-- [ ] The sync dialog: choose boards, status, conflicts, unlink, sign out.
-  Files: `src/cljs/local/sync_views.cljs` (new), the My boards menu.
-- [ ] Tests: the merge rules (unit), and a browser test of a local page
-  syncing with a dev server. Files: `src/test/local/sync_test.cljs`,
-  `tests/server/local-sync.mjs`.
+- [x] The engine: links, base, three-way merge, conflicts, persisted in
+  IndexedDB. Files: `src/cljs/local/sync.cljs`, `src/cljs/local/sync/merge.cljs`.
+- [x] The sync dialog: choose boards, status, conflicts, unlink, sign out.
+  Files: `src/cljs/local/sync_views.cljs`, the My boards menu.
+- [x] Tests: the merge rules (`src/test/local/sync/merge_test.cljs`), a
+  browser test of a local page signing in to a dev server and syncing both
+  ways, with a conflict and a reload (`tests/editions/local-sync.mjs`), and
+  the desktop's sign-in window (`desktop/test/electron-e2e.mjs`).
 - [ ] Live updates while connected: subscribe to `/api/events.sub` with the
   token (the server reads `Sec-WebSocket-Protocol: boards, bearer.<token>`),
   and pull on each `items` frame, instead of the timer. (Small change in
@@ -250,7 +255,7 @@ TODO:
 - [ ] Opening the server workspace itself in the desktop window (today:
   File → Connect to a Server… opens it in its own window).
 
-### Server-feature prompts (planned: `src/cljs/local/server_prompt.cljs`)
+### Server-feature prompts (`src/cljs/local/sync_views.cljs`)
 
 Where a feature needs a server, the local editions show it and explain,
 instead of hiding it or failing:
@@ -258,26 +263,30 @@ instead of hiding it or failing:
 | Feature | Where |
 |---|---|
 | Share (people, teams, links, public links, passwords) | the board's Share button |
-| Invite people | the My boards menu |
-| Inbox and email notifications | the sidebar |
-| Comments from others, voting | the board's More menu |
-| AI ideas and agents (MCP) | the My boards menu |
-| Save as template for a team | the board's More menu |
+| Invite people | the My boards menu → Invite people… |
+| Inbox and email notifications | the sidebar's Inbox |
+| AI ideas and agents (MCP) | the My boards menu → AI agents (MCP)… |
+| Save as template for a team | the board's menu → Save as template… |
 
-Each opens the same dialog: **Sync with a server** (the sign-in above), or
-**Set up your own** (`docker run …` one command, and a link to
-docs/EDITIONS.md).
+Each opens the same dialog. Signed out: **Sign in to a server** (the sign-in
+above) or **Set up your own** (two commands: clone and `docker compose up -d`,
+and a link to docs/EDITIONS.md). Signed in: **Sync it** (the board), and once
+it syncs, **Open it on the server** to do it there. The prompts don't show in
+parity runs (`?parity`), which compare the local app with the reference build.
 
 TODO:
 
-- [ ] The prompt dialog and its entry points (the table above). Files:
-  `src/cljs/local/server_prompt.cljs` (new), and one line in each feature's
-  view: `items/share/views.cljs`, `navbar/views.cljs`,
-  `items/views/titlebar/actions_menu.cljs` (other lanes' files: small).
+- [x] The prompt dialog and its entry points (the table above). Files:
+  `src/cljs/local/sync_views.cljs`, and a few lines in each feature's view:
+  `items/share/views.cljs`, `navbar/views.cljs`,
+  `items/views/titlebar/actions_menu.cljs` (other lanes' files).
+- [ ] Prompts for comments from others, voting and history (the time machine)
+  where those panels show locally. Files: `board/comment/`, `board/voting/`,
+  `board/actionbar/` (lanes H, T).
 - [ ] Once signed in, those entry points act on the *server copy* of a
   synced board (share it, open its comments) instead of prompting.
 
-### Version handshake (planned)
+### Version handshake
 
 - One version for every target: the root `package.json`. The client gets it
   as `app.version/version` (a closure define set by the build); the server as
@@ -293,7 +302,7 @@ TODO:
 
 TODO:
 
-- [ ] `app.version` (client), `version`/`protocol`/`min-client-protocol` in
+- [x] `app.version` (client), `version`/`protocol`/`min-client-protocol` in
   `/app-config` (server), the check in the connect flow and at server-mode
   boot. Files: `src/cljs/app/version.cljs` (new), `server/src/domains.rs`,
   `src/cljs/app/main.cljs`, the build scripts.
@@ -350,7 +359,7 @@ Built in this container (Linux x64, Node 22, Docker 29) on 2026-10-07:
 | Command | Result |
 |---|---|
 | `npm run build:static` | the reference build in `dist/` in 2 s (192 MB, 149 MB of it spelling dictionaries) |
-| `npm run dist:web` | `dist/web/` in 4.5 min (174 MB; `js/main.<hash>.js` 1 file); `npm run test:web` serves it like a CDN (SPA fallback only) and checks boot, the versioned service worker, the fallback and an offline reload: passes |
+| `npm run dist:web` | `dist/web/` in 4.5 min (174 MB, one hashed `js/main.<hash>.js`); `npm run test:web` serves it like a CDN (SPA fallback only) and checks boot, the versioned service worker, the fallback and an offline reload: passes |
 | `npm run desktop:dist:linux` | `Boards-0.1.0-linux-x86_64.AppImage` (131 MB) and `Boards-0.1.0-linux-amd64.deb` (105 MB) in 10.5 min (electron-builder 26.15.3 downloads Electron, AppImage tooling and fpm); `npm run desktop:test` (unit + Electron end-to-end under xvfb) passes |
 | `npm run dist:server` (`docker build`) | **not built here**: Docker Hub answered 429 (rate limit) for the `rust`, `eclipse-temurin` and `caddy` base images, and with them (pullable through `mirror.gcr.io`) the build needs ~5 GB of disk this shared container didn't have. An image built from the previous Dockerfile (`boards:test`) exists here; the changes since are the version build argument, `server/build.rs` and `.dockerignore`. Build it once on a machine with room. |
 | `docker compose -f deploy/platform.yml config` | valid with the required settings; refuses to start without them (`POSTGRES_PASSWORD`, `ZITADEL_MASTERKEY`, domains, admins) |
