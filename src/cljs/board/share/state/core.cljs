@@ -5,7 +5,8 @@
   selection-only-enabled?, include-background?, set-include-background?;
   main.js:348100-348310). \"Include background\" is the opposite of the
   original's content-only? (export-transparent?)."
-  (:require [board.selection.state]
+  (:require [board.object.model :refer [frame?]]
+            [board.selection.state]
             [items.state]
             [board.viewport.state]
             [uni.flow :as flow]))
@@ -55,8 +56,6 @@
   "A new dialog exports the board. Original: zei."
   [db]
   (assoc db ::export-type :board))
-
-(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
 
 (defn board-frames
   "The board's frames. Original: the frames of OI."

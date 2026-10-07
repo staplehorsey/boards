@@ -15,17 +15,13 @@ export default {
       const pos = c.hash_map(kw('x'), 700, kw('y'), 400);
       flow.dispatch_sync(kw('set-highlighted-things', 'board.debug.state'),
         c.vector(c.vector(kw('rect'), rect), c.vector(kw('pos'), pos)));
-      $CLJS.board.debug.state.add_element_BANG_('mine', () => c.vector(kw('line'),
-        c.hash_map(kw('x1'), 0, kw('y1'), 0, kw('x2'), 400, kw('y2'), 400, kw('stroke'), 'red', kw('data-debug'), 'mine')));
     });
     await settle();
     assert.equal(await count(), 2, 'the rect and the point are drawn');
-    assert.equal(await page.locator('[data-debug="mine"]').count(), 1, 'the registered drawing is drawn');
     await checkpoint('debug', {doc: false});
     await page.evaluate(() => {
       const c = $CLJS.cljs.core, flow = $CLJS.uni.flow, kw = (n, ns) => c.keyword(ns || null, n);
       flow.dispatch_sync(kw('set-highlighted-things', 'board.debug.state'), null);
-      $CLJS.board.debug.state.remove_element_BANG_('mine');
     });
     await settle();
     assert.equal(await count(), 0, 'cleared');

@@ -99,6 +99,11 @@
 
 (defn- view [vk] {:zoom [::zoom vk] :stage-offset [::stage-offset vk] :viewport-rect [::viewport-rect vk]})
 
+(defn page-pos
+  "The page point of a mouse or pointer event."
+  [^js e]
+  {:x (.-pageX e) :y (.-pageY e)})
+
 (flow/reg-sub ::window->board-pos
               (fn [{:keys [zoom stage-offset viewport-rect]} _ {:keys [x y]} & {:keys [precise?]}]
                 (let [r (if precise? identity js/Math.round)]
@@ -106,10 +111,13 @@
                    :y (r (+ (* zoom (- y (:y viewport-rect))) (:y stage-offset)))}))
               (fn [vk & _] (view vk)))
 
-(flow/reg-sub ::window->board-rect
-              (fn [{:keys [pos zoom]} _ r]
-                (assoc pos :width (js/Math.round (* (:width r) zoom)) :height (js/Math.round (* (:height r) zoom))))
-              (fn [vk r] {:zoom [::zoom vk] :pos [::window->board-pos vk r]}))
+(defn event-board-pos
+  "The board point of mouse or pointer event `e` in viewport `vk`; `:precise? true`
+  keeps it unrounded."
+  [vk ^js e & {:keys [precise?]}]
+  (if precise?
+    (flow/sub @flow/app-db ::window->board-pos vk (page-pos e) :precise? true)
+    (flow/sub @flow/app-db ::window->board-pos vk (page-pos e))))
 
 (flow/reg-sub ::board->window-pos
               (fn [{:keys [zoom stage-offset viewport-rect]} _ {:keys [x y]}]

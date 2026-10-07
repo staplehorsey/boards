@@ -66,15 +66,10 @@
 
 ;; A resized component keeps the size it was resized to, no longer sized to
 ;; its content. Original: the resize rules of W9e (m7b).
-(defn- resized-width [object]
-  (-> object
-      (update :data dissoc :autosize)
-      (assoc-in [:data :ideal-size :width] (get-in object [:data :rect :width]))))
-
-(defmethod resize/on-resize :w-button [object] (resized-width object))
-(defmethod resize/on-resize :w-dropdown [object] (resized-width object))
+(defmethod resize/on-resize :w-button [object] (kit/resized-width object))
+(defmethod resize/on-resize :w-dropdown [object] (kit/resized-width object))
 (defmethod resize/on-resize :w-input [object]
-  (cond-> (resized-width object)
+  (cond-> (kit/resized-width object)
     (get-in object [:data :multiline]) (assoc-in [:data :ideal-size :height] (get-in object [:data :rect :height]))))
 
 (doseq [t [:w-shape :w-button :w-tag :w-input :w-dropdown]]

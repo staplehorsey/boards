@@ -16,8 +16,6 @@
               db))
           db item-ids))
 
-(flow/reg-event ::move-files move-files)
-
 (defn move-multiselected-files
   "Original: Sxi."
   [db workspace parent-id pane-id]

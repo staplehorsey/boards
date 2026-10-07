@@ -7,7 +7,8 @@
   blocks gets one empty paragraph (YFb), as copy-object does. A table is
   not one of the objects quick add supports (v1d), so it has no cells to
   clear here."
-  (:require [board.connector.state.add :as connector-add]
+  (:require [board.object.model :refer [frame?]]
+            [board.connector.state.add :as connector-add]
             [board.input.state]
             [board.object.model :as object-model]
             [board.object.render :as render]
@@ -127,8 +128,6 @@
                                                 :to {:pos (rel->pos to to-rel) :object to :rel to-rel}})]
     {:connector connector :to-object to :existing-object? (boolean existing) :from-object object :dir dir
      :branch branch}))
-
-(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
 
 (defn- ids-in
   "Ids of the live objects inside (or with `touching?`, touching) `r`."

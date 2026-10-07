@@ -11,10 +11,10 @@
             [common.menu :as menu]
             [common.tooltip]
             [red.color]
-            [red.react :as react]
+            [red.react]
             [reagent.core :as r]
             [theme.model]
-            [uni.core :refer [css cx]]))
+            [uni.core :refer [cx]]))
 
 (def context-menu-layer-id "The element custom color menus open in." context-menu/layer-id)
 

@@ -167,36 +167,3 @@
                              :icon-color "oklch(70% 0.1776 16)"})))
     nil))
 
-(defn copy-as-png!
-  "Copies the selected objects (or all) as a PNG image drawn from their SVG,
-  on `background` (a css color) or transparent. Original: BGg."
-  [db vk & {:keys [background]}]
-  (let [markup (board-svg db (:file-id vk) :ids (selected-ids db vk) :pad 8)
-        [_ _ w h] (map js/parseFloat (str/split (second (re-find #"viewBox=\"([^\"]*)\"" markup)) #" "))
-        img (js/Image.)
-        id (random-uuid)]
-    (snackbar! {:id id :title "Copying as image..." :icon :check-square-outline-20 :duration nil})
-    (set! (.-onload img)
-          (fn []
-            (let [scale 2
-                  canvas (js/document.createElement "canvas")
-                  ^js ctx (.getContext canvas "2d")]
-              (set! (.-width canvas) (* scale (js/Math.ceil w)))
-              (set! (.-height canvas) (* scale (js/Math.ceil h)))
-              (when background (set! (.-fillStyle ctx) background) (.fillRect ctx 0 0 (.-width canvas) (.-height canvas)))
-              (.drawImage ctx img 0 0 (.-width canvas) (.-height canvas))
-              (.toBlob canvas
-                       (fn [blob]
-                         (-> (.write js/navigator.clipboard #js [(js/ClipboardItem. #js {"image/png" blob})])
-                             (.then #(snackbar! {:id id :title "Copied as image" :icon :check-square-outline-20
-                                                 :icon-color "oklch(73% 0.108778 184)"}))
-                             (.catch #(snackbar! {:id id :title "Couldn't copy as image, please try again"
-                                                  :icon :alert-triangle-20 :icon-color "oklch(70% 0.1776 16)"}))))
-                       "image/png"))))
-    ;; An SVG drawn as a picture loads nothing of its own: its pictures go in as data urls.
-    (-> (inline-images markup)
-        (.then (fn [inlined]
-                 (set! (.-src img)
-                       (str "data:image/svg+xml;charset=utf-8,"
-                            (js/encodeURIComponent (str/replace inlined "<svg " (str "<svg width=\"" w "\" height=\"" h "\" "))))))))
-    nil))

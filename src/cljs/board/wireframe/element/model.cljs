@@ -39,8 +39,6 @@
 
 (def by-id (into {} (map (juxt :id identity)) elements))
 
-(def by-shortcut (into {} (keep (fn [e] (when-let [s (:shortcut e)] [s e]))) elements))
-
 (def placeable
   "The components that can be placed, with the object type each makes."
   {:rect :w-shape :ellipse :w-shape :image :w-shape :avatar :w-shape :video :w-shape

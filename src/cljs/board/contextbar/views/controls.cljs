@@ -9,7 +9,7 @@
             [common.shortcut]
             [common.tooltip :refer [tooltip]]
             [red.react :as react]
-            [reagent.core :as r]
+            [reagent.core]
             [uni.core :refer [css cx]]))
 
 ;; The bar's screen position, for menus that open above or below it. Original: $0.

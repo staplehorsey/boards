@@ -2,11 +2,10 @@
   "Where an exported image's content lies, and where the Boards mark goes.
   Original: the rect of yRf (main.js:280007) with the frame choices XQf and
   YQf (280038-280044), and WQf's size (280027)."
-  (:require [board.frame.model :as frame]
+  (:require [board.object.model :refer [frame?]]
+            [board.frame.model :as frame]
             [board.object.model :as object-model]
             [geom.rect :as rect]))
-
-(defn- frame? [object] (= :frame (get-in object [:data :object-type])))
 
 (defn object-bounds
   "The rect an exported object adds to the image. Only the frames exported alone

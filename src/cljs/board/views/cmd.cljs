@@ -37,7 +37,7 @@
             [board.timer.state]
             [board.voting.state]
             [board.state.access]
-            [app.api :as api]
+            [app.api]
             [board.template.state]
             [template.state]
             [board.text.object.state]

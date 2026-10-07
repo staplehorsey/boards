@@ -31,8 +31,6 @@
   [db data-key f & args]
   (apply update-in db [::drag-state data-key] f args))
 
-(flow/reg-sub ::origin-pane-id :origin-pane-id [::drag-state])
-
 (flow/reg-sub ::dragged-ids
               ;; The ids of the dragged items whose type is among `types`, in
               ;; the order dragged. Original: EJd.

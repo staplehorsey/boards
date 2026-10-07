@@ -96,22 +96,6 @@
      :v 91
      :path (paper/path segs false)}))
 
-(defn lasso-object-data
-  "Data of the lasso being drawn through board `points`: a thin dashed line.
-  Original: the :freehand renderer (main.js:490304) for the lasso type."
-  [points theme]
-  (let [segs (segments points)
-        {:keys [x y width height]} (bounds segs)
-        tok (token/token-str :freehand-lasso :default)]
-    {:object-type :freehand
-     :style {:type :lasso}
-     :rect {:x (- x 0.5) :y (- y 0.5) :width (+ width 1) :height (+ height 1)}
-     :gfx [:path {:d (path-data segs) :fill :none :stroke-linecap :round :stroke-linejoin :round
-                  :stroke-width 1 :stroke-dasharray "12, 10" :stroke-dashoffset 0
-                  :data-stroke tok :stroke (token/token->csscol :freehand-lasso :default theme :light)}]
-     :v 91
-     :path (paper/path segs false)}))
-
 (defmethod render/render-object :freehand [object {:keys [theme]}]
   ;; The stroke follows the style (set from the context bar): its color, and
   ;; its width, which widens the rect around the path.

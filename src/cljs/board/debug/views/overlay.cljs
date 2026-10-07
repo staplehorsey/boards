@@ -1,13 +1,13 @@
 (ns board.debug.views.overlay
   "The debug overlay: the highlighted things (a rect, a point or a path, in
-  translucent red) and the drawings registered in board.debug.state/elements.
+  translucent red) and the highlighted AI-search chunks.
   Original: Iah, Hah, Eah and Gah (main.js:318153, 318112, 318043, 493384-493429),
   which swallow their own errors."
   (:require [board.debug.state :as state]
             [board.debug.state.search :as search]
             [board.viewport.state :as viewport]
             [geom.paper :as paper]
-            [uni.flow :as flow :refer [<sub]]))
+            [uni.flow :refer [<sub]]))
 
 (defmulti highlighted-thing
   "How a highlighted thing of a type draws. Original: highlighted-thing* (Gah)."
@@ -42,8 +42,6 @@
   [:g {:pointer-events :none}
    (for [[i [type data & opts]] (map-indexed vector (<sub ::state/highlighted-things))]
      ^{:key i} [:g (apply highlighted-thing type data vk opts)])
-   (for [[id f] @state/elements]
-     ^{:key (str id)} [:g (f vk)])
    ;; The chunks the AI search reads the board in. Original: Fah.
    (when (<sub ::search/chunk-highlighting-active?)
      (let [zoom (<sub ::viewport/zoom vk)]
@@ -54,5 +52,5 @@
 (defn debug-overlay
   "Original: Iah."
   [vk]
-  (when (or (seq (<sub ::state/highlighted-things)) (seq @state/elements) (<sub ::search/chunk-highlighting-active?))
+  (when (or (seq (<sub ::state/highlighted-things)) (<sub ::search/chunk-highlighting-active?))
     [overlay vk]))

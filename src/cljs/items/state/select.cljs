@@ -17,7 +17,6 @@
 (flow/reg-sub ::selected-item-id? (fn [selected id] (when (some? id) (= selected id))) [::item-id])
 (flow/reg-sub ::no-item-selected? no-item-selected?)
 (flow/reg-sub ::item identity [:items.state/item [::item-id]])
-(flow/reg-sub ::owned? :owned? [::item])
 (flow/reg-sub ::selected-item-time ::selected-item-time)
 
 (defmulti will-unselect-item
@@ -35,8 +34,7 @@
                           ::selected-item-time (js/Date.now)
                           ::no-item-selected? false))]
         (default/remember-default-item! (flow/sub db :items.state/item-head-workspace-id item) item-id)
-        (-> (dissoc db ::default/clear-default-item?)
-            (hooks/apply-hooks ::did-select-item-hook previous item opts)))
+        (hooks/apply-hooks db ::did-select-item-hook previous item opts))
       db)))
 
 (defmulti select-item
@@ -48,8 +46,6 @@
   db)
 
 (defmethod select-item :section [db item opts] (select db item opts))
-
-(flow/reg-event ::select-item select-item)
 
 (defn clear-selection
   "Unselects the current item (e.g. when leaving the pane layout)."

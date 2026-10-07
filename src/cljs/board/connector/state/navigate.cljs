@@ -7,13 +7,16 @@
             [board.viewport.state :as viewport]
             [geom.rect :as rect]
             [red.keyboard]
+            [board.present.api]
+            [board.present.state]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::navigate-on-click?
-              ;; Original: qnh (not while presenting, which isn't ported).
-              (fn [{:keys [defmod? pan-mode?]} _] (boolean (or defmod? pan-mode?)))
+              ;; Original: qnh (not while presenting).
+              (fn [{:keys [defmod? pan-mode? presenting?]} _] (boolean (and (or defmod? pan-mode?) (not presenting?))))
               (fn [vk] {:defmod? [:red.keyboard/key-down? :defmod]
-                        :pan-mode? [:board.viewport.pan.state/pan-mode? vk]}))
+                        :pan-mode? [:board.viewport.pan.state/pan-mode? vk]
+                        :presenting? [:board.present.api/presenting? vk]}))
 
 (defn- end-point
   "The center of the object an end is attached to, or the end's position.

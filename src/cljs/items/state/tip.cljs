@@ -3,12 +3,11 @@
   An admin (the original: a user with the :set-tip-items feature) marks an
   object a tip in a template (a board in the Templates folder); the board
   highlights its tips (orange) while \"Highlight tips\" is on, and, in a board
-  made from a template, \"Delete template guidance\" removes them all (the
-  remove button's hover shows what goes in red). Original: items.state.tip
+  made from a template, \"Delete template guidance\" removes them all. Original: items.state.tip
   (main.js:236174-236256, 457917-458021) and the commands qVf/uVf/vVf/wVf
   (main.js:282716-282767).
-  The tip is the object's :tip? (b7d). The root state is {:highlight-tips-enabled?
-  :remove-tips-hovered?} (c7d: q5d, u5d)."
+  The tip is the object's :tip? (b7d). The root state is {:highlight-tips-enabled?}
+  (c7d: q5d)."
   (:require [account.state.user]
             [app.snackbar.state :as snackbar]
             [board.object.state.del :as del]
@@ -47,24 +46,12 @@
               (fn [root] (boolean (:highlight-tips-enabled? root)))
               [::root])
 
-(flow/reg-sub ::remove-tips-hovered?
-              ;; Original: u5d.
-              (fn [root] (boolean (:remove-tips-hovered? root)))
-              [::root])
-
 (defn toggle-highlight-tips-enabled
   "Original: s5d."
   [db]
   (update-in db [::root :highlight-tips-enabled?] not))
 
 (flow/reg-event ::toggle-highlight-tips-enabled toggle-highlight-tips-enabled)
-
-(defn set-remove-tips-hovered
-  "Original: v5d."
-  [db hovered?]
-  (assoc-in db [::root :remove-tips-hovered?] (boolean hovered?)))
-
-(flow/reg-event ::set-remove-tips-hovered set-remove-tips-hovered)
 
 ;; Opening another file turns the highlight off. Original: tVm, the hook
 ;; ::clear-highlight-tips-enabled-hook on did-select-item-hook.
@@ -99,11 +86,6 @@
               (fn [children _file-id] (tips-in children))
               (fn [file-id] [:items.state/parent-children file-id]))
 
-(flow/reg-sub ::has-tips?
-              ;; Original: k5d.
-              (fn [tips _file-id] (boolean (seq tips)))
-              (fn [file-id] [::tips file-id]))
-
 (flow/reg-sub ::can-remove-all?
               ;; The tips can all go from a board that isn't a template. Original: m5d.
               (fn [{:keys [template? item tips]}] (boolean (and (not template?) item (seq tips))))
@@ -111,19 +93,16 @@
                              :tips [::tips file-id]}))
 
 (flow/reg-sub ::file-highlight-type
-              ;; :remove while the remove button is hovered over a board with tips to remove,
-              ;; :set while highlighting where tips can be set. Original: y5d.
-              (fn [{:keys [can-remove-all? can-set? highlight? remove-hovered?]}]
-                (cond (and can-remove-all? remove-hovered?) :remove
-                      (and can-set? highlight?) :set))
-              (fn [file-id] {:can-remove-all? [::can-remove-all? file-id] :can-set? [::can-set-in-file? file-id]
-                             :highlight? [::highlight-tips-enabled?] :remove-hovered? [::remove-tips-hovered?]}))
+              ;; :set while highlighting where tips can be set. Original: y5d (which
+              ;; also has :remove while the remove button is hovered; ours is a command
+              ;; with no hover).
+              (fn [{:keys [can-set? highlight?]}] (when (and can-set? highlight?) :set))
+              (fn [file-id] {:can-set? [::can-set-in-file? file-id] :highlight? [::highlight-tips-enabled?]}))
 
 (defn highlight-colors
   "The fill and border of the highlight of type `t`. Original: W4d and X4d."
   [t]
   (case t
-    :remove {:background "#FFEFF1" :border "oklch(74% 0.162261 16)"}
     :set {:background "oklch(98% 0.0147 70)" :border "oklch(80% 0.1281 70)"}
     nil))
 

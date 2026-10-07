@@ -19,7 +19,7 @@
             [board.state.access]
             [board.viewport.state]
             [geom.rect :as rect]
-            [uni.flow :as flow :refer [<sub]]))
+            [uni.flow :refer [<sub]]))
 
 (def ^:private selection-color
   "The color of a part's outline. Original: NGh."

@@ -5,7 +5,7 @@
   Collapsing nodes: board.mindmap.state.collapse (Jnf, qof, J0g)."
   (:require [board.clipboard.state :as clipboard]
             [board.input.state :as input]
-            [board.mindmap.layout :as layout]
+            [board.mindmap.layout]
             [board.movable.state.add :as add]
             [board.object.state.add :as object-add]
             [board.object.state.move :as move]

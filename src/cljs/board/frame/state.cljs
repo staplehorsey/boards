@@ -4,7 +4,7 @@
   (:require [board.frame.model :as frame-model]
             [board.group.object.state]
             [board.group.state.upd :as group-upd]
-            [board.hover.state]
+            [board.hover.state :as hover]
             [board.input.state]
             [board.movable.state.add :as add]
             [board.object.render :as render]
@@ -38,16 +38,6 @@
 (flow/reg-event ::select-frame select-frame)
 (flow/reg-sub ::selected-frame (fn [db] (::selected-frame (:active-pri-tool db))))
 
-(defn- title-hit-rect
-  "The part of frame `object`'s title that shows its outline when hovered:
-  the label's last line, at least 48px (on screen) wide. Original: Jmf."
-  [object zoom]
-  (let [r (get-in object [:data :rect])
-        t (get-in object [:data :text-rect])
-        w (min (* 48 zoom) (:width r))
-        h (* (:height t) zoom)]
-    (assoc t :y (- (rect/bottom t) h) :height h :width (max w (* (:width t) zoom)))))
-
 (flow/reg-sub ::has-children?
               ;; Original: :board.parent.state.index/has-children? (PDc).
               (fn [db {:keys [file-id]} id] (boolean (seq (group-upd/children db file-id id)))))
@@ -61,7 +51,7 @@
                  (and readwrite? (not selection-rect-active?) (or selected-ok? (not selected?)) (not text-editing?)
                       (not freehand-tool?) (not resizing?) in-active-group? object (not (:deleted object))
                       mouse-pos
-                      (or (rect/contains-point? (title-hit-rect object zoom) mouse-pos)
+                      (or (rect/contains-point? (hover/frame-label-rect object zoom) mouse-pos)
                           (and (not has-children?) (rect/contains-point? (get-in object [:data :rect]) mouse-pos))))))
               (fn [vk id & _]
                 {:resizing? [:board.resize.state.info/resizing? vk]

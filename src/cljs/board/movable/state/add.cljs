@@ -3,11 +3,11 @@
   the pointer. Original: board.movable.state.add (C1f, main.js:263615) and
   board.placeholder.state.pos (X1d, main.js:461355)."
   (:require [account.state.user]
-            [board.grid.state :as grid]
+            [board.grid.state]
             [board.guides.state.snap :as snap]
             [board.guides.state.toggle]
             [board.object.state.default-style :as default-style]
-            [board.object.state.transient :as transient]
+            [board.object.state.transient]
             [board.placeholder.state :as placeholder]
             [board.resize.state :as resize]
             [board.tool.state :as tool]
