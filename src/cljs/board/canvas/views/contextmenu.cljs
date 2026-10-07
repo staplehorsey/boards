@@ -5,8 +5,8 @@
   Without edit access a selection's menu is Copy and Copy as… (LIg, NIg).
   The sequence diagram's menu of a selected part (HGg) is `sub-object-menu`.
   Copy link to board position (UIg) writes the view after an @ (items.url.opts).
-  TODO(port): combining as a sequence diagram (JHg), the Set as Template Tip
-  item (CIg)."
+  Combine as Sequence Diagram (JHg, HHg) is board.sequence-diagram.compound.combine.
+  TODO(port): the Set as Template Tip item (CIg; the template tip tooling is an admin-only mode)."
   (:require [board.attachment.model :as attachment]
             [board.attachment.upload :as upload]
             [board.comment.state]
