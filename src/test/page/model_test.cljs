@@ -74,7 +74,11 @@
     (is (= "My title" (model/title-text (:nodes data))))
     (is (map? (:nodes data)))
     (is (not (sorted? (:nodes data))))
-    (is (not (contains? (model/title-data data "") :nodes)))))
+    (is (not (contains? (model/title-data data "") :nodes)))
+    (testing "what was typed is kept: a space after the last word is part of the nodes, not of the title"
+      (let [typed (model/title-data {} (model/normalize-title "My ") "My ")]
+        (is (= "My" (:title typed)))
+        (is (= "My " (model/title-text (:nodes typed))))))))
 
 (deftest a-doc-with-content-becomes-a-file-and-its-blocks
   (let [id1 #uuid "00000000-0000-4000-8000-000000000001"

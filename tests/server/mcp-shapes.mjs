@@ -209,13 +209,14 @@ await run('mcp shapes', async browser => {
     const mTabbed = (await s.call('create_folder', {workspace_id: ws, title: 'Tabs', tabbed: true})).id;
     const mKids = (await s.call('list_items', {workspace_id: ws, parent_id: mTabbed}));
     assert.equal(mKids.length, 1, 'MCP\'s tabbed folder starts with a page too');
-    // A doc's blocks, in order, each compared on its own.
-    const blocks = d => Object.values(d[':content']).sort((a, b) => (a[':idx'] < b[':idx'] ? -1 : 1));
+    // A doc's blocks (items of their own, under the doc), in order, each compared on its own.
+    const blocksOf = async id => Promise.all((await s.call('get_doc', {doc_id: id})).blocks.slice(1).map(b => get(b.id)));
     const problems = [];
     const a = await get(doc.id), b = await get(mDoc);
-    assert.deepEqual(blocks(b).map(x => x[':tag']), blocks(a).map(x => x[':tag']), 'the doc has the same kinds of blocks');
-    blocks(a).forEach((x, i) => problems.push(...shapeDiff(x, blocks(b)[i]).map(p => `doc block ${i}: ${p}`)));
-    problems.push(...shapeDiff({...a, ':content': 0}, {...b, ':content': 0}).map(p => `doc: ${p}`));
+    const blocksA = await blocksOf(doc.id), blocksB = await blocksOf(mDoc);
+    assert.deepEqual(blocksB.map(x => x[':tag']), blocksA.map(x => x[':tag']), 'the doc has the same kinds of blocks');
+    blocksA.forEach((x, i) => problems.push(...shapeDiff(x, blocksB[i]).map(p => `doc block ${i}: ${p}`)));
+    problems.push(...shapeDiff(a, b).map(p => `doc: ${p}`));
     problems.push(...shapeDiff(await get(folder.id), await get(mFolder)).map(p => `folder: ${p}`));
     problems.push(...shapeDiff(await get(tabbed.id), await get(mTabbed)).map(p => `tabbed folder: ${p}`));
     problems.push(...shapeDiff(await get(kids[0].id), await get(mKids[0].id)).map(p => `its page: ${p}`));

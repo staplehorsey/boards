@@ -8,7 +8,6 @@
   editor's document (main.js n3) and its title plugin."
   (:require [app.transit :as transit]
             [board.text.layout :as layout]
-            [clojure.string :as str]
             [items.state :as items]
             [page.model :as model]
             [uni.core.str-index :as str-index]
@@ -16,10 +15,13 @@
 
 (defn- sorted [content] (sort-by (comp str :idx val) content))
 
+(defn- title-block-text [content]
+  (some-> (first (sorted content)) val layout/block-text))
+
 (defn title-text
   "The text of the first block: the doc's title."
   [content]
-  (some-> (first (sorted content)) val layout/block-text (str/replace #"\s*[\r\n]\s*" " ") str/trim))
+  (model/normalize-title (title-block-text content)))
 
 (defn page? [item] (model/page-file? item))
 
@@ -36,9 +38,15 @@
         (.set made item block)
         block)))
 
-(defn- title-content [file]
+(defn- title-content
+  "The title as typed (its nodes) while the file's :title is what they make, else
+  the :title (a doc renamed from outside the editor)."
+  [file]
   (let [title (get-in file [:data :title])
-        text (if (string? title) title (model/title-text (get-in file [:data :nodes])))]
+        typed (model/title-text (get-in file [:data :nodes]))
+        text (cond (and (seq typed) (or (not (string? title)) (= title (model/normalize-title typed)))) typed
+                   (string? title) title
+                   :else "")]
     (if (seq text) [text] [])))
 
 (defn live-blocks
@@ -115,7 +123,7 @@
         text (title-text content)
         file (-> item
                  (update :data dissoc :content)
-                 (update :data model/title-data text))
+                 (update :data model/title-data text (title-block-text content)))
         children (items/children db file-id)
         body (remove (fn [[id _]] (= id title-id)) content)
         db (reduce (fn [db [id block]] (save-block db file id block (get children id))) db body)

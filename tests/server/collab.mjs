@@ -132,4 +132,54 @@ await run('collaboration', async browser => {
     await waitFor(async () => (await bob.page.evaluate(() => window.__boards.selectedId())) === board.id,
       {message: 'Bob on the new board'});
   });
+
+  // A doc is its file and an item for each block, so two people typing in
+  // different blocks of one doc merge, each block as its own item.
+  await step('two people edit one doc: its blocks merge one by one', async () => {
+    const workspaceId = await alice.page.evaluate(() => window.__boards.workspaceId());
+    const {token} = await api(alice.page, 'account.create-api-token', {name: 'doc agent'});
+    const mcp = async (name, args) => {
+      const res = await fetch(`${BASE}/mcp`, {method: 'POST',
+        headers: {'content-type': 'application/json', authorization: `Bearer ${token}`},
+        body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}})});
+      const body = await res.json();
+      assert.ok(!body.result?.isError, JSON.stringify(body));
+      return body.result.structuredContent;
+    };
+    const doc = await mcp('create_doc', {workspace_id: workspaceId, title: 'Shared doc', blocks: ['Alpha', 'Beta', 'Gamma']});
+    const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    let n = BigInt('0x' + doc.id.replace(/-/g, ''));
+    let short = '';
+    while (n > 0n) { short = ALPHABET[Number(n % 58n)] + short; n /= 58n; }
+    const route = `${BASE}/shared-doc-${short}`;
+    for (const who of [alice, bob]) {
+      await who.page.goto(route);
+      await ready(who.page);
+      await who.page.locator('[data-wc=page-viewport] [data-block-id]', {hasText: 'Gamma'}).waitFor();
+    }
+    const block = (who, text) => who.page.locator('[data-wc=page-viewport] [data-block-id]', {hasText: text}).first();
+    const texts = async () => (await mcp('get_doc', {doc_id: doc.id})).blocks.map(b => b.text);
+    // They type into different blocks at the same time.
+    await block(alice, 'Alpha').click();
+    await alice.page.keyboard.press('End');
+    await block(bob, 'Gamma').click();
+    await bob.page.keyboard.press('End');
+    await Promise.all([alice.page.keyboard.type(' by Alice'), bob.page.keyboard.type(' by Bob')]);
+    await waitFor(async () => { const t = await texts(); return t.includes('Alpha by Alice') && t.includes('Gamma by Bob'); },
+      {message: 'both edits on the server'}).catch(async e => { console.log('on the server:', await texts()); throw e; });
+    // Each sees the other's words in the doc, and the block nobody touched is as it was.
+    for (const who of [alice, bob]) {
+      await waitFor(async () => {
+        const text = await who.page.locator('[data-wc=page-viewport]').innerText();
+        return text.includes('Alpha by Alice') && text.includes('Gamma by Bob') && text.includes('Beta');
+      }, {message: `both edits in ${who.name}'s doc`});
+    }
+    // The blocks are items of their own on the server.
+    const items = await api(alice.page, 'items.list', {'parent-id': doc.id});
+    const blocks = items.filter(i => i['item-type'] === 'block' && !i.deleted);
+    assert.equal(blocks.length, 4, `three blocks and the empty one the doc ends with: ${blocks.length}`);
+    const file = (await mcp('get_object', {item_id: doc.id})).data;
+    assert.equal(file[':content'], undefined, 'the doc\'s file has no :content');
+    assert.equal(file[':title'], 'Shared doc');
+  });
 });

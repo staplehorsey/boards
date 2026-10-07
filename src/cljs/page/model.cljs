@@ -193,12 +193,20 @@
   [item]
   (and (page-file? item) (contains? (:data item) :content)))
 
+(defn normalize-title
+  "A title as the file keeps it in :title: on one line, without the spaces
+  around it."
+  [s]
+  (some-> s (str/replace #"\s*[\r\n]\s*" " ") str/trim))
+
 (defn title-data
-  "`data` of a doc's file with the title `text` as its :title and :nodes."
-  [data text]
-  (cond-> (assoc data :title (or text ""))
-    (seq text) (assoc :nodes (title-nodes (:nodes data) text))
-    (empty? text) (dissoc :nodes)))
+  "`data` of a doc's file with the title `text` as its :title, and what was typed
+  (`raw`, `text` by default) as its :nodes."
+  ([data text] (title-data data text text))
+  ([data text raw]
+   (cond-> (assoc data :title (or text ""))
+     (seq raw) (assoc :nodes (title-nodes (:nodes data) raw))
+     (empty? raw) (dissoc :nodes))))
 
 (defn upgrade
   "[file blocks] for the doc `item` that holds :content: the file without it,
@@ -212,7 +220,7 @@
         rest-blocks (if title? (rest sorted) sorted)
         file (-> item
                  (update :data dissoc :content)
-                 (update :data title-data (or text (get-in item [:data :title]))))
+                 (update :data title-data (normalize-title (or text (get-in item [:data :title]))) (or text (get-in item [:data :title]))))
         blocks (if (seq rest-blocks)
                  (mapv (fn [[id b]] (block-item file id (block->data nil b))) rest-blocks)
                  [(block-item file (random-uuid) (empty-block-data))])]
