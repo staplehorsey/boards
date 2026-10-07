@@ -72,6 +72,9 @@ fn fresh_required() -> ApiError {
 /// Whether the caller's session signed in or re-authenticated lately.
 /// (Development header users, for tests, always are.)
 pub async fn is_fresh(db: &PgPool, user: &CurrentUser) -> ApiResult<bool> {
+    if user.visitor {
+        return Ok(false);
+    }
     let Some(session) = &user.session else { return Ok(user.token_workspace.is_none()) };
     Ok(sqlx::query_scalar(
         "SELECT greatest(created, coalesce(reauthed, created)) > now() - make_interval(secs => $2)
@@ -178,8 +181,8 @@ fn mfa_id(user: Uuid) -> String {
 pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) -> ApiResult<Value> {
     let db = &st.db;
     let me = user.user_id;
-    if user.token_workspace.is_some() {
-        return Err(ApiError::Forbidden("API tokens can't change account settings".into()));
+    if user.token_workspace.is_some() || user.visitor {
+        return Err(ApiError::Forbidden("API tokens and anonymous visitors can't change account settings".into()));
     }
     Ok(match action {
         "account.update-profile" => {

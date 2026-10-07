@@ -22,6 +22,8 @@
             [settings.account.views :as account]
             [settings.prefs.views :as prefs]
             [settings.workspace.views :as workspace-settings]
+            [settings.account.integrations.views :as integrations]
+            [settings.security.public-link-access :as link-access]
             [settings.prefs.notifs.views :as notifs]
             [uni.flow :as flow :refer [<sub]]
             [workspace.settings.state :as settings]
@@ -311,6 +313,7 @@
                      :style (assoc input-style :flex 1) :on-enter #(settings/rename-workspace! @name)}]
         (when admin? [primary {:on-click #(settings/rename-workspace! @name)} "Rename"])]
        (when-let [notice (get-value :notice)] [hint notice])
+       (when admin? [link-access/link-access-setting])
        (if (= "owner" role)
          [:div
           [heading "Delete workspace"]
@@ -449,7 +452,9 @@
        [:pre {:data-agent-config true
               :style {:padding "10px" :background bg-subtlest :border-radius "6px" :font-size "12px"
                       :font-family "ui-monospace,monospace" :white-space :pre-wrap :margin 0}}
-        (agent-config mcp-url new-token)]])))
+        (agent-config mcp-url new-token)]
+       ;; Apps connected by signing in (OAuth), e.g. Claude.ai's connectors.
+       [integrations/connected-apps]])))
 
 ;; ---------------------------------------------------------------------------
 ;; Export & import

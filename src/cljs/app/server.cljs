@@ -89,9 +89,10 @@
   (js/location.assign (str "/?workspace=" workspace-id)))
 
 (defn- ensure-workspace
-  "The user, with a workspace created for them if they have none."
+  "The user, with a workspace created for them if they have none. An
+  anonymous visitor of a share link (:visitor?) has none and gets none."
   [user]
-  (if (seq (:workspaces user))
+  (if (or (seq (:workspaces user)) (:visitor? user))
     (js/Promise.resolve user)
     (-> (api/call! "workspace.create" {:name (str (or (not-empty (:name user)) "My") "'s workspace")})
         (.then #(api/call! "account.get-user" {})))))
@@ -179,8 +180,20 @@
                      item-id (or asked remembered)
                      open-own (fn [selected error]
                                 (forget-guest!)
-                                (-> (load-workspace user (pick-workspace (:workspaces user)) selected)
-                                    (.then #(cond-> % error (assoc :item-error error)))))
+                                (cond
+                                  (not (:visitor? user))
+                                  (-> (load-workspace user (pick-workspace (:workspaces user)) selected)
+                                      (.then #(cond-> % error (assoc :item-error error))))
+
+                                  ;; A visitor (no workspace of their own) sees why the link
+                                  ;; doesn't open (its password page), in an empty guest workspace.
+                                  error
+                                  (js/Promise.resolve
+                                   (assoc (load-guest user {:role "viewer" :workspace-id (random-uuid) :items []} nil)
+                                          :item-error error))
+
+                                  ;; Past the link, a visitor signs in.
+                                  :else (do (api/go-to-login!) (js/Promise. (fn [_ _] nil)))))
                      open-shared (fn [item-id]
                                    (-> (realtime/load-shared-items item-id)
                                        (.then (fn [{:keys [workspace-id] :as shared}]

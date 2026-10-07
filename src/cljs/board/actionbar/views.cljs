@@ -7,6 +7,8 @@
             [account.userevent.state :as userevent]
             [app.pane.views :as pane-views]
             [common.menu :as menu]
+            [items.state.select]
+            [local.sync-views :as sync-views]
             [app.api]
             [app.report.menu]
             [board.actionbar.state :as actionbar]
@@ -176,7 +178,10 @@
                    :tracking-name :time-machine
                    :left? true
                    :right? true
-                   :on-click #(flow/dispatch ::history/enter-history-mode pane-id)}]])
+                   ;; The local editions keep no history (not parity runs): it needs a server (local.sync-views).
+                   :on-click #(if (sync-views/enabled?)
+                                (sync-views/prompt! :history (flow/sub @flow/app-db :items.state.select/item-id))
+                                (flow/dispatch ::history/enter-history-mode pane-id))}]])
 
 ;; ---------------------------------------------------------------------------
 ;; History mode (the time machine's bar). Original: PSh with KSh, NSh, BSh,

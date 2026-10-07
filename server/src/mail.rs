@@ -284,6 +284,20 @@ pub async fn dev_mail(State(st): State<AppState>, Query(q): Query<DevMailQuery>)
         if let Err(e) = send_due(&st, 200, Some(&q.to)).await {
             return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
         }
+        // The worker may hold some of them (it claimed them first): wait for it to finish.
+        for _ in 0..30 {
+            let pending: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM mail_outbox WHERE lower(to_email) = lower($1) AND sent IS NULL AND failed IS NULL AND attempts = 0)",
+            )
+            .bind(&q.to)
+            .fetch_one(&st.db)
+            .await
+            .unwrap_or(false);
+            if !pending {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
     let rows: Vec<(Uuid, String, String, String, Option<String>, Option<String>, String, Option<DateTime<Utc>>, i32)> = sqlx::query_as(
         "SELECT mail_id, to_email, subject, body_text, body_html, unsubscribe_url, kind, sent, attempts FROM mail_outbox

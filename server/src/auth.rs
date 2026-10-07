@@ -20,6 +20,9 @@ pub struct CurrentUser {
     /// The hash of the session cookie the call came with (none for API
     /// tokens and development headers).
     pub session: Option<String>,
+    /// An anonymous visitor of a share link (visitors.rs): no workspace, and
+    /// only what links grant visitors.
+    pub visitor: bool,
 }
 
 /// A fresh random secret (for sessions, tokens and invitations), as hex.
@@ -33,7 +36,7 @@ pub fn hash_secret(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
 }
 
-fn cookie(parts: &Parts, name: &str) -> Option<String> {
+pub(crate) fn cookie(parts: &Parts, name: &str) -> Option<String> {
     parts
         .headers
         .get_all(axum::http::header::COOKIE)
@@ -60,37 +63,58 @@ pub async fn upsert_user(db: &sqlx::PgPool, subject: &str, email: &str, name: &s
     .await?)
 }
 
+/// The bearer API token of a request: `Authorization: Bearer <token>`, or,
+/// for a WebSocket (which a browser can't give headers), the
+/// `bearer.<token>` entry of `Sec-WebSocket-Protocol` (the local editions'
+/// live sync, docs/DISTRIBUTION.md).
+fn bearer_token(parts: &Parts) -> Option<String> {
+    if let Some(t) = parts
+        .headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+    {
+        return Some(t.to_string());
+    }
+    parts
+        .headers
+        .get_all(axum::http::header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .find_map(|p| p.trim().strip_prefix("bearer.").map(str::to_string))
+}
+
 impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         // Bearer API token.
-        if let Some(token) = parts
-            .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-        {
+        if let Some(token) = bearer_token(parts) {
             let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
                 "UPDATE api_tokens SET last_used = now()
                  WHERE token_hash = $1 AND revoked IS NULL RETURNING user_id, workspace_id",
             )
-            .bind(hash_secret(token))
+            .bind(hash_secret(&token))
             .fetch_optional(&state.db)
             .await?;
-            let (user_id, token_workspace) = row.ok_or(ApiError::Unauthorized)?;
-            return Ok(CurrentUser { user_id, token_workspace, session: None });
+            if let Some((user_id, token_workspace)) = row {
+                return Ok(CurrentUser { user_id, token_workspace, visitor: false, session: None });
+            }
+            // An OAuth access token (oauth.rs), for the MCP endpoint only.
+            let user_id = crate::oauth::bearer(state, &token, parts.uri.path()).await?.ok_or(ApiError::Unauthorized)?;
+            return Ok(CurrentUser { user_id, token_workspace: None, visitor: false, session: None });
         }
         // Session cookie.
         if let Some(session) = cookie(parts, SESSION_COOKIE) {
             let session = hash_secret(&session);
-            let row: Option<(Uuid, bool)> = sqlx::query_as(
-                "SELECT user_id, needs_totp FROM sessions WHERE session_hash = $1 AND expires > now()",
+            let row: Option<(Uuid, bool, bool)> = sqlx::query_as(
+                "SELECT s.user_id, s.needs_totp, u.visitor FROM sessions s JOIN users u USING (user_id) WHERE s.session_hash = $1 AND s.expires > now()",
             )
             .bind(&session)
             .fetch_optional(&state.db)
             .await?;
-            if let Some((user_id, needs_totp)) = row {
+            if let Some((user_id, needs_totp, visitor)) = row {
                 // A workspace requires two-factor sign-in and this account
                 // hasn't set it up: only that is allowed until it is.
                 const ALLOWED: &[&str] = &["/api/account.get-user", "/api/account.setup-totp", "/api/account.enable-totp",
@@ -102,14 +126,26 @@ impl FromRequestParts<AppState> for CurrentUser {
                         "Your workspace requires two-factor sign-in: set it up first.".into(),
                     ));
                 }
-                return Ok(CurrentUser { user_id, token_workspace: None, session: Some(session) });
+                return Ok(CurrentUser { user_id, token_workspace: None, visitor, session: Some(session) });
+            }
+        }
+        // An anonymous visitor's session (a share link opened without signing in).
+        if let Some(session) = cookie(parts, crate::visitors::VISITOR_COOKIE) {
+            let row: Option<Uuid> = sqlx::query_scalar(
+                "SELECT s.user_id FROM sessions s JOIN users u USING (user_id) WHERE s.session_hash = $1 AND s.expires > now() AND u.visitor",
+            )
+            .bind(hash_secret(&session))
+            .fetch_optional(&state.db)
+            .await?;
+            if let Some(user_id) = row {
+                return Ok(CurrentUser { user_id, token_workspace: None, visitor: true, session: None });
             }
         }
         // Development: x-dev-user: email.
         if state.config.dev_auth {
             if let Some(email) = parts.headers.get("x-dev-user").and_then(|v| v.to_str().ok()) {
                 let user_id = upsert_user(&state.db, &format!("dev:{email}"), email, email).await?;
-                return Ok(CurrentUser { user_id, token_workspace: None, session: None });
+                return Ok(CurrentUser { user_id, token_workspace: None, visitor: false, session: None });
             }
         }
         Err(ApiError::Unauthorized)
@@ -142,5 +178,22 @@ impl axum::extract::OptionalFromRequestParts<AppState> for CurrentUser {
             Err(ApiError::Unauthorized) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bearer_token;
+
+    fn parts(name: &str, value: &str) -> axum::http::request::Parts {
+        axum::http::Request::builder().header(name, value).body(()).unwrap().into_parts().0
+    }
+
+    #[test]
+    fn bearer_from_the_header_or_the_websocket_protocol() {
+        assert_eq!(bearer_token(&parts("authorization", "Bearer bds_1")).as_deref(), Some("bds_1"));
+        assert_eq!(bearer_token(&parts("sec-websocket-protocol", "boards, bearer.bds_2")).as_deref(), Some("bds_2"));
+        assert_eq!(bearer_token(&parts("sec-websocket-protocol", "boards")), None);
+        assert_eq!(bearer_token(&parts("cookie", "boards_session=x")), None);
     }
 }
