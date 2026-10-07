@@ -23,6 +23,7 @@
             [board.resize.state :as resize]
             [board.sequence-diagram.actor]
             [board.sequence-diagram.compound.combine]
+            [board.sequence-diagram.compound.overlay]
             [board.sequence-diagram.compound.state]
             [board.sequence-diagram.compound.tool]
             [board.sequence-diagram.model :as model]

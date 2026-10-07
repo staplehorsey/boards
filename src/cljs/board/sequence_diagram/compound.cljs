@@ -13,6 +13,7 @@
             [board.object.render :as render]
             [board.sequence-diagram.actor :as actor]
             [board.sequence-diagram.diagram :as diagram]
+            [board.sequence-diagram.drag :as drag]
             [board.sequence-diagram.layout :as layout]
             [board.sequence-diagram.model :as model]
             [board.text.layout :as text-layout]
@@ -121,24 +122,51 @@
 
 (defn- translate [r {dx :x dy :y}] (when r (assoc r :x (+ (:x r) dx) :y (+ (:y r) dy))))
 
+(defn- with-dragged-event
+  "`lay` with the dragged event drawn where the pointer has taken it: its
+  line `dy` below the participants' tops, as far as it can go. Original:
+  iFh's :event case."
+  [lay original-lay {:keys [id pointer start]}]
+  (let [{:keys [dy to-dy rect]} (get-in lay [:events id])
+        orig-dy (get-in original-lay [:events id :dy])]
+    (if (and dy orig-dy)
+      (let [others (map :dy (vals (:events lay)))
+            stems (map :stem-height (vals (:participants lay)))
+            span (- to-dy dy)
+            dy' (drag/event-dy orig-dy (- (:y pointer) (:y start)) (apply min others) (- (apply max stems) 12 span))
+            moved (- dy' dy)]
+        (-> lay
+            (assoc-in [:events id :dy] dy')
+            (assoc-in [:events id :to-dy] (+ to-dy moved))
+            (update-in [:events id :rect :y] + moved)))
+      lay)))
+
 (defn build
   "The parts of `object` laid out and rendered where they go on the board:
   {:actors {id actor-object}, :connectors {id connector-object}, :layout,
   :rect (the object's new rect), :shift, :dys (id of participant -> heights
-  its lifeline is met at)}. Original: P8e's layout with the drawing of cCi."
+  its lifeline is met at)}. Original: P8e's layout with the drawing of cCi.
+  While a part is dragged (the object's :drag, see board.sequence-diagram.drag)
+  the parts are laid out as they will be once it is dropped, and it is drawn
+  where the pointer is (VBi)."
   [object {:keys [theme] :as _ctx}]
   (let [parent (:parent-id object)
         editing (get-in object [:data :editing])
+        drag (get-in object [:data :drag])
+        object0 object
+        object (cond-> object drag (drag/after-drag drag))
         ps (diagram/participants object)
         es (diagram/events object)
         render-ctx {:theme theme}
         ;; The parts alone, for their sizes.
         alone (into {} (map (fn [p] [(:identifier p) (render/render-object (actor-object parent p) render-ctx)])) ps)
         frees (into {} (map (fn [e] [(:identifier e) (free-connector parent e theme)])) es)
-        lay (layout/lay-out object
-                            {:participants (into {} (map (fn [[id a]] [id (select-keys (object-rect a) [:width :height])])) alone)
-                             :events (into {} (keep (fn [[id c]] (when-let [t (text-rect c)] [id (select-keys t [:width :height])]))) frees)
-                             :line-height line-height})
+        lay-sizes {:participants (into {} (map (fn [[id a]] [id (select-keys (object-rect a) [:width :height])])) alone)
+                   :events (into {} (keep (fn [[id c]] (when-let [t (text-rect c)] [id (select-keys t [:width :height])]))) frees)
+                   :line-height line-height}
+        lay (layout/lay-out object lay-sizes)
+        lay (cond-> lay
+              (= :event (:type drag)) (with-dragged-event (layout/lay-out object0 lay-sizes) drag))
         origin (:rect lay)
         old-rect (or (object-rect object) {})
         rx (or (:x old-rect) 0)
@@ -146,11 +174,18 @@
         shift {:x (- rx (:x origin)) :y (- ry (:y origin))}
         height (max (:height origin) (or (:height old-rect) 0))
         extra (- height (:height origin))
+        ;; A dragged participant is drawn at the pointer, between the first and last.
+        centers (map #(drag/center-x (translate (get-in lay [:participants (:identifier %) :rect]) shift)) ps)
+        drag-dx (when (and (= :participant (:type drag)) (seq centers))
+                  (- (drag/participant-center (:x (:pointer drag)) centers)
+                     (drag/center-x (translate (get-in lay [:participants (:id drag) :rect]) shift))))
         actors (into {}
                      (map (fn [{:keys [identifier]}]
                             (let [{:keys [rect stem-height]} (get-in lay [:participants identifier])
+                                  r (cond-> (translate rect shift)
+                                      (and drag-dx (= identifier (:id drag))) (update :x + drag-dx))
                                   a (-> (get alone identifier)
-                                        (assoc-in [:data :rect] (translate rect shift))
+                                        (assoc-in [:data :rect] r)
                                         (assoc-in [:data :stem-height] (+ stem-height extra)))]
                               [identifier (render/render-object a render-ctx)])))
                      ps)
@@ -171,7 +206,7 @@
                                   [identifier (wrap-label (connector/reroute c lookup theme nil)
                                                           #(connector/reroute % lookup theme nil))])))
                          es)]
-    {:actors actors :connectors connectors :layout lay :shift shift :dys dys
+    {:actors actors :connectors connectors :layout lay :shift shift :dys dys :participants ps :events es
      :content-height (:height origin)
      :rect {:x rx :y ry :width (:width origin) :height height}}))
 
@@ -181,9 +216,7 @@
   [object ctx]
   (let [object (with-editing-content object)
         editing (get-in object [:data :editing])
-        ps (diagram/participants object)
-        es (diagram/events object)
-        {:keys [actors connectors layout dys shift rect content-height]} (build object ctx)
+        {:keys [actors connectors layout dys shift rect content-height] ps :participants es :events} (build object ctx)
         at-origin (fn [r] (translate r {:x (- (:x rect)) :y (- (:y rect))}))
         shown-actors (map (fn [{:keys [identifier]}]
                             (let [a (actor/with-activation (get actors identifier) (get dys identifier))]

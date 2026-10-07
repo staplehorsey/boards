@@ -30,7 +30,10 @@
             [board.selection.state :as selection]
             [board.selection.views :as selection-views]
             [board.sequence-diagram.compound :as compound]
+            [board.sequence-diagram.compound.drag :as drag]
+            [board.state.access]
             [board.sequence-diagram.diagram :as diagram]
+            [board.sequence-diagram.drag :as drag-model]
             [board.sequence-diagram.model :as model]
             [board.undo.state :as undo]
             [board.viewport.state]
@@ -338,33 +341,35 @@
   (when (flow/sub @flow/app-db :board.selection.state/selected-only-object-id? vk (:item-id object))
     (flow/sub @flow/app-db ::selection-state/selected-sub-object (:item-id object))))
 
-;; A selected part is outlined in the selection color. Original: uLg for
-;; :sequence-diagram (the object's selection and the selected part's).
-(defmethod selection-views/object-selection* :sequence-diagram [vk object]
-  (let [sub (<sub ::selection-state/selected-sub-object (:item-id object))
-        zoom (<sub :board.viewport.state/zoom vk)
-        r (when sub (compound/part-rect object (:identifier sub)))]
-    [:g
-     ((get-method selection-views/object-selection* :default) vk object)
-     (when r
-       [:rect (merge r {:fill :none :stroke "oklch(67% 0.184343 301)" :stroke-width (* zoom 1.5) :pointer-events :none
-                        :stroke-linecap :round :stroke-linejoin :round})])]))
-
 ;; The bar of a selected part sits above it. Original: F1d.
 (defmethod contextbar-frame/contextbar-alignment-rect :sequence-diagram [object {:keys [selected-sub-object] :as ctx}]
   (or (when selected-sub-object (compound/part-rect object (:identifier selected-sub-object)))
       ((get-method contextbar-frame/contextbar-alignment-rect :default) object ctx)))
 
 (defmethod events/on-mouse-down :sequence-diagram [vk object ^js e pos]
-  ;; A press on a part of the selected diagram selects it (and, if it was
-  ;; already, a click then edits it); elsewhere it clears the part.
-  (let [id (:item-id object)
-        selected? (flow/sub @flow/app-db :board.selection.state/selected-only-object-id? vk id)
-        part (when selected? (compound/sub-object-at object pos))]
-    (events/default-mouse-down vk object e pos)
+  ;; A press on a part of the selected diagram selects it and drags it (a click
+  ;; then edits it if it was selected already); elsewhere it clears the part.
+  ;; Original: eeh (oFh).
+  (let [db @flow/app-db
+        id (:item-id object)
+        selected? (flow/sub db :board.selection.state/selected-only-object-id? vk id)
+        part (when selected? (compound/sub-object-at object pos))
+        writable? (and (zero? (.-button e)) (flow/sub db :board.state.access/readwrite? vk))
+        ;; An end of an event, near where the pointer is. Original: RCh.
+        end (when (and selected? writable?)
+              (let [{ox :x oy :y} (compound/object-rect object)]
+                (drag-model/event-at-end (diagram/positions object) (diagram/events object)
+                                         {:x (- (:x pos) ox) :y (- (:y pos) oy)})))]
     (cond
-      part (flow/dispatch-sync ::select-part id part)
-      selected? (flow/dispatch-sync ::selection-state/clear-selection id))))
+      (and end (drag/press-end! vk object e (:event-id end) (:which end))) (.stopPropagation e)
+      (and part writable?
+           (drag/press! vk object e part pos {:select-part #(flow/dispatch-sync ::select-part id part)
+                                               :edit #(flow/dispatch-sync ::edit-selected vk id)}))
+      (.stopPropagation e)
+      :else (do (events/default-mouse-down vk object e pos)
+                (cond
+                  part (flow/dispatch-sync ::select-part id part)
+                  selected? (flow/dispatch-sync ::selection-state/clear-selection id))))))
 
 (flow/reg-event ::select-part select-part)
 
