@@ -5,6 +5,7 @@
   editor.ref.plugins.search-menu.model (the search-menu plugin; its trigger
   rules kPd and pPd, main.js:228060-228110)."
   (:require [clojure.string :as str]
+            [common.reactions.state.emoji]
             [editor.core.model.nodes :as nodes]
             [editor.core.views.input :as input]
             [editor.plugin.behavior :as behavior]
@@ -29,6 +30,9 @@
         (cond
           (and (= "@" text) (re-find #"(?:^|\s)@$" before))
           (state/open db vk editor-id id (dec off) "@" :mention)
+          (and (= ":" text) (re-find #"(?:^|\s):$" before))
+          (-> (state/open db vk editor-id id (dec off) ":" :emoji)
+              (flow/call-event :common.reactions.state.emoji/load-emojis))
           (and (= "[" text) (str/ends-with? before "[["))
           (state/open db vk editor-id id (- off 2) "[[" :mention)
           :else db)))))

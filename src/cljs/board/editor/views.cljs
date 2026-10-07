@@ -865,10 +865,10 @@
         underlined (cond-> underlined
                      (some (fn [[_ b]] (= :code-block (:tag b))) bs) (assoc ::tokens (render/code-line-tokens bs)))
         ;; The @ that opened the search menu shows in its color meanwhile.
-        underlined (if-let [{:keys [editor-id block-id start trigger]} (<sub ::search-state/open)]
+        underlined (if-let [{:keys [editor-id block-id start trigger mode] :as open} (<sub ::search-state/open)]
                      (if (= editor-id (:item-id object))
                        (update-in underlined [::tokens block-id]
-                                  (fn [ts] (vec (sort-by :start (conj (vec ts) {:start start :end (+ start (count trigger))
+                                  (fn [ts] (vec (sort-by :start (conj (vec ts) {:start start :end (+ start (count trigger) (if (= :emoji mode) (count (search-state/query @flow/app-db open)) 0))
                                                                                  :color "color-search-trigger"})))))
                        underlined)
                      underlined)

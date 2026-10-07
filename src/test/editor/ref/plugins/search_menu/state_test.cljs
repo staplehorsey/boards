@@ -44,6 +44,6 @@
 
 (deftest an-emoji-menu-puts-the-emoji
   (let [[db bid] (typed "Hi :smi" 3 ":" :emoji)]
-    (is (= [":smile:"] (map :title (state/results db))))
+    (is (= ["smile"] (map :title (state/results db))))
     (let [db (state/choose db)]
       (is (= "Hi 😄" (nodes/text (input/block-content (input/object db vk id) bid)))))))

@@ -4,6 +4,7 @@
   editor.ref.plugins.search-menu.views."
   (:require ["react-dom" :as react-dom]
             [common.icon :refer [icon]]
+            [common.reactions.state.emoji]
             [editor.ref.plugins.search-menu.state :as state]
             [editor.selection.dom :as selection-dom]
             [reagent.core :as r]
@@ -32,19 +33,44 @@
 (defn- row [i {:keys [title subtitle icon-name native group]} selected? on-choose]
   [:div {:role "option" :aria-selected selected? :data-group (name group)
          :on-mouse-down (fn [^js e] (.preventDefault e) (on-choose i))
-         :style {:display :flex :align-items :center :gap "10px" :height "31px" :padding "0 8px" :margin "0 5px"
-                 :border-radius "5px" :cursor :pointer :color "white"
-                 :background (when selected? "rgb(35,134,222)")}}
+         :style (if (= :emoji group)
+                  {:display :flex :align-items :center :gap "10px" :height "37px" :padding "0 8px" :flex-shrink 0
+                   :border-radius "4px" :cursor :pointer :color "white" :border "1px solid transparent"
+                   :background (when selected? "oklch(0.4 0.03 248)")
+                   :border-color (when selected? "oklch(0.5 0.03 248)")}
+                  {:display :flex :align-items :center :gap "10px" :height "31px" :padding "0 8px" :margin "0 5px"
+                   :border-radius "5px" :cursor :pointer :color "white"
+                   :background (when selected? "rgb(35,134,222)")})}
    (if native
      [:span {:style {:width "20px" :text-align :center}} native]
      (when icon-name [icon {:icon icon-name}]))
    [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}} title]
    (when subtitle [:span {:style {:opacity 0.6 :font-size "12px"}} subtitle])])
 
+(def ^:private skin-hands
+  "The hand of each skin tone, to pick the default one by."
+  ["✋" "✋🏻" "✋🏼" "✋🏽" "✋🏾" "✋🏿"])
+
+(defn- skin-panel
+  "The row of hands under the emoji list: the default skin tone of the emoji."
+  []
+  (let [tone (<sub :common.reactions.state.emoji/skin-tone)]
+    [:div {:data-wc "emoji-skin-tones" :style {:margin-top "4px" :padding "8px" :border-radius "8px" :color "white"
+                                              :background "oklch(0.33 0.029558 248)" :box-shadow "0 4px 16px rgba(0,0,0,.3)"}}
+     [:div {:style {:display :flex :gap "2px" :padding "4px" :border-radius "6px" :background "oklch(0.3 0.03 248)"}}
+      (for [[i hand] (map-indexed vector skin-hands)]
+        ^{:key i}
+        [:button {:type :button :aria-label (str "Skin tone " (inc i)) :aria-pressed (= (inc i) (or tone 1))
+                  :on-mouse-down (fn [^js e] (.preventDefault e) (flow/dispatch :common.reactions.state.emoji/set-skin-tone (when (pos? i) (inc i))))
+                  :style {:flex 1 :height "34px" :border 0 :border-radius "4px" :cursor :pointer :font-size "20px"
+                          :background (if (= (inc i) (or tone 1)) "oklch(0.45 0.03 248)" "transparent")}}
+         hand])]
+     [:div {:style {:margin-top "6px" :font-size "12px" :color "oklch(0.85 0.02 248)"}} "Set your default emoji skin tone"]]))
+
 (defn menu
   "The open search menu, if any, in a layer over the page."
   []
-  (when-let [{:keys [block-id start selected]} (<sub ::state/open)]
+  (when-let [{:keys [block-id start selected mode]} (<sub ::state/open)]
     (let [results (<sub ::state/results)
           ;; Placed once the text is in the DOM: under the trigger.
           place! (fn [^js el]
@@ -60,8 +86,11 @@
           [:div {:data-wc "search-menu" :on-mouse-down #(.preventDefault %) :ref place!
                  :style {:position :fixed :left 0 :top 0 :visibility "hidden" :z-index 600}}
            [:div {:class panel-class
-                  :style {:min-width "350px" :min-height "38px" :max-height "400px" :overflow-y :auto :padding "5px 0"
-                          :font-size "13px" :font-weight 500 :font-family "Dinsical,system-ui,sans-serif"}}
+                  :style (if (= :emoji mode)
+                           {:width "300px" :min-height "38px" :max-height "500px" :overflow-y :auto :padding "4px"
+                            :font-size "14px" :font-weight 500 :font-family "Dinsical,system-ui,sans-serif"}
+                           {:min-width "350px" :min-height "38px" :max-height "400px" :overflow-y :auto :padding "5px 0"
+                            :font-size "13px" :font-weight 500 :font-family "Dinsical,system-ui,sans-serif"})}
             (doall
              (for [[i {:keys [group] :as item}] (map-indexed vector results)]
                ^{:key i}
@@ -70,5 +99,6 @@
                   [:div {:style {:padding "6px 13px 2px" :font-size "11px" :opacity 0.6 :color "white"}} (group-titles group)])
                 [row i (assoc item :icon-name (:icon item)) (= i selected) (fn [i]
                                                                                            (flow/dispatch-sync ::state/choose i)
-                                                                                           (some-> @selection-dom/current :place-caret! (apply [])))]]))]])
+                                                                                           (some-> @selection-dom/current :place-caret! (apply [])))]]))]
+           (when (= :emoji mode) [skin-panel])])
          js/document.body)))))
