@@ -8,7 +8,7 @@
   (:require [account.state.user]
             [app.api :as api]
             [board.multiplayer.state :as mp]
-            [editor.selection.dom :as selection-dom]
+            [editor.core.views.input]
             [items.realtime.state :as realtime]
             [page.state]
             [red.react :as react]
@@ -19,7 +19,7 @@
 (defn- sender*
   "Shares the caret and selection of the editor of doc `file-id`; renders nothing."
   [file-id]
-  (let [{:keys [object-id anchor focus]} @selection-dom/current
+  (let [{:keys [object-id anchor focus]} (<sub :editor.core.views.input/selection)
         user (<sub :account.state.user/user)
         name (or (not-empty (:name user)) (:email user))
         live? (and (api/server-mode?) (= object-id file-id) (vector? anchor) (vector? focus))]

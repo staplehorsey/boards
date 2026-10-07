@@ -1414,10 +1414,7 @@
                                                       [:selection-rects :cursor-anchor-rects :cursor-focus-rects :measured-orientation]))]
                             (when (not= m (select-keys (get-in @flow/app-db [:editor.core.state.dimensions/dims (:item-id object)]) (keys m)))
                               (swap! flow/app-db dimensions/update-dims (:item-id object) m)))
-                          (swap! selection-dom/current
-                                 (fn [cur] (if (and (= (:anchor cur) a) (= (:focus cur) f))
-                                             cur
-                                             (assoc cur :anchor a :focus f))))
+                          (swap! flow/app-db input/set-selection (:item-id object) a f)
                           ;; The menu of the mention of an item follows the caret.
                           (swap! flow/app-db display-as-state/selection-changed (:item-id object) vk a f)
                           (swap! flow/app-db link-bubble-state/selection-changed (:item-id object) vk a f)))]
@@ -1437,7 +1434,8 @@
          (update!)
          (js/document.addEventListener "selectionchange" update!)
          #(do (js/document.removeEventListener "selectionchange" update!)
-              (swap! selection-dom/current (fn [cur] (when-not (= (:object-id cur) (:item-id object)) cur))))))
+              (swap! selection-dom/current (fn [cur] (when-not (= (:object-id cur) (:item-id object)) cur)))
+              (swap! flow/app-db input/clear-selection (:item-id object)))))
      #js [(str (:item-id object)) font-size])
     ;; Native beforeinput: React's onBeforeInput carries no inputType.
     (react/use-effect
@@ -1513,7 +1511,7 @@
             typewriter? (when-not comment? (<sub :page.zen-mode.state/typewriter-active? (:item-id object)))
             paragraph-focus? (when-not comment? (<sub :page.zen-mode.state/paragraph-focus-active? (:item-id object)))
             focused-ids (when paragraph-focus?
-                          (let [{:keys [anchor focus]} @selection-dom/current
+                          (let [{:keys [anchor focus]} (<sub ::input/selection)
                                 o (when (and anchor focus) (input/object @flow/app-db vk (:item-id object)))]
                             (if o
                               (let [[start end] (input/ordered o anchor focus)

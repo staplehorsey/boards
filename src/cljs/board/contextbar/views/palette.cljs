@@ -286,7 +286,7 @@
 (defn editing-selection
   "The open editor's selection when it edits one of `ids`."
   [ids]
-  (let [cur @selection-dom/current]
+  (let [cur (<sub :editor.core.views.input/selection)]
     (when (and cur (some #{(:object-id cur)} ids) (:anchor cur)) cur)))
 
 (defn mark-active?
