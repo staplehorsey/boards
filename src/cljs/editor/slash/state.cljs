@@ -26,6 +26,7 @@
             [editor.plugin.behavior :as behavior]
             [editor.link.plugin.insert-link.state]
             [editor.plugin.hooks :as hooks]
+            [editor.selection.dom :as selection-dom]
             [editor.ref.plugins.search-menu.state :as search]
             [items.state :as items]
             [page.state :as page]
@@ -87,6 +88,12 @@
 
 (defn- val-of [blocks i] (some-> (get blocks i) val))
 
+(defn- selection-block
+  "The block the DOM's selection of editor `editor-id` is in."
+  [editor-id]
+  (let [{:keys [object-id focus]} @selection-dom/current]
+    (when (and (= object-id editor-id) (vector? focus)) (first focus))))
+
 (defn- caret-block [db]
   (let [c (input/caret db)] (when (vector? c) (first c))))
 
@@ -112,9 +119,14 @@
   (if-not (page? db editor-id)
     db
     (let [open (::open db)
-          bid (caret-block db)
           o (page/editable db editor-id)
-          text (some-> (get-in o [:data :content bid]) layout/block-text)]
+          text-of (fn [id] (some-> (get-in o [:data :content id]) layout/block-text))
+          ;; The caret the last edit left is one keystroke behind: the first key
+          ;; typed after the doc was opened again, or the caret was moved, is typed
+          ;; where the DOM's selection was.
+          bid (or (some #(when (= "/" (text-of %)) %) [(caret-block db) (selection-block editor-id)])
+                  (caret-block db))
+          text (text-of bid)]
       (cond
         (and open (= bid (:block-id open)) (some? (query-of db open)))
         (update-in db [::open :selected] #(min (or % 0) (max 0 (dec (count (matches (query-of db open)))))))
