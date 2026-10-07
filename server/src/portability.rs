@@ -516,7 +516,7 @@ pub async fn export(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, 
     .await?;
     let mut assets = vec![];
     for (id, content_type) in rows {
-        if let Ok(bytes) = tokio::fs::read(crate::assets::dir().join(id.to_string())).await {
+        if let Ok(Some(bytes)) = crate::storage::get().read(&id.to_string()).await {
             assets.push(Asset { id: id.to_string(), content_type, bytes });
         }
     }
@@ -579,12 +579,10 @@ pub async fn import(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, 
     crate::billing::check_objects(st, workspace, &objects).await?;
 
     // Files first, so the boards never point at missing uploads.
-    let dir = crate::assets::dir();
-    tokio::fs::create_dir_all(&dir).await.map_err(|e| ApiError::Internal(e.into()))?;
     // The files belong to the imported content: who reads it reads them.
     let owner: Option<Uuid> = roots.iter().next().copied();
     for (id, a) in &assets {
-        tokio::fs::write(dir.join(id.to_string()), &a.bytes).await.map_err(|e| ApiError::Internal(e.into()))?;
+        crate::storage::get().put(&id.to_string(), &a.bytes).await.map_err(|e| ApiError::Internal(e))?;
         let ct = if a.content_type.is_empty() { "application/octet-stream" } else { &a.content_type };
         sqlx::query(
             "INSERT INTO assets (asset_id, workspace_id, uploaded_by, content_type, size, completed, item_id) VALUES ($1, $2, $3, $4, $5, now(), $6)",

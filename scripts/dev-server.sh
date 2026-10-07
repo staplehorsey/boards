@@ -28,4 +28,11 @@ export DEV_AUTH="${DEV_AUTH:-1}"
 # tests/server/plans.mjs and billing.mjs): the server itself turns billing on
 # whenever Stripe keys are in the environment.
 export BILLING="${BILLING:-off}"
+# STORAGE=s3: uploads go to the dev compose's MinIO (`up -d minio`) instead
+# of a folder (docs/SERVER.md, "Uploaded files").
+if [ "${STORAGE:-}" = s3 ]; then
+  export S3_ENDPOINT="${S3_ENDPOINT:-http://127.0.0.1:9000}" S3_BUCKET="${S3_BUCKET:-boards}"
+  export S3_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID:-boardsdev}" S3_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY:-devpassword}"
+  export S3_CREATE_BUCKET="${S3_CREATE_BUCKET:-1}"
+fi
 exec cargo run -q
