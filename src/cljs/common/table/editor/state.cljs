@@ -70,3 +70,11 @@
                   (get-in (items/get-item db table-id) [:data :edit-cell]))))
 
 (flow/reg-sub ::input? (fn [db table-id] (some? (flow/sub db ::input-cell table-id))))
+
+(defn set-input-cell-id
+  "Cell [row-id col-id] of table `table-id` is the one in input mode (nil: none).
+  Original: set-input-cell-id (P3k)."
+  [db table-id cell]
+  (if cell (assoc-in db [::input-cell-id table-id] cell) (update db ::input-cell-id dissoc table-id)))
+
+(flow/reg-event ::set-input-cell-id set-input-cell-id)
