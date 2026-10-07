@@ -9,7 +9,10 @@
   Original: board.clipboard.excalidraw (LBf with the normalizer lxf and its parts Jwf, Uwf,
   axf, ixf, the builders sBf, DBf, nBf and the helpers aBf, bBf, $Af, yBf, fzf; main.js:257581,
   258034-258795, 469273)."
-  (:require [board.clipboard.apps.palette :as palette]
+  (:require ["/geom/unipath.js" :as unipath]
+            [board.clipboard.apps.palette :as palette]
+            [board.freehand.model :as freehand]
+            [geom.paper :as paper]
             [board.connector.state.add :as connector-add]
             [board.movable.state.add :as movable-add]
             [board.object.render :as render]
@@ -279,14 +282,9 @@
                 (assoc-in [:data :angle] 0)
                 (cond-> (not auto?) (update :data dissoc :autosize))
                 (with-text el)
-                (cond-> color (assoc-in [:data :style :color] color)))
-          rendered (render/render-object o (placeholder/render-context db file-id))
-          w0 (:width r)
-          w (get-in rendered [:data :rect :width])
-          shift (case (:textAlign el) "center" (/ (- w0 w) 2) "right" (- w0 w) 0)]
-      (if (and auto? (number? w) (not (zero? shift)))
-        (update-in o [:data :rect :x] + shift)
-        o))))
+                (cond-> color (assoc-in [:data :style :color] color)))]
+    ;; (The renderer keeps a right or centered text where its box was.)
+    o)))
 
 (defn- frame-object
   "A frame for `el`, named as it was. Original: nBf."
@@ -305,6 +303,44 @@
 (defn- group-object [file-id]
   {:item-id (random-uuid) :parent-id file-id :item-type :object
    :data {:object-type :group :v 91 :content nil :rect {:x 0 :y 0 :width 0 :height 0}}})
+
+;; ---------------------------------------------------------------------------
+;; Strokes
+
+(defn- stroke-path
+  "A paper path through board `pts`, smoothed through them when `smooth?`."
+  [pts smooth? closed?]
+  (let [^js path (unipath/Unipath.fromPoints (clj->js pts) (boolean closed?))
+        ^js path (if smooth? (.smooth path #js {:type "catmull-rom"}) path)]
+    (paper/path (mapv (fn [^js seg]
+                        [[(.. seg -point -x) (.. seg -point -y)]
+                         [(.. seg -handleIn -x) (.. seg -handleIn -y)]
+                         [(.. seg -handleOut -x) (.. seg -handleOut -y)]])
+                      (array-seq (.getSegments path 0)))
+                closed?)))
+
+(defn- stroke-object
+  "A freehand stroke for freedraw element `el`, or a line of three points or more: a pen
+  stroke of the stroke's color, filled (thick) when it is wide. Original: mBf, iBf, xzf."
+  [db file-id theme el]
+  (let [pts (points-of el)
+        draw? (= "freedraw" (:type el))
+        color (stroke-color theme el)]
+    (when (and (>= (count pts) (if draw? 2 3)) (css-color (:strokeColor el)))
+      (let [width (* scale (if draw?
+                             (* (if (and (finite? (:strokeWidth el)) (pos? (:strokeWidth el))) (:strokeWidth el) 1)
+                                (if (= "constant" (get-in el [:strokeOptions :variability])) 2.8 4.25))
+                             (if (finite? (:strokeWidth el)) (:strokeWidth el) 2)))
+            deco (if (> width 6) :fill :outline)
+            smooth? (if draw? (> (count pts) 2) (some? (:roundness el)))
+            path (stroke-path pts smooth? (and (not draw?) (true? (:polygon el))))
+            segs (paper/segments-of path)
+            style {:type :pen :deco deco}
+            r (freehand/stroke-rect (freehand/bounds segs) (freehand/stroke-width style))]
+        {:item-id (random-uuid) :parent-id file-id :item-type :object
+         :data (cond-> {:object-type :freehand :style (cond-> style color (assoc :color color))
+                        :path path :v 91 :content nil :angle 0
+                        :rect r :ideal-size (select-keys r [:width :height])})}))))
 
 ;; ---------------------------------------------------------------------------
 ;; Arrows and lines
@@ -339,11 +375,16 @@
             color (stroke-color theme el)]
         (cond-> (-> c
                     (update :data dissoc :text-anchor)
+                    (cond-> (and (not (true? (:elbowed el))) (> (count pts) 2))
+                      (assoc-in [:data :points] (vec (rest (butlast pts)))))
                     (assoc-in [:data :from-endpoint] (get endpoints (:startArrowhead el)))
                     (assoc-in [:data :to-endpoint] (get endpoints (:endArrowhead el)))
                     (assoc-in [:data :style] {:color (or color :default)}))
           (dashed? el) (assoc-in [:data :style :deco] :dashes)
-          text-el (assoc-in [:data :content] (text-content (text-of text-el))))))))
+          text-el (-> (assoc-in [:data :content] (text-content (text-of text-el)))
+                      (as-> o (if-let [k (font-size-key o (* scale (:fontSize text-el)))]
+                                (assoc-in o [:data :style :font-size] k)
+                                o))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; The conversion
@@ -366,6 +407,8 @@
                                    ("rectangle" "diamond" "ellipse") (shape-object db file-id theme el (get bound (:id el)))
                                    "text" (text-object db file-id theme el)
                                    ("frame" "magicframe") (frame-object db file-id theme el)
+                                   ("freedraw" "line") (when-not (and (= "line" (:type el)) (= 2 (count (:points el))))
+                                                         (stroke-object db file-id theme el))
                                    nil)]
                            (cond-> m o (assoc (:id el) o))))
                        {} elements)

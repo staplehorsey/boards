@@ -73,7 +73,7 @@
         xs (map first pts) ys (map second pts)]
     {:x (apply min xs) :y (apply min ys) :width (- (apply max xs) (apply min xs)) :height (- (apply max ys) (apply min ys))}))
 
-(defn- stroke-rect
+(defn stroke-rect
   "The rect of a stroke whose path has `bounds`, a stroke width `w` round it:
   its corner rounded down and its size up."
   [{:keys [x y width height]} w]
