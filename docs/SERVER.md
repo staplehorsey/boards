@@ -433,6 +433,11 @@ connected apps (Settings → Developers → Connected apps):
 `installations.get` → `{installations: [{installation-id, client-name, scope,
 created, last-used}]}`, `installations.remove {installation-id}`.
 
+- **Diagrams from text** (`agent_mermaid.rs`, the original's agent tools):
+  `flowchart_create` (Mermaid flowchart: shapes by brackets, labeled links,
+  subgraphs as sections, laid out in layers; one connected graph per call),
+  `sequence_diagram_create` (Mermaid `sequenceDiagram`), `mindmap_create`
+  (an indented outline).
 - **Workspace and tree:** `list_workspaces`, `list_items` (folders, boards,
   docs and tabbed folders), `search`, `create_board`, `create_folder`
   (`tabbed: true` makes a tabbed folder whose boards are its tabs),
