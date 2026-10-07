@@ -322,6 +322,21 @@
       db
       (assoc db ::selection {:object-id object-id :anchor anchor :focus focus}))))
 
+(defn pending
+  "The selection an edit left in editor `editor-id` that the DOM hasn't been given yet: a
+  [block-id offset] or {:anchor :focus}. It is what the editor reads as its selection until
+  the edit is rendered and the DOM's is placed from it."
+  [db editor-id]
+  (get-in db [::pending editor-id]))
+
+(defn set-pending
+  "Makes `selection` the one waiting to be placed in editor `editor-id` (nil: none waits)."
+  [db editor-id selection]
+  (cond
+    (= selection (pending db editor-id)) db
+    (nil? selection) (update db ::pending dissoc editor-id)
+    :else (assoc-in db [::pending editor-id] selection)))
+
 (defn clear-selection
   "Forgets the selection of editor `object-id` (it closed), unless another editor has one now."
   [db object-id]

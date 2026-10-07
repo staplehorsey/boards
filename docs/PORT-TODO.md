@@ -23,4 +23,4 @@ Marks, lists, links, mentions, IME, paste, word deletion, editor undo, block met
 
 Connectors and children following moves, fast-move sprites, no-snap, guides and snapping, object limits during moves.
 
-- [ ] `board/editor/state.cljs:14` the original's own editor state (editor.core.*) works on the nodes themselves; here the editor works on the content made of them, and the DOM's selection, not the model's, is what the user moves (the model's follows it).
+- [ ] `board/editor/state.cljs:16` the original's own editor state (editor.core.*) works on the nodes themselves and the DOM's selection is derived from the model's. Here the editor works on the content made of the nodes, and the DOM's selection is what the user moves

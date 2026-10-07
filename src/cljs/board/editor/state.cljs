@@ -11,9 +11,17 @@
   each block, its text a node for each character: page.model, page.state); the
   editor takes it as the object's content, which page.state makes of those
   items and writes back into them.
+  The selection waiting to be placed in the DOM after an edit is in the db too
+  (editor.core.views.input/pending, per editor).
   TODO(port): the original's own editor state (editor.core.*) works on the
-  nodes themselves; here the editor works on the content made of them, and the
-  DOM's selection, not the model's, is what the user moves (the model's follows it)."
+  nodes themselves and the DOM's selection is derived from the model's. Here the editor
+  works on the content made of the nodes, and the DOM's selection is what the user moves
+  (the model's follows it). Blocker: a board object's text is stored as hiccup :content in
+  the original too, not as nodes, so one model must serve both; and every edit (insert,
+  delete, marks, links, mentions, paste, undo, spelling) reads and writes :content in about
+  50 files (page.model and editor.core.model.nodes are the only converters), so moving it
+  onto nodes is a rewrite of the edit operations that cannot be done in steps without
+  breaking the doc and board text scenarios together."
   (:require [board.object.model :as model]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
