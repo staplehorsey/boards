@@ -52,7 +52,11 @@
           (assoc-in [model/selection-key table-id] {:anchor at :focus at :kind :cells})
           (input/set-input-object-id table-id vk :force? true :click-pos click-pos)))))
 
-(flow/reg-event ::start-edit start-edit)
+;; A click into the cell whose editor is ready puts that cell in input mode.
+;; Original: set-input-cell-id (P3k).
+(flow/reg-event :common.table.editor.state/set-input-cell-id
+                (fn [db table-id [row-id col-id] vk click-pos]
+                  (start-edit db vk table-id row-id col-id :click-pos click-pos)))
 
 (defn edit-first-cell
   "Enter on a selected table: edits the cell last edited, else the first
@@ -66,16 +70,6 @@
     (start-edit db vk table-id row-id col-id)))
 
 (flow/reg-event ::edit-first-cell edit-first-cell)
-
-(defn move-cell
-  "Edits the cell `step` cells on from the one being edited. The Tab key
-  (common.table.selection.views/move-anchor-focus) does this."
-  [db vk table-id step]
-  (let [table (item db (:file-id vk) table-id)
-        cell (get-in table [:data :edit-cell])]
-    (if-let [[row-id col-id] (when cell (model/next-cell table cell step))]
-      (start-edit db vk table-id row-id col-id)
-      db)))
 
 ;; Each save of the table while a cell is edited writes the cell's blocks and
 ;; its row's height to the row item.

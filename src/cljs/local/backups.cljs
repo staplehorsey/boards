@@ -90,5 +90,3 @@
   "Adds the hidden file input used to choose a backup to restore."
   []
   (.append js/document.body input))
-
-(defn restore! [] (.click input))

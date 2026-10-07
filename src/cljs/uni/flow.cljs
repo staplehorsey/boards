@@ -121,10 +121,6 @@
       (do (swap! timers update id (fn [t] (some-> t js/clearTimeout) nil))
           (swap! timers assoc id (js/setTimeout #(apply dispatch handler args) (:debounced opts))))
 
-      (:interval opts)
-      (do (swap! timers update [:interval id] (fn [t] (some-> t js/clearInterval) nil))
-          (swap! timers assoc [:interval id] (js/setInterval #(apply dispatch handler args) (:interval opts))))
-
       :else (run))))
 
 (defn debounce-dispatch!
@@ -197,9 +193,6 @@
 
 (defn dispatch-debounced [db ms event & args]
   (queue-next db event args {:debounced ms}))
-
-(defn dispatch-interval [db ms event & args]
-  (queue-next db event args {:interval ms}))
 
 ;; ---------------------------------------------------------------------------
 ;; Subscriptions

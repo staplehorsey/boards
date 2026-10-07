@@ -5,7 +5,7 @@
   Paste as offers the read clipboard's content in other forms
   (paste-as-option).
   Images and files from outside the app are handled where they land (board.attachment.state);
-  pasted links become link objects with the links port (lane F)."
+  pasted links become link objects (board.link.object)."
   (:require [red.hooks :as hooks]
             [uni.flow :as flow]))
 

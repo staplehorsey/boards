@@ -5,7 +5,7 @@
             [app.pane.state]
             [common.tooltip :refer [tooltip]]
             [common.resize :as resize]
-            [reagent.core :as r]
+            [reagent.core]
             [red.react :as react]
             [uni.core :refer [css cx]]
             [uni.flow :as flow]))
