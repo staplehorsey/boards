@@ -103,6 +103,22 @@ pub async fn subtree(db: &PgPool, item: Uuid) -> ApiResult<Vec<Item>> {
     .await?)
 }
 
+/// What in `item` (and it) changed after stag `since`.
+pub async fn subtree_since(db: &PgPool, item: Uuid, since: i64) -> ApiResult<Vec<Item>> {
+    Ok(sqlx::query_as(
+        "WITH RECURSIVE down(item_id, depth) AS (
+             SELECT item_id, 0 FROM items WHERE item_id = $1
+             UNION ALL
+             SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)
+         SELECT i.item_id, i.workspace_id, i.parent_id, i.item_type, i.data, i.title, i.stag, i.created, i.updated, i.deleted
+         FROM items i JOIN down USING (item_id) WHERE i.stag > $2 ORDER BY i.stag",
+    )
+    .bind(item)
+    .bind(since)
+    .fetch_all(db)
+    .await?)
+}
+
 /// Whether `item_id` is `root` or inside it.
 pub async fn is_within(db: &PgPool, item_id: Uuid, root: Uuid) -> ApiResult<bool> {
     Ok(lineage(db, item_id).await?.contains(&root))
@@ -312,12 +328,6 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .fetch_all(db)
             .await?;
             json!(rows)
-        }
-        "items.sync-shared" => {
-            // A shared board or folder and everything in it.
-            let item = items::get(db, get(p, "item-id")?).await?;
-            let role = require_item(st, &item, user, Role::Viewer).await?;
-            json!({ "role": role.as_str(), "items": subtree(db, item.item_id).await? })
         }
         other => return Err(ApiError::UnknownAction(other.to_string())),
     })

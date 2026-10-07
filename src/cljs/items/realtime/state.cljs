@@ -258,14 +258,15 @@
 (defn- fetch-sync
   "items.sync since `since`, as the raw JSON answer. A guest (someone a board
   or folder is shared with, who is not a member of its workspace) reads the
-  shared item and what is in it (items.sync-shared) instead."
+  shared item and what in it changed since `since` (items.sync-shared;
+  everything from 0) instead."
   [workspace-id since]
   (-> (js/fetch (if-let [item-id (:guest-item @state)] "/api/items.sync-shared" "/api/items.sync")
                 #js {:method "POST" :credentials "same-origin"
                      :headers #js {"content-type" "application/json"}
                      :body (js/JSON.stringify
                             #js {:params (if-let [item-id (:guest-item @state)]
-                                           #js {"item-id" (str item-id)}
+                                           #js {"item-id" (str item-id) "since" since}
                                            #js {"workspace-id" (str workspace-id) "since" since})})})
       (.then (fn [^js res]
                (when (= 401 (.-status res)) (api/go-to-login!))
@@ -299,6 +300,7 @@
   (swap! state assoc :guest-item item-id :known {} :pending {} :inflight [] :acked {} :on-server #{} :stag 0)
   (-> (fetch-sync nil 0)
       (.then (fn [^js body]
+               (note-stag! (aget body "stag"))
                (let [role (aget body "role")
                      access (case role "member" :readwrite "commenter" :comment :read)
                      wire-items (array-seq (aget body "items"))

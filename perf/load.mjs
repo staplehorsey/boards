@@ -40,6 +40,9 @@ const opt = {
   track: +(args.track ?? 20),
   connectRate: +(args['connect-rate'] ?? 300),
   label: args.label || 'run',
+  // Guests catch up with items.sync-shared since their stag (the client since
+  // the initial-load change); --guest-since 0 for the client before it.
+  guestSince: (args['guest-since'] ?? '1') !== '0',
 };
 const log = (...xs) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...xs);
 
@@ -148,7 +151,7 @@ const next = i => inbox[i].length ? Promise.resolve(inbox[i].shift()) : new Prom
 const all = async (msg) => { workers.forEach(w => w.send(msg)); return Promise.all(workers.map((_, i) => next(i))); };
 
 const cfg = {base: opt.base, workspaceId, boardId, objectIds, mode: opt.mode, editIntervalMs: opt.editIntervalMs,
-  presenceHz: opt.presenceHz, viewerPresenceHz: opt.viewerPresenceHz};
+  presenceHz: opt.presenceHz, viewerPresenceHz: opt.viewerPresenceHz, guestSince: opt.guestSince};
 workers.forEach((w, i) => w.send({cmd: 'init', cfg, clients: specs.filter((_, k) => k % W === i)}));
 await Promise.all(workers.map((_, i) => next(i)));
 

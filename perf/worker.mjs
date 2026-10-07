@@ -47,7 +47,7 @@ class Client {
   async fetchSync() {
     const shared = cfg.mode === 'link' && !this.editor;
     const res = shared
-      ? await api(cfg.base, this.cookie, 'items.sync-shared', {'item-id': cfg.boardId}, {raw: true})
+      ? await api(cfg.base, this.cookie, 'items.sync-shared', cfg.guestSince ? {'item-id': cfg.boardId, since: this.stag} : {'item-id': cfg.boardId}, {raw: true})
       : await api(cfg.base, this.cookie, 'items.sync', {'workspace-id': cfg.workspaceId, since: this.stag}, {raw: true});
     stats.syncs++;
     stats.syncBytes += res.bytes;
@@ -61,7 +61,7 @@ class Client {
       if (typeof j.stag === 'number') this.stag = Math.max(this.stag, j.stag);
       for (const it of j.items) this.apply(it);
     } else {
-      const m = body.match(/"stag":(\d+)\}?$/) || body.match(/"stag":(\d+)/);
+      const m = body.match(/"stag":(\d+)\}$/);
       if (m) this.stag = Math.max(this.stag, +m[1]);
     }
   }

@@ -3,6 +3,7 @@
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import http from 'node:http';
+import {gunzipSync} from 'node:zlib';
 
 export const now = () => performance.timeOrigin + performance.now();
 
@@ -18,7 +19,9 @@ export function request(base, path, {method = 'GET', headers = {}, body} = {}) {
       res.on('data', c => chunks.push(c));
       res.on('end', () => {
         const buf = Buffer.concat(chunks);
-        resolve({status: res.statusCode, headers: res.headers, body: buf.toString('utf8'), bytes: buf.length});
+        // Like a browser: gzip accepted, and undone here (bytes are what came over the wire).
+        const body = res.headers['content-encoding'] === 'gzip' ? gunzipSync(buf) : buf;
+        resolve({status: res.statusCode, headers: res.headers, body: body.toString('utf8'), bytes: buf.length});
       });
       res.on('error', reject);
     });
@@ -42,7 +45,7 @@ export async function devLogin(base, email, name = email) {
 export async function api(base, cookie, action, params = {}, {raw = false} = {}) {
   const res = await request(base, `/api/${action}`, {
     method: 'POST',
-    headers: {cookie, 'content-type': 'application/json'},
+    headers: {cookie, 'content-type': 'application/json', 'accept-encoding': 'gzip, deflate, br'},
     body: JSON.stringify({params}),
   });
   if (res.status !== 200) throw new Error(`${action}: ${res.status} ${res.body.slice(0, 300)}`);

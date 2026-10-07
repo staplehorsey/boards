@@ -10,7 +10,8 @@ for t in ${SUITES:-collab remote-moves remote-edit-in-editor viewers-ui history-
   if (cd "$root" && timeout 600 node "tests/server/$t.mjs") > "$root/perf/.cache/gate-$t.log" 2>&1; then
     echo "ok   $t"
   else
-    echo "FAIL $t"; tail -15 "$root/perf/.cache/gate-$t.log"; fail=1
+    cp "$root/perf/.cache/gate-$t.log" "$root/perf/.cache/gate-$t.failed-$(date +%s).log"
+    echo "FAIL $t"; grep -E "FAILED|✓" "$root/perf/.cache/gate-$t.log"; fail=1
   fi
 done
 exit $fail

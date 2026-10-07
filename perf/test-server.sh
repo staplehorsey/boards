@@ -14,4 +14,6 @@ client="$(node "$root/scripts/client-dir.mjs")"
 export DATABASE_URL="postgres://boards:devpassword@127.0.0.1:5434/$db"
 export BIND="127.0.0.1:$port" PUBLIC_URL="http://localhost:$port" CLIENT_DIR="$client" DEV_AUTH=1 BILLING="${BILLING:-off}"
 export RUST_LOG="${RUST_LOG:-warn}"
-exec "$root/server/target/release/boards-server"
+"$root/server/target/release/boards-server" &
+echo $! > "$root/perf/.cache/test-server.pid"
+wait

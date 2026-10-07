@@ -2,6 +2,8 @@
 //! names. Bodies are JSON `{params}`; answers are the action's JSON body.
 
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -53,8 +55,9 @@ pub async fn call(
     State(st): State<AppState>,
     Path(action): Path<String>,
     user: CurrentUser,
+    headers: HeaderMap,
     body: Option<Json<Call>>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Response> {
     let p = body.map(|b| b.0.params).unwrap_or(Value::Null);
     let db = &st.db;
     let me = user.user_id;
@@ -349,6 +352,11 @@ pub async fn call(
             let origin: Option<Uuid> = opt_param(&p, "connection")?;
             if writes.is_empty() {
                 ws::require(db, w, &user, Role::Viewer).await?;
+                // A first load: the whole workspace, built once for everyone loading it now.
+                if since == 0 {
+                    let hidden = teams::hidden_roots(db, w, me).await?;
+                    return st.loads.workspace(db, w, &hidden, &headers).await;
+                }
             } else {
                 let role = ws::require(db, w, &user, Role::Commenter).await?;
                 items::check_writer(db, role, me, &writes).await?;
@@ -390,10 +398,24 @@ pub async fn call(
             sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             json!(items::children(db, parent).await?)
         }
+        "items.sync-shared" => {
+            // A shared board or folder and everything in it; with `since`,
+            // what in it changed after that stag.
+            let item = items::get(db, param(&p, "item-id")?).await?;
+            let role = sharing::require_item(&st, &item, &user, Role::Viewer).await?;
+            match opt_param::<i64>(&p, "since")?.filter(|s| *s > 0) {
+                None => return st.loads.shared(db, &item, role.as_str(), &headers).await,
+                Some(since) => {
+                    let stag = crate::loads::last_stag(db, item.workspace_id).await?;
+                    let changed = sharing::subtree_since(db, item.item_id, since).await?;
+                    json!({ "role": role.as_str(), "stag": stag, "items": changed })
+                }
+            }
+        }
         a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link" | "items.set-share-password"
-            | "items.list-shared-with-me" | "items.sync-shared") => sharing::call(&st, &user, a, &p).await?,
+            | "items.list-shared-with-me") => sharing::call(&st, &user, a, &p).await?,
 
         other => return Err(ApiError::UnknownAction(other.to_string())),
     };
-    Ok(Json(out))
+    Ok(Json(out).into_response())
 }
