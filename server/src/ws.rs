@@ -10,7 +10,7 @@
 //! - `{"type": "presence", "board-id": …, "state": {...}}` for its pointer,
 //!   selection or editing state.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
@@ -95,30 +95,55 @@ async fn inside(st: &AppState, root: Uuid, item: Uuid, parent: Option<Uuid>) -> 
 
 
 /// Who a connection may hear of: a guest only what is inside the item shared
-/// with them; a member all but what lies in private teams they aren't in.
+/// with them; a member all but what lies in a section hidden from them (a
+/// private team's they aren't in, another member's private section).
+///
+/// A member's sections are classified as events show them (the section is
+/// the item of the lineage just under the workspace), each once, and
+/// forgotten when teams or memberships change: a section made since (a new
+/// member's private section) is asked about when it is first seen.
 struct Audience {
     root: Option<Uuid>,
-    hidden: HashSet<Uuid>,
+    workspace: Uuid,
+    user: Uuid,
+    /// Section -> whether this member sees it.
+    sections: HashMap<Uuid, bool>,
 }
 
 impl Audience {
-    /// Whether what has `lineage` (it and its ancestors) may be heard of.
-    fn sees(&self, lineage: &[Uuid]) -> bool {
+    /// Whether what has `lineage` (it and its ancestors, nearest first) may be heard of.
+    async fn sees(&mut self, st: &AppState, lineage: &[Uuid]) -> bool {
         match self.root {
             Some(r) => lineage.contains(&r),
-            None => !lineage.iter().any(|a| self.hidden.contains(a)),
+            None => {
+                // Not under a section (the workspace's own items): seen.
+                let Some(at) = lineage.iter().position(|a| *a == self.workspace) else { return true };
+                if at == 0 {
+                    return true;
+                }
+                let section = lineage[at - 1];
+                if let Some(seen) = self.sections.get(&section) {
+                    return *seen;
+                }
+                // (When the database can't say, hidden.)
+                let seen = !crate::teams::section_hidden(&st.db, self.workspace, self.user, section).await.unwrap_or(true);
+                if self.sections.len() > 4096 {
+                    self.sections.clear();
+                }
+                self.sections.insert(section, seen);
+                seen
+            }
         }
     }
 
     /// `sees`, asking the database for the lineage (when the event didn't
     /// carry it).
-    async fn sees_in_db(&self, st: &AppState, item: Uuid, parent: Option<Uuid>) -> bool {
+    async fn sees_in_db(&mut self, st: &AppState, item: Uuid, parent: Option<Uuid>) -> bool {
         match self.root {
             Some(r) => inside(st, r, item, parent).await,
-            None if self.hidden.is_empty() => true,
             None => {
                 let lineage = crate::sharing::lineage(&st.db, item).await.unwrap_or_default();
-                lineage.is_empty() || self.sees(&lineage)
+                lineage.is_empty() || self.sees(st, &lineage).await
             }
         }
     }
@@ -129,13 +154,13 @@ impl Audience {
 /// be heard of) those items, encoded for this connection. Presence of the
 /// connections `gone` (that left, as this connection has heard) is left out.
 /// (A connection hears its own presence in a batch, and skips it.)
-async fn outgoing(st: &AppState, audience: &Audience, gone: &HashSet<Uuid>, p: &Published) -> Option<Utf8Bytes> {
+async fn outgoing(st: &AppState, audience: &mut Audience, gone: &HashSet<Uuid>, p: &Published) -> Option<Utf8Bytes> {
     match &p.event {
         Event::Items { stag, items, origin } => {
             let mut keep = Vec::with_capacity(items.len());
             for (i, item) in items.iter().enumerate() {
                 keep.push(match p.lineage.get(i).filter(|l| !l.is_empty()) {
-                    Some(l) => audience.sees(l),
+                    Some(l) => audience.sees(st, l).await,
                     None => audience.sees_in_db(st, item.item_id, item.parent_id).await,
                 });
             }
@@ -150,7 +175,7 @@ async fn outgoing(st: &AppState, audience: &Audience, gone: &HashSet<Uuid>, p: &
         }
         Event::Presences { board_id, presences } => {
             let sees = match p.lineage.first().filter(|l| !l.is_empty()) {
-                Some(l) => audience.sees(l),
+                Some(l) => audience.sees(st, l).await,
                 None => audience.sees_in_db(st, *board_id, None).await,
             };
             if !sees {
@@ -167,7 +192,7 @@ async fn outgoing(st: &AppState, audience: &Audience, gone: &HashSet<Uuid>, p: &
         }
         Event::Voting { board_id, .. } => {
             let sees = match p.lineage.first().filter(|l| !l.is_empty()) {
-                Some(l) => audience.sees(l),
+                Some(l) => audience.sees(st, l).await,
                 None => audience.sees_in_db(st, *board_id, None).await,
             };
             sees.then(|| p.json())
@@ -178,7 +203,7 @@ async fn outgoing(st: &AppState, audience: &Audience, gone: &HashSet<Uuid>, p: &
         Event::Account { event, .. } if event.starts_with("shares") => None,
         Event::Account { .. } if audience.root.is_some() => None,
         Event::Closed => None,
-        Event::Account { .. } | Event::Left { .. } => Some(p.json()),
+        Event::Account { .. } | Event::Left { .. } | Event::Resync => Some(p.json()),
     }
 }
 
@@ -221,12 +246,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
     let _usage = crate::usage::socket(workspace, role >= Role::Member && root.is_none());
     // The account's own events (profile, settings, the list of workspaces).
     let mut account = st.hub.subscribe_account(user);
-    let hidden = if root.is_none() {
-        crate::teams::hidden_roots(&st.db, workspace, user).await.unwrap_or_default()
-    } else {
-        HashSet::new()
-    };
-    let mut audience = Audience { root, hidden };
+    let mut audience = Audience { root, workspace, user, sections: HashMap::new() };
     // Connections that left, whose presence still on its way is dropped.
     let mut gone: HashSet<Uuid> = HashSet::new();
     let mut board_lineage: Option<(Uuid, Vec<Uuid>, Instant)> = None;
@@ -251,9 +271,9 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                                     if gone.len() > 4096 { gone.clear(); }
                                     gone.insert(*c);
                                 }
-                                // Private teams changed: what is hidden from this member may have.
-                                Event::Account { event, .. } if root.is_none() && event == "teams" => {
-                                    audience.hidden = crate::teams::hidden_roots(&st.db, workspace, user).await.unwrap_or_default();
+                                // Teams or members changed: what is hidden from this member may have.
+                                Event::Account { event, .. } if root.is_none() && (event == "teams" || event == "members") => {
+                                    audience.sections.clear();
                                 }
                                 // The shares of the guest's item (or what it is in) changed
                                 // (sharing.rs): a guest whose access went (a link removed, a new
@@ -279,7 +299,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                                 }
                                 _ => {}
                             }
-                            if let Some(text) = outgoing(&st, &audience, &gone, &p).await { out.push(text); }
+                            if let Some(text) = outgoing(&st, &mut audience, &gone, &p).await { out.push(text); }
                         }
                         // Fell behind: tell the client to resync from its stag.
                         Err(RecvError::Lagged(_)) => out.push(json!({"type": "resync"}).to_string().into()),
@@ -302,7 +322,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                 let mut pv = pv.ok();
                 let mut taken = 1;
                 while let Some(p) = pv.take() {
-                    if let Some(text) = outgoing(&st, &audience, &gone, &p).await { out.push(text); }
+                    if let Some(text) = outgoing(&st, &mut audience, &gone, &p).await { out.push(text); }
                     if taken == BATCH { break; }
                     taken += 1;
                     pv = sub.presence.try_recv().ok();
@@ -323,9 +343,8 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                         Ok(None) | Err(_) => break,
                     }
                     // Joining or leaving a private team changes what is hidden.
-                    if event == "team-access" {
-                        audience.hidden = crate::teams::hidden_roots(&st.db, workspace, user).await.unwrap_or_default();
-                    }
+                    audience.sections.clear();
+                    let _ = event;
                 }
             }
             msg = rx.next() => {

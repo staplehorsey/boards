@@ -49,6 +49,7 @@ Only Caddy listens publicly (80 and 443).
 | `BILLING`, `STRIPE_*` | plans: without a paid plan a workspace has the free limits (objects per month, upload size, storage) |
 | `SMTP_URL`, `SMTP_FROM` | invitations, password resets, notifications |
 | `ITEM_LOG_RETENTION_DAYS` | how much board history every workspace keeps |
+| `HUB_BUS` | `postgres` when several `boards` containers share the database (see Scaling) |
 | `ANTHROPIC_API_KEY` | AI ideas, for every workspace |
 | custom domains | customers add and verify them in Settings → Domains; Caddy asks the server (`/internal/tls-allowed`) before getting a certificate, so only verified domains get one |
 
@@ -97,10 +98,27 @@ machine: live sync is in memory, and Postgres does the rest.
   container's volume. Reads still go through the server's access checks; the
   bucket stays private. Back the bucket up (or turn on its versioning) with
   the database.
-- **More than one `boards` container** also needs live sync shared between
-  them (the hub in `server/src/hub.rs`, through Postgres `LISTEN/NOTIFY`) and
-  sticky WebSocket sessions in the load balancer (docs/DISTRIBUTION.md,
-  Platform TODO). Uploads must then be in a bucket.
+- **Several `boards` containers** share the load with `HUB_BUS=postgres`
+  on each: live updates cross between them through Postgres
+  `LISTEN/NOTIFY` (`server/src/bus.rs`). Item changes are notified inside the
+  write's transaction, so every container hears a workspace's changes in
+  commit order; an event too large for a notification goes through the
+  `hub_events` table. Put any load balancer in front (round robin is fine:
+  no sticky sessions are needed, a WebSocket stays on the container it
+  opened on). Each container needs:
+  - the same `DATABASE_URL`, and `HUB_BUS=postgres` (without it, people on
+    different containers only see each other's changes on their next sync);
+  - uploads in a bucket (above): files on one container's volume aren't
+    seen by the others;
+  - its share of Postgres connections: each opens up to
+    `DATABASE_POOL_SIZE` (default 20), plus one for listening; keep
+    containers × (pool + 1) under the database's `max_connections` (100 by
+    default) with room for Zitadel and maintenance.
+  Sign-in rate limits are per container. A container that loses its
+  database connection for a while tells its clients to resync when it is
+  back. `perf/cluster.sh` runs three behind a small TCP proxy
+  (`perf/proxy.mjs`) for trying it; perf/README.md has what it does under
+  load.
 - **Zitadel** scales separately (it's stateless next to its database).
 - Page snapshots (`SNAPSHOTS=1`) run a Chromium per snapshot, at most two at
   a time: give the container 1 GB more memory if you turn them on.

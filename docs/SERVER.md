@@ -1167,6 +1167,7 @@ Settings come from environment variables; `.env.example` lists them all:
 `S3_PREFIX`, `S3_CREATE_BUCKET` (uploads in an S3-compatible bucket; see "Uploaded files"),
 `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `AI_MODELS` (AI ideas and the agent chat),
 `ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
+`HUB_BUS` (`postgres`: live updates cross between several server processes sharing the database, through `LISTEN/NOTIFY`; see docs/PLATFORM.md, Scaling),
 `LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich and link.snapshot may fetch private addresses),
 `CHROMIUM_PATH` (the browser for page snapshots; else `chromium`, `chromium-browser` or `google-chrome` on the PATH).
 

@@ -19,13 +19,13 @@ use std::time::Duration;
 
 use axum::extract::ws::Utf8Bytes;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::items::Item;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", rename_all_fields = "kebab-case")]
 pub enum Event {
     /// Items committed at `stag` (by `origin`, the writing connection, if any).
@@ -44,9 +44,12 @@ pub enum Event {
     Voting { board_id: Uuid, session_id: Uuid },
     /// Something about an account or workspace changed (see account_events).
     Account { event: String, workspace_id: Option<Uuid> },
+    /// What was published may not all have been heard (this process lost
+    /// the other processes' events for a while, bus.rs): read what changed.
+    Resync,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct PresenceState {
     pub user_id: Uuid,
@@ -118,6 +121,8 @@ fn put(boards: &mut HashMap<Uuid, BoardBatch>, board_id: Uuid, lineage: Vec<Uuid
 #[derive(Default)]
 struct Batch {
     boards: HashMap<Uuid, BoardBatch>,
+    /// Batches from the other processes (bus.rs), sent here at the next tick.
+    remote: Vec<(Uuid, BoardBatch)>,
     /// Whether a task is sending this room's batches.
     ticking: bool,
 }
@@ -161,9 +166,51 @@ pub struct Hub {
     channels: Mutex<HashMap<Uuid, Room>>,
     /// Subscriptions since rooms nobody hears were last cleared away.
     subscribed: AtomicUsize,
+    /// The other server processes, when there are (bus.rs).
+    bus: OnceLock<crate::bus::Bus>,
 }
 
 impl Hub {
+    pub fn set_bus(&self, bus: crate::bus::Bus) {
+        let _ = self.bus.set(bus);
+    }
+
+    /// The bus to the other server processes, if this one has others.
+    pub fn bus(&self) -> Option<&crate::bus::Bus> {
+        self.bus.get()
+    }
+
+    /// Tells every connection here to read what changed (see `Event::Resync`).
+    pub fn resync_all(&self) {
+        for room in self.channels.lock().unwrap().values() {
+            let _ = room.events.send(Arc::new(Published::new(Event::Resync, vec![])));
+        }
+    }
+
+    /// Publishes here what another process published (bus.rs).
+    pub fn deliver(&self, key: Uuid, event: Event, lineage: Vec<Vec<Uuid>>) {
+        let channels = self.channels.lock().unwrap();
+        let Some(room) = channels.get(&key) else { return };
+        match event {
+            Event::Presences { board_id, presences } => {
+                let mut batch = room.batch.lock().unwrap();
+                batch.remote.push((board_id, BoardBatch { lineage: lineage.into_iter().next().unwrap_or_default(), states: presences }));
+                if !batch.ticking {
+                    batch.ticking = true;
+                    tokio::spawn(tick(key, self.bus.get().cloned(), room.batch.clone(), room.presence.clone(), room.viewer_presence.clone()));
+                }
+            }
+            event => {
+                if let Event::Left { connection } = &event {
+                    for board in room.batch.lock().unwrap().boards.values_mut() {
+                        board.states.retain(|s| s.connection != *connection);
+                    }
+                }
+                let _ = room.events.send(Arc::new(Published::new(event, lineage)));
+            }
+        }
+    }
+
     /// Subscribes to the events of workspace `key`; `viewing`: as one who
     /// only watches (who hears presence less often in a crowd).
     pub fn subscribe(&self, key: Uuid, viewing: bool) -> Subscription {
@@ -208,7 +255,7 @@ impl Hub {
                 put(&mut batch.boards, board_id, lineage.into_iter().next().unwrap_or_default(), PresenceState { user_id, connection, state });
                 if !batch.ticking {
                     batch.ticking = true;
-                    tokio::spawn(tick(room.batch.clone(), room.presence.clone(), room.viewer_presence.clone()));
+                    tokio::spawn(tick(key, self.bus.get().cloned(), room.batch.clone(), room.presence.clone(), room.viewer_presence.clone()));
                 }
             }
             event => {
@@ -216,6 +263,9 @@ impl Hub {
                     for board in room.batch.lock().unwrap().boards.values_mut() {
                         board.states.retain(|s| s.connection != *connection);
                     }
+                }
+                if let Some(bus) = self.bus.get() {
+                    bus.send(key, &event, &lineage);
                 }
                 let _ = room.events.send(Arc::new(Published::new(event, lineage)));
             }
@@ -225,7 +275,9 @@ impl Hub {
 
 /// Sends a room's gathered presence every tick (to those who only watch,
 /// every `viewer_ticks`), until it has had none for a while.
-async fn tick(batch: Arc<Mutex<Batch>>, tx: broadcast::Sender<Arc<Published>>, viewers: broadcast::Sender<Arc<Published>>) {
+/// What is gathered here goes to the other processes too (`bus`); what came
+/// from them is sent here only.
+async fn tick(key: Uuid, bus: Option<crate::bus::Bus>, batch: Arc<Mutex<Batch>>, tx: broadcast::Sender<Arc<Published>>, viewers: broadcast::Sender<Arc<Published>>) {
     let mut interval = tokio::time::interval(PRESENCE_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut idle = 0;
@@ -237,7 +289,13 @@ async fn tick(batch: Arc<Mutex<Batch>>, tx: broadcast::Sender<Arc<Published>>, v
         n = n.wrapping_add(1);
         let boards = {
             let mut b = batch.lock().unwrap();
-            let boards: Vec<(Uuid, BoardBatch)> = b.boards.drain().filter(|(_, board)| !board.states.is_empty()).collect();
+            let mut boards: Vec<(Uuid, BoardBatch)> = b.boards.drain().filter(|(_, board)| !board.states.is_empty()).collect();
+            if let Some(bus) = &bus {
+                for (board_id, board) in &boards {
+                    bus.send(key, &Event::Presences { board_id: *board_id, presences: board.states.clone() }, std::slice::from_ref(&board.lineage));
+                }
+            }
+            boards.extend(b.remote.drain(..));
             if boards.is_empty() && held.is_empty() {
                 idle += 1;
                 if idle >= IDLE_TICKS || tx.receiver_count() + viewers.receiver_count() == 0 {

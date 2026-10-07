@@ -196,7 +196,7 @@ pub async fn write_unchecked(
     if moves_containers {
         above = crate::sharing::lineages(&mut *tx, &parents).await?;
     }
-    let lineage = out
+    let lineage: Vec<Vec<Uuid>> = out
         .iter()
         .map(|i| match i.parent_id {
             None => vec![i.item_id],
@@ -204,8 +204,19 @@ pub async fn write_unchecked(
         })
         .collect();
     let before: Vec<Option<(String, bool)>> = out.iter().map(|i| was.get(&i.item_id).cloned()).collect();
-    tx.commit().await?;
-    hub.publish_with(workspace, Event::Items { stag: last, items: out.clone(), origin }, lineage);
+    let event = Event::Items { stag: last, items: out.clone(), origin };
+    match hub.bus() {
+        // Several server processes: every one (this one too) publishes it as
+        // Postgres delivers it, at the commit, in commit order (bus.rs).
+        Some(bus) => {
+            bus.notify_in(&mut tx, workspace, &event, &lineage).await?;
+            tx.commit().await?;
+        }
+        None => {
+            tx.commit().await?;
+            hub.publish_with(workspace, event, lineage);
+        }
+    }
     // Mentions, replies and assignments notify the people they name. A failure
     // here must not fail the write that already committed.
     let changes: Vec<(&Item, Option<&(String, bool)>)> = out.iter().zip(before.iter()).map(|(i, b)| (i, b.as_ref())).collect();

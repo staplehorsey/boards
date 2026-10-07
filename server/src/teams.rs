@@ -85,22 +85,76 @@ pub async fn private_audience(db: &PgPool, item: Uuid) -> ApiResult<Option<HashS
 /// section where `user` may only read (a viewer of the team, or someone
 /// outside an open team whose default member role is viewer).
 pub async fn check_writes(db: &PgPool, workspace: Uuid, user: Uuid, writes: &[ItemWrite]) -> ApiResult<()> {
-    let hidden = hidden_items(db, workspace, user).await?;
-    if writes.iter().any(|w| hidden.contains(&w.item_id) || w.parent_id.is_some_and(|p| hidden.contains(&p))) {
+    // (By the lineage of what is written, not by everything in the sections:
+    // with a private section per member, those are much of the workspace.)
+    let hidden = hidden_roots(db, workspace, user).await?;
+    let read_only = read_only_roots(db, workspace, user).await?;
+    if hidden.is_empty() && read_only.is_empty() {
+        return Ok(());
+    }
+    let mut ids: Vec<Uuid> = writes.iter().flat_map(|w| std::iter::once(w.item_id).chain(w.parent_id)).collect();
+    ids.sort();
+    ids.dedup();
+    let roots: Vec<Uuid> = hidden.iter().chain(read_only.iter()).copied().collect();
+    let hits = within_roots(db, &ids, &roots).await?;
+    if hits.iter().any(|(_, r)| hidden.contains(r)) {
         return Err(ApiError::Forbidden("this belongs to a private team".into()));
     }
-    let read_only = read_only_items(db, workspace, user).await?;
-    if writes.iter().any(|w| read_only.contains(&w.item_id) || w.parent_id.is_some_and(|p| read_only.contains(&p))) {
+    if hits.iter().any(|(_, r)| read_only.contains(r)) {
         return Err(ApiError::Forbidden("you can only view this team's boards".into()));
     }
     Ok(())
 }
 
-/// The items `user` may read but not change: the sections (and what is in
-/// them) of the teams where they are a viewer, or which they aren't in while
-/// the team's default member role is viewer. Workspace admins and team admins
-/// are never limited. Empty (and cheap) when no team limits anyone.
-pub async fn read_only_items(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult<HashSet<Uuid>> {
+/// Which of `ids` lie in one of `roots` (are one, or have one among their
+/// ancestors): (id, root) pairs. One query up from `ids`, however much the
+/// roots hold.
+pub async fn within_roots(db: &PgPool, ids: &[Uuid], roots: &[Uuid]) -> ApiResult<Vec<(Uuid, Uuid)>> {
+    if ids.is_empty() || roots.is_empty() {
+        return Ok(vec![]);
+    }
+    Ok(sqlx::query_as(
+        "WITH RECURSIVE up(start, item_id, parent_id, depth) AS (
+             SELECT item_id, item_id, parent_id, 0 FROM items WHERE item_id = ANY($1)
+             UNION ALL
+             SELECT up.start, i.item_id, i.parent_id, up.depth + 1 FROM items i JOIN up ON i.item_id = up.parent_id WHERE up.depth < 64)
+         SELECT start, item_id FROM up WHERE item_id = ANY($2)",
+    )
+    .bind(ids)
+    .bind(roots)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Whether the top-level section `section` of `workspace` is hidden from
+/// `user`: a private team's they aren't in, or another member's private section.
+pub async fn section_hidden(db: &PgPool, workspace: Uuid, user: Uuid, section: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM teams t WHERE t.workspace_id = $1 AND t.section_id = $3 AND t.private
+                          AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = t.team_id AND tm.user_id = $2))
+             OR EXISTS (SELECT 1 FROM private_sections WHERE workspace_id = $1 AND section_id = $3 AND user_id <> $2)",
+    )
+    .bind(workspace)
+    .bind(user)
+    .bind(section)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Every private section of `workspace` (private teams' and members'): what a
+/// first load shared by all members leaves out (loads.rs).
+pub async fn private_roots(db: &PgPool, workspace: Uuid) -> ApiResult<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT section_id FROM teams WHERE workspace_id = $1 AND private AND section_id IS NOT NULL
+         UNION SELECT section_id FROM private_sections WHERE workspace_id = $1",
+    )
+    .bind(workspace)
+    .fetch_all(db)
+    .await?)
+}
+
+/// The sections of the teams of `workspace` where `user` may only read.
+pub async fn read_only_roots(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult<HashSet<Uuid>> {
     let roots: Vec<Uuid> = sqlx::query_scalar(
         "SELECT t.section_id FROM teams t
          LEFT JOIN team_members tm ON tm.team_id = t.team_id AND tm.user_id = $2
@@ -112,20 +166,7 @@ pub async fn read_only_items(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiRes
     .bind(user)
     .fetch_all(db)
     .await?;
-    if roots.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "WITH RECURSIVE down(item_id, depth) AS (
-             SELECT item_id, 0 FROM items WHERE item_id = ANY($1)
-             UNION
-             SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)
-         SELECT item_id FROM down",
-    )
-    .bind(&roots)
-    .fetch_all(db)
-    .await?;
-    Ok(ids.into_iter().chain(roots).collect())
+    Ok(roots.into_iter().collect())
 }
 
 #[derive(sqlx::FromRow)]
