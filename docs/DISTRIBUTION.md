@@ -340,7 +340,8 @@ TODO:
 
 ## CI and releases
 
-Nothing runs in CI today (there is no `.github/`). Proposed workflow
+Drafted, not yet confirmed: `.github/workflows/ci.yml` (the gates, on every push and pull
+request) and `.github/workflows/release.yml`. The release workflow
 (`.github/workflows/release.yml`), on a tag `v<version>`:
 
 | Job | Runs on | Does | Artifacts |
@@ -361,7 +362,15 @@ Nothing runs in CI today (there is no `.github/`). Proposed workflow
   token, `CSC_LINK`/`CSC_KEY_PASSWORD`, `APPLE_ID`/
   `APPLE_APP_SPECIFIC_PASSWORD`/`APPLE_TEAM_ID`, `WIN_CSC_LINK`/
   `WIN_CSC_KEY_PASSWORD`.
-- [ ] Write the workflow once the decisions below are made.
+- [x] Draft the workflows (GitHub Actions, unconfirmed). Every publishing step
+  is skipped until its placeholder is set: `vars.BOARDS_IMAGE` (+
+  `REGISTRY_USERNAME`/`REGISTRY_PASSWORD`) pushes the multi-arch image;
+  `vars.WEB_DEPLOY_COMMAND` (+ `WEB_DEPLOY_TOKEN`) uploads `dist/web`; the
+  signing secrets sign the installers. Without them a tag gives a draft GitHub
+  release with the web tarball, the unsigned installers and the image as a
+  tarball.
+- [ ] Desktop auto-update (`electron-updater`, a `publish` provider): waits for
+  the update-server decision.
 
 ## Decisions needed
 
