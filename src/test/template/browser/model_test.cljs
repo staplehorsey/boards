@@ -43,3 +43,15 @@
   (is (= "Project management templates" (model/heading {:type :project-management} "My boards")))
   (is (true? (model/searching? {:type :search :query "x"})))
   (is (false? (model/searching? {:type :search :query " "}))))
+
+(deftest the-built-in-set-joins-the-suggestions-and-the-categories
+  (let [own [{:item-id :own :data {:tags []}}]
+        builtin (map (fn [i] {:item-id (keyword (str "b" i)) :data {:tags (if (even? i) [:retrospective] [:planning])}}) (range 12))
+        ids #(mapv :item-id %)]
+    (is (= [:own] (ids (model/results {:type :workspace} own [] identity builtin))) "My boards are the user's own")
+    (is (= 13 (count (model/results {:type :all} own [] identity builtin))))
+    (is (= 6 (count (model/results {:type :retrospective} own [] identity builtin))) "by the categories they are in")
+    (let [s (model/results {:type :suggested} own [] identity builtin)]
+      (is (= :own (first (ids s))) "the newest of the user's first")
+      (is (= 9 (count s)) "then eight of the built-in set"))
+    (is (= [] (model/results {:type :all} [] [] identity [])) "none when hidden")))

@@ -800,6 +800,13 @@ command palette, server mode) copies the board; the toolbar's Template tool
 opens the browser, which inserts a template's objects into the open board or
 makes a new board from it.
 
+The browser also lists the **built-in starter set** (about thirty boards the client
+carries as data, `template.builtin.data.*`: retrospectives, brainstorm, kanban, story
+map, flowchart, org chart, SWOT, lean canvas and so on), made into objects when they
+are shown or used; nothing of them is stored on the server. `BUILTIN_TEMPLATES=off`
+hides them for everyone (`account.get-user` answers `builtin-templates?: false`);
+they are on by default.
+
 ### Live sync: `GET /api/events.sub?workspace-id=…` (WebSocket)
 
 - Server → client: `{"type":"hello","connection":uuid}`; `{"type":"items",
