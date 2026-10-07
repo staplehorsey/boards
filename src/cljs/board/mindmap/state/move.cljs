@@ -8,7 +8,8 @@
   system: on-movement-started OXc, get-object-delta rYc, on-movement-updated
   TXc, move-object E4c, did-move-object QQm; and z_g, r_g, w_g, B_g, A_g;
   main.js:313220-313430, 491630-491690)."
-  (:require [board.group.state :as group]
+  (:require [board.object.model :refer [parent-id]]
+            [board.group.state :as group]
             [board.guides.state.toggle]
             [board.mindmap.layout :as layout]
             [board.mindmap.state :as mindmap]
@@ -24,7 +25,6 @@
             [uni.flow :as flow]))
 
 (defn- mindmap? [o] (= :mindmap (get-in o [:data :object-type])))
-(defn- parent-id [o] (get-in o [:data :parent-object-id]))
 (defn- level [o] (get-in o [:data :level] 0))
 (defn- items [db board-id] (get-in db [:items board-id :woc :items]))
 

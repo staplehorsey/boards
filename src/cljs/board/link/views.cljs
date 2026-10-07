@@ -12,7 +12,7 @@
             [search.state]
             [search.state.link]
             [board.viewport.state]
-            [clojure.string :as str]
+            [clojure.string]
             [common.elevated :refer [elevated]]
             [common.fancy-input :as fancy-input]
             [common.icon :refer [icon]]
@@ -21,7 +21,7 @@
             [reagent.core :as r]
             [red.content-size]
             [red.keyboard.views :as kb]
-            [uni.core :refer [css cx]]
+            [uni.core :refer [cx]]
             [uni.flow :as flow :refer [<sub]]))
 
 (defn- cancel-button

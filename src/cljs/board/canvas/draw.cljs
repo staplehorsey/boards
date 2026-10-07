@@ -18,7 +18,7 @@
             [red.canvas.draw :as draw]
             [uni.flow :as flow :refer [<sub]]))
 
-(defn object-type [object] (get-in object [:data :object-type]))
+(def object-type object-model/object-type)
 (defn gfx [object] (get-in object [:data :gfx]))
 (defn rgfx [object] (get-in object [:data :rgfx]))
 (defn overlay-gfx [object] (get-in object [:data :overlay-gfx]))

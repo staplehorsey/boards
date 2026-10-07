@@ -50,32 +50,10 @@
   (doseq [[_ t] (:track @(:state- facet))]
     (r/dispose! t)))
 
-;; Live instances by viewport id, for callers outside the canvas component.
-(defonce instances (atom {}))
-
-(defn register-instance! [instance]
-  (swap! instances assoc (:viewport-id (viewport-key instance)) instance))
-
-(defn unregister-instance! [instance]
-  (swap! instances (fn [m]
-                     (let [id (:viewport-id (viewport-key instance))]
-                       (if (= instance (get m id)) (dissoc m id) m)))))
-
-(defn instance-for [viewport-key]
-  (get @instances (:viewport-id viewport-key)))
-
 (defn dispose-instance! [instance]
   (when instance
-    (unregister-instance! instance)
     (doseq [f (:facets instance)]
       (dispose-facet! f instance))
     (.dispose ^js (uc instance)))
   nil)
 
-(defn composite-now!
-  "Flushes pending reactions, then composites synchronously (e.g. before a
-  screenshot)."
-  [viewport-key]
-  (ratom/flush!)
-  (when-let [instance (instance-for viewport-key)]
-    (.compositeNow ^js (uc instance))))

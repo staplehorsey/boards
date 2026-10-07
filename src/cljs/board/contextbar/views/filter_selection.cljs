@@ -3,7 +3,8 @@
   grouped by type, by shape and by color; a row selects just that group,
   and hovering it marks the group. Original: u4f, o4f, r4f and their tables
   (main.js:286520-286600, 479828-479853)."
-  (:require [app.context-menu.views :as context-menu]
+  (:require [board.object.model :refer [object-type]]
+            [app.context-menu.views :as context-menu]
             [board.flowchart.tools.state :as shape-tools]
             [board.selection.state]
             [board.simple-note.state]
@@ -55,8 +56,6 @@
   "Original: s4f (bYm)."
   {:rect "Rectangle" :ellipse "Circle" :flipped-parallelogram "Flipped Parallelogram"
    :flipped-trapezoid "Flipped Trapezoid" :left-brace "Brace" :right-brace "Brace"})
-
-(defn- object-type [o] (get-in o [:data :object-type]))
 
 (defn- filter-type
   "Sections apart from frames; wireframe shapes by their shape. Original: s3f."

@@ -140,10 +140,6 @@
 
 (flow/reg-event ::select-active-group select-active-group)
 
-(defn- selectable? [object]
-  (and (= :object (:item-type object)) (not (:deleted object))
-       (not (get-in object [:data :locked]))))
-
 (defmulti deselect-children-on-drag?
   "Whether a drag selection that takes this object leaves its children out.
   Original: board.group.model/deselect-children-on-drag? (k0c)."

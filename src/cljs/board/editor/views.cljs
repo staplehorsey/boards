@@ -10,7 +10,8 @@
   of each block type (the :block-metrics of the dims, read from the metrics
   list). The editor draws no keyboard mode of its own: its keys are those of
   its plugins (editor.plugin.behavior) and the board's modes stay entered."
-  (:require [board.attachment.model :as attachment-model]
+  (:require [board.object.model :refer [object-type]]
+            [board.attachment.model :as attachment-model]
             [board.editor.state :as editor]
             [board.input.state]
             [common.table.editor.state]
@@ -84,8 +85,6 @@
   which need this one."}
   page-selection-bar
   (atom nil))
-
-(defn- object-type [object] (get-in object [:data :object-type]))
 
 (def text-style
   "Font and padding of an object's text box (the multimethod of

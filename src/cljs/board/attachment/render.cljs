@@ -14,11 +14,6 @@
   "A file card's size before it is resized. Original: VUe."
   {:width 400 :height 56})
 
-(defn- color-of
-  "The light-mode color of token `tok` for `color`, with its token string."
-  [theme tok color]
-  [(token/token-str tok color) (token/token->csscol tok color theme :light)])
-
 (defn- picture-url
   "Where the picture is read from: the thumbnail stored for it."
   [object]
@@ -52,10 +47,10 @@
         attachment (model/attachment object)
         id (str (:item-id object))
         deleted? (= :deleted (:state attachment))
-        [bg-tok bg] (color-of theme :attachment-bg :default)
-        [border-tok border] (color-of theme :attachment-border :default)
-        [text-tok text] (color-of theme (if deleted? :attachment-deleted-text :attachment-text) :default)
-        [info-tok info] (color-of theme :attachment-info-text :default)
+        [bg-tok bg] (render/color-of theme :attachment-bg :default)
+        [border-tok border] (render/color-of theme :attachment-border :default)
+        [text-tok text] (render/color-of theme (if deleted? :attachment-deleted-text :attachment-text) :default)
+        [info-tok info] (render/color-of theme :attachment-info-text :default)
         icon-size (- height 16)
         icon-color (model/mime-info (:mime-type attachment) :color)
         extension (some-> (model/extension attachment) str/upper-case)

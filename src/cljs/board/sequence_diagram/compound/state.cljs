@@ -30,7 +30,7 @@
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.selection.state :as selection]
-            [board.selection.views :as selection-views]
+            [board.selection.views]
             [board.sequence-diagram.compound :as compound]
             [board.sequence-diagram.compound.drag :as drag]
             [board.state.access]
@@ -41,7 +41,7 @@
             [board.viewport.state]
             [items.state :as items]
             [geom.rect :as rect]
-            [uni.flow :as flow :refer [<sub]]))
+            [uni.flow :as flow]))
 
 ;; ---------------------------------------------------------------------------
 ;; The selected part (board.compound.selection)

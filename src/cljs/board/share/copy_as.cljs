@@ -3,8 +3,8 @@
   the PNG of the board's own renderer, in the board's colors or those of a color
   mode, with the canvas color or without it. Original: BGg and AGg
   (main.js:306785-306815) over FRf."
-  (:require [app.snackbar.state :as snackbar]
-            [board.frame.model :as frame]
+  (:require [app.snackbar.state]
+            [board.frame.model]
             [board.selection.state]
             [board.share.out :as out]
             [items.state :as items]

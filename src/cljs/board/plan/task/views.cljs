@@ -10,7 +10,8 @@
   has been deleted, with Restore (the card stays, as in the original).
   The discussion's threads can be replied to, edited, quoted and resolved from
   this page (board.comment.discussion)."
-  (:require [account.state.user]
+  (:require [board.plan.fields :as fields]
+            [account.state.user]
             [app.api :as api]
             [board.comment.discussion :as discussion]
             [board.editor.views :as editor-views]
@@ -29,28 +30,6 @@
             [theme.state]
             [items.model]
             [uni.flow :as flow :refer [<sub]]))
-
-(def ^:private colors
-  [:white :light-gray :silver :default :blue :whimsy-blue :dark-purple :purple :green :dark-green :brown :pale-red
-   :red :orange :yellow])
-
-(defn- field-button [{:keys [label href on-click]} & children]
-  (let [props {:aria-description label
-               :class "us-18c54492 us-854b0364 us-571392bc us-68b53c54 us-089367ae us-095ad1d2 us-53606eab us-4bff2973 us-7d5ebb66"
-               :style {:background-color "var(--us-bg-raised-fb5336af)" :border "1px solid rgba(15, 23, 31, 0.06)"
-                       :box-shadow "rgba(15, 23, 31, 0.06) 0px 2px 3px" :height 40 :width 50}}]
-    (into (if href
-            [:a (assoc props :href href :on-click (fn [^js e] (.preventDefault e) (when on-click (on-click))))]
-            [:button (assoc props :on-click on-click)])
-          children)))
-
-(defn- swatch [theme color selected? on-click]
-  (let [fill (theme.model/csscol (theme.model/resolve-theme theme) color)
-        name (get-in theme.model/default-theme [:colors color :name])]
-    [:button {:role "radio" :aria-checked selected? :aria-label name :aria-description name :type "button"
-              :class "us-089367ae" :on-click on-click}
-     [:svg {:width 34 :height 34 :viewBox "0 0 34 34"}
-      [:circle {:cx 17 :cy 17 :r 8 :stroke fill :stroke-width 8 :fill (if selected? "#FFFFFF" fill)}]]]))
 
 (flow/reg-sub ::tags
               ;; The tags of a task: [{:item-id :label}].
@@ -73,7 +52,7 @@
                listener (fn [^js e] (when (and @open? @root (not (.contains @root (.-target e)))) (reset! open? false)))
                _ (js/document.addEventListener "mousedown" listener true)]
     [:div {:class "us-4bff2973" :ref #(reset! root %)}
-     [field-button {:label "Delete task" :on-click #(swap! open? not)}
+     [fields/field-button {:label "Delete task" :on-click #(swap! open? not)}
       [icon/icon {:icon :delete-outline-20}]]
      (when @open?
        [:div {:class "us-b714648c us-cb9d2777 us-795f0aa8 us-095ad1d2 us-601513f5 us-63afd5f5 us-19e1d385 us-85ebea18 us-c54f19f1"
@@ -148,8 +127,8 @@
              :class "us-a98450e8 us-6d84bb2f us-095ad1d2 us-4c8942f4 us-c54375ed us-969368ba us-d6fb7f26 us-4bff2973 us-dec7bf07 us-7162186e"
              :style {:background "transparent" :box-shadow "none" :padding 30 :width 340}}
      [:div {:class "us-095ad1d2 us-201f068d"}
-      [field-button {:label "Get link" :href (str "/" (items.model/item-slug task))} [icon/icon {:icon :link-20}]]
-      [field-button {:label (if following? "Stop receiving notifications for comments" "Receive notifications for comments")
+      [fields/field-button {:label "Get link" :href (str "/" (items.model/item-slug task))} [icon/icon {:icon :link-20}]]
+      [fields/field-button {:label (if following? "Stop receiving notifications for comments" "Receive notifications for comments")
                      :on-click #(flow/dispatch ::state/toggle-following id user-id)}
        [icon/icon {:icon :bell-20}]
        (when following?
@@ -159,7 +138,7 @@
       ;; star does nothing, as in the original run offline.
       (let [in? (<sub :items.state.pinlist/item-in-favorites? id)
             can? (<sub :items.state.pinlist/can-favorite? id)]
-        [field-button {:label (if in? "Remove from favorites" "Add to favorites")
+        [fields/field-button {:label (if in? "Remove from favorites" "Add to favorites")
                        :on-click (when can? #(flow/dispatch :items.state.pinlist/toggle-favorite id))}
          [icon/icon {:icon (if in? :obj-star-fill-20 :obj-star-outline-20)}]])
       [delete-button id]]
@@ -174,8 +153,8 @@
      [:div
       [:label {:class "us-86e79ae0 us-68b53c54 us-697757cf us-6c6b3e92 us-25a13ba8 us-d568c145"} "Color"]
       [:div {:class "us-095ad1d2 us-8153fe30 us-005f8337" :role "radiogroup"}
-       (for [c colors]
-         ^{:key c} [swatch theme c (= c color) #(flow/dispatch :items.state.ops/update-item id (fn [t] (assoc-in t [:data :card-color] c)))])]]]))
+       (for [c fields/colors]
+         ^{:key c} [fields/swatch theme c (= c color) #(flow/dispatch :items.state.ops/update-item id (fn [t] (assoc-in t [:data :card-color] c)))])]]]))
 
 (defn- discussion [task board-id]
   [:<>
@@ -198,11 +177,6 @@
              :style {:font-family "Dinsical, system-ui, sans-serif" :font-size 32 :font-weight 700 :border 0 :outline 0
                      :background "transparent" :width "100%" :color "var(--us-fg-base-88b39708, inherit)"}}]))
 
-(defn- description-blocks-of
-  "The blocks a description draft holds, in order: [[id block] …]."
-  [db draft-id]
-  (vec (sort-by (comp str :idx val) (get-in db [:editor.core.views.input/drafts draft-id :data :content]))))
-
 (defn- description-field
   "The description in its own rich text editor (as a note's): paragraphs,
   headings, lists, checklists, marks and links; saved when the editor loses
@@ -223,7 +197,7 @@
                ;; (it would tell the card about a description it doesn't have).
                save! (fn []
                        (let [db @flow/app-db
-                             blocks (description-blocks-of db draft-id)
+                             blocks (fields/description-blocks-of db draft-id)
                              blank? (every? (fn [[_ b]] (and (= :p (:tag b)) (empty? (:content b)))) blocks)
                              saved (get-in (items/get-item db task-id) [:data :description] {})]
                          (when-not (or (= (into {} blocks) saved) (and blank? (empty? saved)))

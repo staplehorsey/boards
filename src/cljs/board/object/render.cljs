@@ -12,6 +12,7 @@
   freehand's in their own namespaces, the code object's (y1f) in board.code.state.
   The legacy :image type is an :attachment here."
   (:require ["/geom/unipath.js" :as unipath]
+            [board.object.model :as object-model]
             [board.frame.model :as frame]
             [board.text.layout :as layout]
             [board.text.syntax :as syntax]
@@ -22,7 +23,7 @@
             [theme.model.token :as token]
             [uni.flow :as flow]))
 
-(defn object-type [object] (get-in object [:data :object-type]))
+(def object-type object-model/object-type)
 
 ;; ---------------------------------------------------------------------------
 ;; Icons from the icon library (icon.state)
@@ -48,7 +49,7 @@
                     :data-icon-name icon-name :data-icon-partition partition}
              css (assoc :data-icon-color css :data-fill tok))]]))
 
-(defn- color-of
+(defn color-of
   "The light-mode color of token `tok` for `color`, with its token string."
   [theme tok color]
   [(token/token-str tok color) (token/token->csscol tok color theme :light)])

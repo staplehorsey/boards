@@ -20,7 +20,7 @@
             [account.state.user]
             [board.comment.model :as model]
             [board.comment.state :as state]
-            [board.text.layout :as layout]
+            [board.text.layout]
             [board.viewport.state :as viewport]
             [clojure.string :as str]
             [common.comment.state.reactions :as reactions]

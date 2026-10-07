@@ -188,10 +188,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Styles
 
-(def ^:private style-attributes
-  ["stroke-dasharray" "strokedasharray" "stroke-width" "strokewidth" "fill-opacity" "fillopacity"
-   "text-decoration" "textdecoration" "stroke-color" "strokecolor" "stroke" "fill" "color"])
-
 (def ^:private attribute-names
   {"strokewidth" "stroke-width" "strokedasharray" "stroke-dasharray" "fillopacity" "fill-opacity"
    "textdecoration" "text-decoration" "strokecolor" "stroke"})

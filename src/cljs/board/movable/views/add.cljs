@@ -16,8 +16,6 @@
             [board.viewport.state :as viewport]
             [uni.flow :as flow]))
 
-(defn- page-pos [^js e] {:x (.-pageX e) :y (.-pageY e)})
-
 (defonce ^{:private true :doc "Whether a placement press is in progress."} pressed? (atom false))
 
 (defn update-placeholder-pos
@@ -182,15 +180,15 @@
     (flow/flush!)
     (when-let [object (placeholder/placeholder-object @flow/app-db)]
       (when-not (number? (get-in object [:data :rect :x]))
-        (flow/dispatch-sync ::update-placeholder-pos vk {:page-xy (page-pos e) :target (.-target e)}))
+        (flow/dispatch-sync ::update-placeholder-pos vk {:page-xy (viewport/page-pos e) :target (.-target e)}))
       (reset! pressed? true)
       (when-let [event (start-event object)] (flow/dispatch-sync event vk))
-      (let [start (page-pos e)
+      (let [start (viewport/page-pos e)
             start-rect (get-in (placeholder/placeholder-object @flow/app-db) [:data :rect])
             listeners (atom nil)
             on-move (fn [^js e]
                       (flow/dispatch-sync ::add-move' vk start start-rect
-                                          {:page-xy (page-pos e) :shift? (.-shiftKey e)} :quiet))
+                                          {:page-xy (viewport/page-pos e) :shift? (.-shiftKey e)} :quiet))
             on-up (fn [^js e]
                     (when (zero? (.-button e))
                       (reset! pressed? false)

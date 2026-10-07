@@ -15,7 +15,7 @@
             [board.selection.state :as selection]
             [board.sequence-diagram.compound :as compound]
             [board.sequence-diagram.diagram :as diagram]
-            [board.sequence-diagram.model :as model]
+            [board.sequence-diagram.model]
             [board.undo.state :as undo]
             [geom.rect :as rect]
             [items.state :as items]

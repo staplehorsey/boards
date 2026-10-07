@@ -2,7 +2,8 @@
   "Snap points of the objects around a move, placement or resize, and the
   alignment guides they show. Original: board.guides.state.alignment (j3c,
   B3c, D3c; main.js:214901-215020, 446648-446664)."
-  (:require [board.group.object.state :as group-object]
+  (:require [board.object.model :refer [frame?]]
+            [board.group.object.state :as group-object]
             [board.group.state]
             [board.object.state.transient :as transient]
             [board.guides.model :as model]
@@ -16,8 +17,6 @@
             [board.viewport.state :as viewport]
             [geom.rect :as rect]
             [uni.flow :as flow]))
-
-(defn- frame? [object] (= :frame (get-in object [:data :object-type])))
 
 (defn- with-descendants
   "`ids` and the ids of the live objects nested in them."

@@ -10,7 +10,8 @@
   below; a task dropped on a stack and a mind map node dragged as a branch
   find their parents in board.plan.stack.state and board.mindmap.state.move,
   where the original's fHc methods get them from the same moves."
-  (:require [board.attachment.model :as attachment]
+  (:require [board.object.model :refer [connector? frame? group? parent-id]]
+            [board.attachment.model :as attachment]
             [board.frame.model :as frame]
             [uni.flow :as flow]
             [board.object.outline :as outline]
@@ -58,9 +59,6 @@
 (doseq [t [:note :mindmap :stack :task]]
   (defmethod can-group? t [_] false))
 
-(defn- parent-id [o] (get-in o [:data :parent-object-id]))
-(defn- group? [o] (= :group (get-in o [:data :object-type])))
-
 (defn- ancestors-of
   "The objects `o` is in, nearest first (a loop, not a lazy chain: it runs for
   every object on every pointer move of a drag)."
@@ -69,6 +67,17 @@
     (if (and p (< n 100))
       (recur (get items (parent-id p)) (conj acc p) (inc n))
       acc)))
+
+(defn descendant-ids
+  "Ids of the live objects nested (at any depth) in the objects `ids` of
+  `items`, not counting `ids` themselves."
+  [items ids]
+  (let [by-parent (group-by parent-id (remove :deleted (vals items)))]
+    (loop [todo (vec ids) seen (set ids) out []]
+      (if-let [id (peek todo)]
+        (let [kids (remove (comp seen :item-id) (get by-parent id))]
+          (recur (into (pop todo) (map :item-id kids)) (into seen (map :item-id kids)) (into out (map :item-id kids))))
+        out))))
 
 (defn nearest-group-id
   "The closest group `o` is in. Original: object-nearest-group-id (jEc)."
@@ -114,9 +123,6 @@
          (<= (- (+ cx cw) dx) (+ px pw)) (<= (- (+ cy ch) dy) (+ py ph)))))
 
 (defn- rect-of [o] (get-in o [:data :rect]))
-(defn- frame? [o] (= :frame (get-in o [:data :object-type])))
-(defn- connector? [o] (= :connector (get-in o [:data :object-type])))
-
 (defn- contained?
   "Original: qZa."
   [{cx :x cy :y cw :width ch :height} {px :x py :y pw :width ph :height}]

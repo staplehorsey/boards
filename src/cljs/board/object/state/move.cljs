@@ -4,16 +4,17 @@
   saves them, rollback restores them. While moving, only the render copy
   changes. Original: board.object.state.move (C9e, a5c, B9e; main.js:215640,
   446795-446900)."
-  (:require [board.multiplayer.state :as mp]
+  (:require [board.object.model :refer [locked?]]
+            [board.multiplayer.state :as mp]
             [board.connector.model :as connector]
             [board.group.state :as group]
-            [board.guides.model :as guides]
+            [board.guides.model]
             [board.guides.state.snap :as snap]
             [board.object.model.move :as model]
             [board.object.state.moving :as moving]
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
-            [board.viewport.state :as viewport]
+            [board.viewport.state]
             [geom.rect :as rect]
             [red.hooks :as hooks]
             [theme.state]
@@ -25,8 +26,6 @@
 (defn- render-object [db file-id id]
   (or (get-in db [::transient/objects file-id id])
       (get-in db [:items file-id :woc :items id])))
-
-(defn- locked? [object] (boolean (get-in object [:data :locked])))
 
 (defn- connector? [o] (and (= :connector (get-in o [:data :object-type])) (not (:deleted o))))
 
@@ -49,13 +48,7 @@
   "Ids of the live objects nested (at any depth) in objects `ids`, not
   counting `ids` themselves."
   [db file-id ids]
-  (let [by-parent (group-by #(get-in % [:data :parent-object-id])
-                            (remove :deleted (vals (get-in db [:items file-id :woc :items]))))]
-    (loop [todo (vec ids) seen (set ids) out []]
-      (if-let [id (peek todo)]
-        (let [kids (remove (comp seen :item-id) (get by-parent id))]
-          (recur (into (pop todo) (map :item-id kids)) (into seen (map :item-id kids)) (into out (map :item-id kids))))
-        out))))
+  (group/descendant-ids (get-in db [:items file-id :woc :items]) ids))
 
 (defn sync-parents
   "Puts each of objects `ids` in the object it now lies in. Original: hHc."

@@ -3,6 +3,12 @@
   (main.js:430033-430110 and the type namespaces' methods)."
   (:require [geom.rect :as rect]))
 
+(defn object-type "The type of an object. Original: Ww." [object] (get-in object [:data :object-type]))
+(defn frame? "Whether the object is a frame (a section or device frame). Original: Yz." [object] (= :frame (object-type object)))
+(defn connector? "Whether the object is a connector." [object] (= :connector (object-type object)))
+(defn group? "Whether the object is a group." [object] (= :group (object-type object)))
+(defn parent-id "The id of the object the object is in. Original: Ux." [object] (get-in object [:data :parent-object-id]))
+
 (defmulti supports-text?
   "Whether the object has text to edit. Original: n1."
   (fn [object] (get-in object [:data :object-type])))
