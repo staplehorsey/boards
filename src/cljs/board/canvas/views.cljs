@@ -80,8 +80,7 @@
              (.then (create-instance el vk opts)
                     (fn [created]
                       (if (= gen (.-current generation))
-                        (do (facet/register-instance! created)
-                            (set! (.-current instance) created))
+                        (set! (.-current instance) created)
                         (facet/dispose-instance! created)))))))
        (fn []
          (set! (.-current instance) (facet/dispose-instance! (.-current instance)))))
