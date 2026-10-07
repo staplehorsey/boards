@@ -2,17 +2,24 @@
   "The AI chat sidebar: the agent panel that opens with defmod-. (the command
   Agent). Original: ai.chat.state (open?, fullscreen?, sidebar-width,
   current-sidebar-width, resizing?, messages, in-turn messages, submit,
-  starter prompts; main.js:296380-299200, 485658-487110).
+  starter prompts, chats, ai-chat-model; main.js:296380-299200, 485658-487110),
+  ai.chat.state.session (current-chat-id, restore-chat), ai.chat.attachments
+  (add-files, attachments) and ai.mcp.confirm (mcp-confirm).
   The original runs its agent in the browser against a hosted model service;
   here the server runs it (docs/SERVER.md, `ai.chat`): the page sends the
-  conversation and the board that is open, and gets the agent's answer with
-  the tool calls it made on the way (they edit boards as the user, so the
-  edits come back through live sync). The chat is kept in this browser per
-  workspace. With no ANTHROPIC_API_KEY on the server (`ai?` false) the chat
-  is not available: no command, no panel, no width."
+  person's turn (text, images) with the chat's id and the board that is open,
+  and gets the agent's answer with the tool calls it made on the way (they
+  edit boards as the user, so the edits come back through live sync). The
+  chats are kept on the server, so any device restores them: the panel opens
+  on the chat this browser had open, else the latest. When the agent wants
+  to delete, the server waits for the person (\"Delete items?\"), and the panel
+  answers. The model is one of the server's (`ai.models`), chosen per browser.
+  With no ANTHROPIC_API_KEY on the server (`ai?` false) the chat is not
+  available: no command, no panel, no width."
   (:require [account.state.user]
             [app.api :as api]
             [app.pane.layout.state]
+            [app.snackbar.state]
             [clojure.string :as str]
             [uni.flow :as flow]
             [workspace.state.get]))
@@ -21,37 +28,30 @@
 (def min-width 320)
 
 (defn- storage-get [k] (try (js/localStorage.getItem k) (catch :default _ nil)))
-(defn- storage-set! [k v] (try (js/localStorage.setItem k v) (catch :default _ nil)))
+(defn- storage-set! [k v] (try (if (some? v) (js/localStorage.setItem k v) (js/localStorage.removeItem k)) (catch :default _ nil)))
 
 (defn- workspace-id [db] (flow/sub db :workspace.state.get/active-workspace-id))
 
-(defn- chat-key [db] (str "boards.ai-chat." (workspace-id db)))
+(defn- prefs-key [w] (str "boards.ai-chat." w))
+(def ^:private model-key "boards.ai-model")
 
-(defn- save!
-  "Keeps the chat of the open workspace in this browser."
+(defn- read-prefs [w]
+  (or (some-> (storage-get (prefs-key w)) (#(try (js->clj (js/JSON.parse %) :keywordize-keys true) (catch :default _ nil))))
+      {}))
+
+(defn- save-prefs!
+  "Keeps, in this browser, the chat open in the workspace and whether the
+  examples are hidden."
   [db]
-  (let [{:keys [messages starter-dismissed?]} (::root db)]
-    (storage-set! (chat-key db)
-                  (js/JSON.stringify
-                   (clj->js {:messages (mapv #(select-keys % [:role :text :tool-calls :error?]) (take-last 60 messages))
-                             :starter-dismissed? (boolean starter-dismissed?)})))))
-
-(defn load-chat
-  "Reads the saved chat of the open workspace."
-  [db]
-  (let [saved (some-> (storage-get (chat-key db)) (#(try (js/JSON.parse %) (catch :default _ nil))))
-        data (when saved (js->clj saved :keywordize-keys true))]
-    (update db ::root assoc
-            :messages (mapv #(-> % (update :role keyword)) (:messages data))
-            :starter-dismissed? (boolean (:starter-dismissed? data)))))
-
-(flow/reg-event ::load-chat load-chat)
+  (let [{:keys [chat-id starter-dismissed? workspace-id]} (::root db)]
+    (when workspace-id
+      (storage-set! (prefs-key workspace-id)
+                    (js/JSON.stringify (clj->js {:chat-id (some-> chat-id str) :starter-dismissed? (boolean starter-dismissed?)}))))))
 
 ;; ---------------------------------------------------------------------------
 ;; What the panel shows
 
 (flow/reg-sub ::root (fn [db] (::root db)))
-
 ;; Sending a message with ⌘/Ctrl+Enter (Enter makes a new line) instead of
 ;; Enter (Shift+Enter makes a new line): a preference. Original: QMe, RMe, SMe.
 (def ^:private submit-path [:ai-chat :submit-with-defmod-enter?])
@@ -76,6 +76,18 @@
 (flow/reg-sub ::show-starter-prompts?
               (fn [{:keys [empty? dismissed?]}] (and empty? (not dismissed?)))
               {:empty? [::show-empty-state?] :dismissed? [::starter-prompts-dismissed?]})
+(flow/reg-sub ::current-chat-id (fn [root] (:chat-id root)) [::root])
+(flow/reg-sub ::chats (fn [root] (:chats root)) [::root])
+(flow/reg-sub ::confirm (fn [root] (:confirm root)) [::root])
+(flow/reg-sub ::attachments (fn [root] (:attachments root)) [::root])
+(flow/reg-sub ::models (fn [root] (:models root)) [::root])
+(flow/reg-sub ::model (fn [root] (:model root)) [::root])
+(flow/reg-sub ::create-parent-id (fn [root] (:create-parent-id root)) [::root])
+(flow/reg-sub ::input-highlighted? (fn [root] (boolean (:input-highlighted? root))) [::root])
+
+;; Whether "Ask agent..." is offered (create menus, the folder's create row,
+;; a tabbed folder's add-page menu). Original: ask-agent-available?.
+(flow/reg-sub ::ask-agent-available? identity [::available?])
 
 ;; The room the open panel takes from the page. Original: current-sidebar-width.
 (flow/reg-sub ::current-sidebar-width
@@ -83,18 +95,27 @@
                 (if (and available? open? (not fullscreen?)) sidebar-width 0))
               {:available? [::available?] :open? [::open?] :fullscreen? [::fullscreen?] :sidebar-width [::sidebar-width]})
 
+(defn title-of
+  "A chat's name: its first question on one line, or \"New chat\". Original:
+  the chat item's title."
+  [text]
+  (let [one-line (str/trim (str/replace (or text "") #"\s+" " "))]
+    (cond (str/blank? one-line) "New chat"
+          (> (count one-line) 40) (str (subs one-line 0 39) "…")
+          :else one-line)))
+
 (flow/reg-sub ::title
-              ;; The chat's name: its first question, or "New chat". Original: the chat item's title.
               (fn [messages]
-                (if-let [first-question (some #(when (= :user (:role %)) (:text %)) messages)]
-                  (let [one-line (str/replace first-question #"\s+" " ")]
-                    (if (> (count one-line) 40) (str (subs one-line 0 39) "…") one-line))
-                  "New chat"))
+                (title-of (some #(when (= :user (:role %)) (:text %)) messages)))
               [::messages])
 
+(flow/reg-sub ::uploading?
+              (fn [attachments] (boolean (some #(= :loading (:status %)) attachments)))
+              [::attachments])
+
 (flow/reg-sub ::can-submit?
-              (fn [{:keys [in-turn? available?]}] (and available? (not in-turn?)))
-              {:in-turn? [::in-turn?] :available? [::available?]})
+              (fn [{:keys [in-turn? available? uploading?]}] (and available? (not in-turn?) (not uploading?)))
+              {:in-turn? [::in-turn?] :available? [::available?] :uploading? [::uploading?]})
 
 (def starter-prompts
   "What the empty chat offers to ask. Original: the starter prompts (ai.chat.state/show-starter-prompts?)."
@@ -140,21 +161,231 @@
 (flow/reg-event ::reset-sidebar-width reset-sidebar-width)
 
 ;; ---------------------------------------------------------------------------
+;; The chats on the server
+
+(defn- from-server
+  "A saved turn as the panel holds it."
+  [{:keys [role text tool-calls error images]}]
+  (cond-> {:role (if (= "user" role) :user :assistant) :text (or text "")}
+    (seq tool-calls) (assoc :tool-calls (mapv #(select-keys % [:name :input :error]) tool-calls))
+    error (assoc :error? true)
+    (seq images) (assoc :images (mapv #(select-keys % [:media-type :data]) images))))
+
+(defn- fetch-chats!
+  "Reads the person's chats in the workspace; `then` gets them."
+  [w then]
+  (-> (api/call! "ai.list-chats" {:workspace-id w})
+      (.then (fn [chats] (flow/dispatch ::chats-loaded w (vec chats) then)))
+      (.catch (fn [_] nil))))
+
+(defn- fetch-chat! [w id]
+  (-> (api/call! "ai.get-chat" {:chat-id id})
+      (.then (fn [chat] (flow/dispatch ::chat-loaded w id chat)))
+      (.catch (fn [_] (flow/dispatch ::chat-loaded w id nil)))))
+
+(flow/reg-event ::chats-loaded
+                (fn [db w chats then]
+                  (if (= w (get-in db [::root :workspace-id]))
+                    (let [db (assoc-in db [::root :chats] chats)]
+                      (if then (then db chats) db))
+                    db)))
+
+(defn- restore-chat
+  "Opens the chat this browser had open, else the latest. Original:
+  ai.chat.state.agent/restore-chat."
+  [db chats]
+  (let [{:keys [workspace-id] :as root} (::root db)
+        wanted (:chat-id (read-prefs workspace-id))
+        chat (or (some #(when (= wanted (str (:chat-id %))) %) chats) (first chats))]
+    (if (and chat (:restore? root) (nil? (:chat-id root)) (empty? (:messages root)))
+      (do (fetch-chat! workspace-id (:chat-id chat))
+          (assoc-in db [::root :chat-id] (:chat-id chat)))
+      db)))
+
+(flow/reg-event ::chat-loaded
+                (fn [db w id chat]
+                  (if (and (= w (get-in db [::root :workspace-id])) (= (str id) (str (get-in db [::root :chat-id]))))
+                    (if chat
+                      (update db ::root assoc
+                              :messages (mapv from-server (:messages chat))
+                              :confirm (when-let [c (:confirm chat)]
+                                         (assoc c :deadline (+ (js/Date.now) (* 1000 (or (:timeout-seconds c) 20)))))
+                              :in-turn? (boolean (:confirm chat)) :turn (when (:confirm chat) (random-uuid)))
+                      (update db ::root assoc :chat-id nil :messages []))
+                    db)))
+
+(flow/reg-event ::models-loaded
+                (fn [db {:keys [models default]}]
+                  (let [saved (storage-get model-key)
+                        model (if (some #(= saved (:id %)) models) saved default)]
+                    (update db ::root assoc :models (vec models) :model model))))
+
+(defn load-chat
+  "When the panel shows for a workspace: the models, the chats, and the chat
+  to open."
+  [db]
+  (let [w (workspace-id db)]
+    (if (or (nil? w) (= w (get-in db [::root :workspace-id])) (not (flow/sub db ::available?)))
+      db
+      (let [prefs (read-prefs w)]
+        (when-not (seq (get-in db [::root :models]))
+          (-> (api/call! "ai.models" {}) (.then #(flow/dispatch ::models-loaded %)) (.catch (fn [_] nil))))
+        (fetch-chats! w restore-chat)
+        (update db ::root assoc :workspace-id w :chat-id nil :messages [] :chats [] :confirm nil :attachments []
+                :in-turn? false :turn nil :starter-dismissed? (boolean (:starter-dismissed? prefs))
+                :restore? (nil? (get-in db [::root :create-parent-id])))))))
+
+(flow/reg-event ::load-chat load-chat)
+
+(defn open-chat
+  "Opens a saved chat. Original: the chat menu's rows (Igg)."
+  [db id]
+  (let [w (get-in db [::root :workspace-id])
+        db (update db ::root assoc :chat-id id :messages [] :confirm nil :in-turn? false :turn nil :create-parent-id nil)]
+    (save-prefs! db)
+    (fetch-chat! w id)
+    db))
+
+(flow/reg-event ::open-chat open-chat)
+
+(defn set-model
+  "The model the agent runs on, kept in this browser. Original: set-ai-chat-model."
+  [db id]
+  (storage-set! model-key id)
+  (assoc-in db [::root :model] id))
+
+(flow/reg-event ::set-model set-model)
+
+;; ---------------------------------------------------------------------------
+;; Attachments (images). Original: ai.chat.attachments.upload/add-files (JJe):
+;; jpg, png, gif, webp, svg and avif under 20 MB, scaled to at most 2048 px.
+;; The model reads png, jpeg, gif and webp up to 5 MB: others become png, and
+;; one still too big a jpeg.
+
+(def ^:private accepted-types #{"image/jpeg" "image/png" "image/gif" "image/webp" "image/svg+xml" "image/avif"})
+(def ^:private model-types #{"image/jpeg" "image/png" "image/gif" "image/webp"})
+(def ^:private max-file-bytes (* 20 1024 1024))
+(def ^:private max-model-bytes (* 5 1000 1000))
+(def ^:private max-side 2048)
+(def max-attachments 5)
+
+(defn- load-image [url]
+  (js/Promise. (fn [resolve reject]
+                 (let [img (js/Image.)]
+                   (set! (.-onload img) #(resolve img))
+                   (set! (.-onerror img) reject)
+                   (set! (.-src img) url)))))
+
+(defn- draw [img w h type quality]
+  (js/Promise. (fn [resolve reject]
+                 (let [c (.createElement js/document "canvas")]
+                   (set! (.-width c) w)
+                   (set! (.-height c) h)
+                   (let [ctx (.getContext c "2d")]
+                     (when (= type "image/jpeg")
+                       (set! (.-fillStyle ctx) "#fff")
+                       (.fillRect ctx 0 0 w h))
+                     (.drawImage ctx img 0 0 w h))
+                   (.toBlob c (fn [b] (if b (resolve b) (reject (js/Error. "encode")))) type quality)))))
+
+(defn- base64-of [^js blob]
+  (js/Promise. (fn [resolve reject]
+                 (let [r (js/FileReader.)]
+                   (set! (.-onload r) #(resolve (second (str/split (.-result r) #"," 2))))
+                   (set! (.-onerror r) reject)
+                   (.readAsDataURL r blob)))))
+
+(defn- normalize
+  "A promise of the image as the model takes it: {:media-type :data}."
+  [^js file]
+  (let [url (js/URL.createObjectURL file)
+        type (.-type file)]
+    (-> (load-image url)
+        (.then (fn [^js img]
+                 (let [w (max 1 (.-naturalWidth img)) h (max 1 (.-naturalHeight img))
+                       scale (min 1 (/ max-side (max w h)))
+                       tw (max 1 (js/Math.round (* w scale))) th (max 1 (js/Math.round (* h scale)))
+                       convert? (not (model-types type))]
+                   (if (or convert? (< scale 1) (> (.-size file) max-model-bytes))
+                     (-> (draw img tw th (if (or convert? (= type "image/gif")) "image/png" type) 0.9)
+                         (.then (fn [^js b] (if (> (.-size b) max-model-bytes) (draw img tw th "image/jpeg" 0.85) b))))
+                     (js/Promise.resolve file)))))
+        (.then (fn [^js blob] (.then (base64-of blob) (fn [data] {:media-type (.-type blob) :data data}))))
+        (.finally #(js/URL.revokeObjectURL url)))))
+
+(defn add-files
+  "Attaches images to the next question: dropped, pasted or picked."
+  [db files]
+  (reduce
+   (fn [db ^js file]
+     (let [type (.-type file)]
+       (cond
+         (not (accepted-types type))
+         (app.snackbar.state/show-error db {:title "File type not supported" :description "Supported: jpg, png, gif, webp, svg, avif."})
+         (> (.-size file) max-file-bytes)
+         (app.snackbar.state/show-error db {:title "File too large" :description "Images must be smaller than 20 MB."})
+         (>= (count (get-in db [::root :attachments])) max-attachments)
+         (app.snackbar.state/show-warning db {:title (str "Up to " max-attachments " images at a time")})
+         :else
+         (let [id (random-uuid)]
+           (-> (normalize file)
+               (.then #(flow/dispatch ::attachment-ready id %))
+               (.catch (fn [e]
+                         (js/console.warn "Attachment normalization failed" e)
+                         (flow/dispatch ::remove-attachment id)
+                         (flow/dispatch :app.snackbar.state/show-error {:title "Couldn't read the image"}))))
+           (update-in db [::root :attachments] (fnil conj []) {:id id :name (.-name file) :status :loading})))))
+   db
+   files))
+
+(flow/reg-event ::add-files add-files)
+
+(flow/reg-event ::attachment-ready
+                (fn [db id image]
+                  (update-in db [::root :attachments]
+                             (fn [as] (mapv #(if (= id (:id %)) (merge % image {:status :ready}) %) as)))))
+
+(defn remove-attachment [db id]
+  (update-in db [::root :attachments] (fn [as] (filterv #(not= id (:id %)) as))))
+
+(flow/reg-event ::remove-attachment remove-attachment)
+
+;; ---------------------------------------------------------------------------
 ;; The conversation
 
-(defn dismiss-starter-prompts [db] (-> (assoc-in db [::root :starter-dismissed?] true) (doto save!)))
-(defn undismiss-starter-prompts [db] (-> (assoc-in db [::root :starter-dismissed?] false) (doto save!)))
+(defn dismiss-starter-prompts [db] (-> (assoc-in db [::root :starter-dismissed?] true) (doto save-prefs!)))
+(defn undismiss-starter-prompts [db] (-> (assoc-in db [::root :starter-dismissed?] false) (doto save-prefs!)))
 (flow/reg-event ::dismiss-starter-prompts dismiss-starter-prompts)
 (flow/reg-event ::undismiss-starter-prompts undismiss-starter-prompts)
 
 (defn new-chat
-  "Starts again with an empty conversation. Original: new-chat."
+  "Starts again with an empty conversation (it is saved with its first
+  question). Original: new-chat."
   [db]
-  (let [db (-> db (update ::root assoc :messages [] :in-turn? false :turn nil))]
-    (save! db)
+  (let [db (update db ::root assoc :chat-id nil :messages [] :in-turn? false :turn nil :confirm nil :attachments []
+                   :create-parent-id nil)]
+    (save-prefs! db)
     db))
 
 (flow/reg-event ::new-chat new-chat)
+
+(defn ask-agent
+  "\"Ask agent...\" from a folder: a new chat whose new boards, docs and
+  folders go in that folder, with the input ready. Original: Fgg
+  (ai.chat.state.agent/ask-agent with the create context)."
+  [db {:keys [parent-id]}]
+  (if (flow/sub db ::available?)
+    (-> db
+        new-chat
+        (set-open true)
+        (update ::root assoc :create-parent-id parent-id :input-highlighted? true :focus-input (random-uuid)))
+    db))
+
+(flow/reg-event ::ask-agent ask-agent)
+
+(flow/reg-event ::clear-create-context (fn [db] (update db ::root dissoc :create-parent-id)))
+(flow/reg-event ::clear-input-highlight (fn [db] (update db ::root dissoc :input-highlighted?)))
+(flow/reg-sub ::focus-input (fn [root] (:focus-input root)) [::root])
 
 (defn- open-board-id
   "The board the user has open, which the agent is told about."
@@ -162,24 +393,28 @@
   (let [item (flow/sub db :app.pane.layout.state/active-item)]
     (when (and item (= :file (:item-type item))) (:item-id item))))
 
-(defn- wire-messages
-  "The conversation as the server takes it: the turns' text."
-  [messages]
-  (mapv (fn [{:keys [role text]}] {:role (name role) :content text})
-        (remove :error? messages)))
-
 (defn- finish-turn
   "The agent's answer to turn `turn`, unless the user stopped or started over."
   [db turn message]
   (if (= turn (get-in db [::root :turn]))
-    (let [db (-> db
-                 (update-in [::root :messages] (fnil conj []) message)
-                 (update ::root assoc :in-turn? false :turn nil))]
-      (save! db)
-      db)
+    (let [w (get-in db [::root :workspace-id])]
+      (fetch-chats! w nil)
+      (-> db
+          (update-in [::root :messages] (fnil conj []) message)
+          (update ::root assoc :in-turn? false :turn nil :confirm nil)))
     db))
 
 (flow/reg-event ::finish-turn finish-turn)
+
+(defn- ask-to-confirm
+  "The agent waits for the person to confirm a delete."
+  [db turn confirm]
+  (if (= turn (get-in db [::root :turn]))
+    (assoc-in db [::root :confirm]
+              (assoc confirm :deadline (+ (js/Date.now) (* 1000 (or (:timeout-seconds confirm) 20)))))
+    db))
+
+(flow/reg-event ::ask-to-confirm ask-to-confirm)
 
 (defn- error-text [e]
   (let [code (get-in e [:body :error])]
@@ -188,39 +423,67 @@
       "ai-unavailable" (or (get-in e [:body :message]) "The AI service didn't answer. Try again in a moment.")
       (or (get-in e [:body :message]) "Something went wrong. Try again."))))
 
+(defn- send!
+  "Calls ai.chat for turn `turn` and handles its answer."
+  [turn params]
+  (-> (api/call! "ai.chat" params)
+      (.then (fn [{:keys [message tool-calls confirm]}]
+               (if confirm
+                 (flow/dispatch ::ask-to-confirm turn confirm)
+                 (flow/dispatch ::finish-turn turn
+                                {:role :assistant :text (if (str/blank? message) "Done." message)
+                                 :tool-calls (mapv #(select-keys % [:name :input :error]) tool-calls)}))))
+      (.catch (fn [e]
+                (flow/dispatch ::finish-turn turn {:role :assistant :text (error-text e) :error? true})))))
+
 (defn submit
-  "Asks the agent `text`, with the conversation so far. Original: submit with
-  ask-agent (the agent's prompt)."
+  "Asks the agent `text`, with the images attached, in the open chat (a new
+  one starts with it). Original: submit with ask-agent."
   [db text]
-  (let [text (str/trim (or text ""))]
-    (if (or (str/blank? text) (not (flow/sub db ::can-submit?)))
+  (let [text (str/trim (or text ""))
+        images (->> (get-in db [::root :attachments]) (filter #(= :ready (:status %))) (mapv #(select-keys % [:media-type :data])))]
+    (if (or (and (str/blank? text) (empty? images)) (not (flow/sub db ::can-submit?)))
       db
       (let [turn (random-uuid)
             w (workspace-id db)
+            chat-id (or (get-in db [::root :chat-id]) (random-uuid))
             board (open-board-id db)
+            model (get-in db [::root :model])
+            parent (get-in db [::root :create-parent-id])
             db (-> db
-                   (update-in [::root :messages] (fnil conj []) {:role :user :text text})
-                   (update ::root assoc :in-turn? true :turn turn))
-            messages (wire-messages (get-in db [::root :messages]))]
-        (save! db)
-        (-> (api/call! "ai.chat" (cond-> {:workspace-id w :messages messages} board (assoc :board-id board)))
-            (.then (fn [{:keys [message tool-calls]}]
-                     (flow/dispatch ::finish-turn turn
-                                    {:role :assistant :text (if (str/blank? message) "Done." message)
-                                     :tool-calls (mapv #(select-keys % [:name :input :error]) tool-calls)})))
-            (.catch (fn [e]
-                      (flow/dispatch ::finish-turn turn {:role :assistant :text (error-text e) :error? true}))))
+                   (update-in [::root :messages] (fnil conj []) (cond-> {:role :user :text text} (seq images) (assoc :images images)))
+                   (update ::root assoc :in-turn? true :turn turn :chat-id chat-id :attachments [] :input-highlighted? false))]
+        (save-prefs! db)
+        (send! turn (cond-> {:workspace-id w :chat-id chat-id :text text}
+                      (seq images) (assoc :images images)
+                      board (assoc :board-id board)
+                      model (assoc :model model)
+                      parent (assoc :parent-id parent)))
         db))))
 
 (flow/reg-event ::submit submit)
+
+(defn answer-confirm
+  "The person's answer to \"Delete items?\": Deny, Always Allow, Delete, or
+  no answer in time. Original: ai.mcp.confirm (zlg)."
+  [db {:keys [approve? always? timeout?]}]
+  (let [{:keys [confirm turn chat-id workspace-id]} (::root db)]
+    (if-not (and confirm turn)
+      db
+      (do (send! turn {:workspace-id workspace-id :chat-id chat-id
+                       :confirmation (cond-> {:id (:confirmation-id confirm) :approve (boolean approve?)}
+                                       always? (assoc :always true)
+                                       timeout? (assoc :timeout true))})
+          (assoc-in db [::root :confirm] nil)))))
+
+(flow/reg-event ::answer-confirm answer-confirm)
 
 (defn stop
   "Stops waiting for the agent's answer. (What it already did to the boards stays.)
   Original: stop."
   [db]
-  (let [db (update db ::root assoc :in-turn? false :turn nil)
-        db (update-in db [::root :messages] (fnil conj []) {:role :assistant :text "Stopped." :error? true})]
-    (save! db)
-    db))
+  (-> db
+      (update ::root assoc :in-turn? false :turn nil :confirm nil)
+      (update-in [::root :messages] (fnil conj []) {:role :assistant :text "Stopped." :error? true})))
 
 (flow/reg-event ::stop stop)

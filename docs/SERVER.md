@@ -532,7 +532,9 @@ agents send `Authorization: Bearer <token>`.
 | `link.enrich` | `url`, `assets?` (also the icon and the og:image as data URIs, up to 64 KB and 400 KB) | `{url, title, description, icon, image}` of a public web page (the final URL after up to 3 redirects; null fields when it has none). 400 for anything not a public http(s) address: loopback, private, link-local and similar hosts are refused, checked again at each redirect, and the connection is pinned to the checked address |
 | `link.snapshot` | `url`, `width` (200-2048, default 1024), `height`? (100-4096; the whole page, up to 6000, without it), `scale`? (0.1-3, default 1), `mobile`? | `{image, width, height}`: a JPEG data URI (at most 600 KB; quality and scale come down to fit) of the page as a browser of that size shows it, `width` and `height` being the picture's pixels. The same rule as `link.enrich` for addresses (400 for anything not public); 501 `snapshots-unavailable` without a browser, 502 `link-unreachable` when the page does not load, 504 `snapshot-timeout` after 45 s. See "Page snapshots" |
 | `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
-| `ai.chat` | `workspace-id`, `board-id`?, `messages` (`[{role: user\|assistant, content}]`, up to 40) | `{message, tool-calls: [{name, input, error?}], stop}`: the chat (see "AI chat"); editor role or more; 501 `ai-disabled`, 502 `ai-unavailable` |
+| `ai.chat` | `workspace-id`, `board-id`?, `parent-id`? (the folder the person asked from: new files go there; one they may edit), then either `chat-id`?, `text`, `images`? (`[{media-type, data}]`, up to 5 png/jpeg/gif/webp of 5 MB, base64), `model`? — or `chat-id`, `confirmation: {id, approve, always?, timeout?}` — or `messages` (`[{role: user\|assistant, content}]`, up to 40; not saved) | `{chat-id, message, tool-calls: [{name, input, error?}], stop}`, or `{chat-id, confirm: {confirmation-id, title, items: [{label, kind}], count, confirm-label, explanation?, timeout-seconds}, stop: "confirm"}` while a delete waits for the person (see "AI chat"); editor role or more; 400 for a `model` not in `ai.models`; 404 for someone else's `chat-id`; 409 `confirmation-gone`; 501 `ai-disabled`, 502 `ai-unavailable` |
+| `ai.models` | — | `{models: [{id, label}], default}`: the chat's models (`AI_MODELS`) |
+| `ai.list-chats` / `ai.get-chat` / `ai.delete-chat` | `workspace-id` / `chat-id` / `chat-id` | the caller's own chats there, newest first `[{chat-id, title, created, updated}]` / `{chat-id, workspace-id, title, messages: [{role, text, images?, tool-calls?, error?}], confirm?}` / `{}`; anyone else's chat is a 404 |
 | `emoji.list` / `create` / `delete` | `workspace-id` / `workspace-id, name, asset-id` / `workspace-id, emoji-ids` | `[{emoji-id, name, url, created-by}]` / `{emoji}` (name 2-32 of `a-z0-9_-`; 409 `emoji-name-taken`; the picture is an `assets.presign` upload of up to 512 KB) / `{deleted}` (admins any, members their own) |
 | `favorites.list` / `add` / `remove` / `reorder` | `workspace-id` / `+ item-id` / `+ item-id` / `+ item-id, before-id?` | `{items: [{item-id, idx}]}`: the caller's own pinlist, in order |
 | `workspace.request-role-change` | `workspace-id`, `role`? (`editor`) | `{}`: a viewer asks the admins for editor access (400 `already-editor`); `workspace.get-role-request` → `{requested}`; admins: `workspace.list-role-requests` → `[{user-id, name, email, role, created}]` and `workspace.resolve-role-request {workspace-id, user-id, approve}` |
@@ -776,11 +778,26 @@ A guest (shared with, not a member) subscribes with `?item-id=` instead of
 
 ### AI chat
 
-`ai.chat` (the app's agent panel, `defmod-.`) is Claude (`claude-sonnet-5-5`, Messages API with the same
-`ANTHROPIC_API_KEY` as the ideas) with the MCP endpoint's tools, run as the caller. The server sends the
-conversation and the tools, runs the tool calls the model asks for (up to 8 rounds) and answers the final text with the
-calls it made. It can read and edit boards and docs, comments, voting and templates; it cannot delete items or objects,
-invite, share, import or export. Without the key `account.get-user` says `ai?: false` and the panel shows as unavailable.
+`ai.chat` (the app's agent panel, `defmod-.`) is Claude (Messages API with the same `ANTHROPIC_API_KEY` as the ideas)
+with the MCP endpoint's tools, run as the caller. The server sends the conversation and the tools, runs the tool calls the
+model asks for (up to 8 rounds) and answers the final text with the calls it made. It can read and edit boards and docs,
+draw flowcharts and sequence diagrams from Mermaid, comments, voting and templates; it never invites, shares, imports or
+exports. Without the key `account.get-user` says `ai?: false` and the panel shows as unavailable.
+
+- **Saved chats.** The panel names a chat (`chat-id`) and sends each turn as `text` (with `images`); the server keeps
+  the turns in `ai_chats` (each person's own, per workspace), so `ai.list-chats` / `ai.get-chat` restore them on any
+  device. Earlier turns go back to the model as text; the 10 newest images go as image blocks before their text.
+- **Deleting asks first.** In a saved chat the model also has `delete_objects` and `delete_item` (with a `reason`).
+  When it calls one, the server keeps the turn (`pending`) and answers `confirm` ("Delete items?", the items it would
+  delete, of those the caller may edit); the panel shows Deny / Always Allow / "Delete N items" and answers with
+  `confirmation`. Deny is told to the model as "Cancelled by user.", no answer in 20 s (`timeout`, or an approval that
+  arrives later) as "Cancelled: confirmation timed out …"; Always Allow stops asking in that chat. A turn sent while a
+  confirmation waits ends the waiting turn. Without `chat-id` (`messages`) nothing is deleted.
+- **Models.** `AI_MODELS` lists the models the panel offers (`id=Label` pairs, comma separated, the first the
+  default; default `claude-opus-5-5=Opus 5.5,claude-sonnet-5-5=Sonnet 5.5,claude-haiku-4-5=Haiku 4.5`). Other
+  models are refused.
+- Not done: the original streams a turn live to the person's other open devices; here another device sees a turn
+  once it is saved (when it opens the chat).
 
 ### Other routes
 
@@ -934,7 +951,7 @@ Settings come from environment variables; `.env.example` lists them all:
 `SMTP_FROM`, `PLATFORM_ADMINS`, `STRIPE_SECRET_KEY`,
 `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
-`ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (AI ideas),
+`ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `AI_MODELS` (AI ideas and the agent chat),
 `ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
 `LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich and link.snapshot may fetch private addresses),
 `CHROMIUM_PATH` (the browser for page snapshots; else `chromium`, `chromium-browser` or `google-chrome` on the PATH).

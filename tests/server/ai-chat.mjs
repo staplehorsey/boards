@@ -51,7 +51,7 @@ await run('ai-chat', async () => {
     const [first, second] = calls.slice(-2);
     assert.equal(first.url, '/v1/messages');
     assert.equal(first.key, 'test-key');
-    assert.equal(first.body.model, 'claude-sonnet-5-5');
+    assert.equal(first.body.model, 'claude-opus-5-5');
     assert.match(first.body.system, new RegExp(board.id));
     assert.ok(first.body.tools.some(t => t.name === 'add_objects' && t.input_schema));
     assert.ok(!first.body.tools.some(t => ['delete_item', 'invite_member', 'share_item'].includes(t.name)));

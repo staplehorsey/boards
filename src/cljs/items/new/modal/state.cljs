@@ -9,7 +9,8 @@
 
   Only the base screen is ported; From template... opens board.template's
   browser."
-  (:require [app.root.state :as root]
+  (:require [ai.chat.state]
+            [app.root.state :as root]
             [board.template.state]
             [items.new.state.actions]
             [items.state :as items]
@@ -58,13 +59,17 @@
                 (fn [db & _] (root/set-modal-view db :board.template.state/template-dialog {})))
 
 (flow/reg-sub ::options
-              ;; Original: abe. Separators come before Doc and Folder.
-              (fn [location]
+              ;; Original: abe. Separators come before Doc, Ask agent... and Folder;
+              ;; Ask agent... only where the agent is (ask-agent-available?).
+              (fn [{:keys [location ask-agent?]}]
                 (filterv some?
                          [{:title "Board" :kind :board :icon :file-outline-board-20 :shortcut "b"
                            :color "var(--us-fg-icon-purple-bafc8056)" :event :items.new.state.actions/new-board}
                           {:title "Doc" :kind :doc :icon :file-doc-outline-2-20 :shortcut "d" :separator? true
                            :color "var(--us-fg-icon-blue-24547e4b)" :event :items.new.state.actions/new-doc}
+                          (when ask-agent?
+                            {:title "Ask agent..." :kind :ask-agent :icon :ask-ai-outline-20 :shortcut "a" :separator? true
+                             :event :ai.chat.state/ask-agent})
                           {:title "From template..." :kind :template :icon :template-20 :shortcut "t"
                            :event ::go-to-template-screen}
                           {:title "Folder" :kind :folder :icon :folder-outline-20 :shortcut "f" :separator? true
@@ -72,7 +77,7 @@
                           (when-not (= :multipage (:item-type location))
                             {:title "Tabbed folder" :kind :tabbed-folder :icon :folder-outline-tabbed-20 :shortcut "o"
                              :event :items.new.state.actions/new-tabbed-folder})]))
-              [::location])
+              {:location [::location] :ask-agent? [:ai.chat.state/ask-agent-available?]})
 
 (flow/reg-sub ::selected-option-idx #(or (:selected-option-idx %) 0) [::root])
 (flow/reg-sub ::selected-option-idx? = [::selected-option-idx])
