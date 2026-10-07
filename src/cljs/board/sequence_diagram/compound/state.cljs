@@ -10,13 +10,16 @@
   object's :content is that part's content and its :editing says which part
   (see `prepare-for-editing`; the original's editor works on the part's
   content directly, sO, LU, U5).
-  TODO(port): the original's pointer interactions with the parts (dragging a
-  participant to reorder it, an event's ends to other lifelines, the
-  quick-add buttons at a lifeline: board.sequence-diagram.state T7e, U7e,
-  iHh, eHh), participant types and their icons (K8e), the parts' comments
-  (board.sequence-diagram.compound.comment.state) and the AI tools' view of
-  a diagram (Tqg). The same changes are made with the keys, the bar and the
-  context menu of the selected part."
+  Pointer drags of participants, events and event ends are in
+  board.sequence-diagram.compound.drag, participant types in
+  board.sequence-diagram.diagram, comments in
+  board.sequence-diagram.compound.comment.state.
+  TODO(port): the hover quick-add of a selected diagram (the \"+\" slots
+  between and beside participants that add one, and the pills along a
+  lifeline that add an event: original aGh/gGh/eGh and KGh/JGh/EGh/tGh) and
+  the AI tools' view of a diagram (Tqg; the port has no AI tool framework).
+  The same changes are made with the keys, the bar and the context menu of
+  the selected part."
   (:require [board.canvas.events :as events]
             [board.compound.selection :as selection-state :refer [clear-selection select-sub-object selected-sub-object]]
             [board.contextbar.state.frame :as contextbar-frame]
@@ -30,7 +33,10 @@
             [board.selection.state :as selection]
             [board.selection.views :as selection-views]
             [board.sequence-diagram.compound :as compound]
+            [board.sequence-diagram.compound.drag :as drag]
+            [board.state.access]
             [board.sequence-diagram.diagram :as diagram]
+            [board.sequence-diagram.drag :as drag-model]
             [board.sequence-diagram.model :as model]
             [board.undo.state :as undo]
             [board.viewport.state]
@@ -212,6 +218,15 @@
                                 (diagram/set-event-style o identifier :color color))))
       (checkpoint :undo/set-color)))
 
+(defn set-participant-type
+  "Participant `participant-id` of `type` (:participant, :actor, :database,
+  :boundary, :control, :queue or :collections): its icon beside its name.
+  Original: dGh's M6e."
+  [db id participant-id type]
+  (-> (update-diagram db id diagram/set-participant-type participant-id type)
+      (checkpoint :undo/set-participant-type)))
+
+(flow/reg-event ::set-participant-type set-participant-type)
 (flow/reg-event ::move-participant move-participant)
 (flow/reg-event ::shift-endpoint shift-endpoint)
 (flow/reg-event ::toggle-dashed toggle-dashed)
@@ -329,33 +344,35 @@
   (when (flow/sub @flow/app-db :board.selection.state/selected-only-object-id? vk (:item-id object))
     (flow/sub @flow/app-db ::selection-state/selected-sub-object (:item-id object))))
 
-;; A selected part is outlined in the selection color. Original: uLg for
-;; :sequence-diagram (the object's selection and the selected part's).
-(defmethod selection-views/object-selection* :sequence-diagram [vk object]
-  (let [sub (<sub ::selection-state/selected-sub-object (:item-id object))
-        zoom (<sub :board.viewport.state/zoom vk)
-        r (when sub (compound/part-rect object (:identifier sub)))]
-    [:g
-     ((get-method selection-views/object-selection* :default) vk object)
-     (when r
-       [:rect (merge r {:fill :none :stroke "oklch(67% 0.184343 301)" :stroke-width (* zoom 1.5) :pointer-events :none
-                        :stroke-linecap :round :stroke-linejoin :round})])]))
-
 ;; The bar of a selected part sits above it. Original: F1d.
 (defmethod contextbar-frame/contextbar-alignment-rect :sequence-diagram [object {:keys [selected-sub-object] :as ctx}]
   (or (when selected-sub-object (compound/part-rect object (:identifier selected-sub-object)))
       ((get-method contextbar-frame/contextbar-alignment-rect :default) object ctx)))
 
 (defmethod events/on-mouse-down :sequence-diagram [vk object ^js e pos]
-  ;; A press on a part of the selected diagram selects it (and, if it was
-  ;; already, a click then edits it); elsewhere it clears the part.
-  (let [id (:item-id object)
-        selected? (flow/sub @flow/app-db :board.selection.state/selected-only-object-id? vk id)
-        part (when selected? (compound/sub-object-at object pos))]
-    (events/default-mouse-down vk object e pos)
+  ;; A press on a part of the selected diagram selects it and drags it (a click
+  ;; then edits it if it was selected already); elsewhere it clears the part.
+  ;; Original: eeh (oFh).
+  (let [db @flow/app-db
+        id (:item-id object)
+        selected? (flow/sub db :board.selection.state/selected-only-object-id? vk id)
+        part (when selected? (compound/sub-object-at object pos))
+        writable? (and (zero? (.-button e)) (flow/sub db :board.state.access/readwrite? vk))
+        ;; An end of an event, near where the pointer is. Original: RCh.
+        end (when (and selected? writable?)
+              (let [{ox :x oy :y} (compound/object-rect object)]
+                (drag-model/event-at-end (diagram/positions object) (diagram/events object)
+                                         {:x (- (:x pos) ox) :y (- (:y pos) oy)})))]
     (cond
-      part (flow/dispatch-sync ::select-part id part)
-      selected? (flow/dispatch-sync ::selection-state/clear-selection id))))
+      (and end (drag/press-end! vk object e (:event-id end) (:which end))) (.stopPropagation e)
+      (and part writable?
+           (drag/press! vk object e part pos {:select-part #(flow/dispatch-sync ::select-part id part)
+                                               :edit #(flow/dispatch-sync ::edit-selected vk id)}))
+      (.stopPropagation e)
+      :else (do (events/default-mouse-down vk object e pos)
+                (cond
+                  part (flow/dispatch-sync ::select-part id part)
+                  selected? (flow/dispatch-sync ::selection-state/clear-selection id))))))
 
 (flow/reg-event ::select-part select-part)
 

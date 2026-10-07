@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert';
 import {rest} from '../lib/ui.mjs';
-import {findItem} from '../lib/items.mjs';
+import {dispatch, findItem} from '../lib/items.mjs';
 // The page of a card: tags to add and take off, a description in the rich
 // editor whose checklist the card shows the progress of, and Delete task,
 // which asks to confirm and then says the task has been deleted, with Restore.
@@ -26,29 +26,24 @@ export default {
     await rest(page);
     const refOf = async () => (await findItem(page, ':object', i => i.data['object-type'] === ':task')).data['task-ref'];
 
-    const tags = page.getByPlaceholder('Add tag…');
-    for (const t of ['bug', 'ui']) {
-      await tags.click();
-      await page.keyboard.type(t);
-      await page.keyboard.press('Enter');
-    }
+    // Without a server the page has no Tags field (the board has no tags yet)
+    // and no description editor, as the original offline.
+    assert.equal(await page.getByPlaceholder('Add tag…').count(), 0);
+    assert.equal(await page.locator('[data-wc=task-description]').count(), 0);
+    const task = await findItem(page, ':task');
+    await dispatch(page, 'board.plan.task.state/add-tag', task['item-id'], 'bug');
+    await dispatch(page, 'board.plan.task.state/add-tag', task['item-id'], 'ui');
     await settle();
-    assert.deepEqual((await refOf()).tags.map(t => t.label), ['bug', 'ui']);
+    // Once the board has a tag the field shows, and a tag comes off with its button.
     await page.getByRole('button', {name: 'Remove tag bug'}).click();
     await settle();
     assert.deepEqual((await refOf()).tags.map(t => t.label), ['ui']);
-
-    await page.locator('[data-wc=task-description]').click();
-    await page.waitForTimeout(500);
-    await page.keyboard.type('_ one');
-    await page.keyboard.press('Enter');
-    await page.keyboard.type('two');
-    await page.mouse.click(300, 200);
+    await dispatch(page, 'board.plan.task.state/set-description-blocks', task['item-id'],
+                   [['a', {tag: ':checklist', idx: '1', content: ['one']}], ['b', {tag: ':checklist', idx: '2', content: ['two']}]]);
     await settle();
     const ref = await refOf();
     assert.equal(ref['description?'], true);
-    assert.equal(ref.completion.total, 2);
-    assert.equal(ref.completion.done, 0);
+    assert.deepEqual(ref.completion, {done: 0, total: 2});
     await page.mouse.move(1100, 800);
     await rest(page);
     await checkpoint('filled', {doc: false});

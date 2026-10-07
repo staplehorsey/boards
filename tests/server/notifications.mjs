@@ -30,6 +30,10 @@ const write = (page, workspaceId, items) =>
 const text = (id, board, userId, attachedTo, blocks) => ({
   'item-id': id, 'parent-id': board, 'item-type': 'comment',
   data: {content: blocks, 'user-id': uuid(userId), 'attached-to-id': uuid(attachedTo)}});
+// A comment on a part of a sequence diagram is attached to the pair [diagram part].
+const partText = (id, board, userId, diagram, part, blocks) => ({
+  'item-id': id, 'parent-id': board, 'item-type': 'comment',
+  data: {content: blocks, 'user-id': uuid(userId), 'attached-to-id': [uuid(diagram), uuid(part)]}});
 const mention = (userId, name) => [':ref', {'user-id': uuid(userId)}, name];
 
 await run('notifications', async browser => {
@@ -219,5 +223,19 @@ await run('notifications', async browser => {
     const outsider = await login(browser, 'Eve');
     await assert.rejects(api(outsider.page, 'items.comments.recipients', {'item-id': globalThis.root}), /403/);
     await assert.rejects(api(outsider.page, 'notifications.list', {'workspace-id': workspaceId}), /403/);
+  });
+
+  await step('a comment on a part of a diagram tells the mentioned person, with the diagram as its item', async () => {
+    const diagram = crypto.randomUUID();
+    const comment = crypto.randomUUID();
+    const before = (await list(carol)).notifications.length;
+    await write(alice.page, workspaceId, [{'item-id': diagram, 'parent-id': boardId, 'item-type': 'object', data: {'object-type': ':sequence-diagram'}}]);
+    await write(alice.page, workspaceId, [partText(comment, boardId, aliceId, diagram, crypto.randomUUID(), [[':p', 'Look ', mention(carol.id, '@Carol')]])]);
+    const told = await waitFor(async () => { const l = await list(carol); return l.notifications.length > before ? l : null; }, {message: 'Carol told'});
+    const n = told.notifications[0];
+    assert.equal(n['notification-reason'], 'mention');
+    assert.equal(n['item-id'], diagram, 'the item is the diagram the part is of');
+    assert.equal(n['comment-id'], comment);
+    assert.equal(n['thread-id'], comment);
   });
 });

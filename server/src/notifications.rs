@@ -111,6 +111,12 @@ fn uuid_at(v: &Value) -> Option<Uuid> {
     v.as_str().and_then(|s| Uuid::parse_str(s).ok())
 }
 
+/// The item a comment is attached to: its `:attached-to-id`, or for a comment on a part of
+/// a sequence diagram (a pair `[diagram-id part-id]`) the diagram.
+fn attached_id(v: &Value) -> Option<Uuid> {
+    uuid_at(v).or_else(|| v.as_array().and_then(|pair| pair.first()).and_then(uuid_at))
+}
+
 /// The users in a transit set or list (`{"#set": […]}` or `[…]`).
 fn uuid_set(v: &Value) -> Vec<Uuid> {
     let list = v["#set"].as_array().or_else(|| v.as_array());
@@ -231,7 +237,7 @@ async fn comment_drafts(
     out: &mut Vec<Draft>,
 ) -> ApiResult<()> {
     let excerpt = plain_text(&data[":content"]);
-    let attached = uuid_at(&data[":attached-to-id"]);
+    let attached = attached_id(&data[":attached-to-id"]);
     let board = item.parent_id;
     // What the comment is attached to: another comment makes it a reply.
     let target: Option<Item> = match attached {
@@ -241,7 +247,7 @@ async fn comment_drafts(
     let reply_to = target.as_ref().filter(|t| t.item_type == "comment");
     let thread = reply_to.map(|t| t.item_id).unwrap_or(item.item_id);
     let object = match (&target, reply_to) {
-        (_, Some(root)) => uuid_at(&transit::decode(&root.data)[":attached-to-id"]).unwrap_or(thread),
+        (_, Some(root)) => attached_id(&transit::decode(&root.data)[":attached-to-id"]).unwrap_or(thread),
         (Some(t), None) => t.item_id,
         _ => board.unwrap_or(item.item_id),
     };
@@ -543,7 +549,7 @@ async fn recipients(st: &AppState, user: &CurrentUser, item: &Item, text: &str) 
         }
         .unwrap_or_else(|| item.clone());
         people.extend(uuid_at(&transit::decode(&root.data)[":user-id"]));
-        if let Some(a) = uuid_at(&transit::decode(&root.data)[":attached-to-id"]) {
+        if let Some(a) = attached_id(&transit::decode(&root.data)[":attached-to-id"]) {
             task = items::get(db, a).await.ok().filter(|t| t.item_type == "task");
         }
         for r in items::children(db, root.parent_id.unwrap_or(root.item_id)).await? {
