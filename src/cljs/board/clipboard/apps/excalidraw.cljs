@@ -1,4 +1,4 @@
-(ns board.clipboard.excalidraw
+(ns board.clipboard.apps.excalidraw
   "Pasting a drawing copied in Excalidraw: its JSON (`{\"type\": \"excalidraw/clipboard\",
   \"elements\": [...]}`) becomes board objects. The rectangles, diamonds and ellipses are
   shapes, their bound text the shape's text, loose text is a text object, arrows and
@@ -10,18 +10,18 @@
   axf, ixf, the builders sBf, DBf, nBf and the helpers aBf, bBf, $Af, yBf, fzf; main.js:257581,
   258034-258795, 469273)."
   (:require ["/geom/unipath.js" :as unipath]
+            [board.clipboard.apps.build :as build]
             [board.clipboard.apps.palette :as palette]
             [board.freehand.model :as freehand]
             [geom.paper :as paper]
+            [geom.rect :as rect]
             [board.connector.state.add :as connector-add]
             [board.movable.state.add :as movable-add]
             [board.object.render :as render]
             [board.placeholder.state :as placeholder]
             [board.text.layout :as text-layout]
-            [board.text.state :as text-state]
             [clojure.string :as str]
             [theme.state]
-            [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
 (def ^:private scale 0.9)
@@ -30,10 +30,14 @@
   "What the copied text starts with. Original: DZb."
   #"^\s*\{\s*\"type\"\s*:\s*\"(excalidraw/clipboard|excalidraw-api/clipboard|excalidraw)\"")
 
-(defn excalidraw?
-  "Whether `text` is an Excalidraw clipboard. Original: FZb."
-  [text]
-  (and (string? text) (boolean (re-find header (subs text 0 (min 256 (count text)))))))
+(defn read-clip
+  "What `clip` ({:text :html}) holds of an Excalidraw drawing: {:text json}, nil when it is
+  none, {:error {:reason :too-large}} when it is too big. Original: FZb."
+  [{:keys [text]}]
+  (when (and (string? text) (re-find header (subs text 0 (min 256 (count text)))))
+    (if (> (count text) 67108864)
+      {:error {:reason :too-large}}
+      {:text text})))
 
 (def ^:private known-types
   #{"diamond" "arrow" "image" "freedraw" "magicframe" "embeddable" "ellipse" "stickynote" "text" "line"
@@ -55,8 +59,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Reading
 
-(defn- finite? [x] (and (number? x) (js/isFinite x)))
-
 (defn- normalize-element
   "The element in the form the converter works on, nil when it is not one to convert.
   Original: Jwf, wwf."
@@ -66,12 +68,12 @@
           el (assoc el :type type)]
       (when (and (known-types type)
                  (not= true (:isDeleted el))
-                 (finite? (:x el)) (finite? (:y el))
+                 (rect/finite-number? (:x el)) (rect/finite-number? (:y el))
                  (if (#{"arrow" "freedraw" "line"} type)
                    (vector? (:points el))
-                   (and (finite? (:width el)) (finite? (:height el)) (>= (:width el) 0) (>= (:height el) 0))))
+                   (and (rect/finite-number? (:width el)) (rect/finite-number? (:height el)) (>= (:width el) 0) (>= (:height el) 0))))
         (cond-> el
-          (and (= "text" type) (not (and (finite? (:fontSize el)) (pos? (:fontSize el))))) (assoc :fontSize 20)
+          (and (= "text" type) (not (and (rect/finite-number? (:fontSize el)) (pos? (:fontSize el))))) (assoc :fontSize 20)
           (and (= "arrow" type) (not (contains? el :endArrowhead))) (assoc :endArrowhead "arrow")
           (#{"arrow" "line"} type) (-> (update :startArrowhead #(get arrowhead-names % %))
                                        (update :endArrowhead #(get arrowhead-names % %))))))))
@@ -151,7 +153,7 @@
 (defn- angle-of
   "The element's angle in degrees, a quarter turn at most away. Original: bBf."
   [el]
-  (let [deg (* (/ 180 js/Math.PI) (if (finite? (:angle el)) (:angle el) 0))
+  (let [deg (* (/ 180 js/Math.PI) (if (rect/finite-number? (:angle el)) (:angle el) 0))
         deg (mod deg 360)]
     (mod (* 90 (js/Math.round (/ deg 90))) 360)))
 
@@ -169,7 +171,7 @@
   "The points of an arrow or line as board points, 90% and turned about the first
   point's box center by the angle. Original: Owf."
   [el]
-  (let [pts (keep (fn [p] (when (and (vector? p) (finite? (first p)) (finite? (second p)))
+  (let [pts (keep (fn [p] (when (and (vector? p) (rect/finite-number? (first p)) (rect/finite-number? (second p)))
                             {:x (+ (:x el) (first p)) :y (+ (:y el) (second p))}))
                   (:points el))]
     (mapv (fn [p] {:x (* scale (:x p)) :y (* scale (:y p))}) pts)))
@@ -195,14 +197,9 @@
   [theme el]
   (let [fill (css-color (:backgroundColor el))
         stroke-width (:strokeWidth el)
-        stroke (when-not (and (finite? stroke-width) (<= stroke-width 0)) (css-color (:strokeColor el)))
+        stroke (when-not (and (rect/finite-number? stroke-width) (<= stroke-width 0)) (css-color (:strokeColor el)))
         stroke (when (and stroke (not= stroke fill)) stroke)]
-    (cond
-      stroke {:color (palette/nearest theme (or fill stroke) (if fill :fill :stroke))
-              :deco (if (dashed? el) :dashes :outline)
-              :no-fill? (nil? fill)}
-      fill {:color (palette/nearest theme fill :fill) :deco :fill :no-fill? false}
-      :else {})))
+    (palette/look theme {:fill fill :stroke stroke :dashed? (dashed? el)} true)))
 
 (defn- stroke-color
   "The theme color of the stroke, nil for none. Original: eBf."
@@ -212,26 +209,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Text
 
-(def ^:private text-px
-  "The pixel size of each text size. Original: oxb."
-  {:xs 13 :s 15 :m 18 :l0 21 :l1 27 :l2 36 :l3 60 :l4 90 :l5 126 :l6 220 :l7 385 :l8 675})
-
-(defn- font-size-key
-  "The text size of `object` nearest to `px`, the larger on a tie. Original: ozf."
-  [object px]
-  (when (and (finite? px) (pos? px))
-    (->> (map-indexed vector (text-state/supported-text-sizes object))
-         (sort-by (fn [[i k]] [(js/Math.abs (- px (text-px k))) (- i)]))
-         first second)))
-
-(defn- text-content
-  "The content of `text`: a block a line. Original: VAf."
-  [text]
-  (second (reduce (fn [[prev out] line]
-                    (let [k (str-index/key-between prev nil)]
-                      [k (assoc out (random-uuid) {:tag :p :idx k :content (if (seq line) [line] [])})]))
-                  [nil {}] (str/split text #"\r?\n" -1))))
-
 (def ^:private text-aligns {"left" :left "center" :center "right" :right})
 (def ^:private vertical-aligns {"top" :top "middle" :center "bottom" :bottom})
 
@@ -239,11 +216,11 @@
   "`object` with the text of element `text-el` as its content, aligned and sized as
   the element was. Original: $Af."
   [object text-el]
-  (let [size (font-size-key object (* scale (:fontSize text-el)))
+  (let [size (build/font-size-key object (* scale (:fontSize text-el)))
         align (get text-aligns (:textAlign text-el) :left)
         valign (get vertical-aligns (:verticalAlign text-el))]
     (-> object
-        (assoc-in [:data :content] (text-content (text-of text-el)))
+        (assoc-in [:data :content] (build/lines-content (text-of text-el)))
         (assoc-in [:data :style :text-align] align)
         (cond-> valign (assoc-in [:data :style :vertical-align] valign)
                 size (assoc-in [:data :style :font-size] size)))))
@@ -258,7 +235,7 @@
         r (scaled-rect el angle)
         shape-type (case (:type el) "diamond" :diamond "ellipse" :ellipse :rect)
         {:keys [color deco no-fill?]} (shape-look theme el)
-        o (movable-add/new-object db {:type :shape :shape-type shape-type} file-id)]
+        o (movable-add/new-unstyled-object db {:type :shape :shape-type shape-type} file-id)]
     (cond-> (-> o
                 (update :data dissoc :ideal-size)
                 (assoc-in [:data :rect] r)
@@ -290,7 +267,7 @@
   "A frame for `el`, named as it was. Original: nBf."
   [db file-id theme el]
   (let [r (scaled-rect el 0)
-        o (movable-add/new-object db {:type :frame} file-id)]
+        o (movable-add/new-unstyled-object db {:type :frame} file-id)]
     (-> o
         (assoc-in [:data :rect] r)
         (assoc-in [:data :ideal-size] (select-keys r [:width :height]))
@@ -299,10 +276,6 @@
         (assoc-in [:data :content] nil)
         (assoc-in [:data :text] (if (string? (:name el)) (:name el) ""))
         (assoc-in [:data :style] {:color (or (stroke-color theme el) :light-gray) :deco :outline}))))
-
-(defn- group-object [file-id]
-  {:item-id (random-uuid) :parent-id file-id :item-type :object
-   :data {:object-type :group :v 91 :content nil :rect {:x 0 :y 0 :width 0 :height 0}}})
 
 ;; ---------------------------------------------------------------------------
 ;; Strokes
@@ -328,9 +301,9 @@
         color (stroke-color theme el)]
     (when (and (>= (count pts) (if draw? 2 3)) (css-color (:strokeColor el)))
       (let [width (* scale (if draw?
-                             (* (if (and (finite? (:strokeWidth el)) (pos? (:strokeWidth el))) (:strokeWidth el) 1)
+                             (* (if (and (rect/finite-number? (:strokeWidth el)) (pos? (:strokeWidth el))) (:strokeWidth el) 1)
                                 (if (= "constant" (get-in el [:strokeOptions :variability])) 2.8 4.25))
-                             (if (finite? (:strokeWidth el)) (:strokeWidth el) 2)))
+                             (if (rect/finite-number? (:strokeWidth el)) (:strokeWidth el) 2)))
             deco (if (> width 6) :fill :outline)
             smooth? (if draw? (> (count pts) 2) (some? (:roundness el)))
             path (stroke-path pts smooth? (and (not draw?) (true? (:polygon el))))
@@ -377,12 +350,14 @@
                     (update :data dissoc :text-anchor)
                     (cond-> (and (not (true? (:elbowed el))) (> (count pts) 2))
                       (assoc-in [:data :points] (vec (rest (butlast pts)))))
+                    (assoc-in [:data :rect] (build/points-rect (concat [(:pos from) (:pos to)]
+                                                                       (when-not (true? (:elbowed el)) (rest (butlast pts))))))
                     (assoc-in [:data :from-endpoint] (get endpoints (:startArrowhead el)))
                     (assoc-in [:data :to-endpoint] (get endpoints (:endArrowhead el)))
                     (assoc-in [:data :style] {:color (or color :default)}))
           (dashed? el) (assoc-in [:data :style :deco] :dashes)
-          text-el (-> (assoc-in [:data :content] (text-content (text-of text-el)))
-                      (as-> o (if-let [k (font-size-key o (* scale (:fontSize text-el)))]
+          text-el (-> (assoc-in [:data :content] (build/lines-content (text-of text-el)))
+                      (as-> o (if-let [k (build/font-size-key o (* scale (:fontSize text-el)))]
                                 (assoc-in o [:data :style :font-size] k)
                                 o))))))))
 
@@ -390,10 +365,9 @@
 ;; The conversion
 
 (defn convert
-  "The objects of Excalidraw clipboard `text` for the board of `vk`:
-  {:objects [object] :copy-id id}, nil when the text is not a drawing that can be
-  converted. Original: LBf."
-  [db {:keys [file-id] :as vk} text]
+  "The objects of the Excalidraw drawing read from the clipboard (`read-clip`) for the board
+  of `vk`: {:objects [object] :copy-id id}, nil when it can't be converted. Original: LBf."
+  [db {:keys [file-id] :as vk} {:keys [text]}]
   (when-let [{:keys [elements]} (parse text)]
     (let [elements (unique-ids elements)
           by-id (into {} (map (juxt :id identity)) elements)
@@ -420,7 +394,7 @@
                            m))
                        made elements)
           group-ids (distinct (remove nil? (keep (fn [[_ p]] (when (and p (not (contains? by-id p))) p)) parent-ids)))
-          groups (into {} (map (fn [g] [g (group-object file-id)])) group-ids)
+          groups (into {} (map (fn [g] [g (build/group-object file-id {:x 0 :y 0 :width 0 :height 0})])) group-ids)
           all (merge made groups)
           ;; The nearest ancestor that has an object.
           owner (fn owner [id]
@@ -453,4 +427,4 @@
                                   elements))
           ordered (keep placed order)]
       (when (seq ordered)
-        {:objects (vec ordered) :copy-id (str (random-uuid))}))))
+        {:objects (vec ordered) :copy-id [:excalidraw file-id (hash text)]}))))

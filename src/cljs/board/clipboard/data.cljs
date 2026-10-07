@@ -5,7 +5,9 @@
   (A4b, Q4b, z2b, A3b, o2b/l1b/Y0b; main.js:200832-201530, 224081)."
   (:require [clojure.string :as str]
             [editor.core.model.html :as html]
-            [editor.core.model.ser.mrkdwn :as mrkdwn]))
+            [editor.core.model.nodes :as nodes]
+            [editor.core.model.ser.mrkdwn :as mrkdwn]
+            [uni.core.str-index :as str-index]))
 
 ;; ---------------------------------------------------------------------------
 ;; Links
@@ -70,6 +72,21 @@
   [text]
   (mapv (fn [line] {:tag :p :leaves (if (str/blank? line) [] [{:text line :marks []}])})
         (str/split-lines (str/trim (str text)))))
+
+(defn blocks->content
+  "The content of a text object made of `blocks` ([{:tag :indent :checked?
+  :leaves}]). Original: LD."
+  [blocks]
+  (if (empty? blocks)
+    {(random-uuid) {:tag :p :idx (str-index/key-between nil nil) :content []}}
+    (second (reduce (fn [[prev out] {:keys [tag indent checked? leaves]}]
+                      (let [k (str-index/key-between prev nil)
+                            tag (or tag :p)]
+                        [k (assoc out (random-uuid)
+                                  (cond-> {:tag tag :idx k :content (nodes/build leaves)}
+                                    (pos? (or indent 0)) (assoc :indent indent)
+                                    (= :checklist tag) (assoc :checked? (boolean checked?))))]))
+                    [nil {}] blocks))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tables
