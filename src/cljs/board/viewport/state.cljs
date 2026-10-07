@@ -106,11 +106,6 @@
                    :y (r (+ (* zoom (- y (:y viewport-rect))) (:y stage-offset)))}))
               (fn [vk & _] (view vk)))
 
-(flow/reg-sub ::window->board-rect
-              (fn [{:keys [pos zoom]} _ r]
-                (assoc pos :width (js/Math.round (* (:width r) zoom)) :height (js/Math.round (* (:height r) zoom))))
-              (fn [vk r] {:zoom [::zoom vk] :pos [::window->board-pos vk r]}))
-
 (flow/reg-sub ::board->window-pos
               (fn [{:keys [zoom stage-offset viewport-rect]} _ {:keys [x y]}]
                 {:x (js/Math.round (+ (/ (- x (:x stage-offset)) zoom) (:x viewport-rect)))

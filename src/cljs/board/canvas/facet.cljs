@@ -72,10 +72,3 @@
     (.dispose ^js (uc instance)))
   nil)
 
-(defn composite-now!
-  "Flushes pending reactions, then composites synchronously (e.g. before a
-  screenshot)."
-  [viewport-key]
-  (ratom/flush!)
-  (when-let [instance (instance-for viewport-key)]
-    (.compositeNow ^js (uc instance))))

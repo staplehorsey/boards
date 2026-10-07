@@ -181,11 +181,6 @@
 
 (defn natural-size [attachment] (get-in attachment [:metadata :natural-size]))
 
-(defn state-done?
-  "Whether the upload is over, one way or the other (completed, failed or not
-  tracked). Original: nZb."
-  [attachment] (contains? #{:completed :failed nil} (:state attachment)))
-
 (defn size-text
   "A byte count as \"14 B\" or \"1.5 KB\". Original: yZb (binary units, one
   decimal)."
