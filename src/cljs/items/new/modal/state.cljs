@@ -55,7 +55,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Options
 
-(defn- no-op [db & _] db)
 (flow/reg-event ::go-to-template-screen
                 ;; The template browser takes the modal's place; a template becomes a new board.
                 (fn [db & _] (root/set-modal-view db :board.template.state/template-dialog {})))

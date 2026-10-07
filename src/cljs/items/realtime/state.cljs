@@ -47,8 +47,6 @@
 
 (defonce ^:private flush-timer (atom nil))
 
-(defn connection-id [] (:connection @state))
-
 (defn saving?
   "Whether changes are waiting to be written or not yet acknowledged.
   Original: Yac (the sync indicator n3h shows it)."

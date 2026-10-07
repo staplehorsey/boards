@@ -96,11 +96,6 @@
                  (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
                  (:item-id o)))))
 
-(defn save-content
-  "Saves `object` with block `block-id`'s text set to `text`."
-  [db vk object block-id text]
-  (save-object db vk (assoc-in object [:data :content block-id :content] (if (empty? text) [] [text]))))
-
 ;; ---------------------------------------------------------------------------
 ;; Positions: [block-id offset], offsets counting the characters of the
 ;; block's text (a soft return is one).

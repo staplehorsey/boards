@@ -63,8 +63,3 @@
   "Teaches the dictionary a word of the user's. Original: SZd (addWord)."
   [{:keys [^js checker]} word]
   (.addWord checker (user-word word)))
-
-(defn remove-word!
-  "Makes the dictionary forget a word of the user's. Original: SZd (removeWord)."
-  [{:keys [^js checker]} word]
-  (.removeWord checker (user-word word)))
