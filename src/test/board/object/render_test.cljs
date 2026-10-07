@@ -20,6 +20,17 @@
       (is (= (count expected) (count actual)))
       (doseq [[e a] (map vector expected actual)] (is (= e a))))))
 
+(deftest a-shape-grows-from-the-size-it-was-drawn-at
+  (let [shape (fn [rect ideal]
+                {:data (cond-> {:object-type :shape :shape-type :rectangle :rect rect
+                                :content {:a {:tag :p :idx "1" :content ["Hi"]}}}
+                         ideal (assoc :ideal-size ideal))})
+        rect-of #(get-in (#'render/grown-to-text %) [:data :rect])]
+    (is (= {:x 10 :y 20 :width 200 :height 100} (rect-of (shape {:x 10 :y 20 :width 100 :height 40} {:width 200 :height 100})))
+        "the text is short: it is its drawn size again")
+    (is (= {:x 10 :y 20 :width 100 :height 40} (rect-of (shape {:x 10 :y 20 :width 100 :height 40} nil)))
+        "without an ideal size, its rect")))
+
 (deftest mentions-have-hitboxes-that-name-what-they-point-at
   (let [item (random-uuid)
         lines [{:idx "a" :height 24
