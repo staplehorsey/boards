@@ -11,6 +11,7 @@
             [app.root.views :as root]
             [app.server :as server]
             [app.version :as version]
+            [app.version.state]
             [items.realtime.state :as realtime]
             [local.backups :as backups]
             [local.desktop :as desktop]
@@ -107,7 +108,11 @@
   (probe/mark-ready!))
 
 (defn- boot-server []
-  (version/check-served-by-server! @api/server-config)
+  ;; In server mode the server serves this client, so they only disagree when the
+  ;; browser kept an old copy (its cache, the service worker): the update popup
+  ;; then asks to reload, and can't be dismissed (app.version.state).
+  (when (= :client-too-old (version/compatibility @api/server-config))
+    (flow/dispatch :app.version.state/set-client-too-old (:version @api/server-config)))
   (-> (server/load!)
       (.then start-server!)
       (.catch (fn [error]

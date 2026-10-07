@@ -13,18 +13,23 @@
   "Boards is ready to update: Click to refresh. Original: tde."
   []
   (when (<sub :app.version.state/show-new-version-popup?)
-    [:div {:role :alert :data-wc "update-notice" :on-click #(js/location.reload)
+    (let [blocking? (<sub :app.version.state/client-too-old?)]
+    [:div {:role :alert :data-wc "update-notice" :data-blocking (when blocking? "true") :on-click #(js/location.reload)
            :style {:position :fixed :right "16px" :bottom "72px" :z-index 1001 :width "320px" :padding "14px"
                    :border-radius "8px" :display :flex :gap "12px" :align-items :center :cursor :pointer
                    :background "var(--us-bg-menu-elevated-78ed26b8, #1b2129)" :color "var(--us-fg-base-elevated-88b39708, #f4f6f8)"
                    :box-shadow "0 6px 24px rgba(0,0,0,.3)" :font "14px/1.4 Dinsical,system-ui,sans-serif"}}
      [:img {:alt "" :width 32 :height 32 :src "/s/images/notice-icons/refresh@32x32@2x_ab6bb194533a9a9514fbdda4a60c7ef0.png"}]
      [:div {:style {:flex 1}}
-      [:div {:style {:font-weight 600}} "Boards is ready to update"]
-      [:div {:style {:opacity 0.8}} "Click to refresh"]]
-     [:button {:type :button :aria-label "Close" :style {:border :none :background :none :color :inherit :cursor :pointer :font-size "16px"}
-               :on-click (fn [^js e] (.stopPropagation e) (flow/dispatch :app.version.state/dismiss-new-version-popup))}
-      "×"]]))
+      (if blocking?
+        [:div {:style {:font-weight 600}} "Boards was updated on the server — reload to continue"]
+        [:<>
+         [:div {:style {:font-weight 600}} "Boards is ready to update"]
+         [:div {:style {:opacity 0.8}} "Click to refresh"]])]
+     (when-not blocking?
+       [:button {:type :button :aria-label "Close" :style {:border :none :background :none :color :inherit :cursor :pointer :font-size "16px"}
+                 :on-click (fn [^js e] (.stopPropagation e) (flow/dispatch :app.version.state/dismiss-new-version-popup))}
+        "×"])])))
 
 (defn- renew-href [url]
   (str url (if (re-find #"\?" url) "&" "?") "next=" (js/encodeURIComponent (str js/location.pathname js/location.search))))

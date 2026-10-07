@@ -41,24 +41,3 @@
     :client-too-old (str "This server runs a newer Boards" (when server-version (str " (" server-version ")"))
                          " than this app (" version "). Update this app to connect.")
     nil))
-
-(defn check-served-by-server!
-  "In server mode the server serves this client, so they only disagree when
-  the browser kept an old copy (its cache, the service worker): then a bar
-  asks to reload. `config` is the server's /app-config."
-  [config]
-  (when (and config (= :client-too-old (compatibility config)))
-    (let [bar (js/document.createElement "div")
-          button (js/document.createElement "button")]
-      (set! (.-textContent bar) (str "Boards was updated on the server (" (:version config) "). "))
-      (.setAttribute bar "role" "alert")
-      (.setAttribute bar "data-wc" "update-bar")
-      (set! (.. bar -style -cssText)
-            (str "position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:10002;padding:10px 14px;"
-                 "border-radius:8px;background:#1b2129;color:#f4f6f8;font:14px system-ui,sans-serif;"
-                 "box-shadow:0 6px 24px rgba(0,0,0,.3)"))
-      (set! (.-textContent button) "Reload")
-      (set! (.. button -style -cssText) "margin-left:8px;font:inherit;cursor:pointer")
-      (set! (.-onclick button) #(js/location.reload))
-      (.append bar button)
-      (.append js/document.body bar))))

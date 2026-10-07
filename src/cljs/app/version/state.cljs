@@ -17,6 +17,14 @@
                 (fn [db version]
                   (update db ::root assoc :new-version-available? true :version version)))
 
+(flow/reg-event ::set-client-too-old
+                ;; This client is older than the server works with (app.version/compatibility):
+                ;; the popup asks to reload and can't be dismissed.
+                (fn [db version]
+                  (update db ::root assoc :new-version-available? true :client-too-old? true :version version)))
+
+(flow/reg-sub ::client-too-old? :client-too-old? [::root])
+
 (flow/reg-event ::dismiss-new-version-popup
                 ;; Original: sgb.
                 (fn [db] (assoc-in db [::root :new-version-popup-dismissed?] true)))
@@ -27,6 +35,6 @@
 
 (flow/reg-sub ::show-new-version-popup?
               ;; Original: Agb.
-              (fn [{:keys [new-version-available? new-version-popup-dismissed?]}]
-                (boolean (and new-version-available? (not new-version-popup-dismissed?))))
+              (fn [{:keys [new-version-available? new-version-popup-dismissed? client-too-old?]}]
+                (boolean (or client-too-old? (and new-version-available? (not new-version-popup-dismissed?)))))
               [::root])
