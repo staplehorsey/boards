@@ -451,8 +451,10 @@
    [mode-switcher vk]
    [scroll-column {:show-top-fade? show-top-fade? :class (css :padding-top "6px" :padding-bottom "4px")}
     [select-and-pan vk]
-    ;; The toolbar shows the comment tool only to people who can comment but not edit;
-    ;; the local app has none, so it is not drawn. TODO(port): that toolbar item.
+    ;; The comment tool shows while the plan's object limit is used up (VB), when no
+    ;; more objects can be added but comments can. Original: HZg with T5 :comment.
+    (when (<sub :workspace.state.get/object-limit-reached?)
+      [pri-tool-button vk :comment :on-click #(flow/dispatch ::tool/select-pri-tool :comment)])
     (into [spotlight-group] spotlight-tools)
     [more-tools vk {:icon-tool icon-tool}]]])
 
