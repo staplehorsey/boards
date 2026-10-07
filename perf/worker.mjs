@@ -11,7 +11,8 @@
 // Tracking clients keep the items they have (by stag) to check convergence;
 // the others read only what they need (the latency marks) from the frames.
 import WebSocket from 'ws';
-import {randomUUID} from 'node:crypto';
+import {randomBytes, randomUUID} from 'node:crypto';
+import net from 'node:net';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
 import {api, Hist, MARK_RE, now, sticky, sleep} from './lib.mjs';
 
@@ -79,8 +80,13 @@ class Client {
     const loadBytes = await this.fetchSync();
     const t1 = now();
     stats.loadBytes += loadBytes;
+    const q = cfg.mode === 'link' && !this.editor ? `item-id=${cfg.boardId}` : `workspace-id=${cfg.workspaceId}`;
+    if (!this.measure) {
+      await this.connectSink(q);
+      setup.push({total: now() - t0, load: t1 - t0, socket: now() - t1, bytes: loadBytes});
+      return;
+    }
     await new Promise((resolve, reject) => {
-      const q = cfg.mode === 'link' && !this.editor ? `item-id=${cfg.boardId}` : `workspace-id=${cfg.workspaceId}`;
       const ws = new WebSocket(`${cfg.base.replace('http', 'ws')}/api/events.sub?${q}`, {headers: {cookie: this.cookie}, perMessageDeflate: false});
       this.ws = ws;
       let opened = false;
@@ -110,6 +116,36 @@ class Client {
     });
     const t2 = now();
     setup.push({total: t2 - t0, load: t1 - t0, socket: t2 - t1, bytes: loadBytes});
+  }
+
+  // A viewer that doesn't measure: the real upgrade on a plain TCP socket,
+  // then only counts what arrives (no frame parsing: with thousands of them
+  // the load generator would otherwise be the bottleneck). It catches up
+  // once on open, like the client; it can't act on a `resync` (none happen
+  // in these runs: see the measuring clients' counts).
+  connectSink(q) {
+    const url = new URL(cfg.base);
+    return new Promise((resolve, reject) => {
+      const sock = net.connect(+url.port, url.hostname);
+      this.sink = sock;
+      let open = false;
+      sock.on('connect', () => {
+        sock.write(`GET /api/events.sub?${q} HTTP/1.1\r\nHost: ${url.host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+          `Sec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\nCookie: ${this.cookie}\r\n\r\n`);
+      });
+      sock.on('data', buf => {
+        stats.bytesIn += buf.length;
+        if (!open) {
+          const head = buf.toString('latin1', 0, 64);
+          if (!head.startsWith('HTTP/1.1 101')) { sock.destroy(); reject(new Error(head.split('\r\n')[0])); return; }
+          open = true;
+          this.fetchSync().catch(() => {});
+          resolve();
+        }
+      });
+      sock.on('error', e => { if (!open) reject(e); });
+      sock.on('close', () => { if (open && !this.closing) stats.closes++; this.closed = true; });
+    });
   }
 
   send(obj) {
@@ -322,7 +358,7 @@ process.on('message', async msg => {
     } else if (msg.cmd === 'digests') {
       process.send({type: 'digests', digests: clients.filter(c => c.track).map(c => ({kind: c.kind, idx: c.idx, closed: !!c.closed, digest: c.digest()}))});
     } else if (msg.cmd === 'close') {
-      for (const c of clients) { c.closing = true; c.ws?.close(); }
+      for (const c of clients) { c.closing = true; c.ws?.close(); c.sink?.destroy(); }
       await sleep(200);
       process.exit(0);
     }

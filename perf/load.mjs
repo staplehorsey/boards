@@ -202,7 +202,9 @@ for (const r of reports) for (const [k, counts] of Object.entries(r.hist)) (hist
 
 // Convergence: every tracking client has the server's version of every item on the board.
 const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
-const serverState = async () => Object.fromEntries((await api(opt.base, owner, 'items.sync-shared', {'item-id': boardId})).items.filter(i => i['parent-id'] === boardId || i['item-id'] === boardId)
+// (With `since`, the server reads it now rather than giving its first-load
+// snapshot, which may be up to 2 s old; every item of this board is past stag 1.)
+const serverState = async () => Object.fromEntries((await api(opt.base, owner, 'items.sync-shared', {'item-id': boardId, since: 1})).items.filter(i => i['parent-id'] === boardId || i['item-id'] === boardId)
   .map(i => [i['item-id'], `${i.stag}:${i.deleted ? 'd' : ''}${fnv(i.data)}`]));
 let server = await serverState();
 const divergence = digests => {
@@ -210,7 +212,9 @@ const divergence = digests => {
   for (const d of digests) {
     const wrong = Object.keys(server).filter(id => d.digest[id] !== server[id]);
     const extra = Object.keys(d.digest).filter(id => !(id in server));
-    if (wrong.length || extra.length) out.push({who: `${d.kind}${d.idx}`, closed: d.closed, wrong: wrong.length, extra: extra.length});
+    if (wrong.length || extra.length) out.push({who: `${d.kind}${d.idx}`, closed: d.closed, wrong: wrong.length, extra: extra.length,
+      // Whether the client is behind (an older stag: a missed or late update) or has another version at the same stag.
+      sample: wrong.slice(0, 3).map(id => ({client: d.digest[id] ?? null, server: server[id]}))});
   }
   return out;
 };
@@ -254,7 +258,7 @@ const result = {
   // worker is busy, its latencies include its own delay.
   loadgen: {workers: reports.map(r => r.run)},
   correctness: {tracked: digests.length, serverItems: Object.keys(server).length, diverged: diverged.length, examples: diverged.slice(0, 5),
-    divergedAfter: eventually.length, convergedAfterSecs: eventually.length ? null : waited,
+    divergedAfter: eventually.length, convergedAfterSecs: eventually.length ? null : waited, stillDiverged: eventually.slice(0, 5),
     lostEdits: sum('writes') - expectedWrites},
 };
 console.log(JSON.stringify(result, null, 1));
