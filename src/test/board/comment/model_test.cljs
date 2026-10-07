@@ -39,3 +39,25 @@
 (deftest anchors-are-an-objects-top-right-or-the-point
   (is (= {:x 150 :y 20} (state/anchor {:data {:rect {:x 100 :y 20 :width 50 :height 40}}} nil)))
   (is (= {:x 5 :y 6} (state/anchor nil {:pos {:x 5 :y 6}}))))
+
+;; Original: MCh, TCh (a comment on a part of a compound object).
+(defmethod state/sub-object-anchor :test-compound [object part-id]
+  (when-let [r (get-in object [:data :parts part-id])] {:x (+ (:x r) (:width r) 8) :y (- (:y r) 8)}))
+
+(deftest a-comment-on-a-part-is-on-the-compound-at-the-part
+  (let [obj {:data {:object-type :test-compound :rect {:x 10 :y 20 :width 300 :height 100}
+                    :parts {:p {:x 50 :y 20 :width 100 :height 40}}}}]
+    (is (= :obj (state/target-id :obj)) "an object's comment")
+    (is (= :obj (state/target-id [:obj :p])) "a part's comment is on the compound")
+    (is (= {:x 310 :y 20} (state/anchor obj {:attached-to-id :obj})) "the object's badge: its top right")
+    (is (= {:x 158 :y 12} (state/anchor obj {:attached-to-id [:obj :p]})) "the part's: its top right, out a little")
+    (is (nil? (state/anchor obj {:attached-to-id [:obj :gone]})) "a part that is gone has no badge")
+    (is (= {:x 5 :y 6} (state/anchor nil {:pos {:x 5 :y 6}})) "a free comment: where it was put")
+    (is (nil? (state/sub-object-target obj {:x 0 :y 0})) "no part to comment on by default")))
+
+(deftest threads-on-a-part-are-found-by-the-pair
+  (let [children {:a (comment* :a :attached-to-id [:obj :p] :published (at 1))
+                  :b (comment* :b :attached-to-id :obj :published (at 2))}]
+    (is (= :a (:item-id (state/thread-for-object-in children [:obj :p]))))
+    (is (= :b (:item-id (state/thread-for-object-in children :obj))))
+    (is (nil? (state/thread-for-object-in children [:obj :q])))))

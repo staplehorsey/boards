@@ -24,6 +24,7 @@
             [board.selection.state]
             [board.compound.selection]
             [board.sequence-diagram.compound.combine]
+            [board.sequence-diagram.compound.comment.state]
             [board.sequence-diagram.compound.state]
             [board.sequence-diagram.diagram :as diagram]
             [board.undo.state]
@@ -355,8 +356,7 @@
 (defn- sequence-diagram-menu
   "The menu of the selected participant or event of sequence diagram `id`.
   Original: GGg for :sequence-diagram (HEh for a participant, GEh for an
-  event, and Delete). The original also has Add comment, as the parts have
-  comments of their own there."
+  event, Add or View comment, and Delete)."
   [vk id {:keys [sub-object-type identifier]}]
   (let [object (<sub :items.state/item id)
         arrows {:left [:arrow-left-16 "←"] :right [:arrow-right-16 "→"] :up [:arrow-up-16 "↑"] :down [:arrow-down-16 "↓"]}
@@ -401,6 +401,10 @@
              (when can-shift-2nd-left? [item "Left" :left c/mod-key (shift :right :left)])
              (when can-shift-2nd-right? [item "Right" :right c/mod-key (shift :right :right)])])])
        nil)
+     [menu-item {:title (if (<sub :board.sequence-diagram.compound.comment.state/sub-object-comment? (:file-id vk) id identifier)
+                          "View comment" "Add comment")
+                 :icon :comment-outline-20
+                 :on-click (dispatch :board.sequence-diagram.compound.comment.state/comment-part vk id identifier)}]
      [menu-item {:title "Delete" :icon :delete-outline-20 :danger? true :shortcut ["Delete"]
                  :on-click (dispatch :board.sequence-diagram.compound.state/delete-part id {:sub-object-type sub-object-type :identifier identifier})}]]))
 

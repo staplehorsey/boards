@@ -106,7 +106,7 @@
   (let [{:keys [object-id thread-id pos]} (<sub ::state/open)]
     (when-not thread-id
       (let [object (when object-id (<sub ::state/object (:file-id vk) object-id))
-            at (anchor object {:pos pos})]
+            at (anchor object {:pos pos :attached-to-id object-id})]
         (when at
           [badge-at at zoom (initial (<sub :account.state.user/user-id)) :pen {:active? true}])))))
 
@@ -438,7 +438,7 @@
   (when-let [{:keys [object-id thread-id] free-pos :pos :as open} (<sub ::state/open)]
     (let [object (when object-id (<sub ::state/object (:file-id vk) object-id))
           root (when thread-id (<sub ::state/object (:file-id vk) thread-id))
-          {:keys [x y]} (anchor object (if root (:data root) {:pos free-pos}))
+          {:keys [x y]} (anchor object (if root (:data root) {:pos free-pos :attached-to-id object-id}))
           pos (when (and x y) (<sub ::viewport/board->viewport-rect vk {:x x :y y :width 0 :height 0}))]
       (when pos
         ^{:key (str object-id thread-id)}
