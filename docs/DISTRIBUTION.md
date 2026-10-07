@@ -42,14 +42,14 @@ repository root.
 
 ### TODO
 
-- [ ] `npm run dist:web` (`scripts/dist-web.mjs`): a shadow-cljs release
+- [x] `npm run dist:web` (`scripts/dist-web.mjs`): a shadow-cljs release
   build with content-hashed module names, `index.html` pointing at it, the
   service worker's core list and cache name derived from the build, `public/s`
   and `public/fonts`, `_redirects` (SPA fallback), `_headers` (immutable
   caching for hashed files, no-cache for `index.html`/`sw.js`), and a
   `version.json`. Files: `scripts/dist-web.mjs`, `src/html/sw.js`,
   `package.json`.
-- [ ] The base path: the bundle is served at the root of an origin
+- [x] The base path: the bundle is served at the root of an origin
   (`https://boards.example.com/`). `dist:web` refuses a sub-path because the
   client's absolute paths would break; a sub-path build is a TODO below.
 - [ ] Sub-path deployments (`https://example.com/boards/`): a base-path
@@ -77,9 +77,9 @@ repository root.
 
 ### TODO
 
-- [ ] `npm run dist:desktop` at the root, with platform variants
+- [x] `npm run dist:desktop` at the root, with platform variants
   (`dist:desktop:linux|mac|win`). Files: `package.json`.
-- [ ] The app version comes from the root `package.json` (one version for all
+- [x] The app version comes from the root `package.json` (one version for all
   targets): `desktop/scripts/copy-client.mjs` stamps `desktop/app/BUILD.json`
   and electron-builder's `extraMetadata.version`.
 - [ ] Auto-update with `electron-updater` and a `publish` provider in
@@ -107,11 +107,11 @@ repository root.
 
 ### TODO
 
-- [ ] `npm run dist:server` (`scripts/dist-server.mjs`): `docker build` with
+- [x] `npm run dist:server` (`scripts/dist-server.mjs`): `docker build` with
   the version as a label and tag (`boards:<version>` and `boards:latest`),
   `BOARDS_VERSION` passed into the build so the server reports it. Files:
   `scripts/dist-server.mjs`, `Dockerfile`, `package.json`.
-- [ ] `.dockerignore`, so the build context doesn't send `node_modules`,
+- [x] `.dockerignore`, so the build context doesn't send `node_modules`,
   `target`, `server/target`, `desktop/` and `dist/`.
 - [ ] Multi-arch images (`linux/amd64,linux/arm64`) with `docker buildx` in
   CI, pushed to a registry. **Decision needed:** the registry and image
@@ -133,7 +133,7 @@ repository root.
 
 ### TODO
 
-- [ ] `deploy/platform.yml` (a compose file of its own) and
+- [x] `deploy/platform.yml` (a compose file of its own) and
   `deploy/platform.env.example`, with every multi-tenant setting in one
   place, and docs/PLATFORM.md: DNS, first start, admins, billing, custom
   domains, backups, upgrades and scaling notes. Files: `deploy/`, `docs/`.
@@ -345,4 +345,12 @@ Nothing runs in CI today (there is no `.github/`). Proposed workflow
 
 ## Verified builds
 
-(Filled in by the builds in this container.)
+Built in this container (Linux x64, Node 22, Docker 29) on 2026-10-07:
+
+| Command | Result |
+|---|---|
+| `npm run build:static` | the reference build in `dist/` in 2 s (192 MB, 149 MB of it spelling dictionaries) |
+| `npm run dist:web` | `dist/web/` in 4.5 min (174 MB; `js/main.<hash>.js` 1 file); `npm run test:web` serves it like a CDN (SPA fallback only) and checks boot, the versioned service worker, the fallback and an offline reload: passes |
+| `npm run desktop:dist:linux` | `Boards-0.1.0-linux-x86_64.AppImage` (131 MB) and `Boards-0.1.0-linux-amd64.deb` (105 MB) in 10.5 min (electron-builder 26.15.3 downloads Electron, AppImage tooling and fpm); `npm run desktop:test` (unit + Electron end-to-end under xvfb) passes |
+| `npm run dist:server` (`docker build`) | **not built here**: Docker Hub answered 429 (rate limit) for the `rust`, `eclipse-temurin` and `caddy` base images, and with them (pullable through `mirror.gcr.io`) the build needs ~5 GB of disk this shared container didn't have. An image built from the previous Dockerfile (`boards:test`) exists here; the changes since are the version build argument, `server/build.rs` and `.dockerignore`. Build it once on a machine with room. |
+| `docker compose -f deploy/platform.yml config` | valid with the required settings; refuses to start without them (`POSTGRES_PASSWORD`, `ZITADEL_MASTERKEY`, domains, admins) |

@@ -36,6 +36,7 @@ mod state;
 mod task_export;
 mod teams;
 mod transit;
+mod version;
 mod voting;
 mod workspaces;
 mod zitadel;

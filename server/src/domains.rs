@@ -251,5 +251,12 @@ pub async fn app_config(State(st): State<AppState>, headers: axum::http::HeaderM
         "setup-needed": crate::accounts::setup_needed(&st).await,
         "sign-in": crate::sso::methods(&st, workspace).await,
         "email": crate::mail::enabled(&st),
+        // The version handshake (docs/DISTRIBUTION.md): which Boards this is
+        // and the oldest client protocol it serves.
+        "version": crate::version::version(),
+        "protocol": crate::version::PROTOCOL,
+        "min-client-protocol": crate::version::MIN_CLIENT_PROTOCOL,
+        // A local edition can sign in here (/auth/connect).
+        "connect": true,
     }))
 }
