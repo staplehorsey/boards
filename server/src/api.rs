@@ -124,6 +124,7 @@ pub async fn call(
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
+        a if crate::billing_plans::handles(a) => crate::billing_plans::call(&st, &user, a, &p).await?,
         a if crate::user_emails::handles(a) => crate::user_emails::call(&st, &user, a, &p).await?,
         a if crate::workspace_identity::handles(a) => crate::workspace_identity::call(&st, &user, a, &p).await?,
         a if crate::people::handles(a) => crate::people::call(&st, &user, a, &p).await?,
@@ -354,7 +355,8 @@ pub async fn call(
             let w: Uuid = param(&p, "workspace-id")?;
             ws::require(db, w, &user, Role::Admin).await?;
             let plan: String = param(&p, "plan")?;
-            json!({ "url": billing::checkout(&st, w, me, &plan).await? })
+            let interval = p["interval"].as_str().unwrap_or("month");
+            json!({ "url": billing::checkout(&st, w, me, &plan, interval).await? })
         }
         "account.create-customer-portal-session" => {
             let w: Uuid = param(&p, "workspace-id")?;

@@ -286,12 +286,142 @@
 ;; ---------------------------------------------------------------------------
 ;; Billing
 
-(defn- price [cents] (str "$" (.toFixed (/ cents 100) 2) "/month"))
+(defn- money [cents]
+  (let [cents (or cents 0)]
+    (str (when (neg? cents) "−") "$" (.toLocaleString (/ (js/Math.abs cents) 100) "en-US" #js {:minimumFractionDigits 2 :maximumFractionDigits 2}))))
+
+(defn- price
+  ([cents] (price cents "month"))
+  ([cents interval] (str (money cents) (if (= "year" interval) "/year" "/month"))))
+
+(defn- date [secs]
+  (when (and secs (pos? secs))
+    (.toLocaleDateString (js/Date. (* 1000 secs)) "en-US" #js {:year "numeric" :month "long" :day "numeric"})))
+
+(def ^:private plan-names {"solo" "Boards Solo" "teams" "Boards Teams" "free" "Free"})
+(defn- plan-label [plan interval]
+  (str (get plan-names plan plan) (when interval (if (= "year" interval) " (yearly)" " (monthly)"))))
+
+(defn- plan-summary
+  "What a plan change does, before confirming it. Original: the plan
+  preview of settings.plans (workspace.state.sub/plan-preview)."
+  [{when* :when :keys [loading? plan interval amount-due-cents subtotal-cents tax-cents total-cents lines
+           next-amount-cents next-date starts blocked] :as preview}]
+  (let [busy? (get-value :billing-busy?)]
+    [:div {:data-wc "plan-summary" :role :region :aria-label "Plan change summary"
+           :style {:margin-top "16px" :padding "14px" :border (str "1px solid " border) :border-radius "8px" :background bg-subtlest}}
+     [:div {:style {:font-weight 600 :margin-bottom "8px"}} "Switch to " (plan-label plan interval)]
+     (cond
+       loading? [hint "Working out the changes…"]
+
+       (= "now" when*)
+       [:div
+        (for [[i {:keys [description amount-cents]}] (map-indexed vector lines)]
+          ^{:key i} [:div {:style {:display :flex :justify-content :space-between :gap "12px" :font-size "13px" :color fg-subtle}}
+                     [:span description] [:span (money amount-cents)]])
+        [:div {:style {:display :flex :justify-content :space-between :margin-top "8px"}} [:span "Subtotal"] [:span (money subtotal-cents)]]
+        [:div {:style {:display :flex :justify-content :space-between}} [:span "Tax"] [:span (money tax-cents)]]
+        [:div {:style {:display :flex :justify-content :space-between :font-weight 600}} [:span "Due today"]
+         [:span {:data-wc "amount-due"} (money (or amount-due-cents total-cents))]]
+        [hint "The change starts now; the difference for the rest of this period is charged to your card on file. Then "
+         (price next-amount-cents interval) (when-let [d (date next-date)] (str " from " d)) "."]]
+
+       :else
+       [:div
+        [:p {:style {:margin "0 0 6px"}} "Nothing is charged now."]
+        [hint "You keep your current plan until " (date starts) "; then it changes to " (plan-label plan interval) " at "
+         (price next-amount-cents interval) ". There's no refund for the rest of this period."]])
+     (when blocked [:div {:role :alert :style {:color danger :margin "6px 0"}} blocked])
+     (when-not loading?
+       [:div {:style {:display :flex :gap "8px" :margin-top "8px"}}
+        [primary {:disabled? (or busy? (some? blocked)) :on-click #(settings/switch-plan! preview)}
+         (if (= "now" when*) "Confirm and pay" "Confirm downgrade")]
+        [button {:on-click settings/close-preview!} "Keep current plan"]])]))
+
+(defn- subscription-status
+  "Renews or ends on a date, a downgrade waiting. Original: settings.billing (sub status)."
+  [{:keys [subscription pending-change]}]
+  (when-let [{:keys [plan interval status cancel-at-period-end period-end amount-cents]} subscription]
+    [:div {:data-wc "subscription-status" :style {:margin "8px 0 0"}}
+     [:p {:style {:margin "0 0 4px"}} (plan-label plan interval) " · " (price amount-cents interval)
+      (when (and status (not= status "active")) (str " · " status))]
+     (cond
+       cancel-at-period-end
+       [:div {:style {:display :flex :align-items :center :gap "8px"}}
+        [hint "Ends on " (date period-end) ". After that the workspace is read-only."]
+        [button {:on-click settings/resume-subscription!} "Resume subscription"]]
+
+       pending-change
+       [:div {:style {:display :flex :align-items :center :gap "8px"}}
+        [hint "Changes to " (plan-label (:plan pending-change) (:interval pending-change)) " on " (date (:starts pending-change)) "."]
+        [button {:on-click settings/cancel-downgrade!} "Cancel downgrade"]]
+
+       :else [hint "Renews on " (date period-end) "."])]))
+
+(defn- cancel-section [{:keys [subscription]}]
+  (let [confirm? (get-value :cancel-confirm?)]
+    (when (and subscription (not (:cancel-at-period-end subscription)) (not= "canceled" (:status subscription)))
+      [:div {:style {:margin-top "20px"}}
+       (if confirm?
+         [:div {:data-wc "cancel-summary" :style {:padding "14px" :border (str "1px solid " border) :border-radius "8px"}}
+          [:div {:style {:font-weight 600 :margin-bottom "6px"}} "Cancel the subscription?"]
+          [hint "Nothing more is charged. The workspace keeps " (plan-label (:plan subscription) nil) " until "
+           (date (:period-end subscription)) "; after that it is read-only until you subscribe again. There's no refund for the rest of this period."]
+          [:div {:style {:display :flex :gap "8px"}}
+           [styled-button {:variant :primary :tint :red :size :s :disabled? (get-value :billing-busy?)
+                           :on-click settings/cancel-subscription!} "Cancel subscription"]
+           [button {:on-click #(flow/dispatch ::settings/set-value :cancel-confirm? false)} "Keep subscription"]]]
+         [styled-button {:variant :secondary :tint :red :size :s
+                         :on-click #(flow/dispatch ::settings/set-value :cancel-confirm? true)}
+          "Cancel subscription…"])])))
+
+(defn- plan-action
+  "Upgrade (Checkout, without a subscription), or Switch (with one)."
+  [{p :plan :keys [name interval]} {:keys [subscription]}]
+  (cond
+    (and subscription (= p (:plan subscription)) (= interval (:interval subscription)))
+    [:span {:style {:color accent :font-weight 500}} "Your plan"]
+
+    (and subscription (not= "canceled" (:status subscription)))
+    [button {:on-click #(settings/preview-plan! p interval) :aria-label (str "Switch to " (plan-label p interval))} "Switch"]
+
+    :else [primary {:on-click #(settings/checkout! p interval)} (str "Upgrade to " name)]))
+
+(defn- compare-plans
+  "The plans side by side, by the month or the year. Original: settings.plans."
+  [plan {:keys [prices annual? subscription] :as billing-info}]
+  (r/with-let [shown-interval (r/atom nil)]
+    (let [interval (or @shown-interval (:interval subscription) "month")]
+      [:div {:data-wc "compare-plans" :style {:margin-top "16px"}}
+       (when annual?
+         [:div {:role :radiogroup :aria-label "Billing period" :style {:display :flex :gap "6px" :margin-bottom "8px"}}
+          (for [[v label] [["month" "Monthly"] ["year" "Yearly"]]]
+            ^{:key v}
+            [styled-button {:variant (if (= v interval) :primary :secondary) :tint (if (= v interval) :purple :neutral) :size :xs :role :radio
+                            :aria-checked (= v interval) :on-click #(reset! shown-interval v)}
+             label])])
+       [:div {:style {:display :flex :flex-direction :column :gap "10px"}}
+        (for [{p :plan :keys [name price-cents] :as row-price} (filter #(= interval (:interval %)) prices)]
+          ^{:key p}
+          [row
+           [:div {:style {:flex 1} :data-plan-option p}
+            [:div {:style {:font-weight 500}} name]
+            [:div {:style {:color fg-subtle :font-size "13px"}} (price price-cents interval)
+             (if (= "solo" p) " · one member" " · unlimited members")
+             (when (= "year" interval)
+               (when-let [monthly (:price-cents (first (filter #(and (= p (:plan %)) (= "month" (:interval %))) prices)))]
+                 (let [saved (- (* 12 monthly) price-cents)]
+                   (when (pos? saved) (str " · saves " (money saved) " a year")))))]]
+           (if (and (nil? subscription) (= p plan))
+             [:span {:style {:color accent :font-weight 500}} "Your plan"]
+             [plan-action row-price billing-info])])]])))
 
 (defn- billing-tab []
   (r/with-let [_ (settings/load-plan!)]
     (let [{:keys [billing plan status members max-members plans] :as info} (get-value :plan)
-          admin? (<sub :workspace.state.get/admin?)]
+          admin? (<sub :workspace.state.get/admin?)
+          billing-info (get-value :billing-info)
+          preview (get-value :plan-preview)]
       [:div
        [heading "Plan and billing"]
        (cond
@@ -303,6 +433,10 @@
            (when (and status (not= status "active")) (str " (" status ")"))]
           [hint (str members (if (= 1 members) " member" " members")
                      (when max-members (str " of " max-members " allowed")))]
+          (when-let [notice (get-value :notice)] [hint notice])
+          (when (and admin? billing-info) [subscription-status billing-info])
+          (if (and admin? billing-info (seq (:prices billing-info)))
+            [compare-plans plan billing-info]
           [:div {:style {:display :flex :flex-direction :column :gap "10px" :margin-top "16px"}}
            (for [{p :plan :keys [name price-cents]} plans]
              ^{:key p}
@@ -312,11 +446,13 @@
                 (if (= "solo" p) " · one member" " · unlimited members")]]
               (if (= p plan)
                 [:span {:style {:color accent :font-weight 500}} "Your plan"]
-                (when admin? [primary {:on-click #(settings/checkout! p)} (str "Upgrade to " name)]))])]
+                (when admin? [primary {:on-click #(settings/checkout! p)} (str "Upgrade to " name)]))])])
+          (when preview [plan-summary preview])
+          (when (and admin? billing-info) [cancel-section billing-info])
           (when admin?
             [:div {:style {:margin-top "16px"}}
              [button {:on-click settings/manage-billing!} "Manage billing"]
-             [hint "Invoices, payment methods and cancelling are in Stripe's billing portal."]])])])))
+             [hint "Invoices, payment methods and tax details are in Stripe's billing portal."]])])])))
 
 ;; ---------------------------------------------------------------------------
 ;; Domains

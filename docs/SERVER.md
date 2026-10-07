@@ -395,7 +395,21 @@ picks the workspace (and its login branding).
   members). Price ids come from env (`STRIPE_PRICE_SOLO`,
   `STRIPE_PRICE_TEAMS`); `boards-server stripe-setup` creates the products
   and prices in a Stripe (sandbox) account and prints them.
-- `workspace.checkout` makes a Checkout session.
+- Yearly prices (optional): `STRIPE_PRICE_SOLO_ANNUAL`,
+  `STRIPE_PRICE_TEAMS_ANNUAL` (stripe-setup makes them at ten months'
+  price). With them the Billing tab compares the plans by the month or
+  the year.
+- Billing in the app (owners and admins; `server/src/billing_plans.rs`):
+  `workspace.get-billing-info`, `workspace.preview-plan` (Stripe's invoice
+  preview: what an upgrade charges now, with tax), `workspace.confirm-switch-plan`
+  (upgrades start at once, the prorated difference charged to the card on
+  file), `workspace.downgrade-subscription` / `workspace.cancel-downgrade`
+  (downgrades wait for the period's end through a subscription schedule; no
+  refund; Solo needs a one-member workspace), `workspace.cancel` /
+  `workspace.resume` (at the period's end). `STRIPE_API_BASE` points the
+  server at another Stripe API (tests/server/billing-details.mjs runs a
+  stand-in).
+- `workspace.checkout` makes a Checkout session (`plan`, `interval`).
   `account.create-customer-portal-session` opens the portal. Webhooks
   (`/stripe/webhook`, verified with `STRIPE_WEBHOOK_SECRET`) update the
   workspace's plan and status.
@@ -950,6 +964,7 @@ Settings come from environment variables; `.env.example` lists them all:
 `ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN(_FILE)`, `SMTP_URL`,
 `SMTP_FROM`, `PLATFORM_ADMINS`, `STRIPE_SECRET_KEY`,
 `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
+`STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAMS_ANNUAL`, `STRIPE_API_BASE`,
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
 `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `AI_MODELS` (AI ideas and the agent chat),
 `ITEM_LOG_RETENTION_DAYS` (history kept; default 90),

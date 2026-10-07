@@ -184,12 +184,73 @@
 ;; ---------------------------------------------------------------------------
 ;; Billing
 
-(defn load-plan! []
-  (ignore (.then (call "workspace.get-plan-info" {:workspace-id (workspace-id @flow/app-db)}) #(put! :plan %))))
+(defn load-billing-info!
+  "The subscription and the prices (owners and admins, billing on).
+  Original: workspace.state.sub (get-billing-info)."
+  []
+  (ignore (.then (call "workspace.get-billing-info" {:workspace-id (workspace-id @flow/app-db)}) #(put! :billing-info %))))
 
-(defn checkout! [plan]
-  (-> (call "workspace.checkout" {:workspace-id (workspace-id @flow/app-db) :plan plan})
+(defn load-plan! []
+  (ignore (.then (call "workspace.get-plan-info" {:workspace-id (workspace-id @flow/app-db)})
+                 (fn [info]
+                   (put! :plan info)
+                   (when (and (:billing info) (flow/sub @flow/app-db :workspace.state.get/admin?))
+                     (load-billing-info!))))))
+
+(defn checkout! [plan & [interval]]
+  (-> (call "workspace.checkout" {:workspace-id (workspace-id @flow/app-db) :plan plan :interval (or interval "month")})
       (.then (fn [{:keys [url]}] (js/location.assign url)))
+      ignore))
+
+(defn preview-plan!
+  "What switching to `plan` paid every `interval` would do: the summary shown
+  before confirming. Original: Crc (workspace.preview-plan)."
+  [plan interval]
+  (put! :plan-preview {:loading? true :plan plan :interval interval})
+  (-> (call "workspace.preview-plan" {:workspace-id (workspace-id @flow/app-db) :plan plan :interval interval})
+      (.then #(put! :plan-preview %))
+      (.catch (fn [_] (put! :plan-preview nil)))))
+
+(defn close-preview! [] (put! :plan-preview nil))
+
+(defn- after-change! [notice]
+  (put! :plan-preview nil)
+  (put! :cancel-confirm? false)
+  (put! :notice notice)
+  (load-plan!))
+
+(defn switch-plan!
+  "An upgrade now (confirm-switch-plan) or a downgrade at the period's end
+  (downgrade-subscription). Original: Irc/Grc and Jrc."
+  [{when* :when :keys [plan interval]}]
+  (put! :billing-busy? true)
+  (-> (call (if (= "now" when*) "workspace.confirm-switch-plan" "workspace.downgrade-subscription")
+            {:workspace-id (workspace-id @flow/app-db) :plan plan :interval interval})
+      (.then (fn [_] (after-change! (if (= "now" when*) "Your plan was changed." "Your plan changes at the end of the period."))))
+      (.finally #(put! :billing-busy? false))
+      ignore))
+
+(defn cancel-downgrade!
+  "Original: Krc."
+  []
+  (-> (call "workspace.cancel-downgrade" {:workspace-id (workspace-id @flow/app-db)})
+      (.then (fn [_] (after-change! "The plan change was cancelled.")))
+      ignore))
+
+(defn cancel-subscription!
+  "At the period's end. Original: workspace.cancel."
+  []
+  (put! :billing-busy? true)
+  (-> (call "workspace.cancel" {:workspace-id (workspace-id @flow/app-db)})
+      (.then (fn [_] (after-change! "The subscription ends at the end of the period.")))
+      (.finally #(put! :billing-busy? false))
+      ignore))
+
+(defn resume-subscription!
+  "Original: Nrc (workspace.resume)."
+  []
+  (-> (call "workspace.resume" {:workspace-id (workspace-id @flow/app-db)})
+      (.then (fn [_] (after-change! "The subscription continues.")))
       ignore))
 
 (defn manage-billing! []
