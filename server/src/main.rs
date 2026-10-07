@@ -16,6 +16,7 @@ mod api;
 mod assets;
 mod auth;
 mod billing;
+mod bus;
 mod billing_plans;
 mod config;
 mod connect;
@@ -165,7 +166,7 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let mut config = Config::from_env()?;
-    let db = sqlx::postgres::PgPoolOptions::new().max_connections(20).connect(&config.database_url).await?;
+    let db = sqlx::postgres::PgPoolOptions::new().max_connections(config.database_pool_size).connect(&config.database_url).await?;
     sqlx::migrate!("./migrations").run(&db).await?;
     let http = reqwest::Client::new();
     // Zitadel may still be starting: retry setting up the login app.
@@ -193,6 +194,11 @@ async fn main() -> anyhow::Result<()> {
         Some("stripe-setup") => return billing::setup(&state).await,
         Some("migrate") => return Ok(()),
         _ => {}
+    }
+    if state.config.hub_bus {
+        let bus = bus::start(state.hub.clone(), state.db.clone()).await?;
+        tracing::info!(node = %bus.node, "live updates shared with the other processes (HUB_BUS=postgres)");
+        state.hub.set_bus(bus);
     }
     if let Some(days) = state.config.item_log_retention_days {
         let db = state.db.clone();

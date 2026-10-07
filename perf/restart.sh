@@ -10,6 +10,9 @@ if [ -n "${BIN:-}" ]; then
   export DATABASE_URL="postgres://boards:devpassword@127.0.0.1:5434/${PERF_DB:-lane_q}"
   export BIND="127.0.0.1:${PORT:-8190}" PUBLIC_URL="http://127.0.0.1:${PORT:-8190}" DEV_AUTH=1 BILLING=off AUTH=builtin RUST_LOG=warn
   unset ZITADEL_ISSUER CLIENT_DIR
+  if [ "${STORAGE:-}" = "s3" ]; then
+    export S3_ENDPOINT=http://localhost:9000 S3_BUCKET=boards S3_ACCESS_KEY_ID=boardsdev S3_SECRET_ACCESS_KEY=devpassword S3_CREATE_BUCKET=1
+  fi
   nohup "$BIN" > "$root/perf/.cache/server.log" 2>&1 &
   echo $! > "$pidf"
 else

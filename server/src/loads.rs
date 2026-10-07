@@ -4,11 +4,14 @@
 //! objects is about 4 MB of JSON), and when many people open a board at once
 //! they are the same answer many times over.
 //!
-//! So each is built once (for one key: the workspace and what is hidden from
-//! the caller, or the shared item and the caller's role), gzipped once, and
-//! given to everyone who asks for it while nothing has been written in the
-//! workspace since — however many ask at once: the first builds it, the
-//! others wait for it.
+//! So each is built once — for a workspace, without any of its private
+//! sections; for a shared item, per role — gzipped once, and given to
+//! everyone who asks for it while nothing has been written in the workspace
+//! since: however many ask at once, the first builds it, the others wait for
+//! it. What is the caller's own goes with it per request: a member's private
+//! section and the private teams they are in (`items.sync` from 0), read
+//! then. The gzip is kept open at the end of the shared part (a sync flush),
+//! and each answer adds its own end, so the bulk is compressed once.
 //!
 //! A load is never older than what the caller could have seen: each request
 //! notes the workspace's stag when it arrives, and is given a load built at
@@ -17,15 +20,13 @@
 //! While a board is busy, the requests that arrive during one build share the
 //! next one: there is at most one build at a time per key.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
-use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
+use flate2::{Compress, Compression, FlushCompress};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -37,17 +38,25 @@ const MAX_ENTRIES: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
-    /// A workspace, as seen by those from whom the private sections hashed here are hidden.
+    /// A workspace, without its private sections (hashed here: making a team
+    /// private or open changes them without writing anything, so the stag
+    /// alone wouldn't tell).
     Workspace(Uuid, u64),
     /// A shared item, as a guest with this role sees it.
     Shared(Uuid, &'static str),
 }
 
+/// The shared part of a load: `{"items":[` and the items, as JSON and as the
+/// start of a gzip stream (header and deflate blocks, sync-flushed).
 struct Built {
     /// The workspace's stag when it was built: it has every change up to it.
     stag: i64,
     json: Bytes,
+    /// Whether any item is in it (the next one then needs a comma).
+    any: bool,
     gzip: Bytes,
+    crc: crc32fast::Hasher,
+    len: u64,
 }
 
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<Built>>>>;
@@ -55,6 +64,78 @@ type Slot = Arc<tokio::sync::Mutex<Option<Arc<Built>>>>;
 #[derive(Default)]
 pub struct Loads {
     slots: Mutex<HashMap<Key, Slot>>,
+}
+
+const GZIP_HEADER: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+
+fn deflate(compress: &mut Compress, input: &[u8], flush: FlushCompress) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len() / 4 + 64);
+    let start_in = compress.total_in();
+    loop {
+        let done = (compress.total_in() - start_in) as usize;
+        if out.capacity() - out.len() < 1024 {
+            out.reserve(out.capacity().max(4096));
+        }
+        let status = compress.compress_vec(&input[done..], &mut out, flush).expect("deflate");
+        let consumed = (compress.total_in() - start_in) as usize == input.len();
+        // Finished, or flushed with room to spare (all of it is out).
+        if status == flate2::Status::StreamEnd || (consumed && flush == FlushCompress::Sync && out.len() < out.capacity()) {
+            return out;
+        }
+    }
+}
+
+impl Built {
+    fn new(stag: i64, items: &[Item]) -> ApiResult<Built> {
+        let mut json = String::from("{\"items\":[");
+        let mut any = false;
+        for item in items {
+            if any {
+                json.push(',');
+            }
+            json.push_str(&serde_json::to_string(item).map_err(|e| ApiError::Internal(e.into()))?);
+            any = true;
+        }
+        let mut compress = Compress::new(Compression::new(5), false);
+        let mut gzip = GZIP_HEADER.to_vec();
+        gzip.extend(deflate(&mut compress, json.as_bytes(), FlushCompress::Sync));
+        let mut crc = crc32fast::Hasher::new();
+        crc.update(json.as_bytes());
+        Ok(Built { stag, len: json.len() as u64, json: Bytes::from(json), any, gzip: Bytes::from(gzip), crc })
+    }
+
+    /// The answer: these items, then `extra` (more items) and `tail` (what
+    /// closes the array and the object), as JSON or gzipped.
+    fn answer(&self, extra: &[Item], tail: &str, gzip: bool) -> ApiResult<Bytes> {
+        let mut end = String::new();
+        for (i, item) in extra.iter().enumerate() {
+            if self.any || i > 0 {
+                end.push(',');
+            }
+            end.push_str(&serde_json::to_string(item).map_err(|e| ApiError::Internal(e.into()))?);
+        }
+        end.push_str(tail);
+        if !gzip {
+            let mut out = Vec::with_capacity(self.json.len() + end.len());
+            out.extend_from_slice(&self.json);
+            out.extend_from_slice(end.as_bytes());
+            return Ok(Bytes::from(out));
+        }
+        // The end, compressed on its own (a new deflate stream after a sync
+        // flush is a valid continuation), with the whole's checksum and length.
+        let mut compress = Compress::new(Compression::new(5), false);
+        let rest = deflate(&mut compress, end.as_bytes(), FlushCompress::Finish);
+        let mut crc = self.crc.clone();
+        let mut more = crc32fast::Hasher::new();
+        more.update(end.as_bytes());
+        crc.combine(&more);
+        let mut out = Vec::with_capacity(self.gzip.len() + rest.len() + 8);
+        out.extend_from_slice(&self.gzip);
+        out.extend_from_slice(&rest);
+        out.extend_from_slice(&crc.finalize().to_le_bytes());
+        out.extend_from_slice(&((self.len + end.len() as u64) as u32).to_le_bytes());
+        Ok(Bytes::from(out))
+    }
 }
 
 impl Loads {
@@ -70,51 +151,55 @@ impl Loads {
 
     /// The load for `key` that has every change up to stag `seen` (the
     /// workspace's when the request came): the one there if it does, else
-    /// built by `build` (its stag and JSON).
+    /// built by `build` (its stag and items).
     async fn get<F, Fut>(&self, key: Key, seen: i64, build: F) -> ApiResult<Arc<Built>>
     where
         F: FnOnce() -> Fut,
-        Fut: std::future::Future<Output = ApiResult<(i64, String)>>,
+        Fut: std::future::Future<Output = ApiResult<(i64, Vec<Item>)>>,
     {
         let slot = self.slot(key);
         let mut held = slot.lock().await;
         if let Some(b) = held.as_ref().filter(|b| b.stag >= seen) {
             return Ok(b.clone());
         }
-        let (stag, json) = build().await?;
-        let (json, gzip) = tokio::task::spawn_blocking(move || -> std::io::Result<(String, Vec<u8>)> {
-            let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(json.len() / 6), flate2::Compression::new(5));
-            enc.write_all(json.as_bytes())?;
-            Ok((json, enc.finish()?))
-        })
-        .await
-        .map_err(|e| ApiError::Internal(e.into()))?
-        .map_err(|e| ApiError::Internal(e.into()))?;
-        let built = Arc::new(Built { stag, json: Bytes::from(json), gzip: Bytes::from(gzip) });
+        let (stag, items) = build().await?;
+        let built = Arc::new(tokio::task::spawn_blocking(move || Built::new(stag, &items)).await.map_err(|e| ApiError::Internal(e.into()))??);
         *held = Some(built.clone());
         Ok(built)
     }
 
-    /// `items.sync` from 0 for a member from whom the sections `hidden` are
-    /// hidden: `{"items": […], "stag": …}`.
+    /// `items.sync` from 0 for `user`, a member, from whom the sections
+    /// `hidden` are hidden: `{"items": […], "stag": …}`. The workspace without
+    /// its private sections is shared; what is in the private sections the
+    /// member sees (their own, their private teams') is added for them.
     pub async fn workspace(&self, db: &PgPool, workspace: Uuid, hidden: &HashSet<Uuid>, headers: &HeaderMap) -> ApiResult<Response> {
-        let mut ids: Vec<&Uuid> = hidden.iter().collect();
-        ids.sort();
-        let mut h = DefaultHasher::new();
-        ids.hash(&mut h);
         let seen = last_stag(db, workspace).await?;
+        let mut private = crate::teams::private_roots(db, workspace).await?;
+        private.sort();
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            private.hash(&mut h);
+            Key::Workspace(workspace, h.finish())
+        };
+        let left_out = private.clone();
         let built = self
-            .get(Key::Workspace(workspace, h.finish()), seen, || async move {
+            .get(key, seen, || async move {
                 // (The stag first: the items read after have all up to it.)
                 let (mut items, stag) = crate::items::since(db, workspace, 0).await?;
-                if !hidden.is_empty() {
-                    let under = descendants(db, hidden).await?;
+                if !left_out.is_empty() {
+                    let under = descendants(db, &left_out).await?;
                     items.retain(|i| !under.contains(&i.item_id));
                 }
-                Ok((stag, body(&items, stag, None)))
+                Ok((stag, items))
             })
             .await?;
-        Ok(respond(&built, headers))
+        // The member's own private sections, read now (so as new as the rest, or newer).
+        let mine: Vec<Uuid> = private.into_iter().filter(|r| !hidden.contains(r)).collect();
+        let extra = if mine.is_empty() { vec![] } else { items_under(db, &mine).await? };
+        let gzip = accepts_gzip(headers);
+        let body = built.answer(&extra, &format!("],\"stag\":{}}}", built.stag), gzip)?;
+        Ok(respond(body, gzip))
     }
 
     /// `items.sync-shared` for a guest with `role` on `item`: `{"items": […], "role": …, "stag": …}`.
@@ -123,11 +208,12 @@ impl Loads {
         let built = self
             .get(Key::Shared(item.item_id, role), seen, || async move {
                 let stag = last_stag(db, item.workspace_id).await?;
-                let items = crate::sharing::subtree(db, item.item_id).await?;
-                Ok((stag, body(&items, stag, Some(role))))
+                Ok((stag, crate::sharing::subtree(db, item.item_id).await?))
             })
             .await?;
-        Ok(respond(&built, headers))
+        let gzip = accepts_gzip(headers);
+        let body = built.answer(&[], &format!("],\"role\":{},\"stag\":{}}}", serde_json::Value::from(role), built.stag), gzip)?;
+        Ok(respond(body, gzip))
     }
 }
 
@@ -139,38 +225,38 @@ pub async fn last_stag(db: &PgPool, workspace: Uuid) -> ApiResult<i64> {
         .ok_or_else(|| ApiError::NotFound("workspace".into()))
 }
 
+const DOWN: &str = "WITH RECURSIVE down(item_id, depth) AS (
+     SELECT item_id, 0 FROM items WHERE item_id = ANY($1)
+     UNION
+     SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)";
+
 /// The items under `roots` (and the roots).
-async fn descendants(db: &PgPool, roots: &HashSet<Uuid>) -> ApiResult<HashSet<Uuid>> {
-    let roots: Vec<Uuid> = roots.iter().copied().collect();
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "WITH RECURSIVE down(item_id, depth) AS (
-             SELECT item_id, 0 FROM items WHERE item_id = ANY($1)
-             UNION
-             SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)
-         SELECT item_id FROM down",
-    )
-    .bind(&roots)
+async fn descendants(db: &PgPool, roots: &[Uuid]) -> ApiResult<HashSet<Uuid>> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(&format!("{DOWN} SELECT item_id FROM down")).bind(roots).fetch_all(db).await?;
+    Ok(ids.into_iter().collect())
+}
+
+/// The items under `roots` (and the roots), as the wire has them.
+async fn items_under(db: &PgPool, roots: &[Uuid]) -> ApiResult<Vec<Item>> {
+    Ok(sqlx::query_as(&format!(
+        "{DOWN} SELECT i.item_id, i.workspace_id, i.parent_id, i.item_type, i.data, i.title, i.stag, i.created, i.updated, i.deleted
+         FROM items i JOIN down USING (item_id) ORDER BY i.stag"
+    ))
+    .bind(roots)
     .fetch_all(db)
-    .await?;
-    Ok(ids.into_iter().chain(roots).collect())
+    .await?)
 }
 
-/// The answer's JSON, keys in the order `json!` gives them (sorted).
-fn body(items: &[Item], stag: i64, role: Option<&str>) -> String {
-    let items = serde_json::to_string(items).unwrap_or_else(|_| "[]".into());
-    match role {
-        Some(r) => format!("{{\"items\":{items},\"role\":{},\"stag\":{stag}}}", serde_json::Value::from(r)),
-        None => format!("{{\"items\":{items},\"stag\":{stag}}}"),
-    }
-}
-
-fn respond(built: &Built, headers: &HeaderMap) -> Response {
-    let gzip = headers
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
         .get_all(header::ACCEPT_ENCODING)
         .iter()
         .filter_map(|v| v.to_str().ok())
-        .any(|v| v.split(',').any(|e| e.trim().split(';').next() == Some("gzip")));
-    let mut res = if gzip { built.gzip.clone() } else { built.json.clone() }.into_response();
+        .any(|v| v.split(',').any(|e| e.trim().split(';').next() == Some("gzip")))
+}
+
+fn respond(body: Bytes, gzip: bool) -> Response {
+    let mut res = body.into_response();
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     h.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
@@ -179,4 +265,39 @@ fn respond(built: &Built, headers: &HeaderMap) -> Response {
         h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     }
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    fn item(n: i64) -> Item {
+        let now = chrono::Utc::now();
+        Item {
+            item_id: Uuid::new_v4(), workspace_id: Uuid::nil(), parent_id: None, item_type: "object".into(),
+            data: format!("[\"^ \",\"~:n\",{n}]"), title: String::new(), stag: n, created: now, updated: now, deleted: None,
+        }
+    }
+
+    /// An answer is the shared part with each caller's own items and end,
+    /// gzipped as one valid stream; and the same as JSON.
+    #[test]
+    fn answers_splice_onto_the_shared_part() {
+        let shared: Vec<Item> = (0..300).map(item).collect();
+        for (base, extra) in [(shared.clone(), vec![item(1000), item(1001)]), (shared.clone(), vec![]), (vec![], vec![item(7)]), (vec![], vec![])] {
+            let built = Built::new(42, &base).unwrap();
+            let expected = serde_json::json!({ "items": base.iter().chain(&extra).collect::<Vec<_>>(), "stag": 42 });
+            let plain = built.answer(&extra, "],\"stag\":42}", false).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&plain).unwrap(), expected);
+            let gz = built.answer(&extra, "],\"stag\":42}", true).unwrap();
+            let mut text = String::new();
+            flate2::read::GzDecoder::new(&gz[..]).read_to_string(&mut text).unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), expected);
+            // And the bulk is compressed: far smaller than the JSON.
+            if base.len() > 100 {
+                assert!(gz.len() * 4 < plain.len(), "{} vs {}", gz.len(), plain.len());
+            }
+        }
+    }
 }
