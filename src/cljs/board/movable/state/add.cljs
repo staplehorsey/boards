@@ -3,11 +3,11 @@
   the pointer. Original: board.movable.state.add (C1f, main.js:263615) and
   board.placeholder.state.pos (X1d, main.js:461355)."
   (:require [account.state.user]
-            [board.grid.state :as grid]
+            [board.grid.state]
             [board.guides.state.snap :as snap]
             [board.guides.state.toggle]
             [board.object.state.default-style :as default-style]
-            [board.object.state.transient :as transient]
+            [board.object.state.transient]
             [board.placeholder.state :as placeholder]
             [board.resize.state :as resize]
             [board.tool.state :as tool]
@@ -148,6 +148,13 @@
   (when-let [data (new-object-data tool db)]
     (styled-new-object tool db (default-style/with-default-style
                                  db {:item-id (random-uuid) :parent-id board-id :item-type :object :data data}))))
+
+(defn new-unstyled-object
+  "A new object without the saved default style (what the converters of other apps'
+  clipboards make theirs of). Original: R0d with :skip-styling?."
+  [db tool board-id]
+  (when-let [data (new-object-data tool db)]
+    {:item-id (random-uuid) :parent-id board-id :item-type :object :data data}))
 
 (declare update-placeholder-pos)
 

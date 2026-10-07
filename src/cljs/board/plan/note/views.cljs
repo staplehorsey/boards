@@ -8,7 +8,8 @@
   board.plan.note.editor.*); the title in a text field. The description's
   text size and column width are the user's note text options
   (board.plan.note.editor.state.text-options), changed with mod = and mod -."
-  (:require [account.state.user]
+  (:require [board.plan.fields :as fields]
+            [account.state.user]
             [board.comment.box :as box]
             [board.comment.state :as comments]
             [board.editor.views :as editor-views]
@@ -27,28 +28,6 @@
             [theme.state]
             [uni.flow :as flow :refer [<sub]]))
 
-(def ^:private colors
-  [:white :light-gray :silver :default :blue :whimsy-blue :dark-purple :purple :green :dark-green :brown :pale-red
-   :red :orange :yellow])
-
-(defn- field-button [{:keys [label href on-click]} & children]
-  (let [props {:aria-description label
-               :class "us-18c54492 us-854b0364 us-571392bc us-68b53c54 us-089367ae us-095ad1d2 us-53606eab us-4bff2973 us-7d5ebb66"
-               :style {:background-color "var(--us-bg-raised-fb5336af)" :border "1px solid rgba(15, 23, 31, 0.06)"
-                       :box-shadow "rgba(15, 23, 31, 0.06) 0px 2px 3px" :height 40 :width 50}}]
-    (into (if href
-            [:a (assoc props :href href :on-click (fn [^js e] (.preventDefault e) (when on-click (on-click))))]
-            [:button (assoc props :on-click on-click)])
-          children)))
-
-(defn- swatch [theme color selected? on-click]
-  (let [fill (theme.model/csscol (theme.model/resolve-theme theme) color)
-        name (get-in theme.model/default-theme [:colors color :name])]
-    [:button {:role "radio" :aria-checked selected? :aria-label name :aria-description name :type "button"
-              :class "us-089367ae" :on-click on-click}
-     [:svg {:width 34 :height 34 :viewBox "0 0 34 34"}
-      [:circle {:cx 17 :cy 17 :r 8 :stroke fill :stroke-width 8 :fill (if selected? "#FFFFFF" fill)}]]]))
-
 (defn- fields [board-id note editable?]
   (let [id (:item-id note)
         user-id (<sub :account.state.user/user-id)
@@ -60,14 +39,14 @@
              :class "us-a98450e8 us-6d84bb2f us-095ad1d2 us-4c8942f4 us-c54375ed us-969368ba us-d6fb7f26 us-4bff2973 us-dec7bf07 us-7162186e"
              :style {:background "transparent" :box-shadow "none" :padding 30 :width 300}}
      [:div {:class "us-095ad1d2 us-201f068d"}
-      [field-button {:label "Receive notifications for comments" :on-click #(flow/dispatch ::state/toggle-following board-id id user-id)}
+      [fields/field-button {:label "Receive notifications for comments" :on-click #(flow/dispatch ::state/toggle-following board-id id user-id)}
        [icon/icon {:icon :bell-20}]
        (when following?
          [icon/icon {:icon :check-square-fill-20 :width 15 :height 14
                      :class "us-353e2295 us-74dc83da us-92cab5c4 us-b7dcbe7c us-29a0b051 us-a68f1f9f us-c967222a"}])]
       (when editable?
         [:div {:class "us-4bff2973"}
-         [field-button {:label "Delete card" :on-click #(flow/dispatch ::state/delete-note board-id id)}
+         [fields/field-button {:label "Delete card" :on-click #(flow/dispatch ::state/delete-note board-id id)}
           [icon/icon {:icon :delete-outline-20}]]])]
      [:div
       [:label {:class "us-86e79ae0 us-68b53c54 us-697757cf us-6c6b3e92 us-25a13ba8 us-d568c145"} "Assignee"]
@@ -81,8 +60,8 @@
        [:div
         [:label {:class "us-86e79ae0 us-68b53c54 us-697757cf us-6c6b3e92 us-25a13ba8 us-d568c145"} "Color"]
         [:div {:class "us-095ad1d2 us-8153fe30 us-005f8337" :role "radiogroup"}
-         (for [c colors]
-           ^{:key c} [swatch theme c (= c color) #(flow/dispatch ::state/set-color board-id id c)])]])]))
+         (for [c fields/colors]
+           ^{:key c} [fields/swatch theme c (= c color) #(flow/dispatch ::state/set-color board-id id c)])]])]))
 
 (defn- reply-box
   "Under a thread: a Reply… button that opens a box for the reply."
@@ -149,11 +128,6 @@
              :style {:font-family "Dinsical, system-ui, sans-serif" :font-size 28 :font-weight 700 :border 0 :outline 0
                      :background "transparent" :width "100%" :color "var(--us-fg-base-88b39708, inherit)"}}]))
 
-(defn- description-blocks-of
-  "The blocks a description draft holds, in order: [[id block] …]."
-  [db draft-id]
-  (vec (sort-by (comp str :idx val) (get-in db [:editor.core.views.input/drafts draft-id :data :content]))))
-
 (defn- description-field
   "The description in its own rich text editor: paragraphs, headings, lists,
   marks and links as the markdown shortcuts and the keys make them, saved
@@ -176,7 +150,7 @@
                                                            {(random-uuid) {:tag :p :idx "1" :content []}}))}})))
                  save! (fn []
                          (flow/dispatch ::state/set-description-blocks board-id note-id
-                                        (description-blocks-of @flow/app-db draft-id)))]
+                                        (fields/description-blocks-of @flow/app-db draft-id)))]
       (let [draft (<sub :editor.core.views.input/draft draft-id)
             metrics (<sub ::text-options/metrics)]
         [:div {:data-wc "note-description" :class "us-44a0e978"

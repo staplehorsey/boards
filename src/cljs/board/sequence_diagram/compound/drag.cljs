@@ -12,7 +12,7 @@
   Zdn the drag of a part, eFh the drag of an event's end, vDh, cFh and lDh
   where it is dropped; main.js:331172-331260, 332530-332556, 499346-499480)."
   (:require [board.canvas.pointer.handle :as handle]
-            [board.compound.selection :as selection-state :refer [select-sub-object selected-sub-object]]
+            [board.compound.selection :refer [select-sub-object selected-sub-object]]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]

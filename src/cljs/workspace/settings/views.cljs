@@ -18,6 +18,7 @@
             [common.button :refer [styled-button]]
             [common.reactions.state :as reactions]
             [reagent.core :as r]
+            [settings.prefs.notifs.views :as notifs]
             [uni.flow :as flow :refer [<sub]]
             [workspace.settings.state :as settings]
             [workspace.state.get]))
@@ -518,7 +519,7 @@
 (defn- tabs []
   (cond-> [[:general "General"] [:members "Members"] [:teams "Teams"] [:sign-in "Sign-in"] [:domains "Domains"]]
     (<sub :app.api/billing?) (conj [:billing "Billing"])
-    true (conj [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
+    true (conj [:notifications "Notifications"] [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
 
 (defn- create-workspace []
   (r/with-let [name (r/atom "")]
@@ -578,6 +579,7 @@
             :developers ^{:key :developers} [developers-tab]
             :export ^{:key :export} [export-tab]
             :emojis ^{:key :emojis} [emojis-tab]
+            :notifications ^{:key :notifications} [notifs/notification-settings]
             nil)]])]]))
 
 (defn settings-layer

@@ -15,8 +15,6 @@
 (defn set-resize-info [db vk info] (assoc-in db [::resize-info (:viewport-id vk)] info))
 (defn update-resize-info [db vk f & args] (apply update-in db [::resize-info (:viewport-id vk)] f args))
 (defn clear-resize-info [db vk] (update db ::resize-info dissoc (:viewport-id vk)))
-(defn any-resize? [db] (boolean (seq (::resize-info db))))
-
 (flow/reg-sub ::resize-info (fn [db vk] (resize-info db vk)))
 
 (flow/reg-sub ::board-resize-edges

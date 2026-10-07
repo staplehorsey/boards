@@ -16,7 +16,7 @@
             [board.plan.note.object :as object]
             [board.plan.note.state :as state]
             [board.viewport.state]
-            [items.state :as items]
+            [items.state]
             [items.state.access]
             [geom.rect :as rect]
             [red.canvas.draw :as canvas-draw]

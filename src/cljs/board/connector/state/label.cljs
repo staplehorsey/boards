@@ -4,7 +4,8 @@
   The connector is drawn that way from a render copy while the label is
   edited; nothing is saved until there is text. Original: the editing render
   of tBd (d7c: the label's rect even without text)."
-  (:require [board.connector.model :as model]
+  (:require [board.object.model :refer [connector?]]
+            [board.connector.model :as model]
             [board.input.state]
             [board.object.render :as render]
             [board.object.state.transient :as transient]
@@ -12,8 +13,6 @@
             [red.hooks :as hooks]
             [theme.state]
             [uni.flow :as flow]))
-
-(defn- connector? [o] (= :connector (get-in o [:data :object-type])))
 
 (defn- lookup [db] #(items/get-item db %))
 

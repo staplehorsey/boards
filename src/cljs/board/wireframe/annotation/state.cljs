@@ -14,8 +14,12 @@
        (reduce max 0)
        inc))
 
-;; The arrow's tip is where the pointer is, which the placeholder follows
-;; already, so a press has nothing more to set.
+;; A shim that changes nothing, kept so the press dispatches the original's
+;; event. The original's add-start puts the placeholder's arrow-position at the
+;; press and marks the movable tool state :w-annotation-adding, which makes the
+;; pointer's moves drag the arrow; here the placeholder follows the pointer
+;; already (decor/layout derives the arrow from the box) and a placement press
+;; is tracked by movable.views.add, so a press has nothing more to set.
 (flow/reg-event ::add-start (fn [db _vk] db))
 
 (flow/reg-event ::add-finish

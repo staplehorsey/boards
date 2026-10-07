@@ -544,8 +544,3 @@
           (flow/dispatch-next :common.comment.state.read-cursor/set-read-cursor (:file-id vk) (:item-id c))))))
 
 (flow/reg-event ::comment-on comment-on)
-
-;; The pages whose discussion is open (the prompt was clicked). Original: Mag.
-(flow/reg-sub ::discussion-open? (fn [db item-id] (contains? (::discussion-open db) item-id)))
-(flow/reg-event ::open-discussion (fn [db item-id] (update db ::discussion-open (fnil conj #{}) item-id)))
-(flow/reg-event ::close-discussion (fn [db item-id] (update db ::discussion-open (fnil disj #{}) item-id)))

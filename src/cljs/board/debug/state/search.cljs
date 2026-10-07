@@ -6,7 +6,8 @@
   board.debug.state.search (yah: the chunks; xah, B4h: the slider; vah, A4h:
   the highlighting; rah, qah, jah, iah, pah, lah, kah, fah, oah, nah, mah:
   main.js:317947-318035, 493336-493372)."
-  (:require [board.object.render :as render]
+  (:require [board.object.model :refer [parent-id]]
+            [board.object.render :as render]
             [clojure.set :as set]
             [clojure.string :as str]
             [geom.rect :as rect]
@@ -30,7 +31,6 @@
 (flow/reg-event ::set-chunk-highlighting-active set-chunk-highlighting-active)
 (flow/reg-event ::set-slider-value set-slider-value)
 
-(defn- parent-id [o] (get-in o [:data :parent-object-id]))
 (defn- rect-of [o] (let [r (get-in o [:data :rect])] (when (every? number? (map r [:x :y :width :height])) r)))
 
 (defn object-text

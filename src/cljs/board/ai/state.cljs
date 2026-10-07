@@ -6,7 +6,7 @@
   the button stays disabled. The original also counts AI credits: there are
   none here."
   (:require [app.api :as api]
-            [app.snackbar.state :as snackbar]
+            [app.snackbar.state]
             [board.clipboard.state :as clipboard]
             [board.input.state :as input]
             [board.mindmap.state :as mindmap]

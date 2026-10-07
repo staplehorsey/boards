@@ -21,8 +21,8 @@
             [board.object.render :as render]
             [board.text.layout :as layout]
             [board.wireframe.element.kit :as kit]
-            [geom.rect :as rect]
-            [uni.flow :as flow :refer [<sub]]))
+            [geom.rect]
+            [uni.flow :refer [<sub]]))
 
 (defn activation-gfx
   "The activation boxes of `object` for connectors meeting it at `dys`.

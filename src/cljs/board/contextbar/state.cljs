@@ -4,6 +4,7 @@
   object's text bar. Original: main.js:442801-442820."
   (:require [board.contextbar.state.root :as root]
             [board.input.state]
+            [board.object.model :as object-model]
             [board.selection.state]
             [items.state]
             [uni.flow :as flow]))
@@ -19,7 +20,7 @@
   [xs]
   (let [x (first xs)] (when (every? #(= x %) (rest xs)) x)))
 
-(defn object-type [object] (get-in object [:data :object-type]))
+(def object-type object-model/object-type)
 
 (defmulti input-contextbar
   "The context bar of an object's text input. Original: T9."

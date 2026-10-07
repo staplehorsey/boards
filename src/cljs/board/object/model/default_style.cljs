@@ -2,9 +2,8 @@
   "Which parts of an object make up its saved default style, and applying a
   saved style to a new object. Original: board.object.model.default-style
   (AGb, DGb, Fz, O0d; main.js:431797-431830) and EGb/CGb (main.js:195946-195959)."
-  (:require [editor.core.model.nodes :as nodes]))
-
-(defn- object-type [object] (get-in object [:data :object-type]))
+  (:require [board.object.model :refer [object-type]]
+            [editor.core.model.nodes :as nodes]))
 
 (defmulti supports-rtf?
   "Whether the object's text has marks. Original: Dz (board.text.model)."

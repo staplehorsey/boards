@@ -14,8 +14,6 @@
 (def ^:private thumb-class
   "us-0ae97812 us-aece5cd2 us-eb80238e us-193fa91d us-100b051a us-7103ac64 us-8dca7c37 us-0011422f us-29a0b051 us-2f32db7d")
 
-(defn- page-pos [^js e] {:x (.-pageX e) :y (.-pageY e)})
-
 (defn- thumb
   "A thumb along `orientation`; dragging it moves the view by the board
   distance the pointer covers on the track. Original: T1h."
@@ -26,7 +24,7 @@
                        (when-let [f @stop] (f) (reset! stop nil)))
                move! (fn [start-offset start-pointer ^js e]
                        (let [db @flow/app-db
-                             p (page-pos e)
+                             p (viewport/page-pos e)
                              delta (case orientation
                                      :horizontal (- (:x p) (:x start-pointer))
                                      :vertical (- (:y p) (:y start-pointer)))
@@ -52,7 +50,7 @@
                              visible (flow/sub db ::viewport/visible-canvas-rect vk)
                              content (flow/sub db ::state/scrollable-content-rect vk)
                              start-offset (flow/sub db ::viewport/stage-offset vk)
-                             start-pointer (page-pos e)
+                             start-pointer (viewport/page-pos e)
                              on-move (partial move! start-offset start-pointer)
                              on-up (fn [] (stop!))]
                          (flow/dispatch-sync ::state/set-dragging-state vk

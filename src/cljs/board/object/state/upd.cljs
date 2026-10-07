@@ -63,8 +63,6 @@
 
 (flow/reg-event ::update-object-f update-object-f)
 
-(defn update-objects [db objects] (reduce update-object db objects))
-
 (defn- sibling-key
   "The key of the nearest object before (`step` key-before) or after
   (key-after) the one at `key` with the same parent. Original: qOb / sEc."

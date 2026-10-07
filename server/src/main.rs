@@ -25,10 +25,12 @@ mod loads;
 mod mail;
 mod mcp;
 mod notifications;
+mod notify_mail;
 mod oidc;
 mod pages;
 mod platform;
 mod portability;
+mod reports;
 mod requests;
 mod sharing;
 mod snapshot;
@@ -69,9 +71,13 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", get(oidc::login))
         .route("/setup", get(|| async { oidc::redirect("/auth/login") }))
         .route("/admin", get(platform::page))
+        .route("/admin/reports/{id}/state", get(reports::download))
+        .route("/reports/{id}/state", axum::routing::put(reports::upload).layer(DefaultBodyLimit::max(17 * 1024 * 1024)))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
         .route("/auth/dev-login", get(oidc::dev_login))
+        .route("/auth/dev-mail", get(mail::dev_mail))
+        .route("/unsubscribe/{token}", get(notify_mail::unsubscribe_page).post(notify_mail::unsubscribe))
         .route("/auth/setup", post(accounts::setup))
         .route("/auth/password", post(accounts::password))
         .route("/auth/invitation", post(accounts::invitation_info))
@@ -132,6 +138,7 @@ async fn main() -> anyhow::Result<()> {
         http,
         limiter: Default::default(),
         loads: Default::default(),
+        mail_wake: Default::default(),
     };
     match std::env::args().nth(1).as_deref() {
         Some("stripe-setup") => return billing::setup(&state).await,
@@ -151,6 +158,7 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    mail::spawn_worker(state.clone());
     let listener = tokio::net::TcpListener::bind(&state.config.bind).await?;
     tracing::info!(bind = %state.config.bind, billing = state.config.billing, auth = state.config.auth.as_str(), "boards-server listening");
     axum::serve(listener, router(state).into_make_service_with_connect_info::<std::net::SocketAddr>())

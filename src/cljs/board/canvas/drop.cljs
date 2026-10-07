@@ -5,7 +5,7 @@
   xeh, yeh, zeh, Aeh, Beh and Ceh (main.js:319677-319722) with psd (the drop's
   data read as a paste), I1f (dropping the dragged items) and ZZe, O1f (their
   place while over the board)."
-  (:require [board.attachment.state :as attachment]
+  (:require [board.attachment.state]
             [board.link.object :as link]
             [board.link.state.add :as link-add]
             [board.placeholder.state :as placeholder]

@@ -39,15 +39,10 @@
 (def ^:private overlay-class (str (gensym "canvas-overlay")))
 (def ^:private drop-zone-class (str (gensym "drop-zone")))
 
-(defn- page-pos [^js e] {:x (.-pageX e) :y (.-pageY e)})
-
-(defn- board-pos [vk ^js e]
-  (flow/sub @flow/app-db ::viewport/window->board-pos vk (page-pos e)))
-
 (defn- event-info
   "Original: ONf."
   [^js e]
-  {:page-xy (page-pos e) :target (.-target e) :shift? (.-shiftKey e) :ctrl? (.-ctrlKey e) :alt? (.-altKey e)
+  {:page-xy (viewport/page-pos e) :target (.-target e) :shift? (.-shiftKey e) :ctrl? (.-ctrlKey e) :alt? (.-altKey e)
    :defmod? (or (.-metaKey e) (.-ctrlKey e)) :buttons (.-buttons e)})
 
 (defn on-mouse-move'
@@ -84,12 +79,12 @@
   (let [db @flow/app-db]
     (if (flow/sub db ::overlay/pan-on-press? vk)
       (pointer/surface-press! controller e :pan-mode? true)
-      (let [object (hover/active-top-hover-object db vk (page-pos e))
+      (let [object (hover/active-top-hover-object db vk (viewport/page-pos e))
             input-id (flow/sub db :board.input.state/input-object-id)]
         ;; A press anywhere but on the object being edited ends the editing.
         (when (and input-id (not= input-id (:item-id object)))
           (flow/dispatch-sync :board.input.state/unset-input-object-id))
-        (when object (events/on-mouse-down vk object e (board-pos vk e)))
+        (when object (events/on-mouse-down vk object e (viewport/event-board-pos vk e)))
         (when (and (not (.isPropagationStopped e))
                    (= :default (tool/tool-mouse-down (tool/active-tool @flow/app-db) vk e)))
           (pointer/surface-press! controller e))))))
@@ -99,15 +94,15 @@
   [vk ^js e]
   (tool/tool-mouse-up (tool/active-tool @flow/app-db) vk e)
   (when-not (.isPropagationStopped e)
-    (when-let [object (hover/active-top-hover-object @flow/app-db vk (page-pos e))]
-      (events/on-mouse-up vk object e (board-pos vk e)))))
+    (when-let [object (hover/active-top-hover-object @flow/app-db vk (viewport/page-pos e))]
+      (events/on-mouse-up vk object e (viewport/event-board-pos vk e)))))
 
 (defn- on-click
   "Original: heh."
   [vk ^js e]
   (when-not (.isPropagationStopped e)
-    (when-let [object (hover/active-top-hover-object @flow/app-db vk (page-pos e))]
-      (events/on-click vk object e (board-pos vk e)))))
+    (when-let [object (hover/active-top-hover-object @flow/app-db vk (viewport/page-pos e))]
+      (events/on-click vk object e (viewport/event-board-pos vk e)))))
 
 ;; The toolbar modes that add something at a double click on empty canvas (a
 ;; card in the cards mode, a note in the notes mode). Returns true when it did.
@@ -125,7 +120,7 @@
     (when (and (not (flow/sub db :board.tool.state/active-freehand-tool?))
                (not (flow/sub db ::overlay/pan-on-press? vk))
                (flow/sub db :board.state.access/readwrite? vk))
-      (when-let [object (hover/active-top-hover-object db vk (page-pos e))]
+      (when-let [object (hover/active-top-hover-object db vk (viewport/page-pos e))]
         (events/on-double-click vk object e))
       (when-not (.isPropagationStopped e)
         (or (canvas-double-click vk e)
@@ -134,7 +129,7 @@
 (defn- on-window-mouse-move
   "Original: keh."
   [vk ^js e]
-  (reset! viewport/pointer-window-pos (page-pos e))
+  (reset! viewport/pointer-window-pos (viewport/page-pos e))
   (flow/dispatch ::on-mouse-move' vk (event-info e) :quiet))
 
 (defn- on-drag-enter-or-leave

@@ -12,6 +12,7 @@
   freehand's in their own namespaces, the code object's (y1f) in board.code.state.
   The legacy :image type is an :attachment here."
   (:require ["/geom/unipath.js" :as unipath]
+            [board.object.model :as object-model]
             [board.frame.model :as frame]
             [board.text.layout :as layout]
             [board.text.syntax :as syntax]
@@ -22,7 +23,7 @@
             [theme.model.token :as token]
             [uni.flow :as flow]))
 
-(defn object-type [object] (get-in object [:data :object-type]))
+(def object-type object-model/object-type)
 
 ;; ---------------------------------------------------------------------------
 ;; Icons from the icon library (icon.state)
@@ -48,7 +49,7 @@
                     :data-icon-name icon-name :data-icon-partition partition}
              css (assoc :data-icon-color css :data-fill tok))]]))
 
-(defn- color-of
+(defn color-of
   "The light-mode color of token `tok` for `color`, with its token string."
   [theme tok color]
   [(token/token-str tok color) (token/token->csscol tok color theme :light)])
@@ -982,7 +983,14 @@
                            true)
                (angle-of object))))
 
-(def ^:private shape-font-size 18)
+(def text-font-sizes
+  "A text object's font size in px by its :font-size. Original: oxb."
+  {:xs 13 :s 15 :m 18 :l0 21 :l1 27 :l2 36 :l3 60 :l4 90 :l5 126 :l6 220 :l7 385 :l8 675})
+
+(defn- shape-font-size
+  "The px size of the text of a shape: the size its style says. Original: its font size (oJ)."
+  [object]
+  (get text-font-sizes (get-in object [:data :style :font-size] :m) 18))
 (def ^:private shape-padding 8)
 (def ^:private shape-icon-min "The smallest icon of a shape (the medium text size's). Original: zTe." 16)
 
@@ -1061,11 +1069,13 @@
 
 (declare render-shape)
 
+(declare grown-to-text)
+
 (defmethod render-object :shape [object ctx]
   (render-shape (case (get-in object [:data :shape-type])
                   :star (with-spikes object (if (small? (get-in object [:data :rect])) 50 30))
                   :cloud (with-spikes object 50)
-                  object)
+                  (grown-to-text object))
                 ctx))
 
 (defn- render-shape [object {:keys [theme]}]
@@ -1077,9 +1087,9 @@
         text-col (text-colors theme color (color-of theme :text color)
                               :monochrome? (and (= :fill (get-in object [:data :style :deco])) (not (#{:white :light-gray} color))))
         box (shape-text-box object)
-        laid-out (lay-out object shape-font-size (:width box))
+        laid-out (lay-out object (shape-font-size object) (:width box))
         lines (mapcat :lines laid-out)
-        lh (layout/line-height shape-font-size)
+        lh (layout/line-height (shape-font-size object))
         text-h (layout/lines-height lines)
         cx (+ x (/ width 2))
         icon-name (get-in object [:data :icon-name])
@@ -1149,13 +1159,13 @@
                       [:g
                        [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
                                :data-stroke tok :stroke col}]
-                       (text-gfx laid-out top shape-font-size (line-x text-cx) text-col)
+                       (text-gfx laid-out top (shape-font-size object) (line-x text-cx) text-col)
                        icon-el])
                     [:g
                      [:path {:d d :data-fill fill-tok :fill fill}]
                      [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
                              :data-stroke stroke-tok :stroke stroke}]
-                     (text-gfx laid-out top shape-font-size (line-x text-cx) text-col)
+                     (text-gfx laid-out top (shape-font-size object) (line-x text-cx) text-col)
                      icon-el])))))
 
 (defn shape-content-min
@@ -1168,7 +1178,7 @@
   [object]
   (when (has-text? object)
     (let [r (get-in object [:data :rect])
-          laid-out (lay-out object shape-font-size (:width (shape-text-box object)))
+          laid-out (lay-out object (shape-font-size object) (:width (shape-text-box object)))
           lines (mapcat :lines laid-out)
           widest (js/Math.ceil (reduce max 0 (map :width lines)))
           text-h (layout/lines-height lines)
@@ -1181,6 +1191,26 @@
           height (some #(when (>= (- % (* 2 (text-inset-vertical (with-rect :height %))) top bottom) text-h) %)
                        (range (js/Math.ceil text-h) (+ (* 4 text-h) 400)))]
       {:width (or width (:width r)) :height (or height (:height r))})))
+
+(defn- grown-to-text
+  "`object` as big as its text needs it: its text laid out in its text box, a shape that is too small
+  for the lines (or a word) grows by what they take more than the box has, once (a diamond's box
+  grows with it, so the next render grows it again). Original: the shape's text engine (YTe,
+  TTe), which gives the object the room the text took."
+  [object]
+  (if-not (has-text? object)
+    object
+    (let [{:keys [width height] :as r} (get-in object [:data :rect])
+          box (shape-text-box object)
+          lines (mapcat :lines (lay-out object (shape-font-size object) (:width box)))
+          widest (js/Math.ceil (reduce max 0 (map :width lines)))
+          {:keys [top bottom] :or {top 0 bottom 0}} (content-padding object)
+          room-h (- height (* 2 (text-inset-vertical object)) top bottom)
+          more-w (max 0 (- widest (:width box)))
+          more-h (max 0 (- (layout/lines-height lines) room-h))]
+      (if (and (zero? more-w) (zero? more-h))
+        object
+        (assoc-in object [:data :rect] (assoc r :width (+ width more-w) :height (+ height more-h)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Dividers (lines)
@@ -1216,10 +1246,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Text
 
-(def text-font-sizes
-  "A text object's font size in px by its :font-size. Original: oxb."
-  {:xs 13 :s 15 :m 18 :l0 21 :l1 27 :l2 36 :l3 60 :l4 90 :l5 126 :l6 220 :l7 385 :l8 675})
-
 (defmethod render-object :text [object {:keys [theme]}]
   ;; An autosized text is as wide as its text; otherwise (once resized) it
   ;; keeps its width and wraps in it. Its lines are aligned within that width.
@@ -1242,7 +1268,16 @@
               :right (+ x (- old-width new-width))
               x)
             x)
-        r {:x x :y y :width new-width :height (layout/lines-height lines)}
+        new-height (layout/lines-height lines)
+        old-height (get-in object [:data :rect :height])
+        ;; A text that grows or shrinks keeps its middle (centered) or its bottom (bottom aligned) where it was.
+        y (if (number? old-height)
+            (case (get-in object [:data :style :vertical-align])
+              :center (+ y (/ (- old-height new-height) 2))
+              :bottom (+ y (- old-height new-height))
+              y)
+            y)
+        r {:x x :y y :width new-width :height new-height}
         line-x (fn [{:keys [width indent] :or {indent 0}}]
                  (+ x (case align
                         :center (/ (- (:width r) width indent) 2)

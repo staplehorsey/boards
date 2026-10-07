@@ -159,12 +159,17 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 return Err(ApiError::Forbidden("your email domain can't join this workspace".into()));
             }
             crate::billing::check_can_add_member(st, w).await?;
-            sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING")
+            let joined = sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING")
                 .bind(w)
                 .bind(user.user_id)
                 .execute(db)
-                .await?;
+                .await?
+                .rows_affected()
+                > 0;
             crate::account_events::members_changed(&st.hub, w, &[user.user_id]);
+            if joined {
+                crate::notify_mail::new_domain_member(st, w, user.user_id).await;
+            }
             json!({ "workspace-id": w })
         }
         other => return Err(ApiError::UnknownAction(other.to_string())),

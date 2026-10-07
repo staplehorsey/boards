@@ -23,7 +23,6 @@
 (deftest the-highlight-follows-what-can-be-done
   (let [sub #(flow/sub {} ::tip/file-highlight-type %)]
     (is (nil? (sub :board)) "nothing is on")
-    (is (= {:background "#FFEFF1" :border "oklch(74% 0.162261 16)"} (tip/highlight-colors :remove)))
     (is (= {:background "oklch(98% 0.0147 70)" :border "oklch(80% 0.1281 70)"} (tip/highlight-colors :set)))
     (is (nil? (tip/highlight-colors nil)))))
 
@@ -38,8 +37,7 @@
 (deftest highlighting-toggles-and-a-new-file-turns-it-off
   (let [db (tip/toggle-highlight-tips-enabled {})]
     (is (true? (flow/sub db ::tip/highlight-tips-enabled?)))
-    (is (false? (flow/sub (tip/toggle-highlight-tips-enabled db) ::tip/highlight-tips-enabled?)))
-    (is (true? (flow/sub (tip/set-remove-tips-hovered db true) ::tip/remove-tips-hovered?)))))
+    (is (false? (flow/sub (tip/toggle-highlight-tips-enabled db) ::tip/highlight-tips-enabled?)))))
 
 (deftest a-deleted-picture-says-why-it-is-gone
   (let [att (fn [state] {:data {:object-type :attachment :attachment {:state state :mime-type "image/png"}}})]

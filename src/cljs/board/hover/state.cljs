@@ -37,7 +37,7 @@
 (defn frame-label-rect
   "The part of a frame's label that is hit: its last line, at least 48px (on
   screen) wide, scaled by `zoom` (the label is drawn at screen size).
-  Original: Jmf (also board.frame.state/title-hit-rect)."
+  Original: Jmf."
   [object zoom]
   (let [r (get-in object [:data :rect])
         t (get-in object [:data :text-rect])
@@ -282,7 +282,7 @@
               (fn [{:keys [pos hover?]} _ _] (when hover? pos))
               (fn [vk id] {:pos [::viewport/pointer-pos vk] :hover? [::hover-object-id? vk id]}))
 
-(flow/reg-sub ::top-hover-object-id(fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
+(flow/reg-sub ::top-hover-object-id (fn [db vk] (:item-id (flow/sub db ::top-hover-object vk))))
 
 (defn active-top-hover-object
   "The object a press at window point `window-pos` lands on (groups aside),
