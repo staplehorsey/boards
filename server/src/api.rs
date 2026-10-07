@@ -56,6 +56,8 @@ pub async fn call(
     body: Option<Json<Call>>,
 ) -> ApiResult<Json<Value>> {
     let p = body.map(|b| b.0.params).unwrap_or(Value::Null);
+    // Anonymous visitors of a share link may call only a few actions.
+    crate::visitors::check_action(&user, &action)?;
     let db = &st.db;
     let me = user.user_id;
     let out = match action.as_str() {
@@ -71,7 +73,7 @@ pub async fn call(
             let (tz, offset): (Option<String>, Option<i32>) =
                 sqlx::query_as("SELECT tz_region, gmt_offset FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let mut out = json!({ "user-id": me, "email": email, "name": name, "data": data, "workspaces": workspaces,
-                "ai?": crate::ai::enabled(&st), "tz-region": tz, "gmt-offset": offset });
+                "ai?": crate::ai::enabled(&st) && !user.visitor, "tz-region": tz, "gmt-offset": offset, "visitor?": user.visitor });
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
             }
@@ -103,6 +105,11 @@ pub async fn call(
         "account.get-avatar" => {
             // Someone who shares a workspace with the user: for avatars of people no longer in the open one.
             let id: Uuid = opt_param(&p, "user-id")?.unwrap_or(me);
+            // An anonymous visitor (a viewer of a link, or the author of an anonymous comment).
+            let visitor: bool = sqlx::query_scalar("SELECT visitor FROM users WHERE user_id = $1").bind(id).fetch_optional(db).await?.unwrap_or(false);
+            if visitor {
+                return Ok(Json(json!({ "user-id": id, "name": "Anonymous viewer", "first-name": "Anonymous", "last-name": "viewer", "email": "", "visitor?": true })));
+            }
             let row: Option<(String, String)> = sqlx::query_as(
                 "SELECT u.name, u.email FROM users u WHERE u.user_id = $1 AND ($1 = $2 OR EXISTS (
                    SELECT 1 FROM members a JOIN members b USING (workspace_id) WHERE a.user_id = $1 AND b.user_id = $2))",
@@ -121,6 +128,7 @@ pub async fn call(
         a if crate::favorites::handles(a) => crate::favorites::call(&st, &user, a, &p).await?,
         a if crate::requests::handles(a) => crate::requests::call(&st, &user, a, &p).await?,
         a if crate::notifications::handles(a) => crate::notifications::call(&st, &user, a, &p).await?,
+        a if crate::oauth::handles(a) => crate::oauth::call(&st, &user, a, &p).await?,
         a @ ("voting.start" | "voting.get" | "voting.vote" | "voting.end") => crate::voting::call(&st, &user, a, &p).await?,
         "link.enrich" => {
             // The title and description of a public web page, for the link menu.
@@ -410,7 +418,8 @@ pub async fn call(
             sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             json!(items::children(db, parent).await?)
         }
-        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link" | "items.set-share-password"
+        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link" | "items.set-share-password" | "items.set-share-anonymous" | "guests.leave-item"
+            | "workspace.get-link-access" | "workspace.set-link-access"
             | "items.list-shared-with-me" | "items.sync-shared") => sharing::call(&st, &user, a, &p).await?,
 
         other => return Err(ApiError::UnknownAction(other.to_string())),

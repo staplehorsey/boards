@@ -28,6 +28,10 @@ pub fn handles(action: &str) -> bool {
 
 /// Whether `user` runs this server (and isn't calling with an API token).
 pub async fn is_admin(st: &AppState, user: &CurrentUser) -> ApiResult<bool> {
+    // An anonymous visitor runs nothing (visitors.rs).
+    if user.visitor {
+        return Ok(false);
+    }
     if user.token_workspace.is_some() || st.config.platform_admins.is_empty() {
         return Ok(false);
     }
