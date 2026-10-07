@@ -196,3 +196,90 @@
   "The line under a file's name: its type and size. Original: CZb."
   [{:keys [file-name file-name-override mime-type file-size]}]
   (str (if file-name-override file-name (mime-info mime-type :name)) " · " (size-text (or file-size 0))))
+
+;; ---------------------------------------------------------------------------
+;; Frame, size, flip: what the context bar of a picture changes
+
+(def frame-padding
+  "How far a picture's frame reaches beyond it on every side. Original: y7b."
+  8)
+
+(defn framed? [object] (boolean (get-in object [:data :style :frame])))
+
+(defn turned?
+  "Whether the picture lies a quarter or three quarters turned (its width and
+  height are then the picture's height and width). Original: r7b."
+  [object]
+  (contains? #{90 270} (get-in object [:data :angle])))
+
+(defn pdf? [object] (= "pdf" (extension (attachment object))))
+
+(defn completed? [object] (= :completed (:state (attachment object))))
+
+(defn natural-picture-size
+  "The size the picture has at 100%: the size it was added at (the part of it
+  the crop leaves), swapped when turned. Original: w7b."
+  [object]
+  (let [{:keys [width height]} (or (get-in object [:data :size]) (natural-size (attachment object)))
+        {cw :width ch :height} (get-in object [:data :crop])]
+    (when (and width height)
+      (let [w (* width (or cw 1))
+            h (* height (or ch 1))]
+        (if (turned? object) {:width h :height w} {:width w :height h})))))
+
+(defn- rounded-out
+  "Original: Sq."
+  [{:keys [x y width height]}]
+  {:x (js/Math.floor x) :y (js/Math.floor y) :width (js/Math.ceil width) :height (js/Math.ceil height)})
+
+(defn- outset-all [{:keys [x y width height]} d]
+  {:x (- x d) :y (- y d) :width (+ width (* 2 d)) :height (+ height (* 2 d))})
+
+(defn- inset-all [{:keys [x y width height]} d]
+  {:x (+ x d) :y (+ y d) :width (- width (* 2 d)) :height (- height (* 2 d))})
+
+(defn picture-rect
+  "The part of the rect the picture fills: without the frame. Original: sF."
+  [object]
+  (let [rect (get-in object [:data :rect])
+        inner (if (framed? object) (inset-all rect frame-padding) rect)
+        {nw :width nh :height} (natural-picture-size object)]
+    (rounded-out (if (and nw (pos? nw)) (assoc inner :height (* nh (/ (:width inner) nw))) inner))))
+
+(defn at-100?
+  "Whether the picture is at its natural size. Original: z7b."
+  [object]
+  (let [{:keys [width height]} (picture-rect object)
+        natural (natural-picture-size object)]
+    (and (some? natural) (= width (:width natural)) (= height (:height natural)))))
+
+(defn with-frame
+  "`object` with its frame on or off; the frame is added around the picture,
+  and removed from around it, the picture keeping its shape. Original: KRg."
+  [object on?]
+  (if (= on? (framed? object))
+    object
+    (let [rect (get-in object [:data :rect])]
+      (-> object
+          (assoc-in [:data :style :frame] on?)
+          (assoc-in [:data :rect] (rounded-out (if on?
+                                                 (outset-all rect frame-padding)
+                                                 (picture-rect object))))))))
+
+(defn scaled-to-100
+  "`object` at the natural size of its picture, from the same top left corner.
+  Original: LRg."
+  [object]
+  (if-let [natural (natural-picture-size object)]
+    (let [{:keys [x y]} (get-in object [:data :rect])
+          size (if (framed? object)
+                 (outset-all (assoc natural :x 0 :y 0) frame-padding)
+                 natural)]
+      (assoc-in object [:data :rect] (rounded-out {:x x :y y :width (:width size) :height (:height size)})))
+    object))
+
+(defn flipped
+  "`object` mirrored left to right as it looks: a picture lying on its side
+  is mirrored the other way round in its own axes. Original: s7b."
+  [object]
+  (update-in object [:data (if (turned? object) :flip-v :flip-h)] not))

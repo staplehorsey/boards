@@ -4,6 +4,12 @@
   color, author and the duplicate/comment/more buttons.
   Original: options* (f7, main.js:489258) and the components around it."
   (:require [board.attachment.access :as access]
+            [board.attachment.model :as attachment-model]
+            [board.attachment.state :as attachment-state]
+            [board.attachment.upload :as attachment-upload]
+            [board.image.state]
+            [app.root.state]
+            [common.attachment.views.pdf]
             [board.contextbar.freeze]
             [board.movable.state.add :as add]
             [app.contextbar.views :as contextbar-views]
@@ -1818,18 +1824,115 @@
   [button {:on-click #(flow/dispatch :board.group.state.upd/ungroup-groups vk ids)
            :tooltip "Ungroup" :shortcut [c/mod-key c/shift-key "G"] :icon :obj-ungroup-20}])
 
+(defn- attachment-kind
+  "The kind (:image, :video, a file's) all of `objects` are, else nil. Original: vk over wF."
+  [objects]
+  (single-value (map #(attachment-model/kind (attachment-model/attachment %)) objects)))
+
+(defn- download-button
+  "Saves the file. Original: SNg."
+  [object]
+  [button {:icon :download-20 :tooltip "Download file" :disabled? (not (attachment-model/completed? object))
+           :on-click #(attachment-upload/download! (attachment-model/attachment object))}])
+
+(defn- replace-button
+  "Picks another file for the attachment to hold. Original: fnh (uRg)."
+  [object vk]
+  [button {:icon :image-replace-20 :disabled? (not (attachment-model/completed? object))
+           :tooltip (case (attachment-model/kind (attachment-model/attachment object))
+                      :image "Replace image"
+                      :video "Replace video"
+                      "Replace file")
+           :on-click #(attachment-state/open-file-input! vk :file (:item-id object))}])
+
+(defn- frame-button
+  "A white border around a picture. Original: Omh."
+  [ids vk]
+  (let [framed? (selection-value ids vk attachment-model/framed?)]
+    [button {:icon :frame-20 :tooltip "Frame" :active? framed?
+             :on-click (fn []
+                         (doseq [id ids] (flow/dispatch :board.image.state/toggle-frame id (not framed?)))
+                         (flow/dispatch ::undo/reg-checkpoint :operation :undo/toggle-frame))}]))
+
+(defn- scale-button
+  "Back to the picture's own size. Original: Rmh."
+  [ids vk]
+  [button {:icon :scale-100-20 :tooltip "Scale to 100%" :disabled? (true? (selection-value ids vk attachment-model/at-100?))
+           :on-click (fn []
+                       (doseq [id ids] (flow/dispatch :board.image.state/reset-scale id))
+                       (flow/dispatch ::undo/reg-checkpoint :operation :undo/reset-scale))}])
+
+(defn- crop-button
+  "Original: Vmh."
+  [object vk]
+  (when (crop-state/croppable? object)
+    [button {:icon :crop-constrained-20 :tooltip "Crop image" :aria-label "Crop image" :data-wc "crop-button"
+             :on-click #(flow/dispatch :board.image.crop.state/start-crop vk (:item-id object))}]))
+
+(defn- flip-button
+  "Original: Xmh."
+  [ids]
+  [button {:icon :flip-horizontal-20 :tooltip "Flip horizontal"
+           :on-click #(update-objects! ids :undo/flip attachment-model/flipped)}])
+
+(defn- file-rename-button
+  "Edits the name a file card shows. Original: knh."
+  [id vk]
+  (let [editing? (<sub :board.input.state/is-input-object-id? id vk)]
+    [button {:icon :rename-20 :active? editing? :tooltip (if editing? "Finish renaming" "Rename")
+             :shortcut (if editing? ["Esc"] ["Enter"])
+             :on-click (fn []
+                         (if editing?
+                           (flow/dispatch :board.input.state/unset-input-object-id)
+                           (do (flow/dispatch :board.viewport.main.state/scroll-object-into-view (first (<sub ::objects [id] vk)) :text-rect? true)
+                               (flow/dispatch :board.input.state/set-input-object-id id vk :force? true :autoselect :all))))}]))
+
+(defn- preview-button
+  "Opens a PDF in the viewer. Original: hnh."
+  [object]
+  (when (attachment-model/pdf? object)
+    [:<> [button {:icon :expand-20 :tooltip "Preview" :disabled? (not (attachment-model/completed? object))
+                  :on-click #(flow/dispatch :app.root.state/push-modal :common.attachment.views.pdf/pdf-viewer-modal
+                                            {:attachment (attachment-model/attachment object)})}]
+     [wide-divider]]))
+
+;; An attachment's bar depends on what the selected ones are. Original: f7 of :object
+;; (inh for pictures, jnh for videos, mnh for any other file; main.js:495771).
 (defmethod options* :attachment [_ ids vk]
-  ;; An image can be cropped (editor.image.crop.state, board.image.crop).
-  (let [id (when (= 1 (count ids)) (first ids))
-        object (when id (<sub :items.state/item (:file-id vk) id))]
+  (let [objects (<sub ::objects ids vk)
+        id (when (= 1 (count ids)) (first ids))
+        object (when id (first objects))
+        kind (attachment-kind objects)]
     [frame {:ids ids :viewport-key vk}
-     [filter-selection ids vk]
-     (when (and object (crop-state/croppable? object))
-       [:<> [button {:icon :crop-freeform-20 :tooltip "Crop" :data-wc "crop-button"
-                     :on-click #(flow/dispatch :board.image.crop.state/start-crop vk id)}]
-        [divider]])
-     (when object [:<> [access/link-access-button object] [divider]])
-     [more-buttons ids vk]]))
+     (case kind
+       :image [:<>
+               [filter-selection ids vk]
+               (when object [:<> [download-button object] [wide-divider]])
+               [text-button ids vk]
+               [wide-divider]
+               [frame-button ids vk]
+               [divider]
+               [scale-button ids vk]
+               (when object
+                 [:<> [divider] [crop-button object vk] [divider] [rotate-button ids vk]
+                  [divider] [flip-button ids] [divider] [replace-button object vk]])
+               [more-buttons ids vk]]
+       :video [:<>
+               (when object [:<> [download-button object] [wide-divider]])
+               [text-button ids vk]
+               [wide-divider]
+               [frame-button ids vk]
+               [divider]
+               [scale-button ids vk]
+               (when object [:<> [divider] [replace-button object vk]])
+               [more-buttons ids vk]]
+       [:<>
+        [filter-selection ids vk]
+        (when object
+          [:<> [preview-button object] [download-button object] [divider] [file-rename-button id vk]
+           [divider] [replace-button object vk] [wide-divider]])
+        (when object [:<> [access/link-access-button object] [divider]])
+        [more-buttons ids vk :separator? false]])]))
 
 (defmethod options* :group [_ ids vk]
   (let [id (when (= 1 (count ids)) (first ids))]
@@ -1932,6 +2035,8 @@
 (defmethod text-features :default [_] #{:text-size :block-types :align})
 (defmethod text-features :shape [_] #{:text-size :block-types :align :vertical-align})
 (defmethod text-features :connector [_] #{:text-size :block-types :text-color :label-background})
+;; A picture's caption has no alignment: it is centered.
+(defmethod text-features :attachment [_] #{:text-size :block-types})
 
 (defn- label-background-controls
   "No background / White background for connector labels, unless every

@@ -101,7 +101,7 @@
   {:item-id object-id :parent-id board-id :item-type :object
    :data (cond-> {:object-type :attachment :attachment attachment :rect rect :v 91}
            (contains? #{:video :image} (model/kind attachment))
-           (assoc :size (select-keys rect [:width :height]) :text-anchor nil :text-rect nil :hitboxes nil :ref-item-deps nil))})
+           (assoc :size (or (model/natural-size attachment) (select-keys rect [:width :height])) :text-anchor nil :text-rect nil :hitboxes nil :ref-item-deps nil))})
 
 (defn insert-attachment-object
   "Adds the object of a file whose upload is under way, and selects it
@@ -168,7 +168,7 @@
                      (update :data dissoc :size))
           object (cond-> object
                    (contains? #{:video :image} (model/kind attachment))
-                   (assoc-in [:data :size] (select-keys rect [:width :height])))
+                   (assoc-in [:data :size] (or (model/natural-size attachment) (select-keys rect [:width :height]))))
           db (upd/update-object db (rerender db object))]
       (-> (selection/select-object db viewport-key (items/get-item db object-id))
           (undo/reg-checkpoint)))

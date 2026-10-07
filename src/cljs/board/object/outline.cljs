@@ -6,27 +6,37 @@
 
 (defn outline
   "The outline of `object`: its :outline-path, else its :outline-rect, else
-  its :path, else its rect. Original: ADc."
-  [object]
+  its :path, else its rect. With :scale, shrunk about its center by that
+  factor. Original: ADc (and a path's scale)."
+  [object & {:keys [scale]}]
   (let [{:keys [outline-path outline-rect path rect]} (:data object)
-        ->up (fn [p] (unipath/fromPaperJSON (js/JSON.parse (paper/->json p))))]
+        about (fn [{:keys [x y width height]}] [(+ x (/ width 2)) (+ y (/ height 2))])
+        ->up (fn [p]
+               (let [[cx cy] (about rect)
+                     p (if scale (paper/scale p scale scale cx cy) p)]
+                 (unipath/fromPaperJSON (js/JSON.parse (paper/->json p)))))
+        scaled-rect (fn [r]
+                      (let [[cx cy] (about r) w (* scale (:width r)) h (* scale (:height r))]
+                        {:x (- cx (/ w 2)) :y (- cy (/ h 2)) :width w :height h}))
+        rect* (fn [r] (unipath/Unipath.rectangle (clj->js (if scale (scaled-rect r) r))))]
     (cond outline-path (->up outline-path)
-          outline-rect (unipath/Unipath.rectangle (clj->js outline-rect))
+          outline-rect (rect* outline-rect)
           path (->up path)
-          :else (unipath/Unipath.rectangle (clj->js rect)))))
+          :else (rect* rect))))
+
+(defn crosses?
+  "Whether outlines `a` and `b` cross or touch each other (Kqb: paths that
+  intersect, not one inside the other)."
+  [^js a ^js b]
+  (boolean (and a b (.intersects a b))))
+
+(defn center-line
+  "The outline of the straight line between the centers of `a` and `b`, rects."
+  [a b]
+  (let [mid (fn [{:keys [x y width height]}] #js {:x (+ x (/ width 2)) :y (+ y (/ height 2))})]
+    (unipath/Unipath.line (mid a) (mid b))))
 
 (defn curved?
   "Whether the outline is more than the object's rect."
   [object]
   (let [{:keys [outline-path path]} (:data object)] (boolean (or outline-path path))))
-
-(defn overlap?
-  "Whether outlines `a` and `b` cross or one lies in the other (what the
-  original's kv intersects tests, Kqb)."
-  [^js a ^js b]
-  (boolean
-   (when (and a b)
-     (or (pos? (.-length (.getIntersections a b)))
-         (some-> (.getPointAt a 0) (as-> p (.contains b p)))
-         (some-> (.getPointAt b 0) (as-> p (.contains a p)))))))
-

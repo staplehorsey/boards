@@ -575,7 +575,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Cards (grid view)
 
-(defn- card-label
+(defn card-label
   "Original: tHh."
   [{:keys [text icon class]}]
   [:span {:class (cx (css :align-items :flex-start :background-color (v :bg-panel)
@@ -590,7 +590,7 @@
                                  :padding-right "16px" :padding-bottom "13px" :padding-left "8px"))}
     text]])
 
-(defn- board-thumbnail
+(defn board-thumbnail
   "A board's objects as an image. Original: Tbi/Sbi."
   [item]
   (let [id (:item-id item)
@@ -602,7 +602,7 @@
       [:div {:class (css :background-size :cover "us-276da2af")
              :style {:background-image (str "url(" url ")") :padding-bottom "52.3333%"}}])))
 
-(defn- item-thumbnail
+(defn item-thumbnail
   "The preview of an item in its card. Original: item-thumbnail*. A tabbed
   folder shows its first page (multipage.views.thumbnail: thumbnail-item)."
   [item]
@@ -612,7 +612,7 @@
                  [item-thumbnail (<sub :items.state/item id)])
     nil))
 
-(defn- card-thumbnail
+(defn card-thumbnail
   "Original: vHh."
   [child]
   [:span {:class (css :background-color (v :bg-canvas) :border-bottom-left-radius "3px" :border-bottom-right-radius "3px"

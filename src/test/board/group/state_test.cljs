@@ -1,6 +1,7 @@
 (ns board.group.state-test
   (:require [board.group.state :as group]
-            [cljs.test :refer [deftest is]]))
+            [cljs.test :refer [deftest is]]
+            [geom.paper :as paper]))
 
 (defn- note [id x y w h & [parent]]
   {:item-id id :parent-id :board :item-type :object
@@ -83,3 +84,21 @@
         "a frame under the overlay still takes it")
     (is (= :note (group/calc-parent-id (items note (shape :overlay :w-overlay 50 50 300 300 0)) child))
         "an overlay under the note leaves it")))
+
+(defn- outlined [id object-type rect path]
+  {:item-id id :parent-id :board :item-type :object
+   :data (cond-> {:object-type object-type :rect rect} path (assoc :path path))})
+
+(deftest a-shape-takes-only-what-lies-within-its-outline
+  ;; A parallelogram leaning right: its left edge runs from (50, 0) to (0, 100).
+  (let [parallelogram (outlined :p :w-shape {:x 0 :y 0 :width 200 :height 100}
+                             (paper/path [[50 0] [200 0] [150 100] [0 100]] true))
+        within (outlined :in :shape {:x 80 :y 20 :width 60 :height 60} nil)
+        ;; Inside the parallelogram's rect, but across its slanted left edge.
+        across (outlined :across :shape {:x 20 :y 10 :width 60 :height 80} nil)
+        ;; Inside its rect and wholly outside the outline, in the corner it leaves empty.
+        outside (outlined :out :shape {:x 5 :y 5 :width 20 :height 20} nil)
+        items (into {} (map (juxt :item-id identity)) [parallelogram within across outside])]
+    (is (= :p (group/calc-parent-id items within)))
+    (is (nil? (group/calc-parent-id items across)) "an outline that crosses the edge is not inside")
+    (is (nil? (group/calc-parent-id items outside)) "nor is what lies out of it")))

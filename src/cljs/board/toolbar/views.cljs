@@ -37,6 +37,7 @@
             [workspace.settings.state]
             [board.simple-note.state]
             [board.template.state]
+            [common.tourtip :as tourtip]
             [board.text.object.state]
             [board.tool.state :as tool]
             [board.toolbar.add-menu.s]
@@ -413,13 +414,19 @@
 (defn- active-tool-key [] (:key (<sub ::tool/active-pri-tool)))
 
 (defn- template-tip
-  "The \"Find templates here\" tip by the template button; leaving it
-  resets the first-close flag of the templates sidebar. Original: RYg.
-  The tip itself (p3f) points from the templates sidebar to the button; with
-  no sidebar here (board.sidebar.templates.state) it is never shown."
+  "The \"Find templates here\" tip by the template button, shown once the
+  templates sidebar was closed by hand the first time; leaving it resets that
+  flag. Original: RYg."
   []
   (r/with-let [_ nil]
-    nil
+    (when (<sub :board.sidebar.templates.state/show-tourtip?)
+      [tourtip/tourtip {:title "Find templates here"
+                        :text "Use the toolbar button to browse and add templates to your board."
+                        :image "/s/images/template-browser-tooltip-2x_feaa05b9935b8e5f82fa1d4c793377a5.png"
+                        :aspect-ratio "248 / 140"
+                        :anchor-id "template-browser-tool"
+                        :on-show #(flow/dispatch :board.sidebar.templates.state/set-tourtip-seen true)
+                        :on-dismiss #(flow/dispatch :board.sidebar.templates.state/set-user-closed-sidebar-first-time false)}])
     (finally (flow/dispatch :board.sidebar.templates.state/set-user-closed-sidebar-first-time false))))
 
 (defn- more-tools

@@ -1025,11 +1025,13 @@
   the text of the object being edited to it. Original: the --color-text of
   the editor's theme."
   [object]
-  (some (fn walk [x]
-          (when (vector? x)
-            (or (when (and (= :text (first x)) (map? (second x))) (:fill (second x)))
-                (some walk (rest x)))))
-        (get-in object [:data :gfx])))
+  ;; (A file card's first text is the white type on its icon: its name has the default color.)
+  (when-not (= :attachment (object-type object))
+    (some (fn walk [x]
+            (when (vector? x)
+              (or (when (and (= :text (first x)) (map? (second x))) (:fill (second x)))
+                  (some walk (rest x)))))
+          (get-in object [:data :gfx]))))
 
 (defn- metrics
   "Hidden samples of each block type the editor measures. Original: the

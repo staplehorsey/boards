@@ -73,7 +73,7 @@ These namespaces are missing, but the feature is there:
 | Feature | Class | What it does for the user | Evidence | Size | Server work |
 |---|---|---|---|---|---|
 | Paste from FigJam, Miro and Lucidchart | PARTIAL (Excalidraw done) | Copy shapes in those apps and paste them as native board objects | `board.clipboard.figjam.normalize`, `common.clipboard.miro`; "Lucid import rejected", "Clipboard import rejected"; `board/clipboard/state.cljs:14` TODO | M | none |
-| Image and file attachment actions | PARTIAL (crop done) | Replace an image, video or file in place, flip it, scale it to 100%, download it, open a PDF in a viewer | `common.attachment.views.pdf` (`pdf-viewer-modal`); "Replace image", "Replace video", "Replace file", "Flip horizontal", "Scale to 100%" | M | none (`attachment.download` exists) |
+| Image and file attachment actions | DONE on boards (docs: lane H) | Done: the bar of a picture (download, add text as a caption, frame, scale to 100%, crop, rotate, flip horizontal, replace), of a video (download, text, frame, scale, replace) and of a file (preview a PDF in the viewer, download, rename, replace). Not on boards in the original either: a lightbox (it is for docs and comments only). Missing: the "Sorry, this image is missing" notice over a picture whose file will not load | `common.attachment.views.pdf` (`pdf-viewer-modal`), `board.image.state` (`toggle-frame`, `reset-scale`); `board/attachment/editing.cljs`, `board/attachment/model.cljs` | S | none |
 | Copy link options | PARTIAL | The share link's "Include board position" and "Open in presentation mode" switches | `board.share.views.link` (`include-pos?`, `presentation?`); `items.url.opts` already parses the position | S | none |
 | Hover preview of linked items | DONE (boards and docs, in docs and on the canvas, after 400 ms; folders have none, as in the original, whose previewable? needs a file thumbnail) | Hovering a board, doc or folder mention on the canvas (or in a doc) shows a preview card | `board.editor.element.ref.preview.canvas/item-hover-preview`, `editor.ref.preview.state`; `:ref-icon` TODO at `board/canvas/draw.cljs:276` | M | none (thumbnails exist) |
 
@@ -251,6 +251,28 @@ In order:
     dictionary, leaving a shared item, table cell comments (M), Sort descending.
 17. Larger and less central: Slack (L), SCIM (L), desktop tabs (L), FigJam, Miro and Lucid paste (M), AI agent
     diagram tools (M).
+
+## What the reference's template service would provide
+
+The browser and sidebar are built (`template.browser.*`, `board.sidebar.templates.*`). The vendor's own templates come from a
+server folder (`standard-template-folder-id`) that is not shipped, so the port lists only the user's own templates. The
+bundle holds the *vocabulary* of that library (main.js:445686-445698) but not the templates themselves: their names, boards
+and thumbnails live on the server, so a bundled starter set would have to be written from scratch. The vocabulary:
+
+- **Categories** (the browser's left list, `bej`): Popular, Diagrams, Product docs, Project management, Whiteboarding,
+  Wireframes. Older ones kept as "[LEGACY]": Getting started, Design, Flowchart / diagram, Project management,
+  Brainstorming, Strategy, Team ops, Research.
+- **Uses** (`iNm`): Customer success, Data analytics, Design, Education / student, Engineering, IT, Leadership,
+  Marketing, Operations, Product management, Sales.
+- **Tags** (`jNm`, 27): Agile, Analysis, Just for fun, Launch plans, Mind maps, Notes, Org charts, Planning,
+  Presentation, Prioritization, Process, Productivity, Product roadmaps, Project one-pagers, Remote teams, Retrospective,
+  System architecture, Team building, Timeline, User flows, Wiki / knowledge base, Wireframe, Boards picks, Workshop and
+  three hidden partner groups (Reforge, Webflow, Lenny Rachitsky).
+- **Kinds**: Artifact, Example, Snippet, Tutorial.
+- The sidebar's first group is a random sample of "Getting Started" templates (3, plus up to 8 more).
+
+Decision for the user: ship a small bundled set (say a dozen boards across Popular, Diagrams, Project management,
+Whiteboarding and Wireframes), or leave the gallery to the users' own templates.
 
 ## Out of scope
 

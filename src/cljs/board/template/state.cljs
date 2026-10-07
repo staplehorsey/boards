@@ -5,11 +5,13 @@
             [board.clipboard.state :as clipboard]
             [board.state.access]
             [board.tool.state :as tool]
-            [board.viewport.state]
+            [board.viewport.state :as viewport]
             [common.shortcut :as shortcut]
+            [geom.rect :as rect]
             [items.state :as items]
             [items.state.select]
             [template.state :as template]
+            [template.state.importer :as importer]
             [uni.flow :as flow]))
 
 (defmethod tool/pri-tool :add-template [k]
@@ -29,32 +31,60 @@
 
 ;; The template browser: the saved templates, each used for a new board or
 ;; inserted into the open one. Its view is template.views.
+(defn open-browser
+  "Opens the template browser. `opts`: :source (where from, for tracking),
+  :file-id (the file templates go into) and :template-id (a template to
+  preview). Original: kYf."
+  [db opts]
+  (root/set-modal-view db ::template-dialog (assoc opts :viewport-key (open-board-vk db))))
+
 (flow/reg-event ::open-template-dialog
+                ;; The Template tool: the templates go into the open board. Original: PYg.
                 ;; With :location-id (a tabbed folder's From template), Use makes the board there.
                 (fn [db & [{:keys [location-id]}]]
-                  (root/set-modal-view db ::template-dialog (cond-> {:viewport-key (open-board-vk db)}
-                                                              location-id (assoc :location-id location-id)))))
+                  (open-browser db (if location-id
+                                     {:source :new-from-template :parent-id location-id}
+                                     {:source :import-board-toolbar :file-id (:file-id (open-board-vk db))}))))
 
 (flow/reg-event ::open-doc-template-dialog
                 ;; The slash menu's Template item: the templates for docs.
                 (fn [db & _] (root/set-modal-view db ::doc-template-dialog {})))
 
-(defn insert-template
-  "Adds a copy of the objects of template `template-id` to the board of
-  viewport `vk`, and closes the browser."
-  [db template-id vk]
-  (let [children (remove :deleted (vals (items/children db template-id)))
+(defn- overlaps?
+  "Whether two rects share more than an edge. Original: uZa."
+  [a b]
+  (not (or (>= (rect/left a) (rect/right b)) (<= (rect/right a) (rect/left b))
+           (>= (rect/top a) (rect/bottom b)) (<= (rect/bottom a) (rect/top b)))))
+
+(defn- placement
+  "Where the top left of the imported objects (of bounds `bounds`) goes: in the
+  middle of the view, or, when that lies over the board's content (with 80 around
+  it), below it. Original: NYg."
+  [db vk bounds]
+  (let [visible (flow/sub db :board.viewport.state/visible-canvas-rect vk)
+        content (rect/bounding-rect
+                 (keep #(get-in % [:data :rect])
+                       (filter #(and (= :object (:item-type %)) (not (:deleted %)))
+                               (vals (get-in db [:items (:file-id vk) :woc :items])))))
+        content (when content (rect/outset content {:left 80 :top 80 :right 80 :bottom 80}))
+        centered {:x (+ (rect/left visible) (/ (- (:width visible) (:width bounds)) 2))
+                  :y (+ (rect/top visible) (/ (- (:height visible) (:height bounds)) 2))}
+        centered (if (and content (overlaps? (merge bounds centered) content))
+                   (assoc centered :y (rect/bottom content))
+                   centered)]
+    centered))
+
+(defmethod importer/import-content :board
+  [db file children {:keys [fit?]}]
+  (let [vk (open-board-vk db)
         objects (filter #(= :object (:item-type %)) children)
         ;; A table's head and rows are items of the template of their own.
         table-items (filterv #(#{:tb-head :tb-row} (:item-type %)) children)
-        db (root/close-modal db)]
-    (if (and (seq objects) vk (flow/sub db :board.state.access/readwrite? vk))
-      (clipboard/paste-objects db vk {:objects (vec objects) :table-items table-items :copy-id (str (random-uuid))})
+        bounds (rect/bounding-rect (map #(get-in % [:data :rect]) objects))]
+    (if (and (seq objects) bounds (= (:file-id vk) (:item-id file)) (flow/sub db :board.state.access/readwrite? vk))
+      ;; The new board's view fits what came in; an open board's shows it. Original: nLc, E0c.
+      (-> (clipboard/paste-objects db vk {:objects (vec objects) :table-items table-items :copy-id (str (random-uuid))
+                                          :to-pos (placement db vk bounds)})
+          (cond-> fit? (viewport/zoom-to-content vk)
+                  (not fit?) (viewport/scroll-selected-objects-into-view vk)))
       db)))
-
-(flow/reg-event ::insert-template insert-template)
-
-(flow/reg-event ::use-template
-                (fn [db template-id & [location-id]]
-                  (-> (root/close-modal db)
-                      (template/use-template template-id location-id))))
