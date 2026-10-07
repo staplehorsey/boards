@@ -5,6 +5,9 @@
   SVG in board coordinates. Original: Ieh (main.js:319733), ceh/beh/aeh
   (main.js:319596-319620, 493651) and the mouse handlers feh/oeh/keh/qeh."
   (:require [app.context-menu.views :as context-menu]
+            [board.attachment.deleted-overlay :as deleted-overlay]
+            [board.debug.views.overlay :as debug-overlay]
+            [common.clipboard.state]
             [board.canvas.events :as events]
             [board.canvas.views.contextmenu :as contextmenu]
             [board.canvas.pointer.views :as pointer]
@@ -133,6 +136,36 @@
   (reset! viewport/pointer-window-pos (page-pos e))
   (flow/dispatch ::on-mouse-move' vk (event-info e) :quiet))
 
+(defn- on-drag-over
+  "Dropping is allowed where the board can be edited. Original: Aeh."
+  [vk ^js e]
+  (.preventDefault e)
+  (.stopPropagation e)
+  (set! (.. e -dataTransfer -dropEffect)
+        (if (flow/sub @flow/app-db :board.state.access/readwrite? vk) "copy" "none")))
+
+(defn- on-drag-enter-or-leave
+  "Original: zeh, Beh."
+  [^js e]
+  (.preventDefault e)
+  (.stopPropagation e))
+
+(defn- on-drop
+  "What is dropped on the board is added to it where it is dropped: files as
+  attachments, other content as if pasted there (zQ through psd). Original: Ceh."
+  [vk ^js e]
+  (.stopPropagation e)
+  (when (flow/sub @flow/app-db :board.state.access/readwrite? vk)
+    (.preventDefault e)
+    (let [data (.-dataTransfer e)
+          files (vec (array-seq (.-files data)))
+          html (.getData data "text/html")
+          uri (.getData data "text/uri-list")
+          text (let [t (.getData data "text/plain")] (if (seq t) t uri))
+          pos (flow/sub @flow/app-db ::viewport/window->board-pos vk {:x (.-clientX e) :y (.-clientY e)})]
+      (when (or (seq files) (seq html) (seq text))
+        (flow/dispatch :common.clipboard.state/handle-paste vk {:files files :pos pos :html html :text text})))))
+
 (defn svg-layer
   "An SVG in board coordinates over the canvas. Original: beh."
   [vk {:keys [class style]} & children]
@@ -148,8 +181,10 @@
   The movement overlays (WOf) are sprites, see board.canvas.facets.movement.
   Other people's moving, selected and edited objects (ech) are drawn with their
   cursors by board.multiplayer.views/cursors (board.viewport.views).
-  TODO(port): videos (Ydh), image cropping (Hbh), the debug overlay (Iah) and
-  deleted attachments (p$g)."
+  The videos' players (Ydh) and the image cropping (Hbh) are DOM and SVG over the
+  board in board.viewport.views (board.video.views, board.image.crop.views), the
+  debug overlay (Iah) is board.debug.views.overlay and the deleted attachments'
+  notices (p$g) board.attachment.deleted-overlay."
   [vk]
   (let [history? (<sub :board.history.state/history-mode? (:pane-id vk))]
     [:<>
@@ -165,9 +200,9 @@
        ^{:key "guides"} [guides-views/guides-layer vk])
      (when-not history?
        ^{:key "measurement-guides"} [guides-views/measurement-guides vk])
-     ;; Stands in for the debug overlay (Iah → Hah → Eah).
-     ^{:key "debug"} [:g [:g]]
+     ^{:key "debug"} [:g [debug-overlay/debug-overlay vk]]
      ^{:key "present"} [present-views/highlight]
+     ^{:key "deleted-attachments"} [deleted-overlay/deleted-attachments vk]
      ^{:key "eraser"} [eraser/eraser-circle vk]]))
 
 (defn- svg-layers
@@ -203,8 +238,11 @@
   "Original: Ieh.
   The press, click and double click on objects (feh, heh, oeh, teh) are here, and
   the layers show for a restricted change as for any other (it only blurs).
-  TODO(port): drag and drop and paste on the canvas (weh, xeh, yeh, zeh, Aeh,
-  Beh, Ceh: files and the clipboard)."
+  What is dropped on the canvas (Ceh, Aeh, zeh, Beh) is added to the board; the
+  touch handlers (weh, xeh, yeh) are board.canvas.views.touch.
+  TODO(port): dragging items of the sidebar onto the canvas (I1f, O1f, ZZe, NK):
+  the original drops them as links to the item (boards-type link objects, which
+  the link renderer does not make yet)."
   [vk active?]
   (let [controller (pointer/use-controller vk active?)
         el (react/use-ref nil)]
@@ -224,6 +262,10 @@
            :on-click #(on-click vk %)
            :on-double-click #(on-double-click vk %)
            :on-context-menu #(on-context-menu vk %)
+           :on-drag-enter on-drag-enter-or-leave
+           :on-drag-leave on-drag-enter-or-leave
+           :on-drag-over #(on-drag-over vk %)
+           :on-drop #(on-drop vk %)
            :on-mouse-leave #(flow/dispatch ::on-mouse-leave' vk (event-info %))
            :data-wc "canvas-overlay"
            :style {:cursor (<sub ::overlay/mouse-cursor vk)}

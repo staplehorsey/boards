@@ -182,15 +182,7 @@
     [:div {:ref (touch/viewport-ref vk)
            :class (cx viewport-class (css :position :relative :flex-grow 1))
            :style {:background-color bg}
-           ;; Files dropped on the board are added to it (Ceh).
-           :on-drag-over (fn [^js e]
-                           (when (attachment/files-in-drag? e)
-                             (.preventDefault e)
-                             (set! (.. e -dataTransfer -dropEffect) "copy")))
-           :on-drop (fn [^js e]
-                      (when (attachment/files-in-drag? e)
-                        (.preventDefault e)
-                        (attachment/drop-files! vk e)))
+           ;; What is dropped on the board is added to it by the overlay (Ceh).
            "data-editor-scroll-mode" "board"}
      ;; d1h (stats) is a debug overlay the local app does not have.
      ^{:key "kb"} [:f> keyboard vk]
