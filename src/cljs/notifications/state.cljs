@@ -49,7 +49,9 @@
   "Reads the first page of notifications, or the one after `cursor`. Original:
   jye (notifications.list)."
   [db & {:keys [cursor]}]
-  (when (and (api/server-mode?) (workspace-id db))
+  ;; A guest of a shared item (or an anonymous visitor) has no inbox in its workspace.
+  (when (and (api/server-mode?) (workspace-id db)
+             (not (:guest (some #(when (= (workspace-id db) (:workspace-id %)) %) (get-in db [:user :workspaces])))))
     (-> (api/call! "notifications.list" (cond-> {:workspace-id (workspace-id db) :limit 100}
                                           cursor (assoc :cursor cursor)))
         (.then #(flow/dispatch ::fetched % cursor))

@@ -54,6 +54,10 @@ pub(crate) fn tools() -> Vec<Value> {
 }
 
 pub async fn handle(State(st): State<AppState>, user: CurrentUser, Json(req): Json<Value>) -> Response {
+    // MCP is for accounts (an anonymous visitor's cookie doesn't reach it).
+    if let Err(e) = crate::visitors::require_account(&user) {
+        return e.into_response();
+    }
     let id = req.get("id").cloned();
     let method = req["method"].as_str().unwrap_or_default().to_string();
     // Notifications get no answer.

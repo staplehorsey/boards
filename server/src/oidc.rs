@@ -214,7 +214,8 @@ pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult
 
 /// `GET /invite/{token}`: joins the workspace, logging in first if needed.
 pub async fn invite(State(st): State<AppState>, Path(token): Path<String>, user: Option<CurrentUser>) -> ApiResult<Response> {
-    match user {
+    // An anonymous visitor signs in (or up) first.
+    match user.filter(|u| !u.visitor) {
         Some(u) => {
             let workspace = workspaces::accept_invitation(&st.db, &token, u.user_id).await?;
             crate::account_events::members_changed(&st.hub, workspace, &[u.user_id]);
@@ -225,21 +226,6 @@ pub async fn invite(State(st): State<AppState>, Path(token): Path<String>, user:
         None if st.config.auth == crate::config::AuthMode::Builtin => Ok(redirect(&format!("/auth/login?invite={}", urlencode(&token)))),
         None => Ok(redirect(&format!("/auth/login?next={}", urlencode(&format!("/invite/{token}"))))),
     }
-}
-
-/// `GET /share/{token}`: opens a link share (logging in first if needed).
-pub async fn share_link(State(st): State<AppState>, Path(token): Path<String>, user: Option<CurrentUser>) -> ApiResult<Response> {
-    let Some(u) = user else {
-        return Ok(redirect(&format!("/auth/login?next={}", urlencode(&format!("/share/{token}")))));
-    };
-    let opened = match crate::sharing::call(&st, &u, "items.open-share-link", &serde_json::json!({ "token": token })).await {
-        Ok(opened) => opened,
-        // A link with a password: the app asks for it (the password page), then opens the item.
-        Err(ApiError::Coded(StatusCode::LOCKED, "password-required", _)) => return Ok(redirect(&format!("/?share={}", urlencode(&token)))),
-        Err(e) => return Err(e),
-    };
-    let item = opened["item-id"].as_str().unwrap_or_default();
-    Ok(redirect(&format!("/?item={item}")))
 }
 
 #[derive(Deserialize)]

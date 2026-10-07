@@ -35,10 +35,11 @@
 (flow/reg-event ::failed (fn [db message] (-> db (assoc ::error message) (dissoc ::busy?))))
 
 (defn show-share-menu
-  "Opens the Share dialog of item `item-id`. Original: show-share-menu."
-  [db item-id & _]
+  "Opens the Share dialog of item `item-id`, on `:initial-tab` (:share, or
+  :embed for a board). Original: show-share-menu."
+  [db item-id & [{:keys [initial-tab]}]]
   (-> (dissoc db ::error ::new-link)
-      (root/set-modal-view modal-id {:item-id item-id})
+      (root/set-modal-view modal-id {:item-id item-id :initial-tab initial-tab})
       (load-shares item-id)
       (load-access-requests item-id)))
 
@@ -80,6 +81,12 @@
                           (cond-> {:share-id share-id} (seq password) (assoc :password password)))))
 
 (flow/reg-event ::link-made (fn [db url] (assoc db ::new-link url)))
+
+;; Whether people who aren't signed in get the link's access (comments, edits)
+;; or only view. Original: "Allow anonymous comments" (:allow-visitor-updates).
+(flow/reg-event ::set-share-anonymous
+                (fn [db item-id share-id allow?]
+                  (share! db item-id "items.set-share-anonymous" {:share-id share-id :allow allow?})))
 
 (flow/reg-event ::unshare
                 (fn [db item-id share-id]

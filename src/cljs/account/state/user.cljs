@@ -44,7 +44,7 @@
   "Tells the server the browser's time zone when it differs from the one it
   has (the daily digest goes out in the person's morning). Original: BKb."
   [db]
-  (when (and (api/server-mode?) (api/logged-in? db))
+  (when (and (api/server-mode?) (api/logged-in? db) (not (get-in db [:user :visitor?])))
     (try
       (let [stored (select-keys (:user db) [:tz-region :gmt-offset])
             current (browser-timezone)]
