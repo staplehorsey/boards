@@ -466,6 +466,8 @@ fn make_mind_nodes(
         ":level": level, ":rect": rect_json(at.0, y, 40.0, 72.0), ":inherited-style": inherited,
         ":url": null, ":is-root?": false, ":parent-object-id": parent_id, ":only-block-tag": ":p", ":marks": { "#set": [] },
         ":hitboxes": null, ":ref-item-deps": null, ":style": null, ":v": 91, ":order": [order],
+        // The page lays the map out (the node places here are a first guess).
+        ":needs-relayout?": true,
     });
     let this = d.clone();
     out.push(Made { id, data: d });
@@ -1089,6 +1091,7 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
                 ":object-type": ":mindmap", ":autosize": true, ":content": content_of(&json!(str_of(o, "text").unwrap_or("Mind map")), OBJECT_TAGS)?,
                 ":hitboxes": null, ":inherited-style": { ":deco": ":outline", ":layout": layout, ":lines": ":curvy" },
                 ":is-root?": true, ":level": 0, ":ref-item-deps": null, ":style": null, ":url": null, ":v": 91,
+                ":needs-relayout?": true,
                 ":rect": rect_json(x, y, 40.0, 72.0), ":order": [order],
             });
             let root_id = Uuid::new_v4();
