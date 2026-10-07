@@ -10,7 +10,7 @@
             [board.input.state]
             [board.selection.state :as selection]
             [board.selection.views.multiselect :as multiselect]
-            [board.table.edit :as edit]
+            [board.table.edit]
             [board.table.model :as model]
             [board.table.render :as table-render]
             [common.reactions.state.emoji]
@@ -78,7 +78,7 @@
 (defn- board-pos [vk ^js e]
   (flow/sub @flow/app-db ::viewport/window->board-pos vk {:x (.-pageX e) :y (.-pageY e)}))
 
-(defn- quiet!
+(defn- update-db!
   "Applies `f` to the db without the event log: what the original does in
   the press handler of a cell is plain calls, not events."
   [f & args]
@@ -106,7 +106,7 @@
                     {:move (fn [^js ev _]
                              (when (instance? js/Element (.-target ev))
                                (reset! last-info (multiselect/event-info ev))
-                               (quiet! extend-selection vk id (board-pos vk ev))))
+                               (update-db! extend-selection vk id (board-pos vk ev))))
                      :key (fn [_ _])
                      :finish (fn [^js ev {:keys [reason]}]
                                (let [info (if (and ev (#{:release :lost-release :missed-release :press} reason))
@@ -174,7 +174,7 @@
       (.stopPropagation e)
       (when (flow/sub db :board.input.state/is-input-object-id? id vk)
         ;; Another cell is pressed: the cell in input mode is left (it is no event).
-        (quiet! editor-state/exit-input-mode id))
+        (update-db! editor-state/exit-input-mode id))
       (press-cell-or-gap! vk object e pos))))
 
 (defn- press-cell-or-gap! [vk object ^js e pos]
@@ -196,9 +196,9 @@
           :else
           (do (flow/dispatch :common.table.selection.state/set-select-cell-mouse-pressed true)
               (cond
-                (and (.-shiftKey e) sel) (quiet! select id (:anchor sel) cell :cells)
+                (and (.-shiftKey e) sel) (update-db! select id (:anchor sel) cell :cells)
                 (not (and sel (in-selection? sel cell) (not= (:anchor sel) (:focus sel))))
-                (quiet! select id cell cell :cells))
+                (update-db! select id cell cell :cells))
               (press-cell! vk id e)
               (when ready (flow/dispatch :editor.core.state.focus/set-dom-focus id false))
               (.preventDefault e)))))))
@@ -210,5 +210,5 @@
     (if (pressable? vk object e)
       (press! vk object e pos)
       (do (when-not (flow/sub db ::selection/selected-object-id? vk id)
-            (quiet! clear id))
+            (update-db! clear id))
           (default vk object e pos)))))

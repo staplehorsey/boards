@@ -52,8 +52,6 @@
           (assoc-in [model/selection-key table-id] {:anchor at :focus at :kind :cells})
           (input/set-input-object-id table-id vk :force? true :click-pos click-pos)))))
 
-(flow/reg-event ::start-edit start-edit)
-
 ;; A click into the cell whose editor is ready puts that cell in input mode.
 ;; Original: set-input-cell-id (P3k).
 (flow/reg-event :common.table.editor.state/set-input-cell-id

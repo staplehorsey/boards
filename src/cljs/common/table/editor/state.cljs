@@ -9,7 +9,7 @@
   Here the board's text editor (board.editor.views) is the DOM of a cell in
   input mode only: the cell with the focus is drawn by the canvas, so its
   ready editor has no DOM, and its mount is the events the original's editor
-  has on mounting (board.table.views/cell-editor)."
+  has on mounting (board.table.views, cell-editor*)."
   (:require [board.input.state :as input]
             [board.table.format :as format]
             [board.table.model :as model]

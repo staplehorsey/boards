@@ -6,7 +6,7 @@
   into the cells from the selected one on. Original: the table's copy and paste
   (the :table-hiccup of the clipboard's whi payload; common.table.*)."
   (:require [board.object.state.upd :as upd]
-            [board.selection.state :as selection]
+            [board.selection.state]
             [board.table.model :as model]
             [board.table.ops :as ops]
             [board.table.render :as table-render]
