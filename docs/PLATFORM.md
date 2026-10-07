@@ -110,8 +110,10 @@ machine: live sync is in memory, and Postgres does the rest.
     different containers only see each other's changes on their next sync);
   - uploads in a bucket (above): files on one container's volume aren't
     seen by the others;
-  - its own share of Postgres connections: each opens up to 20, plus one
-    for listening.
+  - its share of Postgres connections: each opens up to
+    `DATABASE_POOL_SIZE` (default 20), plus one for listening; keep
+    containers × (pool + 1) under the database's `max_connections` (100 by
+    default) with room for Zitadel and maintenance.
   Sign-in rate limits are per container. A container that loses its
   database connection for a while tells its clients to resync when it is
   back. `perf/cluster.sh` runs three behind a small TCP proxy

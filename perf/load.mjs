@@ -12,7 +12,7 @@
 //   --objects K [2000]: the board's objects at the start
 //   --duration S [30]  --edit-interval MS [1000]: mean pause between an editor's actions
 //   --presence-hz H [10]: an editor's pointer updates per second
-//   --viewer-presence-hz H [0]
+//   --viewer-presence-hz H [0]: a viewer's presence (its view, its pointer as it moves)
 //   --workers W [3]  --track T [20]: clients (of each kind) that keep full state to check convergence
 //   --connect-rate R [300]: new connections per second  --label NAME
 //   --sample S [200]: viewers that measure latency (the others only count bytes)
@@ -48,6 +48,8 @@ const opt = {
   // Guests catch up with items.sync-shared since their stag (the client since
   // the initial-load change); --guest-since 0 for the client before it.
   guestSince: (args['guest-since'] ?? '1') !== '0',
+  // First loads as snapshots (--snapshots 0: inline, as before them).
+  snapshots: (args.snapshots ?? '1') !== '0',
 };
 const log = (...xs) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...xs);
 
@@ -169,7 +171,7 @@ const next = i => inbox[i].length ? Promise.resolve(inbox[i].shift()) : new Prom
 const all = async (msg) => { workers.forEach(w => w.send(msg)); return Promise.all(workers.map((_, i) => next(i))); };
 
 const cfg = {base: opt.base, workspaceId, boardId, objectIds, mode: opt.mode, editIntervalMs: opt.editIntervalMs,
-  presenceHz: opt.presenceHz, viewerPresenceHz: opt.viewerPresenceHz, guestSince: opt.guestSince};
+  presenceHz: opt.presenceHz, viewerPresenceHz: opt.viewerPresenceHz, guestSince: opt.guestSince, snapshots: opt.snapshots};
 workers.forEach((w, i) => w.send({cmd: 'init', cfg, clients: specs.filter((_, k) => k % W === i)}));
 await Promise.all(workers.map((_, i) => next(i)));
 
@@ -258,7 +260,7 @@ const result = {
     writesPerSec: +(sum('writes') / runSecs).toFixed(1),
     msgsInPerSec: Math.round(sum('msgsIn') / runSecs), mbInPerSec: +(sum('bytesIn') / runSecs / 1e6).toFixed(2),
     msgsOutPerSec: Math.round(sum('msgsOut') / runSecs), kbOutPerSec: +(sum('bytesOut') / runSecs / 1e3).toFixed(1),
-    resyncs: sum('resyncs'), syncs: sum('syncs'), syncMB: +(sum('syncBytes') / 1e6).toFixed(1), closes: sum('closes'),
+    resyncs: sum('resyncs'), syncs: sum('syncs'), syncMB: +(sum('syncBytes') / 1e6).toFixed(1), closes: sum('closes'), reconnects: sum('reconnects'),
     marksSeen: sum('marksSeen'), presenceSeen: sum('presenceSeen'), presenceFrames: sum('presenceFrames')},
   latency: Object.fromEntries(Object.entries(hists).map(([k, h]) => [k, h.summary()])),
   server: {processes: pids.length, rssEachMB: p1?.each.map(e => Math.round(e.rss)), rssBeforeConnectMB: beforeConnect && +beforeConnect.rss.toFixed(0), rssAfterConnectMB: afterConnect && +afterConnect.rss.toFixed(0),

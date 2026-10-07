@@ -14,14 +14,14 @@ import WebSocket from 'ws';
 import {randomBytes, randomUUID} from 'node:crypto';
 import net from 'node:net';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
-import {api, Hist, MARK_RE, now, sticky, sleep} from './lib.mjs';
+import {api, Hist, MARK_RE, now, request, sticky, sleep} from './lib.mjs';
 
 let cfg;
 const clients = [];
 const stats = {
   msgsIn: 0, bytesIn: 0, msgsOut: 0, bytesOut: 0, loadBytes: 0,
-  writes: 0, writeItems: 0, acked: 0, errors: 0, resyncs: 0, syncs: 0, syncBytes: 0, closes: 0, connectFailures: 0,
-  marksSeen: 0, presenceSeen: 0, presenceFrames: 0,
+  writes: 0, writeItems: 0, acked: 0, errors: 0, resyncs: 0, syncs: 0, syncBytes: 0, closes: 0, reconnects: 0, connectFailures: 0,
+  marksSeen: 0, presenceSeen: 0, presenceFrames: 0, snapshotBytes: 0,
 };
 let hist = newHists();
 function newHists() {
@@ -30,6 +30,16 @@ function newHists() {
 const setup = [];   // {total, load, socket, bytes}
 let running = false;
 let runCpu, runStarted, loopDelay, runStats = {};
+
+// A masked WebSocket text frame with `text`.
+function wsFrame(text) {
+  const payload = Buffer.from(text);
+  const n = payload.length;
+  const head = n < 126 ? Buffer.from([0x81, 0x80 | n]) : Buffer.from([0x81, 0x80 | 126, n >> 8, n & 255]);
+  const mask = randomBytes(4);
+  for (let i = 0; i < n; i++) payload[i] ^= mask[i & 3];
+  return Buffer.concat([head, mask, payload]);
+}
 
 const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
 
@@ -50,13 +60,28 @@ class Client {
   // What the client loads: the workspace's items (member) or the shared board's (guest).
   async fetchSync() {
     const shared = cfg.mode === 'link' && !this.editor;
+    // A first load comes as a snapshot (a URL, signed; then fetched, as a CDN would serve it), as the client asks.
+    const snapshot = cfg.snapshots && this.stag === 0;
     const res = shared
-      ? await api(this.base, this.cookie, 'items.sync-shared', cfg.guestSince ? {'item-id': cfg.boardId, since: this.stag} : {'item-id': cfg.boardId}, {raw: true})
-      : await api(this.base, this.cookie, 'items.sync', {'workspace-id': cfg.workspaceId, since: this.stag}, {raw: true});
+      ? await api(this.base, this.cookie, 'items.sync-shared', cfg.guestSince ? {'item-id': cfg.boardId, since: this.stag, 'snapshot?': snapshot} : {'item-id': cfg.boardId}, {raw: true})
+      : await api(this.base, this.cookie, 'items.sync', {'workspace-id': cfg.workspaceId, since: this.stag, 'snapshot?': snapshot}, {raw: true});
     stats.syncs++;
     stats.syncBytes += res.bytes;
-    this.absorb(res.body);
-    return res.bytes;
+    let bytes = res.bytes;
+    let body = res.body;
+    const m = snapshot && /"snapshot":"([^"]+)"/.exec(body);
+    if (m) {
+      const snap = await request(this.base, m[1], {headers: {'accept-encoding': 'gzip'}});
+      if (snap.status !== 200) throw new Error(`snapshot: ${snap.status}`);
+      bytes += snap.bytes;
+      stats.snapshotBytes += snap.bytes;
+      // The snapshot's items, then the answer's own.
+      const {items, ...rest} = JSON.parse(body);
+      // (Items first: the stag stays last, where light clients read it.)
+      body = JSON.stringify({items: JSON.parse(snap.body).items.concat(items), ...rest});
+    }
+    this.absorb(body);
+    return bytes;
   }
 
   absorb(body) {
@@ -87,7 +112,16 @@ class Client {
       setup.push({total: now() - t0, load: t1 - t0, socket: now() - t1, bytes: loadBytes});
       return;
     }
-    await new Promise((resolve, reject) => {
+    await this.openSocket(q);
+    const t2 = now();
+    setup.push({total: t2 - t0, load: t1 - t0, socket: t2 - t1, bytes: loadBytes});
+  }
+
+  // The socket; when it closes unasked, it opens again a second later, as
+  // the client does: catching up from its stag, and writing again what was
+  // not acknowledged (writes are idempotent upserts).
+  openSocket(q) {
+    return new Promise((resolve, reject) => {
       const ws = new WebSocket(`${this.base.replace('http', 'ws')}/api/events.sub?${q}`, {headers: {cookie: this.cookie}, perMessageDeflate: false});
       this.ws = ws;
       let opened = false;
@@ -111,12 +145,24 @@ class Client {
         opened = true;
         // The client catches up on what it missed while connecting.
         this.fetchSync().catch(() => {});
+        if (this.pending.length) {
+          const again = this.pending.flatMap(p => p.items);
+          this.pending = [];
+          this.write(again);
+        }
       });
       ws.on('error', e => { if (!opened) reject(e); });
-      ws.on('close', () => { if (opened && !this.closing) stats.closes++; this.closed = true; resolve(); });
+      ws.on('close', () => {
+        if (this.closing) { this.closed = true; resolve(); return; }
+        if (opened) stats.closes++;
+        resolve();
+        setTimeout(() => {
+          if (this.closing) return;
+          stats.reconnects++;
+          this.openSocket(q).catch(() => { this.closed = true; });
+        }, 1000);
+      });
     });
-    const t2 = now();
-    setup.push({total: t2 - t0, load: t1 - t0, socket: t2 - t1, bytes: loadBytes});
   }
 
   // A viewer that doesn't measure: the real upgrade on a plain TCP socket,
@@ -141,6 +187,8 @@ class Client {
           if (!head.startsWith('HTTP/1.1 101')) { sock.destroy(); reject(new Error(head.split('\r\n')[0])); return; }
           open = true;
           this.fetchSync().catch(() => {});
+          // Its board and view, as the client says when it opens a board.
+          if (cfg.viewerPresenceHz) this.presence();
           resolve();
         }
       });
@@ -150,9 +198,15 @@ class Client {
   }
 
   send(obj) {
-    if (this.ws?.readyState !== 1) return;
     const s = JSON.stringify(obj);
-    this.ws.send(s);
+    if (this.sink) {
+      // A viewer that only counts: the frame by hand (masked, as a client's are).
+      if (this.closed) return;
+      this.sink.write(wsFrame(s));
+    } else {
+      if (this.ws?.readyState !== 1) return;
+      this.ws.send(s);
+    }
     stats.msgsOut++;
     stats.bytesOut += s.length;
   }
@@ -204,7 +258,7 @@ class Client {
         break;
       case 'written': {
         const sent = this.pending.shift();
-        if (sent !== undefined) { stats.acked++; if (running) hist.ack.add(t - sent); }
+        if (sent !== undefined) { stats.acked++; if (running) hist.ack.add(t - sent.t); }
         break;
       }
       case 'error':
@@ -224,7 +278,7 @@ class Client {
   mark() { return `e|${this.idx}|${++this.seq}|${now().toFixed(2)}`; }
 
   write(items) {
-    this.pending.push(now());
+    this.pending.push({t: now(), items});
     stats.writes++;
     stats.writeItems += items.length;
     this.send({type: 'write', items});

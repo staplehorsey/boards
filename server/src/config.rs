@@ -20,6 +20,9 @@ pub struct Config {
     /// `HUB_BUS=postgres`: live updates cross to the other server processes
     /// sharing the database (bus.rs).
     pub hub_bus: bool,
+    /// `DATABASE_POOL_SIZE` (default 20): connections this process opens at
+    /// most. Several processes on one database share its `max_connections`.
+    pub database_pool_size: u32,
     /// How people sign in: built-in accounts, or Zitadel.
     pub auth: AuthMode,
     /// `SMTP_URL` (e.g. `smtps://user:pass@smtp.example.com`), to email
@@ -140,6 +143,7 @@ impl Config {
             stripe,
             dev_auth: var("DEV_AUTH").as_deref() == Some("1"),
             hub_bus: var("HUB_BUS").as_deref() == Some("postgres"),
+            database_pool_size: var("DATABASE_POOL_SIZE").and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(20),
             auth,
             smtp_url: var("SMTP_URL"),
             smtp_from: var("SMTP_FROM").unwrap_or_else(|| "Boards <boards@localhost>".into()),

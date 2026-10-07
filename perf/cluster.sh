@@ -5,7 +5,7 @@
 # Their pids go to perf/.cache/cluster.pids (the proxy's last), for
 # load.mjs (--pids) and for stopping them:
 #
-#   perf/cluster.sh [N]              # start (stops a previous cluster first)
+#   perf/cluster.sh [N]              # start (stops a previous cluster first); STORAGE=s3 for uploads in MinIO
 #   perf/cluster.sh stop
 #   node perf/load.mjs --base http://127.0.0.1:8200 --pids perf/.cache/cluster.pids …
 #   node perf/load.mjs --bases http://127.0.0.1:8201,http://127.0.0.1:8202,… (clients spread without the proxy)
@@ -24,7 +24,13 @@ db="${PERF_DB:-lane_q}"
 bin="${BIN:-$root/server/target/release/boards-server}"
 export DATABASE_URL="postgres://boards:devpassword@127.0.0.1:5434/$db"
 export DEV_AUTH=1 BILLING=off AUTH=builtin HUB_BUS=postgres RUST_LOG="${RUST_LOG:-warn}"
+# The processes share the database's connections (100 here, with other users).
+export DATABASE_POOL_SIZE="${DATABASE_POOL_SIZE:-10}"
 unset ZITADEL_ISSUER CLIENT_DIR
+# STORAGE=s3: uploads in the bucket of a MinIO on :9000 (deploy/docker-compose.dev.yml), shared by the processes.
+if [ "${STORAGE:-}" = "s3" ]; then
+  export S3_ENDPOINT=http://localhost:9000 S3_BUCKET=boards S3_ACCESS_KEY_ID=boardsdev S3_SECRET_ACCESS_KEY=devpassword S3_CREATE_BUCKET=1
+fi
 backends=()
 for i in $(seq 1 "$n"); do
   port=$((8200 + i))

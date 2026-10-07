@@ -208,6 +208,43 @@ At 50 editors and 5,000 viewers the load generator itself was saturated
 the ~65 writes/s they meant to; the viewers' presence then (before fix F)
 was ~450 MB/s. This is the scale that needs what "Beyond one server" says.
 
+### Several server processes
+
+`HUB_BUS=postgres` (server/src/bus.rs, docs/PLATFORM.md "Scaling"): each
+process's hub hears the others' through Postgres `LISTEN/NOTIFY`. Item
+changes are notified in the write's transaction (delivered at the commit,
+in commit order, to every process, the writer's too); presence crosses once
+a tick; events over the 7.8 KB a notification carries go through
+`hub_events`. `perf/cluster.sh 3` runs three behind `perf/proxy.mjs`
+(round robin); `perf/campaign-cluster.sh` compares one process with three,
+clients spread over the three as a load balancer would. Uploads were in
+MinIO (`STORAGE=s3`); each process had a pool of 10 connections
+(`DATABASE_POOL_SIZE`: three at the default 20, with the other lanes'
+servers, went past Postgres's 100 and some requests timed out waiting).
+
+One process (`single`) against three (`cluster3`), 2 interleaved runs each,
+machine load 5–23:
+
+| editors | viewers | viewers come in as | server | runs | connect: setup p50 / p95 | writes/s | items → editors p50 / p99 | items → viewers p50 / p99 | presence → viewers p50 / p99 | server CPU (100 = a core) | server RSS MB | DB transactions/s | diverged at the end (after 60 s) | machine load |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 500 | link guests | single | 2 | 134 ms / 378 ms | 13 | 12 ms / 93 ms | 10 ms / 92 ms | 52 ms / 105 ms | 17 | 51 | 81 | 0/30 (0), 0/30 (0) | 7, 9 |
+| 10 | 500 | link guests | cluster3 | 2 | 1.0 s / 1.9 s | 13 | 21 ms / 74 ms | 16 ms / 60 ms | 73 ms / 142 ms | 20 | 165 | 128 | 0/30 (0), 0/30 (0) | 8, 8 |
+| 50 | 2000 | link guests | single | 2 | 178 ms / 794 ms | 64 | 44 ms / 135 ms | 37 ms / 114 ms | 78 ms / 172 ms | 110 | 128 | 310 | 0/40 (0), 0/40 (0) | 9, 9 |
+| 50 | 2000 | link guests | cluster3 | 2 | 870 ms / 1.4 s | 58 | 74 ms / 446 ms | 66 ms / 404 ms | 115 ms / 385 ms | 106 | 229 | 351 | 0/40 (0), 0/40 (0) | 15, 12 |
+| 50 | 5000 | link guests | single | 2 | 308 ms / 1.2 s | 37 | 266 ms / 2.6 s | 253 ms / 2.4 s | 167 ms / 1.5 s | 77 | 304 | 183 | 1/40 (1), 0/40 (0) | 5, 17 |
+| 50 | 5000 | link guests | cluster3 | 2 | 1.3 s / 1.9 s | 26 | 194 ms / 1.5 s | 181 ms / 1.2 s | 229 ms / 878 ms | 112 | 390 | 186 | 0/40 (0), 0/40 (0) | 15, 23 |
+
+Every tracked client converged in every cluster run (writes made on one
+process, heard on the others in order). On this one 4-core machine three
+processes are not faster than one: they share the same cores, and each
+change takes a round trip through Postgres before anyone hears it (+10–30
+ms at p50). What the cluster buys is room beyond one machine: each process
+holds a third of the connections and does a third of the fan-out, and adding
+machines adds both. The single-process run at 50 editors + 5,000 viewers
+that shows a diverged client lost one editor's socket (the load generator
+did not reconnect then; it does now, as the client does) during a minute
+when the shared database refused new connections; it didn't happen again.
+
 ### A private section per member
 
 With a private section for every member (lane R), every member hides a

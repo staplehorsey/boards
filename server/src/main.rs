@@ -163,7 +163,7 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let mut config = Config::from_env()?;
-    let db = sqlx::postgres::PgPoolOptions::new().max_connections(20).connect(&config.database_url).await?;
+    let db = sqlx::postgres::PgPoolOptions::new().max_connections(config.database_pool_size).connect(&config.database_url).await?;
     sqlx::migrate!("./migrations").run(&db).await?;
     let http = reqwest::Client::new();
     // Zitadel may still be starting: retry setting up the login app.
