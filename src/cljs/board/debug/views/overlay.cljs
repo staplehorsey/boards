@@ -4,6 +4,7 @@
   Original: Iah, Hah, Eah and Gah (main.js:318153, 318112, 318043, 493384-493429),
   which swallow their own errors."
   (:require [board.debug.state :as state]
+            [board.debug.state.search :as search]
             [board.viewport.state :as viewport]
             [geom.paper :as paper]
             [uni.flow :as flow :refer [<sub]]))
@@ -42,10 +43,16 @@
    (for [[i [type data & opts]] (map-indexed vector (<sub ::state/highlighted-things))]
      ^{:key i} [:g (apply highlighted-thing type data vk opts)])
    (for [[id f] @state/elements]
-     ^{:key (str id)} [:g (f vk)])])
+     ^{:key (str id)} [:g (f vk)])
+   ;; The chunks the AI search reads the board in. Original: Fah.
+   (when (<sub ::search/chunk-highlighting-active?)
+     (let [zoom (<sub ::viewport/zoom vk)]
+       (for [[i r] (map-indexed vector (<sub ::search/highlighted-chunk-rects (:file-id vk)))]
+         ^{:key (str "chunk-" i)} [:rect (assoc r :fill "rgba(255,0,0,0.1)" :stroke "red" :stroke-width (* zoom 2)
+                                                :stroke-linecap "round" :stroke-linejoin "round")])))])
 
 (defn debug-overlay
   "Original: Iah."
   [vk]
-  (when (or (seq (<sub ::state/highlighted-things)) (seq @state/elements))
+  (when (or (seq (<sub ::state/highlighted-things)) (seq @state/elements) (<sub ::search/chunk-highlighting-active?))
     [overlay vk]))

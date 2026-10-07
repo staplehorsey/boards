@@ -9,6 +9,7 @@
   (:require [board.movable.state.add :as add]
             [board.tool.state :as tool]
             [board.wireframe.element.model :as model]
+            [board.code.state]
             [board.table.state]
             [board.table.views]
             [board.wireframe.element.controls]
