@@ -62,7 +62,8 @@
             r)
         r (normalized r)]
     (cond (= r (select-keys old [:x :y :width :height])) object
-          (and (= (:width r) (:width old)) (= (:height r) (:height old)))
+          ;; A moved object keeps its outline path (a cylinder's, a brace's) only by being drawn again.
+          (and (= (:width r) (:width old)) (= (:height r) (:height old)) (not (get-in object [:data :outline-path])))
           (move-model/translate-object object {:x (- (:x r) (:x old)) :y (- (:y r) (:y old))})
           :else (-> object
                     (assoc-in [:data :rect] (merge old r))
@@ -71,18 +72,21 @@
 (defn layout-objects
   "Lays out objects `ids` (and what lies in them) of the board in layers,
   flowing `direction` (:orientation/td, /bt, /lr, /rl; the flow most arrows
-  follow when nil), around where they were. Original: b6e."
-  [db file-id ids direction]
+  follow when nil), around where they were, or around `center` when given, the positions on a grid of `snap` when given.
+  `tweak` (a fn of the graph) can change what ELK is given first (the Mermaid
+  import sizes its labels and orders its nodes its own way, M4f). Original: b6e."
+  [db file-id ids direction & {:keys [center tweak snap]}]
   (let [objects (filter #(or (model/connector? %) (get-in % [:data :rect])) (subject db file-id ids))
         nodes (remove model/connector? objects)
         direction (or direction
                       (let [ids (set (map :item-id objects))
                             top (remove #(ids (get-in % [:data :parent-object-id])) objects)]
                         (model/direction-of (remove model/connector? top) (filter model/connector? top))))
-        center (some-> (rect/bounding-rect (keep object-model/full-rect objects))
-                       (as-> r {:x (+ (:x r) (/ (:width r) 2)) :y (+ (:y r) (/ (:height r) 2))}))
-        graph (when center (model/build-graph objects direction))
-        laid (when graph (try (model/layout graph center)
+        center (or center
+                   (some-> (rect/bounding-rect (keep object-model/full-rect objects))
+                           (as-> r {:x (+ (:x r) (/ (:width r) 2)) :y (+ (:y r) (/ (:height r) 2))})))
+        graph (when center (cond-> (model/build-graph objects direction) tweak tweak))
+        laid (when graph (try (model/layout graph center :snap snap)
                               (catch :default e (js/console.warn "Auto-layout failed" e) nil)))]
     (if-not laid
       db

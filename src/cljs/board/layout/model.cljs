@@ -380,8 +380,10 @@
 (defn layout
   "`graph` laid out by ELK and centered on `center` (rounded as the original
   does): the same graph with a rect on each node and a route on each edge,
-  nil without nodes. Original: J_e with q0e and m0e."
-  [graph center]
+  nil without nodes. With `snap` the positions of the nodes and the bends of
+  the routes go to the nearest multiple of it (n0e). Original: J_e with q0e
+  and m0e."
+  [graph center & {:keys [snap]}]
   (when (seq (:children graph))
     (let [js-root #js {:id "root" :layoutOptions (clj->js (layout-options (:direction graph)))
                        :children #js [] :edges #js []}]
@@ -391,8 +393,10 @@
             b (children-bounds (:children laid))
             delta {:x (js/Math.round (- (:x center) (+ (:x b) (/ (:width b) 2))))
                    :y (js/Math.round (- (:y center) (+ (:y b) (/ (:height b) 2))))}
-            shift (fn [n] (if (:x n) (shift-pt n delta) n))
-            laid (map-graph laid shift (fn [e] (cond-> e (:points e) (update :points (fn [ps] (mapv #(shift-pt % delta) ps))))))]
+            grid (fn [v] (if snap (* snap (js/Math.round (/ v snap))) v))
+            snapped (fn [p] (-> p (update :x grid) (update :y grid)))
+            shift (fn [n] (if (:x n) (snapped (shift-pt n delta)) n))
+            laid (map-graph laid shift (fn [e] (cond-> e (:points e) (update :points (fn [ps] (mapv #(snapped (shift-pt % delta)) ps))))))]
         laid))))
 
 ;; ---------------------------------------------------------------------------

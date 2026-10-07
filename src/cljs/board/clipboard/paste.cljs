@@ -11,6 +11,7 @@
             [board.clipboard.state :as state]
             [board.input.state :as input]
             [board.link.state.add :as link-add]
+            [board.mermaid.import :as mermaid-import]
             [board.movable.state.add :as movable-add]
             [board.object.model :as object-model]
             [board.object.render :as render]
@@ -232,6 +233,8 @@
         markdown? (data/markdown? text)
         payload? (some? (state/read-payload html))
         ;; One object selected: the text goes into it (unless the clipboard has more than text).
+        mermaid (when (not (or (seq files) payload? table))
+                  (mermaid-import/paste db vk text (flow/sub db ::viewport/visible-canvas-center vk)))
         into-selected (when (and (not (seq files)) (not payload?) (not (data/url? text)) (not table))
                         (paste-into-selected db vk {:text text}))]
     (cond
@@ -248,6 +251,9 @@
            (or (data/html-has? html :table) (data/html-has? html :image))
            (some #(#{:table :image} (:type %)) (data/html-items html)))
       (add-pieces db vk (data/html-items html) (start-at db vk pos))
+
+      ;; Text starting with graph or flowchart and a direction is a Mermaid flowchart.
+      mermaid mermaid
 
       (data/url? text)
       (add-link db vk text pos)
