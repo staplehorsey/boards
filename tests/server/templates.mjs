@@ -8,9 +8,9 @@ import {BASE, api, assert, login, objects, run, step, waitFor} from './lib.mjs';
 
 const tree = page => page.evaluate(() => window.__boards.tree());
 
-// The second item of the browser's list: the user's own templates ("My boards"), apart from the
+// The browser's second item (the first when Suggested has nothing to list): the user's own templates ("My boards"), apart from the
 // built-in starter set that Suggested and All list too.
-const ownTemplates = page => page.locator('[data-wc="template-browser-modal"] nav ul').first().locator('li').nth(1).locator('button, a').first().click();
+const ownTemplates = page => page.locator('[data-wc="template-browser-modal"] nav ul').first().locator('li').filter({hasNotText: 'Suggested'}).first().locator('button, a').first().click();
 
 await run('templates', async browser => {
   const alice = await login(browser, 'Alice');
