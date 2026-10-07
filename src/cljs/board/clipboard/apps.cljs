@@ -10,12 +10,14 @@
   clipboard's apps), with Ard for the messages."
   (:require [app.snackbar.state :as snackbar]
             [board.clipboard.apps.excalidraw :as excalidraw]
+            [board.clipboard.apps.figma :as figma]
             [board.clipboard.apps.lucid :as lucid]
             [board.clipboard.apps.miro :as miro]
             [board.clipboard.state :as state]))
 
 (def ^:private apps
   [{:read-clip miro/read-clip :convert miro/convert}
+   {:read-clip figma/read-clip :convert figma/convert}
    {:read-clip lucid/read-clip :convert lucid/convert}
    {:read-clip excalidraw/read-clip :convert excalidraw/convert}])
 
