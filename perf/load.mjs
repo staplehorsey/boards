@@ -191,16 +191,28 @@ const hists = {};
 for (const r of reports) for (const [k, counts] of Object.entries(r.hist)) (hists[k] ||= new Hist()).merge(new Hist(counts));
 
 // Convergence: every tracking client has the server's version of every item on the board.
-const truth = await api(opt.base, owner, 'items.sync-shared', {'item-id': boardId});
 const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
-const server = Object.fromEntries(truth.items.filter(i => i['parent-id'] === boardId || i['item-id'] === boardId)
+const serverState = async () => Object.fromEntries((await api(opt.base, owner, 'items.sync-shared', {'item-id': boardId})).items.filter(i => i['parent-id'] === boardId || i['item-id'] === boardId)
   .map(i => [i['item-id'], `${i.stag}:${i.deleted ? 'd' : ''}${fnv(i.data)}`]));
+let server = await serverState();
+const divergence = digests => {
+  const out = [];
+  for (const d of digests) {
+    const wrong = Object.keys(server).filter(id => d.digest[id] !== server[id]);
+    const extra = Object.keys(d.digest).filter(id => !(id in server));
+    if (wrong.length || extra.length) out.push({who: `${d.kind}${d.idx}`, closed: d.closed, wrong: wrong.length, extra: extra.length});
+  }
+  return out;
+};
 const digests = reports.flatMap(r => r.digests);
-const diverged = [];
-for (const d of digests) {
-  const wrong = Object.keys(server).filter(id => d.digest[id] !== server[id]);
-  const extra = Object.keys(d.digest).filter(id => !(id in server));
-  if (wrong.length || extra.length) diverged.push({who: `${d.kind}${d.idx}`, closed: d.closed, wrong: wrong.length, extra: extra.length});
+const diverged = divergence(digests);
+// Those behind: do they get there in the end?
+let eventually = diverged, waited = 3;
+while (eventually.length && waited < 60) {
+  await sleep(5000);
+  waited += 5;
+  server = await serverState();
+  eventually = divergence((await all({cmd: 'digests'})).flatMap(r => r.digests));
 }
 const expectedWrites = sum('acked');
 
@@ -228,7 +240,8 @@ const result = {
     insertsPerSec: Math.round((db1.inserted - db0.inserted) / runSecs), updatesPerSec: Math.round((db1.updated - db0.updated) / runSecs), backends: db1.backends} : null,
   loadgen: {cpuPct: +(reports.reduce((n, r) => n + r.cpu, 0) / ((now() - connectStart) / 1000) / 10).toFixed(0)},
   correctness: {tracked: digests.length, serverItems: Object.keys(server).length, diverged: diverged.length, examples: diverged.slice(0, 5),
-    lostEdits: expectedWrites === sum('writes') ? 0 : sum('writes') - expectedWrites},
+    divergedAfter: eventually.length, convergedAfterSecs: eventually.length ? null : waited,
+    lostEdits: sum('writes') - expectedWrites},
 };
 console.log(JSON.stringify(result, null, 1));
 const file = `${HERE}results/${opt.label}-${Date.now()}.json`;

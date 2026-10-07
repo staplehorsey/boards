@@ -32,6 +32,25 @@ pub(crate) async fn lineage(db: &PgPool, item: Uuid) -> ApiResult<Vec<Uuid>> {
     .await?)
 }
 
+/// The lineage (as `lineage` gives it) of each of `items`, in one query.
+pub(crate) async fn lineages<'e>(db: impl sqlx::PgExecutor<'e>, items: &[Uuid]) -> ApiResult<std::collections::HashMap<Uuid, Vec<Uuid>>> {
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "WITH RECURSIVE up(start, item_id, parent_id, depth) AS (
+             SELECT item_id, item_id, parent_id, 0 FROM items WHERE item_id = ANY($1)
+             UNION ALL
+             SELECT up.start, i.item_id, i.parent_id, up.depth + 1 FROM items i JOIN up ON i.item_id = up.parent_id WHERE up.depth < 64)
+         SELECT start, item_id FROM up ORDER BY start, depth",
+    )
+    .bind(items)
+    .fetch_all(db)
+    .await?;
+    let mut out: std::collections::HashMap<Uuid, Vec<Uuid>> = std::collections::HashMap::new();
+    for (start, id) in rows {
+        out.entry(start).or_default().push(id);
+    }
+    Ok(out)
+}
+
 /// The access `user` has to `item` through shares (not workspace roles).
 async fn shared_role(db: &PgPool, item: Uuid, user: Uuid) -> ApiResult<Option<Role>> {
     let ids = lineage(db, item).await?;

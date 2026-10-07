@@ -1,0 +1,133 @@
+{
+ "label": "base-e1-v10",
+ "at": "2026-10-07T02:45:24.180Z",
+ "opt": {
+  "db": "lane_q",
+  "editors": 1,
+  "viewers": 10,
+  "mode": "link",
+  "objects": 2000,
+  "duration": 30,
+  "editIntervalMs": 1000,
+  "presenceHz": 10,
+  "viewerPresenceHz": 0,
+  "workers": 3,
+  "track": 20,
+  "connectRate": 300,
+  "label": "base-e1-v10"
+ },
+ "git": "d866703",
+ "machine": {
+  "cpus": 4,
+  "loadAvg": [
+   13.51,
+   12.67,
+   8.52
+  ]
+ },
+ "connect": {
+  "clients": 11,
+  "connected": 11,
+  "failures": 0,
+  "secs": 1.8,
+  "totalMs": {
+   "p50": 1111.3,
+   "p95": 1624.8,
+   "p99": 1624.8,
+   "max": 1624.8
+  },
+  "loadMs": {
+   "p50": 640.1,
+   "p95": 1296.4,
+   "p99": 1296.4,
+   "max": 1296.4
+  },
+  "socketMs": {
+   "p50": 252.9,
+   "p95": 578.5,
+   "p99": 578.5,
+   "max": 578.5
+  },
+  "loadKB": 4364
+ },
+ "run": {
+  "secs": 30.1,
+  "writes": 33,
+  "acked": 33,
+  "errors": 0,
+  "unacked": 0,
+  "writesPerSec": 1.1,
+  "msgsInPerSec": 111,
+  "mbInPerSec": 0.07,
+  "msgsOutPerSec": 11,
+  "kbOutPerSec": 5.1,
+  "resyncs": 0,
+  "syncs": 0,
+  "syncMB": 0,
+  "closes": 0,
+  "marksSeen": 330,
+  "presenceSeen": 2930
+ },
+ "latency": {
+  "itemsToEditor": {
+   "n": 0,
+   "p50": null,
+   "p95": null,
+   "p99": null,
+   "max": null
+  },
+  "itemsToViewer": {
+   "n": 330,
+   "p50": 15.93,
+   "p95": 139.38,
+   "p99": 199.42,
+   "max": 199.42
+  },
+  "presenceToEditor": {
+   "n": 0,
+   "p50": null,
+   "p95": null,
+   "p99": null,
+   "max": null
+  },
+  "presenceToViewer": {
+   "n": 2930,
+   "p50": 1.27,
+   "p95": 14.86,
+   "p99": 76.72,
+   "max": 158.63
+  },
+  "ack": {
+   "n": 33,
+   "p50": 16.57,
+   "p95": 139.38,
+   "p99": 182.34,
+   "max": 182.34
+  }
+ },
+ "server": {
+  "cpuPct": 1,
+  "rssMB": 62,
+  "rssMaxMB": 62,
+  "fds": 57,
+  "threads": 5,
+  "cpuPctPeak": "2"
+ },
+ "db": {
+  "commitsPerSec": 19,
+  "rowsReadPerSec": 1606,
+  "insertsPerSec": 3,
+  "updatesPerSec": 6,
+  "backends": 16
+ },
+ "loadgen": {
+  "cpuPct": 5
+ },
+ "correctness": {
+  "tracked": 11,
+  "serverItems": 2005,
+  "diverged": 0,
+  "examples": [],
+  "lostEdits": 0
+ }
+}

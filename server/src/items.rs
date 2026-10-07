@@ -182,8 +182,25 @@ pub async fn write_unchecked(
         }
         out.push(row);
     }
+    // Where each item lies, so that each connection decides whether it may
+    // hear of it without asking the database (see ws). (Before the commit,
+    // so that the next write, waiting on this one's stag, publishes after it.)
+    let parents: Vec<Uuid> = {
+        let mut p: Vec<Uuid> = out.iter().filter_map(|i| i.parent_id).collect();
+        p.sort();
+        p.dedup();
+        p
+    };
+    let above = crate::sharing::lineages(&mut *tx, &parents).await?;
+    let lineage = out
+        .iter()
+        .map(|i| match i.parent_id {
+            None => vec![i.item_id],
+            Some(p) => above.get(&p).map(|l| std::iter::once(i.item_id).chain(l.iter().copied()).collect()).unwrap_or_default(),
+        })
+        .collect();
     tx.commit().await?;
-    hub.publish(workspace, Event::Items { stag: last, items: out.clone(), origin });
+    hub.publish_with(workspace, Event::Items { stag: last, items: out.clone(), origin }, lineage);
     // Mentions, replies and assignments notify the people they name. A failure
     // here must not fail the write that already committed.
     let changes: Vec<(&Item, Option<&(String, bool)>)> = out.iter().zip(before.iter()).map(|(i, b)| (i, b.as_ref())).collect();

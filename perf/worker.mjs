@@ -285,6 +285,8 @@ process.on('message', async msg => {
       process.send({type: 'report', stats, hist: Object.fromEntries(Object.entries(hist).map(([k, h]) => [k, h.counts])),
         digests: clients.filter(c => c.track).map(c => ({kind: c.kind, idx: c.idx, closed: !!c.closed, digest: c.digest()})),
         cpu: (cpu.user + cpu.system) / 1000});
+    } else if (msg.cmd === 'digests') {
+      process.send({type: 'digests', digests: clients.filter(c => c.track).map(c => ({kind: c.kind, idx: c.idx, closed: !!c.closed, digest: c.digest()}))});
     } else if (msg.cmd === 'close') {
       for (const c of clients) { c.closing = true; c.ws?.close(); }
       await sleep(200);

@@ -1,8 +1,14 @@
 //! Live updates: each workspace has a broadcast channel that carries
-//! committed item changes and presence to every connected client.
+//! committed item changes to every connected client, and one for presence
+//! (pointers, selections), which a connection that falls behind may miss.
+//! An event is published once, with what it takes to decide who may hear it,
+//! and encoded once: the connections only filter and send.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use axum::extract::ws::Utf8Bytes;
 
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -27,26 +33,80 @@ pub enum Event {
     Account { event: String, workspace_id: Option<Uuid> },
 }
 
+/// An event as published, shared by every connection that hears it: encoded
+/// to JSON at most once, however many connections send it.
+#[derive(Debug)]
+pub struct Published {
+    pub event: Event,
+    /// Where the event happened, for deciding who may hear it without asking
+    /// the database again for each connection: for `Items`, each item's
+    /// lineage (the item and its ancestors, nearest first), in the order of
+    /// `items`; for `Presence`, the board's. Empty when not known.
+    pub lineage: Vec<Vec<Uuid>>,
+    json: OnceLock<Utf8Bytes>,
+}
+
+impl Published {
+    pub fn new(event: Event, lineage: Vec<Vec<Uuid>>) -> Self {
+        Published { event, lineage, json: OnceLock::new() }
+    }
+
+    /// The event as the socket sends it.
+    pub fn json(&self) -> Utf8Bytes {
+        self.json.get_or_init(|| serde_json::to_string(&self.event).unwrap_or_default().into()).clone()
+    }
+}
+
+/// What a connection hears of a channel: its events, and (apart, since
+/// they may be dropped when a connection falls behind) presence.
+pub struct Subscription {
+    pub events: broadcast::Receiver<Arc<Published>>,
+    pub presence: broadcast::Receiver<Arc<Published>>,
+}
+
+struct Room {
+    events: broadcast::Sender<Arc<Published>>,
+    presence: broadcast::Sender<Arc<Published>>,
+}
+
+/// How many events a connection may fall behind before it is told to
+/// resync (events), or misses some (presence).
+const EVENTS_BUFFER: usize = 4096;
+const PRESENCE_BUFFER: usize = 1024;
+
 #[derive(Default)]
 pub struct Hub {
-    channels: Mutex<HashMap<Uuid, broadcast::Sender<Event>>>,
+    channels: Mutex<HashMap<Uuid, Room>>,
+    /// Subscriptions since rooms nobody hears were last cleared away.
+    subscribed: AtomicUsize,
 }
 
 impl Hub {
-    fn sender(&self, workspace: Uuid) -> broadcast::Sender<Event> {
+    /// Subscribes to the events of `key` (a workspace, or a user's own).
+    pub fn subscribe(&self, key: Uuid) -> Subscription {
         let mut channels = self.channels.lock().unwrap();
-        channels.retain(|_, tx| tx.receiver_count() > 0);
-        channels.entry(workspace).or_insert_with(|| broadcast::channel(1024).0).clone()
+        // Rooms nobody listens to any more go, now and then (not on every
+        // subscription: there is one room per connected user as well).
+        if self.subscribed.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
+            channels.retain(|_, r| r.events.receiver_count() > 0);
+        }
+        let room = channels.entry(key).or_insert_with(|| Room {
+            events: broadcast::channel(EVENTS_BUFFER).0,
+            presence: broadcast::channel(PRESENCE_BUFFER).0,
+        });
+        Subscription { events: room.events.subscribe(), presence: room.presence.subscribe() }
     }
 
-    pub fn subscribe(&self, workspace: Uuid) -> broadcast::Receiver<Event> {
-        self.sender(workspace).subscribe()
+    pub fn publish(&self, key: Uuid, event: Event) {
+        self.publish_with(key, event, vec![]);
     }
 
-    pub fn publish(&self, workspace: Uuid, event: Event) {
+    /// Publishes `event` with where it happened (see `Published::lineage`).
+    pub fn publish_with(&self, key: Uuid, event: Event, lineage: Vec<Vec<Uuid>>) {
         let channels = self.channels.lock().unwrap();
-        if let Some(tx) = channels.get(&workspace) {
-            let _ = tx.send(event);
+        if let Some(room) = channels.get(&key) {
+            let tx = if matches!(event, Event::Presence { .. }) { &room.presence } else { &room.events };
+            let _ = tx.send(Arc::new(Published::new(event, lineage)));
         }
     }
 }

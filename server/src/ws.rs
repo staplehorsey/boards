@@ -10,17 +10,22 @@
 //! - `{"type": "presence", "board-id": …, "state": {...}}` for its pointer,
 //!   selection or editing state.
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::response::Response;
+use futures::stream::SplitSink;
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use uuid::Uuid;
 
 use crate::auth::CurrentUser;
 use crate::error::ApiResult;
-use crate::hub::Event;
+use crate::hub::{Event, Published};
 use crate::items::{self, ItemWrite};
 use crate::state::AppState;
 use crate::workspaces::{self as ws, Role};
@@ -78,89 +83,181 @@ async fn inside(st: &AppState, root: Uuid, item: Uuid, parent: Option<Uuid>) -> 
     }
 }
 
+
+/// Who a connection may hear of: a guest only what is inside the item shared
+/// with them; a member all but what lies in private teams they aren't in.
+struct Audience {
+    root: Option<Uuid>,
+    hidden: HashSet<Uuid>,
+}
+
+impl Audience {
+    /// Whether what has `lineage` (it and its ancestors) may be heard of.
+    fn sees(&self, lineage: &[Uuid]) -> bool {
+        match self.root {
+            Some(r) => lineage.contains(&r),
+            None => !lineage.iter().any(|a| self.hidden.contains(a)),
+        }
+    }
+
+    /// `sees`, asking the database for the lineage (when the event didn't
+    /// carry it).
+    async fn sees_in_db(&self, st: &AppState, item: Uuid, parent: Option<Uuid>) -> bool {
+        match self.root {
+            Some(r) => inside(st, r, item, parent).await,
+            None if self.hidden.is_empty() => true,
+            None => {
+                let lineage = crate::sharing::lineage(&st.db, item).await.unwrap_or_default();
+                lineage.is_empty() || self.sees(&lineage)
+            }
+        }
+    }
+}
+
+/// What connection `me` with `audience` sends for `p`, if anything: the
+/// event as encoded once for everyone, or (when only some of its items may
+/// be heard of) those items, encoded for this connection.
+async fn outgoing(st: &AppState, audience: &Audience, me: Uuid, p: &Published) -> Option<Utf8Bytes> {
+    match &p.event {
+        Event::Items { stag, items, origin } => {
+            let mut keep = Vec::with_capacity(items.len());
+            for (i, item) in items.iter().enumerate() {
+                keep.push(match p.lineage.get(i).filter(|l| !l.is_empty()) {
+                    Some(l) => audience.sees(l),
+                    None => audience.sees_in_db(st, item.item_id, item.parent_id).await,
+                });
+            }
+            if keep.iter().all(|k| *k) {
+                Some(p.json())
+            } else if !keep.iter().any(|k| *k) {
+                None
+            } else {
+                let kept = items.iter().zip(&keep).filter(|(_, k)| **k).map(|(i, _)| i.clone()).collect();
+                serde_json::to_string(&Event::Items { stag: *stag, items: kept, origin: *origin }).ok().map(Into::into)
+            }
+        }
+        // A connection doesn't hear its own presence.
+        Event::Presence { connection, .. } if *connection == me => None,
+        Event::Presence { board_id, .. } | Event::Voting { board_id, .. } => {
+            let sees = match p.lineage.first().filter(|l| !l.is_empty()) {
+                Some(l) => audience.sees(l),
+                None => audience.sees_in_db(st, *board_id, None).await,
+            };
+            sees.then(|| p.json())
+        }
+        Event::Account { .. } if audience.root.is_some() => None,
+        Event::Closed => None,
+        Event::Account { .. } | Event::Left { .. } => Some(p.json()),
+    }
+}
+
+/// How long a connection may take to accept what is sent to it before it is
+/// let go (it reconnects and catches up).
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// At most this many events are taken at once, to be sent together.
+const BATCH: usize = 256;
+/// How long a board's lineage is reused for the presence on it.
+const BOARD_LINEAGE_TTL: Duration = Duration::from_secs(2);
+
+/// Sends `out` (one flush for all of it). False when the connection is gone
+/// or too slow.
+async fn send_all(tx: &mut SplitSink<WebSocket, Message>, out: &mut Vec<Utf8Bytes>) -> bool {
+    if out.is_empty() {
+        return true;
+    }
+    let sending = async {
+        for text in out.drain(..) {
+            tx.feed(Message::Text(text)).await?;
+        }
+        tx.flush().await
+    };
+    matches!(tokio::time::timeout(SEND_TIMEOUT, sending).await, Ok(Ok(())))
+}
+
 async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role: Role, root: Option<Uuid>) {
     let mut role = role;
     let connection = Uuid::new_v4();
-    let mut events = st.hub.subscribe(workspace);
+    let mut sub = st.hub.subscribe(workspace);
     // The account's own events (profile, settings, the list of workspaces).
     let mut account = st.hub.subscribe(user);
+    let hidden = if root.is_none() {
+        crate::teams::hidden_roots(&st.db, workspace, user).await.unwrap_or_default()
+    } else {
+        HashSet::new()
+    };
+    let mut audience = Audience { root, hidden };
+    // Connections that left, whose presence still on its way is dropped.
+    let mut gone: HashSet<Uuid> = HashSet::new();
+    let mut board_lineage: Option<(Uuid, Vec<Uuid>, Instant)> = None;
     let (mut tx, mut rx) = socket.split();
     let hello = json!({ "type": "hello", "connection": connection });
     if tx.send(Message::Text(hello.to_string().into())).await.is_err() {
         return;
     }
+    let mut out: Vec<Utf8Bytes> = Vec::new();
     loop {
         tokio::select! {
-            ev = events.recv() => {
-                let ev = match ev {
-                    Ok(ev) => ev,
-                    // Fell behind: tell the client to resync from its stag.
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        let _ = tx.send(Message::Text(json!({"type": "resync"}).to_string().into())).await;
-                        continue;
-                    }
-                    Err(_) => break,
-                };
-                if matches!(ev, Event::Closed) {
-                    break;
-                }
-                // A connection doesn't hear its own presence.
-                if matches!(&ev, Event::Presence { connection: c, .. } if *c == connection) {
-                    continue;
-                }
-                // Nor does anyone hear of what's in a private team they aren't in.
-                let ev = if root.is_none() {
+            ev = sub.events.recv() => {
+                let mut ev = ev;
+                let mut closed = false;
+                for _ in 0..BATCH {
                     match ev {
-                        Event::Items { stag, items, origin } => {
-                            let hidden = crate::teams::hidden_items(&st.db, workspace, user).await.unwrap_or_default();
-                            let kept: Vec<_> = items.into_iter().filter(|i| !hidden.contains(&i.item_id)).collect();
-                            if kept.is_empty() { continue; }
-                            Event::Items { stag, items: kept, origin }
-                        }
-                        Event::Presence { board_id, .. } | Event::Voting { board_id, .. }
-                            if crate::teams::hidden_items(&st.db, workspace, user).await.unwrap_or_default().contains(&board_id) => continue,
-                        ev => ev,
-                    }
-                } else { ev };
-                // A guest hears only what's inside the shared item.
-                let ev = match (root, ev) {
-                    (Some(r), Event::Items { stag, items, origin }) => {
-                        let mut kept = vec![];
-                        for i in items {
-                            if inside(&st, r, i.item_id, i.parent_id).await {
-                                kept.push(i);
+                        Ok(p) => {
+                            match &p.event {
+                                Event::Closed => { closed = true; break; }
+                                Event::Left { connection: c } => {
+                                    if gone.len() > 4096 { gone.clear(); }
+                                    gone.insert(*c);
+                                }
+                                // Private teams changed: what is hidden from this member may have.
+                                Event::Account { event, .. } if root.is_none() && event == "teams" => {
+                                    audience.hidden = crate::teams::hidden_roots(&st.db, workspace, user).await.unwrap_or_default();
+                                }
+                                _ => {}
                             }
+                            if let Some(text) = outgoing(&st, &audience, connection, &p).await { out.push(text); }
                         }
-                        if kept.is_empty() { continue; }
-                        Event::Items { stag, items: kept, origin }
+                        // Fell behind: tell the client to resync from its stag.
+                        Err(RecvError::Lagged(_)) => out.push(json!({"type": "resync"}).to_string().into()),
+                        Err(RecvError::Closed) => { closed = true; break; }
                     }
-                    (Some(r), Event::Presence { board_id, user_id, connection, state }) => {
-                        if !inside(&st, r, board_id, None).await { continue; }
-                        Event::Presence { board_id, user_id, connection, state }
-                    }
-                    (Some(r), Event::Voting { board_id, session_id }) => {
-                        if !inside(&st, r, board_id, None).await { continue; }
-                        Event::Voting { board_id, session_id }
-                    }
-                    (Some(_), Event::Account { .. }) => continue,
-                    (_, ev) => ev,
-                };
-                let Ok(text) = serde_json::to_string(&ev) else { continue };
-                if tx.send(Message::Text(text.into())).await.is_err() { break; }
+                    ev = match sub.events.try_recv() {
+                        Ok(p) => Ok(p),
+                        Err(TryRecvError::Lagged(n)) => Err(RecvError::Lagged(n)),
+                        Err(_) => break,
+                    };
+                }
+                if closed || !send_all(&mut tx, &mut out).await { break; }
             }
-            ev = account.recv() => {
-                let Ok(ev @ Event::Account { .. }) = ev else { continue };
-                let Ok(text) = serde_json::to_string(&ev) else { continue };
-                if tx.send(Message::Text(text.into())).await.is_err() { break; }
-                // Membership of this workspace changed: a removed member is
-                // let go (after hearing of it), a changed role applies to
-                // what this socket may write.
-                if let Event::Account { workspace_id: Some(w), .. } = &ev {
-                    if *w == workspace && root.is_none() {
-                        match ws::role(&st.db, workspace, user).await {
-                            Ok(Some(r)) => role = r,
-                            Ok(None) | Err(_) => break,
-                        }
+            pv = sub.presence.recv() => {
+                // Presence a connection fell behind on is just missed: newer presence follows.
+                let mut pv = pv.ok();
+                for _ in 0..BATCH {
+                    let Some(p) = pv.take() else { break };
+                    let left = matches!(&p.event, Event::Presence { connection: c, .. } if gone.contains(c));
+                    if !left {
+                        if let Some(text) = outgoing(&st, &audience, connection, &p).await { out.push(text); }
+                    }
+                    pv = sub.presence.try_recv().ok();
+                }
+                if !send_all(&mut tx, &mut out).await { break; }
+            }
+            ev = account.events.recv() => {
+                let Ok(p) = ev else { continue };
+                let Event::Account { workspace_id, event } = &p.event else { continue };
+                out.push(p.json());
+                if !send_all(&mut tx, &mut out).await { break; }
+                if *workspace_id == Some(workspace) && root.is_none() {
+                    // Membership of this workspace changed: a removed member is
+                    // let go (after hearing of it), a changed role applies to
+                    // what this socket may write.
+                    match ws::role(&st.db, workspace, user).await {
+                        Ok(Some(r)) => role = r,
+                        Ok(None) | Err(_) => break,
+                    }
+                    // Joining or leaving a private team changes what is hidden.
+                    if event == "team-access" {
+                        audience.hidden = crate::teams::hidden_roots(&st.db, workspace, user).await.unwrap_or_default();
                     }
                 }
             }
@@ -205,13 +302,20 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, user: Uuid, role:
                         }
                     }
                     Ok(ClientMsg::Presence { board_id, state }) => {
-                        st.hub.publish(workspace, Event::Presence { board_id, user_id: user, connection, state });
+                        let fresh = matches!(&board_lineage, Some((b, _, at)) if *b == board_id && at.elapsed() < BOARD_LINEAGE_TTL);
+                        if !fresh {
+                            let l = crate::sharing::lineage(&st.db, board_id).await.unwrap_or_default();
+                            board_lineage = Some((board_id, l, Instant::now()));
+                        }
+                        let lineage = board_lineage.as_ref().map(|(_, l, _)| l.clone()).unwrap_or_default();
+                        st.hub.publish_with(workspace, Event::Presence { board_id, user_id: user, connection, state }, vec![lineage]);
                         continue;
                     }
                     Ok(ClientMsg::Ping) => json!({"type": "pong"}),
                     Err(e) => json!({"type": "error", "message": e.to_string()}),
                 };
-                if tx.send(Message::Text(reply.to_string().into())).await.is_err() { break; }
+                out.push(reply.to_string().into());
+                if !send_all(&mut tx, &mut out).await { break; }
             }
         }
     }

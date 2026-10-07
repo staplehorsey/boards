@@ -27,15 +27,7 @@ fn get<T: serde::de::DeserializeOwned>(p: &Value, key: &str) -> ApiResult<T> {
 /// private teams they aren't in, and everything inside them. Empty (and cheap)
 /// when the workspace has no private teams.
 pub async fn hidden_items(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult<HashSet<Uuid>> {
-    let roots: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT t.section_id FROM teams t
-         WHERE t.workspace_id = $1 AND t.private AND t.section_id IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = t.team_id AND tm.user_id = $2)",
-    )
-    .bind(workspace)
-    .bind(user)
-    .fetch_all(db)
-    .await?;
+    let roots: Vec<Uuid> = hidden_roots(db, workspace, user).await?.into_iter().collect();
     if roots.is_empty() {
         return Ok(HashSet::new());
     }
@@ -50,6 +42,22 @@ pub async fn hidden_items(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult
     .fetch_all(db)
     .await?;
     Ok(ids.into_iter().chain(roots).collect())
+}
+
+/// The sections of the private teams in `workspace` that `user` isn't in:
+/// what lies inside them (has one of them in its lineage) is hidden from them.
+pub async fn hidden_roots(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult<HashSet<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT t.section_id FROM teams t
+         WHERE t.workspace_id = $1 AND t.private AND t.section_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = t.team_id AND tm.user_id = $2)",
+    )
+    .bind(workspace)
+    .bind(user)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect())
 }
 
 /// The people who may see `item` when it lies inside a private team's section:
