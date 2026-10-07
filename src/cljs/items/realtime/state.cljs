@@ -23,7 +23,6 @@
             [items.state :as items]
             [items.state.tree :as items.tree]
             [items.sync.wire :as wire]
-            [page.model :as page-model]
             [uni.core.vindex :as vindex]
             [uni.flow :as flow]
             [workspace.state.get]))
@@ -47,8 +46,6 @@
          :attempt 0}))
 
 (defonce ^:private flush-timer (atom nil))
-
-(defn connection-id [] (:connection @state))
 
 (defn saving?
   "Whether changes are waiting to be written or not yet acknowledged.
@@ -229,9 +226,7 @@
                           ;; A board this client doesn't have (yet): keep the objects.
                           (reduce items/upsert-item db objects)))
                       db (group-by :parent-id objects))]
-    ;; (A doc the server still has as one item with its blocks in it is what the
-    ;; server has: it is written again as the file and its block items.)
-    (remember! (keep #(if (page-model/old-page? %) % (items/get-item db (:item-id %))) items))
+    (remember! (keep #(items/get-item db (:item-id %)) items))
     db))
 
 (flow/reg-event ::apply-remote-items apply-remote-items)

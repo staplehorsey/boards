@@ -53,8 +53,6 @@
   [db vk object-id anchor focus url]
   (link/insert-link db vk object-id url anchor focus))
 
-(flow/reg-event ::paste-link paste-link)
-
 (defn paste-text
   "Pasted text: a URL links, other text is read as markdown (its headings,
   quotes and code too, where the editor has them). Original: SKd."
@@ -64,14 +62,10 @@
     (input/insert-blocks! db vk object-id anchor focus
                           (kept (vec (mrkdwn/parse-blocks text {:structure? true})) (target db vk object-id)))))
 
-(flow/reg-event ::paste-text paste-text)
-
 (defn paste-plain-text
   "Pasted text as it is, a paragraph to each line. Original: paste-plain-text (QKd)."
   [db vk object-id anchor focus text]
   (input/insert-text-blocks! db vk object-id anchor focus text))
-
-(flow/reg-event ::paste-plain-text paste-plain-text)
 
 (def hiccup-type
   "The clipboard type the editor's copy keeps its blocks in."
@@ -82,8 +76,6 @@
   copy) at the selection. Original: paste-hiccup (gjf)."
   [db vk object-id anchor focus blocks]
   (input/insert-blocks! db vk object-id anchor focus (kept (vec blocks) (target db vk object-id))))
-
-(flow/reg-event ::paste-hiccup paste-hiccup)
 
 (defn- read-hiccup [s]
   (when (seq s)

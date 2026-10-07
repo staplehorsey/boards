@@ -51,18 +51,9 @@
 
 (defn upsert-item
   "Adds or replaces `item` under its parent. With `:is-synced?` the item is
-  also recorded as the last synchronized version. A doc that still holds its
-  blocks as :content (as docs were saved before they were items) becomes its
-  file and a :block item for each block, keeping those the store has."
+  also recorded as the last synchronized version."
   [db item & {:keys [is-synced?]}]
-  (if (page-model/old-page? item)
-    (let [[file blocks] (page-model/upgrade item)]
-      (reduce (fn [db block]
-                (if (get-in db (item-path (:item-id file) (:item-id block)))
-                  db
-                  (upsert-one db block false)))
-              (upsert-one db file is-synced?) blocks))
-    (upsert-one db item is-synced?)))
+  (upsert-one db item is-synced?))
 
 (defmulti init-items-parent-type
   "Type-specific working-copy state for a container, e.g. a board's object indexes."
@@ -76,7 +67,7 @@
   are initialized before their children are added."
   [db {:keys [item-id] :as item}]
   (-> db
-      ;; (A doc made just now already has its blocks.)
+      ;; A doc keeps the blocks it already has: its working copy is not reset.
       (assoc-in [:items item-id :woc :items] (if (page-model/page-file? item) (get-in db [:items item-id :woc :items] {}) {}))
       (assoc-in [:items item-id :sync] {:lock false})
       (sync/reset-dirty :items item-id)
@@ -120,8 +111,6 @@
 (flow/reg-sub ::parent-id (fn [head _] (:parent-id head))
               (fn [item-or-id] [::item-head (if (map? item-or-id) (:item-id item-or-id) item-or-id)]))
 (flow/reg-sub ::parent-item (fn [item _] item) (fn [item-or-id] [::item [::parent-id item-or-id]]))
-(flow/reg-sub ::grandparent-item (fn [item _] item) (fn [item-or-id] [::parent-item [::parent-id item-or-id]]))
-
 ;; Walks up the heads to the workspace. `seen` guards against cycles.
 (flow/reg-sub ::item-head-workspace-id'
               (fn [workspace-id _ _] workspace-id)
@@ -137,4 +126,3 @@
 (flow/reg-sub ::item-workspace-id (fn [workspace-id _] workspace-id)
               (fn [item-id] [::item-head-workspace-id [::item-head item-id]]))
 
-(flow/reg-event ::register-head register-head)

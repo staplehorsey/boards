@@ -96,15 +96,6 @@
     (set-stroke! ctx attrs)
     (.stroke ctx)))
 
-(defn set-shadow!
-  "Canvas shadows are in device pixels, so they're scaled by the transform."
-  [^js ctx {:keys [blur x y opacity color resolution] :or {opacity 1}}]
-  (let [res (or resolution (some-> (when (.-getTransform ctx) (.getTransform ctx)) .-a) 1)]
-    (set! (.-shadowColor ctx) (if color (with-opacity color opacity) (str "rgba(0,0,0," opacity ")")))
-    (set! (.-shadowBlur ctx) (* blur res))
-    (set! (.-shadowOffsetX ctx) (* x res))
-    (set! (.-shadowOffsetY ctx) (* y res))))
-
 (defn- new-path [^js ctx] (if (.-createPath2D ctx) (.createPath2D ctx) (js/Path2D.)))
 (defn- path-from [^js ctx d] (if (.-createPath2D ctx) (.createPath2D ctx d) (js/Path2D. d)))
 
@@ -130,27 +121,6 @@
 
 (defn circle-path! [^js ctx {:keys [cx cy r]}]
   (.arc ctx cx cy r 0 two-pi))
-
-(defn- draw-shape!
-  "Fills and strokes a path built by `path!`, with an optional shadow."
-  [^js ctx path! {:keys [shadow stroke fill data-fill data-stroke] :as attrs}]
-  (.save ctx)
-  (.beginPath ctx)
-  (path! ctx attrs)
-  (when shadow (set-shadow! ctx shadow))
-  (when (or fill data-fill) (set-fill! ctx attrs) (.fill ctx))
-  (when (or stroke data-stroke) (set-stroke! ctx attrs) (.stroke ctx))
-  (.restore ctx))
-
-(defn draw-circle! [ctx attrs] (draw-shape! ctx circle-path! attrs))
-(defn draw-rect! [ctx attrs] (draw-shape! ctx rect-path! attrs))
-
-(defn draw-line! [^js ctx {:keys [from to] :as attrs}]
-  (.beginPath ctx)
-  (set-stroke! ctx attrs)
-  (.moveTo ctx (:x from) (:y from))
-  (.lineTo ctx (:x to) (:y to))
-  (.stroke ctx))
 
 ;; Transforms are parsed by the browser, through an SVG element.
 (def ^:private transform-parser (delay (js/document.createElementNS "http://www.w3.org/2000/svg" "rect")))

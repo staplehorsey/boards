@@ -35,8 +35,6 @@
   (-> (assoc db ::root {:title title :location-id location-id})
       (root/set-modal-view modal-id)))
 
-(flow/reg-event ::show-modal show-modal)
-
 (defn set-location-id
   "Original: j4d."
   [db location-id]
@@ -55,7 +53,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Options
 
-(defn- no-op [db & _] db)
 (flow/reg-event ::go-to-template-screen
                 ;; The template browser takes the modal's place; a template becomes a new board.
                 (fn [db & _] (root/set-modal-view db :board.template.state/template-dialog {})))

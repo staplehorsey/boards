@@ -96,11 +96,6 @@
                  (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
                  (:item-id o)))))
 
-(defn save-content
-  "Saves `object` with block `block-id`'s text set to `text`."
-  [db vk object block-id text]
-  (save-object db vk (assoc-in object [:data :content block-id :content] (if (empty? text) [] [text]))))
-
 ;; ---------------------------------------------------------------------------
 ;; Positions: [block-id offset], offsets counting the characters of the
 ;; block's text (a soft return is one).
@@ -473,8 +468,6 @@
       (-> (save-object db vk o) (dissoc ::pending-marks) (assoc ::caret pos)))
     db))
 
-(flow/reg-event ::insert-blocks! insert-blocks!)
-
 (defn toggle-collapsed
   "Collapses or expands the toggle list item `block-id` of a doc page: the
   blocks under it are hidden meanwhile."
@@ -484,8 +477,6 @@
       (page/save db (update o :data dissoc :object-type)))
     db))
 
-(flow/reg-event ::toggle-collapsed toggle-collapsed)
-
 (defn insert-text-blocks!
   "Replaces the selection with `text`, a paragraph per line (pasting plain
   text). Original: paste-plain-text (QKd)."
@@ -493,8 +484,6 @@
   (insert-blocks! db vk object-id anchor focus
                   (for [line (str/split (str/replace text #"\r\n?" "\n") #"\n" -1)]
                     {:tag :p :indent 0 :quote-level 0 :callout-level 0 :leaves (if (seq line) [{:text line :marks []}] [])})))
-
-(flow/reg-event ::insert-text-blocks! insert-text-blocks!)
 
 (def atomic-tags
   "The blocks that are not text: a picture, a file, a card, a divider."

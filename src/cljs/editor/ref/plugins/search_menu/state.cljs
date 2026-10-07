@@ -115,8 +115,6 @@
       (close db))
     db))
 
-(flow/reg-event ::refresh refresh)
-
 (defn move
   "The selected row moves `delta` rows."
   [db delta]

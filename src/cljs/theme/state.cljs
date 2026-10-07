@@ -8,7 +8,7 @@
             [items.state.ops :as ops]
             [red.color :as color]
             [theme.model :as m]
-            [uni.core.str-index :as str-index]
+            [uni.core.str-index]
             [uni.flow :as flow]))
 
 (flow/reg-sub ::theme-item-id :theme-item-id (fn [parent-id] [::items/parent-woc parent-id]))

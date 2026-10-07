@@ -90,10 +90,6 @@
               (fn [open page-id] (boolean (and open (= page-id (:object-id open)) (nil? (:tag-id open)) (nil? (:thread-id open)))))
               (fn [_page-id] [:board.comment.state/open]))
 
-(flow/reg-sub ::open-tag-id
-              (fn [open _] (:tag-id open))
-              (fn [_page-id] [:board.comment.state/open]))
-
 (defn- map-block-contents
   "`o` with `f` applied to the content of each block."
   [o f]

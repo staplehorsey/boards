@@ -39,8 +39,6 @@
          (flow/dispatch-next ::user-items/assoc-in-user-item-data
                              {:parent-id (:parent-id item) :item-id (:item-id item)} [:follow] true)))))
 
-(flow/reg-event ::create-file create-file)
-
 (defn create-file-in
   "Creates a `file-type` file with `data` in `parent-id`. Original: k7."
   ([db parent-id file-type data user-event-data] (create-file-in db parent-id file-type data user-event-data {}))

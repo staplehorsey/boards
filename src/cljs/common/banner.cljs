@@ -1,7 +1,7 @@
 (ns common.banner
   "The owl's speech bubble used by the app's error pages, and its text link.
   Original: Vme (with Tme, the owl) and Wme (main.js:243223, 243264, 462386)."
-  (:require [uni.core :refer [css cx]]))
+  (:require [uni.core :refer [cx]]))
 
 (defn owl
   "The owl image. Original: Tme."

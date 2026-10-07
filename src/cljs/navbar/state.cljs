@@ -48,23 +48,18 @@
 
 (defn pin-navbar?
   "Whether the navbar is pinned open. On first use it is read from
-  localStorage (migrating the older per-workspace key) and stored in the db."
-  [{:keys [pin? workspace-id]}]
+  localStorage and stored in the db."
+  [{:keys [pin?]}]
   (if (some? pin?)
     pin?
-    (let [per-workspace-key (str "whPin-" workspace-id)
-          per-workspace (storage/get-item per-workspace-key)
-          stored (try (cljs.reader/read-string (or (storage/get-item "whPin") per-workspace))
+    (let [stored (try (cljs.reader/read-string (storage/get-item "whPin"))
                       (catch :default _ nil))
           pin? (if (boolean? stored) stored true)]
-      (when per-workspace
-        (storage/remove-item per-workspace-key)
-        (storage/set-edn "whPin" pin?))
       (flow/dispatch ::set-pin-navbar' pin?)
       pin?)))
 
 (flow/reg-sub ::pin-navbar? pin-navbar?
-              {:pin? [::pin-navbar?'] :workspace-id [:workspace.state.get/active-workspace-id]})
+              {:pin? [::pin-navbar?']})
 
 ;; Visibility
 

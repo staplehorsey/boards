@@ -64,8 +64,6 @@
   [db hovered?]
   (assoc-in db [::root :remove-tips-hovered?] (boolean hovered?)))
 
-(flow/reg-event ::set-remove-tips-hovered set-remove-tips-hovered)
-
 ;; Opening another file turns the highlight off. Original: tVm, the hook
 ;; ::clear-highlight-tips-enabled-hook on did-select-item-hook.
 (hooks/add-hook :items.state.select/did-select-item-hook ::clear-highlight-tips-enabled-hook
@@ -98,11 +96,6 @@
               ;; The tip objects of the board, by id. Original: j5d.
               (fn [children _file-id] (tips-in children))
               (fn [file-id] [:items.state/parent-children file-id]))
-
-(flow/reg-sub ::has-tips?
-              ;; Original: k5d.
-              (fn [tips _file-id] (boolean (seq tips)))
-              (fn [file-id] [::tips file-id]))
 
 (flow/reg-sub ::can-remove-all?
               ;; The tips can all go from a board that isn't a template. Original: m5d.

@@ -79,38 +79,3 @@
       (let [typed (model/title-data {} (model/normalize-title "My ") "My ")]
         (is (= "My" (:title typed)))
         (is (= "My " (model/title-text (:nodes typed))))))))
-
-(deftest a-doc-with-content-becomes-a-file-and-its-blocks
-  (let [id1 #uuid "00000000-0000-4000-8000-000000000001"
-        id2 #uuid "00000000-0000-4000-8000-000000000002"
-        id3 #uuid "00000000-0000-4000-8000-000000000003"
-        item {:item-id #uuid "00000000-0000-4000-8000-0000000000aa" :item-type :file :parent-id :sec
-              :data {:file-type :page :title "old"
-                     :content {id1 {:tag :title :idx "1" :content ["Title"]}
-                               id2 {:tag :p :idx "12" :content ["one"]}
-                               id3 {:tag :p :idx "13" :content []}}}}
-        [file blocks] (model/upgrade item)]
-    (is (model/old-page? item))
-    (is (not (model/old-page? file)))
-    (is (= "Title" (get-in file [:data :title])))
-    (is (= "Title" (model/title-text (get-in file [:data :nodes]))))
-    (is (not (contains? (:data file) :content)))
-    (is (= [id2 id3] (map :item-id blocks)))
-    (is (every? #(and (= :block (:item-type %)) (= (:item-id file) (:parent-id %))) blocks))
-    (is (= ["one"] (:content (model/data->block (:data (first blocks))))))))
-
-(deftest a-new-doc-gets-the-empty-paragraph-it-ends-with
-  (let [[file blocks] (model/upgrade {:item-id #uuid "00000000-0000-4000-8000-0000000000aa" :item-type :file
-                                      :data {:file-type :page :content {:t {:tag :title :content []}}}})]
-    (is (= 1 (count blocks)))
-    (is (= :p (get-in (first blocks) [:data :tag])))
-    (is (= {} (get-in (first blocks) [:data :nodes])))
-    (is (= "" (get-in file [:data :title])))))
-
-(deftest the-empty-paragraph-of-an-upgrade-has-an-id-of-the-docs
-  (let [item {:item-id #uuid "12345678-0000-4000-8000-0000000000aa" :item-type :file
-              :data {:file-type :page :content {:t {:tag :title :content []}}}}
-        ids (fn [] (map :item-id (second (model/upgrade item))))]
-    (is (= (ids) (ids)) "the same every time")
-    (is (not= (:item-id item) (first (ids))))
-    (is (not= (ids) (map :item-id (second (model/upgrade (assoc item :item-id #uuid "12345678-0000-4000-8000-0000000000bb"))))))))

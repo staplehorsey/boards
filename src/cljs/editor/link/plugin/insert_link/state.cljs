@@ -24,8 +24,6 @@
   [db object-id]
   (update db ::menus dissoc object-id))
 
-(flow/reg-event ::teardown teardown)
-
 (defn cancel
   "Original: fNd."
   [db object-id]
