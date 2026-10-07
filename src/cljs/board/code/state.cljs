@@ -6,9 +6,12 @@
   for typing. Original: the :code object type (mn: n1, wJ, px, lJ, eL with
   y1f, iM, pO; main.js:479311-479359) and the template of the Code tool
   (i0g, main.js:286043).
-  TODO(port): the line numbers (u1f, v1f, the editor's line-numbers class),
-  the plugin that gives pasted code lines one syntax (hfm: A1f) and the
-  code object's own undo of syntax changes."
+  The line numbers (the object's :line-numbers?, u1f and v1f; drawn by
+  board.object.render, in the editor by board.editor.views) are switched by
+  the bar's Line numbers button, a step of undo of their own. What is pasted
+  in is code line by line in one syntax (the plugin hfm, A1f: in
+  editor.core.state.clipboard), and the bar's Syntax Highlighting menu sets
+  the syntax of all of a selected object's code."
   (:require [board.movable.state.add :as add]
             [board.movable.views.add :as add-views]
             [board.object.render :as render]
@@ -47,11 +50,45 @@
 
 (defmethod render/render-object :code [object ctx]
   ;; A text of fixed width whose text is code (y1f): the code blocks are drawn
-  ;; by the text renderer, in their box.
+  ;; by the text renderer, in their box, which is as wide as the object.
   (let [object (-> object
                    (update-in [:data :style :font-size] #(or % :s))
                    (update-in [:data :style :color] #(or % :default))
                    (update :data dissoc :autosize))
         object (cond-> object (nil? (get-in object [:data :rect :width])) (assoc-in [:data :rect :width] 780))]
-    (-> (render/render-object (assoc-in object [:data :object-type] :text) ctx)
+    (-> (binding [render/*code-box* {:width (get-in object [:data :rect :width])}]
+          (render/render-object (assoc-in object [:data :object-type] :text) ctx))
         (assoc-in [:data :object-type] :code))))
+
+;; ---------------------------------------------------------------------------
+;; What the bar changes
+
+(defn line-numbers?
+  "Whether the code object shows line numbers. Original: u1f."
+  [object]
+  (= true (get-in object [:data :line-numbers?])))
+
+(defn with-line-numbers
+  "`object` with line numbers on or off (the key goes when off). Original: v1f."
+  [object on?]
+  (if on?
+    (assoc-in object [:data :line-numbers?] true)
+    (update object :data dissoc :line-numbers?)))
+
+(defn syntax
+  "The syntax all the code blocks of `object` have, :auto when they differ (or it has none)."
+  [object]
+  (let [syntaxes (set (keep #(when (= :code-block (:tag %)) (:syntax % :auto)) (vals (get-in object [:data :content]))))]
+    (if (= 1 (count syntaxes)) (first syntaxes) :auto)))
+
+(defn with-syntax
+  "`object` with all its code blocks of syntax `s`. Original: the syntax menu with the object selected
+  (bHd on all the object's blocks)."
+  [object s]
+  (update-in object [:data :content]
+             (fn [content] (update-vals content #(cond-> % (= :code-block (:tag %)) (assoc :syntax s))))))
+
+(defn code-object?
+  "Whether `object` is a code object."
+  [object]
+  (= :code (get-in object [:data :object-type])))

@@ -274,7 +274,7 @@
   at its sides. Original: ybn (board.object.model)."
   object-type)
 (defmethod offset-handles? :default [_] false)
-(doseq [t [:w-annotation :w-group :w-tabs :w-slider :w-lorem]]
+(doseq [t [:w-annotation :w-group :w-tabs :w-slider :w-lorem :code]]
   (defmethod offset-handles? t [_] true))
 (defmethod offset-handles? :w-button [o] (= :underline (get-in o [:data :style :deco])))
 
