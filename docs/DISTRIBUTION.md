@@ -271,6 +271,9 @@ instead of hiding it or failing:
 | Inbox and email notifications | the sidebar's Inbox |
 | AI ideas and agents (MCP) | the My boards menu → AI agents (MCP)… |
 | Save as template for a team | the board's menu → Save as template… |
+| Comments from others | the comments panel's foot |
+| Voting | the voting panel's Start voting |
+| History (the time machine) | the action bar's time machine |
 
 Each opens the same dialog. Signed out: **Sign in to a server** (the sign-in
 above) or **Set up your own** (two commands: clone and `docker compose up -d`,
@@ -284,9 +287,10 @@ TODO:
   `src/cljs/local/sync_views.cljs`, and a few lines in each feature's view:
   `items/share/views.cljs`, `navbar/views.cljs`,
   `items/views/titlebar/actions_menu.cljs` (other lanes' files).
-- [ ] Prompts for comments from others, voting and history (the time machine)
-  where those panels show locally. Files: `board/comment/`, `board/voting/`,
-  `board/actionbar/` (lanes H, T).
+- [x] Prompts for comments from others (a line at the foot of the comments
+  panel), voting (Start voting) and history (the time machine button). Files:
+  `board/comment/sidebar.cljs`, `board/voting/state.cljs`,
+  `board/actionbar/views.cljs` (a few lines each).
 - [ ] Once signed in, those entry points act on the *server copy* of a
   synced board (share it, open its comments) instead of prompting.
 
