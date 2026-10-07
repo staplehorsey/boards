@@ -15,8 +15,8 @@ await run('folder drop', async browser => {
         headers: {'content-type': 'application/json'}, body: JSON.stringify({params: {'item-id': id}})});
       window.__dropFile = new File([await res.arrayBuffer()], 'copy.boards', {type: 'application/zip'});
     }, boardId);
-    // Open the folder page: My boards.
-    await page.getByRole('link', {name: 'My boards'}).first().click();
+    // Open the folder page: Private.
+    await page.getByRole('link', {name: 'Private', exact: true}).first().click();
     await page.locator('[data-wc="folder-content"]').waitFor();
     const before = (await tree(page)).filter(i => i.type === 'file').length;
     await page.evaluate(() => {

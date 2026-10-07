@@ -35,7 +35,7 @@
 (flow/reg-sub ::attachments-enabled? (fn [ws] (not= false (get-in ws [:data :attachments :enabled?]))) [::active-workspace])
 ;; Whether the user may invite people: admins, and editors when the workspace allows it.
 (flow/reg-sub ::can-invite?
-              (fn [ws] (boolean (or (:admin ws) (and (editor? ws) (not (guest? ws)) (= "all" (get-in ws [:data :allow-invites]))))))
+              (fn [ws] (boolean (or (:admin ws) (and (editor? ws) (not (guest? ws)) (not= "admin" (get-in ws [:data :allow-invites]))))))
               [::active-workspace])
 
 ;; ---------------------------------------------------------------------------

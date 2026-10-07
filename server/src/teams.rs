@@ -44,14 +44,17 @@ pub async fn hidden_items(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult
     Ok(ids.into_iter().chain(roots).collect())
 }
 
-/// The sections of the private teams in `workspace` that `user` isn't in:
-/// what lies inside them (has one of them in its lineage) is hidden from them.
+/// The sections of the private teams in `workspace` that `user` isn't in,
+/// and the other members' private sections (private_sections.rs): what lies
+/// inside them (has one of them in its lineage) is hidden from them.
 pub async fn hidden_roots(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult<HashSet<Uuid>> {
-    Ok(sqlx::query_scalar(
+    Ok(sqlx::query_scalar(&format!(
         "SELECT t.section_id FROM teams t
          WHERE t.workspace_id = $1 AND t.private AND t.section_id IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = t.team_id AND tm.user_id = $2)",
-    )
+           AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = t.team_id AND tm.user_id = $2)
+         UNION ALL {}",
+        crate::private_sections::OTHERS_SQL
+    ))
     .bind(workspace)
     .bind(user)
     .fetch_all(db)
@@ -61,9 +64,14 @@ pub async fn hidden_roots(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult
 }
 
 /// The people who may see `item` when it lies inside a private team's section:
-/// that team's members. None when it doesn't.
+/// that team's members; inside a member's private section: that member. None
+/// when it doesn't.
 pub async fn private_audience(db: &PgPool, item: Uuid) -> ApiResult<Option<HashSet<Uuid>>> {
     let lineage = crate::sharing::lineage(db, item).await?;
+    // In someone's private section: theirs alone.
+    if let Some(owner) = crate::private_sections::owner_of(db, &lineage).await? {
+        return Ok(Some(HashSet::from([owner])));
+    }
     let team: Option<Uuid> = sqlx::query_scalar("SELECT team_id FROM teams WHERE private AND section_id = ANY($1)")
         .bind(&lineage)
         .fetch_optional(db)

@@ -208,7 +208,7 @@ await run('account settings', async browser => {
     const row = page.locator('[data-wc=joinable-workspace]').filter({hasText: `Domain ${tag}`});
     await row.getByText('1 member').waitFor();
     await row.getByRole('button', {name: 'Join workspace'}).click();
-    await waitFor(() => page.evaluate(w => window.__boards?.workspaceId?.() === w, w), {message: 'in the joined workspace', timeout: 20000});
+    await waitFor(() => page.evaluate(w => window.__boards?.workspaceId?.() === w, w).catch(() => false), {message: 'in the joined workspace', timeout: 20000});
     // Someone with another email domain can't.
     assert.equal((await dev(`x-${tag}@elsewhere.test`, 'workspace.join-by-domain', {'workspace-id': w})).status, 403);
   });

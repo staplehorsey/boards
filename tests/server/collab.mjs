@@ -115,10 +115,10 @@ await run('collaboration', async browser => {
     const tree = page => page.evaluate(() => window.__boards.tree());
     const page = alice.page;
     await page.keyboard.press('ControlOrMeta+e');
-    await page.locator('[id^=navbar]').getByRole('link', {name: 'My boards', exact: true}).first().click();
+    await page.locator('[data-wc=shared-section]').getByRole('link').first().click();
     await page.getByRole('button', {name: '+ New folder'}).click();
     await waitFor(async () => (await tree(bob.page)).some(i => i.type === 'folder'), {message: 'the new folder at Bob'});
-    await page.locator('[id^=navbar]').getByRole('link', {name: 'My boards', exact: true}).first().click();
+    await page.locator('[data-wc=shared-section]').getByRole('link').first().click();
     await page.getByRole('button', {name: '+ New Board'}).click();
     await page.waitForTimeout(800);
     await page.keyboard.press('ControlOrMeta+a');

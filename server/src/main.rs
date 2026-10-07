@@ -31,10 +31,12 @@ mod mcp;
 mod notifications;
 mod notify_mail;
 mod oauth;
+mod offboarding;
 mod oidc;
 mod pages;
 mod people;
 mod platform;
+mod private_sections;
 mod portability;
 mod reports;
 mod requests;
@@ -203,6 +205,7 @@ async fn main() -> anyhow::Result<()> {
         });
     }
     mail::spawn_worker(state.clone());
+    offboarding::spawn_worker(state.clone());
     visitors::spawn_purge(state.clone());
     // Uploads' storage (storage.rs): the settings are read and the folder or
     // bucket answers before anyone uploads.
