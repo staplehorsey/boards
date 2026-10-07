@@ -10,6 +10,7 @@
             [app.modules]
             [app.root.views :as root]
             [app.server :as server]
+            [desktop.links.views :as desktop-links]
             [app.version :as version]
             [items.realtime.state :as realtime]
             [local.backups :as backups]
@@ -103,6 +104,7 @@
   (server/install-test-hooks!)
   (realtime/start! @flow/app-db items)
   (render!)
+  (desktop-links/install!)
   (tour/install!)
   (probe/mark-ready!))
 
