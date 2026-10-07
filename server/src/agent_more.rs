@@ -136,7 +136,7 @@ pub fn tools() -> Vec<Value> {
         t("list_templates", "The workspace's templates.", json!({"workspace_id": id}), &["workspace_id"]),
         t("create_from_template", "Makes a new board from a template.",
           json!({"template_id": id, "parent_id": id, "title": {"type": "string"}}), &["template_id"]),
-        t("share_item", "Shares a board or folder with a person (email), a team (team_id), or anyone with a link (neither), as viewer or editor. Answers the link when there is one.",
+        t("share_item", "Shares a board or folder with a person (email), a team (team_id), or anyone with the link (neither: the item's public access), as viewer, commenter or editor. Answers the link when there is one.",
           json!({"item_id": id, "email": {"type": "string"}, "team_id": id, "role": {"type": "string", "enum": ["viewer", "editor"]}}), &["item_id"]),
         t("list_shares", "Who a board or folder is shared with.", json!({"item_id": id}), &["item_id"]),
         t("unshare_item", "Removes a share.", json!({"share_id": id}), &["share_id"]),
@@ -1117,7 +1117,14 @@ pub async fn call(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> A
                 p["team-id"] = a["team_id"].clone();
             }
             p["role"] = a.get("role").cloned().unwrap_or(json!("viewer"));
-            crate::sharing::call(st, user, "items.share", &p).await?
+            if a["email"].is_null() && a["team_id"].is_null() {
+                // Anyone with the link: the item's public access.
+                let access = match p["role"].as_str() { Some("editor" | "member") => "readwrite", Some("commenter") => "comment", _ => "view" };
+                crate::sharing::call(st, user, "items.set-public-access", &json!({ "item-id": a["item_id"], "access": access })).await?;
+                crate::sharing::call(st, user, "items.get-public-access", &json!({ "item-id": a["item_id"] })).await?
+            } else {
+                crate::sharing::call(st, user, "items.share", &p).await?
+            }
         }
         "list_shares" => crate::sharing::call(st, user, "items.list-shares", &json!({ "item-id": a["item_id"] })).await?,
         "unshare_item" => crate::sharing::call(st, user, "items.unshare", &json!({ "share-id": a["share_id"] })).await?,

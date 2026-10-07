@@ -1,10 +1,10 @@
-// Link shares with a password, and the request access page, from the app:
-// the Share dialog makes a link with a password; someone else opens it and is
-// asked for the password; a person with no access to a board asks for it, and
-// the board's editors answer in the Share dialog.
+// Public access with a password, and the request access page, from the app:
+// the Share dialog turns on public access with a password; someone else opens
+// the board's address and is asked for the password; a person with no access
+// to a board asks for it, and the board's editors answer in the Share dialog.
 //
 //   BOARDS_URL=http://localhost:8697 node tests/server/link-password-ui.mjs
-import {BASE, assert, login, run, step, waitFor} from './lib.mjs';
+import {BASE, api, assert, login, run, step, waitFor} from './lib.mjs';
 
 await run('link passwords and access requests UI', async browser => {
   const alice = await login(browser, 'LinkAlice');
@@ -12,18 +12,21 @@ await run('link passwords and access requests UI', async browser => {
   const dialog = p => p.locator('[data-wc="share-dialog"]');
   let boardId, link;
 
-  await step('the Share dialog makes a link with a password', async () => {
+  await step('the Share dialog turns public access on with a password', async () => {
     boardId = await page.evaluate(() => window.__boards.selectedId());
     await page.locator('[data-wc="share-button"]').click();
     await dialog(page).waitFor();
+    await dialog(page).locator('[data-wc="share-public-access"]').selectOption('view');
     // Short passwords are refused before they are sent.
     await dialog(page).locator('[data-wc="share-link-password"]').fill('short');
-    assert.ok(await dialog(page).locator('[data-wc="share-create-link"]').isDisabled());
+    assert.ok(await dialog(page).locator('[data-wc="share-save-password"]').isDisabled());
     await dialog(page).locator('[data-wc="share-link-password"]').fill('open-sesame');
-    await dialog(page).locator('[data-wc="share-create-link"]').click();
-    link = await dialog(page).locator('[data-wc="share-link"]').inputValue();
-    assert.match(link, /\/share\/[0-9a-f]{64}$/);
+    await dialog(page).locator('[data-wc="share-save-password"]').click();
     await dialog(page).locator('[data-wc="share-has-password"]').waitFor();
+    link = await dialog(page).locator('[data-wc="share-link"]').inputValue();
+    assert.ok(!link.includes('/share/') && !link.includes('open-sesame'), link);
+    assert.equal((await api(page, 'items.get-public-access', {'item-id': boardId}))['password?'], true);
+    await page.keyboard.press('Escape');
   });
 
   await step('someone opening the link is asked for the password, and a wrong one is refused', async () => {
@@ -46,6 +49,7 @@ await run('link passwords and access requests UI', async browser => {
   });
 
   await step('a person without access is offered to request it', async () => {
+    await api(page, 'items.set-public-access', {'item-id': boardId, access: 'disabled'});
     const eve = await login(browser, 'LinkEve', `/?item=${boardId}`);
     const p = eve.page;
     await p.locator('[data-wc="request-access"]').waitFor();
@@ -59,7 +63,6 @@ await run('link passwords and access requests UI', async browser => {
     await p.getByText('Request sent').waitFor();
 
     await step('the board\'s editors see the request in the Share dialog and let them in', async () => {
-      await page.keyboard.press('Escape');
       await page.locator('[data-wc="share-button"]').click();
       await dialog(page).locator('[data-wc="access-requests"]').waitFor();
       assert.match(await dialog(page).locator('[data-wc="access-requests"]').innerText(), /Can I join in\?/);

@@ -80,8 +80,10 @@ per-item version). The server stores items the same way:
   `data`: the user's settings as transit text), `sessions`, `api_tokens`,
   `stripe_events` (webhook idempotency), `settings`, `sso_providers`,
   `password_resets`.
-- `shares` (a board or folder shared with a user, a team or a link, as viewer
-  or editor; a link may have a password) and `share_visits` (who opened a link share).
+- `shares` (a board or folder shared with a user or a team, as viewer,
+  commenter or editor), `item_public` (an item's public access: `access`,
+  the password's hash, `allow_visitor_updates`; migration `0035`) and
+  `public_visits` (who opened an item by it, and entered its password).
 - `emojis`, `favorites`, `role_requests` and `access_requests` (migration `0015`).
 - `assets` (uploads: parts, size, state) and the files themselves under
   `STORAGE_DIR`.
@@ -245,8 +247,9 @@ The client reads `GET /app-config` first:
 ```
 
 - `auth` is `builtin` (show the app's own forms) or `zitadel` (send people to
-  `login-url`). `email` says whether the server can send email (`SMTP_URL`),
-  so "Forgot password?" makes sense.
+  `login-url`). `email` says whether the server does email (`SMTP_URL`, or
+  the development capture), so "Forgot password?" makes sense; without it
+  the page says to ask an admin for a reset link.
 - **First run:** while `setup-needed` is true, the page shows "create the
   owner account" and calls `POST /auth/setup {email, name, password, workspace-name?}`.
   It creates the owner and their workspace and signs them in. It's refused
@@ -299,7 +302,17 @@ The client reads `GET /app-config` first:
   the queue. In development (`DEV_AUTH=1` without `SMTP_URL`) mail is
   captured instead: `GET /auth/dev-mail?to=<email>` lists what was queued
   for an address (`&run=1` first turns pending notifications into mail and
-  runs the daily digest as at `&at=<RFC 3339 time>`, ignoring the delay).
+  runs the daily digest as at `&at=<RFC 3339 time>`, ignoring the delay);
+  `DEV_MAIL=off` turns the capture off.
+- **Without email** (no `SMTP_URL`, no capture) it turns off cleanly: no
+  queue worker, nothing queued or recorded for email, `/app-config` `email:
+  false`, so the app shows no notification email settings or digest (only
+  the inbox), invitations show their link to copy (`emailed: false`), a
+  forgotten password is for an admin to reset (the sign-in page and
+  `/auth/forgot` say so; `workspace.reset-member-password` answers the
+  link), a new password's link is shown rather than mailed, and requests and
+  notifications aren't mailed. `tests/server/mail-off.mjs` checks it (a
+  server with `DEV_MAIL=off`).
 
 ### Email notifications
 
@@ -430,31 +443,143 @@ picks the workspace (and its login branding).
 
 ## Billing (Stripe)
 
-- Plans: `solo` ($2.99/month, 1 member) and `teams` ($299/month, unlimited
-  members). Price ids come from env (`STRIPE_PRICE_SOLO`,
-  `STRIPE_PRICE_TEAMS`); `boards-server stripe-setup` creates the products
-  and prices in a Stripe (sandbox) account and prints them.
-- Yearly prices (optional): `STRIPE_PRICE_SOLO_ANNUAL`,
-  `STRIPE_PRICE_TEAMS_ANNUAL` (stripe-setup makes them at ten months'
-  price). With them the Billing tab compares the plans by the month or
-  the year.
-- Billing in the app (owners and admins; `server/src/billing_plans.rs`):
-  `workspace.get-billing-info`, `workspace.preview-plan` (Stripe's invoice
-  preview: what an upgrade charges now, with tax), `workspace.confirm-switch-plan`
-  (upgrades start at once, the prorated difference charged to the card on
-  file), `workspace.downgrade-subscription` / `workspace.cancel-downgrade`
-  (downgrades wait for the period's end through a subscription schedule; no
-  refund; Solo needs a one-member workspace), `workspace.cancel` /
-  `workspace.resume` (at the period's end). `STRIPE_API_BASE` points the
-  server at another Stripe API (tests/server/billing-details.mjs runs a
-  stand-in).
-- `workspace.checkout` makes a Checkout session (`plan`, `interval`).
-  `account.create-customer-portal-session` opens the portal. Webhooks
-  (`/stripe/webhook`, verified with `STRIPE_WEBHOOK_SECRET`) update the
-  workspace's plan and status.
-- Entitlements: Solo workspaces can't add members. Lapsed subscriptions turn
-  a workspace read-only. With `BILLING=off` (self-hosting) everything is
-  unlocked.
+The plans are in docs/PRICING.md, "Chosen pricing". All of them are annual.
+
+**Trial.** A new workspace starts a 14-day trial: Team features, 3 editors,
+5 GB, 25 AI credits, no card (`plan` `trial`, `trial_ends`). Then it chooses
+Solo or Team, or turns read-only (402 `trial-ended` on writes; the client
+shows "Choose a plan"). Nothing is deleted.
+
+**Solo**: $48 a year, one editor, 10 GB, 25 AI credits a month.
+
+**Team**: $600 a year with 10 editor seats, plus 10-seat packs at $500 a year,
+up to 250 seats.
+
+- Editors (owner, admins, members) take seats; viewers, commenters and
+  guests are free.
+- Each purchased seat brings 10 GB and 25 AI credits a month, pooled. SSO
+  and full history are included.
+- An editor beyond the seats is refused with 402 `seat-limit` ("Buy 10 more
+  seats"). This applies to invitations, accepting one, role changes, and
+  joining by email domain or SSO.
+
+**Custom** (Enterprise, above 250 seats): set by a platform admin with
+`platform.set-custom-plan {workspace-id, seats, storage-gb?, ai-credits?,
+price-cents?, note?}`, without Stripe. `platform.set-trial {workspace-id,
+days}` moves a trial's end (0 ends it).
+
+**Top-ups**: extra AI credits at $8 per 100 (one-time), and extra storage at
+$1.30 per 100 GB a month, billed yearly with the plan.
+
+**Stripe prices** come from env:
+
+- `STRIPE_PRICE_SOLO_ANNUAL`
+- `STRIPE_PRICE_TEAM` (the base)
+- `STRIPE_PRICE_TEAM_PACK`
+- `STRIPE_PRICE_AI_CREDITS`
+- `STRIPE_PRICE_STORAGE`
+
+`boards-server stripe-setup` creates the products and prices in a Stripe
+(sandbox) account and prints them.
+
+**`billing::entitlement`** is what a workspace may use now: seats, storage,
+AI credits, SSO, the trial's end, and why it is read-only.
+`get-user`'s workspaces carry it, with `read-only?`.
+
+**Billing in the app** (owners and admins, `billing_plans.rs`):
+
+- `workspace.get-billing-info`: the plan, seats used and purchased, packs
+  (and fewer from the renewal), the trial's end, the subscription, prices,
+  storage, AI credits, and the contact link near the cap.
+- `workspace.set-seat-packs {packs}`: more packs now, prorated to the
+  renewal; fewer from the renewal, and the seats stay until then.
+- `workspace.preview-plan`: Stripe's invoice preview of Solo to Team.
+- `workspace.confirm-switch-plan`: Solo to Team, now.
+- `workspace.downgrade-subscription` and `workspace.cancel-downgrade`:
+  Team to Solo at the renewal, through a subscription schedule. Solo needs
+  one editor.
+- `workspace.cancel` and `workspace.resume`: at the period's end.
+- `workspace.set-storage-blocks {blocks}`: extra storage.
+
+**AI credits** (`ai_credits.rs`):
+
+- `workspace.get-ai-credits`: the allowance, used this month, bought credits
+  left, the total left, and when it renews.
+- `workspace.buy-ai-credits {packs}`: a Checkout in payment mode. The
+  `checkout.session.completed` webhook adds the credits, once per session.
+- A month's use comes out of its allowance, then out of bought credits.
+- The AI meter (`ai_usage.rs`) asks `billing::ai_credits_left` before a turn
+  and answers 402 `ai-credits-exhausted` at zero.
+
+**Checkout and the portal.** `workspace.checkout {plan, packs?}` makes a
+Checkout session: Solo, or Team's base plus its packs (by default, enough
+for the editors). `account.create-customer-portal-session` opens the portal
+for invoices, payment methods and tax details.
+
+**Webhooks.** `/stripe/webhook`, verified with `STRIPE_WEBHOOK_SECRET`,
+updates the workspace's plan, status, customer and packs.
+
+**Other limits with billing on:**
+
+- Boards and objects are unlimited, and files may be up to 64 MB.
+- Adding an SSO provider needs Team, the trial or a custom plan (402
+  `sso-needs-teams`).
+- Paid plans keep their whole history; the trial keeps
+  `ITEM_LOG_RETENTION_DAYS`.
+
+**Billing off** (`BILLING=off`, self-hosting): everything is unlocked and
+unmetered.
+
+**Testing.** `STRIPE_API_BASE` points the server at another Stripe API.
+`tests/server/billing-details.mjs` runs a stand-in.
+
+## Usage and cost
+
+What each workspace costs us to serve (`usage.rs`, migration 0090; docs/PRICING.md, "Chosen pricing").
+
+**Meters.** `usage_daily` has one row per workspace and day:
+
+- **storage**: the day's largest total of its files, measured hourly; GB-days add up from it;
+- **egress**: bytes served for file downloads, first loads (members' and guests') and exports;
+- **realtime**: editor-seconds (sockets of people who can edit) and the most sockets open at once;
+- **emails**: notification, digest and invitation emails.
+
+The counters are kept in memory and written every minute. `GET /auth/dev-usage` (DEV_AUTH only) writes them at once, for tests.
+
+**AI.** AI usage is lane S's `ai_usage` table:
+
+- `ai_usage::cost_usd` prices the tokens per model at Anthropic's prices.
+- Requests on people's own keys (BYO) cost us nothing and are counted apart (`byo_turns`).
+
+**Unit costs.** `cost_units` holds the platform admin's settings; `COST_<KEY>` env variables override the defaults. Defaults, from the Hetzner model, in US dollars:
+
+| Key | Default |
+|---|---|
+| `storage-gb-month` | 0.0102 |
+| `egress-gb` | 0.00117 |
+| `editor-hour` | 0.002 |
+| `email` | 0.0015 |
+| `seat-overhead-month` (a share of fixed costs, per editor) | 0.42 |
+| `stripe-percent` (of revenue) | 3.6 |
+
+**Revenue** comes from the plan as Stripe bills it: `billed_quantity` and `billing_interval` are kept by the webhook and the editors worker, plus extra storage and the AI credits bought that month.
+
+**Platform admin** (the Costs tab of `/admin`):
+
+- `platform.usage-costs {month?}` answers each workspace's meters, estimated cost (with its parts), revenue and margin, plus totals.
+- `platform.get-cost-units` and `platform.set-cost-units {units}` read and set the unit costs; `null` goes back to the default.
+- `GET /admin/usage.csv?month=YYYY-MM` gives the same table as CSV. Text cells that look like formulas start with `'`.
+
+**Workspace owners and admins** (Settings → Usage): `workspace.get-usage {workspace-id}` answers:
+
+- storage used against the allowance;
+- data served this month;
+- AI credits used and left, with BYO requests apart;
+- editors billed and free members, and editor-hours;
+- their bill a month;
+- a 30-day storage and egress trend.
+
+It never shows our costs.
 
 ## MCP
 
@@ -587,12 +712,15 @@ agents send `Authorization: Bearer <token>`.
 | `ai.generate-ideas` | `workspace-id`, `topic`, `existing`? (texts), `count`? (1-12, default 5) | `{ideas: [text]}` written by Claude (model `claude-sonnet-5-5`, Messages API) for a mind map node's text; member role or more. 501 `ai-disabled` without `ANTHROPIC_API_KEY`; 502 `ai-unavailable` when the API fails |
 | `ai.chat` | `workspace-id`, `board-id`?, `parent-id`? (the folder the person asked from: new files go there; one they may edit), then either `chat-id`?, `text`, `images`? (`[{media-type, data}]`, up to 5 png/jpeg/gif/webp of 5 MB, base64), `model`? — or `chat-id`, `confirmation: {id, approve, always?, timeout?}` — or `messages` (`[{role: user\|assistant, content}]`, up to 40; not saved) | `{chat-id, message, tool-calls: [{name, input, error?}], stop}`, or `{chat-id, confirm: {confirmation-id, title, items: [{label, kind}], count, confirm-label, explanation?, timeout-seconds}, stop: "confirm"}` while a delete waits for the person (see "AI chat"); editor role or more; 400 for a `model` not in `ai.models`; 404 for someone else's `chat-id`; 409 `confirmation-gone`; 501 `ai-disabled`, 502 `ai-unavailable` |
 | `ai.models` | — | `{models: [{id, label}], default}`: the chat's models (`AI_MODELS`) |
+| `ai.usage` | `workspace-id` | this month's AI use and credits (see "AI chat") |
 | `ai.list-chats` / `ai.get-chat` / `ai.delete-chat` | `workspace-id` / `chat-id` / `chat-id` | the caller's own chats there, newest first `[{chat-id, title, created, updated}]` / `{chat-id, workspace-id, title, messages: [{role, text, images?, tool-calls?, error?}], confirm?}` / `{}`; anyone else's chat is a 404 |
 | `emoji.list` / `create` / `delete` | `workspace-id` / `workspace-id, name, asset-id` / `workspace-id, emoji-ids` | `[{emoji-id, name, url, created-by}]` / `{emoji}` (name 2-32 of `a-z0-9_-`; 409 `emoji-name-taken`; the picture is an `assets.presign` upload of up to 512 KB) / `{deleted}` (admins any, members their own) |
 | `favorites.list` / `add` / `remove` / `reorder` | `workspace-id` / `+ item-id` / `+ item-id` / `+ item-id, before-id?` | `{items: [{item-id, idx}]}`: the caller's own pinlist, in order |
 | `workspace.request-role-change` | `workspace-id`, `role`? (`editor`) | `{}`: a viewer asks the admins for editor access (400 `already-editor`); `workspace.get-role-request` → `{requested}`; admins: `workspace.list-role-requests` → `[{user-id, name, email, role, created}]` and `workspace.resolve-role-request {workspace-id, user-id, approve}` |
 | `items.get-access-info` / `request-access` / `list-access-requests` / `resolve-access-request` | `item-id` / `item-id, message?` (250 chars) / `item-id` / `request-id, approve, role?` | `{has-access, owners, requested}` / `{}` / `[{request-id, user-id, name, email, message, created}]` / `{}` (approving shares the item with the person) |
-| `items.set-share-password` | `share-id`, `password`? (none: off) | `{password?}`; link shares take a `password` in `items.share` too, and `items.list-shares` says `password?`. `items.open-share-link {token, password?}` answers 423 `password-required` / `wrong-password` until unlocked (once per person) |
+| `items.get-public-access` | `item-id` | `{access (disabled\|view\|comment\|readwrite), password?, allow-visitor-updates, url, links-allowed?, can-change?, inherited-from?}` (anyone who can open it; never the password) |
+| `items.set-public-access` | `item-id`, `access`?, `password`? (8+ characters; null or "" takes it off), `allow-visitor-updates`? | the same three; editors of the item, a board, doc or folder; 403 `public-links-disabled` / `external-sharing-disabled` to turn it on where the workspace doesn't allow it. A new password asks everyone again |
+| `items.open-public` | `item-id`, `password`? | `{item-id, workspace-id, member?}`: opens it by its public access; 423 `password-required` / `wrong-password` until entered (once per person; 10 tries per person, 100 in all per 10 minutes, then 429); 404 when it has none |
 | `account.get-avatar` | `user-id`? | `{user-id, name, first-name, last-name, email}` of someone who shares a workspace with you (404 otherwise) |
 | `account.create-api-token` / `list-api-tokens` / `revoke-api-token` | `name`, `workspace-id`? / — / `token-id` | `{token-id, token}` / `[...]` / `{}` |
 | `account.create-customer-portal-session` | `workspace-id` | `{url}` |
@@ -611,7 +739,7 @@ agents send `Authorization: Bearer <token>`.
 | `team.join` | `team-id` | `{}` (an open team) |
 | `team.add-members` / `update-member` / `remove-member` | `team-id, user-ids` / `team-id, user-id, role` | |
 | `items.sync` | `workspace-id, since?, items?, connection?, snapshot??` | `{stag, items: [item]}` (first load with `snapshot?`: `{stag, snapshot, items}`) |
-| `items.share` | `item-id` and `email` / `team-id` / neither (a link), `role` (`viewer`/`commenter`/`editor`) | `{share-id, url?}` |
+| `items.share` | `item-id` and `email` / `team-id`, `role` (`viewer`/`commenter`/`editor`) | `{share-id}` (400 with neither: anyone with the link is the item's public access) |
 | `notifications.list` | `workspace-id`, `limit`? (1-200, default 100), `cursor`? (the `created` ms of the last one seen) | `{notifications: [{notification-id, notification-reason (mention, reply, comment, assignment), actors: [{user-id, name}], item-id, item-type, title, board-id, board-title, comment-id, thread-id, excerpt, created (ms), read, removed}], total-count, unread-count, has-more?, cursor}`, newest first, the caller's own |
 | `notifications.get` | `workspace-id`, `notification-ids` | the same, for those |
 | `notifications.set-read` | `workspace-id`, `notification-ids` or `all?`, `flag`? (false: unread) | `{total-count, unread-count}` |
@@ -620,7 +748,6 @@ agents send `Authorization: Bearer <token>`.
 | `items.comments.recipients` | `item-id` (an object, a task, a page or a comment of a thread) | `{members: [{kind: user, user-id, name, email}], teams: [{kind: team, team-id, name, member-count}], participant-ids, notified-ids}`: who can be mentioned (a guest sees only the thread's people) and who a new comment there tells |
 | `items.list-mention-suggestions` | `item-id`, `search-text`, `limit`? (default 20), `self-first?` | `{suggestions: [member or team, as above]}`, those whose name or email matches, the best first (a prefix, then the thread's people) |
 | `items.list-shares` / `unshare` | `item-id` / `share-id` | |
-| `items.open-share-link` | `token` (from `/share/{token}`) | `{item-id}` |
 | `items.list-shared-with-me` / `items.sync-shared` | — / `item-id, since?, snapshot??` | items shared with a guest / `{role, stag, items}` (the subtree; with `since`, what in it changed; with `snapshot?`, `{role, stag, snapshot, items: []}`) |
 | `assets.presign` (`bucket.presign`, `imager.presign-object-request`) | `workspace-id, content-type, item-id?` | `{asset-id, upload-url, url}`: PUT the file to `upload-url` (once), show it from `url` |
 | `attachment.initiate-upload` | `workspace-id, attachment-id, content-type, file-name, file-size, num-of-parts` | `{attachment-id, parts: [{part-number, url}]}`: PUT each part (up to 10 MiB) to its `url`; 413 `attachment-size-limit` when the file is over the plan's limit, 402 `attachment-storage-limit` when the workspace's storage is full |
@@ -671,14 +798,14 @@ A socket whose user was removed from its workspace is closed after the event.
 
 ### Plans and limits
 
-With `BILLING=off` nothing is limited. With billing on, a workspace without a
-paid plan (`free`) may create 50 board objects a month (`limits: {object:
-{used, limit}}`; a write past it is refused with 402 `object-limit-reached`,
-over the socket as `{"type":"error","code":"object-limit-reached"}`) and
-upload files up to 10 MB / 1 GB in all. `plan-features` lists what the plan
-restricts (the client's local library has everything): Solo and free have no
-teams or private teams, Solo's storage is 10 GB. Teams restricts nothing. The
-`written` frame carries the workspace's current `limits`.
+With `BILLING=off` nothing is limited. With billing on, every plan has every
+feature and unlimited boards and objects (`limits` is `{}`):
+
+- Storage: the trial has 5 GB, Solo 10 GB, and Team 10 GB per purchased seat
+  (see "Billing (Stripe)").
+
+`plan-features` lists what the plan restricts (the client's local library has
+everything).
 
 ### History retention
 
@@ -735,51 +862,60 @@ board's undo.
 
 ### Sharing in the client
 
-`/?item=<id>` (where `/share/{token}` and share emails lead) opens the shared
+`/?item=<id>` (where share emails lead), or a board's own address for someone
+outside its workspace (`items.open-public`), opens the shared
 board or folder. A member of its workspace gets it in their workspace; anyone
 else is a guest: the page reads it with `items.sync-shared`, follows it on
 `/api/events.sub?item-id=`, and shows a "Shared with you" workspace whose tree
 is the shared item, read-only for a viewer and editable for an editor (a
 role change applies on the next load). A reload while a guest stays there
 until the user switches workspace. Boards and folders have a Share button
-(people by email, workspace teams, links, remove) and the navbar lists what
+(people by email, workspace teams, anyone with the link, remove) and the navbar lists what
 other workspaces shared with the user (`items.list-shared-with-me`).
 
-### Public links, anonymous visitors and embeds
+### Public access, anonymous visitors and embeds
 
-A share link (`/share/{token}`) opens without an account. Someone not signed
-in becomes an anonymous **visitor** (`visitors.rs`): a `users` row flagged
+As in the original (`[:policy :public {:access :password
+:allow-visitor-updates}]`), an item's own address opens for anyone when its
+**public access** is on (the Share dialog's "Anyone with a link": no access,
+can view, can comment, can edit; the nearest item up the tree with a setting
+decides). There are no secret link tokens: the item's id is its address, and
+the setting is the whole of who may open it. Someone not signed in who opens
+it gets a visitor session from `POST /api/account.get-visitor-token
+{item-id}` (a uuid or the labeled URL's short id; 404 and no session for an
+item nobody may open) and becomes an anonymous **visitor** (`visitors.rs`): a `users` row flagged
 `visitor` with a session in the `boards_visitor` cookie (`SameSite=None;
 Secure; Partitioned` over HTTPS, so it works in an embed; at most 30 new
 visitors per address an hour; forgotten 30 days after their session ends).
 A visitor is a guest of the shared item and nothing more:
 
-- only link shares reach them, and only as viewers unless the link allows
-  anonymous visitors its access (`items.share {…, allow-anonymous}` or
-  `items.set-share-anonymous {share-id, allow}`, editors of the item; the
-  original's "Allow anonymous comments (and edits)", off by default);
-  signed-in people with the link get its access either way;
+- only public access reaches them, and only as viewers unless it allows
+  visitor updates (`items.set-public-access {…, allow-visitor-updates}`,
+  editors of the item; the original's "Allow anonymous comments (and
+  edits)", off by default); signed-in people get its access either way;
 - the API answers a visitor only `visitors::ACTIONS` (reading what is
-  shared, opening links, mention suggestions, the user's own settings);
-  everything else is 403 `sign-in-required`; MCP, invitations and API tokens
-  are for accounts; writes go through the guest socket with the role above;
+  shared, opening it, mention suggestions, the user's own settings);
+  everything else is 403 `sign-in-required` (also reports: only accounts
+  report); MCP, invitations and API tokens are for accounts; writes go
+  through the guest socket with the role above;
 - `account.get-user` answers `visitor?: true` and no workspaces;
   `account.get-avatar` names a visitor "Anonymous viewer".
 
-A link with a password asks visitors for it too (10 tries per person and
-100 in all per 10 minutes). Removing a link, changing its password or its
-anonymous setting tells the guests' open sockets, which check their access
+Public access with a password asks for it (`items.open-public`; 10 tries
+per person and 100 in all per 10 minutes); members never need it, and the
+hash never leaves the server. Turning it off, changing its password or its
+visitor updates tells the guests' open sockets, which check their access
 again and close when it is gone (the account event `shares` on the
-workspace channel). `items.list-shares` answers a link's `url` and `token`
-again to the item's editors (links made before this keep only a hash).
+workspace channel). Link shares and their tokens from before migration
+`0035` are gone; their old `/share/` addresses no longer open anything.
 
 **Leaving and the workspace's link policy**: a guest gives back what was
-shared with them with `guests.leave-item {item-id}` (their own share and the
-links of it they opened; "Leave board" in its menus). `workspace.get-link-access
+shared with them with `guests.leave-item {item-id}` (their own share and
+their visit by its public access; "Leave board" in its menus). `workspace.get-link-access
 {workspace-id}` (members) and `workspace.set-link-access {workspace-id,
 workspace-external-links: allowed|disabled}` (admins; Settings → General,
-"Public link access"): disabled, no link can be made and every link of the
-workspace stops working at once (its guests' sockets close); people and teams
+"Public link access"): disabled, no public access can be turned on and every
+item's stops working at once (its guests' sockets close); people and teams
 can still be given access. A change to an item's shares tells the guest sockets
 of it and of what is inside it (account event `shares:<item-id>`, or `shares`
 for the workspace's setting); members' sockets don't pass it on. A visitor's
@@ -787,8 +923,9 @@ session also fails closed on the routes that aren't for them: exports and
 imports, the task export, `/auth/connect`, MCP and the Platform admin pages.
 
 **Embeds**: the Share dialog's Embed tab (the board menu's Embed…) shows
-`<iframe … src="/embed/{token}?color-mode=light|dark|system[&presentation=1][&vw=…]">`;
-`GET /embed/{token}` lets the visitor in like `/share/` and opens
+`<iframe … src="/embed/{short id}?color-mode=light|dark|system[&presentation=1][&vw=…]">`
+(the original's address); `GET /embed/{id}` makes a visitor for an item
+anyone may open (404 otherwise; a signed-in caller as themselves) and opens
 `/?item=<id>&embed=1&…`, where the app shows the board alone
 (`board.embed.state`). HTML pages may be framed by any site with `embed=1`
 in the address and only by the app itself otherwise (`Content-Security-Policy:
@@ -801,7 +938,7 @@ is sent only to the Messages API (`ANTHROPIC_BASE_URL`, default
 `https://api.anthropic.com`, points it elsewhere) and never logged. The mind
 map context bar's sparkles button asks `ai.generate-ideas` for ideas about the
 selected node and adds them as its children; without the key the button stays
-disabled.
+disabled. Ideas use Sonnet and cost a credit (see "AI chat", usage and credits).
 
 ### Templates
 
@@ -856,10 +993,59 @@ exports. Without the key `account.get-user` says `ai?: false` and the panel show
   arrives later) as "Cancelled: confirmation timed out …"; Always Allow stops asking in that chat. A turn sent while a
   confirmation waits ends the waiting turn. Without `chat-id` (`messages`) nothing is deleted.
 - **Models.** `AI_MODELS` lists the models the panel offers (`id=Label` pairs, comma separated, the first the
-  default; default `claude-opus-5-5=Opus 5.5,claude-sonnet-5-5=Sonnet 5.5,claude-haiku-4-5=Haiku 4.5`). Other
-  models are refused.
+  default; default `claude-sonnet-5-5=Sonnet 5.5,claude-opus-5-5=Opus 5.5,claude-haiku-4-5=Haiku 4.5`: Sonnet by
+  default, Opus to pick). Other models are refused.
+- **Prompt caching.** The tools render first, then the system prompt in two blocks: the fixed instructions (the same
+  for every chat, with a `cache_control` breakpoint, so tools and instructions are cached for everyone) and the chat's
+  scope (workspace, open board, folder). The request's top-level `cache_control` (automatic caching) puts a second
+  breakpoint at the end of the conversation, so each round reads the history before it from the cache.
+- **Usage and credits** (`ai_usage.rs`, migration `0036`). Every request is recorded in `ai_usage`: user, workspace,
+  `kind` (chat, ideas), model, input, output, cache read and write tokens, and credits. A credit is one Sonnet turn:
+  a turn (a message to the agent, however many rounds, or one "generate ideas") costs Sonnet 1, Opus 2, Haiku 0.5,
+  counted on its first request; requests on someone's own key (`source` `byo`) cost none. With billing on, the
+  monthly allowance and bought credits are `ai_credits.rs`' (`billing::ai_credits_left`), and a new turn without credits left answers
+  402 `ai-credits-exhausted` ("AI credits are exhausted for this workspace."); the panel shows the original's
+  "You’ve used all of your AI credits." with Buy more credits and the MCP route (Settings → Developers). With
+  billing off nothing is metered. `ai.usage {workspace-id}` (members): `{metered, period-start, credits-used,
+  credits-left, allowance, mine, by-model: [{model, requests, credits, input-tokens, output-tokens,
+  cache-read-tokens, cache-write-tokens}]}`; `ai_usage::credits_used(db, workspace, since)` for billing.
 - Not done: the original streams a turn live to the person's other open devices; here another device sees a turn
   once it is saved (when it opens the chat).
+
+### Bring your own AI
+
+A workspace (its admins, Settings → AI) or a person (Settings → My AI, for every workspace that allows it) can use
+their own key instead of the server's (`ai_keys.rs`, `ai_provider.rs`, migration `0037`). Providers: Anthropic,
+OpenRouter, OpenAI, Google Gemini, xAI, Mistral, and any OpenAI-compatible base URL (Ollama, LM Studio and other
+local servers; the key is optional there). Each key has its model, picked from the provider's model list API
+(`ai.list-provider-models`) or typed by id; "Test connection" sends one tiny request (`ai.test-connection`).
+
+- **Which key a turn uses:** the person's own, unless the workspace's admins require the workspace's
+  (`ai.set-policy {workspace-id, allow-personal}`); else the workspace's; else the server's `ANTHROPIC_API_KEY`
+  (metered by credits); else 501 `ai-no-key`, and the agent panel and the ideas button say how to add one.
+  `account.get-user` answers `ai?` (AI shows: a server key, or keys can be added) and `ai-server-key?`;
+  `ai.models {workspace-id}` the models of the key in use (`setup?` without any).
+- **Provider layer:** the agent's conversation stays in the Messages API's shape; for OpenAI-style providers
+  `ai_provider.rs` maps messages (system, text, images as data URLs), tools (functions), tool calls and results
+  (`tool_calls` / `tool` messages) and stop reasons both ways, and reads their usage (cached prompt tokens as
+  cache reads). Anthropic keeps its prompt caching breakpoints; OpenAI-style providers cache on their own. Turns
+  are whole requests (no streaming), as the agent's always were. Recorded fixtures of each provider's tool call
+  answer (`server/tests/fixtures/ai/`) are read in `cargo test`, so a mapping change can't silently break one.
+- **Billing:** turns on someone's own key spend no credits; their usage is recorded with `source` `byo`.
+- **Keys** are encrypted at rest with AES-256-GCM (`AI_KEYS_SECRET`: 32 bytes as base64 or 64 hex characters; each
+  key bound to its workspace or person), never answered back after saving (only `key-last4`; members see the
+  workspace's provider and model, not even that), never logged (a provider's error is passed on with the key taken
+  out), and aren't part of exports or the app's state (so not of bug-report snapshots). Without `AI_KEYS_SECRET`
+  keys can't be added (`ai-keys-off`); `scripts/dev-server.sh` sets a development one.
+- **OpenAI-compatible addresses** must be http(s) and, on a server with billing on, public (no private, local or
+  link-local address, checked when saved and when called, without redirects); a self-hosted server (billing off)
+  or `AI_ALLOW_PRIVATE_URLS=1` allows local ones such as `http://localhost:11434/v1`.
+- Actions: `ai.providers`, `ai.get-settings {workspace-id}` (`{byo?, server-key?, allow-personal?, admin?,
+  workspace, personal, using}`), `ai.set-key {workspace-id, scope: workspace|personal, provider, key?, model?,
+  base-url?}` (workspace: admins; no `key` keeps the saved one for the same provider), `ai.remove-key
+  {workspace-id, scope}`, `ai.set-policy`, `ai.list-provider-models`, `ai.test-connection` (`{ok, model, error?}`;
+  the workspace's key: admins only). A saved key is only ever sent to the address it was saved for: another
+  address needs the key given again.
 
 ### Other routes
 
@@ -869,7 +1055,7 @@ board is enough): `Title, Status, Assignee, Due date, Tags, Followers, Created, 
 
 `GET /auth/login?next=&org=`, `GET /auth/callback`, `POST /auth/logout`,
 `GET /invite/{token}` (joins, then opens `/?workspace=<id>`),
-`GET /share/{token}` (opens the shared item at `/?item=<id>`), `GET /app-config`,
+`GET /embed/{id}` (an item's embed), `POST /api/account.get-visitor-token`, `GET /app-config`,
 `POST /stripe/webhook`, `GET /internal/tls-allowed?domain=` (Caddy),
 `POST /mcp`, `GET /healthz`, `GET /admin` (Platform admin), `GET /setup`
 (the sign-in page). With `DEV_AUTH=1` only:
@@ -935,9 +1121,9 @@ The client (`src/cljs`) runs in one of two modes, chosen at boot
     (a role, a plan, the members, the settings), and it reads the account again
     (`account.state.events`). A role change turns the open workspace read-only
     or editable at once.
-  - **Plans and limits**: a workspace without a paid plan has the free
-    object, upload and storage limits (billing on only); the toolbar's tools
-    are disabled with the reason when the object limit is used up.
+  - **Plans and limits**: a trial or plan's seats and storage (billing on
+    only). A workspace whose trial ended or whose subscription lapsed is
+    read-only, with a "Choose a plan" bar.
   - **Images and files**: the File and Image tools, paste and drop upload
     through `attachment.*`; images are `:attachment` objects. **Crop** works on
     the object alone (`:crop`, fractions of the picture): the context bar's
@@ -996,7 +1182,7 @@ node tests/server/mcp.mjs            # an agent builds a board with every object
 node tests/server/notifications.mjs  # mentions, replies, assignments, the inbox actions, commenters, recipients and mention search
 node tests/server/comments.mjs       # the comment tool, clusters, the inbox, comment links, the comments panel, discussions
 node tests/server/mcp-shapes.mjs     # MCP writes the same data as the app, object type by object type
-node tests/server/asset-access.mjs    # who reads an uploaded file: members, share links, private teams, anyone with the link; agent lookups of hidden ids
+node tests/server/asset-access.mjs    # who reads an uploaded file: members, public access, private teams, anyone with the link; agent lookups of hidden ids
 node tests/server/team-sections.mjs   # team sections, icons, private teams hidden from non-members (items, socket, reads)
 node tests/server/team-sections-ui.mjs # the sidebar's Teams, the team page, the icon picker, Join team
 node tests/server/workspace.mjs      # invites, members, teams, domains, workspaces, logout (BILLING=off)
@@ -1020,12 +1206,14 @@ Settings come from environment variables; `.env.example` lists them all:
 `ZITADEL_ISSUER`, `ZITADEL_INTERNAL_URL`, `ZITADEL_CLIENT_ID`,
 `ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN(_FILE)`, `SMTP_URL`,
 `SMTP_FROM`, `PLATFORM_ADMINS`, `STRIPE_SECRET_KEY`,
-`STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_TEAMS`,
-`STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAMS_ANNUAL`, `STRIPE_API_BASE`,
+`STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAM`,
+`STRIPE_PRICE_TEAM_PACK`, `STRIPE_PRICE_AI_CREDITS`, `STRIPE_PRICE_STORAGE`,
+`STRIPE_API_BASE`, `BILLING_CONTACT_URL`,
 `BILLING` (`on`/`off`), `STORAGE_DIR` (uploads; default `data/assets`),
 `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT`,
 `S3_PREFIX`, `S3_CREATE_BUCKET` (uploads in an S3-compatible bucket; see "Uploaded files"),
 `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `AI_MODELS` (AI ideas and the agent chat),
+`AI_KEYS_SECRET` (encrypts the AI keys people bring) and `AI_ALLOW_PRIVATE_URLS` (local OpenAI-compatible servers with billing on),
 `ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
 `HUB_BUS` (`postgres`: live updates cross between several server processes sharing the database, through `LISTEN/NOTIFY`; see docs/PLATFORM.md, Scaling),
 `LINK_ENRICH_ALLOW_PRIVATE` (tests only: link.enrich and link.snapshot may fetch private addresses),

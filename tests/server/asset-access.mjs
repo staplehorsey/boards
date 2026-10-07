@@ -33,12 +33,14 @@ await run('asset access', async () => {
     assert.equal(await status(null, 'f3ff0000-0000-4000-8000-000000000000'), 404);
   });
 
-  await step('a share link visitor reads the shared board\'s files, and no others', async () => {
-    const share = await alice.call('items.share', {'item-id': board.id, role: 'viewer'});
+  await step('someone who opens a board by its public access reads its files, and no others', async () => {
     assert.equal(await status(dave, own), 404);
-    await dave.call('items.open-share-link', {token: share.url.split('/').pop()});
+    await alice.call('items.set-public-access', {'item-id': board.id, access: 'view'});
+    await dave.call('items.open-public', {'item-id': board.id});
     assert.equal(await status(dave, own), 200);
     assert.equal(await status(dave, workspaceLevel), 404);
+    await alice.call('items.set-public-access', {'item-id': board.id, access: 'disabled'});
+    assert.equal(await status(dave, own), 404);
   });
 
   await step('files of a private team\'s board are 404 for those not in the team', async () => {

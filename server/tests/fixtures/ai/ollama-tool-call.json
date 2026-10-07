@@ -1,0 +1,41 @@
+{
+  "id": "chatcmpl-123",
+  "object": "chat.completion",
+  "created": 1759800000,
+  "model": "llama3.2",
+  "system_fingerprint": "fp_ollama",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "call_n4f8x2",
+            "index": 0,
+            "type": "function",
+            "function": {
+              "name": "add_objects",
+              "arguments": {
+                "board_id": "b1",
+                "objects": [
+                  {
+                    "type": "sticky",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 300,
+    "completion_tokens": 20,
+    "total_tokens": 320
+  }
+}

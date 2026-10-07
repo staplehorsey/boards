@@ -15,7 +15,146 @@ This document keeps two kinds of statements apart:
 
 ---
 
-## 0. Summary
+## Chosen pricing (approved 2026-10-07, revised the same day)
+
+The aim is to be the "Kirkland" of shared diagramming: few plans,
+everything included, low prices, no feature gates to upsell, and simple
+billing. These replace the earlier plans outright (there are no users yet,
+so nothing is grandfathered). The research behind the numbers follows this
+section, from section 0 on.
+
+| Plan | Price | Includes |
+|---|---|---|
+| **Trial** (hosted) | free for **14 days**, no card | Team features, trial-sized: **3 editors**, 5 GB, 25 AI credits. Then the workspace chooses Solo or Team, or turns **read-only** with "Choose a plan" prompts. Nothing is deleted. |
+| **Solo** | **$48 a year** | one editor (viewers and commenters free), 10 GB, 25 AI credits a month, full history |
+| **Team** | **$600 a year with 10 editor seats**; **+10 seats for $500 a year**, up to **250 seats** | seats go to any editor; viewers, commenters and guests are free and uncounted; SSO (OIDC and SAML); full history; **10 GB** and **25 AI credits a month per purchased seat**, pooled |
+| **Enterprise** | contact us, above 250 seats | a custom plan a platform admin sets by hand (seats, storage, AI credits, price and a note), without Stripe |
+| Extra AI credits | **$8 per 100**, one-time | kept until used; spent after the month's allowance |
+| Extra storage | **$1.30 per 100 GB a month**, billed yearly with the plan ($15.60) | at cost plus a thin margin (below) |
+
+Rules:
+
+- A pack added mid-term is charged now, prorated to the renewal.
+- Packs removed take effect at the renewal; the seats stay until then.
+- An editor beyond the seats bought is refused with 402 `seat-limit`; admins see "Buy 10 more seats".
+- AI credits: a Sonnet turn is 1 credit, Opus 2, Haiku 0.5. Turns on a workspace's own key (BYO) cost nothing.
+
+**There is no hosted Free plan.** The editor is already free locally, in
+the desktop app and when self-hosted, with every feature. A free hosted
+tier would mostly subsidise storage and AI for people who never pay.
+
+**Why this shape:**
+
+- **Simple billing.** One yearly invoice per workspace, in packs of ten.
+  Adding someone doesn't touch Stripe until a pack is full. There's no
+  per-head proration on every invite, no monthly churn, and the Stripe fixed
+  fee is paid once a year instead of twelve times. Customers buy a number
+  they can budget ("Team, 30 seats") instead of a meter.
+- **Capturing the mid-market.** Teams of 11-250 are what buys this kind of tool.
+  - The first 10 seats cost $5 per seat a month; every pack after that costs
+    $4.17. A 50-editor company pays $2,600 a year, about $4.33 per editor a
+    month, which is less than half of Miro Business or Lucid Team.
+  - With free viewers, a whole company can be in the workspace while only
+    the people who draw take seats.
+  - The 250-seat cap keeps self-serve for teams. Above it, the workspace is
+    an Enterprise conversation (invoicing, SLA, custom limits) with a human,
+    without a separate tier to maintain.
+- **Value-provider, not upsell.** SSO, history and every feature are in
+  every paid plan. The only things that scale with use are the two that
+  cost us money with use, AI and storage, and their top-ups are priced at or
+  near cost.
+
+### Hosting basis: Hetzner (cheapest cloud) **[F]/[A]**
+
+The service runs on Hetzner Cloud servers, a self-managed Postgres on a
+Hetzner server (Hetzner has no managed Postgres), and Hetzner Object Storage
+(S3-compatible) for uploads and backups.
+
+**Prices, 2026-10-07** (EUR excluding VAT, DE/FI; USD at 1.17). Where only
+third-party pages had the numbers, the row says so:
+
+| Item | Price | Source |
+|---|---|---|
+| Cloud servers (after the 15 June 2026 repricing) | CX23 €5.49 (2 vCPU, 4 GB) and CAX11 €5.99 are listed "currently not available" since August 2026; CPX22 €19.49; CPX32 €35.99; CCX13 €42.99; CCX23 €85.99; CCX33 €138.49 | [wz-it, updated 2026-10-01](https://wz-it.com/en/blog/hetzner-price-increase-june-2026-cpx-ccx-alternatives/), [findstack](https://findstack.com/resources/hetzner-price-increase-2026), [privatedevops](https://privatedevops.com/news/hetzner-june-2026-cloud-price-increase-what-to-do) *(third-party)* |
+| Traffic | 20 TB a month included per server in the EU; then €1 per TB | [kuberns, 2026-06-16](https://kuberns.com/blogs/hetzner-cloud-pricing/) *(third-party)*, [northflank](https://northflank.com/blog/hetzner-cloud-server-price-increases) |
+| Backups | 20% of the server's price for 7 backup slots | [Hetzner billing FAQ](https://docs.hetzner.com/cloud/billing/faq/) |
+| Snapshots, volumes, IPv4, load balancer | snapshots ~€0.012/GB-mo; volumes ~€0.052/GB-mo; primary IPv4 ~€2/mo; LB11 ~€5.39/mo | [kuberns](https://kuberns.com/blogs/hetzner-cloud-pricing/) *(third-party)* |
+| Object Storage | €6.49/mo base, with 1 TB stored and 1 TB egress included; then €8.70 per TB-month stored and €1 per TB egress. Ingress, eu-central traffic and API calls free; billed per TB-hour. (One aggregator gives ~€0.023/GB, which we believe is wrong; the base and included quota are confirmed by Hetzner's docs.) | [sliplane, July 2026](https://sliplane.io/blog/cheap-object-storage-providers-europe) *(third-party)*; quotas: [Hetzner docs](https://docs.hetzner.com/storage/object-storage/overview/) |
+
+**Stack and fixed monthly cost [A]:**
+
+| Line | 100 seats | 1,000 seats | 10,000 seats |
+|---|---|---|---|
+| App servers (2+ for HA) | 2× CPX22: €39 | 2× CPX32: €72 | 4× CPX42 (assumed ~€70 each): €280 |
+| Postgres (self-managed, with 20% backups; replica from 1k) | CPX22 + backups: €23 | 2× CCX23 + backups: €189 | 2× CCX33 + backups: €332 |
+| Object storage (1 GB/seat) | €6.49 | €6.49 (1 TB included) | €85 (10 TB) |
+| Load balancer, IPv4 | €11 | €15 | €31 |
+| Egress (3 GB/seat) | inside the 20 TB/server | inside | inside (30 TB of 80 TB) |
+| Email (Postmark), monitoring | $25 | $87 | $580 |
+| **Fixed total** | **~$118** | **~$415** | **~$1,440** |
+
+**Cost and margin per seat a month [A]**, with typical AI use from
+section 1.4 ($0.66) and Stripe at ~3.6% plus 30¢ on one yearly invoice:
+
+| | 100 seats | 1,000 seats | 10,000 seats |
+|---|---|---|---|
+| Infrastructure / seat | $1.18 | $0.42 | $0.14 |
+| AI (typical) | $0.66 | $0.66 | $0.66 |
+| Stripe (Team, yearly invoice, ~20 seats) | $0.16 | $0.16 | $0.16 |
+| **Cost per seat** | **~$2.00** | **~$1.24** | **~$0.96** |
+
+| Gross margin | 100 seats | 1,000 seats | 10,000 seats |
+|---|---|---|---|
+| Team base, 10 seats used ($5.00/seat) | **60%** | **75%** | **81%** |
+| Team packs ($4.17/seat) | 52% | 70% | 77% |
+| Team, a typical 50-editor company ($4.33/seat) | 54% | 71% | 78% |
+| Solo ($4/mo) | 50% | 69% | 76% |
+| Team, every seat using its full 25 credits (~$1.75) | 38% | 53% | 59% |
+
+Seats bought but not filled (a pack holds up to 10 editors) only raise these
+margins. They are lower than the per-editor plan the research proposed,
+because a full pack costs $4.17 a seat instead of $6-8. They stay healthy
+from ~300 seats on. That is the price of being the cheap, simple choice.
+What would move them is AI use above the modelled turn cost (section 7); the
+allowance and the $8 top-ups cap that exposure.
+
+**The trial** costs about $1-2 per workspace: 14 days of infrastructure
+share, and at most 25 AI credits (~$1.75). It pays for itself at a
+conversion of ~3% to a $600 Team.
+
+**Extra storage at cost.** For a 100 GB block a month:
+
+| Part | Cost |
+|---|---|
+| Storage: €8.70/TB × 0.1 TB | $1.02 |
+| Egress (30% of the stored data read back): 30 GB × €1/TB | $0.04 |
+| Stripe: ~3.6%, no fixed fee because it rides on the plan's invoice | $0.05 |
+| **Cost** | **~$1.10** |
+
+At **$1.30 a month** ($15.60 a year, billed with the plan) the margin is
+~15%.
+
+**Per-payer cost accounting.** Each workspace's storage, egress, AI,
+realtime and email use is metered in daily rollups. A unit-cost table turns
+the meters into an estimated monthly cost, which the platform admin sets
+against the workspace's revenue (docs/SERVER.md, "Usage and cost").
+
+### Code
+
+- `server/src/billing.rs`: the plans, the trial, `entitlement` (seats,
+  storage, AI credits, read-only), Checkout, the webhook and
+  `stripe-setup`.
+- `server/src/billing_plans.rs`: plan changes, seat packs and storage blocks.
+- `server/src/ai_credits.rs`: the AI allowance and bought credits.
+- `platform.set-custom-plan` and `platform.set-trial` are the platform
+  admin's.
+- `stripe-setup` prints `STRIPE_PRICE_SOLO_ANNUAL`, `STRIPE_PRICE_TEAM`,
+  `STRIPE_PRICE_TEAM_PACK`, `STRIPE_PRICE_AI_CREDITS` and
+  `STRIPE_PRICE_STORAGE`.
+
+---
+
+## 0. Summary (the research's recommendation, before the chosen pricing above)
 
 | Plan | Price | Who it's for |
 |---|---|---|

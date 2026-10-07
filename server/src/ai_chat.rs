@@ -57,15 +57,18 @@ const CONFIRM_GRACE_SECS: i64 = 10;
 pub const TIMED_OUT: &str = "Cancelled: confirmation timed out (no response within 20s). The user did not respond. You can retry if needed.";
 pub const DENIED: &str = "Cancelled by user.";
 
-pub fn system_prompt(workspace: Uuid, board: Option<Uuid>, folder: Option<&(Uuid, String)>) -> String {
-    let mut s = String::from(
-        "You are the Boards agent, an assistant inside a whiteboard app. People ask you about their boards and to \
-         change them: add stickies, shapes, text, mind maps, flowcharts, sequence diagrams, cards and more, tidy a \
-         board, summarize it, or answer questions about what is on it. Use the tools to read before you edit, and to \
-         make the changes asked for; do not claim a change you did not make. Be brief and plain; no headings. \
-         Coordinates are board pixels.",
-    );
-    s.push_str(&format!("\n\nThe workspace is {workspace}."));
+/// The fixed part of the agent's instructions: the same for every chat, so
+/// it is cached with the tools (prompt caching).
+pub const INSTRUCTIONS: &str = "You are the Boards agent, an assistant inside a whiteboard app. People ask you about their boards and to \
+     change them: add stickies, shapes, text, mind maps, flowcharts, sequence diagrams, cards and more, tidy a \
+     board, summarize it, or answer questions about what is on it. Use the tools to read before you edit, and to \
+     make the changes asked for; do not claim a change you did not make. Be brief and plain; no headings. \
+     Coordinates are board pixels.";
+
+/// The part of the system prompt that names where the person is: after the
+/// cached instructions, as it differs between chats.
+pub fn scope_prompt(workspace: Uuid, board: Option<Uuid>, folder: Option<&(Uuid, String)>) -> String {
+    let mut s = format!("The workspace is {workspace}.");
     if let Some(b) = board {
         s.push_str(&format!(" The person has the board {b} open; unless they say otherwise, \"this board\" means it."));
     }
@@ -246,46 +249,68 @@ fn result_text(v: &Value) -> String {
     }
 }
 
-fn disabled() -> ApiError {
-    ApiError::Coded(StatusCode::NOT_IMPLEMENTED, "ai-disabled", "AI is not set up on this server.".into())
+/// `ai.models {workspace-id?}`: the models the chat offers there, the
+/// first the default: the server's (`AI_MODELS`), or the one of the key in
+/// use (the person's or the workspace's own). `setup?`: no key yet.
+pub async fn models(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
+    let resolved = match uuid_of(&p["workspace-id"], "workspace-id")? {
+        Some(w) => {
+            ws::require(&st.db, w, user, Role::Viewer).await?;
+            crate::ai_keys::resolve(st, user, w).await.ok()
+        }
+        None => st.config.anthropic.as_ref().map(|a| (a.models.clone(), "server")).map(|(models, source)| crate::ai_keys::Resolved {
+            endpoint: crate::ai_provider::Endpoint { provider: crate::ai_provider::provider("anthropic").expect("anthropic"), base_url: String::new(), key: None },
+            model: models.first().map(|(id, _)| id.clone()).unwrap_or_default(),
+            models,
+            byo: false,
+            source,
+        }),
+    };
+    let Some(r) = resolved else {
+        return Ok(json!({ "models": [], "default": null, "setup?": crate::ai_keys::byo_possible(st) }));
+    };
+    Ok(json!({
+        "models": r.models.iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
+        "default": r.model,
+        "source": r.source,
+        "provider": r.endpoint.provider.id,
+    }))
 }
 
-/// `ai.models`: the models the chat offers, the first the default.
-pub fn models(st: &AppState) -> Value {
-    let list = st.config.anthropic.as_ref().map(|a| a.models.clone()).unwrap_or_default();
-    json!({
-        "models": list.iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
-        "default": list.first().map(|(id, _)| id.clone()),
-    })
-}
-
-/// The model asked for (one the server offers), or the default.
-fn model_for(st: &AppState, v: &Value) -> ApiResult<String> {
-    let Some(ai) = &st.config.anthropic else { return Err(disabled()) };
+/// The model asked for (one of those offered), or the default.
+fn model_for(ai: &crate::ai_keys::Resolved, v: &Value) -> ApiResult<String> {
     match v.as_str() {
-        None | Some("") => Ok(ai.models.first().map(|(id, _)| id.clone()).unwrap_or_else(|| crate::ai::MODEL.to_string())),
+        None | Some("") => Ok(ai.model.clone()),
         Some(m) if ai.models.iter().any(|(id, _)| id == m) => Ok(m.to_string()),
+        // A model picked before the key changed: the key's own.
+        Some(_) if ai.byo => Ok(ai.model.clone()),
         Some(_) => Err(ApiError::BadRequest("model: not one this server offers (ai.models)".into())),
     }
 }
 
-async fn ask(st: &AppState, model: &str, system: &str, messages: &[Value], tools: &[Value]) -> ApiResult<Value> {
-    let Some(ai) = &st.config.anthropic else { return Err(disabled()) };
-    let res = st
-        .http
-        .post(format!("{}/v1/messages", ai.base_url.trim_end_matches('/')))
-        .header("x-api-key", &ai.api_key.0)
-        .header("anthropic-version", "2023-06-01")
-        .timeout(std::time::Duration::from_secs(300))
-        .json(&json!({ "model": model, "max_tokens": 8192, "system": system, "messages": messages, "tools": tools }))
-        .send()
-        .await
-        .map_err(|e| ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", format!("The AI service did not answer: {}", e.without_url())))?;
-    if !res.status().is_success() {
-        tracing::warn!("anthropic answered {}", res.status());
-        return Err(ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", "The AI service refused the request.".into()));
-    }
-    res.json().await.map_err(|e| ApiError::Internal(e.into()))
+/// The system prompt's blocks. Prompt caching: tools render first, then the
+/// system blocks, so a breakpoint on the fixed instructions caches the tools
+/// and instructions for every chat; the chat's scope follows it, uncached.
+/// The request's top-level `cache_control` (ai_provider::anthropic_body)
+/// moves a second breakpoint to the end of the conversation.
+pub fn system_blocks(scope: &str) -> Vec<Value> {
+    vec![
+        json!({ "type": "text", "text": INSTRUCTIONS, "cache_control": { "type": "ephemeral" } }),
+        json!({ "type": "text", "text": scope }),
+    ]
+}
+
+/// One round with the model, through its provider; its usage is recorded
+/// (`first`: the turn's first request, which costs the turn's credits on the
+/// server's key).
+#[allow(clippy::too_many_arguments)]
+async fn ask(st: &AppState, who: (&CurrentUser, Uuid), ai: &crate::ai_keys::Resolved, first: bool, model: &str, scope: &str, messages: &[Value], tools: &[Value]) -> ApiResult<Value> {
+    let system = system_blocks(scope);
+    let req = crate::ai_provider::Request { model, system: &system, messages, tools, max_tokens: 8192 };
+    let body = crate::ai_provider::complete(st, &ai.endpoint, &req).await?;
+    let request = crate::ai_usage::Request { user: Some(who.0.user_id), workspace: who.1, kind: "chat", model, first, byo: ai.byo };
+    crate::ai_usage::record(&st.db, &request, crate::ai_usage::Tokens::of_anthropic(&body["usage"])).await;
+    Ok(body)
 }
 
 fn uuid_of(v: &Value, what: &str) -> ApiResult<Option<Uuid>> {
@@ -300,9 +325,6 @@ fn uuid_of(v: &Value, what: &str) -> ApiResult<Option<Uuid>> {
 async fn scope(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<(Uuid, Option<Uuid>, Option<(Uuid, String)>)> {
     let w: Uuid = serde_json::from_value(p["workspace-id"].clone()).map_err(|e| ApiError::BadRequest(format!("workspace-id: {e}")))?;
     ws::require(&st.db, w, user, Role::Member).await?;
-    if st.config.anthropic.is_none() {
-        return Err(disabled());
-    }
     let board = uuid_of(&p["board-id"], "board-id")?;
     if let Some(b) = board {
         // The agent only learns of a board the person may open here.
@@ -333,11 +355,17 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
         return chat_unsaved(st, user, p).await;
     }
     let (w, board, folder) = scope(st, user, p).await?;
-    let model = model_for(st, &p["model"])?;
+    let ai = crate::ai_keys::resolve(st, user, w).await?;
+    let model = model_for(&ai, &p["model"])?;
     let chat_id = uuid_of(&p["chat-id"], "chat-id")?;
     if !p["confirmation"].is_null() {
         let Some(chat_id) = chat_id else { return Err(ApiError::BadRequest("chat-id: the chat that asked".into())) };
-        return resume(st, user, w, chat_id, &p["confirmation"]).await;
+        return resume(st, user, w, chat_id, &p["confirmation"], &ai).await;
+    }
+    // A new turn on the server's key needs credits (a confirmation continues
+    // the one paid for; someone's own key isn't metered).
+    if !ai.byo {
+        crate::ai_usage::require_credits(st, w).await?;
     }
     let text: String = p["text"].as_str().unwrap_or_default().chars().take(MAX_CHARS).collect();
     let images = read_images(&p["images"])?;
@@ -389,7 +417,7 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
     save(st, chat_id, &messages, None).await?;
     let t = Turn { convo: api_messages(&messages), results: vec![], queue: vec![], calls: vec![], round: 0, text: String::new(),
                    model, board, folder, workspace: w };
-    run(st, user, chat_id, messages, t, None).await
+    run(st, user, &ai, chat_id, messages, t, None).await
 }
 
 /// A chat's name: its first question, on one line, up to 40 characters.
@@ -466,8 +494,8 @@ enum Decision {
 }
 
 /// Runs the agent until it answers, or a delete waits for the person.
-async fn run(st: &AppState, user: &CurrentUser, chat: Uuid, mut messages: Vec<Value>, mut t: Turn, mut decision: Option<Decision>) -> ApiResult<Value> {
-    let system = system_prompt(t.workspace, t.board, t.folder.as_ref());
+async fn run(st: &AppState, user: &CurrentUser, ai: &crate::ai_keys::Resolved, chat: Uuid, mut messages: Vec<Value>, mut t: Turn, mut decision: Option<Decision>) -> ApiResult<Value> {
+    let scope = scope_prompt(t.workspace, t.board, t.folder.as_ref());
     let tools = api_tools(true);
     loop {
         while let Some((id, name, input)) = t.queue.first().cloned() {
@@ -530,7 +558,7 @@ async fn run(st: &AppState, user: &CurrentUser, chat: Uuid, mut messages: Vec<Va
                           t.calls, "max-rounds").await;
         }
         t.round += 1;
-        let body = match ask(st, &t.model, &system, &t.convo, &tools).await {
+        let body = match ask(st, (user, t.workspace), ai, t.round == 1, &t.model, &scope, &t.convo, &tools).await {
             Ok(b) => b,
             Err(e) => {
                 let text = match &e {
@@ -612,7 +640,7 @@ async fn describe(st: &AppState, user: &CurrentUser, name: &str, input: &Value) 
 }
 
 /// The person's answer to a confirmation: the turn goes on from there.
-async fn resume(st: &AppState, user: &CurrentUser, w: Uuid, chat: Uuid, c: &Value) -> ApiResult<Value> {
+async fn resume(st: &AppState, user: &CurrentUser, w: Uuid, chat: Uuid, c: &Value, ai: &crate::ai_keys::Resolved) -> ApiResult<Value> {
     let id = c["id"].as_str().unwrap_or_default();
     // Taken once: a second answer finds nothing.
     let row: Option<(Value, Value)> = sqlx::query_as(
@@ -642,19 +670,26 @@ async fn resume(st: &AppState, user: &CurrentUser, w: Uuid, chat: Uuid, c: &Valu
         sqlx::query("UPDATE ai_chats SET allow_delete = true WHERE chat_id = $1").bind(chat).execute(&st.db).await?;
     }
     let messages = messages.as_array().cloned().unwrap_or_default();
-    run(st, user, chat, messages, t, Some(decision)).await
+    // The model the turn started on, while the key in use still offers it.
+    let mut t = t;
+    t.model = model_for(ai, &json!(t.model))?;
+    run(st, user, ai, chat, messages, t, Some(decision)).await
 }
 
 /// `ai.chat` without saving: the conversation comes with the call.
 async fn chat_unsaved(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
     let (w, board, folder) = scope(st, user, p).await?;
-    let model = model_for(st, &p["model"])?;
+    let ai = crate::ai_keys::resolve(st, user, w).await?;
+    let model = model_for(&ai, &p["model"])?;
     let mut messages = clean_messages(&p["messages"])?;
-    let system = system_prompt(w, board, folder.as_ref());
+    if !ai.byo {
+        crate::ai_usage::require_credits(st, w).await?;
+    }
+    let scope = scope_prompt(w, board, folder.as_ref());
     let tools = api_tools(false);
     let mut calls = vec![];
-    for _ in 0..MAX_ROUNDS {
-        let body = ask(st, &model, &system, &messages, &tools).await?;
+    for round in 0..MAX_ROUNDS {
+        let body = ask(st, (user, w), &ai, round == 0, &model, &scope, &messages, &tools).await?;
         let step = read_step(&body);
         if step.tool_uses.is_empty() {
             return Ok(json!({ "message": step.text.trim(), "tool-calls": calls, "stop": step.stop }));
@@ -694,7 +729,7 @@ pub fn handles(action: &str) -> bool {
 /// `ai.delete-chat {chat-id}`. Only ever the caller's own chats.
 pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) -> ApiResult<Value> {
     if action == "ai.models" {
-        return Ok(models(st));
+        return models(st, user, p).await;
     }
     if action == "ai.list-chats" {
         let w: Uuid = serde_json::from_value(p["workspace-id"].clone()).map_err(|e| ApiError::BadRequest(format!("workspace-id: {e}")))?;
@@ -747,6 +782,27 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requests_cache_the_tools_and_instructions_and_the_history() {
+        let w = Uuid::new_v4();
+        let body = |scope: String, messages: &[Value]| {
+            let (system, tools) = (system_blocks(&scope), api_tools(true));
+            crate::ai_provider::anthropic_body(&crate::ai_provider::Request { model: "claude-sonnet-5-5", system: &system, messages, tools: &tools, max_tokens: 8192 })
+        };
+        let a = body(scope_prompt(w, None, None), &[json!({"role": "user", "content": "hi"})]);
+        let b = body(scope_prompt(Uuid::new_v4(), Some(w), None), &[]);
+        // A breakpoint on the fixed instructions, the same bytes for every chat.
+        assert_eq!(a["system"][0]["cache_control"], json!({"type": "ephemeral"}));
+        assert_eq!(a["system"][0], b["system"][0]);
+        assert_eq!(a["tools"], b["tools"]);
+        // The scope comes after it, uncached; automatic caching for the conversation.
+        assert!(a["system"][1]["cache_control"].is_null());
+        assert!(a["system"][1]["text"].as_str().unwrap().contains(&w.to_string()));
+        assert_eq!(a["cache_control"], json!({"type": "ephemeral"}));
+        // The tools come in the same order every time.
+        assert_eq!(serde_json::to_string(&api_tools(true)).unwrap(), serde_json::to_string(&api_tools(true)).unwrap());
+    }
 
     #[test]
     fn conversations_start_and_end_with_the_user() {

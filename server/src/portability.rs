@@ -654,6 +654,15 @@ pub async fn export_route(State(st): State<AppState>, user: CurrentUser, Query(q
     let w = uuid("workspace-id")?.or(q.workspace_id);
     let item = uuid("item-id")?.or(q.item_id);
     let out = export(&st, &user, w, item).await?;
+    // An export is egress of the workspace it comes from (usage.rs).
+    let from = match (w, item) {
+        (Some(w), _) => Some(w),
+        (None, Some(i)) => crate::items::get(&st.db, i).await.ok().map(|i| i.workspace_id),
+        _ => None,
+    };
+    if let Some(from) = from {
+        crate::usage::egress(from, out.bytes.len());
+    }
     Ok((
         [(header::CONTENT_TYPE, "application/zip".to_string()), (header::CONTENT_DISPOSITION, content_disposition(&out.file_name))],
         out.bytes,

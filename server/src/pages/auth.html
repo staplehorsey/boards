@@ -90,7 +90,9 @@
   }
 
   function signIn(message) {
-    const emailLink = config.email ? `<a href="?forgot=1&next=${encodeURIComponent(next)}">Forgot your password?</a>` : '';
+    // Without email on the server, a reset link comes from an admin (Settings → Members).
+    const emailLink = config.email ? `<a href="?forgot=1&next=${encodeURIComponent(next)}">Forgot your password?</a>`
+      : `<span class="forgot-admin">Forgot your password? Ask an admin of your workspace for a reset link.</span>`;
     form({
       title: 'Sign in to Boards', intro: message ? esc(message) : '',
       fields: [{name: 'email', label: 'Email', type: 'email', autocomplete: 'username'},

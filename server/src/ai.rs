@@ -36,8 +36,9 @@ pub struct Anthropic {
 }
 
 /// The chat's models when `AI_MODELS` doesn't say: the current Claude models.
+/// Sonnet first: the default (a credit is a Sonnet turn); Opus costs two.
 pub const DEFAULT_MODELS: &[(&str, &str)] =
-    &[("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-4-5", "Haiku 4.5")];
+    &[("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-opus-5-5", "Opus 5.5"), ("claude-haiku-4-5", "Haiku 4.5")];
 
 /// `AI_MODELS`: `id=Label` pairs separated by commas (a bare id is its own
 /// label); the first is the default. Empty or unset: `DEFAULT_MODELS`.
@@ -58,8 +59,10 @@ pub fn parse_models(v: Option<&str>) -> Vec<(String, String)> {
     }
 }
 
+/// Whether AI shows in the app: the server has a key, or people may bring
+/// their own (ai_keys.rs; without one the app shows how to add it).
 pub fn enabled(st: &AppState) -> bool {
-    st.config.anthropic.is_some()
+    st.config.anthropic.is_some() || crate::ai_keys::byo_possible(st)
 }
 
 fn prompt(topic: &str, existing: &[String], count: usize) -> String {
@@ -93,33 +96,23 @@ pub fn parse_ideas(text: &str, count: usize) -> Vec<String> {
         .collect()
 }
 
-pub async fn generate_ideas(st: &AppState, topic: &str, existing: &[String], count: usize) -> Result<Vec<String>, ApiError> {
-    let Some(ai) = &st.config.anthropic else {
-        return Err(ApiError::Coded(StatusCode::NOT_IMPLEMENTED, "ai-disabled", "AI is not set up on this server.".into()));
-    };
+pub async fn generate_ideas(st: &AppState, user: &crate::auth::CurrentUser, w: uuid::Uuid, topic: &str, existing: &[String], count: usize) -> Result<Vec<String>, ApiError> {
+    let ai = crate::ai_keys::resolve(st, user, w).await?;
+    if !ai.byo {
+        crate::ai_usage::require_credits(st, w).await?;
+    }
+    // Ideas take Sonnet on the server's key; on someone's own, their model.
+    let model = if ai.byo { ai.model.clone() } else { MODEL.to_string() };
     let topic = topic.trim();
     if topic.is_empty() || topic.chars().count() > MAX_TOPIC {
         return Err(ApiError::BadRequest("topic: give some text to start from".into()));
     }
     let count = count.clamp(1, MAX_IDEAS);
-    let res = st
-        .http
-        .post(format!("{}/v1/messages", ai.base_url.trim_end_matches('/')))
-        .header("x-api-key", &ai.api_key.0)
-        .header("anthropic-version", "2023-06-01")
-        .json(&json!({
-            "model": MODEL,
-            "max_tokens": 1024,
-            "messages": [{ "role": "user", "content": prompt(topic, existing, count) }],
-        }))
-        .send()
-        .await
-        .map_err(|e| ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", format!("The AI service did not answer: {}", e.without_url())))?;
-    if !res.status().is_success() {
-        tracing::warn!("anthropic answered {}", res.status());
-        return Err(ApiError::Coded(StatusCode::BAD_GATEWAY, "ai-unavailable", "The AI service refused the request.".into()));
-    }
-    let body: Value = res.json().await.map_err(|e| ApiError::Internal(e.into()))?;
+    let messages = [json!({ "role": "user", "content": prompt(topic, existing, count) })];
+    let req = crate::ai_provider::Request { model: &model, system: &[], messages: &messages, tools: &[], max_tokens: 1024 };
+    let body = crate::ai_provider::complete(st, &ai.endpoint, &req).await?;
+    let request = crate::ai_usage::Request { user: Some(user.user_id), workspace: w, kind: "ideas", model: &model, first: true, byo: ai.byo };
+    crate::ai_usage::record(&st.db, &request, crate::ai_usage::Tokens::of_anthropic(&body["usage"])).await;
     let text: String = body["content"]
         .as_array()
         .map(|parts| parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join(""))
@@ -151,7 +144,7 @@ mod tests {
 
     #[test]
     fn the_models_come_from_ai_models() {
-        assert_eq!(parse_models(None)[0].0, "claude-opus-5-5");
+        assert_eq!(parse_models(None)[0].0, "claude-sonnet-5-5");
         assert_eq!(parse_models(Some(" ")).len(), 3);
         assert_eq!(
             parse_models(Some("claude-haiku-4-5=Fast, claude-opus-5-5")),

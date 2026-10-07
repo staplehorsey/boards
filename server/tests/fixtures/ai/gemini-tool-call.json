@@ -1,0 +1,30 @@
+{
+  "id": "Wq3kaPmXH",
+  "object": "chat.completion",
+  "created": 1759800000,
+  "model": "gemini-x",
+  "choices": [
+    {
+      "index": 0,
+      "finish_reason": "stop",
+      "message": {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "function-call-1234567890",
+            "type": "function",
+            "function": {
+              "name": "add_objects",
+              "arguments": "{\"board_id\": \"b1\", \"objects\": [{\"type\": \"sticky\", \"text\": \"Hello\"}]}"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 700,
+    "completion_tokens": 30,
+    "total_tokens": 730
+  }
+}

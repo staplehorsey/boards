@@ -5,6 +5,10 @@
 mod account_events;
 mod account_settings;
 mod agent;
+mod ai_credits;
+mod ai_usage;
+mod ai_provider;
+mod ai_keys;
 mod agent_mermaid;
 mod agent_more;
 mod ai;
@@ -51,6 +55,7 @@ mod task_config;
 mod task_export;
 mod teams;
 mod transit;
+mod usage;
 mod user_emails;
 mod version;
 mod visitors;
@@ -78,6 +83,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/workspace.export", post(portability::export_route))
         .route("/api/workspace.import", post(portability::import_route).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
         .route("/api/task-export.fetch", get(task_export::fetch))
+        // Someone not signed in, opening an item anyone may open (visitors.rs).
+        .route("/api/account.get-visitor-token", post(visitors::get_visitor_token))
         .route("/api/{action}", post(api::call))
         .route("/stripe/webhook", post(billing::webhook))
         .route("/internal/tls-allowed", get(domains::tls_allowed))
@@ -101,6 +108,8 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/connect/done", get(connect::done))
         .route("/auth/connect/revoke", post(connect::revoke))
         .route("/admin/reports/{id}/state", get(reports::download))
+        .route("/admin/usage.csv", get(usage::csv))
+        .route("/auth/dev-usage", get(usage::dev_flush))
         .route("/reports/{id}/state", axum::routing::put(reports::upload).layer(DefaultBodyLimit::max(17 * 1024 * 1024)))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
@@ -117,8 +126,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/sso/callback", get(sso::callback))
         .route("/auth/sso/{provider}", get(sso::start))
         .route("/invite/{token}", get(oidc::invite))
-        .route("/share/{token}", get(visitors::share_link))
-        .route("/embed/{token}", get(visitors::embed_link));
+        .route("/embed/{id}", get(visitors::embed_link));
     if let Some(dir) = state.config.client_dir.clone() {
         let index = format!("{dir}/index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));
@@ -202,9 +210,10 @@ async fn main() -> anyhow::Result<()> {
     }
     if let Some(days) = state.config.item_log_retention_days {
         let db = state.db.clone();
+        let keep_paid = state.config.billing;
         tokio::spawn(async move {
             loop {
-                match items::purge_log(&db, days).await {
+                match items::purge_log(&db, days, keep_paid).await {
                     Ok(0) => {}
                     Ok(n) => tracing::info!(removed = n, days, "forgot old history"),
                     Err(e) => tracing::warn!(error = %e, "purging the history failed"),
@@ -215,6 +224,7 @@ async fn main() -> anyhow::Result<()> {
     }
     mail::spawn_worker(state.clone());
     offboarding::spawn_worker(state.clone());
+    usage::spawn_worker(state.clone());
     visitors::spawn_purge(state.clone());
     // Uploads' storage (storage.rs): the settings are read and the folder or
     // bucket answers before anyone uploads.

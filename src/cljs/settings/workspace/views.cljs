@@ -3,7 +3,8 @@
   outside the workspace) and Uploads (whether files may be uploaded, storage
   use and the largest files). Original: B$i and x$i (the admin and sharing
   controls) and P$i, Q$i, O$i, L$i and M$i (uploads), main.js:376265-376465."
-  (:require [clojure.string :as str]
+  (:require [app.api :as api]
+            [clojure.string :as str]
             [common.loader :as loader]
             [page.switch :as switch]
             [reagent.core :as r]
@@ -321,3 +322,74 @@
       [key-row workspace admin?]]
      (when-let [error (<sub :settings.workspace.avatar.state/error)]
        [:div {:role :alert :class (css :color (v :fg-accent-danger) :margin-top "8px")} error])]))
+
+;; ---------------------------------------------------------------------------
+;; Usage
+
+(defn- gb [bytes] (str (.toFixed (/ (or bytes 0) 1024 1024 1024) 2) " GB"))
+
+(defn- dollars [cents] (str "$" (.toFixed (/ (or cents 0) 100) 2)))
+
+(defn- usage-row [label value & [detail]]
+  [:div {:class (css :align-items :center :display :flex :justify-content :space-between :padding "16px" :gap "16px")}
+   [:div {:class (css :display :flex :flex-direction :column :gap "4px")}
+    [:span {:class title-class} label]
+    (when detail [:span {:class (cx body-class (css :color (v :fg-subtle)))} detail])]
+   [:span {:class body-class} value]])
+
+(defn- trend
+  "Storage over the last 30 days, a bar a day."
+  [days]
+  (let [top (max 1 (apply max 1 (map :storage-bytes days)))]
+    (into [:div {:data-wc "usage-trend" :aria-label "Storage over the last 30 days" :role :img
+                 :class (css :display :flex :align-items :flex-end :gap "2px" :height "48px" :padding "16px")}]
+          (for [{:keys [day storage-bytes]} days]
+            ^{:key day}
+            [:div {:title (str day ": " (gb storage-bytes))
+                   :style {:flex 1 :min-width "3px" :height (str (max 2 (* 100 (/ storage-bytes top))) "%")
+                           :background "var(--us-fg-accent-purple-4f1c4388)" :border-radius "2px"}}]))))
+
+(defn usage-page
+  "What the workspace used this month against its plan, and its bill (owners
+  and admins). Our costs aren't shown here (they are the platform admin's)."
+  []
+  (r/with-let [state (r/atom {:loading? true})
+               _ (-> (api/call! "workspace.get-usage" {:workspace-id (flow/sub @flow/app-db :workspace.state.get/active-workspace-id)})
+                     (.then #(reset! state %))
+                     (.catch #(reset! state {:error (or (some-> % :body :message) "Only owners and admins see the usage.")})))]
+    (let [{:keys [loading? error storage editors seats free-members billed byo-turns egress-bytes editor-hours billing plan lapsed]
+           credits :ai-credits days :trend} @state]
+      [:div {:data-wc "usage-settings" :class (css :max-width "600px")}
+       [l/section
+        [l/heading {} "Usage this month"]
+        (cond
+          loading? [:p "Loading…"]
+          error [:div {:role :alert :class (css :color (v :fg-accent-danger))} error]
+          :else
+          [l/card {}
+           [usage-row "Storage" (str (gb (:used storage)) (when (:limit storage) (str " of " (gb (:limit storage)))))
+            "Files, images and their thumbnails"]
+           [divider {}]
+           [usage-row "Data served" (gb egress-bytes) "Files downloaded, boards loaded and exports"]
+           [divider {}]
+           [usage-row "AI credits"
+            (if (or (nil? credits) (:unlimited? credits))
+              "No limit"
+              (str (js/Math.floor (:used credits)) " used, " (js/Math.floor (:left credits)) " left"))
+            (str (when (and credits (not (:unlimited? credits)))
+                   (str (:allowance credits) " a month" (when (pos? (:bought-left credits)) (str ", " (js/Math.floor (:bought-left credits)) " bought")) ". "))
+                 (if (pos? byo-turns) (str byo-turns " turns on your own key (not counted)") "Turns on your own key aren't counted"))]
+           [divider {}]
+           [usage-row "Editors" (if (and billing seats) (str editors " of " seats " seats") (str editors))
+            (str free-members " viewers and commenters (free). " editor-hours " editor-hours this month.")]
+           (when billing
+             [:<>
+              [divider {}]
+              [usage-row "Your bill" (str (dollars (:month-cents billed)) " a month")
+               (cond
+                 lapsed "No plan: the workspace is read-only until one is chosen"
+                 (= plan "trial") "Trial: no charge"
+                 (= plan "custom") "Custom plan, invoiced separately"
+                 :else "Billed yearly, shown per month")]])
+           (when (seq days)
+             [:<> [divider {}] [usage-row "Storage, last 30 days" ""] [trend days]])])]])))

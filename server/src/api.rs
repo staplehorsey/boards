@@ -93,7 +93,7 @@ pub async fn call(
             let (tz, offset): (Option<String>, Option<i32>) =
                 sqlx::query_as("SELECT tz_region, gmt_offset FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let mut out = json!({ "user-id": me, "email": email, "name": name, "photo-url": photo, "data": data, "workspaces": workspaces,
-                "ai?": crate::ai::enabled(&st) && !user.visitor, "builtin-templates?": st.config.builtin_templates, "tz-region": tz, "gmt-offset": offset, "visitor?": user.visitor,
+                "ai?": crate::ai::enabled(&st) && !user.visitor, "ai-server-key?": st.config.anthropic.is_some(), "builtin-templates?": st.config.builtin_templates, "tz-region": tz, "gmt-offset": offset, "visitor?": user.visitor,
                 "emails": if user.visitor { json!([]) } else { crate::user_emails::list(db, me).await? } });
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
@@ -155,7 +155,11 @@ pub async fn call(
         }
         "ai.chat" => crate::ai_chat::chat(&st, &user, &p).await?,
         a if crate::ai_chat::handles(a) => crate::ai_chat::call(&st, &user, a, &p).await?,
+        "ai.usage" => crate::ai_usage::usage(&st, &user, &p).await?,
+        a if crate::ai_keys::handles(a) => crate::ai_keys::call(&st, &user, a, &p).await?,
         a if crate::account_settings::handles(a) => crate::account_settings::call(&st, &user, a, &p).await?,
+        a if crate::usage::handles(a) => crate::usage::call(&st, &user, a, &p).await?,
+        a if crate::ai_credits::handles(a) => crate::ai_credits::call(&st, &user, a, &p).await?,
         a if crate::offboarding::handles(a) => crate::offboarding::call(&st, &user, a, &p).await?,
         a if crate::billing_plans::handles(a) => crate::billing_plans::call(&st, &user, a, &p).await?,
         a if crate::user_emails::handles(a) => crate::user_emails::call(&st, &user, a, &p).await?,
@@ -190,7 +194,7 @@ pub async fn call(
             let existing: Vec<String> = opt_param(&p, "existing")?.unwrap_or_default();
             let count: usize = opt_param(&p, "count")?.unwrap_or(5);
             let existing: Vec<String> = existing.into_iter().take(40).map(|e| e.chars().take(200).collect()).collect();
-            json!({ "ideas": crate::ai::generate_ideas(&st, &topic, &existing, count).await? })
+            json!({ "ideas": crate::ai::generate_ideas(&st, &user, w, &topic, &existing, count).await? })
         }
         "account.update-user-data" => {
             // `data` is a (nested) transit map of the settings to change, as
@@ -304,9 +308,10 @@ pub async fn call(
             // its editors, as editors or below.
             let admin_only = ws::settings(db, w).await?.admin_only_invites;
             let mine = ws::require(db, w, &user, if admin_only { Role::Admin } else { Role::Member }).await?;
-            billing::check_can_add_member(&st, w).await?;
             let email: String = param(&p, "email")?;
             let role = Role::parse(&opt_param::<String>(&p, "role")?.unwrap_or_else(|| "member".into()))?;
+            // Viewers and commenters are free; a second editor needs Teams.
+            billing::check_can_add(&st, w, role).await?;
             if role > mine.min(Role::Admin) || (mine < Role::Admin && role > Role::Member) {
                 return Err(ApiError::Forbidden(format!("you can't invite people as {}", role.as_str())));
             }
@@ -318,6 +323,18 @@ pub async fn call(
         }
         "workspace.accept-invitation" => {
             let token: String = param(&p, "token")?;
+            // An editor's invitation still needs room for an editor when it is taken.
+            let pending: Option<(Uuid, String)> = sqlx::query_as(
+                "SELECT workspace_id, role FROM invitations WHERE token_hash = $1 AND accepted IS NULL AND revoked IS NULL",
+            )
+            .bind(crate::auth::hash_secret(&token))
+            .fetch_optional(db)
+            .await?;
+            if let Some((iw, role)) = pending {
+                if ws::role(db, iw, me).await?.is_none() {
+                    billing::check_can_add(&st, iw, Role::parse(&role)?).await?;
+                }
+            }
             let w = ws::accept_invitation(db, &token, me).await?;
             account_events::members_changed(&st.hub, w, &[me]);
             json!({ "workspace-id": w })
@@ -337,6 +354,9 @@ pub async fn call(
                 },
             };
             let theirs = ws::role(db, w, target).await?.ok_or_else(|| ApiError::NotFound("member".into()))?;
+            if theirs < Role::Member && role >= Role::Member {
+                billing::check_can_add(&st, w, role).await?;
+            }
             if (role == Role::Owner || theirs == Role::Owner) && mine != Role::Owner {
                 return Err(ApiError::Forbidden("only the owner can hand over ownership or change the owner's role".into()));
             }
@@ -401,8 +421,13 @@ pub async fn call(
             let w: Uuid = param(&p, "workspace-id")?;
             ws::require(db, w, &user, Role::Admin).await?;
             let plan: String = param(&p, "plan")?;
-            let interval = p["interval"].as_str().unwrap_or("month");
-            json!({ "url": billing::checkout(&st, w, me, &plan, interval).await? })
+            let plan = if plan == "team" { "teams".to_string() } else { plan };
+            // Team: the packs asked for, or enough for the editors now.
+            let packs = match p["packs"].as_i64() {
+                Some(n) => n,
+                None => crate::billing_plans::packs_for(billing::editors(db, w).await?),
+            };
+            json!({ "url": billing::checkout(&st, w, me, &plan, packs).await? })
         }
         "account.create-customer-portal-session" => {
             let w: Uuid = param(&p, "workspace-id")?;
@@ -451,7 +476,9 @@ pub async fn call(
                 if since == 0 {
                     let hidden = teams::hidden_roots(db, w, me).await?;
                     let snapshot = opt_param::<bool>(&p, "snapshot?")?.unwrap_or(false);
-                    return st.loads.workspace(db, w, &hidden, snapshot, &headers).await;
+                    let res = st.loads.workspace(db, w, &hidden, snapshot, &headers).await?;
+                    crate::usage::egress(w, response_size(&res));
+                    return Ok(res);
                 }
             } else {
                 let role = ws::require(db, w, &user, Role::Commenter).await?;
@@ -511,8 +538,12 @@ pub async fn call(
             let role = sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             match opt_param::<i64>(&p, "since")?.filter(|s| *s > 0) {
                 None => {
+                    // Opened by its public access: it is listed as shared with them.
+                    sharing::note_public_visit(&st, &item, &user).await?;
                     let snapshot = opt_param::<bool>(&p, "snapshot?")?.unwrap_or(false);
-                    return st.loads.shared(db, &item, role.as_str(), snapshot, &headers).await;
+                    let res = st.loads.shared(db, &item, role.as_str(), snapshot, &headers).await?;
+                    crate::usage::egress(item.workspace_id, response_size(&res));
+                    return Ok(res);
                 }
                 Some(since) => {
                     let stag = crate::loads::last_stag(db, item.workspace_id).await?;
@@ -521,11 +552,17 @@ pub async fn call(
                 }
             }
         }
-        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.open-share-link" | "items.set-share-password" | "items.set-share-anonymous" | "guests.leave-item"
+        a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.get-public-access" | "items.set-public-access" | "items.open-public" | "guests.leave-item"
             | "workspace.get-link-access" | "workspace.set-link-access"
             | "items.list-shared-with-me") => sharing::call(&st, &user, a, &p).await?,
 
         other => return Err(ApiError::UnknownAction(other.to_string())),
     };
     Ok(Json(out).into_response())
+}
+
+/// The bytes a ready response sends (its body is in memory): egress, for usage.rs.
+fn response_size(res: &axum::response::Response) -> usize {
+    use http_body::Body as _;
+    res.body().size_hint().exact().unwrap_or(0) as usize
 }

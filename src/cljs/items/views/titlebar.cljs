@@ -190,8 +190,8 @@
   "Original: lCg."
   [{:keys [item style] sep :separator}]
   (when (crumb-parent? item)
-    ;; Logged-out visitors of a template (kCg) don't exist here: our server logs people in before it
-    ;; opens a share link (/share/{token}), so a visitor never sees a board.
+    ;; Logged-out visitors of a template (kCg) aren't ported: visitors open boards by their
+    ;; public access, as guests without the workspace's crumbs.
     [:div {:class (css :align-items :center :display :flex :white-space :nowrap)}
      [:f> parent-crumb {:style style
                     :parent item

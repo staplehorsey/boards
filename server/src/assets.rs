@@ -313,11 +313,12 @@ pub async fn download(State(st): State<AppState>, user: Option<CurrentUser>, Pat
     if !can_read(&st, user.as_ref(), id).await? {
         return Err(ApiError::NotFound("file".into()));
     }
-    let ct: String = sqlx::query_scalar("SELECT content_type FROM assets WHERE asset_id = $1")
+    let (ct, w): (String, Uuid) = sqlx::query_as("SELECT content_type, workspace_id FROM assets WHERE asset_id = $1")
         .bind(id)
         .fetch_one(&st.db)
         .await?;
     let bytes = storage().read(&id.to_string()).await.map_err(|e| ApiError::Internal(e))?.ok_or_else(|| ApiError::NotFound("file".into()))?;
+    crate::usage::egress(w, bytes.len());
     // Uploads are the users' files, served from the app's own origin: never
     // let one run as a page (an SVG or HTML file opened directly).
     Ok((

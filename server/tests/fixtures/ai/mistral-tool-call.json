@@ -1,0 +1,31 @@
+{
+  "id": "cmpl-e5cc70bb",
+  "object": "chat.completion",
+  "model": "mistral-x",
+  "created": 1759800000,
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "D681PevKs",
+            "type": "function",
+            "function": {
+              "name": "add_objects",
+              "arguments": "{\"board_id\": \"b1\", \"objects\": [{\"type\": \"sticky\", \"text\": \"Hello\"}]}"
+            }
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 600,
+    "total_tokens": 640,
+    "completion_tokens": 40
+  }
+}

@@ -8,9 +8,11 @@
             [app.transit :as transit]
             [board.comment.state :as comments]
             [board.multiplayer.state]
+            [items.model :as model]
             [items.realtime.state :as realtime]
             [items.state :as items]
             [items.state.select]
+            [items.url]
             [local.library :as library]
             [notifications.state]
             [uni.flow :as flow]))
@@ -34,7 +36,8 @@
   client keeps it under the user's :workspaces."
   [index {:keys [role] :as ws}]
   (assoc ws
-         :editor (not (contains? #{"viewer" "commenter"} role))
+         ;; A workspace whose trial ended or subscription lapsed is read-only until a plan is chosen.
+         :editor (and (not (contains? #{"viewer" "commenter"} role)) (not (:read-only? ws)))
          :commenter (= "commenter" role)
          :admin (contains? #{"admin" "owner"} role)
          :guest false
@@ -157,33 +160,58 @@
     {:user user :workspace-id workspace-id :items items :guest? true
      :preferences (not-empty (:data user)) :selected-id item-id}))
 
-(defn- url-share-token
-  "?share=<token> is where a link share with a password sends people (the server
-  redirects /share/<token> there until it is unlocked); it is taken off the URL."
+(defn- url-path-item-id
+  "The item the page's address names by its short id (a board's own URL,
+  /<title-words>-<short id>), if it looks like one."
   []
-  (let [params (js/URLSearchParams. js/location.search)
-        token (.get params "share")]
-    (when token
-      (.delete params "share")
-      (let [q (str params)]
-        (js/history.replaceState nil "" (str js/location.pathname (when (seq q) (str "?" q)) js/location.hash))))
-    (not-empty token)))
+  (let [short (items.url/short-id-from-slug (last (str/split js/location.pathname #"/")))]
+    (when (>= (count short) 20) (model/short-id->uuid short))))
+
+(defn- url-item-param
+  "?item=<id>, left on the URL."
+  []
+  (some-> (.get (js/URLSearchParams. js/location.search) "item") uuid))
+
+(defn- get-user
+  "The account (account.get-user). Someone not signed in who opens an item
+  anyone may open (its public access) gets a visitor session for it first
+  (account.get-visitor-token, as the original), and then has it in ?item=;
+  anyone else goes to the login."
+  []
+  (let [never (js/Promise. (fn [_ _] nil))
+        login! (fn [] (api/go-to-login!) never)]
+    (-> (api/fetch-action "account.get-user" {} {:no-login? true})
+        (.then #(:body %))
+        (.catch (fn [e]
+                  (if (= 401 (:status e))
+                    (if-let [candidate (or (url-item-param) (url-path-item-id))]
+                      (-> (api/fetch-action "account.get-visitor-token" {:item-id (str candidate)} {:no-login? true})
+                          (.then (fn [{:keys [body]}]
+                                   (let [params (js/URLSearchParams. js/location.search)]
+                                     (.set params "item" (str (:item-id body)))
+                                     (js/history.replaceState nil "" (str js/location.pathname "?" params js/location.hash)))
+                                   (api/call! "account.get-user" {})))
+                          (.catch (fn [_] (login!))))
+                      (login!))
+                    (throw e)))))))
 
 (defn load!
   "Resolves with what app.boot/boot-server needs, or rejects (a 401 has
-  already gone to the login page). With ?item= the shared item opens: in its
-  workspace for a member, else as a guest of it (items.sync-shared). An item
-  the user can't open (no access, or a link's password to enter) opens the
-  user's own workspace with that item's pane showing why (:item-error)."
+  already gone to the login page). With ?item= (or a board's own URL that
+  isn't in the user's workspaces) the item opens: in its workspace for a
+  member, else as a guest of it (items.sync-shared), by a share or its
+  public access. An item the user can't open (no access, or a password to
+  enter) opens the user's own workspace with that item's pane showing why
+  (:item-error)."
   []
-  (-> (api/call! "account.get-user" {})
+  (-> (get-user)
       (.then ensure-workspace)
       (.then (fn [user]
                (let [user (client-user user)
                      asked (url-item-id)
-                     share-token (url-share-token)
+                     path-item (when-not asked (url-path-item-id))
                      ;; A reload while a guest: the URL no longer has ?item=.
-                     remembered (when (and (nil? asked) (nil? share-token)) (some-> (storage-get guest-key) uuid))
+                     remembered (when (and (nil? asked) (nil? path-item)) (some-> (storage-get guest-key) uuid))
                      item-id (or asked remembered)
                      open-own (fn [selected error]
                                 (forget-guest!)
@@ -213,21 +241,24 @@
                                                       (load-guest user shared item-id)))))
                                        (.catch (fn [e]
                                                  (js/console.warn "Opening the shared item failed" e)
-                                                 (case (.-status e)
+                                                 (case (or (:status e) (.-status e))
+                                                   ;; Its public access has a password.
+                                                   423 (open-own nil {:item-id item-id :error :password-required
+                                                                      :details {:item-id item-id}})
                                                    403 (open-own nil {:item-id item-id :error :forbidden})
                                                    404 (open-own nil {:item-id item-id :error :not-found})
                                                    (open-own asked nil))))))]
                  (cond
-                   ;; A link share: its item opens, once its password (if it has one) is known.
-                   share-token
-                   (.then (api/call! "items.open-share-link" {:token share-token})
-                          (fn [{:keys [item-id]}] (open-shared item-id))
-                          (fn [e]
-                            (open-own nil {:item-id (random-uuid)
-                                           :error (if (= 423 (:status e)) :password-required :not-found)
-                                           :details {:share-token share-token}})))
-
                    item-id (open-shared item-id)
+                   ;; A board's own URL: of the user's workspace, or one anyone may open
+                   ;; (its public access, once its password if it has one is known).
+                   path-item
+                   (.then (api/call! "items.open-public" {:item-id path-item})
+                          (fn [{:keys [member?]}] (if member? (open-own nil nil) (open-shared path-item)))
+                          (fn [e]
+                            (if (= 423 (:status e))
+                              (open-own nil {:item-id path-item :error :password-required :details {:item-id path-item}})
+                              (open-own nil nil))))
                    :else (open-own asked nil)))))))
 
 (defn watch-client-state!

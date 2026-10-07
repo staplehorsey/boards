@@ -82,8 +82,8 @@ await run('AI chat extras UI', async browser => {
 
   await step('the model picker sets the model, and this browser keeps it', async () => {
     const picker = page.locator('[data-wc="ai-model"]');
-    assert.deepEqual(await picker.locator('option').allInnerTexts(), ['Opus 5.5', 'Sonnet 5.5', 'Haiku 4.5']);
-    assert.equal(calls.at(-1).model, 'claude-opus-5-5');
+    assert.deepEqual(await picker.locator('option').allInnerTexts(), ['Sonnet 5.5', 'Opus 5.5', 'Haiku 4.5']);
+    assert.equal(calls.at(-1).model, 'claude-sonnet-5-5');
     await picker.selectOption('claude-haiku-4-5');
     script = [text('Fast answer.')];
     await ask('Quick one');

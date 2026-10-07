@@ -1,5 +1,6 @@
-// Public links in the app: an editor makes a link and allows anonymous
-// comments in the Share dialog; someone without an account opens it and
+// Public access in the app: an editor lets anyone with the link comment, and
+// allows anonymous comments, in the Share dialog; someone without an account
+// opens the board's own address and
 // sees the board read-only, with Log in and Sign up in place of the
 // workspace's menu; the Embed tab's code (theme, public access) opens the
 // board alone, as on another site.
@@ -14,18 +15,16 @@ await run('public links UI', async browser => {
   const dialog = page.locator('[data-wc="share-dialog"]');
   let url;
 
-  await step('the Share dialog makes a commenting link and allows anonymous comments on it', async () => {
+  await step('the Share dialog lets anyone with the link comment, and allows anonymous comments', async () => {
     await page.locator('[data-wc="share-button"]').click();
     await dialog.waitFor();
-    await dialog.getByLabel('Link access').selectOption('commenter');
-    await dialog.locator('[data-wc="share-create-link"]').click();
+    await dialog.getByLabel('Anyone with a link').selectOption('comment');
     url = await waitFor(async () => (await dialog.locator('[data-wc="share-link"]').count()) && dialog.locator('[data-wc="share-link"]').inputValue(),
       {message: 'the link'});
-    assert.match(url, /\/share\/[0-9a-f]{64}$/);
-    // The link's address shows again with it, and its anonymous setting.
-    assert.equal(await dialog.locator('[data-wc="share-link-url"]').first().inputValue(), url);
+    // The board's own address.
+    assert.equal(url, await dialog.locator('[data-wc="share-board-link"]').inputValue());
     await dialog.locator('[data-wc="share-allow-anonymous"]').click();
-    await waitFor(async () => (await api(page, 'items.list-shares', {'item-id': board})).some(s => s['allow-anonymous?']),
+    await waitFor(async () => (await api(page, 'items.get-public-access', {'item-id': board}))['allow-visitor-updates'],
       {message: 'allowed'});
     await page.keyboard.press('Escape');
   });
@@ -44,7 +43,9 @@ await run('public links UI', async browser => {
     await visitor.getByRole('menuitem', {name: 'Sign up'}).waitFor();
     assert.equal(await visitor.getByRole('menuitem', {name: 'Create new workspace'}).count(), 0);
     await visitor.keyboard.press('Escape');
-    assert.deepEqual(failed, [], 'the app asks the server only what a visitor may');
+    // The first account.get-user finds no account (401); the app then asks for a
+    // visitor session for the board (account.get-visitor-token), as the original.
+    assert.deepEqual(failed, ['401 /api/account.get-user'], 'the app asks the server only what a visitor may');
     await ctx.close();
   });
 
@@ -58,7 +59,7 @@ await run('public links UI', async browser => {
     await tab.getByLabel('Theme').selectOption('dark');
     code = await waitFor(async () => { const c = await tab.locator('[data-wc="embed-code"]').inputValue(); return c.includes('dark') && c; },
       {message: 'the code follows the theme'});
-    assert.match(code, /^<iframe style="border:none" width="800" height="450" src="http:\/\/[^"]+\/embed\/[0-9a-f]{64}\?color-mode=dark"><\/iframe>$/);
+    assert.match(code, /^<iframe style="border:none" width="800" height="450" src="http:\/\/[^"]+\/embed\/[1-9A-HJ-NP-Za-km-z]{20,24}\?color-mode=dark"><\/iframe>$/);
     await page.keyboard.press('Escape');
   });
 
@@ -76,13 +77,14 @@ await run('public links UI', async browser => {
     await ctx.close();
   });
 
-  await step('turning public access off removes the links', async () => {
+  await step('turning public access off in the Embed tab turns it off', async () => {
     await page.locator('[data-wc="share-button"]').click();
     await dialog.getByRole('tab', {name: 'Embed'}).click();
-    page.once('dialog', d => d.accept());
     await page.locator('[data-wc="embed-tab"] [aria-label="Enable public access"] [role="switch"]').click();
-    await waitFor(async () => !(await api(page, 'items.list-shares', {'item-id': board})).some(s => s.kind === 'link'), {message: 'links gone'});
+    await waitFor(async () => (await api(page, 'items.get-public-access', {'item-id': board})).access === 'disabled', {message: 'off'});
     await page.locator('[data-wc="embed-audience"]', {hasText: 'Only workspace members'}).waitFor();
-    assert.match(await page.locator('[data-wc="embed-code"]').inputValue(), new RegExp(`\\?item=${board}&embed=1`));
+    // The code stays the same address; it opens for members only now.
+    const res = await fetch(code.match(/src="([^"]+)"/)[1].replace(/^https?:\/\/[^/]+/, BASE), {redirect: 'manual'});
+    assert.equal(res.status, 404);
   });
 });

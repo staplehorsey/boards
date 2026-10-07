@@ -98,7 +98,7 @@ pub fn parse_page(html: &str) -> (Option<String>, Option<String>) {
     (title.filter(|t| !t.is_empty()).map(|t| cut(t, 200)), description.filter(|d| !d.is_empty()).map(|d| cut(d, 400)))
 }
 
-async fn checked_addr(url: &reqwest::Url, allow_private: bool) -> ApiResult<SocketAddr> {
+pub(crate) async fn checked_addr(url: &reqwest::Url, allow_private: bool) -> ApiResult<SocketAddr> {
     let bad = || ApiError::BadRequest("that isn't a public web address".into());
     if !matches!(url.scheme(), "http" | "https") {
         return Err(bad());

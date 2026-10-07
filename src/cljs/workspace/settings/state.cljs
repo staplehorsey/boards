@@ -91,8 +91,8 @@
 (defn invite! [email role]
   (when-not (str/blank? email)
     (-> (call "workspace.invite" {:workspace-id (workspace-id @flow/app-db) :email (str/trim email) :role role})
-        (.then (fn [{:keys [invite-url]}]
-                 (put! :invite {:email (str/trim email) :url invite-url})
+        (.then (fn [{:keys [invite-url emailed]}]
+                 (put! :invite {:email (str/trim email) :url invite-url :emailed? emailed})
                  (load-members!)))
         ignore)))
 
@@ -104,8 +104,8 @@
   Original: \"Invite resent\" (guests.resend-invite for item invitations)."
   [{:keys [invitation-id email]}]
   (-> (call "workspace.resend-invitation" {:invitation-id invitation-id})
-      (.then (fn [{:keys [invite-url]}]
-               (put! :invite {:email email :url invite-url :resent? true})
+      (.then (fn [{:keys [invite-url emailed]}]
+               (put! :invite {:email email :url invite-url :resent? true :emailed? emailed})
                (put! :notice "Invite resent")
                (load-members!)))
       ignore))
@@ -203,8 +203,8 @@
                    (when (and (:billing info) (flow/sub @flow/app-db :workspace.state.get/admin?))
                      (load-billing-info!))))))
 
-(defn checkout! [plan & [interval]]
-  (-> (call "workspace.checkout" {:workspace-id (workspace-id @flow/app-db) :plan plan :interval (or interval "month")})
+(defn checkout! [plan & [_interval]]
+  (-> (call "workspace.checkout" {:workspace-id (workspace-id @flow/app-db) :plan plan})
       (.then (fn [{:keys [url]}] (js/location.assign url)))
       ignore))
 
@@ -234,6 +234,27 @@
             {:workspace-id (workspace-id @flow/app-db) :plan plan :interval interval})
       (.then (fn [_] (after-change! (if (= "now" when*) "Your plan was changed." "Your plan changes at the end of the period."))))
       (.finally #(put! :billing-busy? false))
+      ignore))
+
+(defn set-seat-packs!
+  "Team's 10-seat packs: more now, prorated; fewer at the renewal."
+  [packs]
+  (-> (call "workspace.set-seat-packs" {:workspace-id (workspace-id @flow/app-db) :packs packs})
+      (.then (fn [{:keys [from]}] (after-change! (if from "The seats change at the renewal." "10 more seats are yours."))))
+      ignore))
+
+(defn set-storage-blocks!
+  "Extra storage, in blocks of 100 GB, billed with the plan."
+  [blocks]
+  (-> (call "workspace.set-storage-blocks" {:workspace-id (workspace-id @flow/app-db) :blocks blocks})
+      (.then (fn [_] (after-change! "Storage changed.")))
+      ignore))
+
+(defn buy-ai-credits!
+  "Checkout for `packs` × 100 AI credits."
+  [packs]
+  (-> (call "workspace.buy-ai-credits" {:workspace-id (workspace-id @flow/app-db) :packs packs})
+      (.then (fn [{:keys [url]}] (js/location.assign url)))
       ignore))
 
 (defn cancel-downgrade!

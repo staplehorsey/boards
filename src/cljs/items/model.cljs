@@ -76,6 +76,15 @@
       (when (= (count anchor) 35)
         (uuid (str (subs hex 0 8) "-" (subs hex 8 12) "-" (subs hex 12 16) "-" (subs hex 16 20) "-" (subs hex 20)))))))
 
+(defn short-id->uuid
+  "The uuid a short id (of short-id) is of, or nil."
+  [short]
+  (when (and (string? short) (<= 1 (count short) 24) (every? alphabet-index short))
+    (let [n (reduce (fn [n c] (+ (* n (js/BigInt 58)) (js/BigInt (alphabet-index c)))) (js/BigInt 0) short)
+          hex (.padStart (.toString n 16) 32 "0")]
+      (when (= 32 (count hex))
+        (uuid (str (subs hex 0 8) "-" (subs hex 8 12) "-" (subs hex 12 16) "-" (subs hex 16 20) "-" (subs hex 20)))))))
+
 (defn- slug-words [label]
   (when label
     (->> (str/split (-> (str/lower-case label) (.normalize "NFD") (str/replace #"[̀-ͯ]" ""))

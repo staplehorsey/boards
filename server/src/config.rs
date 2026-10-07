@@ -39,6 +39,9 @@ pub struct Config {
     /// `ANTHROPIC_API_KEY` (and `ANTHROPIC_BASE_URL`, `AI_MODELS`): AI idea
     /// generation and the agent chat.
     pub anthropic: Option<crate::ai::Anthropic>,
+    /// `AI_KEYS_SECRET` (32 bytes, base64 or hex): encrypts the AI keys
+    /// people bring (ai_keys.rs); without it they can't add any.
+    pub ai_keys_secret: Option<[u8; 32]>,
     /// `LINK_ENRICH_ALLOW_PRIVATE=1`: link.enrich may fetch private addresses (tests only).
     pub link_allow_private: bool,
     /// `ITEM_LOG_RETENTION_DAYS` (default 90; 0 keeps everything): how long
@@ -77,12 +80,17 @@ pub struct Zitadel {
 pub struct Stripe {
     pub secret_key: String,
     pub webhook_secret: Option<String>,
-    pub price_solo: Option<String>,
-    pub price_teams: Option<String>,
-    /// Yearly prices (STRIPE_PRICE_SOLO_ANNUAL, STRIPE_PRICE_TEAMS_ANNUAL):
-    /// with them, a workspace can pay by the year.
+    /// Solo, by the year ($48; STRIPE_PRICE_SOLO_ANNUAL).
     pub price_solo_annual: Option<String>,
-    pub price_teams_annual: Option<String>,
+    /// Team's base, by the year, with 10 editor seats ($600; STRIPE_PRICE_TEAM).
+    pub price_team: Option<String>,
+    /// A pack of 10 more Team seats, by the year ($500; STRIPE_PRICE_TEAM_PACK).
+    pub price_team_pack: Option<String>,
+    /// 100 AI credits, one-time ($8; STRIPE_PRICE_AI_CREDITS).
+    pub price_ai_credits: Option<String>,
+    /// A block of 100 GB extra storage, by the year ($15.60, $1.30 a month;
+    /// STRIPE_PRICE_STORAGE).
+    pub price_storage: Option<String>,
     /// Where Stripe's API is (STRIPE_API_BASE; tests point it at a stand-in).
     pub api_base: String,
 }
@@ -118,10 +126,11 @@ impl Config {
         let stripe = var("STRIPE_SECRET_KEY").map(|secret_key| Stripe {
             secret_key,
             webhook_secret: var("STRIPE_WEBHOOK_SECRET"),
-            price_solo: var("STRIPE_PRICE_SOLO"),
-            price_teams: var("STRIPE_PRICE_TEAMS"),
             price_solo_annual: var("STRIPE_PRICE_SOLO_ANNUAL"),
-            price_teams_annual: var("STRIPE_PRICE_TEAMS_ANNUAL"),
+            price_team: var("STRIPE_PRICE_TEAM"),
+            price_team_pack: var("STRIPE_PRICE_TEAM_PACK"),
+            price_ai_credits: var("STRIPE_PRICE_AI_CREDITS"),
+            price_storage: var("STRIPE_PRICE_STORAGE"),
             api_base: var("STRIPE_API_BASE").unwrap_or_else(|| "https://api.stripe.com".into()).trim_end_matches('/').to_string(),
         });
         let auth = match var("AUTH").as_deref() {
@@ -159,6 +168,10 @@ impl Config {
                 },
             },
             link_allow_private: var("LINK_ENRICH_ALLOW_PRIVATE").as_deref() == Some("1"),
+            ai_keys_secret: match var("AI_KEYS_SECRET") {
+                None => None,
+                Some(v) => Some(crate::ai_keys::parse_secret(&v).context("AI_KEYS_SECRET is 32 bytes, as base64 or hex")?),
+            },
             anthropic: var("ANTHROPIC_API_KEY").map(|key| crate::ai::Anthropic {
                 api_key: crate::ai::Secret(key),
                 base_url: var("ANTHROPIC_BASE_URL").unwrap_or_else(|| "https://api.anthropic.com".into()),

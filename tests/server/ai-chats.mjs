@@ -49,9 +49,9 @@ await run('ai-chats', async () => {
 
   await step('the server lists its models, the first the default, and takes only those', async () => {
     const m = await alice.call('ai.models');
-    assert.deepEqual(m.models.map(x => x.id), ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5']);
-    assert.equal(m.default, 'claude-opus-5-5');
-    assert.equal(m.models[0].label, 'Opus 5.5');
+    assert.deepEqual(m.models.map(x => x.id), ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-4-5']);
+    assert.equal(m.default, 'claude-sonnet-5-5');
+    assert.equal(m.models[0].label, 'Sonnet 5.5');
     await rejects(alice.call('ai.chat', {'workspace-id': w, 'chat-id': uuid(), text: 'Hi', model: 'gpt-4'}), 400);
   });
 
@@ -66,7 +66,7 @@ await run('ai-chats', async () => {
     assert.equal(out['chat-id'], chatId);
     assert.equal(out.message, 'I added two notes.');
     const first = calls.at(-2).body;
-    assert.equal(first.model, 'claude-opus-5-5');
+    assert.equal(first.model, 'claude-sonnet-5-5');
     assert.deepEqual(first.messages[0].content.map(c => c.type), ['image', 'text']);
     assert.deepEqual(first.messages[0].content[0].source, {type: 'base64', media_type: 'image/png', data: png});
     assert.ok(first.tools.some(t => t.name === 'delete_objects' && t.input_schema.properties.reason));
@@ -215,7 +215,7 @@ await run('ai-chats', async () => {
 
   await step('"Ask agent..." from a folder: the model is told it, and only of one the person may add to', async () => {
     script = [call => {
-      assert.match(call.body.system, new RegExp(`from the folder ${board.id} \\("Chats board"\\)`));
+      assert.match([].concat(call.body.system).map(b => b.text ?? b).join('\n'), new RegExp(`from the folder ${board.id} \\("Chats board"\\)`));
       return text('OK.')();
     }];
     await alice.call('ai.chat', {'workspace-id': w, 'chat-id': uuid(), text: 'Add a page', 'parent-id': board.id});

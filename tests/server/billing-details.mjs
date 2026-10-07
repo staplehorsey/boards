@@ -1,42 +1,50 @@
-// Billing details in the app, against a stand-in for Stripe that this test
-// runs: compare the plans by the month or the year, upgrade now after a
-// summary of the charge (Stripe's invoice preview), downgrade at the end of
-// the period (and undo it), cancel at the end of the period (and resume), a
-// declined card, and who may do it.
+// Billing in the app, for the chosen pricing (docs/PRICING.md), against a
+// stand-in for Stripe that this test runs:
+// - a 14-day trial (3 editors, 5 GB, 25 AI credits), read-only once it ends;
+// - Solo $48 a year; Team $600 a year with 10 editor seats and 10-seat packs
+//   at $500 (more now, prorated; fewer at the renewal); viewers free;
+// - Solo to Team now after a summary; Team to Solo at the renewal (undoable);
+// - storage blocks, AI credits ($8 per 100), cancel and resume, a declined
+//   card, and who may do it.
 //
 //   STRIPE_STANDIN_PORT=8742 BOARDS_URL=http://localhost:8732 node tests/server/billing-details.mjs
 //
-// Needs a server with DEV_AUTH=1, BILLING=on and
+// Needs a server with DEV_AUTH=1, AUTH=builtin, BILLING=on,
+// PLATFORM_ADMINS including OWNER_EMAIL (default owner@example.com), and
 //   STRIPE_SECRET_KEY=sk_test_standin STRIPE_WEBHOOK_SECRET=whsec_standin
 //   STRIPE_API_BASE=http://127.0.0.1:8742
-//   STRIPE_PRICE_SOLO=price_solo_month STRIPE_PRICE_TEAMS=price_teams_month
-//   STRIPE_PRICE_SOLO_ANNUAL=price_solo_year STRIPE_PRICE_TEAMS_ANNUAL=price_teams_year
+//   STRIPE_PRICE_SOLO_ANNUAL=price_solo_year STRIPE_PRICE_TEAM=price_team_year
+//   STRIPE_PRICE_TEAM_PACK=price_pack_year STRIPE_PRICE_AI_CREDITS=price_ai_credits
+//   STRIPE_PRICE_STORAGE=price_storage_year
 import {createHmac} from 'node:crypto';
 import http from 'node:http';
-import {BASE, api, assert, email, login, openSettings, run, step, waitFor} from './lib.mjs';
+import {BASE, api, assert, email, login, openSettings, run, step} from './lib.mjs';
 
 const PORT = Number(process.env.STRIPE_STANDIN_PORT || 8742);
+const ADMIN = process.env.OWNER_EMAIL || 'owner@example.com';
 const SECRET = 'whsec_standin';
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
+const GB = 1024 ** 3;
 
 // ---------------------------------------------------------------------------
 // The Stripe stand-in: the few calls the server makes, kept in memory.
 const prices = {
-  price_solo_month: {unit_amount: 299, interval: 'month'},
-  price_teams_month: {unit_amount: 29900, interval: 'month'},
-  price_solo_year: {unit_amount: 2990, interval: 'year'},
-  price_teams_year: {unit_amount: 299000, interval: 'year'},
+  price_solo_year: 4800, price_team_year: 60000, price_pack_year: 50000, price_storage_year: 1560, price_ai_credits: 800,
 };
+const recurring = id => id !== 'price_ai_credits';
 const subs = {};
 const schedules = {};
 const calls = [];
 let decline = false;
+let sessions = 0;
+const runId = Date.now().toString(36);
 
-const priceObject = id => ({id, object: 'price', unit_amount: prices[id].unit_amount, recurring: {interval: prices[id].interval}});
+const priceObject = id => ({id, object: 'price', unit_amount: prices[id], recurring: recurring(id) ? {interval: 'year'} : null});
 const subObject = s => ({id: s.id, object: 'subscription', customer: s.customer, status: s.status, metadata: s.metadata,
   cancel_at_period_end: s.cancel_at_period_end, schedule: s.schedule,
-  items: {data: [{id: `si_${s.id}`, quantity: 1, price: priceObject(s.price), current_period_start: s.start, current_period_end: s.end}]}});
+  items: {data: s.items.map(i => ({id: i.id, quantity: i.quantity, price: priceObject(i.price), current_period_start: s.start, current_period_end: s.end}))}});
+const item = (s, price) => s.items.find(i => i.price === price);
 
 const standin = http.createServer((req, res) => {
   let body = '';
@@ -53,11 +61,15 @@ const standin = http.createServer((req, res) => {
       const s = subs[parts[1]];
       if (!s) return send(404, {error: {type: 'invalid_request_error', message: 'No such subscription'}});
       if (req.method === 'POST') {
-        if (form['items[0][price]']) {
-          if (decline) return send(402, {error: {type: 'card_error', message: 'Your card was declined.'}});
-          const before = prices[s.price].interval;
-          s.price = form['items[0][price]'];
-          if (prices[s.price].interval !== before) { s.start = now; s.end = now + (prices[s.price].interval === 'year' ? 365 : 30) * DAY; }
+        const adds = form.proration_behavior === 'always_invoice';
+        if (decline && adds) return send(402, {error: {type: 'card_error', message: 'Your card was declined.'}});
+        for (let n = 0; form[`items[${n}][id]`] || form[`items[${n}][price]`]; n++) {
+          const k = f => form[`items[${n}][${f}]`];
+          let it = k('id') && s.items.find(i => i.id === k('id'));
+          if (k('deleted') === 'true') { s.items = s.items.filter(i => i !== it); continue; }
+          if (!it) { it = {id: `si_${s.id}_${s.items.length}_${Date.now()}`, price: k('price'), quantity: 1}; s.items.push(it); }
+          if (k('price')) it.price = k('price');
+          if (k('quantity')) it.quantity = Number(k('quantity'));
         }
         if (form.cancel_at_period_end) s.cancel_at_period_end = form.cancel_at_period_end === 'true';
         if (form['metadata[plan]']) s.metadata.plan = form['metadata[plan]'];
@@ -66,7 +78,11 @@ const standin = http.createServer((req, res) => {
     }
     if (path === 'invoices/create_preview') {
       const s = subs[form.subscription];
-      const old = prices[s.price].unit_amount, next = prices[form['subscription_details[items][0][price]']].unit_amount;
+      const old = s.items.reduce((n, i) => n + prices[i.price] * i.quantity, 0);
+      let next = 0;
+      for (let n = 0; form[`subscription_details[items][${n}][price]`]; n++) {
+        next += prices[form[`subscription_details[items][${n}][price]`]] * Number(form[`subscription_details[items][${n}][quantity]`] || 1);
+      }
       const unused = -Math.round(old / 2), rest = Math.round(next / 2);
       const subtotal = unused + rest, tax = Math.round(subtotal / 10);
       return send(200, {object: 'invoice', currency: 'usd', subtotal, total: subtotal + tax, amount_due: subtotal + tax,
@@ -74,7 +90,7 @@ const standin = http.createServer((req, res) => {
         lines: {data: [{description: 'Unused time on the old plan', amount: unused}, {description: 'Remaining time on the new plan', amount: rest}]}});
     }
     if (path === 'subscription_schedules' && req.method === 'POST') {
-      const id = `sub_sched_${Object.keys(schedules).length + 1}`;
+      const id = `sub_sched_${runId}_${Object.keys(schedules).length + 1}`;
       schedules[id] = {id, status: 'active', subscription: form.from_subscription, phases: []};
       subs[form.from_subscription].schedule = id;
       return send(200, schedules[id]);
@@ -88,22 +104,30 @@ const standin = http.createServer((req, res) => {
       }
       return send(200, sc);
     }
-    if (path === 'customers') return send(200, {id: `cus_checkout_${Date.now().toString(36)}`});
-    if (path === 'checkout/sessions') return send(200, {id: 'cs_1', url: `https://checkout.stripe.com/c/pay/cs_1`});
+    if (path === 'customers') return send(200, {id: `cus_checkout_${runId}_${Date.now().toString(36)}`});
+    if (path === 'checkout/sessions') {
+      sessions += 1;
+      return send(200, {id: `cs_${runId}_${sessions}`, url: `https://checkout.stripe.com/c/pay/cs_${sessions}`});
+    }
     send(404, {error: {type: 'invalid_request_error', message: `stand-in: no ${path}`}});
   });
 });
 await new Promise(r => standin.listen(PORT, '127.0.0.1', r));
 
-// A subscription the way Stripe tells the server about it: a signed webhook.
-async function subscribe(w, id, price, plan) {
-  subs[id] = {id, customer: `cus_${id}`, status: 'active', metadata: {workspace_id: w, plan}, price,
-    cancel_at_period_end: false, schedule: null, start: now - 10 * DAY, end: now + 20 * DAY};
-  const payload = JSON.stringify({id: `evt_${id}`, type: 'customer.subscription.created', data: {object: subObject(subs[id])}});
+async function webhook(event) {
+  const payload = JSON.stringify(event);
   const t = Math.floor(Date.now() / 1000);
   const sig = createHmac('sha256', SECRET).update(`${t}.${payload}`).digest('hex');
   const res = await fetch(`${BASE}/stripe/webhook`, {method: 'POST', headers: {'content-type': 'application/json', 'stripe-signature': `t=${t},v1=${sig}`}, body: payload});
-  assert.equal(res.status, 200, `the webhook (STRIPE_WEBHOOK_SECRET=whsec_standin): ${await res.text()} ${payload}`);
+  assert.equal(res.status, 200, `the webhook: ${await res.text()}`);
+}
+
+// A subscription the way Stripe tells the server about it: a signed webhook.
+async function subscribe(w, id, plan, items) {
+  subs[id] = {id, customer: `cus_${id}`, status: 'active', metadata: {workspace_id: w, plan},
+    items: items.map(([price, quantity], n) => ({id: `si_${id}_${n}`, price, quantity})),
+    cancel_at_period_end: false, schedule: null, start: now - 10 * DAY, end: now + 355 * DAY};
+  await webhook({id: `evt_${id}`, type: 'customer.subscription.created', data: {object: subObject(subs[id])}});
 }
 
 const tryApi = (page, action, params) => page.evaluate(async ([action, params]) => {
@@ -111,6 +135,10 @@ const tryApi = (page, action, params) => page.evaluate(async ([action, params]) 
   return {status: r.status, body: await r.json().catch(() => null)};
 }, [action, params]);
 const lastCall = path => calls.filter(c => c.path === path && c.method === 'POST' && Object.keys(c.form).length).at(-1);
+async function devCall(who, action, params) {
+  const res = await fetch(`${BASE}/api/${action}`, {method: 'POST', headers: {'x-dev-user': who, 'content-type': 'application/json'}, body: JSON.stringify({params})});
+  return {status: res.status, body: await res.json().catch(() => null)};
+}
 
 try {
   await run('billing details', async browser => {
@@ -118,113 +146,152 @@ try {
     const w = await page.evaluate(() => window.__boards.workspaceId());
     const dialog = page.getByRole('dialog', {name: 'Workspace settings'});
     const openBilling = async () => {
-      await page.keyboard.press('Escape');
+      await page.reload();
+      await page.waitForFunction(() => window.__boards?.connected(), null, {timeout: 20000});
       await openSettings(page, 'Billing');
-      await dialog.locator('[data-wc=compare-plans]').waitFor();
+      await dialog.getByText('Plan and billing').waitFor();
     };
+    const invite = async (inWs, who, role) => tryApi(page, 'workspace.invite', {'workspace-id': inWs, email: email(who), role});
+    const join = async (inWs, who, role) => {
+      const r = await invite(inWs, who, role);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal((await devCall(email(who), 'workspace.accept-invitation', {token: r.body['invite-url'].split('/').pop()})).status, 200);
+    };
+    const info = () => api(page, 'workspace.get-billing-info', {'workspace-id': w});
+    let sub;
 
-    await step('without a subscription: the prices by the month and the year; Checkout takes the yearly price', async () => {
-      const info = await api(page, 'workspace.get-billing-info', {'workspace-id': w});
-      assert.equal(info.subscription, null);
-      assert.equal(info['annual?'], true);
-      assert.deepEqual(info.prices.map(p => [p.plan, p.interval, p['price-cents']]),
-        [['solo', 'month', 299], ['solo', 'year', 2990], ['teams', 'month', 29900], ['teams', 'year', 299000]]);
-      const {url} = await api(page, 'workspace.checkout', {'workspace-id': w, plan: 'teams', interval: 'year'});
-      assert.match(url, /checkout\.stripe\.com/);
-      assert.equal(lastCall('checkout/sessions').form['line_items[0][price]'], 'price_teams_year');
-    });
-
-    await step('compare plans: the yearly prices say what they save', async () => {
-      await subscribe(w, `sub_${Date.now().toString(36)}`, 'price_solo_month', 'solo');
+    await step('a new workspace is on a 14-day trial: 3 editors, 5 GB, 25 AI credits; viewers free', async () => {
+      const i = await info();
+      assert.equal(i.plan, 'trial');
+      const days = (new Date(i['trial-ends']) - Date.now()) / 86400e3;
+      assert.ok(days > 13.9 && days <= 14, `trial ends in ${days} days`);
+      assert.deepEqual([i.seats.used, i.seats.purchased, i.storage.limit, i['ai-credits'].allowance], [1, 3, 5 * GB, 25]);
+      assert.deepEqual(i.prices.map(p => [p.plan, p['price-cents'], p.seats]), [['solo', 4800, 1], ['teams', 60000, 10]]);
+      await join(w, 'BillEd1', 'member');
+      await join(w, 'BillEd2', 'member');
+      const fourth = await invite(w, 'BillEd3', 'member');
+      assert.equal(fourth.status, 402);
+      assert.equal(fourth.body.error, 'seat-limit');
+      assert.match(fourth.body.message, /3 editor seats/);
+      await join(w, 'BillView', 'viewer');
+      await join(w, 'BillComm', 'commenter');
       await openBilling();
-      await dialog.locator('[data-wc=subscription-status]').getByText('Boards Solo (monthly) · $2.99/month').waitFor();
-      await dialog.getByRole('radio', {name: 'Yearly'}).click();
-      await dialog.locator('[data-plan-option=teams]').getByText('$2,990.00/year · unlimited members · saves $598.00 a year').waitFor();
+      await dialog.locator('[data-wc=trial-status]').getByText(/Trial: 14 days left\./).waitFor();
+      await dialog.locator('[data-wc=compare-plans]').getByText('Viewers and commenters are free on every plan.').waitFor();
     });
 
-    await step('an upgrade shows what is charged now, then changes the plan at once', async () => {
-      await dialog.getByRole('button', {name: 'Switch to Boards Teams (yearly)'}).click();
-      const summary = dialog.locator('[data-wc=plan-summary]');
-      await summary.getByText('Unused time on the old plan').waitFor();
-      // Half of $2,990 left, less half of $2.99 unused, plus 10% tax.
-      assert.equal(await summary.locator('[data-wc=amount-due]').innerText(), '$1,642.85');
-      await summary.getByText('Tax').waitFor();
-      await summary.getByRole('button', {name: 'Confirm and pay'}).click();
-      await dialog.getByText('Your plan was changed.').waitFor();
-      const call = lastCall(`subscriptions/${Object.keys(subs).at(-1)}`);
-      assert.equal(call.form['items[0][price]'], 'price_teams_year');
-      assert.equal(call.form.proration_behavior, 'always_invoice');
-      assert.equal(call.form.payment_behavior, 'error_if_incomplete');
-      assert.equal((await api(page, 'workspace.get-plan-info', {'workspace-id': w})).plan, 'teams');
-      await dialog.locator('[data-wc=subscription-status]').getByText('Boards Teams (yearly)', {exact: false}).waitFor();
+    await step('Checkout: Solo needs one editor; Team starts with its 10 seats', async () => {
+      const solo = await tryApi(page, 'workspace.checkout', {'workspace-id': w, plan: 'solo'});
+      assert.equal(solo.status, 409);
+      await api(page, 'workspace.checkout', {'workspace-id': w, plan: 'teams'});
+      const c = lastCall('checkout/sessions').form;
+      assert.deepEqual([c['line_items[0][price]'], c['line_items[0][quantity]'], c['line_items[1][price]']], ['price_team_year', '1', undefined]);
+      await api(page, 'workspace.checkout', {'workspace-id': w, plan: 'teams', packs: 2});
+      const c2 = lastCall('checkout/sessions').form;
+      assert.deepEqual([c2['line_items[1][price]'], c2['line_items[1][quantity]']], ['price_pack_year', '2']);
     });
 
-    await step('a downgrade waits for the end of the period, without a charge, and can be undone', async () => {
-      const preview = await api(page, 'workspace.preview-plan', {'workspace-id': w, plan: 'teams', interval: 'month'});
-      assert.equal(preview.when, 'period-end');
-      assert.equal(preview['amount-due-cents'], 0);
-      await dialog.getByRole('radio', {name: 'Monthly'}).click();
-      await dialog.getByRole('button', {name: 'Switch to Boards Teams (monthly)'}).click();
-      const summary = dialog.locator('[data-wc=plan-summary]');
-      await summary.getByText('Nothing is charged now.').waitFor();
-      await summary.getByRole('button', {name: 'Confirm downgrade'}).click();
-      await dialog.getByText('Your plan changes at the end of the period.').waitFor();
-      const info = await api(page, 'workspace.get-billing-info', {'workspace-id': w});
-      assert.deepEqual([info['pending-change'].plan, info['pending-change'].interval], ['teams', 'month']);
-      assert.equal(info.subscription.plan, 'teams');
-      assert.equal(info.subscription.interval, 'year', 'still yearly until then');
-      const phases = lastCall(`subscription_schedules/${Object.keys(schedules).at(-1)}`).form;
-      assert.equal(phases['phases[1][items][0][price]'], 'price_teams_month');
-      assert.equal(phases.end_behavior, 'release');
-      await dialog.locator('[data-wc=subscription-status]').getByText(/Changes to Boards Teams \(monthly\) on/).waitFor();
-      await dialog.getByRole('button', {name: 'Cancel downgrade'}).click();
-      await dialog.getByText('The plan change was cancelled.').waitFor();
-      assert.equal((await api(page, 'workspace.get-billing-info', {'workspace-id': w}))['pending-change'], null);
+    await step('Team: 10 seats; a pack adds 10 now, prorated; fewer packs wait for the renewal', async () => {
+      sub = `sub_${runId}_team`;
+      await subscribe(w, sub, 'teams', [['price_team_year', 1]]);
+      let i = await info();
+      assert.deepEqual([i.plan, i.seats.used, i.seats.purchased, i.storage.limit, i['ai-credits'].allowance], ['teams', 3, 10, 100 * GB, 250]);
+      await openBilling();
+      const seats = dialog.locator('[data-wc=seats]');
+      await seats.getByText('3 of 10 seats used.', {exact: false}).waitFor();
+      await seats.getByRole('button', {name: 'Buy 10 more seats ($500.00 a year)'}).click();
+      await dialog.getByText('10 more seats are yours.').waitFor();
+      assert.deepEqual([item(subs[sub], 'price_pack_year').quantity, lastCall(`subscriptions/${sub}`).form.proration_behavior], [1, 'always_invoice']);
+      i = await info();
+      assert.deepEqual([i.seats.purchased, i['ai-credits'].allowance, i.storage.limit], [20, 500, 200 * GB]);
+      await api(page, 'workspace.set-seat-packs', {'workspace-id': w, packs: 0});
+      assert.equal(lastCall(`subscriptions/${sub}`).form.proration_behavior, 'none');
+      assert.ok(!item(subs[sub], 'price_pack_year'), 'billed without the pack from the renewal');
+      i = await info();
+      assert.equal(i.seats.purchased, 20, 'the seats stay until the renewal');
+      assert.equal(i.seats['packs-next'].packs, 0);
+      // Over 250 seats: contact us.
+      assert.equal((await tryApi(page, 'workspace.set-seat-packs', {'workspace-id': w, packs: 25})).status, 400);
+      // Team to Solo needs one editor.
+      assert.equal((await tryApi(page, 'workspace.downgrade-subscription', {'workspace-id': w, plan: 'solo'})).status, 409);
     });
 
-    await step('Solo is for one member: with two, it can\'t be chosen', async () => {
-      const inv = await api(page, 'workspace.invite', {'workspace-id': w, email: email('Billmate')});
-      const res = await fetch(`${BASE}/api/workspace.accept-invitation`, {method: 'POST',
-        headers: {'x-dev-user': email('Billmate'), 'content-type': 'application/json'},
-        body: JSON.stringify({params: {token: inv['invite-url'].split('/').pop()}})});
-      assert.equal(res.status, 200);
-      const preview = await api(page, 'workspace.preview-plan', {'workspace-id': w, plan: 'solo', interval: 'year'});
-      assert.match(preview.blocked, /one member/);
-      const r = await tryApi(page, 'workspace.downgrade-subscription', {'workspace-id': w, plan: 'solo', interval: 'year'});
-      assert.equal(r.status, 409);
-      // A member who isn't an admin sees none of it.
-      const other = await fetch(`${BASE}/api/workspace.get-billing-info`, {method: 'POST',
-        headers: {'x-dev-user': email('Billmate'), 'content-type': 'application/json'}, body: JSON.stringify({params: {'workspace-id': w}})});
-      assert.equal(other.status, 403);
+    await step('extra storage: blocks of 100 GB billed yearly with the plan', async () => {
+      const r = await api(page, 'workspace.set-storage-blocks', {'workspace-id': w, blocks: 2});
+      assert.equal(r.limit, 200 * GB + 200 * GB);
+      assert.equal(item(subs[sub], 'price_storage_year').quantity, 2);
+      await api(page, 'workspace.set-storage-blocks', {'workspace-id': w, blocks: 0});
+      assert.ok(!item(subs[sub], 'price_storage_year'));
     });
 
-    await step('a declined card changes nothing', async () => {
+    await step('AI credits: buy 100 for $8; they are added once and kept', async () => {
+      const {url} = await api(page, 'workspace.buy-ai-credits', {'workspace-id': w, packs: 1});
+      assert.match(url, /checkout\.stripe\.com/);
+      const c = lastCall('checkout/sessions').form;
+      assert.deepEqual([c.mode, c['line_items[0][price]'], c['metadata[credits]']], ['payment', 'price_ai_credits', '100']);
+      const session = {id: `cs_${runId}_${sessions}`, object: 'checkout.session', payment_status: 'paid',
+        metadata: {kind: 'ai-credits', workspace_id: w, credits: '100'}};
+      await webhook({id: `evt_cs_${runId}_${sessions}`, type: 'checkout.session.completed', data: {object: session}});
+      await webhook({id: `evt_cs_${runId}_${sessions}_again`, type: 'checkout.session.completed', data: {object: session}});
+      const credits = await api(page, 'workspace.get-ai-credits', {'workspace-id': w});
+      assert.deepEqual([credits.allowance, credits['bought-left'], credits.left], [500, 100, 600]);
+      assert.equal((await devCall(email('BillComm'), 'workspace.buy-ai-credits', {'workspace-id': w})).status, 403);
+      assert.equal((await devCall(email('BillEd2'), 'workspace.get-billing-info', {'workspace-id': w})).status, 403);
+    });
+
+    await step('a declined card adds no seats; cancelling at the period\'s end, then resuming', async () => {
       decline = true;
-      const r = await tryApi(page, 'workspace.confirm-switch-plan', {'workspace-id': w, plan: 'teams', interval: 'year'});
-      assert.equal(r.status, 400, 'already on it');
-      const sub = Object.keys(subs).at(-1);
-      subs[sub].price = 'price_teams_month';
-      const d = await tryApi(page, 'workspace.confirm-switch-plan', {'workspace-id': w, plan: 'teams', interval: 'year'});
+      const d = await tryApi(page, 'workspace.set-seat-packs', {'workspace-id': w, packs: 3});
       assert.equal(d.status, 402);
       assert.equal(d.body.message, 'Your card was declined.');
-      assert.equal(subs[sub].price, 'price_teams_month');
       decline = false;
-    });
-
-    await step('cancelling: a summary first; it ends with the period and can be resumed', async () => {
       await openBilling();
       await dialog.getByRole('button', {name: 'Cancel subscription…'}).click();
-      const summary = dialog.locator('[data-wc=cancel-summary]');
-      await summary.getByText(/after that it is read-only/).waitFor();
-      await summary.getByRole('button', {name: 'Cancel subscription'}).click();
+      await dialog.locator('[data-wc=cancel-summary]').getByRole('button', {name: 'Cancel subscription'}).click();
       await dialog.getByText('The subscription ends at the end of the period.').waitFor();
-      const sub = Object.keys(subs).at(-1);
       assert.equal(subs[sub].cancel_at_period_end, true);
-      await dialog.locator('[data-wc=subscription-status]').getByText(/Ends on/).waitFor();
       await dialog.getByRole('button', {name: 'Resume subscription'}).click();
       await dialog.getByText('The subscription continues.').waitFor();
       assert.equal(subs[sub].cancel_at_period_end, false);
-      await waitFor(async () => (await api(page, 'workspace.get-plan-info', {'workspace-id': w})).plan === 'teams', {message: 'still Teams'});
+    });
+
+    await step('Solo to Team now after a summary; Team to Solo waits for the renewal and can be undone', async () => {
+      const w2 = (await api(page, 'workspace.create', {name: `Solo ${runId}`}))['workspace-id'];
+      await api(page, 'workspace.checkout', {'workspace-id': w2, plan: 'solo'});
+      assert.equal(lastCall('checkout/sessions').form['line_items[0][price]'], 'price_solo_year');
+      const solo = `sub_${runId}_solo`;
+      await subscribe(w2, solo, 'solo', [['price_solo_year', 1]]);
+      const i = await api(page, 'workspace.get-billing-info', {'workspace-id': w2});
+      assert.deepEqual([i.plan, i.seats.purchased, i.storage.limit, i['ai-credits'].allowance], ['solo', 1, 10 * GB, 25]);
+      const preview = await api(page, 'workspace.preview-plan', {'workspace-id': w2, plan: 'teams'});
+      // Half of $600 left, less half of $48 unused, plus 10% tax.
+      assert.deepEqual([preview.when, preview['amount-due-cents']], ['now', 30360]);
+      await api(page, 'workspace.confirm-switch-plan', {'workspace-id': w2, plan: 'teams'});
+      assert.equal(item(subs[solo], 'price_team_year').quantity, 1);
+      assert.equal((await api(page, 'workspace.get-plan-info', {'workspace-id': w2})).plan, 'teams');
+      await api(page, 'workspace.downgrade-subscription', {'workspace-id': w2, plan: 'solo'});
+      const phases = lastCall(`subscription_schedules/${Object.keys(schedules).at(-1)}`).form;
+      assert.equal(phases['phases[1][items][0][price]'], 'price_solo_year');
+      assert.equal((await api(page, 'workspace.get-billing-info', {'workspace-id': w2}))['pending-change'].plan, 'solo');
+      await api(page, 'workspace.cancel-downgrade', {'workspace-id': w2});
+    });
+
+    await step('an ended trial is read-only, with "Choose a plan"; nothing is deleted', async () => {
+      const w3 = (await api(page, 'workspace.create', {name: `Trial ${runId}`}))['workspace-id'];
+      assert.equal((await devCall(ADMIN, 'platform.set-trial', {'workspace-id': w3, days: 0})).status, 200);
+      const write = await tryApi(page, 'items.sync', {'workspace-id': w3, since: 0, items: [{'item-id': crypto.randomUUID(), 'parent-id': w3,
+        'item-type': 'folder', data: '["^ "]'}]});
+      assert.equal(write.status, 402);
+      assert.equal(write.body.error, 'trial-ended');
+      const mine = (await api(page, 'account.get-user')).workspaces.find(x => x['workspace-id'] === w3);
+      assert.equal(mine['read-only?'], true);
+      await page.goto(`${BASE}/?workspace=${w3}`);
+      await page.waitForFunction(() => window.__boards?.connected(), null, {timeout: 20000});
+      const notice = page.locator('[data-wc=plan-notice]');
+      await notice.getByText('Your trial has ended.').waitFor();
+      await notice.getByRole('button', {name: 'Choose a plan'}).click();
+      await dialog.locator('[data-wc=trial-status]').getByText('Your trial has ended.').waitFor();
+      await dialog.getByRole('button', {name: 'Choose Team'}).waitFor();
     });
   });
 } finally {

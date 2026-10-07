@@ -58,7 +58,7 @@ await run('AI chat UI', async browser => {
     assert.match(await page.locator('[data-wc="ai-tool-call"]').innerText(), /Arguments[\s\S]*Agent note/);
     assert.equal(await page.locator('[data-wc="ai-chat-title"]').innerText(), 'Add a sticky that says Agent note');
     // The agent was told which board is open.
-    assert.match(calls[0].system, new RegExp(boardId));
+    assert.match([].concat(calls[0].system).map(b => b.text ?? b).join('\n'), new RegExp(boardId));
   });
 
   await step('the conversation goes along with the next question', async () => {

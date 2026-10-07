@@ -28,8 +28,8 @@ await run('ai', async browser => {
   const user = await api(page, 'account.get-user');
 
   if (!stub) {
-    await step('without a key the server says AI is off', async () => {
-      assert.equal(user['ai?'], false);
+    await step('without a key the server says so (people may still bring their own: ai-byo.mjs)', async () => {
+      assert.equal(user['ai-server-key?'], false);
       await assert.rejects(api(page, 'ai.generate-ideas', {'workspace-id': workspaceId, topic: 'Launch'}), /501/);
     });
     return;
