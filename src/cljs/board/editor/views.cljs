@@ -172,9 +172,15 @@
     (when (and a f)
       (.setBaseAndExtent (js/window.getSelection) (first a) (second a) (first f) (second f)))))
 
-(defn- last-position [object]
-  (when-let [[id block] (last (sort-by (comp str :idx val) (get-in object [:data :content])))]
-    [id (count (layout/block-text block))]))
+(defn- last-position
+  "The end of the object's text. In a new doc, which has no text yet, it is the
+  title it starts with."
+  [object]
+  (let [blocks (sort-by (comp str :idx val) (get-in object [:data :content]))]
+    (if (and (= :page (get-in object [:data :object-type])) (every? (comp empty? layout/block-text val) blocks))
+      (when-let [[id _] (first blocks)] [id 0])
+      (when-let [[id block] (last blocks)]
+        [id (count (layout/block-text block))]))))
 
 (defn- caret-rect
   "The board rect of the edited text (scrolled into view while typing)."

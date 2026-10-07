@@ -13,6 +13,7 @@
             [board.editor.views :as editor-views]
             [editor.contextbar.state]
             [items.state]
+            [page.state]
             [editor.core.state.focus]
             [editor.blockument.comment.state]
             [editor.spelling.settings]
@@ -251,7 +252,7 @@
   the bar is placed in."
   [vk object-id container]
   (let [{cur-id :object-id :keys [anchor focus] :as cur} @selection-dom/current
-        _ (<sub :items.state/item object-id)
+        _ (<sub :page.state/doc object-id)
         o (when (and (= cur-id object-id) anchor (not= anchor focus) (<sub :editor.core.state.focus/dom-focus? object-id))
             (input/object @flow/app-db vk object-id))
         at (when o (placement (container)))]

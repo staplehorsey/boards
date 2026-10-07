@@ -42,7 +42,7 @@
   [db {:keys [file-id page? draft-id]} id]
   (cond
     draft-id (get-in db [::drafts draft-id])
-    page? (some-> (items/get-item db id) (assoc-in [:data :object-type] :page))
+    page? (some-> (page/editable db id) (assoc-in [:data :object-type] :page))
     :else (editable (get-in db [:items file-id :woc :items id]))))
 
 (flow/reg-sub ::draft (fn [db id] (get-in db [::drafts id])))
@@ -479,7 +479,7 @@
   "Collapses or expands the toggle list item `block-id` of a doc page: the
   blocks under it are hidden meanwhile."
   [db page-id block-id]
-  (if-let [o (some-> (items/get-item db page-id) (assoc-in [:data :object-type] :page))]
+  (if-let [o (some-> (page/editable db page-id) (assoc-in [:data :object-type] :page))]
     (let [o (update-in o [:data :content block-id :collapsed?] not)]
       (page/save db (update o :data dissoc :object-type)))
     db))
