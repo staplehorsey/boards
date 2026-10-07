@@ -68,16 +68,35 @@ pub async fn call(
                 workspaces.push(billing::describe(&st, info).await?);
             }
             let data: String = sqlx::query_scalar("SELECT data FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
+            let (tz, offset): (Option<String>, Option<i32>) =
+                sqlx::query_as("SELECT tz_region, gmt_offset FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             let mut out = json!({ "user-id": me, "email": email, "name": name, "data": data, "workspaces": workspaces,
-                "ai?": crate::ai::enabled(&st) });
+                "ai?": crate::ai::enabled(&st), "tz-region": tz, "gmt-offset": offset });
             if let (Some(o), Value::Object(extra)) = (out.as_object_mut(), crate::accounts::security_info(&st, me).await?) {
                 o.extend(extra);
             }
             out
         }
         "account.update-profile" => {
-            let name: String = param(&p, "name")?;
-            sqlx::query("UPDATE users SET name = $2 WHERE user_id = $1").bind(me).bind(name).execute(db).await?;
+            // `name`, and the time zone the app reports (`tz-region`,
+            // `gmt-offset` in seconds, the browser's getTimezoneOffset() * 60),
+            // which the daily digest goes by (notify_mail.rs).
+            if let Some(name) = opt_param::<String>(&p, "name")? {
+                sqlx::query("UPDATE users SET name = $2 WHERE user_id = $1").bind(me).bind(name).execute(db).await?;
+            }
+            let tz: Option<String> = opt_param(&p, "tz-region")?;
+            let offset: Option<i32> = opt_param(&p, "gmt-offset")?;
+            if tz.is_some() || offset.is_some() {
+                if offset.is_some_and(|o| o.abs() > 16 * 3600) || tz.as_ref().is_some_and(|t| t.len() > 64) {
+                    return Err(ApiError::BadRequest("time zone".into()));
+                }
+                sqlx::query("UPDATE users SET tz_region = COALESCE($2, tz_region), gmt_offset = COALESCE($3, gmt_offset) WHERE user_id = $1")
+                    .bind(me)
+                    .bind(tz)
+                    .bind(offset)
+                    .execute(db)
+                    .await?;
+            }
             account_events::user_changed(&st.hub, me);
             json!({})
         }

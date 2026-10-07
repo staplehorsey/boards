@@ -149,7 +149,24 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .bind(me)
                 .execute(db)
                 .await?;
-                json!({ "share-id": share_id, "url": format!("{}/?item={}", st.config.public_url, item.item_id) })
+                let url = format!("{}/?item={}", st.config.public_url, item.item_id);
+                // The person hears of it by email (a file invitation), unless it's themselves.
+                if grantee != me {
+                    let inviter: String = sqlx::query_scalar("SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
+                    let title = if item.title.trim().is_empty() { "Untitled".to_string() } else { item.title.clone() };
+                    let what = if item.item_type == "folder" { "a folder" } else { "a board" };
+                    crate::notify_mail::notify(
+                        st,
+                        grantee,
+                        crate::notify_mail::Pref::FileInvite,
+                        &format!("{inviter} shared {title} with you"),
+                        &format!("{inviter} shared {what} with you on Boards: {title}."),
+                        p.get("message").and_then(Value::as_str),
+                        ("Open", &url),
+                    )
+                    .await;
+                }
+                json!({ "share-id": share_id, "url": url })
             } else if let Some(team) = p.get("team-id").and_then(Value::as_str).and_then(|t| t.parse::<Uuid>().ok()) {
                 let tw: Uuid = sqlx::query_scalar("SELECT workspace_id FROM teams WHERE team_id = $1")
                     .bind(team)

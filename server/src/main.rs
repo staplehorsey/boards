@@ -24,6 +24,7 @@ mod links;
 mod mail;
 mod mcp;
 mod notifications;
+mod notify_mail;
 mod oidc;
 mod pages;
 mod platform;
@@ -71,6 +72,8 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
         .route("/auth/dev-login", get(oidc::dev_login))
+        .route("/auth/dev-mail", get(mail::dev_mail))
+        .route("/unsubscribe/{token}", get(notify_mail::unsubscribe_page).post(notify_mail::unsubscribe))
         .route("/auth/setup", post(accounts::setup))
         .route("/auth/password", post(accounts::password))
         .route("/auth/invitation", post(accounts::invitation_info))
@@ -130,6 +133,7 @@ async fn main() -> anyhow::Result<()> {
         hub: Arc::new(hub::Hub::default()),
         http,
         limiter: Default::default(),
+        mail_wake: Default::default(),
     };
     match std::env::args().nth(1).as_deref() {
         Some("stripe-setup") => return billing::setup(&state).await,
@@ -149,6 +153,7 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    mail::spawn_worker(state.clone());
     let listener = tokio::net::TcpListener::bind(&state.config.bind).await?;
     tracing::info!(bind = %state.config.bind, billing = state.config.billing, auth = state.config.auth.as_str(), "boards-server listening");
     axum::serve(listener, router(state).into_make_service_with_connect_info::<std::net::SocketAddr>())
