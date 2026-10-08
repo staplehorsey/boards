@@ -1,0 +1,66 @@
+// Server audit (docs/SERVER-AUDIT.md), the proofs about diff writes (lane H:
+// an item written as the diff of its data, `{diff, base}`, merged into what
+// is stored, server/src/diff.rs): that every diff lands, and that history
+// and a retry see what really happened. They need a server with diff writes
+// (lane H's branch); on one without, they fail.
+//
+//   BOARDS_URL=http://localhost:8850 node tests/server/audit-diff.mjs
+import {user, uuid} from './lib-api.mjs';
+import {assert, proof, report, sharedSection, socket} from './audit-lib.mjs';
+
+const ann = user('DiffAnn');
+const w = await ann.workspace();
+const section = await sharedSection(ann, w);
+
+// A doc page and a paragraph whose text is a map of characters (key → character).
+async function paragraph(chars) {
+  const page = uuid(), block = uuid();
+  const nodes = ['^ ', ...Object.entries(chars).flat()];
+  await ann.write(w, [
+    {'item-id': page, 'parent-id': section, 'item-type': 'file', title: 'Doc', data: JSON.stringify(['^ ', '~:file-type', '~:page', '~:title', 'Doc'])},
+    {'item-id': block, 'parent-id': page, 'item-type': 'block', title: '', data: JSON.stringify(['^ ', '~:tag', '~:p', '~:nodes', ['~#AVLMap', nodes]])},
+  ]);
+  const stored = await ann.call('items.get', {'item-id': block});
+  return {page, block, base: stored.stag};
+}
+// A diff setting characters (key → character) of a paragraph.
+const setChars = chars => JSON.stringify(['^ ', '~:nw', ['^ ', '~:nodes', ['^ ', '~:ow', ['^ ', ...Object.entries(chars).flat()]]]]);
+const diffWrite = (p, chars, base = p.base) => ({'item-id': p.block, 'parent-id': p.page, 'item-type': 'block', title: '', diff: setChars(chars), base});
+const text = async block => (await ann.call('items.get', {'item-id': block})).data;
+
+console.log('Diff writes (lane H)');
+
+await proof('D1', 'two diffs of one item in one write both land', async () => {
+  const p = await paragraph({'12/a/': 'H'});
+  const s = await socket(`workspace-id=${w}`, {'x-dev-user': ann.email});
+  // Typing fast: two diffs of the paragraph go out together.
+  const answer = await s.write([diffWrite(p, {'13/b/': 'i'}), diffWrite(p, {'14/c/': '!'})]);
+  s.close();
+  assert.equal(answer.type, 'written', JSON.stringify(answer));
+  const data = await text(p.block);
+  assert.ok(data.includes('13/b/') && data.includes('14/c/'), `the first diff was dropped: ${data}`);
+});
+
+await proof('D2', 'held: history keeps the paragraph as merged, not as the diff', async () => {
+  const p = await paragraph({'12/a/': 'H'});
+  await ann.write(w, [diffWrite(p, {'13/b/': 'i'})]);
+  const log = await ann.call('items.list-log', {'item-id': p.page});
+  const entries = Array.isArray(log) ? log : log.entries;
+  const last = entries.find(e => (e['item-id'] ?? e.item?.['item-id']) === p.block);
+  const data = last.item?.data ?? last.data;
+  assert.ok(data.includes('12/a/') && data.includes('13/b/'), `history holds: ${data}`);
+});
+
+await proof('D3', 'a diff sent again (its answer was lost) doesn\'t undo a newer change', async () => {
+  const p = await paragraph({'12/a/': 'H'});
+  const first = diffWrite(p, {'12/a/': 'J'});
+  await ann.write(w, [first]);
+  // Someone else changes the same character after it.
+  await ann.write(w, [diffWrite(p, {'12/a/': 'K'})]);
+  // The first writer never heard the answer and sends the same write again.
+  await ann.write(w, [first]);
+  const data = await text(p.block);
+  assert.ok(data.includes('"K"'), `the newer change was undone: ${data}`);
+});
+
+report('server audit, diff writes');
