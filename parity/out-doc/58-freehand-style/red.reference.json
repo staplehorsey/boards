@@ -1,0 +1,155 @@
+{
+ "selected": "<id2>",
+ "preferences": {}
+}
+{
+ "items": [
+  {
+   "\":access\"": ":readwrite",
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":default-style\"": {
+     "[\":freehand\",\":pen\"]": {
+      "\":rect\"": {
+       "\":height\"": 154,
+       "\":width\"": 304,
+       "\":x\"": 498,
+       "\":y\"": 450
+      },
+      "\":style\"": {
+       "\":color\"": ":blue",
+       "\":deco\"": ":outline",
+       "\":type\"": ":pen"
+      }
+     }
+    },
+    "\":file-type\"": ":board",
+    "\":font-family\"": "Dinsical",
+    "\":order\"": [
+     1
+    ],
+    "\":task-container-id\"": "<id1>",
+    "\":title\"": "Untitled board"
+   },
+   "\":item-id\"": "<id2>",
+   "\":item-type\"": ":file",
+   "\":owned?\"": true,
+   "\":parent-id\"": "33333333",
+   "\":stag\"": 0
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":gfx\"": [
+     ":path",
+     {
+      "\":d\"": "M500,452c100,50 200,100 300,150",
+      "\":data-stroke\"": "freehand-stroke/red",
+      "\":fill\"": ":none",
+      "\":stroke\"": "oklch(60% 0.1775 16)",
+      "\":stroke-linecap\"": ":round",
+      "\":stroke-linejoin\"": ":round",
+      "\":stroke-width\"": 8
+     }
+    ],
+    "\":object-type\"": ":freehand",
+    "\":order\"": [
+     1
+    ],
+    "\":path\"": {
+     "#paper": "[\"Path\",{\"applyMatrix\":true,\"segments\":[[[500,452],[0,0],[100,50]],[[800,602],[-100,-50],[0,0]]]}]"
+    },
+    "\":rect\"": {
+     "\":height\"": 158,
+     "\":width\"": 308,
+     "\":x\"": 496,
+     "\":y\"": 448
+    },
+    "\":style\"": {
+     "\":color\"": ":red",
+     "\":deco\"": ":fill",
+     "\":type\"": ":pen"
+    },
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id3>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {
+    "\":name\"": "My boards",
+    "\":policy\"": {
+     "\":owner\"": {
+      "\":user-id\"": "11111111"
+     },
+     "\":workspace-id\"": "22222222"
+    }
+   },
+   "\":item-id\"": "33333333",
+   "\":item-type\"": ":section",
+   "\":owned?\"": true,
+   "\":parent-id\"": "22222222",
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  },
+  {
+   "\":data\"": {
+    "\":from-snapshot\"": {
+     "\":item-id\"": "<id2>",
+     "\":stag\"": 0
+    }
+   },
+   "\":item-id\"": "<id1>",
+   "\":item-type\"": ":task-container",
+   "\":parent-id\"": "<id2>",
+   "\":stag\"": 0
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {},
+   "\":item-id\"": "44444444",
+   "\":item-type\"": ":trash",
+   "\":parent-id\"": "22222222",
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {
+    "\":name\"": "My boards"
+   },
+   "\":item-id\"": "22222222",
+   "\":item-type\"": ":workspace",
+   "\":owned?\"": true,
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  }
+ ],
+ "userData": [
+  {
+   "\":data\"": {
+    "\":navbar-visible\"": true,
+    "\"33333333\"": {
+     "\":expanded\"": true
+    }
+   },
+   "\":item-id\"": "22222222",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "22222222"
+  },
+  {
+   "\":data\"": {
+    "\":offset\"": {
+     "\":x\"": 0,
+     "\":y\"": 0
+    },
+    "\":zoom\"": 1
+   },
+   "\":item-id\"": "<id2>",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "33333333"
+  }
+ ]
+}

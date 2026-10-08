@@ -1,0 +1,851 @@
+{
+ "selected": "<id2>",
+ "preferences": {}
+}
+{
+ "items": [
+  {
+   "\":access\"": ":readwrite",
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":file-type\"": ":board",
+    "\":font-family\"": "Dinsical",
+    "\":order\"": [
+     1
+    ],
+    "\":task-container-id\"": "<id1>",
+    "\":title\"": "Untitled board"
+   },
+   "\":item-id\"": "<id2>",
+   "\":item-type\"": ":file",
+   "\":owned?\"": true,
+   "\":parent-id\"": "33333333",
+   "\":stag\"": 0
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":content\"": {
+     "\"<id3>\"": {
+      "\":content\"": [],
+      "\":idx\"": "12",
+      "\":rect\"": {
+       "\":height\"": 40,
+       "\":width\"": 152,
+       "\":x\"": 150,
+       "\":y\"": 802
+      },
+      "\":tag\"": ":p",
+      "\":text-rect\"": {
+       "\":height\"": 24,
+       "\":width\"": 126,
+       "\":x\"": 163,
+       "\":y\"": 810
+      }
+     }
+    },
+    "\":gfx\"": [
+     ":g",
+     [
+      ":g",
+      [
+       ":rect",
+       {
+        "\":data-fill\"": "wf-element-bg/default",
+        "\":fill\"": "#FFFFFF",
+        "\":height\"": 38,
+        "\":rx\"": 2,
+        "\":ry\"": 2,
+        "\":width\"": 190,
+        "\":x\"": 151,
+        "\":y\"": 803
+       }
+      ],
+      [
+       ":rect",
+       {
+        "\":data-stroke\"": "wf-element-border/default",
+        "\":fill\"": ":none",
+        "\":height\"": 40,
+        "\":rx\"": 3,
+        "\":ry\"": 3,
+        "\":stroke\"": "oklch(74% 0.024853 248)",
+        "\":stroke-width\"": 2,
+        "\":width\"": 192,
+        "\":x\"": 150,
+        "\":y\"": 802
+       }
+      ]
+     ],
+     null,
+     null,
+     null,
+     null
+    ],
+    "\":hitboxes\"": null,
+    "\":icon-placement\"": ":left",
+    "\":ideal-size\"": {
+     "\":width\"": 192
+    },
+    "\":object-type\"": ":w-input",
+    "\":order\"": [
+     4
+    ],
+    "\":rect\"": {
+     "\":height\"": 40,
+     "\":width\"": 192,
+     "\":x\"": 150,
+     "\":y\"": 802
+    },
+    "\":ref-item-deps\"": null,
+    "\":size\"": ":m",
+    "\":state\"": ":normal",
+    "\":text-rect\"": {
+     "\":height\"": 40,
+     "\":width\"": 152,
+     "\":x\"": 150,
+     "\":y\"": 802
+    },
+    "\":v\"": 91,
+    "\":visible?\"": false
+   },
+   "\":item-id\"": "<id4>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":autosize\"": true,
+    "\":cols\"": 1,
+    "\":content\"": {
+     "\"<id5>\"": {
+      "\":content\"": [
+       "Tab"
+      ],
+      "\":icon-name\"": null,
+      "\":idx\"": "12",
+      "\":rect\"": {
+       "\":height\"": 44,
+       "\":width\"": 56,
+       "\":x\"": 150,
+       "\":y\"": 352
+      },
+      "\":state\"": ":selected",
+      "\":tag\"": ":p",
+      "\":text-rect\"": {
+       "\":height\"": 24,
+       "\":width\"": 27,
+       "\":x\"": 169,
+       "\":y\"": 362
+      }
+     }
+    },
+    "\":direction\"": ":vertical",
+    "\":gfx\"": [
+     ":g",
+     [
+      ":g",
+      [
+       ":g",
+       {
+        "\":data-fill\"": "text-col/default",
+        "\":fill\"": "oklch(33% 0.029558 248)"
+       },
+       [
+        ":rect",
+        {
+         "\":height\"": 44,
+         "\":width\"": 4,
+         "\":x\"": 150,
+         "\":y\"": 352
+        }
+       ],
+       null
+      ]
+     ],
+     [
+      ":g.content",
+      [
+       ":g",
+       [
+        ":g",
+        [
+         ":g",
+         [
+          ":g",
+          null,
+          null,
+          [
+           ":text",
+           {
+            "\":data-fill\"": "text-col/default",
+            "\":fill\"": "oklch(33% 0.029558 248)",
+            "\":hover-props\"": {}
+           },
+           [
+            ":tspan",
+            {
+             "\":font-family\"": "Dinsical, system-ui, sans-serif",
+             "\":font-size\"": 18,
+             "\":font-style\"": ":normal",
+             "\":font-weight\"": ":normal",
+             "\":x\"": 169,
+             "\":y\"": 380
+            },
+            "Tab"
+           ]
+          ]
+         ]
+        ]
+       ]
+      ]
+     ]
+    ],
+    "\":hitboxes\"": null,
+    "\":object-type\"": ":w-tabs",
+    "\":order\"": [
+     2
+    ],
+    "\":rect\"": {
+     "\":height\"": 44,
+     "\":width\"": 56,
+     "\":x\"": 150,
+     "\":y\"": 352
+    },
+    "\":ref-item-deps\"": null,
+    "\":rows\"": 1,
+    "\":size\"": ":m",
+    "\":style\"": {
+     "\":color\"": ":default"
+    },
+    "\":text-rect\"": {
+     "\":height\"": 44,
+     "\":width\"": 56,
+     "\":x\"": 150,
+     "\":y\"": 352
+    },
+    "\":v\"": 91,
+    "\":visible?\"": false
+   },
+   "\":item-id\"": "<id6>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":autosize\"": true,
+    "\":cols\"": 1,
+    "\":content\"": {
+     "\"<id7>\"": {
+      "\":content\"": [
+       "Tab"
+      ],
+      "\":icon-name\"": "mug",
+      "\":idx\"": "12",
+      "\":rect\"": {
+       "\":height\"": 58,
+       "\":width\"": 40,
+       "\":x\"": 500,
+       "\":y\"": 132
+      },
+      "\":state\"": ":selected",
+      "\":tag\"": ":p",
+      "\":text-rect\"": {
+       "\":height\"": 20,
+       "\":width\"": 23,
+       "\":x\"": 508.5,
+       "\":y\"": 161
+      }
+     }
+    },
+    "\":direction\"": ":horizontal",
+    "\":gfx\"": [
+     ":g",
+     [
+      ":g",
+      [
+       ":g",
+       {
+        "\":data-fill\"": "text-col/default",
+        "\":fill\"": "oklch(33% 0.029558 248)"
+       },
+       [
+        ":rect",
+        {
+         "\":height\"": 4,
+         "\":width\"": 24,
+         "\":x\"": 508,
+         "\":y\"": 186
+        }
+       ],
+       null
+      ]
+     ],
+     [
+      ":g.content",
+      [
+       ":g",
+       [
+        ":g",
+        [
+         ":g",
+         [
+          ":g",
+          null,
+          null,
+          [
+           ":text",
+           {
+            "\":data-fill\"": "text-col/default",
+            "\":fill\"": "oklch(33% 0.029558 248)",
+            "\":hover-props\"": {}
+           },
+           [
+            ":tspan",
+            {
+             "\":font-family\"": "Dinsical, system-ui, sans-serif",
+             "\":font-size\"": 15,
+             "\":font-style\"": ":normal",
+             "\":font-weight\"": ":normal",
+             "\":x\"": 508.5,
+             "\":y\"": 175.5
+            },
+            "Tab"
+           ]
+          ]
+         ]
+        ]
+       ]
+      ]
+     ]
+    ],
+    "\":hitboxes\"": null,
+    "\":icon-placement\"": ":top",
+    "\":ideal-size\"": {
+     "\":width\"": 40
+    },
+    "\":object-type\"": ":w-tabs",
+    "\":order\"": [
+     1
+    ],
+    "\":rect\"": {
+     "\":height\"": 58,
+     "\":width\"": 40,
+     "\":x\"": 500,
+     "\":y\"": 132
+    },
+    "\":ref-item-deps\"": null,
+    "\":rows\"": 1,
+    "\":size\"": ":s",
+    "\":style\"": {
+     "\":color\"": ":default"
+    },
+    "\":text-rect\"": {
+     "\":height\"": 58,
+     "\":width\"": 40,
+     "\":x\"": 500,
+     "\":y\"": 132
+    },
+    "\":v\"": 91,
+    "\":visible?\"": false
+   },
+   "\":item-id\"": "<id8>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":cells\"": {
+     "[\"<id9>\",\"<id10>\"]": {
+      "\":content-rect\"": {
+       "\":height\"": 24,
+       "\":width\"": 0,
+       "\":x\"": 12,
+       "\":y\"": 7
+      },
+      "\":gfx\"": [
+       ":g.cell",
+       [
+        ":g",
+        [
+         ":rect",
+         {
+          "\":data-fill\"": "table-cell-outline-border/silver",
+          "\":fill\"": "#c2c5ca",
+          "\":height\"": 42,
+          "\":width\"": 98,
+          "\":x\"": -2,
+          "\":y\"": -2
+         }
+        ],
+        [
+         ":rect",
+         {
+          "\":data-fill\"": "table-cell-outline-bg/silver",
+          "\":fill\"": "#e1e5ec",
+          "\":height\"": 38,
+          "\":width\"": 94,
+          "\":x\"": 0,
+          "\":y\"": 0
+         }
+        ]
+       ],
+       [
+        ":g.content",
+        [
+         ":g",
+         [
+          ":g",
+          [
+           ":g",
+           [
+            ":g",
+            null,
+            null,
+            [
+             ":text",
+             {
+              "\":data-fill\"": "text/silver",
+              "\":fill\"": "oklch(33% 0.029558 248)",
+              "\":hover-props\"": {}
+             },
+             [
+              ":tspan",
+              {
+               "\":font-family\"": "Dinsical, system-ui, sans-serif",
+               "\":font-size\"": 18,
+               "\":font-style\"": ":normal",
+               "\":font-weight\"": ":normal",
+               "\":x\"": 12,
+               "\":y\"": 25
+              },
+              ""
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ],
+       null
+      ],
+      "\":hitboxes\"": null,
+      "\":ref-item-deps\"": null,
+      "\":z-index\"": 2
+     },
+     "[\"<id9>\",\"<id11>\"]": {
+      "\":content-rect\"": {
+       "\":height\"": 24,
+       "\":width\"": 0,
+       "\":x\"": 12,
+       "\":y\"": 7
+      },
+      "\":gfx\"": [
+       ":g.cell",
+       [
+        ":g",
+        [
+         ":rect",
+         {
+          "\":data-fill\"": "table-cell-outline-border/silver",
+          "\":fill\"": "#c2c5ca",
+          "\":height\"": 42,
+          "\":width\"": 98,
+          "\":x\"": -2,
+          "\":y\"": -2
+         }
+        ],
+        [
+         ":rect",
+         {
+          "\":data-fill\"": "table-cell-outline-bg/silver",
+          "\":fill\"": "#e1e5ec",
+          "\":height\"": 38,
+          "\":width\"": 94,
+          "\":x\"": 0,
+          "\":y\"": 0
+         }
+        ]
+       ],
+       [
+        ":g.content",
+        [
+         ":g",
+         [
+          ":g",
+          [
+           ":g",
+           [
+            ":g",
+            null,
+            null,
+            [
+             ":text",
+             {
+              "\":data-fill\"": "text/silver",
+              "\":fill\"": "oklch(33% 0.029558 248)",
+              "\":hover-props\"": {}
+             },
+             [
+              ":tspan",
+              {
+               "\":font-family\"": "Dinsical, system-ui, sans-serif",
+               "\":font-size\"": 18,
+               "\":font-style\"": ":normal",
+               "\":font-weight\"": ":normal",
+               "\":x\"": 12,
+               "\":y\"": 25
+              },
+              ""
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ],
+       null
+      ],
+      "\":hitboxes\"": null,
+      "\":ref-item-deps\"": null,
+      "\":z-index\"": 2
+     },
+     "[\"<id12>\",\"<id10>\"]": {
+      "\":content-rect\"": {
+       "\":height\"": 24,
+       "\":width\"": 0,
+       "\":x\"": 12,
+       "\":y\"": 7
+      },
+      "\":gfx\"": [
+       ":g.cell",
+       [
+        ":g",
+        [
+         ":rect",
+         {
+          "\":data-fill\"": "table-cell-outline-border/white",
+          "\":fill\"": "oklch(92% 0.011467 248)",
+          "\":height\"": 42,
+          "\":width\"": 98,
+          "\":x\"": -2,
+          "\":y\"": -2
+         }
+        ],
+        [
+         ":rect",
+         {
+          "\":data-fill\"": "table-cell-outline-bg/white",
+          "\":fill\"": "#ffffff",
+          "\":height\"": 38,
+          "\":width\"": 94,
+          "\":x\"": 0,
+          "\":y\"": 0
+         }
+        ]
+       ],
+       [
+        ":g.content",
+        [
+         ":g",
+         [
+          ":g",
+          [
+           ":g",
+           [
+            ":g",
+            null,
+            null,
+            [
+             ":text",
+             {
+              "\":data-fill\"": "text/white",
+              "\":fill\"": "oklch(33% 0.029558 248)",
+              "\":hover-props\"": {}
+             },
+             [
+              ":tspan",
+              {
+               "\":font-family\"": "Dinsical, system-ui, sans-serif",
+               "\":font-size\"": 18,
+               "\":font-style\"": ":normal",
+               "\":font-weight\"": ":normal",
+               "\":x\"": 12,
+               "\":y\"": 25
+              },
+              ""
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ],
+       null
+      ],
+      "\":hitboxes\"": null,
+      "\":ref-item-deps\"": null
+     },
+     "[\"<id12>\",\"<id11>\"]": {
+      "\":content-rect\"": {
+       "\":height\"": 24,
+       "\":width\"": 0,
+       "\":x\"": 12,
+       "\":y\"": 7
+      },
+      "\":gfx\"": [
+       ":g.cell",
+       [
+        ":g",
+        [
+         ":rect",
+         {
+          "\":data-fill\"": "table-cell-outline-border/white",
+          "\":fill\"": "oklch(92% 0.011467 248)",
+          "\":height\"": 42,
+          "\":width\"": 98,
+          "\":x\"": -2,
+          "\":y\"": -2
+         }
+        ],
+        [
+         ":rect",
+         {
+          "\":data-fill\"": "table-cell-outline-bg/white",
+          "\":fill\"": "#ffffff",
+          "\":height\"": 38,
+          "\":width\"": 94,
+          "\":x\"": 0,
+          "\":y\"": 0
+         }
+        ]
+       ],
+       [
+        ":g.content",
+        [
+         ":g",
+         [
+          ":g",
+          [
+           ":g",
+           [
+            ":g",
+            null,
+            null,
+            [
+             ":text",
+             {
+              "\":data-fill\"": "text/white",
+              "\":fill\"": "oklch(33% 0.029558 248)",
+              "\":hover-props\"": {}
+             },
+             [
+              ":tspan",
+              {
+               "\":font-family\"": "Dinsical, system-ui, sans-serif",
+               "\":font-size\"": 18,
+               "\":font-style\"": ":normal",
+               "\":font-weight\"": ":normal",
+               "\":x\"": 12,
+               "\":y\"": 25
+              },
+              ""
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ],
+       null
+      ],
+      "\":hitboxes\"": null,
+      "\":ref-item-deps\"": null
+     }
+    },
+    "\":cols\"": {
+     "\"<id10>\"": {
+      "\":width\"": 94,
+      "\":x\"": 1
+     },
+     "\"<id11>\"": {
+      "\":width\"": 94,
+      "\":x\"": 97
+     }
+    },
+    "\":gfx\"": [
+     ":g",
+     {
+      "\":transform\"": "translate(500 352)"
+     },
+     [
+      ":g.cells"
+     ]
+    ],
+    "\":head-id\"": "<id13>",
+    "\":object-type\"": ":fresh-table",
+    "\":order\"": [
+     3
+    ],
+    "\":rect\"": {
+     "\":height\"": 80,
+     "\":width\"": 192,
+     "\":x\"": 500,
+     "\":y\"": 352
+    },
+    "\":rows\"": {
+     "\"<id9>\"": {
+      "\":height\"": 38,
+      "\":y\"": 1
+     },
+     "\"<id12>\"": {
+      "\":height\"": 38,
+      "\":y\"": 41
+     }
+    },
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id14>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {
+    "\":name\"": "My boards",
+    "\":policy\"": {
+     "\":owner\"": {
+      "\":user-id\"": "11111111"
+     },
+     "\":workspace-id\"": "22222222"
+    }
+   },
+   "\":item-id\"": "33333333",
+   "\":item-type\"": ":section",
+   "\":owned?\"": true,
+   "\":parent-id\"": "22222222",
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  },
+  {
+   "\":data\"": {
+    "\":from-snapshot\"": {
+     "\":item-id\"": "<id2>",
+     "\":stag\"": 0
+    }
+   },
+   "\":item-id\"": "<id1>",
+   "\":item-type\"": ":task-container",
+   "\":parent-id\"": "<id2>",
+   "\":stag\"": 0
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":cols\"": {
+     "\"<id10>\"": {
+      "\":idx\"": "12/<site>/",
+      "\":width\"": 94
+     },
+     "\"<id11>\"": {
+      "\":idx\"": "13/<site>/",
+      "\":width\"": 94
+     }
+    },
+    "\":head-style\"": {
+     "\":deco\"": ":outline"
+    },
+    "\":order\"": [
+     1
+    ],
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id13>",
+   "\":item-type\"": ":tb-head",
+   "\":owned?\"": true,
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":head-id\"": "<id13>",
+    "\":idx\"": "12/<site>/",
+    "\":order\"": [
+     1
+    ],
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id9>",
+   "\":item-type\"": ":tb-row",
+   "\":owned?\"": true,
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":head-id\"": "<id13>",
+    "\":idx\"": "13/<site>/",
+    "\":order\"": [
+     1
+    ],
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id12>",
+   "\":item-type\"": ":tb-row",
+   "\":owned?\"": true,
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {},
+   "\":item-id\"": "44444444",
+   "\":item-type\"": ":trash",
+   "\":parent-id\"": "22222222",
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {
+    "\":name\"": "My boards"
+   },
+   "\":item-id\"": "22222222",
+   "\":item-type\"": ":workspace",
+   "\":owned?\"": true,
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  }
+ ],
+ "userData": [
+  {
+   "\":data\"": {
+    "\":navbar-visible\"": true,
+    "\"33333333\"": {
+     "\":expanded\"": true
+    }
+   },
+   "\":item-id\"": "22222222",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "22222222"
+  },
+  {
+   "\":data\"": {
+    "\":mode\"": ":wireframe",
+    "\":offset\"": {
+     "\":x\"": 0,
+     "\":y\"": 0
+    },
+    "\":zoom\"": 1
+   },
+   "\":item-id\"": "<id2>",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "33333333"
+  }
+ ]
+}
