@@ -189,28 +189,29 @@ try {
   });
 
   await check('control, alone: undo takes back the last typed run only', async () => {
-    await newDoc(alice, bob, 'Base');
-    await settle(6000); // typing within a few seconds of each other is one undo step
-    await caretAt(alice.page, 4);
+    await newDoc(alice, bob, 'Base ');
+    await settle(1500);
+    await caretAt(alice.page, 'end');
     await alice.page.keyboard.type('AAA', {delay: 40});
     await settle(1500);
     await alice.page.keyboard.press('Control+z');
     await settle(1500);
-    assert.equal(await text(alice.page), 'Base', `Alice has ${JSON.stringify(await text(alice.page))}`);
+    const t = (await text(alice.page)).trimEnd();
+    assert.equal(t, 'Base', `Alice has ${JSON.stringify(t)}`);
   });
 
   await check('undo takes back only my own typing', async () => {
-    await newDoc(alice, bob, 'Base');
-    await settle(6000); // typing within a few seconds of each other is one undo step
-    await caretAt(alice.page, 4);
+    await newDoc(alice, bob, 'Base ');
+    await settle(1500);
+    await caretAt(alice.page, 'end');
     await alice.page.keyboard.type('AAA', {delay: 40});
     await settle(1500);
     await caretAt(bob.page, 0);
     await bob.page.keyboard.type('BBB', {delay: 40});
-    await settle(2000);
+    await settle(2500);
     await alice.page.keyboard.press('Control+z');
-    await settle(2000);
-    const [ta, tb] = [await text(alice.page), await text(bob.page)];
+    await settle(2500);
+    const [ta, tb] = [(await text(alice.page)).trimEnd(), (await text(bob.page)).trimEnd()];
     assert.ok(ta === 'BBBBase' && tb === ta, `expected "BBBBase" (only Alice's AAA taken back): ${await all(alice, bob)}`);
   });
 } finally {

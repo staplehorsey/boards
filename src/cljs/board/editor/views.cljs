@@ -1425,6 +1425,8 @@
                           ;; The selection moved on: the word typed is checked.
                           (when (and @typed-at (not= f @typed-at))
                             (reset! typed-at nil)
+                            ;; The caret moved on: what is typed next is another step to undo.
+                            (flow/dispatch :editor.core.state.undo/reg-checkpoint vk (:item-id object))
                             (set-spell-version! inc))
                           (swap! flow/app-db (fn [db] (hooks/run hooks/on-selection-changed-hook db (:item-id object))))
                           ;; The selection's measures follow it (selection rects, the
