@@ -50,6 +50,8 @@
 
 (defn merge-remote
   "What `local` becomes when the server's `remote` version arrives, `base` being the server's
-  version this client last had: the changes `remote` has over `base`, under the local changes."
+  version this client last had: the remote version with the local changes (those of `local` over
+  `base`) put back on it. What others changed elsewhere stays; what was changed here is as it is here
+  (so a version that is only our own earlier write coming back changes nothing)."
   [base local remote]
-  (apply-diff local (diff base remote)))
+  (apply-diff remote (diff base local)))

@@ -27,8 +27,17 @@
     ;; And mine goes out as a diff of what it changed.
     (is (= {:nw {:nodes {:ow {"11/b/" "A"}}}} (diff/diff base mine)))))
 
-(deftest a-same-key-conflict-takes-the-remote-for-that-key-only
+(deftest a-same-key-conflict-keeps-what-was-changed-here
   (let [base {:color :red :x 1}
         mine (assoc base :color :green :x 2)
         theirs (assoc base :color :blue)]
-    (is (= {:color :blue :x 2} (diff/merge-remote base mine theirs)))))
+    (is (= {:color :green :x 2} (diff/merge-remote base mine theirs)))))
+
+(deftest our-own-earlier-write-coming-back-changes-nothing
+  (let [base {:text "Hello fro"}
+        sent (assoc base :text "Hello from")
+        mine (assoc base :text "Hello from Alice")]
+    ;; The server's version is what we sent earlier (and someone's other key).
+    (is (= (assoc mine :other 1) (diff/merge-remote base mine (assoc sent :other 1))))
+    ;; A key we deleted since stays deleted.
+    (is (= {:nodes {"a" "x"}} (diff/merge-remote {:nodes {"a" "x" "b" "y"}} {:nodes {"a" "x"}} {:nodes {"a" "x" "b" "y"}})))))

@@ -197,8 +197,13 @@
                      (number? stag) (-> (update :acked into (map (fn [id] [id stag])) (keys batch))
                                         (update :on-server into (keys batch))
                                         ;; The server has them as sent now (and what it merged in, which it
-                                        ;; tells us of): what the next change is a diff of.
-                                        (update :base into (map (fn [[id item]] [id (assoc item :stag stag)])) batch)
+                                        ;; tells us of): what the next change is a diff of. (Unless a newer
+                                        ;; version of it came meanwhile.)
+                                        (update :base (fn [base] (reduce (fn [base [id item]]
+                                                                           (if (< (or (:stag (get base id)) 0) stag)
+                                                                             (assoc base id (assoc item :stag stag))
+                                                                             base))
+                                                                         base batch)))
                                         (update :sent (fn [sent] (reduce (fn [sent [id item]]
                                                                            (if (identical? (:data item) (get sent id)) (dissoc sent id) sent))
                                                                          sent batch)))))
@@ -318,9 +323,10 @@
 
 (defn apply-remote-items
   "Merges items changed elsewhere (wire objects) into the store."
-  [db wire-items]
+  [db wire-items & [merged?]]
   (let [{:keys [workspace-id access]} @state
-        remotes (remove stale? (map #(wire/wire->item % workspace-id access) wire-items))
+        ;; (What the server merged into our own write comes with our own stag: it is not stale.)
+        remotes (cond->> (map #(wire/wire->item % workspace-id access) wire-items) (not merged?) (remove stale?))
         items (keep #(merge-local db %) remotes)
         {objects true others false} (group-by #(= :object (:item-type %)) items)
         {blocks true others false} (group-by #(= :block (:item-type %)) others)
@@ -585,10 +591,10 @@
       "left" (do (flow/dispatch ::mp/remove-connection (aget msg "connection"))
                  (flow/dispatch :board.multiplayer.moves/sync))
       ;; A diff of ours that landed over others' changes comes back as the server merged it.
-      "written" (do (when-let [merged (aget msg "merged")]
+      "written" (do (written! (aget msg "stag"))
+                    (when-let [merged (aget msg "merged")]
                       (when (pos? (.-length merged))
-                        (flow/dispatch-sync ::apply-remote-items merged)))
-                    (written! (aget msg "stag"))
+                        (flow/dispatch-sync ::apply-remote-items merged true)))
                     (when-let [limits (aget msg "limits")]
                       (flow/dispatch :workspace.state.get/set-limits (:workspace-id @state) (api/<-json-value limits))))
       "error" (do (js/console.warn "Sync error:" (aget msg "message"))
