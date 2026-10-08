@@ -64,6 +64,23 @@
        "title" (item-title item)
        "deleted" (boolean deleted)})
 
+(def diffable-types
+  "The items written as diffs of their data: a doc's blocks (its text is a map of characters) and
+  board objects (their fields change on their own). Original: the :updated changes of items.sync."
+  #{:block :object})
+
+(defn item->diff-wire
+  "The write of `item` as the diff `d` of its data against the version with stag `base`: what changed
+  in it, not all of it. The server applies it to what it has (server/src/diff.rs)."
+  [{:keys [item-id parent-id item-type] :as item} d base]
+  #js {"item-id" (str item-id)
+       "parent-id" (some-> parent-id str)
+       "item-type" (name item-type)
+       "diff" (transit/write d)
+       "base" base
+       "title" (item-title item)
+       "deleted" false})
+
 (defn same-content?
   "Whether `a` and `b` would be written the same."
   [a b]

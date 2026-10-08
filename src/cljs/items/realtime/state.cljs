@@ -26,8 +26,13 @@
             [board.object.state.upd :as upd]
             [board.state.sync :as board-sync]
             [board.undo.track.state :as track]
+            [editor.core.state.focus]
+            [editor.core.views.input :as input]
             [items.state :as items]
+            [page.model :as page-model]
             [items.state.tree :as items.tree]
+            [items.sync.diff :as diff]
+            [clojure.string :as str]
             [items.sync.wire :as wire]
             [uni.core.vindex :as vindex]
             [uni.flow :as flow]
@@ -49,6 +54,11 @@
          :acked {}
          ;; ids of the items the server has
          :on-server #{}
+         ;; item-id -> the item as the server last told us it is (what a change to it is a diff of,
+         ;; and what a remote version is compared with), and item-id -> the data last sent of it,
+         ;; unacknowledged (the next diff goes from there)
+         :base {}
+         :sent {}
          ;; Rooms per board: board-id -> how many views have it open here
          :rooms {}
          ;; board-id -> the highest stag heard in its room (or since it was opened)
@@ -74,6 +84,13 @@
   (swap! state (fn [s] (-> s
                            (update :known into (map (juxt :item-id identity)) items)
                            (update :on-server into (map :item-id) items)))))
+
+(defn- set-base!
+  "These are the items as the server has them now."
+  [items]
+  (swap! state (fn [s] (-> s
+                           (update :base into (map (juxt :item-id identity)) items)
+                           (update :sent #(apply dissoc % (map :item-id items)))))))
 
 (defn- writable? [{:keys [item-type parent-id]}]
   (and parent-id (contains? wire/writable-types item-type)))
@@ -127,16 +144,48 @@
     (.send ^js (:socket @state) (js/JSON.stringify (clj->js msg)))
     true))
 
+(defn- fresh
+  "The item to write for what was queued: as the store has it now (a remote change may have merged
+  into it since), unless it is gone."
+  [item]
+  (if (:deleted item) item (or (items/get-item @flow/app-db (:item-id item)) item)))
+
+(defn- write-of
+  "[wire-write item] for pending `item`: a diff of its data against what the server last had (and
+  what was sent since) when the server has the item, else the whole item."
+  [{:keys [on-server base sent acked] :as _s} item]
+  (let [id (:item-id item)
+        from (or (get sent id) (:data (get base id)))
+        known-base (get base id)]
+    (if (and (contains? wire/diffable-types (:item-type item)) (not (:deleted item))
+             (contains? on-server id) known-base from)
+      (let [d (diff/diff from (:data item))
+            unchanged? (and (nil? d) (= (:parent-id item) (:parent-id known-base)) (= (:item-type item) (:item-type known-base))
+                            (not (:deleted known-base)))]
+        (when-not unchanged?
+          (wire/item->diff-wire item (or d {}) (max (or (:stag known-base) 0) (get acked id 0)))))
+      (wire/item->wire item))))
+
 (defn flush!
   "Writes the pending items, if the socket is open."
   []
   (let [{:keys [pending access]} @state
         ;; A commenter writes comments only (the server refuses the rest).
-        pending (if (= :comment access) (into {} (filter (comp #{:comment} :item-type val)) pending) pending)]
+        pending (if (= :comment access) (into {} (filter (comp #{:comment} :item-type val)) pending) pending)
+        pending (into {} (map (fn [[id item]] [id (fresh item)])) pending)
+        s @state
+        writes (into {} (keep (fn [[id item]] (when-let [w (write-of s item)] [id w]))) pending)]
     (when (and (seq pending) (contains? #{:readwrite :comment} access) (connected?))
-      (swap! state (fn [s] (-> s (update :pending #(apply dissoc % (keys pending))) (update :inflight conj pending))))
-      (.send ^js (:socket @state)
-             (js/JSON.stringify #js {:type "write" :items (into-array (map wire/item->wire (vals pending)))})))))
+      (let [sent-items (select-keys pending (keys writes))]
+        (swap! state (fn [s] (cond-> (update s :pending #(apply dissoc % (keys pending)))
+                               (seq sent-items)
+                               (-> (update :inflight conj sent-items)
+                                   (update :sent into (map (fn [[id item]] [id (:data item)]))
+                                           (filter (comp wire/diffable-types :item-type val) sent-items))))))
+        (when (seq writes)
+          (.send ^js (:socket @state)
+                 (js/JSON.stringify #js {:type "write" :items (into-array (vals writes))})))))))
+
 
 (defn- written!
   "The oldest write in flight was committed, its items at `stag` or below
@@ -146,7 +195,13 @@
                  (if-let [batch (first inflight)]
                    (cond-> (update s :inflight (comp vec rest))
                      (number? stag) (-> (update :acked into (map (fn [id] [id stag])) (keys batch))
-                                        (update :on-server into (keys batch))))
+                                        (update :on-server into (keys batch))
+                                        ;; The server has them as sent now (and what it merged in, which it
+                                        ;; tells us of): what the next change is a diff of.
+                                        (update :base into (map (fn [[id item]] [id (assoc item :stag stag)])) batch)
+                                        (update :sent (fn [sent] (reduce (fn [sent [id item]]
+                                                                           (if (identical? (:data item) (get sent id)) (dissoc sent id) sent))
+                                                                         sent batch)))))
                    s))))
 
 (defn- reject-new-objects!
@@ -164,10 +219,11 @@
 
 (defn- requeue-inflight!
   "The socket closed with writes unacknowledged: they go out again (writes
-  are idempotent upserts), under any newer local changes."
+  are idempotent upserts), under any newer local changes, as diffs of what the server last
+  told us."
   []
   (swap! state (fn [{:keys [inflight pending] :as s}]
-                 (assoc s :inflight [] :pending (merge (apply merge inflight) pending)))))
+                 (assoc s :inflight [] :sent {} :pending (merge (apply merge inflight) pending)))))
 
 (defn- watch-store!
   "Queues every local change to the item store for writing."
@@ -207,33 +263,72 @@
         (js/console.warn "Could not place item" (str (:item-id item)) (str (:item-type item) " order " (pr-str (get-in item [:data :order]))) e)
         db))))
 
-(defn- keep-local
-  "Leaves out items with local changes not yet written or acknowledged
-  (those win), versions older than our last acknowledged write of them
-  (e.g. a sync answer that crossed our write), and versions older than the
-  one heard (what a board's room and the rest of the workspace say may come
-  in another order)."
-  [items]
-  (let [{:keys [pending inflight acked known]} @state
-        inflight? (fn [id] (some #(contains? % id) inflight))]
-    (remove (fn [{:keys [item-id stag]}]
-              (or (contains? pending item-id)
-                  (inflight? item-id)
-                  (when-let [ours (get acked item-id)] (and (number? stag) (<= stag ours)))
-                  (when-let [had (:stag (get known item-id))] (and (number? stag) (number? had) (< stag had)))))
-            items)))
+(defn- stale?
+  "Whether a version is older than our last acknowledged write of the item (e.g. a sync answer that
+  crossed our write), or than the one heard (what a board's room and the rest of the workspace say
+  may come in another order)."
+  [{:keys [item-id stag]}]
+  (let [{:keys [acked known]} @state]
+    (or (when-let [ours (get acked item-id)] (and (number? stag) (<= stag ours)))
+        (when-let [had (:stag (get known item-id))] (and (number? stag) (number? had) (< stag had))))))
+
+(defn- changed-here?
+  "Whether the item has local changes not yet written or acknowledged."
+  [item-id]
+  (let [{:keys [pending inflight]} @state]
+    (or (contains? pending item-id) (some #(contains? % item-id) inflight))))
+
+(defn- merge-local
+  "`remote` (an item as the server has it now) with the changes made here that it doesn't have yet:
+  a block's or an object's data is the remote's with the local diff under it (items.sync.diff);
+  anything else changed here keeps the local version (nil)."
+  [db {:keys [item-id] :as remote}]
+  (if (changed-here? item-id)
+    (let [local (items/get-item db item-id)
+          base (get-in @state [:base item-id])]
+      (when (and local base (contains? wire/diffable-types (:item-type remote))
+                 (not (:deleted remote)) (not (:deleted local)))
+        (assoc remote :data (diff/merge-remote (:data base) (:data local) (:data remote)))))
+    remote))
+
+(defn- keep-selection
+  "The selection of the open editor, if it is in one of the blocks `blocks` (as merged now), is put
+  where its characters are now: a position is anchored to the entry it follows (its node key), so
+  what others type before it doesn't move it. It waits to be placed once the text is drawn."
+  [db blocks]
+  (let [{:keys [object-id] :as sel} (input/selection db)
+        ;; What an edit left and the DOM hasn't been given yet is the selection now.
+        waiting (when object-id (input/pending db object-id))
+        {:keys [anchor focus]} (cond (map? waiting) waiting (vector? waiting) {:anchor waiting :focus waiting} :else sel)]
+    (if-not (and object-id (flow/sub db :editor.core.state.focus/dom-focus? object-id))
+      db
+      (let [fix (fn [pos]
+                  (let [[block-id offset] (when (vector? pos) pos)]
+                    (if-let [item (some #(when (= block-id (:item-id %)) %) blocks)]
+                      (if-let [old (items/get-item db block-id)]
+                        [block-id (page-model/key->offset (get-in item [:data :nodes])
+                                                          (page-model/offset->key (get-in old [:data :nodes]) offset))]
+                        pos)
+                      pos)))
+            a (fix anchor) f (fix focus)]
+        ;; (Drawn again, the text takes the caret off: it is placed even where it stays.)
+        (if (some (fn [pos] (and (vector? pos) (some #(= (first pos) (:item-id %)) blocks))) [anchor focus])
+          (input/set-pending db object-id (if (= a f) a {:anchor a :focus f}))
+          db)))))
 
 (defn apply-remote-items
   "Merges items changed elsewhere (wire objects) into the store."
   [db wire-items]
   (let [{:keys [workspace-id access]} @state
-        items (keep-local (map #(wire/wire->item % workspace-id access) wire-items))
+        remotes (remove stale? (map #(wire/wire->item % workspace-id access) wire-items))
+        items (keep #(merge-local db %) remotes)
         {objects true others false} (group-by #(= :object (:item-type %)) items)
         {blocks true others false} (group-by #(= :block (:item-type %)) others)
         ;; Containers first, so their children have somewhere to go.
         others (sort-by #(if (contains? container-types (:item-type %)) 0 1) others)
         db (reduce apply-tree-item db others)
-        ;; The blocks of a doc come into it as they are.
+        ;; The blocks of a doc come into it as they are; the caret stays on its character.
+        db (keep-selection db blocks)
         db (reduce items/upsert-item db blocks)
         db (reduce-kv (fn [db board-id objects]
                         (if (get-in db [:items board-id :woc])
@@ -242,6 +337,8 @@
                           (reduce items/upsert-item db objects)))
                       db (group-by :parent-id objects))]
     (remember! (keep #(items/get-item db (:item-id %)) items))
+    ;; The server's versions are what the next local change is a diff against.
+    (set-base! (filter (fn [r] (some #(= (:item-id r) (:item-id %)) items)) remotes))
     db))
 
 (flow/reg-event ::apply-remote-items apply-remote-items)
@@ -315,7 +412,7 @@
   "All items of `workspace-id` (items.sync from 0), as client items;
   remembers them as what the server has."
   [workspace-id access]
-  (swap! state assoc :workspace-id workspace-id :guest-item nil :access access :known {} :pending {} :inflight [] :acked {} :on-server #{} :stag 0)
+  (swap! state assoc :workspace-id workspace-id :guest-item nil :access access :known {} :pending {} :inflight [] :acked {} :on-server #{} :base {} :sent {} :stag 0)
   (-> (fetch-sync workspace-id 0)
       (.then (fn [^js body]
                (note-stag! (aget body "stag"))
@@ -328,7 +425,7 @@
   as client items of the access the role gives. Live sync then follows the
   item (`/api/events.sub?item-id=`) instead of a workspace."
   [item-id]
-  (swap! state assoc :guest-item item-id :known {} :pending {} :inflight [] :acked {} :on-server #{} :stag 0)
+  (swap! state assoc :guest-item item-id :known {} :pending {} :inflight [] :acked {} :on-server #{} :base {} :sent {} :stag 0)
   (-> (fetch-sync nil 0)
       (.then (fn [^js body]
                (note-stag! (aget body "stag"))
@@ -345,6 +442,7 @@
   have added items of its own: those are written)."
   [db loaded]
   (remember! loaded)
+  (set-base! loaded)
   (queue! (changed-items nil db (:known @state))))
 
 (defn- read-from
@@ -486,11 +584,24 @@
                       (flow/dispatch :board.multiplayer.moves/sync)))
       "left" (do (flow/dispatch ::mp/remove-connection (aget msg "connection"))
                  (flow/dispatch :board.multiplayer.moves/sync))
-      "written" (do (written! (aget msg "stag"))
+      ;; A diff of ours that landed over others' changes comes back as the server merged it.
+      "written" (do (when-let [merged (aget msg "merged")]
+                      (when (pos? (.-length merged))
+                        (flow/dispatch-sync ::apply-remote-items merged)))
+                    (written! (aget msg "stag"))
                     (when-let [limits (aget msg "limits")]
                       (flow/dispatch :workspace.state.get/set-limits (:workspace-id @state) (api/<-json-value limits))))
       "error" (do (js/console.warn "Sync error:" (aget msg "message"))
                   (when (= "object-limit-reached" (aget msg "code")) (reject-new-objects!))
+                  ;; A diff of an item the server hasn't: the whole items are written instead.
+                  (when (str/includes? (str (aget msg "message")) "diff of an item")
+                    (swap! state (fn [{:keys [inflight] :as s}]
+                                   (let [batch (first inflight)]
+                                     (-> s (update :on-server #(apply disj % (keys batch)))
+                                         (update :base #(apply dissoc % (keys batch)))
+                                         (update :sent #(apply dissoc % (keys batch)))
+                                         (update :pending merge batch)))))
+                    (schedule-flush!))
                   (written! nil))
       nil)))
 
