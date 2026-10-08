@@ -200,7 +200,8 @@
 (defn- section [{:keys [workspace style] :as props}]
   (let [section-id (:private-section-id workspace)
         expanded? (flow/<sub :workspace.state.section/section-expanded? section-id)]
-    [:div {:class (css :display :flex :flex-direction :column :gap "2px") :style style :data-wc "private-section"}
+    [:div {:class (css :display :flex :flex-direction :column :gap "2px") :style style
+                :data-wc (when (app.api/server-mode?) "private-section")}
      [my-boards-section (assoc props :section-id section-id)]
      (when expanded?
        [section-children section-id props])]))
