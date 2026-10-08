@@ -1,0 +1,280 @@
+{
+ "selected": "<id2>",
+ "preferences": {}
+}
+{
+ "items": [
+  {
+   "\":access\"": ":readwrite",
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":default-style\"": {
+     "[\":freehand\",\":pen\"]": {
+      "\":rect\"": {
+       "\":height\"": 204,
+       "\":width\"": 302,
+       "\":x\"": 298,
+       "\":y\"": 231
+      },
+      "\":style\"": {
+       "\":color\"": ":blue",
+       "\":deco\"": ":outline",
+       "\":type\"": ":pen"
+      }
+     }
+    },
+    "\":file-type\"": ":board",
+    "\":font-family\"": "Dinsical",
+    "\":order\"": [
+     1
+    ],
+    "\":task-container-id\"": "<id1>",
+    "\":title\"": "Untitled board"
+   },
+   "\":item-id\"": "<id2>",
+   "\":item-type\"": ":file",
+   "\":owned?\"": true,
+   "\":parent-id\"": "33333333",
+   "\":stag\"": 0
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":gfx\"": [
+     ":path",
+     {
+      "\":d\"": "M800,252l200,120",
+      "\":data-stroke\"": "freehand-stroke/blue",
+      "\":fill\"": ":none",
+      "\":stroke\"": "oklch(61% 0.148288 249)",
+      "\":stroke-linecap\"": ":round",
+      "\":stroke-linejoin\"": ":round",
+      "\":stroke-width\"": 4
+     }
+    ],
+    "\":object-type\"": ":freehand",
+    "\":order\"": [
+     2
+    ],
+    "\":path\"": {
+     "#paper": "[\"Path\",{\"applyMatrix\":true,\"segments\":[[800,252],[1000,372]]}]"
+    },
+    "\":rect\"": {
+     "\":height\"": 124,
+     "\":width\"": 204,
+     "\":x\"": 798,
+     "\":y\"": 250
+    },
+    "\":style\"": {
+     "\":color\"": ":blue",
+     "\":deco\"": ":outline",
+     "\":type\"": ":pen"
+    },
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id3>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":gfx\"": [
+     ":path",
+     {
+      "\":d\"": "M497.46827,252.58948h204.52015v119.74633h-204.52015z",
+      "\":data-stroke\"": "freehand-stroke/blue",
+      "\":fill\"": ":none",
+      "\":stroke\"": "oklch(61% 0.148288 249)",
+      "\":stroke-linecap\"": ":round",
+      "\":stroke-linejoin\"": ":round",
+      "\":stroke-width\"": 4
+     }
+    ],
+    "\":object-type\"": ":freehand",
+    "\":order\"": [
+     1
+    ],
+    "\":path\"": {
+     "#paper": "[\"Path\",{\"applyMatrix\":true,\"segments\":[[497.46827,252.58948],[701.98842,252.58948],[701.98842,372.33581],[497.46827,372.33581]],\"closed\":true}]"
+    },
+    "\":rect\"": {
+     "\":height\"": 124,
+     "\":width\"": 209,
+     "\":x\"": 495,
+     "\":y\"": 250
+    },
+    "\":style\"": {
+     "\":color\"": ":blue",
+     "\":deco\"": ":outline",
+     "\":type\"": ":pen"
+    },
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id4>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":gfx\"": [
+     ":path",
+     {
+      "\":d\"": "M896.41623,614.0025l-78.41939,-82.00125l78.41939,-82.00125l78.4194,82.00125z",
+      "\":data-stroke\"": "freehand-stroke/blue",
+      "\":fill\"": ":none",
+      "\":stroke\"": "oklch(61% 0.148288 249)",
+      "\":stroke-linecap\"": ":round",
+      "\":stroke-linejoin\"": ":round",
+      "\":stroke-width\"": 4
+     }
+    ],
+    "\":object-type\"": ":freehand",
+    "\":order\"": [
+     3
+    ],
+    "\":path\"": {
+     "#paper": "[\"Path\",{\"applyMatrix\":true,\"segments\":[[896.41623,614.0025],[817.99684,532.00125],[896.41623,450],[974.83563,532.00125]],\"closed\":true}]"
+    },
+    "\":rect\"": {
+     "\":height\"": 169,
+     "\":width\"": 161,
+     "\":x\"": 815,
+     "\":y\"": 448
+    },
+    "\":style\"": {
+     "\":color\"": ":blue",
+     "\":deco\"": ":outline",
+     "\":type\"": ":pen"
+    },
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id5>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":gfx\"": [
+     ":path",
+     {
+      "\":d\"": "M597.26642,332.67306c0,55.01023 -66.54535,99.60482 -148.63321,99.60482c-82.08786,0 -148.63321,-44.59459 -148.63321,-99.60482c0,-55.01023 66.54535,-99.60483 148.63321,-99.60483c82.08786,0 148.63321,44.5946 148.63321,99.60483z",
+      "\":data-stroke\"": "freehand-stroke/blue",
+      "\":fill\"": ":none",
+      "\":stroke\"": "oklch(61% 0.148288 249)",
+      "\":stroke-linecap\"": ":round",
+      "\":stroke-linejoin\"": ":round",
+      "\":stroke-width\"": 4
+     }
+    ],
+    "\":object-type\"": ":freehand",
+    "\":order\"": [
+     4
+    ],
+    "\":path\"": {
+     "#paper": "[\"Path\",{\"applyMatrix\":true,\"segments\":[[[597.26642,332.67306],[0,-55.01023],[0,55.01023]],[[448.63321,432.27788],[82.08786,0],[-82.08786,0]],[[300,332.67306],[0,55.01023],[0,-55.01023]],[[448.63321,233.06823],[-82.08786,0],[82.08786,0]]],\"closed\":true}]"
+    },
+    "\":rect\"": {
+     "\":height\"": 204,
+     "\":width\"": 302,
+     "\":x\"": 298,
+     "\":y\"": 231
+    },
+    "\":style\"": {
+     "\":color\"": ":blue",
+     "\":deco\"": ":outline",
+     "\":type\"": ":pen"
+    },
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id6>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {
+    "\":name\"": "My boards",
+    "\":policy\"": {
+     "\":owner\"": {
+      "\":user-id\"": "11111111"
+     },
+     "\":workspace-id\"": "22222222"
+    }
+   },
+   "\":item-id\"": "33333333",
+   "\":item-type\"": ":section",
+   "\":owned?\"": true,
+   "\":parent-id\"": "22222222",
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  },
+  {
+   "\":data\"": {
+    "\":from-snapshot\"": {
+     "\":item-id\"": "<id2>",
+     "\":stag\"": 0
+    }
+   },
+   "\":item-id\"": "<id1>",
+   "\":item-type\"": ":task-container",
+   "\":parent-id\"": "<id2>",
+   "\":stag\"": 0
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {},
+   "\":item-id\"": "44444444",
+   "\":item-type\"": ":trash",
+   "\":parent-id\"": "22222222",
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {
+    "\":name\"": "My boards"
+   },
+   "\":item-id\"": "22222222",
+   "\":item-type\"": ":workspace",
+   "\":owned?\"": true,
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  }
+ ],
+ "userData": [
+  {
+   "\":data\"": {
+    "\":navbar-visible\"": true,
+    "\"33333333\"": {
+     "\":expanded\"": true
+    }
+   },
+   "\":item-id\"": "22222222",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "22222222"
+  },
+  {
+   "\":data\"": {
+    "\":offset\"": {
+     "\":x\"": 0,
+     "\":y\"": 0
+    },
+    "\":zoom\"": 1
+   },
+   "\":item-id\"": "<id2>",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "33333333"
+  },
+  {
+   "\":data\"": {
+    "\":freehand-detect-shapes\"": true
+   },
+   "\":item-id\"": "11111111",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "11111111"
+  }
+ ]
+}

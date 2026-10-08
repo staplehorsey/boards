@@ -1,0 +1,395 @@
+{
+ "selected": "<id2>",
+ "preferences": {}
+}
+{
+ "items": [
+  {
+   "\":access\"": ":readwrite",
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":file-type\"": ":board",
+    "\":font-family\"": "Dinsical",
+    "\":order\"": [
+     1
+    ],
+    "\":task-container-id\"": "<id1>",
+    "\":title\"": "Untitled board"
+   },
+   "\":item-id\"": "<id2>",
+   "\":item-type\"": ":file",
+   "\":owned?\"": true,
+   "\":parent-id\"": "33333333",
+   "\":stag\"": 0
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":attachment\"": {
+     "\":attachment-id\"": "<id3>",
+     "\":file-name\"": "mountains.png",
+     "\":file-size\"": 3095,
+     "\":metadata\"": {
+      "\":natural-size\"": {
+       "\":height\"": 160,
+       "\":width\"": 240
+      },
+      "\":thumbnail-url\"": "/local/assets/<id4>",
+      "\":transparent?\"": false
+     },
+     "\":mime-type\"": "image/png",
+     "\":state\"": ":completed"
+    },
+    "\":gfx\"": [
+     ":g",
+     null,
+     [
+      ":svg.image",
+      {
+       "\":height\"": 160,
+       "\":view-box\"": "0 0 240 160",
+       "\":width\"": 240,
+       "\":x\"": 720,
+       "\":y\"": 476
+      },
+      [
+       ":image",
+       {
+        "\":height\"": 160,
+        "\":width\"": 240,
+        "\":x\"": 0,
+        "\":xlink-href\"": "/local/assets/<id4>",
+        "\":y\"": 0,
+        "transform": "rotate(0) scale(1 1)",
+        "transform-origin": "120 80"
+       }
+      ]
+     ],
+     null
+    ],
+    "\":hitboxes\"": null,
+    "\":object-type\"": ":attachment",
+    "\":order\"": [
+     1
+    ],
+    "\":rect\"": {
+     "\":height\"": 160,
+     "\":width\"": 240,
+     "\":x\"": 720,
+     "\":y\"": 476
+    },
+    "\":ref-item-deps\"": null,
+    "\":size\"": {
+     "\":height\"": 160,
+     "\":width\"": 240
+    },
+    "\":text-anchor\"": null,
+    "\":text-rect\"": null,
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id5>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":attachment\"": {
+     "\":attachment-id\"": "<id6>",
+     "\":file-name\"": "report.pdf",
+     "\":file-size\"": 15,
+     "\":metadata\"": null,
+     "\":mime-type\"": "application/pdf",
+     "\":state\"": ":completed"
+    },
+    "\":gfx\"": [
+     ":g",
+     {
+      "\":transform\"": "translate(720 476)"
+     },
+     [
+      ":g",
+      [
+       ":clipPath",
+       {
+        "\":id\"": "clip-path-<id7>"
+       },
+       [
+        ":rect",
+        {
+         "\":height\"": 54,
+         "\":rx\"": 4,
+         "\":ry\"": 4,
+         "\":width\"": 398,
+         "\":x\"": 1,
+         "\":y\"": 1
+        }
+       ]
+      ],
+      [
+       ":rect",
+       {
+        "\":data-fill\"": "attachment-bg/default",
+        "\":data-stroke\"": "attachment-border/default",
+        "\":fill\"": "#FFFFFF",
+        "\":height\"": 56,
+        "\":rx\"": 4,
+        "\":ry\"": 4,
+        "\":stroke\"": "#ebebeb",
+        "\":width\"": 400,
+        "\":x\"": 0,
+        "\":y\"": 0
+       }
+      ],
+      [
+       ":g",
+       {
+        "\":clip-path\"": "url(#clip-path-<id7>)"
+       },
+       [
+        ":g",
+        [
+         ":g",
+         {
+          "\":transform\"": "translate(8 8)"
+         },
+         [
+          ":rect",
+          {
+           "\":fill\"": "oklch(60% 0.1775 16)",
+           "\":height\"": 40,
+           "\":rx\"": 2,
+           "\":ry\"": 2,
+           "\":width\"": 40
+          }
+         ],
+         [
+          ":svg",
+          {
+           "\":fill\"": "none",
+           "\":height\"": 40,
+           "\":preserve-aspect-ratio\"": "xMidYMid slice",
+           "\":view-box\"": "-10 -10 40 40",
+           "\":width\"": 40
+          },
+          [
+           ":path",
+           {
+            "\":d\"": "M3 4L6 1L16 1C16.5523 1 17 1.44772 17 2V4",
+            "\":opacity\"": "0.5",
+            "\":stroke\"": "#FFFFFF",
+            "\":stroke-linecap\"": "round",
+            "\":stroke-width\"": 2
+           }
+          ],
+          [
+           ":path",
+           {
+            "\":d\"": "M3 17V18C3 18.5523 3.44772 19 4 19H16C16.5523 19 17 18.5523 17 18V17",
+            "\":opacity\"": "0.5",
+            "\":stroke\"": "#FFFFFF",
+            "\":stroke-linecap\"": "round",
+            "\":stroke-width\"": 2
+           }
+          ],
+          [
+           ":text",
+           {
+            "\":class\"": "always-visible",
+            "\":fill\"": "#FFFFFF",
+            "\":font-family\"": "Dinsical, system-ui, sans-serif",
+            "\":font-size\"": 10,
+            "\":font-weight\"": ":bold",
+            "\":text-anchor\"": ":middle",
+            "\":x\"": 10,
+            "\":y\"": 14
+           },
+           "PDF"
+          ]
+         ]
+        ],
+        [
+         ":g",
+         {
+          "\":font-family\"": "Dinsical, system-ui, sans-serif",
+          "\":font-size\"": 16,
+          "\":transform\"": "translate(56 14)"
+         },
+         [
+          ":text",
+          {
+           "\":data-fill\"": "attachment-text/default",
+           "\":fill\"": "oklch(33% 0.029558 248)",
+           "\":y\"": 10
+          },
+          "report"
+         ],
+         [
+          ":text",
+          {
+           "\":class\"": "always-visible",
+           "\":data-fill\"": "attachment-info-text/default",
+           "\":fill\"": "oklch(62% 0.028346 248)",
+           "\":font-size\"": 12,
+           "\":y\"": 28
+          },
+          "Document · 15 B"
+         ]
+        ]
+       ]
+      ],
+      [
+       ":g",
+       [
+        ":linearGradient",
+        {
+         "\":gradientUnits\"": "userSpaceOnUse",
+         "\":id\"": "overflow-mask-<id7>",
+         "\":x1\"": 383,
+         "\":x2\"": 399,
+         "\":y1\"": 1,
+         "\":y2\"": 1
+        },
+        [
+         ":stop",
+         {
+          "\":data-stop-color\"": "attachment-bg/default",
+          "\":offset\"": 0,
+          "\":stop-color\"": "#FFFFFF",
+          "\":stop-opacity\"": 0.1
+         }
+        ],
+        [
+         ":stop",
+         {
+          "\":data-stop-color\"": "attachment-bg/default",
+          "\":offset\"": 0.5,
+          "\":stop-color\"": "#FFFFFF",
+          "\":stop-opacity\"": 0.75
+         }
+        ],
+        [
+         ":stop",
+         {
+          "\":data-stop-color\"": "attachment-bg/default",
+          "\":offset\"": 0.75,
+          "\":stop-color\"": "#FFFFFF",
+          "\":stop-opacity\"": 1
+         }
+        ]
+       ],
+       [
+        ":rect",
+        {
+         "\":fill\"": "url(#overflow-mask-<id7>)",
+         "\":height\"": 54,
+         "\":rx\"": 4,
+         "\":ry\"": 4,
+         "\":width\"": 16,
+         "\":x\"": 383,
+         "\":y\"": 1
+        }
+       ]
+      ],
+      null
+     ]
+    ],
+    "\":object-type\"": ":attachment",
+    "\":order\"": [
+     2
+    ],
+    "\":rect\"": {
+     "\":height\"": 56,
+     "\":width\"": 400,
+     "\":x\"": 720,
+     "\":y\"": 476
+    },
+    "\":text-rect\"": {
+     "\":height\"": 24,
+     "\":width\"": 380,
+     "\":x\"": 730,
+     "\":y\"": 480
+    },
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id7>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {
+    "\":name\"": "My boards",
+    "\":policy\"": {
+     "\":owner\"": {
+      "\":user-id\"": "11111111"
+     },
+     "\":workspace-id\"": "22222222"
+    }
+   },
+   "\":item-id\"": "33333333",
+   "\":item-type\"": ":section",
+   "\":owned?\"": true,
+   "\":parent-id\"": "22222222",
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  },
+  {
+   "\":data\"": {
+    "\":from-snapshot\"": {
+     "\":item-id\"": "<id2>",
+     "\":stag\"": 0
+    }
+   },
+   "\":item-id\"": "<id1>",
+   "\":item-type\"": ":task-container",
+   "\":parent-id\"": "<id2>",
+   "\":stag\"": 0
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {},
+   "\":item-id\"": "44444444",
+   "\":item-type\"": ":trash",
+   "\":parent-id\"": "22222222",
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {
+    "\":name\"": "My boards"
+   },
+   "\":item-id\"": "22222222",
+   "\":item-type\"": ":workspace",
+   "\":owned?\"": true,
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  }
+ ],
+ "userData": [
+  {
+   "\":data\"": {
+    "\":navbar-visible\"": true,
+    "\"33333333\"": {
+     "\":expanded\"": true
+    }
+   },
+   "\":item-id\"": "22222222",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "22222222"
+  },
+  {
+   "\":data\"": {
+    "\":offset\"": {
+     "\":x\"": 0,
+     "\":y\"": 0
+    },
+    "\":zoom\"": 1
+   },
+   "\":item-id\"": "<id2>",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "33333333"
+  }
+ ]
+}

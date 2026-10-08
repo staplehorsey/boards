@@ -1,0 +1,503 @@
+{
+ "selected": "<id2>",
+ "preferences": {}
+}
+{
+ "items": [
+  {
+   "\":access\"": ":readwrite",
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":file-type\"": ":board",
+    "\":font-family\"": "Dinsical",
+    "\":order\"": [
+     1
+    ],
+    "\":task-container-id\"": "<id1>",
+    "\":title\"": "Untitled board"
+   },
+   "\":item-id\"": "<id2>",
+   "\":item-type\"": ":file",
+   "\":owned?\"": true,
+   "\":parent-id\"": "33333333",
+   "\":stag\"": 0
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":autosize\"": true,
+    "\":gfx\"": [
+     ":g",
+     [
+      ":rect",
+      {
+       "\":data-fill\"": "card-bg/blue",
+       "\":data-stroke\"": "card-border/blue+white",
+       "\":fill\"": "oklch(61% 0.148288 249)",
+       "\":height\"": 108,
+       "\":rx\"": 3,
+       "\":ry\"": 3,
+       "\":stroke\"": "rgba(0,0,0,0)",
+       "\":width\"": 216,
+       "\":x\"": 516,
+       "\":y\"": 312
+      }
+     ],
+     [
+      ":clipPath",
+      {
+       "\":id\"": "clip-path-UM2yTf1DbK2GYu2Kq4kXKa"
+      },
+      [
+       ":rect",
+       {
+        "\":height\"": 106,
+        "\":rx\"": 3,
+        "\":ry\"": 3,
+        "\":width\"": 214,
+        "\":x\"": 517,
+        "\":y\"": 313
+       }
+      ]
+     ],
+     [
+      ":g",
+      {
+       "\":clip-path\"": "url(#clip-path-UM2yTf1DbK2GYu2Kq4kXKa)"
+      },
+      [
+       ":g",
+       [
+        ":g.content",
+        [
+         ":g",
+         [
+          ":g",
+          [
+           ":g",
+           [
+            ":g",
+            null,
+            null,
+            [
+             ":text",
+             {
+              "\":data-fill\"": "card-text/blue",
+              "\":fill\"": "#FFFFFF",
+              "\":hover-props\"": {}
+             },
+             [
+              ":tspan",
+              {
+               "\":font-family\"": "Dinsical, system-ui, sans-serif",
+               "\":font-size\"": 18,
+               "\":font-style\"": ":normal",
+               "\":font-weight\"": ":normal",
+               "\":x\"": 528,
+               "\":y\"": 335
+              },
+              "Moving"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ],
+       null
+      ],
+      [
+       ":g",
+       [
+        ":linearGradient",
+        {
+         "\":gradientUnits\"": "userSpaceOnUse",
+         "\":id\"": "overflow-mask-UM2yTf1DbK2GYu2Kq4kXKa",
+         "\":x1\"": 699,
+         "\":x2\"": 732,
+         "\":y1\"": 312,
+         "\":y2\"": 312
+        },
+        [
+         ":stop",
+         {
+          "\":data-stop-color\"": "card-bg/blue",
+          "\":offset\"": 0,
+          "\":stop-color\"": "oklch(61% 0.148288 249)",
+          "\":stop-opacity\"": 0.1
+         }
+        ],
+        [
+         ":stop",
+         {
+          "\":data-stop-color\"": "card-bg/blue",
+          "\":offset\"": 0.5,
+          "\":stop-color\"": "oklch(61% 0.148288 249)",
+          "\":stop-opacity\"": 0.75
+         }
+        ],
+        [
+         ":stop",
+         {
+          "\":data-stop-color\"": "card-bg/blue",
+          "\":offset\"": 0.75,
+          "\":stop-color\"": "oklch(61% 0.148288 249)",
+          "\":stop-opacity\"": 1
+         }
+        ]
+       ],
+       [
+        ":rect",
+        {
+         "\":fill\"": "url(#overflow-mask-UM2yTf1DbK2GYu2Kq4kXKa)",
+         "\":height\"": 108,
+         "\":rx\"": 3,
+         "\":ry\"": 3,
+         "\":width\"": 33,
+         "\":x\"": 699,
+         "\":y\"": 312
+        }
+       ]
+      ]
+     ]
+    ],
+    "\":group-type\"": ":stack",
+    "\":object-type\"": ":task",
+    "\":order\"": [
+     1,
+     1
+    ],
+    "\":parent-object-id\"": "<id3>",
+    "\":rect\"": {
+     "\":height\"": 108,
+     "\":width\"": 216,
+     "\":x\"": 516,
+     "\":y\"": 312
+    },
+    "\":size\"": ":m",
+    "\":stack-size\"": ":m",
+    "\":style\"": {
+     "\":color\"": ":blue"
+    },
+    "\":task-container-ref\"": {
+     "\":icon-color\"": ":dark-purple",
+     "\":icon-name\"": null,
+     "\":item-id\"": "<id1>",
+     "\":item-slug\"": "ND3o4iP3RBzbUJDHp6gJyz",
+     "\":nodes\"": null,
+     "\":parent-id\"": "<id2>",
+     "\":ref-type\"": ":task-container",
+     "\":statuses\"": null,
+     "\":title\"": null
+    },
+    "\":task-ref\"": {
+     "\":archived?\"": false,
+     "\":assigned-to\"": null,
+     "\":card-color\"": ":blue",
+     "\":comments\"": null,
+     "\":completion\"": null,
+     "\":created\"": "<time>",
+     "\":deleted?\"": false,
+     "\":description?\"": false,
+     "\":embeddable?\"": true,
+     "\":followers\"": {
+      "#set": [
+       "\"11111111\""
+      ]
+     },
+     "\":icon-color\"": ":silver",
+     "\":icon-name\"": ":todo",
+     "\":item-id\"": "<id4>",
+     "\":item-slug\"": "moving-W5d7gXwk8grSQgm5BwYif8",
+     "\":nodes\"": {
+      "#AVLMap": {
+       "12/E:xR/": "M",
+       "13/E:xR/": "o",
+       "14/E:xR/": "v",
+       "15/E:xR/": "i",
+       "16/E:xR/": "n",
+       "17/E:xR/": "g"
+      }
+     },
+     "\":parent-id\"": "<id1>",
+     "\":ref-type\"": ":task",
+     "\":stag\"": null,
+     "\":status\"": {},
+     "\":thumbnail-path\"": "/thumbnail?item-id=W5d7gXwk8grSQgm5BwYif8&version-id=",
+     "\":title\"": "Moving",
+     "\":updated-from\"": null
+    },
+    "\":text-rect\"": {
+     "\":height\"": 72,
+     "\":width\"": 171,
+     "\":x\"": 528,
+     "\":y\"": 317
+    },
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id5>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":content\"": {
+     "\"<id6>\"": {
+      "\":content\"": [
+       "To do"
+      ],
+      "\":idx\"": "12/<site>/",
+      "\":rect\"": {
+       "\":height\"": 36,
+       "\":width\"": 47,
+       "\":x\"": 600.5,
+       "\":y\"": 264
+      },
+      "\":tag\"": ":p",
+      "\":text-rect\"": {
+       "\":height\"": 36,
+       "\":width\"": 47,
+       "\":x\"": 600.5,
+       "\":y\"": 264
+      }
+     }
+    },
+    "\":gfx\"": [
+     ":g",
+     [
+      ":rect",
+      {
+       "\":data-fill\"": "stack-bg/white",
+       "\":fill\"": "#FFFFFF",
+       "\":height\"": 588,
+       "\":rx\"": 3,
+       "\":ry\"": 3,
+       "\":width\"": 240,
+       "\":x\"": 504,
+       "\":y\"": 252
+      }
+     ],
+     [
+      ":svg",
+      {
+       "\":height\"": 36,
+       "\":view-box\"": "510 264 228 36",
+       "\":width\"": 228,
+       "\":x\"": 510,
+       "\":y\"": 264
+      },
+      [
+       ":g.content",
+       [
+        ":g",
+        [
+         ":g",
+         [
+          ":g",
+          [
+           ":g",
+           null,
+           null,
+           [
+            ":text",
+            {
+             "\":data-fill\"": "stack-text/default",
+             "\":fill\"": "oklch(33% 0.029558 248)",
+             "\":hover-props\"": {}
+            },
+            [
+             ":tspan",
+             {
+              "\":font-family\"": "Dinsical, system-ui, sans-serif",
+              "\":font-size\"": 21,
+              "\":font-style\"": ":normal",
+              "\":font-weight\"": ":bold",
+              "\":x\"": 600.75,
+              "\":y\"": 288.5
+             },
+             "To do"
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       ":defs",
+       [
+        ":linearGradient",
+        {
+         "\":gradientUnits\"": "userSpaceOnUse",
+         "\":id\"": "<id3>-tf",
+         "\":x1\"": 714,
+         "\":x2\"": 738,
+         "\":y1\"": 264,
+         "\":y2\"": 264
+        },
+        [
+         ":stop",
+         {
+          "\":data-stop-color\"": "stack-bg/white",
+          "\":offset\"": 0,
+          "\":stop-color\"": "#FFFFFF",
+          "\":stop-opacity\"": 0
+         }
+        ],
+        [
+         ":stop",
+         {
+          "\":data-stop-color\"": "stack-bg/white",
+          "\":offset\"": 1,
+          "\":stop-color\"": "#FFFFFF",
+          "\":stop-opacity\"": 1
+         }
+        ]
+       ]
+      ],
+      [
+       ":rect",
+       {
+        "\":fill\"": "url(#<id3>-tf)",
+        "\":height\"": 36,
+        "\":width\"": 24,
+        "\":x\"": 714,
+        "\":y\"": 264
+       }
+      ]
+     ]
+    ],
+    "\":hitboxes\"": null,
+    "\":object-type\"": ":stack",
+    "\":order\"": [
+     1
+    ],
+    "\":rect\"": {
+     "\":height\"": 588,
+     "\":width\"": 240,
+     "\":x\"": 504,
+     "\":y\"": 252
+    },
+    "\":ref-item-deps\"": null,
+    "\":size\"": ":m",
+    "\":text-rect\"": {
+     "\":height\"": 36,
+     "\":width\"": 47,
+     "\":x\"": 600.5,
+     "\":y\"": 264
+    },
+    "\":v\"": 91
+   },
+   "\":item-id\"": "<id3>",
+   "\":item-type\"": ":object",
+   "\":parent-id\"": "<id2>"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {
+    "\":name\"": "My boards",
+    "\":policy\"": {
+     "\":owner\"": {
+      "\":user-id\"": "11111111"
+     },
+     "\":workspace-id\"": "22222222"
+    }
+   },
+   "\":item-id\"": "33333333",
+   "\":item-type\"": ":section",
+   "\":owned?\"": true,
+   "\":parent-id\"": "22222222",
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":created\"": "<time>",
+   "\":data\"": {
+    "\":card-color\"": ":blue",
+    "\":description?\"": false,
+    "\":follower-ids\"": {
+     "#set": [
+      "\"11111111\""
+     ]
+    },
+    "\":nodes\"": {
+     "#AVLMap": {
+      "12/E:xR/": "M",
+      "13/E:xR/": "o",
+      "14/E:xR/": "v",
+      "15/E:xR/": "i",
+      "16/E:xR/": "n",
+      "17/E:xR/": "g"
+     }
+    },
+    "\":order\"": [
+     0
+    ],
+    "\":title\"": "Moving"
+   },
+   "\":item-id\"": "<id4>",
+   "\":item-type\"": ":task",
+   "\":parent-id\"": "<id1>"
+  },
+  {
+   "\":data\"": {
+    "\":from-snapshot\"": {
+     "\":item-id\"": "<id2>",
+     "\":stag\"": 0
+    }
+   },
+   "\":item-id\"": "<id1>",
+   "\":item-type\"": ":task-container",
+   "\":parent-id\"": "<id2>",
+   "\":stag\"": 0
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {},
+   "\":item-id\"": "44444444",
+   "\":item-type\"": ":trash",
+   "\":parent-id\"": "22222222",
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  },
+  {
+   "\":access\"": ":readwrite",
+   "\":data\"": {
+    "\":name\"": "My boards"
+   },
+   "\":item-id\"": "22222222",
+   "\":item-type\"": ":workspace",
+   "\":owned?\"": true,
+   "\":stag\"": 0,
+   "\":workspace-id\"": "22222222"
+  }
+ ],
+ "userData": [
+  {
+   "\":data\"": {
+    "\":navbar-visible\"": true,
+    "\"33333333\"": {
+     "\":expanded\"": true
+    }
+   },
+   "\":item-id\"": "22222222",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "22222222"
+  },
+  {
+   "\":data\"": {
+    "\":mode\"": ":tasks",
+    "\":offset\"": {
+     "\":x\"": 0,
+     "\":y\"": 0
+    },
+    "\":zoom\"": 1
+   },
+   "\":item-id\"": "<id2>",
+   "\":item-type\"": ":user-item",
+   "\":parent-id\"": "33333333"
+  }
+ ]
+}
