@@ -44,14 +44,15 @@
     (is (nil? (get-in o [:data :play-url])))))
 
 (deftest a-link-with-a-picture-is-a-card
-  (testing "the card is its picture, as big as :size, with the frame round it and the title under it"
+  (testing "the card is its picture, as big as :size, with the frame round it; the title hangs under the frame"
     (let [o (render/render-object (link-object {:url "https://example.com/page" :enrich-image png :enrich-title "A page"
                                                 :size {:width 400 :height 200}})
                                   context)
           {:keys [x y width height]} (get-in o [:data :rect])]
       (is (link/card? o))
       (is (= [100 200 416] [x y width]))
-      (is (= (+ 8 200 4 (get-in o [:data :text-rect :height]) 4 8) height))
+      (is (= (+ 8 200 8) height))
+      (is (= (+ y height) (get-in o [:data :text-rect :y])) "the title is under the frame")
       (is (true? (get-in o [:data :lock-aspect])) "a card keeps its shape when resized")
       (is (not (link/playable? o)) "no video to play")))
   (testing "a card keeps the width it was resized to, and its picture follows"
@@ -74,11 +75,12 @@
         (is (= (+ x (/ width 2)) (+ (:x b) (/ (:width b) 2))))
         (is (= (+ y (/ height 2)) (+ (:y b) (/ (:height b) 2))))
         (is (< (js/Math.abs (- (:width b) (* 50 (/ height 300)))) 0.0001)))))
-  (testing "without its picture it is a plain link that remembers what it plays"
+  (testing "without its picture it is a card of the player's size, still with the video to play"
     (let [o (render/render-object (link-object {:url "https://vimeo.com/76979871"}) context)]
       (is (= "//player.vimeo.com/video/76979871" (link/embed-url o)))
-      (is (not (link/playable? o)))
-      (is (= {:x 100 :y 200 :width 24 :height 24} (get-in o [:data :rect])))))
+      (is (link/card? o))
+      (is (link/playable? o))
+      (is (= {:x 100 :y 200 :width 656 :height 376} (get-in o [:data :rect])))))
   (testing "changing the address to a plain page takes the video away"
     (let [o (-> (link-object {:url "https://youtu.be/abc"}) (render/render-object context)
                 (assoc-in [:data :url] "https://example.com/") (render/render-object context))]

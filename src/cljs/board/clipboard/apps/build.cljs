@@ -5,7 +5,8 @@
   in a look, turned to a quarter turn, a group, and the objects put in the group or frame they lie in.
   A converter makes the objects of the board it pastes into ({:objects [...] :copy-id id}, see
   board.clipboard.apps)."
-  (:require [board.clipboard.data :as data]
+  (:require ["/geom/unipath.js" :as unipath]
+            [board.clipboard.data :as data]
             [board.editor.state :as editor]
             [board.freehand.model :as freehand]
             [board.object.render :as render]
@@ -166,11 +167,11 @@
           :else :auto)))
 
 (defn link-object
-  "A link object of board `file-id` to `url`, saying `title` (the address without one). Original: R0d with :link."
+  "A link object of board `file-id` to `url`, saying `title` (nothing without one). Original: R0d with :link."
   [file-id url title]
   {:item-id (random-uuid) :parent-id file-id :item-type :object
    :data {:object-type :link :link-type :web :url url :enrich-title nil :icon-url nil :v 91
-          :content (lines-content (if (str/blank? title) url title))
+          :content (lines-content (or title ""))
           :style {:vertical-align :center :text-align :left}
           :rect {:x 0 :y 0 :width 24 :height 24}}})
 
@@ -198,3 +199,23 @@
     {:item-id (random-uuid) :parent-id file-id :item-type :object
      :data {:object-type :freehand :style style :path path :v 91 :content nil :angle 0
             :rect rect :ideal-size (select-keys rect [:width :height])}}))
+
+(defn stroke-path
+  "A paper path through board `pts`, smoothed through them when `smooth?`."
+  [pts smooth? closed?]
+  (let [^js path (unipath/Unipath.fromPoints (clj->js pts) (boolean closed?))
+        ^js path (if smooth? (.smooth path #js {:type "catmull-rom"}) path)]
+    (paper/path (mapv (fn [^js seg]
+                        [[(.. seg -point -x) (.. seg -point -y)]
+                         [(.. seg -handleIn -x) (.. seg -handleIn -y)]
+                         [(.. seg -handleOut -x) (.. seg -handleOut -y)]])
+                      (array-seq (.getSegments path 0)))
+                closed?)))
+
+(defn stroke-extent
+  "The rect that holds the stroke along `path` drawn in `style`: the bounds of the path, half the width of the
+  line more on each side. Original: NAf."
+  [path style]
+  (let [{:keys [x y width height]} (freehand/bounds (paper/segments-of path))
+        half (/ (freehand/stroke-width style) 2)]
+    {:x (- x half) :y (- y half) :width (+ width (* 2 half)) :height (+ height (* 2 half))}))

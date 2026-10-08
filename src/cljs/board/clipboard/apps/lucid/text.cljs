@@ -49,8 +49,13 @@
                   {:t (if (empty? t) (:t v) (str t "\n" (:t v))) :m (into m marks)}))
               {:t "" :m []} (map-indexed vector entries)))))
 
+(def ^:dynamic *emoji*
+  "How to find the character of the emoji called a name (a function of it, nil for none), or nil without a
+  list of emoji. Original: the second argument of wIf."
+  nil)
+
 (defn- unemoji [s]
-  (str/replace s #"\{\{:([A-Za-z0-9_+\-]+):\}\}" (fn [[_ n]] (str ":" n ":"))))
+  (str/replace s #"\{\{:([A-Za-z0-9_+\-]+):\}\}" (fn [[_ n]] (or (when *emoji* (*emoji* n)) (str ":" n ":")))))
 
 (defn plain
   "The text of `area` ({:t ..}) as a title: its emoji as :names:, its spaces single, trimmed;

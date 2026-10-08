@@ -127,9 +127,11 @@
     (if (and (number? width) (number? height) (pos? width) (pos? height)) size default-picture)))
 
 (defn card?
-  "Whether the link is a card: it has a picture to show. Original: BEc (a link's thumbnail)."
+  "Whether the link is a card: it has a picture to show, or a video to play. Original: BEc (a link's
+  thumbnail) and tZe's video branch."
   [object]
-  (some? (image-of object)))
+  (or (some? (image-of object))
+      (embed/playable-url? (get-in object [:data :play-url]))))
 
 (defn resizable?
   "Whether the link can be resized (always at its shape): a card of a picture, or of a board's
@@ -162,31 +164,33 @@
         (recur (str (str/trimr (subs (str/replace t #"…$" "") 0 (max 1 (- (count (str/replace t #"…$" "")) 2)))) "…"))))))
 
 (defn card-layout
-  "Where the parts of the card are: its rect (the frame, the picture and the text under it),
-  the picture's rect and the text's. A card keeps the width it has (resized), else its picture's
-  width and the frame; the picture's shape follows :size. Original: nZe with lZe."
+  "Where the parts of the card are: its rect (the frame and the picture in it), the picture's rect and the
+  text's, which hangs under the frame, centered in the card's width. A card keeps the width it has
+  (resized), else its picture's width and the frame; the picture's shape follows :size.
+  Original: nZe with lZe."
   [object]
   (let [{:keys [x y width]} (get-in object [:data :rect])
         {pw :width ph :height} (picture-size object)
         w (if (and (number? width) (>= width min-card-width)) width (+ pw (* 2 card-pad)))
         iw (- w (* 2 card-pad))
         ih (js/Math.round (* iw (/ ph pw)))
-        lh (layout/line-height font-size)
-        text-x (+ x 10)
-        text-w (- w 20)
         own? (render/has-text? object)
-        laid-out (when own? (render/lay-out object font-size text-w))
-        th (if own? (max lh (layout/lines-height (mapcat :lines laid-out))) lh)
-        text-y (+ y card-pad ih 4)]
-    {:rect {:x x :y y :width w :height (+ card-pad ih 4 th 4 card-pad)}
+        laid-out (when own? (render/lay-out object font-size (- w 20)))
+        lines (if own? (mapcat :lines laid-out) (layout/lay-out-block [(display-text object)] font-size (- w 20)))
+        text-w (layout/text-width lines)
+        th (max (layout/line-height font-size) (layout/lines-height lines))
+        bottom (+ y card-pad ih card-pad)]
+    {:rect {:x x :y y :width w :height (+ card-pad ih card-pad)}
      :picture {:x (+ x card-pad) :y (+ y card-pad) :width iw :height ih}
-     :text {:x text-x :y text-y :width text-w :height th}
+     :content {:x x :y (+ y card-pad ih 4) :width w :height 0}
+     :text {:x (+ x (/ (- w text-w) 2)) :y bottom :width text-w :height th}
+     :lines lines
      :laid-out laid-out}))
 
 (defn- card-gfx
-  "A link with a picture: the picture in a frame with the title (or the link's own text) under it.
-  Original: nZe."
-  [object image theme {:keys [rect picture text laid-out]}]
+  "A link with a picture (or a video): the picture in a frame, with the title (or the link's own text, or
+  its address) under it. Original: nZe."
+  [object image theme {:keys [rect picture text laid-out lines]}]
   (let [{:keys [x y width height]} rect
         id (str (:item-id object))
         clip-id (str "link-card-" id)
@@ -195,20 +199,25 @@
         color (get-in object [:data :style :color] :default)
         tok (token/token-str :text-col color)
         col (token/token->csscol :text-col color theme :light)
-        baseline (+ (:y text) (layout/baseline font-size))]
+        lh (layout/line-height font-size)
+        centre (+ x (/ width 2))]
     [:g
      [:clipPath {:id clip-id} [:rect picture]]
      [:rect {:x x :y y :width width :height height :rx 3 :ry 3 :data-fill bg-tok :fill bg
              :data-stroke div-tok :stroke div :stroke-width 1}]
-     [:g {:clip-path (str "url(#" clip-id ")")}
-      [:image (assoc picture :class "p" :xlink-href image :preserve-aspect-ratio "xMidYMid slice")]]
+     (when image
+       [:g {:clip-path (str "url(#" clip-id ")")}
+        [:image (assoc picture :class "p" :xlink-href image :preserve-aspect-ratio "xMidYMid slice")]])
      [:a {:class "_link" :xlink-href (url object) :target "_blank" :rel "noopener noreferrer" :cursor :pointer}
       (if laid-out
-        (render/text-gfx laid-out (:y text) font-size (constantly (:x text)) [tok col])
+        (render/text-gfx laid-out (:y text) font-size (fn [{:keys [width]}] (- centre (/ width 2))) [tok col])
         [:text {:data-fill tok :fill col}
-         [:tspan {:x (:x text) :y baseline :font-family layout/font-family :font-size font-size
-                  :font-style :normal :font-weight :normal}
-          (fit-text (display-text object) (:width text))]])]]))
+         (map-indexed (fn [i line]
+                        [:tspan {:key i :x (- centre (/ (:width line) 2)) :y (+ (:y text) (* i lh) (layout/baseline font-size))
+                                 :font-family layout/font-family :font-size font-size
+                                 :font-style :normal :font-weight :normal}
+                         (apply str (map :text (:runs line)))])
+                      lines)])]]))
 
 (defn- link-gfx
   "The icon and the text (the address, or the link's own text) of a link to the
@@ -357,15 +366,16 @@
 
 (defn- render-web-link [object {:keys [theme] :as context}]
   (let [object (with-embed object)]
-    (if-let [image (image-of object)]
-      (let [{:keys [rect text] :as layout} (card-layout object)]
+    (if (card? object)
+      (let [{:keys [rect text content] :as layout} (card-layout object)
+            image (image-of object)]
         (-> object
             (assoc-in [:data :rect] rect)
-            (assoc-in [:data :text-anchor] {:x (+ (:x text) 2) :y (+ (:y text) (/ (:height text) 2))})
+            (update :data dissoc :text-anchor :outline-rect)
             (assoc-in [:data :text-rect] text)
-            (assoc-in [:data :outline-rect] rect)
+            (assoc-in [:data :content-rect] content)
             (assoc-in [:data :lock-aspect] true)
-            (update-in [:data :style] #(merge {:text-align :left :vertical-align :center} %))
+            (update-in [:data :style] #(merge {:text-align :center :vertical-align :top} %))
             (assoc-in [:data :gfx] (card-gfx object image theme layout))))
       (render-line-link object context))))
 

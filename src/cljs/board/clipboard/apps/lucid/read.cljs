@@ -63,3 +63,10 @@
   "The {:reason} an exception from `parse` or the conversion carries, nil for any other."
   [e]
   (::error (ex-data e)))
+
+(defn numbered
+  "The numbers the names of `props` have after `prefix` (\"Field\" in Field1, Field2), in order. Original: pGf."
+  [props prefix]
+  (->> (keys props)
+       (keep #(some-> (re-matches (re-pattern (str prefix "(\\d+)")) (name %)) second (js/parseInt 10)))
+       distinct sort))

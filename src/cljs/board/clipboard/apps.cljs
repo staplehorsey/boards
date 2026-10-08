@@ -14,7 +14,10 @@
             [board.clipboard.apps.figma :as figma]
             [board.clipboard.apps.lucid :as lucid]
             [board.clipboard.apps.miro :as miro]
-            [board.clipboard.state :as state]))
+            [board.clipboard.state :as state]
+            [icon.state]
+            [red.hooks :as hooks]
+            [uni.flow :as flow]))
 
 (def ^:private apps
   [{:read-clip miro/read-clip :convert miro/convert}
@@ -40,10 +43,36 @@
                              :description (get messages reason "The clipboard data could not be imported.")
                              :duration 10000}))
 
+(declare paste)
+
+(defn- wait-for-icons
+  "`db` with the paste of `clip` put off until the icon library has loaded (or five seconds have gone, if it
+  doesn't): a chart's icons are the library's. Original: t6f."
+  [db vk clip]
+  (let [id (random-uuid)]
+    (-> db
+        (update ::waiting-lucid-pastes (fnil conj []) {:id id :viewport-key vk :clip clip})
+        (flow/dispatch-delayed 5000 ::paste-waiting id))))
+
+(defn- paste-waiting
+  "`db` with the pastes that wait for the icon library (that of `id`, else all of them) made, whether it has loaded
+  or not. Original: r6f."
+  [db & [id]]
+  (let [waiting (::waiting-lucid-pastes db)
+        mine? #(or (nil? id) (= id (:id %)))]
+    (reduce (fn [db {:keys [viewport-key clip]}] (or (paste db viewport-key (assoc clip :icon-index-waited? true)) db))
+            (assoc db ::waiting-lucid-pastes (vec (remove mine? waiting)))
+            (filter mine? waiting))))
+
+(flow/reg-event ::paste-waiting paste-waiting)
+
+(hooks/add-hook :icon.state/did-load-index-hook ::paste-waiting
+                (fn [db & _] (if (seq (::waiting-lucid-pastes db)) (paste-waiting db) db)))
+
 (defn paste
   "The board `db` with what the clipboard holds of another app's objects pasted, nil when it holds none
   (or only data that can't be read, with files to paste instead)."
-  [db vk {:keys [pos files?] :as clip}]
+  [db vk {:keys [pos files? icon-index-waited?] :as clip}]
   (when-let [[app data] (some (fn [app] (when-let [data ((:read-clip app) clip)] [app data])) apps)]
     (if-let [reason (get-in data [:error :reason])]
       ;; Data that can't be read is only complained of when there is nothing else to paste (D4b).
@@ -52,4 +81,5 @@
         (cond
           (:reason error) (refuse db (:reason error))
           (empty? objects) (refuse db :no-supported-objects)
+          (and (:icon-index-missing? made) (not icon-index-waited?)) (wait-for-icons db vk clip)
           :else (state/paste-objects db vk (assoc made :to-pos pos :external-origin? true)))))))

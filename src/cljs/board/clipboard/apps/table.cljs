@@ -75,7 +75,9 @@
         [ys _] (model/positions heights)
         object (-> (movable-add/new-unstyled-object db {:type :fresh-table} file-id)
                    (update :data dissoc :adding?)
-                   (update :data assoc :content nil :rect rect
+                   (update :data assoc :content nil
+                           ;; A table lies on whole units of the board, at the top left.
+                           :rect (cond-> rect (number? (:x rect)) (update :x js/Math.floor) (number? (:y rect)) (update :y js/Math.floor))
                            :cols (zipmap col-ids (map (fn [x w] {:x x :width w}) xs widths))
                            :rows (zipmap row-ids (map (fn [y h] {:y y :height h}) ys heights))))
         row-index (zipmap row-ids (range))

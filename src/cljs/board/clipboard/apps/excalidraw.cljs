@@ -9,11 +9,9 @@
   Original: board.clipboard.excalidraw (LBf with the normalizer lxf and its parts Jwf, Uwf,
   axf, ixf, the builders sBf, DBf, nBf and the helpers aBf, bBf, $Af, yBf, fzf; main.js:257581,
   258034-258795, 469273)."
-  (:require ["/geom/unipath.js" :as unipath]
-            [board.clipboard.apps.build :as build]
+  (:require [board.clipboard.apps.build :as build]
             [board.clipboard.apps.connector :as connector]
             [board.clipboard.apps.palette :as palette]
-            [geom.paper :as paper]
             [geom.rect :as rect]
             [board.movable.state.add :as movable-add]
             [board.object.render :as render]
@@ -279,18 +277,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Strokes
 
-(defn- stroke-path
-  "A paper path through board `pts`, smoothed through them when `smooth?`."
-  [pts smooth? closed?]
-  (let [^js path (unipath/Unipath.fromPoints (clj->js pts) (boolean closed?))
-        ^js path (if smooth? (.smooth path #js {:type "catmull-rom"}) path)]
-    (paper/path (mapv (fn [^js seg]
-                        [[(.. seg -point -x) (.. seg -point -y)]
-                         [(.. seg -handleIn -x) (.. seg -handleIn -y)]
-                         [(.. seg -handleOut -x) (.. seg -handleOut -y)]])
-                      (array-seq (.getSegments path 0)))
-                closed?)))
-
 (defn- stroke-object
   "A freehand stroke for freedraw element `el`, or a line of three points or more: a pen
   stroke of the stroke's color, filled (thick) when it is wide. Original: mBf, iBf, xzf."
@@ -304,7 +290,7 @@
                                 (if (= "constant" (get-in el [:strokeOptions :variability])) 2.8 4.25))
                              (if (rect/finite-number? (:strokeWidth el)) (:strokeWidth el) 2)))
             smooth? (if draw? (> (count pts) 2) (some? (:roundness el)))
-            path (stroke-path pts smooth? (and (not draw?) (true? (:polygon el))))]
+            path (build/stroke-path pts smooth? (and (not draw?) (true? (:polygon el))))]
         (cond-> (build/pen-object file-id path (build/pen-style width false) nil)
           color (assoc-in [:data :style :color] color))))))
 

@@ -4,41 +4,19 @@
   in, in the order they are made in (a parent before what it holds, by z).
   Original: board.clipboard.lucid.normalize (jGf, UFf, nIf, rGf, uIf with their helpers;
   main.js:260100-261185, 469760)."
-  (:require [board.clipboard.apps.lucid.read :as read]
+  (:require [board.clipboard.apps.lucid.generated :as generated]
+            [board.clipboard.apps.lucid.geometry :as geometry]
+            [board.clipboard.apps.lucid.read :as read]
             [clojure.string :as str]
             [geom.rect :as rect]))
 
-(def scale
-  "How much smaller the board's units are than Lucid's. Original: q0."
-  0.8)
-
 (def ^:private reject read/reject!)
 
-(def ^:private finite? rect/finite-number?)
+(def ^:private finite? geometry/finite?)
 
-(defn- sane? [x] (and (finite? x) (<= (js/Math.abs x) 1e7)))
+(def point geometry/point)
 
-(defn point
-  "The board point of a Lucid point {:x :y}, nil without both. Original: yFf."
-  [p]
-  (when (map? p)
-    (let [{:keys [x y]} p]
-      (when (and (finite? x) (finite? y))
-        (let [s {:x (* x scale) :y (* y scale)}]
-          (when (and (sane? (:x s)) (sane? (:y s))) s))))))
-
-(defn- placement
-  "{:rect :angle} of the BoundingBox and Rotation (radians) of `props`, nil when it has none.
-  Original: UFf."
-  [props]
-  (let [{:keys [x y w h]} (:BoundingBox props)
-        rotation (:Rotation props)]
-    (when (and (every? finite? [x y w h]) (<= 0 w 1e6) (<= 0 h 1e6))
-      (let [r {:x (* x scale) :y (* y scale) :width (* w scale) :height (* h scale)}]
-        (when (every? sane? (vals r))
-          {:rect r
-           :angle (let [deg (when (finite? rotation) (* (/ 180 js/Math.PI) rotation))]
-                    (if (finite? deg) (mod deg 360) 0))})))))
+(def ^:private placement geometry/placement)
 
 (def ^:private kinds {"CreateBlock" :block "CreateLine" :line "CrGr" :group "cva" :activity})
 
@@ -63,6 +41,7 @@
         (merge {:id id :kind kind :props props :class class
                 :z (if (finite? (:ZOrder props)) (:ZOrder props) 0)
                 :flip-x? (true? (:FlipX props)) :flip-y? (true? (:FlipY props))}
+               (when (= :generator kind) {:generator (:GeneratorData o)})
                (when (#{:block :activity :generator} kind) (placement props)))))))
 
 (defn- line-rect
@@ -145,10 +124,19 @@
   (let [objects (:Objects doc)]
     (when-not (and (map? doc) (sequential? objects)) (reject :invalid-objects))
     (when (> (count objects) 5000) (reject :too-large))
-    (let [nodes (vec (keep node objects))]
+    (let [known (set (keep #(when (map? %) (:id %)) objects))
+          expansions (remove #(contains? known (:id %)) (mapcat #(when (node %) (generated/actions %)) objects))
+          nodes (vec (keep node (concat objects expansions)))]
+      (when (> (count nodes) 5000) (reject :too-large))
       (when-not (or (empty? nodes) (apply distinct? (map :id nodes))) (reject :invalid-objects))
       (let [nodes (vec (chart-nodes nodes))
-            nodes (into nodes (mapcat #(when (braces? %) (brace-parts %))) nodes)
+            made (into [] (comp (mapcat #(cond (pool? %) (generated/lanes %)
+                                               (braces? %) (brace-parts %)
+                                               (= :generator (:kind %)) (generated/generated %)))
+                                (take 5001))
+                       nodes)
+            _ (when (> (count made) 5000) (reject :too-large))
+            nodes (into nodes made)
             by-id (into {} (map (juxt :id identity)) nodes)
             group-ids (group-of (filter #(= :group (:kind %)) nodes))
             group (fn [id] (let [g (get group-ids id)] (when (contains? by-id g) g)))
@@ -198,7 +186,7 @@
                                      (subvec containers (lower-bound areas a)))))))
             parent (into {} (map (fn [[id n]] [id (or (group id) (owner-of n))])) by-id)
             children (group-by parent (keys by-id))
-            sorted (fn [ids] (sort-by #(z-of % 0) ids))
+            sorted (fn [ids] (sort-by (juxt #(z-of % 0) identity) ids))
             ordered (atom [])
             visit (fn visit [id depth]
                     (when (> depth 32) (reject :invalid-hierarchy))
