@@ -1221,19 +1221,40 @@
                                                           :width (js/Math.ceil widest) :height text-h})
                   (update o :data dissoc :text-content-rect)))
         (assoc-in [:data :gfx]
-                  (if brace?
-                    (let [[tok col] (color-of theme :bg color)]
+                  (let [deco (get-in object [:data :style :deco])
+                        text (text-gfx laid-out top (shape-font-size object) (line-x text-cx) text-col)]
+                    (cond
+                      brace?
+                      (let [[tok col] (color-of theme :bg color)]
+                        [:g
+                         [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
+                                 :data-stroke tok :stroke col}]
+                         text
+                         icon-el])
+
+                      ;; Filled: the color itself, with no outline. Original: the :fill deco of a shape.
+                      (= :fill deco)
+                      (let [[bg-tok bg] (color-of theme :bg color)]
+                        [:g [:path {:d d :data-fill bg-tok :fill bg}] text icon-el])
+
+                      ;; Outlined or dashed with no fill: only the line, in the color of its token.
+                      (get-in object [:data :style :no-fill?])
+                      (let [[tok col] (color-of theme :stroke-outline-no-fill color)]
+                        [:g
+                         [:path (cond-> {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
+                                         :data-stroke tok :stroke col}
+                                  (= :dashes deco) (assoc :stroke-dasharray "5, 8" :stroke-dashoffset 7))]
+                         text
+                         icon-el])
+
+                      :else
                       [:g
-                       [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
-                               :data-stroke tok :stroke col}]
-                       (text-gfx laid-out top (shape-font-size object) (line-x text-cx) text-col)
-                       icon-el])
-                    [:g
-                     [:path {:d d :data-fill fill-tok :fill fill}]
-                     [:path {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
-                             :data-stroke stroke-tok :stroke stroke}]
-                     (text-gfx laid-out top (shape-font-size object) (line-x text-cx) text-col)
-                     icon-el])))))
+                       [:path {:d d :data-fill fill-tok :fill fill}]
+                       [:path (cond-> {:d d :fill :none :stroke-linecap :round :stroke-linejoin :round :stroke-width 2
+                                       :data-stroke stroke-tok :stroke stroke}
+                                (= :dashes deco) (assoc :stroke-dasharray "5, 8" :stroke-dashoffset 7))]
+                       text
+                       icon-el]))))))
 
 (defn shape-content-min
   "The smallest {:width :height} a shape's text fits in when the shape is

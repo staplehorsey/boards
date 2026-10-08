@@ -26,8 +26,6 @@
             [board.clipboard.apps.palette :as palette]
             [board.clipboard.apps.table :as table]
             [board.editor.state :as editor]
-            [board.freehand.model :as freehand]
-            [board.mindmap.state :as mindmap]
             [board.movable.state.add :as movable-add]
             [board.object.model :as object-model]
             [board.simple-note.state :as simple-note]
@@ -159,15 +157,6 @@
     (when (> (count chars) 100000) (kiwi/reject! :too-large))
     (objects/code-object db file-id chars (build/code-syntax (:codeBlockLanguage n)))))
 
-(defn- mindmap-object
-  "A mind map node of the level (and side of its root) `info` says. Original: vEf."
-  [db file-id {:keys [level side]}]
-  (-> (movable-add/new-unstyled-object db {:type :mindmap} file-id)
-      (update :data merge {:content (movable-add/block) :level level :is-root? (zero? level)
-                           :inherited-style {:layout :horizontal :lines :curvy :deco :outline}})
-      (update :data dissoc :url)
-      (cond-> side (assoc-in [:data :inherited-style :side] side))))
-
 (defn- icon-object
   "The icon `icon-name`, silver, filled unless `deco` says. Original: vEf."
   [db file-id icon-name deco]
@@ -183,7 +172,7 @@
     (cond
       (contains? #{"CONNECTOR" "TABLE" "VECTOR" "HIGHLIGHT"} type) nil
       (= "WIDGET" type) (when-let [{:keys [url title]} (link-of source)] (build/link-object file-id url title))
-      mindmap (mindmap-object db file-id mindmap)
+      mindmap (objects/mindmap-object db file-id mindmap)
       icon-name (icon-object db file-id icon-name icon-deco)
       (= "STAMP" type) nil
       (picture? source) nil
@@ -247,9 +236,7 @@
         (let [highlight? (= "HIGHLIGHT" (:type source))
               style (build/pen-style (:strokeWeight source) highlight?)
               path (paper/path (mapv (fn [{:keys [point in out]}] [[(:x point) (:y point)] [(:x in) (:y in)] [(:x out) (:y out)]]) moved) false)
-              {:keys [x y width height]} (freehand/bounds (paper/segments-of path))
-              half (/ (freehand/stroke-width style) 2)
-              rect {:x (- x half) :y (- y half) :width (+ width (* 2 half)) :height (+ height (* 2 half))}]
+              rect (build/stroke-extent path style)]
           (build/placed (build/pen-object file-id path style rect) rect 0))))))
 
 (defn- node-object
@@ -270,12 +257,7 @@
                                           (assoc-in [:data :style :deco] (:deco stamp-style))
                                           (update-in [:data :style] dissoc :no-fill?)))
               o (if (= :code type) o (with-text o source))]
-          (if (= :w-annotation type)
-            (-> o
-                (assoc-in [:data :style :show-author?] false)
-                (cond-> (= :dashes (get-in o [:data :style :deco])) (assoc-in [:data :style :deco] :outline))
-                (annotation/pointing (annotation/default-arrow (get-in o [:data :rect]))))
-            o))))))
+          (if (= :w-annotation type) (annotation/finished o) o))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tables
@@ -395,24 +377,6 @@
           (>= steps 32) false
           :else (recur (model/parent-guid (get by-id p)) (inc steps)))))
 
-(defn- inherit-styles
-  "`objects` with the mind map nodes in them having the style the nodes above them pass down, from the
-  roots down. Original: what a pasted mind map's nodes are given when they are added."
-  [objects]
-  (let [mind? #(= :mindmap (get-in % [:data :object-type]))
-        by-id (volatile! (into {} (map (juxt :item-id identity)) objects))
-        done (volatile! #{})
-        settle (fn settle [o]
-                 (let [id (:item-id o)]
-                   (if (or (contains? @done id) (not (mind? o)) (zero? (get-in o [:data :level] 0)))
-                     (get @by-id id)
-                     (let [parent (some-> (get-in o [:data :parent-object-id]) (@by-id) settle)
-                           o' (if (and parent (mind? parent)) (mindmap/inherit-from parent (get @by-id id)) (get @by-id id))]
-                       (vswap! by-id assoc id o')
-                       (vswap! done conj id)
-                       o'))))]
-    (mapv settle objects)))
-
 (defn convert
   "The objects of the FigJam nodes read from the clipboard (`read-clip`) for the board of `vk`:
   {:objects [object] :copy-id id}, nil when it holds none that can be made. Original: HEf."
@@ -439,7 +403,7 @@
                            (if-let [o (connector-object db vk theme e entries m)] (assoc m id o) m)
                            m))
                        made nodes)
-          objects (inherit-styles (build/nest made (map :id nodes) (fn [id] (:parent (get entries id)))))
+          objects (objects/inherit-mindmap-styles (build/nest made (map :id nodes) (fn [id] (:parent (get entries id)))))
           table-items (vec (mapcat (fn [{:keys [id]}] (:items (get tables id))) nodes))]
       (when (seq objects)
         (cond-> {:objects objects :copy-id [:figma file-id fingerprint]}

@@ -41,3 +41,12 @@
   "`object` with its arrow's tip at `arrow`. Original: CTg."
   [object arrow]
   (assoc-in object [:data :arrow-position] arrow))
+
+(defn finished
+  "`object`, an annotation of a paste of another app that has its text and look, as its arrow, name and dashes
+  are put right: its author is not shown, its dashes are an outline, its arrow's tip beside it. Original: Czf."
+  [object]
+  (-> object
+      (assoc-in [:data :style :show-author?] false)
+      (cond-> (= :dashes (get-in object [:data :style :deco])) (assoc-in [:data :style :deco] :outline))
+      (as-> o (pointing o (default-arrow (get-in o [:data :rect]))))))
