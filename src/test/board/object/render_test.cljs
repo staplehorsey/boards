@@ -20,6 +20,12 @@
       (is (= (count expected) (count actual)))
       (doseq [[e a] (map vector expected actual)] (is (= e a))))))
 
+(deftest the-gutter-of-line-numbers-matches-the-original
+  ;; Measured on the reference: 5 and 13 lines at size s (code font 12.75px), m (15.3px) and l (17.85px).
+  (is (= {:width 23 :pad 27 :x 11.5} (render/code-gutter 12.75 5)))
+  (is (= {:width 28 :pad 33 :x 14} (render/code-gutter 15.3 13)))
+  (is (= {:width 31 :pad 36 :x 15.5} (render/code-gutter 17.85 13))))
+
 (deftest a-shape-grows-from-the-size-it-was-drawn-at
   (let [shape (fn [rect ideal]
                 {:data (cond-> {:object-type :shape :shape-type :rectangle :rect rect

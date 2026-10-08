@@ -24,6 +24,22 @@
   [n width]
   (vec (repeat n (/ (- width (* 2 margin) (* gap (dec n))) n))))
 
+(defn fitted-widths
+  "How wide each of the columns `sizes` says is in a table `total` wide: the whole of them in
+  proportion, less 2 for each of the borders, and none less than 45. Original: pzf and qzf."
+  [total sizes]
+  (let [n (count sizes)
+        width (max (* n 45) (- total (* (inc n) 2)))
+        sum (reduce + sizes)
+        scaled (if (pos? sum) (mapv #(* (/ % sum) width) sizes) (vec (repeat n (/ width n))))]
+    (loop [ws scaled]
+      (if (every? #(>= % 45) ws)
+        ws
+        (let [small? #(<= % 45)
+              left (- (reduce + ws) (* 45 (count (filter small? ws))))
+              rest-sum (reduce + (remove small? ws))]
+          (recur (mapv #(if (small? %) 45 (* (/ % rest-sum) left)) ws)))))))
+
 (defn positions
   "The start of each of a sequence of sizes laid out with the gap between
   them, and the length they take up in all."

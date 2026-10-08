@@ -2,9 +2,12 @@
   (:require ["fs" :as fs]
             [board.clipboard.apps.figma.geometry :as geometry]
             [board.clipboard.apps.figma.kiwi :as kiwi]
+            [board.clipboard.apps.build :as build]
             [board.clipboard.apps.figma.model :as model]
+            [board.clipboard.apps.figma.prepare :as prepare]
             [board.clipboard.apps.figma.read :as read]
             [board.clipboard.apps.figma.text :as text]
+            [board.table.model :as table]
             [cljs.test :refer [deftest is testing]]))
 
 (defn- fixture-html [name]
@@ -195,3 +198,58 @@
     (is (= [[:p 0 [["inside" []]]]] (blocks (text/read-text shape true))))
     (is (= [{:type "SOLID"}] (:fillPaints (text/body shape))))
     (is (nil? (text/read-text {:type "SHAPE_WITH_TEXT"} true)))))
+
+;; ---------------------------------------------------------------------------
+;; Drawings, tables, code, components and mind maps
+
+(deftest a-pen-drawing-comes-with-the-line-it-draws
+  (let [nodes (nodes-of "figma-drawings")
+        segments (mapv #(get-in % [:figma/freehand-geometry :segments]) nodes)]
+    (testing "the first six are lines a pen draws, the others a dash, a fill, a loop, a flat cap and two strokes"
+      (is (= [true true true true true true false false false false false] (mapv some? segments))))
+    (testing "the points come in the order of the line, the handles with them"
+      (is (= [{:x 0 :y 80} {:x 100 :y 0} {:x 200 :y 80}] (mapv :point (first segments))))
+      (is (= {:x 20 :y 0} (:handle-out (first (first segments)))))
+      (is (= {:x -30 :y 0} (:handle-in (second (first segments))))))
+    (testing "a network is scaled to the size of its node"
+      (is (= [{:x 0 :y 0} {:x 200 :y 100} {:x 100 :y 100}] (mapv :point (nth segments 3)))))
+    (testing "vertices in another order than the line goes"
+      (is (= [{:x 0 :y 0} {:x 50 :y 50} {:x 100 :y 100}] (mapv :point (nth segments 5)))))))
+
+(deftest columns-are-as-wide-as-the-table-says-and-no-narrower-than-45
+  (let [near (fn [a b] (every? #(< (js/Math.abs %) 1e-6) (map - a b)))]
+    (is (near [156.23529411764704 78.11764705882352 97.64705882352942] (table/fitted-widths 340 [160 80 100])))
+    (is (near [45 379] (table/fitted-widths 430 [30 400])))
+    (is (near [100 100] (table/fitted-widths 206 [0 0])))))
+
+(deftest a-code-block-is-in-the-syntax-its-language-names
+  (is (= :plain (build/code-syntax "PLAINTEXT")))
+  (is (= :javascript (build/code-syntax "JAVASCRIPT")))
+  (is (= :csharp (build/code-syntax "CSHARP")))
+  (is (= :auto (build/code-syntax "NOPE")))
+  (is (= :auto (build/code-syntax nil))))
+
+(deftest the-icon-of-a-cloud-provider-is-named-by-its-symbol
+  (is (= "amazon-simple-storage-service" (prepare/vendor-icon-name "AWS" "Service=Amazon S3" "Arch_Amazon-Simple-Storage-Service_64")))
+  (is (= "aws-lambda-function" (prepare/vendor-icon-name "AWS" "Type=Lambda Function" "Other")))
+  (is (= "amazon-efs" (prepare/vendor-icon-name "AWS" "Service=Elastic File System" "x/Arch_Amazon-Elastic-File-System_16")))
+  (is (= "azure-virtual-machine-classic" (prepare/vendor-icon-name "Azure" "Name=Virtual Machine (Classic)" "x")))
+  (is (= "gcp-cloud-run" (prepare/vendor-icon-name "Google" "Product=Cloud Run" "x")))
+  (is (nil? (prepare/vendor-icon-name "Google" "NoVariant" "x"))))
+
+(deftest the-text-of-a-tree-is-a-mind-map
+  (let [entry (fn [id parent-id x & {:as more}]
+                {:id [7 id] :parent nil :rect {:x x :y 0 :width 100 :height 40}
+                 :source (merge {:type "TEXT" :diagramLayoutRuleType "TREE"
+                                 :diagramParentIndex (when parent-id {:guid {:sessionID 7 :localID parent-id} :position "!"})}
+                                more)})
+        entries (prepare/mind-maps [(entry 1 nil 400) (entry 2 1 700) (entry 3 1 100) (entry 4 2 1000)
+                                    {:id [7 5] :rect {:x 0 :y 0 :width 1 :height 1} :source {:type "TEXT"}}])
+        by-id (into {} (map (juxt :id :mindmap)) entries)]
+    (is (= {:level 0 :anchor {:x 400 :y 0}} (get by-id [7 1])))
+    (is (= [1 :right [7 1]] ((juxt :level :side :parent) (get by-id [7 2]))))
+    (is (= [1 :left] ((juxt :level :side) (get by-id [7 3]))))
+    (is (= [2 :right [7 2]] ((juxt :level :side :parent) (get by-id [7 4]))))
+    (is (nil? (get by-id [7 5])))
+    (testing "the parent of a node is the one above it in the tree"
+      (is (= [[7 1] [7 2]] (map :parent (filter (comp #{[7 2] [7 4]} :id) entries)))))))

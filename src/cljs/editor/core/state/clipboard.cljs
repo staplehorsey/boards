@@ -174,6 +174,32 @@
 
 ;; ---------------------------------------------------------------------------
 
+(defn- code-object?
+  "Whether the editor is that of a code object (board.code.state)."
+  [db vk object-id]
+  (= :code (get-in (input/object db vk object-id) [:data :object-type])))
+
+(defn- code-syntax
+  "The syntax pasted code takes: that of the code blocks pasted, else of the first the object has, else
+  auto. Original: A1f (z1f of the pasted content, then of the content already there)."
+  [db vk object-id blocks]
+  (let [syntax-of (fn [bs] (some #(when (= :code-block (:tag %)) (:syntax %)) bs))
+        existing (->> (get-in (input/object db vk object-id) [:data :content]) (sort-by (comp str :idx val)) (map val))]
+    (or (syntax-of blocks) (syntax-of existing) :auto)))
+
+(defn- as-code
+  "Pasted `blocks` all code blocks of one syntax, whatever they were: the plugin of the code object
+  (board.code.state/plugin). Original: A1f."
+  [db vk object-id blocks]
+  (let [syntax (code-syntax db vk object-id blocks)]
+    (mapv #(-> % (assoc :tag :code-block :syntax syntax) (dissoc :indent)) blocks)))
+
+(defn- text-lines
+  "A block of `text` for each of its lines, their indentation kept."
+  [text]
+  (for [line (str/split (str/replace text #"\r\n?" "\n") #"\n" -1)]
+    {:tag :code-block :leaves (if (seq line) [{:text line :marks []}] [])}))
+
 (defn paste
   "What the clipboard holds, pasted at the selection: files in a doc are
   uploaded, the editor's own copy as it was, else text that reads as
@@ -185,6 +211,13 @@
         blocks (when (and (seq html) (not (and (seq text) (mrkdwn/markdown-text? text))))
                  (html-model/parse-blocks html opts))]
     (cond (and (seq files) (files-supported? db vk object-id)) (paste-attachments db vk object-id anchor focus (vec files))
+          (and (code-object? db vk object-id) (not (read-hiccup hiccup)) (not blocks) (seq text))
+          ;; Code is code line by line, indentation and all, in one syntax.
+          (input/insert-blocks! db vk object-id anchor focus (as-code db vk object-id (vec (text-lines text))))
+          (and (code-object? db vk object-id) (read-hiccup hiccup))
+          (input/insert-blocks! db vk object-id anchor focus (as-code db vk object-id (kept (vec (read-hiccup hiccup)) opts)))
+          (and (code-object? db vk object-id) blocks)
+          (input/insert-blocks! db vk object-id anchor focus (as-code db vk object-id (vec blocks)))
           (read-hiccup hiccup) (paste-hiccup db vk object-id anchor focus (read-hiccup hiccup))
           blocks (input/insert-blocks! db vk object-id anchor focus blocks)
           (seq text) (paste-text db vk object-id anchor focus text)

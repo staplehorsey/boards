@@ -105,6 +105,13 @@ export async function checkPastes({page, checkpoint, settle}, names) {
     // Each paste adds to the board: the objects of this paste are the last ones added.
     const these = mine.slice(-expected.length).map(i => i.data);
     assert.deepEqual(summarize(these, all), expected, name);
+    // A stroke is drawn where its rect is (not where it was drawn on the other app's canvas).
+    for (const d of these.filter(d => bare(d['object-type']) === 'freehand')) {
+      const m = /^M(-?[\d.]+),(-?[\d.]+)/.exec(d.gfx?.[1]?.d ?? '');
+      assert.ok(m, `${name}: a stroke is drawn`);
+      const [x, y] = [Number(m[1]), Number(m[2])];
+      assert.ok(x >= d.rect.x && x <= d.rect.x + d.rect.width && y >= d.rect.y && y <= d.rect.y + d.rect.height, `${name}: a stroke is drawn in its rect`);
+    }
     await checkpoint(name, {doc: false});
     for (let i = 0; i < 4; i++) {
       await page.keyboard.press('Escape');

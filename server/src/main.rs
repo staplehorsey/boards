@@ -11,6 +11,7 @@ mod ai_provider;
 mod ai_keys;
 mod agent_mermaid;
 mod agent_more;
+mod agent_sequence;
 mod ai;
 mod ai_chat;
 mod accounts;

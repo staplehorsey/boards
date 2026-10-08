@@ -6,10 +6,10 @@
   Their colors go to the theme's nearest (board.clipboard.apps.palette).
   A widget of a kind that has no object (a picture, a card) is a plain shape, as in the original.
   Grids and data tables are tables (board.clipboard.apps.table).
-  TODO(port): the layout of slides (DUf: a slide container is made a frame without it) and the
-  callouts (annotations; they are rectangles).
+  The frames of a slide container are laid out in a row (DUf) and numbered.
   Original: DZf with sUf, gVf, tWf, AXf, WXf, HYf and their helpers (main.js:263904-264905)."
-  (:require [board.clipboard.apps.build :as build]
+  (:require [board.clipboard.apps.annotation :as annotation]
+            [board.clipboard.apps.build :as build]
             [board.clipboard.apps.miro.read :as read]
             [board.clipboard.apps.palette :as palette]
             [board.clipboard.apps.table :as table]
@@ -163,7 +163,7 @@
 (def ^:private shape-types
   "The shape each of Miro's is drawn as. Original: iWf."
   (zipmap (str/split "diamond rounded_rectangle 3 cloud flowchart-merge 22 26 star 4 callouts-speech-bubble 8 flowchart-lean-left hexagon parallelogram flowchart-hard-disk flowchart-process flowchart-manual-operation 19 round_rectangle 17 trapezoid ellipse 5 24 triangle flowchart-terminator flowchart-decision 11 flowchart-note-curly-right rect cylinder circle rhombus rectangle callouts-callout 10 flowchart-note-curly-left 23 callouts-bracket" #" ")
-          [:diamond :rect :rect :cloud :triangle :cloud :cylinder :star :ellipse :rect :diamond :parallelogram :hexagon :parallelogram :cylinder :rect :trapezoid :trapezoid :rect :hexagon :trapezoid :ellipse :triangle :right-brace :triangle :pill :diamond :star :right-brace :rect :cylinder :ellipse :diamond :rect :rect :parallelogram :left-brace :left-brace :rect]))
+          [:diamond :rect :rect :cloud :triangle :cloud :cylinder :star :ellipse :annotation :diamond :parallelogram :hexagon :parallelogram :cylinder :rect :trapezoid :trapezoid :rect :hexagon :trapezoid :ellipse :triangle :right-brace :triangle :pill :diamond :star :right-brace :rect :cylinder :ellipse :diamond :rect :annotation :parallelogram :left-brace :left-brace :annotation]))
 
 (def ^:private shape-turns
   "How far a shape of Miro lies turned from the board's. Original: rWf."
@@ -200,7 +200,26 @@
         (assoc-in [:data :style :text-align] :left)
         (assoc-in [:data :style :vertical-align] :top))))
 
+(declare plain-shape-object)
+
+(defn- annotation-object
+  "An annotation (a callout) for shape widget `r`: its arrow where the widget's formula says, else beside
+  the box. Original: tWf's :annotation case with RVf."
+  [db file-id r]
+  (let [o (-> (annotation/make db file-id) (assoc-in [:data :visible?] false) (apply-widget r))
+        rect (get-in o [:data :rect])
+        angle (get-in o [:data :angle] 0)
+        j (json r)
+        arrow (or (when rect (annotation/formula-arrow rect angle (get-in j [:schema :data :formulaValues]) (:size j)))
+                  (some-> rect annotation/default-arrow))]
+    (if arrow (annotation/pointing o arrow) o)))
+
 (defn- shape-object [db file-id r]
+  (if (= :annotation (get shape-types (shape-kind r)))
+    (annotation-object db file-id r)
+    (plain-shape-object db file-id r)))
+
+(defn- plain-shape-object [db file-id r]
   (let [kind (shape-kind r)
         shape (get shape-types kind :rect)
         st (style-of r)
@@ -487,6 +506,70 @@
       (:no-fill? found) (assoc-in [:data :style :no-fill?] true))))
 
 ;; ---------------------------------------------------------------------------
+;; Slides
+
+(defn- slide-parent-key
+  "The key of what the frame `r` is in. Original: vUf."
+  [r]
+  (let [p (:_parent (json r))]
+    (if (map? p) (or (:index p) (:id p) (:initialId p) (:widgetToken p) (:token p)) p)))
+
+(defn- slide-size
+  "The size of the slide frame `r`, nil without a usable one. Original: wUf."
+  [r]
+  (let [{:keys [width height]} (:size (json r))
+        k (let [k (get-in (json r) [:scale :scale])] (if (and (number-of? k) (pos? k)) k 1))]
+    (when (and (number-of? width) (number-of? height) (pos? width) (pos? height))
+      {:width (* width k) :height (* height k)})))
+
+(defn- with-json [r j]
+  (cond (contains? r :widgetData) (assoc-in r [:widgetData :json] j)
+        (contains? r :widget-data) (assoc-in r [:widget-data :json] j)
+        :else r))
+
+(defn- slide-order
+  "How a slide frame is ordered among those of its container: by its lane's position. Original: CUf."
+  [container r]
+  (let [p (:_position (json r))
+        lanes (:lanes (json container))]
+    (or (:stringIndex p)
+        (when-let [ref (:refId p)] (:position (or (get lanes ref) (get lanes (keyword ref)))))
+        "")))
+
+(defn- slide-layout
+  "{:records :slide-ranks} of `records` with the frames of each slide container laid in a row in the
+  order of their lanes, the container made to hold them, and the number each frame has in its slides
+  (by the index of its record). Original: DUf with CUf."
+  [records]
+  (reduce
+   (fn [{:keys [records] :as acc} [ci container]]
+     (let [container (get records ci)
+           keys (aliases container ci)
+           {qx :x qy :y} (get-in (json container) [:_position :offsetPx])
+           frames (->> (keep-indexed (fn [i r]
+                                       (when (and (= "frame" (type-of r)) (contains? keys (slide-parent-key r)))
+                                         (when-let [size (slide-size r)] {:idx i :record r :size size})))
+                                     records)
+                       (sort-by (fn [{:keys [idx record]}] [(slide-order container record) idx])))]
+       (if (and (seq frames) (number-of? qx) (number-of? qy))
+         (let [gap (* 0.2 (reduce max (map (comp :height :size) frames)))
+               top (+ qy gap)
+               [records x ranks]
+               (reduce (fn [[records x ranks] [k {:keys [idx record size]}]]
+                         [(assoc records idx (with-json record (assoc-in (json record) [:_position :offsetPx]
+                                                                         {:x (+ x (/ (:width size) 2)) :y (+ top (/ (:height size) 2))})))
+                          (+ x (:width size) gap)
+                          (assoc ranks idx (inc k))])
+                       [records (+ qx gap) (:slide-ranks acc)] (map-indexed vector frames))
+               scale (let [k (get-in (json container) [:scale :scale])] (if (and (number-of? k) (pos? k)) k 1))]
+           {:records (assoc records ci (with-json container (assoc (json container) :size {:width (/ (- x qx) scale)
+                                                                                           :height (/ (+ (* 2 gap) (reduce max (map (comp :height :size) frames))) scale)})))
+            :slide-ranks ranks})
+         (assoc acc :records records))))
+   {:records records :slide-ranks {}}
+   (keep-indexed (fn [i r] (when (= "slidecontainer" (type-of r)) [i r])) records)))
+
+;; ---------------------------------------------------------------------------
 ;; Tables
 
 (defn- lookup
@@ -494,17 +577,6 @@
   [m k]
   (let [k (if (keyword? k) (name k) (str k))]
     (or (get m k) (get m (keyword k)))))
-
-(defn- grid-widths
-  "How wide each column of a table of `total` is, as the columns `sizes` say, the whole of them 45 a
-  column at least. Original: pzf."
-  [total sizes]
-  (let [n (count sizes)
-        width (max (* n 45) (- total (* (inc n) 2)))
-        sum (reduce + sizes)]
-    (if (pos? sum)
-      (mapv #(* (/ % sum) width) sizes)
-      (vec (repeat n (/ width n))))))
 
 (defn- grid-entry
   "{:key :record :object :items} of grid widget `r` (number `i` of `records`): a table of its columns and
@@ -522,7 +594,7 @@
                         records)
             sizes (mapv (fn [c] (let [s (:size (lookup columns c))] (if (and (number-of? s) (pos? s)) s 0))) columnsOrder)
             {:keys [object items]}
-            (table/make db file-id rect (grid-widths (:width rect) sizes)
+            (table/make db file-id rect (table/widths (:width rect) sizes)
                         {:head-style {:deco :hide :color :white} :table-style {:deco :outline}}
                         rowsOrder
                         (fn [row-key _ _ ci _]
@@ -609,10 +681,12 @@
   {:objects [object] :copy-id id}, nil when it holds none that can be made. Original: DZf."
   [db {:keys [file-id] :as vk} {:keys [payload fingerprint source-html]}]
   (try
-    (let [records (vec (get-in payload [:data :objects]))
+    (let [{:keys [records slide-ranks]} (slide-layout (vec (get-in payload [:data :objects])))
           theme (flow/sub db :theme.state/theme file-id)
           entries (vec (keep-indexed (fn [i r]
-                                       (when-let [o (widget-object db file-id r)]
+                                       (when-let [o (if-let [rank (get slide-ranks i)]
+                                                      (frame-object db file-id r {:section true :clip-content false :style {:color :white :deco :fill}} (str rank))
+                                                      (widget-object db file-id r))]
                                          {:key (key-of r i) :record r :object o}))
                                      records))
           by-key (into {} (map (juxt :key identity)) entries)

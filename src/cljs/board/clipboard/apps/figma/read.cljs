@@ -63,11 +63,13 @@
          :else v)))
 
 (defn- node
-  "The node (a JS object of the message) as a map, a connector's with its :figma/connector-geometry."
-  [^js n blobs]
+  "The node (a JS object of the message) as a map, a connector's with its :figma/connector-geometry and a
+  pen or highlighter drawing's with its :figma/freehand-geometry. Original: d6f."
+  [^js n blobs budget]
   (let [m (clj n heavy-keys)
-        g (when (= "CONNECTOR" (.-type n)) (geometry/connector-geometry (js->clj n :keywordize-keys true) blobs))]
-    (cond-> m g (assoc :figma/connector-geometry g))))
+        g (when (= "CONNECTOR" (.-type n)) (geometry/connector-geometry (js->clj n :keywordize-keys true) blobs))
+        f (geometry/freehand-geometry n blobs budget)]
+    (cond-> m g (assoc :figma/connector-geometry g) f (assoc :figma/freehand-geometry f))))
 
 (def error-of
   "The {:reason} of an exception thrown while reading or converting FigJam's paste, nil for any other."
@@ -85,8 +87,9 @@
         (try
           (let [^js message (kiwi/decode (bytes-of encoded))]
             (when (= "WHITEBOARD" (.-pasteEditorType message))
-              (let [blobs (.-blobs message)]
-                {:payload {:nodeChanges (mapv #(node % blobs) (array-seq (.-nodeChanges message)))
+              (let [blobs (.-blobs message)
+                    budget (volatile! 200000)]
+                {:payload {:nodeChanges (mapv #(node % blobs budget) (array-seq (.-nodeChanges message)))
                            :clipboardSelectionRegions (clj (.-clipboardSelectionRegions message))}
                  :fingerprint (str (hash encoded))})))
           (catch :default e

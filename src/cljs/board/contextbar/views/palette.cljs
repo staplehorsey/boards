@@ -73,6 +73,7 @@
             [editor.core.state.upd :as editor-upd]
             [editor.core.model.nodes :as editor-nodes]
             [editor.core.views.input :as editor-input]
+            [board.code.state :as code]
             [editor.code-block.state :as code-block]
             [editor.ref.plugins.search-menu.state :as search-state]
             [editor.slash.state :as slash]
@@ -339,14 +340,21 @@
    {:tag :checklist :icon :text-list-checkbox-20 :title "Checklist"}])
 
 (defn code-language
-  "The Syntax Highlighting menu of the code block the selection is in: its
-  language, and the list to pick another. Nothing for other blocks. Original:
-  cOg with YNg."
+  "The Syntax Highlighting menu: the language of the code block the selection is in while editing
+  (and the list to pick another); with a code object merely selected, the language of all its code, set
+  on all of it. Nothing for other blocks. Original: cOg with YNg."
   [ids vk]
   (r/with-let [open? (r/atom false)]
-    (when-let [{:keys [object-id anchor focus edit!]} (when (seq (<sub ::objects ids vk)) (editing-selection ids))]
-      (when-let [syntax (some-> (editor-input/object @flow/app-db vk object-id)
-                                (code-block/selection-syntax anchor focus))]
+    (let [objects (<sub ::objects ids vk)
+          editing (when (seq objects) (editing-selection ids))
+          code-objects? (and (not editing) (seq objects) (every? code/code-object? objects))
+          syntax (if editing
+                   (let [{:keys [object-id anchor focus]} editing]
+                     (some-> (editor-input/object @flow/app-db vk object-id)
+                             (code-block/selection-syntax anchor focus)))
+                   (when code-objects?
+                     (let [ss (set (map code/syntax objects))] (if (= 1 (count ss)) (first ss) :auto))))]
+      (when syntax
         [:<>
          [divider]
          [:div {:class "us-4bff2973"}
@@ -357,12 +365,23 @@
                            :color "var(--us-fg-base-elevated-88b39708)"}}
             (code-block/title-of syntax)]]
           (when @open?
-            [c/menu {:center-on-overflow? true :bottom-placement? false}
+            [c/menu {:center-on-overflow? true :bottom-placement? (< (:y (<sub ::frame/contextbar-pos vk)) 300)}
              [:div {:style {:max-height "372px" :overflow-y :auto}}
               (for [[s title] code-block/languages]
                 ^{:key s} [c/menu-item {:title title :selected? (= s syntax)
                                         :on-click (fn [] (reset! open? false)
-                                                    (edit! [::code-block/set-syntax vk object-id s]))}])]])]]))))
+                                                    (if editing
+                                                      ((:edit! editing) [::code-block/set-syntax vk (:object-id editing) s])
+                                                      (update-objects! ids :undo/set-syntax code/with-syntax s)))}])]])]]))))
+
+(defn line-numbers-button
+  "Shows or hides the line numbers of code objects. Original: nnh (v1f)."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)
+        on? (and (seq objects) (every? code/line-numbers? objects))]
+    [:div {:class "us-4bff2973"}
+     [button {:icon :annotation-number-20 :tooltip "Line numbers" :active? on?
+              :on-click #(update-objects! ids :undo/toggle-line-numbers code/with-line-numbers (not on?))}]]))
 
 ;; The block menu lists the block types the object type supports (YMg, the
 ;; JU of the object type): paragraph, headings 1-3, the lists and code.
@@ -1360,6 +1379,8 @@
    [filter-selection ids vk]
    [text-size ids vk {}]
    [code-language ids vk]
+   [divider]
+   [line-numbers-button ids vk]
    [more-buttons ids vk]])
 
 (defmethod options* :text [_ ids vk]

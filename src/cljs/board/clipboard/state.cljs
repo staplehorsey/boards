@@ -24,6 +24,7 @@
             [board.group.object.state]
             [board.guides.model :as guides]
             [board.input.state]
+            [board.object.model :as object-model]
             [board.object.render :as render]
             [board.object.model.default-style :as default-style]
             [board.placeholder.state :as placeholder]
@@ -60,8 +61,9 @@
       (dissoc :created :deleted)
       ;; Copies go on top.
       (update :data dissoc :order)
-      ;; A connector's path and points move with it (those of a free one are its own).
-      (as-> o (if (= :connector (get-in o [:data :object-type]))
+      ;; A connector's path and points move with it (those of a free one are its own), an annotation's arrow
+      ;; and a stroke's path too.
+      (as-> o (if (contains? #{:connector :w-annotation :freehand} (get-in o [:data :object-type]))
                 (move-model/translate-object o delta)
                 (update-in o [:data :rect] #(-> % (update :x + (:x delta)) (update :y + (:y delta))))))
       (cond-> (get-in object [:data :parent-object-id])
@@ -134,7 +136,9 @@
                                    ;; As wide as its columns, whatever rect it was drawn in.
                                    [_ width] (table-model/positions (mapv #(get-in cols [% :width]) (table-model/ordered-ids cols :x)))
                                    o (-> o (assoc-in [:data :cols] cols) (assoc-in [:data :rect :width] width))]
-                               (upd/update-object db (render/render-object o (placeholder/render-context db file-id))))
+                               ;; The rect is then rounded up to a whole unit, the columns as they are.
+                               (upd/update-object db (-> (render/render-object o (placeholder/render-context db file-id))
+                                                         (update-in [:data :rect :width] js/Math.ceil))))
                              db))
                          db copies))
         ;; Cards get task items of their own (see board.plan.task.state).
@@ -379,6 +383,57 @@
                  o)))
            objects))))
 
+(defn- overlaps?
+  "Whether rects `a` and `b` share an area."
+  [a b]
+  (and a b (pos? (:width a)) (pos? (:height a)) (pos? (:width b)) (pos? (:height b))
+       (< (:x a) (+ (:x b) (:width b))) (< (:x b) (+ (:x a) (:width a)))
+       (< (:y a) (+ (:y b) (:height b))) (< (:y b) (+ (:y a) (:height a)))))
+
+(defn- touches?
+  "Whether rects `a` and `b` meet or share an area."
+  [a b]
+  (and a b
+       (<= (:x a) (+ (:x b) (:width b))) (<= (:x b) (+ (:x a) (:width a)))
+       (<= (:y a) (+ (:y b) (:height b))) (<= (:y b) (+ (:y a) (:height a)))))
+
+(defn- adopt-by-overlap
+  "`db` with each of the objects `ids` that lies in a frame of them (not a frame itself, nor a connector) put
+  into the topmost frame in that one that it overlaps, as far down as there are such frames: the lane of a
+  pool that a box is partly in, when the pool holds it. One that is nowhere near the frame it was put in lies
+  where it lies. They are as big as they are drawn."
+  [db file-id ids]
+  (let [items (get-in db [:items file-id :woc :items])
+        ;; What a shape holds lies in it: what was put in one and sticks out of it is left to lie where it lies.
+        strays (filter (fn [o]
+                         (let [p (get items (get-in o [:data :parent-object-id]))
+                               r (get-in o [:data :rect]) pr (get-in p [:data :rect])]
+                           (and p r pr
+                                (not (contains? #{:frame :group :stack} (get-in p [:data :object-type])))
+                                (not (contains? #{:connector :mindmap :group :note} (get-in o [:data :object-type])))
+                                (not (and (<= (:x pr) (:x r)) (<= (:y pr) (:y r))
+                                          (<= (+ (:x r) (:width r)) (+ (:x pr) (:width pr)))
+                                          (<= (+ (:y r) (:height r)) (+ (:y pr) (:height pr))))))))
+                       (keep items ids))
+        db (reduce (fn [db o] (upd/update-object db (update o :data dissoc :parent-object-id))) db strays)
+        items (get-in db [:items file-id :woc :items])
+        objects (keep items ids)
+        frame? #(= :frame (get-in % [:data :object-type]))
+        frames (filter frame? objects)
+        rect #(get-in % [:data :rect])
+        parent #(get-in % [:data :parent-object-id])
+        framed (set (map :item-id frames))]
+    (if (empty? frames)
+      db
+      (reduce (fn [db c]
+                (if (and (contains? framed (parent c)) (not (frame? c)) (not= :connector (get-in c [:data :object-type])))
+                  (let [p (loop [p (parent c) depth 0]
+                            (let [inner (last (filter #(and (= p (parent %)) (overlaps? (rect c) (rect %))) frames))]
+                              (if (and inner (< depth 8)) (recur (:item-id inner) (inc depth)) p)))]
+                    (if (= p (parent c)) db (upd/update-object db (assoc-in c [:data :parent-object-id] p))))
+                  db))
+              db objects))))
+
 (defn paste-objects
   "Adds copies of `objects` and selects them: a step down and right of the
   originals, or of the last paste of the same copy, or in the middle of the
@@ -392,7 +447,8 @@
         [db mapping] (if (seq color-defs) (theme/adopt-colors db file-id color-defs) [db nil])
         objects (remap-colors (limit-attachments db file-id (remove :deleted objects)) mapping)
         top (top-level objects)
-        bounds (rect/bounding-rect (map #(get-in % [:data :rect]) top))]
+        ;; Of all the objects, what lies in another one too, each as far as it reaches (AHc of Nlf's objects).
+        bounds (rect/bounding-rect (keep object-model/full-rect objects))]
     (if-not bounds
       db
       (let [visible (flow/sub db ::viewport/visible-canvas-rect vk)
@@ -432,7 +488,8 @@
                    (reroute-copies file-id copies))
             new-top (set (map (comp ids :item-id) top))
             ;; Where they lie gives them a parent unless they were put in one (kJ).
-            db (if parent db (move/sync-parents db file-id new-top :adopt-only? true))]
+            db (if parent db (move/sync-parents db file-id new-top :adopt-only? true))
+            db (adopt-by-overlap db file-id (map (comp ids :item-id) objects))]
         (-> (selection/set-selected-object-ids db vk new-top)
             ;; Original: save-paste-op (Mlf).
             (assoc ::last-paste-op [copy-id new-top])

@@ -4,5 +4,5 @@
 import {checkPastes} from '../lib/clipboard-apps.mjs';
 
 export default {
-  run: ctx => checkPastes(ctx, ['lucid-basic', 'lucid-shapes', 'lucid-groups', 'lucid-lines', 'lucid-misc'])
+  run: ctx => checkPastes(ctx, ['lucid-basic', 'lucid-shapes', 'lucid-groups', 'lucid-lines', 'lucid-misc', 'lucid-kinds', 'lucid-tables', 'lucid-icons', 'lucid-pools', 'lucid-generated', 'lucid-mindmap', 'lucid-orgchart', 'lucid-containers', 'lucid-matrix', 'lucid-mockup', 'lucid-mockup2', 'lucid-mockup3', 'lucid-mockup4'])
 };

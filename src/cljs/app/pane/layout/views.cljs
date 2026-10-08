@@ -8,6 +8,7 @@
             [app.root.frame :as frame]
             [app.root.state]
             [app.root.views :as root]
+            [board.debug.views.sidebar :as debug-sidebar]
             [clojure.string]
             [debug.sidebar.state]
             [items.model]
@@ -57,6 +58,8 @@
      [sync-status]
      ;; The AI chat sidebar (Rog), on the right while it is open.
      [ai-chat/sidebar]
+     ;; The debug sidebar (staff and developers; board.debug.views.sidebar), beside it.
+     [debug-sidebar/sidebar]
      [:div {:class (css :display :flex :flex-direction :column :flex 1 :position :relative :background-color (v :bg-canvas))}
       (into [:<>] children)]]))
 

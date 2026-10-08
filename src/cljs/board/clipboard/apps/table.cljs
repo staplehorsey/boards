@@ -40,7 +40,9 @@
                                    (reduce (fn [node m] (if (and (vector? node) (= m (first node))) node [m node])) piece marks))
                                  content))))))
 
-(defn- empty-blocks []
+(defn empty-blocks
+  "The blocks of a cell without text: an empty paragraph."
+  []
   {(random-uuid) {:tag :p :idx (str-index/key-between nil nil) :content [""]}})
 
 (defn cell
@@ -57,6 +59,10 @@
       align (assoc :text-align align)
       color (assoc :color color :deco :fill))))
 
+(def widths
+  "How wide each of the columns `sizes` says is in a table `total` wide, see board.table.model/fitted-widths."
+  model/fitted-widths)
+
 (defn make
   "{:object :items} of a table in `rect` of board `file-id`: its columns `widths` wide, a row for each of
   `rows`, each cell what (`cell-fn` row row-index row-item-id column-index column-id) says, its head and
@@ -69,7 +75,9 @@
         [ys _] (model/positions heights)
         object (-> (movable-add/new-unstyled-object db {:type :fresh-table} file-id)
                    (update :data dissoc :adding?)
-                   (update :data assoc :content nil :rect rect
+                   (update :data assoc :content nil
+                           ;; A table lies on whole units of the board, at the top left.
+                           :rect (cond-> rect (number? (:x rect)) (update :x js/Math.floor) (number? (:y rect)) (update :y js/Math.floor))
                            :cols (zipmap col-ids (map (fn [x w] {:x x :width w}) xs widths))
                            :rows (zipmap row-ids (map (fn [y h] {:y y :height h}) ys heights))))
         row-index (zipmap row-ids (range))
