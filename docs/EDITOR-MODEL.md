@@ -77,6 +77,42 @@ What this says:
   edit by the loser is lost.
 - Undo needs its own work (coalescing per typed run), separately from this.
 
+## What was built (diff sync)
+
+- **Wire.** An item write of a doc block or a board object is `{item-id parent-id item-type title deleted
+  diff base}` where `diff` is the transit text of `{:nw {key nested} :ow {key value} :pw [keys]}` against the
+  version with stag `base` (`items.sync.diff`, the qw shape). A first write, a delete and every other item
+  type still send the whole `data`; old clients still work.
+- **Server** (`server/src/diff.rs`, `items.rs`). A diff write takes the workspace's write lock (the row is
+  locked first), reads the stored data, applies the diff to the raw transit (cache references expanded, sorted
+  maps looked through, nothing decoded or retyped), re-derives the title, and writes the merge with the usual
+  stag. Two diffs to different keys of a block's `:nodes` both land; on a same-key conflict the later write wins
+  that key. A diff for an item the server doesn't have is refused and the client then writes the whole item.
+  When the stored version is newer than the diff's base, the writer's `written` answer carries the merged item
+  (`"merged": [...]`), so it converges; everyone else hears the commit as before. Group commit is unchanged
+  (jobs apply one after the other inside the transaction): `group-commit.mjs` and `perf/crash-test.mjs` pass.
+- **Client** (`items.realtime.state`). Pending items are written as diffs against what the server last had
+  (`:base`, plus `:sent` for what is in flight); a remote version of an item with local changes is merged
+  under them (`diff/merge-remote`: the remote's changes over its last known version applied to the local
+  data) instead of being dropped; the items queued are re-read from the store at flush time so a merge isn't
+  overwritten by a stale snapshot.
+- **Carets.** The selection of the open editor is kept as positions in the store; when a remote change to a
+  block arrives, positions in it are mapped through the node keys (`page.model/offset->key`, `key->offset`:
+  the position is after the character with that key, or after the last one before it if it is gone) and put
+  back after the text is drawn. Presence carets are sent as `[block key]` as well as `[block offset]`
+  (`:anchor-key`, `:focus-key`) and drawn at the key's place in the receiver's text.
+
+Load (`perf/load.mjs`, 100 editors, 100 viewers, 30 s, same release binary, `--diffs 1` writing objects'
+changes as diffs; every diff here is against stale base 0, so each answer carries the merged item):
+
+| | items to editor p50/p95/p99 ms | ack p50/p95/p99 ms | server CPU % | diverged |
+|---|---|---|---|---|
+| whole items | 36 / 81 / 110 | 41 / 68 / 86 | 66 | 0 of 40 |
+| diffs | 43 / 98 / 133 | 43 / 83 / 109 | 65 | 0 of 40 |
+
+The diff path costs about 7 ms at the median (a second round trip for the lock and the read, decode, apply,
+encode); the CPU is the same.
+
 ## Plan
 
 Only what the tests show failing, in the original's design: a per-key patch (inserts as a union, deletes as
