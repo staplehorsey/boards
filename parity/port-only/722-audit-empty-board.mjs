@@ -1,0 +1,52 @@
+import {items} from '../lib/doc.mjs';
+import {drawWith} from '../lib/ui.mjs';
+// Semantic audit checks (docs/SEMANTIC-AUDIT.md) that need an empty board. Each states what the
+// reference does (found by parity/doc-audit.mjs and by hand); some FAIL while their finding stands.
+export default {
+  async run({page, settle}) {
+    await page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
+    const failures = [];
+    const check = async (id, what, test) => {
+      try { const result = await test(); if (result !== true) failures.push(`${id}: ${what} (${result})`); }
+      catch (e) { failures.push(`${id}: ${what}: ${String(e.message).split('\n')[0]}`); }
+    };
+
+    // B2: the copy an alt-arrow makes is above the shape it was made from (22-shape-alt-arrows:
+    // reference orders 1, 2 and the connector 3; the port 1, 0 and 2).
+    await check('B2', 'the alt-arrow copy is above its source', async () => {
+      await drawWith(page, settle, 'Diagram shapes', [500, 400], [620, 470]);
+      await page.keyboard.press('Alt+ArrowRight');
+      await settle();
+      await page.keyboard.type('Next');
+      await page.keyboard.press('Escape');
+      await settle();
+      const shapes = (await items(page)).filter(i => i['item-type'] === 'object' && !i.deleted && i.data?.['object-type'] === 'shape')
+        .sort((a, b) => a.data.rect.x - b.data.rect.x);
+      const [source, copy] = shapes.map(s => s.data.order?.[0]);
+      return copy > source || `source order ${source}, copy order ${copy}`;
+    });
+
+    // C1: what a board copies is in the original's format (data-whi-clipboard, EDN), so the original
+    // and the port paste each other's objects.
+    await check('C1', 'copied objects are on the clipboard as data-whi-clipboard', async () => {
+      await page.keyboard.press('n');
+      await page.mouse.click(700, 400);
+      await page.waitForTimeout(800);
+      await page.keyboard.type('abc');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(500);
+      await page.mouse.click(800, 450);
+      await page.waitForTimeout(400);
+      await page.keyboard.press('Control+c');
+      await page.waitForTimeout(500);
+      const html = await page.evaluate(async () => {
+        const out = [];
+        for (const it of await navigator.clipboard.read()) if (it.types.includes('text/html')) out.push(await (await it.getType('text/html')).text());
+        return out.join('') || 'no html on the clipboard';
+      });
+      return /data-whi-clipboard/.test(html) || 'the html carries ' + (html.match(/data-[a-z-]+=/) || ['no data attribute'])[0];
+    });
+
+    if (failures.length) throw new Error(failures.length + ' audit checks fail: ' + failures.join(' | '));
+  }
+};

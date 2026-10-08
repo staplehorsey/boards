@@ -94,6 +94,7 @@ export async function runScenario({browser, target, baseUrl, scenario, fixtures}
   const checkpoints = [];
   const checkpoint = async (name, {png = true, dom = true, doc = true} = {}) => {
     await settle(page);
+    if (process.env.PARITY_DOC_ONLY) { png = false; dom = false; }
     const observation = {name, errors: errors.splice(0)};
     observation.events = await page.evaluate(() => window.__parity?.take() ?? []);
     if (dom) observation.dom = await page.evaluate(serializeDom);
