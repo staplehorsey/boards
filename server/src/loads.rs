@@ -558,7 +558,7 @@ mod tests {
         let now = chrono::Utc::now();
         Item {
             item_id: Uuid::new_v4(), workspace_id: Uuid::nil(), parent_id: None, item_type: "object".into(),
-            data: format!("[\"^ \",\"~:n\",{n}]"), title: String::new(), stag: n, created: now, updated: now, deleted: None,
+            data: format!("[\"^ \",\"~:n\",{n}]"), title: String::new(), stag: n, created: now, updated: now, deleted: None, merged: false,
         }
     }
 

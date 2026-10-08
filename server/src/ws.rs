@@ -588,7 +588,9 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                                 } else {
                                     json!({})
                                 };
-                                json!({"type": "written", "stag": written.last().map(|i| i.stag), "limits": limits})
+                                // A diff write that landed over others' changes: the item as merged.
+                                let merged: Vec<&crate::items::Item> = written.iter().filter(|i| i.merged).collect();
+                                json!({"type": "written", "stag": written.last().map(|i| i.stag), "limits": limits, "merged": merged})
                             }
                             Err(e) => {
                                 // Why, for the cases the client acts on (a plan's limits).

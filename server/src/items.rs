@@ -28,20 +28,54 @@ pub struct Item {
     pub created: DateTime<Utc>,
     pub updated: DateTime<Utc>,
     pub deleted: Option<DateTime<Utc>>,
+    /// Set on the answer to a diff write that was applied over a newer version of the item
+    /// (others' changes are in it): the writer then needs the merged item. Not stored or sent.
+    #[sqlx(skip)]
+    #[serde(skip)]
+    pub merged: bool,
 }
 
 /// An item as a client writes it.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(from = "WireWrite")]
 pub struct ItemWrite {
     pub item_id: Uuid,
     pub parent_id: Option<Uuid>,
     pub item_type: String,
+    /// The item's data (transit JSON), or, for a diff write, `diff::marker` of it.
     pub data: String,
-    #[serde(default)]
     pub title: String,
-    #[serde(default)]
     pub deleted: bool,
+}
+
+/// A write as a client sends it: the item's data, or the diff of it against the version
+/// (`base`, a stag) the client last had (crate::diff).
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct WireWrite {
+    item_id: Uuid,
+    parent_id: Option<Uuid>,
+    item_type: String,
+    #[serde(default)]
+    data: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    deleted: bool,
+    #[serde(default)]
+    diff: Option<String>,
+    #[serde(default)]
+    base: Option<i64>,
+}
+
+impl From<WireWrite> for ItemWrite {
+    fn from(w: WireWrite) -> ItemWrite {
+        let data = match w.diff {
+            Some(d) if !w.deleted => crate::diff::marker(w.base.unwrap_or(0), &d),
+            _ => w.data,
+        };
+        ItemWrite { item_id: w.item_id, parent_id: w.parent_id, item_type: w.item_type, data, title: w.title, deleted: w.deleted }
+    }
 }
 
 /// Item types a client may write into a workspace.
@@ -167,6 +201,33 @@ pub(crate) async fn apply(
     origin: Option<Uuid>,
 ) -> ApiResult<Applied> {
     let n = items.len() as i64;
+    let mut items = items;
+    // Diff writes (crate::diff): applied to what is stored now. The workspace's row is locked
+    // first, so nothing is written to it between reading the stored data and writing the merge.
+    let mut merged: std::collections::HashSet<Uuid> = Default::default();
+    if items.iter().any(|i| crate::diff::unmarker(&i.data).is_some()) {
+        sqlx::query("SELECT 1 FROM workspaces WHERE workspace_id = $1 FOR UPDATE").bind(workspace).execute(&mut *tx).await?;
+        let diff_ids: Vec<Uuid> = items.iter().filter(|i| crate::diff::unmarker(&i.data).is_some()).map(|i| i.item_id).collect();
+        let stored: Vec<(Uuid, String, i64)> =
+            sqlx::query_as("SELECT item_id, data, stag FROM items WHERE item_id = ANY($1) AND workspace_id = $2")
+                .bind(&diff_ids)
+                .bind(workspace)
+                .fetch_all(&mut *tx)
+                .await?;
+        let stored: std::collections::HashMap<Uuid, (String, i64)> = stored.into_iter().map(|(id, d, s)| (id, (d, s))).collect();
+        for it in items.iter_mut() {
+            let Some((base, diff)) = crate::diff::unmarker(&it.data) else { continue };
+            let Some((data, stag)) = stored.get(&it.item_id) else {
+                return Err(ApiError::BadRequest("a diff of an item the server doesn't have".into()));
+            };
+            let text = crate::diff::merge(data, diff).map_err(ApiError::BadRequest)?;
+            it.title = crate::diff::title_of(&text);
+            it.data = text;
+            if *stag > base {
+                merged.insert(it.item_id);
+            }
+        }
+    }
     let ids: Vec<Uuid> = items.iter().map(|i| i.item_id).collect();
     // A workspace's writes take its stags one after the other: the row of
     // `workspaces` is locked from taking them to the commit. So what can be
@@ -203,7 +264,7 @@ pub(crate) async fn apply(
     parents.sort();
     parents.dedup();
     let mut above = if moves_containers { Default::default() } else { crate::sharing::lineages(&mut *tx, &parents).await? };
-    let out: Vec<Item> = sqlx::query_as(
+    let mut out: Vec<Item> = sqlx::query_as(
         "WITH s AS (
              UPDATE workspaces SET last_stag = last_stag + $2
              WHERE workspace_id = $1 AND deleted IS NULL AND suspended IS NULL RETURNING last_stag),
@@ -246,6 +307,9 @@ pub(crate) async fn apply(
             true => ApiError::NotFound("workspace".into()),
             false => ApiError::Forbidden("item belongs to another workspace".into()),
         });
+    }
+    for i in out.iter_mut() {
+        i.merged = merged.contains(&i.item_id);
     }
     let last = out.last().map(|i| i.stag).unwrap_or_default();
     if moves_containers {
@@ -372,7 +436,7 @@ pub async fn list_log(
     .fetch_all(db)
     .await?;
     let item = |(ktag, _, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id): Version| Item {
-        item_id, workspace_id, parent_id, item_type, data, title, stag: ktag, created, updated, deleted,
+        item_id, workspace_id, parent_id, item_type, data, title, stag: ktag, created, updated, deleted, merged: false,
     };
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
@@ -410,6 +474,34 @@ pub async fn list_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Diff writes are applied to what is stored: two to different keys of a block's text both
+    /// land, with the second saying it landed over a newer version.
+    /// Needs a database (DATABASE_URL, migrated); skipped without one.
+    #[tokio::test]
+    async fn diff_writes_merge_by_key() {
+        let Ok(url) = std::env::var("DATABASE_URL") else { return };
+        let db = sqlx::PgPool::connect(&url).await.unwrap();
+        let hub = Hub::default();
+        let (w, user, page, block) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        sqlx::query("INSERT INTO workspaces (workspace_id, name) VALUES ($1, 'diff test')").bind(w).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO users (user_id, idp_subject, email) VALUES ($1, $2, 'd@test.dev')").bind(user).bind(format!("test:{user}")).execute(&db).await.unwrap();
+        let write = |item_type: &str, id, parent, data: String| ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(), data, title: String::new(), deleted: false };
+        let first = serde_json::json!(["^ ", "~:tag", "~:p", "~:nodes", ["~#AVLMap", ["^ ", "12/a/", "H"]]]).to_string();
+        let created = write_unchecked(&db, &hub, w, user, vec![write("file", page, w, "{}".into()), write("block", block, page, first)], None).await.unwrap();
+        let base = created[1].stag;
+        let diff = |key: &str, ch: &str| serde_json::json!(["^ ", "~:nw", ["^ ", "~:nodes", ["^ ", "~:ow", ["^ ", key, ch]]]]).to_string();
+        let a = write_unchecked(&db, &hub, w, user, vec![write("block", block, page, crate::diff::marker(base, &diff("11/b/", "A")))], None).await.unwrap();
+        assert!(!a[0].merged, "against the newest version: nothing to send back");
+        let b = write_unchecked(&db, &hub, w, user, vec![write("block", block, page, crate::diff::marker(base, &diff("13/c/", "B")))], None).await.unwrap();
+        assert!(b[0].merged, "against an older version: the merge goes back");
+        for k in ["11/b/", "12/a/", "13/c/"] {
+            assert!(b[0].data.contains(k), "{k} in {}", b[0].data);
+        }
+        // A diff of an item the server doesn't have is refused.
+        let err = write_unchecked(&db, &hub, w, user, vec![write("block", Uuid::new_v4(), page, crate::diff::marker(1, &diff("x", "y")))], None).await;
+        assert!(matches!(err, Err(ApiError::BadRequest(_))));
+    }
 
     /// A write takes one stag per item (the later of two versions of an item
     /// in one batch wins), logs objects, keeps a deletion's time, and writes

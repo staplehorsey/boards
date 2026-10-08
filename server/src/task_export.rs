@@ -273,6 +273,7 @@ mod tests {
             created: t,
             updated: t,
             deleted: None,
+            merged: false,
         }
     }
 

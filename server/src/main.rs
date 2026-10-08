@@ -23,6 +23,7 @@ mod commit;
 mod billing_plans;
 mod config;
 mod connect;
+mod diff;
 mod doc;
 mod domains;
 mod emojis;
