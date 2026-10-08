@@ -52,15 +52,30 @@ time".
 - Editor selection is `[block-id char-offset]`. Presence carets are sent as `[block offset]`
   (`editor.multiplayer`). After a remote replacement of the block, offsets mean something else.
 
-## Predicted failures (tested in `tests/server/doc-concurrent.mjs`)
+## Results on our port (tests/server/doc-concurrent.mjs, Alice and Bob in one doc)
 
-1. Two people typing in one paragraph at once: the later write replaces the earlier, so one person's
-   characters are lost (or, with `keep-local`, the remote ones never arrive until the local write is acked and
-   then are overwritten).
-2. The local caret is a char offset, so a remote insert before it shifts the text under the caret.
-3. Comment anchors and marks are entries of the block; they survive only if the block item survives.
-4. Presence carets drift as offsets.
-5. Undo restores a whole earlier block version, including the other person's text.
+Run against this branch (main 96b1ca2 plus lane H). Three clients' worth of cases; "expected" is what the
+original's key-wise merge gives. All eight fail.
+
+| Case | Expected | Observed |
+|---|---|---|
+| Different spots: Alice types `AAAA` at the start of "Hello world", Bob `BBBB` at the end, together | `AAAAHello worldBBBB` on both and on the server | Alice, Bob and the server: `Hello worldBBBB`. Alice's four characters are gone |
+| Same spot: both at the end of "Same", `1111` and `2222` together | "Same" + the eight characters in one shared order | all three: `Same2222`. Alice's `1111` is gone |
+| Remote typing before my caret: Bob's caret after "Hello", Alice types `>>> ` at the start, then Bob types `X` | `>>> HelloX world` | `X>>> Hello world`. Bob's caret was reset to offset 1 (expected 9) when Alice's version replaced the block |
+| Bold mark: "two" bold in "one two three"; Bob types `__` inside it, Alice `!!` at the end, together | `one tw__o three!!`, "two" bold | `one tw__o three` on both, bold `tw__o`. The mark survives (Bob's write carried it), Alice's `!!` is gone |
+| Comment anchor: "text" marked in "anchor text here"; Bob types `>>` at the start, Alice `!!` at the end, together | `>>anchor text here!!`, "text" still marked | `>>anchor text here`, "text" marked. Alice's `!!` is gone (when the two writes are not simultaneous, the anchor survives) |
+| Presence caret: Alice's caret after "Hello", Bob types `>>>>` before it | Alice's caret after ">>>>Hello" (offset 9), drawn there for Bob | Alice's own caret at 0, Bob draws it at 0 (the replacement reset the caret) |
+| Undo, alone (control) | typing `AAA` is taken back: `Base` | the whole paragraph is gone: in a doc, undo takes the block's creation and its typing as one step however long the pause. This is a gap of its own, not about co-editing |
+| Undo, with Bob typing `BBB` meanwhile | `BBBBase` | blank doc on both (same granularity problem, so this case can't judge "only my own" until that is fixed) |
+
+What this says:
+- **Confirmed:** one person's typing is lost whenever two write one block at once, both when they hit
+  different spots and the same spot. The last write wins whole. The theory holds for the data.
+- **Confirmed, and worse than predicted:** the local editor's caret does not drift, it is reset to the
+  start (or offset 1) when a remote version of its block arrives, and presence carets follow it there.
+- Marks and comment anchors are safe only because the winning version carried them; a concurrent mark
+  edit by the loser is lost.
+- Undo needs its own work (coalescing per typed run), separately from this.
 
 ## Plan
 

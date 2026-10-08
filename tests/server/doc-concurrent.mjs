@@ -12,8 +12,42 @@ const check = async (label, fn) => {
 };
 
 const paragraph = page => page.locator('[data-wc=page-viewport] [data-block-id]').nth(1);
-const text = async page => (await paragraph(page).innerText()).replace(/[⁠​]/g, '');
+const text = async page => (await paragraph(page).innerText({timeout: 3000}).catch(() => '')).replace(/[⁠​]/g, '');
+let docId;
+let docs = 0;
+let lastTitle;
 const settle = ms => new Promise(r => setTimeout(r, ms));
+
+// The offset of the focus of the page's selection in the paragraph, and the text bold in it.
+const ownCaret = page => page.evaluate(() => {
+  const el = document.querySelectorAll('[data-wc=page-viewport] [data-block-id]')[1], sel = getSelection();
+  if (!el || !sel.focusNode || !el.contains(sel.focusNode)) return null;
+  const r = document.createRange(); r.setStart(el, 0); r.setEnd(sel.focusNode, sel.focusOffset);
+  return r.toString().replace(/[\u2060\u200b]/g, '').length;
+});
+const boldText = page => paragraph(page).evaluate(el => {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let out = '', n;
+  while ((n = w.nextNode())) if (+getComputedStyle(n.parentElement).fontWeight >= 600) out += n.data;
+  return out.replace(/[\u2060\u200b]/g, '');
+});
+// The offset another person's caret is drawn at in this page: the one whose position is nearest to it.
+const othersCaret = page => page.evaluate(() => {
+  const caret = document.querySelector('[data-wc=doc-presence] [data-wc=doc-caret]');
+  const el = document.querySelectorAll('[data-wc=page-viewport] [data-block-id]')[1];
+  if (!caret || !el) return null;
+  const x = caret.getBoundingClientRect().left;
+  const nodes = []; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) nodes.push(n);
+  let best = null, at = 0;
+  for (const t of nodes) for (let i = 0; i <= t.length; i++) {
+    const r = document.createRange(); r.setStart(t, i); r.setEnd(t, i);
+    const left = r.getBoundingClientRect().left;
+    const d = Math.abs(left - x);
+    if (best === null || d < best) best = d, at = nodes.slice(0, nodes.indexOf(t)).reduce((a, m) => a + m.length, 0) + i;
+  }
+  return at;
+});
+const all = async (alice, bob) => `Alice ${JSON.stringify(await text(alice.page))}, Bob ${JSON.stringify(await text(bob.page))}, server ${JSON.stringify(await stored(bob).catch(e => '(unreadable: ' + e.message.split('\n')[0] + ')'))}`;
 
 // A fresh doc with the one paragraph `first`, open for Alice and Bob (who has its link).
 async function newDoc(alice, bob, first) {
@@ -24,27 +58,35 @@ async function newDoc(alice, bob, first) {
   await a.waitForTimeout(500);
   await a.getByText('Doc', {exact: true}).first().click();
   await a.waitForTimeout(1500);
-  await a.keyboard.type('Concurrent');
+  const title = lastTitle = `Concurrent ${++docs}`;
+  await a.keyboard.type(title);
   await a.keyboard.press('Enter');
   await a.keyboard.type(first);
   await settle(1500);
-  await bob.page.goto(a.url());
-  await ready(bob.page);
+  docId = await a.evaluate(() => window.__boards.selectedId());
+  await bob.page.getByText(title, {exact: true}).first().click({timeout: 20000});
   await waitFor(async () => (await text(bob.page)) === first, {message: 'Bob sees the paragraph'});
 }
 
 // The caret at offset `n` of the paragraph, the editor focused.
 async function caretAt(page, n) {
   await paragraph(page).click();
+  if (n === 'end') { await page.keyboard.press('End'); return; }
   await page.keyboard.press('Home');
   for (let i = 0; i < n; i++) await page.keyboard.press('ArrowRight');
 }
 
-// What a fresh load of the doc says (what the server holds).
-async function stored(browser, url, name) {
-  const who = await login(browser, name, new URL(url).pathname);
-  try { await waitFor(async () => (await paragraph(who.page).count()) > 0, {message: 'stored paragraph'}); return await text(who.page); }
-  finally { await who.ctx.close(); }
+// What a fresh load of the doc says (what the server holds), as Bob sees it on a new page.
+async function stored(bob) {
+  const page = await bob.ctx.newPage();
+  try {
+    await page.goto(BASE);
+    await ready(page);
+    await page.getByText(lastTitle, {exact: true}).first().click({timeout: 20000});
+    await waitFor(async () => (await paragraph(page).count()) > 0, {message: 'stored paragraph'});
+    await page.waitForTimeout(500);
+    return await text(page);
+  } finally { await page.close(); }
 }
 
 const browser = await launchBrowser();
@@ -59,13 +101,12 @@ try {
   await check('typing at different spots: every character survives, both agree', async () => {
     await newDoc(alice, bob, 'Hello world');
     await caretAt(alice.page, 0);
-    await caretAt(bob.page, 11);
+    await caretAt(bob.page, 'end');
     await Promise.all([alice.page.keyboard.type('AAAA', {delay: 40}), bob.page.keyboard.type('BBBB', {delay: 40})]);
     await settle(2500);
     const [ta, tb] = [await text(alice.page), await text(bob.page)];
-    assert.equal(ta, 'AAAAHello worldBBBB', `Alice has ${JSON.stringify(ta)}`);
-    assert.equal(tb, ta, `Bob has ${JSON.stringify(tb)}`);
-    assert.equal(await stored(browser, alice.page.url(), 'CcCarol1'), ta, 'the server holds the same text');
+    assert.ok(ta === 'AAAAHello worldBBBB' && tb === ta, `expected "AAAAHello worldBBBB": ${await all(alice, bob)}`);
+    assert.equal(await stored(bob), ta, 'the server holds the same text');
   });
 
   await check('typing at the same spot: every character survives, in an order both agree on', async () => {
@@ -75,9 +116,9 @@ try {
     await Promise.all([alice.page.keyboard.type('1111', {delay: 40}), bob.page.keyboard.type('2222', {delay: 40})]);
     await settle(2500);
     const [ta, tb] = [await text(alice.page), await text(bob.page)];
-    assert.ok(ta.startsWith('Same') && [...ta.slice(4)].sort().join('') === '11112222', `Alice has ${JSON.stringify(ta)}`);
-    assert.equal(tb, ta, `Bob has ${JSON.stringify(tb)}`);
-    assert.equal(await stored(browser, alice.page.url(), 'CcCarol2'), ta, 'the server holds the same text');
+    assert.ok(ta.startsWith('Same') && [...ta.slice(4)].sort().join('') === '11112222' && tb === ta,
+      `expected Same + the eight characters in one order: ${await all(alice, bob)}`);
+    assert.equal(await stored(bob), ta, 'the server holds the same text');
   });
 
   await check('remote typing before my caret leaves it on the same character', async () => {
@@ -89,7 +130,7 @@ try {
     await settle(500);
     await bob.page.keyboard.type('X');
     await settle(1500);
-    assert.equal(await text(bob.page), '>>> HelloX world', 'Bob typed where his caret was');
+    assert.equal(await text(bob.page), '>>> HelloX world', `Bob typed where his caret was; Bob's caret is at ${await ownCaret(bob.page)} (expected 9); ${await all(alice, bob)}`);
   });
 
   await check('a bold mark survives typing inside it and around it', async () => {
@@ -98,14 +139,15 @@ try {
     for (let i = 0; i < 3; i++) await alice.page.keyboard.press('Shift+ArrowRight');
     await alice.page.keyboard.press('Control+b'); // "two" bold
     await settle(1500);
+    assert.equal(await boldText(alice.page), 'two', 'setup: Alice made "two" bold');
+    await waitFor(async () => (await boldText(bob.page)) === 'two', {message: 'Bob sees "two" bold'});
     await caretAt(bob.page, 6); // inside "two"
-    await caretAt(alice.page, 13);
+    await caretAt(alice.page, 'end');
     await Promise.all([bob.page.keyboard.type('__', {delay: 40}), alice.page.keyboard.type('!!', {delay: 40})]);
     await settle(2500);
+    const seen = async () => `Alice ${JSON.stringify(await text(alice.page))} bold ${JSON.stringify(await boldText(alice.page))}, Bob ${JSON.stringify(await text(bob.page))} bold ${JSON.stringify(await boldText(bob.page))}`;
     for (const who of [alice, bob]) {
-      assert.equal(await text(who.page), 'one tw__o three!!', `${who.name} has ${JSON.stringify(await text(who.page))}`);
-      const bold = await paragraph(who.page).evaluate(el => [...el.querySelectorAll('strong,b,[style*="bold"],[class*="bold"]')].map(e => e.textContent).join('|'));
-      assert.ok(/tw/.test(bold) && /o\b|o$/.test(bold) || bold.includes('two') || bold.includes('tw__o'), `${who.name}: the bold text is ${JSON.stringify(bold)}`);
+      assert.ok(await text(who.page) === 'one tw__o three!!' && (await boldText(who.page)).replace(/_/g, '') === 'two', `expected text "one tw__o three!!" with "two" bold: ${await seen()}`);
     }
   });
 
@@ -113,42 +155,52 @@ try {
     await newDoc(alice, bob, 'anchor text here');
     await caretAt(alice.page, 7);
     for (let i = 0; i < 4; i++) await alice.page.keyboard.press('Shift+ArrowRight');
-    await alice.page.keyboard.press('Control+Alt+m').catch(() => {});
-    const before = await paragraph(alice.page).evaluate(el => el.querySelectorAll('[data-comment-tag]').length);
-    assert.ok(before > 0, 'no comment anchor could be made with the shortcut (setup)');
+    await alice.page.keyboard.press('ControlOrMeta+Shift+m');
+    await settle(800);
+    await alice.page.keyboard.type('A thread on the words');
+    await alice.page.locator('[data-wc="comment-save-button"]').click();
+    await settle(1500);
+    const anchored = page => paragraph(page).evaluate(el => [...el.querySelectorAll('[data-comment-tag]')].map(e => e.textContent).join(''));
+    assert.equal(await anchored(alice.page), 'text', 'setup: the words are marked for Alice');
+    await waitFor(async () => (await anchored(bob.page)) === 'text', {message: 'Bob sees the mark'});
     await caretAt(bob.page, 0);
-    await bob.page.keyboard.type('>>', {delay: 40});
-    await settle(2000);
-    const anchored = await paragraph(alice.page).evaluate(el => [...el.querySelectorAll('[data-comment-tag]')].map(e => e.textContent).join(''));
-    assert.equal(anchored, 'text', `the anchored text is ${JSON.stringify(anchored)}`);
+    await caretAt(alice.page, 'end');
+    await Promise.all([bob.page.keyboard.type('>>', {delay: 40}), alice.page.keyboard.type('!!', {delay: 40})]);
+    await settle(2500);
+    for (const who of [alice, bob]) {
+      assert.ok(await anchored(who.page) === 'text' && (await text(who.page)) === '>>anchor text here!!',
+        `expected ">>anchor text here!!" with "text" marked: ${who.name} has ${JSON.stringify(await text(who.page))} marked ${JSON.stringify(await anchored(who.page))}`);
+    }
   });
 
   await check('another person\'s caret stays on its character when I type before it', async () => {
     await newDoc(alice, bob, 'Hello world');
     await caretAt(alice.page, 5);
-    await settle(800);
-    const spot = page => page.evaluate(() => {
-      const caret = document.querySelector('[data-wc=doc-presence] [data-user], [data-wc=doc-presence] > *');
-      const el = document.querySelector('[data-wc=page-viewport] [data-block-id]:nth-of-type(2)') || document.querySelectorAll('[data-wc=page-viewport] [data-block-id]')[1];
-      if (!caret || !el) return null;
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      const r = caret.getBoundingClientRect();
-      const base = el.getBoundingClientRect();
-      return {x: r.left, y: r.top, width: r.width, left: base.left};
-    });
-    const first = await spot(bob.page);
-    assert.ok(first, 'Bob sees Alice\'s caret');
+    await settle(1200);
+    const first = await othersCaret(bob.page);
+    assert.equal(first, 5, 'setup: Bob sees Alice\'s caret after "Hello"');
     await caretAt(bob.page, 0);
     await bob.page.keyboard.type('>>>>', {delay: 40});
-    await settle(2000);
-    const second = await spot(bob.page);
-    assert.ok(second, 'Bob still sees Alice\'s caret');
-    const moved = second.x - first.x;
-    assert.ok(moved > 10, `Alice's caret moved ${moved}px right with the 4 characters typed before it`);
+    await settle(2500);
+    const seenByBob = await othersCaret(bob.page);
+    const ownAlice = await ownCaret(alice.page);
+    assert.ok(seenByBob === 9 && ownAlice === 9, `Alice's caret should be at 9 (after ">>>>Hello"): Bob draws it at ${seenByBob}, Alice's own caret is at ${ownAlice}; ${await all(alice, bob)}`);
+  });
+
+  await check('control, alone: undo takes back the last typed run only', async () => {
+    await newDoc(alice, bob, 'Base');
+    await settle(6000); // typing within a few seconds of each other is one undo step
+    await caretAt(alice.page, 4);
+    await alice.page.keyboard.type('AAA', {delay: 40});
+    await settle(1500);
+    await alice.page.keyboard.press('Control+z');
+    await settle(1500);
+    assert.equal(await text(alice.page), 'Base', `Alice has ${JSON.stringify(await text(alice.page))}`);
   });
 
   await check('undo takes back only my own typing', async () => {
     await newDoc(alice, bob, 'Base');
+    await settle(6000); // typing within a few seconds of each other is one undo step
     await caretAt(alice.page, 4);
     await alice.page.keyboard.type('AAA', {delay: 40});
     await settle(1500);
@@ -158,8 +210,7 @@ try {
     await alice.page.keyboard.press('Control+z');
     await settle(2000);
     const [ta, tb] = [await text(alice.page), await text(bob.page)];
-    assert.equal(ta, 'BBBBase', `Alice has ${JSON.stringify(ta)}`);
-    assert.equal(tb, ta, `Bob has ${JSON.stringify(tb)}`);
+    assert.ok(ta === 'BBBBase' && tb === ta, `expected "BBBBase" (only Alice's AAA taken back): ${await all(alice, bob)}`);
   });
 } finally {
   await browser.close();
