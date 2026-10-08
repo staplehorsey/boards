@@ -324,7 +324,24 @@ class Client {
 
   mark() { return `e|${this.idx}|${++this.seq}|${now().toFixed(2)}`; }
 
+  // With cfg.diffs, a write to an object the server has is a diff of its data (what the web client
+  // sends: server/src/diff.rs): the mark and the position, as the object's data map changes.
+  asDiffs(items) {
+    return items.map(it => {
+      if (it.deleted || !this.known.has(it['item-id'])) { this.known.add(it['item-id']); return it; }
+      const mark = /"~:perf","([^"]*)"/.exec(it.data)?.[1];
+      const rect = /"~:x",(-?\d+),"~:y",(-?\d+)\]$/.exec(it.data.replace(/,"~:perf","[^"]*"\]$/, ']'));
+      const ow = ['^ ', ...(mark ? ['~:perf', mark] : []), ...(rect ? ['~:moved', ['^ ', '~:x', +rect[1], '~:y', +rect[2]]] : [])];
+      return {'item-id': it['item-id'], 'parent-id': it['parent-id'], 'item-type': it['item-type'], title: '', deleted: false,
+        diff: JSON.stringify(['^ ', '~:ow', ow]), base: 0};
+    });
+  }
+
   write(items) {
+    if (cfg.diffs) {
+      this.known ??= new Set(cfg.objectIds);
+      items = this.asDiffs(items);
+    }
     this.pending.push({t: now(), items});
     stats.writes++;
     stats.writeItems += items.length;

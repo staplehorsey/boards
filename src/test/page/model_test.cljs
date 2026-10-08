@@ -79,3 +79,16 @@
       (let [typed (model/title-data {} (model/normalize-title "My ") "My ")]
         (is (= "My" (:title typed)))
         (is (= "My " (model/title-text (:nodes typed))))))))
+
+(deftest positions-follow-the-characters-they-are-after
+  (let [nodes {"12/a/" "H" "13/a/" {:tag :b :dep "d"} "14/a/" "i" "15/a/" {:tag :b :dep "d" :close "d"} "16/a/" "!"}]
+    (is (nil? (model/offset->key nodes 0)))
+    (is (= "12/a/" (model/offset->key nodes 1)))
+    (is (= "14/a/" (model/offset->key nodes 2)))
+    (is (= "16/a/" (model/offset->key nodes 3)))
+    ;; Someone types before: the position is still after the same character.
+    (let [now (assoc nodes "11/b/" "A" "115/b/" "B")]
+      (is (= 4 (model/key->offset now "14/a/")))
+      (is (= 0 (model/key->offset now nil))))
+    ;; The character is gone: the position is after the last one before it.
+    (is (= 1 (model/key->offset (dissoc nodes "14/a/") "14/a/")))))

@@ -295,7 +295,13 @@
     IDeref
     (-deref [_] (input/pending @flow/app-db editor-id))
     IReset
-    (-reset! [_ v] (swap! flow/app-db input/set-pending editor-id v) v)))
+    ;; What waits to be placed is the selection from now on (the DOM's follows a moment later).
+    (-reset! [_ v] (swap! flow/app-db
+                          (fn [db]
+                            (let [db (input/set-pending db editor-id v)
+                                  [a f] (cond (map? v) [(:anchor v) (:focus v)] (vector? v) [v v])]
+                              (if (and a f) (input/set-selection db editor-id a f) db))))
+      v)))
 
 (defn- selection-now
   "[anchor focus] of the editor's selection: the one the last edit left

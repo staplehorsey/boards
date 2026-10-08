@@ -7,7 +7,8 @@ import {BASE, api, assert, launchBrowser, login, ready, waitFor} from './lib.mjs
 
 const results = [];
 const check = async (label, fn) => {
-  try { await fn(); results.push([label, true]); console.log(`  ok   ${label}`); }
+  if (process.env.ONLY && !label.includes(process.env.ONLY)) return;
+  for (let i = 0; i < +(process.env.REPEAT || 1); i++) try { await fn(); results.push([label, true]); console.log(`  ok   ${label}`); }
   catch (e) { results.push([label, false]); console.log(`  FAIL ${label}: ${String(e.message).split('\n')[0].slice(0, 300)}`); }
 };
 
