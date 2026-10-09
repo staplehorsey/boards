@@ -68,6 +68,13 @@
   (when-let [id (object-id block-id)]
     (when (number? offset) [id offset])))
 
+(defn- key-point
+  "[block-id node-key] of a caret in a doc anchored to the character it follows (nil: the start of
+  the block), as it arrives: [\"id\" \"12/ab/\"]."
+  [[block-id k]]
+  (when-let [id (object-id block-id)]
+    (when (or (nil? k) (string? k)) [id k])))
+
 (defn presence-user
   "What a connection's presence message says, as the user shown for it:
   its :pos, :selection (a set of object ids), :cells (the selected cells of
@@ -77,11 +84,14 @@
   :delta}) and the selection rect it drags (:selection-rect {:origin}); in a
   doc, the :anchor and :focus ([block-id offset]) of its selection.
   Object ids arrive as strings; items are keyed by uuid."
-  [user-id {:keys [pos selection name input-object moving selection-rect view anchor focus cells]}]
+  [user-id {:keys [pos selection name input-object moving selection-rect view anchor focus cells anchor-key focus-key]}]
   (cond-> {:user-id user-id :name name :color (user-color user-id)
            :pos (point pos)
            :selection (into #{} (keep object-id) selection)}
     (and (text-point anchor) (text-point focus)) (assoc :anchor (text-point anchor) :focus (text-point focus))
+    ;; The same carets as the characters they follow (node keys), which stay right as the text changes.
+    (and (vector? anchor-key) (vector? focus-key) (key-point anchor-key) (key-point focus-key))
+    (assoc :anchor-key (key-point anchor-key) :focus-key (key-point focus-key))
     (view-rect view) (assoc :view (view-rect view))
     (seq (cells-of cells)) (assoc :cells (cells-of cells))
     (object-id input-object) (assoc :input-object (object-id input-object))

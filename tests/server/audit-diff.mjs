@@ -63,4 +63,52 @@ await proof('D3', 'a diff sent again (its answer was lost) doesn\'t undo a newer
   assert.ok(data.includes('"K"'), `the newer change was undone: ${data}`);
 });
 
+await proof('D4', 'a diff of a deleted item leaves it deleted (and says so), unless the write restores it', async () => {
+  const p = await paragraph({'12/a/': 'H'});
+  const s = await socket(`workspace-id=${w}`, {'x-dev-user': ann.email});
+  // Someone deletes the paragraph; a writer who hasn't heard sends a diff of it.
+  await ann.write(w, [{'item-id': p.block, 'parent-id': p.page, 'item-type': 'block', title: '', deleted: true, data: JSON.stringify(['^ ', '~:tag', '~:p'])}]);
+  const answer = await s.write([diffWrite(p, {'13/b/': 'i'}, (await ann.call('items.get', {'item-id': p.block})).stag)]);
+  assert.equal(answer.type, 'written', JSON.stringify(answer));
+  assert.ok((answer.deleted ?? []).some(i => i['item-id'] === p.block), `not answered as deleted: ${JSON.stringify(answer)}`);
+  const kept = await ann.call('items.get', {'item-id': p.block});
+  assert.ok(kept.deleted, 'the diff undeleted the item');
+  // The same diff, restoring.
+  const back = await s.write([{...diffWrite(p, {'14/c/': '!'}, kept.stag), restore: true}]);
+  s.close();
+  assert.equal(back.type, 'written', JSON.stringify(back));
+  const now = await ann.call('items.get', {'item-id': p.block});
+  assert.ok(!now.deleted, 'a restoring diff left it deleted');
+});
+
+await proof('D5', 'two concurrent reaction diffs of one comment both land', async () => {
+  const p = await paragraph({'12/a/': 'H'});
+  const comment = uuid();
+  const annId = (await ann.call('account.get-user'))['user-id'];
+  await ann.write(w, [{'item-id': comment, 'parent-id': p.page, 'item-type': 'comment', title: '',
+    data: JSON.stringify(['^ ', '~:user-id', `~u${annId}`, '~:text', 'hi', '~:user-reactions', ['^ ']])}]);
+  const base = (await ann.call('items.get', {'item-id': comment})).stag;
+  const react = (user, emoji) => ({'item-id': comment, 'parent-id': p.page, 'item-type': 'comment', title: '', base,
+    diff: JSON.stringify(['^ ', '~:nw', ['^ ', '~:user-reactions', ['^ ', '~:ow', ['^ ', user, ['~#set', [emoji]]]]]])});
+  const s = await socket(`workspace-id=${w}`, {'x-dev-user': ann.email});
+  // Two reactions, each made against the same version (as two clients do).
+  await s.write([react('~ua1', '👍')]);
+  await s.write([react('~ub2', '🎉')]);
+  s.close();
+  const data = (await ann.call('items.get', {'item-id': comment})).data;
+  assert.ok(data.includes('a1') && data.includes('👍') && data.includes('b2') && data.includes('🎉'), `a reaction was lost: ${data}`);
+});
+
+await proof('D6', 'a diff sets updated-by, and touches the parent doc', async () => {
+  const p = await paragraph({'12/a/': 'H'});
+  const annId = (await ann.call('account.get-user'))['user-id'];
+  const before = await ann.call('items.get', {'item-id': p.page});
+  await ann.write(w, [diffWrite(p, {'13/b/': 'i'})]);
+  const block = await ann.call('items.get', {'item-id': p.block});
+  const page = await ann.call('items.get', {'item-id': p.page});
+  assert.equal(block['updated-by'], annId);
+  assert.equal(page['updated-by'], annId);
+  assert.ok(new Date(page.updated) >= new Date(before.updated), 'the doc was not touched');
+});
+
 report('server audit, diff writes');

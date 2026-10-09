@@ -56,3 +56,10 @@
   (is (nil? (:focus (mp/presence-user "u1" {:name "Ada" :anchor ["" 1] :focus ["" 1]}))) "no block id")
   (is (nil? (:anchor (mp/presence-user "u1" {:name "Ada"})))))
 
+
+(deftest a-doc-caret-can-be-the-character-it-follows
+  (let [id (str (random-uuid))
+        u (mp/presence-user "u1" {:name "Ada" :anchor [id 2] :focus [id 2] :anchor-key [id "12/a/"] :focus-key [id nil]})]
+    (is (= [(uuid id) "12/a/"] (:anchor-key u)))
+    (is (= [(uuid id) nil] (:focus-key u)))
+    (is (nil? (:anchor-key (mp/presence-user "u1" {:name "Ada" :anchor [id 2] :focus [id 2] :anchor-key [id "12/a/"]}))) "both or none")))

@@ -6,6 +6,7 @@
   (the slate-style input handling of the editor)."
   (:refer-clojure :exclude [split-at])
   (:require [account.state.user]
+            [app.transit :as transit]
             [board.contextbar.freeze :as bar-freeze]
             [clojure.string :as str]
             [editor.core.model.frame :as frame-model]
@@ -17,6 +18,8 @@
             [editor.core.model.nodes :as nodes]
             [editor.plugin.hooks :as hooks]
             [items.state :as items]
+            [items.sync.diff :as diff]
+            [page.model :as page-model]
             [page.state :as page]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
@@ -74,6 +77,18 @@
       (#{:simple-note :w-annotation} object-type)
       (update :data #(merge {:author-id user-id} %)))))
 
+(declare record-changes)
+
+(defn- doc-snapshot
+  "What a doc is made of in the store, for what an edit changes of it: its file's data, its blocks'
+  data by id, and the other items under it (nests, tables) by id."
+  [db id]
+  (let [children (items/children db id)
+        live (remove #(or (:deleted %) (items/removed? %)) (vals children))]
+    {:file (:data (items/get-item db id))
+     :blocks (into {} (comp (filter #(= :block (:item-type %))) (map (juxt :item-id :data))) live)
+     :others (into {} (comp (remove #(= :block (:item-type %))) (map (juxt :item-id :data))) live)}))
+
 (defn save-object
   "Saves the edited `o` (as the editor sees it), rendered; a doc page is
   saved as it is."
@@ -82,9 +97,10 @@
     (:draft-id vk)
     (hooks/run hooks/on-content-changed-hook (assoc-in db [::drafts (:draft-id vk)] o) (:item-id o))
     (:page? vk)
-    (hooks/run hooks/on-content-changed-hook
-               (page/save db (update o :data dissoc :object-type))
-               (:item-id o))
+    (let [id (:item-id o)
+          before (doc-snapshot db id)
+          db' (page/save db (update o :data dissoc :object-type))]
+      (hooks/run hooks/on-content-changed-hook (record-changes db' id before (doc-snapshot db' id)) id))
     :else
     (let [user-id (flow/sub db :account.state.user/user-id)
           has-text? (some (comp seq layout/block-text val) (get-in o [:data :content]))
@@ -206,7 +222,8 @@
   [prev input]
   (cond (nil? input) true
         (= :delete prev) (not= prev input)
-        (string? input) (and (whitespace-input? input) (not (whitespace-input? prev)))
+        ;; What is typed on the new line after Enter is a step of its own: the line is undone apart from its text.
+        (string? input) (or (= :enter prev) (and (whitespace-input? input) (not (whitespace-input? prev))))
         :else (string? prev)))
 
 (defn- history [db id] (get-in db [::undo id]))
@@ -246,6 +263,59 @@
   board.editor.state, which has the board's undo)."}
   board-undo-fn (atom nil))
 
+(defn record-changes
+  "Notes what an edit of doc `id` changed (its blocks and file, before and after) in the history entry
+  being made: undoing it then undoes those, on what the doc is by then (what others did to other
+  keys stays). An edit that changed other items (nests, tables) can only be undone whole: the entry
+  is marked :partial?."
+  [db id before after]
+  (if-not (:dirty? (history db id))
+    db
+    (let [ids (distinct (concat (keys (:blocks before)) (keys (:blocks after))))
+          changes (concat (for [bid ids
+                                :let [b (get (:blocks before) bid) a (get (:blocks after) bid)]
+                                :when (not (identical? a b))]
+                            [bid b a])
+                          (when-not (identical? (:file before) (:file after)) [[id (:file before) (:file after)]]))
+          other? (not (every? #(identical? (get (:others before) %) (get (:others after) %))
+                              (distinct (concat (keys (:others before)) (keys (:others after))))))]
+      (update-in db [::undo id :base]
+                 (fn [base]
+                   (cond-> (update base :touched
+                                   (fn [t] (reduce (fn [t [bid b a]]
+                                                     (update t bid (fn [x] {:before (if x (:before x) b) :after a})))
+                                                   (or t {}) changes)))
+                     other? (assoc :partial? true)))))))
+
+(defn- put-block
+  "Block `bid` of doc `id` with `data` (nil: gone)."
+  [db id bid data]
+  (let [cur (items/get-item db bid)]
+    (cond
+      (and (nil? data) cur (not (:deleted cur))) (items/upsert-item-and-sync db (assoc cur :deleted (transit/now)))
+      (nil? data) db
+      cur (items/upsert-item-and-sync db (assoc cur :data data :deleted nil))
+      :else (items/upsert-item-and-sync db (page-model/block-item (items/get-item db id) bid data)))))
+
+(defn- step-back
+  "What the changes of an undone run were (`touched`, {id {:before :after}}) undone in doc `id`: each
+  block takes its text back by what the run changed in it, not by the data it had, so what others
+  changed in the same block since stays."
+  [db id touched]
+  (reduce (fn [db [bid {:keys [before after]}]]
+            (let [cur (if (= bid id)
+                        (:data (items/get-item db id))
+                        (let [item (items/get-item db bid)] (when (and item (not (:deleted item))) (:data item))))]
+              (cond
+                (= bid id) (items/upsert-item-and-sync db (assoc (items/get-item db id) :data (diff/apply-diff cur (diff/diff after before))))
+                (nil? before) (put-block db id bid nil)
+                (or (nil? after) (nil? cur)) (put-block db id bid before)
+                :else (put-block db id bid (diff/apply-diff cur (diff/diff after before))))))
+          db touched))
+
+(defn- swapped [touched]
+  (into {} (map (fn [[bid {:keys [before after]}]] [bid {:before after :after before}])) touched))
+
 (defn reg-board-checkpoint
   "A board change made while editing is a history entry of the editor's own:
   undoing past it undoes the board's checkpoint (the :input-undo? of the
@@ -279,10 +349,22 @@
           h (history db object-id)
           h (if (:dirty? h) (-> h (update :undo (fnil conj []) (:base h)) (assoc :dirty? false)) h)
           [from to] (if redo? [:redo :undo] [:undo :redo])]
-      (if-let [{target :content [anchor focus] :selection board-undo? :board-undo?} (peek (get h from))]
-        (if board-undo?
+      (if-let [{target :content [anchor focus] :selection board-undo? :board-undo? touched :touched partial? :partial?} (peek (get h from))]
+        (cond
+          board-undo?
           (cond-> (assoc-in db [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:board-undo? true}) (assoc :prev nil)))
             @board-undo-fn (@board-undo-fn redo?))
+          ;; A doc: what the run changed is undone in the doc as it is now, so the text others typed
+          ;; meanwhile stays, and so does what they did to the same block.
+          (and (:page? vk) (seq touched) (not partial?))
+          (let [db (step-back db object-id touched)]
+            (-> db
+                (assoc-in [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:touched (swapped touched)}) (assoc :prev nil)))
+                (dissoc ::pending-marks)
+                (assoc ::caret (cond (nil? anchor) (end-position (object db vk object-id))
+                                     (= anchor focus) anchor
+                                     :else {:anchor anchor :focus focus}))))
+          :else
           (let [o (assoc-in o [:data :content] target)]
           (-> (save-object db vk o)
               (assoc-in [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:content content}) (assoc :prev nil)))

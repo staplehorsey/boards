@@ -143,6 +143,37 @@
                   (map (fn [[k _] t] [k t]) (take-last s olds) (take-last s tokens))))))
 
 ;; ---------------------------------------------------------------------------
+;; Positions as node keys
+
+(defn- weight
+  "How many characters of the text an entry is: a character's length, a line break one, a mark none."
+  [token]
+  (cond (string? token) (count token)
+        (and (marker? token) (= :soft-return (:tag token)) (not (contains? token :dep))) 1
+        :else 0))
+
+(defn offset->key
+  "The key of the entry the text ends with at `offset` of `nodes`: the position's anchor, which stays
+  on its character when others type before it. nil at the start of the text."
+  [nodes offset]
+  (loop [entries (sort-by key nodes) at 0 anchor nil]
+    (if-let [[k t] (first entries)]
+      (let [w (weight t)]
+        (cond (zero? w) (recur (rest entries) at anchor)
+              (> (+ at w) offset) anchor
+              :else (recur (rest entries) (+ at w) k)))
+      anchor)))
+
+(defn key->offset
+  "The offset after the entry `anchor` of `nodes`, or, if it is gone, after the last one before it:
+  where a position anchored to it is now. 0 for nil."
+  [nodes anchor]
+  (if (nil? anchor)
+    0
+    (reduce (fn [at [k t]] (if (pos? (compare k anchor)) (reduced at) (+ at (weight t))))
+            0 (sort-by key nodes))))
+
+;; ---------------------------------------------------------------------------
 ;; Blocks
 
 (defn block->data

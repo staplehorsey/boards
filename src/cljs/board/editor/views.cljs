@@ -295,7 +295,13 @@
     IDeref
     (-deref [_] (input/pending @flow/app-db editor-id))
     IReset
-    (-reset! [_ v] (swap! flow/app-db input/set-pending editor-id v) v)))
+    ;; What waits to be placed is the selection from now on (the DOM's follows a moment later).
+    (-reset! [_ v] (swap! flow/app-db
+                          (fn [db]
+                            (let [db (input/set-pending db editor-id v)
+                                  [a f] (cond (map? v) [(:anchor v) (:focus v)] (vector? v) [v v])]
+                              (if (and a f) (input/set-selection db editor-id a f) db))))
+      v)))
 
 (defn- selection-now
   "[anchor focus] of the editor's selection: the one the last edit left
@@ -1433,6 +1439,8 @@
                           ;; The selection moved on: the word typed is checked.
                           (when (and @typed-at (not= f @typed-at))
                             (reset! typed-at nil)
+                            ;; The caret moved on: what is typed next is another step to undo.
+                            (flow/dispatch :editor.core.state.undo/reg-checkpoint vk (:item-id object))
                             (set-spell-version! inc))
                           (swap! flow/app-db (fn [db] (hooks/run hooks/on-selection-changed-hook db (:item-id object))))
                           ;; The selection's measures follow it (selection rects, the
@@ -1451,6 +1459,8 @@
                   :place-caret! (fn []
                                   (some-> (.-current content-ref) .focus)
                                   (caret-after! (.-current pending-caret)))
+                  ;; Where the selection is now (the DOM's, or what an edit left to place).
+                  :selection (fn [] (selection-now (.-current content-ref) (.-current pending-caret)))
                   :open-link! (fn [] (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
                                        (open-link! a f)))
                   :edit! (fn [event]

@@ -82,6 +82,25 @@
        ;; leaves a deletion as it is (server/src/items.rs).
        "restore" (boolean (:sync/restore item))}))
 
+(def diffable-types
+  "The items written as diffs of their data: a doc's blocks (its text is a map of characters), board
+  objects, tasks, comments and the tree's files, folders and multipage files (their fields change on
+  their own: a rename while a move). Original: the :updated changes of items.sync."
+  #{:block :object :task :comment :file :folder :multipage})
+
+(defn item->diff-wire
+  "The write of `item` as the diff `d` of its data against the version with stag `base`: what changed
+  in it, not all of it. The server applies it to what it has (server/src/diff.rs)."
+  [{:keys [item-id parent-id item-type] :as item} d base]
+  #js {"item-id" (str item-id)
+       "parent-id" (some-> parent-id str)
+       "item-type" (name item-type)
+       "diff" (transit/write d)
+       "base" base
+       "title" (item-title item)
+       "deleted" false
+       "restore" (boolean (:sync/restore item))})
+
 (defn same-content?
   "Whether `a` and `b` would be written the same."
   [a b]

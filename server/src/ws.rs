@@ -639,17 +639,19 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                                 } else {
                                     json!({})
                                 };
-                                let deleted: Vec<&crate::items::Item> = written.iter().filter(|i| i.deleted.is_some() && live.contains(&i.item_id)).collect();
-                                let mut answer = json!({"type": "written", "stag": written.last().map(|i| i.stag), "limits": limits});
-                                if !deleted.is_empty() {
-                                    answer["deleted"] = json!(deleted);
-                                }
+                                // A diff write that landed over others' changes: the item as merged.
+                                // (Or a whole comment that took in others' reactions: it differs from what was sent.)
                                 let merged: Vec<&crate::items::Item> = written
                                     .iter()
-                                    .filter(|i| i.deleted.is_none() && i.item_type == "comment" && sent.get(&i.item_id).is_some_and(|d| *d != i.data))
+                                    .filter(|i| {
+                                        i.merged
+                                            || (i.deleted.is_none() && i.item_type == "comment" && sent.get(&i.item_id).is_some_and(|d| !d.starts_with('\u{1}') && *d != i.data))
+                                    })
                                     .collect();
-                                if !merged.is_empty() {
-                                    answer["merged"] = json!(merged);
+                                let deleted: Vec<&crate::items::Item> = written.iter().filter(|i| i.deleted.is_some() && live.contains(&i.item_id)).collect();
+                                let mut answer = json!({"type": "written", "stag": written.last().map(|i| i.stag), "limits": limits, "merged": merged});
+                                if !deleted.is_empty() {
+                                    answer["deleted"] = json!(deleted);
                                 }
                                 answer
                             }

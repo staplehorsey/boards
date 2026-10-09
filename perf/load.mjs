@@ -11,6 +11,7 @@
 //   --editors N [10]  --viewers M [10]  --mode link|member [link]: how viewers come in
 //   --objects K [2000]: the board's objects at the start
 //   --boards B [1]: B boards in the workspace, each with K objects; editors and viewers spread over them
+//   --diffs 0|1 [0]: an editor's writes to objects the server has go as diffs of their data (the web client's)
 //   --rooms 0|1 [0]: clients say which board they have open (rooms per board; a server from before them refuses it)
 //   --duration S [30]  --edit-interval MS [1000]: mean pause between an editor's actions
 //   --presence-hz H [10]: an editor's pointer updates per second
@@ -40,6 +41,7 @@ const opt = {
   objects: +(args.objects ?? 2000),
   boards: +(args.boards ?? 1),
   rooms: (args.rooms ?? '0') !== '0',
+  diffs: (args.diffs ?? '0') !== '0',
   duration: +(args.duration ?? 30),
   editIntervalMs: +(args['edit-interval'] ?? 1000),
   presenceHz: +(args['presence-hz'] ?? 10),
@@ -183,7 +185,7 @@ workers.forEach((w, i) => w.on('message', m => {
 const next = i => inbox[i].length ? Promise.resolve(inbox[i].shift()) : new Promise(r => waiters[i].push(r));
 const all = async (msg) => { workers.forEach(w => w.send(msg)); return Promise.all(workers.map((_, i) => next(i))); };
 
-const cfg = {base: opt.base, workspaceId, boardId, objectIds, objectsByBoard, rooms: opt.rooms, mode: opt.mode, editIntervalMs: opt.editIntervalMs,
+const cfg = {base: opt.base, workspaceId, boardId, objectIds, objectsByBoard, rooms: opt.rooms, diffs: opt.diffs, mode: opt.mode, editIntervalMs: opt.editIntervalMs,
   presenceHz: opt.presenceHz, viewerPresenceHz: opt.viewerPresenceHz, guestSince: opt.guestSince, snapshots: opt.snapshots};
 workers.forEach((w, i) => w.send({cmd: 'init', cfg, clients: specs.filter((_, k) => k % W === i)}));
 await Promise.all(workers.map((_, i) => next(i)));
