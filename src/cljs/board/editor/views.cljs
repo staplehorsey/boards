@@ -791,6 +791,9 @@
        "." content-cls " ::selection{background:var(--native-selection-background)}"
        "." content-cls " a{color:rgb(26,125,204);text-decoration:none}"
        placeholder-rules
+       "[data-wc=start-hint]::before{content:\"Start writing, or type \"}"
+       "[data-wc=start-hint]::after{content:\" for commands\"}"
+       "[data-wc=start-hint-key]::before{content:\"/\"}"
        ;; The colors of the editor's own context bar.
        ".contextbar-theme-pages{--button:oklch(61% 0.148288 249);--button-hover:oklch(65% 0.136676 249)"
        ";--background:oklch(33% 0.029558 248);--background-dark:#19242E;--selected:oklch(61% 0.148288 249)"
@@ -804,8 +807,28 @@
   (let [tag (:tag block :p)
         page? (= :page (object-type object))
         pointer? (and page? (= id (<sub :editor.core.state.hover/pointer-block-id)))
-        handle (when (and page? (or pointer? (= id (<sub :editor.core.state.hover/hover-block-id))))
-                 [block-button/handle (:item-id object) id tag pointer? (pos? (:callout-level block 0))])
+        ;; An empty doc's first paragraph, with the caret in it, says how to start, beside
+        ;; its Add block button. Original: the block hint (tYf with nYf).
+        start? (and page? (= :p tag) (= 1 i) (empty? (layout/block-text block))
+                    (<sub :editor.core.state.focus/dom-focus? (:item-id object))
+                    (let [{:keys [object-id anchor focus]} (<sub :editor.core.views.input/selection)]
+                      (and (= object-id (:item-id object)) (= anchor focus) (= id (first anchor))))
+                    (every? (fn [[_ b]] (and (#{:p :title} (:tag b :p)) (or (= :title (:tag b)) (empty? (layout/block-text b)))))
+                            (get-in object [:data :content])))
+        handle (cond
+                 start? [:<>
+                         [block-button/handle (:item-id object) id tag pointer? false :empty? true]
+                         [:span {:content-editable false :data-wc "start-hint"
+                                 :style {:position :absolute :left 0 :top 0 :white-space :nowrap :pointer-events :none
+                                         :user-select :none :color "oklch(65% 0.027493 248)"}}
+                          ;; (Its words are the rules' content, not text of the block, which the
+                          ;; caret and the text are read from.)
+                          [:span {:data-wc "start-hint-key"
+                                  :style {:display :inline-block :margin "0 6px" :padding "0 5px" :border-radius "4px"
+                                          :font-size "16px" :line-height "22px" :background "oklch(0.9 0.012 248)"}}]]]
+                 (and page? (or pointer? (= id (<sub :editor.core.state.hover/hover-block-id))))
+                 [block-button/handle (:item-id object) id tag pointer? (pos? (:callout-level block 0))
+                  :empty? (and (= :p tag) (empty? (layout/block-text block)))])
         mistakes (get underlined id)
         block (cond-> block (get-in underlined [::tokens id]) (assoc :syntax-tokens (get-in underlined [::tokens id])))
         level (:indent block 0)
@@ -1491,7 +1514,7 @@
                              ;; The editor had the keyboard before it had any text to put the
                              ;; caret in (a card's title comes in as the editor starts): the
                              ;; caret goes in now, as the original's is at the text's start.
-                             (and content (not target) (= content js/document.activeElement)
+                             (and content (not target) (not (:page? vk)) (= content js/document.activeElement)
                                   (= content (.-anchorNode sel)) (.-isCollapsed sel))
                              (when-let [pos (dom-selection content)] (place-caret! content (first pos)))))))
              update! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))]
