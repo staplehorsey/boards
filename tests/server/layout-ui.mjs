@@ -63,6 +63,31 @@ await run('layout-ui', async browser => {
     assert.equal(boxes.at(-1).mask, 'none', 'the last one is whole');
   });
 
+  await step('Share opens the share menu under the titlebar: its tabs switch in place; Escape and a click outside close it', async () => {
+    const menu = page.locator('[data-wc=share-dialog]');
+    const placed = async () => {
+      const b = await box(page, '[data-wc=share-dialog]');
+      assert.equal(Math.round(b.y), 43, 'under the titlebar');
+      assert.equal(Math.round(b.right), 1024 - 12, '12px from the right');
+      assert.equal(Math.round(b.w), 504);
+      assert.ok(b.bottom <= 640, 'inside the window');
+      return b;
+    };
+    await page.locator('[data-wc=share-button]').click();
+    await menu.waitFor();
+    await placed();
+    assert.deepEqual(await menu.getByRole('tab').allTextContents(), ['Share', 'Export', 'Embed', 'Print']);
+    await menu.getByRole('tab', {name: 'Export'}).click();
+    await menu.getByRole('tab', {name: 'Export', selected: true}).waitFor();
+    await placed();
+    await page.keyboard.press('Escape');
+    await menu.waitFor({state: 'detached'});
+    await page.locator('[data-wc=share-button]').click();
+    await menu.waitFor();
+    await page.mouse.click(700, 500);
+    await menu.waitFor({state: 'detached'});
+  });
+
   await step('with no notification open, the inbox is its header, its panel and the empty state', async () => {
     await page.getByRole('link', {name: /Inbox/}).click();
     await page.locator('[data-wc=inbox-empty]').waitFor();
