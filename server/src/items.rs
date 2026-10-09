@@ -185,6 +185,81 @@ async fn check_parents(tx: &mut sqlx::PgConnection, workspace: Uuid, items: &[It
     Ok(())
 }
 
+/// A comment's reactions are each person's own (`:reactions :user-reactions
+/// {user #{emoji}}`, with `:reacted-at {emoji time}`): a comment write keeps
+/// everyone else's as they are stored and sets only the writer's. So two
+/// people reacting at once both land, whether they write the whole comment
+/// (the app) or change it on the server (MCP), as the original's per-key
+/// diff does (docs/COLLAB-AUDIT.md, 18-19). What is stored is read under the
+/// workspace's write lock, which the write then keeps until its commit.
+async fn keep_others_reactions(tx: &mut sqlx::PgConnection, workspace: Uuid, user: Uuid, items: &mut [ItemWrite]) -> ApiResult<()> {
+    // (A diff of a comment, lane H's, merges by key on its own.)
+    let ids: Vec<Uuid> = items
+        .iter()
+        .filter(|i| i.item_type == "comment" && !i.deleted && !i.data.starts_with('\u{1}'))
+        .map(|i| i.item_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("SELECT 1 FROM workspaces WHERE workspace_id = $1 FOR UPDATE").bind(workspace).execute(&mut *tx).await?;
+    let stored: std::collections::HashMap<Uuid, String> =
+        sqlx::query_as::<_, (Uuid, String)>("SELECT item_id, data FROM items WHERE item_id = ANY($1) AND workspace_id = $2")
+            .bind(&ids)
+            .bind(workspace)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .collect();
+    let me = user.to_string();
+    for it in items.iter_mut().filter(|i| ids.contains(&i.item_id)) {
+        let Some(old) = stored.get(&it.item_id) else { continue };
+        let mut new = crate::transit::decode(&it.data);
+        if !new.is_object() {
+            continue;
+        }
+        if let Some(merged) = merged_reactions(&crate::transit::decode(old)[":reactions"], &new[":reactions"], &me) {
+            new[":reactions"] = merged;
+            it.data = crate::transit::encode(&new);
+        }
+    }
+    Ok(())
+}
+
+/// The reactions of a comment: `old`'s (stored) for everyone but `me`, `new`'s
+/// (written) for `me`; each emoji's first time kept while anyone has it.
+/// None when that is what `new` says already.
+fn merged_reactions(old: &serde_json::Value, new: &serde_json::Value, me: &str) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    let users = |v: &Value| v.get(":user-reactions").and_then(Value::as_object).cloned().unwrap_or_default();
+    let emojis = |s: &Value| -> Vec<String> {
+        s.get("#set").and_then(Value::as_array).or_else(|| s.as_array()).map(|a| a.iter().filter_map(|e| e.as_str().map(String::from)).collect()).unwrap_or_default()
+    };
+    let mut out = users(old);
+    out.remove(me);
+    if let Some(mine) = users(new).get(me) {
+        out.insert(me.to_string(), mine.clone());
+    }
+    let mut at = old.get(":reacted-at").and_then(Value::as_object).cloned().unwrap_or_default();
+    for (k, v) in new.get(":reacted-at").and_then(Value::as_object).into_iter().flatten() {
+        at.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+    at.retain(|e, _| out.values().any(|s| emojis(s).iter().any(|x| x == e)));
+    let merged = if out.is_empty() && at.is_empty() && new.is_null() {
+        Value::Null
+    } else {
+        let mut m = new.as_object().cloned().unwrap_or_default();
+        m.insert(":user-reactions".into(), Value::Object(out));
+        m.insert(":reacted-at".into(), Value::Object(at));
+        Value::Object(m)
+    };
+    let same = |a: &Value, b: &Value| {
+        let norm = |v: &Value| (users(v), v.get(":reacted-at").and_then(Value::as_object).cloned().unwrap_or_default());
+        norm(a) == norm(b)
+    };
+    (!same(&merged, new)).then_some(merged)
+}
+
 /// A write done in a transaction, to publish once it is committed.
 pub(crate) struct Applied {
     pub out: Vec<Item>,
@@ -220,9 +295,10 @@ pub(crate) async fn apply(
     hub: &Hub,
     workspace: Uuid,
     user: Uuid,
-    items: Vec<ItemWrite>,
+    mut items: Vec<ItemWrite>,
     origin: Option<Uuid>,
 ) -> ApiResult<Applied> {
+    keep_others_reactions(&mut *tx, workspace, user, &mut items).await?;
     let n = items.len() as i64;
     let ids: Vec<Uuid> = items.iter().map(|i| i.item_id).collect();
     // A workspace's writes take its stags one after the other: the row of
@@ -469,6 +545,28 @@ pub async fn list_log(
         }));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use serde_json::json;
+
+    /// Each person's reactions are their own: another's stay as stored.
+    #[test]
+    fn a_comment_write_keeps_the_others_reactions() {
+        let old = json!({":user-reactions": {"a": {"#set": ["👍"]}}, ":reacted-at": {"👍": 1}});
+        let new = json!({":user-reactions": {"b": {"#set": ["🎉"]}}, ":reacted-at": {"🎉": 2}});
+        let m = super::merged_reactions(&old, &new, "b").unwrap();
+        assert_eq!(m[":user-reactions"], json!({"a": {"#set": ["👍"]}, "b": {"#set": ["🎉"]}}));
+        assert_eq!(m[":reacted-at"], json!({"👍": 1, "🎉": 2}));
+        // Taking mine back keeps theirs; an emoji nobody has any more goes.
+        let none = json!({":user-reactions": {"a": {"#set": ["👍"]}}, ":reacted-at": {"👍": 1, "🎉": 2}});
+        let m = super::merged_reactions(&json!({":user-reactions": {"a": {"#set": ["👍"]}, "b": {"#set": ["🎉"]}}, ":reacted-at": {"👍": 1, "🎉": 2}}), &none, "b").unwrap();
+        assert_eq!(m[":reacted-at"], json!({"👍": 1}));
+        // What already says so: unchanged.
+        assert!(super::merged_reactions(&old, &old, "a").is_none());
+        assert!(super::merged_reactions(&json!(null), &json!(null), "a").is_none());
+    }
 }
 
 #[cfg(test)]

@@ -512,6 +512,9 @@
                     ;; What we wrote that someone had deleted meanwhile stays deleted: here too.
                     (when-let [deleted (aget msg "deleted")]
                       (flow/dispatch ::apply-remote-items deleted true))
+                    ;; What the server merged into our write (others' reactions on a comment).
+                    (when-let [merged (aget msg "merged")]
+                      (flow/dispatch ::apply-remote-items merged true))
                     (when-let [limits (aget msg "limits")]
                       (flow/dispatch :workspace.state.get/set-limits (:workspace-id @state) (api/<-json-value limits))))
       "error" (do (js/console.warn "Sync error:" (aget msg "message"))
