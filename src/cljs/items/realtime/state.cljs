@@ -28,6 +28,7 @@
             [board.undo.track.state :as track]
             [editor.core.state.focus]
             [editor.core.views.input :as input]
+            [editor.selection.dom :as selection-dom]
             [items.state :as items]
             [page.model :as page-model]
             [items.state.tree :as items.tree]
@@ -302,9 +303,16 @@
   what others type before it doesn't move it. It waits to be placed once the text is drawn."
   [db blocks]
   (let [{:keys [object-id] :as sel} (input/selection db)
-        ;; What an edit left and the DOM hasn't been given yet is the selection now.
+        ;; Where the selection is now: read from the editor (the DOM's, or what an edit left and the DOM
+        ;; hasn't been given yet), as what the store has may be a moment behind it.
+        live (let [cur @selection-dom/current]
+               (when (and object-id (= object-id (:object-id cur)) (:selection cur))
+                 (let [[a f] ((:selection cur))] (when (and a f) {:anchor a :focus f}))))
         waiting (when object-id (input/pending db object-id))
-        {:keys [anchor focus]} (cond (map? waiting) waiting (vector? waiting) {:anchor waiting :focus waiting} :else sel)]
+        {:keys [anchor focus]} (cond live live
+                                     (map? waiting) waiting
+                                     (vector? waiting) {:anchor waiting :focus waiting}
+                                     :else sel)]
     (if-not (and object-id (flow/sub db :editor.core.state.focus/dom-focus? object-id))
       db
       (let [fix (fn [pos]

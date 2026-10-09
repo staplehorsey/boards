@@ -1459,6 +1459,8 @@
                   :place-caret! (fn []
                                   (some-> (.-current content-ref) .focus)
                                   (caret-after! (.-current pending-caret)))
+                  ;; Where the selection is now (the DOM's, or what an edit left to place).
+                  :selection (fn [] (selection-now (.-current content-ref) (.-current pending-caret)))
                   :open-link! (fn [] (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
                                        (open-link! a f)))
                   :edit! (fn [event]
