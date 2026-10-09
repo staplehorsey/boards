@@ -494,11 +494,10 @@ async function exec(s, a) {
 async function remote(s, a) {
   if (!s.b) return;
   const page = s.b.page;
-  const target = s.a.page.url();
-  const want = await s.a.page.evaluate(() => window.__parity.fuzz().selected).catch(() => null);
+  const {selected: want, url: target} = await s.a.page.evaluate(() => window.__parity.fuzz()).catch(() => ({}));
   const have = await page.evaluate(() => window.__parity.fuzz().selected).catch(() => null);
-  if (want && want !== have) {
-    await page.goto(target);
+  if (want && want !== have && target) {
+    await page.goto(target, {timeout: 30000});
     await page.waitForFunction(() => window.__parity?.ready?.() && window.__boards?.connected(), null, {timeout: 30000}).catch(() => {});
     await settle(page, {quiet: 200});
   }
@@ -568,8 +567,12 @@ function relevant(digest, parents) {
 function compareDigests(a, b, parents) {
   const x = relevant(a?.digest, parents), y = relevant(b?.digest, parents);
   const diffs = [];
+  // The open item and its children must be on both sides; other boards and folders only where both
+  // have loaded them (a server loads a folder's items when it is opened).
+  const open = id => parents.includes(id) || parents.includes((a?.digest?.[id] || b?.digest?.[id])?.[0]);
   for (const id of new Set([...Object.keys(x), ...Object.keys(y)])) {
     if (x[id] === y[id]) continue;
+    if (!open(id) && (x[id] == null || y[id] == null)) continue;
     diffs.push(`${id.slice(0, 8)}: ${x[id] ?? '(missing)'} -> ${y[id] ?? '(missing)'}`);
   }
   return diffs.length ? diffs.slice(0, 4).join(' | ').slice(0, 900) + (diffs.length > 4 ? ` (+${diffs.length - 4} more)` : '') : null;
@@ -678,12 +681,12 @@ async function converge(s) {
 
 // At the end of a server run: a fresh load (what the server holds) agrees with both clients.
 async function serverTruth(s) {
-  const sel = (await snapshot(s.a.page))?.selected;
-  if (!sel) return null;
+  const {selected: sel, url} = await s.a.page.evaluate(() => window.__parity.fuzz()).catch(() => ({}));
+  if (!sel || !url) return null;
   const page = await s.b.ctx.newPage();
   try {
-    await page.goto(s.a.page.url());
-    await page.waitForFunction(() => window.__parity?.ready?.() && window.__boards?.connected(), null, {timeout: 30000});
+    await page.goto(url, {timeout: 30000});
+    await page.waitForFunction(id => window.__parity?.ready?.() && window.__boards?.connected() && window.__parity.fuzz().selected === id, sel, {timeout: 30000});
     await settle(page, {quiet: 300});
     const fresh = await waitSame(page, await snapshot(s.a.page), 5000);
     const diff = compareDigests(await snapshot(s.a.page), fresh, [sel]);

@@ -11,6 +11,7 @@
             [board.viewport.state]
             [items.state :as items]
             [items.state.select]
+            [items.url]
             [local.library :as library]
             [page.model :as page-model]
             [uni.flow :as flow]))
@@ -56,6 +57,8 @@
     (clj->js
      {:selected (str selected)
       :selectedType (some-> (:item-type item) name)
+      ;; Where another browser opens it.
+      :url (when item (flow/sub db :items.url/labeled-url item))
       :fileType (some-> (get-in item [:data :file-type]) name)
       :tool (some-> (:active-pri-tool db) :key pr-str)
       :secTool (some-> (:active-sec-tool db) :type pr-str)
