@@ -284,6 +284,8 @@
 (defn install-test-hooks! []
   (set! js/window.__boards
         #js {:connected (fn [] (boolean (realtime/connected?)))
+             ;; Changes waiting to be written or acknowledged.
+             :saving (fn [] (realtime/saving?))
              :dropConnection realtime/drop-connection!
              :workspaceId (fn [] (str (:active-workspace-id @flow/app-db)))
              :selectedId (fn [] (str (:items.state.select/selected-item-id @flow/app-db)))

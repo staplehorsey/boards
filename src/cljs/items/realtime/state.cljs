@@ -696,6 +696,17 @@
   []
   (some-> ^js (:socket @state) .close))
 
+(defn- warn-before-unload
+  "Leaving the page (a reload, closing the tab) with changes not yet written
+  or acknowledged sends what is waiting at once and asks the browser to
+  warn, so a quick reload doesn't drop the last edits. Original: the
+  beforeunload listener (Wzg) on the sync status (Vzg)."
+  [^js e]
+  (when (saving?)
+    (flush!)
+    (.preventDefault e)
+    (set! (.-returnValue e) "")))
+
 (defn start!
   "Starts live sync for the store in `db` (just booted from `loaded`)."
   [db loaded]
@@ -703,7 +714,8 @@
   (watch-store!)
   (connect!)
   (js/setInterval #(send! {:type "ping"}) 30000)
-  (.addEventListener js/window "online" flush!))
+  (.addEventListener js/window "online" flush!)
+  (.addEventListener js/window "beforeunload" warn-before-unload))
 
 ;; ---------------------------------------------------------------------------
 ;; Presence
