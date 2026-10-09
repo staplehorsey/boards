@@ -41,6 +41,9 @@
                              (:class option))
                   :style (:style option)
                   :aria-disabled disabled?
+                  :aria-selected (= value option-value)
+                  ;; What the option stands for, as a native option's value (the server suites pick by it).
+                  :data-value (if (keyword? option-value) (name option-value) (str option-value))
                   :role :option
                   :on-mouse-down #(.preventDefault %)
                   :on-click (fn [^js e]
@@ -76,6 +79,7 @@
                       :style field-style
                       :ref #(reset! field- %)
                       :role :listbox
+                      :data-value (if (keyword? value) (name value) (str value))
                       :on-mouse-down #(.preventDefault %)
                       :on-click (fn [^js e]
                                   (when-not disabled? (controls/show-popup! e open- popup-id :hide-on-escape? true))
