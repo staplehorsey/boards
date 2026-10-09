@@ -317,7 +317,9 @@
   [now placed]
   (and placed now
        (not= now [(:anchor placed) (:focus placed)])
-       (every? (fn [pos] (and (vector? pos) (zero? (second pos)))) now)))
+       (every? (fn [pos] (and (vector? pos) (zero? (second pos)))) now)
+       ;; (In the block it was in.)
+       (= (first (:anchor placed)) (ffirst now))))
 
 (defn- edited [vk object-id] (input/object @flow/app-db vk object-id))
 
@@ -1434,7 +1436,16 @@
     ;; The synthetic caret follows the DOM selection.
     (react/use-effect
      (fn []
-       (let [update! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))]
+       (let [;; The selection as the user last left it (or an edit placed it).
+             good (atom nil)
+             observer (js/MutationObserver.
+                       (fn [_]
+                         (let [content (.-current content-ref)
+                               target (or (.-current placed-ref) @good)]
+                           (when (and content target (not @(.-current pending-caret))
+                                      (reset-to-start? (dom-selection content) target))
+                             (place-caret! content target)))))
+             update! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))]
                         (set-cursor! (fn [old] (if (= old c) old c)))
                         ;; Typewriter mode (focus mode): the text scrolls by as far as
                         ;; the caret moved, which keeps it where it was on the screen.
@@ -1454,6 +1465,7 @@
                                              ;; Moved by drawing the text, not by the user: put back.
                                              (do (place-caret! (.-current content-ref) placed) nil)
                                              now))]
+                          (reset! good {:anchor a :focus f})
                           ;; The selection moved on: the word typed is checked.
                           (when (and @typed-at (not= f @typed-at))
                             (reset! typed-at nil)
@@ -1495,7 +1507,12 @@
                                (caret-after! (.-current pending-caret)))))})
          (update!)
          (js/document.addEventListener "selectionchange" update!)
+         ;; Drawing the text again can take the selection off it at once, before the selection event
+         ;; (and before a key typed meanwhile reads it): it is put back as soon as the text is drawn.
+         (when-let [content (.-current content-ref)]
+           (.observe observer content #js {:childList true :subtree true :characterData true}))
          #(do (js/document.removeEventListener "selectionchange" update!)
+              (.disconnect observer)
               (swap! selection-dom/current (fn [cur] (when-not (= (:object-id cur) (:item-id object)) cur)))
               (swap! flow/app-db (fn [db] (-> db (input/clear-selection (:item-id object))
                                               (input/set-pending (:item-id object) nil)))))))
