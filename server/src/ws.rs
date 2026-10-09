@@ -610,6 +610,9 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                 let reply = match serde_json::from_str::<ClientMsg>(&text) {
                     Ok(ClientMsg::Write { items: writes }) => {
                         let role = c.role;
+                        // What it writes as not deleted: if one stays deleted (someone deleted
+                        // it meanwhile, and a write doesn't undelete: items.rs), the client is told.
+                        let live: HashSet<Uuid> = writes.iter().filter(|w| !w.deleted).map(|w| w.item_id).collect();
                         let result = async {
                             items::check_writer(&st.db, role, user, &writes).await?;
                             // (items::write checks the private teams.)
@@ -633,7 +636,12 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                                 } else {
                                     json!({})
                                 };
-                                json!({"type": "written", "stag": written.last().map(|i| i.stag), "limits": limits})
+                                let deleted: Vec<&crate::items::Item> = written.iter().filter(|i| i.deleted.is_some() && live.contains(&i.item_id)).collect();
+                                let mut answer = json!({"type": "written", "stag": written.last().map(|i| i.stag), "limits": limits});
+                                if !deleted.is_empty() {
+                                    answer["deleted"] = json!(deleted);
+                                }
+                                answer
                             }
                             Err(e) => {
                                 // Why, for the cases the client acts on (a plan's limits).

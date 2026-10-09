@@ -617,7 +617,7 @@ pub async fn import(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, 
                     data = crate::transit::encode(&d);
                 }
             }
-            ItemWrite { item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data, title: i.title, deleted: false }
+            ItemWrite { restore: false, item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data, title: i.title, deleted: false }
         })
         .collect();
     items::write(db, &st.hub, workspace, user.user_id, writes, None).await?;

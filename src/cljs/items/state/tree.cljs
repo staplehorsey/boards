@@ -73,7 +73,7 @@
                    db
                    (-> db
                        (items/upsert-item (tree/with-order (or (items/get-item db id) item) k))
-                       (update :sync/rekeyed (fnil conj #{}) id))))))
+                       (update :sync/write-back (fnil conj #{}) id))))))
      db)))
 
 (defn item-hierarchy

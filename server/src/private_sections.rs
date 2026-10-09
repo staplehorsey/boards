@@ -63,7 +63,7 @@ async fn create(st: &AppState, w: Uuid, user: Uuid) -> ApiResult<()> {
     }
     // Connected members read what is hidden from them again before they hear of the section.
     st.hub.publish(w, Event::Account { event: "teams".into(), workspace_id: Some(w) });
-    let write = ItemWrite {
+    let write = ItemWrite { restore: false,
         item_id: section,
         parent_id: Some(w),
         item_type: "section".into(),

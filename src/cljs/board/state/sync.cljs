@@ -1,7 +1,9 @@
 (ns board.state.sync
   "Bringing synced objects into a board. Original: the
   :board.state.sync/did-sync-board-items post-process hook (main.js:445107)."
-  (:require [board.mindmap.layout :as mindmap-layout]
+  (:require [app.transit :as transit]
+            [board.mindmap.layout :as mindmap-layout]
+            [board.object.state.del :as del]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.object.state.transient :as transient]
@@ -16,7 +18,7 @@
   "Puts `object` in the board's z-order index at its :order; when another
   object holds that key (two people took it at once), just after or before
   it (`vindex/free-key`, the original's uOb), saved with its new key and
-  marked to be written back (:sync/rekeyed). Never leaves an object out."
+  marked to be written back (:sync/write-back). Never leaves an object out."
   [db board-id {:keys [item-id] :as object}]
   (let [order (get-in object [:data :order])
         index (or (get-in db (object-index-path board-id)) (vindex/empty-index))]
@@ -30,7 +32,7 @@
             (-> db
                 (items/upsert-item moved)
                 (transient/upsert moved)
-                (update :sync/rekeyed (fnil conj #{}) item-id))))))))
+                (update :sync/write-back (fnil conj #{}) item-id))))))))
 
 (defmulti did-update-object
   "The board after `object` was brought in from a sync. Original: EQm
@@ -80,7 +82,7 @@
   ;; from what the server sent.)
   (-> (did-sync-board-items db board-id
                             (filter #(= :object (:item-type %)) (vals (get-in db [:items board-id :woc :items]))))
-      (dissoc :sync/rekeyed)))
+      (dissoc :sync/write-back)))
 
 ;; ---------------------------------------------------------------------------
 ;; Objects from the server
@@ -126,6 +128,31 @@
       (-> (items/upsert-item db object) (transient/upsert object))
       db)))
 
+(defn- loose-ends
+  "Connectors (and the like) of board `board-id` attached to an object that
+  is deleted (someone attached or edited one while someone else deleted the
+  object): gone as a local delete takes them, or with that end loose (an
+  annotation), marked to be written back. Original: what VM does to the
+  objects attached to a deleted one (rJ, d_c, e_c)."
+  [db board-id]
+  (let [objects (get-in db [:items board-id :woc :items])
+        gone? (fn [id] (some-> (get objects id) :deleted))]
+    (reduce (fn [db o]
+              (let [{:keys [from-id to-id]} (:data o)
+                    dead (filter #(and % (gone? %)) [from-id to-id])]
+                (if (or (:deleted o) (empty? dead))
+                  db
+                  (let [fixed (if (del/delete-on-connected-object-delete? o)
+                                (assoc o :deleted (transit/now))
+                                (reduce del/detach o dead))]
+                    (-> db
+                        (items/upsert-item fixed)
+                        (cond-> (:deleted fixed) (-> (transient/remove-object fixed)
+                                                     (update-in (object-index-path board-id) #(some-> % (vindex/dissoc-id (:item-id fixed))))))
+                        (cond-> (not (:deleted fixed)) (transient/upsert fixed))
+                        (update :sync/write-back (fnil conj #{}) (:item-id fixed)))))))
+            db (filter #(or (get-in % [:data :from-id]) (get-in % [:data :to-id])) (vals objects)))))
+
 (defn apply-remote-objects
   "Objects of `board-id` changed by someone else: stored, rendered when they
   came without :gfx, and put into (or taken out of) the render copy and the
@@ -137,9 +164,10 @@
                                     #(vindex/dissoc-id (or % (vindex/empty-index)) (:item-id object)))))
                    db objects)
         db (render-unrendered db board-id)]
-    (reduce (fn [db {:keys [item-id]}]
-              (let [object (items/get-item db item-id)]
-                (if (:deleted object)
-                  (transient/remove-object db object)
-                  (-> db (transient/upsert object) (index-object board-id object)))))
-            db objects)))
+    (-> (reduce (fn [db {:keys [item-id]}]
+                  (let [object (items/get-item db item-id)]
+                    (if (:deleted object)
+                      (transient/remove-object db object)
+                      (-> db (transient/upsert object) (index-object board-id object)))))
+                db objects)
+        (loose-ends board-id))))
