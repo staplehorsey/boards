@@ -93,7 +93,7 @@
   [db object r]
   (let [copy {:item-id (random-uuid) :parent-id (:parent-id object) :item-type :object
               :data (-> (:data object)
-                        (dissoc :text-rect)
+                        (dissoc :text-rect :order)
                         (assoc :rect r)
                         ;; A new empty paragraph (n1d/bxb).
                         (assoc :content {(random-uuid) {:tag :p :idx (str-index/key-between nil nil) :content []}}))}]
