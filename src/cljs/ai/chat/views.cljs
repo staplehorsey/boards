@@ -494,7 +494,7 @@
                               (reset! dragging 0)
                               (let [files (vec (array-seq (.. e -dataTransfer -files)))]
                                 (when (seq files) (flow/dispatch ::state/add-files files)))))
-                 :style (merge {:position :fixed :top 0 :right 0 :bottom 0 :z-index 1000 :display :flex :flex-direction :column
+                 :style (merge {:position :fixed :top 0 :right 0 :bottom 0 :z-index 997 :display :flex :flex-direction :column
                                 :background bg :color fg :border-left (str "1px solid " border) :font-size "14px" :line-height "20px"
                                 :font-family "Dinsical,system-ui,sans-serif"
                                 :box-shadow "-2px 0 12px rgba(15,18,21,.08)"}
