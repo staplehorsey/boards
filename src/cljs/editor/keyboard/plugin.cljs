@@ -76,6 +76,21 @@
                      vk editor-id anchor focus)
       true)))
 
+(defmethod behavior/on-key-down-shared [:editor.keyboard.plugin/plugin "enter"]
+  ;; In a doc: mod-Enter checks the checklist items of the selection (or unchecks them).
+  ;; Original: the list blocks' toggle-checked.
+  [_ {:keys [vk editor-id selection]} ^js e]
+  (when (and (:page? vk) (mod? e) (not (.-shiftKey e)) (not (.-altKey e)) selection)
+    (let [o (input/object @flow/app-db vk editor-id)
+          [[sid _] [eid _]] (apply input/ordered o selection)
+          from (drop-while #(not= % sid) (map key (input/sorted-blocks o)))
+          ids (filter #(= :checklist (get-in o [:data :content % :tag]))
+                      (distinct (concat (take-while #(not= % eid) from) [eid])))]
+      (.preventDefault e)
+      (when (seq ids)
+        (flow/dispatch-sync :editor.core.views.input/toggle-checked editor-id (vec ids)))
+      true)))
+
 (defmethod behavior/on-key-down-shared [:editor.keyboard.plugin/plugin "escape"]
   ;; The editor lets go of the keyboard. Original: the "esc" method.
   [_ {:keys [vk editor-id]} _e]

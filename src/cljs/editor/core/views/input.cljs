@@ -222,8 +222,8 @@
   [prev input]
   (cond (nil? input) true
         (= :delete prev) (not= prev input)
-        ;; What is typed on the new line after Enter is a step of its own: the line is undone apart from its text.
-        (string? input) (or (= :enter prev) (and (whitespace-input? input) (not (whitespace-input? prev))))
+        ;; (What is typed on the new line after Enter is the same step: the line goes with its text.)
+        (string? input) (and (whitespace-input? input) (not (whitespace-input? prev)))
         :else (string? prev)))
 
 (defn- history [db id] (get-in db [::undo id]))
@@ -348,7 +348,10 @@
     (let [content (get-in o [:data :content])
           h (history db object-id)
           h (if (:dirty? h) (-> h (update :undo (fnil conj []) (:base h)) (assoc :dirty? false)) h)
-          [from to] (if redo? [:redo :undo] [:undo :redo])]
+          [from to] (if redo? [:redo :undo] [:undo :redo])
+          ;; Where the caret is now: redoing (or undoing the redo) puts it back there.
+          now (let [{:keys [object-id anchor focus]} (::selection db)]
+                (when (and (= object-id (:item-id o)) anchor focus) [anchor focus]))]
       (if-let [{target :content [anchor focus] :selection board-undo? :board-undo? touched :touched partial? :partial?} (peek (get h from))]
         (cond
           board-undo?
@@ -359,7 +362,7 @@
           (and (:page? vk) (seq touched) (not partial?))
           (let [db (step-back db object-id touched)]
             (-> db
-                (assoc-in [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:touched (swapped touched)}) (assoc :prev nil)))
+                (assoc-in [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:touched (swapped touched) :selection now}) (assoc :prev nil)))
                 (dissoc ::pending-marks)
                 (assoc ::caret (cond (nil? anchor) (end-position (object db vk object-id))
                                      (= anchor focus) anchor
@@ -367,7 +370,7 @@
           :else
           (let [o (assoc-in o [:data :content] target)]
           (-> (save-object db vk o)
-              (assoc-in [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:content content}) (assoc :prev nil)))
+              (assoc-in [::undo object-id] (-> h (update from pop) (update to (fnil conj []) {:content content :selection now}) (assoc :prev nil)))
               (dissoc ::pending-marks)
               (assoc ::caret (cond (nil? anchor) (end-position o)
                                    (= anchor focus) anchor
@@ -473,41 +476,119 @@
   [db caret]
   (assoc db ::caret caret))
 
-(def ^:private block-shortcuts
-  "What typed at a doc block's start, before a space, turns it into a block
-  of another kind. Original: the markdown shortcuts of the block plugins
-  (listed in the commands: #, ##, ###, *, 1., _, ```)."
-  {"#" :h1 "##" :h2 "###" :h3 "*" :ul "-" :ul "1." :ol "_" :checklist ">" :quote})
+(declare atomic-tags)
 
-(defn- shortcut-tag
-  "The tag a doc's text typed at `start` ([block-id offset]) makes the block,
-  when it is a shortcut: a space after one at the block's start, or the third
-  backtick."
+(def ^:private block-shortcuts
+  "What typed at the start of a doc's block turns it into a block of another
+  kind: a pattern of the text before the caret, and what the block becomes.
+  Original: the markdown shortcuts of editor.markdown-shortcuts.model (N2b)."
+  [[#"^(-\s)*\[([xX ]?)\] $" (fn [[_ _ x]] {:tag :checklist :checked? (contains? #{"x" "X"} x)})]
+   [#"^_ $" (constantly {:tag :checklist :checked? false})]
+   [#"^[*-] $" (constantly {:tag :ul})]
+   [#"^0*(\d{1,2})\. $" (constantly {:tag :ol})]
+   [#"^```$" (constantly {:tag :code-block})]
+   [#"^# $" (constantly {:tag :h1})]
+   [#"^## $" (constantly {:tag :h2})]
+   [#"^###+ $" (constantly {:tag :h3})]
+   [#"^(?:--|—)-$" (constantly {:tag :divider :deco :line})]
+   [#"^\*\*\*$" (constantly {:tag :divider :deco :diamonds})]
+   [#"^(>+) $" (fn [[_ q]] {:quote (count q)})]])
+
+(defn- block-shortcut
+  "What the text `text` typed at `pos` ([block-id offset]) of a doc makes of
+  its block, when the block's text before the caret is then a shortcut
+  ({:tag … :quote …}, with :length of the shortcut's text). Original: O2b."
   [o [id off] text]
-  (let [before (nodes/text (block-content o id))]
-    (cond
-      (and (= " " text) (= off (count before)) (get block-shortcuts before)
-           (= :p (get-in o [:data :content id :tag] :p)))
-      (get block-shortcuts before)
-      (and (= "`" text) (= "``" before) (= off 2)) :code-block)))
+  (let [block (get-in o [:data :content id])
+        before (str (subs (nodes/text (:content block)) 0 off) text)]
+    (when (and (= :page (get-in o [:data :object-type]))
+               (not (#{:title :code-block} (:tag block)))
+               (not (atomic-tags (:tag block)))
+               (<= (count before) 10))
+      (some (fn [[re f]]
+              (when-let [m (re-matches re before)]
+                (let [r (f (if (string? m) [m] m))]
+                  ;; (Already a block of that kind: nothing to do.)
+                  (when-not (and (:tag r) (= (:tag r) (:tag block :p)) (not= :checklist (:tag r)))
+                    (assoc r :length (count before))))))
+            block-shortcuts))))
 
 (defn- apply-shortcut
-  "Turns the block at `start` into a `tag` block, its shortcut text gone."
-  [db vk o start tag]
-  (let [[id _] start
-        db (before-edit db o nil [start start])
-        quote? (= :quote tag)
-        tag (if quote? :p tag)
-        o (-> o
-              (assoc-in [:data :content id :content] [])
-              (assoc-in [:data :content id :tag] tag)
-              (cond-> quote? (assoc-in [:data :content id :quote-level] 1))
-              (cond-> (#{:h1 :h2 :h3 :code-block} tag) (assoc-in [:data :content id :indent] 0))
-              (cond-> (= :code-block tag) (assoc-in [:data :content id :syntax] :auto))
-              (cond-> (= :checklist tag) (assoc-in [:data :content id :checked?] false)))]
+  "Turns the block at `start` into the block `shortcut` (block-shortcut) makes
+  of it, the shortcut's text gone. The text typed is a step of the history of
+  its own, and so is the change. Original: the markdown-shortcuts hook (Shd)."
+  [db vk o [id off :as start] text {:keys [tag checked? deco quote length]}]
+  (let [typed (insert-at o start text (marks-for db o start))
+        db (-> (before-edit db o text [start start])
+               (save-object vk typed)
+               (reg-checkpoint (:item-id o)))
+        o (object db vk (:item-id o))
+        after-text (nodes/delete-range (block-content o id) 0 length)
+        db (before-edit db o nil [[id (+ off (count text))] [id (+ off (count text))]])
+        block (-> (get-in o [:data :content id])
+                  (assoc :content after-text)
+                  (cond-> tag (assoc :tag tag)
+                          quote (update :quote-level (fnil + 0) quote)
+                          (#{:h1 :h2 :h3 :code-block :divider} tag) (assoc :indent 0)
+                          (= :code-block tag) (assoc :syntax :auto)
+                          (= :checklist tag) (assoc :checked? (boolean checked?))
+                          (not= :checklist tag) (dissoc :checked?)
+                          deco (assoc :deco deco)))
+        o (assoc-in o [:data :content id] block)
+        ;; A divider takes the block's place; the text after the caret goes on in a paragraph after it.
+        [o caret] (if (= :divider tag)
+                    (let [new-id (random-uuid)
+                          o (split-at (assoc-in o [:data :content id :content] []) [id 0] new-id)]
+                      [(-> o
+                           (assoc-in [:data :content new-id :tag] :p)
+                           (assoc-in [:data :content new-id :content] after-text)
+                           (update-in [:data :content new-id] dissoc :deco))
+                       [new-id 0]])
+                    [o [id 0]])]
     (-> (save-object db vk o)
+        (reg-checkpoint (:item-id o))
         (dissoc ::pending-marks)
-        (assoc ::caret [id 0]))))
+        (assoc ::caret caret))))
+
+(def ^:private symbol-replacements
+  "What the text just typed becomes in a doc: arrows, a dash, signs.
+  Original: the markdown shortcuts' replacements (T2b)."
+  {"←>" "↔" "!=" "≠" "<->" "↔" "<=" "≤" "—>" "⟶" "-->" "⟶" "<-" "←" "==>" "⟹" ">=" "≥" "--" "—"
+   "->" "→" "=>" "⇒" "<--" "⟵" "←-" "⟵"})
+
+(def ^:private symbol-re
+  "The end of a text that spells a symbol (the longest first), or a size (\"2 x 3\", U2b)."
+  (js/RegExp. (str "(?:"
+                   (str/join "|" (map #(str/replace % #"[!*+?=<>\-]" (fn [c] (str "\\" c)))
+                                      (sort-by (comp - count) (keys symbol-replacements))))
+                   "|(\\d+) x (\\d))$")))
+
+(defn- replace-symbol
+  "The text before the caret `pos` of a doc with the symbol its end spells put
+  in (\"->\" becomes an arrow), a step of the history of its own; `db` as it
+  is when there is none. Not in code. Original: the replacements of the
+  markdown-shortcuts hook (Z2b)."
+  [db vk object-id [id off :as pos]]
+  (let [o (object db vk object-id)
+        block (get-in o [:data :content id])
+        text (nodes/text (:content block))
+        tail (subs text (max 0 (- off 24)) off)
+        m (when (and (:page? vk) block (not= :code-block (:tag block))
+                     (not-any? #(= :code (nodes/mark-key %)) (marks-at-pos o pos)))
+            (.exec symbol-re tail))]
+    (if-not m
+      db
+      (let [found (aget m 0)
+            by (or (get symbol-replacements found) (str (aget m 1) " × " (aget m 2)))
+            from (- off (count found))
+            marks (marks-at-pos o [id (inc from)])
+            db (-> (reg-checkpoint db object-id) (before-edit o nil [pos pos]))
+            o (-> o
+                  (update-in [:data :content id :content] nodes/delete-range from off)
+                  (insert-at [id from] by marks))]
+        (-> (save-object db vk o)
+            (reg-checkpoint object-id)
+            (assoc ::caret [id (+ from (count by))]))))))
 
 (defn insert-replacement-text!
   "Replaces the selection from `anchor` to `focus` with `text` (a soft
@@ -517,8 +598,8 @@
   (Uhg), the transform-keyboard-input and on-insert-nodes-at-focus hooks."
   [db vk object-id anchor focus text]
   (if-let [o (object db vk object-id)]
-    (if-let [tag (when (= anchor focus) (shortcut-tag o anchor text))]
-      (apply-shortcut db vk o anchor tag)
+    (if-let [shortcut (when (= anchor focus) (block-shortcut o anchor text))]
+      (apply-shortcut db vk o anchor text shortcut)
     (let [{handled :db :keys [handled?]}
           (hooks/run hooks/transform-keyboard-input {:db db :text text} object-id vk anchor focus)]
       (if handled?
@@ -530,7 +611,8 @@
               o (-> o (delete-between start end) (insert-at start text marks))
               db (-> (save-object db vk o)
                      (dissoc ::pending-marks)
-                     (assoc ::caret [(first start) (+ (second start) (count text))]))]
+                     (assoc ::caret [(first start) (+ (second start) (count text))]))
+              db (replace-symbol db vk object-id [(first start) (+ (second start) (count text))])]
           (hooks/run hooks/on-insert-nodes-at-focus-hook db object-id vk text)))))
     db))
 
@@ -589,6 +671,31 @@
       (-> (save-object db vk o) (dissoc ::pending-marks) (assoc ::caret pos)))
     db))
 
+(defn toggle-checked
+  "Checks the checklist items `block-ids` of doc `page-id` (unchecks them,
+  when the first is checked), and the items nested under each. A step of the
+  history of its own. Original: editor.list-blocks.state/toggle-checked (Nui, e2b)."
+  [db page-id block-ids]
+  (let [vk {:file-id page-id :page? true}]
+    (if-let [o (object db vk page-id)]
+      (let [blocks (sorted-blocks o)
+            checked? (not (get-in o [:data :content (first block-ids) :checked?]))
+            under (fn [id]
+                    (let [i (block-index blocks id)
+                          level (get-in o [:data :content id :indent] 0)]
+                      (cons id (map key (take-while #(> (:indent (val %) 0) level) (subvec blocks (inc i)))))))
+            ids (filter #(= :checklist (get-in o [:data :content % :tag])) (distinct (mapcat under block-ids)))
+            sel (let [{:keys [object-id anchor focus]} (::selection db)] (when (= object-id page-id) [anchor focus]))]
+        (if (seq ids)
+          (-> (reg-checkpoint db page-id)
+              (before-edit o nil sel)
+              (save-object vk (reduce #(assoc-in %1 [:data :content %2 :checked?] checked?) o ids))
+              (reg-checkpoint page-id))
+          db))
+      db)))
+
+(flow/reg-event ::toggle-checked toggle-checked)
+
 (defn toggle-collapsed
   "Collapses or expands the toggle list item `block-id` of a doc page: the
   blocks under it are hidden meanwhile."
@@ -624,13 +731,53 @@
                (if (= :backward direction) (zero? off) (= off (count (nodes/text (block-content o id))))))
       nid)))
 
+(defn- backspace-block
+  "What Backspace at the start of block `id` of a doc does other than
+  joining it to the block before: `o` changed, or nil to join them. A list
+  item or toggle becomes a paragraph, the first line of a code block too; an
+  indented block comes a level out; the first block of a quote or callout
+  leaves it; a heading after an empty paragraph takes its place.
+  Original: backspace-block (Qhd, FXb, U1b, lud and the code block's)."
+  [o id]
+  (let [blocks (sorted-blocks o)
+        i (block-index blocks id)
+        block (get-in o [:data :content id])
+        prev (when (pos? i) (val (nth blocks (dec i))))
+        prev-id (when (pos? i) (key (nth blocks (dec i))))
+        tag (:tag block :p)
+        level #(get % %2 0)
+        set-block #(assoc-in o [:data :content id] %)]
+    (cond
+      (= :title tag) nil
+      (#{:ul :ol :checklist :togglelist} tag)
+      (set-block (-> block (assoc :tag :p) (dissoc :checked? :collapsed?)))
+      (= :code-block tag)
+      (when-not (= :code-block (:tag prev))
+        (set-block (-> block (assoc :tag :p) (dissoc :syntax :line-numbers?))))
+      (pos? (level block :indent)) (set-block (update block :indent dec))
+      (and (#{:h1 :h2 :h3} tag) prev (= :p (:tag prev :p)) (empty? (nodes/text (:content prev)))
+           (= (level prev :quote-level) (level block :quote-level))
+           (= (level prev :callout-level) (level block :callout-level)))
+      (update-in o [:data :content] dissoc prev-id)
+      (> (level block :quote-level) (level prev :quote-level))
+      (set-block (update block :quote-level dec))
+      (> (level block :callout-level) (level prev :callout-level))
+      (set-block (update block :callout-level dec)))))
+
 (defn delete
   "Deletes the selection from `anchor` to `focus`, or, when it is
   collapsed, the character (`unit` :word: the word) before it (`direction`
-  :backward) or after it (:forward); at a block's edge the blocks join.
-  Original: delete (Vhg)."
+  :backward) or after it (:forward); at a block's edge the blocks join,
+  unless the block changes instead (backspace-block). Original: delete (Vhg)."
   [db vk object-id anchor focus direction unit]
   (if-let [o (object db vk object-id)]
+    (if-let [changed (when (and (= anchor focus) (= :backward direction) (zero? (second anchor))
+                                (= :page (get-in o [:data :object-type])))
+                       (backspace-block o (first anchor)))]
+      (-> (before-edit db o :delete [anchor focus])
+          (save-object vk changed)
+          (dissoc ::pending-marks)
+          (assoc ::caret anchor))
     (if-let [neighbour (when (= anchor focus) (atomic-neighbour o anchor direction))]
       ;; At the edge of a block next to a picture, card or divider: it goes, not joined.
       (-> (before-edit db o :delete [anchor focus])
@@ -647,7 +794,7 @@
         (-> (before-edit db o :delete [anchor focus])
             (save-object vk (delete-between o start end))
             (dissoc ::pending-marks)
-            (assoc ::caret start)))))
+            (assoc ::caret start))))))
     db))
 
 (flow/reg-event ::delete delete)
@@ -661,16 +808,39 @@
           [id _] start
           block (get-in o [:data :content id])
           db (before-edit db o :enter [anchor focus])]
-      (if (and (= start end) (empty? (nodes/text (:content block))) (pos? (:quote-level block 0)))
-        ;; Enter on an empty line of a quote leaves it.
-        (-> (save-object db vk (update-in o [:data :content id] dissoc :quote-level))
-            (assoc ::caret start))
+      (if-let [prev-id (when (and (= start end) (= :code-block (:tag block)) (empty? (nodes/text (:content block))))
+                         (let [blocks (sorted-blocks o)
+                               i (block-index blocks id)
+                               [prev-id prev] (when (pos? i) (nth blocks (dec i)))
+                               [_ next-block] (get blocks (inc i))]
+                           (when (and (= :code-block (:tag prev)) (empty? (nodes/text (:content prev)))
+                                      (not= :code-block (:tag next-block)))
+                             prev-id)))]
+        ;; Enter on the second empty line at the end of a code block leaves it: the two
+        ;; lines are a paragraph after it. Original: the code block's split (keep-empty?).
+        (-> (save-object db vk (-> o
+                                   (update-in [:data :content] dissoc id)
+                                   (update-in [:data :content prev-id] #(-> % (assoc :tag :p) (dissoc :syntax :line-numbers?)))))
+            (dissoc ::pending-marks)
+            (assoc ::caret [prev-id 0]))
       (if (and (= start end) (#{:ul :ol :checklist} (:tag block)) (empty? (nodes/text (:content block))))
         ;; Enter on an empty list item takes it a level out, or out of the list.
         (-> (save-object db vk (update-in o [:data :content id]
                                           #(if (pos? (:indent % 0)) (update % :indent dec) (assoc % :tag :p))))
             (assoc ::caret start))
+      (if (and (= start end) (zero? (second start)) (#{:h1 :h2 :h3} (:tag block))
+               (seq (nodes/text (:content block))))
+        ;; Enter at the start of a heading puts an empty paragraph before it. Original: the
+        ;; headings' split (mud).
+        (let [blocks (sorted-blocks o)
+              prev-idx (some-> (get blocks (dec (block-index blocks id))) val :idx)]
+          (-> (save-object db vk (assoc-in o [:data :content new-id]
+                                           (cond-> {:tag :p :idx (str-index/key-between prev-idx (:idx block)) :content []}
+                                             (pos? (:quote-level block 0)) (assoc :quote-level (:quote-level block))
+                                             (pos? (:callout-level block 0)) (assoc :callout-level (:callout-level block)))))
+              (dissoc ::pending-marks)
+              (assoc ::caret start)))
         (-> (save-object db vk (-> (delete-between o start end) (split-at start new-id)))
             (dissoc ::pending-marks)
-            (assoc ::caret [new-id 0])))))
+            (assoc ::caret [new-id 0]))))))
     db))
