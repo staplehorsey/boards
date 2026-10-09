@@ -48,11 +48,17 @@
 (defmethod resizable-height? :default [_] true)
 (defmethod resizable-height? :text [_] false)
 
-(defn- min-size
-  "The smallest an object is dragged out to: its resize minimum (48 for a sticky
-  note), else 24. Original: ux (board.object.model/min-object-size)."
-  [object]
-  (or (resize/min-size object) {:width 24 :height 24}))
+(defmulti lock-aspect?
+  "Whether a dragged-out object keeps its aspect: as it does when resized (a sticky
+  note doesn't). Original: k7b."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod lock-aspect? :default [object] (resize/lock-aspect? object))
+
+(defmulti min-size
+  "The smallest an object is dragged out to: by default its resize minimum (48 for
+  a sticky note), else 24. Original: ux (board.object.model/min-object-size)."
+  (fn [object] (get-in object [:data :object-type])))
+(defmethod min-size :default [object] (or (resize/min-size object) {:width 24 :height 24}))
 
 (defmulti on-add-move
   "The placeholder as it is dragged out to its size: a table counts its
@@ -91,7 +97,7 @@
             width (if (resizable-width? object) (max dx min-w) (:width r))
             height (cond
                      (not (resizable-height? object)) (:height r)
-                     (resize/lock-aspect? object) (* width (/ (:height r) (:width r)))
+                     (lock-aspect? object) (* width (/ (:height r) (:width r)))
                      shift? width
                      :else (max dy min-h))]
         (-> (placeholder/set-placeholder-dragging db true)
