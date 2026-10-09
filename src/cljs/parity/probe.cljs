@@ -27,7 +27,9 @@
   [rect]
   (cond (nil? rect) nil
         (some bad-number? (map rect [:x :y :width :height])) (str "non-finite rect " (pr-str rect))
-        (or (<= (:width rect) 0) (<= (:height rect) 0)) (str "zero-size rect " (pr-str rect))))
+        (or (neg? (:width rect)) (neg? (:height rect))) (str "negative size " (pr-str rect))
+        ;; (A line can be flat and an empty text has no width, as in the original.)
+        (and (zero? (:width rect)) (zero? (:height rect))) (str "zero-size rect " (pr-str rect))))
 
 (defn- digest
   "What of an item must survive a reload: its place and its text, not caches."
