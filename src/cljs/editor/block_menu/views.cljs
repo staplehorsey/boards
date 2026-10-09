@@ -15,11 +15,13 @@
 
 (defn- search-field [vk query selected]
   (let [choose! (fn [kind] (flow/dispatch-sync ::state/choose vk kind) (done!))
-        close! (fn [] (flow/dispatch ::state/close) (done!))
+        close! (fn [] (flow/dispatch-sync ::state/cancel vk) (done!))
+        slash? (:slash? (<sub ::state/open))
         move! (fn [delta]
                 (let [n (count (state/matches @query))]
                   (when (pos? n) (swap! selected #(mod (+ % delta) n)))))]
     [:input {:type :text :value @query :auto-focus true :placeholder "Search blocks" :aria-label "Search blocks"
+             :data-wc "block-menu-search"
              :on-change #(do (reset! query (.. % -target -value)) (reset! selected 0))
              :on-key-down (fn [^js e]
                             (case (.-key e)
@@ -27,6 +29,11 @@
                               "ArrowUp" (do (.preventDefault e) (move! -1))
                               "Enter" (do (.preventDefault e) (choose! (first (nth (state/matches @query) @selected nil))))
                               "Escape" (do (.preventDefault e) (close!))
+                              ;; (A slash menu goes with the slash.)
+                              "Backspace" (when (and slash? (empty? @query))
+                                            (.preventDefault e)
+                                            (flow/dispatch-sync ::state/erase)
+                                            (done!))
                               nil))
              :style {:width "100%" :box-sizing :border-box :border 0 :outline 0 :background :none :color "white"
                      :font "inherit" :padding 0 :line-height "15px" :height "15px"}}]))

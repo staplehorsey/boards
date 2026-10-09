@@ -364,7 +364,15 @@
     (reset! typed-at nil)
     (when (and sel (not composing?))
       (case input-type
-        "insertText" (insert! (.-data e))
+        "insertText" (let [o (when (and (:page? vk) (not (:text-options vk)) (= "/" (.-data e)) (= anchor focus))
+                               (edited vk object-id))
+                           block (get-in o [:data :content (first anchor)])]
+                       (if (and block (= :p (:tag block :p)) (empty? (layout/block-text block)))
+                         ;; A slash in an empty paragraph of a doc opens the block menu, which takes the
+                         ;; keyboard. Original: the insert-block (slash) plugin.
+                         (do (flow/dispatch-sync :editor.block-menu.state/open-slash object-id (first anchor))
+                             (reset! pending-caret nil))
+                         (insert! (.-data e))))
         ;; Shift-enter: a soft return inside the block, where the text has them.
         "insertLineBreak" (if (editor/soft-returns? (get-in (edited vk object-id) [:data :object-type]))
                             (insert! "\n")
@@ -845,6 +853,8 @@
      (rule (str c " ." child-block-class " > " b ":last-child") :margin-bottom "0")
      (rule (str "." interactive-class " ." display-cursor-class) :display "none")
      (rule (str "." interactive-class ":focus-within ." display-cursor-class) :display "block")
+     ;; (And while the block menu's search line has it: the caret stays in the block the menu is for.)
+     (rule (str "[data-wc=editor-page]:has([data-wc=block-menu-search]:focus) ." display-cursor-class) :display "block")
      (rule (str c " ." title-class) :font-size (page-fs 2.2) :font-weight "700" :line-height (page-lh 1.6)
            :margin-bottom (page-lh 0.8))
      (rule (str c " " p) :margin-top (page-lh 0.66))
@@ -1596,15 +1606,26 @@
      (fn []
        (let [;; The selection as the user last left it (or an edit placed it).
              good (atom nil)
+             ;; The drawn caret where the selection is now. (The selection in a field of the
+             ;; editor's own, the block menu's search line, leaves it where it was in the text.)
+             redraw-cursor! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))
+                                   elsewhere? (let [^js sel (js/window.getSelection)
+                                                    content (.-current content-ref)]
+                                                (and (:page? vk) content sel (.-anchorNode sel)
+                                                     (not (.contains content (.-anchorNode sel)))))]
+                               (when-not elsewhere? (set-cursor! (fn [old] (if (= old c) old c))))
+                               c)
              observer (js/MutationObserver.
                        (fn [_]
                          (let [content (.-current content-ref)
                                target (or (.-current placed-ref) @good)]
                            (when (and content target (not @(.-current pending-caret))
                                       (reset-to-start? (dom-selection content) target))
-                             (place-caret! content target)))))
-             update! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))]
-                        (set-cursor! (fn [old] (if (= old c) old c)))
+                             (place-caret! content target))
+                           ;; The text drawn again can move the caret's line (a block put before
+                           ;; it) with no change of the selection: the caret follows.
+                           (redraw-cursor!))))
+             update! #(let [c (redraw-cursor!)]
                         ;; Typewriter mode (focus mode): the text scrolls by as far as
                         ;; the caret moved, which keeps it where it was on the screen.
                         ;; Original: the zen mode plugin's scroller (RYf).
@@ -1668,7 +1689,9 @@
          ;; Drawing the text again can take the selection off it at once, before the selection event
          ;; (and before a key typed meanwhile reads it): it is put back as soon as the text is drawn.
          (when-let [content (.-current content-ref)]
-           (.observe observer content #js {:childList true :subtree true :characterData true}))
+           (.observe observer content #js {:childList true :subtree true :characterData true
+                                             ;; (A block indented or turned into another kind moves the caret too.)
+                                             :attributes true :attributeFilter #js ["style" "class"]}))
          #(do (js/document.removeEventListener "selectionchange" update!)
               (.disconnect observer)
               (swap! selection-dom/current (fn [cur] (when-not (= (:object-id cur) (:item-id object)) cur)))
@@ -1816,8 +1839,10 @@
                    :on-mouse-leave (:on-mouse-leave pointer-handlers)
                    :on-drag-over (:on-drag-over reorder-handlers)
                    :on-drop (:on-drop reorder-handlers)
-                   ;; Back in the text after the bar let go of it: the editor has the keyboard again.
-                   :on-focus #(when (false? (flow/sub @flow/app-db :editor.core.state.focus/dom-focus? (:item-id object)))
+                   ;; Back in the text after the bar let go of it, or clicked in a doc opened
+                   ;; again (which doesn't take the keyboard as it opens): the editor has it now.
+                   :on-focus #(when-not (flow/sub @flow/app-db :editor.core.state.focus/dom-focus? (:item-id object))
+                                (flow/dispatch :editor.core.state.focus/request-focus (:item-id object))
                                 (flow/dispatch :editor.core.state.focus/set-dom-focus (:item-id object) true))
                    :suppress-content-editable-warning true
                    :data-slate-editor true
