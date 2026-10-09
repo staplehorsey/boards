@@ -110,7 +110,7 @@
   [:button {:type "button" :on-click #(flow/dispatch ::comment-state/start-discussion item-id)
             :style {:position :absolute :left "calc(50% - 368px)" :bottom "20px" :height "36px"
                     :padding "0 10px" :border 0 :background :none :cursor :pointer
-                    :color "oklch(62% 0.03 248)" :font-family "Dinsical,system-ui,sans-serif" :font-size "15px"}}
+                    :color "var(--us-fg-subtler-5522f09d)" :font-family "Dinsical,system-ui,sans-serif" :font-size "15px"}}
    "Start a discussion…"])
 
 (defn- history-view
@@ -150,7 +150,7 @@
     [content/surface {:class "us-44a0e978" :style {:background-color "var(--us-bg-page-b93984ee)"}}
      [:div {:class "us-687a0a88 us-4bff2973" :id (zen/zen-element-id item-id)}
       [:div {:class (str "viewport" pane-id " us-c5e76ab1 us-095ad1d2 us-4c8942f4 us-e52094c5 us-1f455b90 us-0e160099 us-7dd10d07 us-29a0b051 us-4286499f us-a7b331c0 us-2c0f3c06")
-             :style {:flex 1 :overflow-y :auto :scrollbar-gutter :stable :position :relative :background-color "oklch(0.98 0.0025 248)"}
+             :style {:flex 1 :overflow-y :auto :scrollbar-gutter :stable :position :relative :background-color "var(--us-bg-page-b93984ee)"}
              :data-wc "page-viewport"}
        [:div {:class "us-095ad1d2 us-24ea800e us-4c8942f4"}
         [:div {:class "us-687a0a88 us-969368ba"}

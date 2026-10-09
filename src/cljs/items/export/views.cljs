@@ -128,7 +128,7 @@
   []
   (if-let [progress (<sub ::core/download-progress)]
     [:div {:style {:position :relative :overflow :hidden :height "36px" :border-radius "6px" :margin-top "16px"
-                   :text-align :center :line-height "36px" :background-color "var(--us-bg-subtle-elevated-93bac843, #0001)"}}
+                   :text-align :center :line-height "36px" :background-color "var(--us-bg-subtle-elevated-a46dd303)"}}
      [:div {:style {:position :absolute :top 0 :left 0 :height "100%" :width (str (* 100 progress) "%")
                     :background-color "oklch(68% .112508 184 / .3)"}}]
      [:span {:style {:position :relative}} "Preparing export\u2026"]]

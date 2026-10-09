@@ -7,6 +7,7 @@
             [items.state.select]
             [red.react :as react]
             [app.keyboard.views :as keyboard]
+            [color-mode.views]
             [app.root.state :as root]
             [app.commands :as commands]
             [board.actionbar.views :as actionbar]
@@ -78,7 +79,7 @@
     ^{:key id} [modal {:modal-view-id id :class class :style style}]))
 
 ;; The shell's other pieces render no DOM and only register behavior the local app has no use for:
-;; ine (the color-mode cookie), Ike/Hke (account sessions), Fce, ghe, RDe, lGe (hosted services) and
+;; Ike/Hke (account sessions), Fce, ghe, RDe, lGe (hosted services) and
 ;; eRd (window blur tracking for presence).
 (defn- page-title
   "The browser tab's title: the open item's name, else \"Boards\". Original: Gqd with
@@ -93,6 +94,8 @@
 (defn- shell []
   [:<>
    [:f> page-title]
+   ;; ine: <html>'s theme class follows the color mode in effect.
+   [color-mode.views/theme-root]
    [main-view]
    [keyboard/mode-bindings]
    [commands/app-commands]
