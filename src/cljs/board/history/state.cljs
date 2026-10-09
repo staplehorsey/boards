@@ -87,29 +87,36 @@
 ;; ---------------------------------------------------------------------------
 ;; The snapshot at a change
 
-(defn- object-entry?
-  "Whether a change is to a board object (the board's own items change too)."
-  [{:keys [item before]}]
-  (= :object (:item-type (or item before))))
+(defn- entry-of?
+  "Whether a change is to an item of one of `types`."
+  [types {:keys [item before]}]
+  (contains? types (:item-type (or item before))))
+
+(def ^:private object-entry? (partial entry-of? #{:object}))
+
+(def table-types "A board table's own items: its head and rows (the text of its cells)." #{:tb-head :tb-row})
 
 (defn snapshot-rev
   "The board's objects (by id) as they were at change `ktag`, looking back
   from `current` (the objects now): the changes after it are undone, the
   earliest of each object's giving the object as it was before. Original:
-  .rev's calc-next-rev-snapshot."
-  [current entries ktag]
-  (let [later (sort-by :ktag (filter #(and (> (:ktag %) ktag) (object-entry? %)) entries))
+  .rev's calc-next-rev-snapshot. With `types`, the items of those types instead."
+  [current entries ktag & [types]]
+  (let [kept? (if types (partial entry-of? types) object-entry?)
+        later (sort-by :ktag (filter #(and (> (:ktag %) ktag) (kept? %)) entries))
         earliest (reduce (fn [m e] (if (contains? m (:item-id e)) m (assoc m (:item-id e) e))) {} later)]
     (reduce-kv (fn [objects id {:keys [before]}] (if before (assoc objects id before) (dissoc objects id)))
                current earliest)))
 
 (defn snapshot-fwd
   "The board's objects as they were at change `ktag`, replaying the changes
-  from the first. Original: .fwd's calc-next-snapshot."
-  [entries ktag]
-  (reduce (fn [objects {:keys [type item-id item]}]
-            (if (= :deleted type) (dissoc objects item-id) (assoc objects item-id item)))
-          {} (sort-by :ktag (filter #(and (<= (:ktag %) ktag) (object-entry? %)) entries))))
+  from the first. Original: .fwd's calc-next-snapshot. With `types`, the items
+  of those types instead."
+  [entries ktag & [types]]
+  (let [kept? (if types (partial entry-of? types) object-entry?)]
+    (reduce (fn [objects {:keys [type item-id item]}]
+              (if (= :deleted type) (dissoc objects item-id) (assoc objects item-id item)))
+            {} (sort-by :ktag (filter #(and (<= (:ktag %) ktag) (kept? %)) entries)))))
 
 (defn- board-object? [item] (= :object (:item-type item)))
 
@@ -123,6 +130,22 @@
               (fn [pane-id]
                 {:session [::session pane-id]
                  :objects [::current-objects pane-id]}))
+
+(flow/reg-sub ::current-table-items
+              (fn [items _] (into {} (filter (comp table-types :item-type val)) items))
+              (fn [pane-id] [:items.state/parent-children [:app.pane.state/pane-item-id pane-id]]))
+
+(flow/reg-sub ::selected-table-items
+              ;; The board's tables' heads and rows at the selected change (what a restore
+              ;; puts back with the objects: the text of the cells), by id.
+              (fn [{:keys [session items]} _]
+                (when-let [ktag (:selected session)]
+                  (if (:reverse? session)
+                    (snapshot-rev items (:entries session) ktag table-types)
+                    (snapshot-fwd (:entries session) ktag table-types))))
+              (fn [pane-id]
+                {:session [::session pane-id]
+                 :items [::current-table-items pane-id]}))
 
 (flow/reg-sub ::current-objects
               (fn [items _] (into {} (filter (comp board-object? val)) items))

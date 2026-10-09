@@ -52,7 +52,9 @@
 
 (def writable-types
   "Item types the server accepts from clients."
-  #{:folder :file :object :block :section :trash :task-container :task :multipage :comment :template :timer :theme})
+  #{:folder :file :object :block :section :trash :task-container :task :multipage :comment :template :timer :theme
+    ;; A table's head and rows (its columns, and the text of its cells), in a board or a doc.
+    :tb-head :tb-row})
 
 (defn item->wire
   "The write for `item`: {item-id, parent-id, item-type, data, title, deleted}."
