@@ -618,7 +618,7 @@ async function check(s, a, step) {
       if (vp.multiselect) v.push({kind: 'stuck-drag', message: 'drag-selection rectangle left behind'});
     }
     for (const g of fz.badGeometry) v.push({kind: 'geometry', message: g});
-    if (fz.inputObject && fz.inputObjectLive) {
+    if (fz.inputObject && fz.inputObjectLive && !fz.historyMode) {
       const has = await page.evaluate(id => !!document.querySelector(`[id^="content-board-${id}"]`), fz.inputObject).catch(() => true);
       if (!has) v.push({kind: 'stuck-editor', message: `editing ${fz.inputObject} with no editor on screen`});
     }

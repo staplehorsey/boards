@@ -1,7 +1,9 @@
 (ns parity.probe
   "window.__parity: the observation API the differential harness
-  (parity/run.mjs) reads from both builds. Enabled only with ?parity in the URL."
-  (:require [board.input.state]
+  (parity/run.mjs) reads from both builds, and the UI fuzzer (parity/fuzz.mjs) reads.
+  Enabled with ?parity in the URL, or in a tab the fuzzer marks (see `wanted?`)."
+  (:require [board.history.state]
+            [board.input.state]
             [board.object.state.transient]
             [board.placeholder.state]
             [board.resize.state]
@@ -64,6 +66,8 @@
       :secTool (some-> (:active-sec-tool db) :type pr-str)
       :inputObject (some-> (:input-object-id input) str)
       :inputBoard (some-> input :viewport-key :file-id str)
+      ;; The time machine hides the board's editors (the edit stays marked, as in the original).
+      :historyMode (boolean (seq (:board.history.state/sessions db)))
       :inputObjectLive (if-let [id (:input-object-id input)]
                          (let [board (get-in input [:viewport-key :file-id])
                                o (or (get-in db [:board.object.state.transient/objects board id]) (items/get-item db id))]
