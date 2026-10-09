@@ -175,6 +175,8 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let mut config = Config::from_env()?;
+    // Who may say where a request came from (per-address limits).
+    accounts::configure_client_ip(&config.trusted_proxies, config.dev_auth);
     let db = sqlx::postgres::PgPoolOptions::new().max_connections(config.database_pool_size).connect(&config.database_url).await?;
     sqlx::migrate!("./migrations").run(&db).await?;
     let http = reqwest::Client::new();

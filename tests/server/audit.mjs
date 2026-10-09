@@ -46,9 +46,10 @@ const inShared = sticky(shared, 'in the shared board'), inSecret = sticky(secret
 await ann.write(w, [inShared, inSecret, inOther]);
 await ann.call('items.share', {'item-id': shared, email: gus.email, role: 'editor'});
 const parentOf = async itemId => (await ann.call('items.get', {'item-id': itemId}))['parent-id'];
-const visitorCookie = async item => {
+// A visitor, as a new client (development servers take x-dev-client-ip), or with `headers`.
+const visitorCookie = async (item, headers = {'x-dev-client-ip': ip()}) => {
   const res = await fetch(`${BASE}/api/account.get-visitor-token`, {method: 'POST', body: JSON.stringify({params: {'item-id': item}}),
-    headers: {'content-type': 'application/json', 'x-forwarded-for': ip()}});
+    headers: {'content-type': 'application/json', ...headers}});
   return {status: res.status, cookie: res.headers.get('set-cookie')?.split(';')[0]};
 };
 
@@ -129,7 +130,11 @@ await proof('E9', 'a per-address limit can\'t be dodged by claiming another addr
   const pub = await board('Busy');
   await ann.call('items.set-public-access', {'item-id': pub, access: 'view'});
   const statuses = [];
-  for (let i = 0; i < 35; i++) statuses.push((await visitorCookie(pub)).status);
+  // One client (on a development server it is named by x-dev-client-ip: the
+  // proof doesn't use up the limit of everything that runs here) claiming a
+  // new address each time: the server decides who it is, not the claim.
+  const client = ip();
+  for (let i = 0; i < 35; i++) statuses.push((await visitorCookie(pub, {'x-dev-client-ip': client, 'x-forwarded-for': ip()})).status);
   assert.ok(statuses.includes(429), `35 visitor sessions from one client: ${statuses.filter(s => s === 200).length} made`);
 });
 

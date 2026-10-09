@@ -55,6 +55,8 @@ fi
 
 if [ -n "${DOMAIN:-}" ]; then
   export PUBLIC_URL="${PUBLIC_URL:-https://$DOMAIN}"
+  # The bundled Caddy, on this host, says who each client is.
+  export TRUSTED_PROXIES="${TRUSTED_PROXIES:-127.0.0.1,::1}"
   export XDG_DATA_HOME="$DATA_DIR/caddy" XDG_CONFIG_HOME="$DATA_DIR/caddy"
   caddy reverse-proxy --from "$DOMAIN" --to "127.0.0.1:${BIND##*:}" &
   caddy_pid=$!

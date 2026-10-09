@@ -100,6 +100,10 @@ per-item version). The server stores items the same way:
   workspace). Every item write takes the next value.
 - `items.sync {:since stag}` returns the items changed since `stag`.
   `items.get-last-stag` returns the current one.
+- **Who changed an item, and when (the original's "modified by").**
+  - **Where it's answered:** an item carries `updated` and `updated-by`, its last writer (`items.updated_by`, migration 0039). `items.sync` since a stag, `items.get`, `items.list`, a write's answer and live updates include them.
+  - **Boards and docs:** writing objects, doc blocks or table parts also sets their board's or doc's `updated` and `updated-by` to now and the writer. That happens once per board per write, in the same statement, and doesn't change the board's stag, so the board isn't sent again. Folders show when a board was last edited.
+  - **History:** an `items.list-log` entry's item has the `updated-by` of that change.
 - First loads (`items.sync` from 0, `items.sync-shared`) are built once for
   everyone asking while nothing changes (server/src/loads.rs), never older
   than the stag the request came at. With `snapshot?: true` the bulk comes
@@ -1269,6 +1273,7 @@ Settings come from environment variables; `.env.example` lists them all:
 `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT`,
 `S3_PREFIX`, `S3_CREATE_BUCKET` (uploads in an S3-compatible bucket; see "Uploaded files"),
 `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `AI_MODELS` (AI ideas and the agent chat),
+`TRUSTED_PROXIES` (the proxies whose `X-Forwarded-For` counts for per-address limits; none by default),
 `AI_KEYS_SECRET` (encrypts the AI keys people bring) and `AI_ALLOW_PRIVATE_URLS` (local OpenAI-compatible servers with billing on),
 `ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
 `HUB_BUS` (`postgres`: live updates cross between several server processes sharing the database, through `LISTEN/NOTIFY`; see docs/PLATFORM.md, Scaling),

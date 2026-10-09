@@ -40,7 +40,7 @@ await proof('P2', 'visitor sessions per address are limited across processes (30
   const statuses = [];
   for (let i = 0; i < 40; i++) {
     const res = await fetch(`${bases[i % 2]}/api/account.get-visitor-token`, {method: 'POST', body: JSON.stringify({params: {'item-id': b.id}}),
-      headers: {'content-type': 'application/json', 'x-forwarded-for': address}});
+      headers: {'content-type': 'application/json', 'x-dev-client-ip': address}});
     statuses.push(res.status);
   }
   const made = statuses.filter(s => s === 200).length;

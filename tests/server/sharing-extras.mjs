@@ -11,7 +11,7 @@ const ip = () => `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random
 // Opens item `id` without an account (its public access); answers the response and a caller with the visitor's cookie.
 async function visit(id) {
   const res = await fetch(`${BASE}/api/account.get-visitor-token`, {method: 'POST', body: JSON.stringify({params: {'item-id': id}}),
-    headers: {'content-type': 'application/json', 'x-forwarded-for': ip()}});
+    headers: {'content-type': 'application/json', 'x-dev-client-ip': ip()}});
   const cookie = res.headers.get('set-cookie')?.split(';')[0];
   return {res, cookie, call: async (action, params = {}) => {
     const r = await fetch(`${BASE}/api/${action}`, {method: 'POST', body: JSON.stringify({params}),

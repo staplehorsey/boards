@@ -17,6 +17,10 @@ pub struct Config {
     pub stripe: Option<Stripe>,
     /// Development only: trust an `x-dev-user` header instead of a session.
     pub dev_auth: bool,
+    /// `TRUSTED_PROXIES`: the proxies whose `X-Forwarded-For` says who a
+    /// client is (addresses or networks, comma-separated; none by default:
+    /// the connection's address counts). accounts::ClientIp.
+    pub trusted_proxies: String,
     /// `HUB_BUS=postgres`: live updates cross to the other server processes
     /// sharing the database (bus.rs).
     pub hub_bus: bool,
@@ -154,6 +158,7 @@ impl Config {
             zitadel,
             stripe,
             dev_auth: var("DEV_AUTH").as_deref() == Some("1"),
+            trusted_proxies: var("TRUSTED_PROXIES").unwrap_or_default(),
             hub_bus: var("HUB_BUS").as_deref() == Some("postgres"),
             group_commit: var("GROUP_COMMIT").as_deref() != Some("off"),
             database_pool_size: var("DATABASE_POOL_SIZE").and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(20),

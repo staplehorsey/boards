@@ -110,22 +110,76 @@ impl Limiter {
     }
 }
 
-/// The caller's address: the proxy's `X-Forwarded-For` (Caddy sets it), or
-/// the connection's peer.
+/// The caller's address, which per-address limits count: the connection's
+/// peer, unless the peer is one of the proxies in `TRUSTED_PROXIES` (e.g.
+/// the bundled Caddy); then the nearest address in `X-Forwarded-For` that
+/// isn't one of them. A client talking to the server directly can't claim
+/// another address. Development servers (`DEV_AUTH=1`) take
+/// `x-dev-client-ip`, as tests pretend to be several clients.
 pub struct ClientIp(pub String);
+
+/// `TRUSTED_PROXIES` (addresses or networks, `10.0.0.0/8`), and whether development headers count.
+struct ClientIpConfig {
+    trusted: Vec<(std::net::IpAddr, u8)>,
+    dev: bool,
+}
+
+static CLIENT_IP: std::sync::OnceLock<ClientIpConfig> = std::sync::OnceLock::new();
+
+/// Sets who may say where a request came from: the proxies `trusted`
+/// (comma-separated addresses or networks; empty or `none`: no one).
+pub fn configure_client_ip(trusted: &str, dev: bool) {
+    let trusted = trusted
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "none")
+        .filter_map(|s| {
+            let (addr, bits) = s.split_once('/').map(|(a, b)| (a, b.parse::<u8>().ok())).unwrap_or((s, None));
+            let ip: std::net::IpAddr = addr.parse().ok()?;
+            let max = if ip.is_ipv4() { 32 } else { 128 };
+            Some((ip, bits.unwrap_or(max).min(max)))
+        })
+        .collect();
+    let _ = CLIENT_IP.set(ClientIpConfig { trusted, dev });
+}
+
+fn within(ip: std::net::IpAddr, net: std::net::IpAddr, bits: u8) -> bool {
+    use std::net::IpAddr::{V4, V6};
+    let ip = match (ip, net) {
+        (V6(v6), V4(_)) => v6.to_ipv4_mapped().map(V4).unwrap_or(ip),
+        _ => ip,
+    };
+    match (ip, net) {
+        (V4(a), V4(n)) => bits == 0 || (u32::from(a) ^ u32::from(n)) >> (32 - bits as u32) == 0,
+        (V6(a), V6(n)) => bits == 0 || (u128::from(a) ^ u128::from(n)) >> (128 - bits as u32) == 0,
+        _ => false,
+    }
+}
+
+fn client_ip(peer: Option<std::net::IpAddr>, forwarded: Option<&str>, dev_header: Option<&str>) -> String {
+    let config = CLIENT_IP.get();
+    if let (Some(c), Some(h)) = (config, dev_header) {
+        if c.dev && !h.trim().is_empty() {
+            return h.trim().to_string();
+        }
+    }
+    let Some(peer) = peer else { return "unknown".into() };
+    let trusted = |ip: std::net::IpAddr| config.is_some_and(|c| c.trusted.iter().any(|(n, b)| within(ip, *n, *b)));
+    if !trusted(peer) {
+        return peer.to_string();
+    }
+    // Behind trusted proxies: the nearest hop that isn't one of them.
+    let hops: Vec<std::net::IpAddr> = forwarded.unwrap_or("").split(',').filter_map(|h| h.trim().parse().ok()).collect();
+    hops.iter().rev().find(|h| !trusted(**h)).or(hops.first()).copied().unwrap_or(peer).to_string()
+}
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        let forwarded = parts
-            .headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .map(|v| v.trim().to_string());
-        let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string());
-        Ok(ClientIp(forwarded.or(peer).unwrap_or_else(|| "unknown".into())))
+        let header = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok());
+        let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+        Ok(ClientIp(client_ip(peer, header("x-forwarded-for"), header("x-dev-client-ip"))))
     }
 }
 
@@ -704,6 +758,23 @@ mod tests {
         assert!(totp_ok(&secret, "287082", 59));
         assert!(totp_ok(&secret, "287 082", 80)); // one step of drift
         assert!(!totp_ok(&secret, "287082", 200));
+    }
+
+    #[test]
+    fn client_addresses_come_from_trusted_proxies_only() {
+        configure_client_ip("127.0.0.1, 10.0.0.0/8", false);
+        let ip = |s: &str| Some(s.parse().unwrap());
+        // Straight from a client: what it claims doesn't count.
+        assert_eq!(client_ip(ip("203.0.113.9"), Some("1.2.3.4"), None), "203.0.113.9");
+        // Through the proxy: the nearest hop that isn't a proxy (a client's own claim is further left).
+        assert_eq!(client_ip(ip("127.0.0.1"), Some("1.2.3.4, 198.51.100.7, 10.1.2.3"), None), "198.51.100.7");
+        assert_eq!(client_ip(ip("::ffff:10.0.0.5"), Some("198.51.100.7"), None), "198.51.100.7");
+        assert_eq!(client_ip(ip("127.0.0.1"), None, None), "127.0.0.1");
+        // The development header counts only on development servers.
+        assert_eq!(client_ip(ip("203.0.113.9"), None, Some("10.9.9.9")), "203.0.113.9");
+        assert!(within("10.200.1.1".parse().unwrap(), "10.0.0.0".parse().unwrap(), 8));
+        assert!(!within("11.0.0.1".parse().unwrap(), "10.0.0.0".parse().unwrap(), 8));
+        assert!(within("::1".parse().unwrap(), "::1".parse().unwrap(), 128));
     }
 
     #[test]

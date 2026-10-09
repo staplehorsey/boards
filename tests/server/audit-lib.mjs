@@ -70,7 +70,7 @@ export async function sharedSection(me, w) {
   return (sections.find(s => !/private/i.test(s.data)) ?? sections[0])['item-id'];
 }
 
-/** A random address, as a client behind no proxy can claim in X-Forwarded-For. */
+/** A random address: a test's pretend client (x-dev-client-ip), or what a client claims in X-Forwarded-For. */
 export const ip = () => `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
 
 export {assert};

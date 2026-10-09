@@ -28,6 +28,12 @@ pub struct Item {
     pub created: DateTime<Utc>,
     pub updated: DateTime<Utc>,
     pub deleted: Option<DateTime<Utc>>,
+    /// Who last changed it (`updated-by`): its writer; for a board or doc,
+    /// whoever last changed what is on it. Read where it is asked for
+    /// (`since`, `get`, `children`, a write's answer and live updates).
+    #[sqlx(default)]
+    #[serde(default)]
+    pub updated_by: Option<Uuid>,
 }
 
 /// An item as a client writes it.
@@ -322,26 +328,36 @@ pub(crate) async fn apply(
              SELECT * FROM unnest($3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::bool[], $10::bool[])
                WITH ORDINALITY AS t(item_id, parent_id, item_type, data, title, del, restore, ord)),
          up AS (
-             INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, deleted)
-             SELECT item_id, $1, parent_id, item_type, data, title, s.last_stag - $2 + ord, $9, CASE WHEN del THEN now() END
+             INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, updated_by, deleted)
+             SELECT item_id, $1, parent_id, item_type, data, title, s.last_stag - $2 + ord, $9, $9, CASE WHEN del THEN now() END
              FROM input, s
              ON CONFLICT (item_id) DO UPDATE SET
                parent_id = EXCLUDED.parent_id, item_type = EXCLUDED.item_type, data = EXCLUDED.data,
-               title = EXCLUDED.title, stag = EXCLUDED.stag, updated = now(),
+               title = EXCLUDED.title, stag = EXCLUDED.stag, updated = now(), updated_by = EXCLUDED.updated_by,
                -- Deleted stays deleted unless the write deletes (keeping the first time)
                -- or restores it.
                deleted = CASE WHEN EXCLUDED.deleted IS NOT NULL THEN COALESCE(items.deleted, now())
                               WHEN (SELECT i.restore FROM input i WHERE i.item_id = EXCLUDED.item_id LIMIT 1) THEN NULL
                               ELSE items.deleted END
              WHERE items.workspace_id = $1
-             RETURNING item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted),
+             RETURNING item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted, updated_by),
+         -- The boards (and docs) whose content this write changes were last
+         -- changed now, by the writer: once each, in this statement (folders
+         -- show when a board was last edited, as the original does). Their
+         -- stag stays: nothing of the board itself is sent again. A board
+         -- the write itself changes is done above.
+         touched AS (
+             UPDATE items b SET updated = now(), updated_by = $9
+             WHERE b.item_id IN (SELECT DISTINCT parent_id FROM input
+                                  WHERE item_type IN ('object', 'block', 'tb-head', 'tb-row') AND parent_id IS NOT NULL)
+               AND b.item_id <> ALL($3) AND b.workspace_id = $1 AND b.item_type = 'file'),
          -- The board's log (history mode): objects and boards.
          logged AS (
              INSERT INTO item_log (workspace_id, ktag, board_id, item_id, parent_id, item_type, data, title, created, updated, deleted, user_id)
              SELECT workspace_id, stag, CASE WHEN item_type = 'file' THEN item_id ELSE parent_id END,
                     item_id, parent_id, item_type, data, title, created, updated, deleted, $9
              FROM up WHERE item_type = 'file' OR (item_type IN ('object', 'block', 'tb-head', 'tb-row') AND parent_id IS NOT NULL))
-         SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted FROM up ORDER BY stag",
+         SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted, updated_by FROM up ORDER BY stag",
     )
     .bind(workspace)
     .bind(n)
@@ -426,7 +442,7 @@ pub async fn since(db: &PgPool, workspace: Uuid, since: i64) -> ApiResult<(Vec<I
         .await?
         .ok_or_else(|| ApiError::NotFound("workspace".into()))?;
     let items = sqlx::query_as(
-        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted, updated_by
          FROM items WHERE workspace_id = $1 AND stag > $2 ORDER BY stag",
     )
     .bind(workspace)
@@ -438,7 +454,7 @@ pub async fn since(db: &PgPool, workspace: Uuid, since: i64) -> ApiResult<(Vec<I
 
 pub async fn get(db: &PgPool, item_id: Uuid) -> ApiResult<Item> {
     sqlx::query_as(
-        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted, updated_by
          FROM items WHERE item_id = $1",
     )
     .bind(item_id)
@@ -450,7 +466,7 @@ pub async fn get(db: &PgPool, item_id: Uuid) -> ApiResult<Item> {
 /// The children of `parent` (not deleted), in no particular order.
 pub async fn children(db: &PgPool, parent: Uuid) -> ApiResult<Vec<Item>> {
     Ok(sqlx::query_as(
-        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted, updated_by
          FROM items WHERE parent_id = $1 AND deleted IS NULL
            AND workspace_id = COALESCE((SELECT workspace_id FROM items WHERE item_id = $1), $1)",
     )
@@ -488,7 +504,8 @@ pub async fn list_log(
     .bind(limit)
     .fetch_all(db)
     .await?;
-    let item = |(ktag, _, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id): Version| Item {
+    let item = |(ktag, by, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id): Version| Item {
+        updated_by: by,
         item_id, workspace_id, parent_id, item_type, data, title, stag: ktag, created, updated, deleted,
     };
     let mut out = Vec::with_capacity(rows.len());
