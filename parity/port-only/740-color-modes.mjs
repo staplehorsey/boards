@@ -144,5 +144,26 @@ export default {
       await page.locator('[data-wc=backlinks-button]').first().click();
       await settle();
     }
+    // A doc table's cell editor shows the theme's caret (dark mode).
+    await setMode(page, settle, 'dark');
+    await page.getByText('Some text with a').first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('/table');
+    await settle();
+    await page.keyboard.press('Enter');
+    await settle();
+    await page.keyboard.type('Head');
+    const cell = page.locator('[data-wc=table-cell-editor]');
+    await cell.waitFor();
+    const caret = await cell.evaluate(el => {
+      const c = document.createElement('canvas').getContext('2d');
+      c.fillStyle = '#0000';
+      c.fillStyle = getComputedStyle(el).caretColor;
+      c.fillRect(0, 0, 1, 1);
+      return c.getImageData(0, 0, 1, 1).data[3];
+    });
+    assert.ok(caret > 200, `a table cell's caret is painted (alpha ${caret})`);
+    await checkpoint('doc-table-dark', {doc: false});
   }
 };

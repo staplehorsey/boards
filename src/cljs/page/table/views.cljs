@@ -148,7 +148,8 @@
      #js [(str table-id row-id col-id)])
     [:div {:ref ref :content-editable "plaintext-only" :spell-check false :suppress-content-editable-warning true
            :data-wc "table-cell-editor"
-           :style {:outline :none :white-space :pre-wrap :min-height "22px" :caret-color :transparent}}]))
+           ;; The caret: the theme's, as the original's cell editor draws it.
+           :style {:outline :none :white-space :pre-wrap :min-height "22px" :caret-color "var(--color-cursor)"}}]))
 
 ;; ---------------------------------------------------------------------------
 ;; Cells
