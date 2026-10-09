@@ -274,8 +274,17 @@ export const CASES = [
   {name: "slash-in-text", steps: [
     {"type": "a/b", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "a/b"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 3], "focus": [1, 3]}},
   ]},
-  {name: "md-bullet-star", steps: [{"type": "* bul"}]},
-  {name: "inline-marks", steps: [{"type": "a `co` and *b*!"}, {"type": " _i_ ~s~"}]},
-  {name: "inline-after-word", steps: [{"type": "a*b* c"}]},
-  {name: "symbols", steps: [{"type": "a -> b -- c => d"}]},
+  {name: "md-bullet-star", steps: [
+    {"type": "* bul", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "li", "text": "bul", "pad": 26}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 3], "focus": [1, 3]}},
+  ]},
+  {name: "inline-marks", steps: [
+    {"type": "a `co` and *b*!", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "a co and b!", "marked": "code:co|b:b"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 11], "focus": [1, 11]}},
+    {"type": " _i_ ~s~", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "a co and b! i s", "marked": "code:co|b:b|i:i"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 15], "focus": [1, 15]}},
+  ]},
+  {name: "inline-after-word", steps: [
+    {"type": "a*b* c", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "a*b* c"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 6], "focus": [1, 6]}},
+  ]},
+  {name: "symbols", steps: [
+    {"type": "a -> b -- c => d", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "a → b — c ⇒ d"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 13], "focus": [1, 13]}},
+  ]},
 ];
