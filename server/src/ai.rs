@@ -98,20 +98,27 @@ pub fn parse_ideas(text: &str, count: usize) -> Vec<String> {
 
 pub async fn generate_ideas(st: &AppState, user: &crate::auth::CurrentUser, w: uuid::Uuid, topic: &str, existing: &[String], count: usize) -> Result<Vec<String>, ApiError> {
     let ai = crate::ai_keys::resolve(st, user, w).await?;
-    if !ai.byo {
-        crate::ai_usage::require_credits(st, w).await?;
-    }
     // Ideas take Sonnet on the server's key; on someone's own, their model.
     let model = if ai.byo { ai.model.clone() } else { MODEL.to_string() };
     let topic = topic.trim();
     if topic.is_empty() || topic.chars().count() > MAX_TOPIC {
         return Err(ApiError::BadRequest("topic: give some text to start from".into()));
     }
+    // Their credits are reserved first (ai_usage::reserve), and given back without an answer.
+    let reserved = if ai.byo { None } else { crate::ai_usage::reserve(st, w, Some(user.user_id), "ideas", &model).await? };
     let count = count.clamp(1, MAX_IDEAS);
     let messages = [json!({ "role": "user", "content": prompt(topic, existing, count) })];
     let req = crate::ai_provider::Request { model: &model, system: &[], messages: &messages, tools: &[], max_tokens: 1024 };
-    let body = crate::ai_provider::complete(st, &ai.endpoint, &req).await?;
-    let request = crate::ai_usage::Request { user: Some(user.user_id), workspace: w, kind: "ideas", model: &model, first: true, byo: ai.byo };
+    let body = match crate::ai_provider::complete(st, &ai.endpoint, &req).await {
+        Ok(b) => b,
+        Err(e) => {
+            if let Some(id) = reserved {
+                crate::ai_usage::refund(&st.db, id).await;
+            }
+            return Err(e);
+        }
+    };
+    let request = crate::ai_usage::Request { user: Some(user.user_id), workspace: w, kind: "ideas", model: &model, first: true, byo: ai.byo, reserved };
     crate::ai_usage::record(&st.db, &request, crate::ai_usage::Tokens::of_anthropic(&body["usage"])).await;
     let text: String = body["content"]
         .as_array()

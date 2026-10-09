@@ -494,26 +494,41 @@ pub async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes
     }
 }
 
+/// Handles a Stripe event once: the event is recorded as handled in the
+/// transaction that makes its change, so an event that fails is neither
+/// (Stripe sends it again, and it is handled then). Open pages hear of the
+/// change once it is committed.
 async fn handle_event(st: &AppState, event: &Value) -> ApiResult<()> {
     let id = event["id"].as_str().unwrap_or_default();
+    let mut tx = st.db.begin().await?;
     let fresh = sqlx::query("INSERT INTO stripe_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(id)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await?
         .rows_affected()
         > 0;
     if !fresh {
         return Ok(());
     }
+    let changed = apply_event(st, &mut tx, event).await?;
+    tx.commit().await?;
+    if let Some(w) = changed {
+        crate::account_events::workspace_changed(st, w).await;
+    }
+    Ok(())
+}
+
+/// What `event` changes, in `tx`; the workspace it changed.
+async fn apply_event(st: &AppState, tx: &mut sqlx::PgConnection, event: &Value) -> ApiResult<Option<Uuid>> {
     let obj = &event["data"]["object"];
     match event["type"].as_str().unwrap_or_default() {
         // A one-time purchase of AI credits (ai_credits.rs).
         "checkout.session.completed" if obj["metadata"]["kind"] == "ai-credits" => {
-            crate::ai_credits::grant_from_checkout(st, obj).await?;
+            return crate::ai_credits::grant_from_checkout(&mut *tx, obj).await;
         }
         "customer.subscription.created" | "customer.subscription.updated" | "customer.subscription.deleted" => {
             let Some(w) = obj["metadata"]["workspace_id"].as_str().and_then(|s| s.parse::<Uuid>().ok()) else {
-                return Ok(());
+                return Ok(None);
             };
             let plan = obj["metadata"]["plan"].as_str().unwrap_or("solo");
             let status = match obj["status"].as_str().unwrap_or_default() {
@@ -532,7 +547,7 @@ async fn handle_event(st: &AppState, event: &Value) -> ApiResult<()> {
             .bind(status)
             .bind(obj["id"].as_str())
             .bind(obj["customer"].as_str())
-            .execute(&st.db)
+            .execute(&mut *tx)
             .await?;
             // Team's packs, as Stripe bills them (billing_plans.rs keeps removals until the renewal).
             let pack_price = st.config.stripe.as_ref().and_then(|s| s.price_team_pack.clone());
@@ -550,14 +565,14 @@ async fn handle_event(st: &AppState, event: &Value) -> ApiResult<()> {
                 )
                 .bind(w)
                 .bind(packs as i32)
-                .execute(&st.db)
+                .execute(&mut *tx)
                 .await?;
             }
-            crate::account_events::workspace_changed(st, w).await;
+            return Ok(Some(w));
         }
         _ => {}
     }
-    Ok(())
+    Ok(None)
 }
 
 /// `boards-server stripe-setup`: creates the products and prices in the

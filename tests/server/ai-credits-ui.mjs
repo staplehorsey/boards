@@ -1,5 +1,5 @@
-// Out of AI credits in the chat panel: with billing on, a Free workspace that
-// used its 5 credits gets the original's message (lhg), "You’ve used all of
+// Out of AI credits in the chat panel: with billing on, a workspace that
+// used its credits gets the original's message (lhg), "You’ve used all of
 // your AI credits.", with Buy more credits and the other AI tools.
 //
 //   AI_STUB_PORT=8851 BOARDS_URL=http://localhost:8854 node tests/server/ai-credits-ui.mjs
@@ -27,7 +27,9 @@ await run('AI credits UI', async browser => {
   }
 
   await step('a workspace out of credits shows the original\'s message, with Buy more credits', async () => {
-    for (let i = 0; i < 5; i++) await api(page, 'ai.chat', {'workspace-id': w, messages: [{role: 'user', content: `Hi ${i}`}]});
+    // Whatever the plan's allowance (the trial's 25, Free's 5), used up.
+    const {allowance} = await api(page, 'workspace.get-ai-credits', {'workspace-id': w});
+    for (let i = 0; i < allowance; i++) await api(page, 'ai.chat', {'workspace-id': w, messages: [{role: 'user', content: `Hi ${i}`}]});
     assert.equal((await api(page, 'ai.usage', {'workspace-id': w}))['credits-left'], 0);
     await page.keyboard.press('Control+.');
     const input = page.locator('[data-wc="ai-chat-input"]');

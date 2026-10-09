@@ -2,7 +2,7 @@
 // the model is recorded with its tokens (cache reads and writes too); a turn
 // costs its model's credits once (Sonnet 1, Opus 2, Haiku 0.5), however many
 // rounds of tools it takes; `ai.usage` answers the month's use. With billing
-// on, a workspace that used its allowance (Free 5) gets 402
+// on, a workspace that used its allowance gets 402
 // `ai-credits-exhausted`; with billing off nothing is metered.
 //
 //   AI_STUB_PORT=8851 BOARDS_URL=http://localhost:8850 node tests/server/ai-usage.mjs
@@ -68,7 +68,7 @@ await run('ai usage', async () => {
     await rejects(bob.call('ai.usage', {'workspace-id': w}), 403);
   });
 
-  await step(billing ? 'with billing on, the Free allowance (5) runs out: 402 ai-credits-exhausted'
+  await step(billing ? 'with billing on, the allowance runs out: 402 ai-credits-exhausted'
                      : 'with billing off nothing is metered', async () => {
     const u = await ann.call('ai.usage', {'workspace-id': w});
     if (!billing) {
@@ -76,9 +76,10 @@ await run('ai usage', async () => {
       for (let i = 0; i < 3; i++) await say('More');
       return;
     }
-    assert.equal(u.allowance, 5);
-    assert.equal(u['credits-left'], 0.5);
-    await say('One more'); // 0.5 left: the turn goes ahead
+    // The plan's allowance (the trial's 25, Free's 5) less the 4.5 used: Sonnet
+    // turns until none is left (with 0.5 left a turn still goes ahead).
+    assert.equal(u['credits-left'], u.allowance - 4.5);
+    for (let left = u['credits-left']; left > 0; left -= 1) await say('One more');
     const e = await rejects(say('And another'), 402, 'ai-credits-exhausted');
     assert.equal(e.body.message, 'AI credits are exhausted for this workspace.');
     await rejects(ann.call('ai.generate-ideas', {'workspace-id': w, topic: 'Plans'}), 402, 'ai-credits-exhausted');
