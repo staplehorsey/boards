@@ -22,6 +22,7 @@
             [template.browser.preview :as preview]
             [template.browser.state :as state]
             [template.views.card :as card]
+            [red.content-size]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -181,9 +182,10 @@
               templates))]]))
 
 (defn- content
-  "Original: hfj's right side."
-  []
-  [:div {:class "us-751e041e us-6da181b5 us-447a57a7 us-8f980825 us-31c70bdf us-ca36272f us-095ad1d2 us-687a0a88 us-14d2eb58"}
+  "Original: hfj's right side (square corners in a narrow window)."
+  [narrow?]
+  [:div {:class (cx "us-751e041e" (if narrow? "us-82917c88 us-369d128d" "us-6da181b5 us-447a57a7")
+                    "us-8f980825 us-31c70bdf us-ca36272f us-095ad1d2 us-687a0a88 us-14d2eb58")}
    (if-let [template (<sub ::state/template-to-preview)]
      ^{:key (:item-id template)} [preview/preview template]
      [results])])
@@ -194,17 +196,27 @@
   (r/with-let [input-ref (atom nil)
                heading-id (str (gensym "templates-hd"))
                _ (flow/dispatch ::state/init {:source source :file-id file-id :template-id template-id :parent-id parent-id :title title})]
-    [dialog/dialog {:class (css :align-items :stretch :padding-inline "50px" :padding-top "100px" :padding-bottom "100px" :z-index 1000)
-                    :aria-labelledby heading-id
-                    :on-close #(flow/dispatch ::state/close)}
-     [:div {:data-wc "template-browser-modal"
-            :class "us-6dcb5fee us-702cc24b us-03523a7e us-095ad1d2 us-df165ba3 us-07238786 us-316765f2 us-4bff2973 us-4286499f us-601513f5"}
-      [button/styled-button {:variant :borderless :tint :neutral :size :tiny :aria {:label "Close"}
-                             :class "us-4c18133e us-ee7f8558 us-29a0b051 us-6606ab67 us-ea6e939e us-ff67b874 us-41de6933 us-099c6220 us-7cf65533"
-                             :on-click #(flow/dispatch ::state/close)}
-       [button/button-icon :close-16]]
-      [search-form input-ref]
-      [content]
-      [nav heading-id]]]))
+    ;; A window under 700px high gets less room above and below; under 700px wide, the whole
+    ;; window. Original: lfj with Tdj and Udj (kept by Vdj on resize).
+    (let [{:keys [width height]} (<sub :red.content-size/viewport-size)
+          short? (and height (< height 700))
+          narrow? (and width (< width 700))]
+      [dialog/dialog {:class (cx (css :align-items :stretch)
+                                 (when-not narrow? (css :padding-inline "50px"))
+                                 (cond narrow? (css :padding-top 0) short? (css :padding-top "50px") :else (css :padding-top "100px"))
+                                 (cond narrow? (css :padding-bottom 0) short? (css :padding-bottom "24px") :else (css :padding-bottom "100px"))
+                                 (css :z-index 1000))
+                      :aria-labelledby heading-id
+                      :on-close #(flow/dispatch ::state/close)}
+       [:div {:data-wc "template-browser-modal"
+              :class (cx "us-6dcb5fee" (if narrow? (css :border-radius 0) "us-702cc24b")
+                         "us-03523a7e us-095ad1d2 us-df165ba3 us-07238786 us-316765f2 us-4bff2973 us-4286499f us-601513f5")}
+        [button/styled-button {:variant :borderless :tint :neutral :size :tiny :aria {:label "Close"}
+                               :class "us-4c18133e us-ee7f8558 us-29a0b051 us-6606ab67 us-ea6e939e us-ff67b874 us-41de6933 us-099c6220 us-7cf65533"
+                               :on-click #(flow/dispatch ::state/close)}
+         [button/button-icon :close-16]]
+        [search-form input-ref]
+        [content narrow?]
+        [nav heading-id]]])))
 
 (defmethod root-views/modal-view* ::template-state/template-dialog [_ args] [browser args])

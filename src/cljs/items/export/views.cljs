@@ -20,6 +20,7 @@
             [red.react :as react]
             [red.keyboard.views :as kb]
             [uni.core :refer [css cx]]
+            [common.loader :as loader]
             [uni.flow :as flow :refer [<sub]]))
 
 (defn- close! [] (flow/dispatch ::export/hide-export-menu))
@@ -81,7 +82,8 @@
 (defn- preview []
   (let [url (<sub ::copy/image-url)
         transparent? (not (<sub ::core/include-background?))]
-    [:div {:style {:margin-bottom "14px" :height "270px" :display :flex}}
+    ;; As tall as the image, up to 270px. Original: Tei.
+    [:div {:style {:margin-bottom "14px"}}
      (when url
        [:img {:src url :alt ""
               :style (merge {:max-width "100%" :max-height "270px" :display :block} (when transparent? checkerboard))}])]))
@@ -157,15 +159,23 @@
        [frames-download]
        [:<>
         [divider]
-        [:div {:style {:display :flex :flex-direction :column}}
-         [preview]
-         [:div {:style {:display :flex :gap "8px"}}
-          [button/styled-button {:variant :primary :tint :green :size :s :style {:width "227px"}
-                                 :on-click #(flow/dispatch ::download-view/download-image)}
-           [:div {:style {:display :flex :align-items :center :justify-content :center :gap "4px"}}
-            [icon {:icon :download-20}] "Download"]]
-          [copy-button]]]])
-     (when (or (<sub ::core/export-error?) (<sub ::copy/image-error?))
+        ;; The preview with Download and Copy under it, or, if it could not be drawn, the error
+        ;; in its place; a loader while it is drawn. Original: Uei (Tei, sei, $S).
+        (cond
+          (<sub ::copy/image-url)
+          [:div {:style {:display :flex :flex-direction :column}}
+           [preview]
+           [:div {:style {:display :flex :gap "8px"}}
+            [button/styled-button {:variant :primary :tint :green :size :s :style {:width "227px"}
+                                   :on-click #(flow/dispatch ::download-view/download-image)}
+             [:div {:style {:display :flex :align-items :center :justify-content :center :gap "4px"}}
+              [icon {:icon :download-20}] "Download"]]
+            [copy-button]]]
+          (<sub ::copy/image-error?)
+          [:div {:style {:margin-top "16px"}} [error-message]]
+          :else
+          [:div {:style {:height "120px"}} [loader/centered {}]])])
+     (when (<sub ::core/export-error?)
        [:div {:style {:margin-top "16px"}} [error-message]])]))
 
 (defn- share-dialog*
