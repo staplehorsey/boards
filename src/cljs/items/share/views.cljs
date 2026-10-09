@@ -194,7 +194,7 @@
                ^{:key share-id}
                [:li {:data-wc :share-row
                      :style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
-                             :border-bottom "1px solid rgba(128,128,128,.25)"}}
+                             :border-bottom "1px solid var(--us-border-subtle-7ef9e9b5)"}}
                 [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}} (share-label s)]
                 [:span {:style {:opacity 0.7}} (case role "editor" "Can edit" "commenter" "Can comment" "Can view")]
                 [button/styled-button {:variant :flat :size :s :data-wc :share-remove
@@ -209,7 +209,7 @@
              (for [{:keys [request-id name email message]} requests]
                ^{:key request-id}
                [:li {:style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
-                             :border-bottom "1px solid rgba(128,128,128,.25)"}}
+                             :border-bottom "1px solid var(--us-border-subtle-7ef9e9b5)"}}
                 [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}}
                  (or (not-empty name) email) (when (seq message) [:span {:style {:opacity 0.7}} (str ": " message)])]
                 [button/styled-button {:variant :secondary :size :s :aria {:label (str "Allow " email " to view")}
@@ -237,10 +237,10 @@
     [:div {:role :dialog :aria-modal true :data-wc :share-dialog
            :style {:position :absolute :top 0 :left 0 :width "100%" :height "100%" :display :flex
                    :justify-content :center :align-items :flex-start :padding "12vh 16px"
-                   :background "rgba(0,0,0,.4)" :box-sizing :border-box}
+                   :background "var(--us-bg-scrim-b86c3266)" :box-sizing :border-box}
            :on-mouse-down #(when (= (.-target %) (.-currentTarget %)) (close!))}
      [kb/bindings {"esc" (fn [] (close!) true)} :modal? true]
-     [:div {:style {:background "Canvas" :color "CanvasText" :border-radius "8px" :width "520px" :max-width "100%"
+     [:div {:style {:background "var(--us-bg-modal-76872b93)" :color "var(--us-fg-base-3a2db074)" :border-radius "8px" :width "520px" :max-width "100%"
                     :max-height "100%" :overflow :auto :display :flex :flex-direction :column :padding "16px"
                     :gap "16px" :box-shadow "0 6px 24px rgba(0,0,0,.3)"}
             :on-mouse-down #(.stopPropagation %)}
@@ -305,5 +305,5 @@
         "Share"
         (when requests
           [:span {:data-wc :share-requests-dot :aria-label "Requests for access"
-                  :style {:width "6px" :height "6px" :border-radius "50%" :background "oklch(61% 0.148288 249)"
+                  :style {:width "6px" :height "6px" :border-radius "50%" :background "var(--us-bg-accent-blue-75289670)"
                           :margin-left "4px"}}])]])))

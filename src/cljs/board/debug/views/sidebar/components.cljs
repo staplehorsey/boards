@@ -70,7 +70,7 @@
   [vk id]
   (let [object? (<sub :items.state/item (:file-id vk) id)]
     [:span {:class "board-debug-sidebar-uuid" :title (if object? "Select" (str id))
-            :style {:font-family "monospace" :font-size "10px" :color (if object? "var(--us-fg-accent-primary-4d6a2b0e, #7c5cff)" fg-subtle)
+            :style {:font-family "monospace" :font-size "10px" :color (if object? "var(--us-fg-accent-blue-5536ed72)" fg-subtle)
                     :cursor (when object? :pointer)}
             :on-click (when object? #(flow/dispatch ::selection/set-selected-object-ids vk #{id}))}
      (str id)]))

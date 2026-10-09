@@ -70,7 +70,10 @@
 ;; ---------------------------------------------------------------------------
 ;; Pieces
 
-(def ^:private text-muted "#9aa5b1")
+(def ^:private text-muted "var(--us-fg-subtler-5522f09d)")
+(def ^:private danger "var(--us-fg-accent-danger-b6a01cf0)")
+(def ^:private inset "var(--us-bg-inset-4fd7774f)")
+(def ^:private hairline "var(--us-border-subtle-7ef9e9b5)")
 
 (defn- section [title & children]
   (into [:div {:style {:margin "14px 0 0"}}
@@ -78,12 +81,12 @@
         children))
 
 (defn- code-block [text]
-  [:pre {:style {:background "#11161c" :border-radius "6px" :padding "8px 10px" :margin "6px 0" :overflow-x :auto
+  [:pre {:style {:background inset :border-radius "6px" :padding "8px 10px" :margin "6px 0" :overflow-x :auto
                  :font "12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace" :white-space :pre-wrap :word-break :break-all}}
    text])
 
 (defn- link [href text]
-  [:a {:href href :target "_blank" :rel "noopener noreferrer" :style {:color "#7fb2ff"}} text])
+  [:a {:href href :target "_blank" :rel "noopener noreferrer" :style {:color "var(--us-fg-accent-blue-5536ed72)"}} text])
 
 (def ^:private repo "https://github.com/staplehorsey/boards")
 
@@ -122,12 +125,12 @@
                  :data-wc "sync-server-address" :disabled @busy?
                  :on-change #(reset! address (.. % -target -value))
                  :style {:flex 1 :min-width 0 :font :inherit :padding "6px 8px" :border-radius "6px"
-                         :border "1px solid #3a434d" :background "#11161c" :color :inherit}}]
+                         :border "1px solid var(--us-border-base-1a2a8605)" :background inset :color :inherit}}]
         [button/styled-button {:variant :primary :size :s :disabled? (or @busy? (str/blank? @address))
                                :on-click submit! :data-wc "sync-sign-in"}
          (if @busy? "Signing in…" "Sign in")]]
        (when-let [message @error]
-         [:p {:role :alert :data-wc "sync-error" :style {:color "#ff9b8f" :margin "8px 0 0" :font-size "13px"}} message])
+         [:p {:role :alert :data-wc "sync-error" :style {:color danger :margin "8px 0 0" :font-size "13px"}} message])
        [:p {:style {:color text-muted :font-size "12px" :margin "8px 0 0"}}
         "A window opens on the server to sign in and allow this app. Your boards stay here too, and keep working offline."]])))
 
@@ -153,7 +156,7 @@
         roots (library-roots db links)
         {:keys [running?]} @sync/status]
     [:div {:data-wc "sync-board-list"
-           :style {:max-height "220px" :overflow-y :auto :border "1px solid #2c343d" :border-radius "8px"}}
+           :style {:max-height "220px" :overflow-y :auto :border (str "1px solid " hairline) :border-radius "8px"}}
      (if (empty? roots)
        [:div {:style {:padding "10px" :color text-muted}} "My boards is empty."]
        (for [item roots
@@ -161,14 +164,14 @@
                    linked? (contains? links id)]]
          ^{:key (str id)}
          [:label {:style {:display :flex :align-items :center :gap "8px" :padding "6px 10px" :cursor :pointer
-                          :border-bottom "1px solid #232a32"}}
+                          :border-bottom (str "1px solid " hairline)}}
           [:input {:type :checkbox :checked linked? :disabled running?
                    :data-wc "sync-board-toggle" :data-item-id (str id)
                    :on-change (fn [] (if linked? (sync/unlink! id) (sync/link! [id])))}]
           [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
            (item-title item)
            (when (= :folder (:item-type item)) [:span {:style {:color text-muted}} " (folder)"])]
-          (when linked? [:span {:style {:color "#7fd1a6" :font-size "12px"}} "Synced"])]))]))
+          (when linked? [:span {:style {:color "var(--us-fg-accent-green-86c68edc)" :font-size "12px"}} "Synced"])]))]))
 
 (defn- conflicts-view []
   (when-let [conflicts (not-empty (:conflicts @sync/sync-state))]
@@ -186,7 +189,7 @@
 (defn- status-line []
   (let [{:keys [running? last-sync error offline? file-error]} @sync/status
         links (:links @sync/sync-state)]
-    [:div {:data-wc "sync-status" :style {:font-size "13px" :color (if error "#ff9b8f" text-muted) :margin-top "8px"}}
+    [:div {:data-wc "sync-status" :style {:font-size "13px" :color (if error danger text-muted) :margin-top "8px"}}
      (cond
        running? "Syncing…"
        error error
@@ -203,14 +206,14 @@
       [:span "Signed in to " [link server (str/replace server #"^https?://" "")]
        (when-let [email (:email user)] [:span {:style {:color text-muted}} " as " email])]]
      (when revoked?
-       [:p {:role :alert :style {:color "#ff9b8f" :font-size "13px"}}
+       [:p {:role :alert :style {:color danger :font-size "13px"}}
         "The server no longer accepts this app's sign-in (it was revoked, or the account changed). Sign out and in again."])
      (when (> (count workspaces) 1)
        [section "Workspace"
         [:select {:value (str workspace-id) :data-wc "sync-workspace"
                   :disabled (boolean (seq (:links @sync/sync-state)))
                   :on-change #(do (remote/choose-workspace! (uuid (.. % -target -value))) (sync/forget!))
-                  :style {:font :inherit :padding "4px" :border-radius "6px" :background "#11161c" :color :inherit :border "1px solid #3a434d"}}
+                  :style {:font :inherit :padding "4px" :border-radius "6px" :background inset :color :inherit :border "1px solid var(--us-border-base-1a2a8605)"}}
          (for [{:keys [workspace-id name]} workspaces]
            ^{:key (str workspace-id)} [:option {:value (str workspace-id)} name])]
         (when (seq (:links @sync/sync-state))
@@ -284,12 +287,12 @@
 (defn- overlay []
   (when-let [{:keys [kind] :as d} @dialog]
     [:div {:style {:position :fixed :inset 0 :z-index 10001 :display :flex :align-items :center :justify-content :center
-                   :background "rgba(10,14,18,.45)"}
+                   :background "var(--us-bg-scrim-b86c3266)"}
            :on-pointer-down (fn [^js e] (when (identical? (.-target e) (.-currentTarget e)) (close!)))}
      [:div {:role :dialog :aria-modal true :data-wc (str "server-" (name kind) "-dialog")
             :aria-label (if (= :sync kind) "Sync with a server" "Needs a server")
             :style {:width "460px" :max-width "calc(100vw - 32px)" :max-height "calc(100vh - 48px)" :overflow-y :auto
-                    :box-sizing :border-box :padding "20px 22px" :border-radius "12px" :background "#1b2129" :color "#f4f6f8"
+                    :box-sizing :border-box :padding "20px 22px" :border-radius "12px" :background "var(--us-bg-modal-76872b93)" :color "var(--us-fg-base-3a2db074)"
                     :box-shadow "0 12px 40px rgba(0,0,0,.35)" :font-family "Dinsical,system-ui,sans-serif"
                     :font-size "14px" :line-height 1.45 :position :relative}}
       [:button {:type :button :aria-label "Close" :on-click close!
@@ -300,7 +303,7 @@
         :sync [sync-dialog]
         :prompt [prompt-dialog d]
         nil)
-      [:div {:style {:color "#5d6873" :font-size "11px" :margin-top "14px" :text-align :right}}
+      [:div {:style {:color "var(--us-fg-subtlest-275828fc)" :font-size "11px" :margin-top "14px" :text-align :right}}
        (str "Boards " version/version)]]]))
 
 (defn- on-key [^js e]

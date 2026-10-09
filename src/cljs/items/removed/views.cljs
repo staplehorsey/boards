@@ -30,7 +30,7 @@
     (when (pos? n)
       [:span {:data-wc "removed-items-count"
               :style {:margin-left "8px" :padding "0 6px" :border-radius "8px" :font-size "12px" :line-height "18px"
-                      :background "oklch(90% 0.014 248)" :color "oklch(30% 0.0273 248)"}}
+                      :background "var(--us-bg-subtle-elevated-a46dd303)" :color "var(--us-fg-base-elevated-88b39708)"}}
        n])))
 
 (defn menu-row

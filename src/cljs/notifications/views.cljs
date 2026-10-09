@@ -68,7 +68,7 @@
         (when-not read
           [:span {:data-wc "notification-unread" :aria-label "Unread"
                   :style {:position "absolute" :left 7 :top 22 :width 8 :height 8 :border-radius "50%"
-                          :background-color "oklch(61% 0.148288 249)"}}])
+                          :background-color "var(--us-bg-accent-blue-75289670)"}}])
         [avatar/avatar {:avatar (assoc av :user-id (:user-id actor)) :size 32}]
         [:div {:style {:flex 1 :min-width 0 :display "flex" :flex-direction "column" :gap 2}}
          [:div {:style {:display "flex" :justify-content "space-between" :gap 8 :font-size 13 :color fg-subtle}}
@@ -139,7 +139,7 @@
   [:div {:data-wc "inbox"
          :style {:display "flex" :flex-direction "column" :flex-shrink 0 :height "100%" :overflow "hidden"
                  :width (<sub ::state/notifications-bar-width)
-                 :background-color bg-bar :border-right "1px solid rgba(15, 23, 31, 0.12)"}}
+                 :background-color bg-bar :border-right "1px solid var(--us-border-subtle-elevated-93bac843)"}}
    [header]
    [list-body]])
 
