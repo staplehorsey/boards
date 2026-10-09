@@ -168,6 +168,16 @@
    (when (contains? #{:board :page} (file/file-type item)) [backlinks-views/button item])
    [search-button]])
 
+(defn right-side-for
+  "The right of a tabbed folder's titlebar, for the page it shows (or the
+  folder itself): as a file's, without the backlinks. Original: RHi."
+  [item]
+  [titlebar/right-side
+   [viewers (:item-id item)]
+   [share {:item item}]
+   [titlebar/item-type-actions* {:item item}]
+   [search-button]])
+
 (defn- file-titlebar
   "Original: Qgi."
   [item]

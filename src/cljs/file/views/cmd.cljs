@@ -5,6 +5,7 @@
   Move to and Copy to (c6h, registered by the item's more menu,
   items.views.titlebar) and the file's own commands (g6h)."
   (:require [app.api :as api]
+            [ai.chat.state]
             [app.snackbar.state]
             [board.template.state]
             [command.registry :as registry]
@@ -15,6 +16,7 @@
             [items.state.ops]
             [items.url]
             [items.views.cmd :as cmd]
+            [multipage.state :as multipage]
             [search.state.combined-menu]
             [template.state]
             [uni.flow :as flow :refer [<sub]]))
@@ -55,6 +57,19 @@
                                       {:title "Link copied to clipboard" :icon :check-square-outline-20
                                        :icon-color "oklch(73% 0.108778 184)"}))}]]))
 
+(defn add-page-commands
+  "Add board page, Add doc page… (the command menu's Add page): as the
+  menus' Add page, where the workspace has the feature. Original: Z5h (w5h)."
+  [{:keys [item-id]}]
+  (let [[event id] (<sub :multipage.state/add-page-target item-id)
+        enabled? (and event (<sub :multipage.state/add-page-enabled?))
+        agent? (<sub :ai.chat.state/ask-agent-available?)]
+    [registry/commands
+     (vec (for [{:keys [type icon command command-title]} multipage/page-types]
+       {:id command :title command-title :icon icon :category :add-page
+        :hidden? (or (not enabled?) (and (= :ask-agent type) (not agent?)))
+        :on-invoke-event [(or event ::multipage/add-tab) (or id item-id) type]}))]))
+
 (defmulti file-commands*
   "Original: file-commands*."
   (fn [item] (file/file-type item)))
@@ -64,6 +79,7 @@
   [:<>
    [registry/category-title :file "File"]
    [registry/command (delete-command item "Delete file")]
+   [add-page-commands item]
    [file-own-commands item]])
 
 (defmethod cmd/commands* :file [item] [file-commands* item])
