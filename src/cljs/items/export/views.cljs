@@ -7,6 +7,7 @@
   Print is board.print.state, the original's SVG print document (KRf)."
   (:require [account.state.user]
             [app.api]
+            [app.root.state]
             [board.print.state :as print-state]
             [board.views.embed :as embed]
             [items.state.access]
