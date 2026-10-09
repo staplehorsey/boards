@@ -69,6 +69,18 @@ export default {
       return keys.length === 0 || 'saved with ' + keys.join(', ');
     });
 
+    // D10: a link in a text object has a hitbox, so a click on it can open it (132-paste-markdown-board).
+    await check('D10', 'a pasted link has a hitbox', async () => {
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => navigator.clipboard.writeText('Some **bold** and [docs](https://d.com)'));
+      await page.mouse.click(1000, 800);
+      await settle();
+      await page.keyboard.press('ControlOrMeta+v');
+      await settle();
+      const text = (await items(page)).find(i => i['item-type'] === 'object' && !i.deleted && i.data?.['object-type'] === 'text');
+      const boxes = text?.data?.hitboxes; return ((boxes?.rep ?? boxes)?.length > 0) || 'hitboxes: ' + JSON.stringify(text?.data?.hitboxes);
+    });
+
     if (failures.length) throw new Error(failures.length + ' audit checks fail: ' + failures.join(' | '));
   }
 };
