@@ -332,10 +332,12 @@
   "Original: $Be/XBe."
   [{:keys [item enabled?] :or {enabled? true} :as props}]
   (let [enabled? (and enabled? (<sub :items.state.access/can-edit-icon? (:item-id item)))
-        glyph [item-icon-glyph (cond-> {:icon-name (get-in item [:data :icon-name]) :color (icon-state/item-color item) :padding 6}
+        glyph [item-icon-glyph (cond-> {:icon-name (get-in item [:data :icon-name])
+                                        :color (or (:color props) (icon-state/item-color item)) :padding 6}
                                  (:size props) (assoc :size (:size props)))]]
     (if enabled?
-      [changeable-icon {:item-id (:item-id item) :hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})]} glyph]
+      [changeable-icon {:item-id (:item-id item) :style (:style props)
+                        :hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})]} glyph]
       [icon-box {:class (:class props) :style (:style props)} glyph])))
 
 ;; ---------------------------------------------------------------------------
