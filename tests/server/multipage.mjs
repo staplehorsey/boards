@@ -4,7 +4,7 @@
 // a tabbed folder exports and imports with its pages.
 //
 //   BOARDS_URL=http://localhost:8905 node tests/server/multipage.mjs
-import {BASE, api, assert, login, objects, ready, run, step, tool, waitFor} from './lib.mjs';
+import {BASE, api, assert, editing, login, objects, ready, run, step, tool, waitFor} from './lib.mjs';
 
 await run('multipage', async browser => {
   const alice = await login(browser, 'MpAlice');
@@ -129,6 +129,7 @@ await run('multipage', async browser => {
     await a.mouse.click(700, 500);
     await tool(a, 'Sticky note');
     await a.mouse.click(700, 500);
+    await editing(a);
     await a.keyboard.type('Hello');
     await a.keyboard.press('Escape');
     await waitFor(async () => (await objects(b)).some(o => o.text === 'Hello' && !o.deleted), {message: 'Bob sees the note'});

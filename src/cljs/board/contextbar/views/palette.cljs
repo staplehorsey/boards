@@ -45,6 +45,7 @@
             [board.layout.state :as layout-state]
             [board.object.state.align :as align]
             [board.object.model]
+            [board.object.state.moving]
             [board.object.state.render]
             [app.snackbar.state]
             [board.viewport.main.state]
@@ -161,6 +162,9 @@
   (let [first-rect (atom nil)
         last-sent (atom nil)]
     (r/track! (fn []
+                ;; Not while the objects move: the bar goes away then, and working out
+                ;; where it would go on the first pointer move is a stall as the drag starts.
+                (when-not (<sub :board.object.state.moving/moving-objects?)
                 (let [editing? (when (= 1 (count ids))
                                  (<sub :board.input.state/is-input-object-id? (first ids) vk))
                       objects (<sub ::objects ids vk)
@@ -175,7 +179,7 @@
                   ;; its (x-locked) rect.
                   (when (not= [(when editing? raw) collision-rects editing?] @last-sent)
                     (reset! last-sent [(when editing? raw) collision-rects editing?])
-                    (flow/dispatch ::frame/set-rects {:rect r :collision-rects collision-rects})))))))
+                    (flow/dispatch ::frame/set-rects {:rect r :collision-rects collision-rects}))))))))
 
 (defn frame
   "The positioned bar holding `children`. Original: A6 / mGg."
@@ -302,7 +306,9 @@
   Original: :editor.selection.state/wrapped? and :board.text.state/text-style-active?."
   [objects ids vk mark]
   (if-let [{:keys [object-id anchor focus]} (editing-selection ids)]
-    (let [db @flow/app-db
+    ;; The db as it is now: the editor's selection (a subscription) is what changes the
+    ;; answer, and reading the whole db would render the controls after every change of it.
+    (let [db (flow/db-now)
           o (editor-input/object db vk object-id)]
       (boolean (and o (editor-upd/wrapped? db o mark anchor focus))))
     (text/text-style-active? objects mark)))
@@ -316,13 +322,22 @@
     (edit! [:editor.core.state.upd/toggle-wrap-selection vk object-id mark])
     (flow/dispatch :board.text.state/set-text-style ids mark (not active?))))
 
+(defn- format-state
+  "Which marks are on, by mark: what the format controls show. Read through
+  r/track, so that the controls render again when that changes, not on every
+  keystroke (the editor's selection, which they read, moves with each one)."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)]
+    (into {} (map (fn [mark] [mark (mark-active? objects ids vk mark)]))
+          (into [:b :i] (map :mark) more-formatting))))
+
 (defn format-controls
   "Bold, italic and more marks. Original: xKg."
   [ids vk]
   (r/with-let [open? (r/atom false)]
-    (let [objects (<sub ::objects ids vk)
+    (let [active @(r/track format-state ids vk)
           mark-button (fn [mark props]
-                        (let [active? (mark-active? objects ids vk mark)]
+                        (let [active? (active mark)]
                           [button (assoc props :active? active?
                                          :on-click #(toggle-mark! ids vk mark active?))]))]
       [:div {:class "us-4bff2973"}
@@ -335,7 +350,7 @@
        [c/menu {:center-on-overflow? true :visible? @open?}
         (doall
          (for [{:keys [mark] :as f} more-formatting
-               :let [active? (mark-active? objects ids vk mark)]]
+               :let [active? (active mark)]]
            ^{:key mark} [c/check-item (assoc f :selected? active?
                                              :on-click #(toggle-mark! ids vk mark active?))]))]]]])))
 
@@ -345,21 +360,28 @@
    {:tag :ol :icon :text-list-ordered-20 :title "Numbered list"}
    {:tag :checklist :icon :text-list-checkbox-20 :title "Checklist"}])
 
+(defn- code-language-state
+  "The code language the menu shows (nil: no menu), and whether the editor's
+  selection is what it is of. Read through r/track (see format-state)."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)
+        editing (when (seq objects) (editing-selection ids))
+        code-objects? (and (not editing) (seq objects) (every? code/code-object? objects))]
+    {:editing? (some? editing)
+     :syntax (if editing
+               (let [{:keys [object-id anchor focus]} editing]
+                 (some-> (editor-input/object (flow/db-now) vk object-id)
+                         (code-block/selection-syntax anchor focus)))
+               (when code-objects?
+                 (let [ss (set (map code/syntax objects))] (if (= 1 (count ss)) (first ss) :auto))))}))
+
 (defn code-language
   "The Syntax Highlighting menu: the language of the code block the selection is in while editing
   (and the list to pick another); with a code object merely selected, the language of all its code, set
   on all of it. Nothing for other blocks. Original: cOg with YNg."
   [ids vk]
   (r/with-let [open? (r/atom false)]
-    (let [objects (<sub ::objects ids vk)
-          editing (when (seq objects) (editing-selection ids))
-          code-objects? (and (not editing) (seq objects) (every? code/code-object? objects))
-          syntax (if editing
-                   (let [{:keys [object-id anchor focus]} editing]
-                     (some-> (editor-input/object @flow/app-db vk object-id)
-                             (code-block/selection-syntax anchor focus)))
-                   (when code-objects?
-                     (let [ss (set (map code/syntax objects))] (if (= 1 (count ss)) (first ss) :auto))))]
+    (let [{:keys [syntax editing?]} @(r/track code-language-state ids vk)]
       (when syntax
         [:<>
          [divider]
@@ -376,7 +398,7 @@
               (for [[s title] code-block/languages]
                 ^{:key s} [c/menu-item {:title title :selected? (= s syntax)
                                         :on-click (fn [] (reset! open? false)
-                                                    (if editing
+                                                    (if-let [editing (when editing? (editing-selection ids))]
                                                       ((:edit! editing) [::code-block/set-syntax vk (:object-id editing) s])
                                                       (update-objects! ids :undo/set-syntax code/with-syntax s)))}])]])]]))))
 
@@ -397,18 +419,25 @@
   (let [supported (editor-state/supported-block-tags object-type)]
     (filterv #(and (contains? (set (:block-kinds slash/menu)) (first %)) (contains? supported (first %))) slash/kinds)))
 
+(defn- block-type-state
+  "The block type of the selection (or of all the objects' text) and the
+  object type. Read through r/track (see format-state)."
+  [ids vk]
+  (let [objects (<sub ::objects ids vk)
+        editing (editing-selection ids)]
+    {:current (if-let [{:keys [object-id anchor focus]} editing]
+                (some-> (editor-input/object (flow/db-now) vk object-id)
+                        (editor-upd/selection-block-tag anchor focus))
+                (when (seq objects) (let [tags (set (map text/block-tag objects))] (when (= 1 (count tags)) (first tags)))))
+     :object-type (get-in (first objects) [:data :object-type])}))
+
 (defn block-type
   "The list type toggle and its menu of block types. Original: ZMg."
   [ids vk]
   (r/with-let [open? (r/atom false)
                last-tag (r/atom :ul)]
-    (let [objects (<sub ::objects ids vk)
-          editing (editing-selection ids)
-          current (if-let [{:keys [object-id anchor focus]} editing]
-                    (some-> (editor-input/object @flow/app-db vk object-id)
-                            (editor-upd/selection-block-tag anchor focus))
-                    (when (seq objects) (let [tags (set (map text/block-tag objects))] (when (= 1 (count tags)) (first tags)))))
-          items (block-menu-items (get-in (first objects) [:data :object-type]))
+    (let [{:keys [current object-type]} @(r/track block-type-state ids vk)
+          items (block-menu-items object-type)
           listed? (and current (not= :p current))
           shown (if listed? current @last-tag)
           [_ title icon] (or (some #(when (= shown (first %)) %) items)
@@ -417,7 +446,7 @@
           apply! (fn [tag]
                    (when listed? (reset! last-tag current))
                    ;; While editing, the selected blocks change.
-                   (if-let [{:keys [object-id edit!]} editing]
+                   (if-let [{:keys [object-id edit!]} (editing-selection ids)]
                      (edit! [:editor.core.state.upd/set-block-tag-across-selection vk object-id tag])
                      (flow/dispatch :board.text.state/set-block-tag ids tag)))]
       [:<>
@@ -461,17 +490,23 @@
                 (when (< (swap! tries inc) 60) (js/setTimeout try! 50))))]
       (js/setTimeout try! 50))))
 
+(defn- link-state
+  "Whether the object is being edited, and whether any of its text is a
+  link. Read through r/track (see format-state)."
+  [id vk]
+  {:editing? (some? (editing-selection [id]))
+   :linked? (text-linked? (first (<sub ::objects [id] vk)))})
+
 (defn link-button
   "Opens the editor's link menu on its selection; outside the editor, it starts
   editing the object with all of its text selected and opens the menu on that.
   Original: zNg."
   [id vk]
-  (let [editing? (editing-selection [id])
-        object (first (<sub ::objects [id] vk))]
+  (let [{:keys [editing? linked?]} @(r/track link-state id vk)]
     [:div {:class "us-4bff2973"}
-     [button {:icon :link-20 :tooltip (when-not editing? (if (text-linked? object) "Edit link" "Add link"))
+     [button {:icon :link-20 :tooltip (when-not editing? (if linked? "Edit link" "Add link"))
               :shortcut (when-not editing? [c/mod-key c/shift-key "U"]) :with-subopts? true
-              :active? (and (not editing?) (text-linked? object))
+              :active? (and (not editing?) linked?)
               :on-click (fn [_]
                           (if editing?
                             (some-> (editing-selection [id]) :open-link! (apply []))

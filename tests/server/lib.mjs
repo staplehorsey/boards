@@ -62,6 +62,15 @@ export async function waitFor(fn, {timeout = 10000, message = 'condition'} = {})
 }
 
 export const tool = (page, name) => page.locator(`[aria-description="${name}"]`).first().click();
+// Waits until a text editor has the focus (a placed note ready for typing), instead of a fixed
+// pause: typed keys that arrive first would run as shortcuts.
+export const editing = page => page.waitForFunction(() => document.activeElement?.isContentEditable, null, {timeout: 15000})
+  .catch(async e => {
+    const path = `target/server-tests/editing-timeout-${Date.now()}.png`;
+    await page.screenshot({path}).catch(() => {});
+    const active = await page.evaluate(() => document.activeElement?.outerHTML?.slice(0, 200)).catch(() => '?');
+    throw new Error(`no text editor took the focus (screenshot ${path}; focus on ${active}): ${e.message}`);
+  });
 
 export const objects = page => page.evaluate(() => window.__boards.objects());
 

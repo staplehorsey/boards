@@ -1,6 +1,8 @@
 (ns board.object.state.bounds
   "Bounding rects of a board's content."
   (:require [geom.rect :as rect]
+            [board.object.state.spatial :as spatial]
+            [board.object.state.transient]
             [items.state]
             [uni.flow :as flow]))
 
@@ -26,9 +28,16 @@
 
 ;; The original queries the spatial index (BK); this scan finds the same objects.
 (flow/reg-sub ::objects-touching-rect
-              (fn [children _ r]
-                (for [o (vals children)
-                      :let [or (get-in o [:data :rect])]
-                      :when (and (= :object (:item-type o)) (not (:deleted o)) (rect/rect? or) (rect/intersects? or r))]
-                  (:item-id o)))
-              (fn [file-id _] [:items.state/parent-children file-id]))
+              ;; The spatial index (of the render copies, which hold the saved objects as they
+              ;; are drawn) gives the candidates; their saved rects decide. Not a scan of the
+              ;; board: a sticky being typed into asks this for each of its sides on every key.
+              (fn [{:keys [children index]} _ r]
+                (if (rect/rect? r)
+                  (for [id (spatial/in-rect index r)
+                        :let [o (get children id)
+                              or (get-in o [:data :rect])]
+                        :when (and o (= :object (:item-type o)) (not (:deleted o)) (rect/rect? or) (rect/intersects? or r))]
+                    id)
+                  ()))
+              (fn [file-id _] {:children [:items.state/parent-children file-id]
+                               :index [:board.object.state.transient/spatial file-id]}))
