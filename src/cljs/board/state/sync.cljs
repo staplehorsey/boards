@@ -12,14 +12,25 @@
 
 (defn- object-index-path [board-id] [:items board-id :woc :object-index])
 
-(defn- index-object [db board-id {:keys [item-id] :as object}]
-  (let [order (get-in object [:data :order])]
-    (update-in db (object-index-path board-id)
-               (fn [index]
-                 (let [index (or index (vindex/empty-index))]
-                   (if (and (vector? order) (contains? #{nil item-id} (vindex/id-at index order)))
-                     (vindex/assoc-id index item-id order)
-                     index))))))
+(defn- index-object
+  "Puts `object` in the board's z-order index at its :order; when another
+  object holds that key (two people took it at once), just after or before
+  it (`vindex/free-key`, the original's uOb), saved with its new key and
+  marked to be written back (:sync/rekeyed). Never leaves an object out."
+  [db board-id {:keys [item-id] :as object}]
+  (let [order (get-in object [:data :order])
+        index (or (get-in db (object-index-path board-id)) (vindex/empty-index))]
+    (if-not (vector? order)
+      db
+      (let [k (vindex/free-key index item-id order)
+            db (assoc-in db (object-index-path board-id) (vindex/assoc-id index item-id k))]
+        (if (= k order)
+          db
+          (let [moved (assoc-in (or (items/get-item db item-id) object) [:data :order] k)]
+            (-> db
+                (items/upsert-item moved)
+                (transient/upsert moved)
+                (update :sync/rekeyed (fnil conj #{}) item-id))))))))
 
 (defmulti did-update-object
   "The board after `object` was brought in from a sync. Original: EQm
@@ -65,8 +76,11 @@
 (defn sync-board!
   "Syncs every object child of `board-id` already in the db (e.g. at boot)."
   [db board-id]
-  (did-sync-board-items db board-id
-                        (filter #(= :object (:item-type %)) (vals (get-in db [:items board-id :woc :items])))))
+  ;; (What a collision moves is written as any local change: the store differs
+  ;; from what the server sent.)
+  (-> (did-sync-board-items db board-id
+                            (filter #(= :object (:item-type %)) (vals (get-in db [:items board-id :woc :items]))))
+      (dissoc :sync/rekeyed)))
 
 ;; ---------------------------------------------------------------------------
 ;; Objects from the server

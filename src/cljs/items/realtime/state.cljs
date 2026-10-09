@@ -248,7 +248,11 @@
                           (reduce items/upsert-item db objects)))
                       db (group-by :parent-id objects))]
     (remember! (keep #(items/get-item db (:item-id %)) (concat items redrawn)))
-    db))
+    ;; Those an order-key collision moved (board.state.sync, items.state.tree): their new
+    ;; key is written back, as the original does.
+    (when-let [moved (seq (keep #(items/get-item db %) (:sync/rekeyed db)))]
+      (queue! moved))
+    (dissoc db :sync/rekeyed)))
 
 (flow/reg-event ::apply-remote-items apply-remote-items)
 

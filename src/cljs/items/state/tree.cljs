@@ -63,7 +63,17 @@
        (cond
          (or (items/deleted? item) (items/removed? item)) (update-in db path vindex/dissoc-id id)
          (tree/moved? item) (update-in db path vindex/dissoc-id (get-in item [:data :item-id]))
-         :else (update-in db path vindex/assoc-id id (tree/order item))))
+         (nil? (tree/order item)) (update-in db path vindex/assoc-id id nil)
+         ;; A key another sibling holds (both made at once): just after or before it
+         ;; (the original's uOb with u9b/Nsc), saved and marked to be written back.
+         :else (let [index (or (get-in db path) (vindex/empty-index))
+                     k (vindex/free-key index id (tree/order item))
+                     db (assoc-in db path (vindex/assoc-id index id k))]
+                 (if (= k (tree/order item))
+                   db
+                   (-> db
+                       (items/upsert-item (tree/with-order (or (items/get-item db id) item) k))
+                       (update :sync/rekeyed (fnil conj #{}) id))))))
      db)))
 
 (defn item-hierarchy
