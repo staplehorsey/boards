@@ -63,6 +63,28 @@ await run('layout-ui', async browser => {
     assert.equal(boxes.at(-1).mask, 'none', 'the last one is whole');
   });
 
+  await step('the tour card stays left of the agent panel', async () => {
+    // The tour again (as the desktop app's Help menu starts it).
+    const tour = page.locator('[data-wc=tour]');
+    await page.evaluate(() => $CLJS.local.tour.start_BANG_());
+    await tour.waitFor();
+    await page.mouse.move(700, 300);
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.getByPlaceholder('Search commands…').waitFor();
+    await page.keyboard.type('agent');
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Enter');
+    await page.locator('[data-wc=ai-sidebar]').waitFor();
+    await waitFor(async () => {
+      const t = await box(page, '[data-wc=tour]'), a = await box(page, '[data-wc=ai-sidebar]');
+      return t.right <= a.x + 1;
+    }, {message: 'the tour card beside the agent panel'});
+    await page.keyboard.press('Escape');  // closes the tour
+    await tour.waitFor({state: 'detached'});
+    await page.evaluate(() => $CLJS.uni.flow.dispatch($CLJS.cljs.core.keyword('ai.chat.state', 'set-open'), false));
+    await page.locator('[data-wc=ai-sidebar]').waitFor({state: 'detached'});
+  });
+
   await step('Share opens the share menu under the titlebar: its tabs switch in place; Escape and a click outside close it', async () => {
     const menu = page.locator('[data-wc=share-dialog]');
     const placed = async () => {
