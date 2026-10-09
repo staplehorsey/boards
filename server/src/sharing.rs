@@ -518,8 +518,8 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                         return Err(password_required());
                     };
                     // Ten tries per person, and a hundred in all (visitors are cheap to make).
-                    if !st.limiter.allow(&format!("public-password:{}:{me}", pa.item_id), 10, std::time::Duration::from_secs(600))
-                        || !st.limiter.allow(&format!("public-password:{}", pa.item_id), 100, std::time::Duration::from_secs(600))
+                    if !st.limiter.allow(&format!("public-password:{}:{me}", pa.item_id), 10, std::time::Duration::from_secs(600)).await
+                        || !st.limiter.allow(&format!("public-password:{}", pa.item_id), 100, std::time::Duration::from_secs(600)).await
                     {
                         return Err(ApiError::Coded(StatusCode::TOO_MANY_REQUESTS, "rate-limited", "Too many tries. Wait a few minutes.".into()));
                     }

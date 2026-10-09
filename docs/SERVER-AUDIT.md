@@ -61,6 +61,7 @@ Fixed (their proofs pass):
   - An import's files are checked against the storage limit before anything is kept.
 - **B8.** A subscription event older than the last one applied to the workspace (Stripe's `created`, `workspaces.stripe_event_at`, migration 0038) changes nothing.
 - **I1.** The chat panel names each turn (`turn-id`). The server claims the name in the chat when it saves the question, in one conditional update. The same turn sent again answers what it answered, or 409 `turn-running` while it runs, and never runs or charges twice (`ai_chat::replay`).
+- **P1, P2.** With several processes (`HUB_BUS=postgres`), the rate limiter counts in Postgres for all of them: one upsert per attempt into `rate_limits` (migration 0100), with old windows forgotten. A single process counts in memory, as before.
 
 ## Summary
 

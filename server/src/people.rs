@@ -212,7 +212,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         "workspace.resend-invitation" => {
             let id = uuid_param(p, &["invitation-id", "invite-id"])?;
-            if !st.limiter.allow(&format!("resend-invite:{me}"), 20, Duration::from_secs(3600)) {
+            if !st.limiter.allow(&format!("resend-invite:{me}"), 20, Duration::from_secs(3600)).await {
                 return Err(ApiError::Coded(StatusCode::TOO_MANY_REQUESTS, "rate-limited", "Too many invitations resent. Try again later.".into()));
             }
             let (w, email, _) = invitation_for_change(st, user, id).await?;
