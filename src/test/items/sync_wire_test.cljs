@@ -42,3 +42,16 @@
     (is (not (wire/same-content? a (assoc a :data {:title "x"}))) "data is compared by identity")
     (is (not (wire/same-content? a (assoc a :deleted true))))
     (is (not (wire/same-content? a nil)))))
+
+(deftest a-file-carries-the-servers-last-write
+  (let [w (wire/item->wire {:item-id board-id :parent-id section-id :item-type :file :data {:title "Roadmap"}})
+        user #uuid "44444444-4444-4444-8444-444444444444"]
+    (aset w "updated" "2026-10-06T10:00:00.123456Z")
+    (let [back (wire/wire->item w workspace-id :readwrite)]
+      (is (= "2026-10-06T10:00:00.123Z" (transit/format-date-time (get-in back [:data :updated]))))
+      (is (nil? (get-in back [:data :updated-by]))))
+    (aset w "updated-by" (str user))
+    (is (= user (get-in (wire/wire->item w workspace-id :readwrite) [:data :updated-by])))
+    (testing "an object carries neither"
+      (aset w "item-type" "object")
+      (is (nil? (get-in (wire/wire->item w workspace-id :readwrite) [:data :updated]))))))

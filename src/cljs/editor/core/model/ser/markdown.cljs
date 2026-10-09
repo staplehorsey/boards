@@ -6,19 +6,32 @@
   with the marker of its kind; marks wrap the text they cover."
   (:require [clojure.string :as str]))
 
+(defn escape-text
+  "`text` with the signs Markdown would read as formatting written after a backslash, so that it
+  reads back as it is: \\ * _ ` [ ] ~."
+  [text]
+  (str/replace text #"([\\*_`\[\]~])" "\\$1"))
+
+(defn- escape-line-start
+  "A line's text with a backslash before what would start a heading, quote, list item or rule."
+  [text]
+  (cond (re-find #"^(#{1,6} |[-+] |> |(?:[-*_]\s*){3,}$)" text) (str "\\" text)
+        (re-find #"^\d+[.)] " text) (str/replace text #"^(\d+)([.)])" "$1\\$2")
+        :else text))
+
 (defn- mark-key [m] (if (vector? m) (first m) m))
 
 (defn- opening [m]
   (case (mark-key m)
-    :b "**" :i "*" :s "~~" :code "`" :highlight "==" :a "["
+    :b "**" :i "*" :s "~~" :code "`" :highlight "==" :a "[" :u "<u>"
     ""))
 
 (defn- closing [m]
   (case (mark-key m)
-    :b "**" :i "*" :s "~~" :code "`" :highlight "==" :a (str "](" (get (second m) :href "") ")")
+    :b "**" :i "*" :s "~~" :code "`" :highlight "==" :a (str "](" (get (second m) :href "") ")") :u "</u>"
     ""))
 
-(defn- markable? [m] (#{:b :i :s :code :highlight :a} (mark-key m)))
+(defn- markable? [m] (#{:b :i :s :code :highlight :a :u} (mark-key m)))
 
 (defn leaves->markdown
   "The markdown of `leaves` ([{:text :marks}], marks outermost first): a mark
@@ -29,11 +42,11 @@
                      k (count (take-while true? (map = open marks)))
                      closes (apply str (map closing (reverse (subvec open k))))
                      opens (apply str (map opening (subvec marks k)))]
-                 [(str out closes opens (str/replace text "\n" "\n")) marks]))
+                 [(str out closes opens (if (some #(= :code (mark-key %)) marks) text (escape-text text))) marks]))
         [out open] (reduce step ["" []] leaves)]
     (str out (apply str (map closing (reverse open))))))
 
-(defn- block-text [{:keys [leaves]}] (leaves->markdown leaves))
+(defn- block-text [{:keys [leaves]}] (escape-line-start (leaves->markdown leaves)))
 
 (defn blocks->markdown
   "The markdown of `blocks` ([{:tag :indent :checked? :quote-level
@@ -44,7 +57,16 @@
   (let [lines
         (loop [out [] bs (seq blocks) counters {}]
           (if-let [{:keys [tag indent] :as b} (first bs)]
-            (let [indent (or indent 0)
+            (if (= :code-block tag)
+              ;; A run of code blocks is one fenced block, its lines as they are. Original: the
+              ;; group of tEb.
+              (let [run (take-while #(= :code-block (:tag %)) bs)
+                    syntax (:syntax b)
+                    quote (apply str (repeat (+ (:quote-level b 0) (:callout-level b 0)) "> "))]
+                (recur (conj out (str quote "```" (when (and syntax (not= :auto syntax)) (name syntax)) "\n"
+                                      (str/join "\n" (map #(apply str (map :text (:leaves %))) run)) "\n```"))
+                       (seq (drop (count run) bs)) {}))
+              (let [indent (or indent 0)
                   pad (apply str (repeat (* 4 indent) " "))
                   quote (apply str (repeat (+ (:quote-level b 0) (:callout-level b 0)) "> "))
                   text (block-text b)
@@ -62,9 +84,8 @@
                          :ol (str pad n ". " text)
                          :checklist (str pad "- [" (if (:checked? b) "x" " ") "] " text)
                          :togglelist (str pad "- " text)
-                         :code-block (str "```" (let [s (:syntax b)] (when (and s (not= :auto s)) (name s))) "\n" text "\n```")
                          :divider "---"
                          (str pad text))]
-              (recur (conj out (str quote line)) (next bs) (cond-> counters (= :ol tag) (assoc indent n))))
+              (recur (conj out (str quote line)) (next bs) (cond-> counters (= :ol tag) (assoc indent n)))))
             out))]
     (str/join "\n" lines)))

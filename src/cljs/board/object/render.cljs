@@ -505,7 +505,7 @@
 (defn- link-hitboxes
   "The boxes of the links on `lines` (starting at `x`, `top`): clicking
   one opens it. Original: the :a element's hitbox of the text engine."
-  [lines x top font-size]
+  [lines x top font-size & [block-id]]
   (let [base (layout/baseline font-size)
         ascent (js/Math.round (* 0.8148 font-size))]
     (second
@@ -515,15 +515,16 @@
                                 :let [[link id] (some (fn [[m id]] (when (#{:a :ref} (nodes/mark-key m)) [m id])) (map vector marks ids))]
                                 :when link]
                             {:box {:x (+ x (:x run)) :y (- (+ y base) ascent) :width (:width run) :height font-size}
-                             :element (if (= :ref (nodes/mark-key link))
-                                        ;; A mention: a click opens the item it names.
-                                        (let [{:keys [user-id team-id item-id]} (second link)]
-                                          (cond-> {:id (str idx "-" id) :tag :ref}
-                                            user-id (assoc :user-id user-id)
-                                            team-id (assoc :team-id team-id)
-                                            item-id (assoc :item-id item-id)))
-                                        {:id (str idx "-" id) :tag :a
-                                         :href (:href (second link))})}))])
+                             :element (cond-> (if (= :ref (nodes/mark-key link))
+                                                ;; A mention: a click opens the item it names.
+                                                (let [{:keys [user-id team-id item-id]} (second link)]
+                                                  (cond-> {:id (str idx "-" id) :tag :ref}
+                                                    user-id (assoc :user-id user-id)
+                                                    team-id (assoc :team-id team-id)
+                                                    item-id (assoc :item-id item-id)))
+                                                {:id (str idx "-" id) :tag :a
+                                                 :href (:href (second link))})
+                                        block-id (assoc :block-id block-id))}))])
              [top []] lines))))
 
 (declare render-sticky)
@@ -1381,6 +1382,14 @@
     (-> object
         (assoc-in [:data :rect] r)
         (assoc-in [:data :text-rect] r)
+        ;; The boxes of the text's links (a click opens one), collected onto a list, the last first.
+        (assoc-in [:data :hitboxes]
+                  (some->> (second (reduce (fn [[top out] {:keys [id lines]}]
+                                             [(+ top (layout/lines-height lines))
+                                              (into out (link-hitboxes lines (+ (line-x (first lines)) (:indent (first lines) 0)) top font-size id))])
+                                           [y []] laid-out))
+                           seq
+                           (into ())))
         (assoc-in [:data :gfx] (text-gfx laid-out y font-size line-x text-col)))))
 
 (defn text-of [object] (str/join "\n" (map (comp layout/block-text val) (blocks object))))

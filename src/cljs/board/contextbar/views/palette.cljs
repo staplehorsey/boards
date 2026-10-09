@@ -56,6 +56,7 @@
             [board.selection.state]
             [board.toolbar.mode.state]
             [board.viewport.main.state]
+            [board.object.state.create]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
             [board.selection.views.multiselect :as multiselect]
@@ -118,6 +119,11 @@
                   ctx (placeholder/render-context db board-id)]]
       (apply flow/dispatch ::upd/update-object-f id (rendered f ctx) args)))
   (flow/dispatch ::undo/reg-checkpoint :operation operation))
+
+(defn- remember-style!
+  "The board keeps the style just chosen for the next object of the kind. Original: SU."
+  [ids]
+  (flow/dispatch :board.object.state.create/save-default-style-for-ids ids))
 
 (defn- set-autosize-text [o autosize?] (assoc-in o [:data :style :autosize-text?] autosize?))
 (defn- set-show-author [o show?] (assoc-in o [:data :style :show-author?] show?))
@@ -543,8 +549,8 @@
                      :on-change (fn [color]
                                   (cond
                                     on-select (on-select ids color)
-                                    set-fn (update-objects! ids :undo/set-color set-fn color)
-                                    :else (update-objects! ids :undo/set-color set-color color text-color?))
+                                    set-fn (do (update-objects! ids :undo/set-color set-fn color) (remember-style! ids))
+                                    :else (do (update-objects! ids :undo/set-color set-color color text-color?) (remember-style! ids)))
                                   (when on-change (on-change color)))
                      ;; The objects' colors before editing, restored when it is cancelled.
                      :on-edit-start (fn []
@@ -802,7 +808,8 @@
         no-fill (and (seq objects) (every? no-fill? objects))
         set-deco! (fn [d]
                     (when on-change (on-change :deco d))
-                    (update-objects! ids :undo/set-deco assoc-in [:data :style :deco] d))]
+                    (update-objects! ids :undo/set-deco assoc-in [:data :style :deco] d)
+                    (remember-style! ids))]
     [:div {:class "us-095ad1d2"}
      [group
       [button {:icon :obj-square-fill-20 :tooltip "Fill" :active? (all-deco? :fill) :first? true :on-click #(set-deco! :fill)}]

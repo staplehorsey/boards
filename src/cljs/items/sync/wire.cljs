@@ -9,6 +9,7 @@
   the root items it creates as plain JSON) and `title` a plain copy of its
   name for search."
   (:require [app.transit :as transit]
+            [items.model]
             [clojure.string :as str]))
 
 (defn decode-data
@@ -27,6 +28,15 @@
 
 (def ^:private tree-types #{:workspace :section :trash :folder :file :multipage})
 
+(defn- stamped
+  "`data` with the server's last write of the item: when (the item's `updated` column) and, when the
+  server says, who (`updated-by`). The original's server keeps them in the item's data, where the
+  folder's Modified and By columns, the sort by modifier and the item info read them."
+  [data updated updated-by]
+  (cond-> data
+    updated (assoc :updated updated)
+    updated-by (assoc :updated-by updated-by)))
+
 (defn wire->item
   "The client's item for wire item `w` (a JS object), in workspace
   `workspace-id`; `access` (:readwrite or :read) applies to the item tree."
@@ -38,7 +48,9 @@
              :parent-id (some-> (aget w "parent-id") uuid)
              :item-type item-type
              :stag (aget w "stag")
-             :data (decode-data (aget w "data"))}
+             :data (cond-> (decode-data (aget w "data"))
+                     (and (#{:file :folder :multipage} item-type) (parse-time (aget w "updated")))
+                     (stamped (parse-time (aget w "updated")) (some-> (aget w "updated-by") uuid)))}
       (#{:workspace :section :trash} item-type) (assoc :workspace-id workspace-id)
       (tree-types item-type) (assoc :access access)
       ;; (A doc's blocks have the access of the doc.)
@@ -52,17 +64,20 @@
 
 (def writable-types
   "Item types the server accepts from clients."
-  #{:folder :file :object :block :section :trash :task-container :task :multipage :comment :template :timer :theme})
+  #{:folder :file :object :block :section :trash :task-container :task :multipage :comment :template :timer :theme
+    ;; A table's head and rows (its columns, and the text of its cells), in a board or a doc.
+    :tb-head :tb-row})
 
 (defn item->wire
   "The write for `item`: {item-id, parent-id, item-type, data, title, deleted}."
-  [{:keys [item-id parent-id item-type data deleted] :as item}]
+  [item]
+  (let [{:keys [item-id parent-id item-type data deleted] :as item} (items.model/persisted item)]
   #js {"item-id" (str item-id)
        "parent-id" (some-> parent-id str)
        "item-type" (name item-type)
        "data" (transit/write (or data {}))
        "title" (item-title item)
-       "deleted" (boolean deleted)})
+       "deleted" (boolean deleted)}))
 
 (def diffable-types
   "The items written as diffs of their data: a doc's blocks (its text is a map of characters), board

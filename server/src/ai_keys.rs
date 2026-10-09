@@ -401,7 +401,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let req = provider::Request { model: &model, system: &[], messages: &messages, tools: &[], max_tokens: 16 };
             match provider::complete(st, &ep, &req).await {
                 Ok(body) => {
-                    let r = crate::ai_usage::Request { user: Some(user.user_id), workspace: w, kind: "test", model: &model, first: false, byo: true };
+                    let r = crate::ai_usage::Request { user: Some(user.user_id), workspace: w, kind: "test", model: &model, first: false, byo: true, reserved: None };
                     crate::ai_usage::record(&st.db, &r, crate::ai_usage::Tokens::of_anthropic(&body["usage"])).await;
                     Ok(json!({ "ok": true, "model": model, "provider": ep.provider.id }))
                 }

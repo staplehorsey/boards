@@ -310,8 +310,8 @@ try {
     await sleep(SETTLE);
     const srv = await serverItems('Alice', workspace, [row]);
     const atBob = await item(bob, row);
-    return {ours: `row on the server ${!!srv[row]}, at Bob ${!!atBob}: :tb-row (and :tb-head) are not in the client's writable types nor the server's: a table's cells never leave the browser that typed them`,
-      lost: !srv[row], severity: 'critical', detail: {srv, atBob}};
+    return {ours: `row on the server ${!!srv[row]}, at Bob ${!!atBob}${srv[row] ? '' : ': :tb-row (and :tb-head) are not writable: a table\'s cells never leave the browser that typed them'}`,
+      lost: !srv[row] || !atBob, severity: 'critical', detail: {srv, atBob}};
   });
 
   // ======================================================================

@@ -81,6 +81,8 @@ impl From<WireWrite> for ItemWrite {
 /// Item types a client may write into a workspace.
 const WRITABLE_TYPES: &[&str] = &[
     "folder", "file", "object", "block", "section", "trash", "task-container", "task", "tag", "multipage", "user-item", "comment", "template", "timer", "theme",
+    // A table's head (its columns) and rows (the text of its cells), in a board or a doc.
+    "tb-head", "tb-row",
 ];
 
 /// Whether `role` may make `writes` in `workspace`: members and up write
@@ -344,7 +346,7 @@ pub(crate) async fn apply(
     // hear of it without asking the database (see ws): the lineage of the
     // parents, as they are. When the write moves containers (folders,
     // boards…) it is read again after, inside the transaction.
-    let moves_containers = items.iter().any(|i| !matches!(i.item_type.as_str(), "object" | "block" | "comment" | "task" | "tag" | "user-item" | "timer"));
+    let moves_containers = items.iter().any(|i| !matches!(i.item_type.as_str(), "object" | "block" | "comment" | "task" | "tag" | "user-item" | "timer" | "tb-head" | "tb-row"));
     let mut parents: Vec<Uuid> = items.iter().filter_map(|i| i.parent_id).collect();
     parents.sort();
     parents.dedup();
@@ -371,7 +373,7 @@ pub(crate) async fn apply(
              INSERT INTO item_log (workspace_id, ktag, board_id, item_id, parent_id, item_type, data, title, created, updated, deleted, user_id)
              SELECT workspace_id, stag, CASE WHEN item_type = 'file' THEN item_id ELSE parent_id END,
                     item_id, parent_id, item_type, data, title, created, updated, deleted, $9
-             FROM up WHERE item_type = 'file' OR (item_type IN ('object', 'block') AND parent_id IS NOT NULL))
+             FROM up WHERE item_type = 'file' OR (item_type IN ('object', 'block', 'tb-head', 'tb-row') AND parent_id IS NOT NULL))
          SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted FROM up ORDER BY stag",
     )
     .bind(workspace)

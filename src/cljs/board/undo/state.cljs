@@ -121,9 +121,10 @@
   for the other direction. Original: tO/zdd.
   The selection is cleared, the inverse checkpoint records that (empty)
   selection, and then the checkpoint's own selection is restored (ydd)
-  without objects that are still deleted. The original removes an object
-  whose creation is undone, where this port marks it deleted; such ids count
-  as missing rather than deleted, so they stay selected as in the original.
+  without objects that are still deleted. Undoing a creation leaves the item
+  in the document marked deleted in the original too (the reference's
+  document shows it); the selection treats such ids as missing rather than
+  deleted, so they stay selected as in the original.
   With :input-undo? (the text editor's undo reaching a board change) the
   selection is kept as it is."
   [db & {:keys [redo? input-undo?]}]

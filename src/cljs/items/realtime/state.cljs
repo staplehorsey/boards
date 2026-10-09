@@ -338,19 +338,25 @@
         items (keep #(merge-local db %) remotes)
         {objects true others false} (group-by #(= :object (:item-type %)) items)
         {blocks true others false} (group-by #(= :block (:item-type %)) others)
+        {table-items true others false} (group-by #(contains? #{:tb-head :tb-row} (:item-type %)) others)
         ;; Containers first, so their children have somewhere to go.
         others (sort-by #(if (contains? container-types (:item-type %)) 0 1) others)
         db (reduce apply-tree-item db others)
         ;; The blocks of a doc come into it as they are; the caret stays on its character.
         db (keep-selection db blocks)
         db (reduce items/upsert-item db blocks)
+        ;; A table's head and rows too (they aren't in the tree, nor drawn on their own);
+        ;; a board's table is drawn again from them, here only (not a change to write).
+        db (reduce items/upsert-item db table-items)
+        redrawn (board-sync/tables-of db table-items)
+        db (reduce board-sync/redraw-table db redrawn)
         db (reduce-kv (fn [db board-id objects]
                         (if (get-in db [:items board-id :woc])
                           (board-sync/apply-remote-objects db board-id objects)
                           ;; A board this client doesn't have (yet): keep the objects.
                           (reduce items/upsert-item db objects)))
                       db (group-by :parent-id objects))]
-    (remember! (keep #(items/get-item db (:item-id %)) items))
+    (remember! (keep #(items/get-item db (:item-id %)) (concat items redrawn)))
     ;; The server's versions are what the next local change is a diff against.
     (set-base! (filter (fn [r] (some #(= (:item-id r) (:item-id %)) items)) remotes))
     db))
