@@ -144,11 +144,19 @@ pub async fn write_unchecked(
             return Err(ApiError::BadRequest(format!("items of type {} can't be written", it.item_type)));
         }
     }
-    // One version of each item (a later one in the batch wins).
+    // One version of each item: a later one in the batch wins, but a diff goes on from the one before
+    // it (two diffs become one, a whole item and a diff the whole item with the diff).
     let items = {
-        let mut seen = std::collections::HashSet::new();
-        let mut kept: Vec<ItemWrite> = items.into_iter().rev().filter(|i| seen.insert(i.item_id)).collect();
-        kept.reverse();
+        let mut kept: Vec<ItemWrite> = Vec::with_capacity(items.len());
+        for it in items {
+            if let Some(i) = kept.iter().position(|k| k.item_id == it.item_id) {
+                let earlier = kept.remove(i);
+                let data = if it.deleted || earlier.deleted { None } else { crate::diff::compose(&earlier.data, &it.data) };
+                kept.push(ItemWrite { data: data.unwrap_or(it.data.clone()), ..it });
+            } else {
+                kept.push(it);
+            }
+        }
         kept
     };
     // Several writes to a workspace at once are committed together (commit.rs).
@@ -215,11 +223,32 @@ pub(crate) async fn apply(
                 .fetch_all(&mut *tx)
                 .await?;
         let stored: std::collections::HashMap<Uuid, (String, i64)> = stored.into_iter().map(|(id, d, s)| (id, (d, s))).collect();
+        sqlx::query("DELETE FROM diff_replays WHERE ctid IN (SELECT ctid FROM diff_replays WHERE created < now() - interval '1 hour' LIMIT 100)")
+            .execute(&mut *tx)
+            .await?;
         for it in items.iter_mut() {
             let Some((base, diff)) = crate::diff::unmarker(&it.data) else { continue };
             let Some((data, stag)) = stored.get(&it.item_id) else {
                 return Err(ApiError::BadRequest("a diff of an item the server doesn't have".into()));
             };
+            // The same write again (its answer was lost): what is stored stays, not undone by it.
+            let digest = {
+                use sha2::{Digest, Sha256};
+                let mut h = Sha256::new();
+                h.update(it.item_id.as_bytes());
+                h.update(it.data.as_bytes());
+                h.finalize().to_vec()
+            };
+            let first: Option<i32> = sqlx::query_scalar("INSERT INTO diff_replays (item_id, digest) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING 1")
+                .bind(it.item_id)
+                .bind(&digest)
+                .fetch_optional(&mut *tx)
+                .await?;
+            if first.is_none() {
+                it.data = data.clone();
+                it.title = crate::diff::title_of(data);
+                continue;
+            }
             let text = crate::diff::merge(data, diff).map_err(ApiError::BadRequest)?;
             it.title = crate::diff::title_of(&text);
             it.data = text;

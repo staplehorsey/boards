@@ -138,18 +138,30 @@ pub fn apply(base: &mut Value, diff: &Value) {
     }
 }
 
-/// The stored data text with `diff` (transit JSON text) applied: transit JSON text.
+/// The stored data text with `diff` (transit JSON text; several, one to a line, are applied in order)
+/// applied: transit JSON text.
 pub fn merge(stored: &str, diff: &str) -> Result<String, String> {
-    let mut base: Value = serde_json::from_str(stored).map_err(|e| format!("stored data is not JSON: {e}"))?;
-    let diff: Value = serde_json::from_str(diff).map_err(|e| format!("the diff is not JSON: {e}"))?;
+    let base: Value = serde_json::from_str(stored).map_err(|e| format!("stored data is not JSON: {e}"))?;
     if entries_ref(&base).is_none() {
         return Err("stored data is not a transit map".into());
     }
-    let base_expanded = crate::transit::uncache(&base);
-    let diff = crate::transit::uncache(&diff);
-    base = base_expanded;
-    apply(&mut base, &diff);
+    let mut base = crate::transit::uncache(&base);
+    for line in diff.lines().filter(|l| !l.is_empty()) {
+        let d: Value = serde_json::from_str(line).map_err(|e| format!("the diff is not JSON: {e}"))?;
+        apply(&mut base, &crate::transit::uncache(&d));
+    }
     Ok(base.to_string())
+}
+
+/// Two writes of one item in a batch as one: two diffs become one write with both, in order (its base
+/// the older); a whole item followed by a diff becomes the whole item with the diff applied. None when
+/// the later write simply replaces the earlier (a whole item, a deletion).
+pub fn compose(earlier: &str, later: &str) -> Option<String> {
+    let (lb, ld) = unmarker(later)?;
+    match unmarker(earlier) {
+        Some((eb, ed)) => Some(marker(eb.min(lb), &format!("{ed}\n{ld}"))),
+        None => merge(earlier, ld).ok(),
+    }
 }
 
 /// What the item's title is in transit data text: its `:title`, else its `:name` (the client's
@@ -217,6 +229,23 @@ mod tests {
         let out = merged(stored, diff);
         assert_eq!(get(&out, "~:title"), Some(&json!("New")));
         assert_eq!(title_of(&out.to_string()), "New");
+    }
+
+    #[test]
+    fn diffs_compose_in_order() {
+        let stored = json!(["^ ", "~:nodes", ["~#AVLMap", ["^ ", "12/a/", "H"]]]).to_string();
+        let a = json!(["^ ", "~:nw", ["^ ", "~:nodes", ["^ ", "~:ow", ["^ ", "13/b/", "i"]]]]).to_string();
+        let b = json!(["^ ", "~:nw", ["^ ", "~:nodes", ["^ ", "~:ow", ["^ ", "14/c/", "!"], "~:pw", ["13/b/"]]]]).to_string();
+        let both = compose(&marker(5, &a), &marker(7, &b)).unwrap();
+        assert_eq!(unmarker(&both).map(|(base, _)| base), Some(5));
+        let (_, diffs) = unmarker(&both).unwrap();
+        let out = merge(&stored, diffs).unwrap();
+        assert!(out.contains("14/c/") && !out.contains("13/b/"), "{out}");
+        // A whole item then a diff: the item with the diff applied.
+        let full = compose(&stored, &marker(5, &a)).unwrap();
+        assert!(full.contains("13/b/") && unmarker(&full).is_none());
+        // A diff then a whole item: the later replaces.
+        assert!(compose(&marker(5, &a), &stored).is_none());
     }
 
     #[test]
