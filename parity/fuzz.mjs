@@ -56,6 +56,7 @@ function initScript({seed, fixture}) {
   Math.random = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
   const hex = () => Math.floor(Math.random() * 16).toString(16);
   crypto.randomUUID = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => (c === 'x' ? hex() : (8 + Math.floor(Math.random() * 4)).toString(16)));
+  sessionStorage.setItem('boards.fuzz', '1');
   window.print = () => {};
   window.open = () => null;
   if (fixture && !sessionStorage.getItem('fuzz-fixture')) {
@@ -137,7 +138,11 @@ function observeInPage() {
     const ids = [...editor.querySelectorAll('[data-block-id]')].map(el => el.getAttribute('data-block-id'));
     // (The title is the doc's own text, not a block item: it has no node key.)
     const title = editor.querySelector('[data-block-id]');
-    const nidx = [...editor.querySelectorAll('[data-block-id] > [data-nidx]')].filter(el => !title?.contains(el)).map(el => el.getAttribute('data-nidx'));
+    // A block's leaves carry its node key (data-nidx): one key per block.
+    const nidx = [...editor.querySelectorAll('[data-block-id]')].filter(el => el !== title).map(el => {
+      const keys = new Set([...el.querySelectorAll('[data-nidx]')].filter(x => x.closest('[data-block-id]') === el).map(x => x.getAttribute('data-nidx')));
+      return keys.size ? [...keys].join(' ') : null;
+    }).filter(k => k !== null);
     const text = el => { const c = el.cloneNode(true); c.querySelectorAll('[data-block-id], [contenteditable=false]').forEach(x => x.remove()); return c.textContent.replace(/[​⁠﻿]/g, ''); };
     const blocks = [...editor.querySelectorAll('[data-block-id]')].map(el => ({id: el.getAttribute('data-block-id'), text: text(el)}));
     const sel = getSelection();
@@ -256,7 +261,7 @@ async function openSession(browser, seed, {target = TARGET, user} = {}) {
   if (SERVER) {
     const email = `fuzz-${user}@test.dev`;
     const login = async c => {
-      await c.page.goto(`${SERVER}/auth/dev-login?email=${encodeURIComponent(email)}&name=Fuzz&next=${encodeURIComponent('/?parity=1')}`, {timeout: 30000});
+      await c.page.goto(`${SERVER}/auth/dev-login?email=${encodeURIComponent(email)}&name=Fuzz&next=${encodeURIComponent('/')}`, {timeout: 30000});
       await c.page.waitForFunction(() => window.__boards?.connected() && window.__parity?.ready?.(), null, {timeout: 30000});
     };
     session.a = await newPage('A');
@@ -493,7 +498,7 @@ async function remote(s, a) {
   const want = await s.a.page.evaluate(() => window.__parity.fuzz().selected).catch(() => null);
   const have = await page.evaluate(() => window.__parity.fuzz().selected).catch(() => null);
   if (want && want !== have) {
-    await page.goto(target.includes('parity') ? target : target + (target.includes('?') ? '&' : '?') + 'parity=1');
+    await page.goto(target);
     await page.waitForFunction(() => window.__parity?.ready?.() && window.__boards?.connected(), null, {timeout: 30000}).catch(() => {});
     await settle(page, {quiet: 200});
   }
@@ -617,6 +622,7 @@ async function check(s, a, step) {
     if (dupIds.length) v.push({kind: 'doc-dup-block', message: `blocks drawn twice: ${dupIds.join(', ')}`});
     const nonTitle = d.nidx;
     if (nonTitle.some(k => !k)) v.push({kind: 'doc-node-key', message: 'a block drawn with an empty node key'});
+    if (nonTitle.some(k => k.includes(' '))) v.push({kind: 'doc-node-key', message: `a block drawn with leaves of different node keys: ${nonTitle.find(k => k.includes(' '))}`});
     const dupN = nonTitle.filter((x, i) => x && nonTitle.indexOf(x) !== i);
     if (dupN.length) v.push({kind: 'doc-node-key', message: `node keys drawn twice: ${dupN.join(', ')}`});
     const badKeys = fz.blocks.filter(b => b.badKeys);

@@ -64,9 +64,10 @@
                                o (or (get-in db [:board.object.state.transient/objects board id]) (items/get-item db id))]
                            (boolean (and o (not (:deleted o)))))
                          true)
-      :resizing (count (disj (set (:board.resize.state/resizing-object-ids db))
-                             ;; A placement tool sizes its placeholder while it follows the pointer.
-                             (get-in db [:board.placeholder.state/root :placeholder-object :item-id])))
+      :resizing (let [placeholder (get-in db [:board.placeholder.state/root :placeholder-object :item-id])]
+                  ;; The objects drawn as being resized; a placement tool sizes its placeholder
+                  ;; while it follows the pointer.
+                  (count (remove #(= placeholder (:item-id %)) (flow/sub db :board.resize.state/resizing-objects))))
       :viewports (for [vk vks
                        :let [root (get-in db [:items selected :woc :viewports (:viewport-id vk) :board.selection.state/root])
                              ids (:selected-object-ids root)]]
@@ -93,8 +94,16 @@
                                         (#{:folder :file :multipage :object :block} (:item-type i)))]
                          [(str (:item-id i)) [(str (:parent-id i)) (digest i)]]))})))
 
+(defn- wanted?
+  "?parity in the URL (a parity run, always local), or a page the UI fuzzer
+  (parity/fuzz.mjs) drives, which marks its tab: in server mode too, and across
+  reloads and the app's own navigation."
+  []
+  (or (.has (js/URLSearchParams. js/location.search) "parity")
+      (some? (try (.getItem js/sessionStorage "boards.fuzz") (catch :default _ nil)))))
+
 (defn install! []
-  (when (.has (js/URLSearchParams. js/location.search) "parity")
+  (when (wanted?)
     (swap! flow/dispatch-listeners conj
            (fn [id] (.push events (if id (subs (str id) 1) "<anonymous>"))))
     (set! js/window.__parity
