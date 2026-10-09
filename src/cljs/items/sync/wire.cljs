@@ -9,6 +9,7 @@
   the root items it creates as plain JSON) and `title` a plain copy of its
   name for search."
   (:require [app.transit :as transit]
+            [items.model]
             [clojure.string :as str]))
 
 (defn decode-data
@@ -67,13 +68,14 @@
 
 (defn item->wire
   "The write for `item`: {item-id, parent-id, item-type, data, title, deleted}."
-  [{:keys [item-id parent-id item-type data deleted] :as item}]
+  [item]
+  (let [{:keys [item-id parent-id item-type data deleted] :as item} (items.model/persisted item)]
   #js {"item-id" (str item-id)
        "parent-id" (some-> parent-id str)
        "item-type" (name item-type)
        "data" (transit/write (or data {}))
        "title" (item-title item)
-       "deleted" (boolean deleted)})
+       "deleted" (boolean deleted)}))
 
 (defn same-content?
   "Whether `a` and `b` would be written the same."

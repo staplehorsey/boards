@@ -10,6 +10,7 @@
   where `data` and `userData` are transit-encoded item vectors. The snapshot
   is written to IndexedDB (debounced) with a localStorage recovery copy."
   (:require [app.transit :as transit]
+            [items.model]
             [items.state :as items]
             [items.state.select]
             [local.browser-db :as browser-db]
@@ -91,7 +92,7 @@
       :revision revision
       :selected (str (or board-id (get-in db [:items.state.select/selected-item-id])))
       :preferences (transit/write (get-in db [:user :data] {}))
-      :data (transit/write (vec items))})))
+      :data (transit/write (mapv items.model/persisted items))})))
 
 (defn validate-snapshot!
   "Throws unless `doc` (a JS object) is a library snapshot this app can open."

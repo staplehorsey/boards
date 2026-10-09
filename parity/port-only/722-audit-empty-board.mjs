@@ -47,6 +47,28 @@ export default {
       return /data-whi-clipboard/.test(html) || 'the html carries ' + (html.match(/data-[a-z-]+=/) || ['no data attribute'])[0];
     });
 
+    // D8: what the table editor keeps in the table while a cell is open is not saved with it.
+    await check('D8', 'a table being edited is saved without :edit-cell and :content', async () => {
+      await page.keyboard.press('Escape');
+      await page.mouse.move(700, 500);
+      await page.keyboard.press('w');
+      await settle();
+      await page.keyboard.press('e');
+      await settle();
+      await page.getByText('Table', {exact: true}).first().click();
+      await settle();
+      await page.mouse.move(400, 300);
+      await page.mouse.click(400, 300);
+      await settle();
+      await page.mouse.dblclick(440, 360);
+      await settle();
+      await page.keyboard.type('One');
+      await settle();
+      const table = (await items(page)).find(i => i['item-type'] === 'object' && !i.deleted && i.data?.['object-type'] === 'fresh-table');
+      const keys = Object.keys(table?.data ?? {}).filter(k => k === 'edit-cell' || k === 'content');
+      return keys.length === 0 || 'saved with ' + keys.join(', ');
+    });
+
     if (failures.length) throw new Error(failures.length + ' audit checks fail: ' + failures.join(' | '));
   }
 };
