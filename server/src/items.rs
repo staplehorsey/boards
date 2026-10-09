@@ -131,22 +131,44 @@ pub async fn write(
 
 /// A comment's author (`:user-id` in its data, which the app shows and
 /// notifications name) is the person who wrote it first (its `created_by`),
-/// or the writer for a new one: never what the client claims.
+/// or the writer for a new one: never what the client claims. And only its
+/// author changes what it says: anyone else who may comment only resolves
+/// its thread, reacts to it, or deletes it (a thread goes with its first
+/// comment).
+/// What of a comment's data only its author may change: all but its `:resolved`, `:reactions` and `:user-id`.
+fn others_keys(data: &str) -> serde_json::Value {
+    let mut d = crate::transit::decode(data);
+    if let Some(m) = d.as_object_mut() {
+        for k in [":resolved", ":reactions", ":user-id"] {
+            m.remove(k);
+        }
+    }
+    d
+}
+
 async fn stamp_comment_authors(db: &PgPool, user: Uuid, mut items: Vec<ItemWrite>) -> ApiResult<Vec<ItemWrite>> {
     let ids: Vec<Uuid> = items.iter().filter(|i| i.item_type == "comment" && !i.deleted).map(|i| i.item_id).collect();
     if ids.is_empty() {
         return Ok(items);
     }
-    let authors: std::collections::HashMap<Uuid, Option<Uuid>> =
-        sqlx::query_as::<_, (Uuid, Option<Uuid>)>("SELECT item_id, created_by FROM items WHERE item_id = ANY($1)")
+    let stored: std::collections::HashMap<Uuid, (Option<Uuid>, String)> =
+        sqlx::query_as::<_, (Uuid, Option<Uuid>, String)>("SELECT item_id, created_by, data FROM items WHERE item_id = ANY($1)")
             .bind(&ids)
             .fetch_all(db)
             .await?
             .into_iter()
+            .map(|(id, by, data)| (id, (by, data)))
             .collect();
     for it in items.iter_mut().filter(|i| i.item_type == "comment" && !i.deleted) {
-        let author = authors.get(&it.item_id).copied().flatten().unwrap_or(user);
-        // (A diff of a comment is stamped once merged: in `apply`.)
+        let author = stored.get(&it.item_id).and_then(|(by, _)| *by).unwrap_or(user);
+        if author != user && !it.data.starts_with('\u{1}') {
+            if let Some((_, before)) = stored.get(&it.item_id) {
+                if others_keys(before) != others_keys(&it.data) {
+                    return Err(ApiError::Forbidden("only its author changes a comment".into()));
+                }
+            }
+        }
+        // (A diff of a comment is stamped and checked once merged: in `apply`.)
         if it.data.starts_with('\u{1}') {
             continue;
         }
@@ -202,7 +224,8 @@ pub async fn write_unchecked(
 
 /// A write's parents are the workspace itself, items of the workspace, or
 /// items the write makes: never another workspace's item, nor one that isn't
-/// there.
+/// there. Nor the item itself or something inside it: a cycle would drop it,
+/// and all it holds, out of the tree.
 async fn check_parents(tx: &mut sqlx::PgConnection, workspace: Uuid, items: &[ItemWrite]) -> ApiResult<()> {
     let written: std::collections::HashSet<Uuid> = items.iter().map(|i| i.item_id).collect();
     let mut parents: Vec<Uuid> = items.iter().filter_map(|i| i.parent_id).filter(|p| *p != workspace && !written.contains(p)).collect();
@@ -216,6 +239,37 @@ async fn check_parents(tx: &mut sqlx::PgConnection, workspace: Uuid, items: &[It
             .await?;
         if found.len() != parents.len() {
             return Err(ApiError::BadRequest("parent-id: not an item of this workspace".into()));
+        }
+    }
+    // Up from each new parent, by this write's parents first and then the
+    // stored ones: never back to the item. Only what can hold things (not
+    // objects, blocks, comments…) can be above its own parent.
+    let leaf = |t: &str| matches!(t, "object" | "block" | "comment" | "task" | "tag" | "user-item" | "timer");
+    if items.iter().all(|i| leaf(&i.item_type)) {
+        return Ok(());
+    }
+    let mut ups: Vec<Uuid> = items.iter().filter(|i| !leaf(&i.item_type)).filter_map(|i| i.parent_id).filter(|p| *p != workspace).collect();
+    ups.sort();
+    ups.dedup();
+    let chains = crate::sharing::lineages(&mut *tx, &ups).await?;
+    let mut stored_parent: std::collections::HashMap<Uuid, Uuid> = Default::default();
+    for chain in chains.values() {
+        for pair in chain.windows(2) {
+            stored_parent.insert(pair[0], pair[1]);
+        }
+    }
+    let new_parent: std::collections::HashMap<Uuid, Option<Uuid>> = items.iter().map(|i| (i.item_id, i.parent_id)).collect();
+    for it in items.iter().filter(|i| !leaf(&i.item_type)) {
+        let mut at = it.parent_id;
+        for _ in 0..128 {
+            let Some(p) = at else { break };
+            if p == it.item_id {
+                return Err(ApiError::BadRequest("parent-id: an item can't go inside itself".into()));
+            }
+            at = match new_parent.get(&p) {
+                Some(np) => *np,
+                None => stored_parent.get(&p).copied(),
+            };
         }
     }
     Ok(())
@@ -304,7 +358,12 @@ pub(crate) async fn apply(
             // A comment's author is who wrote it first, whatever a diff says (as stamp_comment_authors does
             // for a whole comment).
             if it.item_type == "comment" {
-                text = crate::transit::set_top(&text, ":user-id", serde_json::Value::String(format!("~u{}", author.unwrap_or(user))))
+                let author = author.unwrap_or(user);
+                // Only its author changes what a comment says (the resolved flag and the reactions are anyone's).
+                if author != user && others_keys(data) != others_keys(&text) {
+                    return Err(ApiError::Forbidden("only its author changes a comment".into()));
+                }
+                text = crate::transit::set_top(&text, ":user-id", serde_json::Value::String(format!("~u{author}")))
                     .ok_or_else(|| ApiError::BadRequest("a comment's data is a map".into()))?;
             }
             it.title = crate::diff::title_of(&text);
@@ -563,6 +622,15 @@ pub async fn list_log(
 mod tests {
     use super::*;
 
+    fn marker_of(base: i64, diff: serde_json::Value) -> String {
+        crate::diff::marker(base, &diff.to_string())
+    }
+
+    async fn write_checked(db: &PgPool, hub: &Hub, w: Uuid, user: Uuid, items: Vec<ItemWrite>) -> ApiResult<Vec<Item>> {
+        write(db, hub, w, user, items, None).await
+    }
+
+
     /// Diff writes are applied to what is stored: two to different keys of a block's text both
     /// land, with the second saying it landed over a newer version.
     /// Needs a database (DATABASE_URL, migrated); skipped without one.
@@ -608,6 +676,38 @@ mod tests {
         let out = write_unchecked(&db, &hub, w, user, vec![write("comment", comment, board, crate::diff::marker(made[1].stag, &diff))], None).await.unwrap();
         assert!(out[0].data.contains("changed"), "{}", out[0].data);
         assert!(out[0].data.contains(&user.to_string()) && !out[0].data.contains(&forged.to_string()), "{}", out[0].data);
+    }
+
+    /// A diff write is held to the rules of any write: a move into the item's own subtree is refused,
+    /// and someone else's comment changes only its resolved flag and reactions.
+    /// Needs a database (DATABASE_URL, migrated); skipped without one.
+    #[tokio::test]
+    async fn diff_writes_keep_the_rules_of_writes() {
+        let Ok(url) = std::env::var("DATABASE_URL") else { return };
+        let db = sqlx::PgPool::connect(&url).await.unwrap();
+        let hub = Hub::default();
+        let (w, author, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (a, b, board, comment) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        sqlx::query("INSERT INTO workspaces (workspace_id, name) VALUES ($1, 'diff rules')").bind(w).execute(&db).await.unwrap();
+        for (u, e) in [(author, "da@test.dev"), (other, "do@test.dev")] {
+            sqlx::query("INSERT INTO users (user_id, idp_subject, email) VALUES ($1, $2, $3)").bind(u).bind(format!("test:{u}")).bind(e).execute(&db).await.unwrap();
+        }
+        let mk = |item_type: &str, id, parent, data: String| ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(), data, title: String::new(), deleted: false };
+        let first = serde_json::json!(["^ ", "~:user-id", format!("~u{author}"), "~:text", "hi", "~:resolved", false]).to_string();
+        let made = write_checked(&db, &hub, w, author, vec![
+            mk("folder", a, w, "{}".into()), mk("folder", b, a, "{}".into()), mk("file", board, w, "{}".into()), mk("comment", comment, board, first),
+        ]).await.unwrap();
+        // A folder moved (by a diff) into its own subtree.
+        let nothing = marker_of(made[0].stag, serde_json::json!(["^ ", "~:ow", ["^ ", "~:title", "A"]]));
+        let cycle = write_checked(&db, &hub, w, author, vec![mk("folder", a, b, nothing)]).await;
+        assert!(cycle.is_err(), "a cycle was written");
+        // Someone else's comment: the resolved flag, yes; the text, no.
+        let resolve = marker_of(made[3].stag, serde_json::json!(["^ ", "~:ow", ["^ ", "~:resolved", true]]));
+        let ok = write_checked(&db, &hub, w, other, vec![mk("comment", comment, board, resolve)]).await.unwrap();
+        assert!(ok[0].data.contains("true"), "{}", ok[0].data);
+        let edit = marker_of(made[3].stag, serde_json::json!(["^ ", "~:ow", ["^ ", "~:text", "forged"]]));
+        let refused = write_checked(&db, &hub, w, other, vec![mk("comment", comment, board, edit)]).await;
+        assert!(matches!(refused, Err(ApiError::Forbidden(_))), "{refused:?}");
     }
 
     /// A write takes one stag per item (the later of two versions of an item
