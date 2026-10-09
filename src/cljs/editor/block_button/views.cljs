@@ -53,7 +53,7 @@
                     :display :flex :align-items :center :justify-content :center
                     :color "oklch(61% 0.148288 249)" :cursor :pointer}
                    {:position :absolute :left (if in-callout? "-68px" "-28px") :top "3px" :width "20px" :height "20px" :user-select :none
-                    :color (if pointer? "oklch(0.74 0.024853 248)" "oklch(0.85 0.019119 248)") :cursor :pointer})
+                    :color (if pointer? "var(--us-fg-subtler-5522f09d)" "var(--us-fg-subtlest-275828fc)") :cursor :pointer})
           :on-mouse-down (fn [_] (reset! taken (dragged-ids editor-id block-id)))
           :on-click (fn [^js e]
                       (.stopPropagation e)

@@ -33,8 +33,8 @@
       (let [rs (if (model/address @text) [] (state/results @flow/app-db @text editor-id))
             choose! (fn [item] (flow/dispatch-sync ::state/set-embed editor-id block-id {:item-id (:item-id item)}))]
         [:div {:data-wc "embed-input" :content-editable false
-               :style {:width width :margin "0 auto" :box-sizing :border-box :border "1px solid oklch(90% 0.01 248)"
-                       :border-radius "6px" :background "white" :padding "6px 12px" :font-size "var(--page-fs)"}}
+               :style {:width width :margin "0 auto" :box-sizing :border-box :border "1px solid var(--us-border-subtle-7ef9e9b5)"
+                       :border-radius "6px" :background "var(--color-card-bg, var(--us-bg-base-4315fdef))" :padding "6px 12px" :font-size "var(--page-fs)"}}
          [:input {:type :text :auto-focus true :default-value "" :ref #(field/keep-native-events! % (fn [v] (reset! text v) (reset! selected 0))) :placeholder "Enter URL, embed code, or search…"
                   :aria-label "Enter URL, embed code, or search…"
                   :on-key-down (fn [^js e]
@@ -54,26 +54,26 @@
                   :on-mouse-down #(.stopPropagation %)
                   :style {:width "100%" :border 0 :outline 0 :background :none :font "inherit" :color "inherit" :padding "4px 0"}}]
          (when (seq rs)
-           [:div {:role "listbox" :style {:border-top "1px solid oklch(94% 0.01 248)" :margin "4px -12px 0" :padding "4px 6px"}}
+           [:div {:role "listbox" :style {:border-top "1px solid var(--us-border-subtle-7ef9e9b5)" :margin "4px -12px 0" :padding "4px 6px"}}
             (for [[i item] (map-indexed vector rs)]
               ^{:key (str (:item-id item))}
               [:div {:role "option" :aria-selected (= i @selected)
                      :on-mouse-down (fn [^js e] (.preventDefault e) (choose! item))
                      :style {:display :flex :align-items :center :gap "8px" :padding "6px" :border-radius "4px" :cursor :pointer
-                             :font-size "0.85em" :background (when (= i @selected) "oklch(95% 0.02 248)")}}
+                             :font-size "0.85em" :background (when (= i @selected) "var(--us-bg-menu-item-hover-a410e71c)")}}
                [icon {:icon (icon-of item) :width 16 :height 16}]
                (or (not-empty (items-model/item-label item)) "untitled")])])]))))
 
 (defn- link-card [url]
   [:a {:href url :target "_blank" :rel "noopener noreferrer" :data-wc "embed-card" :content-editable false
        :style {:display :flex :align-items :center :gap "10px" :width width :margin "0 auto" :box-sizing :border-box
-               :padding "12px 14px" :border "1px solid oklch(90% 0.01 248)" :border-radius "6px" :color :inherit
+               :padding "12px 14px" :border "1px solid var(--color-card-border, var(--us-border-base-1a2a8605))" :border-radius "6px" :color :inherit
                :text-decoration :none :font-size "var(--page-fs)"}}
    [icon {:icon :link-20 :width 20 :height 20}]
    [:span {:style {:display :flex :flex-direction :column :min-width 0}}
     [:span {:style {:font-weight 600}} (or (model/host-of url) url)]
     [:span {:style {:overflow :hidden :text-overflow :ellipsis :white-space :nowrap :font-size "0.85em"
-                    :color "oklch(47% 0.032202 248)"}} url]]])
+                    :color "var(--us-fg-subtle-ec02c4a4)"}} url]]])
 
 (defn- player [{:keys [src aspect-ratio height]} url]
   [:div {:data-wc "embed-frame" :content-editable false

@@ -2,7 +2,7 @@
 // sees it live; presence cursors; everything is still there after a reload.
 //
 //   node tests/server/collab.mjs        (needs a server: see tests/server/lib.mjs)
-import {BASE, api, assert, login, objects, ready, run, step, tool, waitFor} from './lib.mjs';
+import {BASE, api, assert, editing, login, objects, ready, run, step, tool, waitFor} from './lib.mjs';
 
 await run('collaboration', async browser => {
   const alice = await login(browser, 'Alice');
@@ -24,7 +24,7 @@ await run('collaboration', async browser => {
     await alice.page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
     await tool(alice.page, 'Sticky note');
     await alice.page.mouse.click(700, 450);
-    await alice.page.waitForTimeout(300);
+    await editing(alice.page);
     await alice.page.keyboard.type('Hello from Alice');
     await waitFor(async () => (await objects(bob.page)).some(o => o.type === 'simple-note' && o.text.includes('Hello from Alice')),
       {message: 'the sticky with its text on Bob\'s board'}).catch(async e => {
@@ -40,7 +40,7 @@ await run('collaboration', async browser => {
     await bob.page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
     await tool(bob.page, 'Sticky note');
     await bob.page.mouse.click(400, 300);
-    await bob.page.waitForTimeout(300);
+    await editing(bob.page);
     await bob.page.keyboard.type('Hi Alice');
     await bob.page.keyboard.press('Escape');
     await waitFor(async () => (await objects(alice.page)).some(o => o.text.includes('Hi Alice')),
@@ -83,12 +83,12 @@ await run('collaboration', async browser => {
     // Bob draws a sticky while his socket is down; Alice adds one meanwhile.
     await tool(bob.page, 'Sticky note');
     await bob.page.mouse.click(400, 650);
-    await bob.page.waitForTimeout(200);
+    await editing(bob.page);
     await bob.page.keyboard.type('Written offline');
     await bob.page.keyboard.press('Escape');
     await tool(alice.page, 'Sticky note');
     await alice.page.mouse.click(1000, 650);
-    await alice.page.waitForTimeout(200);
+    await editing(alice.page);
     await alice.page.keyboard.type('Missed by Bob');
     await alice.page.keyboard.press('Escape');
     await waitFor(async () => (await objects(alice.page)).some(o => o.text.includes('Written offline')),

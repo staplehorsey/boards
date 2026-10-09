@@ -7,7 +7,7 @@
 //   node tests/server/ai.mjs                         (a server without a key)
 //   AI_STUB_PORT=38297 node tests/server/ai.mjs      (a server with the stub's)
 import http from 'node:http';
-import {api, assert, login, objects, run, step, tool, waitFor} from './lib.mjs';
+import {api, assert, editing, login, objects, run, step, tool, waitFor} from './lib.mjs';
 
 const stubPort = process.env.AI_STUB_PORT;
 const calls = [];
@@ -52,7 +52,7 @@ await run('ai', async browser => {
     await page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
     await page.locator('[aria-label="Mind map"]').first().click().catch(() => tool(page, 'Mind map'));
     await page.mouse.click(600, 400);
-    await page.waitForTimeout(500);
+    await editing(page);
     await page.keyboard.type('Launch plan');
     await page.keyboard.press('Escape');
     await waitFor(async () => (await objects(page)).some(o => o.text === 'Launch plan'), {message: 'the root node'});

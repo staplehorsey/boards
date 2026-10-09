@@ -50,7 +50,8 @@
               ;; pointer. Original: eNf (with its drag-selecting? input, FOf).
               (fn [{:keys [pan-mode? can-click-through-pan?]}] (and pan-mode? (not can-click-through-pan?)))
               (fn [vk] {:pan-mode? [:board.viewport.pan.state/pan-mode? vk]
-                        :can-click-through-pan? [::can-click-through-pan? vk]}))
+                        ;; (Hit-tested only in pan mode: not on every change of the db otherwise.)
+                        :can-click-through-pan? [::flow/when-sub [:board.viewport.pan.state/pan-mode? vk] [::can-click-through-pan? vk]]}))
 
 (flow/reg-sub ::pan-mouse-cursor
               ;; Original: g$g.
@@ -60,7 +61,8 @@
               (fn [vk] {:panning? [:board.viewport.pan.state/start-pan]
                         :pan-mode? [:board.viewport.pan.state/pan-mode? vk]
                         :can-pan? [:board.viewport.state/can-pan? vk]
-                        :can-click-through-pan? [::can-click-through-pan? vk]}))
+                        ;; (Hit-tested only in pan mode: not on every change of the db otherwise.)
+                        :can-click-through-pan? [::flow/when-sub [:board.viewport.pan.state/pan-mode? vk] [::can-click-through-pan? vk]]}))
 
 ;; The object's own cursor under the pointer, unless a pointer operation is
 ;; under way (l$g's j$g on the active top hover object, deh).
