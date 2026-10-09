@@ -30,7 +30,7 @@
         [icon {:icon :backlinks-20 :width 16 :height 16}]
         (str "Backlinks" (when (seq links) (str " (" (count links) ")")))]
        (if (empty? links)
-         [:div {:style {:font-size "14px" :color "var(--us-fg-subtler-5522f09d)"}} "No files link to this one."]
+         [:div {:style {:font-size "14px" :color "var(--us-fg-subtle-ec02c4a4)"}} "No files link to this one."]
          (for [{:keys [item excerpts]} links]
            ^{:key (str (:item-id item))}
            [:a {:href (<sub :items.url/labeled-route item) :data-wc "backlink"
