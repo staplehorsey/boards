@@ -27,10 +27,10 @@ use crate::workspaces::{self as ws, Role};
 /// The ids of `item` and its ancestors, nearest first.
 pub(crate) async fn lineage(db: &PgPool, item: Uuid) -> ApiResult<Vec<Uuid>> {
     Ok(sqlx::query_scalar(
-        "WITH RECURSIVE up(item_id, parent_id, depth) AS (
-             SELECT item_id, parent_id, 0 FROM items WHERE item_id = $1
+        "WITH RECURSIVE up(item_id, parent_id, workspace_id, depth) AS (
+             SELECT item_id, parent_id, workspace_id, 0 FROM items WHERE item_id = $1
              UNION ALL
-             SELECT i.item_id, i.parent_id, up.depth + 1 FROM items i JOIN up ON i.item_id = up.parent_id WHERE up.depth < 64)
+             SELECT i.item_id, i.parent_id, i.workspace_id, up.depth + 1 FROM items i JOIN up ON i.item_id = up.parent_id AND i.workspace_id = up.workspace_id WHERE up.depth < 64)
          SELECT item_id FROM up ORDER BY depth",
     )
     .bind(item)
@@ -41,10 +41,10 @@ pub(crate) async fn lineage(db: &PgPool, item: Uuid) -> ApiResult<Vec<Uuid>> {
 /// The lineage (as `lineage` gives it) of each of `items`, in one query.
 pub(crate) async fn lineages<'e>(db: impl sqlx::PgExecutor<'e>, items: &[Uuid]) -> ApiResult<std::collections::HashMap<Uuid, Vec<Uuid>>> {
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "WITH RECURSIVE up(start, item_id, parent_id, depth) AS (
-             SELECT item_id, item_id, parent_id, 0 FROM items WHERE item_id = ANY($1)
+        "WITH RECURSIVE up(start, item_id, parent_id, workspace_id, depth) AS (
+             SELECT item_id, item_id, parent_id, workspace_id, 0 FROM items WHERE item_id = ANY($1)
              UNION ALL
-             SELECT up.start, i.item_id, i.parent_id, up.depth + 1 FROM items i JOIN up ON i.item_id = up.parent_id WHERE up.depth < 64)
+             SELECT up.start, i.item_id, i.parent_id, i.workspace_id, up.depth + 1 FROM items i JOIN up ON i.item_id = up.parent_id AND i.workspace_id = up.workspace_id WHERE up.depth < 64)
          SELECT start, item_id FROM up ORDER BY start, depth",
     )
     .bind(items)
@@ -224,10 +224,10 @@ pub async fn require_item(st: &AppState, item: &Item, user: &CurrentUser, min: R
 /// folder).
 pub async fn subtree(db: &PgPool, item: Uuid) -> ApiResult<Vec<Item>> {
     Ok(sqlx::query_as(
-        "WITH RECURSIVE down(item_id, depth) AS (
-             SELECT item_id, 0 FROM items WHERE item_id = $1
+        "WITH RECURSIVE down(item_id, workspace_id, depth) AS (
+             SELECT item_id, workspace_id, 0 FROM items WHERE item_id = $1
              UNION ALL
-             SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)
+             SELECT i.item_id, i.workspace_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id AND i.workspace_id = down.workspace_id WHERE down.depth < 64)
          SELECT i.item_id, i.workspace_id, i.parent_id, i.item_type, i.data, i.title, i.stag, i.created, i.updated, i.deleted
          FROM items i JOIN down USING (item_id) ORDER BY i.stag",
     )
@@ -239,10 +239,10 @@ pub async fn subtree(db: &PgPool, item: Uuid) -> ApiResult<Vec<Item>> {
 /// What in `item` (and it) changed after stag `since`.
 pub async fn subtree_since(db: &PgPool, item: Uuid, since: i64) -> ApiResult<Vec<Item>> {
     Ok(sqlx::query_as(
-        "WITH RECURSIVE down(item_id, depth) AS (
-             SELECT item_id, 0 FROM items WHERE item_id = $1
+        "WITH RECURSIVE down(item_id, workspace_id, depth) AS (
+             SELECT item_id, workspace_id, 0 FROM items WHERE item_id = $1
              UNION ALL
-             SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)
+             SELECT i.item_id, i.workspace_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id AND i.workspace_id = down.workspace_id WHERE down.depth < 64)
          SELECT i.item_id, i.workspace_id, i.parent_id, i.item_type, i.data, i.title, i.stag, i.created, i.updated, i.deleted
          FROM items i JOIN down USING (item_id) WHERE i.stag > $2 ORDER BY i.stag",
     )

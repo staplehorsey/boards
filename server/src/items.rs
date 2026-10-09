@@ -89,7 +89,35 @@ pub async fn write(
 ) -> ApiResult<Vec<Item>> {
     // Nobody writes what's in a private team they aren't in (the app, the socket, MCP and the agent alike).
     crate::teams::check_writes(db, workspace, user, &items).await?;
+    let items = stamp_comment_authors(db, user, items).await?;
     write_unchecked(db, hub, workspace, user, items, origin).await
+}
+
+/// A comment's author (`:user-id` in its data, which the app shows and
+/// notifications name) is the person who wrote it first (its `created_by`),
+/// or the writer for a new one: never what the client claims.
+async fn stamp_comment_authors(db: &PgPool, user: Uuid, mut items: Vec<ItemWrite>) -> ApiResult<Vec<ItemWrite>> {
+    let ids: Vec<Uuid> = items.iter().filter(|i| i.item_type == "comment" && !i.deleted).map(|i| i.item_id).collect();
+    if ids.is_empty() {
+        return Ok(items);
+    }
+    let authors: std::collections::HashMap<Uuid, Option<Uuid>> =
+        sqlx::query_as::<_, (Uuid, Option<Uuid>)>("SELECT item_id, created_by FROM items WHERE item_id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .collect();
+    for it in items.iter_mut().filter(|i| i.item_type == "comment" && !i.deleted) {
+        let author = authors.get(&it.item_id).copied().flatten().unwrap_or(user);
+        // (A diff of a comment, lane H's, is stamped once merged: crate::diff.)
+        if it.data.starts_with('\u{1}') {
+            continue;
+        }
+        it.data = crate::transit::set_top(&it.data, ":user-id", serde_json::Value::String(format!("~u{author}")))
+            .ok_or_else(|| ApiError::BadRequest("a comment's data is a map".into()))?;
+    }
+    Ok(items)
 }
 
 /// `write` without the private-team check: for the server's own changes to a
@@ -126,6 +154,27 @@ pub async fn write_unchecked(
     tx.commit().await?;
     applied.publish(hub, workspace);
     Ok(applied.notify(db, hub, workspace, user).await)
+}
+
+/// A write's parents are the workspace itself, items of the workspace, or
+/// items the write makes: never another workspace's item, nor one that isn't
+/// there.
+async fn check_parents(tx: &mut sqlx::PgConnection, workspace: Uuid, items: &[ItemWrite]) -> ApiResult<()> {
+    let written: std::collections::HashSet<Uuid> = items.iter().map(|i| i.item_id).collect();
+    let mut parents: Vec<Uuid> = items.iter().filter_map(|i| i.parent_id).filter(|p| *p != workspace && !written.contains(p)).collect();
+    parents.sort();
+    parents.dedup();
+    if !parents.is_empty() {
+        let found: Vec<Uuid> = sqlx::query_scalar("SELECT item_id FROM items WHERE item_id = ANY($1) AND workspace_id = $2")
+            .bind(&parents)
+            .bind(workspace)
+            .fetch_all(&mut *tx)
+            .await?;
+        if found.len() != parents.len() {
+            return Err(ApiError::BadRequest("parent-id: not an item of this workspace".into()));
+        }
+    }
+    Ok(())
 }
 
 /// A write done in a transaction, to publish once it is committed.
@@ -185,6 +234,7 @@ pub(crate) async fn apply(
     if existing.iter().any(|(_, w, _, _, _)| *w != workspace) {
         return Err(ApiError::Forbidden("item belongs to another workspace".into()));
     }
+    check_parents(&mut *tx, workspace, &items).await?;
     // The items this write moves to another parent (hub.rs: heard by
     // everyone, not only in the room of the board they go to).
     let moved: Vec<Uuid> = existing
@@ -335,7 +385,8 @@ pub async fn get(db: &PgPool, item_id: Uuid) -> ApiResult<Item> {
 pub async fn children(db: &PgPool, parent: Uuid) -> ApiResult<Vec<Item>> {
     Ok(sqlx::query_as(
         "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
-         FROM items WHERE parent_id = $1 AND deleted IS NULL",
+         FROM items WHERE parent_id = $1 AND deleted IS NULL
+           AND workspace_id = COALESCE((SELECT workspace_id FROM items WHERE item_id = $1), $1)",
     )
     .bind(parent)
     .fetch_all(db)

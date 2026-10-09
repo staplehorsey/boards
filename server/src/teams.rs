@@ -32,10 +32,10 @@ pub async fn hidden_items(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult
         return Ok(HashSet::new());
     }
     let ids: Vec<Uuid> = sqlx::query_scalar(
-        "WITH RECURSIVE down(item_id, depth) AS (
-             SELECT item_id, 0 FROM items WHERE item_id = ANY($1)
+        "WITH RECURSIVE down(item_id, workspace_id, depth) AS (
+             SELECT item_id, workspace_id, 0 FROM items WHERE item_id = ANY($1)
              UNION
-             SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)
+             SELECT i.item_id, i.workspace_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id AND i.workspace_id = down.workspace_id WHERE down.depth < 64)
          SELECT item_id FROM down",
     )
     .bind(&roots)
@@ -114,10 +114,10 @@ pub async fn within_roots(db: &PgPool, ids: &[Uuid], roots: &[Uuid]) -> ApiResul
         return Ok(vec![]);
     }
     Ok(sqlx::query_as(
-        "WITH RECURSIVE up(start, item_id, parent_id, depth) AS (
-             SELECT item_id, item_id, parent_id, 0 FROM items WHERE item_id = ANY($1)
+        "WITH RECURSIVE up(start, item_id, parent_id, workspace_id, depth) AS (
+             SELECT item_id, item_id, parent_id, workspace_id, 0 FROM items WHERE item_id = ANY($1)
              UNION ALL
-             SELECT up.start, i.item_id, i.parent_id, up.depth + 1 FROM items i JOIN up ON i.item_id = up.parent_id WHERE up.depth < 64)
+             SELECT up.start, i.item_id, i.parent_id, i.workspace_id, up.depth + 1 FROM items i JOIN up ON i.item_id = up.parent_id AND i.workspace_id = up.workspace_id WHERE up.depth < 64)
          SELECT start, item_id FROM up WHERE item_id = ANY($2)",
     )
     .bind(ids)
