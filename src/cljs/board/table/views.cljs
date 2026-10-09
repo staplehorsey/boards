@@ -121,6 +121,10 @@
    #js [(str table-id row-id col-id)])
   ;; Typing on the cell that has the focus starts its input: the cell's editor
   ;; has the keyboard, and a character typed into it is the first of the text.
+  ;; The cell takes the key first (capture) and alone: a character typed before
+  ;; its editor is there must not also run a board shortcut (the wireframe "e"
+  ;; opened the components picker, whose search box then took the focus from
+  ;; the editor and the rest of the typing).
   (react/use-effect
    (fn []
      (let [h (fn [^js e]
@@ -132,13 +136,14 @@
                                 ;; Typed before the cell's editor is there to take it.
                                 (some? (get-in @flow/app-db [:common.table.editor.state/first-text table-id]))))
                    (.preventDefault e)
+                   (.stopPropagation e)
                    (swap! flow/app-db
                           (fn [db]
                             (let [typed (get-in db [:common.table.editor.state/first-text table-id])]
                               (cond-> (assoc-in db [:common.table.editor.state/first-text table-id] (str typed (.-key e)))
                                 (nil? typed) (edit/start-edit vk table-id row-id col-id))))))))]
-       (.addEventListener js/window "keydown" h)
-       #(.removeEventListener js/window "keydown" h)))
+       (.addEventListener js/window "keydown" h true)
+       #(.removeEventListener js/window "keydown" h true)))
    #js [(str table-id row-id col-id)])
   (react/use-effect
    (fn [] (fn [] (leave-cell-editor! vk table-id)))
