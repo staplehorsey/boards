@@ -9,9 +9,10 @@
 //! (`source` `byo`) are recorded with their tokens and cost no credits.
 //!
 //! Billing reads `credits_used` (ai_credits.rs: the plan's monthly allowance,
-//! then credits bought). Before a turn, `require_credits` asks
-//! `billing::ai_credits_left` and answers 402 `ai-credits-exhausted` ("AI
-//! credits are exhausted for this workspace.", the original's words) at none.
+//! then credits bought). Before a turn, `reserve` takes its credits, one
+//! turn after the other per workspace, and answers 402 `ai-credits-exhausted`
+//! ("AI credits are exhausted for this workspace.", the original's words) at
+//! none; a turn that gets no answer gives them back (`refund`).
 //! With billing off there is no meter at all.
 //!
 //! `ai.usage {workspace-id}` (members) answers the period's use, for the
@@ -80,10 +81,93 @@ pub struct Request<'a> {
     pub first: bool,
     /// On someone's own key (no credits).
     pub byo: bool,
+    /// The turn's credits reserved before it (`reserve`): this request's row
+    /// is that one, which already holds them.
+    pub reserved: Option<Uuid>,
+}
+
+/// Reserves the credits of a turn on the server's key (its model's weight)
+/// before its first request, when the workspace has some left: the row of
+/// that request, written now with the credits and filled in by `record`.
+/// Turns at once take their reservations one after the other (a lock per
+/// workspace), so they never spend past what is left. None when credits
+/// aren't metered (billing off, someone's own key: the caller doesn't ask).
+pub async fn reserve(st: &AppState, w: Uuid, user: Option<Uuid>, kind: &'static str, model: &str) -> ApiResult<Option<Uuid>> {
+    // The plan's allowance (it doesn't change with use) before the lock.
+    let Some(allowance) = crate::ai_credits::allowance(st, w).await? else { return Ok(None) };
+    let mut tx = st.db.begin().await?;
+    let taken = take(&mut tx, w, user, kind, model, allowance).await;
+    // Ended here, whatever happened: a transaction left to roll back later
+    // would keep the lock, and every turn waiting for it, until its
+    // connection is used again.
+    match taken {
+        Ok(Some(id)) => {
+            tx.commit().await?;
+            Ok(Some(id))
+        }
+        Ok(None) => {
+            tx.rollback().await?;
+            Err(exhausted())
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(e)
+        }
+    }
+}
+
+/// `reserve`'s work in `tx`: its row, or None when nothing is left.
+async fn take(tx: &mut sqlx::PgConnection, w: Uuid, user: Option<Uuid>, kind: &'static str, model: &str, allowance: i64) -> ApiResult<Option<Uuid>> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('ai-credits:' || $1::text, 0))").bind(w).execute(&mut *tx).await?;
+    // What is used and bought, read on the locked connection once the lock is
+    // held (every reservation before is committed; and the holder never waits
+    // for another connection while the others wait for it).
+    let (used, bought_left) = crate::ai_credits::state(&mut *tx, w, allowance).await?;
+    if (allowance as f64 - used).max(0.0) + bought_left <= 0.0 {
+        return Ok(None);
+    }
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO ai_usage (usage_id, user_id, workspace_id, kind, source, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, credits)
+         VALUES ($1, $2, $3, $4, 'server', $5, 0, 0, 0, 0, $6)",
+    )
+    .bind(id)
+    .bind(user)
+    .bind(w)
+    .bind(kind)
+    .bind(model)
+    .bind(weight(model))
+    .execute(&mut *tx)
+    .await?;
+    Ok(Some(id))
+}
+
+/// Gives back a reservation whose turn never got an answer.
+pub async fn refund(db: &PgPool, reserved: Uuid) {
+    if let Err(e) = sqlx::query("DELETE FROM ai_usage WHERE usage_id = $1").bind(reserved).execute(db).await {
+        tracing::warn!(error = %e, "couldn't refund AI credits");
+    }
 }
 
 /// Records one request. Never fails the caller: a lost row is logged.
 pub async fn record(db: &PgPool, r: &Request<'_>, t: Tokens) {
+    if let Some(id) = r.reserved {
+        let done = sqlx::query(
+            "UPDATE ai_usage SET model = $2, input_tokens = $3, output_tokens = $4, cache_read_tokens = $5, cache_write_tokens = $6 WHERE usage_id = $1",
+        )
+        .bind(id)
+        .bind(r.model)
+        .bind(t.input)
+        .bind(t.output)
+        .bind(t.cache_read)
+        .bind(t.cache_write)
+        .execute(db)
+        .await;
+        if let Err(e) = done {
+            tracing::warn!(error = %e, "couldn't record AI usage");
+        }
+        return;
+    }
     let credits = if r.first && !r.byo { weight(r.model) } else { 0.0 };
     let done = sqlx::query(
         "INSERT INTO ai_usage (usage_id, user_id, workspace_id, kind, source, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, credits)
@@ -128,15 +212,6 @@ pub fn period_start(now: DateTime<Utc>) -> DateTime<Utc> {
 
 pub fn exhausted() -> ApiError {
     ApiError::Coded(StatusCode::PAYMENT_REQUIRED, "ai-credits-exhausted", "AI credits are exhausted for this workspace.".into())
-}
-
-/// Refuses a new turn when the workspace has no credits left (402
-/// `ai-credits-exhausted`). A turn on someone's own key isn't metered.
-pub async fn require_credits(st: &AppState, w: Uuid) -> ApiResult<()> {
-    match crate::billing::ai_credits_left(st, w).await? {
-        Some(left) if left <= 0.0 => Err(exhausted()),
-        _ => Ok(()),
-    }
 }
 
 /// `ai.usage {workspace-id}`: this month's AI use of the workspace.

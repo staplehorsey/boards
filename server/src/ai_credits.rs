@@ -43,9 +43,15 @@ pub async fn allowance(st: &AppState, w: Uuid) -> ApiResult<Option<i64>> {
 /// The state of `w`'s credits: (allowance, used this month, bought left).
 /// Also records this month's use beyond the allowance, which is what the
 /// bought credits paid for.
-async fn state(st: &AppState, w: Uuid, allowance: i64) -> ApiResult<(f64, f64)> {
+/// (On connection `c`: the AI meter reads it holding the workspace's credit
+/// lock, ai_usage::reserve.)
+pub async fn state(c: &mut sqlx::PgConnection, w: Uuid, allowance: i64) -> ApiResult<(f64, f64)> {
     let (start, _) = month_bounds(Utc::now());
-    let used = crate::ai_usage::credits_used(&st.db, w, start).await;
+    let used: f64 = sqlx::query_scalar("SELECT COALESCE(sum(credits), 0)::float8 FROM ai_usage WHERE workspace_id = $1 AND created >= $2")
+        .bind(w)
+        .bind(start)
+        .fetch_one(&mut *c)
+        .await?;
     let overflow = (used - allowance as f64).max(0.0);
     if overflow > 0.0 {
         sqlx::query(
@@ -55,7 +61,7 @@ async fn state(st: &AppState, w: Uuid, allowance: i64) -> ApiResult<(f64, f64)> 
         .bind(w)
         .bind(start.date_naive())
         .bind(overflow)
-        .execute(&st.db)
+        .execute(&mut *c)
         .await?;
     }
     let (bought, spent): (f64, f64) = sqlx::query_as(
@@ -63,7 +69,7 @@ async fn state(st: &AppState, w: Uuid, allowance: i64) -> ApiResult<(f64, f64)> 
                 (SELECT coalesce(sum(overflow), 0)::float8 FROM ai_credit_overflow WHERE workspace_id = $1)",
     )
     .bind(w)
-    .fetch_one(&st.db)
+    .fetch_one(&mut *c)
     .await?;
     Ok((used, (bought - spent).max(0.0)))
 }
@@ -72,7 +78,7 @@ async fn state(st: &AppState, w: Uuid, allowance: i64) -> ApiResult<(f64, f64)> 
 /// bought ones. None: no limit (billing off).
 pub async fn left(st: &AppState, w: Uuid) -> ApiResult<Option<f64>> {
     let Some(allowance) = allowance(st, w).await? else { return Ok(None) };
-    let (used, bought_left) = state(st, w, allowance).await?;
+    let (used, bought_left) = state(&mut *st.db.acquire().await?, w, allowance).await?;
     Ok(Some((allowance as f64 - used).max(0.0) + bought_left))
 }
 
@@ -81,7 +87,7 @@ pub async fn info(st: &AppState, w: Uuid) -> ApiResult<Value> {
     let Some(allowance) = allowance(st, w).await? else {
         return Ok(json!({ "unlimited?": true }));
     };
-    let (used, bought_left) = state(st, w, allowance).await?;
+    let (used, bought_left) = state(&mut *st.db.acquire().await?, w, allowance).await?;
     let (_, next) = month_bounds(Utc::now());
     Ok(json!({
         "unlimited?": false,
@@ -98,14 +104,15 @@ pub async fn info(st: &AppState, w: Uuid) -> ApiResult<Value> {
 }
 
 /// Adds the credits of a paid Checkout session (once per session).
-pub async fn grant_from_checkout(st: &AppState, session: &Value) -> ApiResult<()> {
+/// (In the webhook's transaction: billing::handle_event.) The workspace it added to.
+pub async fn grant_from_checkout(tx: &mut sqlx::PgConnection, session: &Value) -> ApiResult<Option<Uuid>> {
     if session["payment_status"].as_str() != Some("paid") {
-        return Ok(());
+        return Ok(None);
     }
-    let Some(w) = session["metadata"]["workspace_id"].as_str().and_then(|s| s.parse::<Uuid>().ok()) else { return Ok(()) };
+    let Some(w) = session["metadata"]["workspace_id"].as_str().and_then(|s| s.parse::<Uuid>().ok()) else { return Ok(None) };
     let credits: f64 = session["metadata"]["credits"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0.0);
-    if credits <= 0.0 {
-        return Ok(());
+    if !(credits > 0.0 && credits.is_finite()) {
+        return Ok(None);
     }
     let by: Option<Uuid> = session["metadata"]["user_id"].as_str().and_then(|s| s.parse().ok());
     sqlx::query(
@@ -117,10 +124,9 @@ pub async fn grant_from_checkout(st: &AppState, session: &Value) -> ApiResult<()
     .bind(credits)
     .bind(session["id"].as_str())
     .bind(by)
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
-    crate::account_events::workspace_changed(st, w).await;
-    Ok(())
+    Ok(Some(w))
 }
 
 pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) -> ApiResult<Value> {

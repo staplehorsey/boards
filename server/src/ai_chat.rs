@@ -309,13 +309,22 @@ pub fn system_blocks(scope: &str) -> Vec<Value> {
 
 /// One round with the model, through its provider; its usage is recorded
 /// (`first`: the turn's first request, which costs the turn's credits on the
-/// server's key).
+/// server's key; `reserved`: those credits, reserved before the turn, are
+/// given back when this request gets no answer).
 #[allow(clippy::too_many_arguments)]
-async fn ask(st: &AppState, who: (&CurrentUser, Uuid), ai: &crate::ai_keys::Resolved, first: bool, model: &str, scope: &str, messages: &[Value], tools: &[Value]) -> ApiResult<Value> {
+async fn ask(st: &AppState, who: (&CurrentUser, Uuid), ai: &crate::ai_keys::Resolved, first: bool, reserved: Option<Uuid>, model: &str, scope: &str, messages: &[Value], tools: &[Value]) -> ApiResult<Value> {
     let system = system_blocks(scope);
     let req = crate::ai_provider::Request { model, system: &system, messages, tools, max_tokens: 8192 };
-    let body = crate::ai_provider::complete(st, &ai.endpoint, &req).await?;
-    let request = crate::ai_usage::Request { user: Some(who.0.user_id), workspace: who.1, kind: "chat", model, first, byo: ai.byo };
+    let body = match crate::ai_provider::complete(st, &ai.endpoint, &req).await {
+        Ok(b) => b,
+        Err(e) => {
+            if let Some(id) = reserved {
+                crate::ai_usage::refund(&st.db, id).await;
+            }
+            return Err(e);
+        }
+    };
+    let request = crate::ai_usage::Request { user: Some(who.0.user_id), workspace: who.1, kind: "chat", model, first, byo: ai.byo, reserved };
     crate::ai_usage::record(&st.db, &request, crate::ai_usage::Tokens::of_anthropic(&body["usage"])).await;
     Ok(body)
 }
@@ -389,11 +398,6 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
         let Some(chat_id) = chat_id else { return Err(ApiError::BadRequest("chat-id: the chat that asked".into())) };
         return resume(st, user, w, chat_id, &p["confirmation"], &ai).await;
     }
-    // A new turn on the server's key needs credits (a confirmation continues
-    // the one paid for; someone's own key isn't metered).
-    if !ai.byo {
-        crate::ai_usage::require_credits(st, w).await?;
-    }
     let text: String = p["text"].as_str().unwrap_or_default().chars().take(MAX_CHARS).collect();
     let images = read_images(&p["images"])?;
     if text.trim().is_empty() && images.is_empty() {
@@ -403,8 +407,30 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
     if !images.is_empty() {
         turn["images"] = json!(images);
     }
-    // The chat: the caller's own, or a new one (the panel names it up front,
-    // so a turn that fails still lands in it).
+    // A new turn on the server's key reserves its credits first (a
+    // confirmation continues the one paid for; someone's own key isn't
+    // metered): a refused turn leaves no chat behind, and a turn that never
+    // starts gives them back.
+    let reserved = if ai.byo { None } else { crate::ai_usage::reserve(st, w, Some(user.user_id), "chat", &model).await? };
+    let (chat_id, messages) = match prepare_turn(st, user, w, chat_id, &text, turn).await {
+        Ok(started) => started,
+        Err(e) => {
+            if let Some(id) = reserved {
+                crate::ai_usage::refund(&st.db, id).await;
+            }
+            return Err(e);
+        }
+    };
+    let selected = selection(st, user, w, board, p).await.unwrap_or_default();
+    let t = Turn { convo: api_messages(&messages), results: vec![], queue: vec![], calls: vec![], round: 0, text: String::new(),
+                   model, board, folder, workspace: w, selected, reserved };
+    run(st, user, &ai, chat_id, messages, t, None).await
+}
+
+/// The chat a turn goes into (the caller's own, or a new one: the panel names
+/// it up front, so a turn that fails still lands in it), with the question
+/// saved in it.
+async fn prepare_turn(st: &AppState, user: &CurrentUser, w: Uuid, chat_id: Option<Uuid>, text: &str, turn: Value) -> ApiResult<(Uuid, Vec<Value>)> {
     let chat_id = chat_id.unwrap_or_else(Uuid::new_v4);
     let row: Option<(Value, Option<Value>)> =
         sqlx::query_as("SELECT messages, pending FROM ai_chats WHERE chat_id = $1 AND user_id = $2 AND workspace_id = $3")
@@ -430,7 +456,7 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
             .bind(chat_id)
             .bind(w)
             .bind(user.user_id)
-            .bind(title_of(&text))
+            .bind(title_of(text))
             .execute(&st.db)
             .await?;
             if made.rows_affected() == 0 {
@@ -442,9 +468,7 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
     };
     messages.push(turn);
     save(st, chat_id, &messages, None).await?;
-    let t = Turn { convo: api_messages(&messages), results: vec![], queue: vec![], calls: vec![], round: 0, text: String::new(),
-                   model, board, folder, workspace: w, selected: selection(st, user, w, board, p).await? };
-    run(st, user, &ai, chat_id, messages, t, None).await
+    Ok((chat_id, messages))
 }
 
 /// A chat's name: its first question, on one line, up to 40 characters.
@@ -485,6 +509,9 @@ struct Turn {
     workspace: Uuid,
     /// The selection on the board when the turn started.
     selected: Vec<(Uuid, String)>,
+    /// The turn's credits, reserved for its first request (not kept with a
+    /// paused turn: that request is long done then).
+    reserved: Option<Uuid>,
 }
 
 impl Turn {
@@ -512,6 +539,7 @@ impl Turn {
             folder: serde_json::from_value(v["folder"].clone()).ok().flatten(),
             workspace: serde_json::from_value(v["workspace"].clone()).ok()?,
             selected: serde_json::from_value(v["selected"].clone()).unwrap_or_default(),
+            reserved: None,
         })
     }
 }
@@ -588,7 +616,8 @@ async fn run(st: &AppState, user: &CurrentUser, ai: &crate::ai_keys::Resolved, c
                           t.calls, "max-rounds").await;
         }
         t.round += 1;
-        let body = match ask(st, (user, t.workspace), ai, t.round == 1, &t.model, &scope, &t.convo, &tools).await {
+        let reserved = if t.round == 1 { t.reserved.take() } else { None };
+        let body = match ask(st, (user, t.workspace), ai, t.round == 1, reserved, &t.model, &scope, &t.convo, &tools).await {
             Ok(b) => b,
             Err(e) => {
                 let text = match &e {
@@ -712,15 +741,13 @@ async fn chat_unsaved(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
     let ai = crate::ai_keys::resolve(st, user, w).await?;
     let model = model_for(&ai, &p["model"])?;
     let mut messages = clean_messages(&p["messages"])?;
-    if !ai.byo {
-        crate::ai_usage::require_credits(st, w).await?;
-    }
+    let mut reserved = if ai.byo { None } else { crate::ai_usage::reserve(st, w, Some(user.user_id), "chat", &model).await? };
     let selected = selection(st, user, w, board, p).await?;
     let scope = scope_prompt(w, board, folder.as_ref(), &selected);
     let tools = api_tools(false);
     let mut calls = vec![];
     for round in 0..MAX_ROUNDS {
-        let body = ask(st, (user, w), &ai, round == 0, &model, &scope, &messages, &tools).await?;
+        let body = ask(st, (user, w), &ai, round == 0, reserved.take(), &model, &scope, &messages, &tools).await?;
         let step = read_step(&body);
         if step.tool_uses.is_empty() {
             return Ok(json!({ "message": step.text.trim(), "tool-calls": calls, "stop": step.stop }));
