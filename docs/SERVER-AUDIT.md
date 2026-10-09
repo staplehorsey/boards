@@ -42,6 +42,9 @@ Fixed (their proofs pass):
 
 - **B3.** A turn on the server's key reserves its credits before its first request (`ai_usage::reserve`). Under a per-workspace advisory lock, it reads what's used and bought on the locked connection and writes the request's usage row with the credits. The answer fills that row in; no answer, or a turn that never starts, deletes it (`refund`). Ideas work the same way.
 - **B4.** A Stripe event is recorded as handled in the transaction that makes its change (`billing::handle_event`, `apply_event`, `ai_credits::grant_from_checkout` on the transaction); open pages hear of it after the commit.
+- **E5.** A write can't put an item inside itself or inside something it holds (`items::check_parents`). The check walks up from each new parent using this write's moves first, then the stored lineage, and only for containers.
+- **E7.** Only a comment's author changes what it says. Anyone else who may comment can resolve its thread (`:resolved`), react to it (`:reactions`) or delete it (`items::stamp_comment_authors`).
+- **E8.** Sharing an item, unsharing it and changing its public access need the workspace role or a share given to the caller, never the public access itself (`sharing::require_manager`).
 
 ## Summary
 

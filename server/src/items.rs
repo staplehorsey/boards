@@ -95,21 +95,42 @@ pub async fn write(
 
 /// A comment's author (`:user-id` in its data, which the app shows and
 /// notifications name) is the person who wrote it first (its `created_by`),
-/// or the writer for a new one: never what the client claims.
+/// or the writer for a new one: never what the client claims. And only its
+/// author changes what it says: anyone else who may comment only resolves
+/// its thread, reacts to it, or deletes it (a thread goes with its first
+/// comment).
 async fn stamp_comment_authors(db: &PgPool, user: Uuid, mut items: Vec<ItemWrite>) -> ApiResult<Vec<ItemWrite>> {
     let ids: Vec<Uuid> = items.iter().filter(|i| i.item_type == "comment" && !i.deleted).map(|i| i.item_id).collect();
     if ids.is_empty() {
         return Ok(items);
     }
-    let authors: std::collections::HashMap<Uuid, Option<Uuid>> =
-        sqlx::query_as::<_, (Uuid, Option<Uuid>)>("SELECT item_id, created_by FROM items WHERE item_id = ANY($1)")
+    let stored: std::collections::HashMap<Uuid, (Option<Uuid>, String)> =
+        sqlx::query_as::<_, (Uuid, Option<Uuid>, String)>("SELECT item_id, created_by, data FROM items WHERE item_id = ANY($1)")
             .bind(&ids)
             .fetch_all(db)
             .await?
             .into_iter()
+            .map(|(id, by, data)| (id, (by, data)))
             .collect();
+    // What others may change in someone's comment.
+    let others_keys = |data: &str| {
+        let mut d = crate::transit::decode(data);
+        if let Some(m) = d.as_object_mut() {
+            for k in [":resolved", ":reactions", ":user-id"] {
+                m.remove(k);
+            }
+        }
+        d
+    };
     for it in items.iter_mut().filter(|i| i.item_type == "comment" && !i.deleted) {
-        let author = authors.get(&it.item_id).copied().flatten().unwrap_or(user);
+        let author = stored.get(&it.item_id).and_then(|(by, _)| *by).unwrap_or(user);
+        if author != user && !it.data.starts_with('\u{1}') {
+            if let Some((_, before)) = stored.get(&it.item_id) {
+                if others_keys(before) != others_keys(&it.data) {
+                    return Err(ApiError::Forbidden("only its author changes a comment".into()));
+                }
+            }
+        }
         // (A diff of a comment, lane H's, is stamped once merged: crate::diff.)
         if it.data.starts_with('\u{1}') {
             continue;
@@ -158,7 +179,8 @@ pub async fn write_unchecked(
 
 /// A write's parents are the workspace itself, items of the workspace, or
 /// items the write makes: never another workspace's item, nor one that isn't
-/// there.
+/// there. Nor the item itself or something inside it: a cycle would drop it,
+/// and all it holds, out of the tree.
 async fn check_parents(tx: &mut sqlx::PgConnection, workspace: Uuid, items: &[ItemWrite]) -> ApiResult<()> {
     let written: std::collections::HashSet<Uuid> = items.iter().map(|i| i.item_id).collect();
     let mut parents: Vec<Uuid> = items.iter().filter_map(|i| i.parent_id).filter(|p| *p != workspace && !written.contains(p)).collect();
@@ -172,6 +194,37 @@ async fn check_parents(tx: &mut sqlx::PgConnection, workspace: Uuid, items: &[It
             .await?;
         if found.len() != parents.len() {
             return Err(ApiError::BadRequest("parent-id: not an item of this workspace".into()));
+        }
+    }
+    // Up from each new parent, by this write's parents first and then the
+    // stored ones: never back to the item. Only what can hold things (not
+    // objects, blocks, comments…) can be above its own parent.
+    let leaf = |t: &str| matches!(t, "object" | "block" | "comment" | "task" | "tag" | "user-item" | "timer");
+    if items.iter().all(|i| leaf(&i.item_type)) {
+        return Ok(());
+    }
+    let mut ups: Vec<Uuid> = items.iter().filter(|i| !leaf(&i.item_type)).filter_map(|i| i.parent_id).filter(|p| *p != workspace).collect();
+    ups.sort();
+    ups.dedup();
+    let chains = crate::sharing::lineages(&mut *tx, &ups).await?;
+    let mut stored_parent: std::collections::HashMap<Uuid, Uuid> = Default::default();
+    for chain in chains.values() {
+        for pair in chain.windows(2) {
+            stored_parent.insert(pair[0], pair[1]);
+        }
+    }
+    let new_parent: std::collections::HashMap<Uuid, Option<Uuid>> = items.iter().map(|i| (i.item_id, i.parent_id)).collect();
+    for it in items.iter().filter(|i| !leaf(&i.item_type)) {
+        let mut at = it.parent_id;
+        for _ in 0..128 {
+            let Some(p) = at else { break };
+            if p == it.item_id {
+                return Err(ApiError::BadRequest("parent-id: an item can't go inside itself".into()));
+            }
+            at = match new_parent.get(&p) {
+                Some(np) => *np,
+                None => stored_parent.get(&p).copied(),
+            };
         }
     }
     Ok(())

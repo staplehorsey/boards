@@ -220,6 +220,26 @@ pub async fn require_item(st: &AppState, item: &Item, user: &CurrentUser, min: R
     }
 }
 
+/// `require_item` for managing an item's access (sharing it, its public
+/// access): by the workspace role or a share given to the caller, never by
+/// the public access itself. Someone who came in by a link can use it, but
+/// can't take its password off, open it wider or share it onward.
+pub async fn require_manager(st: &AppState, item: &Item, user: &CurrentUser, min: Role) -> ApiResult<Role> {
+    let any = require_item(st, item, user, min).await?;
+    let mut by_role = if user.visitor { None } else { ws::role(&st.db, item.workspace_id, user.user_id).await? };
+    if by_role.is_some() && crate::teams::hidden_items(&st.db, item.workspace_id, user.user_id).await?.contains(&item.item_id) {
+        by_role = None;
+    }
+    let mut by_share = shared_role(&st.db, &lineage(&st.db, item.item_id).await?, user).await?;
+    if by_role.is_none() && by_share.is_some() && ws::settings(&st.db, item.workspace_id).await?.prevent_external_sharing {
+        by_share = None;
+    }
+    match by_role.max(by_share) {
+        Some(r) if r >= min => Ok(r.min(any)),
+        _ => Err(ApiError::Forbidden("only the workspace's members and the people it is shared with manage its access".into())),
+    }
+}
+
 /// `item` and everything inside it (for a guest's view of a shared board or
 /// folder).
 pub async fn subtree(db: &PgPool, item: Uuid) -> ApiResult<Vec<Item>> {
@@ -279,8 +299,9 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             if !matches!(item.item_type.as_str(), "file" | "folder") {
                 return Err(ApiError::BadRequest("only boards and folders can be shared".into()));
             }
-            // Editors of the item may share it, up to their own access.
-            let mine = require_item(st, &item, user, Role::Member).await?;
+            // Editors of the item may share it, up to their own access (not
+            // by its public access: require_manager).
+            let mine = require_manager(st, &item, user, Role::Member).await?;
             let role = share_role(p)?.min(mine);
             let share_id = Uuid::new_v4();
             let internal_only = ws::settings(db, item.workspace_id).await?.prevent_external_sharing;
@@ -417,7 +438,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             if !matches!(item.item_type.as_str(), "file" | "folder" | "multipage") {
                 return Err(ApiError::BadRequest("only boards, docs and folders have public access".into()));
             }
-            let mine = require_item(st, &item, user, Role::Member).await?;
+            let mine = require_manager(st, &item, user, Role::Member).await?;
             let current: Option<(String, Option<String>, bool)> =
                 sqlx::query_as("SELECT access, password_hash, allow_visitor_updates FROM item_public WHERE item_id = $1")
                     .bind(item.item_id)
@@ -574,7 +595,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .await?
                 .ok_or_else(|| ApiError::NotFound("share".into()))?;
             let item = items::get(db, item_id).await?;
-            require_item(st, &item, user, Role::Member).await?;
+            require_manager(st, &item, user, Role::Member).await?;
             sqlx::query("DELETE FROM shares WHERE share_id = $1").bind(share).execute(db).await?;
             shares_changed(st, item.workspace_id, Some(item.item_id));
             json!({})
