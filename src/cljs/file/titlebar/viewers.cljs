@@ -9,6 +9,7 @@
   Who is viewing comes from the presence of the others on the board
   (board.multiplayer.state); the local app has none."
   (:require [account.state.user]
+            [common.button :as button]
             [board.contextbar.views.controls :as controls]
             [board.multiplayer.state :as mp]
             [file.state.viewers :as viewer-state]
@@ -17,6 +18,7 @@
             [common.tooltip :refer [tooltip]]
             [items.views.titlebar :as titlebar]
             [reagent.core :as r]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
 (def ^:private menu-id (str (gensym "viewers-menu")))
@@ -28,35 +30,47 @@
 (defn- viewer-avatar [{:keys [color initials name]} size]
   [avatar/avatar {:avatar {:color color :initials initials :name name} :size size}])
 
-(defn- follow-button [file-id {:keys [connection name]}]
+(defn- follow-button
+  "Original: Fdi."
+  [file-id {:keys [connection name]}]
   (let [following? (= connection (<sub ::mp/following file-id))]
-    [:button {:type :button :data-wc "follow-viewer" :aria-pressed (boolean following?)
-              :aria-label (str (if following? "Stop following " "Follow ") name)
-              :on-click #(flow/dispatch (if following? ::mp/unfollow ::mp/follow) file-id (when-not following? connection))
-              :style {:border-radius "4px" :padding "4px 8px" :cursor :pointer :font-size "13px" :font-weight 500
-                      :flex-shrink 0 :border-width "1px" :border-style :solid :font-family "inherit"
-                      :background-color (if following? "var(--us-bg-button-primary-alt-44098fd7)" "transparent")
-                      :color (if following? "#fff" "var(--us-fg-base-elevated-88b39708)")
-                      :border-color (if following? "transparent" "var(--us-border-subtle-elevated-93bac843)")}}
+    [button/styled-button {:variant (if following? :primary :secondary) :size :xxs :data-wc "follow-viewer"
+                           :aria {:pressed (boolean following?) :label (str (if following? "Stop following " "Follow ") name)}
+                           :class (css :width "70px" :padding-inline 0 :margin-left "10px" "us-294ce5b0")
+                           :on-click (fn [^js e]
+                                       (.stopPropagation e)
+                                       (flow/dispatch (if following? ::mp/unfollow ::mp/follow) file-id (when-not following? connection)))}
      (if following? "Following" "Follow")]))
 
-(defn- row [file-id {:keys [name] :as viewer}]
-  [:div {:style {:display :flex :align-items :center :gap "8px" :padding "6px 8px" :border-radius "4px"}
-         :data-wc "viewer-row"}
-   [viewer-avatar viewer 24]
-   [:div {:style {:flex 1 :min-width 0 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
-    (or (not-empty name) "Someone")]
+(def ^:private row-class
+  "Original: Idi."
+  (cx (css :display :flex :align-items :center :padding-block "8px" :padding-inline "14px"
+           :border-bottom-color (v :border-subtle-elevated) :border-bottom-width "1px" :border-bottom-style :solid
+           :font-size "14px" :line-height "17px")
+      [(css "&:last-child" {:border-style :none})]))
+
+(def ^:private name-class
+  "Original: Ldi and Mdi."
+  (css :flex-grow 1 :margin-left "12px" :overflow :hidden :font-weight 500 :white-space :nowrap :text-overflow :ellipsis))
+
+(defn- row
+  "Original: Ndi."
+  [file-id {:keys [name] :as viewer}]
+  [:div {:class row-class :data-wc "viewer-row"}
+   [viewer-avatar viewer 32]
+   [:div {:class name-class} (or (not-empty name) "Someone")]
    [follow-button file-id viewer]])
 
 (defn- self-row [user]
   (let [name (or (not-empty (:name user)) (:email user))]
-    [:div {:style {:display :flex :align-items :center :gap "8px" :padding "6px 8px" :opacity ".8"}
-           :data-wc "viewer-self"}
-     [viewer-avatar {:color (mp/user-color (:user-id user)) :initials (viewer-state/initials name) :name name} 24]
-     [:div (str "You (" name ")")]]))
+    [:div {:class row-class :data-wc "viewer-self"}
+     [viewer-avatar {:color (mp/user-color (:user-id user)) :initials (viewer-state/initials name) :name name} 32]
+     [:div {:class name-class} (str "You (" name ")")]]))
 
 (defn- menu [file-id viewers]
-  [controls/popover {:id menu-id :style {:min-width "260px" :max-width "340px" :padding "8px"}}
+  ;; Original: Xdi, an AQ that takes part in the layer's layout (so the layer can keep it on screen).
+  [controls/popover {:id menu-id :size :medium :class (css :overflow-y :auto :position :relative :width :max-content
+                                                         :min-width "280px" :max-width "400px")}
    [:div {:role :menu :data-wc "viewers-menu"}
     [self-row (<sub :account.state.user/user)]
     (for [viewer viewers]
@@ -77,18 +91,28 @@
           [:button {:type :button :ref #(reset! anchor- %) :data-wc "viewers" :aria-expanded @open-
                     :aria-label (viewer-state/online-text viewers)
                     :on-click (fn [e] (controls/show-popup! e open- menu-id))
-                    :style {:display :flex :align-items :center :border :none :background :transparent :padding "0 6px"
-                            :cursor :pointer :height "38px"}}
+                    ;; Original: aei's stack, 14px after the group before it and 10px before the next.
+                    :class (css :display :flex :align-items :center :position :relative :margin-left "14px"
+                                :margin-right "10px"
+                                :cursor :pointer :height "38px")}
            (for [[i viewer] (map-indexed vector shown)]
              ^{:key (str (:user-id viewer))}
-             [:span {:style {:display :flex :border-radius "50%" :box-shadow "0 0 0 2px var(--bg-titlebar,#fff)"
-                             :margin-left (if (zero? i) 0 -8) :z-index (- 10 i)}
-                     :title (str (:name viewer) " is viewing")}
-              [viewer-avatar viewer 24]])
+             ;; 24px avatars 22px apart, each but the last with the next one's ring cut out
+             ;; (all of them when a count follows). Original: Qdi with its mask Pdi.
+             [avatar/avatar {:avatar (select-keys viewer [:color :initials :name]) :size 24
+                             :title (str (:name viewer) " is viewing")
+                             :class (css :margin-left "-2px" :border-radius "12px")
+                             :photo-wrapper-style (when (or (pos? more) (< i (dec (count shown))))
+                                                    (let [m (avatar/mask-next 24 2 2)]
+                                                      {:mask-image m :-webkit-mask-image m}))}])
            (when (pos? more)
-             [:span {:style {:margin-left "6px" :font-size "13px" :font-weight 500 :color "var(--us-fg-subtle-ec02c4a4)"}
+             ;; Original: aei's count button.
+             [:span {:class (css :min-width "24px" :height "24px" :padding-left "3px" :padding-right "4px"
+                                 :border-radius "16px" :margin-left "-2px" :color (v :fg-accent-purple)
+                                 :background-color (v :bg-theme-purple-subtler) :display :flex :align-items :center
+                                 :justify-content :center :font-size "13px" :line-height 1 :font-weight 700)
                      :data-wc "viewers-more"}
-              (str "+" more)])]]
+              [:span {:class (css :transform "translate(-1px)")} (str "+" more)]])]]
          (when @open-
            [fixed-menu/fixed-menu {:el- anchor- :align {:x-align :right :x-distance 0 :y-distance 6}
                                    :shrink-to-viewport? true}

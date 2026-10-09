@@ -152,7 +152,10 @@ await run('workspace administration', async browser => {
     await create.getByRole('button', {name: 'Create workspace'}).click();
     await page.waitForURL(url => !url.search.includes('workspace='), {timeout: 15000});
     await ready(page);
-    assert.match(await page.getByRole('button', {name: 'Workspace menu'}).textContent(), /Side project/);
+    // The URL has no workspace= before the switch either: wait for the switch itself (create, then switch).
+    await waitFor(async () => /Side project/.test(await page.getByRole('button', {name: 'Workspace menu'}).textContent()),
+                  {timeout: 15000, message: 'the new workspace'});
+    await ready(page);
     await page.getByRole('button', {name: 'Workspace menu'}).click();
     await page.getByRole('menuitem', {name: "Alice's workspace"}).click();
     await page.waitForTimeout(500);

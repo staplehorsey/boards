@@ -66,12 +66,12 @@
 (defn- panes []
   (let [layout-active? (contains? #{::layout/pane-layout :inbox} (flow/<sub :app.root.state/root-view-id))
         active (flow/<sub ::layout/active-pane)]
-    [:div {:class (css :display :flex :flex 1)}
+    [:div {:class (css :display :flex :flex 1 :min-width 0)}
      (doall
       (for [p (remove nil? (vals (flow/<sub ::layout/panes-by-slot)))
             :let [active? (and layout-active? (= (:pane-id p) (:pane-id active)))]]
         ^{:key (:pane-id p)}
-        [:div {:class (cx (if active? (css :display :flex) (css :display :none)) (css :flex 1))
+        [:div {:class (cx (if active? (css :display :flex) (css :display :none)) (css :flex 1 :min-width 0))
                :inert (when-not active? "")
                :data-pane-inactive (when-not active? "")}
          [pane/pane p {:active? active?}]]))]))

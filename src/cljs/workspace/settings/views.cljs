@@ -16,12 +16,14 @@
             [app.root.state]
             [app.api]
             [clojure.string :as str]
-            [common.button :refer [styled-button]]
+            [common.button :refer [styled-button button-icon]]
+            [common.fancy-input :refer [fancy-input]]
             [common.reactions.state :as reactions]
             [items.model]
             [items.state]
             [reagent.core :as r]
             [settings.account.views :as account]
+            [settings.layout :as l]
             [settings.ai.views :as ai-settings]
             [ai.chat.state]
             [settings.prefs.views :as prefs]
@@ -29,6 +31,7 @@
             [settings.account.integrations.views :as integrations]
             [settings.security.public-link-access :as link-access]
             [settings.prefs.notifs.views :as notifs]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]
             [workspace.settings.state :as settings]
             [workspace.state.get]))
@@ -50,18 +53,31 @@
   {:height "32px" :padding "0 10px" :border (str "1px solid " border) :border-radius "6px" :background bg
    :color fg :font-family "inherit" :min-width 0})
 
-(defn- heading [text] [:h3 {:style {:margin "0 0 12px" :font-size "16px" :font-weight 600}} text])
-(defn- hint [& children] (into [:p {:style {:margin "4px 0 12px" :color fg-subtle :font-size "13px"}}] children))
+(def ^:private body-class
+  "The settings pages' body text. Original: the 14px body type (us-f3b60761)."
+  (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 400 :line-height 1.4 "us-f3b60761"))
 
-(defn- text-input [{:keys [value on-change on-enter] :as props}]
-  [:input (merge {:type :text :style input-style :value (or value "")
-                  :on-change #(on-change (.. % -target -value))
-                  :on-key-down #(when (and on-enter (= "Enter" (.-key %))) (on-enter))}
-                 (dissoc props :value :on-change :on-enter))])
+(defn- heading
+  "A section's heading. Original: $W.o8 (18px bold, 12px above and below)."
+  [text]
+  [l/heading {:class (css :margin-top 0)} text])
+
+(defn- hint [& children]
+  (into [:p {:class (cx body-class (css :color (v :fg-subtle) :margin-bottom "12px"))}] children))
+
+(defn- text-input
+  "A text field: the original's fancy input (as the settings' forms use, $W.jW)
+  at the settings' size; `:style` places its box (its :flex and width)."
+  [{:keys [value on-change on-enter style auto-focus read-only] :as props}]
+  [fancy-input (merge (dissoc props :value :on-change :on-enter :style :auto-focus :read-only :type)
+                      {:value (or value "") :size :s :auto-focus? auto-focus :read-only? read-only
+                       :container-style (select-keys style [:flex :width :min-width :max-width])
+                       :on-change #(on-change (.. % -target -value))
+                       :on-key-down #(when (and on-enter (= "Enter" (.-key %))) (on-enter))})])
 
 (defn- role-select [{:keys [value on-change disabled? options aria-label]}]
   [:select {:value value :disabled disabled? :aria-label aria-label
-            :style (assoc input-style :height "28px" :padding "0 6px")
+            :style (assoc input-style :height "32px" :padding "0 6px" :border-radius "4px")
             :on-change #(on-change (.. % -target -value))}
    (for [[v label] (or options [["admin" "Admin"] ["member" "Member"] ["commenter" "Commenter"] ["viewer" "Viewer"]])]
      ^{:key v} [:option {:value v} label])])
@@ -72,16 +88,21 @@
 (defn- primary [props & children]
   (into [styled-button (merge {:variant :primary :tint :purple :size :s} props)] children))
 
-(defn- row [& children]
-  (into [:div {:style {:display :flex :align-items :center :gap "8px" :padding "8px 0"
-                       :border-bottom (str "1px solid " border)}}]
+(defn- row
+  "A row of a list: the original's rows (S4) without their card's padding."
+  [& children]
+  (into [:div {:class (cx (css :display :flex :align-items :center :gap "8px" :padding-block "12px"
+                               :border-bottom-color (v :border-subtle) :border-bottom-width "1px" :border-bottom-style :solid)
+                          [(css "&:last-child" {:border-style :none})])}]
         children))
 
-(defn- person [{:keys [name email]}]
-  [:div {:style {:flex 1 :min-width 0}}
-   [:div {:style {:font-weight 500 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}} (or (not-empty name) email)]
+(defn- person
+  "A person's name over their email. Original: the members list's name cell (Ldi/Mdi with Gdi)."
+  [{:keys [name email]}]
+  [:div {:class (css :flex 1 :min-width 0)}
+   [:div {:class (css :font-weight 500 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap)} (or (not-empty name) email)]
    (when (and email (not-empty name) (not= name email))
-     [:div {:style {:color fg-subtle :font-size "12px"}} email])])
+     [:div {:class (cx body-class (css :color (v :fg-subtle)))} email])])
 
 (defn- get-value [k] (<sub ::settings/get k))
 
@@ -868,45 +889,62 @@
                      :aria-label "Workspace name" :auto-focus true :style (assoc input-style :flex 1)}]
         [primary {:on-click submit :disabled? (str/blank? @name)} "Create workspace"]]])))
 
-(defn- close-button []
-  [:button {:type :button :aria-label "Close" :on-click #(flow/dispatch ::settings/close-settings)
-            :style {:position :absolute :top "12px" :right "12px" :width "28px" :height "28px" :border :none
-                    :border-radius "6px" :background :transparent :color fg-subtle :cursor :pointer :font-size "18px"}}
-   "×"])
+(defn- close-button
+  "Original: FT (the modals' close button)."
+  []
+  [styled-button {:aria {:label "Close"} :on-click #(flow/dispatch ::settings/close-settings) :size :tiny :variant :borderless
+                  :class (cx (css :height "32px" :padding 0 :position :absolute :right "8px" :top "8px" :width "32px" :z-index 1)
+                             (css :color (v :fg-subtler))
+                             [(css "&:not(:disabled):hover" {:color (v :fg-base)})])}
+   [button-icon :close-16]])
+
+(defn- tab-button
+  "A tab of the settings: a navbar row's size and colors. Original: the navbar's
+  link rows (their 32px height, 4px radius and 14px medium type)."
+  [id label selected?]
+  [:button {:type :button :role :tab :aria-selected selected?
+            :on-click #(flow/dispatch ::settings/set-tab id)
+            :class (cx (css :display :flex :align-items :center :width "100%" :height "32px" :padding-inline "12px"
+                            :border-radius "4px" :text-align :left :cursor :pointer :font-family "Dinsical,system-ui,sans-serif"
+                            :font-size "14px" :font-weight 500 :line-height 1)
+                       (if selected?
+                         (css :background-color (v :bg-subtle) :color (v :fg-base))
+                         (cx (css :color (v :fg-subtle)) [(css "&:hover" {:background-color (v :bg-subtlest)})])))}
+   label])
 
 (defn- dialog []
   (let [tab (<sub ::settings/tab)
         workspace (<sub :workspace.state.get/active-workspace)
         error (<sub ::settings/get :error)]
     ;; Above the agent panel (997), which opens it (AI keys, credits); below the modals (1000) it opens.
-    [:div {:style {:position :fixed :inset 0 :z-index 999 :display :flex :align-items :center :justify-content :center
-                   :background "rgba(15, 20, 30, .45)"}
+    [:div {:class (css :position :fixed :inset 0 :z-index 999 :display :flex :align-items :center :justify-content :center)
+           :style {:background "rgba(15, 20, 30, .45)"}
            :on-mouse-down #(when (= (.-target %) (.-currentTarget %)) (flow/dispatch ::settings/close-settings))
            :on-key-down #(when (and (= "Escape" (.-key %)) (not (flow/sub @flow/app-db :app.root.state/current-modal?)))
                            (flow/dispatch ::settings/close-settings))}
+     ;; One size whatever the tab, so switching tabs doesn't move the dialog: 760 by 640 at most,
+     ;; 16px from a small window's edges. The modal card's colors, radius and shadow (YAj).
      [:div {:role :dialog :aria-label (if (= :create tab) "Create a workspace" "Workspace settings")
-            :style (merge font {:position :relative :background bg :color fg :border-radius "12px" :box-shadow shadow
-                                :width "min(760px, calc(100vw - 32px))" :max-height "calc(100vh - 64px)"
-                                :display :flex :overflow :hidden})}
+            :class (cx body-class (css :position :relative :background-color (v :bg-modal) :color (v :fg-base)
+                                       :border-radius "10px" :box-shadow (v :shadow-strongest-elevated) :display :flex :overflow :hidden))
+            :style (when-not (= :create tab)
+                     {:width "min(760px, calc(100vw - 32px))" :height "min(640px, calc(100vh - 32px))"})}
       [close-button]
       (if (= :create tab)
         [create-workspace]
         [:<>
-         [:nav {:role :tablist :style {:width "180px" :flex-shrink 0 :padding "20px 8px" :background bg-subtlest
-                                       :border-right (str "1px solid " border)}}
-          [:div {:style {:padding "0 10px 12px" :font-weight 600 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
+         [:nav {:role :tablist
+                :class (css :display :flex :flex-direction :column :gap "2px" :width "200px" :flex-shrink 0 :padding-block "16px" :padding-inline "8px"
+                            :overflow-y :auto :background-color (v :bg-panel)
+                            :border-right-color (v :border-subtle) :border-right-width "1px" :border-right-style :solid)}
+          [:div {:class (css :padding-inline "12px" :padding-bottom "12px" :font-weight 700 :overflow :hidden
+                             :text-overflow :ellipsis :white-space :nowrap)}
            (:name workspace)]
           (for [[id label] (tabs)]
-            ^{:key id}
-            [:button {:type :button :role :tab :aria-selected (= id tab)
-                      :on-click #(flow/dispatch ::settings/set-tab id)
-                      :style {:display :block :width "100%" :text-align :left :padding "7px 10px" :border :none
-                              :border-radius "6px" :font-family "inherit" :cursor :pointer :color (if (= id tab) fg fg-subtle)
-                              :font-weight (if (= id tab) 600 400) :background (if (= id tab) bg-subtle :transparent)}}
-             label])]
-         [:div {:role :tabpanel :style {:flex 1 :padding "24px" :overflow-y :auto :min-height "420px"}}
+            ^{:key id} [tab-button id label (= id tab)])]
+         [:div {:role :tabpanel :class (css :flex 1 :min-width 0 :padding "24px" :padding-right "44px" :overflow-y :auto)}
           (when error
-            [:div {:role :alert :style {:color danger :margin-bottom "12px"}} error])
+            [:div {:role :alert :class (css :color (v :fg-accent-danger) :margin-bottom "12px" :font-weight 500)} error])
           (case tab
             :members ^{:key :members} [members-tab]
             :teams ^{:key :teams} [teams-tab]
