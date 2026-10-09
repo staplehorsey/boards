@@ -397,12 +397,15 @@
 
 (defn set-selection
   "Takes `anchor` and `focus` as the selection of editor `object-id`; the db as it was
-  when they are the same already."
+  when they are the same already. A selection in another editor than the last one
+  forgets the caret the last edit left there (::caret): it is in that other text, and an
+  edit here that moves nothing (a Backspace at the start) would take the caret there."
   [db object-id anchor focus]
   (let [cur (::selection db)]
     (if (and (= (:object-id cur) object-id) (= (:anchor cur) anchor) (= (:focus cur) focus))
       db
-      (assoc db ::selection {:object-id object-id :anchor anchor :focus focus}))))
+      (cond-> (assoc db ::selection {:object-id object-id :anchor anchor :focus focus})
+        (not= (:object-id cur) object-id) (dissoc ::caret)))))
 
 (defn pending
   "The selection an edit left in editor `editor-id` that the DOM hasn't been given yet: a
