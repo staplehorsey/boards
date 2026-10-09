@@ -12,10 +12,12 @@
 //   node parity/fuzz.mjs                                  # the gate: a few short seeds, local
 //   node parity/fuzz.mjs --seeds 50 --steps 200 [--mode board|doc|mixed] [--seed 7]
 //   node parity/fuzz.mjs --server http://localhost:8906   # server mode, two clients
-//   node parity/fuzz.mjs --replay parity/out-fuzz/<name>.json [--target reference] [--trace]
+//   node parity/fuzz.mjs --replay parity/out-fuzz/<name>.json [--compare | --target reference] [--trace]
 //
-// --target reference replays on the original's build (local, DOM invariants only), to see what the
-// original does with the same steps. --no-shrink skips shrinking; --shrink-time <s> bounds it.
+// --compare (with --replay) plays the steps on the original and on ours side by side and prints where
+// what a person sees differs; --target reference replays on the original alone (DOM invariants only).
+// --no-shrink skips shrinking; --shrink-time <s> bounds it; --dump prints the doc editor's DOM and
+// saves a screenshot at a failure.
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {ROOT, launchBrowser, startTargets} from './lib/harness.mjs';
@@ -648,9 +650,10 @@ async function check(s, a, step) {
     const extra = d.blocks.slice(1).filter(b => !storeIds.has(b.id));
     if (extra.length && !s.b) v.push({kind: 'doc-dom-store', message: `blocks drawn that the store hasn't: ${extra.map(b => JSON.stringify(b.text)).join(', ').slice(0, 300)}`});
     // (An empty block is drawn with one space so that it has a line's height.)
-    const shown = t => (/^[ \u00a0\u202f]$/.test(t) ? '' : t.replace(/\u00a0/g, ' '));
+    const norm = t => t.replace(/[\u00a0\u202f]/g, ' ');
+    const same = (dom, stored) => norm(dom) === norm(stored) || (/^[ \u00a0\u202f]$/.test(dom) && stored === '');
     for (const b of storeText) {
-      if (shown(drawn.get(b.id)) !== b.text.replace(/\u00a0/g, ' ')) { v.push({kind: 'doc-dom-store', message: `block drawn as ${JSON.stringify(drawn.get(b.id)).slice(0, 120)} (${[...drawn.get(b.id).slice(0, 4)].map(c => c.charCodeAt(0).toString(16))}) but stored as ${JSON.stringify(b.text).slice(0, 120)}`}); break; }
+      if (!same(drawn.get(b.id), b.text)) { v.push({kind: 'doc-dom-store', message: `block drawn as ${JSON.stringify(drawn.get(b.id)).slice(0, 120)} (${[...drawn.get(b.id).slice(0, 4)].map(c => c.charCodeAt(0).toString(16))}) but stored as ${JSON.stringify(b.text).slice(0, 120)}`}); break; }
     }
     const order = d.blocks.map(b => b.id).filter(id => storeIds.has(id));
     const storeOrder = fz.blocks.map(b => b.id).filter(id => drawn.has(id));
@@ -738,6 +741,42 @@ async function play(browser, seed, mode, actions, {steps = STEPS, target = TARGE
   } finally { await closeSession(s); }
 }
 
+// What a person sees of the UI's state, for --compare: the tools and controls on screen, open menus
+// and dialogs, what has focus, and whether a text editor is open.
+function seenInPage() {
+  const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  return {
+    controls: [...new Set([...document.querySelectorAll('[aria-description]')].filter(visible).map(e => e.getAttribute('aria-description')))].sort().join(' | '),
+    menus: [...document.querySelectorAll('[role=menu], [role=listbox], [role=dialog]')].filter(visible).length,
+    editors: document.querySelectorAll('[id^=content-board-]').length,
+    focus: document.activeElement === document.body ? 'body' : (document.activeElement?.tagName.toLowerCase() + (document.activeElement?.id?.startsWith('content-board-') ? '#editor' : ''))
+  };
+}
+
+// --replay <file> --compare: plays the steps on the original and on ours side by side and prints
+// where what a person sees differs, with screenshots of both at the end (in parity/out-fuzz/).
+async function compare(browser, saved) {
+  const sessions = {};
+  for (const target of ['reference', 'next']) {
+    sessions[target] = await openSession(browser, saved.seed, {target});
+    sessions[target].violations = [];
+    await prelude(sessions[target], saved.mode === 'mixed' ? 'board' : saved.mode);
+  }
+  const seen = async () => Object.fromEntries(await Promise.all(Object.entries(sessions).map(async ([t, s]) => [t, await s.page.evaluate(seenInPage).catch(e => ({error: String(e)}))])));
+  for (const [i, a] of saved.actions.entries()) {
+    for (const s of Object.values(sessions)) { await exec(s, a).catch(() => {}); await settle(s.page); }
+    const now = await seen();
+    const diffs = Object.keys(now.next).filter(k => JSON.stringify(now.next[k]) !== JSON.stringify(now.reference[k]));
+    log(`${i}: ${describeAction(a)}`);
+    for (const k of diffs) log(`    ${k}: original ${JSON.stringify(now.reference[k])}\n    ${' '.repeat(k.length)}  ours     ${JSON.stringify(now.next[k])}`);
+  }
+  for (const [t, s] of Object.entries(sessions)) {
+    await s.page.screenshot({path: path.join(OUT, `compare-${t}.png`)});
+    await closeSession(s);
+  }
+  log(`screenshots: ${path.join(OUT, 'compare-reference.png')}, ${path.join(OUT, 'compare-next.png')}`);
+}
+
 // --dump: a screenshot and an outline of the doc editor (or the focused part of the page) at a failure.
 async function dump(s, label) {
   const file = path.join(OUT, `dump-${Date.now().toString(36)}.png`);
@@ -790,13 +829,17 @@ function report(name, seed, mode, result, minimal) {
 async function main() {
   await mkdir(OUT, {recursive: true});
   if (!SERVER) {
-    servers = await startTargets(TARGET === 'reference' ? ['reference'] : ['next']);
+    servers = await startTargets(flag('compare') ? ['reference', 'next'] : TARGET === 'reference' ? ['reference'] : ['next']);
     fixture = await readFile(path.join(ROOT, 'parity/fixtures/basic.json'), 'utf8');
   }
   const browser = await launchBrowser();
   let failures = 0;
   const seen = new Map();
   try {
+    if (opt('replay') && flag('compare')) {
+      await compare(browser, JSON.parse(await readFile(opt('replay'), 'utf8')));
+      return;
+    }
     if (opt('replay')) {
       const saved = JSON.parse(await readFile(opt('replay'), 'utf8'));
       const res = await play(browser, saved.seed, saved.mode, saved.actions, {trace: TRACE});
