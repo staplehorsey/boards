@@ -85,7 +85,7 @@
   (case (:item-type item)
     nil "library"
     (:section :workspace) "library"
-    :folder "folder"
+    (:folder :multipage) "folder"
     "board"))
 
 (defn- referenced-assets
@@ -207,7 +207,7 @@
                                       (update :data dissoc :order)
                                       (cond-> (tree/orderable-tree-item? item) (items.tree/with-default-order parent db)))
                                   item)
-                           db (cond-> db (#{:file :folder} (:item-type item)) (items/init-items-parent item))]
+                           db (cond-> db (#{:file :folder :multipage} (:item-type item)) (items/init-items-parent item))]
                        (if (= :object (:item-type item))
                          (items/upsert-item db item)
                          (-> (items/upsert-item-and-sync db item)
