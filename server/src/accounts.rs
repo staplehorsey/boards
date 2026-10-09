@@ -442,7 +442,7 @@ pub async fn signup(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Valu
     let hash = hash_password(&str_param(&p, "password")?).await?;
     let name = display_name(p.get("name").and_then(Value::as_str), &email);
     let user = create_user(&st, &email, &name, &hash).await?;
-    let w = ws::accept_invitation(&st.db, &token, user).await?;
+    let w = ws::accept_invitation(&st, &token, user).await?;
     crate::account_events::members_changed(&st.hub, w, &[user]);
     signed_in(&st, user, json!({ "workspace-id": w })).await
 }

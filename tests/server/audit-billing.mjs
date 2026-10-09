@@ -52,7 +52,48 @@ await proof('B1', 'editor invitations accepted at once stay within the seats (tr
   assert.ok(n <= 3, `${n} editors on a 3-seat trial`);
 });
 
-await proof('B2', 'a viewer\'s invitation can be taken when the editor seats are full (viewers are free)', async () => {
+// A trial workspace whose 3 editor seats are taken (the owner and two editors).
+async function fullWorkspace(prefix) {
+  const ann = user(`${prefix}Owner`);
+  const w = await ann.workspace();
+  for (const name of [`${prefix}Ed1`, `${prefix}Ed2`]) {
+    const p = user(name);
+    const {'invite-url': url} = await ann.call('workspace.invite', {'workspace-id': w, email: p.email, role: 'member'});
+    await p.call('workspace.accept-invitation', {token: url.split('/').pop()});
+  }
+  return {ann, w};
+}
+
+await proof('B1b', 'the invitation link (/invite/…) doesn\'t add an editor past the seats', async () => {
+  // Invited while there was room; the seats filled up before the link was opened.
+  const ann = user('BillLinkOwner');
+  const w = await ann.workspace();
+  const late = user('BillLinkLate');
+  await late.call('account.get-user');
+  const {'invite-url': url} = await ann.call('workspace.invite', {'workspace-id': w, email: late.email, role: 'member'});
+  for (const name of ['BillLinkEd1', 'BillLinkEd2']) {
+    const p = user(name);
+    const {'invite-url': u} = await ann.call('workspace.invite', {'workspace-id': w, email: p.email, role: 'member'});
+    await p.call('workspace.accept-invitation', {token: u.split('/').pop()});
+  }
+  await late.get(`/invite/${url.split('/').pop()}`);
+  const n = await editors(ann, w);
+  assert.ok(n <= 3, `${n} editors on a 3-seat trial`);
+});
+
+await proof('B1c', 'approving a role request doesn\'t make an editor past the seats', async () => {
+  const {ann, w} = await fullWorkspace('BillReq');
+  const vic = user('BillReqViewer');
+  const {'invite-url': url} = await ann.call('workspace.invite', {'workspace-id': w, email: vic.email, role: 'viewer'});
+  await vic.call('workspace.accept-invitation', {token: url.split('/').pop()});
+  await vic.call('workspace.request-role-change', {'workspace-id': w, role: 'member'});
+  const vicId = (await vic.call('account.get-user'))['user-id'];
+  try { await ann.call('workspace.resolve-role-request', {'workspace-id': w, 'user-id': vicId, approve: true}); } catch (e) { if (e.status !== 402) throw e; }
+  const n = await editors(ann, w);
+  assert.ok(n <= 3, `${n} editors on a 3-seat trial`);
+});
+
+await proof('B2','a viewer\'s invitation can be taken when the editor seats are full (viewers are free)', async () => {
   const ann = user('BillAnn2');
   const w = await ann.workspace();
   for (const name of ['BillFull1', 'BillFull2']) {
@@ -131,8 +172,11 @@ await proof('B7', 'an import can\'t bring files past the storage limit', async (
   const sw = await src.workspace();
   const board = boardWrite({parent: await sharedSection(src, sw), title: 'With a file'});
   await src.write(sw, [board.item]);
-  const {'upload-url': url} = await src.call('assets.presign', {'workspace-id': sw, 'content-type': 'application/octet-stream', 'item-id': board.id});
+  const {'upload-url': url, url: fileUrl} = await src.call('assets.presign', {'workspace-id': sw, 'content-type': 'application/octet-stream', 'item-id': board.id});
   await src.put(url, Buffer.alloc(1024 * 1024, 7), 'application/octet-stream');
+  // An image on the board shows it (an export takes the files its items use).
+  await src.write(sw, [{'item-id': uuid(), 'parent-id': board.id, 'item-type': 'object', title: '',
+    data: JSON.stringify(['^ ', '~:object-type', '~:image', '~:src', fileUrl])}]);
   const file = Buffer.from(await (await fetch(`${BASE}/api/workspace.export`, {method: 'POST',
     headers: {'content-type': 'application/json', 'x-dev-user': src.email}, body: JSON.stringify({params: {'item-id': board.id}})})).arrayBuffer());
   // A workspace whose storage is full.

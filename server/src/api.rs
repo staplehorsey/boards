@@ -323,19 +323,8 @@ pub async fn call(
         }
         "workspace.accept-invitation" => {
             let token: String = param(&p, "token")?;
-            // An editor's invitation still needs room for an editor when it is taken.
-            let pending: Option<(Uuid, String)> = sqlx::query_as(
-                "SELECT workspace_id, role FROM invitations WHERE token_hash = $1 AND accepted IS NULL AND revoked IS NULL",
-            )
-            .bind(crate::auth::hash_secret(&token))
-            .fetch_optional(db)
-            .await?;
-            if let Some((iw, role)) = pending {
-                if ws::role(db, iw, me).await?.is_none() {
-                    billing::check_can_add(&st, iw, Role::parse(&role)?).await?;
-                }
-            }
-            let w = ws::accept_invitation(db, &token, me).await?;
+            // (An editor's invitation still needs a seat when it is taken: billing::seat_guard.)
+            let w = ws::accept_invitation(&st, &token, me).await?;
             account_events::members_changed(&st.hub, w, &[me]);
             json!({ "workspace-id": w })
         }
@@ -354,9 +343,6 @@ pub async fn call(
                 },
             };
             let theirs = ws::role(db, w, target).await?.ok_or_else(|| ApiError::NotFound("member".into()))?;
-            if theirs < Role::Member && role >= Role::Member {
-                billing::check_can_add(&st, w, role).await?;
-            }
             if (role == Role::Owner || theirs == Role::Owner) && mine != Role::Owner {
                 return Err(ApiError::Forbidden("only the owner can hand over ownership or change the owner's role".into()));
             }
@@ -365,6 +351,9 @@ pub async fn call(
                 return Err(ApiError::Forbidden("make someone else the owner first".into()));
             }
             let mut tx = db.begin().await?;
+            if theirs < Role::Member && role >= Role::Member {
+                billing::seat_guard(&st, &mut tx, w, target, role).await?;
+            }
             if role == Role::Owner && target != me {
                 // One owner: handing over makes the previous owner an admin.
                 sqlx::query("UPDATE members SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2").bind(w).bind(me).execute(&mut *tx).await?;
