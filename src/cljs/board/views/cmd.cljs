@@ -442,7 +442,7 @@
        {:id :board-edit-copy-as-svg :title "Copy as SVG" :category :edit :icon :copy-as-svg-20 :hidden? false
         :disabled? (not selection?) :on-invoke-fn #(print-state/copy-as-svg! @flow/app-db vk)}
        {:id :board-edit-copy-as-mermaid :title "Copy as Mermaid" :category :edit :icon :copy-as-mermaid-20
-        :hidden? (not (mermaid/can-export? @flow/app-db vk)) :disabled? (not selection?)
+        :hidden? (not (mermaid/can-export? (flow/db-now) vk)) :disabled? (not selection?)
         :on-invoke-fn #(mermaid/copy-as-mermaid! @flow/app-db vk)}
        {:id :board-edit-copy-link-to-object :title "Copy link to object" :category :edit :icon :link-to-object-20
         :shortcut "defmod-alt-shift-c" :hidden? (not (<sub :board.clipboard.state/can-copy-link-to-object? vk))

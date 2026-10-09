@@ -45,6 +45,7 @@
             [board.layout.state :as layout-state]
             [board.object.state.align :as align]
             [board.object.model]
+            [board.object.state.moving]
             [board.object.state.render]
             [app.snackbar.state]
             [board.viewport.main.state]
@@ -161,6 +162,9 @@
   (let [first-rect (atom nil)
         last-sent (atom nil)]
     (r/track! (fn []
+                ;; Not while the objects move: the bar goes away then, and working out
+                ;; where it would go on the first pointer move is a stall as the drag starts.
+                (when-not (<sub :board.object.state.moving/moving-objects?)
                 (let [editing? (when (= 1 (count ids))
                                  (<sub :board.input.state/is-input-object-id? (first ids) vk))
                       objects (<sub ::objects ids vk)
@@ -175,7 +179,7 @@
                   ;; its (x-locked) rect.
                   (when (not= [(when editing? raw) collision-rects editing?] @last-sent)
                     (reset! last-sent [(when editing? raw) collision-rects editing?])
-                    (flow/dispatch ::frame/set-rects {:rect r :collision-rects collision-rects})))))))
+                    (flow/dispatch ::frame/set-rects {:rect r :collision-rects collision-rects}))))))))
 
 (defn frame
   "The positioned bar holding `children`. Original: A6 / mGg."
@@ -302,7 +306,9 @@
   Original: :editor.selection.state/wrapped? and :board.text.state/text-style-active?."
   [objects ids vk mark]
   (if-let [{:keys [object-id anchor focus]} (editing-selection ids)]
-    (let [db @flow/app-db
+    ;; The db as it is now: the editor's selection (a subscription) is what changes the
+    ;; answer, and reading the whole db would render the controls after every change of it.
+    (let [db (flow/db-now)
           o (editor-input/object db vk object-id)]
       (boolean (and o (editor-upd/wrapped? db o mark anchor focus))))
     (text/text-style-active? objects mark)))
@@ -356,7 +362,7 @@
           code-objects? (and (not editing) (seq objects) (every? code/code-object? objects))
           syntax (if editing
                    (let [{:keys [object-id anchor focus]} editing]
-                     (some-> (editor-input/object @flow/app-db vk object-id)
+                     (some-> (editor-input/object (flow/db-now) vk object-id)
                              (code-block/selection-syntax anchor focus)))
                    (when code-objects?
                      (let [ss (set (map code/syntax objects))] (if (= 1 (count ss)) (first ss) :auto))))]
@@ -405,7 +411,7 @@
     (let [objects (<sub ::objects ids vk)
           editing (editing-selection ids)
           current (if-let [{:keys [object-id anchor focus]} editing]
-                    (some-> (editor-input/object @flow/app-db vk object-id)
+                    (some-> (editor-input/object (flow/db-now) vk object-id)
                             (editor-upd/selection-block-tag anchor focus))
                     (when (seq objects) (let [tags (set (map text/block-tag objects))] (when (= 1 (count tags)) (first tags)))))
           items (block-menu-items (get-in (first objects) [:data :object-type]))

@@ -128,30 +128,42 @@
   parents they had (the original reparents them as they move and
   highlights the new parents, O4c's :highlight-parent-ids). A fast move
   (many objects) moves only sprites and reparents nothing as it goes, so it
-  highlights nothing. Original: MMg."
-  [vk]
-  (let [{:keys [all-ids selected-ids file-id fast?]} (<sub :board.object.state.moving/fast-move)]
-    (when-not fast?
-      (let [pointer-pos (<sub :board.viewport.state/pointer-pos vk)
-            objects (<sub :board.object.state.transient/board-objects file-id)
-            items (merge (get-in @flow/app-db [:items file-id :woc :items]) (select-keys objects all-ids))
-            index (group/candidate-index items)
-            parents (into #{}
-                          (keep (fn [id]
-                                  (when-let [o (get items id)]
-                                    (when-not (#{:mindmap :group} (get-in o [:data :object-type]))
-                                      (let [p (group/calc-parent-id items o :direct-ids selected-ids :pointer-pos pointer-pos :index index)]
-                                        (when (and p (not (contains? all-ids p))
-                                                   (not= p (get-in o [:data :parent-object-id])))
-                                          p))))))
-                          all-ids)]
-        (into [:<>]
-              (for [pid parents
-                    :let [parent (get objects pid)]
-                    :when (and parent (show-parent-highlight? parent))
-                    :let [d (outline-path parent)]
-                    :when d]
-                ^{:key (str pid)} [highlight parent d]))))))
+  highlights nothing. Original: MMg.
+  The objects that could take the moving ones don't move: their index is
+  made once per move, not on every pointer move."
+  [_vk]
+  (let [last-key (volatile! nil)
+        last-index (volatile! nil)
+        index-of (fn [saved all-ids]
+                   (if (and (identical? saved (first @last-key)) (= all-ids (second @last-key)))
+                     @last-index
+                     (let [index (group/candidate-index (apply dissoc saved all-ids))]
+                       (vreset! last-key [saved all-ids])
+                       (vreset! last-index index))))]
+    (fn [vk]
+      (let [{:keys [all-ids selected-ids file-id fast?]} (<sub :board.object.state.moving/fast-move)]
+        (when-not fast?
+          (let [pointer-pos (<sub :board.viewport.state/pointer-pos vk)
+                objects (<sub :board.object.state.transient/board-objects file-id)
+                saved (get-in @flow/app-db [:items file-id :woc :items])
+                items (merge saved (select-keys objects all-ids))
+                index (index-of saved all-ids)
+                parents (into #{}
+                              (keep (fn [id]
+                                      (when-let [o (get items id)]
+                                        (when-not (#{:mindmap :group} (get-in o [:data :object-type]))
+                                          (let [p (group/calc-parent-id items o :direct-ids selected-ids :pointer-pos pointer-pos :index index)]
+                                            (when (and p (not (contains? all-ids p))
+                                                       (not= p (get-in o [:data :parent-object-id])))
+                                              p))))))
+                              all-ids)]
+            (into [:<>]
+                  (for [pid parents
+                        :let [parent (get objects pid)]
+                        :when (and parent (show-parent-highlight? parent))
+                        :let [d (outline-path parent)]
+                        :when d]
+                    ^{:key (str pid)} [highlight parent d]))))))))
 
 (defn- hover-target
   "What a hover over `object` outlines: the outermost group it is in below

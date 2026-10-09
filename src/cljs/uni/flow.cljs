@@ -22,6 +22,14 @@
 
 (def app-db rf.db/app-db)
 
+(defn db-now
+  "The app db as it is now, read without making the component rendering
+  (or the reaction running) depend on it: `@app-db` in a render runs the
+  component again after every change of the db. Original: the sub-now
+  helper (N2a), which reads Vr with the reactive context unbound."
+  []
+  (binding [ratom/*ratom-context* nil] @app-db))
+
 ;; ---------------------------------------------------------------------------
 ;; Registry
 
@@ -264,6 +272,20 @@
   [db id & args]
   (if-let [id (sub-id id)]
     (compute-sub db id args)
+    (js/console.error "Subscription is not registered:" id)))
+
+(defn sub-cached
+  "Like sub, but when a view holds the subscription (it has a live,
+  computed reaction), its current value, without computing it again.
+  Original: M2a, which a move's snapping (u4c) reads the snap points with:
+  they don't change while the objects move, and working them out on every
+  pointer move is what would make the move slow."
+  [db id & args]
+  (if-let [id* (sub-id id)]
+    (let [^js r (rf.subs/cache-lookup (into [id*] args) [])]
+      (if (and r (not (.-dirty? r)))
+        (.-state r)
+        (compute-sub db id* args)))
     (js/console.error "Subscription is not registered:" id)))
 
 (defn- reg-sub* [id f deps]

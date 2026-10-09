@@ -5,6 +5,7 @@
   (:require [board.object.model :refer [object-type]]
             [board.object.model.move :as move-model]
             [board.pointer.state.busy]
+            [items.state]
             [uni.flow :as flow]))
 
 (defn fast-move
@@ -27,14 +28,25 @@
   copies are not rewritten on every pointer move)."
   100)
 
+(flow/reg-sub ::fast-move-only
+              ;; The move, when it is a fast one (only sprites move).
+              (fn [m] (when (:fast? m) m))
+              [::fast-move])
+(flow/reg-sub ::fast-move-file-id (fn [m] (:file-id m)) [::fast-move-only])
+
 (flow/reg-sub ::movement-delta
               ;; How far a fast move draws object `id` moved, by its sprite alone. Original: the
               ;; fast-move :movements.
-              (fn [db id]
-                (let [m (fast-move db)]
-                  (when (and (:fast? m) (contains? (:all-ids m) id))
-                    (when-let [o (get-in db [:items (:file-id m) :woc :items id])]
-                      (object-delta o m))))))
+              ;; Every object's sprite reads this: its inputs are the fast move alone, so a
+              ;; slow move (a few objects, whose render copies move) or any other change of
+              ;; the db doesn't run it again for every object of the board.
+              (fn [{:keys [m items]} id]
+                (when (and m (contains? (:all-ids m) id))
+                  (when-let [o (get items id)]
+                    (object-delta o m))))
+              (fn [_id]
+                {:m [::fast-move-only]
+                 :items [:uni.flow/when-sub [::fast-move-only] [:items.state/parent-children [::fast-move-file-id]]]}))
 
 (flow/reg-sub ::moving-object-id? (fn [db id] (contains? (:all-ids (fast-move db)) id)))
 (flow/reg-sub ::move-delta (fn [db] (:delta (fast-move db))))
