@@ -403,7 +403,7 @@
        (when @hover?
          (let [db @flow/app-db
                copy (quickadd/copy-object db object (neighbor-rect (object-rect object) dir 24))]
-           ^{:key "placeholder"} [:g (get-in copy [:data :gfx])]))
+           ^{:key "placeholder"} [:g (draw/dom-gfx copy)]))
        [overlay-button {:viewport-key vk
                         :center (edge-center (object-rect object) dir)
                         :icon :quickadd-plus-20
@@ -435,8 +435,8 @@
          (let [{:keys [connector to-object existing-object?]} (quickadd/plan @flow/app-db vk object dir)]
            ^{:key "placeholder"}
            ;; A placeholder connector draws at half opacity (nBd with Awb).
-           [:g (some-> (get-in connector [:data :gfx]) (assoc 1 {:style {:opacity 0.5}}))
-            (when-not existing-object? (get-in to-object [:data :gfx]))]))
+           [:g (some-> (draw/dom-gfx connector) (assoc 1 {:style {:opacity 0.5}}))
+            (when-not existing-object? (draw/dom-gfx to-object))]))
        [overlay-button {:viewport-key vk
                         :button-hover?- hover?
                         :center (edge-center (object-rect object) dir)

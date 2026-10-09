@@ -1336,7 +1336,7 @@
   [common.tooltip/tooltip {:tooltip tooltip :alignment :right :distance 20}
    [:div {:class "us-e1231642 us-0ac7f555 us-089367ae us-4bff2973 us-571392bc us-032998ea us-f24a24a4 us-095ad1d2 us-18c54492 us-53606eab"
           :style (cond-> {:color (if active? "var(--us-fg-on-color-31249f46)" "var(--us-fg-base-elevated-88b39708)")
-                          "-webkit-tap-highlight-color" "rgba(0,0,0,0)"
+                          :-webkit-tap-highlight-color "rgba(0,0,0,0)"
                           :border (str "1px solid " (if active? "var(--us-border-subtle-elevated-93bac843)" "rgba(0,0,0,0)"))}
                    active? (assoc :background-color "oklch(0.54 0.25 301)"))
           :on-click on-click}
