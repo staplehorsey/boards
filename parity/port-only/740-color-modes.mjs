@@ -16,7 +16,7 @@ const ORIGINAL_EXCEPTIONS = [
   {bg: '36,132,212'}, // white on the blue primary button ("Comment" on a doc): 3.9
   {text: /^[A-Z]$/, bg: '196,207,218'}, // an avatar's initial on its grey: 1.6
   {text: /^Paragraph$|^Ctrl$|^\\$/}, // the slash menu's selected (accent blue) row: 3.8
-  {text: /^My boards$/}, // the breadcrumb's root, fg-subtler on the titlebar: 3.2
+  {fg: '130,145,160'}, // fg-subtler hints in the light modes (the breadcrumb's root): 3.2 on white
   {text: /^Start a discussion…$/} // the discussion prompt under a doc: 3.1
 ];
 const excepted = o => ORIGINAL_EXCEPTIONS.some(e => (!e.text || e.text.test(o.text)) && (!e.bg || e.bg === o.bg));
@@ -60,6 +60,13 @@ export default {
   fixture: 'basic',
   async run({page, checkpoint, settle}) {
     const modes = ['dark', 'light', 'whimsy'];
+    // System follows the OS: dark, or whimsy when it is light, as it changes.
+    await page.evaluate(() => window.__parity.dispatch('color-mode.state/set-color-mode', ':system'));
+    for (const [scheme, cls] of [['dark', THEME.dark], ['light', THEME.whimsy], ['dark', THEME.dark]]) {
+      await page.emulateMedia({colorScheme: scheme});
+      await page.waitForFunction(c => document.documentElement.classList.contains(c), cls);
+    }
+    await page.emulateMedia({colorScheme: 'light'});
     // The board.
     for (const mode of modes) {
       await setMode(page, settle, mode);
