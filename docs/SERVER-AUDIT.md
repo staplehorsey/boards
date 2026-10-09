@@ -62,6 +62,11 @@ Fixed (their proofs pass):
 - **B8.** A subscription event older than the last one applied to the workspace (Stripe's `created`, `workspaces.stripe_event_at`, migration 0038) changes nothing.
 - **I1.** The chat panel names each turn (`turn-id`). The server claims the name in the chat when it saves the question, in one conditional update. The same turn sent again answers what it answered, or 409 `turn-running` while it runs, and never runs or charges twice (`ai_chat::replay`).
 - **P1, P2.** With several processes (`HUB_BUS=postgres`), the rate limiter counts in Postgres for all of them: one upsert per attempt into `rate_limits` (migration 0100), with old windows forgotten. A single process counts in memory, as before.
+- **E9.** `X-Forwarded-For` counts only from a proxy listed in `TRUSTED_PROXIES` (addresses or networks; none by default), and then its nearest hop that isn't a proxy. Otherwise the connection's address counts (`accounts::ClientIp`).
+  - The image's entrypoint trusts loopback when it runs its own Caddy, and `deploy/platform.yml` trusts the private networks Caddy reaches the server from.
+  - Tests that pretend to be several clients use `x-dev-client-ip`, which only `DEV_AUTH=1` servers read.
+
+Still open: I2 and R2 (low; not in the fix list), and D1 and D3 (lane H).
 
 ## Summary
 

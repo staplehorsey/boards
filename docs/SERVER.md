@@ -1269,6 +1269,7 @@ Settings come from environment variables; `.env.example` lists them all:
 `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT`,
 `S3_PREFIX`, `S3_CREATE_BUCKET` (uploads in an S3-compatible bucket; see "Uploaded files"),
 `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `AI_MODELS` (AI ideas and the agent chat),
+`TRUSTED_PROXIES` (the proxies whose `X-Forwarded-For` counts for per-address limits; none by default),
 `AI_KEYS_SECRET` (encrypts the AI keys people bring) and `AI_ALLOW_PRIVATE_URLS` (local OpenAI-compatible servers with billing on),
 `ITEM_LOG_RETENTION_DAYS` (history kept; default 90),
 `HUB_BUS` (`postgres`: live updates cross between several server processes sharing the database, through `LISTEN/NOTIFY`; see docs/PLATFORM.md, Scaling),
