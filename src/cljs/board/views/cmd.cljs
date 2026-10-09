@@ -56,6 +56,7 @@
             [board.frame.section.state]
             [app.snackbar.state]
             [command.registry :as registry]
+            [reagent.core :as r]
             [file.views.cmd :as file-cmd]
             [common.clipboard.state]
             [items.state.access]
@@ -201,18 +202,26 @@
     {:id (keyword (str "frame-" (name k))) :title title :icon icon :category :frames :when :kb-pred/readwrite
      :on-invoke-event [:board.wireframe.frame.state/select-frame-tool :frame k]}))
 
+(defn- object-state
+  "What the object commands show of the selection. Read through r/track, so
+  that the (many) tool and object commands are made again when that changes,
+  not on every keystroke in a selected object."
+  [vk]
+  (let [objects (<sub :board.selection.state/selected-objects vk)]
+    {:ids (mapv :item-id objects)
+     :group-ids (mapv :item-id (filter #(= :group (get-in % [:data :object-type])) objects))
+     :lockable? (boolean (some lock/lockable? objects))
+     :all-locked? (boolean (and (seq objects) (every? #(get-in % [:data :locked]) objects)))
+     :layout-disabled? (layout-state/layout-disabled? objects)}))
+
 (defn- object-commands
   "Original: the object part of h7h (VRg … uSg, M0h)."
   [vk]
-  (let [objects (<sub :board.selection.state/selected-objects vk)
-        ids (map :item-id objects)
-        n (count objects)
+  (let [{:keys [ids group-ids lockable? all-locked? layout-disabled?]} @(r/track object-state vk)
+        n (count ids)
         none? (empty? ids)
-        group-ids (map :item-id (filter #(= :group (get-in % [:data :object-type])) objects))
         can-group? (<sub :board.group.state.upd/can-group-selected? vk)
         active-group (<sub :board.group.object.state/active-group-id vk)
-        lockable? (some lock/lockable? objects)
-        all-locked? (and (seq objects) (every? #(get-in % [:data :locked]) objects))
         fewer-than-2? (< n 2)
         fewer-than-3? (< n 3)
         reorder (fn [id title icon shortcut direction]
@@ -221,7 +230,7 @@
                    :on-invoke-event [:board.selection.state/reorder-selected-objects vk direction]})
         layout (fn [id title shortcut direction icon-style]
                  (cond-> {:id id :title title :icon :layout-diagram-auto-20 :category :object :shortcut shortcut
-                          :disabled? (layout-state/layout-disabled? objects) :when :kb-pred/readwrite
+                          :disabled? layout-disabled? :when :kb-pred/readwrite
                           :on-invoke-event [:board.layout.state/layout-objects (:file-id vk) ids direction]}
                    icon-style (assoc :icon-style icon-style)))
         align (fn [id title icon shortcut how disabled?]
@@ -331,18 +340,30 @@
          (when (< (swap! attempts inc) 60)
            (js/requestAnimationFrame poll)))))))
 
-(defn- text-commands
-  "The text commands on the selection: text size, alignment, block types,
-  marks and link. Original: k7h (j1h, l1h, n1h, p1h, r1h, s1h, u1h, B1h)."
+(defn- text-state
+  "What the text commands show of the selection: its ids, whether they all
+  take text (q: not), their common text features, alignment and block type,
+  and whether their text can grow or shrink. Read through r/track, so that
+  the commands are made again when that changes, not on every keystroke in
+  a selected object."
   [vk]
   (let [objects (<sub :board.selection.state/selected-objects vk)
         ids (mapv :item-id objects)
         q (or (empty? ids) (not (every? object-model/supports-text? objects)))
         features (when-not q (reduce set/intersection (map palette/text-features objects)))
+        can-resize? (fn [smaller?] (boolean (some #(not= (text/font-size %) (text/next-text-size % smaller? (text/font-size %))) objects)))]
+    {:ids ids :q q :features features
+     :align (when-not q (palette/selection-value ids vk #(get-in % [:data :style :text-align] (palette/default-text-align %))))
+     :block (when-not q (let [tags (set (map text/block-tag objects))] (when (= 1 (count tags)) (first tags))))
+     :can-shrink? (can-resize? true) :can-grow? (can-resize? false)}))
+
+(defn- text-commands
+  "The text commands on the selection: text size, alignment, block types,
+  marks and link. Original: k7h (j1h, l1h, n1h, p1h, r1h, s1h, u1h, B1h)."
+  [vk]
+  (let [{:keys [ids q features align block can-shrink? can-grow?]} @(r/track text-state vk)
         no-alignment? (not (:align features))
-        align (when-not q (palette/selection-value ids vk #(get-in % [:data :style :text-align] (palette/default-text-align %))))
-        block (when-not q (let [tags (set (map text/block-tag objects))] (when (= 1 (count tags)) (first tags))))
-        can-resize? (fn [smaller?] (some #(not= (text/font-size %) (text/next-text-size % smaller? (text/font-size %))) objects))
+        can-resize? (fn [smaller?] (if smaller? can-shrink? can-grow?))
         base {:category :object-content :when :kb-pred/readwrite}
         size (fn [id title icon shortcut smaller?]
                (assoc base :id id :title title :icon icon :shortcut shortcut
@@ -370,7 +391,8 @@
       (for [[mark title icon shortcut] mark-commands]
         (assoc base :id (keyword (str "object-content-mark-" (name mark))) :title title :icon icon :shortcut shortcut
                :disabled? (boolean q)
-               :on-invoke-fn #(palette/toggle-mark! ids vk mark (palette/mark-active? objects ids vk mark))))
+               :on-invoke-fn #(let [objects (flow/sub (flow/db-now) :board.selection.state/selected-objects vk)]
+                                (palette/toggle-mark! ids vk mark (palette/mark-active? objects ids vk mark)))))
       ;; Outside the editor the command starts editing the object (with all its text
       ;; selected) and opens the link menu once the editor is ready (PEd).
       [(assoc base :id :object-content-link :title "Link" :icon :link-20 :shortcut [c/mod-key c/shift-key "U"]

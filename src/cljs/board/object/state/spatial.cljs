@@ -72,3 +72,15 @@
                         id (get cells [i j])]
                     id))]
     (into [] (keep #(get objects %)) ids)))
+
+(defn in-rect
+  "The ids of the objects whose cells the rect `r` touches, and every object
+  without a usable rect or too large for the grid: a superset, the callers
+  test the objects themselves."
+  [index {:keys [x y width height]}]
+  (let [{:keys [cells always]} (or index (empty-index))]
+    (into (set always)
+          (for [i (range (cell x) (inc (cell (+ x width))))
+                j (range (cell y) (inc (cell (+ y height))))
+                id (get cells [i j])]
+            id))))
