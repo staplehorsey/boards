@@ -51,6 +51,7 @@
             [editor.link.bubble.state :as link-bubble-state]
             [editor.multiplayer.views :as doc-presence]
             [editor.link.bubble.views :as link-bubble-views]
+            [editor.block-menu.state]
             [editor.block-menu.views :as block-menu-views]
             [editor.reorder.views :as reorder-views]
             [editor.slash.views :as slash-views]
