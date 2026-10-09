@@ -55,6 +55,8 @@
   [db file-id ids & opts]
   (reduce upd/update-object db (apply group/reparented (get-in db [:items file-id :woc :items]) ids opts)))
 
+(declare with-attached-connectors)
+
 (defn will-move-objects
   "Starts moving objects `ids` of the viewport's board, grabbed at board
   point `start-pos` (the bounds' corner when nil).
@@ -92,7 +94,7 @@
                                             :pos-offset {:x (- (:x bounds) (:x start-pos)) :y (- (:y bounds) (:y start-pos))}
                                             :delta {:x 0 :y 0}}
                                            db moving/on-movement-started)]
-        (-> (moving/set-fast-move db m)
+        (-> (moving/set-fast-move db (with-attached-connectors db m))
             (mp/move-start! (keys top) start-pos))))))
 
 (flow/reg-event ::will-move-objects will-move-objects)
@@ -111,23 +113,37 @@
     o))
 
 (defn reroute-connectors
-  "Re-routes the connectors attached to moved objects; `save` stores each."
-  [db file-id ids save]
-  (let [theme (flow/sub db :theme.state/theme file-id)
-        lookup #(get-in db [::transient/objects file-id %])]
-    (reduce (fn [db c] (save db (connector/reroute c lookup theme (connector/items-siblings (get-in db [::transient/objects file-id])))))
-            db (attached-connectors db file-id ids))))
+  "Re-routes the connectors attached to moved objects; `save` stores each.
+  `connector-ids`, when given, are those connectors (a move finds them once,
+  as it starts, not on every pointer move)."
+  ([db file-id ids save] (reroute-connectors db file-id ids save nil))
+  ([db file-id ids save connector-ids]
+   (let [connectors (if connector-ids
+                      (keep #(let [c (get-in db [::transient/objects file-id %])] (when (connector? c) c)) connector-ids)
+                      (attached-connectors db file-id ids))]
+     (if (empty? connectors)
+       db
+       (let [theme (flow/sub db :theme.state/theme file-id)
+             lookup #(get-in db [::transient/objects file-id %])]
+         (reduce (fn [db c] (save db (connector/reroute c lookup theme (connector/items-siblings (get-in db [::transient/objects file-id])))))
+                 db connectors))))))
+
+(defn with-attached-connectors
+  "Move `m` knowing the connectors its moving objects re-route (see
+  attached-connectors), which don't change while it runs."
+  [db {:keys [file-id all-ids] :as m}]
+  (assoc m :attached-ids (mapv :item-id (attached-connectors db file-id all-ids))))
 
 (defn- place
   "Draws the moving objects moved, each by its type's delta (rYc). A fast
   move (many objects) leaves the render copies alone: the sprites move."
-  [db {:keys [file-id start-objects all-ids fast?] :as m}]
+  [db {:keys [file-id start-objects all-ids fast? attached-ids] :as m}]
   (if fast?
     db
     (-> (reduce-kv (fn [db _ o]
                      (transient/upsert db (moving/moving-object o m)))
                    db start-objects)
-        (reroute-connectors file-id all-ids transient/upsert))))
+        (reroute-connectors file-id all-ids transient/upsert attached-ids))))
 
 (defn move-moving-objects
   "Moves the objects so the grab point follows board point `pos`, or by

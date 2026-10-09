@@ -5,6 +5,7 @@
   Original: board.selection.state (main.js:213306-213440, 445161-445510)."
   (:require ["/geom/unipath.js" :as unipath]
             [board.object.state.del :as del]
+            [board.object.state.moving]
             [board.object.state.transient :as transient]
             [board.object.state.upd :as upd]
             [board.group.object.state :as group-object]
@@ -42,15 +43,21 @@
                 (fn [db vk] (update-root db vk dissoc :hover-selected-object-ids)))
 
 (flow/reg-sub ::selected-objects
-              (fn [{:keys [ids objects items]} _]
+              (fn [{:keys [ids objects items moving]} _]
                 ;; The object as drawn (the render copy), or its stored item.
                 ;; An undone creation stays selected (see board.undo.state/undo)
                 ;; but is not drawn.
-                (into [] (comp (keep #(or (get objects %) (get items %))) (remove :deleted)) ids))
+                ;; Objects this client is moving are their stored items until the drop,
+                ;; as the original's selected objects (bN, the stored items) are: the
+                ;; selection's views and commands don't run again on every pointer move.
+                (into [] (comp (keep #(or (when-not (contains? moving %) (get objects %)) (get items %)))
+                               (remove :deleted))
+                      ids))
               (fn [{:keys [file-id] :as vk}]
                 {:ids [::selected-object-ids vk]
                  :objects [::transient/board-objects file-id]
-                 :items [:items.state/parent-children file-id]}))
+                 :items [:items.state/parent-children file-id]
+                 :moving [:board.object.state.moving/all-moving-object-ids]}))
 (flow/reg-sub ::single-selected-object
               (fn [objects _] (when (= 1 (count objects)) (first objects)))
               (fn [vk] [::selected-objects vk]))

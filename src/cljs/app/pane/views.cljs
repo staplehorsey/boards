@@ -45,7 +45,10 @@
         measure! (fn []
                    (when-let [node (.-current el)]
                      (let [r (.getBoundingClientRect node) size {:width (.-width r) :height (.-height r)}]
-                       (when (and (pos? (:width size)) (pos? (:height size))) (set-size! size)))))]
+                       ;; The same size keeps the same value: the pane and its content
+                       ;; don't render again.
+                       (when (and (pos? (:width size)) (pos? (:height size)))
+                         (set-size! (fn [old] (if (= old size) old size)))))))]
     (react/use-effect (fn []
                         (flow/dispatch :app.pane.state/register-pane pane)
                         #(flow/dispatch :app.pane.state/unregister-pane pane-id))
