@@ -114,12 +114,22 @@
   (when-not @flush-timer
     (reset! flush-timer (js/setTimeout (fn [] (reset! flush-timer nil) (flush!)) 100))))
 
+(defn- with-restore
+  "`item`, marked as undeleting what the server has deleted (the last version
+  the server told of is deleted, this one isn't), or as an earlier queued
+  version of it was."
+  [{:keys [known pending]} {:keys [item-id deleted] :as item}]
+  (if (and (not deleted) (or (:deleted (get known item-id)) (:sync/restore (get pending item-id))))
+    (assoc item :sync/restore true)
+    item))
+
 (defn- queue! [items]
   (when (seq items)
     (swap! state (fn [s]
+                   (let [items (map #(with-restore s %) items)]
                    (-> s
                        (update :pending into (map (juxt :item-id identity)) items)
-                       (update :known into (map (juxt :item-id identity)) items))))
+                       (update :known into (map (juxt :item-id identity)) items)))))
     (schedule-flush!)))
 
 (defn- send! [msg]
@@ -224,10 +234,12 @@
             items)))
 
 (defn apply-remote-items
-  "Merges items changed elsewhere (wire objects) into the store."
-  [db wire-items]
+  "Merges items changed elsewhere (wire objects) into the store. With
+  `force?`, also those with local changes (what the server kept deleted
+  under our own write)."
+  [db wire-items & [force?]]
   (let [{:keys [workspace-id access]} @state
-        items (keep-local (map #(wire/wire->item % workspace-id access) wire-items))
+        items (cond->> (map #(wire/wire->item % workspace-id access) wire-items) (not force?) keep-local)
         {objects true others false} (group-by #(= :object (:item-type %)) items)
         {blocks true others false} (group-by #(= :block (:item-type %)) others)
         {table-items true others false} (group-by #(contains? #{:tb-head :tb-row} (:item-type %)) others)
@@ -248,7 +260,11 @@
                           (reduce items/upsert-item db objects)))
                       db (group-by :parent-id objects))]
     (remember! (keep #(items/get-item db (:item-id %)) (concat items redrawn)))
-    db))
+    ;; Those an order-key collision moved (board.state.sync, items.state.tree): their new
+    ;; key is written back, as the original does.
+    (when-let [moved (seq (keep #(items/get-item db %) (:sync/write-back db)))]
+      (queue! moved))
+    (dissoc db :sync/write-back)))
 
 (flow/reg-event ::apply-remote-items apply-remote-items)
 
@@ -493,6 +509,9 @@
       "left" (do (flow/dispatch ::mp/remove-connection (aget msg "connection"))
                  (flow/dispatch :board.multiplayer.moves/sync))
       "written" (do (written! (aget msg "stag"))
+                    ;; What we wrote that someone had deleted meanwhile stays deleted: here too.
+                    (when-let [deleted (aget msg "deleted")]
+                      (flow/dispatch ::apply-remote-items deleted true))
                     (when-let [limits (aget msg "limits")]
                       (flow/dispatch :workspace.state.get/set-limits (:workspace-id @state) (api/<-json-value limits))))
       "error" (do (js/console.warn "Sync error:" (aget msg "message"))

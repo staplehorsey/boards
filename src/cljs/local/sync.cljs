@@ -180,6 +180,9 @@
     (when (contains? links (:item-id item)) (aset w "parent-id" (str section-id)))
     ;; Uploads are /assets/<id> on the server (local.sync.assets).
     (aset w "data" (assets/to-server (aget w "data")))
+    ;; What is pushed is what the library has: an edit here beats a delete there, so a
+    ;; live item undeletes (a write that doesn't say so leaves a deletion: server/src/items.rs).
+    (aset w "restore" (not (:deleted item)))
     w))
 
 (defn- delete-write [{:keys [item-id type parent]}]

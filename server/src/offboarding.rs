@@ -156,7 +156,7 @@ async fn run_move(st: &AppState, id: Uuid) -> ApiResult<Option<Uuid>> {
         .unwrap_or_else(|| "A former member".into());
     let new_folder = Uuid::new_v4();
     let title = format!("{name}'s files");
-    let mut writes = vec![ItemWrite {
+    let mut writes = vec![ItemWrite { restore: false,
         item_id: new_folder,
         parent_id: Some(target),
         item_type: "folder".into(),
@@ -165,7 +165,7 @@ async fn run_move(st: &AppState, id: Uuid) -> ApiResult<Option<Uuid>> {
         deleted: false,
     }];
     for child in items::children(db, section).await? {
-        writes.push(ItemWrite {
+        writes.push(ItemWrite { restore: false,
             item_id: child.item_id,
             parent_id: Some(new_folder),
             item_type: child.item_type,

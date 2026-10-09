@@ -737,7 +737,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> A
             let (item, mut d) = diagram_item(st, user, a, Role::Member).await?;
             billing::check_writable(st, item.workspace_id).await?;
             let out = edit(&mut d, a)?;
-            items::write(&st.db, &st.hub, item.workspace_id, user.user_id, vec![ItemWrite { item_id: item.item_id, parent_id: item.parent_id,
+            items::write(&st.db, &st.hub, item.workspace_id, user.user_id, vec![ItemWrite { restore: false, item_id: item.item_id, parent_id: item.parent_id,
                 item_type: item.item_type.clone(), data: transit::encode(&d), title: item.title.clone(), deleted: false }], None).await?;
             Ok(Some(json!({ "id": item.item_id, "summary": out.summary, "created": out.created, "ednl": Diagram::of(&d).ednl() })))
         }
