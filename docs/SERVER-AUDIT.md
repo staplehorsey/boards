@@ -60,6 +60,7 @@ Fixed (their proofs pass):
   - A file in parts can't be bigger than it declared.
   - An import's files are checked against the storage limit before anything is kept.
 - **B8.** A subscription event older than the last one applied to the workspace (Stripe's `created`, `workspaces.stripe_event_at`, migration 0038) changes nothing.
+- **I1.** The chat panel names each turn (`turn-id`). The server claims the name in the chat when it saves the question, in one conditional update. The same turn sent again answers what it answered, or 409 `turn-running` while it runs, and never runs or charges twice (`ai_chat::replay`).
 
 ## Summary
 
