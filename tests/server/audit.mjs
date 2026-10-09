@@ -100,10 +100,11 @@ await proof('E5', 'a move that makes a cycle is refused (a folder inside itself)
 });
 
 await proof('E6', 'a member can\'t write a comment as someone else', async () => {
+  // The author is whoever writes it (the session), whatever the data says.
   const forged = comment(shared, annId, 'I approve the budget');
-  let refused = false;
-  try { await mia.write(w, [forged]); } catch (e) { refused = e.status === 403; }
-  assert.ok(refused, 'Mia wrote a comment whose author is Ann');
+  try { await mia.write(w, [forged]); } catch (e) { if (e.status !== 403) throw e; return; }
+  const stored = (await ann.call('items.get', {'item-id': forged['item-id']})).data;
+  assert.ok(stored.includes(`~u${miaId}`) && !stored.includes(`~u${annId}`), `Mia wrote a comment whose author is Ann: ${stored}`);
 });
 
 await proof('E7', 'a member can\'t rewrite someone else\'s comment', async () => {

@@ -28,6 +28,18 @@ Severity:
 - **medium:** a plan limit or rule can be bypassed, or data is lost in a race.
 - **low:** a nuisance, or a narrow window.
 
+## Status
+
+Fixed (their proofs pass):
+- **E1, E2, E3.** A socket on a shared item (guests, visitors) writes only items already inside it, to parents inside it, by what is stored (`ws.rs` `scoped`). The shared item itself keeps its place.
+- **E4.** A write's parents must be the workspace or items of it (`items::check_parents`, in `apply`). Every tree walk and child list stays within one workspace:
+  - `items::children`;
+  - `sharing` `lineage`, `lineages`, `subtree`, `subtree_since`;
+  - `teams` hidden sections and `within_roots`;
+  - `loads` descendants;
+  - the comment and task queries in `notifications` and `task_export`.
+- **E6.** A comment's `:user-id` is set by the server: its first writer (`created_by`), or the writer for a new comment (`items::stamp_comment_authors`, `transit::set_top`).
+
 ## Summary
 
 | Id | Finding | Severity | Proof |
