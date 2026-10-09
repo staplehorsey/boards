@@ -6,11 +6,14 @@
   under :checkpoints and :redo-checkpoints (read by board.undo.checkpoint.state).
   Original: board.undo.state (qR, tO, zdd; main.js:448979-449070)."
   (:require [app.transit :as transit]
+            [board.object.render :as render]
             [board.object.state.upd :as upd]
+            [board.placeholder.state :as placeholder]
             [board.selection.state :as selection]
             [board.undo.track.state :as track]
             [board.viewport.state]
             [items.state.select :as select]
+            [items.sync.diff :as diff]
             [items.sync.state :as sync]
             [uni.flow :as flow]))
 
@@ -74,12 +77,32 @@
 
 (flow/reg-event ::reg-checkpoint reg-checkpoint)
 
+(def ^:private derived-keys
+  "What an object's data holds that is made from the rest (its drawing), not changed on its own."
+  #{:gfx :rgfx :overlay-gfx :hitboxes :ref-item-deps})
+
+(defn- undo-by-diff
+  "`version` (the item as it was before a change that made it `after`) put back on `current` by what
+  the change did, not whole: the data's keys that the change set are back as they were and those it
+  did not touch stay as they are now, so what others did to them meanwhile is not undone. The object
+  is drawn again from its data."
+  [db current after version]
+  (let [strip #(apply dissoc % derived-keys)
+        data (diff/apply-diff (strip (:data current)) (diff/diff (strip (:data after)) (strip (:data version))))
+        object (assoc version :data (merge data (select-keys (:data current) derived-keys)))]
+    (try (render/render-object object (placeholder/render-context db (:parent-id current)))
+         (catch :default _ object))))
+
 (defn- restore
   "Saves `version` of the changed item, or deletes the item when the change
-  created it."
-  [db {:keys [parent-id item-id]} version]
+  created it. An object changed since (by someone else, say) takes back only what
+  the change set."
+  [db {:keys [parent-id item-id apply]} version]
   (let [current (get-in db [:items parent-id :woc :items item-id])
-        target (or version (when current (assoc current :deleted (transit/now))))]
+        by-diff? (and version current apply (not (:deleted current)) (not (:deleted version))
+                      (= :object (:item-type current)) (map? (:data version)) (map? (:data apply)))
+        target (cond by-diff? (undo-by-diff db current apply version)
+                     :else (or version (when current (assoc current :deleted (transit/now)))))]
     (if target
       (upd/update-object db target)
       db)))

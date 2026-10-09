@@ -65,9 +65,10 @@
        "deleted" (boolean deleted)})
 
 (def diffable-types
-  "The items written as diffs of their data: a doc's blocks (its text is a map of characters) and
-  board objects (their fields change on their own). Original: the :updated changes of items.sync."
-  #{:block :object})
+  "The items written as diffs of their data: a doc's blocks (its text is a map of characters), board
+  objects, tasks, comments and the tree's files, folders and multipage files (their fields change on
+  their own: a rename while a move). Original: the :updated changes of items.sync."
+  #{:block :object :task :comment :file :folder :multipage})
 
 (defn item->diff-wire
   "The write of `item` as the diff `d` of its data against the version with stag `base`: what changed

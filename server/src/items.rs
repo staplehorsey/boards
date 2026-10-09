@@ -144,7 +144,7 @@ async fn stamp_comment_authors(db: &PgPool, user: Uuid, mut items: Vec<ItemWrite
             .collect();
     for it in items.iter_mut().filter(|i| i.item_type == "comment" && !i.deleted) {
         let author = authors.get(&it.item_id).copied().flatten().unwrap_or(user);
-        // (A diff of a comment, lane H's, is stamped once merged: crate::diff.)
+        // (A diff of a comment is stamped once merged: in `apply`.)
         if it.data.starts_with('\u{1}') {
             continue;
         }
@@ -265,19 +265,19 @@ pub(crate) async fn apply(
     if items.iter().any(|i| crate::diff::unmarker(&i.data).is_some()) {
         sqlx::query("SELECT 1 FROM workspaces WHERE workspace_id = $1 FOR UPDATE").bind(workspace).execute(&mut *tx).await?;
         let diff_ids: Vec<Uuid> = items.iter().filter(|i| crate::diff::unmarker(&i.data).is_some()).map(|i| i.item_id).collect();
-        let stored: Vec<(Uuid, String, i64)> =
-            sqlx::query_as("SELECT item_id, data, stag FROM items WHERE item_id = ANY($1) AND workspace_id = $2")
+        let stored: Vec<(Uuid, String, i64, Option<Uuid>)> =
+            sqlx::query_as("SELECT item_id, data, stag, created_by FROM items WHERE item_id = ANY($1) AND workspace_id = $2")
                 .bind(&diff_ids)
                 .bind(workspace)
                 .fetch_all(&mut *tx)
                 .await?;
-        let stored: std::collections::HashMap<Uuid, (String, i64)> = stored.into_iter().map(|(id, d, s)| (id, (d, s))).collect();
+        let stored: std::collections::HashMap<Uuid, (String, i64, Option<Uuid>)> = stored.into_iter().map(|(id, d, s, a)| (id, (d, s, a))).collect();
         sqlx::query("DELETE FROM diff_replays WHERE ctid IN (SELECT ctid FROM diff_replays WHERE created < now() - interval '1 hour' LIMIT 100)")
             .execute(&mut *tx)
             .await?;
         for it in items.iter_mut() {
             let Some((base, diff)) = crate::diff::unmarker(&it.data) else { continue };
-            let Some((data, stag)) = stored.get(&it.item_id) else {
+            let Some((data, stag, author)) = stored.get(&it.item_id) else {
                 return Err(ApiError::BadRequest("a diff of an item the server doesn't have".into()));
             };
             // The same write again (its answer was lost): what is stored stays, not undone by it.
@@ -298,7 +298,13 @@ pub(crate) async fn apply(
                 it.title = crate::diff::title_of(data);
                 continue;
             }
-            let text = crate::diff::merge(data, diff).map_err(ApiError::BadRequest)?;
+            let mut text = crate::diff::merge(data, diff).map_err(ApiError::BadRequest)?;
+            // A comment's author is who wrote it first, whatever a diff says (as stamp_comment_authors does
+            // for a whole comment).
+            if it.item_type == "comment" {
+                text = crate::transit::set_top(&text, ":user-id", serde_json::Value::String(format!("~u{}", author.unwrap_or(user))))
+                    .ok_or_else(|| ApiError::BadRequest("a comment's data is a map".into()))?;
+            }
             it.title = crate::diff::title_of(&text);
             it.data = text;
             if *stag > base {
@@ -581,6 +587,25 @@ mod tests {
         // A diff of an item the server doesn't have is refused.
         let err = write_unchecked(&db, &hub, w, user, vec![write("block", Uuid::new_v4(), page, crate::diff::marker(1, &diff("x", "y")))], None).await;
         assert!(matches!(err, Err(ApiError::BadRequest(_))));
+    }
+
+    /// A comment written as a diff keeps its author, whatever the diff says of it.
+    /// Needs a database (DATABASE_URL, migrated); skipped without one.
+    #[tokio::test]
+    async fn a_comment_diff_cannot_change_its_author() {
+        let Ok(url) = std::env::var("DATABASE_URL") else { return };
+        let db = sqlx::PgPool::connect(&url).await.unwrap();
+        let hub = Hub::default();
+        let (w, user, forged, board, comment) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        sqlx::query("INSERT INTO workspaces (workspace_id, name) VALUES ($1, 'comment diff test')").bind(w).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO users (user_id, idp_subject, email) VALUES ($1, $2, 'c@test.dev')").bind(user).bind(format!("test:{user}")).execute(&db).await.unwrap();
+        let write = |item_type: &str, id, parent, data: String| ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(), data, title: String::new(), deleted: false };
+        let first = serde_json::json!(["^ ", "~:user-id", format!("~u{user}"), "~:text", "hi"]).to_string();
+        let made = write_unchecked(&db, &hub, w, user, vec![write("file", board, w, "{}".into()), write("comment", comment, board, first)], None).await.unwrap();
+        let diff = serde_json::json!(["^ ", "~:ow", ["^ ", "~:user-id", format!("~u{forged}"), "~:text", "changed"]]).to_string();
+        let out = write_unchecked(&db, &hub, w, user, vec![write("comment", comment, board, crate::diff::marker(made[1].stag, &diff))], None).await.unwrap();
+        assert!(out[0].data.contains("changed"), "{}", out[0].data);
+        assert!(out[0].data.contains(&user.to_string()) && !out[0].data.contains(&forged.to_string()), "{}", out[0].data);
     }
 
     /// A write takes one stag per item (the later of two versions of an item
