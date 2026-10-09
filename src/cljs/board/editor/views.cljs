@@ -1087,12 +1087,12 @@
 
 (defn- editor-text-vars
   "The editor's text and placeholder colors for `object`: its text color, and
-  that color faded for the placeholder (more on a sticky note). Original:
+  that color faded for the placeholder (less on a filled object, ix). Original:
   the editor's css vars (iRg)."
   [object color-map]
   (when-let [c (text-fill object color-map)]
     {"--color-text" c
-     "--color-placeholder" (red.color/with-alpha c (if (= :sticky (object-type object)) 0.4 0.3))}))
+     "--color-placeholder" (red.color/with-alpha c (if (= :fill (get-in object [:data :style :deco])) 0.4 0.3))}))
 
 (defn- metrics
   "Hidden samples of each block type the editor measures. Original: the
