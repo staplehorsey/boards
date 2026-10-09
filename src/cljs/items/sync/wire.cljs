@@ -27,6 +27,15 @@
 
 (def ^:private tree-types #{:workspace :section :trash :folder :file :multipage})
 
+(defn- stamped
+  "`data` with the server's last write of the item: when (the item's `updated` column) and, when the
+  server says, who (`updated-by`). The original's server keeps them in the item's data, where the
+  folder's Modified and By columns, the sort by modifier and the item info read them."
+  [data updated updated-by]
+  (cond-> data
+    updated (assoc :updated updated)
+    updated-by (assoc :updated-by updated-by)))
+
 (defn wire->item
   "The client's item for wire item `w` (a JS object), in workspace
   `workspace-id`; `access` (:readwrite or :read) applies to the item tree."
@@ -38,7 +47,9 @@
              :parent-id (some-> (aget w "parent-id") uuid)
              :item-type item-type
              :stag (aget w "stag")
-             :data (decode-data (aget w "data"))}
+             :data (cond-> (decode-data (aget w "data"))
+                     (and (#{:file :folder :multipage} item-type) (parse-time (aget w "updated")))
+                     (stamped (parse-time (aget w "updated")) (some-> (aget w "updated-by") uuid)))}
       (#{:workspace :section :trash} item-type) (assoc :workspace-id workspace-id)
       (tree-types item-type) (assoc :access access)
       ;; (A doc's blocks have the access of the doc.)
