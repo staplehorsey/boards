@@ -220,9 +220,14 @@ pub async fn invite(db: &PgPool, workspace: Uuid, by: Uuid, email: &str, role: R
     Ok(token)
 }
 
+/// `user`'s role in `w`, read in `tx`.
+async fn role_of(tx: &mut sqlx::PgConnection, w: Uuid, user: Uuid) -> ApiResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT role FROM members WHERE workspace_id = $1 AND user_id = $2").bind(w).bind(user).fetch_optional(&mut *tx).await?)
+}
+
 /// Accepts invitation `token` as `user`; returns the workspace joined.
-pub async fn accept_invitation(db: &PgPool, token: &str, user: Uuid) -> ApiResult<Uuid> {
-    let mut tx = db.begin().await?;
+pub async fn accept_invitation(st: &crate::state::AppState, token: &str, user: Uuid) -> ApiResult<Uuid> {
+    let mut tx = st.db.begin().await?;
     let row: Option<(Uuid, String)> = sqlx::query_as(
         "UPDATE invitations SET accepted = now()
          WHERE token_hash = $1 AND accepted IS NULL AND revoked IS NULL AND created > now() - interval '14 days'
@@ -232,6 +237,10 @@ pub async fn accept_invitation(db: &PgPool, token: &str, user: Uuid) -> ApiResul
     .fetch_optional(&mut *tx)
     .await?;
     let (workspace, role) = row.ok_or_else(|| ApiError::NotFound("invitation".into()))?;
+    // An editor's invitation still needs a seat when it is taken (a member already is one).
+    if role_of(&mut tx, workspace, user).await?.is_none() {
+        crate::billing::seat_guard(st, &mut tx, workspace, user, Role::parse(&role)?).await?;
+    }
     sqlx::query(
         "INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, $3)
          ON CONFLICT (workspace_id, user_id) DO NOTHING",

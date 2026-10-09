@@ -407,6 +407,16 @@ pub async fn chat(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Val
     if !images.is_empty() {
         turn["images"] = json!(images);
     }
+    // A turn sent again (its answer was lost to a timeout) runs once: the
+    // client names each turn, and a name already in the chat answers what that
+    // turn answered, or that it is still running.
+    let turn_id = uuid_of(&p["turn-id"], "turn-id")?;
+    if let (Some(chat), Some(id)) = (chat_id, turn_id) {
+        if let Some(answer) = replay(st, user, w, chat, id).await? {
+            return Ok(answer);
+        }
+        turn["turn-id"] = json!(id);
+    }
     // A new turn on the server's key reserves its credits first (a
     // confirmation continues the one paid for; someone's own key isn't
     // metered): a refused turn leaves no chat behind, and a turn that never
@@ -466,9 +476,46 @@ async fn prepare_turn(st: &AppState, user: &CurrentUser, w: Uuid, chat_id: Optio
             vec![]
         }
     };
+    let id = turn["turn-id"].clone();
     messages.push(turn);
-    save(st, chat_id, &messages, None).await?;
+    if id.is_null() {
+        save(st, chat_id, &messages, None).await?;
+    } else {
+        // Saved only if no request with the same turn got there first.
+        let start = messages.len().saturating_sub(MAX_SAVED);
+        let saved = sqlx::query("UPDATE ai_chats SET messages = $2, pending = NULL, updated_at = now() WHERE chat_id = $1 AND NOT (messages @> $3)")
+            .bind(chat_id)
+            .bind(json!(&messages[start..]))
+            .bind(json!([{ "turn-id": id }]))
+            .execute(&st.db)
+            .await?
+            .rows_affected();
+        if saved == 0 {
+            return Err(turn_running());
+        }
+    }
     Ok((chat_id, messages))
+}
+
+fn turn_running() -> ApiError {
+    ApiError::Coded(StatusCode::CONFLICT, "turn-running", "This question is still being answered.".into())
+}
+
+/// What turn `turn` of chat `chat` answered, when it is in the chat already
+/// (sent again): its answer, or 409 `turn-running` while it has none yet.
+async fn replay(st: &AppState, user: &CurrentUser, w: Uuid, chat: Uuid, turn: Uuid) -> ApiResult<Option<Value>> {
+    let messages: Option<Value> = sqlx::query_scalar("SELECT messages FROM ai_chats WHERE chat_id = $1 AND user_id = $2 AND workspace_id = $3")
+        .bind(chat)
+        .bind(user.user_id)
+        .bind(w)
+        .fetch_optional(&st.db)
+        .await?;
+    let messages = messages.and_then(|m| m.as_array().cloned()).unwrap_or_default();
+    let Some(at) = messages.iter().position(|m| m["turn-id"] == json!(turn)) else { return Ok(None) };
+    match messages[at + 1..].iter().find(|m| m["role"] == "assistant") {
+        Some(a) => Ok(Some(json!({ "chat-id": chat, "message": a["text"], "tool-calls": a["tool-calls"], "stop": "replayed" }))),
+        None => Err(turn_running()),
+    }
 }
 
 /// A chat's name: its first question, on one line, up to 40 characters.

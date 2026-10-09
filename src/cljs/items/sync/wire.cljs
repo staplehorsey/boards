@@ -77,7 +77,10 @@
        "item-type" (name item-type)
        "data" (transit/write (or data {}))
        "title" (item-title item)
-       "deleted" (boolean deleted)}))
+       "deleted" (boolean deleted)
+       ;; Undeleting something the server has deleted says so: a write that doesn't
+       ;; leaves a deletion as it is (server/src/items.rs).
+       "restore" (boolean (:sync/restore item))}))
 
 (def diffable-types
   "The items written as diffs of their data: a doc's blocks (its text is a map of characters), board
@@ -95,7 +98,8 @@
        "diff" (transit/write d)
        "base" base
        "title" (item-title item)
-       "deleted" false})
+       "deleted" false
+       "restore" (boolean (:sync/restore item))})
 
 (defn same-content?
   "Whether `a` and `b` would be written the same."

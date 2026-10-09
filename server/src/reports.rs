@@ -68,7 +68,7 @@ async fn check_rate(st: &AppState, user: &CurrentUser) -> ApiResult<()> {
     if user.token_workspace.is_some() {
         return Err(ApiError::Forbidden("reports are sent from the app, not with an API token".into()));
     }
-    if !st.limiter.allow(&format!("report:{}", user.user_id), BURST, BURST_WINDOW) {
+    if !st.limiter.allow(&format!("report:{}", user.user_id), BURST, BURST_WINDOW).await {
         return Err(limited());
     }
     let today: i64 = sqlx::query_scalar("SELECT count(*) FROM reports WHERE reporter_id = $1 AND created > now() - interval '1 day'")

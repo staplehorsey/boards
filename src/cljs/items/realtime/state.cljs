@@ -132,12 +132,22 @@
   (when-not @flush-timer
     (reset! flush-timer (js/setTimeout (fn [] (reset! flush-timer nil) (flush!)) 100))))
 
+(defn- with-restore
+  "`item`, marked as undeleting what the server has deleted (the last version
+  the server told of is deleted, this one isn't), or as an earlier queued
+  version of it was."
+  [{:keys [known pending]} {:keys [item-id deleted] :as item}]
+  (if (and (not deleted) (or (:deleted (get known item-id)) (:sync/restore (get pending item-id))))
+    (assoc item :sync/restore true)
+    item))
+
 (defn- queue! [items]
   (when (seq items)
     (swap! state (fn [s]
+                   (let [items (map #(with-restore s %) items)]
                    (-> s
                        (update :pending into (map (juxt :item-id identity)) items)
-                       (update :known into (map (juxt :item-id identity)) items))))
+                       (update :known into (map (juxt :item-id identity)) items)))))
     (schedule-flush!)))
 
 (defn- send! [msg]
@@ -149,7 +159,10 @@
   "The item to write for what was queued: as the store has it now (a remote change may have merged
   into it since), unless it is gone."
   [item]
-  (if (:deleted item) item (or (items/get-item @flow/app-db (:item-id item)) item)))
+  (if (:deleted item)
+    item
+    (let [now (items/get-item @flow/app-db (:item-id item))]
+      (cond-> (or now item) (and now (:sync/restore item)) (assoc :sync/restore true)))))
 
 (defn- write-of
   "[wire-write item] for pending `item`: a diff of its data against what the server last had (and
@@ -330,12 +343,13 @@
           db)))))
 
 (defn apply-remote-items
-  "Merges items changed elsewhere (wire objects) into the store."
-  [db wire-items & [merged?]]
+  "Merges items changed elsewhere (wire objects) into the store. `mode` :merged is what the server
+  merged into our own write (not stale), :deleted what it kept deleted under our own write (the
+  server's version wins over local changes)."
+  [db wire-items & [mode]]
   (let [{:keys [workspace-id access]} @state
-        ;; (What the server merged into our own write comes with our own stag: it is not stale.)
-        remotes (cond->> (map #(wire/wire->item % workspace-id access) wire-items) (not merged?) (remove stale?))
-        items (keep #(merge-local db %) remotes)
+        remotes (cond->> (map #(wire/wire->item % workspace-id access) wire-items) (nil? mode) (remove stale?))
+        items (if (= mode :deleted) remotes (keep #(merge-local db %) remotes))
         {objects true others false} (group-by #(= :object (:item-type %)) items)
         {blocks true others false} (group-by #(= :block (:item-type %)) others)
         {table-items true others false} (group-by #(contains? #{:tb-head :tb-row} (:item-type %)) others)
@@ -359,7 +373,11 @@
     (remember! (keep #(items/get-item db (:item-id %)) (concat items redrawn)))
     ;; The server's versions are what the next local change is a diff against.
     (set-base! (filter (fn [r] (some #(= (:item-id r) (:item-id %)) items)) remotes))
-    db))
+    ;; Those an order-key collision moved (board.state.sync, items.state.tree): their new
+    ;; key is written back, as the original does.
+    (when-let [moved (seq (keep #(items/get-item db %) (:sync/write-back db)))]
+      (queue! moved))
+    (dissoc db :sync/write-back)))
 
 (flow/reg-event ::apply-remote-items apply-remote-items)
 
@@ -608,7 +626,10 @@
       "written" (do (written! (aget msg "stag"))
                     (when-let [merged (aget msg "merged")]
                       (when (pos? (.-length merged))
-                        (flow/dispatch-sync ::apply-remote-items merged true)))
+                        (flow/dispatch-sync ::apply-remote-items merged :merged)))
+                    ;; What we wrote that someone had deleted meanwhile stays deleted: here too.
+                    (when-let [deleted (aget msg "deleted")]
+                      (flow/dispatch ::apply-remote-items deleted :deleted))
                     (when-let [limits (aget msg "limits")]
                       (flow/dispatch :workspace.state.get/set-limits (:workspace-id @state) (api/<-json-value limits))))
       "error" (do (js/console.warn "Sync error:" (aget msg "message"))

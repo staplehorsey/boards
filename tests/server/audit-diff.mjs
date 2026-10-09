@@ -63,4 +63,22 @@ await proof('D3', 'a diff sent again (its answer was lost) doesn\'t undo a newer
   assert.ok(data.includes('"K"'), `the newer change was undone: ${data}`);
 });
 
+await proof('D4', 'a diff of a deleted item leaves it deleted (and says so), unless the write restores it', async () => {
+  const p = await paragraph({'12/a/': 'H'});
+  const s = await socket(`workspace-id=${w}`, {'x-dev-user': ann.email});
+  // Someone deletes the paragraph; a writer who hasn't heard sends a diff of it.
+  await ann.write(w, [{'item-id': p.block, 'parent-id': p.page, 'item-type': 'block', title: '', deleted: true, data: JSON.stringify(['^ ', '~:tag', '~:p'])}]);
+  const answer = await s.write([diffWrite(p, {'13/b/': 'i'}, (await ann.call('items.get', {'item-id': p.block})).stag)]);
+  assert.equal(answer.type, 'written', JSON.stringify(answer));
+  assert.ok((answer.deleted ?? []).some(i => i['item-id'] === p.block), `not answered as deleted: ${JSON.stringify(answer)}`);
+  const kept = await ann.call('items.get', {'item-id': p.block});
+  assert.ok(kept.deleted, 'the diff undeleted the item');
+  // The same diff, restoring.
+  const back = await s.write([{...diffWrite(p, {'14/c/': '!'}, kept.stag), restore: true}]);
+  s.close();
+  assert.equal(back.type, 'written', JSON.stringify(back));
+  const now = await ann.call('items.get', {'item-id': p.block});
+  assert.ok(!now.deleted, 'a restoring diff left it deleted');
+});
+
 report('server audit, diff writes');

@@ -154,12 +154,16 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .await?;
             let role = role.ok_or_else(|| ApiError::NotFound("request".into()))?;
             if approve {
+                // An editor needs a seat.
+                let mut tx = db.begin().await?;
+                crate::billing::seat_guard(st, &mut tx, w, target, Role::parse(&role)?).await?;
                 sqlx::query("UPDATE members SET role = $3 WHERE workspace_id = $1 AND user_id = $2 AND role = 'viewer'")
                     .bind(w)
                     .bind(target)
                     .bind(&role)
-                    .execute(db)
+                    .execute(&mut *tx)
                     .await?;
+                tx.commit().await?;
                 account_events::members_changed(&st.hub, w, &[target]);
             }
             requests_changed(st, w, "role-requests");

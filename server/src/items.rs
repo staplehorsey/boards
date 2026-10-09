@@ -46,6 +46,12 @@ pub struct ItemWrite {
     pub data: String,
     pub title: String,
     pub deleted: bool,
+    /// Undeletes a deleted item. A write that doesn't say so leaves a
+    /// deletion as it is: someone's edit of an item they hadn't yet heard was
+    /// deleted doesn't bring it back (docs/COLLAB-AUDIT.md, 7; the original's
+    /// updates don't undelete either).
+    #[serde(default)]
+    pub restore: bool,
 }
 
 /// A write as a client sends it: the item's data, or the diff of it against the version
@@ -63,6 +69,8 @@ struct WireWrite {
     #[serde(default)]
     deleted: bool,
     #[serde(default)]
+    restore: bool,
+    #[serde(default)]
     diff: Option<String>,
     #[serde(default)]
     base: Option<i64>,
@@ -74,7 +82,7 @@ impl From<WireWrite> for ItemWrite {
             Some(d) if !w.deleted => crate::diff::marker(w.base.unwrap_or(0), &d),
             _ => w.data,
         };
-        ItemWrite { item_id: w.item_id, parent_id: w.parent_id, item_type: w.item_type, data, title: w.title, deleted: w.deleted }
+        ItemWrite { item_id: w.item_id, parent_id: w.parent_id, item_type: w.item_type, data, title: w.title, deleted: w.deleted, restore: w.restore }
     }
 }
 
@@ -204,7 +212,7 @@ pub async fn write_unchecked(
             if let Some(i) = kept.iter().position(|k| k.item_id == it.item_id) {
                 let earlier = kept.remove(i);
                 let data = if it.deleted || earlier.deleted { None } else { crate::diff::compose(&earlier.data, &it.data) };
-                kept.push(ItemWrite { data: data.unwrap_or(it.data.clone()), ..it });
+                kept.push(ItemWrite { data: data.unwrap_or(it.data.clone()), restore: it.restore || earlier.restore, ..it });
             } else {
                 kept.push(it);
             }
@@ -415,8 +423,8 @@ pub(crate) async fn apply(
              UPDATE workspaces SET last_stag = last_stag + $2
              WHERE workspace_id = $1 AND deleted IS NULL AND suspended IS NULL RETURNING last_stag),
          input AS (
-             SELECT * FROM unnest($3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::bool[])
-               WITH ORDINALITY AS t(item_id, parent_id, item_type, data, title, del, ord)),
+             SELECT * FROM unnest($3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::bool[], $10::bool[])
+               WITH ORDINALITY AS t(item_id, parent_id, item_type, data, title, del, restore, ord)),
          up AS (
              INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, deleted)
              SELECT item_id, $1, parent_id, item_type, data, title, s.last_stag - $2 + ord, $9, CASE WHEN del THEN now() END
@@ -424,7 +432,11 @@ pub(crate) async fn apply(
              ON CONFLICT (item_id) DO UPDATE SET
                parent_id = EXCLUDED.parent_id, item_type = EXCLUDED.item_type, data = EXCLUDED.data,
                title = EXCLUDED.title, stag = EXCLUDED.stag, updated = now(),
-               deleted = CASE WHEN EXCLUDED.deleted IS NOT NULL THEN COALESCE(items.deleted, now()) END
+               -- Deleted stays deleted unless the write deletes (keeping the first time)
+               -- or restores it.
+               deleted = CASE WHEN EXCLUDED.deleted IS NOT NULL THEN COALESCE(items.deleted, now())
+                              WHEN (SELECT i.restore FROM input i WHERE i.item_id = EXCLUDED.item_id LIMIT 1) THEN NULL
+                              ELSE items.deleted END
              WHERE items.workspace_id = $1
              RETURNING item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted),
          -- The board's log (history mode): objects and boards.
@@ -444,6 +456,7 @@ pub(crate) async fn apply(
     .bind(items.iter().map(|i| i.title.clone()).collect::<Vec<_>>())
     .bind(items.iter().map(|i| i.deleted).collect::<Vec<_>>())
     .bind(user)
+    .bind(items.iter().map(|i| i.restore).collect::<Vec<_>>())
     .fetch_all(&mut *tx)
     .await?;
     if out.len() as i64 != n {
@@ -642,7 +655,7 @@ mod tests {
         let (w, user, page, block) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         sqlx::query("INSERT INTO workspaces (workspace_id, name) VALUES ($1, 'diff test')").bind(w).execute(&db).await.unwrap();
         sqlx::query("INSERT INTO users (user_id, idp_subject, email) VALUES ($1, $2, 'd@test.dev')").bind(user).bind(format!("test:{user}")).execute(&db).await.unwrap();
-        let write = |item_type: &str, id, parent, data: String| ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(), data, title: String::new(), deleted: false };
+        let write = |item_type: &str, id, parent, data: String| ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(), data, title: String::new(), deleted: false, restore: false };
         let first = serde_json::json!(["^ ", "~:tag", "~:p", "~:nodes", ["~#AVLMap", ["^ ", "12/a/", "H"]]]).to_string();
         let created = write_unchecked(&db, &hub, w, user, vec![write("file", page, w, "{}".into()), write("block", block, page, first)], None).await.unwrap();
         let base = created[1].stag;
@@ -669,7 +682,7 @@ mod tests {
         let (w, user, forged, board, comment) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         sqlx::query("INSERT INTO workspaces (workspace_id, name) VALUES ($1, 'comment diff test')").bind(w).execute(&db).await.unwrap();
         sqlx::query("INSERT INTO users (user_id, idp_subject, email) VALUES ($1, $2, 'c@test.dev')").bind(user).bind(format!("test:{user}")).execute(&db).await.unwrap();
-        let write = |item_type: &str, id, parent, data: String| ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(), data, title: String::new(), deleted: false };
+        let write = |item_type: &str, id, parent, data: String| ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(), data, title: String::new(), deleted: false, restore: false };
         let first = serde_json::json!(["^ ", "~:user-id", format!("~u{user}"), "~:text", "hi"]).to_string();
         let made = write_unchecked(&db, &hub, w, user, vec![write("file", board, w, "{}".into()), write("comment", comment, board, first)], None).await.unwrap();
         let diff = serde_json::json!(["^ ", "~:ow", ["^ ", "~:user-id", format!("~u{forged}"), "~:text", "changed"]]).to_string();
@@ -692,7 +705,7 @@ mod tests {
         for (u, e) in [(author, "da@test.dev"), (other, "do@test.dev")] {
             sqlx::query("INSERT INTO users (user_id, idp_subject, email) VALUES ($1, $2, $3)").bind(u).bind(format!("test:{u}")).bind(e).execute(&db).await.unwrap();
         }
-        let mk = |item_type: &str, id, parent, data: String| ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(), data, title: String::new(), deleted: false };
+        let mk = |item_type: &str, id, parent, data: String| ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(), data, title: String::new(), deleted: false, restore: false };
         let first = serde_json::json!(["^ ", "~:user-id", format!("~u{author}"), "~:text", "hi", "~:resolved", false]).to_string();
         let made = write_checked(&db, &hub, w, author, vec![
             mk("folder", a, w, "{}".into()), mk("folder", b, a, "{}".into()), mk("file", board, w, "{}".into()), mk("comment", comment, board, first),
@@ -724,7 +737,7 @@ mod tests {
             sqlx::query("INSERT INTO workspaces (workspace_id, name) VALUES ($1, 'write test')").bind(ws).execute(&db).await.unwrap();
         }
         sqlx::query("INSERT INTO users (user_id, idp_subject, email) VALUES ($1, $2, 'w@test.dev')").bind(user).bind(format!("test:{user}")).execute(&db).await.unwrap();
-        let write = |item_id, parent_id: Option<Uuid>, item_type: &str, data: &str, deleted| ItemWrite {
+        let write = |item_id, parent_id: Option<Uuid>, item_type: &str, data: &str, deleted| ItemWrite { restore: false,
             item_id, parent_id, item_type: item_type.into(), data: data.into(), title: String::new(), deleted,
         };
         let last = |db: sqlx::PgPool, ws: Uuid| async move {
@@ -745,7 +758,11 @@ mod tests {
         let gone = write_unchecked(&db, &hub, w, user, vec![write(a, Some(board), "object", "two", true)], None).await.unwrap();
         let again = write_unchecked(&db, &hub, w, user, vec![write(a, Some(board), "object", "two", true)], None).await.unwrap();
         assert!(gone[0].deleted.is_some() && again[0].deleted == gone[0].deleted);
-        let back = write_unchecked(&db, &hub, w, user, vec![write(a, Some(board), "object", "three", false)], None).await.unwrap();
+        let stays = write_unchecked(&db, &hub, w, user, vec![write(a, Some(board), "object", "three", false)], None).await.unwrap();
+        assert!(stays[0].deleted.is_some(), "an edit undeleted the item");
+        let mut restoring = write(a, Some(board), "object", "three", false);
+        restoring.restore = true;
+        let back = write_unchecked(&db, &hub, w, user, vec![restoring], None).await.unwrap();
         assert!(back[0].deleted.is_none());
         // An item of another workspace: nothing is written.
         write_unchecked(&db, &hub, other, user, vec![write(b, Some(other), "folder", "{}", false)], None).await.unwrap();

@@ -409,7 +409,7 @@ fn make_card(o: &Value, ctx: &mut Ctx, stack: Option<(Uuid, &Value)>, index: usi
         ":archived?": false, ":title": title, ":nodes": title_nodes(&title), ":card-color": color,
         ":description?": false, ":follower-ids": { "#set": [ctx.user] }, ":order": [ctx.task_order],
     });
-    ctx.extra.push(ItemWrite { item_id: task, parent_id: Some(container), item_type: "task".into(),
+    ctx.extra.push(ItemWrite { restore: false, item_id: task, parent_id: Some(container), item_type: "task".into(),
                                data: transit::encode(&task_data), title: title.clone(), deleted: false });
     d[":task-ref"] = task_ref(task, container, &title, &color, ctx.user);
     d[":task-container-ref"] = json!({

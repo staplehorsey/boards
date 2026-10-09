@@ -869,8 +869,8 @@
   (let [tab (<sub ::settings/tab)
         workspace (<sub :workspace.state.get/active-workspace)
         error (<sub ::settings/get :error)]
-    ;; Above the agent panel (z-index 1000), which opens it (AI keys, credits).
-    [:div {:style {:position :fixed :inset 0 :z-index 1050 :display :flex :align-items :center :justify-content :center
+    ;; Above the agent panel (997), which opens it (AI keys, credits); below the modals (1000) it opens.
+    [:div {:style {:position :fixed :inset 0 :z-index 999 :display :flex :align-items :center :justify-content :center
                    :background "rgba(15, 20, 30, .45)"}
            :on-mouse-down #(when (= (.-target %) (.-currentTarget %)) (flow/dispatch ::settings/close-settings))
            :on-key-down #(when (and (= "Escape" (.-key %)) (not (flow/sub @flow/app-db :app.root.state/current-modal?)))

@@ -50,15 +50,52 @@ const MIN_PASSWORD: usize = 8;
 
 // ---- rate limiting
 
-/// Counts attempts per key (a client address) in a fixed window.
+/// Counts attempts per key (a client address, a person…) in a fixed window:
+/// in this process's memory, or, with several processes (`HUB_BUS=postgres`,
+/// `share`), in Postgres for all of them (`rate_limits`), so that a limit
+/// isn't N times higher behind a load balancer.
 #[derive(Default)]
 pub struct Limiter {
     hits: Mutex<HashMap<String, (Instant, u32)>>,
+    db: std::sync::OnceLock<sqlx::PgPool>,
+    calls: std::sync::atomic::AtomicU64,
 }
 
 impl Limiter {
+    /// Counts in Postgres from now on, for every process on the database.
+    pub fn share(&self, db: sqlx::PgPool) {
+        let _ = self.db.set(db);
+    }
+
     /// Records an attempt; false when `key` made more than `max` in `window`.
-    pub fn allow(&self, key: &str, max: u32, window: Duration) -> bool {
+    pub async fn allow(&self, key: &str, max: u32, window: Duration) -> bool {
+        if let Some(db) = self.db.get() {
+            // Now and then, the windows long past go.
+            if self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 1000 == 0 {
+                let _ = sqlx::query("DELETE FROM rate_limits WHERE window_start < now() - interval '1 day'").execute(db).await;
+            }
+            let hits: Result<i32, sqlx::Error> = sqlx::query_scalar(
+                "INSERT INTO rate_limits (key, window_start, hits) VALUES ($1, now(), 1)
+                 ON CONFLICT (key) DO UPDATE SET
+                   hits = CASE WHEN rate_limits.window_start <= now() - make_interval(secs => $2) THEN 1 ELSE rate_limits.hits + 1 END,
+                   window_start = CASE WHEN rate_limits.window_start <= now() - make_interval(secs => $2) THEN now() ELSE rate_limits.window_start END
+                 RETURNING hits",
+            )
+            .bind(key)
+            .bind(window.as_secs_f64())
+            .fetch_one(db)
+            .await;
+            match hits {
+                Ok(n) => return n as u32 <= max,
+                // (The database can't say: this process counts.)
+                Err(e) => tracing::warn!(error = %e, "rate limit: counted here"),
+            }
+        }
+        self.allow_here(key, max, window)
+    }
+
+    /// `allow` in this process's memory.
+    pub fn allow_here(&self, key: &str, max: u32, window: Duration) -> bool {
         let mut hits = self.hits.lock().unwrap();
         let now = Instant::now();
         if hits.len() > 10_000 {
@@ -92,8 +129,8 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     }
 }
 
-fn limit(st: &AppState, ip: &ClientIp) -> ApiResult<()> {
-    if st.limiter.allow(&ip.0, 30, Duration::from_secs(600)) {
+async fn limit(st: &AppState, ip: &ClientIp) -> ApiResult<()> {
+    if st.limiter.allow(&ip.0, 30, Duration::from_secs(600)).await {
         Ok(())
     } else {
         Err(ApiError::Coded(StatusCode::TOO_MANY_REQUESTS, "rate-limited", "Too many attempts. Try again in a few minutes.".into()))
@@ -295,7 +332,7 @@ fn display_name(name: Option<&str>, email: &str) -> String {
 /// `POST /auth/setup`: the first account on a fresh server.
 pub async fn setup(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Value>) -> ApiResult<Response> {
     require_builtin(&st)?;
-    limit(&st, &ip)?;
+    limit(&st, &ip).await?;
     let email = normalize_email(&str_param(&p, "email")?)?;
     let name = display_name(p.get("name").and_then(Value::as_str), &email);
     let hash = hash_password(&str_param(&p, "password")?).await?;
@@ -331,7 +368,7 @@ pub async fn setup(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Value
 /// `POST /auth/password`.
 pub async fn password(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Value>) -> ApiResult<Response> {
     require_builtin(&st)?;
-    limit(&st, &ip)?;
+    limit(&st, &ip).await?;
     let email = str_param(&p, "email")?.trim().to_lowercase();
     let password = str_param(&p, "password")?;
     let row: Option<(Uuid, Option<String>, bool, Option<String>, bool)> = sqlx::query_as(&format!(
@@ -415,7 +452,7 @@ async fn invitation(st: &AppState, token: &str) -> ApiResult<Invitation> {
 
 /// `POST /auth/invitation {token}`: what the invitation is for.
 pub async fn invitation_info(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Value>) -> ApiResult<Json<Value>> {
-    limit(&st, &ip)?;
+    limit(&st, &ip).await?;
     let inv = invitation(&st, &str_param(&p, "token")?).await?;
     let exists = account_exists(&st, &inv.email.to_lowercase()).await?;
     Ok(Json(json!({
@@ -428,7 +465,7 @@ pub async fn invitation_info(State(st): State<AppState>, ip: ClientIp, Json(p): 
 /// `POST /auth/signup {token, name, password}`: an invited person's account.
 pub async fn signup(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Value>) -> ApiResult<Response> {
     require_builtin(&st)?;
-    limit(&st, &ip)?;
+    limit(&st, &ip).await?;
     let token = str_param(&p, "token")?;
     let inv = invitation(&st, &token).await?;
     let email = inv.email.trim().to_lowercase();
@@ -442,7 +479,7 @@ pub async fn signup(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Valu
     let hash = hash_password(&str_param(&p, "password")?).await?;
     let name = display_name(p.get("name").and_then(Value::as_str), &email);
     let user = create_user(&st, &email, &name, &hash).await?;
-    let w = ws::accept_invitation(&st.db, &token, user).await?;
+    let w = ws::accept_invitation(&st, &token, user).await?;
     crate::account_events::members_changed(&st.hub, w, &[user]);
     signed_in(&st, user, json!({ "workspace-id": w })).await
 }
@@ -470,7 +507,7 @@ pub async fn reset_page(Path(token): Path<String>) -> Response {
 /// `POST /auth/reset {token, password}`.
 pub async fn reset(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Value>) -> ApiResult<Response> {
     require_builtin(&st)?;
-    limit(&st, &ip)?;
+    limit(&st, &ip).await?;
     let token = str_param(&p, "token")?;
     let hash = hash_password(&str_param(&p, "password")?).await?;
     let mut tx = st.db.begin().await?;
@@ -497,7 +534,7 @@ pub async fn reset(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Value
 /// account exists.
 pub async fn forgot(State(st): State<AppState>, ip: ClientIp, Json(p): Json<Value>) -> ApiResult<Json<Value>> {
     require_builtin(&st)?;
-    limit(&st, &ip)?;
+    limit(&st, &ip).await?;
     if !crate::mail::on(&st) {
         return Ok(Json(json!({ "emailed": false, "message": "Ask an admin of your workspace for a reset link." })));
     }
@@ -673,10 +710,10 @@ mod tests {
     fn limiter_counts_per_key() {
         let l = Limiter::default();
         for _ in 0..3 {
-            assert!(l.allow("a", 3, Duration::from_secs(60)));
+            assert!(l.allow_here("a", 3, Duration::from_secs(60)));
         }
-        assert!(!l.allow("a", 3, Duration::from_secs(60)));
-        assert!(l.allow("b", 3, Duration::from_secs(60)));
+        assert!(!l.allow_here("a", 3, Duration::from_secs(60)));
+        assert!(l.allow_here("b", 3, Duration::from_secs(60)));
     }
 
     #[tokio::test]

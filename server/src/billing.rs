@@ -344,13 +344,42 @@ pub async fn check_can_add(st: &AppState, w: Uuid, role: workspaces::Role) -> Ap
     let e = entitlement(st, w).await?;
     let Some(seats) = e.seats else { return Ok(()) };
     if editors(&st.db, w).await? >= seats {
-        let message = match e.plan.as_str() {
-            "trial" => format!("The trial has {seats} editor seats. Choose Team for more; viewers and commenters are free."),
-            "solo" => "Solo has one editor. Choose Team for more; viewers and commenters are free.".to_string(),
-            "teams" if seats >= MAX_TEAM_SEATS => format!("All {seats} editor seats are in use. Contact us for more than {MAX_TEAM_SEATS}."),
-            _ => format!("All {seats} editor seats are in use. Buy 10 more seats, or make someone a viewer or commenter (they're free)."),
-        };
-        return Err(ApiError::Coded(StatusCode::PAYMENT_REQUIRED, "seat-limit", message));
+        return Err(seat_limit(&e.plan, seats));
+    }
+    Ok(())
+}
+
+fn seat_limit(plan: &str, seats: i64) -> ApiError {
+    let message = match plan {
+        "trial" => format!("The trial has {seats} editor seats. Choose Team for more; viewers and commenters are free."),
+        "solo" => "Solo has one editor. Choose Team for more; viewers and commenters are free.".to_string(),
+        "teams" if seats >= MAX_TEAM_SEATS => format!("All {seats} editor seats are in use. Contact us for more than {MAX_TEAM_SEATS}."),
+        _ => format!("All {seats} editor seats are in use. Buy 10 more seats, or make someone a viewer or commenter (they're free)."),
+    };
+    ApiError::Coded(StatusCode::PAYMENT_REQUIRED, "seat-limit", message)
+}
+
+/// The seat check of `user` becoming an editor (`role`) of `w`, in the
+/// transaction `tx` that makes them one: the workspace's row is locked first,
+/// so people joining at once count one after the other and never pass the
+/// plan's seats (`check_can_add` alone only says whether there is room now,
+/// for invitations). Viewers and commenters are free.
+pub async fn seat_guard(st: &AppState, tx: &mut sqlx::PgConnection, w: Uuid, user: Uuid, role: workspaces::Role) -> ApiResult<()> {
+    if role < workspaces::Role::Member {
+        return Ok(());
+    }
+    let e = entitlement(st, w).await?;
+    let Some(seats) = e.seats else { return Ok(()) };
+    sqlx::query("SELECT 1 FROM workspaces WHERE workspace_id = $1 FOR UPDATE").bind(w).execute(&mut *tx).await?;
+    let others: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM members WHERE workspace_id = $1 AND user_id <> $2 AND role IN ('owner', 'admin', 'member')",
+    )
+    .bind(w)
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await?;
+    if others >= seats {
+        return Err(seat_limit(&e.plan, seats));
     }
     Ok(())
 }
@@ -537,18 +566,27 @@ async fn apply_event(st: &AppState, tx: &mut sqlx::PgConnection, event: &Value) 
                 _ => "canceled",
             };
             let status = if event["type"] == "customer.subscription.deleted" { "canceled" } else { status };
-            sqlx::query(
+            // Stripe doesn't keep the order of its events: one older than the
+            // last applied (by its `created`) arrived late, and changes nothing.
+            let at = event["created"].as_i64().unwrap_or(0);
+            let applied = sqlx::query(
                 // A plan the operator comped (Platform admin) stays as it is.
                 "UPDATE workspaces SET plan = $2, plan_status = $3, stripe_subscription = $4,
-                        stripe_customer = coalesce(stripe_customer, $5) WHERE workspace_id = $1 AND NOT comped",
+                        stripe_customer = coalesce(stripe_customer, $5), stripe_event_at = $6
+                  WHERE workspace_id = $1 AND NOT comped AND (stripe_event_at IS NULL OR stripe_event_at <= $6)",
             )
             .bind(w)
             .bind(plan)
             .bind(status)
             .bind(obj["id"].as_str())
             .bind(obj["customer"].as_str())
+            .bind(at)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected();
+            if applied == 0 {
+                return Ok(None);
+            }
             // Team's packs, as Stripe bills them (billing_plans.rs keeps removals until the renewal).
             let pack_price = st.config.stripe.as_ref().and_then(|s| s.price_team_pack.clone());
             let packs = obj["items"]["data"]

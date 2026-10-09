@@ -767,31 +767,56 @@ async fn resolve_user(st: &AppState, prov: &Provider, sub: &str, email: &str, ve
         }
     };
     if invited {
-        // Open invitations for this (verified) email are accepted.
-        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-            "UPDATE invitations SET accepted = now() WHERE lower(email) = $1 AND accepted IS NULL AND revoked IS NULL
-               AND created > now() - interval '14 days' RETURNING invitation_id, workspace_id, role",
+        // Open invitations for this (verified) email are accepted, each with
+        // its seat (one that has no seat left waits, open).
+        let open: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT invitation_id FROM invitations WHERE lower(email) = $1 AND accepted IS NULL AND revoked IS NULL
+               AND created > now() - interval '14 days'",
         )
         .bind(email)
         .fetch_all(db)
         .await?;
-        for (_, w, role) in rows {
+        for id in open {
+            let mut tx = db.begin().await?;
+            let row: Option<(Uuid, String)> = sqlx::query_as(
+                "UPDATE invitations SET accepted = now() WHERE invitation_id = $1 AND accepted IS NULL AND revoked IS NULL RETURNING workspace_id, role",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((w, role)) = row else { continue };
+            let already: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members WHERE workspace_id = $1 AND user_id = $2)")
+                .bind(w)
+                .bind(user)
+                .fetch_one(&mut *tx)
+                .await?;
+            if !already && crate::billing::seat_guard(st, &mut tx, w, user, Role::parse(&role)?).await.is_err() {
+                let _ = tx.rollback().await;
+                continue;
+            }
             sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
                 .bind(w)
                 .bind(user)
                 .bind(role)
-                .execute(db)
+                .execute(&mut *tx)
                 .await?;
+            tx.commit().await?;
             crate::account_events::members_changed(&st.hub, w, &[user]);
         }
     }
-    if domain_ok && ws::role(db, prov.workspace_id, user).await?.is_none() && crate::billing::check_can_add_member(st, prov.workspace_id).await.is_ok() {
-        sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING")
-            .bind(prov.workspace_id)
-            .bind(user)
-            .execute(db)
-            .await?;
-        crate::account_events::members_changed(&st.hub, prov.workspace_id, &[user]);
+    if domain_ok && ws::role(db, prov.workspace_id, user).await?.is_none() {
+        let mut tx = db.begin().await?;
+        if crate::billing::seat_guard(st, &mut tx, prov.workspace_id, user, Role::Member).await.is_ok() {
+            sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING")
+                .bind(prov.workspace_id)
+                .bind(user)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            crate::account_events::members_changed(&st.hub, prov.workspace_id, &[user]);
+        } else {
+            let _ = tx.rollback().await;
+        }
     }
     if ws::list_for_user(db, user).await?.is_empty() {
         return Err(ApiError::Forbidden("No workspace here lets you in yet. Ask an admin to invite you.".into()));

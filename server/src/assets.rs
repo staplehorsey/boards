@@ -155,8 +155,8 @@ pub async fn store(st: &AppState, user: &CurrentUser, workspace: Uuid, item: Opt
 /// `attachment.complete-upload`: joins the parts into the file.
 pub async fn complete(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
     let id: Uuid = serde_json::from_value(p["attachment-id"].clone()).map_err(|e| ApiError::BadRequest(format!("attachment-id: {e}")))?;
-    let (w, parts, done): (Uuid, i32, bool) =
-        sqlx::query_as("SELECT workspace_id, num_parts, completed IS NOT NULL FROM assets WHERE asset_id = $1")
+    let (w, parts, done, declared): (Uuid, i32, bool, Option<i64>) =
+        sqlx::query_as("SELECT workspace_id, num_parts, completed IS NOT NULL, declared_size FROM assets WHERE asset_id = $1")
             .bind(id)
             .fetch_optional(&st.db)
             .await?
@@ -172,7 +172,11 @@ pub async fn complete(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult
             .await.map_err(|e| ApiError::Internal(e))?
             .ok_or_else(|| ApiError::BadRequest(format!("part {n} was not uploaded")))?;
         joined.extend_from_slice(&part);
-        if joined.len() > MAX_BYTES {
+        // No bigger than it said it would be (its storage was counted by that), nor than a file may be.
+        if joined.len() > MAX_BYTES || declared.is_some_and(|d| joined.len() as i64 > d) {
+            for n in 1..=parts {
+                let _ = storage().delete(&format!("{id}.part-{n}")).await;
+            }
             return Err(ApiError::Coded(StatusCode::PAYLOAD_TOO_LARGE, "attachment-size-limit", "content-length limit exceeded".into()));
         }
     }
@@ -285,14 +289,16 @@ pub async fn upload(State(st): State<AppState>, Path(id): Path<Uuid>, Query(q): 
     }
     // The link must be good before anything is kept; the file is kept before
     // the upload counts as complete, so a reader never finds it missing.
-    let open: Option<Uuid> = sqlx::query_scalar("SELECT asset_id FROM assets WHERE asset_id = $1 AND upload_hash = $2")
+    let open: Option<Uuid> = sqlx::query_scalar("SELECT workspace_id FROM assets WHERE asset_id = $1 AND upload_hash = $2")
         .bind(id)
         .bind(hash_secret(&q.token))
         .fetch_optional(&st.db)
         .await?;
-    if open.is_none() {
+    let Some(w) = open else {
         return Err(ApiError::Forbidden("this upload link was used or is wrong".into()));
-    }
+    };
+    // The plan's file size and storage, by what really came (a link says nothing of its size).
+    crate::billing::check_upload(&st, w, body.len() as i64).await?;
     storage().put(&id.to_string(), &body).await.map_err(|e| ApiError::Internal(e))?;
     let n = sqlx::query("UPDATE assets SET completed = now(), size = $3, upload_hash = NULL WHERE asset_id = $1 AND upload_hash = $2")
         .bind(id)

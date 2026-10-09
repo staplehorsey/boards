@@ -80,7 +80,7 @@ fn visitor_cookie(st: &AppState, value: &str, max_age: i64) -> HeaderValue {
 
 /// Makes a visitor and their session; answers the user and the cookie value.
 async fn new_visitor(st: &AppState, ip: &ClientIp) -> ApiResult<(CurrentUser, String)> {
-    if !st.limiter.allow(&format!("visitor:{}", ip.0), 30, Duration::from_secs(3600)) {
+    if !st.limiter.allow(&format!("visitor:{}", ip.0), 30, Duration::from_secs(3600)).await {
         return Err(ApiError::Coded(StatusCode::TOO_MANY_REQUESTS, "rate-limited", "Too many visits. Try again later.".into()));
     }
     let id = Uuid::new_v4();

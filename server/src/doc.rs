@@ -197,7 +197,7 @@ pub fn set_title(data: &mut Value, title: &str) {
 
 /// The write of block `id` of doc `file`.
 pub fn block_write(file: Uuid, id: Uuid, data: &Value, deleted: bool) -> ItemWrite {
-    ItemWrite { item_id: id, parent_id: Some(file), item_type: "block".into(), data: transit::encode(data), title: String::new(), deleted }
+    ItemWrite { restore: false, item_id: id, parent_id: Some(file), item_type: "block".into(), data: transit::encode(data), title: String::new(), deleted }
 }
 
 /// A block of a doc as an agent reads it.

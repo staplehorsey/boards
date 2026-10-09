@@ -100,6 +100,18 @@
   [index key]
   (key-between key (key-after index key)))
 
+(defn free-key
+  "The key `id` takes when it comes with `key`: `key` itself, unless another
+  id holds it; then a new key just after it when `id` sorts after that id,
+  else just before. Two people who made the same key at once (two notes
+  added together, both brought to the front) end in the same order
+  everywhere. Original: uOb."
+  [index id key]
+  (let [other (id-at index key)]
+    (cond (or (nil? other) (= other id)) key
+          (pos? (compare (str id) (str other))) (key-after-key index key)
+          :else (key-before-key index key))))
+
 ;; The original probes with the 32-bit integer bounds.
 (defn last-key [index] (nearest-key index < [2147483647]))
 (defn first-key [index] (nearest-key index > [-2147483648]))

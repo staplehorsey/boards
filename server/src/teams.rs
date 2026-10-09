@@ -211,7 +211,7 @@ async fn team_role(db: &PgPool, team: Uuid, user: Uuid) -> ApiResult<Option<Stri
 
 /// A team's section item: named after the team, in the workspace's tree.
 fn section_write(section: Uuid, workspace: Uuid, team: Uuid, name: &str, deleted: bool) -> ItemWrite {
-    ItemWrite {
+    ItemWrite { restore: false,
         item_id: section,
         parent_id: Some(workspace),
         item_type: "section".into(),
@@ -420,7 +420,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                     .await?
                     .into_iter()
                     .filter(|i| i.item_id != section && i.deleted.is_none())
-                    .map(|i| ItemWrite { item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data: i.data, title: i.title, deleted: true })
+                    .map(|i| ItemWrite { restore: false, item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data: i.data, title: i.title, deleted: true })
                     .collect();
                 writes.push(section_write(section, row.workspace_id, team, &row.name, true));
                 items::write_unchecked(db, &st.hub, row.workspace_id, user.user_id, writes, None).await?;

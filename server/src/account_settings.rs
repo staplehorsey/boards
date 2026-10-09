@@ -149,8 +149,8 @@ fn qr_svg(text: &str) -> ApiResult<String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(svg))
 }
 
-fn rate(st: &AppState, user: &CurrentUser, what: &str) -> ApiResult<()> {
-    if st.limiter.allow(&format!("{what}:{}", user.user_id), 10, Duration::from_secs(600)) {
+async fn rate(st: &AppState, user: &CurrentUser, what: &str) -> ApiResult<()> {
+    if st.limiter.allow(&format!("{what}:{}", user.user_id), 10, Duration::from_secs(600)).await {
         Ok(())
     } else {
         Err(ApiError::Coded(StatusCode::TOO_MANY_REQUESTS, "rate-limited", "Too many attempts. Try again in a few minutes.".into()))
@@ -238,7 +238,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         "account.update-password" => {
             require_builtin(st)?;
-            rate(st, user, "password")?;
+            rate(st, user, "password").await?;
             let current: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             if current.is_none() {
                 return Err(ApiError::BadRequest("this account has no password yet: create one".into()));
@@ -263,7 +263,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         "account.send-create-password" => {
             require_builtin(st)?;
-            rate(st, user, "create-password")?;
+            rate(st, user, "create-password").await?;
             let (has, email): (bool, String) =
                 sqlx::query_as("SELECT password_hash IS NOT NULL, email FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             if has {
@@ -309,7 +309,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         "account.verify-mfa" => {
             require_builtin(st)?;
-            rate(st, user, "mfa")?;
+            rate(st, user, "mfa").await?;
             let secret: Option<String> =
                 sqlx::query_scalar("SELECT totp_secret FROM users WHERE user_id = $1 AND NOT totp_enabled").bind(me).fetch_optional(db).await?.flatten();
             let secret = secret.ok_or_else(|| ApiError::BadRequest("start again: add two-factor authentication first".into()))?;
@@ -346,7 +346,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         "account.login" => {
             // Re-authentication with the password (account.state.reauth).
             require_builtin(st)?;
-            rate(st, user, "reauth")?;
+            rate(st, user, "reauth").await?;
             let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
             if !verify_password(p["password"].as_str().unwrap_or_default(), hash).await {
                 return Err(ApiError::Coded(StatusCode::BAD_REQUEST, "invalid-credentials", "That password isn't right.".into()));
@@ -361,7 +361,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         "account.verify-token-mfa" => {
             require_builtin(st)?;
-            rate(st, user, "reauth")?;
+            rate(st, user, "reauth").await?;
             let secret: Option<String> =
                 sqlx::query_scalar("SELECT totp_secret FROM users WHERE user_id = $1 AND totp_enabled").bind(me).fetch_optional(db).await?.flatten();
             let secret = secret.ok_or_else(|| ApiError::BadRequest("two-factor authentication is off".into()))?;
