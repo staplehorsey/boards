@@ -40,7 +40,7 @@
     [elevated/elevated {}
      [:form {:class "us-a7b331c0 us-f00e74e5 us-29a0b051 us-2c0f3c06 us-73529b0e us-7cf65533"
              :on-submit #(.preventDefault %)}
-      [kb/bindings {"defmod-l" (fn [e] (.preventDefault e) (some-> @input-ref .focus) true)}]
+      [kb/bindings {"defmod-l" (fn [] (some-> @input-ref .focus) true)}]
       [:div {:class (css :position :relative)}
        [:label
         [:span {:class "us-28e93414"} "Search templates"]
