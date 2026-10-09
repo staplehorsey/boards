@@ -4,13 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Platform admin</title>
+<script>
+  // The color mode the app last put in effect (its whicme cookie), else the system's.
+  (() => { const m = document.cookie.match(/(?:^|; )whicme=(dark|light)/); if (m) document.documentElement.dataset.mode = m[1]; })();
+</script>
 <style>
-  :root { --bg: #f6f6f4; --card: #fff; --fg: #1d1d1b; --muted: #6b6b66; --line: #e2e2dc; --accent: #2f5bd3; --accent-fg: #fff;
-          --warn-bg: #fdecea; --warn-fg: #9b1c14; --ok-bg: #e7f5ec; --ok-fg: #1e6b38; --chip: #efefea; }
+  /* The app's theme tokens, light and dark (the accent: fg-theme-blue-strong, readable on both). */
+  :root { --bg: oklch(98% .0025 248); --card: oklch(100% 0 248); --fg: oklch(33% .029558 248); --muted: oklch(40% .0333 248); --line: oklab(33.3569% -.0314753 -.0921803 / .18); --accent: oklch(50% .1399 249); --accent-fg: #fff;
+          --warn-bg: #fdecea; --warn-fg: #9b1c14; --ok-bg: #e7f5ec; --ok-fg: #1e6b38; --chip: oklch(95% .006915 248); }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #161615; --card: #1f1f1e; --fg: #ececea; --muted: #a0a09a; --line: #34342f; --accent: #6f93ff; --accent-fg: #0d1430;
-            --warn-bg: #3a1a17; --warn-fg: #ffb4ab; --ok-bg: #183022; --ok-fg: #8fd8a8; --chip: #2b2b28; }
+    :root:not([data-mode=light]) { --bg: oklch(20% .0201 248); --card: oklch(25% .023373 248); --fg: oklch(100% 0 248); --muted: oklch(80% .0227 248); --line: oklab(59.5975% -.00547093 -.0111042 / .5); --accent: oklch(70% .1154 249); --accent-fg: oklch(20% .0201 248);
+            --warn-bg: #3a1a17; --warn-fg: #ffb4ab; --ok-bg: #183022; --ok-fg: #8fd8a8; --chip: oklch(33% .029558 248); }
   }
+  :root[data-mode=dark] { --bg: oklch(20% .0201 248); --card: oklch(25% .023373 248); --fg: oklch(100% 0 248); --muted: oklch(80% .0227 248); --line: oklab(59.5975% -.00547093 -.0111042 / .5); --accent: oklch(70% .1154 249); --accent-fg: oklch(20% .0201 248);
+          --warn-bg: #3a1a17; --warn-fg: #ffb4ab; --ok-bg: #183022; --ok-fg: #8fd8a8; --chip: oklch(33% .029558 248); }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   header { display: flex; align-items: center; gap: 16px; padding: 16px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
