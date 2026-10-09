@@ -23,3 +23,4 @@ desktop/node_modules/
 desktop/app/
 desktop/release/
 tests/desktop/out/
+parity/out-doc/
