@@ -13,6 +13,7 @@
             [items.model :as items-model]
             [items.state]
             [items.url]
+            [theme.state.token :as token]
             [uni.flow :as flow :refer [<sub]]))
 
 (defn expanded?
@@ -57,7 +58,7 @@
         _ (<sub :items.state/parent-children id)
         _ (board-out/refresh-thumbnail! id)]
     [:div {:data-wc "board-embed-content" :aria-busy "false" :style {:position :absolute :inset 0 :overflow :hidden}}
-     [:div {:style {:position :absolute :inset 0 :background-color "rgb(240, 244, 247)"
+     [:div {:style {:position :absolute :inset 0 :background-color (token/theme-csscol id :canvas)
                     :background-size :cover
                     :background-image (when-let [url (:url (get @board-out/thumbnails id))] (str "url(" url ")"))}}]]))
 

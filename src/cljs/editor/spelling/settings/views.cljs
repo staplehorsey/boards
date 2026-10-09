@@ -21,7 +21,7 @@
   [:div {:role "radio" :aria-checked current? :data-language code
          :on-click #(flow/dispatch :editor.spelling.state/set-language code)
          :style {:display :flex :align-items :center :gap "8px" :height "30px" :padding "0 8px" :border-radius "5px"
-                 :cursor :pointer :background (when current? "oklch(0.93 0.01 248)")}}
+                 :cursor :pointer :background (when current? "var(--us-bg-menu-item-selected-bd5fea49)")}}
    [:span {:style {:flex 1}} name]
    (when current? [icon {:icon :check-20}])])
 
@@ -35,14 +35,15 @@
        [:div {:style {:display :flex :align-items :center :justify-content :space-between}}
         [:span "Your dictionary"]
         (when-not @editing?
-          [:button {:type "button" :style {:border 0 :background :none :cursor :pointer :color "rgb(26,125,204)"}
+          [:button {:type "button" :style {:border 0 :background :none :cursor :pointer :color "var(--us-fg-accent-blue-5536ed72)"}
                     :on-click (fn [] (reset! text (str/join ", " (sort @spelling/user-words))) (reset! editing? true))}
            "Edit"])]
        (if @editing?
          [:<>
           [:textarea {:value @text :rows 4 :auto-focus true :aria-label "Your dictionary"
                       :on-change #(reset! text (.. % -target -value))
-                      :style {:width "100%" :box-sizing :border-box :padding "6px" :border "1px solid rgba(0,0,0,.2)" :border-radius "5px" :font "inherit"}}]
+                      :style {:width "100%" :box-sizing :border-box :padding "6px" :border "1px solid var(--us-border-base-1a2a8605)" :border-radius "5px" :font "inherit"
+                              :background "var(--us-bg-base-4315fdef)" :color "var(--us-fg-base-3a2db074)"}}]
           [:div {:style {:font-size "12px" :opacity 0.6}} "Separate words with space or comma."]
           [:div {:style {:display :flex :justify-content :flex-end :gap "8px"}}
            [:button {:type "button" :on-click #(reset! editing? false)} "Cancel"]
@@ -59,7 +60,8 @@
         [:<>
          [:input {:type "search" :placeholder "Search languages…" :aria-label "Search languages" :value @query
                   :on-change #(reset! query (.. % -target -value))
-                  :style {:padding "6px 8px" :border "1px solid rgba(0,0,0,.2)" :border-radius "5px" :font "inherit"}}]
+                  :style {:padding "6px 8px" :border "1px solid var(--us-border-base-1a2a8605)" :border-radius "5px" :font "inherit"
+                              :background "var(--us-bg-base-4315fdef)" :color "var(--us-fg-base-3a2db074)"}}]
          (into [:div {:role "radiogroup" :aria-label "Language" :style {:display :flex :flex-direction :column :max-height "260px" :overflow :auto}}]
                (for [[code {:keys [name]}] (sort-by (comp :name val) packs/packs)
                      :when (str/includes? (str/lower-case name) q)]
@@ -70,7 +72,7 @@
         current (spelling/current-language)]
     [dialog/dialog {:on-close close! :aria-labelledby "spelling-settings-title"}
      [:div {:data-wc "spelling-settings"
-            :style {:background "var(--us-bg-page-b93984ee, white)" :border-radius "10px" :width "360px" :max-width "100%"
+            :style {:background "var(--us-bg-modal-76872b93)" :color "var(--us-fg-base-3a2db074)" :border-radius "10px" :width "360px" :max-width "100%"
                     :padding "16px" :display :flex :flex-direction :column :gap "12px" :position :relative
                     :box-shadow "0 8px 28px rgba(0,0,0,.25)" :font-family "Dinsical,system-ui,sans-serif" :font-size "14px"}}
       [:strong {:id "spelling-settings-title" :style {:font-size "16px"}} "Spelling settings"]

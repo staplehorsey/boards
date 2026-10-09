@@ -19,9 +19,11 @@
             [uni.core :refer [cx]]
             [uni.flow :as flow :refer [<sub]]))
 
-(def ^:private fg "var(--us-fg-base-elevated-88b39708)")
-(def ^:private fg-subtle "var(--us-fg-subtle-elevated-6097c6e0)")
-(def ^:private panel-bg "var(--us-bg-panel-de7da6f4, #FFFFFF)")
+;; A panel's colors (not the elevated ones of the bars over the canvas).
+(def ^:private fg "var(--us-fg-base-3a2db074)")
+(def ^:private fg-subtle "var(--us-fg-subtle-ec02c4a4)")
+(def ^:private panel-bg "var(--us-bg-panel-de7da6f4)")
+(def ^:private hairline "var(--us-border-subtle-7ef9e9b5)")
 
 (defn- switch
   "A toggle. Original: Efe (rZh the row with its label)."
@@ -40,7 +42,7 @@
   "Original: HZh."
   [file-id]
   (r/with-let [open? (r/atom false)]
-    [:div {:data-wc "comment-settings" :style {:border-top "1px solid rgba(15, 23, 31, 0.08)" :flex "none"}}
+    [:div {:data-wc "comment-settings" :style {:border-top (str "1px solid " hairline) :flex "none"}}
      [:button {:type :button :aria-expanded @open? :on-click #(swap! open? not)
                :style {:display "flex" :align-items "center" :width "100%" :padding "10px 20px" :border 0 :cursor "pointer"
                        :background "transparent" :color fg :gap 8}}
@@ -95,7 +97,7 @@
            :on-click #(focus! vk root)
            :on-key-down (fn [^js e] (when (= "Enter" (.-key e)) (focus! vk root)))
            :style {:display "flex" :gap 12 :padding "12px 20px" :cursor "pointer" :color fg
-                   :background-color (if selected? "rgba(106, 82, 255, 0.10)" "transparent")
+                   :background-color (if selected? "var(--us-bg-menu-item-selected-bd5fea49)" "transparent")
                    :opacity (if resolved? 0.6 1)}}
      [avatar/avatar {:avatar (or av {:user-id user-id}) :size 32}]
      [:div {:style {:flex 1 :min-width 0}}
@@ -107,8 +109,8 @@
        (when (pos? unread)
          [:span {:data-wc "comment-sidebar-unread"
                  :style {:margin-left "auto" :min-width 16 :height 16 :border-radius 8 :padding "0 4px" :font-size 11 :font-weight 600
-                         :display "flex" :align-items "center" :justify-content "center" :color "#FFFFFF"
-                         :background-color "oklch(51% 0.255129 301)"}}
+                         :display "flex" :align-items "center" :justify-content "center" :color "var(--us-fg-on-color-31249f46)"
+                         :background-color "var(--us-bg-comment-accent-b48001f4, var(--us-bg-accent-purple-69d27e5d))"}}
           unread])]
       [:div {:style {:font-size 14 :line-height "20px" :margin-top 2 :overflow "hidden" :display "-webkit-box"
                      :-webkit-line-clamp 3 :-webkit-box-orient "vertical" :white-space "pre-wrap"}}
@@ -125,7 +127,7 @@
           open (<sub ::state/open)]
       [:div {:data-wc "comments-panel" :on-mouse-down #(.stopPropagation %)
              :style {:position "absolute" :top 0 :right 0 :bottom 0 :width 360 :z-index 20 :display "flex" :flex-direction "column"
-                     :box-sizing "border-box" :background panel-bg :box-shadow "-1px 0 0 rgba(15, 23, 31, 0.08)"}}
+                     :box-sizing "border-box" :background panel-bg :box-shadow (str "-1px 0 0 " hairline)}}
        [:div {:style {:display "flex" :align-items "center" :height 50 :padding "0 12px 0 20px" :flex "none" :gap 8}}
         [:div {:style {:flex 1 :font-size 16 :font-weight 600 :color fg :font-family "Dinsical, system-ui, sans-serif"}}
          (if (empty? threads) "Comments" (str (count threads) (if (= 1 (count threads)) " comment" " comments")))]
