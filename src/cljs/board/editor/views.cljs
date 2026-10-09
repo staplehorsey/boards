@@ -1148,6 +1148,87 @@
    "--selection-blend-mode" "multiply"
    "--selection-color" "var(--color-selection-blur)"})
 
+(def ^:private comments-theme-vars
+  "The colors of a board comment's editor theme (comments-dark): the
+  elevated theme tokens of the comment box it is in. A doc's discussion
+  takes the pages colors. Original: the theme-comments-comments-dark rule."
+  {"--callout-colors-blue-bg" "var(--us-bg-callout-blue-elevated-9c2de294)"
+   "--callout-colors-blue-fg" "var(--us-fg-callout-blue-elevated-e7808aca)"
+   "--callout-colors-brown-bg" "var(--us-bg-callout-brown-elevated-df16ffb3)"
+   "--callout-colors-brown-fg" "var(--us-fg-callout-brown-elevated-e9e4fb2d)"
+   "--callout-colors-dark-green-bg" "var(--us-bg-callout-dark-green-elevated-9e02f042)"
+   "--callout-colors-dark-green-fg" "var(--us-fg-callout-dark-green-elevated-64fc9cf0)"
+   "--callout-colors-dark-purple-bg" "var(--us-bg-callout-dark-purple-elevated-fee2ecd0)"
+   "--callout-colors-dark-purple-fg" "var(--us-fg-callout-dark-purple-elevated-6dc58c41)"
+   "--callout-colors-green-bg" "var(--us-bg-callout-green-elevated-b12d3a57)"
+   "--callout-colors-green-fg" "var(--us-fg-callout-green-elevated-aac05bc8)"
+   "--callout-colors-orange-bg" "var(--us-bg-callout-orange-elevated-6f21ed16)"
+   "--callout-colors-orange-fg" "var(--us-fg-callout-orange-elevated-8abde509)"
+   "--callout-colors-pale-red-bg" "var(--us-bg-callout-pale-red-elevated-77972c8c)"
+   "--callout-colors-pale-red-fg" "var(--us-fg-callout-pale-red-elevated-267b2325)"
+   "--callout-colors-purple-bg" "var(--us-bg-callout-purple-elevated-ebc6137f)"
+   "--callout-colors-purple-fg" "var(--us-fg-callout-purple-elevated-c908df61)"
+   "--callout-colors-red-bg" "var(--us-bg-callout-red-elevated-9f2a11e8)"
+   "--callout-colors-red-fg" "var(--us-fg-callout-red-elevated-94338c56)"
+   "--callout-colors-silver-bg" "var(--us-bg-callout-silver-elevated-50a7fbcc)"
+   "--callout-colors-silver-fg" "var(--us-fg-callout-silver-elevated-42c776ae)"
+   "--callout-colors-whimsy-blue-bg" "var(--us-bg-callout-whimsy-blue-elevated-1e2db201)"
+   "--callout-colors-whimsy-blue-fg" "var(--us-fg-callout-whimsy-blue-elevated-a0894e1a)"
+   "--callout-colors-yellow-bg" "var(--us-bg-callout-yellow-elevated-960c99d3)"
+   "--callout-colors-yellow-fg" "var(--us-fg-callout-yellow-elevated-a5cf2c71)"
+   "--callout-selection-color" "var(--color-selection-blur)"
+   "--color-card-bg" "var(--us-bg-card-elevated-acacb895)"
+   "--color-card-border" "var(--us-border-base-elevated-cff0c47f)"
+   "--color-checklist-border" "var(--us-fg-accent-blue-elevated-1bfd74b1)"
+   "--color-checklist-done-bg" "var(--us-fg-accent-gray-elevated-4af35a94)"
+   "--color-checklist-done-link" "var(--us-fg-accent-blue-elevated-1bfd74b1)"
+   "--color-checklist-done-text" "var(--us-fg-subtlest-elevated-4d4e54ae)"
+   "--color-checklist-hover-bg" "var(--us-bg-checklist-hover-elevated-601d4a31)"
+   "--color-checklist-todo-bg" "rgba(0,0,0,0)"
+   "--color-code-bg" "var(--us-bg-code-elevated-dd38db4b)"
+   "--color-code-block-bg" "var(--us-bg-code-elevated-dd38db4b)"
+   "--color-code-border" "var(--us-border-code-elevated-a667e0aa)"
+   "--color-code-line-divider" "var(--us-border-code-elevated-a667e0aa)"
+   "--color-code-line-number" "var(--us-code-line-number-elevated-bf9081ee)"
+   "--color-cursor" "var(--us-fg-accent-blue-elevated-1bfd74b1)"
+   "--color-divider-diamonds" "var(--us-fg-subtler-elevated-3c229205)"
+   "--color-divider" "var(--us-border-base-elevated-cff0c47f)"
+   "--color-highlight-bg" "oklch(80% 0.1551 89 / 25%)"
+   "--color-image-border" "var(--us-border-subtle-elevated-93bac843)"
+   "--color-image-caption" "var(--us-fg-subtler-elevated-3c229205)"
+   "--color-link-underline-hover" "var(--us-bg-link-underline-hover-elevated-813c6a19)"
+   "--color-link-underline" "var(--us-bg-link-underline-elevated-98fc65fd)"
+   "--color-nest-bg" "var(--us-bg-nest-elevated-9fbd4ed0)"
+   "--color-person-chip-bg-hover" "var(--us-bg-chip-hover-elevated-5c6549cd)"
+   "--color-person-chip-bg" "var(--us-bg-chip-rest-elevated-70375c30)"
+   "--color-person-chip-border" "var(--us-border-chip-rest-elevated-9d9c0acf)"
+   "--color-person-chip-text" "var(--us-fg-chip-rest-elevated-e04c639a)"
+   "--color-placeholder" "var(--us-fg-subtler-elevated-3c229205)"
+   "--color-prs-comment" "var(--us-fg-syntax-comment-elevated-766a0b89)"
+   "--color-prs-function" "var(--us-fg-syntax-function-elevated-3342fa4d)"
+   "--color-prs-keyword" "var(--us-fg-syntax-keyword-elevated-ef9852c1)"
+   "--color-prs-operator" "var(--us-fg-syntax-operator-elevated-bf04aafc)"
+   "--color-prs-punctuation" "var(--us-fg-syntax-punctuation-elevated-d89ce139)"
+   "--color-prs-string" "var(--us-fg-syntax-string-elevated-bdfa4d7a)"
+   "--color-prs-symbol" "var(--us-fg-syntax-symbol-elevated-0cdb7366)"
+   "--color-prs-variable" "var(--us-fg-syntax-variable-elevated-df42c7ae)"
+   "--color-quote-text" "var(--us-fg-subtle-elevated-6097c6e0)"
+   "--color-ref-bg-hover" "var(--us-bg-ref-hover-elevated-e4e82d39)"
+   "--color-ref-bg" "var(--us-bg-ref-rest-3067f19c)"
+   "--color-ref-text" "var(--us-fg-ref-rest-elevated-52095a08)"
+   "--color-search-menu-text" "var(--us-fg-subtlest-elevated-4d4e54ae)"
+   "--color-selection-blur" "var(--us-bg-selection-blur-elevated-321bbd44)"
+   "--color-selection-focus-callout" "var(--us-bg-selection-focus-callout-elevated-0f33f473)"
+   "--color-selection-focus" "var(--us-bg-selection-focus-elevated-aeb8de2e)"
+   "--color-spelling-bg" "oklch(60% 0.1775 16 / 10%)"
+   "--color-spelling-underline" "var(--us-fg-accent-danger-b6a01cf0)"
+   "--color-text" "var(--us-fg-base-elevated-88b39708)"
+   "--color-viewport-bg" "var(--us-bg-page-b93984ee)"
+   "--quote-colors" "var(--us-bg-quote-1-elevated-42ea0d2f), var(--us-bg-quote-2-elevated-aeca7d4b), var(--us-bg-quote-3-elevated-49928d8b)"
+   "--selection-blend-mode" "multiply"
+   "--selection-color" "var(--color-selection-blur)"
+   "--color-link" "var(--us-fg-accent-blue-elevated-1bfd74b1)"})
+
 (def ^:private boards-theme-vars
   "The caret and selection colors of a board object's text editor (the text
   colors are the object's). Original: the theme-boards rule."
@@ -1720,7 +1801,8 @@
                :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))
                :id (str "editor-" eid)
                :class (str theme-cls " contextbar-theme-pages " drop-zone-class " us-44a0e978")
-               :style (merge editor-board-style pages-theme-vars {"--ideal-text-width" "700px"}
+               :style (merge editor-board-style (if (and comment? (not (:page? vk)) (not= :pages (:theme vk))) comments-theme-vars pages-theme-vars)
+                             {"--ideal-text-width" "700px"}
                              (when page-metrics (page-vars page-metrics)))}
          ;; The rules the editor's plugins add (plugin-css).
          [:style (plugin-views/rules->css theme-cls (plugin-views/css-of (:item-id object)))]
