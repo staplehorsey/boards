@@ -4,11 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in to Boards</title>
+<script>
+  // The color mode the app last put in effect (its whicme cookie), else the system's.
+  (() => { const m = document.cookie.match(/(?:^|; )whicme=(dark|light)/); if (m) document.documentElement.dataset.mode = m[1]; })();
+</script>
 <style>
-  :root { --bg: #f6f6f4; --card: #fff; --fg: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6; --accent: #2f5bd3; --accent-fg: #fff; --error: #b3261e; --ok: #1e7a3c; }
+  /* The app's theme tokens, light and dark. */
+  :root { --bg: oklch(98% .0025 248); --card: oklch(100% 0 248); --fg: oklch(33% .029558 248); --muted: oklch(40% .0333 248); --line: oklab(33.3569% -.0314753 -.0921803 / .18); --accent: oklch(60% .1489 249); --accent-fg: #fff; --error: #b3261e; --ok: #1e7a3c; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #161615; --card: #1f1f1e; --fg: #ececea; --muted: #a0a09a; --line: #3a3a37; --accent: #6f93ff; --accent-fg: #0d1430; --error: #ff8a80; --ok: #7fd49a; }
+    :root:not([data-mode=light]) { --bg: oklch(20% .0201 248); --card: oklch(25% .023373 248); --fg: oklch(100% 0 248); --muted: oklch(80% .0227 248); --line: oklab(59.5975% -.00547093 -.0111042 / .5); --accent: oklch(70% .1154 249); --accent-fg: oklch(20% .0201 248); --error: #ff8a80; --ok: #7fd49a; }
   }
+  :root[data-mode=dark] { --bg: oklch(20% .0201 248); --card: oklch(25% .023373 248); --fg: oklch(100% 0 248); --muted: oklch(80% .0227 248); --line: oklab(59.5975% -.00547093 -.0111042 / .5); --accent: oklch(70% .1154 249); --accent-fg: oklch(20% .0201 248); --error: #ff8a80; --ok: #7fd49a; }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
          background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
