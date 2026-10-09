@@ -48,9 +48,11 @@ const note = page => page.evaluate(() => window.__boards.notifications());
 const command = async (page, text) => {
   await page.mouse.move(700, 600);
   await page.keyboard.press('ControlOrMeta+k');
-  await page.waitForTimeout(300);
+  const menu = page.locator('[data-wc="command-menu"]');
+  await menu.waitFor();
   await page.keyboard.type(text);
-  await page.waitForTimeout(300);
+  // Enter picks the first entry: wait until the menu shows the one asked for.
+  await waitFor(async () => ((await menu.textContent()) ?? '').includes(text), {message: 'the command menu offers ' + text});
   if (process.env.DEBUG_MENU) console.log('menu:', (await page.locator('[data-wc="command-menu"]').textContent().catch(() => 'no menu')).slice(0, 200));
   await page.keyboard.press('Enter');
   await page.waitForTimeout(400);
