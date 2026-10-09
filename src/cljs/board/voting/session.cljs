@@ -28,20 +28,25 @@
               ;; What object `id` wears on its sprite: the caller's own votes while the session
               ;; runs (the hovered object shows the interactive bubble instead), the votes of
               ;; everyone with the most any object got once it has ended. Original: k1g.
-              (fn [db {:keys [file-id] :as vk} id]
-                (when (app.api/server-mode?)
-                  (when-let [session (flow/sub db ::state/session file-id)]
-                    (let [shown (votes-shown session)
-                          n (get shown id 0)]
-                      (cond
-                        (:running? session)
-                        (when (and (pos? n)
-                                   (or (not (flow/sub db :board.state.access/readwrite? vk))
-                                       (not= id (flow/sub db :board.hover.state/top-hover-object-id vk))))
-                          {:count n})
+              ;; Every object's sprite reads this: it is worked out from the session's own
+              ;; subscriptions, not from the db, so a change elsewhere (a pointer move) doesn't
+              ;; run it again for every object of the board.
+              (fn [{:keys [session readwrite? hover-id dismissed?]} _vk id]
+                (when session
+                  (let [shown (votes-shown session)
+                        n (get shown id 0)]
+                    (cond
+                      (:running? session)
+                      (when (and (pos? n) (or (not readwrite?) (not= id hover-id)))
+                        {:count n})
 
-                        (not (flow/sub db ::state/dismissed? file-id))
-                        (when (pos? n) {:count n :max (apply max (vals shown))})))))))
+                      (not dismissed?)
+                      (when (pos? n) {:count n :max (apply max (vals shown))})))))
+              (fn [{:keys [file-id] :as vk} _id]
+                {:session [::flow/when-sub [:app.api/server-mode?] [::state/session file-id]]
+                 :readwrite? [::flow/when-sub [::state/session file-id] [:board.state.access/readwrite? vk]]
+                 :hover-id [::flow/when-sub [::state/session file-id] [:board.hover.state/top-hover-object-id vk]]
+                 :dismissed? [::flow/when-sub [::state/session file-id] [::state/dismissed? file-id]]}))
 
 (defn- seconds-left [{:keys [ends-at running?]} now]
   (when (and running? ends-at) (max 0 (js/Math.ceil (/ (- ends-at now) 1000)))))

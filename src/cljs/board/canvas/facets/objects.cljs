@@ -250,7 +250,8 @@
                           snapshot? (<sub ::history/hide-live-objects? pane-id)
                           object (if snapshot?
                                    (get (<sub ::history/selected-snapshot pane-id) id)
-                                   (<sub ::transient/object file-id id))
+                                   ;; (Its own value: set only when this object changes.)
+                                   @(transient/object-ref file-id id))
                           _mode (<sub ::color-mode/effective-color-mode)]
                       (when (and first-run? object (= :frame (draw/object-type object)) (:frame-label-layer instance))
                         (track-frame-label! f instance id))

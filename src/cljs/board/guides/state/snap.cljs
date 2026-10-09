@@ -11,12 +11,12 @@
             [uni.flow :as flow]))
 
 (defn snap-rect
-  "Original: u4c."
+  "Original: u4c. The snap points are read as the views hold them (M2a)."
   [db vk r]
   (model/snap-rect r
                    (flow/sub db ::guides/snap-distance vk)
-                   (flow/sub db ::alignment/active-snap-points vk)
-                   (flow/sub db ::spacing/active-snap-points vk)
+                   (flow/sub-cached db ::alignment/active-snap-points vk)
+                   (flow/sub-cached db ::spacing/active-snap-points vk)
                    (flow/sub db :board.grid.state/grid-size vk)))
 
 (flow/reg-sub ::snap-rect (fn [db vk r] (snap-rect db vk r)))

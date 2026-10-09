@@ -339,11 +339,13 @@
 (flow/reg-sub ::hidden-children ::hidden-children)
 (flow/reg-sub ::board-hidden-children (fn [hidden board-id] (get hidden board-id)) [::hidden-children])
 
-(flow/reg-sub ::hidden-object?
-              ;; An object with no place yet, or in an object whose children are hidden.
-              (fn [hidden object]
-                (let [{:keys [x y]} (get-in object [:data :rect])
-                      parent (get-in object [:data :parent-object-id])]
-                  (boolean (or (not (and (number? x) (number? y)))
-                               (and parent (contains? hidden parent))))))
-              (fn [object] [::board-hidden-children (:parent-id object)]))
+(defn hidden-object-in?
+  "Whether `object` has no place yet, or is in an object whose children are
+  hidden (`hidden`, its board's hidden-children)."
+  [hidden object]
+  (let [{:keys [x y]} (get-in object [:data :rect])
+        parent (get-in object [:data :parent-object-id])]
+    (boolean (or (not (and (number? x) (number? y)))
+                 (and parent (contains? hidden parent))))))
+
+(flow/reg-sub ::hidden-object? hidden-object-in? (fn [object] [::board-hidden-children (:parent-id object)]))

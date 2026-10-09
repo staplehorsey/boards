@@ -38,24 +38,26 @@
     (when (seq top)
       (let [bounds (rect/bounding-rect (map model/snapping-rect (vals top)))
             start-pos (or origin (select-keys bounds [:x :y]))]
-        (moving/apply-to-moving {:file-id file-id
-                                 :all-ids (set (keys objects))
-                                 :selected-ids (set (keys top))
-                                 :direct-ids (set (keys top))
-                                 :with-pointer? true
-                                 :start-objects objects
-                                 :start-bounds bounds
-                                 :start-pos start-pos
-                                 :pos-offset {:x (- (:x bounds) (:x start-pos)) :y (- (:y bounds) (:y start-pos))}
-                                 :delta {:x 0 :y 0}}
-                                db moving/on-movement-started)))))
+        (let [[m db] (moving/apply-to-moving {:file-id file-id
+                                              :all-ids (set (keys objects))
+                                              :selected-ids (set (keys top))
+                                              :direct-ids (set (keys top))
+                                              :with-pointer? true
+                                              :start-objects objects
+                                              :start-bounds bounds
+                                              :start-pos start-pos
+                                              :pos-offset {:x (- (:x bounds) (:x start-pos)) :y (- (:y bounds) (:y start-pos))}
+                                              :delta {:x 0 :y 0}}
+                                             db moving/on-movement-started)]
+          ;; The connectors to re-route, found once.
+          [(move/with-attached-connectors db m) db])))))
 
 (defn- place
   "Draws the moving objects moved, each by its type's delta (rYc), and
   re-routes the connectors attached to them."
-  [db {:keys [file-id all-ids start-objects] :as m}]
+  [db {:keys [file-id all-ids start-objects attached-ids] :as m}]
   (-> (reduce-kv (fn [db _ o] (transient/upsert db (moving/moving-object o m))) db start-objects)
-      (move/reroute-connectors file-id all-ids transient/upsert)))
+      (move/reroute-connectors file-id all-ids transient/upsert attached-ids)))
 
 (defn- restore
   "Puts the objects of a move that is over back to where they are saved,
