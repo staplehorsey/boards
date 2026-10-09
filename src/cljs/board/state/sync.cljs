@@ -90,6 +90,28 @@
             ;; Hooks: a mind map an agent wrote is laid out (board.mindmap.layout).
             (as-> db (hooks/apply-hooks db ::did-render-unrendered board-id pending)))))))
 
+(defn tables-of
+  "The board tables (:fresh-table objects) that the table items `items`
+  (heads and rows) belong to."
+  [db items]
+  (let [heads (set (keep (fn [{:keys [item-type item-id data]}]
+                           (if (= :tb-head item-type) item-id (:head-id data)))
+                         items))]
+    (when (seq heads)
+      (->> (set (map :parent-id items))
+           (mapcat #(vals (get-in db [:items % :woc :items])))
+           (filter #(and (= :fresh-table (get-in % [:data :object-type])) (not (:deleted %))
+                         (contains? heads (get-in % [:data :head-id]))))))))
+
+(defn redraw-table
+  "Board table `table` drawn again from its items, as they are now."
+  [db table]
+  (let [object (try (render/render-object (items/get-item db (:item-id table)) (placeholder/render-context db (:parent-id table)))
+                    (catch :default e (js/console.warn "Could not render table" e) nil))]
+    (if object
+      (-> (items/upsert-item db object) (transient/upsert object))
+      db)))
+
 (defn apply-remote-objects
   "Objects of `board-id` changed by someone else: stored, rendered when they
   came without :gfx, and put into (or taken out of) the render copy and the
