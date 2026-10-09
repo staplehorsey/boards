@@ -57,10 +57,13 @@ export default {
     if (!(t2 > t1) && !paused) throw new Error(`the video does not play: ${t1} -> ${t2}`);
     // The play/pause control flips the state.
     const isPaused = () => page.evaluate(() => document.querySelector('[data-wc=video-player] video').paused);
+    // The clip is 2.2s: back to its start, so it can't end (and pause itself) between the read and the click.
+    await page.evaluate(() => { document.querySelector('[data-wc=video-player] video').currentTime = 0; });
     const before = await isPaused();
     await page.locator('[data-wc=video-controls] button[aria-label=Pause], [data-wc=video-controls] button[aria-label=Play]').first().click();
-    await page.waitForTimeout(400);
-    if ((await isPaused()) === before) throw new Error('the play/pause button did not change the state');
+    let flipped = false;
+    for (let i = 0; i < 10 && !flipped; i++) { await page.waitForTimeout(100); flipped = (await isPaused()) !== before; }
+    if (!flipped) throw new Error('the play/pause button did not change the state');
     // Skipping back moves the time.
     await page.locator('[data-wc=video-controls] button[aria-label^="Skip back"]').click();
     await page.waitForTimeout(200);
