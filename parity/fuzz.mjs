@@ -843,7 +843,16 @@ async function main() {
     if (opt('replay')) {
       const saved = JSON.parse(await readFile(opt('replay'), 'utf8'));
       const res = await play(browser, saved.seed, saved.mode, saved.actions, {trace: TRACE});
-      if (res) { report('replay', saved.seed, saved.mode, res, saved.actions.slice(0, res.step + 1)); failures++; }
+      if (res) {
+        let minimal = saved.actions.slice(0, res.step + 1);
+        // --shrink-replay: shrink it further (e.g. a sequence saved with --no-shrink), into <file>.min.json.
+        if (flag('shrink-replay') && minimal.length > 1) {
+          minimal = await shrink(browser, saved.seed, saved.mode, minimal, signature(res.violations[0]));
+          await writeFile(opt('replay').replace(/\.json$/, '') + '.min.json', JSON.stringify({...saved, actions: minimal, violations: res.violations}, null, 1));
+        }
+        report('replay', saved.seed, saved.mode, res, minimal);
+        failures++;
+      }
       else log(`replay of ${opt('replay')}: no failure on ${TARGET}`);
       return;
     }
