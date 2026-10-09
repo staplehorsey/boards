@@ -17,6 +17,8 @@
             [app.snackbar.state :as snackbar]
             [app.transit :as transit]
             [clojure.string]
+            [cljs.reader :as reader]
+            [geom.paper :as paper]
             [editor.core.model.nodes :as nodes]
             [editor.core.model.ser.mrkdwn :as mrkdwn]
             [board.connector.model :as connector]
@@ -283,7 +285,14 @@
 
 (flow/reg-event ::paste-style paste-style)
 
-(def ^:private payload-attr "data-boards-objects")
+(def ^:private payload-attr
+  "The attribute of the clipboard html that holds the copied objects as EDN, as the original writes it
+  (the table's cells use it too, board.table.clipboard). Original: data-whi-clipboard."
+  "data-whi-clipboard")
+
+(def ^:private old-payload-attr
+  "What this app wrote before it took the original's: the same map as transit. Still read."
+  "data-boards-objects")
 
 (defn object-text
   "The plain text of `object`'s blocks. Original: pGg."
@@ -327,19 +336,35 @@
       (let [objects (vec (with-nested db (:file-id vk) top))
             table-items (table-items-of db (:file-id vk) objects)
             color-defs (used-color-defs db (:file-id vk) objects)
-            data (transit/write (cond-> {:objects objects :table-items table-items :copy-id (str (random-uuid)) :file-id (:file-id vk)}
-                                  (seq color-defs) (assoc :color-defs color-defs)))]
+            ;; As the original writes it: {:objects :items :copy-id :file-id :color-defs} printed as EDN.
+            data (pr-str (cond-> {:objects objects :items (seq table-items) :copy-id (random-uuid) :file-id (:file-id vk)}
+                           (seq color-defs) (assoc :color-defs color-defs)))]
         {:objects objects
          :file-id (:file-id vk)
          :image-id (random-uuid)
          :html (str "<span " payload-attr "=\"" (gstring/htmlEscape data) "\"></span>")
          :text (not-empty (apply str (interpose "\n\n" (remove empty? (map object-text top)))))}))))
 
+(def ^:private edn-readers
+  "The tags of the original's EDN: a path is `#paper` with its JSON, a date `#inst`."
+  {'paper paper/from-json
+   'inst (fn [s] (transit/parse-date-time (clojure.string/replace s "-00:00" "Z")))})
+
+(defn- read-edn-payload [data]
+  (try (let [m (reader/read-string {:readers edn-readers} (gstring/unescapeEntities data))]
+         (when (and (map? m) (seq (:objects m)))
+           (-> m (assoc :table-items (vec (:items m))) (dissoc :items))))
+       (catch :default _ nil)))
+
 (defn read-payload
-  "The objects (and copy id) in clipboard `html`, if it came from a board."
+  "The objects (and copy id) in clipboard `html`, if it came from a board: the original's EDN, or
+  what this app wrote before it (transit)."
   [html]
-  (when-let [[_ data] (and html (re-find (re-pattern (str payload-attr "=\"([^\"]*)\"")) html))]
-    (try (transit/read (gstring/unescapeEntities data)) (catch :default _ nil))))
+  (when html
+    (or (when-let [[_ data] (re-find (re-pattern (str payload-attr "=\"([^\"]*)\"")) html)]
+          (read-edn-payload data))
+        (when-let [[_ data] (re-find (re-pattern (str old-payload-attr "=\"([^\"]*)\"")) html)]
+          (try (transit/read (gstring/unescapeEntities data)) (catch :default _ nil))))))
 
 (defn- top-level
   "The objects not nested in another of `objects`."

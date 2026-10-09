@@ -25,6 +25,12 @@
 
 (defn now [] (UtcDateTime.))
 
+;; Printed as the original prints a date: #inst "2026-10-09T00:31:42.675-00:00".
+(extend-protocol IPrintWithWriter
+  UtcDateTime
+  (-pr-writer [d writer _]
+    (-write writer (str "#inst \"" (.replace ^string (format-date-time d) "Z" "-00:00") "\""))))
+
 (def ^:private write-handlers
   {UtcDateTime (t/write-handler (constantly "DateTime") format-date-time)
    gdate/Date (t/write-handler (constantly "Date") #(.toIsoString ^js % true false))
