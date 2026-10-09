@@ -254,7 +254,8 @@ async function openSession(browser, seed, {target = TARGET, user} = {}) {
       if (/^Failed to load resource/.test(text)) return;
       session.errors.push({kind: 'console', client: name, message: text.split('\n')[0].slice(0, 300)});
     });
-    page.on('dialog', d => d.dismiss().catch(() => {}));
+    // A reload with changes not yet saved asks first (beforeunload): the person leaves anyway.
+    page.on('dialog', d => (d.type() === 'beforeunload' ? d.accept() : d.dismiss()).catch(() => {}));
     page.on('popup', p => p.close().catch(() => {}));
     return {ctx, page, name};
   };
@@ -420,6 +421,11 @@ async function exec(s, a) {
     }
     case 'reload': {
       await settle(page);
+      // In server mode the person waits for "Changes saved" (a reload before that warns first).
+      if (SERVER) {
+        const saved = await page.waitForFunction(() => !window.__boards?.saving?.(), null, {timeout: 15000}).then(() => true, () => false);
+        if (!saved) s.violations.push({kind: 'sync-stuck', message: 'changes still not saved 15s after the last step'});
+      }
       const before = await snapshot(page);
       await page.reload({timeout: 30000});
       await page.waitForFunction(() => window.__parity?.ready?.() && (!window.__boards || window.__boards.connected()), null, {timeout: 30000});
