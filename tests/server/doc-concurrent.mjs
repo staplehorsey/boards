@@ -6,9 +6,18 @@
 import {BASE, api, assert, launchBrowser, login, ready, waitFor} from './lib.mjs';
 
 const results = [];
+// The two pages of the case in hand: after it, both must say what the server holds.
+let pair = null;
+const converged = async () => {
+  if (!pair) return;
+  const [alice, bob] = pair;
+  await settle(2000);
+  const [ta, tb, ts] = [await text(alice.page), await text(bob.page), await stored(bob)];
+  assert.ok(ta === ts && tb === ts, `the pages diverged: Alice ${JSON.stringify(ta)}, Bob ${JSON.stringify(tb)}, server ${JSON.stringify(ts)}`);
+};
 const check = async (label, fn) => {
   if (process.env.ONLY && !label.includes(process.env.ONLY)) return;
-  for (let i = 0; i < +(process.env.REPEAT || 1); i++) try { await fn(); results.push([label, true]); console.log(`  ok   ${label}`); }
+  for (let i = 0; i < +(process.env.REPEAT || 1); i++) try { pair = null; await fn(); await converged(); results.push([label, true]); console.log(`  ok   ${label}`); }
   catch (e) { results.push([label, false]); console.log(`  FAIL ${label}: ${String(e.message).split('\n')[0].slice(0, 300)}`); }
 };
 
@@ -52,6 +61,7 @@ const all = async (alice, bob) => `Alice ${JSON.stringify(await text(alice.page)
 
 // A fresh doc with the one paragraph `first`, open for Alice and Bob (who has its link).
 async function newDoc(alice, bob, first) {
+  pair = [alice, bob];
   const a = alice.page;
   await a.locator('[aria-label="Open sidebar"]').first().click().catch(() => {});
   await a.waitForTimeout(500);
@@ -97,16 +107,31 @@ try {
   const {['invite-url']: inviteUrl} = await api(alice.page, 'workspace.invite', {'workspace-id': workspaceId, email: 'ccbob@test.dev'});
   const bob = await login(browser, 'CcBob', new URL(inviteUrl).pathname);
 
+  // ACK_DELAY=200: the server's answers to writes reach both pages that many ms late (a slow link), so
+  // changes from the other side arrive while an own write is still in flight.
+  const delay = +process.env.ACK_DELAY || 0;
+  if (delay) for (const u of [alice, bob]) {
+    await u.ctx.routeWebSocket(/.*/, ws => {
+      const server = ws.connectToServer();
+      const log = (dir, m) => { if (process.env.LOGWS && typeof m === 'string' && /"type":"(write|written|updated|items)"/.test(m)) console.log(`    ${u.name} ${dir} ${m.slice(0, 700)}`); };
+      ws.onMessage(m => { log('->', m); server.send(m); });
+      server.onMessage(m => { log('<-', m); return (typeof m === 'string' && m.startsWith('{"type":"written"')) ? setTimeout(() => ws.send(m), delay) : ws.send(m); });
+    });
+    await u.page.reload();
+    await ready(u.page);
+  }
+
   console.log('co-editing one paragraph');
 
   await check('typing at different spots: every character survives, both agree', async () => {
     await newDoc(alice, bob, 'Hello world');
     await caretAt(alice.page, 0);
     await caretAt(bob.page, 'end');
+    globalThis.__seen = [await ownCaret(alice.page), await ownCaret(bob.page)];
     await Promise.all([alice.page.keyboard.type('AAAA', {delay: 40}), bob.page.keyboard.type('BBBB', {delay: 40})]);
     await settle(2500);
     const [ta, tb] = [await text(alice.page), await text(bob.page)];
-    assert.ok(ta === 'AAAAHello worldBBBB' && tb === ta, `expected "AAAAHello worldBBBB": ${await all(alice, bob)}`);
+    assert.ok(ta === 'AAAAHello worldBBBB' && tb === ta, `expected "AAAAHello worldBBBB" (carets at the start of typing: ${globalThis.__seen}): ${await all(alice, bob)}`);
     assert.equal(await stored(bob), ta, 'the server holds the same text');
   });
 

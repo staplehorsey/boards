@@ -311,6 +311,14 @@
     (if (map? p) [(:anchor p) (:focus p)] [p p])
     (dom-selection content)))
 
+(defn- reset-to-start?
+  "Whether `now` ([anchor focus]) is the browser's reset of a selection, which takes both ends to the
+  start of a block, and isn't `placed` (what was put in the DOM, {:anchor :focus})."
+  [now placed]
+  (and placed now
+       (not= now [(:anchor placed) (:focus placed)])
+       (every? (fn [pos] (and (vector? pos) (zero? (second pos)))) now)))
+
 (defn- edited [vk object-id] (input/object @flow/app-db vk object-id))
 
 (defn- caret-after!
@@ -1268,6 +1276,11 @@
         ;; reads and writes it as an atom would.
         pending-caret (react/use-ref nil)
         restore-ref (react/use-ref nil)
+        ;; The selection the editor last put in the DOM ({:anchor :focus}), until the user moves it
+        ;; (a key, the pointer, composing). Drawing the text again can take the browser's selection
+        ;; off it (to the start of the block) with nothing left to place it, as when a remote change
+        ;; renders a moment after the caret was placed: the selection is put back.
+        placed-ref (react/use-ref nil)
         mounted (react/use-ref false)
         table? (= :fresh-table (object-type object))
         underlined-ref (react/use-ref nil)
@@ -1435,7 +1448,12 @@
                             (set! (.-current typewriter-prev) (:top c)))
                           (set! (.-current typewriter-prev) nil))
                         ;; The context bar's text controls act on the selection.
-                        (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
+                        (when-let [[a f] (let [now (selection-now (.-current content-ref) (.-current pending-caret))
+                                               placed (.-current placed-ref)]
+                                           (if (reset-to-start? now placed)
+                                             ;; Moved by drawing the text, not by the user: put back.
+                                             (do (place-caret! (.-current content-ref) placed) nil)
+                                             now))]
                           ;; The selection moved on: the word typed is checked.
                           (when (and @typed-at (not= f @typed-at))
                             (reset! typed-at nil)
@@ -1460,7 +1478,13 @@
                                   (some-> (.-current content-ref) .focus)
                                   (caret-after! (.-current pending-caret)))
                   ;; Where the selection is now (the DOM's, or what an edit left to place).
-                  :selection (fn [] (selection-now (.-current content-ref) (.-current pending-caret)))
+                  :selection (fn []
+                               (let [placed (.-current placed-ref)
+                                     now (selection-now (.-current content-ref) (.-current pending-caret))]
+                                 ;; (A selection the browser reset to the start of a block is the one placed.)
+                                 (if (reset-to-start? now placed)
+                                   [(:anchor placed) (:focus placed)]
+                                   now)))
                   :open-link! (fn [] (when-let [[a f] (selection-now (.-current content-ref) (.-current pending-caret))]
                                        (open-link! a f)))
                   :edit! (fn [event]
@@ -1481,6 +1505,9 @@
      (fn []
        (when-let [el (.-current content-ref)]
          (let [h #(on-before-input vk (:item-id object) content-ref (.-current pending-caret) %)
+               ;; The user moves the selection: what was placed no longer holds.
+               unplace (fn [_] (set! (.-current placed-ref) nil))
+               user-input-events ["keydown" "mousedown" "touchstart" "compositionstart"]
                ;; IME composition: the browser composes in the DOM; the
                ;; composed text then replaces the selection it started on.
                copy #(on-copy vk (:item-id object) content-ref (.-current pending-caret) false %)
@@ -1508,6 +1535,7 @@
                          (flow/dispatch-sync ::input/insert-replacement-text! vk (:item-id object) a f text)
                          (caret-after! (.-current pending-caret)))))]
            (.addEventListener el "beforeinput" h)
+           (doseq [e user-input-events] (.addEventListener el e unplace true))
            (.addEventListener el "mouseover" over)
            (.addEventListener el "mouseout" out)
            (.addEventListener el "contextmenu" context)
@@ -1516,6 +1544,7 @@
            (.addEventListener el "compositionstart" start)
            (.addEventListener el "compositionend" end)
            #(do (.removeEventListener el "beforeinput" h)
+                (doseq [e user-input-events] (.removeEventListener el e unplace true))
                 (.removeEventListener el "mouseover" over)
                 (.removeEventListener el "mouseout" out)
                 (.removeEventListener el "contextmenu" context)
@@ -1531,7 +1560,10 @@
        (when-let [pos (or @(.-current pending-caret) (.-current restore-ref))]
          (reset! (.-current pending-caret) nil)
          (set! (.-current restore-ref) nil)
-         (some-> (.-current content-ref) (place-caret! pos)))
+         (some-> (.-current content-ref) (place-caret! pos))
+         ;; Where the browser has it now: until the user moves it, that is where it stays (see `update!`).
+         (set! (.-current placed-ref)
+               (when-let [[a f] (some-> (.-current content-ref) dom-selection)] {:anchor a :focus f})))
        js/undefined)
      ;; After every render.
      js/undefined)
