@@ -55,10 +55,10 @@
 (defmethod lock-aspect? :simple-note [_] true)
 
 (defmulti min-size
-  "Original: ux (board.object.model/min-size)."
+  "The smallest a dragged-out object is: the smallest it resizes to, 24 by 24
+  for a type without one. Original: ux (board.object.model/min-object-size)."
   (fn [object] (get-in object [:data :object-type])))
-(defmethod min-size :default [_] {:width 12 :height 12})
-(defmethod min-size :text [_] {:width 16 :height 16})
+(defmethod min-size :default [object] (or (resize/min-size object) {:width 24 :height 24}))
 
 (defmulti on-add-move
   "The placeholder as it is dragged out to its size: a table counts its
@@ -78,14 +78,28 @@
   (fn [object] (get-in object [:data :object-type])))
 (defmethod starts-at-press? :default [_] false)
 
+(defmulti dragged-placeholder
+  "The placeholder as a type of its own draws it out between the press
+  (`start-page-pos`) and the pointer, or nil to size it from its corner as
+  add-move does. Original: the methods of add-move (K1f) and a type's own drag
+  (a line's: board.wireframe.divider.endpoint)."
+  (fn [_db _vk object _start-page-pos _info] (get-in object [:data :object-type])))
+(defmethod dragged-placeholder :default [_ _ _ _ _] nil)
+
 (defn add-move
   "Sizes the placeholder while dragging from where the press was; a dragged-out
   object isn't autosized. Original: J1f."
-  [db vk start-page-pos start-rect {:keys [page-xy shift?]}]
+  [db vk start-page-pos start-rect {:keys [page-xy shift?] :as info}]
   (let [moved? (or (>= (js/Math.abs (- (:x page-xy) (:x start-page-pos))) 4)
                    (>= (js/Math.abs (- (:y page-xy) (:y start-page-pos))) 4))
-        object (placeholder/placeholder-object db)]
-    (if (and moved? object)
+        object (placeholder/placeholder-object db)
+        drawn (when (and moved? object) (dragged-placeholder db vk object start-page-pos info))]
+    (cond
+      drawn
+      (-> (placeholder/set-placeholder-dragging db true)
+          (placeholder/update-placeholder-object (update drawn :data dissoc :autosize) :visible? true))
+
+      (and moved? object)
       (let [pos (add/snap-point db vk (flow/sub db ::viewport/window->board-pos vk page-xy) (:item-id object))
             press (when (starts-at-press? object)
                     (select-keys (flow/sub db ::viewport/window->board-pos vk start-page-pos) [:x :y]))
@@ -106,7 +120,7 @@
                                                        (update :data dissoc :autosize :arrow-position)
                                                        on-add-move)
                                                    :visible? true)))
-      db)))
+      :else db)))
 
 (flow/reg-event ::add-move' add-move)
 
