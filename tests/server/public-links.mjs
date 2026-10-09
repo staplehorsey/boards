@@ -57,7 +57,7 @@ function caller(jar) {
 // its body and a caller with the visitor's cookie.
 async function visit(id, {address = ip()} = {}) {
   const res = await fetch(`${BASE}/api/account.get-visitor-token`, {method: 'POST',
-    headers: {'content-type': 'application/json', 'x-forwarded-for': address}, body: JSON.stringify({params: {'item-id': id}})});
+    headers: {'content-type': 'application/json', 'x-dev-client-ip': address}, body: JSON.stringify({params: {'item-id': id}})});
   const set = res.headers.get('set-cookie');
   const body = await res.json().catch(() => null);
   return {res, body, setCookie: set, caller: caller(set?.split(';')[0])};
@@ -65,7 +65,7 @@ async function visit(id, {address = ip()} = {}) {
 
 // Opens `url` (the /embed/ route) without an account.
 async function open(url, {address = ip()} = {}) {
-  const res = await fetch(url, {redirect: 'manual', headers: {'x-forwarded-for': address}});
+  const res = await fetch(url, {redirect: 'manual', headers: {'x-dev-client-ip': address}});
   const set = res.headers.get('set-cookie');
   return {res, location: res.headers.get('location'), setCookie: set, caller: caller(set?.split(';')[0])};
 }

@@ -359,14 +359,18 @@ try {
     const made = await mcp('Alice', 'add_comment', {board_id: boardId, object_id: s, text: 'React here'});
     const cid = made.comment_id || made.id || made['item-id'];
     await waitItems(alice, [cid]); await waitItems(bob, [cid]);
-    const react = (p, emoji, user) => ev(p, 'set', cid, ['data', 'reactions', 'user-reactions', '#u:' + user], [emoji]);
-    const [ua, ub] = await Promise.all([alice, bob].map(p => p.page.evaluate(() => String(cljs.core.get(cljs.core.deref(uni.flow.app_db).user, cljs.core.keyword('user-id')) ?? ''))));
-    await both(() => react(alice, '👍', ua || uuid()), () => react(bob, '🎉', ub || uuid()));
+    // As the app's reaction button does (common.comment.state.reactions).
+    const react = (p, emoji) => p.page.evaluate(([cid, emoji]) => cljs.core.swap_BANG_(uni.flow.app_db,
+      d => common.comment.state.reactions.set_reaction(d, cljs.core.uuid(cid), emoji, true)), [cid, emoji]);
+    await both(() => react(alice, '👍'), () => react(bob, '🎉'));
     await sleep(SETTLE);
     const srv = (await serverItems('Alice', workspace, [cid]))[cid];
     const r = JSON.stringify(srv.data.reactions);
     const ok = r.includes('👍') && r.includes('🎉');
-    return {ours: `server reactions ${r}`, lost: !ok, severity: 'medium'};
+    const users = x => JSON.stringify(Object.keys(x?.['user-reactions'] ?? {}).map(k => k.replace(/^#uuid "(.*)"$/, '$1')).sort());
+    const atClients = await Promise.all([alice, bob].map(async p => users((await item(p, cid))?.data?.reactions)));
+    const same = atClients.every(u => u === users(srv.data.reactions));
+    return {ours: `the same at Alice and Bob ${same} (${atClients.join(" / ")} vs server ${users(srv.data.reactions)}); server reactions ${r}`, lost: !ok || !same, severity: 'medium'};
   });
 
   await scenario('voting', 'two vote at once', 'Votes are the voting service\'s rows, one per vote: all counted.', async () => {

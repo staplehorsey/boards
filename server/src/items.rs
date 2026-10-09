@@ -33,6 +33,12 @@ pub struct Item {
     #[sqlx(skip)]
     #[serde(skip)]
     pub merged: bool,
+    /// Who last changed it (`updated-by`): its writer; for a board or doc,
+    /// whoever last changed what is on it. Read where it is asked for
+    /// (`since`, `get`, `children`, a write's answer and live updates).
+    #[sqlx(default)]
+    #[serde(default)]
+    pub updated_by: Option<Uuid>,
 }
 
 /// An item as a client writes it.
@@ -283,6 +289,81 @@ async fn check_parents(tx: &mut sqlx::PgConnection, workspace: Uuid, items: &[It
     Ok(())
 }
 
+/// A comment's reactions are each person's own (`:reactions :user-reactions
+/// {user #{emoji}}`, with `:reacted-at {emoji time}`): a comment write keeps
+/// everyone else's as they are stored and sets only the writer's. So two
+/// people reacting at once both land, whether they write the whole comment
+/// (the app) or change it on the server (MCP), as the original's per-key
+/// diff does (docs/COLLAB-AUDIT.md, 18-19). What is stored is read under the
+/// workspace's write lock, which the write then keeps until its commit.
+async fn keep_others_reactions(tx: &mut sqlx::PgConnection, workspace: Uuid, user: Uuid, items: &mut [ItemWrite]) -> ApiResult<()> {
+    // (A diff of a comment, lane H's, merges by key on its own.)
+    let ids: Vec<Uuid> = items
+        .iter()
+        .filter(|i| i.item_type == "comment" && !i.deleted && !i.data.starts_with('\u{1}'))
+        .map(|i| i.item_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("SELECT 1 FROM workspaces WHERE workspace_id = $1 FOR UPDATE").bind(workspace).execute(&mut *tx).await?;
+    let stored: std::collections::HashMap<Uuid, String> =
+        sqlx::query_as::<_, (Uuid, String)>("SELECT item_id, data FROM items WHERE item_id = ANY($1) AND workspace_id = $2")
+            .bind(&ids)
+            .bind(workspace)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .collect();
+    let me = user.to_string();
+    for it in items.iter_mut().filter(|i| ids.contains(&i.item_id)) {
+        let Some(old) = stored.get(&it.item_id) else { continue };
+        let mut new = crate::transit::decode(&it.data);
+        if !new.is_object() {
+            continue;
+        }
+        if let Some(merged) = merged_reactions(&crate::transit::decode(old)[":reactions"], &new[":reactions"], &me) {
+            new[":reactions"] = merged;
+            it.data = crate::transit::encode(&new);
+        }
+    }
+    Ok(())
+}
+
+/// The reactions of a comment: `old`'s (stored) for everyone but `me`, `new`'s
+/// (written) for `me`; each emoji's first time kept while anyone has it.
+/// None when that is what `new` says already.
+fn merged_reactions(old: &serde_json::Value, new: &serde_json::Value, me: &str) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    let users = |v: &Value| v.get(":user-reactions").and_then(Value::as_object).cloned().unwrap_or_default();
+    let emojis = |s: &Value| -> Vec<String> {
+        s.get("#set").and_then(Value::as_array).or_else(|| s.as_array()).map(|a| a.iter().filter_map(|e| e.as_str().map(String::from)).collect()).unwrap_or_default()
+    };
+    let mut out = users(old);
+    out.remove(me);
+    if let Some(mine) = users(new).get(me) {
+        out.insert(me.to_string(), mine.clone());
+    }
+    let mut at = old.get(":reacted-at").and_then(Value::as_object).cloned().unwrap_or_default();
+    for (k, v) in new.get(":reacted-at").and_then(Value::as_object).into_iter().flatten() {
+        at.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+    at.retain(|e, _| out.values().any(|s| emojis(s).iter().any(|x| x == e)));
+    let merged = if out.is_empty() && at.is_empty() && new.is_null() {
+        Value::Null
+    } else {
+        let mut m = new.as_object().cloned().unwrap_or_default();
+        m.insert(":user-reactions".into(), Value::Object(out));
+        m.insert(":reacted-at".into(), Value::Object(at));
+        Value::Object(m)
+    };
+    let same = |a: &Value, b: &Value| {
+        let norm = |v: &Value| (users(v), v.get(":reacted-at").and_then(Value::as_object).cloned().unwrap_or_default());
+        norm(a) == norm(b)
+    };
+    (!same(&merged, new)).then_some(merged)
+}
+
 /// A write done in a transaction, to publish once it is committed.
 pub(crate) struct Applied {
     pub out: Vec<Item>,
@@ -318,9 +399,10 @@ pub(crate) async fn apply(
     hub: &Hub,
     workspace: Uuid,
     user: Uuid,
-    items: Vec<ItemWrite>,
+    mut items: Vec<ItemWrite>,
     origin: Option<Uuid>,
 ) -> ApiResult<Applied> {
+    keep_others_reactions(&mut *tx, workspace, user, &mut items).await?;
     let n = items.len() as i64;
     let mut items = items;
     // Diff writes (crate::diff): applied to what is stored now. The workspace's row is locked
@@ -426,26 +508,36 @@ pub(crate) async fn apply(
              SELECT * FROM unnest($3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::bool[], $10::bool[])
                WITH ORDINALITY AS t(item_id, parent_id, item_type, data, title, del, restore, ord)),
          up AS (
-             INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, deleted)
-             SELECT item_id, $1, parent_id, item_type, data, title, s.last_stag - $2 + ord, $9, CASE WHEN del THEN now() END
+             INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, updated_by, deleted)
+             SELECT item_id, $1, parent_id, item_type, data, title, s.last_stag - $2 + ord, $9, $9, CASE WHEN del THEN now() END
              FROM input, s
              ON CONFLICT (item_id) DO UPDATE SET
                parent_id = EXCLUDED.parent_id, item_type = EXCLUDED.item_type, data = EXCLUDED.data,
-               title = EXCLUDED.title, stag = EXCLUDED.stag, updated = now(),
+               title = EXCLUDED.title, stag = EXCLUDED.stag, updated = now(), updated_by = EXCLUDED.updated_by,
                -- Deleted stays deleted unless the write deletes (keeping the first time)
                -- or restores it.
                deleted = CASE WHEN EXCLUDED.deleted IS NOT NULL THEN COALESCE(items.deleted, now())
                               WHEN (SELECT i.restore FROM input i WHERE i.item_id = EXCLUDED.item_id LIMIT 1) THEN NULL
                               ELSE items.deleted END
              WHERE items.workspace_id = $1
-             RETURNING item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted),
+             RETURNING item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted, updated_by),
+         -- The boards (and docs) whose content this write changes were last
+         -- changed now, by the writer: once each, in this statement (folders
+         -- show when a board was last edited, as the original does). Their
+         -- stag stays: nothing of the board itself is sent again. A board
+         -- the write itself changes is done above.
+         touched AS (
+             UPDATE items b SET updated = now(), updated_by = $9
+             WHERE b.item_id IN (SELECT DISTINCT parent_id FROM input
+                                  WHERE item_type IN ('object', 'block', 'tb-head', 'tb-row') AND parent_id IS NOT NULL)
+               AND b.item_id <> ALL($3) AND b.workspace_id = $1 AND b.item_type = 'file'),
          -- The board's log (history mode): objects and boards.
          logged AS (
              INSERT INTO item_log (workspace_id, ktag, board_id, item_id, parent_id, item_type, data, title, created, updated, deleted, user_id)
              SELECT workspace_id, stag, CASE WHEN item_type = 'file' THEN item_id ELSE parent_id END,
                     item_id, parent_id, item_type, data, title, created, updated, deleted, $9
              FROM up WHERE item_type = 'file' OR (item_type IN ('object', 'block', 'tb-head', 'tb-row') AND parent_id IS NOT NULL))
-         SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted FROM up ORDER BY stag",
+         SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted, updated_by FROM up ORDER BY stag",
     )
     .bind(workspace)
     .bind(n)
@@ -533,7 +625,7 @@ pub async fn since(db: &PgPool, workspace: Uuid, since: i64) -> ApiResult<(Vec<I
         .await?
         .ok_or_else(|| ApiError::NotFound("workspace".into()))?;
     let items = sqlx::query_as(
-        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted, updated_by
          FROM items WHERE workspace_id = $1 AND stag > $2 ORDER BY stag",
     )
     .bind(workspace)
@@ -545,7 +637,7 @@ pub async fn since(db: &PgPool, workspace: Uuid, since: i64) -> ApiResult<(Vec<I
 
 pub async fn get(db: &PgPool, item_id: Uuid) -> ApiResult<Item> {
     sqlx::query_as(
-        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted, updated_by
          FROM items WHERE item_id = $1",
     )
     .bind(item_id)
@@ -557,7 +649,7 @@ pub async fn get(db: &PgPool, item_id: Uuid) -> ApiResult<Item> {
 /// The children of `parent` (not deleted), in no particular order.
 pub async fn children(db: &PgPool, parent: Uuid) -> ApiResult<Vec<Item>> {
     Ok(sqlx::query_as(
-        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
+        "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted, updated_by
          FROM items WHERE parent_id = $1 AND deleted IS NULL
            AND workspace_id = COALESCE((SELECT workspace_id FROM items WHERE item_id = $1), $1)",
     )
@@ -595,7 +687,8 @@ pub async fn list_log(
     .bind(limit)
     .fetch_all(db)
     .await?;
-    let item = |(ktag, _, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id): Version| Item {
+    let item = |(ktag, by, item_id, parent_id, item_type, data, title, created, updated, deleted, workspace_id): Version| Item {
+        updated_by: by,
         item_id, workspace_id, parent_id, item_type, data, title, stag: ktag, created, updated, deleted, merged: false,
     };
     let mut out = Vec::with_capacity(rows.len());
@@ -629,6 +722,28 @@ pub async fn list_log(
         }));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use serde_json::json;
+
+    /// Each person's reactions are their own: another's stay as stored.
+    #[test]
+    fn a_comment_write_keeps_the_others_reactions() {
+        let old = json!({":user-reactions": {"a": {"#set": ["👍"]}}, ":reacted-at": {"👍": 1}});
+        let new = json!({":user-reactions": {"b": {"#set": ["🎉"]}}, ":reacted-at": {"🎉": 2}});
+        let m = super::merged_reactions(&old, &new, "b").unwrap();
+        assert_eq!(m[":user-reactions"], json!({"a": {"#set": ["👍"]}, "b": {"#set": ["🎉"]}}));
+        assert_eq!(m[":reacted-at"], json!({"👍": 1, "🎉": 2}));
+        // Taking mine back keeps theirs; an emoji nobody has any more goes.
+        let none = json!({":user-reactions": {"a": {"#set": ["👍"]}}, ":reacted-at": {"👍": 1, "🎉": 2}});
+        let m = super::merged_reactions(&json!({":user-reactions": {"a": {"#set": ["👍"]}, "b": {"#set": ["🎉"]}}, ":reacted-at": {"👍": 1, "🎉": 2}}), &none, "b").unwrap();
+        assert_eq!(m[":reacted-at"], json!({"👍": 1}));
+        // What already says so: unchanged.
+        assert!(super::merged_reactions(&old, &old, "a").is_none());
+        assert!(super::merged_reactions(&json!(null), &json!(null), "a").is_none());
+    }
 }
 
 #[cfg(test)]

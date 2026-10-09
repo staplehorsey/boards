@@ -672,7 +672,7 @@ mod tests {
 
     fn item(id: Uuid, parent: Uuid, item_type: &str, stag: i64) -> crate::items::Item {
         let now = chrono::Utc::now();
-        crate::items::Item { item_id: id, workspace_id: Uuid::nil(), parent_id: Some(parent), item_type: item_type.into(), data: "{}".into(), title: String::new(), stag, created: now, updated: now, deleted: None, merged: false }
+        crate::items::Item { item_id: id, workspace_id: Uuid::nil(), parent_id: Some(parent), item_type: item_type.into(), data: "{}".into(), title: String::new(), stag, created: now, updated: now, deleted: None, merged: false, updated_by: None }
     }
 
     /// Rooms per board: a board's objects go to its room, and that they

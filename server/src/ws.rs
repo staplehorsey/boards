@@ -613,6 +613,9 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                         // What it writes as not deleted: if one stays deleted (someone deleted
                         // it meanwhile, and a write doesn't undelete: items.rs), the client is told.
                         let live: HashSet<Uuid> = writes.iter().filter(|w| !w.deleted).map(|w| w.item_id).collect();
+                        // And if the server merged into one (others' reactions on a comment), it gets
+                        // the merged item: its own write's broadcast is one it skips.
+                        let sent: HashMap<Uuid, String> = writes.iter().map(|w| (w.item_id, w.data.clone())).collect();
                         let result = async {
                             items::check_writer(&st.db, role, user, &writes).await?;
                             // (items::write checks the private teams.)
@@ -637,7 +640,14 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                                     json!({})
                                 };
                                 // A diff write that landed over others' changes: the item as merged.
-                                let merged: Vec<&crate::items::Item> = written.iter().filter(|i| i.merged).collect();
+                                // (Or a whole comment that took in others' reactions: it differs from what was sent.)
+                                let merged: Vec<&crate::items::Item> = written
+                                    .iter()
+                                    .filter(|i| {
+                                        i.merged
+                                            || (i.deleted.is_none() && i.item_type == "comment" && sent.get(&i.item_id).is_some_and(|d| !d.starts_with('\u{1}') && *d != i.data))
+                                    })
+                                    .collect();
                                 let deleted: Vec<&crate::items::Item> = written.iter().filter(|i| i.deleted.is_some() && live.contains(&i.item_id)).collect();
                                 let mut answer = json!({"type": "written", "stag": written.last().map(|i| i.stag), "limits": limits, "merged": merged});
                                 if !deleted.is_empty() {

@@ -19,6 +19,8 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_URL: https://${BOARDS_DOMAIN:?set BOARDS_DOMAIN}
+      # Only Caddy reaches the server (it isn't published): its X-Forwarded-For says who a client is.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
       DATABASE_URL: postgres://boards:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/boards
       AUTH: zitadel
       ZITADEL_ISSUER: https://${AUTH_DOMAIN:?set AUTH_DOMAIN}

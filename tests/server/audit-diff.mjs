@@ -81,4 +81,34 @@ await proof('D4', 'a diff of a deleted item leaves it deleted (and says so), unl
   assert.ok(!now.deleted, 'a restoring diff left it deleted');
 });
 
+await proof('D5', 'two concurrent reaction diffs of one comment both land', async () => {
+  const p = await paragraph({'12/a/': 'H'});
+  const comment = uuid();
+  const annId = (await ann.call('account.get-user'))['user-id'];
+  await ann.write(w, [{'item-id': comment, 'parent-id': p.page, 'item-type': 'comment', title: '',
+    data: JSON.stringify(['^ ', '~:user-id', `~u${annId}`, '~:text', 'hi', '~:user-reactions', ['^ ']])}]);
+  const base = (await ann.call('items.get', {'item-id': comment})).stag;
+  const react = (user, emoji) => ({'item-id': comment, 'parent-id': p.page, 'item-type': 'comment', title: '', base,
+    diff: JSON.stringify(['^ ', '~:nw', ['^ ', '~:user-reactions', ['^ ', '~:ow', ['^ ', user, ['~#set', [emoji]]]]]])});
+  const s = await socket(`workspace-id=${w}`, {'x-dev-user': ann.email});
+  // Two reactions, each made against the same version (as two clients do).
+  await s.write([react('~ua1', '👍')]);
+  await s.write([react('~ub2', '🎉')]);
+  s.close();
+  const data = (await ann.call('items.get', {'item-id': comment})).data;
+  assert.ok(data.includes('a1') && data.includes('👍') && data.includes('b2') && data.includes('🎉'), `a reaction was lost: ${data}`);
+});
+
+await proof('D6', 'a diff sets updated-by, and touches the parent doc', async () => {
+  const p = await paragraph({'12/a/': 'H'});
+  const annId = (await ann.call('account.get-user'))['user-id'];
+  const before = await ann.call('items.get', {'item-id': p.page});
+  await ann.write(w, [diffWrite(p, {'13/b/': 'i'})]);
+  const block = await ann.call('items.get', {'item-id': p.block});
+  const page = await ann.call('items.get', {'item-id': p.page});
+  assert.equal(block['updated-by'], annId);
+  assert.equal(page['updated-by'], annId);
+  assert.ok(new Date(page.updated) >= new Date(before.updated), 'the doc was not touched');
+});
+
 report('server audit, diff writes');
