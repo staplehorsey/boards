@@ -519,6 +519,26 @@ mod tests {
         assert_eq!(got[0]["state"]["selection"], json!(["x"]), "still whole: only what changed");
     }
 
+    /// In a crowd a watcher with a selection is still not listed: the pin is
+    /// for those who are, never a way out of the crowd.
+    #[test]
+    fn a_selecting_watcher_in_a_crowd_stays_unlisted() {
+        let (board, me) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut t = Tables::default();
+        let mut seen = Seen::new(me);
+        seen.own(board, &st(0.0, 0.0, "Me"));
+        let watchers: Vec<Uuid> = (0..=CROWD).map(|_| Uuid::new_v4()).collect();
+        for w in &watchers {
+            let mut s = st(9000.0, 9000.0, "Watcher");
+            s["selection"] = json!(["x"]);
+            t.put(board, vec![], *w, *w, false, s, false);
+        }
+        let frame = t.tick(0, false).0.remove(0).0;
+        let v: Value = serde_json::from_str(&seen.of_frame(&frame, &Default::default()).unwrap()).unwrap();
+        assert_eq!(v["presences"].as_array().unwrap().len(), 0, "no watcher listed");
+        assert_eq!(v["watching"], CROWD + 1);
+    }
+
     /// Following someone: their state, wherever they are.
     #[test]
     fn whom_a_socket_follows_is_always_near() {
