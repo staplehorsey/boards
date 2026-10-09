@@ -20,6 +20,8 @@
             [board.text.layout :as layout]
             [board.text.state :as text-state]
             [board.viewport.state :as viewport]
+            [red.color]
+            [theme.state.token]
             [editor.core.state.dimensions :as dimensions]
             [editor.core.state.focus]
             [editor.core.state.input]
@@ -769,6 +771,13 @@
    :h2 [:h3 (page-fs 1.35) (page-lh 1.13) (page-lh 0.66) "0px"]
    :h3 [:h4 (page-fs 1.1) (page-lh 1) (page-lh 0.8) "0px"]})
 
+(def ^:private placeholder-rules
+  "An empty block's placeholder: its text after the caret, faded, on one line
+  cut with an ellipsis. Original: the content class's placeholder rules (nig)."
+  (str "." content-class " ." placeholder-class "." ph-cursor-start-class "::after"
+       "{content:var(--placeholder-content);color:var(--color-placeholder);min-width:100%"
+       ";white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"))
+
 (defn- page-rules
   "The rules of a doc's text theme for the content class `content-cls`: its
   colors, the selection wash, the placeholder and the colors of the editor's
@@ -781,7 +790,7 @@
        "." content-cls "::selection{background-color:transparent}"
        "." content-cls " ::selection{background:var(--native-selection-background)}"
        "." content-cls " a{color:rgb(26,125,204);text-decoration:none}"
-       "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}"
+       placeholder-rules
        ;; The colors of the editor's own context bar.
        ".contextbar-theme-pages{--button:oklch(61% 0.148288 249);--button-hover:oklch(65% 0.136676 249)"
        ";--background:oklch(33% 0.029558 248);--background-dark:#19242E;--selected:oklch(61% 0.148288 249)"
@@ -1051,21 +1060,39 @@
    "--color-text" "oklch(33% 0.029558 248)" "--color-code-line-divider" "oklch(0% 0 248 / 10%)"
    "--color-code-bg" "oklch(90% 0.014 248 / 50%)" :cursor :text "--ideal-text-width" "100%"
    "--color-placeholder" "rgba(41,55,68,0.3)" "--color-code-block-bg" "oklch(90% 0.014 248 / 50%)"
-   "--white-space-placeholder" :nowrap}))
+   "--white-space-placeholder" :nowrap
+   ;; The drawn caret's color (in both color modes). Original: the board text themes' --color-cursor.
+   "--color-cursor" "oklch(60% 0.1489 249)"}))
 
 (defn- text-fill
   "The color the object's text is drawn in (the :fill of the first :text in
   its drawing), which the editor's text takes now that the canvas leaves
   the text of the object being edited to it. Original: the --color-text of
   the editor's theme."
-  [object]
+  [object color-map]
   ;; (A file card's first text is the white type on its icon: its name has the default color.)
+  ;; The drawing holds the light color with its token; the token gives the
+  ;; color in the mode in effect, as the canvas draws it. Original:
+  ;; editor-text-color (fRg), which binds the color mode.
   (when-not (= :attachment (object-type object))
-    (some (fn walk [x]
-            (when (vector? x)
-              (or (when (and (= :text (first x)) (map? (second x))) (:fill (second x)))
-                  (some walk (rest x)))))
-          (get-in object [:data :gfx]))))
+    (if-let [tok (render/text-token object)]
+      (if color-map (color-map tok) tok)
+      (some (fn walk [x]
+              (when (vector? x)
+                (or (when (and (= :text (first x)) (map? (second x)))
+                      (let [{:keys [fill data-fill]} (second x)]
+                        (or (when (and data-fill color-map) (color-map data-fill)) fill)))
+                    (some walk (rest x)))))
+            [(get-in object [:data :gfx]) (get-in object [:data :rgfx])]))))
+
+(defn- editor-text-vars
+  "The editor's text and placeholder colors for `object`: its text color, and
+  that color faded for the placeholder (more on a sticky note). Original:
+  the editor's css vars (iRg)."
+  [object color-map]
+  (when-let [c (text-fill object color-map)]
+    {"--color-text" c
+     "--color-placeholder" (red.color/with-alpha c (if (= :sticky (object-type object)) 0.4 0.3))}))
 
 (defn- metrics
   "Hidden samples of each block type the editor measures. Original: the
@@ -1103,7 +1130,10 @@
   [^js base font-size]
   (let [sel (js/window.getSelection)]
     (when (and base sel (pos? (.-rangeCount sel)))
-      (let [range (.getRangeAt sel 0)
+      ;; The caret is at the selection's focus (the end of a selection made forwards).
+      (let [range (if (.-isCollapsed sel)
+                    (.getRangeAt sel 0)
+                    (doto (js/document.createRange) (.setStart (.-focusNode sel) (.-focusOffset sel)) (.collapse true)))
             auto? (= :auto font-size)
             node (.-startContainer range)
             el (when auto? (some-> (if (= 3 (.-nodeType node)) (.-parentElement node) node) (.closest "[data-block-id]")))
@@ -1372,7 +1402,14 @@
            (when-not draft?
              (.focus el)
              (if (= :all (flow/sub @flow/app-db :board.input.state/autoselect))
-               (doto (js/window.getSelection) (.selectAllChildren el))
+               ;; From the start of the text to its end, in its text nodes: the caret is at the
+               ;; end, and an empty text is a caret before its placeholder. Original: select-all
+               ;; of the editor's model, put in the DOM.
+               (let [first-id (some-> (sort-by (comp str :idx val) (get-in object [:data :content])) first key)
+                     end (last-position object)]
+                 (if (and first-id end)
+                   (place-caret! el {:anchor [first-id 0] :focus end})
+                   (doto (js/window.getSelection) (.selectAllChildren el))))
                (when-let [pos (if-let [block-id (flow/sub @flow/app-db :board.input.state/focus-block)]
                                 [block-id (count (layout/block-text (get-in object [:data :content block-id])))]
                                 (last-position object))]
@@ -1613,7 +1650,7 @@
                :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))
                :id (str "editor-" eid)
                :class (str theme-cls " contextbar-theme-pages " drop-zone-class " us-44a0e978")
-               :style (merge (assoc editor-board-style "--ideal-text-width" "700px" "--color-placeholder" "oklch(62% 0.03 248)"
+               :style (merge (assoc editor-board-style "--ideal-text-width" "700px" "--color-placeholder" "oklch(65% 0.027493 248)"
                                     "--color-text" "oklch(33% 0.029558 248)")
                              (when page-metrics (page-vars page-metrics)))}
          ;; The rules the editor's plugins add (plugin-css).
@@ -1706,7 +1743,12 @@
           frame? (= :frame (object-type object))
           ;; A frame's name is edited in a box over its label. Original: the
           ;; :frame-label editor theme.
-          {lx :x ly :y lw :width} (when frame? (get-in object [:data :text-rect]))
+          ;; An unnamed frame's box is as wide as its placeholder. Original: the
+          ;; label is measured with its placeholder while it is edited.
+          {lx :x ly :y lw :width} (when frame?
+                                    (cond-> (get-in object [:data :text-rect])
+                                      (and (empty? (get-in object [:data :text])) (not (render/has-text? object)))
+                                      (update :width max (js/Math.ceil (layout/measure (placeholder-text object) 13)))))
           [x y] (if frame? (let [p (<sub ::viewport/board->viewport-rect vk {:x lx :y ly :width 0 :height 0})] [(- (:x p) 2) (- (:y p) 2)]) [x y])
           theme-cls (theme-class (theme-variant object theme)
                                  (cond frame? "frame-label" theme-name theme-name :else (str "board-text" (name (text-state/font-size object))))
@@ -1726,8 +1768,10 @@
                :data-wc "editor-board"
                :id (str "editor-" eid)
                :style (cond-> (merge editor-board-style (syntax-vars theme (get-in object [:data :style :color])))
-                        (and (not frame?) (text-fill object)) (assoc "--color-text" (text-fill object))
-                        frame? (assoc "--color-text" "oklch(62% 0.03 248)" "--color-placeholder" "rgba(121,136,151,0.3)"))}
+                        (not frame?) (merge (editor-text-vars object (<sub :theme.state.token/board-color-map vk)))
+                        frame? (merge (let [c ((<sub :theme.state.token/board-color-map vk) "bg/silver")]
+                                       ;; The label's color, as the canvas draws it in the mode in effect.
+                                       {"--color-text" c "--color-placeholder" (red.color/with-alpha c 0.3)})))}
          ;; The theme's text rules. The canvas leaves the text of the object
          ;; being edited to the editor (its caret is the synthetic one).
          ;; (The theme's spelling colors: the underline of a misspelled word.)
@@ -1737,7 +1781,8 @@
                       ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
                       ;; The selection is a translucent wash over the text, not the browser's.
                       "." content-cls "::selection{background-color:transparent}"
-                      "." content-cls " ::selection{background:var(--native-selection-background)}")]
+                      "." content-cls " ::selection{background:var(--native-selection-background)}"
+                      placeholder-rules)]
          [:div {:class (cx interactive-class (css :position :relative :height "100%"))
                 :data-wc "editor-interactive-content"}
           [:div {:class (cx interactive-dom-class (css :height "100%"))
@@ -1745,7 +1790,7 @@
                  :id (str "interactive-" eid)
                  :ref #(set! (.-current interactive-ref) %)
                  :style (if frame?
-                          {:line-height "16px" :font-style :normal :box-shadow "oklch(0.61 0.15 249) 0px 0px 0px 2px"
+                          {:line-height "16px" :font-style :normal :box-shadow "oklch(61% 0.148288 249) 0px 0px 0px 2px"
                            :text-align align :font-size (px font-size) :font-weight :normal
                            :background-color "var(--us-bg-base-4315fdef)" :width (px (+ lw 4))
                            :font-family layout/font-family :height "20px"}
