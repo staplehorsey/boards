@@ -13,6 +13,8 @@ export default {
     await add.click();
     await page.locator('[data-wc=multipage-new-tab]').getByText('Board', {exact: true}).click();
     await page.waitForTimeout(800);
+    // The new board's tab starts renaming (its input isn't a drag handle); Enter keeps the title.
+    await page.keyboard.press('Enter');
     await checkpoint('two-tabs');
     const tabs = page.locator('[data-wc=multipage-tab]');
     const before = await tabs.evaluateAll(els => els.map(e => e.getAttribute('data-item-id')));
