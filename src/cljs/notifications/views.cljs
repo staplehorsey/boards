@@ -150,7 +150,7 @@
         unread (<sub ::state/unread-count)]
     [:div {:data-wc "inbox-empty"
            :style {:position "absolute" :inset 0 :z-index 5 :display "flex" :flex-direction "column" :align-items "center"
-                   :justify-content "center" :gap 8 :background-color bg-canvas :color fg-subtle}}
+                   :justify-content "center" :gap 8 :background-color bg-canvas :color "var(--us-fg-subtle-ec02c4a4)"}}
      [icon/icon {:icon :inbox-20 :width 48 :height 48}]
      [:div {:style {:font-size 16}}
       (if (zero? total)

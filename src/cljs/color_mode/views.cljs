@@ -26,6 +26,8 @@
     (react/use-effect
      (fn []
        (set-theme! (theme-classes mode))
+       ;; Native controls (checkboxes, selects, date inputs) match the mode too.
+       (set! (.. js/document -documentElement -style -colorScheme) (if (= :dark mode) "dark" "light"))
        ;; The effective light/dark mode, for pages served before the app runs.
        (.set (goog.net.Cookies/getInstance) "whicme" (if (= :dark mode) "dark" "light")
              #js {:maxAge cookie-max-age :path "/" :sameSite "lax"})

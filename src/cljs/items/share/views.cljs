@@ -225,7 +225,7 @@
 (defn- tab-button [tab id label]
   [:button {:type :button :role :tab :aria-selected (= id @tab) :on-click #(reset! tab id)
             :style {:border :none :background :none :font "inherit" :cursor :pointer :padding "4px 0"
-                    :font-weight (if (= id @tab) 600 400) :opacity (if (= id @tab) 1 0.6)
+                    :font-weight (if (= id @tab) 600 400) :opacity (if (= id @tab) 1 0.75)
                     :border-bottom (if (= id @tab) "2px solid currentColor" "2px solid transparent")}}
    label])
 
