@@ -272,6 +272,7 @@ mod tests {
             data: data.into(),
             title: title.into(),
             stag: 1,
+            updated_by: None,
             created: t,
             updated: t,
             deleted: None,
