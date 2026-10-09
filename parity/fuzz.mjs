@@ -245,9 +245,10 @@ async function openSession(browser, seed, {target = TARGET, user} = {}) {
   const session = {errors: [], target};
   const newPage = async (name) => {
     const ctx = await browser.newContext({viewport: VIEWPORT, deviceScaleFactor: 1, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write']});
-    // Each client its own random stream: two clients with the same one would make the same ids.
-    // (Only A's needs to be reproducible; every page of the second client takes a fresh one.)
-    await ctx.addInitScript(initScript, {seed, salted: name !== 'A', fixture: SERVER ? null : fixture});
+    // Ids made from the same random stream would be the same ids: in server mode every page takes a
+    // fresh stream (the server keeps the ids of every run, and the two clients share it); locally
+    // the stream is the seed's, so a run replays.
+    await ctx.addInitScript(initScript, {seed, salted: !!SERVER, fixture: SERVER ? null : fixture});
     const page = await ctx.newPage();
     page.setDefaultTimeout(4000);
     page.on('pageerror', e => session.errors.push({kind: 'pageerror', client: name, message: String(e.message).split('\n')[0]}));
