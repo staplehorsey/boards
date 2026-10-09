@@ -61,6 +61,20 @@ export function readDoc() {
     if (b.closest('[role=note]')) o.callout = true;
     const pad = parseFloat(getComputedStyle(b).paddingLeft);
     if (pad) o.pad = Math.round(pad);
+    // The text of the block that is bold, italic, struck through or code, by how it is drawn.
+    if (!/^h\d$/.test(o.tag) && o.tag !== 'code') {
+      const marked = [];
+      const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const n = walker.currentNode, cs = getComputedStyle(n.parentElement);
+        const text = clean(n.data);
+        if (!text.trim()) continue;
+        const kinds = [+cs.fontWeight >= 600 && 'b', cs.fontStyle === 'italic' && 'i',
+                       /line-through/.test(cs.textDecorationLine) && 's', /Monsical|mono/i.test(cs.fontFamily) && 'code'].filter(Boolean);
+        if (kinds.length) marked.push(kinds.join('+') + ':' + text);
+      }
+      if (marked.length) o.marked = marked.join('|');
+    }
     const box = b.querySelector('[role=checkbox]');
     if (box) o.checked = box.getAttribute('aria-checked') === 'true';
     return o;

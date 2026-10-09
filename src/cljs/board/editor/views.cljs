@@ -906,6 +906,12 @@
      (rule (str c " " (m :checklist)) :list-style "none")
      (rule (str c " " (m :checklist) " ." checkbox-inner-class) :width "16px" :height "16px" :position "absolute")
      (rule (str c " " (m :togglelist)) :list-style "none")
+     ;; The marks. Original: the :default styles of the marks (yD [:default :code] …).
+     (rule (str c " ." (second (mark-tags :code))) :background-color "var(--color-inline-code-bg,var(--color-code-bg))"
+           :background-clip "padding-box" :border "1px solid var(--color-code-border)" :border-radius "2px"
+           :font-family "Monsical, Courier, monospace" :font-size "0.85em" :padding "2px 5px" :margin-right "1px")
+     (rule (str c " ." (second (mark-tags :highlight))) :color "inherit" :background-color "var(--color-highlight-bg)"
+           :mix-blend-mode "var(--highlight-blend-mode)")
      ;; Inside a callout the blocks sit closer.
      (let [in (str c " " (m :callout) " ." child-block-class " ")]
        (str (rule (apply str (interpose "," (concat [(str in p) (str in "." divider-class)]

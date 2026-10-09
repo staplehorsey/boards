@@ -274,4 +274,8 @@ export const CASES = [
   {name: "slash-in-text", steps: [
     {"type": "a/b", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "a/b"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 3], "focus": [1, 3]}},
   ]},
+  {name: "md-bullet-star", steps: [{"type": "* bul"}]},
+  {name: "inline-marks", steps: [{"type": "a `co` and *b*!"}, {"type": " _i_ ~s~"}]},
+  {name: "inline-after-word", steps: [{"type": "a*b* c"}]},
+  {name: "symbols", steps: [{"type": "a -> b -- c => d"}]},
 ];
