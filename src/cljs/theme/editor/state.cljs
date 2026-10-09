@@ -115,12 +115,14 @@
         (items/all-items db)))
 
 (flow/reg-sub ::library-themes
-              ;; The custom themes, by name.
-              (fn [db]
-                (->> (items/all-items db)
+              ;; The custom themes, by name. (From the item store, not the whole db: not
+              ;; worked out again after every change of the db, a pointer move's.)
+              (fn [roots]
+                (->> (items/all-items {:items roots})
                      (filter #(and (= :theme (:item-type %)) (get-in % [:data :library?]) (not (items/deleted? %))))
                      (sort-by #(str/lower-case (or (get-in % [:data :title]) "")))
-                     vec)))
+                     vec))
+              [:items.state/parent-roots])
 
 (flow/reg-sub ::current-theme-name
               ;; The name of the theme the board uses: a library theme it took, else its own.
@@ -198,4 +200,4 @@
 
 (flow/reg-event ::new-template new-template)
 
-(flow/reg-sub ::library-folder (fn [db] (library-folder db)))
+(flow/reg-sub ::library-folder (fn [roots] (library-folder {:items roots})) [:items.state/parent-roots])
