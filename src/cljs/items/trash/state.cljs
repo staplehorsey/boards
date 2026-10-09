@@ -17,12 +17,17 @@
 ;; adapter does (src/bridge.js over xgc), it lists the removed items that
 ;; take part in the tree.
 (flow/reg-sub ::trash
-              (fn [db]
-                (when-let [trash (items/get-item db (flow/sub db ::trash-id))]
-                  (with-pinned-items trash
-                    (->> (items/all-items db)
-                         (filter #(and (tree/orderable-tree-item? %) (items/removed? %) (not (items/deleted? %))))
-                         (map :item-id))))))
+              ;; Read from the item store's own subscriptions, not the whole db: worked out
+              ;; again when items change, not after every change of the db (a pointer move).
+              (fn [{:keys [roots heads trash-id]}]
+                (let [db {:items roots :item-ids heads}]
+                  (when-let [trash (items/get-item db trash-id)]
+                    (with-pinned-items trash
+                      (->> (items/all-items db)
+                           ;; (The cheap tests first: a board's objects are most of the items.)
+                           (filter #(and (items/removed? %) (not (items/deleted? %)) (tree/orderable-tree-item? %)))
+                           (map :item-id))))))
+              (fn [] {:roots [:items.state/parent-roots] :heads [:items.state/item-heads] :trash-id [::trash-id]}))
 
 (flow/reg-sub ::item-or-parent-removed?
               (fn [db item-id]

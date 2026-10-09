@@ -129,6 +129,11 @@ await run('color modes', async browser => {
       await page.keyboard.press('Escape');
     });
     await step(`${mode}: the sign-in page follows the app's mode`, async () => {
+      // The built-in sign-in page; with Zitadel, /auth/login goes to the identity provider's.
+      if ((await (await fetch(`${BASE}/app-config`)).json()).auth !== 'builtin') {
+        console.log('    (skipped: the server signs in through Zitadel)');
+        return;
+      }
       const other = await browser.newContext({viewport: {width: 1300, height: 860}});
       await other.addCookies((await ctx.cookies()).filter(c => c.name === 'whicme'));
       const signIn = await other.newPage();

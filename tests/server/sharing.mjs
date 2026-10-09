@@ -3,7 +3,7 @@
 // "Shared with you" tree; links and the Share dialog make shares too.
 //
 //   BOARDS_URL=http://localhost:8297 node tests/server/sharing.mjs
-import {BASE, api, assert, email, login, objects, run, step, tool, waitFor} from './lib.mjs';
+import {BASE, api, assert, editing, email, login, objects, run, step, tool, waitFor} from './lib.mjs';
 
 const account = page => page.evaluate(() => window.__boards.account());
 const addSticky = async (token, boardId, text) => {
@@ -47,6 +47,7 @@ await run('sharing', async browser => {
     await bob.page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
     await tool(bob.page, 'Sticky note');
     await bob.page.mouse.click(700, 500);
+    await editing(bob.page);
     await bob.page.keyboard.type('From Bob');
     await bob.page.keyboard.press('Escape');
     await waitFor(async () => (await texts(page)).includes('From Bob'), {message: 'Bob\'s note at Alice'});
