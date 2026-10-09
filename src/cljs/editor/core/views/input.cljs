@@ -590,6 +590,46 @@
             (reg-checkpoint object-id)
             (assoc ::caret [id (+ from (count by))]))))))
 
+(def ^:private inline-shortcuts
+  "The delimiter typed around text that marks it. Original: X2b."
+  {"*" :b "_" :i "`" :code "~" :s})
+
+(defn- inline-shortcut
+  "When `typed` (a delimiter, just typed before the caret `pos` of a doc)
+  closes one typed before it (\"*bold*\", \"`code`\"), the text between them
+  marked and the delimiters gone, a step of the history of its own; nil
+  otherwise. The opening delimiter is the first one to the left, after a
+  non-word character or at the block's start, not doubled, and the text
+  marked doesn't end with a space. Original: the inline shortcuts of the
+  markdown-shortcuts hook (Z2b, R2b, S2b)."
+  [db vk object-id [id off] typed]
+  (when-let [mark (and (:page? vk) (get inline-shortcuts typed))]
+    (let [o (object db vk object-id)
+          block (get-in o [:data :content id])
+          text (nodes/text (:content block))
+          close (dec off)
+          before (when (pos? close) (subs text (dec close) close))
+          open (when (and before (not (re-find #"\s" before)) (not= typed before))
+                 (loop [j (dec close)]
+                   (cond (neg? j) nil
+                         (= typed (subs text j (inc j)))
+                         (when (or (zero? j) (re-find #"\W" (subs text (dec j) j))) j)
+                         :else (recur (dec j)))))]
+      (when (and open (not= :code-block (:tag block))
+                 (not-any? #(= :code (nodes/mark-key %)) (marks-at-pos o [id close])))
+        (let [content (-> (:content block)
+                          (nodes/delete-range close off)
+                          (nodes/delete-range open (inc open))
+                          (nodes/set-mark open (dec close) mark true))
+              db (-> (reg-checkpoint db object-id) (before-edit o nil [[id off] [id off]]))
+              end [id (dec close)]]
+          (-> (save-object db vk (assoc-in o [:data :content id :content] content))
+              (reg-checkpoint object-id)
+              ;; What is typed next isn't marked.
+              (assoc ::pending-marks {:pos end :marks (filterv #(not= mark (nodes/mark-key %))
+                                                               (nodes/marks-at content (dec close)))})
+              (assoc ::caret end)))))))
+
 (defn insert-replacement-text!
   "Replaces the selection from `anchor` to `focus` with `text` (a soft
   return when \"\\n\"). The plugins may take the text over first (a
@@ -612,7 +652,9 @@
               db (-> (save-object db vk o)
                      (dissoc ::pending-marks)
                      (assoc ::caret [(first start) (+ (second start) (count text))]))
-              db (replace-symbol db vk object-id [(first start) (+ (second start) (count text))])]
+              caret [(first start) (+ (second start) (count text))]
+              db (or (inline-shortcut db vk object-id caret text)
+                     (replace-symbol db vk object-id caret))]
           (hooks/run hooks/on-insert-nodes-at-focus-hook db object-id vk text)))))
     db))
 
