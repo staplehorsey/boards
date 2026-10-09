@@ -656,8 +656,11 @@
                                                              :data-user-id (some-> (:user-id attrs) str)
                                                              :data-team-id (some-> (:team-id attrs) str)
                                                              :data-item-id (some-> (:item-id attrs) str)
-                                                             :style {:background "oklch(72% 0.154803 301 / 15%)" :border-radius "4px"
-                                                                     :color "oklch(55% 0.17 301)" :padding "0 2px"}
+                                                             :style (if (:user-id attrs)
+                                                                      {:background "var(--color-person-chip-bg, oklch(72% 0.154803 301 / 15%))" :border-radius "4px"
+                                                                       :color "var(--color-person-chip-text, oklch(55% 0.17 301))" :padding "0 2px"}
+                                                                      {:background "var(--color-ref-bg, oklch(72% 0.154803 301 / 15%))" :border-radius "4px"
+                                                                       :color "var(--color-ref-text, oklch(55% 0.17 301))" :padding "0 2px"})
                                                              :on-click (when (:item-id attrs)
                                                                          (fn [_]
                                                                            (flow/dispatch :editor.ref.preview.state/close)
@@ -769,18 +772,27 @@
    :h2 [:h3 (page-fs 1.35) (page-lh 1.13) (page-lh 0.66) "0px"]
    :h3 [:h4 (page-fs 1.1) (page-lh 1) (page-lh 0.8) "0px"]})
 
-(defn- page-rules
-  "The rules of a doc's text theme for the content class `content-cls`: its
-  colors, the selection wash, the placeholder and the colors of the editor's
-  own context bar."
-  [content-cls]
-  (str "." content-cls "{color:var(--color-text)"
-       ";white-space:pre-wrap;overflow-wrap:break-word"
-       ";--color-spelling-underline:oklch(60% 0.1775 16);--color-spelling-bg:oklch(60% 0.1775 16 / 10%)"
-       ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
+(defn- selection-rules
+  "The selection wash of an editor with the theme class `theme-cls`: the
+  theme's blur color, its focus color while the editor has the focus.
+  Original: the theme's :focus-within rule and the content's
+  --native-selection-background."
+  [theme-cls content-cls]
+  (str "." theme-cls ":focus-within{--selection-color:var(--color-selection-focus)"
+       ";--callout-selection-color:var(--color-selection-focus-callout,var(--color-selection-focus))}"
+       "." content-cls "{--native-selection-background:var(--selection-color)}"
        "." content-cls "::selection{background-color:transparent}"
-       "." content-cls " ::selection{background:var(--native-selection-background)}"
-       "." content-cls " a{color:rgb(26,125,204);text-decoration:none}"
+       "." content-cls " ::selection{background:var(--native-selection-background)}"))
+
+(defn- page-rules
+  "The rules of a doc's text theme (pages) for the theme class `theme-cls`
+  and content class `content-cls`: its colors, the selection wash, the
+  placeholder and the colors of the editor's own context bar."
+  [theme-cls content-cls]
+  (str "." content-cls "{color:var(--color-text)"
+       ";white-space:pre-wrap;overflow-wrap:break-word}"
+       (selection-rules theme-cls content-cls)
+       "." content-cls " a{color:var(--color-link);text-decoration:none}"
        "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}"
        ;; The colors of the editor's own context bar.
        ".contextbar-theme-pages{--button:oklch(61% 0.148288 249);--button-hover:oklch(65% 0.136676 249)"
@@ -835,7 +847,8 @@
       :nest ^{:key (str id)} [nest-views/nest-block (-> attrs (update :class str " nest default-nest") (dissoc :style)) block]
       :divider ^{:key (str id)}
       [:div (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)" :margin (str (page-lh 1) " auto")
-                                 :height "16px" :padding-left 0 :color "oklch(0.75 0.015 248)"})
+                                 :height "16px" :padding-left 0
+                                 :color (if (= :line (:deco block)) "var(--color-divider, oklch(0.75 0.015 248))" "var(--color-divider-diamonds, oklch(0.75 0.015 248))")})
        (if (= :line (:deco block))
          [:svg {:width "100%" :height 16 :role "separator"} [:rect {:y "50%" :height 1 :width "100%" :fill "currentColor"}]]
          [:svg {:width 28 :height 16 :role "separator" :style {:display :block :margin "0 auto"}}
@@ -858,7 +871,7 @@
                                                    :else :editor.toggle.state/toggle-block-id)
                                              (:item-id object) id))
                   :style {:width "16px" :height "16px" :border 0 :background :none :cursor :pointer :padding 0
-                          :color "rgb(26,125,204)" :display :flex :align-items :center :justify-content :center}}
+                          :color "var(--color-link, rgb(26,125,204))" :display :flex :align-items :center :justify-content :center}}
          [:svg {:width 5 :height 9 :fill "currentColor"
                 :style {:transform (if (:collapsed? block) "none" "rotate(90deg)")}}
           [:path {:d "M4.7962 4.9004C5.0679 4.6892 5.0679 4.3108 4.7962 4.0996L0.97649 1.13032C0.59428 0.83321 0 1.07691 0 1.53075V7.4693C0 7.9231 0.59428 8.1668 0.97649 7.8697L4.7962 4.9004Z"}]]]]
@@ -873,7 +886,7 @@
        handle
        (when-let [g (:gutter block)]
          [:span {:aria-hidden true :style {:position :absolute :left 0 :top 0 :width (px (:width g)) :text-align :center
-                                           :user-select :none :pointer-events :none :color "oklch(0% 0 248 / 30%)"}}
+                                           :user-select :none :pointer-events :none :color "var(--color-code-line-number)"}}
           (:line-n block)])
        (block-content object eid i n block mistakes)]
       (:ul :ol) ^{:key (str id)} [:li (assoc attrs :aria-level (inc level))
@@ -961,7 +974,7 @@
                               [^{:key (str "q" (ffirst quote-run))}
                                [:blockquote {:class (str block-class " " (:quote-block metrics-classes))
                                              :style {:position :relative :margin "7px auto" :max-width "var(--ideal-text-width)"
-                                                     :box-shadow "inset 3px 0 0 rgb(35,134,222)"}}
+                                                     :box-shadow "inset 3px 0 0 var(--us-bg-quote-1-b3d50fa2)"}}
                                 blocks]]
                               blocks)))
                         (partition-by (fn [[_ b]] (pos? (:quote-level b 0))) callout-run)))]
@@ -995,13 +1008,14 @@
                    [:div {:class (str block-class " " (:code-block metrics-classes))
                           :style (if (= :page (object-type object))
                                    {:max-width "var(--ideal-text-width)" :margin (str (page-lh 0.66) " auto 0") :padding "8px 0"
-                                    :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"}
-                                   {:position :relative :padding "8px 0" :background "oklch(90% 0.014 248 / 50%)" :border-radius "4px"
-                                    :border "1px solid oklch(0% 0 248 / 10%)" :box-sizing "border-box"
+                                    :background "var(--color-code-block-bg)" :border-radius "4px"
+                                    :box-shadow "inset 0 0 0 1px var(--color-code-border)"}
+                                   {:position :relative :padding "8px 0" :background "var(--color-code-block-bg)" :border-radius "4px"
+                                    :border "1px solid var(--color-code-border)" :box-sizing "border-box"
                                     :width (if code-object? "100%" "fit-content")})}
                     (when gutter
                       [:div {:aria-hidden true :style {:position :absolute :top 0 :bottom 0 :left (:width gutter)
-                                                       :border-left "1px solid oklch(0% 0 248 / 10%)" :pointer-events :none}}])
+                                                       :border-left "1px solid var(--color-code-line-divider)" :pointer-events :none}}])
                     (doall (map-indexed (fn [i [id b]] (render [id (cond-> b gutter (assoc :gutter gutter :line-n (inc i)))])) run))]]
                   :else (map render run))))
             (partition-by (fn [[_ b]] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) bs))))
@@ -1052,6 +1066,99 @@
    "--color-code-bg" "oklch(90% 0.014 248 / 50%)" :cursor :text "--ideal-text-width" "100%"
    "--color-placeholder" "rgba(41,55,68,0.3)" "--color-code-block-bg" "oklch(90% 0.014 248 / 50%)"
    "--white-space-placeholder" :nowrap}))
+
+(def ^:private pages-theme-vars
+  "The colors of the doc editor's theme (pages): the color mode's theme
+  tokens, so a doc, its blocks, caret and selection follow the color mode.
+  Original: the theme-pages-pages rule (its variables, as the page shows them)."
+  {"--callout-colors-blue-bg" "var(--us-bg-callout-blue-3a5b90a9)"
+   "--callout-colors-blue-fg" "var(--us-fg-callout-blue-9fafceff)"
+   "--callout-colors-brown-bg" "var(--us-bg-callout-brown-b5be021a)"
+   "--callout-colors-brown-fg" "var(--us-fg-callout-brown-f7acdebd)"
+   "--callout-colors-dark-green-bg" "var(--us-bg-callout-dark-green-8c92ead1)"
+   "--callout-colors-dark-green-fg" "var(--us-fg-callout-dark-green-d270c633)"
+   "--callout-colors-dark-purple-bg" "var(--us-bg-callout-dark-purple-322face5)"
+   "--callout-colors-dark-purple-fg" "var(--us-fg-callout-dark-purple-1a88d102)"
+   "--callout-colors-green-bg" "var(--us-bg-callout-green-874cf1ab)"
+   "--callout-colors-green-fg" "var(--us-fg-callout-green-6fd8987e)"
+   "--callout-colors-orange-bg" "var(--us-bg-callout-orange-0712ebff)"
+   "--callout-colors-orange-fg" "var(--us-fg-callout-orange-a885fca1)"
+   "--callout-colors-pale-red-bg" "var(--us-bg-callout-pale-red-b38f2471)"
+   "--callout-colors-pale-red-fg" "var(--us-fg-callout-pale-red-39df094b)"
+   "--callout-colors-purple-bg" "var(--us-bg-callout-purple-6850bc33)"
+   "--callout-colors-purple-fg" "var(--us-fg-callout-purple-405bc5ea)"
+   "--callout-colors-red-bg" "var(--us-bg-callout-red-d313f877)"
+   "--callout-colors-red-fg" "var(--us-fg-callout-red-8d9e653a)"
+   "--callout-colors-silver-bg" "var(--us-bg-callout-silver-69845ba3)"
+   "--callout-colors-silver-fg" "var(--us-fg-callout-silver-bc3917a5)"
+   "--callout-colors-whimsy-blue-bg" "var(--us-bg-callout-whimsy-blue-5fe384fa)"
+   "--callout-colors-whimsy-blue-fg" "var(--us-fg-callout-whimsy-blue-03dd0103)"
+   "--callout-colors-yellow-bg" "var(--us-bg-callout-yellow-156b1723)"
+   "--callout-colors-yellow-fg" "var(--us-fg-callout-yellow-e6138eb6)"
+   "--callout-selection-color" "var(--color-selection-blur)"
+   "--color-card-bg" "var(--us-bg-card-55ed8e50)"
+   "--color-card-border" "var(--us-border-base-1a2a8605)"
+   "--color-checklist-border" "var(--us-fg-accent-blue-5536ed72)"
+   "--color-checklist-done-bg" "var(--us-fg-accent-gray-6baff86a)"
+   "--color-checklist-done-link" "var(--us-fg-accent-blue-5536ed72)"
+   "--color-checklist-done-text" "var(--us-fg-subtlest-275828fc)"
+   "--color-checklist-hover-bg" "var(--us-bg-checklist-hover-91d11daa)"
+   "--color-checklist-todo-bg" "rgba(0,0,0,0)"
+   "--color-code-bg" "var(--us-bg-code-35591e51)"
+   "--color-code-block-bg" "var(--us-bg-code-35591e51)"
+   "--color-code-border" "var(--us-border-code-55180681)"
+   "--color-code-line-divider" "var(--us-border-code-55180681)"
+   "--color-code-line-number" "var(--us-code-line-number-4ebaf3f3)"
+   "--color-cursor" "var(--us-fg-accent-blue-5536ed72)"
+   "--color-divider-diamonds" "var(--us-fg-subtler-5522f09d)"
+   "--color-divider" "var(--us-border-base-1a2a8605)"
+   "--color-highlight-bg" "oklch(80% 0.1551 89 / 25%)"
+   "--color-image-border" "var(--us-border-doc-block-50bbd602)"
+   "--color-image-caption" "var(--us-fg-subtler-5522f09d)"
+   "--color-link-underline-hover" "var(--us-bg-link-underline-hover-f28d13ce)"
+   "--color-link-underline" "var(--us-bg-link-underline-137162a5)"
+   "--color-link" "var(--us-fg-accent-blue-5536ed72)"
+   "--color-nest-bg" "var(--us-bg-nest-0548ef13)"
+   "--color-person-chip-bg-hover" "var(--us-bg-chip-hover-758ae646)"
+   "--color-person-chip-bg" "var(--us-bg-chip-rest-f5d6dc21)"
+   "--color-person-chip-border" "var(--us-border-chip-rest-17ab7e1d)"
+   "--color-person-chip-text" "var(--us-fg-chip-rest-2f789d14)"
+   "--color-placeholder" "var(--us-fg-subtler-5522f09d)"
+   "--color-prs-comment" "var(--us-fg-syntax-comment-4c53014e)"
+   "--color-prs-function" "var(--us-fg-syntax-function-360dcbb8)"
+   "--color-prs-keyword" "var(--us-fg-syntax-keyword-203ba099)"
+   "--color-prs-operator" "var(--us-fg-syntax-operator-e09d970b)"
+   "--color-prs-punctuation" "var(--us-fg-syntax-punctuation-a74d987e)"
+   "--color-prs-string" "var(--us-fg-syntax-string-4dd64c4b)"
+   "--color-prs-symbol" "var(--us-fg-syntax-symbol-f27dbb6e)"
+   "--color-prs-variable" "var(--us-fg-syntax-variable-43a74ae2)"
+   "--color-quote-text" "var(--us-fg-subtle-ec02c4a4)"
+   "--color-ref-bg-hover" "var(--us-bg-ref-hover-24d1cb8f)"
+   "--color-ref-bg" "var(--us-bg-ref-rest-3067f19c)"
+   "--color-ref-text" "var(--us-fg-ref-rest-980d2791)"
+   "--color-search-menu-text" "var(--us-fg-subtlest-275828fc)"
+   "--color-selection-blur" "var(--us-bg-selection-blur-7cb5c493)"
+   "--color-selection-focus-callout" "var(--us-bg-selection-focus-callout-0532ca40)"
+   "--color-selection-focus" "var(--us-bg-selection-focus-843cf768)"
+   "--color-spelling-bg" "oklch(60% 0.1775 16 / 10%)"
+   "--color-spelling-underline" "var(--us-fg-accent-danger-b6a01cf0)"
+   "--color-text" "var(--us-fg-base-3a2db074)"
+   "--color-viewport-bg" "var(--us-bg-page-b93984ee)"
+   "--quote-colors" "var(--us-bg-quote-1-b3d50fa2), var(--us-bg-quote-2-9442c3e6), var(--us-bg-quote-3-a2295eaa)"
+   "--selection-blend-mode" "multiply"
+   "--selection-color" "var(--color-selection-blur)"})
+
+(def ^:private boards-theme-vars
+  "The caret and selection colors of a board object's text editor (the text
+  colors are the object's). Original: the theme-boards rule."
+  {"--color-cursor" "oklch(60% 0.1489 249)"
+   "--color-selection-blur" "var(--us-board-selection-blur-636a6aff)"
+   "--color-selection-focus" "var(--us-board-selection-focus-2b43a2de)"
+   "--color-selection-focus-callout" "oklch(60% 0.1489 249 / 30%)"
+   "--selection-color" "var(--color-selection-blur)"
+   "--color-link" "var(--us-board-text-link-a3c0f715)"
+   "--color-spelling-underline" "oklch(60% 0.1775 16)"
+   "--color-spelling-bg" "oklch(60% 0.1775 16 / 10%)"})
 
 (defn- text-fill
   "The color the object's text is drawn in (the :fill of the first :text in
@@ -1613,12 +1720,11 @@
                :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))
                :id (str "editor-" eid)
                :class (str theme-cls " contextbar-theme-pages " drop-zone-class " us-44a0e978")
-               :style (merge (assoc editor-board-style "--ideal-text-width" "700px" "--color-placeholder" "oklch(62% 0.03 248)"
-                                    "--color-text" "oklch(33% 0.029558 248)")
+               :style (merge editor-board-style pages-theme-vars {"--ideal-text-width" "700px"}
                              (when page-metrics (page-vars page-metrics)))}
          ;; The rules the editor's plugins add (plugin-css).
          [:style (plugin-views/rules->css theme-cls (plugin-views/css-of (:item-id object)))]
-         [:style (page-rules content-cls)]
+         [:style (page-rules theme-cls content-cls)]
          [reorder-views/styles content-cls]
          ;; Paragraph focus (focus mode): the blocks beside the ones with the
          ;; selection dim. Original: the zen-mode plugin's block styles (Htd).
@@ -1669,13 +1775,13 @@
             (when only-title?
               [:div {:class "page-empty-hint" :content-editable false
                      :style {:width "var(--ideal-text-width)" :margin "0 auto" :position :absolute :left 0 :right 0 :top "138px"
-                             :color "oklch(62% 0.03 248)" :pointer-events :none :user-select :none
+                             :color "var(--us-fg-subtler-5522f09d)" :pointer-events :none :user-select :none
                              :font-size "var(--page-fs)" :line-height "var(--page-lh)"}}
                "Press"
                [:span {:style {:display :inline-block :margin "0 10px" :padding "0 5px" :border-radius "4px"
-                               :font-size "16px" :line-height "27px" :background "oklch(0.9 0.012 248)"}} "Enter"]
+                               :font-size "16px" :line-height "27px" :background "var(--us-bg-accent-gray-95ac46c9)"}} "Enter"]
                "to continue with an empty page, or "
-               [:a {:style {:color "rgb(26,125,204)" :pointer-events :auto}} "choose a template"]])
+               [:a {:style {:color "var(--us-fg-accent-blue-5536ed72)" :pointer-events :auto}} "choose a template"]])
             extra]
            [scale-ruler eid]
            [metrics content-cls nil]
@@ -1725,19 +1831,16 @@
         [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class " " (when link-box unfocused-class) "  us-44a0e978")
                :data-wc "editor-board"
                :id (str "editor-" eid)
-               :style (cond-> (merge editor-board-style (syntax-vars theme (get-in object [:data :style :color])))
+               :style (cond-> (merge editor-board-style boards-theme-vars (syntax-vars theme (get-in object [:data :style :color])))
                         (and (not frame?) (text-fill object)) (assoc "--color-text" (text-fill object))
                         frame? (assoc "--color-text" "oklch(62% 0.03 248)" "--color-placeholder" "rgba(121,136,151,0.3)"))}
          ;; The theme's text rules. The canvas leaves the text of the object
          ;; being edited to the editor (its caret is the synthetic one).
          ;; (The theme's spelling colors: the underline of a misspelled word.)
          [:style (str "." content-cls "{color:var(--color-text)"
-                      ";white-space:pre-wrap;overflow-wrap:break-word"
-                      ";--color-spelling-underline:oklch(60% 0.1775 16);--color-spelling-bg:oklch(60% 0.1775 16 / 10%)"
-                      ";--native-selection-background:oklch(70% 0.1154 249 / 24%)}"
+                      ";white-space:pre-wrap;overflow-wrap:break-word}"
                       ;; The selection is a translucent wash over the text, not the browser's.
-                      "." content-cls "::selection{background-color:transparent}"
-                      "." content-cls " ::selection{background:var(--native-selection-background)}")]
+                      (selection-rules theme-cls content-cls))]
          [:div {:class (cx interactive-class (css :position :relative :height "100%"))
                 :data-wc "editor-interactive-content"}
           [:div {:class (cx interactive-dom-class (css :height "100%"))
@@ -1792,10 +1895,8 @@
         metrics (<sub :page.text-options.state/metrics)]
     [:div {:data-wc "editor-page-history"
            :class (str theme-cls " contextbar-theme-pages us-44a0e978")
-           :style (merge (assoc editor-board-style "--color-placeholder" "oklch(62% 0.03 248)"
-                                "--color-text" "oklch(33% 0.029558 248)")
-                         (page-vars metrics))}
-     [:style (page-rules content-cls)]
+           :style (merge editor-board-style pages-theme-vars (page-vars metrics))}
+     [:style (page-rules theme-cls content-cls)]
      (when (seq changed-ids)
        [:style (str (apply str (interpose "," (for [id changed-ids] (str "." content-cls " [data-block-id=\"" id "\"]"))))
                     "{background:oklch(80% 0.1551 89 / 25%);border-radius:3px}")])
