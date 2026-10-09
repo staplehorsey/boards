@@ -811,7 +811,7 @@
 (defn- unselect-tool-row
   "The picker's unselect button. Original: G2f."
   [{:keys [on-click tooltip]}]
-  [common.tooltip/tooltip {:tooltip (or tooltip "Unselect tool") :shortcut [["Esc"]] :alignment :right :distance 10
+  [common.tooltip/tooltip {:tooltip (or tooltip "Unselect tool") :shortcut ["Esc"] :alignment :right :distance 10
                            :delay 500}
    [:button {:class (cx (css :background-color (v :bg-subtle-elevated) :color (v :fg-base-elevated) :cursor :pointer
                              :display :flex :align-items :center :flex-shrink 0 :height "32px" :padding-inline "12px")
