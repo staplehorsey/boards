@@ -51,10 +51,10 @@ function rng(seed) {
 
 // Before any page script: the page's own randomness seeded per load (so ids made after a reload
 // differ from those before it), and dialogs that would block or leave the page stubbed out.
-function initScript({seed, fixture}) {
+function initScript({seed, salted, fixture}) {
   const loads = +(sessionStorage.getItem('fuzz-loads') || 0) + 1;
   sessionStorage.setItem('fuzz-loads', String(loads));
-  let s = (seed * 7919 + loads * 104729) >>> 0 || 1;
+  let s = (seed * 7919 + loads * 104729 + (salted ? Math.floor(performance.timeOrigin * 1000) : 0)) >>> 0 || 1;
   Math.random = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
   const hex = () => Math.floor(Math.random() * 16).toString(16);
   crypto.randomUUID = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => (c === 'x' ? hex() : (8 + Math.floor(Math.random() * 4)).toString(16)));
@@ -245,7 +245,9 @@ async function openSession(browser, seed, {target = TARGET, user} = {}) {
   const session = {errors: [], target};
   const newPage = async (name) => {
     const ctx = await browser.newContext({viewport: VIEWPORT, deviceScaleFactor: 1, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write']});
-    await ctx.addInitScript(initScript, {seed, fixture: SERVER ? null : fixture});
+    // Each client its own random stream: two clients with the same one would make the same ids.
+    // (Only A's needs to be reproducible; every page of the second client takes a fresh one.)
+    await ctx.addInitScript(initScript, {seed, salted: name !== 'A', fixture: SERVER ? null : fixture});
     const page = await ctx.newPage();
     page.setDefaultTimeout(4000);
     page.on('pageerror', e => session.errors.push({kind: 'pageerror', client: name, message: String(e.message).split('\n')[0]}));
