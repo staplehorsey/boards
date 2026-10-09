@@ -530,11 +530,12 @@
 ;; File (S7h, g6h, R7h)
 
 (defn- file-commands
-  "Original: S7h's own (Delete board), g6h (file.views.cmd/file-own-commands)
-  and R7h's Time machine."
+  "Original: S7h's own (Delete board), Z5h's Add page (file.views.cmd/add-page-commands),
+  g6h (file.views.cmd/file-own-commands) and R7h's Time machine."
   [item vk]
   [:<>
    [registry/command (file-cmd/delete-command item "Delete board")]
+   [file-cmd/add-page-commands item]
    [file-cmd/file-own-commands item]
    [registry/command {:id :board-version-history :title "Time machine" :category :file :icon :history-20
                       :aliases ["version history"]

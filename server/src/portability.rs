@@ -48,7 +48,7 @@ pub const FORMAT: &str = "boards/1";
 /// Item types that make up a workspace itself: never exported or imported.
 const STRUCTURE_TYPES: &[&str] = &["workspace", "section", "trash", "user-item"];
 /// Item types an import may create.
-const CONTENT_TYPES: &[&str] = &["folder", "file", "object", "block", "task-container", "comment", "template"];
+const CONTENT_TYPES: &[&str] = &["folder", "multipage", "file", "object", "block", "task-container", "comment", "template"];
 
 /// An item in a `.boards` file.
 #[derive(Clone, Debug)]
@@ -101,7 +101,7 @@ pub fn encode(manifest: Value, items: &[Entry], assets: &[Asset]) -> anyhow::Res
         if let Some(c) = &it.created {
             line["created"] = json!(c);
         }
-        if it.item_type == "file" || it.item_type == "folder" {
+        if it.item_type == "file" || it.item_type == "folder" || it.item_type == "multipage" {
             line["title"] = json!(if it.title.is_empty() { title_of(&it.data) } else { it.title.clone() });
         }
         lines.push_str(&line.to_string());
@@ -268,6 +268,12 @@ pub fn content_items(items: Vec<Entry>) -> Vec<Entry> {
         .into_iter()
         .filter(|i| !dropped.contains(&i.item_id) && !STRUCTURE_TYPES.contains(&i.item_type.as_str()))
         .collect()
+}
+
+/// What an import makes of a file's items: its content, of the types an
+/// import may create (a tabbed folder with its pages too).
+pub fn importable(items: Vec<Entry>) -> Vec<Entry> {
+    content_items(items).into_iter().filter(|i| CONTENT_TYPES.contains(&i.item_type.as_str())).collect()
 }
 
 /// The first UUID in `s`.
@@ -522,7 +528,7 @@ pub async fn export(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, 
     }
 
     let (scope, title) = match &root {
-        Some(r) if r.item_type == "folder" => ("folder", r.title.clone()),
+        Some(r) if r.item_type == "folder" || r.item_type == "multipage" => ("folder", r.title.clone()),
         Some(r) if !structure(r) => ("board", r.title.clone()),
         _ => (
             "workspace",
@@ -568,8 +574,7 @@ pub async fn import(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, 
     };
     let contents = decode(bytes)?;
     let title = contents.manifest["title"].clone();
-    let items: Vec<Entry> =
-        content_items(contents.items).into_iter().filter(|i| CONTENT_TYPES.contains(&i.item_type.as_str())).collect();
+    let items = importable(contents.items);
     if items.is_empty() {
         return Err(bad("The file has no boards"));
     }
@@ -739,6 +744,29 @@ mod tests {
         let content = content_items(c.items);
         assert_eq!(content.len(), 1);
         assert_eq!(content[0].item_type, "file");
+    }
+
+    #[test]
+    fn imports_tabbed_folders_with_their_pages() {
+        let (multipage, a, b, note) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let items = vec![
+            entry(multipage, Some(Uuid::new_v4()), "multipage", r#"["^ ","~:name","Tabs","~:order",[2]]"#),
+            entry(a, Some(multipage), "file", r#"["^ ","~:file-type","~:board","~:title","Alpha","~:order",[1]]"#),
+            entry(b, Some(multipage), "file", r#"["^ ","~:file-type","~:page","~:title","Beta","~:order",[2]]"#),
+            entry(note, Some(a), "object", r#"["^ ","~:object-type","~:simple-note"]"#),
+        ];
+        let file = encode(json!({"scope": "folder", "title": "Tabs"}), &items, &[]).unwrap();
+        let back = decode(&file).unwrap();
+        assert_eq!(back.items[0].title, "Tabs");
+        let kept = importable(back.items);
+        assert_eq!(kept.iter().map(|i| i.item_type.as_str()).collect::<Vec<_>>(), ["multipage", "file", "file", "object"]);
+        let target = Uuid::new_v4();
+        let (copies, _, roots) = remap(kept, vec![], target, "https://new.example");
+        assert_eq!(roots.len(), 1);
+        assert_eq!(copies[0].parent_id, Some(target));
+        assert_eq!(copies[1].parent_id, Some(copies[0].item_id));
+        assert_eq!(copies[2].parent_id, Some(copies[0].item_id));
+        assert!(copies[2].data.contains("[2]"), "a page keeps its place among the tabs: {}", copies[2].data);
     }
 
     #[test]

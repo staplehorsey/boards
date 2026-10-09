@@ -83,18 +83,18 @@ await run('agent entry points', async browser => {
     await page.locator('[data-wc="ai-chat-close"]').click();
   });
 
-  await step('a tabbed folder\'s + offers Board, Doc, Folder, From template and Ask agent...', async () => {
+  await step('a tabbed folder\'s + offers Board, Doc, Ask agent..., From template and Folder', async () => {
     await myBoards();
     await page.getByRole('button', {name: '+ New tabbed folder'}).click();
     const add = page.locator('[data-wc=multipage-add-page]');
     await add.waitFor();
     const tabs = page.locator('[data-wc=multipage-tab]');
-    const menu = page.locator('[data-wc=folder-new-tab]');
+    const menu = page.locator('[data-wc=multipage-new-tab]');
     const before = await tabs.count();
     await add.click();
     await menu.waitFor();
     assert.deepEqual((await menu.getByRole('menuitem').allInnerTexts()).map(s => s.trim()),
-      ['Board', 'Doc', 'Folder', 'From template', 'Ask agent...']);
+      ['Board', 'Doc', 'Ask agent...', 'From template', 'Folder']);
     await menu.getByText('Board', {exact: true}).click();
     await waitFor(async () => (await tabs.count()) === before + 1, {message: 'a board page'});
     // A folder is a page too.
