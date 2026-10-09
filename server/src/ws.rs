@@ -93,7 +93,8 @@ pub async fn subscribe(
         .on_upgrade(move |socket| run(st, socket, workspace, user, role, root, matches!(q.rooms.as_deref(), Some("1" | "true")))))
 }
 
-/// Whether `item` (or, for a new item, its parent) lies inside `root`.
+/// Whether `item` (or, for a new item, its parent) lies inside `root`: what a
+/// guest hears of (an item moved out of it, too). Writes are `scoped`.
 async fn inside(st: &AppState, root: Uuid, item: Uuid, parent: Option<Uuid>) -> bool {
     if item == root {
         return true;
@@ -105,6 +106,54 @@ async fn inside(st: &AppState, root: Uuid, item: Uuid, parent: Option<Uuid>) -> 
         Some(p) => crate::sharing::is_within(&st.db, p, root).await.unwrap_or(false),
         None => false,
     }
+}
+
+/// Whether `writes` stay inside `root` (what is shared with a guest, or open
+/// to a visitor), by what is stored, not by what the writes claim: an item
+/// that exists is inside it now, and its parent after the write is too (a new
+/// item of the same write counts once its parent does). The root itself
+/// keeps its place.
+async fn scoped(st: &AppState, root: Uuid, writes: &[crate::items::ItemWrite]) -> ApiResult<()> {
+    let outside = || crate::error::ApiError::Forbidden("outside what's shared with you".into());
+    let mut ids: Vec<Uuid> = writes.iter().flat_map(|w| std::iter::once(w.item_id).chain(w.parent_id)).collect();
+    ids.sort();
+    ids.dedup();
+    let mut inside: std::collections::HashSet<Uuid> =
+        crate::teams::within_roots(&st.db, &ids, &[root]).await?.into_iter().map(|(id, _)| id).collect();
+    let item_ids: Vec<Uuid> = writes.iter().map(|w| w.item_id).collect();
+    let stored: std::collections::HashMap<Uuid, Option<Uuid>> =
+        sqlx::query_as::<_, (Uuid, Option<Uuid>)>("SELECT item_id, parent_id FROM items WHERE item_id = ANY($1)")
+            .bind(&item_ids)
+            .fetch_all(&st.db)
+            .await?
+            .into_iter()
+            .collect();
+    // New items under new items of the same write: inside once their parent is.
+    loop {
+        let more: Vec<Uuid> = writes
+            .iter()
+            .filter(|w| !stored.contains_key(&w.item_id) && !inside.contains(&w.item_id) && w.parent_id.is_some_and(|p| inside.contains(&p)))
+            .map(|w| w.item_id)
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        inside.extend(more);
+    }
+    for w in writes {
+        if w.item_id == root {
+            if stored.get(&root) != Some(&w.parent_id) {
+                return Err(outside());
+            }
+            continue;
+        }
+        let item_ok = !stored.contains_key(&w.item_id) || inside.contains(&w.item_id);
+        let parent_ok = w.parent_id.is_some_and(|p| inside.contains(&p));
+        if !item_ok || !parent_ok {
+            return Err(outside());
+        }
+    }
+    Ok(())
 }
 
 
@@ -565,11 +614,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                             items::check_writer(&st.db, role, user, &writes).await?;
                             // (items::write checks the private teams.)
                             if let Some(r) = root {
-                                for w in &writes {
-                                    if !inside(&st, r, w.item_id, w.parent_id).await {
-                                        return Err(crate::error::ApiError::Forbidden("outside what's shared with you".into()));
-                                    }
-                                }
+                                scoped(&st, r, &writes).await?;
                             }
                             billing::check_writable(&st, workspace).await?;
                             billing::check_object_limit(&st, workspace, &writes).await?;

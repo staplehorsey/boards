@@ -116,6 +116,43 @@ pub fn decode(text: &str) -> Value {
     }
 }
 
+/// Transit text `text` (a map) with its top-level key `key` (decoded, as
+/// `":user-id"`) set to `raw` (transit JSON, e.g. `"~u…"`), everything else
+/// as it was: the cache codes before and after it still read the same. A
+/// key that is there must hold a plain value (nothing it holds is in the
+/// cache); one that isn't goes last. None when `text` isn't a map.
+pub fn set_top(text: &str, key: &str, raw: Value) -> Option<String> {
+    let mut v: Value = serde_json::from_str(text).ok()?;
+    let entries = match &mut v {
+        Value::Array(a) if a.first().and_then(Value::as_str) == Some("^ ") => a,
+        _ => return None,
+    };
+    let mut reader = Reader::default();
+    let mut i = 1;
+    let mut found = None;
+    while i + 1 < entries.len() {
+        let k = reader.read(&entries[i], true);
+        if k.as_str() == Some(key) && found.is_none() {
+            found = Some(i + 1);
+        }
+        reader.read(&entries[i + 1], false);
+        i += 2;
+    }
+    match found {
+        Some(at) => {
+            if !matches!(&entries[at], Value::String(s) if !s.starts_with("~:") && !s.starts_with("~$") && !s.starts_with("~#")) && !entries[at].is_null() {
+                return None;
+            }
+            entries[at] = raw;
+        }
+        None => {
+            entries.push(Value::String(format!("~{key}")));
+            entries.push(raw);
+        }
+    }
+    serde_json::to_string(&v).ok()
+}
+
 fn is_uuid(s: &str) -> bool {
     s.len() == 36 && uuid::Uuid::parse_str(s).is_ok()
 }
@@ -275,6 +312,23 @@ pub fn map_strings(v: &mut Value, f: &mut impl FnMut(&str) -> Option<String>) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn set_top_replaces_a_key_without_disturbing_the_cache() {
+        // :user-id first appears inside the content (a mention), so the top-level key is a cache code.
+        let text = r#"["^ ","~:content",[["~:p",["~:ref",["^ ","~:user-id","~u11111111-1111-4111-8111-111111111111"],"@A"]]],"^2","~u22222222-2222-4222-8222-222222222222","~:attached-to-id","~u33333333-3333-4333-8333-333333333333"]"#;
+        let out = set_top(text, ":user-id", json!("~u44444444-4444-4444-8444-444444444444")).unwrap();
+        let d = decode(&out);
+        assert_eq!(decode(text)[":user-id"], "22222222-2222-4222-8222-222222222222", "the test's key is the cache code");
+        assert_eq!(out.matches("user-id").count(), 1, "replaced where it was, not added: {out}");
+        assert_eq!(d[":user-id"], "44444444-4444-4444-8444-444444444444");
+        assert_eq!(d[":attached-to-id"], "33333333-3333-4333-8333-333333333333");
+        assert_eq!(d[":content"][0][1][1][":user-id"], "11111111-1111-4111-8111-111111111111", "the mention is untouched");
+        // A key that isn't there goes last; something that isn't a map isn't changed.
+        let added = decode(&set_top(r#"["^ ","~:content",[]]"#, ":user-id", json!("~u44444444-4444-4444-8444-444444444444")).unwrap());
+        assert_eq!(added[":user-id"], "44444444-4444-4444-8444-444444444444");
+        assert!(set_top("[1,2]", ":user-id", json!("x")).is_none());
+    }
 
     #[test]
     fn decodes_cached_keys_and_keywords() {

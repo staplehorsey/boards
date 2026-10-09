@@ -281,8 +281,9 @@ async fn comment_drafts(
         // The thread's participants: who started it and who replied.
         let mut people = BTreeSet::new();
         people.extend(uuid_at(&transit::decode(&root.data)[":user-id"]));
-        let rows: Vec<String> = sqlx::query_scalar("SELECT data FROM items WHERE parent_id = $1 AND item_type = 'comment' AND deleted IS NULL")
+        let rows: Vec<String> = sqlx::query_scalar("SELECT data FROM items WHERE parent_id = $1 AND workspace_id = $2 AND item_type = 'comment' AND deleted IS NULL")
             .bind(root.parent_id)
+            .bind(root.workspace_id)
             .fetch_all(db)
             .await?;
         for d in rows {

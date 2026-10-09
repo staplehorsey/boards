@@ -506,10 +506,10 @@ pub async fn last_stag(db: &PgPool, workspace: Uuid) -> ApiResult<i64> {
         .ok_or_else(|| ApiError::NotFound("workspace".into()))
 }
 
-const DOWN: &str = "WITH RECURSIVE down(item_id, depth) AS (
-     SELECT item_id, 0 FROM items WHERE item_id = ANY($1)
+const DOWN: &str = "WITH RECURSIVE down(item_id, workspace_id, depth) AS (
+     SELECT item_id, workspace_id, 0 FROM items WHERE item_id = ANY($1)
      UNION
-     SELECT i.item_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id WHERE down.depth < 64)";
+     SELECT i.item_id, i.workspace_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id AND i.workspace_id = down.workspace_id WHERE down.depth < 64)";
 
 /// The items under `roots` (and the roots).
 async fn descendants(db: &PgPool, roots: &[Uuid]) -> ApiResult<HashSet<Uuid>> {

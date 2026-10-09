@@ -182,7 +182,8 @@ pub async fn fetch(State(st): State<AppState>, Query(q): Query<Params>, user: Cu
     let tasks: Vec<Item> = match container {
         Some(c) => sqlx::query_as(
             "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
-             FROM items WHERE parent_id = $1 AND item_type = 'task' AND deleted IS NULL",
+             FROM items WHERE parent_id = $1 AND item_type = 'task' AND deleted IS NULL
+               AND workspace_id = (SELECT workspace_id FROM items WHERE item_id = $1)",
         )
         .bind(c)
         .fetch_all(db)
@@ -221,9 +222,10 @@ async fn comments_by_task(
 ) -> ApiResult<std::collections::HashMap<Uuid, Vec<String>>> {
     let rows: Vec<Item> = sqlx::query_as(
         "SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted
-         FROM items WHERE parent_id = $1 AND item_type IN ('object', 'comment') AND deleted IS NULL",
+         FROM items WHERE parent_id = $1 AND workspace_id = $2 AND item_type IN ('object', 'comment') AND deleted IS NULL",
     )
     .bind(board.item_id)
+    .bind(board.workspace_id)
     .fetch_all(&st.db)
     .await?;
     let mut cards: std::collections::HashMap<String, Uuid> = Default::default(); // card object -> task
