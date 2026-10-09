@@ -185,13 +185,22 @@
 (defn- word-end [text off]
   (+ off (count (re-find #"^\s*\S*" (subs text off)))))
 
+(defn- surrogate-pair-at?
+  "Whether the two UTF-16 units of `text` from `i` are one character (an emoji, a
+  letter outside the basic plane), which a step over a character keeps whole."
+  [text i]
+  (and (>= i 0) (< (inc i) (count text))
+       (<= 0xD800 (.charCodeAt text i) 0xDBFF)
+       (<= 0xDC00 (.charCodeAt text (inc i)) 0xDFFF)))
+
 (defn prev-pos
   "The position one character (or `unit` :word) before `pos`: the end of
-  the block before at a block's start."
+  the block before at a block's start. A character is a code point, as a
+  node of the original's text is (page.model), so an emoji goes whole."
   [o [id off] unit]
   (let [text (nodes/text (block-content o id))]
     (if (pos? off)
-      [id (case unit :word (word-start text off) :line 0 (dec off))]
+      [id (case unit :word (word-start text off) :line 0 (if (surrogate-pair-at? text (- off 2)) (- off 2) (dec off)))]
       (let [blocks (sorted-blocks o)
             i (block-index blocks id)]
         (if (and i (pos? i))
@@ -202,7 +211,7 @@
   [o [id off] unit]
   (let [text (nodes/text (block-content o id))]
     (if (< off (count text))
-      [id (case unit :word (word-end text off) :line (count text) (inc off))]
+      [id (case unit :word (word-end text off) :line (count text) (if (surrogate-pair-at? text off) (+ off 2) (inc off)))]
       (let [blocks (sorted-blocks o)
             i (block-index blocks id)]
         (if-let [[nid _] (get blocks (inc i))] [nid 0] [id off])))))

@@ -641,6 +641,8 @@ async function check(s, a, step) {
     if (dupN.length) v.push({kind: 'doc-node-key', message: `node keys drawn twice: ${dupN.join(', ')}`});
     const badKeys = fz.blocks.filter(b => b.badKeys);
     if (badKeys.length) v.push({kind: 'doc-node-key', message: `blocks with empty node keys in the store: ${badKeys.map(b => b.id).join(', ')}`});
+    const halves = fz.blocks.filter(b => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(b.text));
+    if (halves.length) v.push({kind: 'doc-broken-char', message: `half a character (a lone surrogate) in ${halves.map(b => JSON.stringify(b.text)).join(', ').slice(0, 200)}`});
     const idxs = fz.blocks.map(b => b.idx);
     const dupIdx = idxs.filter((x, i) => idxs.indexOf(x) !== i);
     if (dupIdx.length) v.push({kind: 'doc-dup-idx', message: `blocks sharing an idx: ${dupIdx.join(', ')}`});
