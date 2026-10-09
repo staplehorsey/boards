@@ -190,7 +190,6 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             if !ok {
                 return Err(ApiError::Forbidden("your email domain can't join this workspace".into()));
             }
-            crate::billing::check_can_add_member(st, w).await?;
             let suspended: bool = sqlx::query_scalar("SELECT suspended IS NOT NULL OR deleted IS NOT NULL FROM workspaces WHERE workspace_id = $1")
                 .bind(w)
                 .fetch_one(db)
@@ -198,13 +197,16 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             if suspended {
                 return Err(crate::workspaces::suspended());
             }
+            let mut tx = db.begin().await?;
+            crate::billing::seat_guard(st, &mut tx, w, user.user_id, Role::Member).await?;
             let joined = sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING")
                 .bind(w)
                 .bind(user.user_id)
-                .execute(db)
+                .execute(&mut *tx)
                 .await?
                 .rows_affected()
                 > 0;
+            tx.commit().await?;
             crate::account_events::members_changed(&st.hub, w, &[user.user_id]);
             if joined {
                 crate::notify_mail::new_domain_member(st, w, user.user_id).await;

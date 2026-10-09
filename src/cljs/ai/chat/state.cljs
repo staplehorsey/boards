@@ -486,7 +486,8 @@
                    (update-in [::root :messages] (fnil conj []) (cond-> {:role :user :text text} (seq images) (assoc :images images)))
                    (update ::root assoc :in-turn? true :turn turn :chat-id chat-id :attachments [] :input-highlighted? false))]
         (save-prefs! db)
-        (send! turn (cond-> {:workspace-id w :chat-id chat-id :text text}
+        ;; The turn's name: sent again (a timeout), it runs once (the server answers what it answered).
+        (send! turn (cond-> {:workspace-id w :chat-id chat-id :text text :turn-id (str turn)}
                       (seq images) (assoc :images images)
                       board (assoc :board-id board)
                       (seq (selected-ids db board)) (assoc :selected-ids (selected-ids db board))

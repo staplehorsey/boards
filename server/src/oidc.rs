@@ -217,7 +217,7 @@ pub async fn invite(State(st): State<AppState>, Path(token): Path<String>, user:
     // An anonymous visitor signs in (or up) first.
     match user.filter(|u| !u.visitor) {
         Some(u) => {
-            let workspace = workspaces::accept_invitation(&st.db, &token, u.user_id).await?;
+            let workspace = workspaces::accept_invitation(&st, &token, u.user_id).await?;
             crate::account_events::members_changed(&st.hub, workspace, &[u.user_id]);
             Ok(redirect(&format!("/?workspace={workspace}")))
         }

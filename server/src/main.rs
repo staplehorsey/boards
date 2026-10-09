@@ -209,6 +209,8 @@ async fn main() -> anyhow::Result<()> {
         let bus = bus::start(state.hub.clone(), state.db.clone()).await?;
         tracing::info!(node = %bus.node, "live updates shared with the other processes (HUB_BUS=postgres)");
         state.hub.set_bus(bus);
+        // Rate limits count for all the processes, not each (accounts::Limiter).
+        state.limiter.share(state.db.clone());
     }
     if state.config.group_commit {
         state.hub.set_committer(commit::Committer::new(state.db.clone(), &state.hub));

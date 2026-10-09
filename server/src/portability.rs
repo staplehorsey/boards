@@ -578,6 +578,11 @@ pub async fn import(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, 
     let objects: Vec<Uuid> = items.iter().filter(|i| i.item_type == "object").map(|i| i.item_id).collect();
     crate::billing::check_objects(st, workspace, &objects).await?;
 
+    // Its files fit the plan's storage (and file size), or nothing is imported.
+    for (_, a) in &assets {
+        crate::billing::check_upload(st, workspace, a.bytes.len() as i64).await?;
+    }
+    crate::billing::check_upload(st, workspace, assets.iter().map(|(_, a)| a.bytes.len() as i64).sum()).await?;
     // Files first, so the boards never point at missing uploads.
     // The files belong to the imported content: who reads it reads them.
     let owner: Option<Uuid> = roots.iter().next().copied();

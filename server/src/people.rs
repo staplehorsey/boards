@@ -149,7 +149,15 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .fetch_optional(&mut *tx)
             .await?;
             let (w, role) = row.ok_or_else(|| ApiError::NotFound("invitation".into()))?;
-            crate::billing::check_can_add_member(st, w).await?;
+            // Viewers and commenters are free; an editor needs a seat (unless a member already).
+            let already: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members WHERE workspace_id = $1 AND user_id = $2)")
+                .bind(w)
+                .bind(me)
+                .fetch_one(&mut *tx)
+                .await?;
+            if !already {
+                crate::billing::seat_guard(st, &mut tx, w, me, Role::parse(&role)?).await?;
+            }
             sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (workspace_id, user_id) DO NOTHING")
                 .bind(w)
                 .bind(me)
@@ -204,7 +212,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         "workspace.resend-invitation" => {
             let id = uuid_param(p, &["invitation-id", "invite-id"])?;
-            if !st.limiter.allow(&format!("resend-invite:{me}"), 20, Duration::from_secs(3600)) {
+            if !st.limiter.allow(&format!("resend-invite:{me}"), 20, Duration::from_secs(3600)).await {
                 return Err(ApiError::Coded(StatusCode::TOO_MANY_REQUESTS, "rate-limited", "Too many invitations resent. Try again later.".into()));
             }
             let (w, email, _) = invitation_for_change(st, user, id).await?;
@@ -264,13 +272,15 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             if placeholder {
                 return Err(ApiError::BadRequest("they haven't signed up yet: invite them to the workspace instead".into()));
             }
-            crate::billing::check_can_add_member(st, w).await?;
+            let mut tx = db.begin().await?;
+            crate::billing::seat_guard(st, &mut tx, w, target, role).await?;
             sqlx::query("INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
                 .bind(w)
                 .bind(target)
                 .bind(role.as_str())
-                .execute(db)
+                .execute(&mut *tx)
                 .await?;
+            tx.commit().await?;
             crate::account_events::members_changed(&st.hub, w, &[target]);
             json!({ "user-id": target, "role": role.as_str() })
         }

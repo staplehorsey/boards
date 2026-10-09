@@ -42,6 +42,26 @@ Fixed (their proofs pass):
 
 - **B3.** A turn on the server's key reserves its credits before its first request (`ai_usage::reserve`). Under a per-workspace advisory lock, it reads what's used and bought on the locked connection and writes the request's usage row with the credits. The answer fills that row in; no answer, or a turn that never starts, deletes it (`refund`). Ideas work the same way.
 - **B4.** A Stripe event is recorded as handled in the transaction that makes its change (`billing::handle_event`, `apply_event`, `ai_credits::grant_from_checkout` on the transaction); open pages hear of it after the commit.
+- **E5.** A write can't put an item inside itself or inside something it holds (`items::check_parents`). The check walks up from each new parent using this write's moves first, then the stored lineage, and only for containers.
+- **E7.** Only a comment's author changes what it says. Anyone else who may comment can resolve its thread (`:resolved`), react to it (`:reactions`) or delete it (`items::stamp_comment_authors`).
+- **E8.** Sharing an item, unsharing it and changing its public access need the workspace role or a share given to the caller, never the public access itself (`sharing::require_manager`).
+- **B1, B2.** Every way of becoming an editor checks the seats inside the transaction that adds the person, after locking the workspace's row (`billing::seat_guard`). That covers:
+  - the invitation token, both by API and by link (`/invite/…`);
+  - the inbox;
+  - sign-up with an invitation;
+  - SSO, both auto-accepted invitations and email domains;
+  - joining by domain;
+  - role changes and approved role requests;
+  - promoting a guest.
+
+  The audit only knew the first; the link, sign-up, SSO and role-request paths had no seat check at all. The inbox now uses the invitation's own role, so viewers are free there too.
+- **B5, B6, B7.**
+  - A file sent by its link counts against the plan's file size and storage by its real size (`assets::upload`).
+  - A file in parts can't be bigger than it declared.
+  - An import's files are checked against the storage limit before anything is kept.
+- **B8.** A subscription event older than the last one applied to the workspace (Stripe's `created`, `workspaces.stripe_event_at`, migration 0038) changes nothing.
+- **I1.** The chat panel names each turn (`turn-id`). The server claims the name in the chat when it saves the question, in one conditional update. The same turn sent again answers what it answered, or 409 `turn-running` while it runs, and never runs or charges twice (`ai_chat::replay`).
+- **P1, P2.** With several processes (`HUB_BUS=postgres`), the rate limiter counts in Postgres for all of them: one upsert per attempt into `rate_limits` (migration 0100), with old windows forgotten. A single process counts in memory, as before.
 
 ## Summary
 

@@ -141,7 +141,7 @@ pub fn valid_redirect_uri(uri: &str) -> bool {
 }
 
 pub async fn register(State(st): State<AppState>, ip: ClientIp, Json(req): Json<Value>) -> Response {
-    if !st.limiter.allow(&format!("oauth-register:{}", ip.0), 20, Duration::from_secs(3600)) {
+    if !st.limiter.allow(&format!("oauth-register:{}", ip.0), 20, Duration::from_secs(3600)).await {
         return oauth_error(StatusCode::TOO_MANY_REQUESTS, "slow_down", "Too many registrations from this address.");
     }
     let uris: Vec<String> = req["redirect_uris"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
