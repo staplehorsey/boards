@@ -1,4 +1,4 @@
-// What placing an object leaves: for each way of creating one, in light and in dark mode, the
+// What placing an object leaves: for each way of creating one (cards too), in light and in dark mode, the
 // new object is selected, the tool is back to Select, the editor has the keyboard with the caret
 // drawn (in the cursor color) before the placeholder, and the text and placeholder colors are
 // readable on the object's fill. Typing goes in that color; Escape ends the editing with the
@@ -14,7 +14,9 @@ const PATHS = [
   ['text', async page => { await tool(page, 'Text'); await page.mouse.click(700, 500); }, [700, 560], 'Add text'],
   ['section', async page => { await tool(page, 'Section'); await page.mouse.click(700, 500); }, [800, 650], 'Section name'],
   ['connector', async page => { await tool(page, 'Connector'); await drag(page, [500, 500], [900, 600]); }, [400, 300], 'Add text'],
-  ['mind map', async page => { await tool(page, 'Mind map'); await page.mouse.click(700, 500); }, null, null]
+  ['mind map', async page => { await tool(page, 'Mind map'); await page.mouse.click(700, 500); }, null, null],
+  // (Last: the cards mode's toolbar has no shapes; the loop goes back to the diagram mode.)
+  ['card', async page => { await page.locator('[aria-description="Card mode"]').first().click(); await tool(page, 'Add card'); await page.mouse.click(700, 500); }, [900, 545], 'Add title']
 ];
 
 // A CSS color as [r, g, b] (0-255), through a canvas (which takes oklch too).
@@ -62,7 +64,7 @@ const editorState = page => page.evaluate(() => {
 });
 
 export default {
-  async run({page, settle}) {
+  async run({page, checkpoint, settle}) {
     await page.getByRole('button', {name: 'Close sidebar', exact: true}).click({timeout: 5000}).catch(() => {});
     await settle();
     const failures = [];
@@ -104,11 +106,13 @@ export default {
         // would replay the same ids, which the reference remembers.)
         await page.keyboard.press('Delete');
         await settle();
+        if (name === 'card') { await page.locator('[aria-description="Diagram mode"]').first().click(); await settle(); }
         const left = await page.evaluate(() => document.querySelectorAll('.us-79b3c251').length);
         check(left > 0, `${at}: the toolbar is still there`);
       }
     }
     await rest(page);
+    await checkpoint('done', {doc: false});
     if (failures.length) throw new Error(failures.join('; '));
   }
 };

@@ -164,6 +164,11 @@
 (defmethod text-token :text [object]
   (token/token-str :text-col (get-in object [:data :style :color] :default)))
 (defmethod text-token :mindmap [_] (token/token-str :text :white))
+;; A card or a note being edited is an input of its color. Original: editor-text-color (fRg)
+;; for :task and :note.
+(doseq [t [:task :note]]
+  (defmethod text-token t [object]
+    (token/token-str :card-input-text (get-in object [:data :style :color] :blue))))
 (defmethod text-token :connector [object]
   (let [text-color (get-in object [:data :style :text-color] :default)]
     (if (= :default text-color)

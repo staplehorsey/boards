@@ -1412,7 +1412,11 @@
                    (doto (js/window.getSelection) (.selectAllChildren el))))
                (when-let [pos (if-let [block-id (flow/sub @flow/app-db :board.input.state/focus-block)]
                                 [block-id (count (layout/block-text (get-in object [:data :content block-id])))]
-                                (last-position object))]
+                                ;; An object whose text is kept elsewhere (a card's title) has no
+                                ;; blocks of its own yet: the caret goes before the placeholder
+                                ;; of the block the editor shows.
+                                (or (last-position object)
+                                    (some-> (.querySelector el "[data-block-id]") (.getAttribute "data-block-id") uuid (vector 0))))]
                  (place-caret! el pos)))
              (fire :editor.core.state.focus/request-focus editor-id))
            (if (= :first (.-current mounted))
@@ -1478,10 +1482,18 @@
              observer (js/MutationObserver.
                        (fn [_]
                          (let [content (.-current content-ref)
-                               target (or (.-current placed-ref) @good)]
-                           (when (and content target (not @(.-current pending-caret))
-                                      (reset-to-start? (dom-selection content) target))
-                             (place-caret! content target)))))
+                               target (or (.-current placed-ref) @good)
+                               sel (js/window.getSelection)]
+                           (cond
+                             (and content target (not @(.-current pending-caret))
+                                  (reset-to-start? (dom-selection content) target))
+                             (place-caret! content target)
+                             ;; The editor had the keyboard before it had any text to put the
+                             ;; caret in (a card's title comes in as the editor starts): the
+                             ;; caret goes in now, as the original's is at the text's start.
+                             (and content (not target) (= content js/document.activeElement)
+                                  (= content (.-anchorNode sel)) (.-isCollapsed sel))
+                             (when-let [pos (dom-selection content)] (place-caret! content (first pos)))))))
              update! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))]
                         (set-cursor! (fn [old] (if (= old c) old c)))
                         ;; Typewriter mode (focus mode): the text scrolls by as far as

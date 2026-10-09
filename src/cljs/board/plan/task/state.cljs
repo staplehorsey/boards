@@ -47,6 +47,7 @@
             [uni.core.str-index]
             [theme.model :as theme-model]
             [theme.model.token :as token]
+            [theme.state.token]
             [task.state.index :as task-index]
             [theme.state]
             [uni.flow :as flow :refer [<sub]]))
@@ -235,12 +236,11 @@
   "A card being edited is drawn as an input: a white tile with the card's
   color as its border. Original: ilh."
   [vk object]
-  (let [theme (<sub :theme.state/theme (:file-id vk))
-        color (object/card-color object)
+  (let [color (object/card-color object)
         {:keys [x y width height]} (get-in object [:data :rect])]
     [:g [:rect {:x (inc x) :y (inc y) :width (- width 2) :height (- height 2) :rx 3 :ry 3 :stroke-width 2
-                :stroke (token/token->csscol :card-bg color theme :light)
-                :fill (token/token->csscol :card-input-bg color theme :light)}]]))
+                :stroke (<sub :theme.state.token/theme-csscol (:file-id vk) :card-bg color)
+                :fill (<sub :theme.state.token/theme-csscol (:file-id vk) :card-input-bg color)}]]))
 
 ;; Original: uLg for :task.
 (defmethod selection-views/object-selection* :task [vk object]
