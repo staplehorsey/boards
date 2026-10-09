@@ -16,6 +16,16 @@ export const email = name => `${name.toLowerCase()}-${RUN}@test.dev`;
 // app open at `path`.
 export async function login(browser, name, path = '/') {
   const ctx = await browser.newContext({viewport: {width: 1300, height: 860}});
+  // ACK_DELAY=200: the server's answers to this browser's writes arrive that many ms late (a slow link),
+  // so changes from others and the user's own next changes meet writes still in flight.
+  const delay = +process.env.ACK_DELAY || 0;
+  if (delay) {
+    await ctx.routeWebSocket(/.*/, ws => {
+      const server = ws.connectToServer();
+      ws.onMessage(m => server.send(m));
+      server.onMessage(m => (typeof m === 'string' && m.startsWith('{"type":"written"')) ? setTimeout(() => ws.send(m), delay) : ws.send(m));
+    });
+  }
   const page = await ctx.newPage();
   page.on('pageerror', e => console.log(`[${name}] pageerror:`, e.message));
   page.on('console', m => { if (m.type() === 'error') console.log(`[${name}] console:`, m.text().slice(0, 300)); });
