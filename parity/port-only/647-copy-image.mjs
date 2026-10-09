@@ -18,7 +18,7 @@ export default {
     await settle();
     const html = await page.evaluate(() => window.__copied);
     assert.ok(html, 'copying puts HTML on the clipboard');
-    assert.ok(html.includes('data-boards-objects'), 'the objects travel in it');
+    assert.ok(html.includes('data-whi-clipboard'), 'the objects travel in it');
     const [, src] = html.match(/<img src="([^"]+)">/) ?? [];
     assert.ok(src, 'and a picture of them: ' + html.slice(-200));
     // The picture is drawn and stored a moment later.

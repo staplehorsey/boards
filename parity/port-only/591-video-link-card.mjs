@@ -15,11 +15,12 @@ export default {
     await page.keyboard.press('Enter');
     await settle();
     await rest(page);
-    // Without its picture it is a plain link.
+    // A video link is a card of the player's size even before its picture comes (the original's tZe: a
+    // link whose address is a video takes the video's size, whatever the page says).
     await checkpoint('plain', {doc: false});
     const [link] = (await page.evaluate(() => window.__parity.objects())).filter(o => o.type === 'link');
     if (!link) throw new Error('no link object');
-    if (link.rect.width !== 24) throw new Error('a link without a picture is its icon: ' + JSON.stringify(link.rect));
+    if (link.rect.width !== 576) throw new Error('a video link is a card of the video\'s size: ' + JSON.stringify(link.rect));
     const image = await page.evaluate(() => {
       const canvas = document.createElement('canvas');
       canvas.width = 280; canvas.height = 158;
