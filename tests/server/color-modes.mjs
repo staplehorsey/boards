@@ -1,8 +1,8 @@
 // The color modes on the surfaces only a server has: in dark and in whimsy
-// (light) mode, the board, the inbox, the share dialog, every settings tab,
+// (light) mode, the board, the inbox, the share menu, every settings tab,
 // the AI chat, the comments panel, the time machine and the sign-in page
 // follow the mode: <html>'s theme class is the mode's, the surface is dark in
-// dark mode and light otherwise, and no text is below 4.5:1 against what is
+// dark mode and light otherwise (a menu dark in whimsy too), and no text is below 4.5:1 against what is
 // painted behind it (save what the original itself draws lower).
 //
 //   BOARDS_URL=http://localhost:8099 node tests/server/color-modes.mjs
@@ -28,16 +28,13 @@ const ORIGINAL_EXCEPTIONS = [
 ];
 const excepted = o => ORIGINAL_EXCEPTIONS.some(e => (!e.text || e.text.test(o.text)) && (!e.bg || e.bg === o.bg) && (!e.fg || e.fg === o.fg));
 
-// `like`: a point of the sidebar, whose color a bar of the navigation has in
-// every mode (the sidebar is dark in whimsy too).
-async function check(page, mode, where, [x, y], {root, like} = {}) {
+// `elevated`: a menu or bar on the elevated tokens, dark in whimsy too (light
+// only in pure light mode), like the original's menus.
+async function check(page, mode, where, [x, y], {root, elevated} = {}) {
   await page.waitForTimeout(400);
   if (SHOTS) await page.screenshot({path: `${SHOTS}/${where.replace(/\W+/g, '-')}-${mode}.png`});
   const l = await backgroundLuminance(page, x, y);
-  if (like) {
-    const ref = await backgroundLuminance(page, ...like);
-    assert.ok(Math.abs(l - ref) < 0.08, `${where} has the sidebar's color in ${mode} mode (${l.toFixed(2)} vs ${ref.toFixed(2)})`);
-  } else if (mode === 'dark') assert.ok(l < 0.35, `${where} is dark in dark mode (luminance ${l.toFixed(2)})`);
+  if (mode === 'dark' || (elevated && mode === 'whimsy')) assert.ok(l < 0.35, `${where} is dark in ${mode} mode (luminance ${l.toFixed(2)})`);
   else assert.ok(l > 0.75, `${where} is light in ${mode} mode (luminance ${l.toFixed(2)})`);
   const offenders = (await auditContrast(page, {root, skip: 'code, pre'})).filter(o => !excepted(o));
   assert.deepEqual(offenders, [], `${where} (${mode}): text below 4.5:1: ${JSON.stringify(offenders)}`);
@@ -76,7 +73,7 @@ await run('color modes', async browser => {
       const inbox = page.locator('[data-wc=inbox]');
       await inbox.waitFor();
       const box = await inbox.boundingBox();
-      await check(page, mode, 'inbox', [box.x + box.width / 2, box.y + box.height - 20], {like: [150, 700]});
+      await check(page, mode, 'inbox', [box.x + box.width / 2, box.y + box.height - 20]);
       // (The inbox stays beside the board it opens; going to the board's address closes it.)
       await page.goto(boardUrl);
       await ready(page);
@@ -84,10 +81,10 @@ await run('color modes', async browser => {
     });
     await step(`${mode}: the share dialog`, async () => {
       await page.locator('[data-wc="share-button"]').click();
-      const dialog = page.locator('[data-wc="share-dialog"] > div');
+      const dialog = page.locator('[data-wc="share-dialog"]');
       await dialog.waitFor();
       const box = await dialog.boundingBox();
-      await check(page, mode, 'share dialog', [box.x + 8, box.y + 8]);
+      await check(page, mode, 'share menu', [box.x + 8, box.y + 8], {elevated: true});
       await page.keyboard.press('Escape');
       await page.locator('[data-wc="share-dialog"]').waitFor({state: 'detached'});
     });
