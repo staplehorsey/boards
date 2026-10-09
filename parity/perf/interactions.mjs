@@ -90,9 +90,6 @@ async function openServer(browser, watcherBrowser) {
   await bob.page.waitForFunction(n => window.__boards.objects().filter(o => !o.deleted).length >= n, N, {timeout: 60000});
   for (const p of [alice.page, bob.page]) await p.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
   // Alice's view as in local mode: 50%, the board's origin at the canvas's corner.
-  await alice.page.goto(`${server}/?parity=1`);
-  await alice.page.waitForFunction(() => window.__boards?.connected() && window.__parity, null, {timeout: 30000});
-  await alice.page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
   await alice.page.evaluate(([scale]) => {
     const c = $CLJS.cljs.core, flow = $CLJS.uni.flow;
     const vk = flow.sub(c.deref(flow.app_db), c.keyword('board.viewport.main.state', 'selected-file-viewport-key'));
@@ -192,7 +189,9 @@ for (const target of targets) {
           const w = await opened.watcher.evaluate(() => window.__perf.stop());
           const {summarize} = await import('./measure.mjs');
           const s = summarize(w);
-          Object.assign(r, {watchFrameP95: s.frameP95, watchFrameMax: s.frameMax, watchLong: s.longTasks, watchLongMax: s.longMax});
+          Object.assign(r, {watchFrameP95: s.frameP95, watchFrameMax: s.frameMax, watchLong: s.longTasks, watchLongMax: s.longMax,
+                            ...(w.work ? {watchReactionsPerEvent: Math.round(w.work.reactions / Math.max(1, r.events)),
+                                          watchRendersPerEvent: Math.round(w.work.renders / Math.max(1, r.events))} : {})});
         }
         results.push(r);
         all.push({target, mode: server ? 'server' : 'local', name, ...r});
@@ -207,7 +206,8 @@ for (const target of targets) {
                 ` | main thread cpu ${m.cpuPerSec} ms/s, ${m.cpuPerEvent} ms/event, task max ${m.cpuTaskMax}` +
                 (m.reactionsPerEvent !== undefined ? ` | per event: ${m.reactionsPerEvent} reactions, ${m.rendersPerEvent} renders` : '') +
                 ` | long tasks ${m.longTasks} max ${m.longMax} | input->paint p50 ${m.latP50} p95 ${m.latP95} max ${m.latMax} (${m.events})` +
-                (m.watchFrameP95 !== undefined ? ` | watcher frames p95 ${m.watchFrameP95} max ${m.watchFrameMax} long ${m.watchLong} max ${m.watchLongMax}` : ''));
+                (m.watchFrameP95 !== undefined ? ` | watcher frames p95 ${m.watchFrameP95} max ${m.watchFrameMax} long ${m.watchLong} max ${m.watchLongMax}` +
+                 (m.watchReactionsPerEvent !== undefined ? `, ${m.watchReactionsPerEvent} reactions, ${m.watchRendersPerEvent} renders per event of the editor` : '') : ''));
   }
 }
 await browser.close();

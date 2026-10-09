@@ -48,6 +48,18 @@ if (name === 'drag20') {
   await settle(page);
 }
 if (name === 'drag200') { await page.keyboard.press('ControlOrMeta+a'); await settle(page); }
+if (name === 'type-doc') {
+  await page.getByRole('button', {name: 'Open sidebar', exact: true}).click().catch(() => {});
+  await settle(page);
+  await page.locator('[aria-label="Create new..."]').first().click({force: true});
+  await settle(page);
+  await page.getByText('Doc', {exact: true}).first().click();
+  await settle(page);
+  await sleep(1000);
+  await page.keyboard.type('Title');
+  await page.keyboard.press('Enter');
+  await settle(page);
+}
 if (name === 'type-sticky') {
   await page.mouse.dblclick(note(0).x + 30, note(0).y + 60);
   await settle(page);
@@ -137,6 +149,7 @@ if (name.startsWith('drag')) summary = await dragPath(page, cdp, center(note(0))
 else if (name === 'pan') summary = await wheel(page, cdp, {x: 700, y: 500}, {dy: 8, dx: 3, ...o});
 else if (name === 'zoom') summary = await wheel(page, cdp, {x: 700, y: 500}, {dy: -3, modifiers: 2, ...o});
 else if (name === 'type-sticky') summary = await typeText(page, cdp, ' the quick brown fox jumps over the lazy dog', o);
+else if (name === 'type-doc') summary = await typeText(page, cdp, 'the quick brown fox jumps over the lazy dog, again and again', o);
 else await sleep(2000);
 console.log(JSON.stringify(summary));
 if (!name.startsWith('drag')) profile = (await cdp.send('Profiler.stop')).profile;

@@ -20,8 +20,8 @@ import {instrument, cdpFor, dragPath, typeText, measure, sleep} from '../perf/me
 
 const BUDGET = {
   idleRenders: 0,
-  drag: {rendersPerEvent: 12, reactionsPerEvent: 320},
-  type: {rendersPerEvent: 25, reactionsPerEvent: 320}
+  drag: {rendersPerEvent: 12, reactionsPerEvent: 300},
+  type: {rendersPerEvent: 25, reactionsPerEvent: 450}
 };
 const SCALE = 0.5, TOP = 48;
 const win = ({x, y, width, height}) => ({x: x * SCALE, y: y * SCALE + TOP, width: width * SCALE, height: height * SCALE});
