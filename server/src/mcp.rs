@@ -220,15 +220,15 @@ pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: 
             let (item_type, data) = if board {
                 // As a board is made in the app: its font and the id of its task container.
                 let container = Uuid::new_v4();
-                writes.push(ItemWrite { item_id: container, parent_id: Some(id), item_type: "task-container".into(),
+                writes.push(ItemWrite { restore: false, item_id: container, parent_id: Some(id), item_type: "task-container".into(),
                     data: transit::encode(&crate::task_config::new_container_data(id, 0)), title: String::new(), deleted: false });
                 ("file", json!({ ":file-type": ":board", ":title": title, ":font-family": "Dinsical", ":task-container-id": container }))
             } else if tabbed {
                 // A tabbed folder starts with its first page, an untitled board (items.new.state.actions/new-tabbed-folder).
                 let (page, container) = (Uuid::new_v4(), Uuid::new_v4());
-                writes.push(ItemWrite { item_id: container, parent_id: Some(page), item_type: "task-container".into(),
+                writes.push(ItemWrite { restore: false, item_id: container, parent_id: Some(page), item_type: "task-container".into(),
                     data: transit::encode(&crate::task_config::new_container_data(page, 0)), title: String::new(), deleted: false });
-                writes.push(ItemWrite { item_id: page, parent_id: Some(id), item_type: "file".into(),
+                writes.push(ItemWrite { restore: false, item_id: page, parent_id: Some(id), item_type: "file".into(),
                     data: transit::encode(&json!({ ":title": "", ":file-type": ":board", ":font-family": "Dinsical", ":task-container-id": container, ":order": [1] })),
                     title: String::new(), deleted: false });
                 crate::agent_more::tabbed_folder(&title)
@@ -237,7 +237,7 @@ pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: 
             };
             let mut data = data;
             data[":order"] = crate::agent_more::next_order(st, parent).await?;
-            writes.insert(0, ItemWrite { item_id: id, parent_id: Some(parent), item_type: item_type.into(),
+            writes.insert(0, ItemWrite { restore: false, item_id: id, parent_id: Some(parent), item_type: item_type.into(),
                 data: transit::encode(&data), title: title.clone(), deleted: false });
             items::write(db, &st.hub, w, me, writes, None).await?;
             json!({ "id": id, "title": title })
@@ -247,7 +247,7 @@ pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: 
             let item = item_for(st, user, id, Role::Member).await?;
             billing::check_writable(st, item.workspace_id).await?;
             let mut d = transit::decode(&item.data);
-            let mut w = ItemWrite { item_id: id, parent_id: item.parent_id, item_type: item.item_type.clone(),
+            let mut w = ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: item.item_type.clone(),
                                     data: item.data.clone(), title: item.title.clone(), deleted: false };
             match name {
                 "rename_item" => {

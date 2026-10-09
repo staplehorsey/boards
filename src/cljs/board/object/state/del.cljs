@@ -31,7 +31,7 @@
 (defmethod delete-on-connected-object-delete? :default [_] true)
 (defmethod delete-on-connected-object-delete? :w-annotation [_] false)
 
-(defn- detach
+(defn detach
   "`o` with its ends on object `id` loose. Original: e_c with S5b/U5b."
   [o id]
   (let [end (fn [o id-k rel-k internal-k]

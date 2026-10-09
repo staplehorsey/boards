@@ -2,7 +2,8 @@
   "Restoring a past version of the board and forking it into a new board
   from history mode. Original: board.history.state/restore-snapshot (IYe) and
   fork-snapshot (HYe)."
-  (:require [board.history.state :as history]
+  (:require [app.transit]
+            [board.history.state :as history]
             [board.object.state.del :as del]
             [board.object.state.upd :as upd]
             [board.undo.state :as undo]
@@ -28,7 +29,13 @@
             db (reduce (fn [db [id o]]
                          (if (= o (get current id)) db (upd/update-object db (assoc o :deleted false))))
                        db objects)
-            gone (for [[id o] current :when (and (not (contains? objects id)) (not (:deleted o)))] o)]
+            gone (for [[id o] current :when (and (not (contains? objects id)) (not (:deleted o)))] o)
+            ;; The tables' heads and rows as they were too (their cells' text).
+            then (or (flow/sub db :board.history.state/selected-table-items pane-id) {})
+            now (flow/sub db :board.history.state/current-table-items pane-id)
+            db (reduce (fn [db [id i]] (if (= i (get now id)) db (upd/update-object db (assoc i :deleted false)))) db then)
+            db (reduce (fn [db [id i]] (if (or (contains? then id) (:deleted i)) db (upd/update-object db (assoc i :deleted (app.transit/now)))))
+                       db now)]
         (-> (del/delete-objects db gone)
             undo/reg-checkpoint
             (history/exit-history-mode pane-id))))))

@@ -491,7 +491,7 @@
                         :color (v :fg-subtlest-elevated) :margin-block "-4px")}
       (str (str/capitalize (model/item-type-name item)) " info")])
    (let [created-by (get-in item [:data :created-by])
-         updated-by (or (get-in item [:data :updated-by]) (when-not (get-in item [:data :updated]) created-by))]
+         updated-by (or (get-in item [:data :updated-by]) created-by)]
      (when (or created-by updated-by)
        [:<>
         [stat-box [user-stat {:label-text "Created by" :user-id created-by :t (:created item)}]]

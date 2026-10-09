@@ -42,11 +42,19 @@ pub struct ItemWrite {
     pub title: String,
     #[serde(default)]
     pub deleted: bool,
+    /// Undeletes a deleted item. A write that doesn't say so leaves a
+    /// deletion as it is: someone's edit of an item they hadn't yet heard was
+    /// deleted doesn't bring it back (docs/COLLAB-AUDIT.md, 7; the original's
+    /// updates don't undelete either).
+    #[serde(default)]
+    pub restore: bool,
 }
 
 /// Item types a client may write into a workspace.
 const WRITABLE_TYPES: &[&str] = &[
     "folder", "file", "object", "block", "section", "trash", "task-container", "task", "tag", "multipage", "user-item", "comment", "template", "timer", "theme",
+    // A table's head (its columns) and rows (the text of its cells), in a board or a doc.
+    "tb-head", "tb-row",
 ];
 
 /// Whether `role` may make `writes` in `workspace`: members and up write
@@ -301,7 +309,7 @@ pub(crate) async fn apply(
     // hear of it without asking the database (see ws): the lineage of the
     // parents, as they are. When the write moves containers (folders,
     // boards…) it is read again after, inside the transaction.
-    let moves_containers = items.iter().any(|i| !matches!(i.item_type.as_str(), "object" | "block" | "comment" | "task" | "tag" | "user-item" | "timer"));
+    let moves_containers = items.iter().any(|i| !matches!(i.item_type.as_str(), "object" | "block" | "comment" | "task" | "tag" | "user-item" | "timer" | "tb-head" | "tb-row"));
     let mut parents: Vec<Uuid> = items.iter().filter_map(|i| i.parent_id).collect();
     parents.sort();
     parents.dedup();
@@ -311,8 +319,8 @@ pub(crate) async fn apply(
              UPDATE workspaces SET last_stag = last_stag + $2
              WHERE workspace_id = $1 AND deleted IS NULL AND suspended IS NULL RETURNING last_stag),
          input AS (
-             SELECT * FROM unnest($3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::bool[])
-               WITH ORDINALITY AS t(item_id, parent_id, item_type, data, title, del, ord)),
+             SELECT * FROM unnest($3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::bool[], $10::bool[])
+               WITH ORDINALITY AS t(item_id, parent_id, item_type, data, title, del, restore, ord)),
          up AS (
              INSERT INTO items (item_id, workspace_id, parent_id, item_type, data, title, stag, created_by, deleted)
              SELECT item_id, $1, parent_id, item_type, data, title, s.last_stag - $2 + ord, $9, CASE WHEN del THEN now() END
@@ -320,7 +328,11 @@ pub(crate) async fn apply(
              ON CONFLICT (item_id) DO UPDATE SET
                parent_id = EXCLUDED.parent_id, item_type = EXCLUDED.item_type, data = EXCLUDED.data,
                title = EXCLUDED.title, stag = EXCLUDED.stag, updated = now(),
-               deleted = CASE WHEN EXCLUDED.deleted IS NOT NULL THEN COALESCE(items.deleted, now()) END
+               -- Deleted stays deleted unless the write deletes (keeping the first time)
+               -- or restores it.
+               deleted = CASE WHEN EXCLUDED.deleted IS NOT NULL THEN COALESCE(items.deleted, now())
+                              WHEN (SELECT i.restore FROM input i WHERE i.item_id = EXCLUDED.item_id LIMIT 1) THEN NULL
+                              ELSE items.deleted END
              WHERE items.workspace_id = $1
              RETURNING item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted),
          -- The board's log (history mode): objects and boards.
@@ -328,7 +340,7 @@ pub(crate) async fn apply(
              INSERT INTO item_log (workspace_id, ktag, board_id, item_id, parent_id, item_type, data, title, created, updated, deleted, user_id)
              SELECT workspace_id, stag, CASE WHEN item_type = 'file' THEN item_id ELSE parent_id END,
                     item_id, parent_id, item_type, data, title, created, updated, deleted, $9
-             FROM up WHERE item_type = 'file' OR (item_type IN ('object', 'block') AND parent_id IS NOT NULL))
+             FROM up WHERE item_type = 'file' OR (item_type IN ('object', 'block', 'tb-head', 'tb-row') AND parent_id IS NOT NULL))
          SELECT item_id, workspace_id, parent_id, item_type, data, title, stag, created, updated, deleted FROM up ORDER BY stag",
     )
     .bind(workspace)
@@ -340,6 +352,7 @@ pub(crate) async fn apply(
     .bind(items.iter().map(|i| i.title.clone()).collect::<Vec<_>>())
     .bind(items.iter().map(|i| i.deleted).collect::<Vec<_>>())
     .bind(user)
+    .bind(items.iter().map(|i| i.restore).collect::<Vec<_>>())
     .fetch_all(&mut *tx)
     .await?;
     if out.len() as i64 != n {
@@ -529,7 +542,7 @@ mod tests {
             sqlx::query("INSERT INTO workspaces (workspace_id, name) VALUES ($1, 'write test')").bind(ws).execute(&db).await.unwrap();
         }
         sqlx::query("INSERT INTO users (user_id, idp_subject, email) VALUES ($1, $2, 'w@test.dev')").bind(user).bind(format!("test:{user}")).execute(&db).await.unwrap();
-        let write = |item_id, parent_id: Option<Uuid>, item_type: &str, data: &str, deleted| ItemWrite {
+        let write = |item_id, parent_id: Option<Uuid>, item_type: &str, data: &str, deleted| ItemWrite { restore: false,
             item_id, parent_id, item_type: item_type.into(), data: data.into(), title: String::new(), deleted,
         };
         let last = |db: sqlx::PgPool, ws: Uuid| async move {

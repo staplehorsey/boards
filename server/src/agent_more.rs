@@ -201,7 +201,7 @@ async fn ensure_container(st: &AppState, ctx: &mut Ctx) -> ApiResult<()> {
     }
     if missing {
         let data = crate::task_config::new_container_data(ctx.board.item_id, ctx.board.stag as i64);
-        ctx.extra.push(ItemWrite { item_id: id, parent_id: Some(ctx.board.item_id), item_type: "task-container".into(),
+        ctx.extra.push(ItemWrite { restore: false, item_id: id, parent_id: Some(ctx.board.item_id), item_type: "task-container".into(),
                                    data: transit::encode(&data), title: String::new(), deleted: false });
     }
     Ok(())
@@ -238,13 +238,13 @@ async fn add_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<
                     refs.insert(name.to_string(), json!(m.id));
                 }
             }
-            writes.push(ItemWrite { item_id: m.id, parent_id: Some(board), item_type: "object".into(), data: transit::encode(&m.data), title: String::new(), deleted: false });
+            writes.push(ItemWrite { restore: false, item_id: m.id, parent_id: Some(board), item_type: "object".into(), data: transit::encode(&m.data), title: String::new(), deleted: false });
         }
         made_ids.push(json!({ "id": made.first().map(|m| m.id), "type": o["type"], "ids": made.iter().map(|m| m.id).collect::<Vec<_>>() }));
     }
     let mut all: Vec<ItemWrite> = vec![];
     if let Some(nd) = ctx.board_data_changed.take() {
-        all.push(ItemWrite { item_id: b.item_id, parent_id: b.parent_id, item_type: b.item_type.clone(), data: transit::encode(&nd), title: b.title.clone(), deleted: false });
+        all.push(ItemWrite { restore: false, item_id: b.item_id, parent_id: b.parent_id, item_type: b.item_type.clone(), data: transit::encode(&nd), title: b.title.clone(), deleted: false });
     }
     all.append(&mut ctx.extra);
     all.extend(writes);
@@ -389,7 +389,7 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
         if let Some(m) = d.as_object_mut() {
             m.remove(":gfx");
         }
-        writes.push(ItemWrite { item_id: id, parent_id: item.parent_id, item_type: item.item_type, data: transit::encode(&d), title: item.title, deleted: false });
+        writes.push(ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: item.item_type, data: transit::encode(&d), title: item.title, deleted: false });
     }
     writes.append(&mut ctx.extra);
     items::write(&st.db, &st.hub, b.workspace_id, user.user_id, writes, None).await?;
@@ -403,7 +403,7 @@ async fn update_task_title(st: &AppState, workspace: Uuid, user: Uuid, d: &mut V
     let mut td = transit::decode(&task.data);
     td[":title"] = json!(title);
     td[":nodes"] = title_nodes(title);
-    writes.push(ItemWrite { item_id: task_id, parent_id: task.parent_id, item_type: task.item_type, data: transit::encode(&td), title: title.to_string(), deleted: false });
+    writes.push(ItemWrite { restore: false, item_id: task_id, parent_id: task.parent_id, item_type: task.item_type, data: transit::encode(&td), title: title.to_string(), deleted: false });
     d[":task-ref"][":title"] = json!(title);
     d[":task-ref"][":nodes"] = title_nodes(title);
     d[":task-ref"][":item-slug"] = json!(agent::item_slug(title, task_id));
@@ -618,10 +618,10 @@ async fn delete_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
         // A card's task item goes with it.
         if let Some(t) = d[":task-ref"][":item-id"].as_str().and_then(|s| Uuid::parse_str(s).ok()) {
             if let Ok(task) = crate::mcp::lookup(st, b.workspace_id, user.user_id, t).await {
-                writes.push(ItemWrite { item_id: t, parent_id: task.parent_id, item_type: task.item_type, data: task.data, title: task.title, deleted: true });
+                writes.push(ItemWrite { restore: false, item_id: t, parent_id: task.parent_id, item_type: task.item_type, data: task.data, title: task.title, deleted: true });
             }
         }
-        writes.push(ItemWrite { item_id: *id, parent_id: item.parent_id, item_type: item.item_type.clone(), data: item.data.clone(), title: item.title.clone(), deleted: true });
+        writes.push(ItemWrite { restore: false, item_id: *id, parent_id: item.parent_id, item_type: item.item_type.clone(), data: item.data.clone(), title: item.title.clone(), deleted: true });
     }
     items::write(&st.db, &st.hub, b.workspace_id, user.user_id, writes, None).await?;
     Ok(json!({ "ok": true, "deleted": doomed }))
@@ -716,7 +716,7 @@ async fn create_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<V
     let mut data = json!({ ":file-type": ":page", ":order": next_order(st, parent).await? });
     doc::set_title(&mut data, &title);
     // The doc is its file and a block item for each block, and ends with an empty paragraph.
-    let mut writes = vec![ItemWrite { item_id: id, parent_id: Some(parent), item_type: "file".into(),
+    let mut writes = vec![ItemWrite { restore: false, item_id: id, parent_id: Some(parent), item_type: "file".into(),
         data: transit::encode(&data), title: title.clone(), deleted: false }];
     writes.extend(block_writes(id, &blocks, None, Some(TAIL_IDX)));
     writes.push(tail_write(id));
@@ -770,7 +770,7 @@ async fn update_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<V
     let mut writes: Vec<ItemWrite> = vec![];
     if replace {
         for i in items::children(&st.db, id).await?.into_iter().filter(|i| i.item_type == "block") {
-            writes.push(ItemWrite { item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data: i.data, title: String::new(), deleted: true });
+            writes.push(ItemWrite { restore: false, item_id: i.item_id, parent_id: i.parent_id, item_type: i.item_type, data: i.data, title: String::new(), deleted: true });
         }
     }
     if let Some(blocks) = new_blocks {
@@ -788,7 +788,7 @@ async fn update_doc(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<V
         }
     }
     doc::set_title(&mut d, &title);
-    writes.push(ItemWrite { item_id: id, parent_id: item.parent_id, item_type: item.item_type, data: transit::encode(&d), title: title.clone(), deleted: false });
+    writes.push(ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: item.item_type, data: transit::encode(&d), title: title.clone(), deleted: false });
     items::write(&st.db, &st.hub, item.workspace_id, user.user_id, writes, None).await?;
     let blocks = doc::blocks_of(&items::children(&st.db, id).await?);
     Ok(json!({ "ok": true, "blocks": blocks.len() + 1 }))
@@ -814,7 +814,7 @@ async fn comment_item(st: &AppState, user: &CurrentUser, id: Uuid, min: Role) ->
 }
 
 async fn write_one(st: &AppState, user: &CurrentUser, item: &Item, d: &Value, deleted: bool) -> ApiResult<()> {
-    items::write(&st.db, &st.hub, item.workspace_id, user.user_id, vec![ItemWrite { item_id: item.item_id, parent_id: item.parent_id,
+    items::write(&st.db, &st.hub, item.workspace_id, user.user_id, vec![ItemWrite { restore: false, item_id: item.item_id, parent_id: item.parent_id,
         item_type: item.item_type.clone(), data: transit::encode(d), title: item.title.clone(), deleted }], None).await?;
     Ok(())
 }
@@ -842,7 +842,7 @@ async fn add_comment(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<
         d[":pos"] = json!({ ":x": a["x"].as_f64().unwrap_or(0.0), ":y": a["y"].as_f64().unwrap_or(0.0) });
     }
     let id = Uuid::new_v4();
-    items::write(&st.db, &st.hub, b.workspace_id, user.user_id, vec![ItemWrite { item_id: id, parent_id: Some(board), item_type: "comment".into(),
+    items::write(&st.db, &st.hub, b.workspace_id, user.user_id, vec![ItemWrite { restore: false, item_id: id, parent_id: Some(board), item_type: "comment".into(),
         data: transit::encode(&d), title: String::new(), deleted: false }], None).await?;
     Ok(json!({ "id": id }))
 }
@@ -943,10 +943,10 @@ async fn delete_comment(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
     let id: Uuid = arg(a, "comment_id")?;
     let item = comment_item(st, user, id, Role::Member).await?;
     let me = id.to_string();
-    let mut writes = vec![ItemWrite { item_id: id, parent_id: item.parent_id, item_type: "comment".into(), data: item.data.clone(), title: item.title.clone(), deleted: true }];
+    let mut writes = vec![ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: "comment".into(), data: item.data.clone(), title: item.title.clone(), deleted: true }];
     for r in items::children(&st.db, item.parent_id.unwrap_or(id)).await? {
         if r.item_type == "comment" && transit::decode(&r.data)[":attached-to-id"].as_str() == Some(&me) {
-            writes.push(ItemWrite { item_id: r.item_id, parent_id: r.parent_id, item_type: "comment".into(), data: r.data, title: r.title, deleted: true });
+            writes.push(ItemWrite { restore: false, item_id: r.item_id, parent_id: r.parent_id, item_type: "comment".into(), data: r.data, title: r.title, deleted: true });
         }
     }
     items::write(&st.db, &st.hub, item.workspace_id, user.user_id, writes, None).await?;
@@ -991,7 +991,7 @@ async fn copy_tree(st: &AppState, user: &CurrentUser, root: &Item, parent: Uuid,
             d[":order"] = next_order(st, parent).await?;
             data = transit::encode(&d);
         }
-        writes.push(ItemWrite { item_id: map[&it.item_id], parent_id: if is_root { Some(parent) } else { it.parent_id.and_then(|p| map.get(&p).copied()) },
+        writes.push(ItemWrite { restore: false, item_id: map[&it.item_id], parent_id: if is_root { Some(parent) } else { it.parent_id.and_then(|p| map.get(&p).copied()) },
             item_type: it.item_type.clone(), data, title: item_title, deleted: false });
     }
     billing::check_object_limit(st, root.workspace_id, &writes).await?;
@@ -1011,7 +1011,7 @@ async fn templates_folder(st: &AppState, user: &CurrentUser, w: Uuid) -> ApiResu
     }
     let id = Uuid::new_v4();
     let data = json!({ ":name": "Templates", ":templates-folder?": true, ":order": next_order(st, section).await? });
-    items::write(&st.db, &st.hub, w, user.user_id, vec![ItemWrite { item_id: id, parent_id: Some(section), item_type: "folder".into(),
+    items::write(&st.db, &st.hub, w, user.user_id, vec![ItemWrite { restore: false, item_id: id, parent_id: Some(section), item_type: "folder".into(),
         data: transit::encode(&data), title: "Templates".into(), deleted: false }], None).await?;
     Ok(id)
 }

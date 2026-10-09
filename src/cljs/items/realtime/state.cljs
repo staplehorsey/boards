@@ -114,12 +114,22 @@
   (when-not @flush-timer
     (reset! flush-timer (js/setTimeout (fn [] (reset! flush-timer nil) (flush!)) 100))))
 
+(defn- with-restore
+  "`item`, marked as undeleting what the server has deleted (the last version
+  the server told of is deleted, this one isn't), or as an earlier queued
+  version of it was."
+  [{:keys [known pending]} {:keys [item-id deleted] :as item}]
+  (if (and (not deleted) (or (:deleted (get known item-id)) (:sync/restore (get pending item-id))))
+    (assoc item :sync/restore true)
+    item))
+
 (defn- queue! [items]
   (when (seq items)
     (swap! state (fn [s]
+                   (let [items (map #(with-restore s %) items)]
                    (-> s
                        (update :pending into (map (juxt :item-id identity)) items)
-                       (update :known into (map (juxt :item-id identity)) items))))
+                       (update :known into (map (juxt :item-id identity)) items)))))
     (schedule-flush!)))
 
 (defn- send! [msg]
@@ -224,25 +234,37 @@
             items)))
 
 (defn apply-remote-items
-  "Merges items changed elsewhere (wire objects) into the store."
-  [db wire-items]
+  "Merges items changed elsewhere (wire objects) into the store. With
+  `force?`, also those with local changes (what the server kept deleted
+  under our own write)."
+  [db wire-items & [force?]]
   (let [{:keys [workspace-id access]} @state
-        items (keep-local (map #(wire/wire->item % workspace-id access) wire-items))
+        items (cond->> (map #(wire/wire->item % workspace-id access) wire-items) (not force?) keep-local)
         {objects true others false} (group-by #(= :object (:item-type %)) items)
         {blocks true others false} (group-by #(= :block (:item-type %)) others)
+        {table-items true others false} (group-by #(contains? #{:tb-head :tb-row} (:item-type %)) others)
         ;; Containers first, so their children have somewhere to go.
         others (sort-by #(if (contains? container-types (:item-type %)) 0 1) others)
         db (reduce apply-tree-item db others)
         ;; The blocks of a doc come into it as they are.
         db (reduce items/upsert-item db blocks)
+        ;; A table's head and rows too (they aren't in the tree, nor drawn on their own);
+        ;; a board's table is drawn again from them, here only (not a change to write).
+        db (reduce items/upsert-item db table-items)
+        redrawn (board-sync/tables-of db table-items)
+        db (reduce board-sync/redraw-table db redrawn)
         db (reduce-kv (fn [db board-id objects]
                         (if (get-in db [:items board-id :woc])
                           (board-sync/apply-remote-objects db board-id objects)
                           ;; A board this client doesn't have (yet): keep the objects.
                           (reduce items/upsert-item db objects)))
                       db (group-by :parent-id objects))]
-    (remember! (keep #(items/get-item db (:item-id %)) items))
-    db))
+    (remember! (keep #(items/get-item db (:item-id %)) (concat items redrawn)))
+    ;; Those an order-key collision moved (board.state.sync, items.state.tree): their new
+    ;; key is written back, as the original does.
+    (when-let [moved (seq (keep #(items/get-item db %) (:sync/write-back db)))]
+      (queue! moved))
+    (dissoc db :sync/write-back)))
 
 (flow/reg-event ::apply-remote-items apply-remote-items)
 
@@ -487,6 +509,9 @@
       "left" (do (flow/dispatch ::mp/remove-connection (aget msg "connection"))
                  (flow/dispatch :board.multiplayer.moves/sync))
       "written" (do (written! (aget msg "stag"))
+                    ;; What we wrote that someone had deleted meanwhile stays deleted: here too.
+                    (when-let [deleted (aget msg "deleted")]
+                      (flow/dispatch ::apply-remote-items deleted true))
                     (when-let [limits (aget msg "limits")]
                       (flow/dispatch :workspace.state.get/set-limits (:workspace-id @state) (api/<-json-value limits))))
       "error" (do (js/console.warn "Sync error:" (aget msg "message"))
