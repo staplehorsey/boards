@@ -17,7 +17,15 @@
             [app.api]
             [clojure.string :as str]
             [common.button :refer [styled-button button-icon]]
+            [common.checkbox :refer [checkbox]]
+            [common.select :as select]
+            [common.elevated :refer [elevated]]
             [common.fancy-input :refer [fancy-input]]
+            [common.icon :as icon]
+            [common.tooltip :refer [tooltip]]
+            [navbar.state]
+            [navbar.views.workspace :as navbar-workspace]
+            [red.router]
             [common.reactions.state :as reactions]
             [items.model]
             [items.state]
@@ -75,12 +83,13 @@
                        :on-change #(on-change (.. % -target -value))
                        :on-key-down #(when (and on-enter (= "Enter" (.-key %))) (on-enter))})])
 
-(defn- role-select [{:keys [value on-change disabled? options aria-label]}]
-  [:select {:value value :disabled disabled? :aria-label aria-label
-            :style (assoc input-style :height "32px" :padding "0 6px" :border-radius "4px")
-            :on-change #(on-change (.. % -target -value))}
-   (for [[v label] (or options [["admin" "Admin"] ["member" "Member"] ["commenter" "Commenter"] ["viewer" "Viewer"]])]
-     ^{:key v} [:option {:value v} label])])
+(defn- role-select
+  "A role (or any value) chosen with the original's select ($W.vSf)."
+  [{:keys [value on-change disabled? options aria-label]}]
+  [select/select {:value value :disabled? disabled? :aria {:aria-label aria-label}
+                  :options (vec (for [[v label] (or options [["admin" "Admin"] ["member" "Member"] ["commenter" "Commenter"] ["viewer" "Viewer"]])]
+                                  {:value v :label label}))
+                  :on-change on-change}])
 
 (defn- button [props & children]
   (into [styled-button (merge {:variant :secondary :size :s} props)] children))
@@ -89,9 +98,10 @@
   (into [styled-button (merge {:variant :primary :tint :purple :size :s} props)] children))
 
 (defn- row
-  "A row of a list: the original's rows (S4) without their card's padding."
+  "A row of a card: the original's row (S4): 16px padding, a divider under
+  every row but the last."
   [& children]
-  (into [:div {:class (cx (css :display :flex :align-items :center :gap "8px" :padding-block "12px"
+  (into [:div {:class (cx (css :display :flex :align-items :center :gap "8px" :padding "16px"
                                :border-bottom-color (v :border-subtle) :border-bottom-width "1px" :border-bottom-style :solid)
                           [(css "&:last-child" {:border-style :none})])}]
         children))
@@ -169,15 +179,15 @@
        (when (and admin? (seq (get-value :role-requests)))
          [:div {:style {:margin-bottom "20px"} :data-wc "role-requests"}
           [heading "Editor access requests"]
-          (for [{:keys [user-id name email] :as r} (get-value :role-requests)]
+          (into [l/card {}] (for [{:keys [user-id name email] :as r} (get-value :role-requests)]
             ^{:key (str user-id)}
             [row
              [person r]
              [:span {:style {:color fg-subtle :font-size "13px"}} "wants to be an editor"]
              [primary {:on-click #(settings/resolve-role-request! user-id true) :aria-label (str "Approve " email)} "Approve"]
-             [button {:on-click #(settings/resolve-role-request! user-id false) :aria-label (str "Deny " email)} "Deny"]])])
+             [button {:on-click #(settings/resolve-role-request! user-id false) :aria-label (str "Deny " email)} "Deny"]]))])
        [heading "Members"]
-       (for [{:keys [user-id role] :as m} (get-value :members)]
+       (into [l/card {}] (for [{:keys [user-id role] :as m} (get-value :members)]
          ^{:key (str user-id)}
          [row
           [person m]
@@ -190,12 +200,12 @@
              (str role (when (= user-id me) " (you)"))])
           (when (and admin? (not= role "owner") (not= user-id me))
             [button {:on-click #(flow/dispatch ::settings/set-value :removing {:user-id user-id :email (:email m) :delay "move-later"})
-                     :aria-label (str "Remove " (:email m))} "Remove"])])
+                     :aria-label (str "Remove " (:email m))} "Remove"])]))
        (when-let [removing (get-value :removing)] [remove-member-panel removing])
        (when (seq (get-value :invitations))
          [:div {:style {:margin-top "20px"}}
           [heading "Pending invitations"]
-          (for [{:keys [invitation-id email role invited-by] expired? :expired? :as invitation} (get-value :invitations)]
+          (into [l/card {}] (for [{:keys [invitation-id email role invited-by] expired? :expired? :as invitation} (get-value :invitations)]
             ^{:key (str invitation-id)}
             [row
              [person {:email email :name nil}]
@@ -205,15 +215,15 @@
              [:span {:style {:color fg-subtle :font-size "13px" :text-transform :capitalize}} role]
              [button {:on-click #(settings/resend-invitation! invitation) :aria-label (str "Resend " email)} "Resend"]
              [button {:on-click #(settings/revoke-invitation! invitation-id) :aria-label (str (if expired? "Remove expired invitation for " "Revoke ") email)}
-              (if expired? "Remove" "Revoke")]])])])))
+              (if expired? "Remove" "Revoke")]]))])])))
 
 ;; ---------------------------------------------------------------------------
 ;; Teams
 
-(defn- private-checkbox [{:keys [checked? on-change label]}]
-  [:label {:style {:display :flex :align-items :center :gap "6px" :font-size "13px" :cursor :pointer}}
-   [:input {:type :checkbox :data-wc "team-private" :checked (boolean checked?) :on-change #(on-change (.. % -target -checked))}]
-   label])
+(defn- private-checkbox
+  "Original: the original's checkbox ($W.Efe) with its words."
+  [{:keys [checked? on-change label]}]
+  [checkbox {:checked? checked? :on-change on-change :data-wc "team-private" :label label} label])
 
 (defn- team-home-setting
   "The board or doc the team opens on. Original: team.state.home (Mai, Kai:
@@ -230,11 +240,10 @@
        (if home (str "Opens on " (items.model/item-label home)) "The board or doc the team opens on")]]
      (when admin?
        [:<>
-        [:select {:value (str (or home-item-id "")) :aria-label "Team home" :style (assoc input-style :width "200px")
-                  :on-change #(let [v (.. % -target -value)]
-                                (settings/update-team! team-id {:home-item-id (when (seq v) (uuid v))}))}
-         [:option {:value ""} (if (seq files) "None" "No boards in the team yet")]
-         (for [f files] ^{:key (str (:item-id f))} [:option {:value (str (:item-id f))} (items.model/item-label f)])]
+        [select/select {:value (str (or home-item-id "")) :aria {:aria-label "Team home"} :style {:width "200px"}
+                        :options (into [{:value "" :label (if (seq files) "None" "No boards in the team yet")}]
+                                       (for [f files] {:value (str (:item-id f)) :label (items.model/item-label f)}))
+                        :on-change #(settings/update-team! team-id {:home-item-id (when (seq %) (uuid %))})}]
         (when home
           [button {:on-click #(settings/update-team! team-id {:home-item-id nil})} "Remove as team home"])])]))
 
@@ -269,7 +278,7 @@
           [button {:on-click #(settings/leave-team! team-id) :data-wc "leave-team"} "Leave team"])]
        [team-home-setting team admin?]
        [default-role-setting team admin?]
-       (for [{:keys [user-id role] :as m} members]
+       (into [l/card {}] (for [{:keys [user-id role] :as m} members]
          ^{:key (str user-id)}
          [row [person m]
           (if admin?
@@ -280,15 +289,15 @@
              (case role "member" "editor" "admin" "team admin" role)])
           (when admin?
             [button {:on-click #(settings/remove-team-member! team-id user-id) :aria-label (str "Remove " (:email m) " from team")}
-             "Remove"])])
+             "Remove"])]))
        (when-let [error (get-value :team-error)] [:div {:role :alert :style {:color danger :margin-top "8px"}} error])
        (when (and admin? (seq candidates))
          [:div {:style {:display :flex :gap "8px" :margin-top "10px"}}
-          [:select {:value @adding :aria-label "Add to team" :style (assoc input-style :flex 1)
-                    :on-change #(reset! adding (.. % -target -value))}
-           [:option {:value ""} "Add a member…"]
-           (for [{:keys [user-id name email]} candidates]
-             ^{:key (str user-id)} [:option {:value (str user-id)} (or (not-empty name) email)])]
+          [select/select {:value @adding :aria {:aria-label "Add to team"} :style {:flex 1}
+                          :options (into [{:value "" :label "Add a member…"}]
+                                         (for [{:keys [user-id name email]} candidates]
+                                           {:value (str user-id) :label (or (not-empty name) email)}))
+                          :on-change #(reset! adding %)}]
           [primary {:disabled? (str/blank? @adding)
                     :on-click #(do (settings/add-team-member! team-id (uuid @adding)) (reset! adding ""))}
            "Add"]])])))
@@ -319,7 +328,7 @@
         [primary {:on-click submit :disabled? (str/blank? @name)} "Create team"]]
        [:div {:style {:margin-bottom "12px"}}
         [private-checkbox {:checked? @private? :label "Private team" :on-change #(reset! private? %)}]]
-       (for [{:keys [team-id name member-count] private? :private? member? :member? :as team} shown]
+       (into [l/card {}] (for [{:keys [team-id name member-count] private? :private? member? :member? :as team} shown]
          ^{:key (str team-id)}
          [row
           [:div {:style {:flex 1 :font-weight 500} :data-wc "team-row"} name
@@ -329,7 +338,7 @@
             [primary {:on-click #(settings/join-team! team-id) :aria-label (str "Join " name)} "Join team"])
           (when (:section-id team)
             [button {:on-click #(settings/open-team! team) :aria-label (str "Open " name)} "Open"])
-          [button {:on-click #(settings/load-team! team-id) :selected? (= team-id (:team-id open))} "Manage"]])
+          [button {:on-click #(settings/load-team! team-id) :selected? (= team-id (:team-id open))} "Manage"]]))
        (when (and (seq teams) (empty? shown)) [hint "No teams match."])
        (when open [team-detail open])])))
 
@@ -658,13 +667,14 @@
 ;; ---------------------------------------------------------------------------
 ;; Sign-in
 
-(defn- toggle [{:keys [label checked? on-change disabled? description]}]
-  [:label {:style {:display :flex :gap "10px" :align-items :flex-start :padding "10px 0"
-                   :border-bottom (str "1px solid " border) :cursor (if disabled? :default :pointer)}}
-   [:input {:type :checkbox :checked (boolean checked?) :disabled disabled? :aria-label label
-            :style {:margin-top "3px"} :on-change #(on-change (.. % -target -checked))}]
-   [:div [:div {:style {:font-weight 500}} label]
-    (when description [:div {:style {:color fg-subtle :font-size "13px"}} description])]])
+(defn- toggle
+  "A setting turned on or off: a card's row with the original's checkbox."
+  [{:keys [label checked? on-change disabled? description]}]
+  [row
+   [checkbox {:checked? checked? :disabled? disabled? :label label :on-change on-change}]
+   [:div {:class (css :flex 1 :margin-left "4px")}
+    [:div {:class (css :font-weight 500)} label]
+    (when description [:div {:class (cx body-class (css :color (v :fg-subtle)))} description])]])
 
 (def ^:private provider-kinds
   [["google" "Google" "People sign in with their Google account."]
@@ -705,7 +715,7 @@
        (when-let [notice (get-value :notice)] [hint notice])
        (if (get-value :sign-in-unsupported?)
          [hint settings/not-yet " Everyone signs in with the server's sign-in page for now."]
-         [:div
+         [l/card {}
           [toggle {:label "Email and password" :checked? (:password? sign-in) :disabled? (not admin?)
                    :description "People can sign in with an email address and a password."
                    :on-change #(settings/update-sign-in! {:password? %})}]
@@ -771,13 +781,13 @@
          [:div {:style {:padding "10px" :background bg-subtlest :border-radius "6px" :margin-bottom "10px"}}
           [:div {:style {:font-size "13px"}} "Copy the token now: it won't be shown again."]
           [copy-field "New API token" new-token]])
-       (for [{:keys [token-id name] :as t} (get-value :tokens)
+       (into [l/card {}] (for [{:keys [token-id name] :as t} (get-value :tokens)
              :when (= workspace-id (:workspace-id t))]
          ^{:key (str token-id)}
          [row [:div {:style {:flex 1 :font-weight 500}} name]
           [:span {:style {:color fg-subtle :font-size "12px"}}
            (if-let [used (:last-used t)] (str "Last used " (subs used 0 10)) "Never used")]
-          [button {:on-click #(settings/revoke-token! token-id) :aria-label (str "Revoke " name)} "Revoke"]])
+          [button {:on-click #(settings/revoke-token! token-id) :aria-label (str "Revoke " name)} "Revoke"]]))
        [:div {:style {:margin-top "20px"}} [heading "Agent configuration"]]
        [hint "Paste this into your agent's MCP settings (for Claude Code: .mcp.json)."]
        [:pre {:data-agent-config true
@@ -853,121 +863,182 @@
        [heading "Custom emojis"]
        (if (empty? emojis)
          [hint "No custom emojis yet."]
-         (for [{:keys [emoji-id name url created-by]} emojis]
+         (into [l/card {}] (for [{:keys [emoji-id name url created-by]} emojis]
            ^{:key (str emoji-id)}
            [row
             [:img {:src url :alt (str ":" name ":") :style {:width "28px" :height "28px" :object-fit :contain}}]
             [:div {:style {:flex 1 :min-width 0}} (str ":" name ":")]
             (when (or admin? (and (= (str created-by) (str me)) (<sub :workspace.state.get/editor?)))
               [button {:on-click #(flow/dispatch :common.reactions.state/delete-custom-emojis [emoji-id])
-                       :aria-label (str "Delete :" name ":")} "Delete"])]))])))
+                       :aria-label (str "Delete :" name ":")} "Delete"])])))])))
 
 ;; ---------------------------------------------------------------------------
 ;; The dialog
 
-(defn- tabs []
-  (cond-> [[:account "Account settings"] [:prefs "Preferences"]]
-    ;; Bring your own AI: the person's own key, and the workspace's.
-    (<sub :ai.chat.state/available?) (conj [:my-ai "My AI"])
-    true (into [[:general "General"] [:members "Members"] [:teams "Teams"] [:guests "Guests"] [:security "Security"]
-           [:uploads "Uploads"]])
-    ;; Usage and cost accounting is the platform's (app.api/platform?).
-    (<sub :app.api/platform?) (conj [:usage "Usage"])
-    true (conj [:sign-in "Sign-in"] [:domains "Domains"])
-    (<sub :ai.chat.state/available?) (conj [:ai "AI"])
-    (<sub :app.api/billing?) (conj [:billing "Billing"])
-    true (conj [:notifications "Notifications"] [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))
-
-(defn- create-workspace []
-  (r/with-let [name (r/atom "")]
-    (let [submit #(settings/create-workspace! @name)]
-      [:div {:style {:padding "24px"}}
-       [heading "Create a workspace"]
-       [hint "A workspace has its own boards, members and plan."]
-       [:div {:style {:display :flex :gap "8px"}}
-        [text-input {:value @name :on-change #(reset! name %) :on-enter submit :placeholder "Workspace name"
-                     :aria-label "Workspace name" :auto-focus true :style (assoc input-style :flex 1)}]
-        [primary {:on-click submit :disabled? (str/blank? @name)} "Create workspace"]]])))
-
-(defn- close-button
-  "Original: FT (the modals' close button)."
+(defn- sections
+  "The settings' sections as the original's sidebar groups them (uog): the
+  person's, the workspace's, the plan's and the developer's; each [tab title
+  icon]."
   []
-  [styled-button {:aria {:label "Close"} :on-click #(flow/dispatch ::settings/close-settings) :size :tiny :variant :borderless
-                  :class (cx (css :height "32px" :padding 0 :position :absolute :right "8px" :top "8px" :width "32px" :z-index 1)
-                             (css :color (v :fg-subtler))
-                             [(css "&:not(:disabled):hover" {:color (v :fg-base)})])}
-   [button-icon :close-16]])
+  (let [admin? (<sub :workspace.state.get/admin?)
+        guest? (<sub :workspace.state.get/guest?)
+        ai? (<sub :ai.chat.state/available?)]
+    (remove empty?
+            [(cond-> [[:prefs "Preferences" :obj-sliders-horz-20] [:account "Account" :avatar-outline-20]
+                      [:notifications "Notifications" :bell-20]]
+               ai? (conj [:my-ai "My AI" :ask-ai-outline-20]))
+             (cond-> []
+               admin? (conj [:general "Workspace" :building-20])
+               (not guest?) (conj [:members "People" :people-outlined-20] [:guests "Guests" :person-add-outline-20]
+                                  [:teams "Teams" :team-20])
+               admin? (conj [:uploads "File uploads" :file-20] [:emojis "Emojis" :emoji-smiley-20]
+                            [:security "Security" :shield-outline-20] [:sign-in "Sign-in" :lock-outline-20]
+                            [:domains "Domains" :globe-abstract-20])
+               (and admin? ai?) (conj [:ai "AI" :ai-20]))
+             (cond-> []
+               (and admin? (<sub :app.api/billing?)) (conj [:billing "Billing" :credit-card-20])
+               (and admin? (<sub :app.api/platform?)) (conj [:usage "Usage" :plans-20]))
+             [[:developers "Developers" :text-code-20] [:export "Export & import" :download-20]]])))
 
-(defn- tab-button
-  "A tab of the settings: a navbar row's size and colors. Original: the navbar's
-  link rows (their 32px height, 4px radius and 14px medium type)."
-  [id label selected?]
-  [:button {:type :button :role :tab :aria-selected selected?
+(defn- tabs [] (apply concat (sections)))
+
+(defn- nav-item
+  "A section's link in the sidebar. Original: nog."
+  [id title icon-id selected?]
+  [:button {:type :button :role :tab :aria-selected selected? :data-wc (str "settings-" (name id))
             :on-click #(flow/dispatch ::settings/set-tab id)
-            :class (cx (css :display :flex :align-items :center :width "100%" :height "32px" :padding-inline "12px"
-                            :border-radius "4px" :text-align :left :cursor :pointer :font-family "Dinsical,system-ui,sans-serif"
-                            :font-size "14px" :font-weight 500 :line-height 1)
-                       (if selected?
-                         (css :background-color (v :bg-subtle) :color (v :fg-base))
-                         (cx (css :color (v :fg-subtle)) [(css "&:hover" {:background-color (v :bg-subtlest)})])))}
-   label])
+            :class (cx (css :display :flex :align-items :center :gap "8px" :height "36px" :padding "8px" :border-radius "4px"
+                            :overflow :hidden)
+                       (when selected? (css :background-color (v :bg-navbar-selected)))
+                       (css :cursor :pointer)
+                       [(css "&:hover" {:background-color (v :bg-navbar-hover)})])}
+   [icon/icon {:icon icon-id :color "var(--us-fg-base-elevated-88b39708)"
+               :class (css :flex-grow 0 :flex-shrink 0 :flex-basis "20px")}]
+   [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 500 :line-height 1 "us-9b995e01")
+                     (css :padding-top "1px" :color (v :fg-base-elevated) :overflow :hidden :text-overflow :ellipsis
+                          :white-space :nowrap "us-dae0b73e us-7abbff65 us-bc32e561"))}
+    title]])
 
-(defn- dialog []
+(defn- back-link
+  "Back to the workspace: the settings close. Original: log."
+  []
+  (let [workspace (<sub :workspace.state.get/active-workspace)]
+    [tooltip {:tooltip "Back to workspace" :alignment :right :distance 8}
+     [:button {:type :button :aria-label "Back to workspace" :data-wc "settings-back"
+               :on-click #(flow/dispatch ::settings/close-settings)
+               :class (cx (css :display :inline-flex :align-items :center :border-radius "4px" :cursor :pointer :max-width "100%")
+                          [(css "&:hover" {:background-color (v :bg-navbar-hover)})])}
+      [:div {:class (css :padding "8px")}
+       [icon/icon {:icon :chevron-left-16 :width 16 :height 16 :color "var(--us-fg-base-elevated-88b39708)"
+                   :class (css :flex-grow 0 :flex-shrink 0 :flex-basis "16px")}]]
+      [:div {:class (css :padding-inline "10px" :padding-block "6px" :display :flex :gap "6px" :align-items :center :min-width 0)}
+       [navbar-workspace/workspace-avatar workspace 20]
+       [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "16px" :font-weight 700 :line-height 1 "us-65619f6b")
+                         (css :color (v :fg-base-elevated) :overflow :hidden :text-overflow :ellipsis :white-space :nowrap
+                              "us-dae0b73e us-7abbff65 us-bc32e561"))}
+        (:name workspace)]]]]))
+
+(defn- sidebar
+  "The settings' own sidebar in the navbar's place. Original: vog with uog."
+  [tab]
+  (let [width (<sub :navbar.state/navbar-width)]
+    [:div {:class (css :user-select :none :position :relative :height "100%" :display :flex :flex-direction :column
+                       :background-color (v :bg-navbar) :flex-shrink 0)
+           :style {:width width :min-width width}}
+     [elevated {}
+      [:div {:class (css :padding-top "8px" :padding-inline "10px" :flex-shrink 0)} [back-link]]
+      [:div {:class (css :flex 1 :overflow-y :auto :overflow-x :hidden :min-height 0)}
+       [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "22px" :font-weight 500 :line-height 1 "us-9b24a63d")
+                         (css :color (v :fg-subtle-elevated) :padding-block "16px" :padding-inline "22px" :flex-shrink 0))}
+        "Settings"]
+       [:nav {:role :tablist :aria-orientation :vertical :class (css :padding-bottom "40px")}
+        [:div {:class (css :display :flex :flex-direction :column :padding-inline "12px")}
+         (for [[i items] (map-indexed vector (sections))]
+           ^{:key i}
+           [:div {:class (if (zero? i)
+                           (css :display :flex :flex-direction :column :gap "2px" :padding-block "8px")
+                           (css :border-top-color (v :border-subtle-elevated) :border-top-width "1px" :border-top-style :solid
+                                :padding-block "8px" :display :flex :flex-direction :column :gap "2px"))}
+            (for [[id title icon-id] items]
+              ^{:key id} [nav-item id title icon-id (= id tab)])])]]]]]))
+
+(defn- page-title [tab]
+  (some (fn [[id title]] (when (= id tab) title)) (tabs)))
+
+(defn- url-follower
+  "While the settings show, the address is /settings/<tab>; closing them puts
+  back the address they were opened from."
+  [tab]
+  (r/with-let [before (str js/location.pathname js/location.search)]
+    (let [path (red.router/path [:settings.routes/->settings {:tab (name tab)}])]
+      (when (not= path js/location.pathname)
+        (try (js/history.replaceState (.-state js/history) nil path) (catch :default _ nil)))
+      nil)
+    (finally
+      (when (.startsWith js/location.pathname (red.router/path [:settings.routes/->settings {:tab ""}]))
+        (try (js/history.replaceState (.-state js/history) nil before) (catch :default _ nil))))))
+
+(defn- settings-page
+  "The settings as a page of their own over the app: their sidebar in the
+  navbar's place, and the section's page. Original: the settings root views,
+  vog beside F1i (the page: a 40px by 32px padded column, at most 800px wide,
+  under its 24px title)."
+  []
   (let [tab (<sub ::settings/tab)
-        workspace (<sub :workspace.state.get/active-workspace)
         error (<sub ::settings/get :error)]
     ;; Above the agent panel (997), which opens it (AI keys, credits); below the modals (1000) it opens.
-    [:div {:class (css :position :fixed :inset 0 :z-index 999 :display :flex :align-items :center :justify-content :center)
-           :style {:background "rgba(15, 20, 30, .45)"}
-           :on-mouse-down #(when (= (.-target %) (.-currentTarget %)) (flow/dispatch ::settings/close-settings))
-           :on-key-down #(when (and (= "Escape" (.-key %)) (not (flow/sub @flow/app-db :app.root.state/current-modal?)))
-                           (flow/dispatch ::settings/close-settings))}
-     ;; One size whatever the tab, so switching tabs doesn't move the dialog: 760 by 640 at most,
-     ;; 16px from a small window's edges. The modal card's colors, radius and shadow (YAj).
-     [:div {:role :dialog :aria-label (if (= :create tab) "Create a workspace" "Workspace settings")
-            :class (cx body-class (css :position :relative :background-color (v :bg-modal) :color (v :fg-base)
-                                       :border-radius "10px" :box-shadow (v :shadow-strongest-elevated) :display :flex :overflow :hidden))
-            :style (when-not (= :create tab)
-                     {:width "min(760px, calc(100vw - 32px))" :height "min(640px, calc(100vh - 32px))"})}
-      [close-button]
-      (if (= :create tab)
-        [create-workspace]
-        [:<>
-         [:nav {:role :tablist
-                :class (css :display :flex :flex-direction :column :gap "2px" :width "200px" :flex-shrink 0 :padding-block "16px" :padding-inline "8px"
-                            :overflow-y :auto :background-color (v :bg-panel)
-                            :border-right-color (v :border-subtle) :border-right-width "1px" :border-right-style :solid)}
-          [:div {:class (css :padding-inline "12px" :padding-bottom "12px" :font-weight 700 :overflow :hidden
-                             :text-overflow :ellipsis :white-space :nowrap)}
-           (:name workspace)]
-          (for [[id label] (tabs)]
-            ^{:key id} [tab-button id label (= id tab)])]
-         [:div {:role :tabpanel :class (css :flex 1 :min-width 0 :padding "24px" :padding-right "44px" :overflow-y :auto)}
-          (when error
-            [:div {:role :alert :class (css :color (v :fg-accent-danger) :margin-bottom "12px" :font-weight 500)} error])
-          (case tab
-            :members ^{:key :members} [members-tab]
-            :teams ^{:key :teams} [teams-tab]
-            :billing ^{:key :billing} [billing-tab]
-            :domains ^{:key :domains} [domains-tab]
-            :general ^{:key :general} [general-tab]
-            :sign-in ^{:key :sign-in} [sign-in-tab]
-            :developers ^{:key :developers} [developers-tab]
-            :export ^{:key :export} [export-tab]
-            :emojis ^{:key :emojis} [emojis-tab]
-            :account ^{:key :account} [account/page]
-            :prefs ^{:key :prefs} [prefs/page]
-            :security ^{:key :security} [workspace-settings/security-page]
-            :guests ^{:key :guests} [workspace-settings/guests-page]
-            :uploads ^{:key :uploads} [workspace-settings/uploads-page]
-            :usage ^{:key :usage} [workspace-settings/usage-page]
-            :notifications ^{:key :notifications} [notifs/notification-settings]
-            :ai ^{:key :ai} [ai-settings/page :workspace]
-            :my-ai ^{:key :my-ai} [ai-settings/page :personal]
-            nil)]])]]))
+    [:div {:role :dialog :aria-label "Workspace settings" :data-wc "settings-page"
+           :class (cx body-class (css :position :fixed :inset 0 :z-index 999 :display :flex :background-color (v :bg-canvas)
+                                      :color (v :fg-base)))}
+     [url-follower tab]
+     [sidebar tab]
+     [:div {:role :tabpanel
+            :class (css :flex 1 :min-width 0 :min-height 0 :overflow-y :auto :scrollbar-gutter :stable :padding-block "40px"
+                        :padding-inline "32px" :background-color (v :bg-canvas))}
+      [:div {:class (css :display :flex :flex-direction :column :align-items :stretch :max-width "800px" :width "100%"
+                         :margin-inline :auto)}
+       [:h1 {:class (cx "us-d056ff45" (css :margin-bottom "24px" :color (v :fg-base)))} (page-title tab)]
+       (when error
+         [:div {:role :alert :class (css :color (v :fg-accent-danger) :margin-bottom "12px" :font-weight 500)} error])
+       (case tab
+         :members ^{:key :members} [members-tab]
+         :teams ^{:key :teams} [teams-tab]
+         :billing ^{:key :billing} [billing-tab]
+         :domains ^{:key :domains} [domains-tab]
+         :general ^{:key :general} [general-tab]
+         :sign-in ^{:key :sign-in} [sign-in-tab]
+         :developers ^{:key :developers} [developers-tab]
+         :export ^{:key :export} [export-tab]
+         :emojis ^{:key :emojis} [emojis-tab]
+         :account ^{:key :account} [account/page]
+         :prefs ^{:key :prefs} [prefs/page]
+         :security ^{:key :security} [workspace-settings/security-page]
+         :guests ^{:key :guests} [workspace-settings/guests-page]
+         :uploads ^{:key :uploads} [workspace-settings/uploads-page]
+         :usage ^{:key :usage} [workspace-settings/usage-page]
+         :notifications ^{:key :notifications} [notifs/notification-settings]
+         :ai ^{:key :ai} [ai-settings/page :workspace]
+         :my-ai ^{:key :my-ai} [ai-settings/page :personal]
+         nil)]]]))
+
+(defn- create-workspace-dialog
+  "Creating a workspace: a modal card. Original: the create workspace modal ($W.v5)."
+  []
+  (r/with-let [name (r/atom "")]
+    (let [submit #(settings/create-workspace! @name)]
+      [l/prompt {:on-close #(flow/dispatch ::settings/close-settings) :labelledby "create-workspace-title"}
+       [:div {:role :dialog :aria-label "Create a workspace" :class (css :padding "24px")}
+        [:h2 {:id "create-workspace-title" :class (cx "us-b11a0c3a us-68b53c54" (css :margin-bottom "8px"))} "Create a workspace"]
+        [hint "A workspace has its own boards, members and plan."]
+        [:div {:class (css :display :flex :gap "8px")}
+         [text-input {:value @name :on-change #(reset! name %) :on-enter submit :placeholder "Workspace name"
+                      :aria-label "Workspace name" :auto-focus true :style {:flex 1}}]
+         [primary {:on-click submit :disabled? (str/blank? @name)} "Create workspace"]]]])))
 
 (defn settings-layer
-  "The settings dialog, when open (server mode only)."
+  "The settings page (or the dialog creating a workspace), when open (server mode only)."
   []
   (when (and (app.api/server-mode?) (<sub ::settings/open?))
-    [dialog]))
+    (if (= :create (<sub ::settings/tab))
+      [create-workspace-dialog]
+      [settings-page])))

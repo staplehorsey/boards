@@ -10,7 +10,7 @@ const dialog = page => page.getByRole('dialog', {name: 'Workspace settings'});
 async function openEmojis(page) {
   await page.getByRole('button', {name: 'Workspace menu'}).click();
   await page.getByRole('menuitem', {name: 'Settings'}).click();
-  await dialog(page).getByRole('tab', {name: 'Custom emojis'}).click();
+  await dialog(page).getByRole('tab', {name: 'Emojis'}).click();
 }
 
 await run('custom emojis UI', async browser => {

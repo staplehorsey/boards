@@ -35,7 +35,7 @@ await run('mail off', async browser => {
   await step('the Members tab shows the invitation link to copy, not "emailed"', async () => {
     await page.getByRole('button', {name: 'Workspace menu'}).click();
     await page.getByRole('menuitem', {name: 'Settings'}).click();
-    await dialog(page).getByRole('tab', {name: 'Members', exact: true}).click();
+    await dialog(page).getByRole('tab', {name: 'People', exact: true}).click();
     await dialog(page).getByLabel('Email address').fill(`mailoff-two-${Date.now()}@example.com`);
     await dialog(page).getByRole('button', {name: 'Invite', exact: true}).click();
     await dialog(page).locator('[data-wc=invite-link-only]').waitFor();
