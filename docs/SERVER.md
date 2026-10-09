@@ -1262,6 +1262,8 @@ reads and deletes in it; the browser tests that upload (`asset-access`,
 ## Configuration
 
 Settings come from environment variables; `.env.example` lists them all:
+`MODE` (`selfhost`, the default: no billing, usage, reports, platform admin or custom domains, every
+feature on; `platform`: all of those; docs/SELF-HOSTING.md),
 `DATABASE_URL`, `PUBLIC_URL`, `BIND`, `AUTH` (`builtin`/`zitadel`),
 `ZITADEL_ISSUER`, `ZITADEL_INTERNAL_URL`, `ZITADEL_CLIENT_ID`,
 `ZITADEL_CLIENT_SECRET`, `ZITADEL_SERVICE_TOKEN(_FILE)`, `SMTP_URL`,

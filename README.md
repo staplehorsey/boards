@@ -42,6 +42,8 @@ docker build -t boards .
 docker run -d -p 8080:8080 -v boards:/data -e PUBLIC_URL=http://localhost:8080 boards
 ```
 
+**[docs/SELF-HOSTING.md](docs/SELF-HOSTING.md) is the step-by-step install, written so an agent can follow it.** A self-hosted server runs with `MODE=selfhost` (the default): collaboration, teams and sign-in, every feature on, and no billing, usage metering, reports or platform admin.
+
 The first visit asks you to create the owner account. Put it behind any HTTPS proxy, or set `DOMAIN=boards.example.com` (with ports 80 and 443 published) to let the container get its own certificate. `docker compose up -d` does the same from this repository. See [docs/SERVER.md](docs/SERVER.md) for every setting.
 
 ### Team: "Boards for us"
@@ -50,7 +52,7 @@ The same container. In **Settings → Members**, invite people by email or link,
 
 ### Platform: "Boards as a service I sell"
 
-`cp .env.example .env`, fill in the Platform section (domains, admin account, secrets, Stripe keys), then `docker compose --profile platform up -d`. This adds Postgres, Zitadel (an organization per workspace, with SSO and MFA) and Caddy (automatic TLS, including customers' custom domains); Stripe sells the Solo and Teams plans. People listed in `PLATFORM_ADMINS` get the **Platform admin** page (`/admin`): every workspace with its plan and status, comped plans and suspension. Details are in [Server and self-hosting](#server-and-self-hosting) below and in [docs/SERVER.md](docs/SERVER.md).
+`cp .env.example .env`, set `MODE=platform` and fill in the Platform section (domains, admin account, secrets, Stripe keys), then `docker compose --profile platform up -d`. This adds Postgres, Zitadel (an organization per workspace, with SSO and MFA) and Caddy (automatic TLS, including customers' custom domains); Stripe sells the Solo and Teams plans. People listed in `PLATFORM_ADMINS` get the **Platform admin** page (`/admin`): every workspace with its plan and status, comped plans and suspension. Details are in [Server and self-hosting](#server-and-self-hosting) below and in [docs/SERVER.md](docs/SERVER.md).
 
 ## Reimplementation in progress
 

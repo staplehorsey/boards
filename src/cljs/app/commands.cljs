@@ -170,7 +170,7 @@
         options (<sub :color-mode.state/color-mode-options)]
     [registry/commands (vec (concat (butlast help-commands)
                                     ;; Original order: lre comes before the download (mre).
-                                    (when (<sub :app.api/server-mode?) [report-command])
+                                    (when (and (<sub :app.api/server-mode?) (<sub :app.api/platform?)) [report-command])
                                     [(last help-commands)]
                                     (color-mode-commands current options) (navigation-commands) (debug-commands) (new-item-commands) (spelling-commands)
                                   (when (<sub :app.api/server-mode?) (server-commands))))]))

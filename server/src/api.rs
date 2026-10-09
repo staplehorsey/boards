@@ -51,6 +51,19 @@ fn merge(into: &mut Value, delta: &Value) {
     }
 }
 
+/// The actions of the platform's parts: billing and plans, AI credits, usage and cost accounting, bug
+/// and abuse reports, the platform admin's. A self-hosted server answers them 404 (config::Mode).
+pub fn platform_only(action: &str) -> bool {
+    matches!(
+        action,
+        "workspace.checkout" | "account.create-customer-portal-session" | "ai.usage"
+    ) || crate::billing_plans::handles(action)
+        || crate::ai_credits::handles(action)
+        || crate::usage::handles(action)
+        || crate::reports::handles(action)
+        || crate::platform::handles(action)
+}
+
 pub async fn call(
     State(st): State<AppState>,
     Path(action): Path<String>,
@@ -61,6 +74,10 @@ pub async fn call(
     let p = body.map(|b| b.0.params).unwrap_or(Value::Null);
     // Anonymous visitors of a share link may call only a few actions.
     crate::visitors::check_action(&user, &action)?;
+    // A self-hosted server has none of the platform's parts (config::Mode).
+    if !st.config.platform() && platform_only(&action) {
+        return Err(ApiError::NotFound(format!("{action} (this server runs with MODE=selfhost)")));
+    }
     let db = &st.db;
     let me = user.user_id;
     let out = match action.as_str() {

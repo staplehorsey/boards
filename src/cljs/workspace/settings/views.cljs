@@ -563,19 +563,25 @@
 (defn- domains-tab []
   (r/with-let [_ (settings/load-domains!)
                domain (r/atom "")
-               kind (r/atom "host")]
+               kind (r/atom (if (app.api/platform?) "host" "join"))]
     (let [admin? (<sub :workspace.state.get/admin?)
+          ;; Serving the app on a workspace's own domain is the platform's (app.api/platform?).
+          host? (<sub :app.api/platform?)
           submit #(do (settings/add-domain! @domain @kind) (reset! domain ""))]
       [:div
-       [heading "Custom domains"]
-       [hint "Serve the workspace on your own domain, or let everyone with an email address at your domain join it. "
-        "Each domain is verified with a DNS TXT record."]
+       [heading (if host? "Custom domains" "Email domains")]
+       (if host?
+         [hint "Serve the workspace on your own domain, or let everyone with an email address at your domain join it. "
+          "Each domain is verified with a DNS TXT record."]
+         [hint "Let everyone with an email address at your domain join this workspace. "
+          "Each domain is verified with a DNS TXT record."])
        (when admin?
          [:div {:style {:display :flex :gap "8px" :margin-bottom "12px"}}
           [text-input {:value @domain :on-change #(reset! domain %) :on-enter submit :placeholder "boards.example.com"
                        :aria-label "Domain" :style (assoc input-style :flex 1)}]
-          [role-select {:value @kind :on-change #(reset! kind %) :aria-label "Domain use"
-                        :options [["host" "Serve the app"] ["join" "Join by email"]]}]
+          (when host?
+            [role-select {:value @kind :on-change #(reset! kind %) :aria-label "Domain use"
+                          :options [["host" "Serve the app"] ["join" "Join by email"]]}])
           [primary {:on-click submit :disabled? (str/blank? @domain)} "Add domain"]])
        (when-let [notice (get-value :notice)] [hint notice])
        (for [{:keys [domain kind verify-token verified]} (get-value :domains)]
@@ -843,7 +849,10 @@
     ;; Bring your own AI: the person's own key, and the workspace's.
     (<sub :ai.chat.state/available?) (conj [:my-ai "My AI"])
     true (into [[:general "General"] [:members "Members"] [:teams "Teams"] [:guests "Guests"] [:security "Security"]
-           [:uploads "Uploads"] [:usage "Usage"] [:sign-in "Sign-in"] [:domains "Domains"]])
+           [:uploads "Uploads"]])
+    ;; Usage and cost accounting is the platform's (app.api/platform?).
+    (<sub :app.api/platform?) (conj [:usage "Usage"])
+    true (conj [:sign-in "Sign-in"] [:domains "Domains"])
     (<sub :ai.chat.state/available?) (conj [:ai "AI"])
     (<sub :app.api/billing?) (conj [:billing "Billing"])
     true (conj [:notifications "Notifications"] [:emojis "Custom emojis"] [:developers "Developers"] [:export "Export & import"])))

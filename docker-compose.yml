@@ -1,11 +1,12 @@
 # Boards with docker compose (docs/EDITIONS.md).
 #
-# Personal and Team: `docker compose up -d` runs one container on port 8080,
+# Personal and Team (MODE=selfhost, the default; docs/SELF-HOSTING.md):
+# `docker compose up -d` runs one container on port 8080,
 # with Postgres inside and built-in accounts; everything it keeps is in the
 # `boards` volume. Set PUBLIC_URL (in .env) to the address people use, or
 # DOMAIN (and BOARDS_PORT=443:443 plus port 80) for its own certificate.
 #
-# Platform: `cp .env.example .env`, fill in its Platform section, then
+# Platform: `cp .env.example .env`, fill in its Platform section (MODE=platform), then
 # `docker compose --profile platform up -d`. That adds Postgres, Zitadel (an
 # organization, SSO and MFA per workspace) and Caddy (TLS for both domains
 # and for workspaces' verified custom domains, on demand), and the Stripe
@@ -21,7 +22,13 @@ services:
     restart: unless-stopped
     ports:
       - "${BOARDS_PORT:-8080}:8080"
+    # Every setting in .env reaches the server (docs/SELF-HOSTING.md); those below have defaults or
+    # are built from other settings.
+    env_file:
+      - path: .env
+        required: false
     environment:
+      MODE: ${MODE:-selfhost}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       DOMAIN: ${DOMAIN:-}
       DATABASE_URL: ${DATABASE_URL:-}
@@ -30,20 +37,7 @@ services:
       ZITADEL_INTERNAL_URL: ${ZITADEL_INTERNAL_URL:-}
       ZITADEL_SERVICE_TOKEN_FILE: ${ZITADEL_SERVICE_TOKEN_FILE:-}
       PLATFORM_ADMINS: ${PLATFORM_ADMINS:-}
-      SMTP_URL: ${SMTP_URL:-}
-      SMTP_FROM: ${SMTP_FROM:-}
       BILLING: ${BILLING:-off}
-      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
-      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
-      STRIPE_PRICE_SOLO: ${STRIPE_PRICE_SOLO:-}
-      STRIPE_PRICE_TEAMS: ${STRIPE_PRICE_TEAMS:-}
-      # Uploads in an S3-compatible bucket instead of the volume (optional).
-      S3_BUCKET: ${S3_BUCKET:-}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
-      S3_REGION: ${S3_REGION:-}
-      S3_ENDPOINT: ${S3_ENDPOINT:-}
-      S3_PREFIX: ${S3_PREFIX:-}
     volumes:
       - boards:/data
       - zitadel-secrets:/zitadel-secrets:ro

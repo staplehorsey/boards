@@ -74,6 +74,10 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             if kind != "host" && kind != "join" {
                 return Err(ApiError::BadRequest("kind is host or join".into()));
             }
+            // A self-hosted server is the workspace's own domain already (config::Mode).
+            if kind == "host" && !st.config.platform() {
+                return Err(ApiError::BadRequest("custom domains are part of MODE=platform".into()));
+            }
             let token = new_secret()[..24].to_string();
             let inserted = sqlx::query(
                 "INSERT INTO domains (domain, workspace_id, kind, verify_token) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
@@ -291,6 +295,8 @@ pub async fn app_config(State(st): State<AppState>, headers: axum::http::HeaderM
         "workspace-id": workspace,
         "login-url": if builtin { None } else { Some(login) },
         "billing": st.config.billing,
+        // "selfhost" or "platform" (config::Mode): the client leaves out what the platform's parts need.
+        "mode": st.config.mode.as_str(),
         // How people sign in here: "builtin" (the app's own forms) or
         // "zitadel" (redirect to login-url).
         "auth": st.config.auth.as_str(),

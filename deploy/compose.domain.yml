@@ -1,0 +1,9 @@
+# With DOMAIN set in .env, the container gets its own certificate (Caddy inside it) and serves
+# HTTPS: it needs ports 80 and 443 (docs/SELF-HOSTING.md).
+#
+#   docker compose -f docker-compose.yml -f deploy/compose.domain.yml up -d
+services:
+  boards:
+    ports: !override
+      - "80:80"
+      - "443:443"

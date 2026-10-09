@@ -32,7 +32,7 @@ pub async fn is_admin(st: &AppState, user: &CurrentUser) -> ApiResult<bool> {
     if user.visitor {
         return Ok(false);
     }
-    if user.token_workspace.is_some() || st.config.platform_admins.is_empty() {
+    if !st.config.platform() || user.token_workspace.is_some() || st.config.platform_admins.is_empty() {
         return Ok(false);
     }
     let email: String = sqlx::query_scalar("SELECT email FROM users WHERE user_id = $1").bind(user.user_id).fetch_one(&st.db).await?;

@@ -89,8 +89,6 @@ pub fn router(state: AppState) -> Router {
         // Someone not signed in, opening an item anyone may open (visitors.rs).
         .route("/api/account.get-visitor-token", post(visitors::get_visitor_token))
         .route("/api/{action}", post(api::call))
-        .route("/stripe/webhook", post(billing::webhook))
-        .route("/internal/tls-allowed", get(domains::tls_allowed))
         .route("/app-config", get(domains::app_config))
         .route("/mcp", post(mcp::handle))
         .route("/.well-known/oauth-protected-resource", get(oauth::protected_resource))
@@ -103,17 +101,12 @@ pub fn router(state: AppState) -> Router {
         .route("/snapshots/{kind}/{id}/{stag}/{sig}", get(snapshot))
         .route("/auth/login", get(oidc::login))
         .route("/setup", get(|| async { oidc::redirect("/auth/login") }))
-        .route("/admin", get(platform::page))
         .route("/avatars/{id}", get(account_settings::photo))
         .route("/workspace-avatars/{id}", get(workspace_identity::photo))
         .route("/w/{key}", get(workspace_identity::open))
         .route("/auth/connect", get(connect::start).post(connect::allow))
         .route("/auth/connect/done", get(connect::done))
         .route("/auth/connect/revoke", post(connect::revoke))
-        .route("/admin/reports/{id}/state", get(reports::download))
-        .route("/admin/usage.csv", get(usage::csv))
-        .route("/auth/dev-usage", get(usage::dev_flush))
-        .route("/reports/{id}/state", axum::routing::put(reports::upload).layer(DefaultBodyLimit::max(17 * 1024 * 1024)))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", post(oidc::logout))
         .route("/auth/dev-login", get(oidc::dev_login))
@@ -130,6 +123,22 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/sso/{provider}", get(sso::start))
         .route("/invite/{token}", get(oidc::invite))
         .route("/embed/{id}", get(visitors::embed_link));
+    // The platform's parts (config::Mode): billing, custom domains' certificates, the admin page,
+    // bug and abuse reports, usage.
+    if state.config.platform() {
+        app = app
+            .route("/stripe/webhook", post(billing::webhook))
+            .route("/internal/tls-allowed", get(domains::tls_allowed))
+            .route("/admin", get(platform::page))
+            .route("/admin/reports/{id}/state", get(reports::download))
+            .route("/admin/usage.csv", get(usage::csv))
+            .route("/auth/dev-usage", get(usage::dev_flush))
+            .route("/reports/{id}/state", axum::routing::put(reports::upload).layer(DefaultBodyLimit::max(17 * 1024 * 1024)));
+    } else {
+        // Not the client's page either.
+        let missing = || async { axum::http::StatusCode::NOT_FOUND };
+        app = app.route("/admin", get(missing)).route("/admin/{*rest}", get(missing));
+    }
     if let Some(dir) = state.config.client_dir.clone() {
         let index = format!("{dir}/index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));
@@ -234,7 +243,10 @@ async fn main() -> anyhow::Result<()> {
     }
     mail::spawn_worker(state.clone());
     offboarding::spawn_worker(state.clone());
-    usage::spawn_worker(state.clone());
+    // Usage and cost accounting is the platform's (config::Mode).
+    if state.config.platform() {
+        usage::spawn_worker(state.clone());
+    }
     visitors::spawn_purge(state.clone());
     // Uploads' storage (storage.rs): the settings are read and the folder or
     // bucket answers before anyone uploads.
@@ -242,7 +254,7 @@ async fn main() -> anyhow::Result<()> {
     files.check().await.map_err(|e| anyhow::anyhow!("uploads' storage ({}): {e:#}", files.describe()))?;
     tracing::info!(storage = %storage::get().describe(), "uploads' storage");
     let listener = tokio::net::TcpListener::bind(&state.config.bind).await?;
-    tracing::info!(bind = %state.config.bind, billing = state.config.billing, auth = state.config.auth.as_str(), "boards-server listening");
+    tracing::info!(bind = %state.config.bind, mode = state.config.mode.as_str(), billing = state.config.billing, auth = state.config.auth.as_str(), "boards-server listening");
     axum::serve(listener, router(state).into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(shutdown())
         .await?;

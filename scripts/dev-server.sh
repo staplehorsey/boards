@@ -30,6 +30,9 @@ export AI_KEYS_SECRET="${AI_KEYS_SECRET:-000000000000000000000000000000000000000
 # tests/server/plans.mjs and billing.mjs): the server itself turns billing on
 # whenever Stripe keys are in the environment.
 export BILLING="${BILLING:-off}"
+# The platform's parts (billing, usage, reports, the admin page) are on in development, so the
+# suites can reach them; MODE=selfhost runs it as a self-hosted server (tests/server/selfhost.mjs).
+export MODE="${MODE:-platform}"
 # STORAGE=s3: uploads go to the dev compose's MinIO (`up -d minio`) instead
 # of a folder (docs/SERVER.md, "Uploaded files").
 if [ "${STORAGE:-}" = s3 ]; then

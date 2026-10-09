@@ -28,6 +28,10 @@ inviting people, the inbox and agents say they need a server, and offer to
 sign in to one or set one up.
 
 ### Personal: "my own Boards, anywhere"
+docs/SELF-HOSTING.md is the step-by-step install (for a person or an agent). Personal and Team run
+with `MODE=selfhost`, the default: what collaboration, teams and sign-in need, and no billing,
+usage, reports or platform admin.
+
 ```
 docker run -d -p 8080:8080 -v boards:/data -e PUBLIC_URL=http://my-server:8080 ghcr.io/staplehorsey/boards
 ```
@@ -55,6 +59,7 @@ identity provider to run (SAML needs the Platform setup's Zitadel). Set
 use an external Postgres instead of the one inside.
 
 ### Platform: "Boards as a service I sell"
+The server runs with `MODE=platform` (deploy/platform.yml sets it).
 `docker compose --profile platform up` adds Zitadel (each workspace is its
 own organization with its own SSO and MFA), Caddy (TLS for every customer's
 custom domain) and Stripe billing (a 14-day trial; Solo $48 a year; Team $600 a year with 10 editor seats and 10-seat packs at $500; viewers free: docs/PRICING.md). The

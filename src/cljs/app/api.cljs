@@ -33,6 +33,14 @@
 (flow/reg-sub ::server-mode? (fn [_] (server-mode?)))
 (flow/reg-sub ::billing? (fn [_] (boolean (:billing @server-config))))
 
+(defn platform?
+  "Whether the server has the platform's parts (/app-config `mode`, server config::Mode): billing,
+  usage, bug and abuse reports, the platform admin, custom domains. A self-hosted server (`selfhost`)
+  has none of them; a server that doesn't say is taken to have them."
+  []
+  (not= "selfhost" (:mode @server-config)))
+(flow/reg-sub ::platform? (fn [_] (platform?)))
+
 (defn email?
   "Whether the server sends email (/app-config `email`: SMTP_URL, or the
   development capture). A server without it offers no notification email,

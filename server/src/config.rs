@@ -9,6 +9,8 @@ pub struct Config {
     pub database_url: String,
     /// Where the built client is served from (index.html and assets).
     pub client_dir: Option<String>,
+    /// `MODE`: what this server is for (docs/SELF-HOSTING.md).
+    pub mode: Mode,
     pub billing: bool,
     /// `BUILTIN_TEMPLATES=off` hides the starter templates the client carries (account.get-user
     /// answers `builtin-templates?: false`); on by default.
@@ -54,6 +56,32 @@ pub struct Config {
     /// `ITEM_LOG_RETENTION_DAYS` (default 90; 0 keeps everything): how long
     /// the history of a board's changes (item_log) is kept.
     pub item_log_retention_days: Option<u32>,
+}
+
+/// `MODE=selfhost` (the default): a server for oneself or a team, with what collaboration, teams and
+/// sign-in need and nothing else: no billing, plans or Stripe, no usage metering, AI credits or cost
+/// accounting, no platform admin page or bug and abuse reports for it, no custom domains for
+/// workspaces. Every workspace has every feature. `MODE=platform`: a host selling workspaces, with all
+/// of that (docs/PLATFORM.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    SelfHost,
+    Platform,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::SelfHost => "selfhost",
+            Mode::Platform => "platform",
+        }
+    }
+}
+
+impl Config {
+    pub fn platform(&self) -> bool {
+        self.mode == Mode::Platform
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +168,15 @@ impl Config {
             price_storage: var("STRIPE_PRICE_STORAGE"),
             api_base: var("STRIPE_API_BASE").unwrap_or_else(|| "https://api.stripe.com".into()).trim_end_matches('/').to_string(),
         });
+        let mode = match var("MODE").as_deref() {
+            None | Some("selfhost") => Mode::SelfHost,
+            Some("platform") => Mode::Platform,
+            Some(other) => anyhow::bail!("MODE is selfhost or platform, not {other}"),
+        };
+        let billing = var("BILLING").map(|v| v != "off").unwrap_or(stripe.is_some());
+        if billing && mode == Mode::SelfHost {
+            anyhow::bail!("billing (BILLING=on or STRIPE_SECRET_KEY) needs MODE=platform; a self-hosted server has none");
+        }
         let auth = match var("AUTH").as_deref() {
             Some("builtin") => AuthMode::Builtin,
             Some("zitadel") if zitadel.is_some() => AuthMode::Zitadel,
@@ -153,7 +190,8 @@ impl Config {
             public_url: var("PUBLIC_URL").unwrap_or_else(|| "http://localhost:8080".into()),
             database_url: var("DATABASE_URL").context("DATABASE_URL is required")?,
             client_dir: var("CLIENT_DIR"),
-            billing: var("BILLING").map(|v| v != "off").unwrap_or(stripe.is_some()),
+            mode,
+            billing,
             builtin_templates: var("BUILTIN_TEMPLATES").map(|v| v != "off").unwrap_or(true),
             zitadel,
             stripe,

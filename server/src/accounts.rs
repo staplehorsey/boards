@@ -739,7 +739,7 @@ pub async fn security_info(st: &AppState, user: Uuid) -> ApiResult<Value> {
     Ok(json!({
         "has-password": has_password,
         "totp-enabled": totp,
-        "platform-admin": st.config.platform_admins.contains(&email.to_lowercase()),
+        "platform-admin": st.config.platform() && st.config.platform_admins.contains(&email.to_lowercase()),
         "auth": st.config.auth.as_str(),
     }))
 }
