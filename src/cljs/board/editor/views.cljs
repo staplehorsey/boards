@@ -695,8 +695,8 @@
 (defmethod placeholder-text :comment [object] (get-in object [:data :placeholder]))
 (defmethod placeholder-text :task [_] "Add title")
 (defmethod placeholder-text :frame [object]
-  ;; Original: the frame model's placeholder (JFm).
-  (if (= :section (get-in object [:data :frame-type] :section)) "Section name" "Frame name"))
+  ;; Original: the frame model's placeholder (JFm): a section is a frame marked :section (tF).
+  (if (get-in object [:data :section]) "Section name" "Frame name"))
 
 (defn- block-content
   "A block's content, or the placeholder when it is empty: the placeholder
