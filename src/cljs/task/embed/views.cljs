@@ -19,10 +19,10 @@
   (let [container (<sub :items.state/item (:parent-id task))
         board (when container (<sub :items.state/item (:parent-id container)))]
     [:div {:data-wc "task-embed-from" :style {:display "flex" :align-items "center" :gap 6 :font-size 13 :line-height "20px"
-                                              :color "oklch(47% 0.032202 248)"}}
+                                              :color "var(--us-fg-subtle-ec02c4a4)"}}
      (if board
        [:<> "Embedded task from"
-        [:span {:style {:display "inline-flex" :align-items "center" :gap 4 :color "oklch(33% 0.029558 248)"}}
+        [:span {:style {:display "inline-flex" :align-items "center" :gap 4 :color "var(--us-fg-base-3a2db074)"}}
          [icon/icon {:icon :file-outline-board-20 :width 12 :height 12}]
          (let [t (model/item-label board)] (if (seq t) t "untitled"))]]
        "Embedded task")]))
@@ -34,12 +34,13 @@
         route (<sub :items.url/labeled-route task)]
     [:div {:data-wc "task-embed" :content-editable false :data-task-id (str (:item-id task))
            :style {:width "var(--ideal-text-width)" :margin "0 auto" :box-sizing "border-box" :padding "8px 12px 12px"
-                   :border "1px solid oklch(90% 0.01 248)" :border-radius 6 :background "white"}}
+                   :border "1px solid var(--color-card-border, var(--us-border-base-1a2a8605))" :border-radius 6
+                   :background "var(--color-card-bg, var(--us-bg-base-4315fdef))"}}
      [source-line task]
      [:a {:href (router/path route) :data-wc "task-embed-title"
           :on-click (fn [^js e] (.preventDefault e) (flow/dispatch :red.router/go route))
           :style {:display "block" :margin-top 4 :font-size "var(--page-fs)" :font-weight 600 :color "inherit" :text-decoration "none"}}
       (if (seq title) title "untitled")]
-     (when (:deleted task) [:div {:style {:font-size 12 :color "oklch(60% 0.1775 16)"}} "DELETED"])
-     (when (get-in task [:data :archived?]) [:div {:style {:font-size 12 :color "oklch(47% 0.032202 248)"}} "ARCHIVED"])
+     (when (:deleted task) [:div {:style {:font-size 12 :color "var(--us-fg-accent-danger-b6a01cf0)"}} "DELETED"])
+     (when (get-in task [:data :archived?]) [:div {:style {:font-size 12 :color "var(--us-fg-subtle-ec02c4a4)"}} "ARCHIVED"])
      [:div {:style {:margin-top 6}} [field-views/status-chip task]]]))
