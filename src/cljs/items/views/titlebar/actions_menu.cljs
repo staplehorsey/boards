@@ -4,6 +4,7 @@
   H3h, L3h, F3h, A3h, s3h, z3h, o3h; main.js:343770-344010, 503440-503600)
   and the file menu content (main.js:505589-505680)."
   (:require [account.avatar.state]
+            [ai.chat.state]
             [items.removed.views :as removed]
             [items.state.pinlist.leave :as leave]
             [app.api :as api]
@@ -32,6 +33,7 @@
             [local.sync-views :as sync-views]
             [template.state :as template]
             [local.tour :as tour]
+            [multipage.state :as multipage]
             [reagent.core :as r]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]
@@ -244,12 +246,39 @@
 
 (defmethod item-type-menu-content* :default [props] [get-info props])
 
+(defn page-type-items
+  "The kinds of page as menu rows, which call `on-pick` with the type; Ask
+  agent... shows where the agent is. Original: X5h (W5h rows of v5h)."
+  [on-pick]
+  (let [agent? (<sub :ai.chat.state/ask-agent-available?)]
+    (into [:<>]
+          (for [{:keys [type title icon]} multipage/page-types
+                :when (or agent? (not= :ask-agent type))]
+            ^{:key type}
+            [menu-item {:icon icon :title title :container-props {:data-wc (str "add-" (name type) "-page")}
+                        :on-click #(on-pick type)}]))))
+
+(defn add-page-menu
+  "Add page: a page beside this one in its tabbed folder, in this tabbed
+  folder, or, for a board or doc elsewhere, a new tabbed folder around it
+  with the page. Shown in the item's own menu (not a tab's) where the
+  workspace has the feature. Original: Y5h (U5h)."
+  [{:keys [item menu]}]
+  (when (and (:active? menu) (<sub :multipage.state/add-page-enabled?))
+    (when-let [[event id] (<sub :multipage.state/add-page-target (:item-id item))]
+      [:<>
+       [:div {:data-wc "add-page-submenu"}
+        [submenu {:title "Add page" :icon :add-square-outline-20 :menu-style {:min-width 200}}
+         [page-type-items #(flow/dispatch event id %)]]]
+       [menu-separator]])))
+
 ;; Original: H3h :file. Items for features the local library doesn't have
-;; render nothing there and are left out: template defaults (Y5h, Iue),
+;; render nothing there and are left out: template defaults (Iue),
 ;; publishing (ghi, fhi), locking (hhi) and team homes (Rai).
 (defmethod item-type-menu-content* :file [{:keys [item] :as props}]
   (let [doc-or-board? (#{:page :board} (file/file-type item))]
     [:<>
+     [add-page-menu props]
      (when doc-or-board? [copy-link item])
      [get-info props]
      (when-not (= :defaults (file/file-type item))
@@ -276,6 +305,7 @@
 ;; Original: H3h :folder.
 (defmethod item-type-menu-content* :folder [{:keys [item] :as props}]
   [:<>
+   [add-page-menu props]
    [copy-link item]
    [get-info props]
    [menu-separator]
@@ -288,15 +318,18 @@
    [delete-item item]
    [leave-item item]])
 
-;; Original: H3h :multipage. Its template-defaults (Y5h) and leaving
-;; shared items (dhi) don't apply locally.
-(defmethod item-type-menu-content* :multipage [{:keys [item] :as props}]
+;; Original: H3h :multipage: Add page (Y5h), Move and Copy, the favorite (chi), the deleted
+;; pages and Leave (dhi) or Delete.
+(defmethod item-type-menu-content* :multipage [{:keys [item menu] :as props}]
   [:<>
-   [favorite-item item]
+   [add-page-menu props]
    [move-to props]
    [copy-to props]
    [menu-separator]
-   [removed/menu-row item "Show deleted pages"]
+   [favorite-item item]
+   [menu-separator]
+   (when (:active? menu) [removed/menu-row item "Show deleted pages"])
+   [leave-item item]
    [delete-item item]])
 
 ;; The private section (My boards): the local backup menu, as the reference

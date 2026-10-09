@@ -14,8 +14,10 @@
             [app.root.views :as root-views]
             [clojure.string :as str]
             [common.button :as button]
+            [common.fancy-input :refer [fancy-input]]
             [common.icon :refer [icon]]
             [items.model :as model]
+            [items.export.views :as export-views]
             [items.share.state :as state]
             [items.state]
             [items.state.access]
@@ -24,6 +26,7 @@
             [local.sync-views :as sync-views]
             [red.keyboard.views :as kb]
             [reagent.core :as r]
+            [uni.core :refer [css]]
             [team.state.workspace-teams]
             [uni.flow :as flow :refer [<sub]]
             [workspace.state.get]))
@@ -32,14 +35,25 @@
 
 (def ^:private roles [["viewer" "Can view"] ["commenter" "Can comment"] ["editor" "Can edit"]])
 
+(def ^:private select-style
+  "A native select drawn like the menu's fields: 32px, the elevated border, the menu's text color."
+  {:font "inherit" :height "32px" :padding "0 6px" :border-radius "4px" :color "inherit" :background-color "transparent"
+   :border "1px solid var(--us-border-base-elevated-cff0c47f)"})
+
+(defn- field
+  "A text field: the original's fancy input (in the menu, its elevated look)."
+  [{:keys [style read-only] :as props}]
+  [fancy-input (merge (dissoc props :style :read-only)
+                      {:size :s :read-only? read-only :container-style (merge {:flex 1 :min-width 0} (select-keys style [:flex]))})])
+
 (defn- role-select [value on-change & [label]]
-  (into [:select {:value value :aria-label (or label "Access") :style {:font "inherit" :padding "6px"}
+  (into [:select {:value value :aria-label (or label "Access") :style select-style
                   :on-change #(on-change (.. % -target -value))}]
         (for [[v title] roles] [:option {:value v} title])))
 
 (defn- section [title & children]
   (into [:div {:style {:display :flex :flex-direction :column :gap "6px"}}
-         [:strong {:style {:font-size "13px"}} title]]
+         [:div {:style {:font-size "14px" :font-weight 600}} title]]
         children))
 
 (defn- row [& children]
@@ -53,9 +67,8 @@
                   (reset! email ""))]
       [section "People"
        [row
-        [:input {:type :email :placeholder "Email address" :aria-label "Email address" :value @email
+        [field {:type :email :placeholder "Email address" :aria-label "Email address" :value @email
                  :data-wc :share-email
-                 :style {:flex 1 :padding "8px" :font "inherit"}
                  :on-change #(reset! email (.. % -target -value))
                  :on-key-down #(when (= "Enter" (.-key %)) (add!))}]
         [role-select @role #(reset! role %) "Person's access"]
@@ -69,7 +82,7 @@
         [section "Teams"
          [row
           [:select {:value @team :aria-label "Team" :data-wc :share-team
-                    :style {:flex 1 :font "inherit" :padding "6px"}
+                    :style (assoc select-style :flex 1)
                     :on-change #(reset! team (.. % -target -value))}
            [:option {:value ""} "Choose a team"]
            (for [t teams] ^{:key (:team-id t)} [:option {:value (str (:team-id t))} (:name t)])]
@@ -94,9 +107,8 @@
                    (reset! editing? false))]
       (if (or @editing? (not password?))
         [row
-         [:input {:type :password :placeholder (if password? "New password" "Password (optional)") :aria-label "Link password"
+         [field {:type :password :placeholder (if password? "New password" "Password (optional)") :aria-label "Link password"
                   :value @password :data-wc :share-link-password :auto-complete "new-password"
-                  :style {:flex 1 :padding "6px" :font "inherit" :min-width 0}
                   :on-change #(reset! password (.. % -target -value))
                   :on-key-down #(case (.-key %) "Enter" (save!) "Escape" (do (.stopPropagation %) (reset! editing? false)) nil)}]
          [button/styled-button {:variant :secondary :size :s :data-wc :share-save-password
@@ -130,7 +142,7 @@
         [:span {:style {:flex 1 :font-size "13px" :opacity 0.8}}
          (if inherited-from "Set on the folder it is in. Change it here for this one." "Anyone who opens its link, without an account.")]
         (into [:select {:value access :aria-label "Anyone with a link" :data-wc :share-public-access :disabled (not can-change?)
-                        :style {:font "inherit" :padding "6px"}
+                        :style select-style
                         :on-change #(flow/dispatch ::state/set-public-access item-id {:access (.. % -target -value)})}]
               (for [[v title] public-options] [:option {:value v} title]))]
        (when (and on? can-change? (#{"comment" "readwrite"} access))
@@ -141,8 +153,8 @@
        (when (and on? can-change?) [public-password item-id (:password? public)])
        (when (and on? link)
          [row
-          [:input {:type :text :read-only true :value link :aria-label "Share link" :data-wc :share-link
-                   :style {:flex 1 :padding "6px" :font "inherit" :min-width 0} :on-focus #(.select (.-target %))}]
+          [field {:type :text :read-only true :value link :aria-label "Share link" :data-wc :share-link
+                  :on-focus #(.select (.-target %))}]
           [button/styled-button {:variant :flat :size :s :on-click #(some-> js/navigator .-clipboard (.writeText link))}
            "Copy"]])])))
 
@@ -173,8 +185,8 @@
          [option-switch @present? @pos? "Open in presentation mode"
           #(do (reset! present? %) (when % (reset! pos? false))) :share-presentation]
          [row
-          [:input {:type :text :read-only true :value link :aria-label "Board link" :data-wc :share-board-link
-                   :style {:flex 1 :padding "8px" :font "inherit" :min-width 0} :on-focus #(.select (.-target %))}]
+          [field {:type :text :read-only true :value link :aria-label "Board link" :data-wc :share-board-link
+                  :on-focus #(.select (.-target %))}]
           [button/styled-button {:variant :flat :size :s :data-wc :share-copy-board-link
                                  :on-click #(some-> js/navigator .-clipboard (.writeText link))}
            "Copy"]]]))))
@@ -194,7 +206,7 @@
                ^{:key share-id}
                [:li {:data-wc :share-row
                      :style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
-                             :border-bottom "1px solid rgba(128,128,128,.25)"}}
+                             :border-bottom "1px solid var(--us-border-subtle-elevated-93bac843)"}}
                 [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}} (share-label s)]
                 [:span {:style {:opacity 0.7}} (case role "editor" "Can edit" "commenter" "Can comment" "Can view")]
                 [button/styled-button {:variant :flat :size :s :data-wc :share-remove
@@ -209,7 +221,7 @@
              (for [{:keys [request-id name email message]} requests]
                ^{:key request-id}
                [:li {:style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
-                             :border-bottom "1px solid rgba(128,128,128,.25)"}}
+                             :border-bottom "1px solid var(--us-border-subtle-elevated-93bac843)"}}
                 [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}}
                  (or (not-empty name) email) (when (seq message) [:span {:style {:opacity 0.7}} (str ": " message)])]
                 [button/styled-button {:variant :secondary :size :s :aria {:label (str "Allow " email " to view")}
@@ -222,46 +234,35 @@
                                        :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id false nil)}
                  "Deny"]]))])))
 
-(defn- tab-button [tab id label]
-  [:button {:type :button :role :tab :aria-selected (= id @tab) :on-click #(reset! tab id)
-            :style {:border :none :background :none :font "inherit" :cursor :pointer :padding "4px 0"
-                    :font-weight (if (= id @tab) 600 400) :opacity (if (= id @tab) 1 0.6)
-                    :border-bottom (if (= id @tab) "2px solid currentColor" "2px solid transparent")}}
-   label])
-
-(defn- share-dialog [{:keys [item-id initial-tab]}]
-  (r/with-let [tab (r/atom (or initial-tab :share))]
+(defn- share-dialog
+  "The share menu on its Share or Embed tab: the same card and tabs as its
+  Export tab (items.export.views), under the titlebar's buttons; a click
+  outside it or Escape closes it. Original: Vfi with Tfi and Pfi."
+  [{:keys [item-id initial-tab]}]
   (let [item (<sub :items.state/item item-id)
         error (<sub ::state/error)
-        embed? (and item (embed/embeddable? item))]
-    [:div {:role :dialog :aria-modal true :data-wc :share-dialog
-           :style {:position :absolute :top 0 :left 0 :width "100%" :height "100%" :display :flex
-                   :justify-content :center :align-items :flex-start :padding "12vh 16px"
-                   :background "rgba(0,0,0,.4)" :box-sizing :border-box}
-           :on-mouse-down #(when (= (.-target %) (.-currentTarget %)) (close!))}
+        embed? (and item (embed/embeddable? item))
+        tab (if (and embed? (= :embed initial-tab)) :embed :share)]
+    [:<>
+     ;; The modal layer covers the window: a press on it, outside the menu, closes the menu.
+     [:div {:class (css :position :absolute :inset 0) :on-mouse-down close!}]
      [kb/bindings {"esc" (fn [] (close!) true)} :modal? true]
-     [:div {:style {:background "Canvas" :color "CanvasText" :border-radius "8px" :width "520px" :max-width "100%"
-                    :max-height "100%" :overflow :auto :display :flex :flex-direction :column :padding "16px"
-                    :gap "16px" :box-shadow "0 6px 24px rgba(0,0,0,.3)"}
-            :on-mouse-down #(.stopPropagation %)}
-      [:strong (str "Share " (if item (model/item-label item) "this"))]
-      ;; The original's share menu has tabs; the port's Export is a dialog of its own.
-      (when embed?
-        [:div {:role :tablist :style {:display :flex :gap "16px"}}
-         [tab-button tab :share "Share"]
-         [tab-button tab :embed "Embed"]])
-      (if (and embed? (= :embed @tab))
-        [embed/embed-tab item-id]
-        [:<>
-         [person-form item-id]
-         [team-form item-id]
-         [public-form item-id]
-         (when embed? [board-link item-id])])
-      (when error [:div {:role :alert :data-wc :share-error :style {:color "crimson"}} error])
-      (when-not (and embed? (= :embed @tab))
-        [:<>
-         [access-requests item-id]
-         [shares-list item-id]])]])))
+     [export-views/menu-card {:role :dialog :data-wc :share-dialog
+                              :aria-label (str "Share " (if item (model/item-label item) "this"))}
+      [export-views/tab-bar {:active tab :item-id item-id :share? true :embed? embed?}]
+      [:div {:class (css :display :flex :flex-direction :column :padding "20px" :gap "16px")}
+       (if (= :embed tab)
+         [embed/embed-tab item-id]
+         [:<>
+          [person-form item-id]
+          [team-form item-id]
+          [public-form item-id]
+          (when embed? [board-link item-id])])
+       (when error [:div {:role :alert :data-wc :share-error :class (css :color (v :fg-accent-danger))} error])
+       (when-not (= :embed tab)
+         [:<>
+          [access-requests item-id]
+          [shares-list item-id]])]]]))
 
 (defmethod root-views/modal-view* state/modal-id [_ args] [share-dialog args])
 

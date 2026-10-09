@@ -15,7 +15,7 @@ export default {
     await add.click();
     await page.waitForTimeout(500);
     await checkpoint('add-menu', {doc: false});
-    await page.locator('[data-wc=folder-new-tab]').getByText('Board', {exact: true}).click();
+    await page.locator('[data-wc=multipage-new-tab]').getByText('Board', {exact: true}).click();
     await page.waitForTimeout(1000);
     await checkpoint('second-page');
     await page.locator('[data-wc=multipage-tab]').first().click();

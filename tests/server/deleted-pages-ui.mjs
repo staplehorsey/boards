@@ -26,7 +26,7 @@ await run('deleted pages', async browser => {
     const add = page.locator('[data-wc=multipage-add-page]');
     await add.waitFor();
     await add.click();
-    await page.locator('[data-wc=folder-new-tab]').getByText('Board', {exact: true}).click();
+    await page.locator('[data-wc=multipage-new-tab]').getByText('Board', {exact: true}).click();
     await waitFor(async () => (await tabs.count()) === 2, {message: 'two pages'});
     const doomed = await page.evaluate(() => window.__boards.selectedId());
     multipage = (await api(page, 'items.get', {'item-id': doomed}))['parent-id'];

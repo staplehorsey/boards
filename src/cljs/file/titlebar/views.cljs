@@ -23,13 +23,17 @@
             [search.state.combined-menu]
             [search.views]
             [red.react :as react]
-            [uni.core :refer [css]]
+            [app.pane.views :as pane-views]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
 (defn- left-side
   "Original: Lgi."
   [item]
-  [:div {:class (css :display :flex :align-items :center :flex 1 :min-width 0)}
+  ;; A narrow pane (beside the agent or the inbox) clips the icon and the title's buttons
+  ;; rather than letting them run under the right side's buttons.
+  [:div {:class (cx (css :display :flex :align-items :center :flex 1 :min-width 0)
+                    (when (pane-views/narrower-than? 600) (css :overflow :hidden)))}
    [:f> titlebar/breadcrumbs {:item item}]
    [titlebar/item-icon {:item item}]
    [:div {:class (css :display :flex :align-items :center :flex 1 :min-width 0 :width 0)}
@@ -164,13 +168,23 @@
    (when (contains? #{:board :page} (file/file-type item)) [backlinks-views/button item])
    [search-button]])
 
+(defn right-side-for
+  "The right of a tabbed folder's titlebar, for the page it shows (or the
+  folder itself): as a file's, without the backlinks. Original: RHi."
+  [item]
+  [titlebar/right-side
+   [viewers (:item-id item)]
+   [share {:item item}]
+   [titlebar/item-type-actions* {:item item}]
+   [search-button]])
+
 (defn- file-titlebar
   "Original: Qgi."
   [item]
   [titlebar/bar (if (contains? #{:board :page} (file/file-type item))
                   {:class (css :box-shadow (v :titlebar-shadow-canvas))}
                   {})
-   [left-side item]
+   [:f> left-side item]
    [right-side item]
    ;; Pgi: dims the bar while an image is cropped.
    (when (<sub ::crop-editing/editing)
