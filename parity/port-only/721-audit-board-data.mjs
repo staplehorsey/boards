@@ -14,21 +14,6 @@ export default {
     };
     const live = async type => (await items(page)).filter(i => i['item-type'] === 'object' && !i.deleted && i.data?.['object-type'] === type);
 
-    // B4: a drag that starts 4px inside an edge of a note moves it (the resize handle is the edge itself).
-    await check('B4', 'a drag from just inside the edge moves the note', async () => {
-      await page.keyboard.press('Escape');
-      await place(page, settle, 'Sticky note', 1100, 700);
-      const [note] = (await live('simple-note')).filter(n => n.data.rect.x > 900);
-      const {x, y, width, height} = note.data.rect;
-      await page.mouse.move(x + 4, y + height / 2);
-      await page.mouse.down();
-      await page.mouse.move(x + 104, y + height / 2 + 50, {steps: 5});
-      await page.mouse.up();
-      await settle();
-      const [after] = (await live('simple-note')).filter(n => n['item-id'] === note['item-id']);
-      return after.data.rect.width === width || `resized to ${after.data.rect.width} wide`;
-    });
-
     // B1: pasting a style makes it the board's default style for that kind of shape (105-paste-style).
     await check('B1', 'paste style saves the board default style', async () => {
       await drawWith(page, settle, 'Diagram shapes', [600, 400], [760, 500]);

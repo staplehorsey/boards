@@ -3,6 +3,15 @@
   (:require [clojure.string :as str]
             [goog.crypt :as crypt]))
 
+(defn persisted
+  "`item` as it is saved, synced and exported: without what the editor keeps in it only while it
+  edits, the cell a table is editing (:edit-cell) and that cell's blocks (:content), which another
+  person or a file would take for the table's."
+  [item]
+  (if (and (= :fresh-table (get-in item [:data :object-type])) (get-in item [:data :edit-cell]))
+    (update item :data dissoc :edit-cell :content)
+    item))
+
 (defmulti item-label
   "The name shown for an item, by item type."
   :item-type)

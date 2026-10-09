@@ -163,10 +163,11 @@
   [db container-id]
   (keep #(first (get-in % [:data :order])) (vals (items/children db container-id))))
 
-(defn- new-task [db object container-id order]
+(defn- new-task [db object container-id order & [title-suffix]]
   (let [user-id (flow/sub db :account.state.user/user-id)
-        ;; A copy of a card has no text of its own: it takes its source's title.
-        title (or (not-empty (title-of object)) (get-in object [:data :task-ref :title]) "")]
+        ;; A copy of a card has no text of its own: it takes its source's title (and, from a copy
+        ;; of the card, the suffix " (copy)").
+        title (str (or (not-empty (title-of object)) (get-in object [:data :task-ref :title]) "") title-suffix)]
     {:item-id (random-uuid) :parent-id container-id :item-type :task :created (transit/now) :access :readwrite
      :data {:title title :nodes (object/title-nodes title)
             :card-color (get-in object [:data :style :color])
@@ -177,7 +178,7 @@
   "Gives the card object `item-id` of board `board-id` its task item in the
   board's task container: `order` puts it before (:first) or after the
   other cards."
-  [db board-id item-id & {:keys [order] :or {order :last}}]
+  [db board-id item-id & {:keys [order title-suffix] :or {order :last}}]
   (let [board (items/get-item db board-id)
         container-id (file/task-container-id board)
         object (get-in db (items/item-path board-id item-id))]
@@ -186,7 +187,7 @@
             n (cond (empty? orders) 0
                     (= :first order) (dec (apply min orders))
                     :else (inc (apply max orders)))
-            task (new-task db object container-id n)
+            task (new-task db object container-id n title-suffix)
             db (items/upsert-item-and-sync db task)]
         (upd/update-object db (-> object
                                   (assoc-in [:data :task-ref] (task-ref db task))
@@ -199,7 +200,7 @@
                 (fn [db copies file-id]
                   (reduce (fn [db c]
                             (if (= :task (get-in c [:data :object-type]))
-                              (attach-task-item db file-id (:item-id c))
+                              (attach-task-item db file-id (:item-id c) :order :first :title-suffix " (copy)")
                               db))
                           db copies)))
 

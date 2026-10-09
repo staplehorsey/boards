@@ -47,6 +47,40 @@ export default {
       return /data-whi-clipboard/.test(html) || 'the html carries ' + (html.match(/data-[a-z-]+=/) || ['no data attribute'])[0];
     });
 
+    // D8: what the table editor keeps in the table while a cell is open is not saved with it.
+    await check('D8', 'a table being edited is saved without :edit-cell and :content', async () => {
+      await page.keyboard.press('Escape');
+      await page.mouse.move(700, 500);
+      await page.keyboard.press('w');
+      await settle();
+      await page.keyboard.press('e');
+      await settle();
+      await page.getByText('Table', {exact: true}).first().click();
+      await settle();
+      await page.mouse.move(400, 300);
+      await page.mouse.click(400, 300);
+      await settle();
+      await page.mouse.dblclick(440, 360);
+      await settle();
+      await page.keyboard.type('One');
+      await settle();
+      const table = (await items(page)).find(i => i['item-type'] === 'object' && !i.deleted && i.data?.['object-type'] === 'fresh-table');
+      const keys = Object.keys(table?.data ?? {}).filter(k => k === 'edit-cell' || k === 'content');
+      return keys.length === 0 || 'saved with ' + keys.join(', ');
+    });
+
+    // D10: a link in a text object has a hitbox, so a click on it can open it (132-paste-markdown-board).
+    await check('D10', 'a pasted link has a hitbox', async () => {
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => navigator.clipboard.writeText('Some **bold** and [docs](https://d.com)'));
+      await page.mouse.click(1000, 800);
+      await settle();
+      await page.keyboard.press('ControlOrMeta+v');
+      await settle();
+      const text = (await items(page)).find(i => i['item-type'] === 'object' && !i.deleted && i.data?.['object-type'] === 'text');
+      const boxes = text?.data?.hitboxes; return ((boxes?.rep ?? boxes)?.length > 0) || 'hitboxes: ' + JSON.stringify(text?.data?.hitboxes);
+    });
+
     if (failures.length) throw new Error(failures.length + ' audit checks fail: ' + failures.join(' | '));
   }
 };

@@ -11,6 +11,27 @@ interoperability difference) or low (a corner, or only a mismatch of stored shap
 names the port-only scenario that shows it (they run with `node parity/port-only.mjs --only <n>` and
 **fail on purpose** while the finding stands).
 
+## Status of the fixes (2026-10-09)
+
+| Id | Result |
+|---|---|
+| R1, R3 | Fixed. `blocks->markdown` writes a run of code blocks as one fence and escapes the signs `\ * _ ` [ ] ~` (and a line's leading `#`, `-`, `+`, `>`, `1.`, rules); `parse-blocks` reads the escapes back. Unit tests in `markdown_escape_test`, checks 720 M1 and M4. |
+| R2 | Divider and underline fixed (`---` reads as a divider, `<u>` as the underline mark; 720 M3, M6). A callout is still written as a quote and a toggle as a bullet: that is the original's writer (`vEb`) as far as it was read; their checks (M2, M5) are dropped. |
+| R4 | No change: the import already follows the original (`M4f`: elbow connectors, the layout's positions), and the shape and bracket table is the original's `W8e`. |
+| R6 | Fixed. Copy writes `<span data-whi-clipboard="{:objects ... :items ... :copy-id ... :file-id ... :color-defs ...}">` as EDN (`#uuid`, `#inst`, `#paper`); paste reads it, and still reads `data-boards-objects`. Checked in both directions with each build's real clipboard (reference to port and port to reference: 4 objects, same rects). 722 C1. |
+| D1 | Not changed here. `uni.core.str-index/key-between` already is the original's (`ql`/`YEa`, site suffix included), so the key algorithm matches. The differences seen (`1/`, `011/`, `012/` against `12/`, `13/`, `1211/` in `305-new-doc`) come from which blocks the doc editor makes keys between (the reference keeps the trailing empty paragraph at `1/` and types before it); that is the doc editor's call sites (lane H). Nothing to change in the generator, and nothing that would break stored keys. |
+| D2 | Fixed, but not where the audit guessed: the original's Paste style does not save the default (`Wlf`); its bar does, whenever a color or fill/outline is chosen (`SU`). The port's bar now saves the kind's default after a color or deco change (`board.object.state.create/save-default-style-for-ids`). 721 B1. |
+| D3, D4, D9, D11 | Not changed (cosmetic or unverified, and the editor reads `:only-block-tag`; changing them risks the text engine for no reader). |
+| D5 | Fixed: the erased stroke's rect is its bounds rounded outwards to whole units. |
+| D6 | Title and order fixed: a copied card is titled "<title> (copy)" and goes first (721 B3). Open: Enter on the copy puts the caret at the start of the title in the port, the reference selects all (the port starts editing with `:autoselect :all`; something later replaces the selection). |
+| D7 | Fixed: the alt-arrow copy no longer inherits the source's `:order` and goes on top (722 B2). |
+| D8 | Fixed: `items.model/persisted` drops `:edit-cell` and `:content` of a table that is being edited from what is saved, synced (`item->wire`) and exported (722 D8). |
+| D10 | Fixed: a text object stores its links' hitboxes, with the original's geometry and `:block-id` (722 D10). |
+| I1 | Not reproduced. On a selected note the reference and the port resize 4px inside the edge and move from 5px (same strips); the earlier difference came from one flaky reference run. Check dropped. |
+| T1 | Client side fixed: `wire->item` puts the server's `updated` (and `updated-by` when sent) in `:data` of files, folders and multipages, where the grid, the sort and the item info read them; with no `updated-by` the creator is shown. Server side, for whoever has items.rs: `Item` (items.rs:19) has no writer; add `updated_by: Option<Uuid>` set in `write_unchecked` (items.rs:97, the `INSERT ... ON CONFLICT` that already sets `updated = now()` and binds the user as `$9`), select it in `since`, `get` and `children`, and send it as `"updated-by"`. A board's Modified only moves when its own row is written: touch the board (`updated`, `updated_by`) in `write_unchecked` when an object of it is written. |
+| U1 | Docstring corrected. |
+| H1, U2, T2, R5 | Not changed: H1 and U2 need a server and table scenarios to compare with the reference first; T2 wants the server to stamp `created` and `deleted`; R5's losses are by design (`.boards` is content). |
+
 ## Method and what it covers
 
 - **Doc channel (item 1).** `parity/doc-audit.mjs` plays the parity scenarios against the reference and the

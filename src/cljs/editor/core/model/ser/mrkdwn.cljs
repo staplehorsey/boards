@@ -9,7 +9,17 @@
   (:require [clojure.string]))
 
 (def ^:private inline-re
-  #"(\*\*|__)(.+?)\1|~~(.+?)~~|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|(\*|_)(.+?)\7")
+  #"(\*\*|__)(.+?)\1|~~(.+?)~~|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|(\*|_)(.+?)\7|<u>(.+?)</u>")
+
+(defn- protect
+  "`text` with each backslash-escaped sign (the writer's, editor.core.model.ser.markdown/escape-text)
+  stood for by a private character, which `restore` turns into the sign."
+  [text]
+  (clojure.string/replace text #"\\([\\*_`\[\]~#>+\-.)])"
+                          (fn [[_ c]] (js/String.fromCharCode (+ 0xE100 (.charCodeAt c 0))))))
+
+(defn- restore [text]
+  (clojure.string/replace text #"[\uE100-\uE1FF]" (fn [c] (js/String.fromCharCode (- (.charCodeAt c 0) 0xE100)))))
 
 (defn inline-leaves
   "The runs of markdown `s`: [{:text :marks}], the marks in `marks` and
@@ -17,14 +27,15 @@
   [s marks]
   (loop [out [] s s]
     (if-let [m (re-find inline-re s)]
-      (let [[whole _ bold strike code link-text href _ italic] m
+      (let [[whole _ bold strike code link-text href _ italic underline] m
             i (.indexOf s whole)
             before (subs s 0 i)
             inner (cond bold (inline-leaves bold (conj marks :b))
                         strike (inline-leaves strike (conj marks :s))
                         code [{:text code :marks (conj marks :code)}]
                         link-text (inline-leaves link-text (conj marks [:a {:href href}]))
-                        italic (inline-leaves italic (conj marks :i)))]
+                        italic (inline-leaves italic (conj marks :i))
+                        underline (inline-leaves underline (conj marks :u)))]
         (recur (-> out
                    (cond-> (seq before) (conj {:text before :marks marks}))
                    (into inner))
@@ -70,10 +81,14 @@
          (and structure? (re-find #"^\s*```" line))
          (let [lang (not-empty (clojure.string/trim (clojure.string/replace line #"^\s*```" "")))]
            (recur out (rest lines) {:syntax (if lang (keyword (clojure.string/lower-case lang)) :auto)}))
+         ;; A rule is a divider.
+         (and structure? (re-find #"^\s*(?:[-*_]\s*){3,}$" line))
+         (recur (conj out {:tag :divider :indent 0 :quote-level 0 :callout-level 0 :leaves []}) (rest lines) fence)
          :else
-         (let [{:keys [text quote-level] :as b} (block-of line structure?)]
+         (let [{:keys [text quote-level] :as b} (block-of (protect line) structure?)]
            (recur (conj out (-> b (dissoc :text)
-                                (assoc :quote-level (or quote-level 0) :callout-level 0 :leaves (inline-leaves text []))))
+                                (assoc :quote-level (or quote-level 0) :callout-level 0
+                                       :leaves (mapv #(update % :text restore) (inline-leaves text [])))))
                   (rest lines) fence)))
        out))))
 

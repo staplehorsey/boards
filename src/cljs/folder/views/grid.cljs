@@ -58,8 +58,7 @@
 (defn- updated-by
   "Original: $W.LQa."
   [item]
-  (or (get-in item [:data :updated-by])
-      (when-not (get-in item [:data :updated]) (created-by item))))
+  (or (get-in item [:data :updated-by]) (created-by item)))
 
 (defn- start-of-day [^js date]
   (doto (gdate/DateTime. (.getFullYear date) (.getMonth date) (.getDate date))))

@@ -54,8 +54,10 @@
     (-> object
         (assoc-in [:data :path] (<-core p))
         (assoc-in [:data :gfx 1 :d] (.toSVGPathData p))
-        (assoc-in [:data :rect] {:x (- (.-x b) half) :y (- (.-y b) half)
-                                 :width (+ (.-width b) w) :height (+ (.-height b) w)}))))
+        ;; The rect is the stroke's bounds rounded outwards to whole units (the reference's, 347-eraser).
+        (assoc-in [:data :rect] (let [x0 (js/Math.floor (- (.-x b) half)) y0 (js/Math.floor (- (.-y b) half))
+                                      x1 (js/Math.ceil (+ (.-x b) (.-width b) half)) y1 (js/Math.ceil (+ (.-y b) (.-height b) half))]
+                                  {:x x0 :y y0 :width (- x1 x0) :height (- y1 y0)})))))
 
 (defn- cut-stroke
   "Cuts `region` out of stroke `object`, or deletes it when it is a point or

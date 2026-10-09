@@ -76,7 +76,7 @@
   [db item-id]
   (let [item (some->> item-id (items/get-item db))]
     (cond
-      (nil? item-id) (descendants-of db library/folder-id)
+      (nil? item-id) (mapv model/persisted (descendants-of db library/folder-id))
       (#{:section :workspace} (:item-type item)) (descendants-of db item-id)
       item (into [item] (descendants-of db item-id))
       :else [])))
