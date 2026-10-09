@@ -4,7 +4,7 @@
 // Settings → General, after which the Share dialog offers no public access.
 //
 //   BOARDS_URL=http://localhost:8850 node tests/server/sharing-extras-ui.mjs
-import {BASE, api, assert, email, login, run, step, waitFor} from './lib.mjs';
+import {BASE, api, assert, email, login, run, step, waitFor, choose} from './lib.mjs';
 
 await run('sharing extras UI', async browser => {
   const ann = await login(browser, 'XtraAnn');
@@ -58,8 +58,8 @@ await run('sharing extras UI', async browser => {
     await page.getByRole('button', {name: 'Workspace menu'}).click();
     await page.getByRole('menuitem', {name: 'Settings'}).click();
     const dialog = page.getByRole('dialog', {name: 'Workspace settings'});
-    await dialog.getByRole('tab', {name: 'General'}).click();
-    await dialog.getByLabel('Public link access').selectOption('disabled');
+    await dialog.getByRole('tab', {name: 'Workspace'}).click();
+    await choose(dialog.getByLabel('Public link access'), 'disabled');
     await waitFor(async () => (await api(page, 'workspace.get-link-access', {'workspace-id': await page.evaluate(() => window.__boards.workspaceId())}))['workspace-external-links'] === 'disabled',
       {message: 'saved'});
     await page.keyboard.press('Escape');

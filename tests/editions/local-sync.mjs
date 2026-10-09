@@ -101,7 +101,7 @@ try {
   });
 
   await step('picking the board uploads it into the workspace', async () => {
-    await page.locator(`[data-wc="sync-board-toggle"][data-item-id="${boardId}"]`).click();
+    await page.locator(`[data-item-id="${boardId}"] [data-wc="sync-board-toggle"]`).click();
     await page.waitForFunction(id => window.__boardsLocalSync.links().includes(id), boardId);
     for (let i = 0; i < 5 && process.env.DEBUG_SYNC; i++) {
       await page.waitForTimeout(1000);

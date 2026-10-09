@@ -4,22 +4,31 @@
   them, or every link of the workspace is off. Original: $7i, the Security
   settings' \"Public link access\" (options Z7i, [:public
   :workspace-external-links])."
-  (:require [items.share.state :as state]
+  (:require [common.select :as select]
+            [items.share.state :as state]
             [reagent.core :as r]
+            [settings.layout :as l]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
-(defn link-access-setting []
+(def ^:private body-class
+  (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 400 :line-height 1.4 "us-f3b60761"))
+
+(defn link-access-setting
+  "A settings section: its heading, what it does, and the original's select."
+  []
   (r/with-let [_ (flow/dispatch ::state/load-link-access)]
-    [:div {:data-wc :link-access-setting :style {:margin-bottom "20px"}}
-     [:h3 {:style {:margin "0 0 12px" :font-size "16px" :font-weight 600}} "Public link access"]
-     [:p {:style {:margin "4px 0 8px" :opacity 0.7 :font-size "13px"}}
-      "Public link access allows workspace members to share individual files with people who are not part of the "
-      "workspace as well as embedding files into external web pages and apps."]
-     [:p {:style {:margin "4px 0 8px" :opacity 0.7 :font-size "13px"}}
-      "Even when public link access for a file is enabled, the file will not be accessible by people outside the "
-      "workspace unless they have the file link."]
-     [:select {:value (or (<sub ::state/link-access) "allowed") :aria-label "Public link access"
-               :style {:font "inherit" :padding "4px"}
-               :on-change #(flow/dispatch ::state/set-link-access (.. % -target -value))}
-      [:option {:value "allowed"} "Allow editors to enable for individual files"]
-      [:option {:value "disabled"} "Disabled for all files"]]]))
+    [l/section
+     [:div {:data-wc :link-access-setting}
+      [l/heading {} "Public link access"]
+      [:p {:class (cx body-class (css :color (v :fg-subtle) :margin-bottom "8px"))}
+       "Public link access allows workspace members to share individual files with people who are not part of the "
+       "workspace as well as embedding files into external web pages and apps."]
+      [:p {:class (cx body-class (css :color (v :fg-subtle) :margin-bottom "12px"))}
+       "Even when public link access for a file is enabled, the file will not be accessible by people outside the "
+       "workspace unless they have the file link."]
+      [select/select {:value (or (<sub ::state/link-access) "allowed") :aria {:aria-label "Public link access"}
+                      :style {:max-width "360px"}
+                      :options [{:value "allowed" :label "Allow editors to enable for individual files"}
+                                {:value "disabled" :label "Disabled for all files"}]
+                      :on-change #(flow/dispatch ::state/set-link-access %)}]]]))

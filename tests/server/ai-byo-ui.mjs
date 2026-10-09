@@ -10,7 +10,7 @@
 //   (a server with AI_KEYS_SECRET and without ANTHROPIC_API_KEY)
 import http from 'node:http';
 import {gunzipSync} from 'node:zlib';
-import {api, assert, login, openSettings, run, step, waitFor} from './lib.mjs';
+import {api, assert, login, openSettings, run, step, waitFor, choose} from './lib.mjs';
 
 const stubPort = Number(process.env.AI_STUB_PORT || 0);
 if (!stubPort) { console.log('skipped: set AI_STUB_PORT'); process.exit(0); }
@@ -46,11 +46,11 @@ await run('bring your own AI UI', async browser => {
 
   await step('My AI: provider, address, key, a model from the list; test, then save', async () => {
     const form = dialog.locator('[data-wc="ai-key-form-personal"]');
-    await form.getByLabel('Provider').selectOption('openai-compatible');
+    await choose(form.getByLabel('Provider'), 'openai-compatible');
     await form.getByLabel('Server address').fill(`http://127.0.0.1:${stubPort}/v1`);
     await form.getByLabel('API key').fill(KEY);
     await form.getByRole('button', {name: 'Load models'}).click();
-    await form.getByRole('combobox', {name: 'Model', exact: true}).selectOption('llama-ui');
+    await choose(form.getByLabel('Model', {exact: true}), 'llama-ui');
     await form.getByRole('button', {name: 'Test connection'}).click();
     await form.locator('[data-wc="ai-key-status"]').getByText('Connected: llama-ui answered.').waitFor();
     await form.getByRole('button', {name: 'Save'}).click();

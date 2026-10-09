@@ -18,7 +18,9 @@
   message (lhg): \"You’ve used all of your AI credits.\", Buy more credits,
   or use Boards with Claude, ChatGPT or other AI tools (the MCP endpoint, in
   Settings → Developers). With billing off there is no meter."
-  (:require [ai.chat.state :as state]
+  (:require [common.select :as select]
+            [uni.core :refer [css cx]]
+            [ai.chat.state :as state]
             [clojure.string :as str]
             [common.button :as button]
             [common.dialog :as dialog]
@@ -353,12 +355,11 @@
   (let [models (<sub ::state/models)
         model (<sub ::state/model)]
     (when (> (count models) 1)
-      [:select {:data-wc "ai-model" :aria-label "Model" :value (or model "")
-                :on-change #(flow/dispatch ::state/set-model (.. % -target -value))
-                :style {:border :none :background :transparent :color fg-subtle :font "inherit" :font-size "12px" :cursor :pointer
-                        :max-width "140px"}}
-       (for [{:keys [id label]} models]
-         ^{:key id} [:option {:value id} label])])))
+      ;; The original's select, without its fill in the composer's corner.
+      [select/select {:value (or model "") :aria {:aria-label "Model" :data-wc "ai-model"} :style {:max-width "160px"}
+                      :field-class (css :background-color "#0000" :box-shadow :none :color (v :fg-subtle))
+                      :options (for [{:keys [id label]} models] {:value id :label label})
+                      :on-change #(flow/dispatch ::state/set-model %)}])))
 
 (defn- image-files [^js list]
   (filterv #(.startsWith (.-type ^js %) "image/") (array-seq list)))

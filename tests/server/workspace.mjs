@@ -4,7 +4,7 @@
 // logging out.
 //
 //   node tests/server/workspace.mjs     (needs a server: see tests/server/lib.mjs)
-import {BASE, assert, email, login, ready, run, step, waitFor} from './lib.mjs';
+import {BASE, assert, email, login, ready, run, step, waitFor, choose, chosen} from './lib.mjs';
 
 const dialog = page => page.getByRole('dialog', {name: 'Workspace settings'});
 
@@ -45,11 +45,11 @@ await run('workspace administration', async browser => {
 
   await step('the member list shows Bob; Alice makes him an admin', async () => {
     await dialog(page).getByRole('tab', {name: 'Teams'}).click();
-    await dialog(page).getByRole('tab', {name: 'Members'}).click();
+    await dialog(page).getByRole('tab', {name: 'People'}).click();
     const role = dialog(page).getByLabel(`Role of ${email('Bob')}`);
     await role.waitFor();
-    assert.equal(await role.inputValue(), 'member');
-    await role.selectOption('admin');
+    assert.equal(await chosen(role), 'member');
+    await choose(role, 'admin');
     await waitFor(async () => {
       const members = await bob.page.evaluate(() => fetch('/api/workspace.list-members', {method: 'POST',
         headers: {'content-type': 'application/json'},
@@ -64,7 +64,7 @@ await run('workspace administration', async browser => {
     await dialog(page).getByRole('button', {name: 'Create team'}).click();
     const team = dialog(page).getByLabel('Team Design');
     await team.waitFor();
-    await team.getByLabel('Add to team').selectOption({label: 'Bob'});
+    await choose(team.getByLabel('Add to team'), {label: 'Bob'});
     await team.getByRole('button', {name: 'Add', exact: true}).click();
     await team.getByRole('button', {name: `Remove ${email('Bob')} from team`}).waitFor();
     await dialog(page).getByText('2 members').waitFor();
@@ -136,12 +136,12 @@ await run('workspace administration', async browser => {
   });
 
   await step('Alice removes Bob from the workspace', async () => {
-    await dialog(page).getByRole('tab', {name: 'Members'}).click();
+    await dialog(page).getByRole('tab', {name: 'People'}).click();
     await dialog(page).getByRole('button', {name: `Remove ${email('Bob')}`}).click();
     // Removing asks to confirm (and, with an offboarding folder, when Bob's files move).
     await dialog(page).locator('[data-wc=remove-member-panel]').getByRole('button', {name: 'Remove', exact: true}).click();
     await dialog(page).getByLabel(`Role of ${email('Bob')}`).waitFor({state: 'detached'});
-    await dialog(page).getByRole('button', {name: 'Close'}).click();
+    await dialog(page).getByRole('button', {name: 'Back to workspace'}).click();
   });
 
   await step('create a workspace and switch between workspaces', async () => {
