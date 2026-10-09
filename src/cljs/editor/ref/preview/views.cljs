@@ -10,6 +10,7 @@
             [items.model :as model]
             [items.state]
             [page.model]
+            [theme.state.token :as token]
             [uni.flow :as flow :refer [<sub]]))
 
 (def ^:private width 300)
@@ -20,7 +21,7 @@
   (let [_ (<sub :items.state/parent-children id)
         _ (board-out/refresh-thumbnail! id)]
     [:div {:data-wc "ref-preview-board"
-           :style {:position :absolute :inset 0 :background-color "rgb(240, 244, 247)" :background-size :cover
+           :style {:position :absolute :inset 0 :background-color (token/theme-csscol id :canvas) :background-size :cover
                    :background-position :center
                    :background-image (when-let [url (:url (get @board-out/thumbnails id))] (str "url(" url ")"))}}]))
 
@@ -34,14 +35,14 @@
                     (remove str/blank?)
                     (take 5))]
     [:div {:data-wc "ref-preview-doc"
-           :style {:position :absolute :inset 0 :padding "14px 16px" :overflow :hidden :background "#fff" :color "#1d2730"
+           :style {:position :absolute :inset 0 :padding "14px 16px" :overflow :hidden :background "var(--us-bg-raised-fb5336af)" :color "var(--us-fg-base-3a2db074)"
                    :font-family "Dinsical,system-ui,sans-serif"}}
      [:div {:style {:font-weight 700 :font-size "15px" :margin-bottom "6px" :white-space :nowrap :overflow :hidden
                     :text-overflow :ellipsis}}
       (let [t (model/item-label item)] (if (seq t) t "Untitled doc"))]
      (for [[i line] (map-indexed vector blocks)]
        ^{:key i}
-       [:div {:style {:font-size "12px" :line-height "17px" :color "#4b5866" :white-space :nowrap :overflow :hidden
+       [:div {:style {:font-size "12px" :line-height "17px" :color "var(--us-fg-subtle-ec02c4a4)" :white-space :nowrap :overflow :hidden
                       :text-overflow :ellipsis}}
         line])]))
 

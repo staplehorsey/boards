@@ -24,10 +24,10 @@
   [:figure (assoc attrs :content-editable false
                   :style {:position :relative :margin "calc(var(--page-lh) * 0.66) auto 0" :padding 0
                           :max-width "var(--ideal-text-width)"})
-   [:div {:style {:display :flex :flex-direction :column :padding "8px 12px" :border "1px solid oklch(90% 0.01 248)"
+   [:div {:style {:display :flex :flex-direction :column :padding "8px 12px" :border "1px solid var(--color-image-border, var(--us-border-subtle-7ef9e9b5))"
                   :border-radius "6px" :font-size "calc(var(--page-fs) * 0.8333)"}}
     [:span {:style {:font-weight 600}} (attachment-model/display-name attachment)]
-    [:span {:style {:color "oklch(47% 0.032202 248)"}} (attachment-model/info-text attachment)]]])
+    [:span {:style {:color "var(--us-fg-subtle-ec02c4a4)"}} (attachment-model/info-text attachment)]]])
 
 ;; ---------------------------------------------------------------------------
 ;; The bar
@@ -259,7 +259,7 @@
                   :on-key-down #(.stopPropagation %)
                   :style {:display :block :width (if text-fit? "100%" (some-> w (str "px"))) :max-width "100%" :box-sizing :border-box
                           :margin (if centered? "6px auto 0" "6px 0 0") :padding 0 :border 0 :outline 0 :background :none
-                          :font-size "calc(var(--page-fs) * 0.78)" :color "oklch(62% 0.03 248)" :font-family :inherit}}])])
+                          :font-size "calc(var(--page-fs) * 0.78)" :color "var(--color-image-caption, var(--us-fg-subtler-5522f09d))" :font-family :inherit}}])])
     (finally (.removeEventListener js/document "mousedown" outside!))))
 
 (defn block

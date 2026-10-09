@@ -16,6 +16,7 @@
             [board.table.contextbar :as bar-views]
             [board.table.model :as table-model]
             [clojure.string :as str]
+            [color-mode.state]
             [common.table.dims.state :as dims-state]
             [common.table.reorder.state :as reorder]
             [common.table.state.table :as table-state]
@@ -30,6 +31,11 @@
             [red.react :as react]
             [reagent.core :as r]
             [uni.flow :as flow :refer [<sub]]))
+
+(def ^:private header-colors
+  "A header cell's fill and outline in light and dark mode, as the original's
+  doc table draws them."
+  {:light ["rgb(225,229,236)" "rgb(194,197,202)"] :dark ["rgb(48,52,56)" "rgb(98,104,109)"]})
 
 (def ^:private trap
   [:span {:content-editable true
@@ -179,18 +185,19 @@
         cell (get-in row [:data :cells col-id])
         editing? (and (<sub ::state/input? id)
                       (= [row-id col-id] (<sub ::state/focused-cell id)))
-        align (name (:text-align cell :left))]
+        align (name (:text-align cell :left))
+        [header-bg header-line] (header-colors (if (<sub :color-mode.state/dark-mode?) :dark :light))]
     [:div {:class (str "co-" col-id " us-4bff2973") :role (if header? "columnheader" "gridcell")
            :id (str "ce-" row-id "-" col-id)
            :on-mouse-down #(press! ctx id row-id col-id %)
-           :style (cond-> {:background (if header? "rgb(225,229,236)" "transparent")
+           :style (cond-> {:background (if header? header-bg "transparent")
                            :color "var(--us-fg-base-3a2db074)"
                            :z-index (if header? 5 3)}
                     (and first-row? first-col?) (assoc :border-top-left-radius "3px")
                     (and first-row? last-col?) (assoc :border-top-right-radius "3px")
                     (and last-row? first-col?) (assoc :border-bottom-left-radius "3px")
                     (and last-row? last-col?) (assoc :border-bottom-right-radius "3px")
-                    true (assoc :box-shadow (if header? "rgb(194,197,202) 0 0 0 1px" "0 0 0 1px var(--us-border-subtle-7ef9e9b5)")))}
+                    true (assoc :box-shadow (if header? (str header-line " 0 0 0 1px") "0 0 0 1px var(--us-border-subtle-7ef9e9b5)")))}
      [readonly-cell row-id col-id align (:blocks cell)
       (when editing?
         ^{:key (str id row-id col-id)} [:f> cell-editor* id row-id col-id (state/cell-text cell)])]]))

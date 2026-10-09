@@ -23,25 +23,25 @@
     (let [links (<sub ::state/backlinks item-id)]
       [:div {:data-wc "backlinks" :role "region" :aria-label "Backlinks"
              :style (merge {:box-sizing :border-box :max-width "var(--ideal-text-width, 700px)" :margin "0 auto" :padding "20px 0 36px"
-                            :color "oklch(33% 0.029558 248)" :font-family "Dinsical,system-ui,sans-serif"}
+                            :color "var(--us-fg-base-3a2db074)" :font-family "Dinsical,system-ui,sans-serif"}
                            style)}
        [:div {:style {:display :flex :align-items :center :gap "6px" :font-size "13px" :font-weight 600 :margin-bottom "10px"
-                      :color "oklch(47% 0.032202 248)"}}
+                      :color "var(--us-fg-subtle-ec02c4a4)"}}
         [icon {:icon :backlinks-20 :width 16 :height 16}]
         (str "Backlinks" (when (seq links) (str " (" (count links) ")")))]
        (if (empty? links)
-         [:div {:style {:font-size "14px" :color "oklch(62% 0.03 248)"}} "No files link to this one."]
+         [:div {:style {:font-size "14px" :color "var(--us-fg-subtler-5522f09d)"}} "No files link to this one."]
          (for [{:keys [item excerpts]} links]
            ^{:key (str (:item-id item))}
            [:a {:href (<sub :items.url/labeled-route item) :data-wc "backlink"
                 :style {:display :block :padding "8px 10px" :border-radius "6px" :color :inherit :text-decoration :none
-                        :margin-bottom "4px" :border "1px solid oklch(92% 0.01 248)" :background "white"}}
+                        :margin-bottom "4px" :border "1px solid var(--us-border-subtle-7ef9e9b5)" :background "var(--us-bg-base-4315fdef)"}}
             [:div {:style {:display :flex :align-items :center :gap "8px" :font-size "14px" :font-weight 600}}
              [icon {:icon (icon-of item) :width 16 :height 16}]
              (or (not-empty (items-model/item-label item)) "untitled")]
             (for [[i text] (map-indexed vector (take 3 excerpts))]
               ^{:key i}
-              [:div {:style {:font-size "13px" :color "oklch(47% 0.032202 248)" :margin-top "4px" :padding-left "24px"
+              [:div {:style {:font-size "13px" :color "var(--us-fg-subtle-ec02c4a4)" :margin-top "4px" :padding-left "24px"
                              :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
                text])]))])))
 
