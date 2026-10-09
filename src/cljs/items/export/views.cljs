@@ -5,7 +5,12 @@
   (src/bridge.js). Original: Vfi, Tfi, Pfi and ifi/qei/pei (main.js:349955,
   349893, 349848, 348626; board.share.views.download).
   Print is board.print.state, the original's SVG print document (KRf)."
-  (:require [board.print.state :as print-state]
+  (:require [account.state.user]
+            [app.api]
+            [app.root.state]
+            [board.print.state :as print-state]
+            [board.views.embed :as embed]
+            [items.state.access]
             [board.share.state.copy :as copy]
             [board.share.state.core :as core]
             [board.share.state.download :as download]
@@ -15,11 +20,13 @@
             [common.select :as select]
             [common.icon :refer [icon]]
             [items.export.state :as export]
+            [items.share.state]
             [items.state]
             [items.state.select]
             [red.react :as react]
             [red.keyboard.views :as kb]
             [uni.core :refer [css cx]]
+            [common.loader :as loader]
             [uni.flow :as flow :refer [<sub]]))
 
 (defn- close! [] (flow/dispatch ::export/hide-export-menu))
@@ -31,7 +38,7 @@
   (close!)
   (print-state/print-board! (flow/sub @flow/app-db :items.state.select/item-id)))
 
-(defn- tab
+(defn tab
   "One tab of the dialog. Original: Ofi."
   [{:keys [selected? on-click disabled?]} & children]
   (into [:button {:type :button :role :tab :aria-selected (boolean selected?) :on-click on-click :disabled disabled?
@@ -81,7 +88,8 @@
 (defn- preview []
   (let [url (<sub ::copy/image-url)
         transparent? (not (<sub ::core/include-background?))]
-    [:div {:style {:margin-bottom "14px" :height "270px" :display :flex}}
+    ;; As tall as the image, up to 270px. Original: Tei.
+    [:div {:style {:margin-bottom "14px"}}
      (when url
        [:img {:src url :alt ""
               :style (merge {:max-width "100%" :max-height "270px" :display :block} (when transparent? checkerboard))}])]))
@@ -157,16 +165,26 @@
        [frames-download]
        [:<>
         [divider]
-        [:div {:style {:display :flex :flex-direction :column}}
-         [preview]
-         [:div {:style {:display :flex :gap "8px"}}
-          [button/styled-button {:variant :primary :tint :green :size :s :style {:width "227px"}
-                                 :on-click #(flow/dispatch ::download-view/download-image)}
-           [:div {:style {:display :flex :align-items :center :justify-content :center :gap "4px"}}
-            [icon {:icon :download-20}] "Download"]]
-          [copy-button]]]])
-     (when (or (<sub ::core/export-error?) (<sub ::copy/image-error?))
+        ;; The preview with Download and Copy under it, or, if it could not be drawn, the error
+        ;; in its place; a loader while it is drawn. Original: Uei (Tei, sei, $S).
+        (cond
+          (<sub ::copy/image-url)
+          [:div {:style {:display :flex :flex-direction :column}}
+           [preview]
+           [:div {:style {:display :flex :gap "8px"}}
+            [button/styled-button {:variant :primary :tint :green :size :s :style {:width "227px"}
+                                   :on-click #(flow/dispatch ::download-view/download-image)}
+             [:div {:style {:display :flex :align-items :center :justify-content :center :gap "4px"}}
+              [icon {:icon :download-20}] "Download"]]
+            [copy-button]]]
+          (<sub ::copy/image-error?)
+          [:div {:style {:margin-top "16px"}} [error-message]]
+          :else
+          [:div {:style {:height "120px"}} [loader/centered {}]])])
+     (when (<sub ::core/export-error?)
        [:div {:style {:margin-top "16px"}} [error-message]])]))
+
+(declare tab-bar)
 
 (defn- share-dialog*
   "Original: Tfi."
@@ -187,13 +205,60 @@
                    :box-shadow "var(--us-shadow-strong-elevated-3fdf10a6)"}}
      [kb/bindings {"esc" (fn [] (close!) true)}]
      [:div {:style {:display :flex :flex-direction :column}}
-      [:div {:style {:display :flex :padding "6px 10px 0" :border-bottom "1px solid var(--us-border-subtle-elevated-93bac843)"}}
-       [tab {:selected? true} "Export"]
-       [tab {:on-click print! :disabled? (not (<sub ::core/can-export? (<sub :items.state.select/item-id)))} "Print" [icon {:icon :exit-right-up-12 :style {:margin-left "4px"}}]]]
+      (let [item (<sub :items.state.select/item)
+            item-id (:item-id item)]
+        (if (app.api/server-mode?)
+          ;; With a server the menu also has Share and Embed, as the original's (the local build's
+          ;; bridge removes them).
+          [tab-bar {:active :export :item-id item-id
+                    :share? (and (<sub :items.state.access/can-write-content? item-id)
+                                 (not (:visitor? (<sub :account.state.user/user))))
+                    :embed? (embed/embeddable? item)}]
+          [:div {:style {:display :flex :padding "6px 10px 0" :border-bottom "1px solid var(--us-border-subtle-elevated-93bac843)"}}
+           [tab {:selected? true} "Export"]
+           [tab {:on-click print! :disabled? (not (<sub ::core/can-export? item-id))} "Print" [icon {:icon :exit-right-up-12 :style {:margin-left "4px"}}]]]))
       [:div {:style {:display :flex :flex-direction :column :padding "20px"}}
        [export-tab]]]]))
 
 (defn share-dialog [] [:f> share-dialog*])
+
+(defn menu-card
+  "The share menu's card under the titlebar's buttons: 504px wide, the
+  elevated raised background, border and shadow. Original: Vfi's Z2 (504px)
+  holding Tfi's AQ."
+  [{:keys [id role aria-label data-wc]} & children]
+  [:div {:class (css :position :fixed :top "43px" :right "12px" :z-index 900)}
+   [elevated {}
+    (into [:div {:id id :role role :aria-label aria-label :data-wc data-wc
+                 :style {:position :relative :width "504px" :max-width "calc(100vw - 24px)"
+                         :max-height "calc(100vh - 55px)" :overflow-y :auto :box-sizing :border-box
+                         :border-width "1px" :border-style :solid
+                         :border-radius "10px" :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500
+                         :line-height "19px" :color "var(--us-fg-base-elevated-88b39708)"
+                         :background-color "var(--us-bg-raised-elevated-582152db)"
+                         :border-color "var(--us-border-base-elevated-cff0c47f)"
+                         :box-shadow "var(--us-shadow-strong-elevated-3fdf10a6)"}}]
+          children)]])
+
+(defn tab-bar
+  "The share menu's tabs: Share and Embed with a server, Export and Print for
+  a board. `active` is the open one; the others open their own part of the
+  menu in its place. Original: Pfi."
+  [{:keys [active item-id share? embed?]}]
+  (let [can-export? (<sub ::core/can-export? item-id)
+        go (fn [tab]
+             (flow/dispatch ::export/hide-export-menu)
+             (flow/dispatch :app.root.state/close-modal)
+             (if (= :export tab)
+               (flow/dispatch ::export/show-export-menu)
+               (flow/dispatch :items.share.state/show-share-menu item-id {:initial-tab tab})))]
+    [:div {:role :tablist
+           :style {:display :flex :padding "6px 10px 0" :border-bottom "1px solid var(--us-border-subtle-elevated-93bac843)"}}
+     (when share? [tab {:selected? (= :share active) :on-click #(go :share)} "Share"])
+     [tab {:selected? (= :export active) :on-click #(go :export)} "Export"]
+     (when embed? [tab {:selected? (= :embed active) :on-click #(go :embed)} "Embed"])
+     [tab {:on-click (fn [] (flow/dispatch :app.root.state/close-modal) (print!)) :disabled? (not can-export?)}
+      "Print" [icon {:icon :exit-right-up-12 :style {:margin-left "4px"}}]]]))
 
 (defn export-menu
   "The dialog while the share menu is open. Original: Vfi."

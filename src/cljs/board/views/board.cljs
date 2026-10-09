@@ -7,7 +7,6 @@
             [app.keyboard.state :as keyboard]
             [app.pane.views :as pane-views]
             [board.comment.sidebar :as comment-sidebar]
-            [common.backlinks.views :as backlinks]
             [board.comment.state :as comments]
             [board.canvas.state]
             [debug.sidebar.state]
@@ -84,10 +83,7 @@
        ;; sent yet; the app holds every item of the workspace (locally, the whole library), so there
        ;; is nothing to fetch. It also holds the comments panel.
        [stack-views/panel vk]
-       [comment-sidebar/panel vk]
-       [backlinks/panel file-id {:position :absolute :left 16 :bottom 72 :width 360 :max-height "45%" :overflow-y :auto
-                                 :margin 0 :padding "12px" :z-index 30 :border-radius "8px" :background "oklch(0.98 0.0025 248)"
-                                 :box-shadow "0 6px 24px rgba(0,0,0,.2)"}]]
+       [comment-sidebar/panel vk]]
       ;; q7h is the sandbox's "Start exploring your ideas" template promotion: it shows only in the
       ;; hosted service's anonymous sandbox (Uyg), which this app doesn't have.
       ]]))
