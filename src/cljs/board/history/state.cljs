@@ -361,3 +361,4 @@
 (defn set-speed [db pane-id speed] (update-session db pane-id assoc :speed speed))
 (flow/reg-event ::set-speed set-speed)
 
+
