@@ -726,7 +726,10 @@
   "Shares this client's state on `board-id`: {:pos :selection :name :view
   :following}. Throttled to about 20 per second; 4 for those who can't edit
   (whose pointers others see only on small boards)."
-  [board-id own]
+  [board-id own & {:keys [now?]}]
   (swap! presence assoc :latest {:board-id (str board-id) :state own})
-  (when-not (:timer @presence)
+  (cond
+    ;; (A move starting goes out at once: the frame that follows it is a long one.)
+    now? (do (some-> (:timer @presence) js/clearTimeout) (send-presence-now!))
+    (not (:timer @presence))
     (swap! presence assoc :timer (js/setTimeout send-presence-now! (if (= :readwrite (:access @state)) 50 250)))))
