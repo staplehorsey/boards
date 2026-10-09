@@ -126,7 +126,7 @@
                            (when-not (= "Escape" (.-key e)) (.stopPropagation e))
                            (when (= "Enter" (.-key e)) (.blur (.-target e))))
              :style {:font-family "Dinsical, system-ui, sans-serif" :font-size 28 :font-weight 700 :border 0 :outline 0
-                     :background "transparent" :width "100%" :color "var(--us-fg-base-88b39708, inherit)"}}]))
+                     :background "transparent" :width "100%" :color "var(--us-fg-base-3a2db074)"}}]))
 
 (defn- description-field
   "The description in its own rich text editor: paragraphs, headings, lists,

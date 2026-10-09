@@ -117,8 +117,9 @@
             :style {:background-color "oklch(0.85 0.019119 248)"}}]
     [:span {:class "us-4bff2973 us-3a7d77d5 us-16a2eb64 us-51e6b99c us-3cab86ec us-438d3d57"} (initial user-id)]]])
 
+;; The text takes the color of its row (the box's, or the doc page's).
 (def ^:private text-style
-  {:font-family "Dinsical, system-ui, sans-serif" :font-size 16 :line-height "22px" :color "oklch(1 0 248)"})
+  {:font-family "Dinsical, system-ui, sans-serif" :font-size 16 :line-height "22px"})
 
 (defn- draft-value
   "What a draft says: its text, or its blocks when it has a block that is
@@ -182,7 +183,8 @@
                 :on-key-down (fn [^js e]
                                (.stopPropagation e)
                                (when (= "Escape" (.-key e)) (on-cancel)))}
-          (when draft [editor-views/comment-editor-view {:file-id nil} draft])]]]
+          ;; On a doc the editor takes the page's colors (comments-light), in a board's box the box's.
+          (when draft [editor-views/comment-editor-view (cond-> {:file-id nil} light? (assoc :theme :pages)) draft])]]]
        [notified-footer]
        [:div {:class "us-095ad1d2 us-c90fa100"}
         [:button {:class (str (if light? "us-cdfccf9e" "us-14519753") " us-a26e0000 us-34abd5e5 us-fb8b7ae6 us-1c68eee1 us-4d52580f us-3cab86ec us-ee7f8558")
@@ -270,12 +272,12 @@
           children (map-indexed (fn [i n] ^{:key i} [node->hiccup n]) (if attrs (rest more) more))]
       (case tag
         :ref (into [:span {:data-wc "mention" :data-user-id (some-> (:user-id attrs) str) :data-team-id (some-> (:team-id attrs) str)
-                           :style {:color "oklch(72% 0.12 249)" :font-weight 500}}]
+                           :style {:color "var(--us-fg-ref-rest-elevated-52095a08)" :font-weight 500}}]
                    children)
         :b (into [:strong] children)
         :i (into [:em] children)
         :code (into [:code {:style {:font-family "monospace"}}] children)
-        :a (into [:a {:href (:href attrs) :target "_blank" :rel "noopener noreferrer" :style {:color "oklch(72% 0.12 249)"}}] children)
+        :a (into [:a {:href (:href attrs) :target "_blank" :rel "noopener noreferrer" :style {:color "var(--us-fg-accent-blue-elevated-1bfd74b1)"}}] children)
         (into [:<>] children)))
     node))
 
@@ -284,7 +286,7 @@
         children (map-indexed (fn [j n] ^{:key j} [node->hiccup n]) (remove map? nodes))]
     (if quoted?
       (into [:blockquote {:key i :style (merge text-style {:margin 0 :padding-left 8 :min-height 22 :white-space "pre-wrap"
-                                                           :border-left "3px solid oklch(61% 0.148288 249)"})}]
+                                                           :border-left "3px solid var(--us-bg-quote-1-elevated-42ea0d2f)"})}]
             children)
       (into [:p {:key i :style (merge text-style {:margin 0 :min-height 22 :white-space "pre-wrap"})}] children))))
 
@@ -371,8 +373,8 @@
                 [:button {:type "button"
                           :on-click #(flow/dispatch (if mine? :common.comment.state.reactions/remove-reaction :common.comment.state.reactions/add-reaction) id emoji)
                           :style (merge emoji-font {:height 24 :padding "0 6px" :border-radius 3 :background "transparent" :cursor "pointer"
-                                                    :border (str "1px solid " (if mine? "oklch(51% 0.255129 301)" "rgba(255,255,255,0.2)"))
-                                                    :color "oklch(1 0 248)" :font-size 14 :display "flex" :align-items "center" :gap 6})}
+                                                    :border (str "1px solid " (if mine? "var(--us-border-comment-accent-c14a0f97, oklch(51% 0.255129 301))" "var(--us-border-subtle-elevated-93bac843)"))
+                                                    :color "inherit" :font-size 14 :display "flex" :align-items "center" :gap 6})}
                  (if (emoji-state/custom-emoji-id? emoji)
                    (let [custom (flow/sub @flow/app-db :common.reactions.state/custom-emoji emoji)]
                      [:img {:src (or (:url custom) "/s/images/missing-emoji_e30910d1cd0a504aa42860fc7eac594e.svg")

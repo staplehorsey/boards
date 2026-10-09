@@ -88,9 +88,9 @@
     [:div {:data-wc "doc-search-results" :style {:overflow-y :auto :max-height "60vh" :padding "8px 0"}}
      (if (empty? found)
        [:div {:style {:padding "6px 14px" :font-size "12px" :font-weight 700 :letter-spacing ".75px" :text-transform :uppercase
-                      :color "var(--us-fg-subtlest-elevated-0d75fb85, #8a96a3)"}} "No results"]
+                      :color "var(--us-fg-subtlest-elevated-4d4e54ae)"}} "No results"]
        [:<>
-        [:div {:style {:padding "2px 14px 6px" :font-size "12px" :color "#8a96a3"}}
+        [:div {:style {:padding "2px 14px 6px" :font-size "12px" :color "var(--us-fg-subtlest-elevated-4d4e54ae)"}}
          (str (inc (mod current (count found))) " of " (count found) (when (>= (count found) 500) "+"))]
         (for [[i {:keys [block-id start end]}] (map-indexed vector found)
               :let [block-text (layout/block-text (get-in o [:data :content block-id]))
@@ -99,7 +99,7 @@
           [:button {:type :button :data-wc "doc-search-result" :aria-current (= i (mod current (count found)))
                     :on-click #(flow/dispatch ::state/set-current doc-id text i)
                     :style {:display :block :width "100%" :text-align :left :padding "6px 14px" :border 0 :background
-                            (if (= i (mod current (count found))) "rgba(35,134,222,0.18)" :none)
+                            (if (= i (mod current (count found))) "var(--us-bg-menu-item-elevated-selected-e8a4ffc0)" :none)
                             :cursor :pointer :font-size "14px" :color :inherit :white-space :nowrap :overflow :hidden
                             :text-overflow :ellipsis :font-family "Dinsical,system-ui,sans-serif"}}
            before [:mark {:style {:background "oklch(86% 0.16 95 / 55%)" :color :inherit}} hit] after])])]))

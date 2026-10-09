@@ -15,6 +15,7 @@
             [app.version :as version]
             [clojure.string :as str]
             [common.button :as button]
+            [common.fancy-input :refer [fancy-input]]
             [items.state :as items]
             [items.state.ops]
             [items.state.select]
@@ -24,6 +25,7 @@
             [local.sync :as sync]
             [reagent.core :as r]
             [reagent.dom.client :as rdc]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow]))
 
 (defonce ^{:doc "The open dialog: {:kind :sync} or {:kind :prompt :feature k
@@ -70,20 +72,29 @@
 ;; ---------------------------------------------------------------------------
 ;; Pieces
 
-(def ^:private text-muted "#9aa5b1")
+(def ^:private text-muted "var(--us-fg-subtle-ec02c4a4)")
+(def ^:private danger "var(--us-fg-accent-danger-b6a01cf0)")
+(def ^:private success "var(--us-fg-accent-green-86c68edc)")
+(def ^:private border "var(--us-border-subtle-7ef9e9b5)")
+
+(def ^:private title-class
+  "A section's title. Original: the settings rows' 15px medium titles (us-86e79ae0)."
+  (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500 :line-height 1 "us-86e79ae0")
+      (css :color (v :fg-base) :margin-bottom "8px")))
 
 (defn- section [title & children]
-  (into [:div {:style {:margin "14px 0 0"}}
-         (when title [:div {:style {:font-weight 600 :font-size "13px" :margin-bottom "6px"}} title])]
+  (into [:div {:class (css :margin-top "16px")}
+         (when title [:div {:class title-class} title])]
         children))
 
 (defn- code-block [text]
-  [:pre {:style {:background "#11161c" :border-radius "6px" :padding "8px 10px" :margin "6px 0" :overflow-x :auto
-                 :font "12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace" :white-space :pre-wrap :word-break :break-all}}
+  [:pre {:class (css :background-color (v :bg-subtlest) :border-radius "4px" :padding "8px 12px" :overflow-x :auto)
+         :style {:margin "6px 0" :font "12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace" :white-space :pre-wrap
+                 :word-break :break-all}}
    text])
 
 (defn- link [href text]
-  [:a {:href href :target "_blank" :rel "noopener noreferrer" :style {:color "#7fb2ff"}} text])
+  [:a {:href href :target "_blank" :rel "noopener noreferrer" :class (css :color (v :fg-accent-blue))} text])
 
 (def ^:private repo "https://github.com/staplehorsey/boards")
 
@@ -118,16 +129,15 @@
        (when intro [:p {:style {:margin "0 0 10px"}} intro])
        [:label {:style {:display :block :font-size "13px" :margin-bottom "4px"}} "Server address"]
        [:div {:style {:display :flex :gap "8px"}}
-        [:input {:type :text :value @address :placeholder "boards.example.com" :auto-focus true
-                 :data-wc "sync-server-address" :disabled @busy?
-                 :on-change #(reset! address (.. % -target -value))
-                 :style {:flex 1 :min-width 0 :font :inherit :padding "6px 8px" :border-radius "6px"
-                         :border "1px solid #3a434d" :background "#11161c" :color :inherit}}]
+        ;; The original's text field ($W.jW).
+        [fancy-input {:type :text :value @address :placeholder "boards.example.com" :auto-focus? true
+                      :data-wc "sync-server-address" :disabled? @busy? :size :s :container-style {:flex 1 :min-width 0}
+                      :on-change #(reset! address (.. % -target -value))}]
         [button/styled-button {:variant :primary :size :s :disabled? (or @busy? (str/blank? @address))
                                :on-click submit! :data-wc "sync-sign-in"}
          (if @busy? "Signing in…" "Sign in")]]
        (when-let [message @error]
-         [:p {:role :alert :data-wc "sync-error" :style {:color "#ff9b8f" :margin "8px 0 0" :font-size "13px"}} message])
+         [:p {:role :alert :data-wc "sync-error" :style {:color danger :margin "8px 0 0" :font-size "13px"}} message])
        [:p {:style {:color text-muted :font-size "12px" :margin "8px 0 0"}}
         "A window opens on the server to sign in and allow this app. Your boards stay here too, and keep working offline."]])))
 
@@ -153,7 +163,7 @@
         roots (library-roots db links)
         {:keys [running?]} @sync/status]
     [:div {:data-wc "sync-board-list"
-           :style {:max-height "220px" :overflow-y :auto :border "1px solid #2c343d" :border-radius "8px"}}
+           :style {:max-height "220px" :overflow-y :auto :border (str "1px solid " border) :border-radius "4px"}}
      (if (empty? roots)
        [:div {:style {:padding "10px" :color text-muted}} "My boards is empty."]
        (for [item roots
@@ -161,14 +171,14 @@
                    linked? (contains? links id)]]
          ^{:key (str id)}
          [:label {:style {:display :flex :align-items :center :gap "8px" :padding "6px 10px" :cursor :pointer
-                          :border-bottom "1px solid #232a32"}}
+                          :border-bottom (str "1px solid " border)}}
           [:input {:type :checkbox :checked linked? :disabled running?
                    :data-wc "sync-board-toggle" :data-item-id (str id)
                    :on-change (fn [] (if linked? (sync/unlink! id) (sync/link! [id])))}]
           [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
            (item-title item)
            (when (= :folder (:item-type item)) [:span {:style {:color text-muted}} " (folder)"])]
-          (when linked? [:span {:style {:color "#7fd1a6" :font-size "12px"}} "Synced"])]))]))
+          (when linked? [:span {:style {:color success :font-size "12px"}} "Synced"])]))]))
 
 (defn- conflicts-view []
   (when-let [conflicts (not-empty (:conflicts @sync/sync-state))]
@@ -186,7 +196,7 @@
 (defn- status-line []
   (let [{:keys [running? last-sync error offline? file-error]} @sync/status
         links (:links @sync/sync-state)]
-    [:div {:data-wc "sync-status" :style {:font-size "13px" :color (if error "#ff9b8f" text-muted) :margin-top "8px"}}
+    [:div {:data-wc "sync-status" :style {:font-size "13px" :color (if error danger text-muted) :margin-top "8px"}}
      (cond
        running? "Syncing…"
        error error
@@ -203,14 +213,15 @@
       [:span "Signed in to " [link server (str/replace server #"^https?://" "")]
        (when-let [email (:email user)] [:span {:style {:color text-muted}} " as " email])]]
      (when revoked?
-       [:p {:role :alert :style {:color "#ff9b8f" :font-size "13px"}}
+       [:p {:role :alert :style {:color danger :font-size "13px"}}
         "The server no longer accepts this app's sign-in (it was revoked, or the account changed). Sign out and in again."])
      (when (> (count workspaces) 1)
        [section "Workspace"
         [:select {:value (str workspace-id) :data-wc "sync-workspace"
                   :disabled (boolean (seq (:links @sync/sync-state)))
                   :on-change #(do (remote/choose-workspace! (uuid (.. % -target -value))) (sync/forget!))
-                  :style {:font :inherit :padding "4px" :border-radius "6px" :background "#11161c" :color :inherit :border "1px solid #3a434d"}}
+                  :style {:font :inherit :height "32px" :padding "0 6px" :border-radius "4px" :background :transparent :color :inherit
+                          :border (str "1px solid " border)}}
          (for [{:keys [workspace-id name]} workspaces]
            ^{:key (str workspace-id)} [:option {:value (str workspace-id)} name])]
         (when (seq (:links @sync/sync-state))
@@ -228,9 +239,13 @@
                              :on-click sync/sync-now!}
        "Sync now"]]]))
 
+(def ^:private heading-class
+  "A dialog's title. Original: the settings' section heading $W.o8 (18px bold)."
+  (cx "us-b11a0c3a us-68b53c54" (css :margin-bottom "12px" :padding-right "32px")))
+
 (defn- sync-dialog []
   [:<>
-   [:h2 {:style {:font-size "17px" :margin "0 0 10px"}} "Sync with a Boards server"]
+   [:h2 {:class heading-class} "Sync with a Boards server"]
    (if (remote/connected?)
      [connected-view]
      [:<>
@@ -247,7 +262,7 @@
         synced? (and item-id (sync/linked? item-id))
         server (:server @remote/connection)]
     [:<>
-     [:h2 {:style {:font-size "17px" :margin "0 0 10px"}} title]
+     [:h2 {:class heading-class} title]
      [:p {:style {:margin "0 0 6px"}} body]
      (cond
        (and connected? synced?)
@@ -286,21 +301,23 @@
     [:div {:style {:position :fixed :inset 0 :z-index 10001 :display :flex :align-items :center :justify-content :center
                    :background "rgba(10,14,18,.45)"}
            :on-pointer-down (fn [^js e] (when (identical? (.-target e) (.-currentTarget e)) (close!)))}
+     ;; The modal card (YAj): its background, radius and shadow, the 14px body type, FT to close.
      [:div {:role :dialog :aria-modal true :data-wc (str "server-" (name kind) "-dialog")
             :aria-label (if (= :sync kind) "Sync with a server" "Needs a server")
-            :style {:width "460px" :max-width "calc(100vw - 32px)" :max-height "calc(100vh - 48px)" :overflow-y :auto
-                    :box-sizing :border-box :padding "20px 22px" :border-radius "12px" :background "#1b2129" :color "#f4f6f8"
-                    :box-shadow "0 12px 40px rgba(0,0,0,.35)" :font-family "Dinsical,system-ui,sans-serif"
-                    :font-size "14px" :line-height 1.45 :position :relative}}
-      [:button {:type :button :aria-label "Close" :on-click close!
-                :style {:position :absolute :top "10px" :right "12px" :background :none :border :none :color text-muted
-                        :font-size "20px" :cursor :pointer :line-height 1}}
-       "×"]
+            :class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 400 :line-height 1.4 "us-f3b60761")
+                       (css :position :relative :overflow-y :auto :padding "24px" :border-radius "10px"
+                            :background-color (v :bg-modal) :color (v :fg-base) :box-shadow (v :shadow-strongest-elevated)))
+            :style {:width "460px" :max-width "calc(100vw - 32px)" :max-height "calc(100vh - 48px)" :box-sizing :border-box}}
+      [button/styled-button {:aria {:label "Close"} :on-click close! :size :tiny :variant :borderless
+                             :class (cx (css :height "32px" :padding 0 :position :absolute :right "8px" :top "8px" :width "32px" :z-index 1)
+                                        (css :color (v :fg-subtler))
+                                        [(css "&:not(:disabled):hover" {:color (v :fg-base)})])}
+       [button/button-icon :close-16]]
       (case kind
         :sync [sync-dialog]
         :prompt [prompt-dialog d]
         nil)
-      [:div {:style {:color "#5d6873" :font-size "11px" :margin-top "14px" :text-align :right}}
+      [:div {:class (css :color (v :fg-subtler) :margin-top "16px" :text-align :right) :style {:font-size "11px"}}
        (str "Boards " version/version)]]]))
 
 (defn- on-key [^js e]

@@ -36,7 +36,7 @@
           [icon {:icon ic}]
           [:span {:style {:flex 1}} title]
           (for [[j k] (map-indexed vector shortcut)]
-            ^{:key j} [:kbd {:style {:background "rgba(255,255,255,0.2)" :border-radius "3px" :padding "0 5px"
+            ^{:key j} [:kbd {:style {:background "oklab(59.5975% -.00547093 -.0111042 / .5)" :border-radius "3px" :padding "0 5px"
                                      :font-size "11px" :margin-left "4px"}} k])]]))]])
 
 (defn menu

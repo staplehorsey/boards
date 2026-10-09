@@ -86,7 +86,7 @@
       [:div {:data-wc :voting-bar :role :status
              :style {:position :absolute :top "64px" :left "50%" :transform "translateX(-50%)" :z-index 20
                      :display :flex :flex-direction :column :gap "8px" :padding "8px 12px"
-                     :border-radius "8px" :background "Canvas" :color "CanvasText"
+                     :border-radius "8px" :background "var(--us-bg-raised-fb5336af)" :color "var(--us-fg-base-3a2db074)"
                      :box-shadow "0 2px 12px rgba(0,0,0,.25)" :pointer-events :auto :font-size "14px"}
              :on-mouse-down #(.stopPropagation %)}
        (if running?
