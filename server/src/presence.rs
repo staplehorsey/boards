@@ -73,6 +73,10 @@ pub struct Shown {
     pub connection: Uuid,
     pub pos: Option<(f64, f64)>,
     pub view: Option<Rect>,
+    /// What it does concerns objects wherever they are, not only where its
+    /// pointer is (it moves objects, or has some selected): it goes out whole
+    /// to everyone on the board, near or not.
+    pub pinned: bool,
     /// Not listed (a watcher in a crowd, see `CROWD`): out of the list of
     /// those who had it.
     pub hidden: bool,
@@ -127,6 +131,13 @@ fn light_state(state: &Map<String, Value>) -> Map<String, Value> {
         m.insert("name".into(), name.clone());
     }
     m
+}
+
+/// Whether a state moves objects or has some selected: those are drawn on
+/// the objects (they follow the move, are outlined), wherever the pointer is.
+fn pinned(state: &Map<String, Value>) -> bool {
+    state.get("moving").is_some_and(|m| !m.is_null())
+        || state.get("selection").and_then(Value::as_array).is_some_and(|s| !s.is_empty())
 }
 
 fn entry(connection: Uuid, user_id: Uuid, state: &Map<String, Value>, full: bool) -> Arc<str> {
@@ -234,6 +245,7 @@ impl Tables {
                         connection: *id,
                         pos: None,
                         view: None,
+                        pinned: false,
                         hidden: true,
                         full: "".into(),
                         light: "".into(),
@@ -256,6 +268,7 @@ impl Tables {
                     connection: *id,
                     pos: (!hidden).then(|| c.state.get("pos").and_then(point)).flatten(),
                     view: (!hidden).then(|| c.state.get("view").and_then(Rect::of)).flatten(),
+                    pinned: !hidden && pinned(&c.state),
                     hidden,
                     full: entry(*id, c.user_id, &shows, true),
                     light: entry(*id, c.user_id, &light, true),
@@ -334,7 +347,7 @@ impl Seen {
     }
 
     fn near(&self, e: &Shown) -> bool {
-        if Some(e.connection) == self.following {
+        if Some(e.connection) == self.following || e.pinned {
             return true;
         }
         if e.hidden {
@@ -483,6 +496,27 @@ mod tests {
         let frames = t.tick(0, false).0;
         let here = frames.iter().find(|(f, _)| f.board == board).unwrap();
         assert_eq!(parsed(seen.of_frame(&here.0, &Default::default())), vec![json!({"connection": far.to_string(), "state": null})]);
+    }
+
+    /// Someone moving objects, or with some selected, is sent whole wherever
+    /// their pointer is: what they do is drawn on the objects.
+    #[test]
+    fn a_move_or_a_selection_goes_out_whole_far_away_too() {
+        let (board, me, mover) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut t = Tables::default();
+        let mut seen = Seen::new(me);
+        seen.own(board, &st(0.0, 0.0, "Me"));
+        let mut far = st(9000.0, 9000.0, "Mover");
+        far["moving"] = json!({"ids": ["x"], "delta": {"x": 10, "y": 0}});
+        t.put(board, vec![], mover, mover, true, far, false);
+        let got = parsed(seen.of_frame(&t.tick(0, false).0[0].0, &Default::default()));
+        assert_eq!(got[0]["full"], true);
+        assert!(got[0]["state"].get("moving").is_some());
+        let mut selecting = st(9000.0, 9000.0, "Mover");
+        selecting["selection"] = json!(["x"]);
+        t.put(board, vec![], mover, mover, true, selecting, false);
+        let got = parsed(seen.of_frame(&t.tick(0, false).0[0].0, &Default::default()));
+        assert_eq!(got[0]["state"]["selection"], json!(["x"]), "still whole: only what changed");
     }
 
     /// Following someone: their state, wherever they are.
