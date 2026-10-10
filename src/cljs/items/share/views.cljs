@@ -14,7 +14,9 @@
             [app.root.views :as root-views]
             [clojure.string :as str]
             [common.button :as button]
+            [common.checkbox :refer [checkbox]]
             [common.fancy-input :refer [fancy-input]]
+            [common.select :as select]
             [common.icon :refer [icon]]
             [items.model :as model]
             [items.export.views :as export-views]
@@ -35,21 +37,17 @@
 
 (def ^:private roles [["viewer" "Can view"] ["commenter" "Can comment"] ["editor" "Can edit"]])
 
-(def ^:private select-style
-  "A native select drawn like the menu's fields: 32px, the elevated border, the menu's text color."
-  {:font "inherit" :height "32px" :padding "0 6px" :border-radius "4px" :color "inherit" :background-color "transparent"
-   :border "1px solid var(--us-border-base-elevated-cff0c47f)"})
-
 (defn- field
   "A text field: the original's fancy input (in the menu, its elevated look)."
   [{:keys [style read-only] :as props}]
   [fancy-input (merge (dissoc props :style :read-only)
                       {:size :s :read-only? read-only :container-style (merge {:flex 1 :min-width 0} (select-keys style [:flex]))})])
 
-(defn- role-select [value on-change & [label]]
-  (into [:select {:value value :aria-label (or label "Access") :style select-style
-                  :on-change #(on-change (.. % -target -value))}]
-        (for [[v title] roles] [:option {:value v} title])))
+(defn- role-select
+  "Original: the share menu's role select (the original's select, $W.vSf)."
+  [value on-change & [label]]
+  [select/select {:value value :aria {:aria-label (or label "Access")} :on-change on-change
+                  :options (for [[v title] roles] {:value v :label title})}])
 
 (defn- section [title & children]
   (into [:div {:style {:display :flex :flex-direction :column :gap "6px"}}
@@ -81,11 +79,10 @@
       (when (seq teams)
         [section "Teams"
          [row
-          [:select {:value @team :aria-label "Team" :data-wc :share-team
-                    :style (assoc select-style :flex 1)
-                    :on-change #(reset! team (.. % -target -value))}
-           [:option {:value ""} "Choose a team"]
-           (for [t teams] ^{:key (:team-id t)} [:option {:value (str (:team-id t))} (:name t)])]
+          [select/select {:value @team :aria {:aria-label "Team" :data-wc :share-team} :style {:flex 1}
+                          :options (into [{:value "" :label "Choose a team"}]
+                                         (for [t teams] {:value (str (:team-id t)) :label (:name t)}))
+                          :on-change #(reset! team %)}]
           [role-select @role #(reset! role %) "Team's access"]
           [button/styled-button {:variant :primary :size :s :data-wc :share-add-team
                                  :disabled? (str/blank? @team)
@@ -141,14 +138,13 @@
        [row
         [:span {:style {:flex 1 :font-size "13px" :opacity 0.8}}
          (if inherited-from "Set on the folder it is in. Change it here for this one." "Anyone who opens its link, without an account.")]
-        (into [:select {:value access :aria-label "Anyone with a link" :data-wc :share-public-access :disabled (not can-change?)
-                        :style select-style
-                        :on-change #(flow/dispatch ::state/set-public-access item-id {:access (.. % -target -value)})}]
-              (for [[v title] public-options] [:option {:value v} title]))]
+        [select/select {:value access :aria {:aria-label "Anyone with a link" :data-wc :share-public-access}
+                        :disabled? (not can-change?)
+                        :options (for [[v title] public-options] {:value v :label title})
+                        :on-change #(flow/dispatch ::state/set-public-access item-id {:access %})}]]
        (when (and on? can-change? (#{"comment" "readwrite"} access))
-         [:label {:style {:display :flex :gap "6px" :align-items :center :font-size "13px"}}
-          [:input {:type :checkbox :checked (boolean allow-visitor-updates) :data-wc :share-allow-anonymous
-                   :on-change #(flow/dispatch ::state/set-public-access item-id {:allow-visitor-updates (.. % -target -checked)})}]
+         [checkbox {:checked? (boolean allow-visitor-updates) :data-wc :share-allow-anonymous
+                    :on-change #(flow/dispatch ::state/set-public-access item-id {:allow-visitor-updates %})}
           (str "Allow anonymous comments" (when (= "readwrite" access) " and edits"))])
        (when (and on? can-change?) [public-password item-id (:password? public)])
        (when (and on? link)
@@ -158,11 +154,10 @@
           [button/styled-button {:variant :flat :size :s :on-click #(some-> js/navigator .-clipboard (.writeText link))}
            "Copy"]])])))
 
-(defn- option-switch [checked? disabled? label on-change data-wc]
-  [:label {:style {:display :flex :gap "6px" :align-items :center :font-size "13px" :opacity (if disabled? 0.5 1)}}
-   [:input {:type :checkbox :checked (boolean checked?) :disabled (boolean disabled?) :data-wc data-wc
-            :on-change #(on-change (.. % -target -checked))}]
-   label])
+(defn- option-switch
+  "Original: the share menu's options, the original's checkbox ($W.Efe) with its words."
+  [checked? disabled? label on-change data-wc]
+  [checkbox {:checked? (boolean checked?) :disabled? (boolean disabled?) :data-wc data-wc :on-change on-change} label])
 
 (defn- board-link
   "The board's own address to copy, with \"Include board position\" (the part of the board

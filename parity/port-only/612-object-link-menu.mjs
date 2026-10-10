@@ -4,6 +4,8 @@ import {rest, tool} from '../lib/ui.mjs';
 // with all of its text selected and opens the editor's link menu ("Enter a URL
 // or search files..."); confirming links the text, and Edit link then offers
 // Remove link. Original: zNg (with PEd), tNg and the editor's link menu.
+// (A click places the sticky below and right of the press, as the reference
+// does: the presses that select it land inside it.)
 const docText = page => page.evaluate(() => JSON.stringify(window.__parity.document().data));
 
 export default {
@@ -17,8 +19,6 @@ export default {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await settle();
-    // A press on the note: it lies with its top left at the placing click, snapped to the grid,
-    // so (as in the original) that click point itself is just above it.
     await page.mouse.click(800, 600);
     await settle();
     await rest(page);

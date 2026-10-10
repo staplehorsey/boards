@@ -26,7 +26,7 @@ await run('update notice', async browser => {
     await openSettings(page, 'Manage people');
     await notice.getByText('Boards is ready to update').waitFor();
     await notice.getByText('Click to refresh').waitFor();
-    await notice.getByRole('button', {name: 'Close'}).click();
+    await notice.getByRole('button', {name: 'Dismiss notice'}).click();
     await notice.waitFor({state: 'detached'});
   });
 
@@ -42,7 +42,7 @@ await run('update notice', async browser => {
     await page.goto(`${BASE}/auth/dev-login?email=${encodeURIComponent(`old-${Date.now().toString(36)}@test.dev`)}&name=Old&next=/`);
     const notice = page.locator('[data-wc=update-notice][data-blocking=true]');
     await notice.getByText('Boards was updated on the server — reload to continue').waitFor({timeout: 20000});
-    assert.equal(await notice.getByRole('button', {name: 'Close'}).count(), 0);
+    assert.equal(await notice.getByRole('button', {name: 'Dismiss notice'}).count(), 0);
     assert.equal(await page.locator('[data-wc=update-bar]').count(), 0, 'not the old hand-built bar too');
     await context.close();
   });

@@ -6,7 +6,7 @@
 //   BOARDS_URL=http://localhost:8731 node tests/server/teams.mjs
 //
 // Needs a server with DEV_AUTH=1.
-import {BASE, assert, ready, run, step, waitFor} from './lib.mjs';
+import {BASE, assert, ready, run, step, waitFor, choose} from './lib.mjs';
 import {boardWrite, join, rejects, user} from './lib-api.mjs';
 
 async function open(browser, who, path) {
@@ -103,7 +103,7 @@ await run('teams', async browser => {
     await bobDialog.getByRole('button', {name: 'Manage'}).first().click();
     const detail = bobDialog.locator('[aria-label="Team Design"]');
     await detail.locator('[data-wc=team-home-setting]').getByText('Opens on Design home').waitFor();
-    await detail.getByLabel('Default member role').selectOption('editor');
+    await choose(detail.getByLabel('Default member role'), 'editor');
     await waitFor(async () => (await teamOf(dan))['default-role'] === 'editor', {message: 'default editor'});
     await detail.getByRole('button', {name: 'Remove as team home'}).click();
     await waitFor(async () => (await teamOf(dan))['home-item-id'] === null, {message: 'no home'});

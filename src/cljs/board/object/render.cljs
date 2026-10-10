@@ -149,6 +149,32 @@
                       {:done-box (at :text 0.5) :done-text (at :text 0.5)}
                       {:done-box (at :checklist-done 0.4) :done-text (at :checklist-done 0.5)}))]))
 
+(defmulti text-token
+  "The token string of the color `object`'s text is drawn in (\"text/white\"),
+  also while it has no text yet: the editor takes it, in the color mode in
+  effect, for its text and its placeholder. nil where the drawing has to say
+  (board.editor.views walks it). Original: text-fill-attrs (vL)."
+  (fn [object] (get-in object [:data :object-type])))
+
+(defmethod text-token :default [_] nil)
+(defmethod text-token :shape [object]
+  (token/token-str :text (get-in object [:data :style :color] :white)))
+(defmethod text-token :simple-note [object]
+  (token/token-str :sticky-text (get-in object [:data :style :color] :dark-purple)))
+(defmethod text-token :text [object]
+  (token/token-str :text-col (get-in object [:data :style :color] :default)))
+(defmethod text-token :mindmap [_] (token/token-str :text :white))
+;; A card or a note being edited is an input of its color. Original: editor-text-color (fRg)
+;; for :task and :note.
+(doseq [t [:task :note]]
+  (defmethod text-token t [object]
+    (token/token-str :card-input-text (get-in object [:data :style :color] :blue))))
+(defmethod text-token :connector [object]
+  (let [text-color (get-in object [:data :style :text-color] :default)]
+    (if (= :default text-color)
+      (token/token-str :text (get-in object [:data :style :color] :silver))
+      (token/token-str :text-col text-color))))
+
 (defn- underline
   "A link's underline, 2px thick under the baseline. Original: NOm."
   [x width y {[utok ucol] :underline [htok hcol] :underline-hover}]

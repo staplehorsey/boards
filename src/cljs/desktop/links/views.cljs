@@ -5,10 +5,13 @@
   Original: Fke (the check), Lke (the popup) and Qke (the note),
   main.js:237150-237240."
   (:require [common.button :as button]
+            [common.checkbox :refer [checkbox]]
+            [common.notice :as notice]
             [desktop.links.state :as state]
             [red.router :as router]
             [reagent.core :as r]
             [reagent.dom.client :as rdc]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
 
 (def ^:private loaded-at (js/performance.now))
@@ -46,39 +49,37 @@
           :ask (flow/dispatch ::state/set-can-show-open-in-desktop-popup true)
           nil)))))
 
-(defn- card [& children]
-  (into [:div {:role "dialog" :aria-label "Open in desktop app?" :data-wc "open-in-desktop"
-               :style {:position "fixed" :right 16 :bottom 16 :z-index 9500 :width 320 :box-sizing "border-box"
-                       :padding "14px 16px" :border-radius "10px" :background "#1b2129" :color "#f4f6f8"
-                       :box-shadow "0 8px 28px rgba(0,0,0,.28)" :font "14px/1.45 Dinsical,system-ui,sans-serif"}}]
-        children))
-
-(defn- popup []
+(defn- popup
+  "Original: Lke, the notice card ($W.pde) with Open in app, Dismiss and Remember choice."
+  []
   (r/with-let [remember? (r/atom false)]
-    [card
-     [:div {:style {:font-weight 600 :font-size "15px"}} "Open in desktop app?"]
-     [:p {:style {:margin "6px 0 12px" :color "#c3ccd5"}} "It looks like you have the desktop app installed"]
-     [:div {:style {:display "flex" :align-items "center" :gap "8px"}}
-      [button/styled-button {:variant :primary :size :s :data-wc "open-in-app"
+    [notice/stack
+     [notice/notice {:role :dialog :data-wc "open-in-desktop" :title "Open in desktop app?"
+                     :figure [notice/figure "/s/images/notice-icons/open-in-desktop@32x32@2x_e95ccef143beaccaefe4874cd8db1317.png"]
+                     :description "It looks like you have the desktop app installed"
+                     :on-close #(flow/dispatch ::state/dismiss-popup nil)}
+      [button/styled-button {:variant :primary :size :xxs :data-wc "open-in-app"
                              :on-click (fn []
                                          (flow/dispatch ::state/dismiss-popup (when @remember? :always))
                                          (open-in-app!))}
        "Open in app"]
-      [button/styled-button {:variant :flat :size :s :data-wc "dismiss-open-in-app"
+      [button/styled-button {:variant :flat :size :xxs :data-wc "dismiss-open-in-app"
                              :on-click #(flow/dispatch ::state/dismiss-popup (when @remember? :never))}
        "Dismiss"]
-      [:label {:style {:margin-left "auto" :display "flex" :align-items "center" :gap "6px" :font-size "13px" :color "#c3ccd5"}}
-       [:input {:type "checkbox" :checked @remember? :data-wc "remember-open-in-app"
-                :on-change #(swap! remember? not)}]
-       "Remember choice"]]]))
+      [checkbox {:checked? @remember? :data-wc "remember-open-in-app" :class (css :margin-left :auto)
+                 :on-change #(reset! remember? %)}
+       [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 400 :line-height 1 "us-e5736bec")
+                         (css :color (v :fg-base-elevated)))}
+        "Remember choice"]]]]))
 
 (defn- opened-note
-  "Original: Qke."
+  "The link went to the app. Original: Qke (there a page over the app, \"Link
+  opened in app\"; here the notice card the question was)."
   []
-  [card
-   [:div {:style {:font-weight 600}} "Opened in the desktop app"]
-   [:div {:style {:display "flex" :justify-content "flex-end" :margin-top "10px"}}
-    [button/styled-button {:variant :flat :size :s :on-click #(flow/dispatch ::state/set-opened-in-desktop false)}
+  [notice/stack
+   [notice/notice {:role :dialog :data-wc "open-in-desktop" :title "Opened in the desktop app"
+                   :figure [notice/figure "/s/images/notice-icons/open-in-desktop@32x32@2x_e95ccef143beaccaefe4874cd8db1317.png"]}
+    [button/styled-button {:variant :flat :size :xxs :on-click #(flow/dispatch ::state/set-opened-in-desktop false)}
      "Continue here"]]])
 
 (defn- layer []

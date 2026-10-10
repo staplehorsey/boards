@@ -101,7 +101,7 @@ try {
   });
 
   await step('picking the board uploads it into the workspace', async () => {
-    await page.locator(`[data-wc="sync-board-toggle"][data-item-id="${boardId}"]`).click();
+    await page.locator(`[data-item-id="${boardId}"] [data-wc="sync-board-toggle"]`).click();
     await page.waitForFunction(id => window.__boardsLocalSync.links().includes(id), boardId);
     for (let i = 0; i < 5 && process.env.DEBUG_SYNC; i++) {
       await page.waitForTimeout(1000);
@@ -180,7 +180,7 @@ try {
     const multipage = await page.evaluate(id => window.__boardsLocalSync.parentId(id), board);
     await page.locator('[id^=navbar] a', {hasText: 'My boards'}).first().click({button: 'right'});
     await page.locator('[data-wc="sync-server-menu-item"]').click();
-    await page.locator(`[data-wc="sync-board-toggle"][data-item-id="${multipage}"]`).click();
+    await page.locator(`[data-item-id="${multipage}"] [data-wc="sync-board-toggle"]`).click();
     await page.waitForFunction(id => window.__boardsLocalSync.links().includes(id), multipage);
     await page.keyboard.press('Escape');
     await page.evaluate(() => window.__boardsLocalSync.syncNow());

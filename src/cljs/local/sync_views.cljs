@@ -15,6 +15,8 @@
             [app.version :as version]
             [clojure.string :as str]
             [common.button :as button]
+            [common.checkbox :refer [checkbox]]
+            [common.select :as select]
             [common.fancy-input :refer [fancy-input]]
             [items.state :as items]
             [items.state.ops]
@@ -170,17 +172,17 @@
              :let [id (:item-id item)
                    linked? (contains? links id)]]
          ^{:key (str id)}
-         [:label {:style {:display :flex :align-items :center :gap "8px" :padding "6px 10px" :cursor :pointer
-                          :border-bottom (str "1px solid " border)}}
-          [:input {:type :checkbox :checked linked? :disabled running?
-                   :data-wc "sync-board-toggle" :data-item-id (str id)
-                   :on-change (fn [] (if linked? (sync/unlink! id) (sync/link! [id])))}]
-          [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
-           (item-title item)
-           (case (:item-type item)
-             :folder [:span {:style {:color text-muted}} " (folder)"]
-             :multipage [:span {:style {:color text-muted}} " (tabbed folder)"]
-             nil)]
+         [:div {:data-item-id (str id)
+                :style {:display :flex :align-items :center :gap "8px" :padding "6px 10px"
+                        :border-bottom (str "1px solid " border)}}
+          [checkbox {:checked? linked? :disabled? running? :data-wc "sync-board-toggle" :style {:flex 1 :min-width 0}
+                     :on-change (fn [] (if linked? (sync/unlink! id) (sync/link! [id])))}
+           [:span {:style {:overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
+            (item-title item)
+            (case (:item-type item)
+              :folder [:span {:style {:color text-muted}} " (folder)"]
+              :multipage [:span {:style {:color text-muted}} " (tabbed folder)"]
+              nil)]]
           (when linked? [:span {:style {:color success :font-size "12px"}} "Synced"])]))]))
 
 (defn- conflicts-view []
@@ -220,13 +222,10 @@
         "The server no longer accepts this app's sign-in (it was revoked, or the account changed). Sign out and in again."])
      (when (> (count workspaces) 1)
        [section "Workspace"
-        [:select {:value (str workspace-id) :data-wc "sync-workspace"
-                  :disabled (boolean (seq (:links @sync/sync-state)))
-                  :on-change #(do (remote/choose-workspace! (uuid (.. % -target -value))) (sync/forget!))
-                  :style {:font :inherit :height "32px" :padding "0 6px" :border-radius "4px" :background :transparent :color :inherit
-                          :border (str "1px solid " border)}}
-         (for [{:keys [workspace-id name]} workspaces]
-           ^{:key (str workspace-id)} [:option {:value (str workspace-id)} name])]
+        [select/select {:value (str workspace-id) :aria {:aria-label "Workspace" :data-wc "sync-workspace"}
+                        :disabled? (boolean (seq (:links @sync/sync-state)))
+                        :options (for [{:keys [workspace-id name]} workspaces] {:value (str workspace-id) :label name})
+                        :on-change #(do (remote/choose-workspace! (uuid %)) (sync/forget!))}]
         (when (seq (:links @sync/sync-state))
           [:div {:style {:color text-muted :font-size "12px" :margin-top "4px"}} "Stop syncing every board to change the workspace."])])
      [section "Boards to sync" [board-list] [status-line]]

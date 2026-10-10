@@ -72,6 +72,8 @@
   "Original: f0h."
   [vk]
   (r/with-let [_ nil]
-    (when-let [ids (not-empty (<sub :board.selection.state/selected-object-ids vk))]
+    ;; Not for an undone creation, which stays selected but is gone (board.undo.state/undo).
+    (when-let [ids (when (seq (<sub :board.selection.state/selected-objects vk))
+                     (not-empty (<sub :board.selection.state/selected-object-ids vk)))]
       [delayed-contextbar vk ids])
     (finally (flow/dispatch ::state/set-force-suboptions? false))))

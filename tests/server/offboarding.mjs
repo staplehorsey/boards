@@ -7,7 +7,7 @@
 //
 // Needs a server with DEV_AUTH=1.
 import {boardWrite, join, rejects, user} from './lib-api.mjs';
-import {assert, login, openSettings, run, step, waitFor} from './lib.mjs';
+import {assert, login, openSettings, run, step, waitFor, choose} from './lib.mjs';
 
 const ids = list => new Set(list.map(i => i['item-id']));
 const synced = async (who, w) => (await who.call('items.sync', {'workspace-id': w, since: 0})).items;
@@ -94,12 +94,12 @@ await run('offboarding', async browser => {
     await dialog.getByRole('tab', {name: 'Security'}).click();
     const card = ui.locator('[data-wc=user-offboarding]');
     await card.locator('[data-wc=offboarding-switch]').getByRole('switch').click();
-    await card.getByLabel('Offboarding folder').selectOption({index: 1});
+    await choose(card.getByLabel('Offboarding folder'), {index: 1});
     await waitFor(async () => (await ui.evaluate(async w => {
       const r = await fetch('/api/account.get-user', {method: 'POST', headers: {'content-type': 'application/json'}, body: '{"params":{}}'});
       return (await r.json()).workspaces.find(x => x['workspace-id'] === w).data['user-offboarding']['enabled?'];
     }, uiW)) === true, {message: 'offboarding on'});
-    await dialog.getByRole('tab', {name: 'Members'}).click();
+    await dialog.getByRole('tab', {name: 'People'}).click();
     await dialog.getByRole('button', {name: `Remove ${frank.email}`}).click();
     const panel = ui.locator('[data-wc=remove-member-panel]');
     await panel.getByText('When would you like to move the user\'s files?').waitFor();

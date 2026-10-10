@@ -20,6 +20,8 @@
             [board.text.layout :as layout]
             [board.text.state :as text-state]
             [board.viewport.state :as viewport]
+            [red.color]
+            [theme.state.token]
             [editor.core.state.dimensions :as dimensions]
             [editor.core.state.focus]
             [editor.core.state.input]
@@ -185,6 +187,38 @@
               [node remaining]
               (recur (- remaining len) node)))
           (if last-node [last-node (.-length (.-data last-node))] [block 0]))))))
+
+(defonce ^{:private true :doc "What is typed after an object is placed, before its editor has the
+  keyboard: {:id the object, :text the characters}. Placing ends on the release and the
+  editor mounts on the next render; keys typed in between would otherwise reach the board
+  (as shortcuts: the r of \"remote\" picks the rectangle). The editor types them in as it
+  takes the keyboard."}
+  early-keys (atom nil))
+
+(declare content-els)
+
+(defonce ^:private early-key-listener
+  (.addEventListener
+   js/window "keydown"
+   (fn [^js e]
+     (let [id (get-in @flow/app-db [:board.input.state/root :input-object-id])
+           active js/document.activeElement]
+       ;; (Only while the editor of the object is still to mount.)
+       (when (and id (not (contains? @content-els id)) (= 1 (count (.-key e))) (not (.-ctrlKey e)) (not (.-metaKey e)) (not (.-altKey e))
+                  (not (some-> active .-isContentEditable))
+                  (not (#{"INPUT" "TEXTAREA" "SELECT"} (some-> active .-tagName))))
+         (.preventDefault e)
+         (.stopImmediatePropagation e)
+         (swap! early-keys (fn [{pid :id text :text}] {:id id :text (str (when (= pid id) text) (.-key e))})))))
+   true))
+
+(defn- type-early-keys!
+  "Types what came before the editor of `object-id` had the keyboard, with `insert!`."
+  [object-id insert!]
+  (let [{:keys [id text]} @early-keys]
+    (when (= id object-id)
+      (reset! early-keys nil)
+      (when (seq text) (insert! text)))))
 
 (defn- place-caret!
   "Puts the DOM selection at `pos`: [block-id offset], or {:anchor :focus}."
@@ -696,8 +730,8 @@
 (defmethod placeholder-text :comment [object] (get-in object [:data :placeholder]))
 (defmethod placeholder-text :task [_] "Add title")
 (defmethod placeholder-text :frame [object]
-  ;; Original: the frame model's placeholder (JFm).
-  (if (= :section (get-in object [:data :frame-type] :section)) "Section name" "Frame name"))
+  ;; Original: the frame model's placeholder (JFm): a section is a frame marked :section (tF).
+  (if (get-in object [:data :section]) "Section name" "Frame name"))
 
 (defn- block-content
   "A block's content, or the placeholder when it is empty: the placeholder
@@ -772,6 +806,13 @@
    :h2 [:h3 (page-fs 1.35) (page-lh 1.13) (page-lh 0.66) "0px"]
    :h3 [:h4 (page-fs 1.1) (page-lh 1) (page-lh 0.8) "0px"]})
 
+(def ^:private placeholder-rules
+  "An empty block's placeholder: its text after the caret, faded, on one line
+  cut with an ellipsis. Original: the content class's placeholder rules (nig)."
+  (str "." content-class " ." placeholder-class "." ph-cursor-start-class "::after"
+       "{content:var(--placeholder-content);color:var(--color-placeholder);min-width:100%"
+       ";white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"))
+
 (defn- selection-rules
   "The selection wash of an editor with the theme class `theme-cls`: the
   theme's blur color, its focus color while the editor has the focus.
@@ -793,7 +834,10 @@
        ";white-space:pre-wrap;overflow-wrap:break-word}"
        (selection-rules theme-cls content-cls)
        "." content-cls " a{color:var(--color-link);text-decoration:none}"
-       "." placeholder-class "::before{content:var(--placeholder-content);color:var(--color-placeholder);white-space:var(--white-space-placeholder)}"
+       placeholder-rules
+       "[data-wc=start-hint]::before{content:\"Start writing, or type \"}"
+       "[data-wc=start-hint]::after{content:\" for commands\"}"
+       "[data-wc=start-hint-key]::before{content:\"/\"}"
        ;; The colors of the editor's own context bar.
        ".contextbar-theme-pages{--button:oklch(61% 0.148288 249);--button-hover:oklch(65% 0.136676 249)"
        ";--background:oklch(33% 0.029558 248);--background-dark:#19242E;--selected:oklch(61% 0.148288 249)"
@@ -807,8 +851,28 @@
   (let [tag (:tag block :p)
         page? (= :page (object-type object))
         pointer? (and page? (= id (<sub :editor.core.state.hover/pointer-block-id)))
-        handle (when (and page? (or pointer? (= id (<sub :editor.core.state.hover/hover-block-id))))
-                 [block-button/handle (:item-id object) id tag pointer? (pos? (:callout-level block 0))])
+        ;; An empty doc's first paragraph, with the caret in it, says how to start, beside
+        ;; its Add block button. Original: the block hint (tYf with nYf).
+        start? (and page? (= :p tag) (= 1 i) (empty? (layout/block-text block))
+                    (<sub :editor.core.state.focus/dom-focus? (:item-id object))
+                    (let [{:keys [object-id anchor focus]} (<sub :editor.core.views.input/selection)]
+                      (and (= object-id (:item-id object)) (= anchor focus) (= id (first anchor))))
+                    (every? (fn [[_ b]] (and (#{:p :title} (:tag b :p)) (or (= :title (:tag b)) (empty? (layout/block-text b)))))
+                            (get-in object [:data :content])))
+        handle (cond
+                 start? [:<>
+                         [block-button/handle (:item-id object) id tag pointer? false :empty? true]
+                         [:span {:content-editable false :data-wc "start-hint"
+                                 :style {:position :absolute :left 0 :top 0 :white-space :nowrap :pointer-events :none
+                                         :user-select :none :color "var(--color-placeholder)"}}
+                          ;; (Its words are the rules' content, not text of the block, which the
+                          ;; caret and the text are read from.)
+                          [:span {:data-wc "start-hint-key"
+                                  :style {:display :inline-block :margin "0 6px" :padding "0 5px" :border-radius "4px"
+                                          :font-size "16px" :line-height "22px" :background "var(--us-bg-accent-gray-95ac46c9)"}}]]]
+                 (and page? (or pointer? (= id (<sub :editor.core.state.hover/hover-block-id))))
+                 [block-button/handle (:item-id object) id tag pointer? (pos? (:callout-level block 0))
+                  :empty? (and (= :p tag) (empty? (layout/block-text block)))])
         mistakes (get underlined id)
         block (cond-> block (get-in underlined [::tokens id]) (assoc :syntax-tokens (get-in underlined [::tokens id])))
         level (:indent block 0)
@@ -1246,14 +1310,30 @@
   its drawing), which the editor's text takes now that the canvas leaves
   the text of the object being edited to it. Original: the --color-text of
   the editor's theme."
-  [object]
+  [object color-map]
   ;; (A file card's first text is the white type on its icon: its name has the default color.)
+  ;; The drawing holds the light color with its token; the token gives the
+  ;; color in the mode in effect, as the canvas draws it. Original:
+  ;; editor-text-color (fRg), which binds the color mode.
   (when-not (= :attachment (object-type object))
-    (some (fn walk [x]
-            (when (vector? x)
-              (or (when (and (= :text (first x)) (map? (second x))) (:fill (second x)))
-                  (some walk (rest x)))))
-          (get-in object [:data :gfx]))))
+    (if-let [tok (render/text-token object)]
+      (if color-map (color-map tok) tok)
+      (some (fn walk [x]
+              (when (vector? x)
+                (or (when (and (= :text (first x)) (map? (second x)))
+                      (let [{:keys [fill data-fill]} (second x)]
+                        (or (when (and data-fill color-map) (color-map data-fill)) fill)))
+                    (some walk (rest x)))))
+            [(get-in object [:data :gfx]) (get-in object [:data :rgfx])]))))
+
+(defn- editor-text-vars
+  "The editor's text and placeholder colors for `object`: its text color, and
+  that color faded for the placeholder (less on a filled object, ix). Original:
+  the editor's css vars (iRg)."
+  [object color-map]
+  (when-let [c (text-fill object color-map)]
+    {"--color-text" c
+     "--color-placeholder" (red.color/with-alpha c (if (= :fill (get-in object [:data :style :deco])) 0.4 0.3))}))
 
 (defn- metrics
   "Hidden samples of each block type the editor measures. Original: the
@@ -1291,7 +1371,10 @@
   [^js base font-size]
   (let [sel (js/window.getSelection)]
     (when (and base sel (pos? (.-rangeCount sel)))
-      (let [range (.getRangeAt sel 0)
+      ;; The caret is at the selection's focus (the end of a selection made forwards).
+      (let [range (if (.-isCollapsed sel)
+                    (.getRangeAt sel 0)
+                    (doto (js/document.createRange) (.setStart (.-focusNode sel) (.-focusOffset sel)) (.collapse true)))
             auto? (= :auto font-size)
             node (.-startContainer range)
             el (when auto? (some-> (if (= 3 (.-nodeType node)) (.-parentElement node) node) (.closest "[data-block-id]")))
@@ -1570,10 +1653,21 @@
            (when-not draft?
              (.focus el)
              (if (= :all (flow/sub @flow/app-db :board.input.state/autoselect))
-               (doto (js/window.getSelection) (.selectAllChildren el))
+               ;; From the start of the text to its end, in its text nodes: the caret is at the
+               ;; end, and an empty text is a caret before its placeholder. Original: select-all
+               ;; of the editor's model, put in the DOM.
+               (let [first-id (some-> (sort-by (comp str :idx val) (get-in object [:data :content])) first key)
+                     end (last-position object)]
+                 (if (and first-id end)
+                   (place-caret! el {:anchor [first-id 0] :focus end})
+                   (doto (js/window.getSelection) (.selectAllChildren el))))
                (when-let [pos (if-let [block-id (flow/sub @flow/app-db :board.input.state/focus-block)]
                                 [block-id (count (layout/block-text (get-in object [:data :content block-id])))]
-                                (last-position object))]
+                                ;; An object whose text is kept elsewhere (a card's title) has no
+                                ;; blocks of its own yet: the caret goes before the placeholder
+                                ;; of the block the editor shows.
+                                (or (last-position object)
+                                    (some-> (.querySelector el "[data-block-id]") (.getAttribute "data-block-id") uuid (vector 0))))]
                  (place-caret! el pos)))
              (fire :editor.core.state.focus/request-focus editor-id))
            (if (= :first (.-current mounted))
@@ -1639,10 +1733,18 @@
              observer (js/MutationObserver.
                        (fn [_]
                          (let [content (.-current content-ref)
-                               target (or (.-current placed-ref) @good)]
-                           (when (and content target (not @(.-current pending-caret))
-                                      (reset-to-start? (dom-selection content) target))
-                             (place-caret! content target)))))
+                               target (or (.-current placed-ref) @good)
+                               sel (js/window.getSelection)]
+                           (cond
+                             (and content target (not @(.-current pending-caret))
+                                  (reset-to-start? (dom-selection content) target))
+                             (place-caret! content target)
+                             ;; The editor had the keyboard before it had any text to put the
+                             ;; caret in (a card's title comes in as the editor starts): the
+                             ;; caret goes in now, as the original's is at the text's start.
+                             (and content (not target) (not (:page? vk)) (= content js/document.activeElement)
+                                  (= content (.-anchorNode sel)) (.-isCollapsed sel))
+                             (when-let [pos (dom-selection content)] (place-caret! content (first pos)))))))
              update! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))]
                         (set-cursor! (fn [old] (if (= old c) old c)))
                         ;; Typewriter mode (focus mode): the text scrolls by as far as
@@ -1750,6 +1852,14 @@
                          (flow/dispatch-sync ::input/insert-replacement-text! vk (:item-id object) a f text)
                          (caret-after! (.-current pending-caret)))))]
            (.addEventListener el "beforeinput" h)
+           ;; The editor has the keyboard (its mount took it) and takes input now: what was
+           ;; typed while it mounted goes in first.
+           (let [type! (fn [] (type-early-keys! (:item-id object)
+                                                (fn [text] (h #js {:inputType "insertText" :data text :preventDefault (fn [])}))))]
+             (if (= el js/document.activeElement)
+               (type!)
+               ;; (The mount puts the keyboard and the caret there in its own effect.)
+               (js/requestAnimationFrame #(when (= el js/document.activeElement) (type!)))))
            (doseq [e user-input-events] (.addEventListener el e unplace true))
            (.addEventListener el "mouseover" over)
            (.addEventListener el "mouseout" out)
@@ -1904,7 +2014,12 @@
           frame? (= :frame (object-type object))
           ;; A frame's name is edited in a box over its label. Original: the
           ;; :frame-label editor theme.
-          {lx :x ly :y lw :width} (when frame? (get-in object [:data :text-rect]))
+          ;; An unnamed frame's box is as wide as its placeholder. Original: the
+          ;; label is measured with its placeholder while it is edited.
+          {lx :x ly :y lw :width} (when frame?
+                                    (cond-> (get-in object [:data :text-rect])
+                                      (and (empty? (get-in object [:data :text])) (not (render/has-text? object)))
+                                      (update :width max (js/Math.ceil (layout/measure (placeholder-text object) 13)))))
           [x y] (if frame? (let [p (<sub ::viewport/board->viewport-rect vk {:x lx :y ly :width 0 :height 0})] [(- (:x p) 2) (- (:y p) 2)]) [x y])
           theme-cls (theme-class (theme-variant object theme)
                                  (cond frame? "frame-label" theme-name theme-name :else (str "board-text" (name (text-state/font-size object))))
@@ -1924,15 +2039,18 @@
                :data-wc "editor-board"
                :id (str "editor-" eid)
                :style (cond-> (merge editor-board-style boards-theme-vars (syntax-vars theme (get-in object [:data :style :color])))
-                        (and (not frame?) (text-fill object)) (assoc "--color-text" (text-fill object))
-                        frame? (assoc "--color-text" "oklch(62% 0.03 248)" "--color-placeholder" "rgba(121,136,151,0.3)"))}
+                        (not frame?) (merge (editor-text-vars object (<sub :theme.state.token/board-color-map vk)))
+                        frame? (merge (let [c ((<sub :theme.state.token/board-color-map vk) "bg/silver")]
+                                       ;; The label's color, as the canvas draws it in the mode in effect.
+                                       {"--color-text" c "--color-placeholder" (red.color/with-alpha c 0.3)})))}
          ;; The theme's text rules. The canvas leaves the text of the object
          ;; being edited to the editor (its caret is the synthetic one).
          ;; (The theme's spelling colors: the underline of a misspelled word.)
          [:style (str "." content-cls "{color:var(--color-text)"
                       ";white-space:pre-wrap;overflow-wrap:break-word}"
                       ;; The selection is a translucent wash over the text, not the browser's.
-                      (selection-rules theme-cls content-cls))]
+                       (selection-rules theme-cls content-cls)
+                       placeholder-rules)]
          [:div {:class (cx interactive-class (css :position :relative :height "100%"))
                 :data-wc "editor-interactive-content"}
           [:div {:class (cx interactive-dom-class (css :height "100%"))
@@ -1940,7 +2058,7 @@
                  :id (str "interactive-" eid)
                  :ref #(set! (.-current interactive-ref) %)
                  :style (if frame?
-                          {:line-height "16px" :font-style :normal :box-shadow "oklch(0.61 0.15 249) 0px 0px 0px 2px"
+                          {:line-height "16px" :font-style :normal :box-shadow "oklch(61% 0.148288 249) 0px 0px 0px 2px"
                            :text-align align :font-size (px font-size) :font-weight :normal
                            :background-color "var(--us-bg-base-4315fdef)" :width (px (+ lw 4))
                            :font-family layout/font-family :height "20px"}

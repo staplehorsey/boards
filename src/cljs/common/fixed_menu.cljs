@@ -11,14 +11,14 @@
 
 (defn- place
   "The popup's top left beside `anchor` (a DOMRect): :x-align :left starts at
-  the anchor's left, :y-align :bottom with :y-outside? below it. Original: Lq
-  with the defaults bUm."
-  [^js anchor {:keys [x-align x-distance y-distance] :or {x-align :center x-distance 0 y-distance 0}} width]
+  the anchor's left, :y-align :bottom with :y-outside? below it, :y-align :top
+  with :y-outside? above it. Original: Lq with the defaults bUm."
+  [^js anchor {:keys [x-align y-align y-outside? x-distance y-distance] :or {x-align :center x-distance 0 y-distance 0}} width height]
   {:left (case x-align
            :left (+ (.-left anchor) x-distance)
            :right (- (.-right anchor) width x-distance)
            (- (+ (.-left anchor) (/ (.-width anchor) 2)) (/ width 2)))
-   :top (+ (.-bottom anchor) y-distance)})
+   :top (+ (if (and (= :top y-align) y-outside?) (- (.-top anchor) height) (.-bottom anchor)) y-distance)})
 
 (defn- layer
   [{:keys [el- align shrink-to-viewport? style class menu-class]} children]
@@ -35,7 +35,7 @@
           vh (- js/window.innerHeight (* 2 viewport-margin))
           {:keys [width height] :or {width 0 height 0}} @size
           width (if shrink-to-viewport? (min width vw) width)
-          {:keys [left top]} (when anchor (place anchor align width))
+          {:keys [left top]} (when anchor (place anchor align width height))
           max-height (when shrink-to-viewport? (max 0 (- (+ viewport-margin vh) (or top 0))))
           height (if max-height (min height max-height) height)
           ;; Kept inside the viewport. Original: CZa.

@@ -6,6 +6,13 @@
 //   BOARDS_URL=http://localhost:8099 node tests/editions/open-in-desktop.mjs
 import {BASE, assert, login, run, step, waitFor} from '../server/lib.mjs';
 
+// Ticks Remember choice: the original's checkbox (role=checkbox), checked once the page draws it.
+async function remember(page) {
+  const box = page.locator('[data-wc=remember-open-in-app]');
+  await box.click();
+  await page.locator('[data-wc=remember-open-in-app][aria-checked=true]').waitFor();
+}
+
 const userData = page => page.evaluate(() =>
   fetch('/api/account.get-user', {method: 'POST', headers: {'content-type': 'application/json'}, body: '{"params":{}}'})
     .then(r => r.json()).then(u => u.data));
@@ -40,7 +47,7 @@ await run('open in desktop app', async browser => {
     await page.goto(boardUrl);
     await page.locator('[data-wc=open-in-app]').waitFor({timeout: 20000});
     assert.match(await page.locator('[data-wc=open-in-desktop]').innerText(), /Open in desktop app\?/);
-    await page.locator('[data-wc=remember-open-in-app]').check();
+    await remember(page);
     await page.locator('[data-wc=open-in-app]').click();
     // The browser hands boards://open?url=… to the app (here, to nobody); the page says where it went.
     await page.locator('[data-wc=open-in-desktop]', {hasText: 'Opened in the desktop app'}).waitFor({timeout: 5000});
@@ -62,7 +69,7 @@ await run('open in desktop app', async browser => {
     await page.evaluate(() => localStorage.removeItem('boardsOpenLinksInDesktop'));
     await page.reload();
     await page.locator('[data-wc=open-in-app]').waitFor({timeout: 20000});
-    await page.locator('[data-wc=remember-open-in-app]').check();
+    await remember(page);
     await page.locator('[data-wc=dismiss-open-in-app]').click();
     assert.equal(await page.evaluate(() => localStorage.getItem('boardsOpenLinksInDesktop')), 'false');
     await page.reload();

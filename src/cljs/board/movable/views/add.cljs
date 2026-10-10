@@ -49,10 +49,10 @@
 (defmethod resizable-height? :text [_] false)
 
 (defmulti lock-aspect?
-  "Original: k7b."
+  "Whether a dragged-out object keeps its aspect: as it does when resized (a sticky
+  note doesn't). Original: k7b."
   (fn [object] (get-in object [:data :object-type])))
-(defmethod lock-aspect? :default [_] false)
-(defmethod lock-aspect? :simple-note [_] true)
+(defmethod lock-aspect? :default [object] (resize/lock-aspect? object))
 
 (defmulti min-size
   "The smallest a dragged-out object is: the smallest it resizes to, 24 by 24

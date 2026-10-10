@@ -8,7 +8,8 @@
 
   Slack is left out: the port has no Slack integration (docs/feature-gaps.md),
   so its row and column never show."
-  (:require [app.api :as api]
+  (:require [common.checkbox :refer [checkbox]]
+            [app.api :as api]
             [notifications.preference :as preference]
             [page.switch :as switch]
             [settings.prefs.notifs.views.state :as state]
@@ -72,8 +73,8 @@
           :let [on? (<sub ::state/enabled? channel type)]]
       ^{:key channel}
       [:td {:style {:text-align :center :width "80px"}}
-       [:input {:type :checkbox :checked (boolean on?) :aria-label (str label " by " (name channel))
-                :on-change #(flow/dispatch ::state/toggle-notification-type channel type (not on?))}]]))])
+       [checkbox {:checked? (boolean on?) :label (str label " by " (name channel))
+                  :on-change #(flow/dispatch ::state/toggle-notification-type channel type %)}]]))])
 
 (defn notification-settings
   "The section. Original: I7i with F7i."

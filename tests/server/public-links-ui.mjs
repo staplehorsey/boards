@@ -6,7 +6,7 @@
 // board alone, as on another site.
 //
 //   BOARDS_URL=http://localhost:8850 node tests/server/public-links-ui.mjs
-import {BASE, api, assert, login, run, step, waitFor} from './lib.mjs';
+import {BASE, api, assert, login, run, step, waitFor, choose} from './lib.mjs';
 
 await run('public links UI', async browser => {
   const ann = await login(browser, 'PubUiAnn');
@@ -18,7 +18,7 @@ await run('public links UI', async browser => {
   await step('the Share dialog lets anyone with the link comment, and allows anonymous comments', async () => {
     await page.locator('[data-wc="share-button"]').click();
     await dialog.waitFor();
-    await dialog.getByLabel('Anyone with a link').selectOption('comment');
+    await choose(dialog.getByLabel('Anyone with a link'), 'comment');
     url = await waitFor(async () => (await dialog.locator('[data-wc="share-link"]').count()) && dialog.locator('[data-wc="share-link"]').inputValue(),
       {message: 'the link'});
     // The board's own address.
@@ -56,7 +56,7 @@ await run('public links UI', async browser => {
     const tab = page.locator('[data-wc="embed-tab"]');
     await tab.waitFor();
     assert.match(await tab.locator('[data-wc="embed-audience"]').textContent(), /Anyone will be able to see the content/);
-    await tab.getByLabel('Theme').selectOption('dark');
+    await choose(tab.getByLabel('Theme'), 'dark');
     code = await waitFor(async () => { const c = await tab.locator('[data-wc="embed-code"]').inputValue(); return c.includes('dark') && c; },
       {message: 'the code follows the theme'});
     assert.match(code, /^<iframe style="border:none" width="800" height="450" src="http:\/\/[^"]+\/embed\/[1-9A-HJ-NP-Za-km-z]{20,24}\?color-mode=dark"><\/iframe>$/);

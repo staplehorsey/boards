@@ -72,7 +72,7 @@ await run('workspace policies', async browser => {
     await rejects(bob.call('workspace.invite', {'workspace-id': w, email: email('PolBoss'), role: 'admin'}), 403);
     // Bob sees the invite form; viewers still can't invite.
     const bobPage = await open(browser, bob, w);
-    await openTab(bobPage, 'Members');
+    await openTab(bobPage, 'People');
     await bobPage.getByRole('heading', {name: 'Invite people'}).waitFor();
     await join(ann, w, dora, 'viewer');
     await rejects(dora.call('workspace.invite', {'workspace-id': w, email: email('PolY')}), 403);
@@ -83,7 +83,7 @@ await run('workspace policies', async browser => {
     await ann.write(w, [board.item]);
     await attach(ann, w, 'small.txt', 1000, board.id);
     await attach(bob, w, 'big.txt', 300000, board.id);
-    await openTab(annPage, 'Uploads');
+    await openTab(annPage, 'File uploads');
     const rows = annPage.locator('[data-wc=upload-row]');
     await waitFor(async () => (await rows.count()) >= 2, {message: 'two files listed'});
     assert.match(await rows.nth(0).innerText(), /Specs[\s\S]*big\.txt[\s\S]*293 KB/);

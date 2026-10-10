@@ -14,29 +14,39 @@
             [app.api :as api]
             [clojure.string :as str]
             [common.button :as button]
+            [common.checkbox :refer [checkbox]]
+            [common.fancy-input :refer [fancy-input]]
+            [common.select :as select]
             [reagent.core :as r]
+            [settings.layout :as l]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]
             [workspace.state.get]))
 
-(def ^:private fg-subtle "var(--us-fg-subtle-ec02c4a4)")
-(def ^:private danger "var(--us-fg-accent-danger-b6a01cf0)")
-(def ^:private border "var(--us-border-base-1a2a8605)")
-(def ^:private input-style {:padding "7px 9px" :border (str "1px solid " border) :border-radius "6px" :font "inherit"
-                            :background :transparent :color :inherit :min-width 0})
-
 (defn- message-of [e] (or (get-in e [:body :message]) "Something went wrong."))
 
-(defn- heading [text] [:div {:style {:font-weight 600 :font-size "15px" :margin "0 0 6px"}} text])
-(defn- hint [& children] (into [:div {:style {:color fg-subtle :font-size "13px" :margin-bottom "12px"}}] children))
-(defn- field [label & children]
-  (into [:label {:style {:display :flex :flex-direction :column :gap "4px" :margin-bottom "10px" :font-size "13px"}}
-         [:span {:style {:font-weight 500}} label]]
-        children))
+(def ^:private body-class
+  "The settings' 14px body type. Original: us-f3b60761."
+  (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 400 :line-height 1.4 "us-f3b60761"))
+
+(defn- heading [text] [l/heading {:class (css :margin-top 0)} text])
+(defn- hint [& children] (into [:div {:class (cx body-class (css :color (v :fg-subtle) :margin-bottom "12px"))}] children))
+(defn- field
+  "A labelled field of a form. Original: $W.sX over its field."
+  [label & children]
+  (into [:div {:class (css :margin-bottom "16px")} [l/field-label {} label]] children))
+
+(defn- text-field
+  "A text field: the original's fancy input at the forms' size."
+  [{:keys [value on-change style] :as props}]
+  [fancy-input (merge (dissoc props :value :on-change :style)
+                      {:value (or value "") :size :s :container-style style
+                       :on-change #(on-change (.. % -target -value))})])
 
 (defn- saved-line
   "The key saved: provider, model and its last 4."
   [{:keys [provider-label model key-last4 has-key? base-url]}]
-  [:div {:data-wc "ai-saved-key" :style {:font-size "13px"}}
+  [:div {:data-wc "ai-saved-key" :class body-class}
    (str/join " · " (remove nil? [provider-label model base-url
                                  (cond key-last4 (str "key ••••" key-last4)
                                        has-key? "key saved"
@@ -75,47 +85,48 @@
                          (.catch (fn [e] (busy! {:error (message-of e)})))))]
       [:div {:data-wc (str "ai-key-form-" (name scope))}
        [field "Provider"
-        (into [:select {:value provider :aria-label "Provider" :style input-style
-                        :on-change #(do (reset! models nil) (swap! form assoc :provider (.. % -target -value) :model nil))}]
-              (for [{:keys [id label]} providers] [:option {:key id :value id} label]))]
+        [select/select {:value provider :aria {:aria-label "Provider"}
+                        :options (for [{:keys [id label]} providers] {:value id :label label})
+                        :on-change #(do (reset! models nil) (swap! form assoc :provider % :model nil))}]]
        (when (:base-url? p)
          [field "Server address"
-          [:input {:type :url :value (or base-url "") :placeholder "http://localhost:11434/v1" :aria-label "Server address"
-                   :style input-style :on-change #(swap! form assoc :base-url (.. % -target -value))}]])
+          [text-field {:type :url :value base-url :placeholder "http://localhost:11434/v1" :aria-label "Server address"
+                       :on-change #(swap! form assoc :base-url %)}]])
        [field (if (:key-required? p) "API key" "API key (if the server asks for one)")
-        [:input {:type :password :value key :auto-complete "off" :aria-label "API key" :style input-style
-                 :placeholder (if (and same? (:has-key? saved)) (str "Saved (••••" (:key-last4 saved) "): leave empty to keep it") "Paste the key")
-                 :on-change #(swap! form assoc :key (.. % -target -value))}]]
+        [text-field {:type :password :value key :auto-complete "off" :aria-label "API key"
+                     :placeholder (if (and same? (:has-key? saved)) (str "Saved (••••" (:key-last4 saved) "): leave empty to keep it") "Paste the key")
+                     :on-change #(swap! form assoc :key %)}]]
        [field "Model"
-        [:div {:style {:display :flex :gap "8px"}}
+        [:div {:class (css :display :flex :gap "8px")}
          (if (seq @models)
-           (into [:select {:value (or model "") :aria-label "Model" :style (assoc input-style :flex 1)
-                           :on-change #(swap! form assoc :model (.. % -target -value))}
-                  [:option {:value ""} (if-let [d (:default-model p)] (str "Default (" d ")") "Pick a model")]]
-                 (for [{:keys [id label]} @models] [:option {:key id :value id} label]))
-           [:input {:type :text :value (or model "") :aria-label "Model id" :style (assoc input-style :flex 1)
-                    :placeholder (or (some->> (:default-model p) (str "Default: ")) "The model's id")
-                    :on-change #(swap! form assoc :model (.. % -target -value))}])
+           [select/select {:value (or model "") :aria {:aria-label "Model"} :style {:flex 1}
+                           :options (into [{:value "" :label (if-let [d (:default-model p)] (str "Default (" d ")") "Pick a model")}]
+                                          (for [{:keys [id label]} @models] {:value id :label label}))
+                           :on-change #(swap! form assoc :model %)}]
+           [text-field {:type :text :value model :aria-label "Model id" :style {:flex 1}
+                        :placeholder (or (some->> (:default-model p) (str "Default: ")) "The model's id")
+                        :on-change #(swap! form assoc :model %)}])
          [button/styled-button {:variant :secondary :size :s :data-wc :ai-load-models :on-click load-models!} "Load models"]]]
        (when (seq @models)
          [:button {:type :button :on-click #(reset! models nil)
-                   :style {:border :none :background :transparent :color fg-subtle :cursor :pointer :font "inherit" :padding 0
-                           :font-size "12px" :text-decoration :underline :margin "-6px 0 10px"}}
+                   :class (cx body-class (css :color (v :fg-accent-blue) :cursor :pointer :margin-bottom "16px"))}
           "Type a model id instead"])
-       [:div {:style {:display :flex :gap "8px" :align-items :center}}
+       [:div {:class (css :display :flex :gap "8px" :align-items :center)}
         [button/styled-button {:variant :secondary :size :s :data-wc :ai-test-connection :on-click test!} "Test connection"]
         [button/styled-button {:variant :primary :size :s :data-wc :ai-save-key :on-click save!} "Save"]
         (when-let [{:keys [busy ok error]} @status]
           [:span {:role (when error :alert) :data-wc :ai-key-status
-                  :style {:font-size "13px" :color (if error danger fg-subtle)}}
+                  :class (cx body-class (if error (css :color (v :fg-accent-danger)) (css :color (v :fg-subtle))))}
            (or busy ok error)])]])))
 
-(defn- policy-switch [workspace-id allow? on-change]
-  [:label {:style {:display :flex :gap "8px" :align-items :center :font-size "13px" :margin "8px 0 16px"}}
-   [:input {:type :checkbox :checked (boolean allow?) :data-wc :ai-allow-personal
-            :on-change #(-> (api/call! "ai.set-policy" {:workspace-id workspace-id :allow-personal (.. % -target -checked)})
-                            (.then on-change) (.catch (fn [_] nil)))}]
-   "Members may use their own AI keys"])
+(defn- policy-switch
+  "Original: the original's checkbox ($W.Efe) with its words."
+  [workspace-id allow? on-change]
+  [:div {:class (css :margin-bottom "16px")}
+   [checkbox {:checked? (boolean allow?) :data-wc :ai-allow-personal
+              :on-change #(-> (api/call! "ai.set-policy" {:workspace-id workspace-id :allow-personal %})
+                              (.then on-change) (.catch (fn [_] nil)))}
+    "Members may use their own AI keys"]])
 
 (defn page
   "The AI tab: `scope` :workspace (\"AI\") or :personal (\"My AI\")."
@@ -136,7 +147,7 @@
           {:keys [admin? allow-personal? using] byo? :byo? :as s} @data
           saved (get s (if (= :workspace scope) :workspace :personal))
           can-edit? (or (= :personal scope) admin?)]
-      [:div {:data-wc (str "ai-settings-" (name scope)) :style {:max-width "560px"}}
+      [:div {:data-wc (str "ai-settings-" (name scope)) :class (css :max-width "600px")}
        [heading (if (= :workspace scope) "Workspace AI key" "Your own AI key")]
        [hint (if (= :workspace scope)
                "The agent and ideas use this key for everyone in the workspace (unless members use their own), instead of the server's AI credits."
@@ -147,7 +158,7 @@
          :else
          [:<>
           (when using
-            [:div {:data-wc "ai-using" :style {:font-size "13px" :margin-bottom "12px"}}
+            [:div {:data-wc "ai-using" :class (cx body-class (css :margin-bottom "12px"))}
              "In use here: " [:b (case (:source using) "personal" "your own key" "workspace" "the workspace's key" "the server's AI")]
              (str " (" (:provider-label using) ", " (:model using) ")")])
           (when (and (= :personal scope) (false? allow-personal?))
@@ -155,7 +166,7 @@
           (when (and (= :workspace scope) admin?)
             [policy-switch w allow-personal? load!])
           (when saved
-            [:div {:style {:display :flex :gap "12px" :align-items :center :margin-bottom "12px"}}
+            [:div {:class (css :display :flex :gap "12px" :align-items :center :margin-bottom "12px")}
              [saved-line saved]
              (when can-edit?
                [button/styled-button {:variant :flat :size :s :data-wc :ai-remove-key

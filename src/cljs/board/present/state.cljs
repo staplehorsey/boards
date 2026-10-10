@@ -111,7 +111,8 @@
               (fn [{:keys [objects filter-view-deps]} _]
                 (keep #(shown-view filter-view-deps %)
                       (sort-views (keep view (filter #(= :object (:item-type %)) (vals objects))))))
-              (fn [{:keys [file-id]}] {:objects [:items.state/parent-children file-id]
+              ;; (The views are the frames: the board's frames alone, not its every object.)
+              (fn [{:keys [file-id]}] {:objects [:items.state/children-of-kind file-id :object :frame]
                                       :filter-view-deps [::filter-view-deps file-id]}))
 
 (flow/reg-sub ::view

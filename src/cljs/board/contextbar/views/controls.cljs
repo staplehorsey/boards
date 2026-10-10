@@ -229,6 +229,10 @@
 
 (defn- menu* [{:keys [center-on-overflow? visible? bottom-placement? id] :or {visible? true}} items]
   (let [[height set-height] (react/use-state 0)
+        ;; One ref function: a new one each render (the bar moves as the board zooms)
+        ;; would have the popover render again for nothing.
+        measure! (react/use-memo (fn [] (fn [el] (when el (let [h (.-scrollHeight el)] (set-height (fn [old] (if (= old h) old h)))))))
+                                 #js [])
         pos (:context-bar-pos (react/use-context context))
         below? (if (some? bottom-placement?) bottom-placement? (< (:y pos) (+ height 30)))]
     [popover {:id id :visible? visible? :arrow-pos (if below? :top :bottom)
@@ -236,7 +240,7 @@
                           (if center-on-overflow? "us-c9dc9209 us-49f0d08a" "us-63afd5f5 us-e8150d53")
                           (if below? "us-bc7feefa" "us-edfd5303"))}
       (into [:div {:class "us-095ad1d2 us-4c8942f4 us-5610b407"
-                   :ref (fn [el] (when el (let [h (.-scrollHeight el)] (when (not= h height) (set-height h)))))}]
+                   :ref measure!}]
             items)]))
 
 (defn bar-pos

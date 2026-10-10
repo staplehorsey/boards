@@ -184,7 +184,7 @@ await run('.boards export and import', async browser => {
     await dialog(page).getByText('Imported all.boards.').waitFor({timeout: 15000});
     await waitFor(() => page.evaluate(n => window.__boards.tree().filter(t => t.title === 'Port test').length === 2 * n, before),
       {message: 'the imported workspace in the app'});
-    await dialog(page).getByRole('button', {name: 'Close'}).click();
+    await dialog(page).getByRole('button', {name: 'Back to workspace'}).click();
   });
 
   await step('a doc exports with its blocks and imports as a copy with blocks of its own', async () => {

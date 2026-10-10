@@ -101,7 +101,8 @@
 (flow/reg-sub ::all-threads
               ;; Every thread of the board, resolved ones too.
               (fn [children _vk] (vec (threads-in children)))
-              (fn [vk] [::children vk]))
+              ;; (The board's comments alone: typing into a note doesn't run this.)
+              (fn [vk] [:items.state/children-of-kind (:file-id vk) :comment nil]))
 
 (flow/reg-sub ::threads
               (fn [{:keys [threads hidden? show-resolved? open]} _vk]
