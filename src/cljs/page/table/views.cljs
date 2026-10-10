@@ -246,7 +246,12 @@
                    mod? (or (.-metaKey e) (.-ctrlKey e) (.-altKey e))
                    cell (state/focused-cell db id)
                    handled! (fn [f] (.preventDefault e) (.stopPropagation e) (f))]
-               (when (and (= id (state/active db)) (not (flow/sub db ::state/input? id))
+               (when (and (= id (state/active db))
+                          ;; (Typing into a cell just started: until its editor has the keyboard, the
+                          ;; keys typed are still its text.)
+                          (or (not (flow/sub db ::state/input? id))
+                              (and (= 1 (count k)) (not mod?)
+                                   (not (some-> js/document.activeElement (.closest "[data-wc=table-cell-editor]")))))
                           ;; (A box that has the keyboard, a comment's, keeps it.)
                           (not (some-> ^js (.-target e) (.closest "input,textarea,select,[data-wc=comment-editor]"))))
                  (cond

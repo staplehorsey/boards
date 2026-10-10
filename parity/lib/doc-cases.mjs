@@ -475,4 +475,21 @@ export const CASES = [
   {name: "inline-doubled-under", steps: [
     {"type": "a __b__ c _d_", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a __b__ c d", "marked": "i:d"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,11], "focus": [1,11]}},
   ]},
+  {name: "link-menu-escape", steps: [
+    {"type": "one two", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one two"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,7], "focus": [1,7]}},
+    {"press": "Shift+ArrowLeft", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one two"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,7], "focus": [1,6]}},
+    {"press": "Shift+ArrowLeft", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one two"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,7], "focus": [1,5]}},
+    {"press": "Shift+ArrowLeft", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one two"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,7], "focus": [1,4]}},
+    {"click": "[aria-description='Add link']", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one two"},{"tag": "p", "text": ""}], "selection": {"anchor": null, "focus": null}},
+    {"press": "Escape", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one two"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,4], "focus": [1,7]}},
+    {"type": "x", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one x"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,5], "focus": [1,5]}},
+  ]},
+  {name: "text-size-caret", steps: [
+    {"type": "one two", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one two"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,7], "focus": [1,7]}},
+    {"press": "Control+=", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one two"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,7], "focus": [1,7]}},
+    {"press": "Control+-", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one two"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,7], "focus": [1,7]}},
+    {"press": "Control+-", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one two"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,7], "focus": [1,7]}},
+    {"type": "x", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one twox"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,8], "focus": [1,8]}},
+    {"press": "Control+=", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one twox"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,8], "focus": [1,8]}},
+  ]},
 ];

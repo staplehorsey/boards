@@ -1894,16 +1894,19 @@
                                                       anchor focus)]
                        (flow/dispatch-sync :editor.link.plugin.insert-link.state/open (:item-id object) anchor focus)
                        (set-link-box! (assoc (selection-start-box (.-current interactive-ref) (.-current content-ref) start)
+                                             ;; (What a cancel gives back: the selection, forwards, as the original.)
+                                             :range {:anchor start :focus end}
                                              :href (link-state/href-at (input/object @flow/app-db vk (:item-id object)) anchor focus)
                                              :selection (selection-rects (.-current interactive-ref) (.-current content-ref) start end)))))
         close-link! (fn [confirmed?]
-                      (set-link-box! nil)
-                      (when-let [el (.-current content-ref)]
-                        (.focus el)
-                        (if confirmed?
-                          (caret-after! (.-current pending-caret))
-                          (some->> (:last-selection (flow/sub @flow/app-db :editor.link.plugin.insert-link.state/menu (:item-id object)))
-                                   (place-caret! el)))))
+                      (let [range (:range link-box)]
+                        (set-link-box! nil)
+                        (when-let [el (.-current content-ref)]
+                          (.focus el)
+                          (if confirmed?
+                            (caret-after! (.-current pending-caret))
+                            (some->> (or range (:last-selection (flow/sub @flow/app-db :editor.link.plugin.insert-link.state/menu (:item-id object))))
+                                     (place-caret! el))))))
         font-size (:font-size (editor/text-style object))
         ;; Mistakes found in a block's text as it is now (ones of text since
         ;; changed are stale).
