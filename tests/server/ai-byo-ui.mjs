@@ -39,8 +39,8 @@ await run('bring your own AI UI', async browser => {
     await page.keyboard.press('Control+.');
     const add = page.locator('[data-wc="ai-add-key"]');
     await add.getByText('Add an AI key to use the agent').waitFor();
-    await add.getByRole('button', {name: 'Add a workspace key'}).waitFor();
-    await add.getByRole('button', {name: 'Add your key'}).click();
+    await add.getByRole('button', {name: 'Add an AI key'}).waitFor();
+    await add.getByRole('button', {name: 'Add your own key'}).click();
     await dialog.locator('[data-wc="ai-settings-personal"]').waitFor();
   });
 
