@@ -102,5 +102,5 @@
   [:div {:data-wc "preferences-settings" :class (cx "preferences-settings" (css :max-width "600px"))}
    [mode]
    [desktop-app]
-   (when (<sub :ai.chat.state/available?) [agent])
+   (when (<sub :ai.chat.state/enabled?) [agent])
    [advanced]])

@@ -14,8 +14,9 @@
   on the chat this browser had open, else the latest. When the agent wants
   to delete, the server waits for the person (\"Delete items?\"), and the panel
   answers. The model is one of the server's (`ai.models`), chosen per browser.
-  With no ANTHROPIC_API_KEY on the server (`ai?` false) the chat is not
-  available: no command, no panel, no width."
+  With no AI on the server (no ANTHROPIC_API_KEY, and no AI_KEYS_SECRET for
+  keys people bring: `ai?` false) the entry points still show, and the panel
+  says how to turn it on (ai.chat.views)."
   (:require [account.state.user]
             [app.api :as api]
             [app.pane.layout.state]
@@ -60,11 +61,23 @@
 (flow/reg-event ::set-submit-with-defmod-enter
                 (fn [db on?] (account.state.user/update-user-data db submit-path on?)))
 
-;; Whether this server has an agent: the user's ai? flag. Original: ai.chat.state/available?.
+;; Whether the agent's entry points show (the titlebar's button, the command,
+;; defmod-., "Ask agent..."): for a workspace's editors, with a server. They show
+;; whether or not the server has AI: without it, the panel says how to turn it
+;; on (`enabled?`). Original: ai.chat.state/available?.
 (flow/reg-sub ::available?
-              (fn [db] (boolean (and (api/server-mode?) (get-in db [:user :ai?])
+              (fn [db] (boolean (and (api/server-mode?) (:user db) (not (get-in db [:user :visitor?]))
                                      (not (flow/sub db :workspace.state.get/guest?))
                                      (flow/sub db :workspace.state.get/editor?)))))
+
+;; Whether the agent can run: the server has an Anthropic key or lets people
+;; bring their own (the user's ai? flag; ai.rs `enabled`).
+(flow/reg-sub ::enabled?
+              (fn [{:keys [available? user]}] (boolean (and available? (:ai? user))))
+              {:available? [::available?] :user [:account.state.user/user]})
+
+;; Whether people may bring their own AI keys to this server (AI_KEYS_SECRET).
+(flow/reg-sub ::keys-possible? (fn [user] (boolean (:ai-keys? user))) [:account.state.user/user])
 
 (flow/reg-sub ::open? (fn [root] (boolean (:open? root))) [::root])
 (flow/reg-sub ::fullscreen? (fn [root] (boolean (:fullscreen? root))) [::root])
@@ -85,6 +98,8 @@
 ;; No AI key anywhere yet (neither the server's, the workspace's nor the
 ;; person's): the panel shows how to add one (Settings → AI, ai_keys.rs).
 (flow/reg-sub ::setup? (fn [root] (boolean (:setup? root))) [::root])
+;; Whether the workspace lets its people use their own key (ai.models, when no key is in use).
+(flow/reg-sub ::personal-keys? (fn [root] (:personal-keys? root)) [::root])
 (flow/reg-sub ::model (fn [root] (:model root)) [::root])
 (flow/reg-sub ::create-parent-id (fn [root] (:create-parent-id root)) [::root])
 (flow/reg-sub ::input-highlighted? (fn [root] (boolean (:input-highlighted? root))) [::root])
@@ -118,8 +133,8 @@
               [::attachments])
 
 (flow/reg-sub ::can-submit?
-              (fn [{:keys [in-turn? available? uploading?]}] (and available? (not in-turn?) (not uploading?)))
-              {:in-turn? [::in-turn?] :available? [::available?] :uploading? [::uploading?]})
+              (fn [{:keys [in-turn? enabled? uploading?]}] (and enabled? (not in-turn?) (not uploading?)))
+              {:in-turn? [::in-turn?] :enabled? [::enabled?] :uploading? [::uploading?]})
 
 (def starter-prompts
   "What the empty chat offers to ask. Original: the starter prompts (ai.chat.state/show-starter-prompts?)."
@@ -219,10 +234,11 @@
                     db)))
 
 (flow/reg-event ::models-loaded
-                (fn [db {:keys [models default setup?]}]
+                (fn [db {:keys [models default setup?] :as body}]
                   (let [saved (storage-get model-key)
                         model (if (some #(= saved (:id %)) models) saved default)]
-                    (update db ::root assoc :models (vec models) :model model :setup? (boolean setup?)))))
+                    (update db ::root assoc :models (vec models) :model model :setup? (boolean setup?)
+                            :personal-keys? (get body :personal-keys? true)))))
 
 (defn load-models
   "The models of the key in use in the workspace (ai.models): the server's,
@@ -239,7 +255,7 @@
   to open."
   [db]
   (let [w (workspace-id db)]
-    (if (or (nil? w) (= w (get-in db [::root :workspace-id])) (not (flow/sub db ::available?)))
+    (if (or (nil? w) (= w (get-in db [::root :workspace-id])) (not (flow/sub db ::enabled?)))
       db
       (let [prefs (read-prefs w)]
         (load-models db)

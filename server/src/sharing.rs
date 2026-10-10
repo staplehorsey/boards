@@ -393,8 +393,8 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         "items.list-shares" => {
             let item = items::get(db, get(p, "item-id")?).await?;
             require_item(st, &item, user, Role::Viewer).await?;
-            let rows: Vec<(Uuid, String, Option<Uuid>, String, Option<String>, Option<String>)> = sqlx::query_as(
-                "SELECT s.share_id, s.grantee_kind, s.grantee_id, s.role, u.email, t.name FROM shares s
+            let rows: Vec<(Uuid, String, Option<Uuid>, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+                "SELECT s.share_id, s.grantee_kind, s.grantee_id, s.role, u.email, t.name, NULLIF(u.name, '') FROM shares s
                  LEFT JOIN users u ON s.grantee_kind = 'user' AND u.user_id = s.grantee_id
                  LEFT JOIN teams t ON s.grantee_kind = 'team' AND t.team_id = s.grantee_id
                  WHERE s.item_id = $1 ORDER BY s.created",
@@ -402,15 +402,16 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             .bind(item.item_id)
             .fetch_all(db)
             .await?;
-            json!(rows.into_iter().map(|(id, kind, grantee, role, email, team)| json!({
+            json!(rows.into_iter().map(|(id, kind, grantee, role, email, team, name)| json!({
                 "share-id": id, "kind": kind, "grantee-id": grantee,
                 "role": match role.as_str() { "member" => "editor", "commenter" => "commenter", _ => "viewer" },
-                "email": email, "team-name": team })).collect::<Vec<_>>())
+                "email": email, "name": name, "team-name": team })).collect::<Vec<_>>())
         }
         "items.get-public-access" => {
             // The public access of the item's own address: its own setting, or
-            // (`inherited-from`) the one of the folder it is in that decides.
-            // Original: `[:policy :public]`.
+            // (`inherited-from`) the one of the folder it is in that decides;
+            // `own?` when the item has a setting of its own (Reset takes it
+            // off). Original: `[:policy :public]`.
             let item = items::get(db, get(p, "item-id")?).await?;
             let mine = require_item(st, &item, user, Role::Viewer).await?;
             let ids = lineage(db, item.item_id).await?;
@@ -418,8 +419,9 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let mut out = json!({ "access": "disabled", "password?": false, "allow-visitor-updates": false,
                                   "url": format!("{}/?item={}", st.config.public_url, item.item_id),
                                   "links-allowed?": links_allowed(db, item.workspace_id).await?,
-                                  "can-change?": mine >= Role::Member });
+                                  "can-change?": mine >= Role::Member, "own?": false });
             if let Some(pa) = public {
+                out["own?"] = json!(pa.item_id == item.item_id);
                 out["access"] = json!(pa.access);
                 out["password?"] = json!(pa.password_hash.is_some());
                 out["allow-visitor-updates"] = json!(pa.allow_visitor_updates);
@@ -439,6 +441,14 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 return Err(ApiError::BadRequest("only boards, docs and folders have public access".into()));
             }
             let mine = require_manager(st, &item, user, Role::Member).await?;
+            // `reset`: the item's own setting goes, and the folder it is in
+            // decides again. Original: the share menu's Reset (QTf).
+            if p.get("reset").and_then(Value::as_bool) == Some(true) {
+                sqlx::query("DELETE FROM item_public WHERE item_id = $1").bind(item.item_id).execute(db).await?;
+                sqlx::query("DELETE FROM public_visits WHERE item_id = $1").bind(item.item_id).execute(db).await?;
+                shares_changed(st, item.workspace_id, Some(item.item_id));
+                return Ok(json!({ "reset": true }));
+            }
             let current: Option<(String, Option<String>, bool)> =
                 sqlx::query_as("SELECT access, password_hash, allow_visitor_updates FROM item_public WHERE item_id = $1")
                     .bind(item.item_id)

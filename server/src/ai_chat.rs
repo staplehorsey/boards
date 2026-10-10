@@ -260,7 +260,8 @@ fn result_text(v: &Value) -> String {
 /// first the default: the server's (`AI_MODELS`), or the one of the key in
 /// use (the person's or the workspace's own). `setup?`: no key yet.
 pub async fn models(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<Value> {
-    let resolved = match uuid_of(&p["workspace-id"], "workspace-id")? {
+    let workspace = uuid_of(&p["workspace-id"], "workspace-id")?;
+    let resolved = match workspace {
         Some(w) => {
             ws::require(&st.db, w, user, Role::Viewer).await?;
             crate::ai_keys::resolve(st, user, w).await.ok()
@@ -274,7 +275,12 @@ pub async fn models(st: &AppState, user: &CurrentUser, p: &Value) -> ApiResult<V
         }),
     };
     let Some(r) = resolved else {
-        return Ok(json!({ "models": [], "default": null, "setup?": crate::ai_keys::byo_possible(st) }));
+        // No key yet: whether people may add their own here (the panel says how).
+        let personal = match workspace {
+            Some(w) if crate::ai_keys::byo_possible(st) => crate::ai_keys::allow_personal(st, w).await?,
+            _ => false,
+        };
+        return Ok(json!({ "models": [], "default": null, "setup?": crate::ai_keys::byo_possible(st), "personal-keys?": personal }));
     };
     Ok(json!({
         "models": r.models.iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),

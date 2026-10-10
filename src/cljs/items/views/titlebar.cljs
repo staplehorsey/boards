@@ -3,7 +3,8 @@
   actions on the left, and per-type actions on the right.
   Original: items.views.titlebar (main.js:304471-305045, 488291-488350) and
   the titlebar button groups (Zdi/e7, main.js:458827-458880)."
-  (:require [app.api]
+  (:require [ai.chat.state]
+            [app.api]
             [clojure.string :as str]
             [board.contextbar.views.controls :as controls]
             [command.registry :as registry]
@@ -31,6 +32,7 @@
             [items.views.meta :as meta]
             [items.views.titlebar.actions-menu :as actions-menu]
             [items.views.titlebar.state :as state]
+            [local.sync-views :as sync-views]
             [navbar.state]
             [navbar.views :as navbar-views]
             [red.content-size]
@@ -124,6 +126,21 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Breadcrumbs
+
+(defn agent-button
+  "Opens the agent's panel, while it is closed: a sparkle, \"Open Boards
+  Agent\" (defmod-.). With a server, for a workspace's editors whether or
+  not the server has AI: the panel then says how to turn it on. In the local
+  editions it says that the agent needs a server. Original: rdi."
+  []
+  (let [server? (app.api/server-mode?)]
+    (when (if server?
+            (and (<sub :ai.chat.state/available?) (not (<sub :ai.chat.state/open?)))
+            (sync-views/enabled?))
+      [group-button {:tooltip "Open Boards Agent" :aria {:label "Agent"} :shortcut "defmod-." :data-wc "agent-button"
+                     :class "preserve-editor-focus"
+                     :on-click #(if server? (flow/dispatch :ai.chat.state/toggle-open) (sync-views/prompt! :ai))}
+       [icon {:icon :ask-ai-outline-20}]])))
 
 (defn separator
   "Original: ZBg."

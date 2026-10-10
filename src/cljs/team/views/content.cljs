@@ -114,14 +114,6 @@
    [icon {:icon :home-20 :width 20 :height 20}]
    [:span {:class (css :padding-inline "4px")} "Home"]])
 
-(defn- agent-button
-  "Opens the AI agent, where there is one. Original: rdi."
-  []
-  (when (<sub :ai.chat.state/available?)
-    [titlebar/group-button {:tooltip "Open Boards Agent" :shortcut "defmod-." :data-wc "agent-button"
-                            :on-click #(flow/dispatch :ai.chat.state/toggle-open)}
-     [:span {:class (css :padding-inline "4px")} "Agent"]]))
-
 (defn- right-side
   "Original: bQi: the team's badge and members (not in the mini layout), then
   search and the agent. Jgi, the plan limits, draws the free-trial notice
@@ -140,7 +132,7 @@
         [members-button team]
         (when (:member? team) [leave-button team])])
      [file-titlebar/search-button]
-     [agent-button]]))
+     [titlebar/agent-button]]))
 
 (defn- bar
   "Original: cQi."

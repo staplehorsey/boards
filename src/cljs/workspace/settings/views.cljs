@@ -889,7 +889,7 @@
   []
   (let [admin? (<sub :workspace.state.get/admin?)
         guest? (<sub :workspace.state.get/guest?)
-        ai? (<sub :ai.chat.state/available?)]
+        ai? (<sub :ai.chat.state/enabled?)]
     (remove empty?
             [(cond-> [[:prefs "Preferences" :obj-sliders-horz-20] [:account "Account" :avatar-outline-20]
                       [:notifications "Notifications" :bell-20]]
