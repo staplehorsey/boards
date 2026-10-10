@@ -159,7 +159,7 @@ pub fn disabled() -> ApiError {
     ApiError::Coded(StatusCode::NOT_IMPLEMENTED, "ai-disabled", "AI is not set up on this server.".into())
 }
 
-async fn allow_personal(st: &AppState, w: Uuid) -> ApiResult<bool> {
+pub(crate) async fn allow_personal(st: &AppState, w: Uuid) -> ApiResult<bool> {
     Ok(sqlx::query_scalar("SELECT ai_personal_keys FROM workspaces WHERE workspace_id = $1")
         .bind(w)
         .fetch_optional(&st.db)

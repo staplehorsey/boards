@@ -164,15 +164,15 @@
 (defn- right-side
   "Original: Ogi."
   [item]
-  ;; The original also has the template banner (ugi: logged-in, mini layouts only), plan limits (Jgi),
-  ;; the agent button (rdi): none shows in the
-  ;; reference locally; the log in buttons (hte) are for visitors.
+  ;; The original also has the template banner (ugi: logged-in, mini layouts only) and plan limits
+  ;; (Jgi): neither shows in the reference locally; the log in buttons (hte) are for visitors.
   [titlebar/right-side
    [viewers (:item-id item)]
    [share {:item item}]
    [titlebar/item-type-actions* {:item item}]
    (when (contains? #{:board :page} (file/file-type item)) [backlinks-views/button item])
-   [search-button]])
+   [search-button]
+   [titlebar/agent-button]])
 
 (defn right-side-for
   "The right of a tabbed folder's titlebar, for the page it shows (or the
@@ -182,7 +182,8 @@
    [viewers (:item-id item)]
    [share {:item item}]
    [titlebar/item-type-actions* {:item item}]
-   [search-button]])
+   [search-button]
+   [titlebar/agent-button]])
 
 (defn- file-titlebar
   "Original: Qgi."

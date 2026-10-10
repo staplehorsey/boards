@@ -135,7 +135,7 @@
                            :on-invoke-event [:workspace.settings.state/open-settings tab]}
                           more))]
     (into [(settings :go-to-teams "Go to Teams" :team-20 :teams)
-           ;; Original: n$m (ask-boards, "Agent"): disabled where the server has no AI.
+           ;; Original: n$m (ask-boards, "Agent"). Without AI on the server it opens the panel, which says how to turn it on.
            {:id :open-ai-chat :title "Agent" :icon :ask-ai-outline-20 :category :workspace :shortcut "defmod-."
             :keywords ["ai" "ask" "ask boards"] :disabled? (not (<sub :ai.chat.state/available?))
             :on-invoke-event [:ai.chat.state/toggle-open]}
