@@ -38,7 +38,7 @@
   {:light ["rgb(225,229,236)" "rgb(194,197,202)"] :dark ["rgb(48,52,56)" "rgb(98,104,109)"]})
 
 (def ^:private trap
-  [:span {:content-editable true
+  [:span {:content-editable true :suppress-content-editable-warning true
           :class "selection-trap us-02a20706 us-3d0e5c37 us-3d8ee0f3 us-a7b331c0 us-e2682575 us-29a0b051 us-968353c9 us-4286499f"}
    "﻿"])
 
