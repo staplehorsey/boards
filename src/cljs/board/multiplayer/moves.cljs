@@ -31,8 +31,10 @@
             [uni.flow :as flow]))
 
 (def ^:private hold-ms
-  "How long ended moves wait for their result before going back."
-  2000)
+  "How long ended moves (and resizes) wait for their result before going back:
+  longer than a busy server takes to save it (a write is acknowledged in
+  ~100-500 ms under the load test's load)."
+  4000)
 
 (def ^:private settle-ms
   "How long objects take to ease into where they are saved."
