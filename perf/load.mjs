@@ -46,6 +46,8 @@ const opt = {
   editIntervalMs: +(args['edit-interval'] ?? 1000),
   presenceHz: +(args['presence-hz'] ?? 10),
   viewerPresenceHz: +(args['viewer-presence-hz'] ?? 0),
+  // 1: presence as the web client sends it since docs/REALTIME.md: what changed (`delta`) after the first.
+  presenceDelta: args['presence-delta'] === '1',
   workers: +(args.workers ?? 3),
   track: +(args.track ?? 20),
   connectRate: +(args['connect-rate'] ?? 300),
@@ -186,7 +188,7 @@ const next = i => inbox[i].length ? Promise.resolve(inbox[i].shift()) : new Prom
 const all = async (msg) => { workers.forEach(w => w.send(msg)); return Promise.all(workers.map((_, i) => next(i))); };
 
 const cfg = {base: opt.base, workspaceId, boardId, objectIds, objectsByBoard, rooms: opt.rooms, diffs: opt.diffs, mode: opt.mode, editIntervalMs: opt.editIntervalMs,
-  presenceHz: opt.presenceHz, viewerPresenceHz: opt.viewerPresenceHz, guestSince: opt.guestSince, snapshots: opt.snapshots};
+  presenceHz: opt.presenceHz, viewerPresenceHz: opt.viewerPresenceHz, presenceDelta: opt.presenceDelta, guestSince: opt.guestSince, snapshots: opt.snapshots};
 workers.forEach((w, i) => w.send({cmd: 'init', cfg, clients: specs.filter((_, k) => k % W === i)}));
 await Promise.all(workers.map((_, i) => next(i)));
 

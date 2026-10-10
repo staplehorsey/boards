@@ -285,6 +285,7 @@ class Client {
     switch (msg.type) {
       case 'hello':
         this.connection = msg.connection;
+        this.lastPresence = null;
         if (cfg.rooms) this.send({type: 'rooms', 'board-ids': [this.board]});
         onHello();
         break;
@@ -351,12 +352,23 @@ class Client {
   presence(extra = {}) {
     this.pos.x += (Math.random() - 0.5) * 40;
     this.pos.y += (Math.random() - 0.5) * 40;
-    this.send({type: 'presence', 'board-id': this.board, state: {
+    const state = {
       pos: {x: Math.round(this.pos.x), y: Math.round(this.pos.y)},
       selection: this.selection || [],
       name: `${this.kind} ${this.idx}`,
       view: {x: Math.round(this.pos.x - 700), y: Math.round(this.pos.y - 400), width: 1400, height: 800},
-      ...extra, t: +now().toFixed(2), s: this.idx}});
+      ...extra, t: +now().toFixed(2), s: this.idx};
+    // --presence-delta 1: after the first, only what changed (a field gone: null), as the web client.
+    const last = cfg.presenceDelta && this.lastPresence;
+    if (last) {
+      const delta = {};
+      for (const k of Object.keys(last)) if (!(k in state)) delta[k] = null;
+      for (const [k, v] of Object.entries(state)) if (JSON.stringify(v) !== JSON.stringify(last[k])) delta[k] = v;
+      this.send({type: 'presence', delta});
+    } else {
+      this.send({type: 'presence', 'board-id': this.board, state});
+    }
+    this.lastPresence = state;
   }
 
   pick() {
