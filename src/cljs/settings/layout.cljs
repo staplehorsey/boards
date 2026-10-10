@@ -138,8 +138,8 @@
                              scrim-class)}
    (into [:div {:data-wc data-wc
                 :class (cx (if centered?
-                             (css :background-color (v :bg-modal) :border-radius "6px" :margin :auto :position :relative
-                                  :box-shadow "0 10px 30px #0000004d")
+                             (cx (css :background-color (v :bg-modal) :border-radius "6px" :margin :auto :position :relative)
+                                 (css :box-shadow "0 10px 30px #0000004d"))
                              (css :background-color (v :bg-modal) :border-radius "6px" :flex-grow 1 :flex-shrink 0
                                   :flex-basis "0%" :margin "16px" :max-width "600px" :position :relative))
                            class)}

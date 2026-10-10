@@ -34,9 +34,8 @@
             :data-wc data-wc :role role :data-blocking (when blocking? "true")}
       [(if url :a :div)
        {:href url :target (when url :_blank) :on-click on-click
-        :class (cx (css :align-items :flex-start :background-color (v :bg-menu-elevated) :border-radius "8px"
-                        :box-shadow "0 1px 2px -.5px #0f12150a,0 2px 3px -1px #0f121514,0 3px 4px -1px #0f121514,0 6px 8px -1.5px #0f12151f"
-                        :display :flex :gap "8px")
+        :class (cx (css :align-items :flex-start :background-color (v :bg-menu-elevated) :border-radius "8px" :display :flex :gap "8px")
+                   (css :box-shadow "0 1px 2px -.5px #0f12150a,0 2px 3px -1px #0f121514,0 3px 4px -1px #0f121514,0 6px 8px -1.5px #0f12151f")
                    (when clickable?
                      (cx (css :cursor :pointer "us-0133cae6") [(css "&:hover" {:background-color (v :bg-menu-hover-elevated)})]))
                    (css :padding "12px" :transition-property "color,background-color,border-color,outline-color,text-decoration-color,fill,stroke"
