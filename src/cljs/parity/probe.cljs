@@ -111,10 +111,13 @@
 (defn- wanted?
   "?parity in the URL (a parity run, always local), or a page the UI fuzzer
   (parity/fuzz.mjs) drives, which marks its tab: in server mode too, and across
-  reloads and the app's own navigation."
+  reloads and the app's own navigation. (A parity run marks its tab too: an item
+  opened puts its address in the bar without the ?parity, and a reload is of that.)"
   []
-  (or (.has (js/URLSearchParams. js/location.search) "parity")
-      (some? (try (.getItem js/sessionStorage "boards.fuzz") (catch :default _ nil)))))
+  (let [marked? #(some? (try (.getItem js/sessionStorage %) (catch :default _ nil)))]
+    (if (.has (js/URLSearchParams. js/location.search) "parity")
+      (do (try (.setItem js/sessionStorage "boards.parity" "1") (catch :default _ nil)) true)
+      (or (marked? "boards.parity") (marked? "boards.fuzz")))))
 
 (defn install! []
   (when (wanted?)
