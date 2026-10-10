@@ -15,7 +15,8 @@ await run('share menu', async browser => {
   const open = async () => {
     await page.locator('[data-wc="share-button"]').first().click();
     await dialog.locator('[data-wc="share-copy-link"]').waitFor();
-    await dialog.locator('[data-wc="share-permissions"] [data-wc="share-access-row"]').first().waitFor();
+    // The rows are there once the item's public access has loaded (the last of them).
+    await dialog.locator('[data-wc="share-public-access"]').waitFor();
   };
   const goTo = async id => {
     await page.goto(`${BASE}/?item=${id}`);

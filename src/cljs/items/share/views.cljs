@@ -96,9 +96,11 @@
                     [(css "&:hover" {:background-color (v :gel-shade-strong)})]
                     class)}
    [:span {:class (css :display :inline-block :margin-right "4px" :vertical-align :bottom)}
-    ;; Its icon, or its type's (a folder's).
-    [meta/icon-frame {:icon-name (meta/default-icon-name item) :color (meta/icon-color item) :elevated? true
-                      :size (or icon-size 16) :padding 0}]]
+    ;; Its own icon, or a folder's outline.
+    (if-let [own (meta/icon-name item)]
+      [meta/icon-frame {:icon-name own :color (meta/icon-color item) :elevated? true :size (or icon-size 16) :padding 0}]
+      [icon {:icon (if (= :multipage (:item-type item)) :folder-outline-tabbed-20 :folder-outline-20)
+             :width (or icon-size 16) :height (or icon-size 16)}])]
    [:span {:class (css :overflow :hidden :text-overflow :ellipsis :white-space :nowrap "us-dae0b73e us-7abbff65 us-bc32e561")}
     (meta/display-label item)]])
 
