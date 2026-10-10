@@ -56,6 +56,24 @@ const CASES = [
 
 await run('creation-ui', async browser => {
   const {page} = await login(browser, 'Ada');
+  await step('a new board puts its address in the bar; Back goes to the board before', async () => {
+    // Two new boards: the second's Back is the first.
+    const made = [];
+    for (let i = 0; i < 2; i++) {
+      const before = await page.evaluate(() => window.__boards.selectedId());
+      await page.locator('[aria-label="Create new..."], [aria-description="Create new…"]').first().click({force: true});
+      await page.getByText('Board', {exact: true}).first().click();
+      await waitFor(async () => (await page.evaluate(() => window.__boards.selectedId())) !== before, {message: 'the new board opens'});
+      const id = await page.evaluate(() => window.__boards.selectedId());
+      await waitFor(() => new URL(page.url()).pathname.length > 1 && !made.some(m => m.url === page.url()), {message: 'its address in the bar'});
+      made.push({id, url: page.url()});
+    }
+    await page.goBack();
+    await waitFor(async () => (await page.evaluate(() => window.__boards.selectedId())) === made[0].id, {message: 'Back opens the board before'});
+    assert.equal(page.url(), made[0].url);
+    await page.goForward();
+    await waitFor(async () => (await page.evaluate(() => window.__boards.selectedId())) === made[1].id, {message: 'Forward opens the new board'});
+  });
   await page.getByRole('button', {name: 'Close sidebar', exact: true}).click({timeout: 5000}).catch(() => {});
 
   await step('a second person types into a sticky right as it is placed: no key is lost', async () => {

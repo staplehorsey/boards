@@ -82,7 +82,24 @@
   []
   (let [item (flow/<sub ::layout/active-item)
         slug (some-> item items.model/item-slug)
-        route (flow/<sub :items.url/labeled-route item)]
+        route (flow/<sub :items.url/labeled-route item)
+        shown (react/use-ref nil)]
+    ;; Opening another item (made, or picked) puts its address in the bar, as a new history
+    ;; entry; the item the app starts on keeps the address it was opened at, and an item
+    ;; the address names already (Back, a link) keeps it. Original: the router's navigation
+    ;; to the item's route (:red.router/go).
+    (react/use-effect
+     (fn []
+       (let [prev (.-current shown)]
+         (set! (.-current shown) (:item-id item))
+         (when (and prev item (not= prev (:item-id item))
+                    (not= (items.model/short-id (:item-id item))
+                          (items.url/short-id-from-slug (last (clojure.string/split js/location.pathname #"/")))))
+           (when-let [path (red.router/path route)]
+             (try (js/history.pushState nil "" path)
+                  (catch :default e (js/console.error "Unable to show the item's url." path e))))))
+       js/undefined)
+     #js [(:item-id item)])
     (react/use-effect
      (fn []
        (let [timer (js/setTimeout
