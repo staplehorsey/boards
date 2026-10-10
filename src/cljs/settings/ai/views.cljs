@@ -120,13 +120,28 @@
            (or busy ok error)])]])))
 
 (defn- policy-switch
-  "Original: the original's checkbox ($W.Efe) with its words."
+  "Original: the original's checkbox ($W.Efe) with its words. It changes at
+  once, as the original's does: it shows what was asked until the requests
+  (sent one at a time, in the order of the clicks) are done and the settings
+  read again agree. It used to show the old value until then, so a click in
+  between asked for the same value again."
   [workspace-id allow? on-change]
-  [:div {:class (css :margin-bottom "16px")}
-   [checkbox {:checked? (boolean allow?) :data-wc :ai-allow-personal
-              :on-change #(-> (api/call! "ai.set-policy" {:workspace-id workspace-id :allow-personal %})
-                              (.then on-change) (.catch (fn [_] nil)))}
-    "Members may use their own AI keys"]])
+  (r/with-let [wanted (r/atom nil)
+               pending (r/atom 0)
+               queue (atom (js/Promise.resolve nil))]
+    (when (and (zero? @pending) (= @wanted (boolean allow?))) (reset! wanted nil))
+    [:div {:class (css :margin-bottom "16px")}
+     [checkbox {:checked? (if (some? @wanted) @wanted (boolean allow?)) :data-wc :ai-allow-personal
+                :on-change (fn [on?]
+                             (reset! wanted on?)
+                             (swap! pending inc)
+                             (swap! queue
+                                    (fn [p]
+                                      (-> p
+                                          (.then #(api/call! "ai.set-policy" {:workspace-id workspace-id :allow-personal on?}))
+                                          (.catch #(reset! wanted nil))
+                                          (.finally (fn [] (when (zero? (swap! pending dec)) (on-change))))))))}
+      "Members may use their own AI keys"]]))
 
 (defn page
   "The AI tab: `scope` :workspace (\"AI\") or :personal (\"My AI\")."

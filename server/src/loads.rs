@@ -379,12 +379,20 @@ impl Loads {
     /// member sees (their own, their private teams') is added for them.
     /// With `snapshot`, the shared part is a snapshot's URL instead
     /// (`{"snapshot": url, "items": [the member's own], "stag": …}`).
-    pub async fn workspace(&self, db: &PgPool, workspace: Uuid, hidden: &HashSet<Uuid>, snapshot: bool, headers: &HeaderMap) -> ApiResult<Response> {
+    ///
+    /// With per-item settings (member_access.rs), what they set is left out
+    /// of the shared part too, and `hidden_all` (what is hidden from the
+    /// member, item by item) says what of it is added for them.
+    pub async fn workspace(&self, db: &PgPool, workspace: Uuid, hidden: &HashSet<Uuid>, hidden_all: Option<&HashSet<Uuid>>, snapshot: bool, headers: &HeaderMap) -> ApiResult<Response> {
         let seen = last_stag(db, workspace).await?;
         let (built, private) = self.workspace_built(db, workspace, seen).await?;
         // The member's own private sections, read now (so as new as the rest, or newer).
-        let mine: Vec<Uuid> = private.into_iter().filter(|r| !hidden.contains(r)).collect();
-        let extra = if mine.is_empty() { vec![] } else { items_under(db, &mine).await? };
+        let mine: Vec<Uuid> = private.into_iter().filter(|r| !hidden.contains(r) && !hidden_all.is_some_and(|h| h.contains(r))).collect();
+        let mut extra = if mine.is_empty() { vec![] } else { items_under(db, &mine).await? };
+        if let Some(h) = hidden_all {
+            let mut seen_ids = HashSet::new();
+            extra.retain(|i| !h.contains(&i.item_id) && seen_ids.insert(i.item_id));
+        }
         if snapshot {
             let url = self.snapshot_url('w', workspace, built.stag);
             return Ok(axum::Json(serde_json::json!({ "snapshot": url, "items": extra, "stag": built.stag })).into_response());

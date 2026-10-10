@@ -192,13 +192,11 @@ pub async fn require_item(st: &AppState, item: &Item, user: &CurrentUser, min: R
     if user.token_workspace.is_some_and(|w| w != item.workspace_id) {
         return Err(ApiError::Forbidden("token is for another workspace".into()));
     }
-    // A visitor is never a member (visitors.rs).
-    let mut by_role = if user.visitor { None } else { ws::role(&st.db, item.workspace_id, user.user_id).await? };
-    // What's in a private team the user isn't in is theirs only by a share.
-    if by_role.is_some() && crate::teams::hidden_items(&st.db, item.workspace_id, user.user_id).await?.contains(&item.item_id) {
-        by_role = None;
-    }
     let ids = lineage(&st.db, item.item_id).await?;
+    // A visitor is never a member (visitors.rs). A member's access is their
+    // role, unless the item's sections or its settings say otherwise (what's in
+    // a private team they aren't in is theirs only by a share; member_access.rs).
+    let (member, by_role) = by_membership(st, item, user, &ids).await?;
     let mut by_share = shared_role(&st.db, &ids, user).await?;
     let mut locked = None;
     match by_public(&st.db, item.workspace_id, &ids, user).await? {
@@ -207,7 +205,7 @@ pub async fn require_item(st: &AppState, item: &Item, user: &CurrentUser, min: R
         None => {}
     }
     // A workspace that shares nothing outside itself has no guests.
-    if by_role.is_none() && (by_share.is_some() || locked.is_some()) && ws::settings(&st.db, item.workspace_id).await?.prevent_external_sharing {
+    if !member && (by_share.is_some() || locked.is_some()) && ws::settings(&st.db, item.workspace_id).await?.prevent_external_sharing {
         by_share = None;
         locked = None;
     }
@@ -220,18 +218,27 @@ pub async fn require_item(st: &AppState, item: &Item, user: &CurrentUser, min: R
     }
 }
 
+/// Whether `user` is a member of `item`'s workspace, and the access that gives
+/// them to the item (with lineage `ids`): their role, as its sections and
+/// per-item settings allow (member_access.rs).
+async fn by_membership(st: &AppState, item: &Item, user: &CurrentUser, ids: &[Uuid]) -> ApiResult<(bool, Option<Role>)> {
+    if user.visitor {
+        return Ok((false, None));
+    }
+    let ctx = crate::member_access::Ctx::load(&st.db, item.workspace_id, user.user_id).await?;
+    Ok((ctx.role.is_some(), ctx.access(ids)))
+}
+
 /// `require_item` for managing an item's access (sharing it, its public
 /// access): by the workspace role or a share given to the caller, never by
 /// the public access itself. Someone who came in by a link can use it, but
 /// can't take its password off, open it wider or share it onward.
 pub async fn require_manager(st: &AppState, item: &Item, user: &CurrentUser, min: Role) -> ApiResult<Role> {
     let any = require_item(st, item, user, min).await?;
-    let mut by_role = if user.visitor { None } else { ws::role(&st.db, item.workspace_id, user.user_id).await? };
-    if by_role.is_some() && crate::teams::hidden_items(&st.db, item.workspace_id, user.user_id).await?.contains(&item.item_id) {
-        by_role = None;
-    }
-    let mut by_share = shared_role(&st.db, &lineage(&st.db, item.item_id).await?, user).await?;
-    if by_role.is_none() && by_share.is_some() && ws::settings(&st.db, item.workspace_id).await?.prevent_external_sharing {
+    let ids = lineage(&st.db, item.item_id).await?;
+    let (member, by_role) = by_membership(st, item, user, &ids).await?;
+    let mut by_share = shared_role(&st.db, &ids, user).await?;
+    if !member && by_share.is_some() && ws::settings(&st.db, item.workspace_id).await?.prevent_external_sharing {
         by_share = None;
     }
     match by_role.max(by_share) {
@@ -346,21 +353,10 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .execute(db)
                 .await?;
                 let url = format!("{}/?item={}", st.config.public_url, item.item_id);
-                // The person hears of it by email (a file invitation), unless it's themselves.
+                // The person hears of it, with the inviter's message (the invite
+                // dialog's): by email, or in their inbox without mail.
                 if grantee != me {
-                    let inviter: String = sqlx::query_scalar("SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
-                    let title = if item.title.trim().is_empty() { "Untitled".to_string() } else { item.title.clone() };
-                    let what = if item.item_type == "folder" { "a folder" } else { "a board" };
-                    crate::notify_mail::notify(
-                        st,
-                        grantee,
-                        crate::notify_mail::Pref::FileInvite,
-                        &format!("{inviter} shared {title} with you"),
-                        &format!("{inviter} shared {what} with you on Boards: {title}."),
-                        p.get("message").and_then(Value::as_str),
-                        ("Open", &url),
-                    )
-                    .await;
+                    tell_shared(st, &item, me, grantee, p.get("message").and_then(Value::as_str), &url).await?;
                 }
                 json!({ "share-id": share_id, "url": url })
             } else if let Some(team) = p.get("team-id").and_then(Value::as_str).and_then(|t| t.parse::<Uuid>().ok()) {
@@ -383,12 +379,138 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
                 .bind(me)
                 .execute(db)
                 .await?;
+                // Its members hear of it as a person does (the invite dialog's message).
+                let url = format!("{}/?item={}", st.config.public_url, item.item_id);
+                let members: Vec<Uuid> = sqlx::query_scalar("SELECT user_id FROM team_members WHERE team_id = $1").bind(team).fetch_all(db).await?;
+                for m in members.into_iter().filter(|m| *m != me) {
+                    tell_shared(st, &item, me, m, p.get("message").and_then(Value::as_str), &url).await?;
+                }
                 json!({ "share-id": share_id })
             } else {
                 // Anyone with the link is the item's public access now
                 // (items.set-public-access).
                 return Err(ApiError::BadRequest("share with an email or a team; for anyone with the link, set the item's public access".into()));
             }
+        }
+        "items.list-inherited-shares" => {
+            // The shares of the folders the item is in, nearest first: they
+            // apply to it too. Original: the share menu's "Inherited from" list (pTf).
+            let item = items::get(db, get(p, "item-id")?).await?;
+            require_item(st, &item, user, Role::Viewer).await?;
+            let ids: Vec<Uuid> = lineage(db, item.item_id).await?.into_iter().skip(1).collect();
+            let rows: Vec<(Uuid, Uuid, String, Option<Uuid>, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+                "SELECT s.share_id, s.item_id, s.grantee_kind, s.grantee_id, s.role, u.email, t.name, NULLIF(u.name, '') FROM shares s
+                 LEFT JOIN users u ON s.grantee_kind = 'user' AND u.user_id = s.grantee_id
+                 LEFT JOIN teams t ON s.grantee_kind = 'team' AND t.team_id = s.grantee_id
+                 WHERE s.item_id = ANY($1) ORDER BY array_position($1, s.item_id), s.created",
+            )
+            .bind(&ids)
+            .fetch_all(db)
+            .await?;
+            json!(rows.into_iter().map(|(id, from, kind, grantee, role, email, team, name)| json!({
+                "share-id": id, "from-item-id": from, "kind": kind, "grantee-id": grantee,
+                "role": match role.as_str() { "member" => "editor", "commenter" => "commenter", _ => "viewer" },
+                "email": email, "name": name, "team-name": team })).collect::<Vec<_>>())
+        }
+        "items.member-access-map" => {
+            // The caller's access to each item with a members' setting, for the app.
+            let w: Uuid = get(p, "workspace-id")?;
+            ws::require(db, w, user, Role::Viewer).await?;
+            json!(crate::member_access::map(db, w, me).await?)
+        }
+        "items.get-member-access" => {
+            // What the workspace's members may do with the item (member_access.rs):
+            // `kind` "private" (in a member's private section or a private team's:
+            // one setting, "Workspace members") or "workspace" (editors and viewers);
+            // the setting that decides (`own?`, else `inherited-from`), or the default.
+            let item = items::get(db, get(p, "item-id")?).await?;
+            require_item(st, &item, user, Role::Viewer).await?;
+            let ids = lineage(db, item.item_id).await?;
+            let private: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM private_sections WHERE section_id = ANY($1))
+                     OR EXISTS (SELECT 1 FROM teams WHERE private AND section_id = ANY($1))",
+            )
+            .bind(&ids)
+            .fetch_one(db)
+            .await?;
+            let owner: Option<Uuid> = crate::private_sections::owner_of(db, &ids).await?;
+            let rows: Vec<(Uuid, String, String)> =
+                sqlx::query_as("SELECT item_id, editors, viewers FROM item_member_access WHERE item_id = ANY($1)")
+                    .bind(&ids)
+                    .fetch_all(db)
+                    .await?;
+            let nearest = ids.iter().find_map(|i| rows.iter().find(|r| r.0 == *i));
+            let can_change = require_manager(st, &item, user, Role::Member).await.is_ok();
+            let (editors, viewers) = match nearest {
+                Some((_, e, v)) => (e.clone(), v.clone()),
+                None if private => ("none".to_string(), "none".to_string()),
+                None => ("edit".to_string(), "view".to_string()),
+            };
+            let mut out = json!({ "kind": if private { "private" } else { "workspace" }, "editors": editors, "viewers": viewers,
+                                  "own?": nearest.is_some_and(|r| r.0 == item.item_id), "can-change?": can_change, "owner-id": owner });
+            if let Some((from, ..)) = nearest.filter(|r| r.0 != item.item_id) {
+                out["inherited-from"] = json!(from);
+            }
+            out
+        }
+        "items.set-member-access" => {
+            // `editors` (none, view, comment, edit) and `viewers` (none, view), or
+            // `reset` (the folder it is in decides again). For the item's editors.
+            // Those whose access to it changes read their workspace again.
+            let item = items::get(db, get(p, "item-id")?).await?;
+            if !matches!(item.item_type.as_str(), "file" | "folder" | "multipage") {
+                return Err(ApiError::BadRequest("only boards, docs and folders have members' access".into()));
+            }
+            require_manager(st, &item, user, Role::Member).await?;
+            let before = crate::member_access::accesses(db, item.workspace_id, item.item_id).await?;
+            if p.get("reset").and_then(Value::as_bool) == Some(true) {
+                sqlx::query("DELETE FROM item_member_access WHERE item_id = $1").bind(item.item_id).execute(db).await?;
+            } else {
+                let current: Option<(String, String)> = sqlx::query_as("SELECT editors, viewers FROM item_member_access WHERE item_id = $1")
+                    .bind(item.item_id)
+                    .fetch_optional(db)
+                    .await?;
+                let ids = lineage(db, item.item_id).await?;
+                let inherited: Option<(String, String)> = sqlx::query_as(
+                    "SELECT editors, viewers FROM item_member_access WHERE item_id = ANY($1) AND item_id <> $2 ORDER BY array_position($1, item_id) LIMIT 1",
+                )
+                .bind(&ids)
+                .bind(item.item_id)
+                .fetch_optional(db)
+                .await?;
+                let private: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM private_sections WHERE section_id = ANY($1))
+                         OR EXISTS (SELECT 1 FROM teams WHERE private AND section_id = ANY($1))",
+                )
+                .bind(&ids)
+                .fetch_one(db)
+                .await?;
+                let (de, dv) = current.or(inherited).unwrap_or(if private { ("none".into(), "none".into()) } else { ("edit".into(), "view".into()) });
+                let editors = p.get("editors").and_then(Value::as_str).map(str::to_string).unwrap_or(de);
+                let viewers = p.get("viewers").and_then(Value::as_str).map(str::to_string).unwrap_or(dv);
+                if !crate::member_access::valid_editors(&editors) || !crate::member_access::valid_viewers(&viewers) {
+                    return Err(ApiError::BadRequest("editors: none, view, comment or edit; viewers: none or view".into()));
+                }
+                sqlx::query(
+                    "INSERT INTO item_member_access (item_id, workspace_id, editors, viewers, updated_by) VALUES ($1, $2, $3, $4, $5)
+                     ON CONFLICT (item_id) DO UPDATE SET editors = $3, viewers = $4, updated_by = $5, updated = now()",
+                )
+                .bind(item.item_id)
+                .bind(item.workspace_id)
+                .bind(&editors)
+                .bind(&viewers)
+                .bind(me)
+                .execute(db)
+                .await?;
+            }
+            let after = crate::member_access::accesses(db, item.workspace_id, item.item_id).await?;
+            st.hub.publish(item.workspace_id, crate::hub::Event::Account { event: "member-access".into(), workspace_id: Some(item.workspace_id) });
+            for (u, a) in &after {
+                if before.get(u) != Some(a) {
+                    st.hub.publish(*u, crate::hub::Event::Account { event: "team-access".into(), workspace_id: Some(item.workspace_id) });
+                }
+            }
+            json!({})
         }
         "items.list-shares" => {
             let item = items::get(db, get(p, "item-id")?).await?;
@@ -632,6 +754,55 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
         }
         other => return Err(ApiError::UnknownAction(other.to_string())),
     })
+}
+
+/// Tells `grantee` that `me` shared `item` with them, with `message`: by email
+/// when the server sends mail (and their settings allow it), else in their
+/// inbox (a "share" notification in the item's workspace when they are one of
+/// its members, else in their own first workspace). Original: the invite
+/// dialog's message.
+async fn tell_shared(st: &AppState, item: &Item, me: Uuid, grantee: Uuid, message: Option<&str>, url: &str) -> ApiResult<()> {
+    let db = &st.db;
+    let message = message.map(str::trim).filter(|m| !m.is_empty());
+    if crate::mail::on(st) {
+        let inviter: String = sqlx::query_scalar("SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE user_id = $1").bind(me).fetch_one(db).await?;
+        let title = if item.title.trim().is_empty() { "Untitled".to_string() } else { item.title.clone() };
+        let what = if item.item_type == "folder" { "a folder" } else { "a board" };
+        crate::notify_mail::notify(
+            st,
+            grantee,
+            crate::notify_mail::Pref::FileInvite,
+            &format!("{inviter} shared {title} with you"),
+            &format!("{inviter} shared {what} with you on Boards: {title}."),
+            message,
+            ("Open", url),
+        )
+        .await;
+        return Ok(());
+    }
+    let w: Option<Uuid> = sqlx::query_scalar(
+        "SELECT m.workspace_id FROM members m JOIN workspaces w USING (workspace_id) WHERE m.user_id = $1 AND w.deleted IS NULL
+         ORDER BY m.workspace_id = $2 DESC, w.created LIMIT 1",
+    )
+    .bind(grantee)
+    .bind(item.workspace_id)
+    .fetch_optional(db)
+    .await?;
+    // Someone without an account yet hears of it when they sign up (their shares wait).
+    let Some(w) = w else { return Ok(()) };
+    sqlx::query(
+        "INSERT INTO notifications (notification_id, workspace_id, user_id, reason, actor_id, item_id, excerpt) VALUES ($1, $2, $3, 'share', $4, $5, $6)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(w)
+    .bind(grantee)
+    .bind(me)
+    .bind(item.item_id)
+    .bind(message.unwrap_or(""))
+    .execute(db)
+    .await?;
+    st.hub.publish(grantee, crate::hub::Event::Account { event: "notifications".into(), workspace_id: Some(w) });
+    Ok(())
 }
 
 /// Whether workspace `w` allows public link access.

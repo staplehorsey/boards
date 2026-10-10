@@ -46,6 +46,7 @@
             [local.sync-views :as sync-views]
             [red.keyboard.views :as kb]
             [reagent.core :as r]
+            [settings.layout :as l]
             [team.state.workspace-teams]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]
@@ -108,10 +109,10 @@
   "Original: $W.ISf (\"has\" for one, \"have\" for many)."
   [access singular?]
   (case access
-    ("disabled" :disabled) (if singular? "has no access" "have no access")
+    ("disabled" "none" :disabled) (if singular? "has no access" "have no access")
     ("view" "viewer" :view) "can view"
     ("comment" "commenter" :comment) "can comment"
-    ("readwrite" "editor" :readwrite) "can edit"
+    ("readwrite" "editor" "edit" :readwrite) "can edit"
     (str access)))
 
 (def ^:private field-class
@@ -131,7 +132,7 @@
 (defn- access-row
   "One row of the permissions: an icon or avatar, the label (with \"(you)\"),
   a description, and the access: \"owner\", or a select. Original: HTf."
-  [{:keys [icon-name av label owner? description access options on-change changeable? singular? aria-label data-wc]
+  [{:keys [icon-name av label owner? you? description access options on-change changeable? singular? aria-label data-wc]
     :or {singular? true}}]
   [:div {:class (css :display :flex :align-items :center :padding "15px") :data-wc :share-access-row}
    (cond icon-name [:div {:class (when description (css :align-self :flex-start))} [round-icon icon-name]]
@@ -139,7 +140,7 @@
    [:div {:class (css :display :flex :flex-direction :column)}
     [:div {:class label-class}
      label
-     (when owner? [:span {:class (css :margin-left "8px" :opacity ".5")} "(you)"])]
+     (when you? [:span {:class (css :margin-left "8px" :opacity ".5")} "(you)"])]
     description]
    (if owner?
      [:div {:class (css :margin-left :auto)} "owner"]
@@ -237,7 +238,7 @@
   "\"Permissions\", then where they come from: \"Inherited from\" the folder,
   or Reset once the item has its own. Original: gUf's head, STf (RTf, QTf)."
   [item {:keys [own? can-change?]}]
-  [:div {:class (css :display :flex :margin-top "21px" :align-items :center :height "22px")}
+  [:div {:class (css :display :flex :margin-top "21px" :align-items :center :height "22px") :data-wc :share-permissions-header}
    [:div {:class (cx (css :text-transform :uppercase :letter-spacing "1.2px" :font-family "Dinsical,system-ui,sans-serif"
                           :font-size "15px" :font-weight 700 :line-height 1.2 "us-d0054f8c")
                      (css :margin-right "16px"))}
@@ -259,47 +260,59 @@
          "Inherited from "]
         [item-chip parent {:class (css :margin-left "4px")}]]))])
 
-(def ^:private fixed-access [{:access "readwrite"}])
+(def ^:private editor-options
+  "What a members' setting gives editors (and, in a private section, everyone). Original: MTf's."
+  [{:access "none"} {:access "view"} {:access "comment"} {:access "edit"}])
+
+(def ^:private viewer-options
+  "What it gives viewers: never more than they have."
+  [{:access "none"} {:access "view"}])
 
 (defn- people-rows
-  "Who opens the item by being in the workspace: in a member's own section,
-  them (the owner) and the workspace's members, who have no access; in a
-  team's section, the team's members; else the workspace's editors and
-  viewers. Our server gives these by the workspace's roles, so they show
-  but don't change here. Original: LTf and MTf."
+  "Who opens the item by being in the workspace, and what they may do with
+  it, for the item and what is in it (server member_access.rs). In a member's
+  private section (or a private team's): the owner, then \"Workspace
+  members\", no access unless opened; elsewhere \"Workspace editors\" and
+  \"Workspace viewers\", by their roles unless closed. Original: LTf and MTf."
   [item-id]
   (let [user (<sub :account.state.user/user)
         workspace (<sub :workspace.state.get/active-workspace)
         w (:workspace-id workspace)
-        section (<sub ::state/section-id item-id)
-        team (when section (<sub :team.state.workspace-teams/section-team section))
-        {:keys [members editors]} (when w (<sub :workspace.state.members/stats w))
-        viewers (when (and members editors) (- members editors))]
+        {:keys [kind editors viewers can-change? owner-id]} (<sub ::state/member-access item-id)
+        {:keys [members] editor-count :editors} (when w (<sub :workspace.state.members/stats w))
+        viewer-count (when (and members editor-count) (- members editor-count))
+        owner (when owner-id (or (when (= (str owner-id) (str (:user-id user))) user)
+                                 (some #(when (= (str (:user-id %)) (str owner-id)) %)
+                                       (vals (<sub :workspace.state.members/members w)))))
+        change! (fn [changes] (flow/dispatch ::state/set-member-access item-id changes))]
     (cond
-      (and section (= section (:private-section-id workspace)))
-      [:<>
-       [access-row {:av (assoc user :user-id (:user-id user)) :label (or (not-empty (:name user)) (:email user)) :owner? true}]
-       [divider]
-       [access-row {:icon-name :building-20 :label [:span "Workspace members" [count-badge members]]
-                    :singular? false :access "disabled" :options [{:access "disabled"}] :changeable? false
-                    :aria-label "Workspace members" :data-wc :share-workspace-members}]]
+      (nil? kind) nil
 
-      team
-      [access-row {:icon-name :people-outlined-20 :label [:span (str (:name team) " team members")]
-                   :access "readwrite" :options fixed-access :changeable? false :singular? false
-                   :aria-label "Team members" :data-wc :share-team-members}]
+      (= "private" kind)
+      [:<>
+       (when owner
+         [:<>
+          [access-row {:av (assoc owner :user-id (:user-id owner)) :label (or (not-empty (:name owner)) (:email owner)) :owner? true
+                       :you? (= (str owner-id) (str (:user-id user)))}]
+          [divider]])
+       [access-row {:icon-name :building-20 :label [:span "Workspace members" [count-badge members]]
+                    :singular? false :access editors :options editor-options :changeable? can-change?
+                    :aria-label "Workspace members" :data-wc :share-workspace-members
+                    :on-change #(change! {:editors % :viewers (if (= "none" %) "none" "view")})}]]
 
       :else
       [:<>
-       [access-row {:icon-name :building-20 :label [:span "Workspace editors" [count-badge editors]]
-                    :access "readwrite" :options fixed-access :changeable? false :singular? false
-                    :aria-label "Workspace editors" :data-wc :share-workspace-editors}]
-       (when (and viewers (pos? viewers))
+       [access-row {:icon-name :building-20 :label [:span "Workspace editors" [count-badge editor-count]]
+                    :access editors :options editor-options :changeable? can-change? :singular? false
+                    :aria-label "Workspace editors" :data-wc :share-workspace-editors
+                    :on-change #(change! {:editors %})}]
+       (when (and viewer-count (pos? viewer-count))
          [:<>
           [divider]
-          [access-row {:icon-name :building-20 :label [:span "Workspace viewers" [count-badge viewers]]
-                       :access "view" :options [{:access "view"}] :changeable? false :singular? false
-                       :aria-label "Workspace viewers" :data-wc :share-workspace-viewers}]])])))
+          [access-row {:icon-name :building-20 :label [:span "Workspace viewers" [count-badge viewer-count]]
+                       :access viewers :options viewer-options :changeable? can-change? :singular? false
+                       :aria-label "Workspace viewers" :data-wc :share-workspace-viewers
+                       :on-change #(change! {:viewers %})}]])])))
 
 (def ^:private public-options
   "Original: OTf."
@@ -410,7 +423,8 @@
         links-allowed? (<sub ::state/links-allowed?)
         on? (and links-allowed? (not= "disabled" access))]
     [:<>
-     [permissions-header item public]
+     [permissions-header item {:own? (or (:own? public) (:own? (<sub ::state/member-access item-id)))
+                               :can-change? (or can-change? (:can-change? (<sub ::state/member-access item-id)))}]
      [:div {:data-wc :share-permissions
             :class (css :background-color (v :bg-inset-elevated) :border-radius "4px" :margin-top "10px")}
       [people-rows item-id]
@@ -501,6 +515,9 @@
   (css :background-color (v :bg-menu) :border-color (v :border-base) :border-width "1px" :border-style :solid :color (v :fg-base)
        :box-shadow (v :shadow-subtle) :border-radius "3px" :overflow-x :hidden :overflow-y :auto :width "380px"))
 
+(defonce ^:private ^{:doc "The invite dialog: {:item-id :role :invites [candidate …]}, or nil. Original: invite-modal-open?."}
+  inviting (r/atom nil))
+
 (defn- invite-row [item-id]
   (r/with-let [text (r/atom "") role (r/atom "editor") focused? (r/atom false) selected (r/atom 0) anchor (atom nil)]
     (let [w (<sub :workspace.state.get/active-workspace-id)
@@ -509,11 +526,10 @@
           shares (<sub ::state/shares item-id)
           found (candidates @text members teams shares)
           idx (min @selected (max 0 (dec (count found))))
-          pick! (fn [{:keys [kind email team-id already?]}]
+          ;; The one picked goes to the invite dialog (its message, then Send).
+          pick! (fn [{:keys [already?] :as c}]
                   (when-not already?
-                    (if (= :team kind)
-                      (flow/dispatch ::state/share-with-team item-id team-id @role)
-                      (flow/dispatch ::state/share-with-person item-id email @role))
+                    (reset! inviting {:item-id item-id :role @role :invites [c]})
                     (reset! text "")
                     (reset! selected 0)))]
       [:div {:class (css :display :flex :align-items :center :margin-top "20px" :position :relative)}
@@ -534,7 +550,7 @@
                                        "ArrowUp" (do (.preventDefault e) (reset! selected (max 0 (dec idx))))
                                        "ArrowDown" (do (.preventDefault e) (reset! selected (min (dec (count found)) (inc idx))))
                                        nil))}]]
-       (when (and @focused? (not (str/blank? @text)))
+       (when (and @focused? (not (str/blank? @text)) (nil? @inviting))
          [fixed-menu/fixed-menu {:el- anchor :align {:x-align :right :y-distance 10} :shrink-to-viewport? true}
           (if (seq found)
             (into [:div {:class popover-class :role :listbox :data-wc "candidates-popover" :on-mouse-down #(.preventDefault %)}]
@@ -549,6 +565,83 @@
               "You can also enter an email to invite someone who is not part of the workspace."]])])])))
 
 ;; ---------------------------------------------------------------------------
+;; The invite dialog: who (more can be added), their role, a message, and
+;; Send. Original: Hzi (Dzi, zzi, Czi, the 250-character message).
+
+(def ^:private max-message 250)
+
+(defn- invite-dialog [{:keys [item-id]}]
+  (r/with-let [text (r/atom "") message (r/atom "")]
+    (let [{:keys [role invites]} @inviting
+          item (<sub :items.state/item item-id)
+          w (<sub :workspace.state.get/active-workspace-id)
+          members (vals (<sub :workspace.state.members/members w))
+          teams (vals (<sub :team.state.workspace-teams/active-workspace-teams))
+          shares (<sub ::state/shares item-id)
+          taken (set (map #(or (:user-id %) (:team-id %) (:email %)) invites))
+          found (remove #(contains? taken (or (:user-id %) (:team-id %) (:email %))) (candidates @text members teams shares))
+          close (fn [] (reset! inviting nil))
+          add! (fn [] (when-let [c (first (remove :already? found))]
+                        (swap! inviting update :invites conj c)
+                        (reset! text "")))
+          send! (fn []
+                  (when (and (seq invites) (<= (count @message) max-message))
+                    (doseq [{:keys [kind email team-id]} invites]
+                      (if (= :team kind)
+                        (flow/dispatch ::state/share-with-team item-id team-id role (str/trim @message))
+                        (flow/dispatch ::state/share-with-person item-id email role (str/trim @message))))
+                    (close)))
+          too-long? (> (count @message) max-message)
+          label-class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 500 :line-height 1 "us-9b995e01")
+                          (css :color (v :fg-subtle)))
+          box {:background-color "var(--us-bg-input-rest-67872a41)" :box-shadow "inset 0 0 0 1px var(--us-border-base-1a2a8605)"
+               :border-radius "3px" :padding "8px 16px" :width "100%" :box-sizing :border-box :color :inherit :font "inherit"}]
+      [l/prompt {:on-close close :labelledby "invite-dialog-title" :data-wc :invite-dialog
+                 :class (css :padding-block "40px")}
+       [:h1 {:id "invite-dialog-title"
+             :class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "24px" :font-weight 700 :line-height 1.2 "us-d056ff45")
+                        (css :color (v :fg-base) :margin-inline "40px" :margin-bottom "16px" :text-align :center))}
+        "Invite people to " (when item (meta/display-label item))]
+       [:div {:style {:margin "24px 40px 0"}}
+        [:div {:class label-class :style {:margin-bottom "8px"}} "Email"]
+        (into [:div {:data-wc :invite-list :style {:display :flex :flex-direction :column :gap "8px" :margin-bottom "10px"}}]
+              (for [{:keys [kind name email] :as c} invites]
+                ^{:key (str (or (:user-id c) (:team-id c) email))}
+                [:div {:data-wc :invite-entry :style (merge box {:display :flex :align-items :center :gap "8px"})}
+                 [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
+                  (if (= :team kind) name (or (not-empty name) email))
+                  (when (and (not= :team kind) (not-empty name)) [:span {:style {:opacity 0.6}} (str "  " email)])]
+                 (when (> (count invites) 1)
+                   [button/styled-button {:variant :borderless :size :tiny :aria {:label (str "Remove " (or name email))}
+                                          :on-click #(swap! inviting update :invites (fn [xs] (vec (remove #{c} xs))))}
+                    [button/button-icon :close-16]])]))
+        [:input {:type :text :placeholder "Name or email…" :aria-label "Add someone" :data-wc :invite-more :value @text
+                 :spell-check false :style box
+                 :on-change #(reset! text (.. % -target -value))
+                 :on-key-down #(when (= "Enter" (.-key %)) (.preventDefault %) (add!))}]
+        (when (and (not (str/blank? @text)) (seq found))
+          [:div {:style {:font-size "13px" :opacity 0.7 :margin-top "4px"}}
+           (str "Enter adds " (let [{:keys [name email]} (first found)] (or (not-empty name) email)))])
+        [:div {:style {:display :flex :align-items :center :gap "8px" :margin-top "16px"}}
+         [:span {:class label-class} "As"]
+         [select/select {:value role :options invite-roles :aria {:aria-label "Invite as" :data-wc :invite-dialog-role}
+                         :on-change #(swap! inviting assoc :role %)}]]
+        [:div {:style {:display :flex :flex-direction :column :position :relative :margin-top "22px"}}
+         [:label {:for "invite-message" :class label-class :style {:margin-bottom "8px"}} "Add message (optional)"]
+         [:textarea {:id "invite-message" :placeholder "Text" :data-wc :invite-message :value @message
+                     :style (merge box {:height "100px" :resize :none} (when too-long? {:box-shadow "inset 0 0 0 1px var(--us-fg-accent-danger-b6a01cf0)"}))
+                     :on-change #(reset! message (.. % -target -value))
+                     :on-key-down #(when (and (= "Enter" (.-key %)) (or (.-metaKey %) (.-ctrlKey %))) (.preventDefault %) (send!))}]
+         [:div {:data-wc :invite-message-count
+                :style {:align-self :flex-end :font-size "15px" :margin-top "4px" :opacity (if (pos? (count @message)) 1 0)
+                        :color (if too-long? "var(--us-fg-accent-danger-b6a01cf0)" "inherit")}}
+          (str (count @message) "/" max-message)]]
+        [:div {:style {:display :flex :margin-top "16px"}}
+         [button/styled-button {:variant :primary :tint :purple :size :s :data-wc :invite-send :style {:flex-grow 1}
+                                :disabled? (or (empty? invites) too-long?) :on-click send!}
+          (if (> (count invites) 1) "Send invitations" "Send invitation")]]]])))
+
+;; ---------------------------------------------------------------------------
 ;; The people and teams it is shared with. Original: nTf with kTf.
 
 (def ^:private share-options
@@ -556,7 +649,7 @@
   [{:value "viewer" :label "can view"} {:value "commenter" :label "can comment"} {:value "editor" :label "can edit"}
    {:value :divider} {:value :remove :label "Remove" :danger? true}])
 
-(defn- share-row [item-id idx {:keys [share-id kind email name team-name role grantee-id] :as s}]
+(defn- share-row [item-id idx {:keys [share-id kind email name team-name role grantee-id] :as s} & [read-only?]]
   (let [team? (= "team" kind)
         title (if team? (str team-name " team") (or (not-empty name) email))]
     [:div {:data-wc :share-row
@@ -575,7 +668,7 @@
                            (css :font-size "13px" :line-height "16px" :opacity ".8")
                            (css :overflow :hidden :text-overflow :ellipsis :white-space :nowrap "us-dae0b73e us-7abbff65 us-bc32e561"))}
           email])]]
-     [select/select {:value role :options share-options :field-class field-class
+     [select/select {:value role :options share-options :field-class field-class :disabled? read-only?
                      :aria {:aria-label (str title "'s access") :data-wc :share-role}
                      :class (css :margin-top "3px" :margin-left "10px" :flex-shrink 0)
                      :on-change #(if (= :remove %)
@@ -589,6 +682,25 @@
                    :class (css :border-radius "3px" :background-color (v :bg-inset-elevated) :margin-top "20px")}]
             (for [[i s] (map-indexed vector shares)]
               ^{:key (:share-id s)} [share-row item-id i s])))))
+
+(defn- inherited-shares
+  "The shares of the folders the item is in: they apply to it too, and change
+  there. A box of its own, its head \"Inherited from\" the folder. Original: pTf."
+  [item]
+  (let [shares (<sub ::state/inherited-shares (:item-id item))
+        parent (parent-folder item)]
+    (when (seq shares)
+      (into [:div {:data-wc :share-inherited-list
+                   :class (css :border-radius "3px" :background-color (v :bg-inset-elevated) :margin-top "20px")}
+             (when parent
+               [:div {:class (css :height "40px" :padding-inline "16px" :display :flex :align-items :center
+                                  :border-bottom-color (v :bg-menu-elevated) :border-bottom-width "1px" :border-bottom-style :solid)}
+                [:div {:class (css :display :flex :white-space :nowrap :overflow :hidden :align-items :center)}
+                 [:div {:class (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500 :line-height 1 "us-86e79ae0")}
+                  "Inherited from "]
+                 [item-chip parent {:class (css :margin-left "4px")}]]])]
+            (for [[i s] (map-indexed vector shares)]
+              ^{:key (:share-id s)} [share-row (:item-id item) i s true])))))
 
 ;; ---------------------------------------------------------------------------
 ;; Access requests. Original: $Tf with YTf.
@@ -644,6 +756,7 @@
      [permissions item]
      [invite-row item-id]
      [shares-list item-id]
+     [inherited-shares item]
      [access-requests item-id]]))
 
 (defn- share-dialog
@@ -659,6 +772,9 @@
      ;; The modal layer covers the window: a press on it, outside the menu, closes the menu.
      [:div {:class (css :position :absolute :inset 0) :on-mouse-down close!}]
      [kb/bindings {"esc" (fn [] (close!) true)} :modal? true]
+     ;; Over the menu (its card is at 900).
+     (when (and @inviting (= item-id (:item-id @inviting)))
+       [:div {:style {:position :fixed :inset 0 :z-index 1000}} [invite-dialog {:item-id item-id}]])
      [export-views/menu-card {:role :dialog :data-wc :share-dialog
                               :aria-label (str "Share " (if item (model/item-label item) "this"))}
       [export-views/tab-bar {:active tab :item-id item-id :share? true :embed? embed?}]
@@ -679,6 +795,7 @@
   [item-id]
   (r/with-let [_ (do (flow/dispatch ::state/load-shares item-id)
                      (flow/dispatch ::state/load-public item-id)
+                     (flow/dispatch ::state/load-member-access item-id)
                      (flow/dispatch ::state/load-access-requests item-id)
                      (flow/dispatch ::state/load-link-access))]
     nil))

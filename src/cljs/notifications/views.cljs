@@ -140,6 +140,7 @@
                    "mention" "mentioned you"
                    "reply" "replied"
                    "assignment" "assigned you"
+                   "share" "shared this with you"
                    "commented"))))
 
 (def ^:private short-ago

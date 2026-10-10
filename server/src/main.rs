@@ -34,6 +34,7 @@ mod hub;
 mod items;
 mod links;
 mod loads;
+mod member_access;
 mod presence;
 mod mail;
 mod mcp;

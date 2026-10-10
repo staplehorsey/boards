@@ -35,10 +35,12 @@
   "Every board has a task container for its cards; create it if missing. With
   a server it carries the default task fields config (Status, Lead, Member),
   as the server gives the containers it makes; offline it has none, and the
-  fields don't show, as in the original run offline."
+  fields don't show, as in the original run offline. Not where the user may
+  only read the board (a viewer, or a members' setting): the server would
+  refuse it."
   [db board]
   (let [id (file/task-container-id board)]
-    (if (or (nil? id) (items/get-item db id))
+    (if (or (nil? id) (items/get-item db id) (and (:access board) (not= :readwrite (:access board))))
       db
       (let [container {:item-id id :parent-id (:item-id board) :item-type :task-container :stag 0
                        :data (cond-> {:from-snapshot {:item-id (:item-id board) :stag (:stag board)}}

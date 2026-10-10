@@ -307,6 +307,13 @@ pub async fn dev_mail(State(st): State<AppState>, Query(q): Query<DevMailQuery>)
         return axum::http::StatusCode::NOT_FOUND.into_response();
     }
     if q.run.is_some() && on(&st) {
+        // The notifications of writes already answered are made first (commit.rs answers, then notifies).
+        for _ in 0..100 {
+            if crate::items::NOTIFYING.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         let at = q.at.as_deref().and_then(|a| DateTime::parse_from_rfc3339(a).ok()).map(|d| d.with_timezone(&Utc)).unwrap_or_else(Utc::now);
         if let Err(e) = crate::notify_mail::run_pass(&st, at, true).await {
             return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();

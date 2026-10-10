@@ -24,24 +24,11 @@ fn get<T: serde::de::DeserializeOwned>(p: &Value, key: &str) -> ApiResult<T> {
 }
 
 /// The ids of the items `user` may not see in `workspace`: the sections of the
-/// private teams they aren't in, and everything inside them. Empty (and cheap)
-/// when the workspace has no private teams.
+/// private teams they aren't in, others' private sections, and everything
+/// inside them; and what a per-item setting closes to them, less what one
+/// opens (member_access.rs). Empty (and cheap) when there are none.
 pub async fn hidden_items(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult<HashSet<Uuid>> {
-    let roots: Vec<Uuid> = hidden_roots(db, workspace, user).await?.into_iter().collect();
-    if roots.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "WITH RECURSIVE down(item_id, workspace_id, depth) AS (
-             SELECT item_id, workspace_id, 0 FROM items WHERE item_id = ANY($1)
-             UNION
-             SELECT i.item_id, i.workspace_id, down.depth + 1 FROM items i JOIN down ON i.parent_id = down.item_id AND i.workspace_id = down.workspace_id WHERE down.depth < 64)
-         SELECT item_id FROM down",
-    )
-    .bind(&roots)
-    .fetch_all(db)
-    .await?;
-    Ok(ids.into_iter().chain(roots).collect())
+    crate::member_access::hidden_items(db, workspace, user).await
 }
 
 /// The sections of the private teams in `workspace` that `user` isn't in,
@@ -68,6 +55,10 @@ pub async fn hidden_roots(db: &PgPool, workspace: Uuid, user: Uuid) -> ApiResult
 /// when it doesn't.
 pub async fn private_audience(db: &PgPool, item: Uuid) -> ApiResult<Option<HashSet<Uuid>>> {
     let lineage = crate::sharing::lineage(db, item).await?;
+    // A per-item setting decides first (member_access.rs).
+    if let Some(audience) = crate::member_access::audience(db, item, &lineage).await? {
+        return Ok(Some(audience));
+    }
     // In someone's private section: theirs alone.
     if let Some(owner) = crate::private_sections::owner_of(db, &lineage).await? {
         return Ok(Some(HashSet::from([owner])));
@@ -85,6 +76,28 @@ pub async fn private_audience(db: &PgPool, item: Uuid) -> ApiResult<Option<HashS
 /// section where `user` may only read (a viewer of the team, or someone
 /// outside an open team whose default member role is viewer).
 pub async fn check_writes(db: &PgPool, workspace: Uuid, user: Uuid, writes: &[ItemWrite]) -> ApiResult<()> {
+    // Per-item settings: each write by the access to what it changes and to
+    // where it goes (member_access.rs).
+    let ctx = crate::member_access::Ctx::load(db, workspace, user).await?;
+    if ctx.has_rows() && ctx.role.is_some() {
+        let mut ids: Vec<Uuid> = writes.iter().flat_map(|w| std::iter::once(w.item_id).chain(w.parent_id)).collect();
+        ids.sort();
+        ids.dedup();
+        let lineages = crate::sharing::lineages(db, &ids).await?;
+        for w in writes {
+            let mut least: Option<Option<Role>> = None;
+            for lineage in [lineages.get(&w.item_id), w.parent_id.and_then(|p| lineages.get(&p))].into_iter().flatten() {
+                let a = ctx.access(lineage);
+                least = Some(match least { None => a, Some(b) => b.min(a) });
+            }
+            match least {
+                Some(None) => return Err(ApiError::Forbidden("this hasn't been shared with you".into())),
+                Some(Some(r)) if r < Role::Member => items::check_writer(db, r, user, std::slice::from_ref(w)).await?,
+                _ => {}
+            }
+        }
+        return Ok(());
+    }
     // (By the lineage of what is written, not by everything in the sections:
     // with a private section per member, those are much of the workspace.)
     let hidden = hidden_roots(db, workspace, user).await?;
@@ -141,12 +154,14 @@ pub async fn section_hidden(db: &PgPool, workspace: Uuid, user: Uuid, section: U
     .await?)
 }
 
-/// Every private section of `workspace` (private teams' and members'): what a
-/// first load shared by all members leaves out (loads.rs).
+/// Every private section of `workspace` (private teams' and members'), and
+/// the items with a members' access setting (member_access.rs): what a first
+/// load shared by all members leaves out (loads.rs).
 pub async fn private_roots(db: &PgPool, workspace: Uuid) -> ApiResult<Vec<Uuid>> {
     Ok(sqlx::query_scalar(
         "SELECT section_id FROM teams WHERE workspace_id = $1 AND private AND section_id IS NOT NULL
-         UNION SELECT section_id FROM private_sections WHERE workspace_id = $1",
+         UNION SELECT section_id FROM private_sections WHERE workspace_id = $1
+         UNION SELECT item_id FROM item_member_access WHERE workspace_id = $1",
     )
     .bind(workspace)
     .fetch_all(db)
