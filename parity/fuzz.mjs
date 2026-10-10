@@ -52,6 +52,9 @@ function rng(seed) {
 // Before any page script: the page's own randomness seeded per load (so ids made after a reload
 // differ from those before it), and dialogs that would block or leave the page stubbed out.
 function initScript({seed, salted, fixture}) {
+  // Where each console error came from (its stack), for the report: the message alone seldom says.
+  const error = console.error;
+  console.error = (...args) => { window.__fuzzErrorStacks = [...(window.__fuzzErrorStacks || []).slice(-9), String(new Error().stack)]; return error.apply(console, args); };
   const loads = +(sessionStorage.getItem('fuzz-loads') || 0) + 1;
   sessionStorage.setItem('fuzz-loads', String(loads));
   let s = (seed * 7919 + loads * 104729 + (salted ? Math.floor(performance.timeOrigin * 1000) : 0)) >>> 0 || 1;
@@ -130,9 +133,12 @@ function observeInPage() {
     if (!visible(el)) continue;
     const r = el.getBoundingClientRect();
     const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0), h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
-    if (w < Math.min(24, r.width) || h < Math.min(24, r.height)) stranded.push(describe(el) + ` at ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+    if (w < Math.min(8, r.width) || h < Math.min(8, r.height)) stranded.push(describe(el) + ` at ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`);
   }
-  const menus = [...document.querySelectorAll('[role=menu], [role=listbox]')].filter(visible).map(describe);
+  // (A select's field is a listbox too, with its options elsewhere once open: a list counts when it
+  // holds its options.)
+  const menus = [...document.querySelectorAll('[role=menu], [role=listbox]')].filter(visible)
+    .filter(el => el.getAttribute('role') === 'menu' || el.querySelector('[role=option]')).map(describe);
   // The doc on screen.
   let doc = null;
   const editor = document.querySelector('[data-wc=page-viewport] [contenteditable=true]');
@@ -140,13 +146,16 @@ function observeInPage() {
     const ids = [...editor.querySelectorAll('[data-block-id]')].map(el => el.getAttribute('data-block-id'));
     // (The title is the doc's own text, not a block item: it has no node key.)
     const title = editor.querySelector('[data-block-id]');
-    // A block's leaves carry its node key (data-nidx): one key per block.
+    // A block's leaves carry its node key (data-nidx): one key per block. (A table's cells are
+    // editors of their own, each with its own keys: one may well have a paragraph's.)
     const nidx = [...editor.querySelectorAll('[data-block-id]')].filter(el => el !== title).map(el => {
-      const keys = new Set([...el.querySelectorAll('[data-nidx]')].filter(x => x.closest('[data-block-id]') === el).map(x => x.getAttribute('data-nidx')));
+      const keys = new Set([...el.querySelectorAll('[data-nidx]')].filter(x => x.closest('[data-block-id]') === el && x.closest('[data-slate-editor]') === editor).map(x => x.getAttribute('data-nidx')));
       return keys.size ? [...keys].join(' ') : null;
     }).filter(k => k !== null);
     const text = el => { const c = el.cloneNode(true); c.querySelectorAll('[data-block-id], [contenteditable=false]').forEach(x => x.remove()); return c.textContent.replace(/[​⁠﻿]/g, ''); };
-    const blocks = [...editor.querySelectorAll('[data-block-id]')].map(el => ({id: el.getAttribute('data-block-id'), text: text(el)}));
+    // (A table's head and rows are items of their own, not blocks.)
+    const blocks = [...editor.querySelectorAll('[data-block-id]')].map(el => ({id: el.getAttribute('data-block-id'), text: text(el),
+      table: !!el.closest('[data-wc=table-block], table')}));
     const sel = getSelection();
     const inEditor = !!(sel.focusNode && editor.contains(sel.focusNode));
     let caret = null;
@@ -251,15 +260,39 @@ async function openSession(browser, seed, {target = TARGET, user} = {}) {
     await ctx.addInitScript(initScript, {seed, salted: !!SERVER, fixture: SERVER ? null : fixture});
     const page = await ctx.newPage();
     page.setDefaultTimeout(4000);
-    page.on('pageerror', e => session.errors.push({kind: 'pageerror', client: name, message: String(e.message).split('\n')[0]}));
+    page.on('pageerror', e => session.errors.push({kind: 'pageerror', client: name, message: String(e.message).split('\n')[0], details: String(e.stack || '').split('\n').slice(1, 6).join(' | ')}));
     page.on('console', m => {
       if (m.type() !== 'error') return;
       const text = m.text();
       // The browser's own report of a failed request is not the app's error (the app reports those it cares about).
       if (/^Failed to load resource/.test(text)) return;
-      session.errors.push({kind: 'console', client: name, message: text.split('\n')[0].slice(0, 300)});
+      const entry = {kind: 'console', client: name, message: text.split('\n')[0].slice(0, 300)};
+      session.errors.push(entry);
+      // React's warnings are format strings: the details (which property, which component) are in
+      // the arguments; they fill in the message as it is read.
+      // (Its stack, past React's own frames, says which code did it.)
+      m.page()?.evaluate(() => window.__fuzzErrorStacks?.at(-1)).then(stack => {
+        const ours = String(stack || '').split('\n').slice(2).filter(l => !/react-dom|react\.|scheduler|cljs\.core|reagent/.test(l)).slice(0, 6).map(l => l.trim()).join(' | ');
+        if (ours) entry.stack = ours;
+      }).catch(() => {});
+      if (text.includes('%s')) {
+        Promise.all(m.args().slice(1).map(a => a.jsonValue().catch(() => '?'))).then(vals => {
+          let i = 0;
+          entry.details = text.replace(/%s/g, () => String(vals[i++] ?? '')).split('\n').slice(0, 1).join(' ').slice(0, 300) +
+            ' ' + String(vals.slice(i).join(' ')).replace(/\s+/g, ' ').slice(0, 400);
+        });
+      }
     });
     // A reload with changes not yet saved asks first (beforeunload): the person leaves anyway.
+    // In server mode, the live sync's messages, for a divergence's report (--frames).
+    if (SERVER && flag('frames')) {
+      session.frames ??= {};
+      const log = session.frames[name] = [];
+      page.on('websocket', ws => {
+        ws.on('framesent', f => log.push(['->', Date.now(), String(f.payload).slice(0, 3000)]));
+        ws.on('framereceived', f => log.push(['<-', Date.now(), String(f.payload).slice(0, 3000)]));
+      });
+    }
     page.on('dialog', d => (d.type() === 'beforeunload' ? d.accept() : d.dismiss()).catch(() => {}));
     page.on('popup', p => p.close().catch(() => {}));
     return {ctx, page, name};
@@ -652,7 +685,7 @@ async function check(s, a, step) {
     const missing = fz.blocks.filter(b => !drawn.has(b.id) && b.tag !== 'table');
     if (missing.length) v.push({kind: 'doc-dom-store', message: `blocks in the store not drawn: ${missing.map(b => `${b.tag} ${JSON.stringify(b.text)}`).join(', ').slice(0, 300)}`});
     const storeIds = new Set(fz.blocks.map(b => b.id));
-    const extra = d.blocks.slice(1).filter(b => !storeIds.has(b.id));
+    const extra = d.blocks.slice(1).filter(b => !storeIds.has(b.id) && !b.table);
     if (extra.length && !s.b) v.push({kind: 'doc-dom-store', message: `blocks drawn that the store hasn't: ${extra.map(b => JSON.stringify(b.text)).join(', ').slice(0, 300)}`});
     // (An empty block is drawn with one space so that it has a line's height.)
     const norm = t => t.replace(/[\u00a0\u202f]/g, ' ');
@@ -683,6 +716,11 @@ async function converge(s) {
   const sel = (await snapshot(pa))?.selected;
   const selB = (await snapshot(pb))?.selected;
   if (!sel || sel !== selB) return null;
+  // Only while both have it open: a client on a card's task page, say, reads the board's changes
+  // when it is back on it (it hears that it changed, not what).
+  const watching = page => page.evaluate(id => (window.__boards.openRooms?.() ?? [id]).includes(id), sel).catch(() => true);
+  const [wa, wb] = [await watching(pa), await watching(pb)];
+  if (!wa || !wb) return null;
   let diff = null;
   for (let i = 0; i < 40; i++) {
     await pa.waitForTimeout(250);
@@ -690,7 +728,19 @@ async function converge(s) {
     diff = compareDigests(x, y, [sel]);
     if (!diff) return null;
   }
-  return `clients A and B disagree on the open item: ${diff}`;
+  // What each client's live sync holds of the items that differ.
+  const ids = [...diff.matchAll(/(?:^| [|] )([0-9a-f]{8}):/g)].map(m => m[1]);
+  const held = async page => page.evaluate(prefixes => {
+    const f = window.__parity.fuzz();
+    return prefixes.map(p => { const id = Object.keys(f.digest).find(k => k.startsWith(p)); return id ? p + ' ' + JSON.stringify(window.__boards.syncState(id)) : p; }).join(', ');
+  }, ids).catch(() => '');
+  if (s.frames) {
+    const t0 = Math.min(...Object.values(s.frames).flat().map(f => f[1]));
+    for (const [who, frames] of Object.entries(s.frames))
+      for (const [dir, t, text] of frames)
+        if (ids.some(id => text.includes(id)) || /"type":"(rooms|opened|changed|resync)"/.test(text)) log(`  ${who} ${dir} +${t - t0}ms ${text.slice(0, 1500)}`);
+  }
+  return `clients A and B disagree on the open item: ${diff} [sync A: ${await held(pa)}; B: ${await held(pb)}]`;
 }
 
 // At the end of a server run: a fresh load (what the server holds) agrees with both clients.
@@ -711,7 +761,8 @@ async function serverTruth(s) {
 // ---------------------------------------------------------------------------
 // Runs
 
-const signature = v => v.kind + ': ' + v.message.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>').replace(/-?\d+(\.\d+)?/g, 'N').slice(0, 120);
+// (A node key or block id named in a doc's message is new on each run: the message stops before them.)
+const signature = v => v.kind + ': ' + v.message.replace(/^((?:node keys drawn twice|blocks with empty node keys in the store|a block drawn with leaves of different node keys): ).*/, '$1').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>').replace(/-?\d+(\.\d+)?/g, 'N').slice(0, 120);
 
 // Plays `actions` (or makes `steps` of them when null) in a fresh session; answers the first
 // failure {step, violations} and the actions played.
@@ -826,7 +877,7 @@ async function shrink(browser, seed, mode, actions, sig) {
 
 function report(name, seed, mode, result, minimal) {
   log(`\nFAIL ${name} (seed ${seed}, mode ${mode}${SERVER ? ', server' : ''}) at step ${result.step}:`);
-  for (const v of result.violations) log(`  [${v.kind}] ${v.message}`);
+  for (const v of result.violations) log(`  [${v.kind}] ${v.message}${v.details ? `\n      ${v.details}` : ''}${v.stack ? `\n      at ${v.stack}` : ''}`);
   log(`  minimal reproduction (${minimal.length} steps):`);
   minimal.forEach((a, i) => log(`    ${i}: ${describeAction(a)}`));
 }

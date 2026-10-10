@@ -92,6 +92,22 @@ impl From<WireWrite> for ItemWrite {
     }
 }
 
+/// Repairs, in place, the writes whose data (or diff) has half a character (a lone surrogate escape,
+/// crate::transit::repair_lone_surrogates); whether any had.
+pub fn repair_writes(writes: &mut [ItemWrite]) -> bool {
+    let mut any = false;
+    for w in writes.iter_mut() {
+        if let Some(fixed) = crate::transit::repair_lone_surrogates(&w.data) {
+            w.data = fixed;
+            any = true;
+        }
+        if let Some(fixed) = crate::transit::repair_lone_surrogates(&w.title) {
+            w.title = fixed;
+        }
+    }
+    any
+}
+
 /// Item types a client may write into a workspace.
 const WRITABLE_TYPES: &[&str] = &[
     "folder", "file", "object", "block", "section", "trash", "task-container", "task", "tag", "multipage", "user-item", "comment", "template", "timer", "theme",

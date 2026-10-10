@@ -35,9 +35,11 @@
          :on-mouse-down (fn [^js e] (.preventDefault e) (on-choose i))
          :style (if (= :emoji group)
                   {:display :flex :align-items :center :gap "10px" :height "37px" :padding "0 8px" :flex-shrink 0
-                   :border-radius "4px" :cursor :pointer :color "white" :border "1px solid transparent"
-                   :background (when selected? "oklch(0.4 0.03 248)")
-                   :border-color (when selected? "oklch(0.5 0.03 248)")}
+                   :border-radius "4px" :cursor :pointer :color "white"
+                   ;; (Its parts, not the shorthand: React can't update one over the other.)
+                   :border-width "1px" :border-style :solid
+                   :border-color (if selected? "oklch(0.5 0.03 248)" "transparent")
+                   :background (when selected? "oklch(0.4 0.03 248)")}
                   {:display :flex :align-items :center :gap "10px" :height "31px" :padding "0 8px" :margin "0 5px"
                    :border-radius "5px" :cursor :pointer :color "white"
                    :background (when selected? "rgb(35,134,222)")})}

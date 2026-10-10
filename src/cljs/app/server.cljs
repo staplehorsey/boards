@@ -7,6 +7,7 @@
             [app.api :as api]
             [app.transit :as transit]
             [board.comment.state :as comments]
+            [board.input.state]
             [board.multiplayer.state]
             [items.model :as model]
             [items.realtime.state :as realtime]
@@ -286,9 +287,17 @@
         #js {:connected (fn [] (boolean (realtime/connected?)))
              ;; Changes waiting to be written or acknowledged.
              :saving (fn [] (realtime/saving?))
+             :syncState (fn [id] (clj->js (realtime/sync-state (uuid id))))
+             ;; The object whose text is being edited here, if any.
+             :editing (fn [] (some-> (flow/sub @flow/app-db :board.input.state/input-object-id) str))
+             :openRooms (fn [] (clj->js (vec (realtime/open-rooms))))
              :dropConnection realtime/drop-connection!
              :workspaceId (fn [] (str (:active-workspace-id @flow/app-db)))
              :selectedId (fn [] (str (:items.state.select/selected-item-id @flow/app-db)))
+             ;; Where another browser opens the selected item.
+             :selectedUrl (fn [] (let [db @flow/app-db]
+                                   (some->> (items/get-item db (:items.state.select/selected-item-id db))
+                                            (flow/sub db :items.url/labeled-url))))
              :objects (fn []
                         (let [db @flow/app-db
                               board-id (:items.state.select/selected-item-id db)]

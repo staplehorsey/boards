@@ -175,6 +175,13 @@
       (when (seq @queue) (flush!))))
   nil)
 
+(defn flush-pending!
+  "Applies the queued events now unless a flush is running: for an input
+  handler that reads the db, so it sees what the inputs before it did (a
+  second Escape pressed before the first one's events ran)."
+  []
+  (when (and (not flushing?) (seq @queue)) (flush!)))
+
 (defn dispatch-sync [event & args]
   (apply dispatch event args)
   (flush!))

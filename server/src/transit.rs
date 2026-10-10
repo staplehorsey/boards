@@ -367,3 +367,73 @@ mod tests {
         assert_eq!(decode(&encode(&v)), v);
     }
 }
+
+/// `text` (JSON) with every `\u` escape of a lone UTF-16 surrogate (half of a character)
+/// replaced by `\ufffd`; None when it has none. Rust strings can't hold half a character, so JSON with
+/// one doesn't parse: a client's text that has one (an emoji cut in half) is read with U+FFFD.
+pub fn repair_lone_surrogates(text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    let hex = |i: usize| -> Option<u16> {
+        let s = text.get(i..i + 4)?;
+        u16::from_str_radix(s, 16).ok()
+    };
+    // The code unit of a `\\uXXXX` escape at byte `i`, if there is one.
+    let escape_at = |i: usize| -> Option<u16> {
+        if b.get(i) == Some(&b'\\') && b.get(i + 1) == Some(&b'u') { hex(i + 2) } else { None }
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    let mut last = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        match escape_at(i) {
+            Some(0xD800..=0xDBFF) => {
+                if matches!(escape_at(i + 6), Some(0xDC00..=0xDFFF)) {
+                    i += 12;
+                } else {
+                    out.push_str(&text[last..i]);
+                    out.push_str("\\ufffd");
+                    changed = true;
+                    i += 6;
+                    last = i;
+                }
+            }
+            Some(0xDC00..=0xDFFF) => {
+                out.push_str(&text[last..i]);
+                out.push_str("\\ufffd");
+                changed = true;
+                i += 6;
+                last = i;
+            }
+            Some(_) => i += 6,
+            // Any other escape (an escaped backslash among them) is two bytes.
+            None => i += 2,
+        }
+    }
+    if !changed {
+        return None;
+    }
+    out.push_str(&text[last..]);
+    Some(out)
+}
+
+#[cfg(test)]
+mod surrogate_tests {
+    use super::repair_lone_surrogates;
+
+    #[test]
+    fn repairs_only_lone_halves() {
+        assert_eq!(repair_lone_surrogates(r#"{"a":"x\ud83d\ude00y"}"#), None);
+        assert_eq!(repair_lone_surrogates(r#"{"a":"x\ud83dy"}"#).as_deref(), Some(r#"{"a":"x\ufffdy"}"#));
+        assert_eq!(repair_lone_surrogates(r#"{"a":"\ude00"}"#).as_deref(), Some(r#"{"a":"\ufffd"}"#));
+        assert_eq!(repair_lone_surrogates(r#"{"a":"\ud83d"}"#).as_deref(), Some(r#"{"a":"\ufffd"}"#));
+        // An escaped backslash before "ud83d" is text, not an escape.
+        assert_eq!(repair_lone_surrogates(r#"{"a":"\\ud83d"}"#), None);
+        let fixed = repair_lone_surrogates(r#"{"a":"x\ud83d"}"#).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&fixed).unwrap()["a"], "x\u{fffd}");
+    }
+}

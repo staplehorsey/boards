@@ -141,13 +141,16 @@ pub fn apply(base: &mut Value, diff: &Value) {
 /// The stored data text with `diff` (transit JSON text; several, one to a line, are applied in order)
 /// applied: transit JSON text.
 pub fn merge(stored: &str, diff: &str) -> Result<String, String> {
-    let base: Value = serde_json::from_str(stored).map_err(|e| format!("stored data is not JSON: {e}"))?;
+    // (Data stored before half characters were repaired on the way in may still have one.)
+    let stored = crate::transit::repair_lone_surrogates(stored).unwrap_or_else(|| stored.to_string());
+    let base: Value = serde_json::from_str(&stored).map_err(|e| format!("stored data is not JSON: {e}"))?;
     if entries_ref(&base).is_none() {
         return Err("stored data is not a transit map".into());
     }
     let mut base = crate::transit::uncache(&base);
     for line in diff.lines().filter(|l| !l.is_empty()) {
-        let d: Value = serde_json::from_str(line).map_err(|e| format!("the diff is not JSON: {e}"))?;
+        let line = crate::transit::repair_lone_surrogates(line).unwrap_or_else(|| line.to_string());
+        let d: Value = serde_json::from_str(&line).map_err(|e| format!("the diff is not JSON: {e}"))?;
         apply(&mut base, &crate::transit::uncache(&d));
     }
     Ok(base.to_string())
@@ -167,7 +170,8 @@ pub fn compose(earlier: &str, later: &str) -> Option<String> {
 /// What the item's title is in transit data text: its `:title`, else its `:name` (the client's
 /// `item-title`).
 pub fn title_of(data: &str) -> String {
-    let Ok(v) = serde_json::from_str::<Value>(data) else { return String::new() };
+    let data = crate::transit::repair_lone_surrogates(data).unwrap_or_else(|| data.to_string());
+    let Ok(v) = serde_json::from_str::<Value>(&data) else { return String::new() };
     let v = crate::transit::uncache(&v);
     for key in ["~:title", "~:name"] {
         if let Some(s) = get(&v, key).and_then(Value::as_str) {

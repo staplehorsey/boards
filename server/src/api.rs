@@ -474,7 +474,8 @@ pub async fn call(
             // after `since`.
             let w: Uuid = param(&p, "workspace-id")?;
             let since: i64 = opt_param(&p, "since")?.unwrap_or(0);
-            let writes: Vec<ItemWrite> = opt_param(&p, "items")?.unwrap_or_default();
+            let mut writes: Vec<ItemWrite> = opt_param(&p, "items")?.unwrap_or_default();
+            items::repair_writes(&mut writes);
             let origin: Option<Uuid> = opt_param(&p, "connection")?;
             if writes.is_empty() {
                 ws::require(db, w, &user, Role::Viewer).await?;

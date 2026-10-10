@@ -34,16 +34,21 @@
         ;; (A line can be flat and an empty text has no width, as in the original.)
         (and (zero? (:width rect)) (zero? (:height rect))) (str "zero-size rect " (pr-str rect))))
 
+(defn- canonical
+  "`x` with every map sorted by key: two equal maps print alike whatever order their keys came in."
+  [x]
+  (clojure.walk/postwalk #(if (map? %) (into (sorted-map-by (fn [a b] (compare (str a) (str b)))) %) %) x))
+
 (defn- digest
   "What of an item must survive a reload: its place and its text, not caches."
   [item]
   (let [data (:data item)]
-    (pr-str [(:item-type item) (str (:parent-id item))
+    (pr-str (canonical [(:item-type item) (str (:parent-id item))
              (or (:title data) (:name data))
              (some-> (:rect data) (update-vals #(if (number? %) (js/Math.round %) %)))
              (:tag data) (:idx data) (:object-type data)
              (when (map? (:nodes data)) (vec (page-model/nodes->tokens (:nodes data))))
-             (:content data)])))
+             (:content data)]))))
 
 (defn fuzz-state
   "The state the UI fuzzer (parity/fuzz.mjs) checks its invariants against."
@@ -106,10 +111,13 @@
 (defn- wanted?
   "?parity in the URL (a parity run, always local), or a page the UI fuzzer
   (parity/fuzz.mjs) drives, which marks its tab: in server mode too, and across
-  reloads and the app's own navigation."
+  reloads and the app's own navigation. (A parity run marks its tab too: an item
+  opened puts its address in the bar without the ?parity, and a reload is of that.)"
   []
-  (or (.has (js/URLSearchParams. js/location.search) "parity")
-      (some? (try (.getItem js/sessionStorage "boards.fuzz") (catch :default _ nil)))))
+  (let [marked? #(some? (try (.getItem js/sessionStorage %) (catch :default _ nil)))]
+    (if (.has (js/URLSearchParams. js/location.search) "parity")
+      (do (try (.setItem js/sessionStorage "boards.parity" "1") (catch :default _ nil)) true)
+      (or (marked? "boards.parity") (marked? "boards.fuzz")))))
 
 (defn install! []
   (when (wanted?)
