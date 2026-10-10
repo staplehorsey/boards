@@ -58,9 +58,10 @@
   [connection heard at]
   (if-let [[x y] (smooth/value connection :pos at)] {:x x :y y} heard))
 
-(defn- set-translate! [^js el {:keys [x y]}]
+(defn- set-place! [^js el {:keys [x y]}]
   (when (and (number? x) (number? y))
-    (.setAttribute el "transform" (str "translate(" x " " y ")"))))
+    (.setAttribute el "x" x)
+    (.setAttribute el "y" y)))
 
 (defn- set-rect! [^js el {ox :x oy :y} {:keys [x y]}]
   (when (and (number? x) (number? y))
@@ -73,7 +74,7 @@
   "Puts the cursors and selection rects where the pointers are drawn now;
   truthy while one still moves."
   [at]
-  (.forEach cursor-els (fn [^js c connection] (when (.-pos c) (set-translate! (.-el c) (pointer-at connection (.-pos c) at)))))
+  (.forEach cursor-els (fn [^js c connection] (when (.-pos c) (set-place! (.-el c) (pointer-at connection (.-pos c) at)))))
   (.forEach rect-els (fn [^js c connection] (set-rect! (.-el c) (.-origin c) (pointer-at connection (.-pos c) at))))
   (smooth/any-moving? :pos at))
 
@@ -89,7 +90,7 @@
               (if el
                 (let [pos @last-pos]
                   (.set cursor-els connection #js {:el el :pos pos})
-                  (set-translate! el (pointer-at connection pos (smooth/now)))
+                  (set-place! el (pointer-at connection pos (smooth/now)))
                   (smooth/kick!))
                 (.delete cursor-els connection)))]
     (fn [connection {:keys [name color]} pos scale]
@@ -101,15 +102,17 @@
         (some-> (.get cursor-els connection) (aset "pos" pos))
         (smooth/kick!)
         (when shown
-          [:g {:ref ref :opacity (if pos 1 0) :style {:transition "opacity .2s"} :data-collaborator label}
-           [:svg {:x 0 :y 0 :width (* scale w) :height (* scale 29)
-                  :view-box (str "0 0 " w " 29") :style {:overflow :visible}}
-            [:path {:d "M.514 1.663L2.36 12.666c.148.882 1.286 1.134 1.803.418l2.893-4.007s0 0 0 0L11.8 7.588c.85-.266.956-1.428.159-1.837L1.963.612C1.239.24.376.842.514 1.662z"
-                    :stroke "#FFFFFF" :stroke-width 1 :fill color}]
-            [:rect {:x 9 :y 12 :width (+ width 7) :height 17 :rx 2 :ry 2 :fill color}]
-            [:text {:x 13 :y 24 :text-anchor :start :font-family "Dinsical, system-ui, sans-serif"
-                    :font-size 12 :font-weight 500 :fill "#FFFFFF"}
-             label]]])))))
+          ;; (Its place, x and y, is set every frame: draw-pointers.)
+          [:svg {:ref ref :width (* scale w) :height (* scale 29)
+                 :view-box (str "0 0 " w " 29") :opacity (if pos 1 0)
+                 :style {:transition "opacity .2s" :overflow :visible}
+                 :data-collaborator label}
+           [:path {:d "M.514 1.663L2.36 12.666c.148.882 1.286 1.134 1.803.418l2.893-4.007s0 0 0 0L11.8 7.588c.85-.266.956-1.428.159-1.837L1.963.612C1.239.24.376.842.514 1.662z"
+                   :stroke "#FFFFFF" :stroke-width 1 :fill color}]
+           [:rect {:x 9 :y 12 :width (+ width 7) :height 17 :rx 2 :ry 2 :fill color}]
+           [:text {:x 13 :y 24 :text-anchor :start :font-family "Dinsical, system-ui, sans-serif"
+                   :font-size 12 :font-weight 500 :fill "#FFFFFF"}
+            label]])))))
 
 (defn- outline
   "An object's outline in someone's color, `scale` board units to a pixel,
@@ -271,12 +274,20 @@
          (let [shown (atom nil)
                k [::follow (str file-id)]]
            (smooth/on-frame! k (fn [at]
-                                 (when-let [[x y w h] (smooth/value connection :view at)]
-                                   (let [rect {:x x :y y :width w :height h}]
-                                     (when (and (.-current applied) (not= rect @shown) (pos? w) (pos? h))
-                                       (reset! shown rect)
-                                       (go! rect))))
-                                 (smooth/moving? connection :view at)))
+                                 (let [{z :zoom o :offset} (.-current applied)
+                                       db @flow/app-db]
+                                   (if (and z (or (not= z (flow/sub db ::viewport/zoom vk))
+                                                  (not= o (flow/sub db ::viewport/stage-offset vk))))
+                                     ;; Moved by hand since: no longer following (see below).
+                                     (do (set! (.-current applied) nil)
+                                         (flow/dispatch ::mp/unfollow file-id)
+                                         false)
+                                     (do (when-let [[x y w h] (smooth/value connection :view at)]
+                                           (let [rect {:x x :y y :width w :height h}]
+                                             (when (and z (not= rect @shown) (pos? w) (pos? h))
+                                               (reset! shown rect)
+                                               (go! rect))))
+                                         (smooth/moving? connection :view at))))))
            (fn [] (smooth/on-frame! k nil)))))
      #js [connection])
     ;; The followed view changed (or following began): go there.

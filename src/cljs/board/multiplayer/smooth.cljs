@@ -21,7 +21,7 @@
   - corrections: when a sample arrives, the jump it would make (from the
     prediction, or from a change of the clock or the buffer) is kept as an
     offset that fades out over ~60 ms instead of being drawn at once; only
-    a real jump (the pointer coming back after a while, or a leap of more
+    a real jump (the pointer leaving the board and coming back, or a leap of more
     than `snap-distance`) is drawn as one;
   - a sender sends only what changes: when no sample follows for a while
     (twice the time between samples), it has stopped, and the prediction
@@ -44,9 +44,10 @@
 (def snap-distance
   "A correction larger than this (board units) is drawn as a jump."
   1200)
-(def ^:private idle-ms
-  "A track silent this long starts again from its next sample (no glide from where it was)."
-  1000)
+(def ^:private still-ms
+  "A track silent this long (or four times the time between samples) was still:
+  it stayed where it was until a sample-time before its next sample."
+  250)
 
 (defonce ^:private clocks (js/Map.))
 (defonce ^:private tracks (js/Map.))
@@ -149,7 +150,8 @@
         p (evaluate tr (sender-time c at))
         err (.-err tr)]
     (when p
-      (if err
+      ;; (Faded out once frames stop for it, so that it rests exactly where the samples say.)
+      (if (and err (< (- at (.-errAt tr)) (* 5 settle-ms)))
         (let [f (js/Math.exp (- (/ (- at (.-errAt tr)) settle-ms)))]
           (mapv (fn [x e] (+ x (* e f))) p err))
         p))))
@@ -171,15 +173,19 @@
     (cond
       ;; Out of order (an older frame): dropped.
       (and last-t (<= t last-t)) nil
-      ;; A fresh start: nothing to glide from.
-      (or (.-ended tr) (zero? n) (> (- t last-t) idle-ms))
+      ;; A fresh start (the pointer came back, another move): nothing to glide from.
+      (or (.-ended tr) (zero? n))
       (do (heard! c t at)
           (set! (.-samples tr) #js [[t v]])
           (set! (.-ended tr) false)
           (set! (.-err tr) nil))
       :else
-      (let [before (shown tr at)]
+      (let [before (shown tr at)
+            gap (.-gap c)]
         (heard! c t at)
+        ;; After a silence, the motion starts from where it rested, a sample-time before.
+        (when (> (- t last-t) (max still-ms (* 4 gap)))
+          (.push s [(- t gap) (second (aget s (dec n)))]))
         (.push s [t v])
         ;; Only what is still to be drawn, and a little before it, is kept.
         (let [keep-from (- (sender-time c at) 500)]
@@ -195,7 +201,14 @@
   buffered still plays out, then it holds its last value."
   [connection kind]
   (when-let [^js tr (.get tracks (key-of connection kind))]
-    (set! (.-ended tr) true)))
+    (let [at (now)
+          before (shown tr at)]
+      (set! (.-ended tr) true)
+      ;; A prediction past the last sample is given back smoothly too.
+      (let [after (evaluate tr (sender-time (.-clock tr) at))]
+        (when (and before after (< 0.01 (distance before after) snap-distance))
+          (set! (.-err tr) (mapv - before after))
+          (set! (.-errAt tr) at))))))
 
 (defn forget!
   "`connection` is gone: its tracks and its clock with it."
