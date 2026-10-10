@@ -150,7 +150,7 @@ await run('account settings', async browser => {
     codes = await dialog.locator('[data-recovery-code]').allInnerTexts();
     assert.equal(codes.length, 10);
     assert.ok(codes.every(c => /^[a-z0-9]{5}-[a-z0-9]{5}$/.test(c)), codes.join());
-    await dialog.getByRole('button', {name: 'Back to workspace'}).click();
+    await dialog.getByRole('button', {name: 'Close'}).click();
     await me.locator('[data-wc=two-factor]').getByText('Enabled').waitFor();
     assert.equal((await api(me, 'account.get-user')).body['totp-enabled'], true);
   });

@@ -2,7 +2,7 @@
 // viewer sees in place of Share, and the Export shortcut with the canvas focused.
 //
 //   BOARDS_URL=http://localhost:8297 node tests/server/chrome.mjs
-import {api, assert, email, login, run, step, waitFor} from './lib.mjs';
+import {api, assert, email, login, run, step, waitFor, closeSettings} from './lib.mjs';
 
 await run('chrome', async browser => {
   const alice = await login(browser, 'Alice');
@@ -22,8 +22,8 @@ await run('chrome', async browser => {
     await page.waitForTimeout(300);
     await page.keyboard.press('Enter');
     await page.waitForTimeout(500);
-    assert.ok(await page.getByText('Members', {exact: true}).count() > 0, 'the settings open on the members tab');
-    await page.keyboard.press('Escape');
+    assert.ok(await page.getByText('People', {exact: true}).count() > 0, 'the settings open on the members tab');
+    await closeSettings(page);
   });
 
   await step('the Export shortcut opens the dialog with the canvas focused', async () => {

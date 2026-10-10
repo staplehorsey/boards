@@ -119,6 +119,11 @@
           :class (cx body-text (css :color (v :fg-subtler) :margin-left "8px" :flex-shrink 0))}
    text])
 
+(defn- chevron
+  "The select-like button's chevron, pushed to the end. Original: $W.a9d."
+  []
+  [:div {:class "us-65f8c5c3 us-687a0a88 us-095ad1d2 us-e86e1d3e"} [common.icon/icon {:icon :chevron-down-12}]])
+
 (defn- email-entry
   "One email: the menu (when there's something to do), Default, or Verify.
   Original: S_i with Q_i and P_i."
@@ -133,7 +138,13 @@
                  :class (cx body-text (css :cursor :pointer :min-width 0 :overflow :hidden :text-overflow :ellipsis))
                  :on-click #(swap! open? not)
                  :on-key-down (fn [^js e] (when (#{"Enter" " "} (.-key e)) (.preventDefault e) (swap! open? not)))}
-          email (if pending? " …" " ▾")]
+          email
+          [:span {:class (css :display :inline-block :position :relative :padding-left "8px")}
+           (if pending?
+             "…"
+             ;; Original: R_i, an 8px chevron.
+             [common.icon/icon {:icon :chevron-down-16 :width 8 :height 8
+                                :class (css :display :inline-block :margin-right "12px" :margin-left "2px")}])]]
          [:span {:class (cx body-text (css :min-width 0 :overflow :hidden :text-overflow :ellipsis))} email])
        (when default?
          [email-badge "Default" "The default email is where monthly product updates are sent. It’s also used as a fallback if an email connected to a workspace is removed."])
@@ -280,8 +291,11 @@
           verified (<sub :account.state.email/verified-emails)]
       [:div {:class (css :position :relative :min-width 0)}
        [styled-button {:variant :secondary :size :xs :on-click #(swap! open? not)
+                       :class (css :max-width "100%" :margin-left :auto :flex-shrink 1)
                        :aria-label (str "Email for " (:name workspace))}
-        [:span {:class (cx body-text (css :min-width 0 :overflow :hidden :text-overflow :ellipsis))} email " ▾"]]
+        [:div {:class (css :display :flex :align-items :center :min-width 0 :overflow :hidden)}
+         [:span {:class (cx "us-dae0b73e us-7abbff65 us-bc32e561" (css :overflow :hidden :text-overflow :ellipsis :white-space :nowrap))} email]]
+        [chevron]]
        [popup open?
         (for [e verified]
           ^{:key e}

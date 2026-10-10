@@ -97,6 +97,13 @@
 (defn- primary [props & children]
   (into [styled-button (merge {:variant :primary :tint :purple :size :s} props)] children))
 
+(defn- list-card
+  "A workspace page's list: the original's card (p8) without its 600px
+  centred column, as the workspace pages run to the page's 800px."
+  [props & children]
+  (into [:div (assoc props :class "us-98a4f358 us-17979cfb us-70ba5c6d us-193fa91d us-3423d080 us-571392bc us-4286499f")]
+        children))
+
 (defn- row
   "A row of a card: the original's row (S4): 16px padding, a divider under
   every row but the last."
@@ -179,7 +186,7 @@
        (when (and admin? (seq (get-value :role-requests)))
          [:div {:style {:margin-bottom "20px"} :data-wc "role-requests"}
           [heading "Editor access requests"]
-          (into [l/card {}] (for [{:keys [user-id name email] :as r} (get-value :role-requests)]
+          (into [list-card {}] (for [{:keys [user-id name email] :as r} (get-value :role-requests)]
             ^{:key (str user-id)}
             [row
              [person r]
@@ -187,7 +194,7 @@
              [primary {:on-click #(settings/resolve-role-request! user-id true) :aria-label (str "Approve " email)} "Approve"]
              [button {:on-click #(settings/resolve-role-request! user-id false) :aria-label (str "Deny " email)} "Deny"]]))])
        [heading "Members"]
-       (into [l/card {}] (for [{:keys [user-id role] :as m} (get-value :members)]
+       (into [list-card {}] (for [{:keys [user-id role] :as m} (get-value :members)]
          ^{:key (str user-id)}
          [row
           [person m]
@@ -205,7 +212,7 @@
        (when (seq (get-value :invitations))
          [:div {:style {:margin-top "20px"}}
           [heading "Pending invitations"]
-          (into [l/card {}] (for [{:keys [invitation-id email role invited-by] expired? :expired? :as invitation} (get-value :invitations)]
+          (into [list-card {}] (for [{:keys [invitation-id email role invited-by] expired? :expired? :as invitation} (get-value :invitations)]
             ^{:key (str invitation-id)}
             [row
              [person {:email email :name nil}]
@@ -278,7 +285,7 @@
           [button {:on-click #(settings/leave-team! team-id) :data-wc "leave-team"} "Leave team"])]
        [team-home-setting team admin?]
        [default-role-setting team admin?]
-       (into [l/card {}] (for [{:keys [user-id role] :as m} members]
+       (into [list-card {}] (for [{:keys [user-id role] :as m} members]
          ^{:key (str user-id)}
          [row [person m]
           (if admin?
@@ -328,7 +335,7 @@
         [primary {:on-click submit :disabled? (str/blank? @name)} "Create team"]]
        [:div {:style {:margin-bottom "12px"}}
         [private-checkbox {:checked? @private? :label "Private team" :on-change #(reset! private? %)}]]
-       (into [l/card {}] (for [{:keys [team-id name member-count] private? :private? member? :member? :as team} shown]
+       (into [list-card {}] (for [{:keys [team-id name member-count] private? :private? member? :member? :as team} shown]
          ^{:key (str team-id)}
          [row
           [:div {:style {:flex 1 :font-weight 500} :data-wc "team-row"} name
@@ -715,7 +722,7 @@
        (when-let [notice (get-value :notice)] [hint notice])
        (if (get-value :sign-in-unsupported?)
          [hint settings/not-yet " Everyone signs in with the server's sign-in page for now."]
-         [l/card {}
+         [list-card {}
           [toggle {:label "Email and password" :checked? (:password? sign-in) :disabled? (not admin?)
                    :description "People can sign in with an email address and a password."
                    :on-change #(settings/update-sign-in! {:password? %})}]
@@ -781,7 +788,7 @@
          [:div {:style {:padding "10px" :background bg-subtlest :border-radius "6px" :margin-bottom "10px"}}
           [:div {:style {:font-size "13px"}} "Copy the token now: it won't be shown again."]
           [copy-field "New API token" new-token]])
-       (into [l/card {}] (for [{:keys [token-id name] :as t} (get-value :tokens)
+       (into [list-card {}] (for [{:keys [token-id name] :as t} (get-value :tokens)
              :when (= workspace-id (:workspace-id t))]
          ^{:key (str token-id)}
          [row [:div {:style {:flex 1 :font-weight 500}} name]
@@ -863,7 +870,7 @@
        [heading "Custom emojis"]
        (if (empty? emojis)
          [hint "No custom emojis yet."]
-         (into [l/card {}] (for [{:keys [emoji-id name url created-by]} emojis]
+         (into [list-card {}] (for [{:keys [emoji-id name url created-by]} emojis]
            ^{:key (str emoji-id)}
            [row
             [:img {:src url :alt (str ":" name ":") :style {:width "28px" :height "28px" :object-fit :contain}}]
@@ -995,8 +1002,9 @@
      [:div {:role :tabpanel
             :class (css :flex 1 :min-width 0 :min-height 0 :overflow-y :auto :scrollbar-gutter :stable :padding-block "40px"
                         :padding-inline "32px" :background-color (v :bg-canvas))}
-      [:div {:class (css :display :flex :flex-direction :column :align-items :stretch :max-width "800px" :width "100%"
-                         :margin-inline :auto)}
+      ;; The original's Account and Preferences pages pass a 600px column (us-3162ed18); the rest are 800px.
+      [:div {:class (cx (css :display :flex :flex-direction :column :align-items :stretch :width "100%" :margin-inline :auto)
+                        (if (#{:account :prefs} tab) "us-3162ed18" (css :max-width "800px")))}
        [:h1 {:class (cx "us-d056ff45" (css :margin-bottom "24px" :color (v :fg-base)))} (page-title tab)]
        (when error
          [:div {:role :alert :class (css :color (v :fg-accent-danger) :margin-bottom "12px" :font-weight 500)} error])

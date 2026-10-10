@@ -8,7 +8,7 @@ import {BASE, assert, email, login, ready, run, step, waitFor, choose, chosen} f
 
 const dialog = page => page.getByRole('dialog', {name: 'Workspace settings'});
 
-async function openSettings(page, tab = 'Members') {
+async function openSettings(page, tab = 'People') {
   await page.getByRole('button', {name: 'Workspace menu'}).click();
   await page.getByRole('menuitem', {name: 'Settings'}).click();
   await dialog(page).getByRole('tab', {name: tab}).click();

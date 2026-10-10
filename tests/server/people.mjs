@@ -41,7 +41,7 @@ await run('people', async browser => {
 
   await step('resend an invitation: a new link, and the old one stops working', async () => {
     const first = await owner.call('workspace.invite', {'workspace-id': w, email: newcomer.email, role: 'member'});
-    await openTab(ownerPage, 'Members');
+    await openTab(ownerPage, 'People');
     await ownerPage.getByRole('button', {name: `Resend ${newcomer.email}`}).click();
     await ownerPage.getByText('Invite resent.').waitFor();
     const url = await ownerPage.getByLabel('Invite link').inputValue();

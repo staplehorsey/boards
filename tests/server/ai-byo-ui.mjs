@@ -10,7 +10,7 @@
 //   (a server with AI_KEYS_SECRET and without ANTHROPIC_API_KEY)
 import http from 'node:http';
 import {gunzipSync} from 'node:zlib';
-import {api, assert, login, openSettings, run, step, waitFor, choose} from './lib.mjs';
+import {api, assert, login, openSettings, run, step, waitFor, choose, closeSettings} from './lib.mjs';
 
 const stubPort = Number(process.env.AI_STUB_PORT || 0);
 if (!stubPort) { console.log('skipped: set AI_STUB_PORT'); process.exit(0); }
@@ -63,7 +63,7 @@ await run('bring your own AI UI', async browser => {
   });
 
   await step('the agent answers on the key', async () => {
-    await page.keyboard.press('Escape');
+    await closeSettings(page);
     const input = page.locator('[data-wc="ai-chat-input"]');
     await input.waitFor();
     await input.fill('Hi there');
@@ -85,7 +85,7 @@ await run('bring your own AI UI', async browser => {
     await waitFor(async () => (await api(page, 'ai.get-settings', {'workspace-id': w}))['allow-personal?'] === false, {message: 'saved'});
     await allow.click();
     await waitFor(async () => (await api(page, 'ai.get-settings', {'workspace-id': w}))['allow-personal?'] === true, {message: 'back on'});
-    await page.keyboard.press('Escape');
+    await closeSettings(page);
   });
 
   await step('a bug report\'s snapshot of the app has no key in it', async () => {

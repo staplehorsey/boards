@@ -5,7 +5,7 @@
 //
 //   AUTH=builtin DEV_AUTH=1 DEV_MAIL=off … (a server without SMTP_URL)
 //   BOARDS_URL=http://localhost:8853 node tests/server/mail-off.mjs
-import {BASE, api, assert, email, login, run, step, waitFor} from './lib.mjs';
+import {BASE, api, assert, email, login, run, step, waitFor, closeSettings} from './lib.mjs';
 
 const dialog = page => page.getByRole('dialog', {name: 'Workspace settings'});
 const outbox = async to => (await fetch(`${BASE}/auth/dev-mail?to=${encodeURIComponent(to)}&run=1`)).json();
@@ -51,7 +51,7 @@ await run('mail off', async browser => {
     assert.equal(await d.getByText('Messages are sent to the email associated with the workspace.').count(), 0);
     assert.equal(await d.getByText('Daily digest').count(), 0);
     assert.equal(await d.getByRole('columnheader', {name: 'Activity'}).count(), 0);
-    await page.keyboard.press('Escape');
+    await closeSettings(page);
   });
 
   await step('an admin\'s reset link for a member is shown, not emailed', async () => {

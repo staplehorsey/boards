@@ -4,7 +4,7 @@
 // Settings → General, after which the Share dialog offers no public access.
 //
 //   BOARDS_URL=http://localhost:8850 node tests/server/sharing-extras-ui.mjs
-import {BASE, api, assert, email, login, run, step, waitFor, choose} from './lib.mjs';
+import {BASE, api, assert, email, login, run, step, waitFor, choose, closeSettings} from './lib.mjs';
 
 await run('sharing extras UI', async browser => {
   const ann = await login(browser, 'XtraAnn');
@@ -62,7 +62,7 @@ await run('sharing extras UI', async browser => {
     await choose(dialog.getByLabel('Public link access'), 'disabled');
     await waitFor(async () => (await api(page, 'workspace.get-link-access', {'workspace-id': await page.evaluate(() => window.__boards.workspaceId())}))['workspace-external-links'] === 'disabled',
       {message: 'saved'});
-    await page.keyboard.press('Escape');
+    await closeSettings(page);
     await page.locator('[data-wc="share-button"]').click();
     await page.locator('[data-wc="share-links-disabled"]').waitFor();
     assert.equal(await page.locator('[data-wc="share-public-access"]').count(), 0);

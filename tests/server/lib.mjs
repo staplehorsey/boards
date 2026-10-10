@@ -142,3 +142,10 @@ export async function optionLabels(field) {
   await options.first().waitFor({state: 'detached'});
   return labels;
 }
+
+// Leaves the settings page by its back link, as the original's settings (a page, not a dialog) take no Escape.
+export async function closeSettings(page) {
+  const settings = page.getByRole('dialog', {name: 'Workspace settings'});
+  await settings.getByRole('button', {name: 'Back to workspace'}).click();
+  await settings.waitFor({state: 'detached'});
+}
