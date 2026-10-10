@@ -6,7 +6,7 @@
 //   BOARDS_URL=http://localhost:8731 node tests/server/people.mjs
 //
 // Needs a server with DEV_AUTH=1.
-import {BASE, assert, ready, run, step, waitFor} from './lib.mjs';
+import {BASE, assert, ready, run, step, waitFor, choose} from './lib.mjs';
 import {boardWrite, join, rejects, user} from './lib-api.mjs';
 
 async function open(browser, who, w) {
@@ -41,7 +41,7 @@ await run('people', async browser => {
 
   await step('resend an invitation: a new link, and the old one stops working', async () => {
     const first = await owner.call('workspace.invite', {'workspace-id': w, email: newcomer.email, role: 'member'});
-    await openTab(ownerPage, 'Members');
+    await openTab(ownerPage, 'People');
     await ownerPage.getByRole('button', {name: `Resend ${newcomer.email}`}).click();
     await ownerPage.getByText('Invite resent.').waitFor();
     const url = await ownerPage.getByLabel('Invite link').inputValue();
@@ -87,7 +87,7 @@ await run('people', async browser => {
     await ownerPage.getByRole('button', {name: 'Download as CSV'}).click();
     const csv = await (await download).createReadStream().then(s => new Promise(r => { let t = ''; s.on('data', d => t += d); s.on('end', () => r(t)); }));
     assert.match(csv, new RegExp(`"${guest.email}",[^\\n]*"Plans","editor"`));
-    await row.getByLabel(`Promote ${guest.email} as`).selectOption('viewer');
+    await choose(row.getByLabel(`Promote ${guest.email} as`), 'viewer');
     await row.getByRole('button', {name: 'Promote to workspace member'}).click();
     await ownerPage.getByText('Promoted to workspace viewer').waitFor();
     await row.waitFor({state: 'detached'});

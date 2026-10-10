@@ -49,14 +49,14 @@ await run('history flows', async browser => {
   });
   const has = (texts, word) => texts.some(t => t.includes(word));
   const step_ = async button => { await button.click(); await settle(400); };
-  const prev = () => page.locator('[aria-label="Previous change"]');
-  const next = () => page.locator('[aria-label="Next change"]');
+  const prev = () => page.locator('[aria-label="Previous step"]');
+  const next = () => page.locator('[aria-label="Next step"]');
   await page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
   if (process.env.DEBUG_LOG) console.log(JSON.stringify((await api(page, 'items.list-log', {'item-id': boardId, limit: 50})).map(e => ({k: e.ktag, t: e.type, id: String(e['item-id']).slice(0, 4), del: e.item?.deleted, before: e.before === undefined ? 'undef' : e.before === null ? 'null' : (e.before.deleted ? 'deleted' : 'live'), text: JSON.stringify(e.item?.data?.content ?? '').slice(0, 30)}))));
 
   await step('looking back: each change shows the board as it was', async () => {
     await page.locator('[aria-label="Time machine"]').click();
-    await page.locator('[data-wc="history-timeline"] button').first().waitFor();
+    await page.locator('[data-wc="history-timeline"] [data-wc="history-segment"]').first().waitFor();
     let s = await session();
     assert.equal(s.reverse, true);
     assert.ok(s.changes >= 4, `${s.changes} changes`);
@@ -105,7 +105,7 @@ await run('history flows', async browser => {
   await step('replaying forward from the first change', async () => {
     // Opens and closes a session to learn the pane, then replays.
     await page.locator('[aria-label="Time machine"]').click();
-    await page.locator('[data-wc="history-timeline"] button').first().waitFor();
+    await page.locator('[data-wc="history-timeline"] [data-wc="history-segment"]').first().waitFor();
     await page.evaluate(() => {
       const c = $CLJS.cljs.core, kw = (n, ns) => ns ? c.keyword(ns, n) : c.keyword(n);
       window.__pane = c.first(c.keys(c.get(c.deref($CLJS.uni.flow.app_db), kw('sessions', 'board.history.state'))));
@@ -135,7 +135,7 @@ await run('history flows', async browser => {
     const boards = async () => (await page.evaluate(() => window.__boards.tree())).filter(i => i.type === 'file').length;
     const before = await boards();
     await page.locator('[aria-label="Time machine"]').click();
-    await page.locator('[data-wc="history-timeline"] button').first().waitFor();
+    await page.locator('[data-wc="history-timeline"] [data-wc="history-segment"]').first().waitFor();
     // Back to the version with both notes and Alpha unedited.
     for (let i = 0; i < 15; i++) {
       const s = await session();
@@ -164,7 +164,7 @@ await run('history flows', async browser => {
     await ready(page);
     await page.locator('[data-wc=page-viewport] [data-block-id]', {hasText: 'Added later'}).waitFor();
     await page.locator('[aria-label="Version history"]').click();
-    await page.locator('[data-wc="history-timeline"] button').first().waitFor();
+    await page.locator('[data-wc="history-timeline"] [data-wc="history-segment"]').first().waitFor();
     const shown = async () => (await page.locator('[data-wc=editor-page-history]').innerText().catch(() => ''));
     await waitFor(async () => (await shown()).includes('Added later'), {message: 'the newest change shows the doc as it is'});
     let seen = await shown();

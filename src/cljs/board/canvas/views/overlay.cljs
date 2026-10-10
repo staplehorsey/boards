@@ -160,7 +160,9 @@
   [vk]
   (let [history? (<sub :board.history.state/history-mode? (:pane-id vk))]
     [:<>
-     ^{:key "placeholder"} [placeholder-views/placeholder-chrome vk]
+     ;; A tool's placement preview: on a board one may write to, outside history mode (EMg in aeh).
+     (when (and (<sub :board.state.access/readwrite? vk) (not history?))
+       ^{:key "placeholder"} [placeholder-views/placeholder-chrome vk])
      ;; The connector layers (ech) are board.multiplayer.views/cursors.
      ^{:key "connectors"} [:g]
      ^{:key "hover"} [hover-views/hover-layer vk]

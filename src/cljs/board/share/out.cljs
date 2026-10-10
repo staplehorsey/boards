@@ -119,14 +119,17 @@
   and 512*512, the export's size and 32767 by 32767 / 2^28 pixels, WQf),
   `:transparent?` leaves the canvas color out, `:content-only?` and `:frames?`
   bound a frame's export by its content (board.share.layout) and `:watermark?`
-  adds the Boards mark under the content."
-  [children {:keys [color-mapping progress on-load ids scale max-pixels transparent? content-only? frames? watermark? frame-names?]
+  adds the Boards mark under the content; `:no-garbage-rect?` answers nil for
+  an empty board instead of a blank 42px square."
+  [children {:keys [color-mapping progress on-load ids scale max-pixels transparent? content-only? frames? watermark? frame-names? no-garbage-rect?]
              :or {scale max-scale max-pixels max-pixels-default}}]
   (let [objects (cond->> (drawable-objects children)
                   ids (filter #(contains? ids (:item-id %))))
         content (if ids
                   (rect/bounding-rect (keep #(layout/object-bounds {:content-only? content-only? :frames? frames?} %) objects))
-                  (content-rect objects))]
+                  ;; An empty board is a 42px square of its canvas (EK's rect when there are no
+                  ;; bounds), so its export is a small blank image rather than nothing.
+                  (or (content-rect objects) (when-not no-garbage-rect? {:x 0 :y 0 :width 42 :height 42})))]
     (if-not content
       (js/Promise.resolve nil)
       (-> (if watermark? @mark-image (js/Promise.resolve nil))

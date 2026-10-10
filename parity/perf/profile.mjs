@@ -60,6 +60,16 @@ if (name === 'type-doc') {
   await page.keyboard.press('Enter');
   await settle(page);
 }
+if (name === 'zoom-after-edit') {
+  await page.mouse.dblclick(note(0).x + 30, note(0).y + 60);
+  await settle(page);
+  await sleep(400);
+  await page.keyboard.type('abc');
+  await page.keyboard.press('Escape');
+  await page.mouse.click(1300, 900);
+  await settle(page);
+  await sleep(500);
+}
 if (name === 'type-sticky') {
   await page.mouse.dblclick(note(0).x + 30, note(0).y + 60);
   await settle(page);
@@ -147,7 +157,7 @@ const o = {trace: false, wait: 2500, around: async f => { console.log('before mo
 if (!name.startsWith('drag')) await cdp.send('Profiler.start');
 if (name.startsWith('drag')) summary = await dragPath(page, cdp, center(note(0)), {x: center(note(0)).x + 400, y: center(note(0)).y + 300}, o);
 else if (name === 'pan') summary = await wheel(page, cdp, {x: 700, y: 500}, {dy: 8, dx: 3, ...o});
-else if (name === 'zoom') summary = await wheel(page, cdp, {x: 700, y: 500}, {dy: -3, modifiers: 2, ...o});
+else if (name.startsWith('zoom')) summary = await wheel(page, cdp, {x: 700, y: 500}, {dy: -3, modifiers: 2, ...o});
 else if (name === 'type-sticky') summary = await typeText(page, cdp, ' the quick brown fox jumps over the lazy dog', o);
 else if (name === 'type-doc') summary = await typeText(page, cdp, 'the quick brown fox jumps over the lazy dog, again and again', o);
 else await sleep(2000);

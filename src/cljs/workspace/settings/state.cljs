@@ -36,6 +36,21 @@
 (defn set-value [db k v] (assoc-in db [::root k] v))
 
 (flow/reg-event ::open-settings open-settings)
+
+;; The settings are a page of their own at /settings/<tab>, as the original's
+;; settings routes are (settings.routes/->people-with-workspace-key and the
+;; rest, one root view each); a link to one opens it.
+(defmethod red.router/go-route :settings.routes/->settings [db [_ {:keys [tab]}]]
+  (open-settings db (keyword (or (not-empty tab) "members"))))
+
+(defn start
+  "Opens the settings when the app starts at a /settings/<tab> URL."
+  [db]
+  (let [route (red.router/url->route js/location.pathname)]
+    (cond-> db
+      (= :settings.routes/->settings (first route)) (flow/dispatch-next :red.router/go route))))
+
+(flow/reg-event ::start start)
 (flow/reg-event ::close-settings close-settings)
 (flow/reg-event ::set-tab set-tab)
 (flow/reg-event ::set-value set-value)

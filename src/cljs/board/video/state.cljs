@@ -33,4 +33,4 @@
                                     (not (get-in o [:data :deleted]))
                                     (contains? players (:item-id o)))))
                      (sort-by (comp str :item-id))))
-              (fn [vk] {:items [:items.state/parent-children (:file-id vk)] :players [::players]}))
+              (fn [vk] {:items [:items.state/children-of-kind (:file-id vk) :object :attachment] :players [::players]}))

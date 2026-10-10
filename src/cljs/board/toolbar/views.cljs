@@ -256,7 +256,17 @@
                     (update :class cx (css :transition "left .1s ease-in") (css :position :absolute)
                             (if dragging (css :opacity 1) (css :opacity 0)))
                     (update :style merge {:left (if on-toolbar? -60 @left)})
-                    (merge press-handlers {:on-click #(.stopPropagation %)}))
+                    (merge press-handlers
+                           ;; The copy slides away (to -60) as soon as the toolbar sees the pointer,
+                           ;; which can be just after the press: the pointer then "leaves" it without
+                           ;; moving, and that is no drag. Only a pointer that moved drags it. (The
+                           ;; original's copy takes no press at all, d3f's wa.)
+                           (when press-handlers
+                             {:on-mouse-leave (fn [^js e]
+                                                (when (and @pressed? (not @dragging?)
+                                                           (let [s @start] (> (js/Math.hypot (- (.-pageX e) (:x s)) (- (.-pageY e) (:y s))) 3)))
+                                                  (start-drag!)))})
+                           {:on-click #(.stopPropagation %)}))
           handle (merge props
                         {:ref #(reset! el %)
                          :class (cx (:class props) (css :touch-action :none)
