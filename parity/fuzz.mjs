@@ -690,7 +690,13 @@ async function converge(s) {
     diff = compareDigests(x, y, [sel]);
     if (!diff) return null;
   }
-  return `clients A and B disagree on the open item: ${diff}`;
+  // What each client's live sync holds of the items that differ.
+  const ids = [...diff.matchAll(/(?:^| [|] )([0-9a-f]{8}):/g)].map(m => m[1]);
+  const held = async page => page.evaluate(prefixes => {
+    const f = window.__parity.fuzz();
+    return prefixes.map(p => { const id = Object.keys(f.digest).find(k => k.startsWith(p)); return id ? p + ' ' + JSON.stringify(window.__boards.syncState(id)) : p; }).join(', ');
+  }, ids).catch(() => '');
+  return `clients A and B disagree on the open item: ${diff} [sync A: ${await held(pa)}; B: ${await held(pb)}]`;
 }
 
 // At the end of a server run: a fresh load (what the server holds) agrees with both clients.

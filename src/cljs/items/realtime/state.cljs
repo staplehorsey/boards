@@ -70,6 +70,14 @@
 
 (defonce ^:private flush-timer (atom nil))
 
+(defn sync-state
+  "What live sync holds of item `item-id` (for tests and the fuzzer's reports): the stag of what
+  it last heard, of its own last acknowledged write, and whether a change of it waits or is in flight."
+  [item-id]
+  (let [{:keys [known acked pending inflight base]} @state]
+    {:known (:stag (get known item-id)) :acked (get acked item-id) :base (:stag (get base item-id))
+     :pending (contains? pending item-id) :inflight (boolean (some #(contains? % item-id) inflight))}))
+
 (defn saving?
   "Whether changes are waiting to be written or not yet acknowledged.
   Original: Yac (the sync indicator n3h shows it)."
@@ -540,6 +548,21 @@
   (when-not @rooms-timer
     (reset! rooms-timer (js/setTimeout (fn [] (reset! rooms-timer nil) (send-rooms!)) 0))))
 
+(defn- rooms-opened!
+  "The server opened the rooms `opened` (board ids as strings) of those asked for. One it didn't
+  open may not be there yet (a board made here a moment ago, whose write isn't committed when
+  the room is asked for): without its room, only its first change would ever be heard (the
+  server tells a board's changes once until the rooms are asked for again). It is asked for
+  again: after the next write here is committed, and a few times as time goes by."
+  [opened]
+  (let [missing (remove opened (keys (:rooms @state)))
+        tries (:rooms-retries @state 0)]
+    (if (seq missing)
+      (do (swap! state assoc :rooms-missing true :rooms-retries (inc tries))
+          (when (< tries 6)
+            (js/setTimeout rooms-changed! (* 250 (js/Math.pow 2 tries)))))
+      (swap! state assoc :rooms-missing false :rooms-retries 0))))
+
 (defn watch!
   "A view has board `board-id` open: its objects are heard as they change."
   [board-id]
@@ -613,6 +636,7 @@
       "opened" (let [at (js->clj (aget msg "at"))]
                  (swap! state update :room-stags
                         (fn [rs] (merge-with (fn [heard from] heard) rs (select-keys at (keys (:rooms @state))))))
+                 (rooms-opened! (set (keys at)))
                  (when (:behind @state) (sync-since!)))
       "resync" (sync-since! (aget msg "since"))
       "account" (flow/dispatch (keyword "account.state.events" "account-event") (aget msg "event")
@@ -636,6 +660,8 @@
                  (flow/dispatch :board.multiplayer.moves/sync))
       ;; A diff of ours that landed over others' changes comes back as the server merged it.
       "written" (do (written! (aget msg "stag"))
+                    ;; A board the server couldn't open yet may be one this write just made.
+                    (when (:rooms-missing @state) (rooms-changed!))
                     (when-let [merged (aget msg "merged")]
                       (when (pos? (.-length merged))
                         (flow/dispatch-sync ::apply-remote-items merged :merged)))
