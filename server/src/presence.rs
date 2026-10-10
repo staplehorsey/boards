@@ -1,7 +1,8 @@
 //! Presence: each connection's pointer, view, selection… on a board.
 //!
-//! A client sends its whole state, up to 20 times a second. The hub keeps
-//! the latest per connection and board (`Tables`), and every tick (hub.rs)
+//! A client sends its whole state, then what changed (ws.rs keeps the whole
+//! state of each socket), up to 20 times a second. The hub keeps the latest
+//! per connection and board (`Tables`), and every tick (hub.rs)
 //! makes, for each connection that changed, its entry in three forms,
 //! encoded once: `full` (the whole state), `light` (who it is: the name, no
 //! pointer) and `delta` (only the fields that changed since the last tick,
@@ -21,7 +22,7 @@
 //! (`watching`), when it changes.
 //!
 //! On the wire: `{"type":"presences","board-id":…,"presences":[{"connection",
-//! "user-id","state":{…},"full":true}|{"connection","user-id","state":{changed
+//! "user-id","state":{…},"full":true}|{"connection","state":{changed
 //! fields}}|{"connection","state":null}],"watching"?:n}`; `state: null`: gone
 //! from the board (or from the list, into the crowd).
 
@@ -140,9 +141,12 @@ fn pinned(state: &Map<String, Value>) -> bool {
         || state.get("selection").and_then(Value::as_array).is_some_and(|s| !s.is_empty())
 }
 
+/// An entry: whole (`full`, with who it is) or what changed (the client knows
+/// whose it is from the whole one it had first).
 fn entry(connection: Uuid, user_id: Uuid, state: &Map<String, Value>, full: bool) -> Arc<str> {
-    let mut e = json!({ "connection": connection, "user-id": user_id, "state": state });
+    let mut e = json!({ "connection": connection, "state": state });
     if full {
+        e["user-id"] = json!(user_id);
         e["full"] = Value::Bool(true);
     }
     e.to_string().into()

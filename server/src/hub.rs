@@ -130,6 +130,10 @@ struct Batch {
     tables: crate::presence::Tables,
     /// Whether a task is sending this room's frames.
     ticking: bool,
+    /// A room with few listeners (`SMALL_ROOM`, as of the last tick): presence
+    /// goes out as it comes (`wake`), not on the next tick.
+    small: bool,
+    wake: Arc<tokio::sync::Notify>,
 }
 
 struct Room {
@@ -357,6 +361,12 @@ const PRESENCE_TICK: Duration = Duration::from_millis(50);
 /// Ticks without presence after which a room's sending task stops (the
 /// next presence starts it again).
 const IDLE_TICKS: u32 = 200;
+/// In a room with at most this many listening, presence goes out as it comes
+/// rather than every tick: a tick holds each pointer move back by up to 50 ms
+/// (25 on average) and makes the time between moves heard uneven, which the
+/// clients' playback (board.multiplayer.smooth) must buffer for. Each client
+/// sends at most 20 a second, so a small room's frames stay few.
+const SMALL_ROOM: usize = 16;
 
 /// Every how many ticks those who only watch hear presence, with `viewers`
 /// of them: each tick for a few, down to 5 a second for thousands (the
@@ -514,6 +524,9 @@ impl Hub {
             Event::Presence { board_id, user_id, connection, state, editor } => {
                 let mut batch = room.batch.lock().unwrap();
                 batch.tables.put(board_id, lineage.into_iter().next().unwrap_or_default(), connection, user_id, editor, state, false);
+                if batch.small {
+                    batch.wake.notify_one();
+                }
                 if !batch.ticking {
                     batch.ticking = true;
                     tokio::spawn(tick(key, self.bus.get().cloned(), room.batch.clone(), room.presence.clone(), room.viewer_presence.clone(), room.boards.clone()));
@@ -540,8 +553,12 @@ async fn tick(key: Uuid, bus: Option<crate::bus::Bus>, batch: Arc<Mutex<Batch>>,
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut idle = 0;
     let mut n: u32 = 0;
+    let wake = batch.lock().unwrap().wake.clone();
     loop {
-        interval.tick().await;
+        tokio::select! {
+            _ = interval.tick() => {}
+            _ = wake.notified() => {}
+        }
         n = n.wrapping_add(1);
         // Those listening: here, and in the board rooms.
         let (in_rooms, watching_in_rooms) = {
@@ -551,6 +568,7 @@ async fn tick(key: Uuid, bus: Option<crate::bus::Bus>, batch: Arc<Mutex<Batch>>,
         let every = viewer_ticks(viewers.receiver_count() + watching_in_rooms);
         let (frames, out, for_viewers) = {
             let mut b = batch.lock().unwrap();
+            b.small = tx.receiver_count() + viewers.receiver_count() + in_rooms <= SMALL_ROOM;
             let (frames, out) = b.tables.tick(0, bus.is_some());
             let for_viewers = if n % every == 0 { b.tables.tick(1, false).0 } else { vec![] };
             if frames.is_empty() && for_viewers.is_empty() {
