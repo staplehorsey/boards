@@ -180,10 +180,13 @@
 
 (defn history-shows-snapshot?
   "Whether the board shows the snapshot of the selected change in place of
-  its objects (with the current state shown, they are ghosts besides it).
+  its objects (with the current state shown, they are ghosts besides it):
+  all through history mode, as the original's viewer replaces the board (yYh
+  hides the live sprite layer whenever history mode is on), so before a
+  change is selected, or with no history, the board shows nothing of its own.
   Original: hide-in-history-mode."
   [db pane-id]
-  (boolean (:selected (session db pane-id))))
+  (some? (session db pane-id)))
 
 (flow/reg-sub ::hide-live-objects? (fn [db pane-id] (history-shows-snapshot? db pane-id)))
 
