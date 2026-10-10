@@ -140,9 +140,10 @@ function observeInPage() {
     const ids = [...editor.querySelectorAll('[data-block-id]')].map(el => el.getAttribute('data-block-id'));
     // (The title is the doc's own text, not a block item: it has no node key.)
     const title = editor.querySelector('[data-block-id]');
-    // A block's leaves carry its node key (data-nidx): one key per block.
+    // A block's leaves carry its node key (data-nidx): one key per block. (A table's cells are
+    // editors of their own, each with its own keys: one may well have a paragraph's.)
     const nidx = [...editor.querySelectorAll('[data-block-id]')].filter(el => el !== title).map(el => {
-      const keys = new Set([...el.querySelectorAll('[data-nidx]')].filter(x => x.closest('[data-block-id]') === el).map(x => x.getAttribute('data-nidx')));
+      const keys = new Set([...el.querySelectorAll('[data-nidx]')].filter(x => x.closest('[data-block-id]') === el && x.closest('[data-slate-editor]') === editor).map(x => x.getAttribute('data-nidx')));
       return keys.size ? [...keys].join(' ') : null;
     }).filter(k => k !== null);
     const text = el => { const c = el.cloneNode(true); c.querySelectorAll('[data-block-id], [contenteditable=false]').forEach(x => x.remove()); return c.textContent.replace(/[​⁠﻿]/g, ''); };
@@ -749,7 +750,8 @@ async function serverTruth(s) {
 // ---------------------------------------------------------------------------
 // Runs
 
-const signature = v => v.kind + ': ' + v.message.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>').replace(/-?\d+(\.\d+)?/g, 'N').slice(0, 120);
+// (A node key or block id named in a doc's message is new on each run: the message stops before them.)
+const signature = v => v.kind + ': ' + v.message.replace(/^((?:node keys drawn twice|blocks with empty node keys in the store|a block drawn with leaves of different node keys): ).*/, '$1').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>').replace(/-?\d+(\.\d+)?/g, 'N').slice(0, 120);
 
 // Plays `actions` (or makes `steps` of them when null) in a fresh session; answers the first
 // failure {step, violations} and the actions played.
