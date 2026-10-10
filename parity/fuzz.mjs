@@ -259,7 +259,17 @@ async function openSession(browser, seed, {target = TARGET, user} = {}) {
       const text = m.text();
       // The browser's own report of a failed request is not the app's error (the app reports those it cares about).
       if (/^Failed to load resource/.test(text)) return;
-      session.errors.push({kind: 'console', client: name, message: text.split('\n')[0].slice(0, 300)});
+      const entry = {kind: 'console', client: name, message: text.split('\n')[0].slice(0, 300)};
+      session.errors.push(entry);
+      // React's warnings are format strings: the details (which property, which component) are in
+      // the arguments; they fill in the message as it is read.
+      if (text.includes('%s')) {
+        Promise.all(m.args().slice(1).map(a => a.jsonValue().catch(() => '?'))).then(vals => {
+          let i = 0;
+          entry.details = text.replace(/%s/g, () => String(vals[i++] ?? '')).split('\n').slice(0, 1).join(' ').slice(0, 300) +
+            ' ' + String(vals.slice(i).join(' ')).replace(/\s+/g, ' ').slice(0, 400);
+        });
+      }
     });
     // A reload with changes not yet saved asks first (beforeunload): the person leaves anyway.
     // In server mode, the live sync's messages, for a divergence's report (--frames).
@@ -854,7 +864,7 @@ async function shrink(browser, seed, mode, actions, sig) {
 
 function report(name, seed, mode, result, minimal) {
   log(`\nFAIL ${name} (seed ${seed}, mode ${mode}${SERVER ? ', server' : ''}) at step ${result.step}:`);
-  for (const v of result.violations) log(`  [${v.kind}] ${v.message}`);
+  for (const v of result.violations) log(`  [${v.kind}] ${v.message}${v.details ? `\n      ${v.details}` : ''}`);
   log(`  minimal reproduction (${minimal.length} steps):`);
   minimal.forEach((a, i) => log(`    ${i}: ${describeAction(a)}`));
 }
