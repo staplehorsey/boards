@@ -27,14 +27,15 @@
     [titlebar/favorite-star {:item item}]]])
 
 (defn- right-side
-  "Original: wyi. Templates (ugi), backlinks (Fhj), plan limits (Jgi), the
-  agent (rdi) and the visitor log in buttons (hte) don't apply locally, and
-  sharing (ogi) shows nothing for folders."
+  "Original: wyi. Templates (ugi), backlinks (Fhj), plan limits (Jgi) and
+  the visitor log in buttons (hte) don't apply locally, and sharing (ogi)
+  shows nothing for folders. Search (Kgi), then the agent (rdi)."
   [item]
   [:div {:class (css :display :flex :align-items :center :flex-shrink 0)}
    [items.share.views/share-button {:item item}]
    [titlebar/item-type-actions* {:item item}]
-   [file-titlebar/search-button]])
+   [file-titlebar/search-button]
+   [titlebar/agent-button]])
 
 (defmethod titlebar/titlebar* :folder [{:keys [item]}]
   ;; Original: xyi. Tabbed folders (:multipage) draw their

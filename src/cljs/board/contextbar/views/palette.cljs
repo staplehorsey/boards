@@ -25,6 +25,7 @@
             [board.contextbar.state.frame :as frame]
             [board.contextbar.views.color :as color]
             [app.context-menu.views :as context-menu]
+            [ai.chat.state]
             [board.ai.state]
             [account.state.user]
             [app.api :as api]
@@ -1075,19 +1076,25 @@
    [:g {:transform "translate(19 9)"} [:path {:d sparkle-path :class "us-47517336"}]]
    [:g {:transform "translate(12 16)"} [:path {:d sparkle-path}]]])
 
-;; Generating ideas with AI (a0g): on when the server has an Anthropic key
-;; (board.ai.state); else the button shows disabled as in the original
-;; without AI credits.
+;; Generating ideas with AI (a0g): on when the server has AI (board.ai.state).
+;; Without, with a server, it opens the agent's panel, which says how to turn
+;; AI on; locally it shows disabled as in the original without AI credits.
 (defn- generate-ideas-button
   "Original: c0g."
   [id vk]
   (let [available? (<sub :board.ai.state/available?)
+        setup? (and (not available?) (<sub :ai.chat.state/available?))
         busy? (<sub :board.ai.state/generating?)]
     [:div {:class "us-4bff2973"}
      [button (merge {:raw-contents? true :class (cx (css :overflow :hidden) (css :color (v :fg-base-elevated)))}
-                    (if available?
+                    (cond
+                      available?
                       {:tooltip (if busy? "Generating ideas…" "Generate ideas") :disabled? busy? :data-wc :generate-ideas
                        :on-click #(flow/dispatch :board.ai.state/generate-ideas vk id)}
+                      setup?
+                      {:tooltip "Set up AI to generate ideas" :data-wc :generate-ideas
+                       :on-click #(flow/dispatch :ai.chat.state/set-open true)}
+                      :else
                       {:tooltip "You’ve used all of your AI credits." :force-tooltip? true :disabled? true}))
       [sparkles]]]))
 

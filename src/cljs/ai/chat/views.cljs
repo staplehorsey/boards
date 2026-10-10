@@ -236,25 +236,59 @@
      [:div {:class (css :color (v :fg-subtle) :text-align :center)}
       "Use Boards with " [tool-link "Claude"] ", " [tool-link "ChatGPT"] " or other " [tool-link "AI tools"]]]))
 
+(defn- setup-card
+  "How to turn the agent on, in the original's starter card (Fkg)."
+  [title & children]
+  (into [:div {:data-wc "ai-add-key"
+               :class (css :max-width "360px" :margin-inline :auto :background-color (v :bg-subtler) :border-radius "6px" :padding "16px"
+                           :display :flex :flex-direction :column :align-items :center :gap "12px" :text-align :center)}
+         [:div {:class (cx ui-15-medium (css :color (v :fg-base)))} title]]
+        children))
+
+(def ^:private providers-line
+  "Use a key from Anthropic, OpenRouter, OpenAI, Google Gemini, xAI or Mistral, or a model you run yourself (Ollama, LM Studio).")
+
 (defn- add-a-key
-  "No AI key yet: how to add one (Settings → AI). Bring your own AI; in the
-  original's starter card (Fkg)."
+  "AI keys may be added but none is yet: an admin adds the workspace's (Settings
+  → AI); anyone adds their own (My AI) where the workspace allows it; a
+  member who can't asks an admin."
+  []
+  (let [admin? (<sub :workspace.state.get/admin?)
+        personal? (<sub ::state/personal-keys?)]
+    [setup-card "Add an AI key to use the agent"
+     [:div {:class (cx ui-14 (css :color (v :fg-subtle)))}
+      (cond admin? providers-line
+            personal? (str providers-line " Or ask an admin of this workspace to add one for everyone.")
+            :else "Ask an admin of this workspace to add an AI key in Settings → AI.")]
+     (when (or admin? personal?)
+       [:div {:class (css :display :flex :gap "8px")}
+        (when admin?
+          [button/styled-button {:variant :primary :size :s :data-wc :ai-add-workspace-key
+                                 :on-click #(flow/dispatch :workspace.settings.state/open-settings :ai)}
+           "Add an AI key"])
+        (when personal?
+          [button/styled-button {:variant (if admin? :secondary :primary) :size :s :data-wc :ai-add-my-key
+                                 :on-click #(flow/dispatch :workspace.settings.state/open-settings :my-ai)}
+           "Add your own key"])])]))
+
+(defn- no-ai
+  "The server has no AI at all (no ANTHROPIC_API_KEY, and no AI_KEYS_SECRET
+  for keys people bring): what turns it on, for whoever runs it."
   []
   (let [admin? (<sub :workspace.state.get/admin?)]
-    [:div {:data-wc "ai-add-key"
-           :class (css :max-width "360px" :margin-inline :auto :background-color (v :bg-subtler) :border-radius "6px" :padding "16px"
-                       :display :flex :flex-direction :column :align-items :center :gap "12px" :text-align :center)}
-     [:div {:class (cx ui-15-medium (css :color (v :fg-base)))} "Add an AI key to use the agent"]
-     [:div {:class (cx ui-14 (css :color (v :fg-subtle)))}
-      "Use your own key from Anthropic, OpenRouter, OpenAI, Google Gemini, xAI or Mistral, or a model you run yourself (Ollama, LM Studio)."]
-     [:div {:class (css :display :flex :gap "8px")}
-      [button/styled-button {:variant :primary :size :s :data-wc :ai-add-my-key
-                             :on-click #(flow/dispatch :workspace.settings.state/open-settings :my-ai)}
-       "Add your key"]
-      (when admin?
-        [button/styled-button {:variant :secondary :size :s :data-wc :ai-add-workspace-key
-                               :on-click #(flow/dispatch :workspace.settings.state/open-settings :ai)}
-         "Add a workspace key"])]]))
+    [setup-card "AI isn't set up on this server"
+     [:div {:data-wc "ai-no-server-key" :class (cx ui-14 (css :color (v :fg-subtle)))}
+      (if admin?
+        [:<>
+         "To turn on the agent and AI ideas, whoever runs this server adds an Anthropic API key as "
+         [:code "ANTHROPIC_API_KEY"]
+         ", or sets "
+         [:code "AI_KEYS_SECRET"]
+         " so that you can add an AI key for the workspace in Settings → AI, and people their own in My AI."]
+        "Ask an admin of this workspace to set up AI. Once the server allows it, you can also add your own key in Settings → My AI.")]
+     [:a {:href "https://github.com/staplehorsey/boards/blob/main/docs/SERVER.md" :target "_blank" :rel "noopener noreferrer"
+          :class (cx ui-14 (css :color (v :fg-accent-blue)))}
+      "How to set up AI"]]))
 
 (defn- message
   "A question (Zkg: a bubble on bg-subtle, 7px by 10px, at the right) or an
@@ -311,6 +345,7 @@
          :class (css :display :flex :flex-direction :column :align-items :center :justify-content :center :gap "16px" :flex-grow 1
                      :padding-top "40px")}
    (cond
+     (not (<sub ::state/enabled?)) [no-ai]
      (<sub ::state/setup?) [add-a-key]
      (<sub ::state/show-starter-prompts?)
      [starter-prompts]
@@ -595,7 +630,7 @@
          [:div {:class (cx (css :display :flex :flex-direction :column :flex-grow 1 :min-height 0)
                            (when fullscreen? (css :margin-inline :auto :max-width "720px" :width "100%")))}
           [:f> messages-list]
-          [:f> composer]]
+          (when (<sub ::state/enabled?) [:f> composer])]
          (when (pos? @dragging) [drop-overlay])
          (when confirm [:f> confirm-dialog confirm])
          [image-view]]))))

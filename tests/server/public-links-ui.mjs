@@ -19,10 +19,9 @@ await run('public links UI', async browser => {
     await page.locator('[data-wc="share-button"]').click();
     await dialog.waitFor();
     await choose(dialog.getByLabel('Anyone with a link'), 'comment');
-    url = await waitFor(async () => (await dialog.locator('[data-wc="share-link"]').count()) && dialog.locator('[data-wc="share-link"]').inputValue(),
-      {message: 'the link'});
-    // The board's own address.
-    assert.equal(url, await dialog.locator('[data-wc="share-board-link"]').inputValue());
+    // One link: Copy link's, which the permissions open for anyone now.
+    url = await dialog.locator('[data-wc="share-copy-link"]').getAttribute('data-link');
+    assert.equal(await dialog.locator('input[readonly]').count(), 0, 'no second link field');
     await dialog.locator('[data-wc="share-allow-anonymous"]').click();
     await waitFor(async () => (await api(page, 'items.get-public-access', {'item-id': board}))['allow-visitor-updates'],
       {message: 'allowed'});
