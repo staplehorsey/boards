@@ -12,16 +12,19 @@
 //   reactions: the selection's views, the command menu and the contextbar
 //   followed every move);
 // - a keystroke in a note renders the editor and the selection, not the
-//   contextbar's controls and the command menu (~100 renders a key before).
+//   contextbar's controls and the command menu (~100 renders a key before);
+// - a zoom step renders the views that depend on the zoom, once each (the
+//   zoom button with its tooltip rendered around its label).
 // A drag is still one undo step, and the times are printed for the record.
 import {VIEWPORT, settle as settlePage} from '../lib/harness.mjs';
 import {stickyFixture} from '../perf/fixture.mjs';
-import {instrument, cdpFor, dragPath, typeText, measure, sleep} from '../perf/measure.mjs';
+import {instrument, cdpFor, dragPath, typeText, wheel, sleep} from '../perf/measure.mjs';
 
 const BUDGET = {
   idleRenders: 0,
-  drag: {rendersPerEvent: 12, reactionsPerEvent: 300},
-  type: {rendersPerEvent: 25, reactionsPerEvent: 450}
+  drag: {rendersPerEvent: 10, reactionsPerEvent: 200},
+  type: {rendersPerEvent: 20, reactionsPerEvent: 400},
+  zoom: {rendersPerEvent: 24}
 };
 const SCALE = 0.5, TOP = 48;
 const win = ({x, y, width, height}) => ({x: x * SCALE, y: y * SCALE + TOP, width: width * SCALE, height: height * SCALE});
@@ -113,6 +116,17 @@ async function budgets(page, layout, url) {
   await settle();
   const typed = await page.evaluate(() => window.__parity.document().data.includes('the quick brown fox jumps'));
   if (!typed) failures.push('the typed text is not in the note');
+
+  // Zooming (last: the notes' places change), a note selected: the views that depend
+  // on the zoom render, the selection's handles among them, not the contextbar's
+  // palette of swatches (59 renders a step before). with the wheel: the views that depend on the zoom render, one each.
+  await page.keyboard.press('Escape');
+  await page.mouse.click(1300, 900);
+  await settle();
+  const zoom = await wheel(page, cdp, {x: 700, y: 500}, {dy: -3, steps: 40, modifiers: 2});
+  console.log(`  zoom: ${show(zoom)}`);
+  if (zoom.rendersPerEvent > BUDGET.zoom.rendersPerEvent)
+    failures.push(`zooming: ${show(zoom)}; budget ${JSON.stringify(BUDGET.zoom)}`);
 
   if (errors.length) failures.push(`page errors: ${errors.join(' | ')}`);
   if (failures.length) throw new Error(failures.join(' | '));

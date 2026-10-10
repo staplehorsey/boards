@@ -545,6 +545,26 @@
       (if (theme.model/dark-text? theme (:color style)) :text :white)
       text-color)))
 
+(defn- use-stable-fns
+  "Hook: `props` with each function replaced by one that stays the same from
+  render to render and calls the function of the latest render. A child
+  given them doesn't render again when nothing else in its props changed
+  (zooming moves the bar, which renders the picker: its palette of swatches
+  stays as it was)."
+  [props]
+  (let [latest (react/use-ref nil)
+        forwarders (react/use-ref nil)]
+    (set! (.-current latest) props)
+    (when-not (.-current forwarders) (set! (.-current forwarders) (atom {})))
+    (reduce-kv (fn [m k v]
+                 (if (fn? v)
+                   (assoc m k (or (get @(.-current forwarders) k)
+                                  (let [f (fn [& args] (apply (get (.-current latest) k) args))]
+                                    (swap! (.-current forwarders) assoc k f)
+                                    f)))
+                   m))
+               props props)))
+
 (defn- color-picker*
   [ids vk {:keys [on-change colors fill-fn value-fn text-color? tooltip set-fn on-select]}
    {:keys [open? touched]}]
@@ -569,56 +589,56 @@
         snapshot (react/use-ref nil)
         style-key (if text-color? :text-color :color)]
     [:div {:class "us-4bff2973"}
-     [button {:aria-label :color :tooltip (when-not @open? (or tooltip (if text-color? "Text color" "Color"))) :raw-contents? true :width 30 :with-subopts? true
-              :on-click #(c/show-popup! % open? color-popup-id :also-inside [color/context-menu-layer-id])}
+     [button (use-stable-fns {:aria-label :color :tooltip (when-not @open? (or tooltip (if text-color? "Text color" "Color"))) :raw-contents? true :width 30 :with-subopts? true
+                              :on-click #(c/show-popup! % open? color-popup-id :also-inside [color/context-menu-layer-id])})
       [:svg {:class "us-e2682575" :width 18 :height 18 :view-box "0 0 18 18"}
        [:circle {:cx 9 :cy 9 :r 8 :fill (fill-fn theme active) :stroke-width 1
                  :style {:stroke (if (= active :white) "rgba(0,0,0,.15)" "var(--us-border-subtle-elevated-93bac843)")}}]]]
-     [color/palette {:id color-popup-id :visible? @open? :arrow-pos (if below? :top :bottom)
-                     :class "us-63afd5f5 us-e8150d53"
-                     :style (if below? {:top "43px"} {:bottom "43px"})
-                     :theme theme :colors colors :active-color active :fill-fn fill-fn :can-add? true
-                     :disabled-colors (let [object (first (<sub ::objects ids vk))]
-                                        (filter #(color/disabled-color? object text-color? %) colors))
-                     :on-close #(reset! open? false)
-                     :on-change (fn [color]
-                                  (cond
-                                    on-select (on-select ids color)
-                                    set-fn (do (update-objects! ids :undo/set-color set-fn color) (remember-style! ids))
-                                    :else (do (update-objects! ids :undo/set-color set-color color text-color?) (remember-style! ids)))
-                                  (when on-change (on-change color)))
-                     ;; The objects' colors before editing, restored when it is cancelled.
-                     :on-edit-start (fn []
-                                      (set! (.-current snapshot)
-                                            (into {} (map (juxt :item-id #(get-in % [:data :style style-key])))
-                                                  (flow/sub @flow/app-db ::objects ids vk))))
-                     :on-edit-cancel (fn []
-                                       (let [ctx (placeholder/render-context @flow/app-db file-id)]
-                                         (doseq [[id color] (when-not on-select (.-current snapshot))]
-                                           (flow/dispatch ::upd/update-object-f id (rendered set-color ctx) color text-color?)))
-                                       (set! (.-current snapshot) nil))
-                     :on-color-create (fn [base]
-                                        (flow/dispatch-sync :theme.state/add-custom-color file-id (when (theme.model/theme-color theme base) base))
-                                        (flow/sub @flow/app-db :theme.state/last-added-custom-color))
-                     :on-color-update (fn [k hsv]
-                                        (swap! touched conj k)
-                                        (flow/dispatch-sync :theme.state/set-hsv-color-for-file file-id k hsv)
-                                        (flow/dispatch :board.object.state.render/render-object-ids file-id ids))
-                     :on-color-delete (fn [k] (flow/dispatch :theme.state/delete-custom-color file-id k))
-                     :on-context-menu (fn [e color {:keys [on-edit]}]
-                                        (context-menu/show! e ::color/custom-color
-                                                            {:on-edit on-edit
-                                                             :on-delete (fn []
-                                                                          (flow/dispatch :theme.state/delete-custom-color file-id color)
-                                                                          (flow/dispatch
-                                                                           :app.snackbar.state/show-snackbar
-                                                                           {:title "Custom color deleted" :button-text "Undo" :duration 4000
-                                                                            :button-progress? true
-                                                                            :button-style {:background-color "oklch(60% 0.0289 248 / 20%)"}
-                                                                            :button-hover-style {:background-color "oklch(60% 0.0289 248 / 15%)"}
-                                                                            :on-click (fn []
-                                                                                        (flow/dispatch :app.snackbar.state/show-next-snackbar)
-                                                                                        (flow/dispatch :theme.state/restore-custom-color file-id color))}))}))}]]))
+     [color/palette (use-stable-fns {:id color-popup-id :visible? @open? :arrow-pos (if below? :top :bottom)
+                                     :class "us-63afd5f5 us-e8150d53"
+                                     :style (if below? {:top "43px"} {:bottom "43px"})
+                                     :theme theme :colors colors :active-color active :fill-fn fill-fn :can-add? true
+                                     :disabled-colors (let [object (first (<sub ::objects ids vk))]
+                                                        (filter #(color/disabled-color? object text-color? %) colors))
+                                     :on-close #(reset! open? false)
+                                     :on-change (fn [color]
+                                                  (cond
+                                                    on-select (on-select ids color)
+                                                    set-fn (do (update-objects! ids :undo/set-color set-fn color) (remember-style! ids))
+                                                    :else (do (update-objects! ids :undo/set-color set-color color text-color?) (remember-style! ids)))
+                                                  (when on-change (on-change color)))
+                                     ;; The objects' colors before editing, restored when it is cancelled.
+                                     :on-edit-start (fn []
+                                                      (set! (.-current snapshot)
+                                                            (into {} (map (juxt :item-id #(get-in % [:data :style style-key])))
+                                                                  (flow/sub @flow/app-db ::objects ids vk))))
+                                     :on-edit-cancel (fn []
+                                                       (let [ctx (placeholder/render-context @flow/app-db file-id)]
+                                                         (doseq [[id color] (when-not on-select (.-current snapshot))]
+                                                           (flow/dispatch ::upd/update-object-f id (rendered set-color ctx) color text-color?)))
+                                                       (set! (.-current snapshot) nil))
+                                     :on-color-create (fn [base]
+                                                        (flow/dispatch-sync :theme.state/add-custom-color file-id (when (theme.model/theme-color theme base) base))
+                                                        (flow/sub @flow/app-db :theme.state/last-added-custom-color))
+                                     :on-color-update (fn [k hsv]
+                                                        (swap! touched conj k)
+                                                        (flow/dispatch-sync :theme.state/set-hsv-color-for-file file-id k hsv)
+                                                        (flow/dispatch :board.object.state.render/render-object-ids file-id ids))
+                                     :on-color-delete (fn [k] (flow/dispatch :theme.state/delete-custom-color file-id k))
+                                     :on-context-menu (fn [e color {:keys [on-edit]}]
+                                                        (context-menu/show! e ::color/custom-color
+                                                                            {:on-edit on-edit
+                                                                             :on-delete (fn []
+                                                                                          (flow/dispatch :theme.state/delete-custom-color file-id color)
+                                                                                          (flow/dispatch
+                                                                                           :app.snackbar.state/show-snackbar
+                                                                                           {:title "Custom color deleted" :button-text "Undo" :duration 4000
+                                                                                            :button-progress? true
+                                                                                            :button-style {:background-color "oklch(60% 0.0289 248 / 20%)"}
+                                                                                            :button-hover-style {:background-color "oklch(60% 0.0289 248 / 15%)"}
+                                                                                            :on-click (fn []
+                                                                                                        (flow/dispatch :app.snackbar.state/show-next-snackbar)
+                                                                                                        (flow/dispatch :theme.state/restore-custom-color file-id color))}))}))})]]))
 
 (defn color-picker
   "The color button and palette; with `:text-color?` it sets the text color.
