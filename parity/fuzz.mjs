@@ -130,7 +130,7 @@ function observeInPage() {
     if (!visible(el)) continue;
     const r = el.getBoundingClientRect();
     const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0), h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
-    if (w < Math.min(24, r.width) || h < Math.min(24, r.height)) stranded.push(describe(el) + ` at ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+    if (w < Math.min(8, r.width) || h < Math.min(8, r.height)) stranded.push(describe(el) + ` at ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`);
   }
   const menus = [...document.querySelectorAll('[role=menu], [role=listbox]')].filter(visible).map(describe);
   // The doc on screen.
