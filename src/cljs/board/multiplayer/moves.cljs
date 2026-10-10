@@ -19,7 +19,8 @@
   were dropped). A move of others' objects that arrives with the items (no
   move was seen: a change made elsewhere, or a write of ours the server
   merged differently) eases there the same way, rather than jumping."
-  (:require [board.multiplayer.smooth :as smooth]
+  (:require [board.input.state]
+            [board.multiplayer.smooth :as smooth]
             [board.multiplayer.state :as mp]
             [board.object.model.move :as model]
             [board.object.state.move :as move]

@@ -53,7 +53,9 @@ const PROFILES = {
 };
 const profiles = opt('profiles', '50,150,300').split(',');
 const RUN = Date.now().toString(36);
-const email = name => `${name.toLowerCase()}-rt${RUN}@test.dev`;
+// Fresh users (and so a fresh workspace and board) for each profile.
+let profileKey = '';
+const email = name => `${name.toLowerCase()}-rt${RUN}${profileKey}@test.dev`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------------------
@@ -291,6 +293,7 @@ function dropScore(drawn, truth, landed, from, lag) {
 
 async function runProfile(key) {
   const profile = PROFILES[key];
+  profileKey = key;
   const links = [];
   const link = async i => { const l = await linkProxy(profile, 0x1234567 + i * 7919); links.push(l.server); return l.port; };
   console.log(`\n== profile ${key}: rtt ${profile.rtt} ms, jitter ${profile.jitter} ms, bursts ${profile.burstMs} ms every ${profile.burstEvery} ms`);
