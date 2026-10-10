@@ -308,13 +308,16 @@
      [icon-glyph/glyph {:icon-name icon-name :size size :color color
                         :class (css :display :block)}])])
 
+(def ^:private icon-popup-id "Original: RBe." (str (gensym "change-icon")))
+
 (defn- changeable-icon
-  "The item icon; opens the icon picker. Original: VBe."
+  "The item icon; opens the icon picker, which a press outside it (or on the
+  icon again) or Escape closes. Original: VBe (its picker shown by kQ)."
   [{:keys [hover-class class style item-id]} glyph]
   (r/with-let [open? (r/atom false)
-               toggle! (fn []
+               toggle! (fn [e]
                          (when-not @open? (icon-views/reset-picker!))
-                         (swap! open? not))]
+                         (controls/show-popup! e open? icon-popup-id))]
     [hoverable {}
      [icon-box {:class (cx hover-class class) :style style}
       ;; The command "Change icon..." (HWm), available while the icon is.
@@ -326,7 +329,7 @@
                  :data-wc "changeable-item-icon"
                  :on-click toggle!}
         glyph]]
-      (when @open? [icon-views/popup {:item-id item-id :on-close #(reset! open? false)}])]]))
+      (when @open? [icon-views/popup {:id icon-popup-id :item-id item-id :on-close #(reset! open? false)}])]]))
 
 (defn item-icon
   "Original: $Be/XBe."

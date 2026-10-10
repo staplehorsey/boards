@@ -1,5 +1,5 @@
-// The color modes on the surfaces only a server has: in dark and in whimsy
-// (light) mode, the board, the inbox, the share menu, every settings tab,
+// The color modes on the surfaces only a server has: in dark, whimsy (light)
+// and pure light mode, the board, the inbox, the share menu, every settings tab,
 // the AI chat, the comments panel, the time machine and the sign-in page
 // follow the mode: <html>'s theme class is the mode's, the surface is dark in
 // dark mode and light otherwise (a menu dark in whimsy too), and no text is below 4.5:1 against what is
@@ -11,8 +11,9 @@ import {mkdirSync} from 'node:fs';
 import {auditContrast, backgroundLuminance} from '../../parity/lib/contrast.mjs';
 import {assert, BASE, login, openSettings, ready, run, step} from './lib.mjs';
 
-const THEME = {dark: 'us-theme-dark-eddd5437', whimsy: 'us-theme-whimsy-9711fd03'};
-const COMMAND = {dark: 'Dark color mode', whimsy: 'Light color mode'};
+const THEME = {dark: 'us-theme-dark-eddd5437', whimsy: 'us-theme-whimsy-9711fd03', light: 'us-theme-light-84dc03b4'};
+// Pure Light is a regular choice here (the original hides it behind a feature flag).
+const COMMAND = {dark: 'Dark color mode', whimsy: 'Light color mode', light: 'Pure Light color mode'};
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, {recursive: true});
 
@@ -59,7 +60,7 @@ async function command(page, title) {
 await run('color modes', async browser => {
   const {page, ctx} = await login(browser, 'ColorAlice');
   const boardUrl = page.url();
-  for (const mode of ['dark', 'whimsy']) {
+  for (const mode of ['dark', 'whimsy', 'light']) {
     await step(`${mode}: the command puts the mode on <html>`, async () => {
       await command(page, COMMAND[mode]);
       await page.waitForFunction(cls => document.documentElement.classList.contains(cls), THEME[mode]);
@@ -93,6 +94,8 @@ await run('color modes', async browser => {
       const tabs = dialog.getByRole('tab');
       const names = await tabs.allInnerTexts();
       assert.ok(names.length > 3, `settings has tabs (${names.join(', ')})`);
+      await dialog.getByRole('tab', {name: 'Preferences', exact: true}).click();
+      await dialog.getByText('Pure Light', {exact: true}).waitFor();
       for (const name of names) {
         await dialog.getByRole('tab', {name, exact: true}).click();
         await page.waitForTimeout(300);

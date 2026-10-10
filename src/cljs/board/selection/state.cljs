@@ -83,9 +83,13 @@
 (flow/reg-event ::set-selected-object-ids set-selected-object-ids)
 
 (defn unselect-objects
-  "Original: eN."
+  "Unselects everything, which ends the editing of an object's text (an undo
+  taking back the object being edited leaves no edit behind). Original: eN
+  (AM, then dN with nothing, then r0c)."
   [db vk]
-  (set-selected-object-ids db vk #{}))
+  (-> (input/unset-input-object-id db)
+      (set-selected-object-ids vk #{})
+      (cond-> vk (update-root vk dissoc :selected-anchor))))
 
 (flow/reg-event ::unselect-objects unselect-objects)
 
