@@ -9,7 +9,7 @@
 // (SHOTS=<dir> keeps a screenshot of each surface.)
 import {mkdirSync} from 'node:fs';
 import {auditContrast, backgroundLuminance} from '../../parity/lib/contrast.mjs';
-import {assert, BASE, login, openSettings, ready, run, step} from './lib.mjs';
+import {assert, BASE, login, openSettings, ready, run, step, closeSettings} from './lib.mjs';
 
 const THEME = {dark: 'us-theme-dark-eddd5437', whimsy: 'us-theme-whimsy-9711fd03'};
 const COMMAND = {dark: 'Dark color mode', whimsy: 'Light color mode'};
@@ -24,7 +24,8 @@ const ORIGINAL_EXCEPTIONS = [
   {fg: '213,71,91'}, // the red (danger) text of a red-tinted button: 3.2 on a dark panel
   {fg: '177,130,244'}, // the time machine's purple Close (the original's is a purple ×): 4.3
   {fg: '130,145,160'}, // fg-subtler hints in the light modes (the breadcrumb's root, "(Admin)"): 3.2 on white
-  {text: /^Start a discussion…$/} // the discussion prompt under a doc: 3.1
+  {text: /^Start a discussion…$/}, // the discussion prompt under a doc: 3.1
+  {fg: '255,255,255', bg: '121,136,151'} // white on the original's select field (common.select, oklch(62% .028 248)): 3.6
 ];
 const excepted = o => ORIGINAL_EXCEPTIONS.some(e => (!e.text || e.text.test(o.text)) && (!e.bg || e.bg === o.bg) && (!e.fg || e.fg === o.fg));
 
@@ -100,7 +101,7 @@ await run('color modes', async browser => {
         const box = await (await panel.count() ? panel.first() : dialog).boundingBox();
         await check(page, mode, `settings ${name}`, [box.x + box.width - 12, box.y + box.height - 12]);
       }
-      await page.keyboard.press('Escape');
+      await closeSettings(page);
     });
     await step(`${mode}: the AI chat`, async () => {
       await page.mouse.click(900, 600);
@@ -108,7 +109,8 @@ await run('color modes', async browser => {
       const panel = page.locator('[data-wc="ai-sidebar"]');
       await panel.waitFor();
       const box = await panel.boundingBox();
-      await check(page, mode, 'AI chat', [box.x + box.width / 2, box.y + box.height / 2]);
+      // The panel itself, under its header (its middle is the starter card's text, as in the original).
+      await check(page, mode, 'AI chat', [box.x + box.width / 2, box.y + 100]);
       await page.keyboard.press('Control+.');
       await panel.waitFor({state: 'detached'});
     });

@@ -57,8 +57,9 @@
 
 (defn select
   "[select {:value :options [{:value :label}] :on-change :disabled? :class
-  :field-class :field-style :field-hover-style :style :aria}]"
-  [{:keys [options disabled? value field-class field-hover-style style field-style aria class] :as props}]
+  :field-class :field-style :field-hover-style :style :aria :menu-align}]; :menu-align
+  places the menu (common.fixed-menu), below the field at its right by default."
+  [{:keys [options disabled? value field-class field-hover-style style field-style aria class menu-align] :as props}]
   (r/with-let [open- (r/atom false)
                popup-id (str (gensym "select"))
                field- (atom nil)]
@@ -95,7 +96,7 @@
          [icon {:icon :chevron-down-16 :color :currentColor :height 20 :width 20
                 :class (cx (css :margin-left "-2px") (if disabled? (css :opacity ".2") (css :opacity 1)))}]]]
        (when @open-
-         [fixed-menu/fixed-menu {:el- field- :align {:x-align :right :y-distance 6} :shrink-to-viewport? true}
+         [fixed-menu/fixed-menu {:el- field- :align (or menu-align {:x-align :right :y-distance 6}) :shrink-to-viewport? true}
           [options-menu (assoc props :popup-id popup-id :popup- open-
                                :menu-width (when (<sub :red.content-size/mini?)
                                              (some-> @field- .getBoundingClientRect .-width)))]])])))
