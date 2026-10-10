@@ -8,6 +8,7 @@
             [editor.core.views.field :as field]
             [editor.embed.model :as model]
             [editor.embed.state :as state]
+            [editor.core.views.input]
             [editor.selection.dom :as selection-dom]
             [editor.nest.views :as nest-views]
             [items.model :as items-model]

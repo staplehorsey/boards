@@ -23,6 +23,7 @@
             [search.state.combined-menu]
             [search.views]
             [red.react :as react]
+            [app.pane.layout.state]
             [app.pane.views :as pane-views]
             [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]))
