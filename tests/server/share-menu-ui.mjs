@@ -77,7 +77,8 @@ await run('share menu', async browser => {
     await api(page, 'items.set-public-access', {'item-id': folderId, access: 'view'});
     await page.keyboard.press('Escape');
     await open();
-    assert.equal(await chosen(dialog.locator('[data-wc="share-public-access"]')), 'view');
+    // The menu reads the item's access again as it opens (it first shows what it had).
+    await waitFor(async () => (await chosen(dialog.locator('[data-wc="share-public-access"]'))) === 'view', {message: 'the folder\'s access'});
     await dialog.locator('[data-wc="share-inherited"]').waitFor();
     await choose(dialog.locator('[data-wc="share-public-access"]'), 'comment');
     await dialog.locator('[data-wc="share-reset"]').waitFor();
