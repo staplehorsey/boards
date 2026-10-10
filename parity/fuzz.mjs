@@ -260,6 +260,15 @@ async function openSession(browser, seed, {target = TARGET, user} = {}) {
       session.errors.push({kind: 'console', client: name, message: text.split('\n')[0].slice(0, 300)});
     });
     // A reload with changes not yet saved asks first (beforeunload): the person leaves anyway.
+    // In server mode, the live sync's messages, for a divergence's report (--frames).
+    if (SERVER && flag('frames')) {
+      session.frames ??= {};
+      const log = session.frames[name] = [];
+      page.on('websocket', ws => {
+        ws.on('framesent', f => log.push(['->', Date.now(), String(f.payload).slice(0, 3000)]));
+        ws.on('framereceived', f => log.push(['<-', Date.now(), String(f.payload).slice(0, 3000)]));
+      });
+    }
     page.on('dialog', d => (d.type() === 'beforeunload' ? d.accept() : d.dismiss()).catch(() => {}));
     page.on('popup', p => p.close().catch(() => {}));
     return {ctx, page, name};
@@ -683,6 +692,11 @@ async function converge(s) {
   const sel = (await snapshot(pa))?.selected;
   const selB = (await snapshot(pb))?.selected;
   if (!sel || sel !== selB) return null;
+  // Only while both have it open: a client on a card's task page, say, reads the board's changes
+  // when it is back on it (it hears that it changed, not what).
+  const watching = page => page.evaluate(id => (window.__boards.openRooms?.() ?? [id]).includes(id), sel).catch(() => true);
+  const [wa, wb] = [await watching(pa), await watching(pb)];
+  if (!wa || !wb) return null;
   let diff = null;
   for (let i = 0; i < 40; i++) {
     await pa.waitForTimeout(250);
@@ -696,6 +710,12 @@ async function converge(s) {
     const f = window.__parity.fuzz();
     return prefixes.map(p => { const id = Object.keys(f.digest).find(k => k.startsWith(p)); return id ? p + ' ' + JSON.stringify(window.__boards.syncState(id)) : p; }).join(', ');
   }, ids).catch(() => '');
+  if (s.frames) {
+    const t0 = Math.min(...Object.values(s.frames).flat().map(f => f[1]));
+    for (const [who, frames] of Object.entries(s.frames))
+      for (const [dir, t, text] of frames)
+        if (ids.some(id => text.includes(id)) || /"type":"(rooms|opened|changed|resync)"/.test(text)) log(`  ${who} ${dir} +${t - t0}ms ${text.slice(0, 1500)}`);
+  }
   return `clients A and B disagree on the open item: ${diff} [sync A: ${await held(pa)}; B: ${await held(pb)}]`;
 }
 

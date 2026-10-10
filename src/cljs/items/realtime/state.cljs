@@ -78,6 +78,11 @@
     {:known (:stag (get known item-id)) :acked (get acked item-id) :base (:stag (get base item-id))
      :pending (contains? pending item-id) :inflight (boolean (some #(contains? % item-id) inflight))}))
 
+(defn open-rooms
+  "The boards (and docs) whose changes this client hears as they happen: those a view has open."
+  []
+  (keys (:rooms @state)))
+
 (defn saving?
   "Whether changes are waiting to be written or not yet acknowledged.
   Original: Yac (the sync indicator n3h shows it)."

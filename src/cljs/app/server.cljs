@@ -287,6 +287,7 @@
              ;; Changes waiting to be written or acknowledged.
              :saving (fn [] (realtime/saving?))
              :syncState (fn [id] (clj->js (realtime/sync-state (uuid id))))
+             :openRooms (fn [] (clj->js (vec (realtime/open-rooms))))
              :dropConnection realtime/drop-connection!
              :workspaceId (fn [] (str (:active-workspace-id @flow/app-db)))
              :selectedId (fn [] (str (:items.state.select/selected-item-id @flow/app-db)))
