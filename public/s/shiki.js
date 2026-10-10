@@ -8830,7 +8830,9 @@
   function detect(syntax, text) {
     if (syntax !== 'auto') return syntax;
     if (!text.trim()) return null;
-    var r = hljs.highlightAuto(text.slice(0, Math.min(text.length, 1000)), HLJS_LANGS.slice());
+    // (In the order of their names, as the original passes them (mjo): of equally likely languages
+    // highlight.js keeps the first.)
+    var r = hljs.highlightAuto(text.slice(0, Math.min(text.length, 1000)), HLJS_LANGS.slice().sort());
     return r.language || null;
   }
 

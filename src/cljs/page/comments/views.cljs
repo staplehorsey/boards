@@ -89,7 +89,8 @@
          [:div {:class "us-d2d58098 us-3cab86ec us-e0a3e778 us-1c68eee1 us-2f32db7d us-e99d3d96 us-aaf4226e"} "Discussion"]]]
        [:div {:class "us-4bff2973 us-bb24d6f0"}
         [:div {:class "us-095ad1d2 us-4a125309"}
-         [box/avatar user-id]
+         ;; (The composer shows the avatar itself.)
+         (when-not composing? [box/avatar user-id])
          [:div {:class "us-687a0a88 us-8a5ccbd4"}
           (if composing?
             [box/composer {:user-id user-id :light? true

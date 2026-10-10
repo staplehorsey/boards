@@ -57,7 +57,7 @@
           :on-mouse-down (fn [_] (reset! taken (dragged-ids editor-id block-id)))
           :on-click (fn [^js e]
                       (.stopPropagation e)
-                      (flow/dispatch ::menu/open editor-id block-id))
+                      (flow/dispatch (if empty? ::menu/open-insert ::menu/open) editor-id block-id))
           :on-drag-start (fn [^js e]
                            (set! (.-effectAllowed (.-dataTransfer e)) "move")
                            (.setData (.-dataTransfer e) "text/plain" "")

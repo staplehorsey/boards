@@ -34,8 +34,12 @@
         live? (and (api/server-mode?) (= object-id file-id) (vector? anchor) (vector? focus))]
     (react/use-effect
      (fn []
-       (when live? (realtime/send-presence! file-id {:name name :anchor (wire anchor) :focus (wire focus)
-                                                      :anchor-key (wire-key anchor) :focus-key (wire-key focus)}))
+       (cond
+         live? (realtime/send-presence! file-id {:name name :anchor (wire anchor) :focus (wire focus)
+                                                 :anchor-key (wire-key anchor) :focus-key (wire-key focus)})
+         ;; In the doc without a caret yet (a doc opened again doesn't take the keyboard): this
+         ;; client is in the doc all the same, and hears the others' carets in it.
+         (api/server-mode?) (realtime/send-presence! file-id {:name name}))
        js/undefined)
      #js [(pr-str anchor) (pr-str focus) (str name) (boolean live?)])
     ;; The caret is gone from the others' view with the doc. While it is open, the

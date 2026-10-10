@@ -1,6 +1,8 @@
 import {strict as assert} from 'node:assert';
-// Undo in a doc takes back a typed run at a time, not the whole paragraph: the text after Enter is
-// a step of its own, and so is what is typed after the caret moved away. What others changed in
+// Undo in a doc takes back a typed run at a time, not the whole paragraph: a word run ends at a
+// space, and what is typed after the caret moved away is a step of its own. The text typed after
+// Enter goes with the line, as in the original (q2b: only whitespace after text, or Enter after
+// text, starts a step). What others changed in
 // the block meanwhile stays (tests/server/doc-concurrent.mjs).
 export default {
   fixture: 'basic',
@@ -33,9 +35,11 @@ export default {
     assert.deepEqual((await blocks()).slice(0, 2), ['Title', 'Base'], 'then the word run after it');
     await page.keyboard.press('Control+z');
     await settle();
-    assert.deepEqual((await blocks()).slice(0, 2), ['Title', ''], 'then the text typed after Enter, the line stays');
-    await page.keyboard.press('Control+z');
-    await settle();
-    assert.ok(!(await blocks())[1] || (await blocks()).length <= 2, 'then the line');
+    assert.deepEqual(await blocks(), ['Title', ''], 'then the line with its text (the doc ends with an empty paragraph)');
+    const caret = await page.evaluate(() => {
+      const s = getSelection(), title = document.querySelector('[data-wc=editor-page] h1[data-block-id]');
+      return title.contains(s.focusNode);
+    });
+    assert.ok(caret, 'the caret is back at the end of the title, where Enter was pressed');
   }
 };

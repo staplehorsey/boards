@@ -81,7 +81,8 @@
          (when sc (.addEventListener sc "scroll" f #js {:passive true}))
          #(when sc (.removeEventListener sc "scroll" f))))
      #js [(apply str ids) (str clicked)])
-    (when (seq heads)
+    ;; (Only once there is a heading besides the title. Original: aXf, (seq (rest outline-blocks)).)
+    (when (next heads)
       [:div {:ref #(set! (.-current root) %)
              :data-wc "page-outline"
              :on-mouse-enter #(set-expanded! true)
