@@ -7,7 +7,7 @@
 //
 //   BOARDS_URL=http://localhost:8903 node tests/server/creation-ui.mjs
 //   (ACK_DELAY=200 for writes answered late)
-import {assert, login, run, step, tool, waitFor} from './lib.mjs';
+import {assert, editing, login, run, step, tool, waitFor} from './lib.mjs';
 
 const luminance = ([r, g, b]) => {
   const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
@@ -63,8 +63,7 @@ await run('creation-ui', async browser => {
       await step(`${name} (${scheme}): the caret before the placeholder, text that reads on the fill`, async () => {
         await tool(page, name);
         await page.mouse.click(...at);
-        await waitFor(async () => (await editor(page)).editing, {message: 'the editor has the keyboard'})
-          .catch(async e => { if (process.env.SHOT) await page.screenshot({path: process.env.SHOT}); throw e; });
+        await editing(page);
         await waitFor(async () => (await editor(page)).placeholder === placeholder, {message: 'the placeholder'});
         const s = await editor(page);
         assert.equal(s.collapsed, true, 'a caret');

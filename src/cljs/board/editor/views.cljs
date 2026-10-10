@@ -832,12 +832,12 @@
                          [block-button/handle (:item-id object) id tag pointer? false :empty? true]
                          [:span {:content-editable false :data-wc "start-hint"
                                  :style {:position :absolute :left 0 :top 0 :white-space :nowrap :pointer-events :none
-                                         :user-select :none :color "oklch(65% 0.027493 248)"}}
+                                         :user-select :none :color "var(--color-placeholder)"}}
                           ;; (Its words are the rules' content, not text of the block, which the
                           ;; caret and the text are read from.)
                           [:span {:data-wc "start-hint-key"
                                   :style {:display :inline-block :margin "0 6px" :padding "0 5px" :border-radius "4px"
-                                          :font-size "16px" :line-height "22px" :background "oklch(0.9 0.012 248)"}}]]]
+                                          :font-size "16px" :line-height "22px" :background "var(--us-bg-accent-gray-95ac46c9)"}}]]]
                  (and page? (or pointer? (= id (<sub :editor.core.state.hover/hover-block-id))))
                  [block-button/handle (:item-id object) id tag pointer? (pos? (:callout-level block 0))
                   :empty? (and (= :p tag) (empty? (layout/block-text block)))])
@@ -1097,9 +1097,7 @@
    "--color-text" "oklch(33% 0.029558 248)" "--color-code-line-divider" "oklch(0% 0 248 / 10%)"
    "--color-code-bg" "oklch(90% 0.014 248 / 50%)" :cursor :text "--ideal-text-width" "100%"
    "--color-placeholder" "rgba(41,55,68,0.3)" "--color-code-block-bg" "oklch(90% 0.014 248 / 50%)"
-   "--white-space-placeholder" :nowrap
-   ;; The drawn caret's color (in both color modes). Original: the board text themes' --color-cursor.
-   "--color-cursor" "oklch(60% 0.1489 249)"}))
+   "--white-space-placeholder" :nowrap}))
 
 (def ^:private pages-theme-vars
   "The colors of the doc editor's theme (pages): the color mode's theme

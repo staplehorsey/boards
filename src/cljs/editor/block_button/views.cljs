@@ -51,7 +51,7 @@
           :style (if empty?
                    {:position :absolute :left (if in-callout? "-76px" "-36px") :top 0 :width "32px" :height "26px" :user-select :none
                     :display :flex :align-items :center :justify-content :center
-                    :color "oklch(61% 0.148288 249)" :cursor :pointer}
+                    :color "var(--us-fg-accent-blue-5536ed72)" :cursor :pointer}
                    {:position :absolute :left (if in-callout? "-68px" "-28px") :top "3px" :width "20px" :height "20px" :user-select :none
                     :color (if pointer? "var(--us-fg-subtler-5522f09d)" "var(--us-fg-subtlest-275828fc)") :cursor :pointer})
           :on-mouse-down (fn [_] (reset! taken (dragged-ids editor-id block-id)))
