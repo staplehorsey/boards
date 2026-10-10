@@ -15,6 +15,7 @@
             [board.link.item]
             [theme.model.token]
             [common.reactions.state]
+            [clojure.walk :as walk]
             [geom.rect :as rect]
             [icon.state :as icon]
             [red.canvas.draw :as draw]
@@ -22,6 +23,13 @@
 
 (def object-type object-model/object-type)
 (defn gfx [object] (get-in object [:data :gfx]))
+
+(defn dom-gfx
+  "An object's drawing as SVG hiccup for the DOM (a placeholder shown in an
+  overlay): without the :hover-props only the canvas painter reads, which a
+  DOM element would take as an unknown attribute."
+  [object]
+  (walk/postwalk #(if (map? %) (dissoc % :hover-props) %) (gfx object)))
 (defn rgfx [object] (get-in object [:data :rgfx]))
 (defn overlay-gfx [object] (get-in object [:data :overlay-gfx]))
 (defn object-rect [object] (get-in object [:data :rect]))

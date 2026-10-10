@@ -5,6 +5,7 @@
   (main.js:211630-211700, 443486-443580)."
   (:require [board.multiplayer.state :as mp]
             [board.contextbar.state.root :as contextbar]
+            [items.state.select]
             [red.hooks :as hooks]
             [uni.flow :as flow]))
 
@@ -74,6 +75,16 @@
     db))
 
 (flow/reg-event ::set-input-object-id set-input-object-id)
+
+;; Opening another item ends the editing of an object on the board left behind: its
+;; editor went with the board, and an edit left marked would swallow the next press on
+;; that object when the board is back (and tell collaborators it is still being edited).
+(hooks/add-hook :items.state.select/did-select-item-hook ::end-editing-elsewhere
+                (fn [db _previous item & _]
+                  (let [{:keys [input-object-id viewport-key]} (::root db)]
+                    (if (and input-object-id (not= (:file-id viewport-key) (:item-id item)))
+                      (unset-input-object-id db)
+                      db))))
 
 ;; Original: kXc.
 (flow/reg-sub ::focus (fn [root _] (:focus root)) [::root])
