@@ -1,4 +1,4 @@
-// The doc editing cases of parity/doc-keys.mjs and port-only 770-doc-editing-keys: keys played in a
+// The doc editing cases of parity/doc-keys.mjs and port-only 770-doc-editing-keys: keys typed (and clipboard pastes) in a
 // new doc whose title is "T" (typed, then Enter), and after each the blocks and the selection the
 // reference build shows (parity/lib/doc-editor.mjs readDoc: blocks by element, text, quote depth,
 // callout, left padding and checked state; the selection as [block index, offset]). Recorded from
@@ -314,5 +314,125 @@ export const CASES = [
     {"type": "Heading 2", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": null, "focus": null}},
     {"press": "Enter", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "h3", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 0], "focus": [1, 0]}},
     {"type": "x", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "h3", "text": "x"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 1], "focus": [1, 1]}},
+  ]},
+  {name: "paste-url-caret", steps: [
+    {"type": "see ", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "see"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,4], "focus": [1,4]}},
+    {"paste": {"text/plain": "https://foo.org/bar"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "see https://foo.org/bar"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,23], "focus": [1,23]}},
+    {"type": " x", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "see https://foo.org/bar x"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,25], "focus": [1,25]}},
+  ]},
+  {name: "paste-url-selection", steps: [
+    {"type": "word", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "word"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,4], "focus": [1,4]}},
+    {"press": "Shift+Home", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "word"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,4], "focus": [1,0]}},
+    {"paste": {"text/plain": "https://baz.net"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "word"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,4], "focus": [1,0]}},
+    {"press": "Enter", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": ""},{"tag": "p", "text": ""},{"tag": "p", "text": ""}], "selection": {"anchor": [2,0], "focus": [2,0]}},
+  ]},
+  {name: "paste-md-blocks", steps: [
+    {"paste": {"text/plain": "# Head\n\n- one\n- two\n\nsome **bold** and `code`\n\n> quoted\n\n1. first\n\n- [ ] task\n\n```js\nlet x = 1;\n```"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "Head"},{"tag": "li", "text": "one", "pad": 26},{"tag": "li", "text": "two", "pad": 26},{"tag": "p", "text": "some bold and code", "marked": "b:bold|code:code"},{"tag": "p", "text": "quoted", "quote": 1, "pad": 16},{"tag": "li", "text": "first", "pad": 26},{"tag": "li", "text": "task", "pad": 26, "checked": false},{"tag": "code", "text": "let x = 1;", "pad": 8},{"tag": "p", "text": ""}], "selection": {"anchor": [8,10], "focus": [8,10]}},
+    {"press": "ArrowDown", "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "Head"},{"tag": "li", "text": "one", "pad": 26},{"tag": "li", "text": "two", "pad": 26},{"tag": "p", "text": "some bold and code", "marked": "b:bold|code:code"},{"tag": "p", "text": "quoted", "quote": 1, "pad": 16},{"tag": "li", "text": "first", "pad": 26},{"tag": "li", "text": "task", "pad": 26, "checked": false},{"tag": "code", "text": "let x = 1;", "pad": 8},{"tag": "p", "text": ""}], "selection": {"anchor": [9,0], "focus": [9,0]}},
+    {"type": "z", "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "Head"},{"tag": "li", "text": "one", "pad": 26},{"tag": "li", "text": "two", "pad": 26},{"tag": "p", "text": "some bold and code", "marked": "b:bold|code:code"},{"tag": "p", "text": "quoted", "quote": 1, "pad": 16},{"tag": "li", "text": "first", "pad": 26},{"tag": "li", "text": "task", "pad": 26, "checked": false},{"tag": "code", "text": "let x = 1;", "pad": 8},{"tag": "p", "text": "z"},{"tag": "p", "text": ""}], "selection": {"anchor": [9,1], "focus": [9,1]}},
+  ]},
+  {name: "paste-md-mid-text", steps: [
+    {"type": "abcd", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abcd"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,4], "focus": [1,4]}},
+    {"press": "ArrowLeft", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abcd"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,3], "focus": [1,3]}},
+    {"press": "ArrowLeft", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abcd"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,2], "focus": [1,2]}},
+    {"paste": {"text/plain": "## Sub\n\nmore *it*"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abSub"},{"tag": "p", "text": "more itcd", "marked": "i:it"},{"tag": "p", "text": ""}], "selection": {"anchor": [2,7], "focus": [2,7]}},
+  ]},
+  {name: "paste-plain-heading-start", steps: [
+    {"type": "# Head", "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "Head"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,4], "focus": [1,4]}},
+    {"press": "Home", "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "Head"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,0], "focus": [1,0]}},
+    {"paste": {"text/plain": "plain"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "plainHead"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,5], "focus": [1,5]}},
+  ]},
+  {name: "paste-md-heading-start", steps: [
+    {"type": "abc", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abc"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,3], "focus": [1,3]}},
+    {"press": "Home", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abc"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,0], "focus": [1,0]}},
+    {"paste": {"text/plain": "### Three\n\n- li"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "h4", "text": "Three"},{"tag": "li", "text": "liabc", "pad": 26},{"tag": "p", "text": ""}], "selection": {"anchor": [2,2], "focus": [2,2]}},
+  ]},
+  {name: "paste-lines", steps: [
+    {"paste": {"text/plain": "one\ntwo\n\nthree"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "one"},{"tag": "p", "text": "two"},{"tag": "p", "text": "three"},{"tag": "p", "text": ""}], "selection": {"anchor": [3,5], "focus": [3,5]}},
+  ]},
+  {name: "paste-html-blocks", steps: [
+    {"paste": {"text/html": "<h2>H2 title</h2><p>para <b>b</b> <i>i</i> <a href='https://x.org'>lnk</a></p><ul><li>u1</li><li>u2<ul><li>u3</li></ul></li></ul><blockquote>bq</blockquote><pre><code>pre code</code></pre><p>end</p>", "text/plain": "H2 title\npara b i lnk"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "h3", "text": "H2 title"},{"tag": "p", "text": "para b i lnk", "marked": "b:b|i:i"},{"tag": "li", "text": "u1", "pad": 26},{"tag": "li", "text": "u2", "pad": 26},{"tag": "li", "text": "u3bq", "pad": 52},{"tag": "code", "text": "pre code", "pad": 8},{"tag": "p", "text": "end"},{"tag": "p", "text": ""}], "selection": {"anchor": [7,3], "focus": [7,3]}},
+  ]},
+  {name: "paste-html-in-code", steps: [
+    {"type": "```", "blocks": [{"tag": "h1", "text": "T"},{"tag": "code", "text": "", "pad": 8},{"tag": "p", "text": ""}], "selection": {"anchor": [1,0], "focus": [1,0]}},
+    {"type": "let", "blocks": [{"tag": "h1", "text": "T"},{"tag": "code", "text": "let", "pad": 8},{"tag": "p", "text": ""}], "selection": {"anchor": [1,3], "focus": [1,3]}},
+    {"paste": {"text/html": "<p>a <b>b</b></p><p>c</p>", "text/plain": "a b\nc"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "code", "text": "leta b", "pad": 8},{"tag": "code", "text": "c", "pad": 8},{"tag": "p", "text": ""}], "selection": {"anchor": [2,1], "focus": [2,1]}},
+  ]},
+  {name: "paste-text-in-code", steps: [
+    {"type": "```", "blocks": [{"tag": "h1", "text": "T"},{"tag": "code", "text": "", "pad": 8},{"tag": "p", "text": ""}], "selection": {"anchor": [1,0], "focus": [1,0]}},
+    {"paste": {"text/plain": "# not\n  - indented\n\nend"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "code", "text": "# not", "pad": 8},{"tag": "code", "text": "  - indented", "pad": 8},{"tag": "code", "text": "", "pad": 8},{"tag": "code", "text": "end", "pad": 8},{"tag": "p", "text": ""}], "selection": {"anchor": [4,3], "focus": [4,3]}},
+  ]},
+  {name: "paste-into-li", steps: [
+    {"type": "- a", "blocks": [{"tag": "h1", "text": "T"},{"tag": "li", "text": "a", "pad": 26},{"tag": "p", "text": ""}], "selection": {"anchor": [1,1], "focus": [1,1]}},
+    {"paste": {"text/plain": "x\ny"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "li", "text": "ax", "pad": 26},{"tag": "li", "text": "y", "pad": 26},{"tag": "p", "text": ""}], "selection": {"anchor": [2,1], "focus": [2,1]}},
+  ]},
+  {name: "paste-shift-plain", steps: [
+    {"press": "Shift+a", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,1], "focus": [1,1]}},
+    {"press": "Backspace", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": ""},{"tag": "p", "text": ""}], "selection": {"anchor": [1,0], "focus": [1,0]}},
+  ]},
+  {name: "paste-plain-li-start", steps: [
+    {"type": "- abc", "blocks": [{"tag": "h1", "text": "T"},{"tag": "li", "text": "abc", "pad": 26},{"tag": "p", "text": ""}], "selection": {"anchor": [1,3], "focus": [1,3]}},
+    {"press": "Home", "blocks": [{"tag": "h1", "text": "T"},{"tag": "li", "text": "abc", "pad": 26},{"tag": "p", "text": ""}], "selection": {"anchor": [1,0], "focus": [1,0]}},
+    {"paste": {"text/plain": "plain"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "li", "text": "plainabc", "pad": 26},{"tag": "p", "text": ""}], "selection": {"anchor": [1,5], "focus": [1,5]}},
+  ]},
+  {name: "paste-li-heading-start", steps: [
+    {"type": "# abc", "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "abc"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,3], "focus": [1,3]}},
+    {"press": "Home", "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "abc"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,0], "focus": [1,0]}},
+    {"paste": {"text/plain": "- x"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "xabc"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,1], "focus": [1,1]}},
+  ]},
+  {name: "paste-heading-li-start", steps: [
+    {"type": "- abc", "blocks": [{"tag": "h1", "text": "T"},{"tag": "li", "text": "abc", "pad": 26},{"tag": "p", "text": ""}], "selection": {"anchor": [1,3], "focus": [1,3]}},
+    {"press": "Home", "blocks": [{"tag": "h1", "text": "T"},{"tag": "li", "text": "abc", "pad": 26},{"tag": "p", "text": ""}], "selection": {"anchor": [1,0], "focus": [1,0]}},
+    {"paste": {"text/plain": "## Sub"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "h3", "text": "Subabc"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,3], "focus": [1,3]}},
+  ]},
+  {name: "paste-heading-p-end", steps: [
+    {"type": "abc", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abc"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,3], "focus": [1,3]}},
+    {"paste": {"text/plain": "## Sub"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abcSub"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,6], "focus": [1,6]}},
+  ]},
+  {name: "paste-two-mid-heading", steps: [
+    {"type": "abcd", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abcd"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,4], "focus": [1,4]}},
+    {"press": "ArrowLeft", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abcd"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,3], "focus": [1,3]}},
+    {"press": "ArrowLeft", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abcd"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,2], "focus": [1,2]}},
+    {"paste": {"text/plain": "x\n\n# H"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "abx"},{"tag": "h2", "text": "Hcd"},{"tag": "p", "text": ""}], "selection": {"anchor": [2,1], "focus": [2,1]}},
+  ]},
+  {name: "paste-p-empty-heading", steps: [
+    {"type": "# ", "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": ""},{"tag": "p", "text": ""}], "selection": {"anchor": [1,0], "focus": [1,0]}},
+    {"paste": {"text/plain": "plain"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "plain"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,5], "focus": [1,5]}},
+  ]},
+  {name: "paste-two-plain-in-heading", steps: [
+    {"type": "# ab", "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "ab"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,2], "focus": [1,2]}},
+    {"paste": {"text/plain": "x\ny"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "h2", "text": "abx"},{"tag": "h2", "text": "y"},{"tag": "p", "text": ""}], "selection": {"anchor": [2,1], "focus": [2,1]}},
+  ]},
+  {name: "paste-quote-md", steps: [
+    {"paste": {"text/plain": "> a\n> b\n\n>> c"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a", "quote": 1, "pad": 16},{"tag": "p", "text": "b", "quote": 1, "pad": 16},{"tag": "p", "text": "c", "quote": 2, "pad": 32},{"tag": "p", "text": ""}], "selection": {"anchor": [3,1], "focus": [3,1]}},
+  ]},
+  {name: "paste-divider-md", steps: [
+    {"paste": {"text/plain": "a\n\n---\n\nb"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": "b"},{"tag": "p", "text": ""}], "selection": {"anchor": [3,1], "focus": [3,1]}},
+  ]},
+  {name: "paste-md-indented-list", steps: [
+    {"paste": {"text/plain": "- a\n  - b\n    - c\n- d"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "li", "text": "a", "pad": 26},{"tag": "li", "text": "b", "pad": 26},{"tag": "li", "text": "c", "pad": 52},{"tag": "li", "text": "d", "pad": 26},{"tag": "p", "text": ""}], "selection": {"anchor": [4,1], "focus": [4,1]}},
+  ]},
+  {name: "paste-html-p-only", steps: [
+    {"type": "ab", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "ab"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,2], "focus": [1,2]}},
+    {"press": "ArrowLeft", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "ab"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,1], "focus": [1,1]}},
+    {"paste": {"text/html": "<p>x <b>y</b></p>", "text/plain": "x y"}, "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "ax yb", "marked": "b:y"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,4], "focus": [1,4]}},
+  ]},
+  {name: "divider-arrow-up-type", steps: [
+    {"type": "a", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,1], "focus": [1,1]}},
+    {"press": "Enter", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "p", "text": ""},{"tag": "p", "text": ""}], "selection": {"anchor": [2,0], "focus": [2,0]}},
+    {"type": "---", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": ""},{"tag": "p", "text": ""}], "selection": {"anchor": [3,0], "focus": [3,0]}},
+    {"type": "x", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": "x"},{"tag": "p", "text": ""}], "selection": {"anchor": [3,1], "focus": [3,1]}},
+    {"press": "ArrowUp", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": "x"},{"tag": "p", "text": ""}], "selection": {"anchor": [2,0], "focus": [2,0]}},
+    {"type": "Z", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": "Z"},{"tag": "p", "text": "x"},{"tag": "p", "text": ""}], "selection": {"anchor": [3,1], "focus": [3,1]}},
+  ]},
+  {name: "divider-arrow-down-type", steps: [
+    {"type": "a", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,1], "focus": [1,1]}},
+    {"press": "Enter", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "p", "text": ""},{"tag": "p", "text": ""}], "selection": {"anchor": [2,0], "focus": [2,0]}},
+    {"type": "---", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": ""},{"tag": "p", "text": ""}], "selection": {"anchor": [3,0], "focus": [3,0]}},
+    {"type": "x", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": "x"},{"tag": "p", "text": ""}], "selection": {"anchor": [3,1], "focus": [3,1]}},
+    {"press": "ArrowUp", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": "x"},{"tag": "p", "text": ""}], "selection": {"anchor": [2,0], "focus": [2,0]}},
+    {"press": "ArrowUp", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": "x"},{"tag": "p", "text": ""}], "selection": {"anchor": [1,1], "focus": [1,1]}},
+    {"press": "ArrowDown", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": "x"},{"tag": "p", "text": ""}], "selection": {"anchor": [2,0], "focus": [2,0]}},
+    {"type": "Z", "blocks": [{"tag": "h1", "text": "T"},{"tag": "p", "text": "a"},{"tag": "div", "text": ""},{"tag": "p", "text": "Z"},{"tag": "p", "text": "x"},{"tag": "p", "text": ""}], "selection": {"anchor": [3,1], "focus": [3,1]}},
   ]},
 ];

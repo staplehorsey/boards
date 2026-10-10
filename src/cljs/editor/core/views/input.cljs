@@ -654,6 +654,27 @@
                                                                (nodes/marks-at content (dec close)))})
               (assoc ::caret end)))))))
 
+(def atomic-tags
+  "The blocks that are not text: a picture, a file, a card, a divider, an embed, a table."
+  #{:divider :image :attachment :nest :embed :table})
+
+(defn- type-after-atomic
+  "Text typed with the caret on a block that is not text (a divider, a picture…): a paragraph of
+  it after that block, with the caret at its end. Original: the reference types into a new
+  paragraph after the divider the caret is on."
+  [db vk o [id _] text]
+  (let [blocks (sorted-blocks o)
+        i (block-index blocks id)
+        idx (str-index/key-between (:idx (val (nth blocks i))) (some-> (nth blocks (inc i) nil) val :idx))
+        new-id (random-uuid)
+        b (get-in o [:data :content id])
+        db (before-edit db o text [[id 0] [id 0]])
+        o (assoc-in o [:data :content new-id] (cond-> {:tag :p :idx idx :content [text] :indent 0}
+                                                  (:quote-level b) (assoc :quote-level (:quote-level b))))]
+    (-> (save-object db vk o)
+        (dissoc ::pending-marks)
+        (assoc ::caret [new-id (count text)]))))
+
 (defn insert-replacement-text!
   "Replaces the selection from `anchor` to `focus` with `text` (a soft
   return when \"\\n\"). The plugins may take the text over first (a
@@ -662,6 +683,9 @@
   (Uhg), the transform-keyboard-input and on-insert-nodes-at-focus hooks."
   [db vk object-id anchor focus text]
   (if-let [o (object db vk object-id)]
+    (if (and (= anchor focus) (vector? anchor) (not= "\n" text)
+             (atomic-tags (get-in o [:data :content (first anchor) :tag])))
+      (type-after-atomic db vk o anchor text)
     (if-let [shortcut (when (= anchor focus) (block-shortcut o anchor text))]
       (apply-shortcut db vk o anchor text shortcut)
     (let [{handled :db :keys [handled?]}
@@ -679,7 +703,7 @@
               caret [(first start) (+ (second start) (count text))]
               db (or (inline-shortcut db vk object-id caret text)
                      (replace-symbol db vk object-id caret))]
-          (hooks/run hooks/on-insert-nodes-at-focus-hook db object-id vk text)))))
+          (hooks/run hooks/on-insert-nodes-at-focus-hook db object-id vk text))))))
     db))
 
 (flow/reg-event ::insert-replacement-text! insert-replacement-text!)
@@ -691,10 +715,6 @@
              (fn [c]
                (let [[before after] (nodes/split-leaves (nodes/leaves (or c [])) off)]
                  (nodes/build (concat before (map #(update % :marks (fn [ms] (into (vec marks) ms))) leaves) after))))))
-
-(def atomic-tags
-  "The blocks that are not text: a picture, a file, a card, a divider, an embed, a table."
-  #{:divider :image :attachment :nest :embed :table})
 
 (defn- retag-block
   "Block `id` of `o` as the pasted block `block` ({:tag :indent :checked? :quote-level})

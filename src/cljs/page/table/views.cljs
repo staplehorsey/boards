@@ -23,6 +23,8 @@
             [common.table.views :as chrome]
             [editor.core.model.nodes :as nodes]
             [editor.core.state.undo]
+            [editor.core.views.input :as input]
+            [editor.selection.dom :as selection-dom]
             [items.state]
             [page.table.clipboard :as clipboard]
             [page.table.menu :as menu]
@@ -206,6 +208,31 @@
 ;; ---------------------------------------------------------------------------
 ;; The table with the cursor: its keys and its chrome
 
+(defn- edge?
+  "Whether the focused cell of table `id` is in its last row (`direction` :down) or first (:up)."
+  [db id direction]
+  (let [[row-ids] (table-model/dims (table-state/table db id))
+        [row] (state/focused-cell db id)]
+    (and row (= row (if (= :down direction) (last row-ids) (first row-ids))))))
+
+(defn- leave-table!
+  "Up from the first row of table `id` or down from the last: the table lets go, and the caret goes
+  to the end of the block before it or the start of the one after, in doc `doc-id`. Original: the
+  table's arrow keys at its edges (select-default-cell's way out)."
+  [id doc-id direction]
+  (let [db @flow/app-db
+        o (input/object db {:file-id doc-id :page? true} doc-id)
+        ids (map key (input/sorted-blocks o))
+        [before after] (split-with #(not= % id) ids)
+        target (if (= :down direction)
+                 (when-let [n (second after)] [n 0])
+                 (when-let [b (last before)] [b (count (nodes/text (input/block-content o b)))]))]
+    (when (and (seq after) target)
+      (flow/dispatch-sync ::state/deactivate)
+      (swap! flow/app-db assoc :editor.core.views.input/caret target)
+      (some-> @selection-dom/current :place-caret! (apply []))
+      true)))
+
 (defn- active-keys*
   "The keys of the table with the cursor while no cell is typed in, and a press
   elsewhere, which ends it."
@@ -231,6 +258,8 @@
                                                   {:file-id doc-id :page? true} doc-id))
                    (and cell (= "Tab" k))
                    (handled! #(flow/dispatch-sync ::state/move-focus id (if (.-shiftKey e) -1 1)))
+                   (and cell (not mod?) (#{"ArrowUp" "ArrowDown"} k) (edge? db id ({"ArrowUp" :up "ArrowDown" :down} k)))
+                   (handled! #(leave-table! id doc-id ({"ArrowUp" :up "ArrowDown" :down} k)))
                    (and cell (not mod?) (#{"ArrowUp" "ArrowDown" "ArrowLeft" "ArrowRight"} k))
                    (handled! #(flow/dispatch-sync ::state/move-by-arrow id ({"ArrowUp" :up "ArrowDown" :down "ArrowLeft" :left "ArrowRight" :right} k)))
                    (and cell (= "Enter" k))

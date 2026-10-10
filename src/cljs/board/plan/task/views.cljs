@@ -252,6 +252,10 @@
              :class "us-70486abe us-095ad1d2 us-a7164f45 us-4bff2973 us-e876de3c us-4286499f us-5fceb550 us-53606eab"
              :style {:background "var(--us-bg-page-b93984ee)"}}
        ;; (The text size and width: mod = larger, mod - smaller.)
+       ;; Escape closes the page, back to the board. Original: the task dialog's :close-on-esc?.
+       (when-let [board (<sub :items.state/item board-id)]
+         (let [route (<sub :items.url/labeled-route board)]
+           [kb/bindings {"esc" #(do (flow/dispatch :red.router/go route) true)}]))
        [kb/bindings {"defmod-=" #(do (flow/dispatch :task.state.text-options.full-screen/scale-up) true)
                      "defmod-+" #(do (flow/dispatch :task.state.text-options.full-screen/scale-up) true)
                      "defmod--" #(do (flow/dispatch :task.state.text-options.full-screen/scale-down) true)}]

@@ -17,11 +17,15 @@
             [common.reactions.state.emoji]
             [editor.core.model.emoji :as emoji]
             [editor.core.model.html :as html-model]
+            [editor.core.model.nodes :as nodes]
             [editor.core.model.ser.mrkdwn :as mrkdwn]
             [editor.core.views.input :as input]
             [editor.embed.state :as embed]
             [editor.image.state :as image]
             [editor.link.state :as link]
+            [items.state :as items]
+            [page.table.model :as table-model]
+            [page.table.state :as table-state]
             [uni.core.str-index :as str-index]
             [uni.flow :as flow]))
 
@@ -97,6 +101,37 @@
   (for [line (str/split (str/replace text #"\r\n?" "\n") #"\n" -1)]
     {:leaves (if (seq line) [{:text line :marks []}] [])}))
 
+(declare files-supported?)
+
+(defn- paste-table
+  "A table pasted into doc `object-id` (`rows`: [[cell-leaves]]): a table of its own, in place of the
+  block at the selection when that is empty, else after it; its first cell has the caret.
+  Original: the :table block of the markdown paste (JVb) inserted as a table."
+  [db vk object-id anchor focus rows]
+  (let [o (input/object db vk object-id)
+        [start] (input/ordered o anchor focus)
+        id (first start)
+        blocks (input/sorted-blocks o)
+        i (input/block-index blocks id)
+        block (get-in o [:data :content id])
+        replace? (and (= :p (:tag block :p)) (empty? (layout/block-text block)))
+        before (nth blocks (if replace? (dec i) i) nil)
+        after (nth blocks (inc i) nil)
+        idx (str-index/key-between (some-> before val :idx) (some-> after val :idx))
+        o' (cond-> o replace? (update-in [:data :content] dissoc id))
+        db (cond-> (input/before-edit db o nil [anchor focus]) replace? (input/save-object vk o'))
+        [head & row-items] (table-model/new-table (items/get-item db object-id) idx (count (first rows)) (count rows))
+        cols (table-model/col-ids head)
+        row-items (map (fn [row cells]
+                         (assoc-in row [:data :cells]
+                                   (into {} (for [[c leaves] (map vector cols cells) :when (seq leaves)]
+                                              [c {:blocks {c {:tag :p :idx (str-index/with-site "12") :content (nodes/build leaves)}}
+                                                  :marks #{}}]))))
+                       row-items rows)
+        db (-> (reduce items/upsert-item-and-sync db (cons head row-items))
+               (input/reg-checkpoint object-id))]
+    (table-state/focus-cell db (:item-id head) (table-state/first-cell db (:item-id head)) true)))
+
 (defn paste-text
   "Pasted text: a URL links, other text is read as markdown (its headings,
   quotes and code too, where the editor has them), except in code, where it is
@@ -110,6 +145,9 @@
           (paste-link db vk object-id anchor focus text))
       (= :code-block (:tag at))
       (input/insert-blocks! db vk object-id anchor focus (vec (text-lines-of text)))
+      ;; A markdown table, in a doc: a table.
+      (and (files-supported? db vk object-id) (mrkdwn/table text))
+      (paste-table db vk object-id anchor focus (mrkdwn/table text))
       :else
       (input/insert-blocks! db vk object-id anchor focus
                             (as-target (kept (vec (mrkdwn/parse-blocks text {:structure? true :skip-empty? true}))

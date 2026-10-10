@@ -599,10 +599,12 @@
     ;; right by character or word move the selection by the text, up, down,
     ;; home and end by the lines the text is laid out in (found from the
     ;; caret's rect); the page keys are the DOM selection's.
-    ;; (Up and down pick in an open mention, emoji or slash menu: its plugin has them.)
+    ;; (Up and down pick in an open mention, emoji or slash menu: its plugin has them; so has left
+    ;; in the emoji menu, which keeps it.)
     (when (and (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
                (not (and (#{"ArrowUp" "ArrowDown"} key)
-                         (or (::search-state/open @flow/app-db) (:editor.slash.state/open @flow/app-db)))))
+                         (or (::search-state/open @flow/app-db) (:editor.slash.state/open @flow/app-db))))
+               (not (and (= "ArrowLeft" key) (= :emoji (:mode (::search-state/open @flow/app-db))))))
       (when-not (#{"ArrowUp" "ArrowDown"} key) (reset! goal-x nil))
       (when-let [direction ({"ArrowLeft" :backward "ArrowRight" :forward "ArrowUp" :up "ArrowDown" :down
                              "Home" :line-start "End" :line-end} key)]
@@ -2005,7 +2007,12 @@
              good (atom nil)
              ;; The drawn caret where the selection is now. (The selection in a field of the
              ;; editor's own, the block menu's search line, leaves it where it was in the text.)
-             redraw-cursor! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))
+             redraw-cursor! #(let [c (when-not (let [^js n (some-> (js/window.getSelection) .-anchorNode)
+                                                     ^js el (if (= 1 (some-> n .-nodeType)) n (some-> n .-parentElement))]
+                                                 ;; (A table's cells have their own caret; on the table as a
+                                                 ;; whole there is none, as in the original.)
+                                                 (some-> el (.closest "[data-wc=table-block]")))
+                                       (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size)))
                                    elsewhere? (let [^js sel (js/window.getSelection)
                                                     content (.-current content-ref)]
                                                 (and (:page? vk) content sel (.-anchorNode sel)

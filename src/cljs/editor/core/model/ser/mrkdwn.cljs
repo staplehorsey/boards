@@ -95,6 +95,28 @@
                   (rest lines) fence)))
        out))))
 
+(def ^:private table-line #"^\s*\|(.+\|)+\s*$")
+(def ^:private table-rule #"^\s*\|(\s*:?-+:?\s*\|)+\s*$")
+
+(defn- table-cells
+  "The cells of a line of a markdown table, their text trimmed (an escaped bar is a bar)."
+  [line]
+  (let [inner (-> (clojure.string/trim line) (subs 1) (clojure.string/replace #"\|\s*$" ""))]
+    (mapv #(clojure.string/trim (clojure.string/replace % "\u0000" "|"))
+          (clojure.string/split (clojure.string/replace inner "\\|" "\u0000") #"\|" -1))))
+
+(defn table
+  "The rows of `text` when it is all a markdown table (a head, its rule, then rows): [[cell-leaves]],
+  the rule left out; else nil. Original: the table lines of the markdown paste (JVb)."
+  [text]
+  (let [lines (remove clojure.string/blank? (clojure.string/split (clojure.string/replace text #"\r\n?" "\n") #"\n"))]
+    (when (and (>= (count lines) 2) (every? #(re-find table-line %) lines) (re-find table-rule (second lines)))
+      (let [rows (map table-cells (cons (first lines) (drop 2 lines)))
+            width (count (first rows))]
+        (vec (for [r rows]
+               (vec (for [i (range width)]
+                      (mapv #(update % :text restore) (inline-leaves (protect (get r i "")) []))))))))))
+
 (def ^:private markdown-hint #"(?m)[#*_`>|~\[]|^- |^ {0,3}-{3}|^\d+\. ")
 
 (def ^:private strong-markdown

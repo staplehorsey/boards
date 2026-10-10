@@ -71,5 +71,10 @@
     true))
 
 (defn- close-on-move [_ _ _] (when (open?) (flow/dispatch ::state/close)) nil)
-(doseq [k ["arrowleft" "arrowright" "home" "end"]]
+;; Left in the emoji menu does nothing: the menu has the keys (the original's search field).
+(defmethod behavior/on-key-down-shared [:editor.ref.plugins.search-menu.model/search-menu "arrowleft"] [p c ^js e]
+  (if (= :emoji (:mode (::state/open @flow/app-db)))
+    (do (.preventDefault e) true)
+    (close-on-move p c e)))
+(doseq [k ["arrowright" "home" "end"]]
   (defmethod behavior/on-key-down-shared [:editor.ref.plugins.search-menu.model/search-menu k] [p c e] (close-on-move p c e)))
