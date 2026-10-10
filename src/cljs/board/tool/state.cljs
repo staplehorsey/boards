@@ -49,7 +49,8 @@
 
 (flow/reg-sub ::active-freehand-tool?
               ;; Original: zMc.
-              (fn [tool] (let [t (:type tool)] (and (keyword? t) (= "freehand" (name t)))))
+              ;; A freehand pen is the secondary tool :freehand/pen (marker, lasso...): its namespace.
+              (fn [tool] (let [t (:type tool)] (and (keyword? t) (= "freehand" (namespace t)))))
               [::active-tool])
 
 (defn- will-set-tool [db tool]

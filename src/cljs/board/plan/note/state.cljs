@@ -38,6 +38,7 @@
             [board.viewport.state]
             [theme.model :as theme-model]
             [theme.model.token :as token]
+            [theme.state.token]
             [theme.state]
             [uni.flow :as flow :refer [<sub]]))
 
@@ -184,12 +185,11 @@
   "A note being edited is drawn as an input: a white tile with the card's
   color as its border, as tall as its title is. Original: Slh."
   [vk object]
-  (let [theme (<sub :theme.state/theme (:file-id vk))
-        color (object/color object)
+  (let [color (object/color object)
         {:keys [x y width height]} (object/note-rect object {:input? true})]
     [:g [:rect {:x (inc x) :y (inc y) :width (- width 2) :height (- height 2) :rx 2 :ry 2 :stroke-width 2
-                :stroke (token/token->csscol :card-bg color theme :light)
-                :fill (token/token->csscol :card-input-bg color theme :light)}]]))
+                :stroke (<sub :theme.state.token/theme-csscol (:file-id vk) :card-bg color)
+                :fill (<sub :theme.state.token/theme-csscol (:file-id vk) :card-input-bg color)}]]))
 
 ;; Original: uLg for :note.
 (defmethod selection-views/object-selection* :note [vk object]
