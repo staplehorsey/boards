@@ -372,7 +372,11 @@
                          ;; A slash in an empty paragraph of a doc opens the block menu, which takes the
                          ;; keyboard. Original: the insert-block (slash) plugin.
                          (do (flow/dispatch-sync :editor.block-menu.state/open-slash object-id (first anchor))
-                             (reset! pending-caret nil))
+                             (reset! pending-caret nil)
+                             ;; The menu is drawn and takes the keyboard now: what is typed right after
+                             ;; the slash goes to its search line.
+                             (react-dom/flushSync r/flush)
+                             (some-> (js/document.querySelector "[data-wc=block-menu-search]") .focus))
                          (insert! (.-data e))))
         ;; Shift-enter: a soft return inside the block, where the text has them.
         "insertLineBreak" (if (editor/soft-returns? (get-in (edited vk object-id) [:data :object-type]))
