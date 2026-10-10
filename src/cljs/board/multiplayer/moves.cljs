@@ -3,17 +3,39 @@
   this client too, as if moved here (the original registers their move among
   the moves, i5c, and draws the moving objects by their types' deltas, rYc,
   and the types' movement overlays, UOf in WOf). Their pointer is not here,
-  so their moves are by delta from where they started. When a move ends the
-  objects go back to where they are saved; the move's result arrives with
-  the items.
-  Original: i5c, j5c, f5c, the moves registry (aUc), main.js:215696-215760."
-  (:require [board.multiplayer.state :as mp]
+  so their moves are by delta from where they started.
+  Original: i5c, j5c, f5c, the moves registry (aUc), main.js:215696-215760.
+
+  Drawn smoothly (docs/REALTIME.md): the delta drawn is the move's track in
+  board.multiplayer.smooth (a little in the past, between the samples, with
+  late ones predicted), set every frame while it changes (`frame`).
+
+  When a move ends, the objects stay where they are drawn: the end of the
+  move plays out, and they wait there for the move's result (the items,
+  which may come after the end of the move or before it). Then they ease
+  into where the result has them (a `settle`), or, if no result comes within
+  `hold-ms`, back to where they are saved. The original puts them back at
+  once (the objects jumped back to where they started, then to where they
+  were dropped). A move of others' objects that arrives with the items (no
+  move was seen: a change made elsewhere, or a write of ours the server
+  merged differently) eases there the same way, rather than jumping."
+  (:require [board.input.state]
+            [board.multiplayer.smooth :as smooth]
+            [board.multiplayer.state :as mp]
             [board.object.model.move :as model]
             [board.object.state.move :as move]
             [board.object.state.moving :as moving]
             [board.object.state.transient :as transient]
             [geom.rect :as rect]
             [uni.flow :as flow]))
+
+(def ^:private hold-ms
+  "How long ended moves wait for their result before going back."
+  2000)
+
+(def ^:private settle-ms
+  "How long objects take to ease into where they are saved."
+  180)
 
 (defn- item [db file-id id] (get-in db [:items file-id :woc :items id]))
 
@@ -59,6 +81,14 @@
   (-> (reduce-kv (fn [db _ o] (transient/upsert db (moving/moving-object o m))) db start-objects)
       (move/reroute-connectors file-id all-ids transient/upsert attached-ids)))
 
+(defn- move-to
+  "Move `m` drawn at `delta`: [m db]."
+  [db m delta]
+  (if (= delta (:delta m))
+    [m db]
+    (let [[m db] (moving/apply-to-moving (assoc m :delta delta) db moving/on-movement-updated)]
+      [m (place db m)])))
+
 (defn- restore
   "Puts the objects of a move that is over back to where they are saved,
   with the connectors that were re-routed."
@@ -74,39 +104,157 @@
                  :when moving]
              [connection [file-id moving]])))
 
+(defn- point [[x y]] {:x x :y y})
+
+(defn- drawn-delta
+  "The delta to draw `connection`'s move at, at `at`: its track's, else
+  the last one heard."
+  [connection heard at]
+  (or (some-> (smooth/value connection :move at) point) heard))
+
+(defn- saved-bounds [db {:keys [file-id selected-ids]}]
+  (some->> (keep #(item db file-id %) selected-ids) seq (map model/snapping-rect) rect/bounding-rect))
+
+(defn- result-in?
+  "Whether the result of ended move `m` is in: its objects are saved
+  elsewhere than where it started them (or are gone)."
+  [db {:keys [file-id selected-ids start-objects]}]
+  (some (fn [id]
+          (let [o (item db file-id id)]
+            (or (nil? o) (:deleted o)
+                (not= (get-in o [:data :rect]) (get-in start-objects [id :data :rect])))))
+        selected-ids))
+
+(defn- settle
+  "Eases the objects of `m` (drawn now at its :delta) into where they are
+  saved: [settle db], nil settle when there's nothing to ease."
+  [db {:keys [file-id selected-ids start-bounds delta] :as m} at]
+  (let [saved (saved-bounds db m)
+        from (when (and saved start-bounds delta)
+               {:x (- (+ (:x start-bounds) (:x delta)) (:x saved))
+                :y (- (+ (:y start-bounds) (:y delta)) (:y saved))})
+        far (some-> from ((fn [{:keys [x y]}] (js/Math.hypot x y))))]
+    (if (and far (> far 0.5) (< far smooth/snap-distance))
+      (if-let [[m2 db] (start (restore db m) file-id selected-ids nil)]
+        (let [[m2 db] (move-to db m2 from)]
+          [{:m m2 :from from :t0 at} db])
+        [nil (restore db m)])
+      [nil (restore db m)])))
+
+(defn- ease [f] (- 1 (js/Math.pow (- 1 (min 1 (max 0 f))) 3)))
+
+(defn- locally-moving [db] (or (:all-ids (moving/fast-move db)) #{}))
+
 (defn sync-moves
-  "Makes the objects on the board follow the moves in the presence: new moves
-  start, running ones go to their delta, finished ones put the objects back.
-  Original: i5c, j5c."
-  [db]
-  (let [wanted (moves-now db)
-        known (::moves db)
-        db (reduce (fn [db [connection {:keys [m ids]}]]
-                     (if (= ids (get-in wanted [connection 1 :ids]))
-                       db
-                       (restore db m)))
-                   db known)
-        known (into {} (filter (fn [[connection {:keys [ids]}]] (= ids (get-in wanted [connection 1 :ids]))) known))
-        result (reduce (fn [{:keys [db moves]} [connection [file-id {:keys [ids origin delta]}]]]
-                         (let [{:keys [m]} (get moves connection)
-                               [m db] (if m [m db] (or (start db file-id ids origin) [nil db]))]
-                           (if-not m
-                             {:db db :moves moves}
-                             (let [[m db] (if (= delta (:delta m)) [m db] (moving/apply-to-moving (assoc m :delta delta) db moving/on-movement-updated))]
-                               {:db (place db m) :moves (assoc moves connection {:ids ids :m m})}))))
-                       {:db db :moves known} wanted)]
-    (assoc (:db result) ::moves (:moves result))))
+  "Makes the objects on the board follow the moves in the presence at local
+  time `at` (now when not given): new moves start, running ones go to their
+  drawn delta, ended ones play out, wait for their result and ease into it
+  (see the namespace). Original: i5c, j5c."
+  ([db] (sync-moves db (smooth/now)))
+  ([db at]
+   (let [wanted (moves-now db)
+         local (locally-moving db)
+         ;; Moves known: running on, or ending.
+         [db known settles]
+         (reduce (fn [[db known settles] [connection {:keys [ids m ending] :as e}]]
+                   (let [w (get wanted connection)]
+                     (cond
+                       ;; Running on.
+                       (and w (= ids (:ids (second w))))
+                       (let [[m db] (move-to db m (drawn-delta connection (:delta (second w)) at))]
+                         [db (assoc known connection (assoc e :m m :ending nil)) settles])
+                       ;; Ended (or another move began): the end plays out, then it waits for the result.
+                       (and (nil? w) (smooth/moving? connection :move at))
+                       (let [[m db] (move-to db m (drawn-delta connection (:delta m) at))]
+                         [db (assoc known connection (assoc e :m m :ending (or ending at))) settles])
+                       (and (nil? w) (not (result-in? db m)) (< (- at (or ending at)) hold-ms)
+                            (not= {:x 0 :y 0} (:delta m)))
+                       [db (assoc known connection (assoc e :ending (or ending at))) settles]
+                       :else
+                       (let [[s db] (settle db m at)]
+                         [db known (cond-> settles s (assoc [connection at] s))]))))
+                 [db {} (::settles db {})] (::moves db))
+         ;; Moves begun.
+         [db known] (reduce (fn [[db known] [connection [file-id {:keys [ids origin delta]}]]]
+                              (if (contains? known connection)
+                                [db known]
+                                (if-let [[m db] (start db file-id ids origin)]
+                                  (let [[m db] (move-to db m (drawn-delta connection delta at))]
+                                    [db (assoc known connection {:ids ids :m m})])
+                                  [db known])))
+                            [db known] wanted)
+         busy (into local (mapcat (comp :all-ids :m val)) known)
+         ;; Easing into place, unless the objects move again (here or by someone).
+         [db settles] (reduce-kv (fn [[db settles] k {:keys [m from t0]}]
+                                   (let [f (ease (/ (- at t0) settle-ms))]
+                                     (cond
+                                       (some busy (:all-ids m)) [db (dissoc settles k)]
+                                       (>= f 1) [(restore db m) (dissoc settles k)]
+                                       :else (let [[m db] (move-to db m {:x (* (:x from) (- 1 f)) :y (* (:y from) (- 1 f))})]
+                                               [db (assoc settles k {:m m :from from :t0 t0})]))))
+                                 [db settles] settles)]
+     (assoc db ::moves known ::settles settles))))
 
 (flow/reg-event ::sync sync-moves)
+
+(defn redraw
+  "Draws others' moves and the settles again where they are (the items they
+  move have just been put into the render copy as saved)."
+  [db]
+  (reduce (fn [db {:keys [m]}] (place db m)) db (concat (vals (::moves db)) (vals (::settles db)))))
+
+(defn busy?
+  "Whether moves or settles are drawn: frames should go on."
+  [db]
+  (boolean (or (seq (::moves db)) (seq (::settles db)))))
+
+(defn settle-changes
+  "Objects others changed (`before`: {id the render copy drawn before}) that
+  were only moved: eased from where they were drawn into where they are now,
+  unless a move here or of someone else draws them, or the jump is too far
+  to be a move (it is drawn as one)."
+  [db file-id before]
+  (let [at (smooth/now)
+        busy (into (locally-moving db) (mapcat (comp :all-ids :m val)) (::moves db))
+        editing (flow/sub db :board.input.state/input-object-id)]
+    (reduce-kv
+     (fn [db id was]
+       (let [now (item db file-id id)
+             a (get-in was [:data :rect]) b (get-in now [:data :rect])]
+         (if (and a b (not (:deleted now)) (not (contains? busy id)) (not= id editing)
+                  (= (:width a) (:width b)) (= (:height a) (:height b))
+                  (not= [(:x a) (:y a)] [(:x b) (:y b)])
+                  (< (js/Math.hypot (- (:x a) (:x b)) (- (:y a) (:y b))) smooth/snap-distance)
+                  ;; Not an object others' move or a settle already draws.
+                  (not (some #(contains? (:all-ids (:m %)) id) (vals (::settles db)))))
+           (if-let [[m db] (start db file-id [id] nil)]
+             (let [from {:x (- (:x a) (:x b)) :y (- (:y a) (:y b))}
+                   [m db] (move-to db m from)
+                   ;; (A frame's settle carries the objects in it: theirs of their own go.)
+                   inside (fn [s] (every? (:all-ids m) (:all-ids (:m s))))]
+               (-> db
+                   (update ::settles #(into {} (remove (comp inside val)) %))
+                   (assoc-in [::settles [id at]] {:m m :from from :t0 at})))
+             db)
+           db)))
+     db before)))
 
 (flow/reg-sub ::movement-overlays
               ;; [[id overlay]] of the objects other people move that draw one
               ;; above the board. Original: hYc, WOf.
               (fn [db]
-                (into [] (for [[_ {:keys [m]}] (::moves db)
+                (into [] (for [[_ {:keys [m]}] (concat (::moves db) (::settles db))
                                id (:all-ids m)
                                :let [o (item db (:file-id m) id)]
                                :when o
                                :let [overlay (moving/movement-overlay o m db)]
                                :when overlay]
                            [id overlay]))))
+
+;; Every frame while others' moves are drawn: each at its delta now.
+(defonce ^:private drawer
+  (smooth/on-frame! ::moves
+                    (fn [at]
+                      (when (busy? @flow/app-db)
+                        (flow/dispatch-sync ::sync at)
+                        (busy? @flow/app-db)))))

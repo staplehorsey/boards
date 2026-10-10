@@ -53,10 +53,14 @@ pub struct Params {
 #[serde(tag = "type", rename_all = "kebab-case")]
 enum ClientMsg {
     Write { items: Vec<ItemWrite> },
+    /// The whole state on a board, or (`delta`) the fields that changed since
+    /// the last presence of this socket (a field null: gone), on the same board
+    /// unless it names another.
     Presence {
         #[serde(rename = "board-id")]
-        board_id: Uuid,
-        state: Value,
+        board_id: Option<Uuid>,
+        state: Option<Value>,
+        delta: Option<Value>,
     },
     Rooms {
         #[serde(rename = "board-ids")]
@@ -288,6 +292,35 @@ async fn outgoing(st: &AppState, audience: &mut Audience, seen: &mut crate::pres
     }
 }
 
+/// The whole presence state of a socket after a presence message: `state`
+/// replaces it, `delta` changes it (a null field: removed), on the board the
+/// message names or the last one. None when it says nothing usable (a delta
+/// with no board known).
+fn merge_presence(last: &mut Option<(Uuid, serde_json::Map<String, Value>)>, board: Option<Uuid>, state: Option<Value>, delta: Option<Value>) -> Option<(Uuid, Value)> {
+    let board = board.or(last.as_ref().map(|(b, _)| *b))?;
+    let mut now = match (state, delta) {
+        (Some(Value::Object(s)), _) => s,
+        (_, Some(Value::Object(d))) => {
+            let mut base = match last.take() {
+                Some((b, s)) if b == board => s,
+                _ => serde_json::Map::new(),
+            };
+            for (k, v) in d {
+                if v.is_null() {
+                    base.remove(&k);
+                } else {
+                    base.insert(k, v);
+                }
+            }
+            base
+        }
+        _ => return None,
+    };
+    now.retain(|_, v| !v.is_null());
+    *last = Some((board, now.clone()));
+    Some((board, Value::Object(now)))
+}
+
 /// How long a connection may take to accept what is sent to it before it is
 /// let go (it reconnects and catches up).
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -512,6 +545,8 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
         told: HashSet::new(),
     };
     let mut board_lineage: Option<(Uuid, Vec<Uuid>, Instant)> = None;
+    // This socket's presence as last told (board, whole state): what a delta changes.
+    let mut presence: Option<(Uuid, serde_json::Map<String, Value>)> = None;
     let mut last_scan: Option<Instant> = None;
     let (mut tx, mut rx) = socket.split();
     let hello = json!({ "type": "hello", "connection": connection });
@@ -696,7 +731,8 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                             }
                         }
                     }
-                    Ok(ClientMsg::Presence { board_id, state }) => {
+                    Ok(ClientMsg::Presence { board_id, state, delta }) => {
+                        let Some((board_id, state)) = merge_presence(&mut presence, board_id, state, delta) else { continue };
                         let fresh = matches!(&board_lineage, Some((b, _, at)) if *b == board_id && at.elapsed() < BOARD_LINEAGE_TTL);
                         if !fresh {
                             let l = crate::sharing::lineage(&st.db, board_id).await.unwrap_or_default();
@@ -765,5 +801,29 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
         }
     }
     st.hub.publish(workspace, Event::Left { connection });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_presence;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    /// A presence delta changes the socket's whole state (a null field goes);
+    /// on its board unless it names another; nothing without a board.
+    #[test]
+    fn presence_deltas_merge_into_the_whole_state() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut last = None;
+        assert!(merge_presence(&mut last, None, None, Some(json!({"pos": {"x": 1}}))).is_none(), "no board yet");
+        let (board, s) = merge_presence(&mut last, Some(a), Some(json!({"pos": {"x": 1, "y": 2}, "name": "A", "moving": {"ids": ["x"]}})), None).unwrap();
+        assert_eq!((board, s["name"].clone()), (a, json!("A")));
+        let (board, s) = merge_presence(&mut last, None, None, Some(json!({"pos": {"x": 5, "y": 2}, "moving": null, "t": 9}))).unwrap();
+        assert_eq!(board, a);
+        assert_eq!(s, json!({"pos": {"x": 5, "y": 2}, "name": "A", "t": 9}));
+        // Another board: what it says, alone.
+        let (board, s) = merge_presence(&mut last, Some(b), None, Some(json!({"name": "B"}))).unwrap();
+        assert_eq!((board, s), (b, json!({"name": "B"})));
+    }
 }
 

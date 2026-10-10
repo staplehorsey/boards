@@ -21,7 +21,9 @@
   (:require [app.api :as api]
             [app.snackbar.state]
             [app.transit]
-            [board.multiplayer.moves]
+            [board.multiplayer.moves :as remote-moves]
+            [board.multiplayer.smooth :as smooth]
+            [board.object.state.transient :as transient]
             [board.input.state :as board-input]
             [board.multiplayer.state :as mp]
             [board.object.state.upd :as upd]
@@ -444,7 +446,15 @@
         db (reduce board-sync/redraw-table db redrawn)
         db (reduce-kv (fn [db board-id objects]
                         (if (get-in db [:items board-id :woc])
-                          (board-sync/apply-remote-objects db board-id objects)
+                          ;; Others' moves drawn here stay drawn; objects only moved ease
+                          ;; from where they were drawn into place (board.multiplayer.moves).
+                          (let [before (into {} (keep (fn [{:keys [item-id]}]
+                                                        (when-let [o (get-in db [::transient/objects board-id item-id])]
+                                                          [item-id o])))
+                                             objects)]
+                            (-> (board-sync/apply-remote-objects db board-id objects)
+                                (remote-moves/redraw)
+                                (remote-moves/settle-changes board-id before)))
                           ;; A board this client doesn't have (yet): keep the objects.
                           (reduce items/upsert-item db objects)))
                       db (group-by :parent-id objects))]
@@ -455,6 +465,7 @@
     ;; key is written back, as the original does.
     (when-let [moved (seq (keep #(items/get-item db %) (:sync/write-back db)))]
       (queue! moved))
+    (when (remote-moves/busy? db) (smooth/kick!))
     (-> (dissoc db :sync/write-back)
         ;; The object whose text is being edited here was deleted by someone: the edit ends with it.
         (end-edit-of-deleted)
@@ -662,20 +673,47 @@
 ;; only what changed (a field gone: null), or null when it left the board.
 (defonce ^:private presence-states (atom {}))
 
+(defn- track-motion!
+  "The motion in a presence entry (`delta`: the fields it changes; `before`:
+  the connection's state until now) into its tracks (board.multiplayer.smooth),
+  stamped with the sender's time `t`, heard at `at`."
+  [connection before delta at]
+  (let [t (:t delta)
+        num? (fn [& xs] (every? number? xs))]
+    (when (contains? delta :pos)
+      (let [{:keys [x y]} (:pos delta)]
+        (if (num? x y) (smooth/push! connection :pos t [x y] at) (smooth/end! connection :pos))))
+    (when (contains? delta :moving)
+      (let [{:keys [ids delta]} (:moving delta)]
+        (if (seq ids)
+          (let [{:keys [x y]} delta]
+            ;; Another move: its own track, from its start.
+            (when (not= ids (get-in before [:moving :ids])) (smooth/end! connection :move))
+            (smooth/push! connection :move t (if (num? x y) [x y] [0 0]) at))
+          (smooth/end! connection :move))))
+    (when (contains? delta :view)
+      (let [{:keys [x y width height]} (:view delta)]
+        (when (num? x y width height) (smooth/push! connection :view t [x y width height] at))))))
+
 (defn- presence-entry
   "[connection user-id state] for a `presences` entry, its state the whole
-  state now (merged with what came before unless the entry is `full`)."
-  [^js p]
+  state now (merged with what came before unless the entry is `full`). A
+  delta entry may leave out the user id, said with the whole state."
+  [at ^js p]
   (let [connection (aget p "connection")
         raw (aget p "state")]
     (if (nil? raw)
       (do (swap! presence-states dissoc connection)
+          (smooth/forget! connection)
           [connection nil nil])
       (let [delta (js->clj raw :keywordize-keys true)
-            state (if (aget p "full") delta (merge (get @presence-states connection) delta))
-            state (into {} (remove (comp nil? val)) state)]
-        (swap! presence-states assoc connection state)
-        [connection (some-> (aget p "user-id") uuid) state]))))
+            {before :state known-user :user-id} (get @presence-states connection)
+            state (if (aget p "full") delta (merge before delta))
+            state (into {} (remove (comp nil? val)) state)
+            user-id (or (some-> (aget p "user-id") uuid) known-user)]
+        (track-motion! connection before (if (aget p "full") (merge (zipmap (keys before) (repeat nil)) delta) delta) at)
+        (swap! presence-states assoc connection {:state state :user-id user-id})
+        [connection user-id state]))))
 
 (defn- on-message [^js e]
   (let [^js msg (js/JSON.parse (.-data e))]
@@ -716,14 +754,19 @@
                         watching (aget msg "watching")]
                     ;; How many watch in a crowd (this client among them, if it can't edit).
                     (when (number? watching)
+                      (swap! state assoc :watching watching)
                       (flow/dispatch ::mp/set-watching (uuid (aget msg "board-id"))
                                      (if (= :readwrite (:access @state)) watching (max 0 (dec watching)))))
                     (when (seq others)
-                      (flow/dispatch ::set-presences (uuid (aget msg "board-id")) (mapv presence-entry others))
-                      ;; Their moves, if any, move the objects here too.
-                      (flow/dispatch :board.multiplayer.moves/sync)))
-      "left" (do (flow/dispatch ::mp/remove-connection (aget msg "connection"))
-                 (flow/dispatch :board.multiplayer.moves/sync))
+                      (flow/dispatch ::set-presences (uuid (aget msg "board-id")) (mapv (partial presence-entry (smooth/now)) others))
+                      ;; Their moves, if any, move the objects here too; what moves is drawn every frame.
+                      (flow/dispatch :board.multiplayer.moves/sync)
+                      (smooth/kick!)))
+      "left" (do (smooth/forget! (aget msg "connection"))
+                 (swap! presence-states dissoc (aget msg "connection"))
+                 (flow/dispatch ::mp/remove-connection (aget msg "connection"))
+                 (flow/dispatch :board.multiplayer.moves/sync)
+                 (smooth/kick!))
       ;; A diff of ours that landed over others' changes comes back as the server merged it.
       "written" (do (written! (aget msg "stag"))
                     ;; A board the server couldn't open yet may be one this write just made.
@@ -794,6 +837,7 @@
               (swap! state assoc :socket nil :connection nil)
               (requeue-inflight!)
               (reset! presence-states {})
+              (smooth/forget-all!)
               (flow/dispatch ::mp/clear-presence)
               (flow/dispatch :board.multiplayer.moves/sync)
               (reconnect-later!))))))
@@ -827,28 +871,65 @@
 ;; ---------------------------------------------------------------------------
 ;; Presence
 
-(defonce ^:private presence (atom {:latest nil :timer nil :sent nil}))
+
+;; What this client shares on its board goes out as it changes, at most once
+;; an interval (`interval-ms`): the first change at once, the changes after it
+;; together when the interval is up (a leading and trailing throttle, as the
+;; original's per-message throttle Qjc). A message is what changed since the
+;; last one (`delta`, a field gone: null; the board the last one's), the whole
+;; state when the board or the socket is new; each with the time it is sent
+;; (`t`, this client's clock, ms: the state is the latest, so it is still so
+;; then), by which the others play it back smoothly (board.multiplayer.smooth).
+;; docs/REALTIME.md.
+
+(defonce ^:private presence (atom {:latest nil :timer nil :sent nil :sent-at -1e9}))
+
+(defn- interval-ms
+  "How often presence may go out: as often as the server gathers it (every
+  50 ms) on a board with a few people, less often with many (the original:
+  60, 30, 20, 10 and 5 a second by how many are on the file, Qjc). Those who
+  can't edit, in a crowd of watchers, are seen by nobody (server/src/presence.rs):
+  4 a second keeps what they hear near their view."
+  []
+  (let [{:keys [access watching]} @state
+        people (+ (count @presence-states) (or watching 0))]
+    (cond
+      (and (not= :readwrite access) (pos? (or watching 0))) 250
+      (> people 100) 200
+      (>= people 50) 100
+      :else 50)))
+
+(defn- changes
+  "The fields of `now` that differ from `before`, those gone as nil."
+  [before now]
+  (merge (into {} (keep (fn [k] (when-not (contains? now k) [k nil]))) (keys before))
+         (into {} (remove (fn [[k v]] (= v (get before k)))) now)))
 
 (defn- send-presence-now! []
-  (let [{:keys [latest sent]} @presence]
+  (let [{:keys [latest sent]} @presence
+        at (js/Math.round (js/performance.now))]
     (swap! presence assoc :timer nil)
-    (when (and latest (not= latest sent) (send! (assoc latest :type "presence")))
-      (swap! presence assoc :sent latest))))
+    (when (and latest (not= latest sent))
+      (let [msg (if (and sent (= (:board-id sent) (:board-id latest)))
+                  {:type "presence" :delta (assoc (changes (:state sent) (:state latest)) :t at)}
+                  {:type "presence" :board-id (:board-id latest) :state (assoc (:state latest) :t at)})]
+        (when (send! msg)
+          (swap! presence assoc :sent latest :sent-at (js/performance.now)))))))
 
 (defn- resend-presence!
-  "Sends the latest presence again over the new connection."
+  "Sends the latest presence again over the new connection (whole)."
   []
-  (swap! presence assoc :sent nil)
+  (swap! presence assoc :sent nil :sent-at -1e9)
   (when (:latest @presence) (send-presence-now!)))
 
 (defn send-presence!
   "Shares this client's state on `board-id`: {:pos :selection :name :view
-  :following}. Throttled to about 20 per second; 4 for those who can't edit
-  (whose pointers others see only on small boards)."
+  :following}. Throttled (see `interval-ms`); `now?`: at once (a move
+  starting: the frame that follows it is a long one)."
   [board-id own & {:keys [now?]}]
   (swap! presence assoc :latest {:board-id (str board-id) :state own})
-  (cond
-    ;; (A move starting goes out at once: the frame that follows it is a long one.)
-    now? (do (some-> (:timer @presence) js/clearTimeout) (send-presence-now!))
-    (not (:timer @presence))
-    (swap! presence assoc :timer (js/setTimeout send-presence-now! (if (= :readwrite (:access @state)) 50 250)))))
+  (let [{:keys [timer sent-at]} @presence
+        wait (- (+ sent-at (interval-ms)) (js/performance.now))]
+    (cond
+      (or now? (<= wait 0)) (do (some-> timer js/clearTimeout) (send-presence-now!))
+      (not timer) (swap! presence assoc :timer (js/setTimeout send-presence-now! wait)))))
