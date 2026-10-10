@@ -37,7 +37,10 @@
    ;; Notes in boards (the cards of the notes mode, which a template falls back to
    ;; when it has no tasks) and compound sequence diagram objects: workspace
    ;; features of the original, enabled here.
-   :notes-in-boards true :sequence-diagram-objects true})
+   :notes-in-boards true :sequence-diagram-objects true
+   ;; The original's development feature :multipage: a board's Add page makes it a tabbed folder
+   ;; (multipage.state). The reference build has it off.
+   :multipage true})
 
 (defn- workspace []
   {:workspace-id workspace-id :name "My boards" :editor true :private-section-id folder-id
@@ -103,7 +106,7 @@
     (when (or (empty? items) (some #(not (and (:item-id %) (:item-type %))) items))
       (throw (js/Error. "Invalid backup items")))
     (when-not (some #(and (= (str (:item-id %)) (.-selected doc))
-                          (or (= :board (get-in % [:data :file-type])) (#{:folder :section :trash} (:item-type %))))
+                          (or (= :board (get-in % [:data :file-type])) (#{:folder :multipage :section :trash} (:item-type %))))
                     items)
       (throw (js/Error. "Selected board is missing")))
     true))

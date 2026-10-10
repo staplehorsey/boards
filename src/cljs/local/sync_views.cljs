@@ -149,13 +149,13 @@
   linked ones wherever they are."
   [db links]
   (->> (concat (vals (items/children db library/folder-id)) (keep #(items/get-item db %) (keys links)))
-       (filter #(and (#{:file :folder} (:item-type %)) (not (items/deleted? %)) (not (items/removed? %))))
+       (filter #(and (#{:file :folder :multipage} (:item-type %)) (not (items/deleted? %)) (not (items/removed? %))))
        (distinct)
        (sort-by #(str/lower-case (str (or (get-in % [:data :title]) (get-in % [:data :name]) ""))))))
 
 (defn- item-title [item]
   (or (not-empty (str (or (get-in item [:data :title]) (get-in item [:data :name]))))
-      (if (= :folder (:item-type item)) "Untitled folder" "Untitled board")))
+      (case (:item-type item) :folder "Untitled folder" :multipage "Untitled tabbed folder" "Untitled board")))
 
 (defn- board-list []
   (let [db @flow/app-db
@@ -177,7 +177,10 @@
                    :on-change (fn [] (if linked? (sync/unlink! id) (sync/link! [id])))}]
           [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis :white-space :nowrap}}
            (item-title item)
-           (when (= :folder (:item-type item)) [:span {:style {:color text-muted}} " (folder)"])]
+           (case (:item-type item)
+             :folder [:span {:style {:color text-muted}} " (folder)"]
+             :multipage [:span {:style {:color text-muted}} " (tabbed folder)"]
+             nil)]
           (when linked? [:span {:style {:color success :font-size "12px"}} "Synced"])]))]))
 
 (defn- conflicts-view []
@@ -273,9 +276,9 @@
                                 :on-click #(js/window.open (str server "/?item=" item-id) "_blank" "noopener")}
           "Open it on the server"]]]
 
-       (and connected? item (#{:file :folder} (:item-type item)))
+       (and connected? item (#{:file :folder :multipage} (:item-type item)))
        [:<>
-        [:p {:style {:margin "8px 0"}} (str "You're signed in to " server ". Sync this " (if (= :folder (:item-type item)) "folder" "board")
+        [:p {:style {:margin "8px 0"}} (str "You're signed in to " server ". Sync this " (case (:item-type item) :folder "folder" :multipage "tabbed folder" "board")
                                             " with it, then do this there.")]
         [:div {:style {:display :flex :justify-content :flex-end :gap "8px" :margin-top "12px"}}
          [button/styled-button {:variant :primary :size :s :data-wc "prompt-sync-item"
@@ -335,6 +338,7 @@
              :syncNow (fn [] (sync/sync-now!))
              :live (fn [] (sync/live-connected?))
              :selectedId (fn [] (str (:items.state.select/selected-item-id @flow/app-db)))
+             :parentId (fn [id] (some-> (items/get-item @flow/app-db (uuid id)) :parent-id str))
              :children (fn [id] (clj->js (for [item (vals (items/children @flow/app-db (uuid id)))
                                                :when (not (items/deleted? item))]
                                            {:id (str (:item-id item)) :type (name (:item-type item))

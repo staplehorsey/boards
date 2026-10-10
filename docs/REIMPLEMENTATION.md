@@ -183,3 +183,9 @@ Record every intentional divergence here, with its reason. Probe-only additions 
 - **Import completion** (`items.state.imp/backend-import`) only clears the pending import marker, because
   there is no import service.
 
+- **Add page makes tabbed folders everywhere.** The original's workspace feature `:multipage` ("Enables
+  creating multipages through the Add page actions") was on only in its development builds, so the
+  reference build's menus have no Add page. It is on here, locally and with a server (`local.library/
+  plan-features`): a board's, folder's or tabbed folder's actions menu starts with an Add page submenu, and
+  the command menu has the Add page commands. Parity scenarios that open a board's actions menu or browse
+  the command menu (162, 170, 200, 207, 465, 466, 462, 468 and the like) show that one extra row.

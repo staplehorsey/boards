@@ -215,7 +215,7 @@
                    db ordered)
         boards (filter #(and (= :file (:item-type %)) (= :board (file/file-type %))) ordered)
         db (reduce (fn [db board] (board-sync/sync-board! db (:item-id board))) db boards)
-        opened (some->> (first (filter #(#{:file :folder} (:item-type %)) ordered)) :item-id (items/get-item db))]
+        opened (some->> (first (filter #(#{:file :folder :multipage} (:item-type %)) ordered)) :item-id (items/get-item db))]
     (if opened
       (flow/dispatch-next db :red.router/go (flow/sub db :items.url/labeled-route opened))
       db)))
