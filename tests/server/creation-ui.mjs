@@ -73,6 +73,10 @@ await run('creation-ui', async browser => {
     assert.equal(page.url(), made[0].url);
     await page.goForward();
     await waitFor(async () => (await page.evaluate(() => window.__boards.selectedId())) === made[1].id, {message: 'Forward opens the new board'});
+    // A reload at the address opens that board.
+    await page.reload();
+    await page.waitForFunction(() => window.__boards?.connected(), null, {timeout: 20000});
+    await waitFor(async () => (await page.evaluate(() => window.__boards.selectedId())) === made[1].id, {message: 'the reload opens the board at the address'});
   });
   await page.getByRole('button', {name: 'Close sidebar', exact: true}).click({timeout: 5000}).catch(() => {});
 
