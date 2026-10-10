@@ -96,7 +96,8 @@
                     (not= (items.model/short-id (:item-id item))
                           (items.url/short-id-from-slug (last (clojure.string/split js/location.pathname #"/")))))
            (when-let [path (red.router/path route)]
-             (try (js/history.pushState nil "" path)
+             ;; (The query stays: a parity run's ?parity, which a reload needs.)
+             (try (js/history.pushState nil "" (str path js/location.search))
                   (catch :default e (js/console.error "Unable to show the item's url." path e))))))
        js/undefined)
      #js [(:item-id item)])
@@ -108,7 +109,7 @@
                                          (items.url/short-id-from-slug (last (clojure.string/split js/location.pathname #"/")))))
                         (let [path (red.router/path route)]
                           (when (and path (not= path js/location.pathname))
-                            (try (js/history.replaceState (.-state js/history) nil path)
+                            (try (js/history.replaceState (.-state js/history) nil (str path js/location.search))
                                  (catch :default e (js/console.error "Unable to update item slug for url." path e)))))))
                     1000)]
          #(js/clearTimeout timer)))
