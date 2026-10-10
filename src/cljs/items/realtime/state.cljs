@@ -22,6 +22,7 @@
             [app.snackbar.state]
             [app.transit]
             [board.multiplayer.moves]
+            [board.input.state :as board-input]
             [board.multiplayer.state :as mp]
             [board.object.state.upd :as upd]
             [board.state.sync :as board-sync]
@@ -367,6 +368,11 @@
           (input/set-pending db object-id (if (= a f) a {:anchor a :focus f}))
           db)))))
 
+(defn- end-edit-of-deleted [db]
+  (let [id (flow/sub db :board.input.state/input-object-id)
+        o (when id (items/get-item db id))]
+    (if (and o (:deleted o)) (board-input/unset-input-object-id db) db)))
+
 (defn apply-remote-items
   "Merges items changed elsewhere (wire objects) into the store. `mode` :merged is what the server
   merged into our own write (not stale), :deleted what it kept deleted under our own write (the
@@ -402,7 +408,9 @@
     ;; key is written back, as the original does.
     (when-let [moved (seq (keep #(items/get-item db %) (:sync/write-back db)))]
       (queue! moved))
-    (dissoc db :sync/write-back)))
+    (-> (dissoc db :sync/write-back)
+        ;; The object whose text is being edited here was deleted by someone: the edit ends with it.
+        (end-edit-of-deleted))))
 
 (flow/reg-event ::apply-remote-items apply-remote-items)
 
