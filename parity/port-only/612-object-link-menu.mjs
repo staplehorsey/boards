@@ -17,7 +17,9 @@ export default {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await settle();
-    await page.mouse.click(700, 500);
+    // A press on the note: it lies with its top left at the placing click, snapped to the grid,
+    // so (as in the original) that click point itself is just above it.
+    await page.mouse.click(800, 600);
     await settle();
     await rest(page);
     await page.locator('[aria-description="Add link"]').first().click();
@@ -32,7 +34,7 @@ export default {
     await page.keyboard.press('Escape');
     await settle();
     assert.ok((await docText(page)).includes('example.com/page'), 'the text is linked');
-    await page.mouse.click(700, 500);
+    await page.mouse.click(800, 600);
     await settle();
     await rest(page);
     await checkpoint('linked', {doc: false});

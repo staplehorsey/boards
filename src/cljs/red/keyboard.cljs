@@ -164,7 +164,14 @@
       :else (reset! pending []))))
 
 (defonce ^:private listener
-  (.addEventListener js/window "keydown" (fn [^js e] (when (.-key e) (handle-keydown! e))) false))
+  (.addEventListener js/window "keydown"
+                     (fn [^js e]
+                       (when (.-key e)
+                         ;; The bindings read the db: the events the keys before this one queued
+                         ;; apply first, as they would have between two keys typed slowly.
+                         (flow/flush-pending!)
+                         (handle-keydown! e)))
+                     false))
 
 ;; ---------------------------------------------------------------------------
 ;; Keys held down. Original: yNc with its window keydown, keyup, blur and
