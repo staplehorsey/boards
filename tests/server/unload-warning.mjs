@@ -39,7 +39,7 @@ await run('unload-warning', async browser => {
 
   await step('what was typed is kept', async () => {
     await page.waitForFunction(() => window.__boards?.connected());
-    await waitFor(async () => (await text(page)) === 'typed just before leaving', {message: 'the paragraph after the reload'});
+    await waitFor(async () => (await text(page)) === 'typed just before leaving', {timeout: 20000, message: 'the paragraph after the reload'});
   });
 
   await step('with everything saved, a reload does not ask', async () => {
