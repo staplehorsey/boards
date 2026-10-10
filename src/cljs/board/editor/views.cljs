@@ -1854,10 +1854,13 @@
            (.addEventListener el "beforeinput" h)
            ;; The editor has the keyboard (its mount took it) and takes input now: what was
            ;; typed while it mounted goes in first.
+           ;; (Not in this effect: the insert renders at once, which React refuses inside a
+           ;; render or commit (a flushSync elsewhere mounts this editor); a microtask is still
+           ;; before the next key.)
            (let [type! (fn [] (type-early-keys! (:item-id object)
                                                 (fn [text] (h #js {:inputType "insertText" :data text :preventDefault (fn [])}))))]
              (if (= el js/document.activeElement)
-               (type!)
+               (js/queueMicrotask #(when (= el js/document.activeElement) (type!)))
                ;; (The mount puts the keyboard and the caret there in its own effect.)
                (js/requestAnimationFrame #(when (= el js/document.activeElement) (type!)))))
            (doseq [e user-input-events] (.addEventListener el e unplace true))
