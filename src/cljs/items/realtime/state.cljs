@@ -236,6 +236,18 @@
       (flow/dispatch :app.snackbar.state/show-error
                      {:title "Free object limit reached" :description "Upgrade to create unlimited board objects."}))))
 
+(defn- refused!
+  "The write in flight was refused (not for the plan's limit): this browser must not keep, unseen,
+  what nobody else has. The person is told, and the items in it the server has go back to its
+  version of them."
+  [message]
+  (let [{:keys [inflight base]} @state
+        known (keep (fn [[id _]] (get base id)) (first inflight))]
+    (flow/dispatch :app.snackbar.state/show-error
+                   {:title "Some changes could not be saved" :description (str message)})
+    (when (seq known)
+      (flow/dispatch ::apply-remote-items (to-array (map wire/item->wire known)) :deleted))))
+
 (defn- requeue-inflight!
   "The socket closed with writes unacknowledged: they go out again (writes
   are idempotent upserts), under any newer local changes, as diffs of what the server last
@@ -633,7 +645,10 @@
                     (when-let [limits (aget msg "limits")]
                       (flow/dispatch :workspace.state.get/set-limits (:workspace-id @state) (api/<-json-value limits))))
       "error" (do (js/console.warn "Sync error:" (aget msg "message"))
-                  (when (= "object-limit-reached" (aget msg "code")) (reject-new-objects!))
+                  (cond
+                    (= "object-limit-reached" (aget msg "code")) (reject-new-objects!)
+                    (str/includes? (str (aget msg "message")) "diff of an item") nil
+                    :else (refused! (aget msg "message")))
                   ;; A diff of an item the server hasn't: the whole items are written instead.
                   (when (str/includes? (str (aget msg "message")) "diff of an item")
                     (swap! state (fn [{:keys [inflight] :as s}]
